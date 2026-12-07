@@ -899,3 +899,65 @@ func TestOperateReadsTheStorageLimitInAnyCase(t *testing.T) {
 		t.Errorf("a mixed-case null was not taken: the write answered %s", answered)
 	}
 }
+
+// A NOTICE RIDES THE LIMITS RECORD: written with the limits, kept by a write
+// that leaves `notices` out (a caller older than them), cleared by `[]` or
+// null, refused when no member could be shown it, and audited by id alone.
+//
+// Mutation: read a left-out `notices` as none, and the limits write that
+// knows nothing of notices clears them.
+func TestOperateNoticesAreKeptByAWriteThatLeavesThemOut(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	read := func() api.OperateLimits {
+		t.Helper()
+		got := do(t, w.app, http.MethodGet, "/operate/v1/limits", operateCredential)
+		var l api.OperateLimits
+		if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &l) != nil {
+			t.Fatalf("limits answered %d: %s", got.status, got.body)
+		}
+		return l
+	}
+	at := func(v uint64) string { return strconv.FormatUint(v, 10) }
+	if l := read(); l.Notices == nil || len(l.Notices) != 0 {
+		t.Fatalf("an unset record reads notices %#v, want an empty list", l.Notices)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits", `{"version": 0, "notices": [
+		{"id": "maint", "kind": "maintenance", "severity": "warning", "title": "Maintenance tonight",
+		 "body": "A short pause around 22:00 UTC.", "ends_at": "2030-01-01T23:00:00+01:00"}]}`); got.status != http.StatusOK {
+		t.Fatalf("a write with a notice answered %d: %s", got.status, got.body)
+	}
+	first := read()
+	if len(first.Notices) != 1 || first.Notices[0].ID != "maint" || first.Notices[0].EndsAt == nil ||
+		first.Notices[0].EndsAt.Location() != time.UTC || first.Notices[0].EndsAt.Hour() != 22 {
+		t.Fatalf("the notices read %+v, want the one written, its end in UTC", first.Notices)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"max_people": 10, "version": `+at(first.Version)+`}`); got.status != http.StatusOK {
+		t.Fatalf("a write leaving notices out answered %d: %s", got.status, got.body)
+	}
+	second := read()
+	if len(second.Notices) != 1 || second.Notices[0].ID != "maint" || *second.MaxPeople != 10 {
+		t.Fatalf("a write leaving notices out left %+v, want the notice kept", second)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits", `{"version": `+at(second.Version)+
+		`, "notices": [{"id": "Bad Id", "kind": "general", "severity": "info", "title": "t"}]}`); got.status != http.StatusBadRequest {
+		t.Fatalf("a notice with a bad id answered %d: %s", got.status, got.body)
+	}
+	if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits",
+		`{"version": `+at(second.Version)+`, "notices": null}`); got.status != http.StatusOK {
+		t.Fatalf("a write clearing the notices answered %d: %s", got.status, got.body)
+	}
+	if l := read(); len(l.Notices) != 0 || l.MaxPeople != nil {
+		t.Errorf("a write of null notices left %+v, want none", l)
+	}
+	var last *types.LimitsChange
+	for _, r := range w.audit.acted() {
+		if r.Tool == "set_limits" {
+			last = r.Limits
+		}
+	}
+	if last == nil || !slices.Equal(last.Before.Notices, []string{"maint"}) || len(last.After.Notices) != 0 {
+		t.Errorf("the clearing write's audit says %+v, want the notice's id before and none after", last)
+	}
+}

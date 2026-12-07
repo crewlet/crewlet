@@ -414,6 +414,10 @@ var contract = []Entry{
 	{"LinkHost", ReadInterface, "internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse"},
 	{"LinkHostsAnswer", ReadInterface, "internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse"},
 	{"LinkHostKind", ReadUnion, "internal/api/queries.TestTheDashboardKnowsExactlyTheLinkHostKinds"},
+	{"OperatorNotice", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
+	{"OperatorNoticesAnswer", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
+	{"OperatorNoticeKind", ReadUnion, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
+	{"OperatorNoticeSeverity", ReadUnion, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 
 	// vendortext.ts
 	{"VendorTextPart", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},

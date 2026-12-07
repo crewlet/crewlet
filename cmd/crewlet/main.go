@@ -2031,6 +2031,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Channels: e.Backends().Fleet,
 			// The fleet's record of the operating insights it shares (ADR-0119).
 			Insights: e.Backends().Fleet,
+			// The company's limits record, whose notices every member reads.
+			OperatorLimits: e.Backends().Fleet,
 			// What the Advisor's model pass runs on (ADR-0164).
 			AdvisorModel: engine.AdvisorModels(e),
 			// The company's one knowledge backend, behind the seam a seat's

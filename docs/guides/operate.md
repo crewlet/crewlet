@@ -38,7 +38,7 @@ The routes are versioned by path, `/operate/v1/...`. An engine serves its curren
   "features": ["operate.health", "operate.revision", "operate.fleet", "operate.integrations",
                "operate.usage", "operate.members", "operate.schedule", "operate.backup",
                "operate.drain", "operate.stop_boxes", "operate.limits", "operate.usage_totals",
-               "operate.storage_limit"]
+               "operate.storage_limit", "operate.notices"]
 }
 ```
 
@@ -60,8 +60,8 @@ Every route below needs the grant. What it reads is how the company runs; what i
 | `GET /operate/v1/schedule` | `next_fire_at`: the soonest any schedule fires next, absent when none will. |
 | `POST /operate/v1/backup` | A backup, as [`POST /backup`](../reference/api-endpoints.md#post-backup) takes one, into a new directory under `operate.backup_dir` named for its UTC start (`20261201T083000.000000000Z`). The caller names no path. With `operate.backup_limit` such directories already there, it is refused `409 backup_limit` and writes nothing: move one away or remove it first. A `backup_dir` that cannot take a backup is `500 backup_failed` with a fixed hint, its path in this node's log alone. Otherwise it answers and refuses as `POST /backup` does, and is recorded in the same audit with the caller's address. |
 | `POST /operate/v1/drain` | `202 {"draining": true}` at once, and the node begins the drain SIGTERM begins: it takes no new work, lets running turns finish and hands its seats back, while it keeps serving. One way: only a restart ends it. `/ready` and the health read say how far it has got. Asked again, it answers the same. |
-| `GET /operate/v1/limits` | The company's [limits](#limits): `max_people`, `max_agent_seats`, `max_storage_bytes` (each `null` where none is set), `storage_counts_backups`, `version` (0 before any is set) and `set_at`; and `storage`, the last count of what the company stores (`bytes`, `backup_bytes`, `counted_at`), absent before the first count or where it cannot be read. |
-| `PUT /operate/v1/limits` | Replaces the limits: `{"max_people": n or null, "max_agent_seats": n or null, "max_storage_bytes": n or null, "storage_counts_backups": true or false, "version": v}`, at the `version` last read. `max_storage_bytes` and `storage_counts_backups` left out keep what the record holds, so a caller written before them never lifts the storage limit; `storage` is never written. A write that read an older version is `409 stale_version` naming the one that holds; a `max_people` below 1, a people or seat limit past 1,000,000, or a `max_storage_bytes` below 0 or past 2^50 (a pebibyte) is `400 invalid`. Answers the limits as stored, and is recorded on the runtime audit as `set_limits`. |
+| `GET /operate/v1/limits` | The company's [limits](#limits): `max_people`, `max_agent_seats`, `max_storage_bytes` (each `null` where none is set), `storage_counts_backups`, `notices` (every [notice](#notices) the record holds, ended ones included), `version` (0 before any is set) and `set_at`; and `storage`, the last count of what the company stores (`bytes`, `backup_bytes`, `counted_at`), absent before the first count or where it cannot be read. |
+| `PUT /operate/v1/limits` | Replaces the limits: `{"max_people": n or null, "max_agent_seats": n or null, "max_storage_bytes": n or null, "storage_counts_backups": true or false, "notices": [...], "version": v}`, at the `version` last read. `max_storage_bytes` and `storage_counts_backups` left out keep what the record holds, so a caller written before them never lifts the storage limit; `notices` left out keeps the notices the record holds, and `[]` or `null` clears them; `storage` is never written. A write that read an older version is `409 stale_version` naming the one that holds; a `max_people` below 1, a people or seat limit past 1,000,000, a `max_storage_bytes` below 0 or past 2^50 (a pebibyte), or a notice no member could be shown is `400 invalid`. Answers the limits as stored, and is recorded on the runtime audit as `set_limits`, each notice by its `id`. |
 | `POST /operate/v1/stop-boxes` | Ends every running executor box of the seats this node holds: `seats`, the seats stopped, and `failed`, those it could not stop yet (ask again). It pauses no seat, so a seat's next turn may start a box again; after a drain, none does. A seat held by another node is that node's to stop. |
 
 A write is recorded as `operate`, of kind `operator`: a name no login can take, so nothing a person, token or service account did is ever filed under it. A drain, a stop of every box and a limits write each leave an `operator_acted` record on the runtime audit (transport `operate`, the caller's `remote` address, and for a stop the `count` of seats), and a backup its `backup_requested` record.
@@ -112,6 +112,24 @@ Whatever runs the engine can bound what the company adds to itself. The limits a
 - **`max_storage_bytes`**: the most bytes the company's files take in the object store, counted from the rows that name them (each node's newest backup too, with `storage_counts_backups`). A put past it is refused the way a full store is refused, on every surface that stores a file, and nothing is stored. A company already past a lowered limit keeps every file and adds none until files are deleted or the limit is raised, and Gitlet's maintenance still runs, so deleted code frees its bytes. The count is taken every minute, so the limit can be passed by what other nodes store between two counts; [The company's storage limit](../concepts/object-store.md#the-companys-storage-limit) has the rest.
 
 A limit this node cannot read refuses the write rather than lets it past. Lowering a limit removes nobody and no seat, and an invitation already open stays redeemable: withdraw open invitations to enforce a lowered people limit.
+
+### Notices
+
+The limits record also carries what whatever runs the engine tells the company's members: a maintenance window, a limit reached, a billing problem. Each notice is one member of `notices` (`operate.notices` in the capabilities document says this engine takes them):
+
+```json
+{"id": "maint-2026-12-09", "kind": "maintenance", "severity": "warning",
+ "title": "Maintenance on Wednesday", "body": "Expect a pause of a few minutes from 22:00 UTC.",
+ "ends_at": "2026-12-09T23:00:00Z"}
+```
+
+- **`id`**: 1 to 64 of `a-z`, `0-9`, `_` and `-`, once per record.
+- **`kind`**: `maintenance`, `limit`, `billing` or `general`. **`severity`**: `info`, `warning` or `critical`, which sets how strongly it is drawn.
+- **`title`**: one line, at most 200 bytes as stored; **`body`**: optional, at most 1,000. A byte JSON escapes (`<`, `>`, `&`, a control byte) takes six.
+- **`ends_at`**: optional; from that instant the notice is no longer shown. It stays on the record until a write removes it.
+- At most 6 notices at once.
+
+Every member sees each open notice as a banner across the dashboard, the most severe first, and reads them at [`GET /operator-notices`](../reference/api-endpoints.md). Nobody in the company can dismiss or answer one: it ends when its `ends_at` passes or a write removes it. These are not the [advisor's notices](../reference/api-endpoints.md), which the engine raises for administrators off a condition it detects ([ADR-0198](../../adr/0198-a-deployments-notice-to-the-members-is-written-on-the-limits-record.md)).
 
 Where the limits do not reach:
 
