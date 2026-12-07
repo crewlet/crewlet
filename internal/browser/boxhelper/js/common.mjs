@@ -2,11 +2,12 @@
 // the engine writes beside them; the modes the helper writes at; its sockets'
 // names; what the helper prints, the answer a failed check gives and the line
 // that says it; the longest line the shim and the supervisor pass; the most of
-// a peer's word a log keeps, and an error as a log carries it; the cause a
-// failed write stands for; the clock every timer runs on, and a version asked
-// on it; canonical JSON; and what the kernel says of a process, and which pid
-// may be signalled. Node's built-ins alone, in the oldest Node the helper
-// supports. internal/browser/boxhelper's package doc carries the argument.
+// a peer's word a log keeps; the most of an entry supervisor.log keeps, and an
+// error as the modules log it; the cause a failed write stands for; the clock
+// every timer runs on, and a version asked on it; canonical JSON; and what the
+// kernel says of a process, and which pid may be signalled. Node's built-ins
+// alone, in the oldest Node the helper supports. internal/browser/boxhelper's
+// package doc carries the argument.
 
 import { execFile, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -45,15 +46,15 @@ export const LINE_MAX = 32 << 20
 // the harness's.
 export const WORD_MAX = 64
 
-// MESSAGE_MAX is the most of an error's message describe keeps, a sentence
-// where WORD_MAX bounds a word: one entry of supervisor.log keeps no more of
-// it (supervise.mjs's ENTRY_MAX), so the cut loses nothing the log would show.
-const MESSAGE_MAX = 512
+// ENTRY_MAX is the most of one entry supervisor.log keeps, its fields as
+// JSON: the log is for a person debugging the box, and carries refusals by
+// kind and errors by message, never a page's words.
+export const ENTRY_MAX = 512
 
-// describe is an error, or a rejection's reason, as a log carries it: its
-// message, bounded.
+// describe is an error, or a rejection's reason, as the modules log it: its
+// message, cut at ENTRY_MAX, since no entry of supervisor.log shows more of it.
 export function describe(reason) {
-  return String(reason?.message ?? reason).slice(0, MESSAGE_MAX)
+  return String(reason?.message ?? reason).slice(0, ENTRY_MAX)
 }
 
 // VERSION_PROBE_MS bounds one --version the helper asks a program: a build or

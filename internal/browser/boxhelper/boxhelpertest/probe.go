@@ -138,14 +138,27 @@ func (p *Probe) Killed(command any) {
 // common.mjs's WORD_MAX, which a case pins a cut to rather than a copy of it.
 func (p *Probe) WordMax() int {
 	p.t.Helper()
-	var got struct {
-		WordMax int `json:"word_max"`
+	return p.bound("word_max", "WORD_MAX")
+}
+
+// EntryMax is the most of one entry supervisor.log keeps, common.mjs's
+// ENTRY_MAX, which a case pins a cut to rather than a copy of it.
+func (p *Probe) EntryMax() int {
+	p.t.Helper()
+	return p.bound("entry_max", "ENTRY_MAX")
+}
+
+// bound is common.mjs's bound name, as the box's modules hold it, which the
+// probe's op answers under the op's own name.
+func (p *Probe) bound(op, name string) int {
+	p.t.Helper()
+	var got map[string]json.RawMessage
+	p.Do(map[string]string{"op": op}, &got)
+	var n int
+	if err := json.Unmarshal(got[op], &n); err != nil || n <= 0 {
+		p.t.Fatalf("the probe read %s as %s, want a bound", name, got[op])
 	}
-	p.Do(map[string]string{"op": "word_max"}, &got)
-	if got.WordMax <= 0 {
-		p.t.Fatalf("the probe read WORD_MAX as %d, want a bound", got.WordMax)
-	}
-	return got.WordMax
+	return n
 }
 
 // send writes command to the probe and answers its op.

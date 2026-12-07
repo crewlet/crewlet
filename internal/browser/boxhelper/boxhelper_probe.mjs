@@ -42,6 +42,13 @@
 //   {"op":"word_max"}                      the most of a peer's word the
 //                                          modules log or compare
 //                                          (common.mjs's WORD_MAX)
+//   {"op":"entry_max"}                     the most of one entry supervisor.log
+//                                          keeps, its fields as JSON
+//                                          (common.mjs's ENTRY_MAX)
+//   {"op":"describe","message":M,"bare":B} what the modules log of an error of
+//                                          message M, or with B of a
+//                                          rejection's reason M that is no
+//                                          error (common.mjs's describe)
 //   {"op":"folder","folder":F,"fail":X}    ensure's hold of its folder F: ok,
 //                                          or the reason, cause and detail it
 //                                          gives
@@ -432,7 +439,8 @@ import { getSystemErrorName } from "node:util"
 
 const folder = process.argv[2]
 const module = (name) => import(pathToFileURL(path.join(folder, name)).href)
-const { PRINTS, WORD_MAX, carries, gone, readConfig, realClock, running, signal, Withheld } = await module("common.mjs")
+const { ENTRY_MAX, PRINTS, WORD_MAX, carries, describe, gone, readConfig, realClock, running, signal, Withheld } =
+  await module("common.mjs")
 const tree = await module("tree.mjs")
 const chromium = await module("chromium.mjs")
 const { holdFolder, takeLock } = await module("ensure.mjs")
@@ -1568,6 +1576,12 @@ const commands = {
   },
   word_max() {
     return { word_max: WORD_MAX }
+  },
+  entry_max() {
+    return { entry_max: ENTRY_MAX }
+  },
+  describe({ message, bare }) {
+    return { described: describe(bare ? message : new Error(message)) }
   },
   async folder({ folder, fail }) {
     try {

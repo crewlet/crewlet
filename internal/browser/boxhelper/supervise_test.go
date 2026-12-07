@@ -855,3 +855,34 @@ func TestAnAttachmentThatFailsCostsTheModelNothing(t *testing.T) {
 		t.Errorf("supervisor.log records no failed attachment:\n%s", log)
 	}
 }
+
+// AN ERROR REACHES A LOG CUT AT ENTRY_MAX: what the supervisor and what
+// attaches to it log of an error, its message, or of a rejection's reason
+// that is no error, the reason itself, is its first ENTRY_MAX characters
+// (common.mjs's, the most of one entry supervisor.log keeps, as the box's
+// modules hold it): every character an entry can show of it, and no more than
+// an entry holds. Newest alone: the cut is the helper's.
+//
+// Mutations, each red: carry either whole, or cut it at a number of its own.
+func TestAnErrorReachesALogCutAtEntryMax(t *testing.T) {
+	t.Parallel()
+	p := boxhelpertest.Start(t, boxhelpertest.Newest(t), boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t)
+	most := p.EntryMax()
+	message := strings.Repeat("m", most) + "_past"
+	for _, tc := range []struct {
+		of   string
+		bare bool
+	}{
+		{"an error's message", false},
+		{"a rejection's reason that is no error", true},
+	} {
+		var got struct {
+			Described string `json:"described"`
+		}
+		p.Do(map[string]any{"op": "describe", "message": message, "bare": tc.bare}, &got)
+		if got.Described != message[:most] {
+			t.Errorf("%s of %d characters was logged as %d of them, want its first %d", tc.of, len(message),
+				len(got.Described), most)
+		}
+	}
+}
