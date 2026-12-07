@@ -2,9 +2,11 @@
  * How long a suite waits before it calls something hung: one bound for a
  * wait (`findBy…`, `waitFor`, and Vitest's own wait through `eventually`),
  * set in `setup.ts` and `settle.ts`, and one each for a whole case and a hook,
- * set in `vitest.config.ts`. `environment.test.tsx` holds all three to what
- * they produce, and `budgets.test.ts` holds every suite to them: no case, hook
- * or wait names a budget of its own.
+ * set in `vitest.config.ts` and again in `vitest.layout.config.ts`.
+ * `environment.test.tsx` holds all three to what they produce,
+ * `environment.layout.test.tsx` the layout suites' case and hook, and
+ * `budgets.test.ts` holds every suite to them: no case, hook or wait names a
+ * budget of its own.
  *
  * ALL THREE ARE HANG DETECTORS, NEVER ASSERTIONS ABOUT SPEED. What a case costs
  * is CPU work — jsdom rendering a screen, React committing it — so its
@@ -50,6 +52,10 @@ export const WAIT_BOUND_MS = 10_000;
  * the navigation in turn; 15 of the 6512 cases took over three seconds, and
  * the stylesheet scan in `styles/classes.test.ts`, once the slowest at 5.5 s,
  * 1.6 s. Twice the worst is 15 s, inside the three waits.
+ *
+ * The layout suites run under it too. Their slowest case, a page region's
+ * sweep of seventy-one widths, took 25.6 s in a whole layout run on a
+ * heavily loaded twelve-core machine, past browser mode's own 15 s.
  */
 export const CASE_BOUND_MS = 30_000;
 
@@ -58,6 +64,8 @@ export const CASE_BOUND_MS = 30_000;
  * `beforeAll` importing every screen's chunk, which the other suites that load
  * them all do in 2.2 s and less. Twice it, rounded up to a whole five, is
  * 10 s. Set rather than left to Vitest's default of the same figure, which
- * nobody here measured and a release may move.
+ * nobody here measured and a release may move. The layout suites' worst, an
+ * atlas case's `afterEach` unmounting its map, took 2.33 s under the same
+ * load, and at most 6.3 s in whole layout runs under heavier ones.
  */
 export const HOOK_BOUND_MS = 10_000;
