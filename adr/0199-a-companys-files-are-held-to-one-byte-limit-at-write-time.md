@@ -14,6 +14,7 @@
   - `internal/engine.TestACountRecordsTheFilesAndTheBackups`
   - `internal/artifactupload.TestAnIntentPastTheStorageLimitIsRefusedAsAFullStore`
   - `internal/artifactupload.TestIntentsAtOnceReserveNoMoreThanTheLimitLeaves`
+  - `internal/artifactupload.TestIntentsOnTwoNodesReserveNoMoreThanTheLimitLeaves`
   - `internal/artifactupload.TestAnUploadsBytesAreCountedOnceFromIntentToVersion`
 - **Tag-status:** unreleased
 
@@ -38,12 +39,13 @@ it at write time, against a count of its own rows.**
   answers a store with no room. A refused put gives back what it took; a
   stored one counts at its size.
 - **Reserved bytes are held once.** An upload intent, and a publish's own
-  objects, take their room on the node before the ledger hold standing for
-  them is written, and give it back once the write is told to the room. The
-  room then counts the hold, so the engine's put of those bytes is not held
-  again, and bytes a presigned put brings are held from the intent. A record
-  that names reserved bytes counts them as stored on its node before the hold
-  lets them go.
+  objects, take their room on the node against the ledger their write is
+  built on, so intents on two nodes never both take the last of it. The room
+  is taken before the hold standing for them is written and given back once
+  the write is told to the room, which then counts the hold, so the engine's
+  put of those bytes is not held again, and bytes a presigned put brings are
+  held from the intent. A record that names reserved bytes counts them as
+  stored on its node before the hold lets them go.
 - **Rewrites are not held.** The Gitlet compactor's puts (a merge, an
   expunge's rewrite, a published layer) store what the rows already name, or
   a derived layer no count names, so a company over its limit still compacts

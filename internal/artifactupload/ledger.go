@@ -260,6 +260,10 @@ func (s *Service) changeLedger(ctx context.Context, change func(l *ledger, now t
 		l.Holds = slices.DeleteFunc(l.Holds, func(h hold) bool {
 			return !h.Until.After(now) || h.Bytes <= 0 || drop[h.Upload]
 		})
+		// THE ROOM COUNTS THE LEDGER THIS ROUND READ, so the change's room
+		// check sees every hold another node wrote before it ([roomFor]).
+		held, until := l.reserved(now)
+		s.objects.Reserved(rev, held, until)
 		kept := slices.Clone(l.Holds)
 		refusal = change(&l, now)
 		if refusal != nil {

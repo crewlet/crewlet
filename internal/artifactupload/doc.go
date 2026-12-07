@@ -15,9 +15,10 @@
 // reservation ledger, one coordination record written by compare-and-set, so
 // two intents racing for the last of a budget cannot both win. The same write
 // holds the bytes to the company's storage limit (ADR-0199): room is taken on
-// the node before it and given back once the room counts the hold, so the
-// engine's put of reserved bytes is not held again, and a record naming them
-// counts them as stored before its hold lets them go. A hold lasts
+// the node against the ledger the write is built on, so intents on two nodes
+// cannot both win its last either, and given back once the room counts the
+// hold, so the engine's put of reserved bytes is not held again, and a record
+// naming them counts them as stored before its hold lets them go. A hold lasts
 // until the object collector could have deleted the bytes it answers for, so
 // the bytes the store holds that nothing names never exceed the holds, where
 // they used to be bounded only by the collector's day. The objects the pipeline

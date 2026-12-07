@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -738,6 +739,50 @@ func TestIntentsAtOnceReserveNoMoreThanTheLimitLeaves(t *testing.T) {
 	}
 }
 
+// INTENTS ON TWO NODES RESERVE NO MORE THAN THE LIMIT LEAVES: a change takes
+// its room against the ledger it read, so a hold another node wrote after
+// this node's room last read the ledger is counted before this node writes.
+// Node B's write loses to node A's intent, and B's next round refuses.
+//
+// Mutation: drop changeLedger's telling the room the ledger it read, and both
+// intents hold 784 bytes against a 588-byte limit.
+func TestIntentsOnTwoNodesReserveNoMoreThanTheLimitLeaves(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{})
+	size := int64(len(page))
+	limit := size + size/2
+	h.objects.LimitRoom(h.ledgerRoom(limit))
+	storeB, err := objstore.NewStoreAt(h.backend, h.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeB.LimitRoom(h.ledgerRoom(limit))
+	var errA error
+	ledgerB := &racingLedger{Fleet: h.fleet, first: func() {
+		_, errA = h.svc.Intend(t.Context(), h.person("ada", ""), artifacts.ID{},
+			declare(map[string]string{"index.html": page}))
+	}}
+	_, errB := h.node(storeB, ledgerB).Intend(t.Context(), h.person("bob", ""), artifacts.ID{},
+		declare(map[string]string{"index.html": page}))
+	if errA != nil || !errors.Is(errB, objstore.ErrStorageLimit) || h.held() != size {
+		t.Errorf("node A's intent = %v, node B's = %v, the ledger holds %d bytes; want A's %d held and B "+
+			"refused as a full store", errA, errB, h.held(), size)
+	}
+}
+
+// racingLedger is a node's view of the fleet's ledger whose first write is
+// preceded by first, another node's change landing in between.
+type racingLedger struct {
+	*memory.Fleet
+	once  sync.Once
+	first func()
+}
+
+func (l *racingLedger) SwapUploadLedger(ctx context.Context, value []byte, revision uint64) (uint64, error) {
+	l.once.Do(l.first)
+	return l.Fleet.SwapUploadLedger(ctx, value, revision)
+}
+
 // AN UPLOAD'S BYTES ARE COUNTED ONCE FROM INTENT TO VERSION: its reservation
 // holds them, so the engine's put of them is not held again (an upload filling
 // the limit exactly is stored), and the version that names them hands them to
@@ -782,6 +827,10 @@ func TestAnUploadsBytesAreCountedOnceFromIntentToVersion(t *testing.T) {
 // (or puts stored), every one counted against the limit.
 type countingRoom struct {
 	limit int64
+	// ledger, where set, is read on every Hold as the engine's room reads
+	// it, its live holds counted as of now.
+	ledger *memory.Fleet
+	now    func() time.Time
 
 	mu       sync.Mutex
 	taking   int64
@@ -797,7 +846,24 @@ func (r *countingRoom) counted() int64 {
 	return r.taking + r.named + r.reserved
 }
 
-func (r *countingRoom) Hold(context.Context) (objstore.Hold, error) {
+// ledgerRoom is a countingRoom of limit bytes that reads h's ledger on every
+// Hold.
+func (h *harness) ledgerRoom(limit int64) *countingRoom {
+	return &countingRoom{limit: limit, ledger: h.fleet, now: h.clock.Now}
+}
+
+func (r *countingRoom) Hold(ctx context.Context) (objstore.Hold, error) {
+	if r.ledger != nil {
+		raw, rev, err := r.ledger.UploadLedger(ctx)
+		if err != nil {
+			return nil, err
+		}
+		n, until, err := artifactupload.Reserved(raw, r.now())
+		if err != nil {
+			return nil, err
+		}
+		r.Reserved(rev, n, until)
+	}
 	return &countingHold{room: r}, nil
 }
 
