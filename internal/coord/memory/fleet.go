@@ -116,6 +116,9 @@ type Fleet struct {
 	// records one.
 	trashReap []byte
 
+	// storageCount is the last storage count, nil until one is recorded.
+	storageCount *coord.StorageCount
+
 	// uploadLedger is the upload reservations' ledger, version 0 until one
 	// is written, and uploads each upload's record by its id.
 	uploadLedger versioned

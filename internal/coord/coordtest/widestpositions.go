@@ -474,7 +474,9 @@ func WidestPositionsRecords() []PositionsWidest {
 		}})
 
 	widestLimit := coord.MaxOperatorLimit
-	limits := coord.OperatorLimits{MaxPeople: &widestLimit, MaxAgentSeats: &widestLimit, SetAt: widestAt}
+	widestStorage := coord.MaxStorageLimit
+	limits := coord.OperatorLimits{MaxPeople: &widestLimit, MaxAgentSeats: &widestLimit,
+		MaxStorageBytes: &widestStorage, StorageCountsBackups: true, SetAt: widestAt}
 	add(PositionsWidest{Class: coord.OperatorLimitsClass, Key: coord.OperatorLimitsKey(),
 		Bound: coord.SmallValueBytes, Record: limits,
 		Write: func(ctx context.Context, f coord.Fleet) error {

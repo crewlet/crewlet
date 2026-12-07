@@ -22,6 +22,14 @@ type OperatorLimits struct {
 	// MaxAgentSeats is the most agent seats the company document declares.
 	MaxAgentSeats *int `json:"max_agent_seats,omitempty"`
 
+	// MaxStorageBytes is the most bytes the company's files take in the
+	// object store, counted from the rows that name them ([StorageCount]).
+	MaxStorageBytes *int64 `json:"max_storage_bytes,omitempty"`
+
+	// StorageCountsBackups counts the company's backups against
+	// MaxStorageBytes too, as their takers measured them.
+	StorageCountsBackups bool `json:"storage_counts_backups,omitempty"`
+
 	// SetAt is when the limits were written.
 	SetAt time.Time `json:"set_at"`
 
@@ -34,6 +42,10 @@ type OperatorLimits struct {
 // number is a unit mistake, never a company.
 const MaxOperatorLimit = 1_000_000
 
+// MaxStorageLimit bounds the storage limit: past a pebibyte the number is a
+// unit mistake, never a company's files.
+const MaxStorageLimit int64 = 1 << 50
+
 // Validate refuses limits no company could be held to: a people limit below
 // one (nobody could ever be invited, the company's own administrators
 // included) and any limit past [MaxOperatorLimit].
@@ -45,6 +57,9 @@ func (l OperatorLimits) Validate() error {
 	case l.MaxAgentSeats != nil && (*l.MaxAgentSeats < 0 || *l.MaxAgentSeats > MaxOperatorLimit):
 		return fmt.Errorf("%w: max_agent_seats is %d, and it is 0 to %d", ErrInvalidOperatorLimits,
 			*l.MaxAgentSeats, MaxOperatorLimit)
+	case l.MaxStorageBytes != nil && (*l.MaxStorageBytes < 0 || *l.MaxStorageBytes > MaxStorageLimit):
+		return fmt.Errorf("%w: max_storage_bytes is %d, and it is 0 to %d", ErrInvalidOperatorLimits,
+			*l.MaxStorageBytes, MaxStorageLimit)
 	case l.SetAt.IsZero():
 		return fmt.Errorf("%w: they need when they were set", ErrInvalidOperatorLimits)
 	}
