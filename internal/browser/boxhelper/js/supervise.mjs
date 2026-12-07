@@ -59,9 +59,9 @@ export async function run(file, attachments = []) {
 // serves can be found and with nothing awaited of the browser, the hooks it
 // is told by, each optional: onLaunched(context), each browser the supervisor
 // serves, the first at once; onState(state); onModel(job), the model
-// connection's, undefined once it closes; onTabs(job, action, answer), each
-// browser_tabs call that moved the current tab (serve.mjs); and close(), first
-// on a stop, waited for by nothing.
+// connection's, undefined once it closes; onTabs(job, action, answer),
+// onFlight(job, n) and gate(job), each tab move, count of calls in flight and
+// call (serve.mjs); and close(), first on a stop, waited for by nothing.
 export async function supervise(file, io, attachments = []) {
   const s = new Supervisor(file, io, attachments)
   policy(s, io)
@@ -168,6 +168,8 @@ export class Supervisor {
       config: mcpConfig(launch),
       onModel: (job) => this.tell("onModel", job),
       onTabs: (job, action, answer) => this.tell("onTabs", job, action, answer),
+      gate: (job) => this.ask("gate", job),
+      onFlight: (job, n) => this.tell("onFlight", job, n),
     })
     for (const a of this.attachments) {
       if (this.stopping) return
@@ -200,6 +202,35 @@ export class Supervisor {
     } catch (err) {
       failed(err)
     }
+  }
+
+  // ask is tell answering a text: the first attachment whose hook answers one
+  // is answered, one answering nothing passes to the next, and one that
+  // throws or answers anything else is logged and passed over, so what
+  // attaches never costs the model its call.
+  ask(hook, ...args) {
+    for (const hooks of this.attached) {
+      if (typeof hooks[hook] !== "function") continue
+      let said
+      try {
+        said = hooks[hook](...args)
+      } catch (err) {
+        this.io.log("attachment_failed", { hook, error: describe(err) })
+        continue
+      }
+      if (typeof said === "string") return said
+      if (said === undefined) continue
+      if (typeof said?.then === "function") said.then(undefined, () => {})
+      this.io.log("attachment_failed", { hook, error: "it answered no text" })
+    }
+    return undefined
+  }
+
+  // cut cuts off every call in flight on job's model connection with text,
+  // answered as an error saying it, cancelled toward the server and its late
+  // answer dropped; none where the model connection is another job's.
+  cut(job, text) {
+    this.server?.cut(job, text)
   }
 
   // launchBrowser launches Chromium on the profile, as launch.json says, once

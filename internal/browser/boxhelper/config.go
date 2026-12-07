@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/live"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -223,6 +224,19 @@ type config struct {
 	Frames configFrames `json:"frames"`
 	State  configState  `json:"state"`
 	Relay  configRelay  `json:"relay"`
+	// Control is a person's control's bounds, internal/browser's and the
+	// lease class's, read where they are declared, so the box keeps a hold as
+	// the seat's holder states one.
+	Control configControl `json:"control"`
+}
+
+// configControl is how long a hold arms before it cuts the model's calls
+// off, the longest time to live it takes, and the most each of its sentences
+// takes.
+type configControl struct {
+	ArmLimitMS int `json:"arm_limit_ms"`
+	TTLMaxMS   int `json:"ttl_max_ms"`
+	WordsBytes int `json:"words_bytes"`
 }
 
 // configFrames is how the box captures its screen, and the bounds a frame
@@ -321,6 +335,8 @@ func configJSON(s Settings) ([]byte, error) {
 		FrameGiveUpMS: live.FrameGiveUpMS, PostGiveUpMS: live.PostGiveUpMS, PollGiveUpMS: live.PollGiveUpMS,
 		PostGapMS: 1000 / browser.ReportRate, TermMS: live.TermMS, ParentMS: live.ParentMS, LogBytes: live.LogBytes,
 		BodyBytes: browser.MaxPollAnswerBytes, CheckinBytes: browser.MaxCheckinBytes}
+	c.Control = configControl{ArmLimitMS: int(browser.ArmLimit / time.Millisecond),
+		TTLMaxMS: int(coord.BrowserControlTTL / time.Millisecond), WordsBytes: browser.MaxHoldWordsBytes}
 	body, err := json.Marshal(c)
 	if err != nil {
 		return nil, err

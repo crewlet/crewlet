@@ -17,8 +17,9 @@
 // alone, embedded ([Files]) as the OpenCode plugins are, so a box runs the
 // helper this build's suite ran: helper.mjs, the entry, whose subcommands are
 // ensure and stop (ensure.mjs), supervise (supervise.mjs; serve.mjs, its
-// socket; fence.mjs; and the live view it attaches, the modules of
-// internal/browser/boxhelper/live, written between the helper's and the
+// socket; fence.mjs; and the live view it attaches with a person's control
+// beside it, the modules of internal/browser/boxhelper/live and then of
+// internal/browser/boxhelper/control, written between the helper's and the
 // entry), mcp (shim.mjs) and relay (live's, a job's relay, [RelayScript]),
 // beside chromium.mjs, tree.mjs and common.mjs.
 // No build step stands between them and the binary: [Write] puts each into
@@ -148,8 +149,9 @@
 //
 // Attachments, its caller's, add what else it serves: each is attached once
 // browser.sock listens and before ready; told each browser launched, each
-// state, the model connection's job, and each browser_tabs new, select or
-// close answered without error; and closed first on a stop, waited for by
+// state, the model connection's job, its calls in flight, and each
+// browser_tabs new, select or close answered without error; asked of each
+// call (Serving the browser); and closed first on a stop, waited for by
 // nothing. One that fails is logged and the supervisor serves on.
 // supervisor.json's boot, drawn once, outlives every relaunch.
 //
@@ -222,9 +224,11 @@
 // error naming its size. A call loses arguments._meta, the Playwright CLI
 // daemon's channel into a call, whose cwd would re-base the files a model
 // names. A line that is no JSON-RPC message or runs past the bound, or an id
-// reused in flight, ends the connection. A table of the calls in flight and the
-// one place a call is answered in the server's place are the hooks a person's
-// hold builds on.
+// reused in flight, ends the connection. A call of an allowed tool is first put
+// to what attaches, which may answer it in the server's place, unfenced, the
+// engine speaking; what attaches is told how many calls are in flight and may
+// cut them off, each answered as an error saying so, cancelled toward the
+// server and its late answer dropped: the hooks a person's hold builds on.
 //
 // # The fence
 //
