@@ -265,9 +265,10 @@
 //                                          wait its Retry-After asks in ms,
 //                                          null with none; or the code it
 //                                          failed with
-//   {"op":"error_code","code":C,"name":N}
+//   {"op":"error_code","message":M,"code":C,"name":N}
 //                                          what the relay's log carries of an
-//                                          error of code C and name N
+//                                          error of message M, with code C and
+//                                          name N where set
 //   {"op":"relay_slot","verb":V,"answers":A,"puts":P,"until":U,"hubs":H,"named":N}
 //                                          a relay on the probe's clock told
 //                                          a document of V, state (the
@@ -1328,8 +1329,11 @@ const commands = {
       d.close()
     }
   },
-  error_code({ code, name }) {
-    return { error: errorCode({ code, name }) }
+  error_code({ message, code, name }) {
+    const err = new Error(message)
+    if (code !== undefined) err.code = code
+    if (name !== undefined) err.name = name
+    return { error: errorCode(err) }
   },
   async relay_slot({ verb: asked = "state", answers, puts, until, hubs = [], named = true }) {
     const posts = []
