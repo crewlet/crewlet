@@ -29,6 +29,9 @@ func TestARemoteBoxIsWarnedOfAServerItCannotReach(t *testing.T) {
 		{"a loopback server from a container", loopback, config.PlacementContainer, ""},
 		{"a public server from a remote box", public, config.PlacementRemote, ""},
 		{"a stdio server in a direct box", stdio, config.PlacementDirect, ""},
+		{"a loopback server from a kubernetes box", loopback, config.PlacementKubernetes, "this host's loopback"},
+		{"a stdio server in a kubernetes box", stdio, config.PlacementKubernetes, "providers.sandbox.kubernetes names"},
+		{"a public server from a kubernetes box", public, config.PlacementKubernetes, ""},
 	} {
 		w, ok := placementWarning(tc.server, "swe", tc.cell)
 		if ok != (tc.says != "") || !strings.Contains(w.Message, tc.says) {

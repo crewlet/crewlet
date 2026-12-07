@@ -686,7 +686,7 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 		return false
 	}
 	switch state {
-	case pollDone, pollGone, pollLostJob, pollLostBox, pollCollected:
+	case pollDone, pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
 		// UNREACHED FOR THE GIVE-UP WINDOW, the completion goes out anyway,
 		// so the coordinator frees the seat and settles the run (its
 		// collection fails to reach the box too) instead of it hanging.
@@ -815,6 +815,9 @@ func (w *Waiter) forgetAbsences() {
 type connectStreak struct {
 	since    time.Time
 	attempts int
+	// outOfMemory is whether a reach of the streak found the box ended for its
+	// memory ([ErrBoxOutOfMemory]): seen once, as its pod goes with that sight.
+	outOfMemory bool
 }
 
 // forget drops failure counters and walk order for runs that are no longer
@@ -846,12 +849,13 @@ func (w *Waiter) forget(runs []PendingRun) {
 type pollState int
 
 const (
-	pollRunning   pollState = iota // not yet, or a transient error — retry next pass
-	pollDone                       // the job finished
-	pollGone                       // the box could not be reached for the give-up window
-	pollLostJob                    // the job went with the engine that last saw it running
-	pollLostBox                    // the box is gone from where it ran, its job with it
-	pollCollected                  // the job was read back already, and its box is asleep
+	pollRunning       pollState = iota // not yet, or a transient error: retry next pass
+	pollDone                           // the job finished
+	pollGone                           // the box could not be reached for the give-up window
+	pollLostJob                        // the job went with the engine that last saw it running
+	pollLostBox                        // the box is gone from where it ran, its job with it
+	pollLostBoxMemory                  // the box is gone, ended by the kernel for its memory
+	pollCollected                      // the job was read back already, and its box is asleep
 )
 
 // lossOf is the loss a poll state found, "" for a state that is no loss.
@@ -861,6 +865,8 @@ func lossOf(state pollState) LossCause {
 		return LossEngineRestarted
 	case pollLostBox:
 		return LossBoxGone
+	case pollLostBoxMemory:
+		return LossBoxOutOfMemory
 	}
 	return ""
 }
@@ -903,7 +909,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 			// inside the bound.
 			return pollRunning
 		}
-		streak, giveUp := w.fail(run.TurnID)
+		streak, giveUp := w.fail(run.TurnID, err)
 		log.WarnContext(ctx, "sandbox_connect_failed",
 			"turn_id", run.TurnID, "sandbox_id", run.SandboxID,
 			"attempts", streak.attempts,
@@ -912,6 +918,8 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		switch {
 		case !giveUp:
 			return pollRunning
+		case errors.Is(err, ErrBoxGone) && streak.outOfMemory:
+			return pollLostBoxMemory
 		case errors.Is(err, ErrBoxGone):
 			// GONE, NOT UNREACHED: its host says the box no longer
 			// exists, and its job went with it — a box root that did not
@@ -1054,7 +1062,7 @@ func (w *Waiter) reach(ctx context.Context, provider Provider, run PendingRun) (
 
 // fail records one more failed reconnect and reports whether the streak has
 // run long enough to give up on.
-func (w *Waiter) fail(turnID string) (connectStreak, bool) {
+func (w *Waiter) fail(turnID string, err error) (connectStreak, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	streak, seen := w.failures[turnID]
@@ -1062,6 +1070,7 @@ func (w *Waiter) fail(turnID string) (connectStreak, bool) {
 		streak.since = w.now()
 	}
 	streak.attempts++
+	streak.outOfMemory = streak.outOfMemory || errors.Is(err, ErrBoxOutOfMemory)
 	w.failures[turnID] = streak
 	spent := w.now().Sub(streak.since)
 	return streak, streak.attempts >= MinConnectFailures && spent >= ConnectGiveUp

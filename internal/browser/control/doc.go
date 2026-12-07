@@ -1,0 +1,75 @@
+// Package control follows a person's control of a seat's browser on the node
+// holding the seat, and tells each job's hub what its box is to hold: the
+// node's one watch of coord's control class ([Controls]) and each job's
+// control ([Job]), which internal/browser/screen's hub asks what each poll's
+// answer carries of the hold and hands what the box says of it. The hub keeps
+// the relay's verbs, the poll and the view, and decides nothing about a
+// person's control; a job reads nothing of the hub but what it is handed, and
+// calls it back only through the wake it is given. The lease class is coord's
+// and the wire internal/browser's. ADR-0191 records the decision.
+//
+// # One class watch a node
+//
+// A node watches the class once for every job it holds, and each write's
+// launch wakes that launch's jobs to read their lease again: the watch is a
+// hint, never an answer, and routes nothing. It hears only what is written
+// after it begins, so every watch and rewatch that begins is followed by a
+// read of every job's lease, and a job registers before its first read, which
+// no write can then slip past. A watch that ends is begun again 100 ms later,
+// doubling to 5 s, jittered a fifth, while each ends within 5 s of beginning:
+// one that lasted that long had not failed, and starts the pace over. A read
+// that fails is asked again at that pace, the store that failed it being the
+// one the watch waits on.
+//
+// # The store's word, for one TTL
+//
+// Whether a lease is live is the store's word alone. A read is dated when it
+// was asked, never when it answered, and is that word for one TTL
+// ([coord.BrowserControlTTL]): a lease read live lapses no later unless
+// renewed, and a renewal is a write the watch hears. So a job reads a live
+// lease again one TTL after the read that found it, a lapse being no write,
+// and once a TTL has passed with no read landed, the reads since failed,
+// still in flight or only just asked, the lease is unread: the job states no
+// hold and ends nothing until a read lands. Restating the last good read
+// through an outage would hold the agent off a browser the store let go, and
+// stating an end would tell it what nobody knows. A read that found nothing
+// live holds until the next lands, a lease coming alive being a write the
+// watch hears.
+//
+// A lease turning unread is no failure: the read it asks is merely due. A job
+// none of whose reads has landed for a TTL from when it came to want one, its
+// first among them, logs once at warning that the store is unreadable, and at
+// info once one lands.
+//
+// Before its first read a job states nothing ([browser.ErrHoldUnread]), so its
+// hub holds every poll and the bridge answers 503: a null hold would release
+// one the box may carry from the seat's last holder. A job whose node opens it
+// while the store cannot be read serves no screen until it can. A node whose
+// store offers no control class builds no Controls, and its hubs serve their
+// screens and no control.
+//
+// # The hold and its ends
+//
+// A live lease is restated on every poll's answer, and a job wakes its hub,
+// raising the level, whenever the answer moves: a read landing, the lease
+// turning unread, an end. A renewal moves nothing. The box's word on its hold
+// is its claim, counted only for the job's launch and the epoch the job read
+// live: [browser.IdleLimit] after the box first says it holds, by this node's
+// clock, the job ends the lease idle, a compare-and-set at the epoch for the
+// owner it read, so a seat move or a recovery counts afresh. A hub's close
+// tells its job whether the run is over: a run's end hands the tenure the job
+// last read live to the node, which outlives the job and asks the store to end
+// it job_ended for up to a TTL, past which the lease is left to lapse; a seat
+// leaving leaves the lease to the next holder.
+//
+// # The words
+//
+// A hold carries the engine's sentences to the model: for a call refused while
+// held, for one stopped at [browser.ArmLimit], and for an end the box never
+// heard, true of a lapse and of a run's end alike. Each names the holder by
+// their seat's handle, neutralised under the job's session fence so no name
+// can open or close a fence the session's tools answer in, and the instant
+// they took the browser in hours and minutes, UTC: the store's instant, which
+// every reader shows alike. The box renders none of them, so a sentence is
+// written once.
+package control

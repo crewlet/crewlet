@@ -99,7 +99,13 @@ type Fleet struct {
 	sessionClaimRevision uint64
 	// boxReadings is each seat's box readings, by seat and cell.
 	boxReadings map[boxReadingKey]coord.BoxReading
-	mailboxes   map[uuid.UUID]coord.MailboxRecord
+	// boxUses is each seat's last boxes' use, by seat.
+	boxUses map[uuid.UUID]coord.SeatBoxUse
+	// boxMeter is the box meter's shards, and the counter their versions
+	// are drawn from.
+	boxMeter  map[int]coord.BoxMeterShard
+	boxMeterV uint64
+	mailboxes map[uuid.UUID]coord.MailboxRecord
 
 	// objectBackend is the fleet's recorded object backend, empty until a
 	// node records one, and objectCollection the collector's last report.
@@ -170,6 +176,10 @@ type Fleet struct {
 	sshTests entryRecords[coord.SSHTest, coord.SSHTest]
 	// issueReports are the engine defects the company reported, by fingerprint.
 	issueReports entryRecords[coord.IssueReport, coord.IssueReport]
+	// taken is the delivery memory, when each delivery was last taken, by
+	// key; edge is the edge's serving record ([coord.Deliveries]).
+	taken map[string]time.Time
+	edge  coord.EdgeRecord
 	// insightRecords are the operating insights the company shares, by class and week.
 	insightRecords entryRecords[coord.InsightRecord, coord.InsightRecord]
 	// platformMail is the queued platform mail, by idempotency key.
@@ -274,6 +284,8 @@ func NewFleet() *Fleet {
 		sessionClaims:     map[string]coord.SessionClaim{},
 		seen:              map[string]seenMark{},
 		boxReadings:       map[boxReadingKey]coord.BoxReading{},
+		boxUses:           map[uuid.UUID]coord.SeatBoxUse{},
+		boxMeter:          map[int]coord.BoxMeterShard{},
 		mailboxes:         map[uuid.UUID]coord.MailboxRecord{},
 		pauses:            map[uuid.UUID]coord.SeatPause{},
 		uploads:           map[string]versioned{},
@@ -287,6 +299,7 @@ func NewFleet() *Fleet {
 		checks:            newCheckRecords(),
 		sshTests:          newSSHTestRecords(),
 		issueReports:      newIssueReportRecords(),
+		taken:             map[string]time.Time{},
 		insightRecords:    newInsightRecords(),
 		platformMail:      newPlatformMail(),
 		oauth:             newGrantFamilies(),

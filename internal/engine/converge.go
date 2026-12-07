@@ -95,12 +95,13 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 		e.readmitResumes(waitBudget)
 		// State keyed on a seat, model or server this company removed goes
 		// with it: seatpause.go, accessreview.go (so a reused handle starts
-		// with no review), modelretry.go, mcprestart.go, mcpcheck.go,
-		// modelcheckrun.go and devicesignin.go.
+		// with no review), boxuse.go, modelretry.go, mcprestart.go,
+		// mcpcheck.go, modelcheckrun.go and devicesignin.go.
 		e.clearRemovedSeatPauses(ctx, c)
 		e.liftChangedFailurePauses(ctx, c)
 		e.clearRemovedConversationHolds(ctx, c)
 		e.clearRemovedBoxReadings(ctx, c)
+		e.clearRemovedBoxUses(ctx, c)
 		e.rereadConversationHolds()
 		e.clearRemovedSeatReviews(ctx, c)
 		e.clearRemovedModelRetries(ctx, c)

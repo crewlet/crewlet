@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -77,6 +78,30 @@ type HubOptions struct {
 	// broadcasts while watched. Required: a hub that could not tell the fleet
 	// could be watched from no node, its own included.
 	Publisher *Publisher
+	// Control is the job's control of its browser, which the hub asks what
+	// each poll's answer carries of a person's hold and closes with itself.
+	// Optional: nil serves no control, answering every poll as one nobody
+	// holds and holding none for a read, as on a node whose store offers no
+	// control class. Never a typed nil.
+	Control JobControl
+}
+
+// JobControl is what a hub asks of its job's control of the browser, which
+// internal/browser/control's Job implements: what each poll's answer carries
+// of a person's hold, and what the box said of it. The hub calls it holding
+// its own lock; the control calls the hub back only through the wake Attach
+// hands it, from its own goroutines and timers, holding no lock of its own,
+// and never inside a call the hub made.
+type JobControl interface {
+	// Attach hands the control the hub's wake, which raises its level.
+	Attach(wake func())
+	// Poll is what a poll's answer carries of the hold, or
+	// browser.ErrHoldUnread until the control has read the job's lease.
+	Poll() (control.Poll, error)
+	// Box hands the control the box's word on its hold, from a state taken.
+	Box(hold *browser.StateHold)
+	// Close ends the control with the hub, saying whether the run is over.
+	Close(runOver bool)
 }
 
 // Hub is one job's browser screen on the node holding its seat, for one
@@ -88,6 +113,7 @@ type Hub struct {
 	turn, seat string
 	limits     Limits
 	publisher  *Publisher
+	control    JobControl
 	started    time.Time
 	heard      sync.Once
 
@@ -156,7 +182,8 @@ type checkin struct {
 
 // NewHub builds a job's hub, waiting unless opts.Serving, under an id of its
 // own: 32 lower-case hex digits from crypto/rand, which its poll's answer and
-// everything it broadcasts name.
+// everything it broadcasts name. It hands its job's control its wake; a
+// control it refuses is the caller's to close.
 func NewHub(opts HubOptions) (*Hub, error) {
 	switch {
 	case opts.Launch == uuid.Nil:
@@ -170,12 +197,18 @@ func NewHub(opts HubOptions) (*Hub, error) {
 	if _, err := rand.Read(raw[:]); err != nil {
 		return nil, err
 	}
-	return &Hub{id: hex.EncodeToString(raw[:]), launch: opts.Launch, launchID: opts.Launch.String(),
-		turn: opts.Turn, seat: opts.Seat, limits: opts.Limits, publisher: opts.Publisher, started: time.Now(),
-		serving: opts.Serving, leases: map[string]lease{}, unwatched: map[string]unwatched{}}, nil
+	h := &Hub{id: hex.EncodeToString(raw[:]), launch: opts.Launch, launchID: opts.Launch.String(),
+		turn: opts.Turn, seat: opts.Seat, limits: opts.Limits, publisher: opts.Publisher, control: opts.Control,
+		started: time.Now(), serving: opts.Serving, leases: map[string]lease{}, unwatched: map[string]unwatched{}}
+	if h.control != nil {
+		h.control.Attach(h.controlMoved)
+	}
+	return h, nil
 }
 
-// ID is the hub's id, which every answer to its relay's poll names.
+// ID is the hub's id, which every answer it gives its relay while it serves
+// names in [browser.HubHeader] (internal/api/mcpbridge), and a poll's 200 in
+// its body too.
 func (h *Hub) ID() string { return h.id }
 
 // Serving reports whether the hub serves its job's browser: false while its
@@ -250,6 +283,9 @@ func (h *Hub) State(ctx context.Context, read func() ([]byte, error)) error {
 		return nil
 	}
 	h.rev, h.state = s.Rev, &s
+	if h.control != nil {
+		h.control.Box(s.Hold)
+	}
 	h.changedLocked()
 	return nil
 }
@@ -335,7 +371,9 @@ func (h *Hub) wasReplacedLocked(boot string) bool {
 // poll is held, and the channel closes when it moves: the level moved, a
 // newer poll took its place, or the hub closed; [Hub.Answer] is then its
 // answer. Every poll answers the one held before it at once, so one poll a
-// job is held. [browser.ErrScreenClosed] once the hub has closed.
+// job is held. Until its job's control has read the lease, every poll is
+// held, whatever it names, and answered [browser.ErrHoldUnread] at its hold's
+// end. [browser.ErrScreenClosed] once the hub has closed.
 func (h *Hub) Poll(ctx context.Context, q browser.PollQuery) (browser.PollAnswer, <-chan struct{}, error) {
 	h.hear(ctx)
 	h.mu.Lock()
@@ -347,30 +385,55 @@ func (h *Hub) Poll(ctx context.Context, q browser.PollQuery) (browser.PollAnswer
 		close(h.held)
 		h.held = nil
 	}
-	if q.Hub != h.id || q.Level < h.level {
-		return h.answerLocked(), nil, nil
+	answer, err := h.answerLocked()
+	if err == nil && (q.Hub != h.id || q.Level < h.level) {
+		return answer, nil, nil
 	}
 	h.held = make(chan struct{})
-	return h.answerLocked(), h.held, nil
+	return answer, h.held, nil
 }
 
 // Answer is the hub's answer to a poll as it stands now, for one whose hold
-// ended or moved; [browser.ErrScreenClosed] once the hub has closed.
+// ended or moved; [browser.ErrHoldUnread] while its job's control has not
+// read the lease, and [browser.ErrScreenClosed] once the hub has closed.
 func (h *Hub) Answer() (browser.PollAnswer, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
 		return browser.PollAnswer{}, browser.ErrScreenClosed
 	}
-	return h.answerLocked(), nil
+	return h.answerLocked()
 }
 
-// answerLocked is a poll's answer as the hub stands, every field set; under
-// mu. The rate, the most frames a second a watched box sends, is set whether
-// or not anybody watches, since it says how fast, never whether.
-func (h *Hub) answerLocked() browser.PollAnswer {
-	return browser.PollAnswer{V: browser.WireVersion, Hub: h.id, Level: h.level,
+// answerLocked is a poll's answer as the hub stands, every field set, its hold
+// its job's control's; under mu. The rate, the most frames a second a watched
+// box sends, is set whether or not anybody watches, since it says how fast,
+// never whether.
+func (h *Hub) answerLocked() (browser.PollAnswer, error) {
+	answer := browser.PollAnswer{V: browser.WireVersion, Hub: h.id, Level: h.level,
 		Watch: browser.Watch{On: len(h.leases) > 0, FPS: browser.WatchFPS}}
+	if h.control == nil {
+		return answer, nil
+	}
+	held, err := h.control.Poll()
+	if err != nil {
+		return browser.PollAnswer{}, err
+	}
+	answer.Hold = held.Hold
+	return answer, nil
+}
+
+// controlMoved is the wake a hub hands its job's control, called when the hold
+// a poll reads moved: the level rises, answering the held poll, and the sender
+// is woken. Nothing once the hub has closed.
+func (h *Hub) controlMoved() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	h.moveLocked()
+	h.changedLocked()
 }
 
 // moveLocked raises the level and answers the held poll; under mu.
@@ -644,17 +707,21 @@ func (h *Hub) next(s *sender) (liveMessage, bool) {
 }
 
 // Close ends the hub with its opening: the held poll is answered, the timer
-// stopped, a watched hub's `closed` handed to its sender to broadcast, the
+// stopped, a watched hub's `closed` handed to its sender to broadcast, its
+// job's control closed and told whether the run is over (runOver), the
 // leases and everything kept dropped, and every later call answers
-// [browser.ErrScreenClosed]. It never waits on the broker: the bridge calls it
-// as the opening ends. Safe to call more than once.
-func (h *Hub) Close() {
+// [browser.ErrScreenClosed]. It never waits on the broker or the store: the
+// bridge calls it as the opening ends. Safe to call more than once.
+func (h *Hub) Close(runOver bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
 		return
 	}
 	h.closed = true
+	if h.control != nil {
+		h.control.Close(runOver)
+	}
 	if h.held != nil {
 		close(h.held)
 		h.held = nil

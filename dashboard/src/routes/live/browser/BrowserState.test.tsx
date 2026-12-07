@@ -241,7 +241,7 @@ test("a withheld browser says its rule and what to change", () => {
       `release this Crewlet locks installed in the box. Install npm ${BROWSER_MIN_NPM_MAJOR} or newer.`,
   );
   expect(browserWords("withheld", withheld("cell_not_container"))).toBe(
-    "Withheld. This box cannot run the agent's browser: a browser runs only in a container box.",
+    "Withheld. This box cannot run the agent's browser: a browser runs only in a container or kubernetes box.",
   );
 });
 
@@ -256,7 +256,7 @@ test("every reason's clause reads after the box's sentence and names no other ce
     expect(clause, reason).not.toMatch(/[.!?]$/);
     expect(clause, reason).not.toMatch(/\bdirect\b/);
   }
-  expect(REASON_CLAUSES.cell_not_container).toContain("container box");
+  expect(REASON_CLAUSES.cell_not_container).toContain("container or kubernetes box");
   for (const cause of [
     "another_kernel",
     "loopback",

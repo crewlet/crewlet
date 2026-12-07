@@ -247,7 +247,8 @@ export class Relay {
 
   // poll holds one poll at a time: a 200's hub and level are named by the
   // next, its watch handed on where its rate is one the settings name; a new
-  // hub has the newest state and check-in posted again.
+  // hub, the first included, has the newest state and check-in posted again,
+  // each unless that hub answered its post.
   async poll() {
     let attempt = 0
     while (!this.leaving) {
@@ -345,9 +346,9 @@ export class Relay {
   }
 
   // send is one request of verb, its answer read as the contract says:
-  // {status, verdict, retryAfter, body}, verdict done, dropped, retry, leave
-  // or gave_up; the request is tracked while it is in flight, so a leave
-  // abandons it.
+  // {status, verdict, retryAfter, hub, body}, verdict done, dropped, retry,
+  // leave or gave_up, and hub the hub the answer names; the request is
+  // tracked while it is in flight, so a leave abandons it.
   async send(verb, method, { query, headers, body, bound }) {
     const abort = new AbortController()
     const tracked = { verb, abort, settled: undefined }
@@ -418,16 +419,23 @@ function codeOf(body) {
 // Slot posts the newest document of one kind, a state or a check-in: one
 // post at a time, at least post_gap_ms after the last, retried until it is
 // taken or a newer one takes its place; one past the bound the hub takes it
-// within is dropped, logged, never posted. Its backoff is the verb's, never a
-// document's: a post answered to retry holds back the next of its kind,
-// newer or not, until the backoff's wait or the answer's Retry-After has
-// passed, and only a post taken or dropped starts the doubling again.
+// within is dropped, logged, never posted. A restate posts the newest again
+// unless the hub the relay last heard from answered its post, taking it or
+// refusing it for good: that hub holds it, or would refuse it again, and any
+// other hub, of another build among them, is offered it. Its backoff is the
+// verb's, never a document's: a post answered to retry holds back the next of
+// its kind, newer or not, until the backoff's wait or the answer's
+// Retry-After has passed, and only a post taken or dropped starts the
+// doubling again.
 class Slot {
   constructor(relay, verb) {
     this.relay = relay
     this.verb = verb
     this.pending = undefined
     this.newest = undefined
+    // answered is the hub whose answer took the newest or refused it for
+    // good: undefined until one does, and where the answer named none.
+    this.answered = undefined
     // busy is a post in flight, or a wait for the next one's time.
     this.busy = false
     this.lastPost = -Infinity
@@ -435,14 +443,18 @@ class Slot {
     this.notBefore = -Infinity
   }
 
-  // put makes doc the newest, to be posted.
+  // put makes doc the newest, to be posted even where a hub answered one of
+  // the same bytes: the supervisor sent it anew, as it does after each hello.
   put(doc) {
     this.newest = doc
+    this.answered = undefined
     this.pending = doc
     this.pump()
   }
 
-  // restate posts the newest again, as a new hub has none of it.
+  // restate posts the newest again, as a new hub may have none of it. post,
+  // not restate, skips it where that hub answered it: a restate asked while
+  // its post is out comes before the answer.
   restate() {
     if (this.newest === undefined || this.pending !== undefined) return
     this.pending = this.newest
@@ -469,6 +481,7 @@ class Slot {
   async post(doc) {
     const r = this.relay
     this.pending = undefined
+    if (this.answered !== undefined && this.answered === r.hub) return this.pump()
     const body = Buffer.from(JSON.stringify(doc))
     const most = this.verb === "checkin" ? r.bounds.checkin_bytes : r.config.state.max_bytes
     if (body.length > most) {
@@ -490,6 +503,7 @@ class Slot {
       this.notBefore = r.clock.now() + r.retryWait(this.attempt, answer.retryAfter)
       this.pending ??= doc
     } else {
+      if (doc === this.newest) this.answered = answer.hub
       this.attempt = 0
       this.notBefore = -Infinity
     }

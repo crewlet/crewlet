@@ -470,7 +470,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		Model:       run.model,
 		Effort:      run.effort,
 		WebDenied:   run.webDenied,
-		Browser:     browserLaunch(company, settings),
+		Browser:     browserLaunch(company, settings, cell),
 		ProviderKey: member.Key,
 		// THE SIGN-IN THE JOB'S HARNESS IS HANDED, on the job's record: what
 		// its collection compares the entry's against ([Engine.signInReplaced]).
@@ -1089,7 +1089,7 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	s.ParkedCalls = job.ParkedCalls
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)
 	inbox.Bind(ctx, job.LaunchID, sessionFence(s.Surface))
-	hub, err := e.browserHub(s, job)
+	hub, err := e.browserHub(s, job) //nolint:contextcheck // its control reads on the node's own lifetime, past this call
 	if err != nil {
 		return sandbox.Opening{}, fmt.Errorf("run %s's job %s's browser screen: %w", s.RunID, job.LaunchID, err)
 	}
@@ -1100,9 +1100,10 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	}
 	endpoint := e.bridge.Open(ctx, s)
 	if endpoint == "" {
-		// A SCREEN NO OPENING FILED is closed here, where nothing else would.
+		// A SCREEN NO OPENING FILED is closed here, where nothing else would,
+		// ending no control: a job that never served has none to end.
 		if hub != nil {
-			hub.Close()
+			hub.Close(false)
 		}
 		// UNREACHABLE past the refusals LaunchExecutor makes by name, which
 		// are every case Open refuses — said rather than assumed, because a

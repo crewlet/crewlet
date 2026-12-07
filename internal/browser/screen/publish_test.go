@@ -233,9 +233,9 @@ func TestAHubClosedWhileWatchedSaysSoOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := len(watchedAir.all(t))
-		watched.Close()
-		quiet.Close()
-		watched.Close()
+		watched.Close(false)
+		quiet.Close(false)
+		watched.Close(false)
 		got := watchedAir.all(t)[before:]
 		if len(got) != 1 || got[0].Kind != liveClosed || got[0].N != int64(before+1) || got[0].Hub != watched.ID() {
 			t.Errorf("the watched hub's close broadcast%s, want one closed #%d of its own", kinds(got), before+1)
@@ -276,7 +276,7 @@ func TestAHubClosedAsItsPublisherClosesStillSaysSo(t *testing.T) {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		h.Close()
+		h.Close(false)
 		closed := make(chan struct{})
 		go func() {
 			defer close(closed)

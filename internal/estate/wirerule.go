@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/jsonwhole"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -19,28 +20,23 @@ import (
 // is a value the serving build must read, and a build that cannot read one runs
 // nothing. Both halves are encoding/json's own options over json.Marshal's and
 // json.Unmarshal's defaults ([json.DefaultOptionsV1]), so no rule here can
-// fall out of step with the decoder. It binds a field a later build REMOVES
-// alike: the newer node refuses an older writer's, so a build stops SETTING a
-// field before a later one deletes it. In process ([Router.tryLocal]) nothing
-// is encoded and none of this runs.
+// fall out of step with the decoder: [inputEncoding], and [jsonwhole.Rule],
+// which every message that makes its reader act is decoded under. It binds a
+// field a later build REMOVES alike: the newer node refuses an older writer's,
+// so a build stops SETTING a field before a later one deletes it. In process
+// ([Router.tryLocal]) nothing is encoded and none of this runs.
 var (
 	// inputEncoding leaves every struct field at its zero off the wire, so a
 	// field a later build adds is sent only by a write that uses it; its zero
 	// must mean what an older build decodes the absence as ([define]).
-	inputEncoding = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsonv2.OmitZeroStructFields(true))
-	// inputDecoding refuses every member no field declares, at every depth (a
-	// map's keys and a json.RawMessage's inside are data), as a
-	// [jsonv2.SemanticError] naming its path, which DisallowUnknownFields lacks.
 	//
-	// A type that decodes itself is held to it only through UnmarshalJSONFrom
-	// calling [jsonv2.UnmarshalDecode] with no options of its own: an
-	// UnmarshalJSON's json.Unmarshal restarts from the defaults and drops what it
-	// does not declare (a MarshalJSON likewise sends every zero), so
-	// wirerule_test.go's decodesItself holds each such type to saying why it
-	// drops nothing. An actor has no encoder: a write whose actor may write
-	// nothing is refused before it is asked anywhere ([actorWrites]).
-	inputDecoding = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsonv2.RejectUnknownMembers(true),
-		json.ReportErrorsWithLegacySemantics(false))
+	// A type that codes itself can step outside both halves: an UnmarshalJSON
+	// drops what its type does not declare (jsonwhole's doc says how a type
+	// that decodes itself stays under the rule) and a MarshalJSON sends every
+	// zero, so wirerule_test.go's decodesItself holds each such type to saying
+	// why it drops nothing. An actor has no encoder: a write whose actor may
+	// write nothing is refused before it is asked anywhere ([actorWrites]).
+	inputEncoding = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsonv2.OmitZeroStructFields(true))
 )
 
 // encodeInput is v — an operation's arguments, its actor, or an answer a caller
@@ -49,17 +45,17 @@ func encodeInput(v any) ([]byte, error) {
 	return jsonv2.Marshal(v, inputEncoding)
 }
 
-// decodeInput decodes raw into into, a pointer, under [inputDecoding], and
+// decodeInput decodes raw into into, a pointer, under [jsonwhole.Rule], and
 // answers every member raw holds that into's type does not declare, by path
 // ([strikeMember]), sorted; err is any other failure. Where it answers members,
 // into is partly filled and never to be used: the caller refuses the request.
 //
 // EVERY MEMBER, NOT THE FIRST: the decoder stops at its first refusal, so each
 // named member is struck from a copy and the copy decoded again until whole.
-// The decoder alone decides what a type declares (case-insensitive names,
-// promoted fields, `-` tags), so this never disagrees with it.
+// The decoder alone decides what a type declares (jsonwhole's doc), so this
+// never disagrees with it.
 func decodeInput(raw []byte, into any) ([]string, error) {
-	decoded := jsonv2.Unmarshal(raw, into, inputDecoding)
+	decoded := jsonv2.Unmarshal(raw, into, jsonwhole.Rule)
 	at, refused := unknownMember(decoded)
 	if !refused {
 		return nil, decoded
@@ -90,7 +86,7 @@ func decodeInput(raw []byte, into any) ([]string, error) {
 		// Whole, or failing for another reason, which the members already
 		// named outrank: this build cannot read the request either way.
 		if at, refused = unknownMember(jsonv2.Unmarshal(rest, reflect.New(target).Interface(),
-			inputDecoding)); !refused {
+			jsonwhole.Rule)); !refused {
 			break
 		}
 	}

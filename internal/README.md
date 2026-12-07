@@ -135,9 +135,13 @@
 | `providers/embeddings` | The vector backend: the one place a text becomes a vector for the knowledge corpus, knowledge search queries, and diary and episode recall, enforcing each model's input limits. |
 | `speech` | Dictation's speech-to-text: a local streaming recognizer (sherpa-onnx, embedded per platform, in a re-executed worker process) behind the `Streamer` interface, its pinned model table and the `Fake`. |
 | `boxproto` | The remote box protocol: the authenticated HTTP routes, wire types and refusal codes through which the engine drives boxes on a box service (ADR-0188). |
+| `boxserve` | The remote box protocol's routes of one box over a sandbox backend, and the helper inside a kubernetes box that serves the one box its pod was made for (`One`, ADR-0192). |
+| `kubeapi` | The engine's own Kubernetes API client for the `kubernetes` cell: plain HTTPS with the pod's projected token, read per call, and the pod, Secret and ConfigMap shapes the cell writes and reads (ADR-0192). |
+| `kubeapi/kubeapitest` | TEST-ONLY: a stand-in API server holding pods, Secrets and ConfigMaps in memory, with a pod quota, owner-reference collection and watches a test drives. |
 | `sandbox` | The executor runtime: every agent seat's executor is its harness's own run in a box, launched detached, collected and resumed by the engine, its session kept between boxes; the in-box runners are `sandbox/executor`'s. |
 | `sandbox/homecache` | A node's cache of provisioned container box homes: a seat's setup run once per key, a new box's home copied from it, no credential ever kept. |
-| `sandbox/remotetest` | A reference box service: the remote box protocol served over any sandbox backend, so the remote backend is certified by the suites that certify a local box. |
+| `sandbox/kubetest` | TEST-ONLY: the box helpers of the pods `kubeapi/kubeapitest` holds, each a real `boxserve` helper over a suite's backend behind the certificate in its pod's Secret, so a suite drives the `kubernetes` cell end to end. |
+| `sandbox/remotetest` | A reference box service: the remote box protocol served over any sandbox backend (one box's routes are `boxserve`'s), so the remote backend is certified by the suites that certify a local box. |
 | `notehelper` | A `main` package built per box arch with the engine and written into a box: beside a harness with no hook or plugin, hands it the bridge's notes, caps a turn's model responses and reports skill loads, through an adapter (Codex app-server). |
 | `notehelper/helperbuild` | The one recipe that builds the note helper per box arch, for the release, the image, `make notehelper` and the tests (`WithHelpers`). |
 | `notehelper/helpersource` | The committed digest of the note helper's source, which the helper carries and the engine checks, so a helper from other source is refused. |
@@ -176,6 +180,7 @@
 |---|---|
 | `api` | REST, the sockets and the dashboard, served inside the engine's process over its own store, broker and coordination plane; every request is guarded, and each surface states its authority where it mounts. |
 | `api/webhooks` | Inbound vendor webhooks (GitHub, GitLab, Jira, Confluence, Slack, Datadog, Forge) and the OAuth landings, each verified before the delivery is recorded |
+| `redeliver` | Webhook catch-up: asks GitHub and GitLab to redeliver what failed while the edge was away, and the edge serving record behind the Slack advisory (ADR-0193) |
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
 | `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that imports nothing of the engine, so every sealing channel can use it. |
 | `signedask` | The one rule for a request one node asks another to carry out over the queue's ephemeral verbs, and its reply: sealed with the fleet's record seal, bound to an id and deadline, never replayable (ADR-0031) |
@@ -247,6 +252,7 @@
 | `named` | What a sentence the engine writes NAMES (a work item, a change, a commit, a page, a turn), carried beside its words as typed refs, each a kind, an id and the words that spell it, built by one builder so the two cannot drift. |
 | `words` | Says a set in a sentence (`Or`, `And`, `AndMore`, `Said`) instead of Go's bracketed slice, and gates the module against brackets, hand-joined lists and em dashes in person-facing text. |
 | `jsoncarry` | How a record round-trips through a build that only half understands it: a decode keeps the fields the struct has no home for and the next encode folds them back in; a carried field loses to a known one. A leaf over `encoding/json` and `reflect`. |
+| `jsonwhole` | The one rule a message that makes its reader act is read by: whole, or refused naming the first member its build does not declare, by its JSON pointer. A leaf over the standard library. |
 | `httprelay` | Carries one HTTP exchange from the node that received it to the process holding what answers it, over the broker's ephemeral request and reply, as signed, acknowledged frames. |
 | `plainjson` | JSON written for a reader who reads it as text: `Marshal` leaves `<`, `>` and `&` unescaped and ends where its value does, and `Unreadable` says a caller's undecodable JSON in field terms. A leaf over the standard library. |
 | `jsonscan` | Reads one JSON text a token at a time from an `io.Reader`, never holding a string, name or number whole, so session readers handle lines of any size. |
@@ -254,11 +260,12 @@
 | `toolname` | Declares once the engine's own tool names that a package must spell but cannot import from the tool's owner; a leaf, with a suite walking the module's string literals for copies. |
 | `toolname/toolnametest` | TEST-ONLY: the set of tool names `toolname`'s walk holds every string literal to, shared with the suites that hold a tool surface to it. |
 | `httpx` | The one outbound HTTP transport every client shares, the public-address guard for a URL a remote party named (ADR-0072), and the rate-limit rule a vendor client waits out a 429 by. |
-| `browser` | The Chromium floor (`MinChromiumMajor`), the Playwright release a box installs (`Outdated`), a box's ensure values, the browser server's name (`ServerName`), the wire a box's relay posts its screen on, and that no Go but the artifact render's client names a DevTools method. |
+| `browser` | The Chromium floor (`MinChromiumMajor`), the Playwright release a box installs (`Outdated`), a box's ensure values, the browser server's name (`ServerName`), the wire a box's relay speaks, and that no Go but the artifact render's client names a DevTools method. |
 | `browser/boxhelper` | The helper written into a seat's box to run its browser: ensure (`EnsureCommand`, `ParseEnsure`), installing the tree locked in `tree/` with the box's npm, a supervisor serving Chromium through Playwright MCP behind a fenced shim (`ShimArgs`), the Node and npm floors. |
 | `browser/boxhelper/boxhelpertest` | Test support: a seat's box as the engine writes it (`Start`), ensure run as the engine runs it, an MCP client over the shim (`MCPOver`), the probe, a stand-in registry (`Registry`), each Node with its npm and a Chromium (`Each`) and the suite's tree (`Tree`). |
 | `browser/boxhelper/live` | The box helper's live view of a seat's browser: its tabs, its screen while somebody watches, the check-in, and the relay, one per job, that carries them over `relay.sock` to the run's bridge. Decisions are in the package doc. |
 | `browser/chromiumtest` | Test support: the two pinned Chromiums a case drives (`Newest`, `Floor`, `Each`), how one is launched, and what its protocol describes (`Protocol`), never the machine's Chrome. |
+| `browser/control` | A person's control of a seat's browser on the node holding the seat: the lease followed through one class watch a node, and the hold each job's hub restates to its box until it ends. Decisions are in the package doc. |
 | `browser/holderask` | The one loop asking a seat's holder on the browser's signed channels, generic over the channel: the seat's lease read, the incarnation it names asked, only its bound reply believed, a move followed within one budget. Decisions are in the package doc. |
 | `browser/hostreach` | The launch's check that a browser seat's box is off its host's network: the box on the engine's own kernel (`EngineKernel`), and no route of it reaching a listener on the engine's loopback (`Check`), with the box's half (`reach.js`). |
 | `browser/screen` | A seat's browser screen across the fleet: the hub on the seat's holder bounding what a box's relay posts, and the follower streaming it to whoever watches. Decisions are in the package doc. |

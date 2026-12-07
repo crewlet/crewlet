@@ -25,6 +25,10 @@ type Browser interface {
 	// verb is answered as for a session with no browser.
 	Serving() bool
 
+	// ID is the screen's hub id, which every answer of a serving screen
+	// names ([browser.HubHeader]).
+	ID() string
+
 	// Frame, State and Checkin take one post of the relay's, its body read
 	// whole within its bound by read, which the screen calls only once it
 	// has charged the post: nil for one taken or dropped as stale, a
@@ -37,13 +41,17 @@ type Browser interface {
 
 	// Poll answers the relay's poll q: the answer as it stands, and nil where
 	// it is answered now, else a channel closed when it moves, which
-	// [Browser.Answer] then answers; browser.ErrScreenClosed once closed.
+	// [Browser.Answer] then answers; browser.ErrHoldUnread while the screen
+	// has not read who controls the browser, and browser.ErrScreenClosed once
+	// closed.
 	Poll(ctx context.Context, q browser.PollQuery) (browser.PollAnswer, <-chan struct{}, error)
 	Answer() (browser.PollAnswer, error)
 
-	// Close ends the screen with its opening: its held poll is answered and
-	// every later call answers browser.ErrScreenClosed.
-	Close()
+	// Close ends the screen with its opening, saying whether the opening's
+	// run is over for its box (runOver) rather than going on behind another
+	// opening: its held poll is answered and every later call answers
+	// browser.ErrScreenClosed.
+	Close(runOver bool)
 }
 
 // BrowserPattern is the browser routes' mux pattern, under the bridge's own
@@ -106,6 +114,10 @@ func (b *Bridge) serveBrowser(w http.ResponseWriter, r *http.Request, opened *bi
 		httpjson.Fail(w, http.StatusNotFound, httpjson.CodeNotFound)
 		return
 	}
+	// EVERY ANSWER OF A SERVING SCREEN NAMES ITS HUB, a refusal's as a 204's,
+	// so the relay posts what it holds again only to a hub that has not
+	// answered it (internal/browser's package doc).
+	w.Header().Set(browser.HubHeader, screen.ID())
 	switch verb := r.PathValue("verb"); {
 	case verb == verbFrame && r.Method == http.MethodPost:
 		postFrame(w, r, screen)
@@ -200,6 +212,8 @@ func answerScreen(w http.ResponseWriter, r *http.Request, err error, invalid htt
 // screen's close. As a notes poll is ([Bridge.pollNotes]), A POLL THIS NODE
 // CANNOT HOLD IS REFUSED, never answered as one that waited: once the bridge
 // shuts down, a 503 `draining`, and once the screen closed, a 503 to ask again.
+// So is one held while the screen had not read who controls the browser, at
+// debug: the box causes none, and the screen asks the store again itself.
 func (b *Bridge) pollBrowser(w http.ResponseWriter, r *http.Request, screen Browser) {
 	q, err := browser.ParsePollQuery(r.URL.Query())
 	if err != nil {
@@ -224,6 +238,12 @@ func (b *Bridge) pollBrowser(w http.ResponseWriter, r *http.Request, screen Brow
 			return
 		}
 		answer, err = screen.Answer()
+	}
+	if errors.Is(err, browser.ErrHoldUnread) {
+		log.DebugContext(r.Context(), "mcp_bridge_browser_hold_unread",
+			"detail", "the job's screen has not read who controls its browser; the relay asks again")
+		httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(askAgainRetry))
+		return
 	}
 	if err != nil {
 		answerScreen(w, r, err, httpjson.CodeInvalidQuery)

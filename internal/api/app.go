@@ -1524,6 +1524,10 @@ type Inbound struct {
 	Publisher queue.Publisher
 	Claims    coord.Claims
 
+	// Deliveries remembers the GitHub and GitLab deliveries the edge took
+	// for as long as either can redeliver one. See [webhooks.Options.Deliveries].
+	Deliveries webhooks.DeliveryMemory
+
 	// AppFlow finishes a GitHub App creation begun on the setup surface.
 	//
 	// Threaded from the caller rather than built here because it belongs to
@@ -1559,6 +1563,7 @@ func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OA
 		Secrets:    in.Secrets,
 		Publisher:  in.Publisher,
 		Claims:     in.Claims,
+		Deliveries: in.Deliveries,
 		Keys:       in.Keys,
 		CloudIDs:   in.CloudIDs,
 		AppFlow:    in.AppFlow,
@@ -1778,24 +1783,39 @@ func framePosture(h stream.Health) stream.FramePosture {
 }
 
 func (a *App) serveReady(w http.ResponseWriter, r *http.Request) {
-	body, status := a.readiness(r.Context())
-	// The estate term comes AFTER the ones readiness decided, being the
-	// narrowest: reporting it for a draining or unconfigured node would name a
-	// consequence over an actionable cause.
-	if status == http.StatusOK {
-		if ok, refusal := a.estateReady(r.Context()); !ok {
-			body.Ready = false
-			body.Reason = ReasonEstateBehind
-			status = http.StatusServiceUnavailable
-			// The refusal reaches the LOG, not the body: /ready is polled every
-			// few seconds, so its body stays a stable code for load balancers.
-			// DEBUG, because a node hydrating at boot would otherwise write a
-			// line per probe.
-			log.DebugContext(r.Context(), "ready_withheld_for_the_estate",
-				"node", a.nodeID, "refusal", refusal)
-		}
+	body, status, refusal := a.verdict(r.Context())
+	if body.Reason == ReasonEstateBehind {
+		// The refusal reaches the LOG, not the body: /ready is polled every
+		// few seconds, so its body stays a stable code for load balancers.
+		// DEBUG, because a node hydrating at boot would otherwise write a
+		// line per probe.
+		log.DebugContext(r.Context(), "ready_withheld_for_the_estate",
+			"node", a.nodeID, "refusal", refusal)
 	}
 	writeJSON(w, status, body)
+}
+
+// Ready is this node's own readiness verdict, the one /ready answers.
+func (a *App) Ready(ctx context.Context) bool {
+	body, _, _ := a.verdict(ctx)
+	return body.Ready
+}
+
+// verdict is [App.readiness] with the estate term after it, being the
+// narrowest: reporting it for a draining or unconfigured node would name a
+// consequence over an actionable cause. It answers the estate's refusal.
+func (a *App) verdict(ctx context.Context) (Readiness, int, string) {
+	body, status := a.readiness(ctx)
+	if status != http.StatusOK {
+		return body, status, ""
+	}
+	ok, refusal := a.estateReady(ctx)
+	if ok {
+		return body, status, ""
+	}
+	body.Ready = false
+	body.Reason = ReasonEstateBehind
+	return body, http.StatusServiceUnavailable, refusal
 }
 
 // estateReady reports whether this node can answer from the replicated estate,

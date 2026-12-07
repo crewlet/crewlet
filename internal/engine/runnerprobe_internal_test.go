@@ -24,13 +24,13 @@ func TestEveryCellIsAnsweredAndOnlyADeclaredCatalogueIsProbed(t *testing.T) {
 
 	// NONE, AND ONE WRITTEN EMPTY, which configures no box either.
 	for _, spec := range []*config.SandboxProvider{nil, {}} {
-		got := probeCells(t.Context(), spec, nil, now)
+		got := probeCells(t.Context(), spec, nil, nil, now)
 		for name, cell := range map[string]coord.RunnerCell{
-			"direct": got.Direct, "container": got.Container, "remote": got.Remote,
+			"direct": got.Direct, "container": got.Container, "remote": got.Remote, "kubernetes": got.Kubernetes,
 		} {
 			block := "providers.sandbox.local"
-			if name == "remote" {
-				block = "providers.sandbox.remote"
+			if name == "remote" || name == "kubernetes" {
+				block = "providers.sandbox." + name
 			}
 			if cell.State != coord.RunnerUnconfigured || !cell.CheckedAt.Equal(now) ||
 				!strings.Contains(cell.Fix, block) {
@@ -41,7 +41,7 @@ func TestEveryCellIsAnsweredAndOnlyADeclaredCatalogueIsProbed(t *testing.T) {
 	}
 
 	declared := &config.SandboxProvider{Local: &config.LocalSandbox{StateDir: t.TempDir()}}
-	got := probeCells(t.Context(), declared, nil, now)
+	got := probeCells(t.Context(), declared, nil, nil, now)
 	if got.Direct.State != coord.RunnerReady {
 		t.Errorf("direct with a writable state dir = %+v, want ready", got.Direct)
 	}
@@ -54,10 +54,14 @@ func TestEveryCellIsAnsweredAndOnlyADeclaredCatalogueIsProbed(t *testing.T) {
 	if got.Remote.State != coord.RunnerUnconfigured || !strings.Contains(got.Remote.Fix, "providers.sandbox.remote") {
 		t.Errorf("remote beside a local block alone = %+v, want unconfigured, naming its block", got.Remote)
 	}
+	if got.Kubernetes.State != coord.RunnerUnconfigured ||
+		!strings.Contains(got.Kubernetes.Fix, "providers.sandbox.kubernetes") {
+		t.Errorf("kubernetes beside a local block alone = %+v, want unconfigured, naming its block", got.Kubernetes)
+	}
 
-	fake := probeCells(t.Context(), &config.SandboxProvider{Fake: true}, nil, now)
+	fake := probeCells(t.Context(), &config.SandboxProvider{Fake: true}, nil, nil, now)
 	if fake.Direct.State != coord.RunnerReady || fake.Container.State != coord.RunnerReady ||
-		fake.Remote.State != coord.RunnerReady {
+		fake.Remote.State != coord.RunnerReady || fake.Kubernetes.State != coord.RunnerReady {
 		t.Errorf("the fake catalogue = %+v, want every cell ready", fake)
 	}
 }

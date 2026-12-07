@@ -42,6 +42,8 @@ func whereBox(b Box) string {
 		where, memory = "a container on the engine host", ", held to"
 	case CellRemote:
 		where, memory = "a box on the company's box service, on another machine", ", held to"
+	case CellKubernetes:
+		where, memory = "a pod the engine started in its cluster, on another machine", ", held to"
 	}
 	if b.MemoryBytes > 0 {
 		where += memory + " " + memoryWords(b.MemoryBytes) + " of memory"

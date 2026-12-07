@@ -14,9 +14,10 @@
 // browser: the opening's end closes it, whichever end it is, and a job opened
 // again (a relaunch, a recovery, its seat moved to another node) gets a hub of
 // its own. Nothing survives a hub. A new one starts empty under an id of its
-// own, which its poll's answer names, and a relay that sees the id change
-// sends again what it holds, so nothing a hub keeps is written anywhere or
-// needs anybody else to agree on it.
+// own, which every answer it gives its relay while it serves names, and a
+// relay that sees the id change sends again what it holds that the hub has
+// not answered, so nothing a hub keeps is written anywhere or needs anybody
+// else to agree on it.
 //
 // A hub built for a launch WAITS until the job's ensure answers ready at or
 // above internal/browser's floor ([Hub.Serve]), and the bridge answers every
@@ -31,17 +32,18 @@
 // relay. So a hub charges every post to its limits before it reads a byte of
 // it, reads it into internal/browser's closed values, refuses it whole past
 // any bound, never decodes a frame past its header, and decides nothing from
-// what the box says: a frame or a state changes only what the hub would show,
-// and a check-in only what it would report. What it keeps is bounded by the
-// wire's own bounds, one of each, and a refusal it logs names the verb and
-// why, never the box's words.
+// what the box says: a frame or a state changes only what the hub would show
+// or hands its job's control, and a check-in only what it would report. What
+// it keeps is bounded by the wire's own bounds, one of each, and a refusal it
+// logs names the verb and why, never the box's words.
 //
 // # The newest only
 //
 // A hub keeps the newest frame, the newest state and the newest check-in, and
 // nothing older: a person is shown the browser as it is, and a relay that
-// meets a new hub restates its newest. A frame is kept only while somebody
-// watches ([Hub.Watch]), since nothing else would read it.
+// meets a new hub restates its newest unless that hub answered it, taking it
+// or refusing it for good. A frame is kept only while somebody watches
+// ([Hub.Watch]), since nothing else would read it.
 //
 // The box numbers its frames (seq) and its states (rev) under its
 // supervisor's boot, 16 random hex digits, so two boots have no order: read
@@ -69,13 +71,14 @@
 // rather than a least gap between frames, since frames bunch in transit and a
 // gap would drop the newer of two. Its states and check-ins are held to
 // internal/browser's ReportRate, ten a second, each with a burst of four, so a
-// relay that meets a new hub restates both and retries each. A node's are two
-// hundred a second with a burst of forty, each verb: ten times a job's frames,
-// which the browser jobs one node's memory holds (a box's browser alone peaks
-// near 600 MiB) never reach watched at two frames a second, or a person
-// controlling twenty, while every box on the node together posts at most
-// 100 MiB of frames a second into its hubs. How many browser jobs a node holds
-// at once is production's to say; past this bound a relay waits out its 429.
+// relay that meets a hub lacking both restates them and retries each. A
+// node's are two hundred a second with a burst of forty, each verb: ten times
+// a job's frames, which the browser jobs one node's memory holds (a box's
+// browser alone peaks near 600 MiB) never reach watched at two frames a
+// second, or a person controlling twenty, while every box on the node together
+// posts at most 100 MiB of frames a second into its hubs. How many browser
+// jobs a node holds at once is production's to say; past this bound a relay
+// waits out its 429.
 //
 // # The held poll and the watch
 //
@@ -87,6 +90,11 @@
 // more than one goroutine and relay stream on two nodes. The level rises with
 // every change of whether anybody watches, so an answer lost on its way to
 // the box is made good by the next poll, which names the level it last read.
+// A person's hold on the browser is its job's control's
+// (internal/browser/control), which the hub asks what each answer carries of
+// it: a hub given one answers no poll until it has read the lease, and its
+// level rises too whenever the control says the hold moved. Its close tells
+// the control whether the run is over.
 //
 // Whether anybody watches is a lease a viewer's node renews ([Hub.Watch]),
 // naming the people watching from it: each lives [WatchLapse] past its
