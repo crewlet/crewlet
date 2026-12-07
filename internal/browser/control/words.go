@@ -14,8 +14,8 @@ import (
 // holder, their seat's handle, has held its browser since since: who, from
 // when, and that its run goes on. b is the job's session fence.
 func refusalWords(b provenance.Boundary, holder string, since time.Time) string {
-	return fmt.Sprintf("%s has had your browser since %s UTC. Do other work until they hand it back. "+
-		"Never end your run because a person has your browser.", holderName(b, holder), clockOf(since))
+	return fmt.Sprintf("%s has had your browser since %s UTC. ", holderName(b, holder), clockOf(since)) +
+		browser.OtherWorkWords + " " + browser.GoOnWords
 }
 
 // cutWords is what the model is told of a browser call it made before holder

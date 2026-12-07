@@ -677,6 +677,16 @@ const (
 	ClosingWords = SnapshotWords + " " + NotRunWords
 )
 
+// The words that close every refusal of a call while a person holds the
+// browser, which the brief a run with a browser is given repeats, so what it
+// is promised is what it is told: true of every hold, however it ends.
+const (
+	// OtherWorkWords tells the model what to do while a person holds it.
+	OtherWorkWords = "Do other work until they hand it back."
+	// GoOnWords tells it a person's control never ends its run.
+	GoOnWords = "Never end your run because a person has your browser."
+)
+
 // The words a box tells the model the tabs in that were opened and closed
 // while the holds it tells of lived, after the ends' own: a line of
 // TabsWords, then a line a tab, OpenedWords or ClosedWords and the tab's

@@ -157,6 +157,20 @@ func TestTheWordsOfEveryEndSayWhoHadTheBrowserWhenAndHowItEnded(t *testing.T) {
 	}
 }
 
+// THE REFUSAL CLOSES WITH THE WORDS THE BRIEF PROMISES: every call refused
+// while a person holds the browser ends with browser.OtherWorkWords then
+// browser.GoOnWords, which a run with a browser is told in its brief, so
+// what it was promised is what it reads.
+//
+// Mutation: write the refusal's last sentence as a literal of other words.
+func TestTheRefusalClosesWithTheWordsTheBriefPromises(t *testing.T) {
+	t.Parallel()
+	refusal := refusalWords(provenance.NewBoundary(), "jane", time.Date(2026, 12, 3, 9, 30, 0, 0, time.UTC))
+	if want := "UTC. " + browser.OtherWorkWords + " " + browser.GoOnWords; !strings.HasSuffix(refusal, want) {
+		t.Errorf("the refusal %q does not close with %q", refusal, want)
+	}
+}
+
 // A STOPPED CALL'S WORDS NAME THE BOUND THE BOX STOPS IT AT: the cut says how
 // long the call had run past the take, browser.ArmLimit said as the fixed
 // deadline it is (statelog.Spoken, to the nearest unit), and then the refusal
