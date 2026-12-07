@@ -91,6 +91,7 @@ const (
 	FeatureOperateStopBoxes    OperateFeature = "operate.stop_boxes"
 	FeatureOperateLimits       OperateFeature = "operate.limits"
 	FeatureOperateUsageTotals  OperateFeature = "operate.usage_totals"
+	FeatureOperateNotices      OperateFeature = "operate.notices"
 )
 
 // operateFeatures is every feature this build serves, in the order the
@@ -99,7 +100,7 @@ var operateFeatures = []OperateFeature{
 	FeatureOperateHealth, FeatureOperateRevision, FeatureOperateFleet,
 	FeatureOperateIntegrations, FeatureOperateUsage, FeatureOperateMembers,
 	FeatureOperateSchedule, FeatureOperateBackup, FeatureOperateDrain,
-	FeatureOperateStopBoxes, FeatureOperateLimits, FeatureOperateUsageTotals,
+	FeatureOperateStopBoxes, FeatureOperateLimits, FeatureOperateUsageTotals, FeatureOperateNotices,
 }
 
 // CapabilitiesSchema is the capabilities document's own version. Fields are
@@ -544,15 +545,22 @@ func (a *App) auditOperateRecord(r *http.Request, rec types.OperatorActed) {
 // and writes them: each limit, null where none is set, and the version a
 // write states it read.
 type OperateLimits struct {
-	MaxPeople     *int       `json:"max_people"`
-	MaxAgentSeats *int       `json:"max_agent_seats"`
-	Version       uint64     `json:"version"`
-	SetAt         *time.Time `json:"set_at,omitempty"`
+	MaxPeople     *int                   `json:"max_people"`
+	MaxAgentSeats *int                   `json:"max_agent_seats"`
+	Notices       []coord.OperatorNotice `json:"notices"`
+	Version       uint64                 `json:"version"`
+	SetAt         *time.Time             `json:"set_at,omitempty"`
 }
 
-// operateLimitsOf is a record as the surface answers it.
+// operateLimitsOf is a record as the surface answers it: every notice it
+// holds, closed ones included, since only the writer removes them.
 func operateLimitsOf(l coord.OperatorLimits) OperateLimits {
-	out := OperateLimits{MaxPeople: l.MaxPeople, MaxAgentSeats: l.MaxAgentSeats, Version: l.Version}
+	notices := l.Notices
+	if notices == nil {
+		notices = []coord.OperatorNotice{}
+	}
+	out := OperateLimits{MaxPeople: l.MaxPeople, MaxAgentSeats: l.MaxAgentSeats, Notices: notices,
+		Version: l.Version}
 	if !l.SetAt.IsZero() {
 		at := l.SetAt.UTC()
 		out.SetAt = &at
@@ -569,8 +577,9 @@ func (a *App) serveOperateLimits(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, operateLimitsOf(held))
 }
 
-// maxOperateLimitsBody bounds a limits write: two numbers and a version.
-const maxOperateLimitsBody = 1 << 10
+// maxOperateLimitsBody bounds a limits write: two numbers, a version and
+// every notice at its widest, each escaped byte as a client may spell it.
+const maxOperateLimitsBody = 32 << 10
 
 // serveOperateSetLimits replaces the limits, at the version the caller read
 // (0 before any is set): a write that lost its race to another is refused
@@ -581,28 +590,38 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 		httpjson.Refuse(w, err)
 		return
 	}
+	// NOTICES LEFT OUT ARE KEPT, so a caller written before they existed
+	// rewrites the limits without clearing them; `[]` or null clears them.
 	var asked struct {
-		MaxPeople     *int   `json:"max_people"`
-		MaxAgentSeats *int   `json:"max_agent_seats"`
-		Version       uint64 `json:"version"`
+		MaxPeople     *int                    `json:"max_people"`
+		MaxAgentSeats *int                    `json:"max_agent_seats"`
+		Notices       *[]coord.OperatorNotice `json:"notices"`
+		Version       uint64                  `json:"version"`
 	}
 	if err = httpjson.DecodeStrict(raw, &asked); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid,
 			map[string]string{"detail": err.Error()})
 		return
 	}
-	next := coord.OperatorLimits{MaxPeople: asked.MaxPeople, MaxAgentSeats: asked.MaxAgentSeats,
-		SetAt: a.now().UTC(), Version: asked.Version}
-	if err = next.Validate(); err != nil {
-		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid,
-			map[string]string{"detail": err.Error()})
-		return
-	}
-	// THE LIMITS AS THEY STOOD, for the audit's before; a write at another
-	// version is refused below by the store whatever this read saw.
+	// THE LIMITS AS THEY STOOD, for the audit's before and the notices a
+	// write leaves out; a write at another version is refused below by the
+	// store whatever this read saw.
 	before, _, err := a.operate.Limits.OperatorLimits(r.Context())
 	if err != nil {
 		writeQueryError(w, r, "operate limits", queries.ClassifyFailure(err))
+		return
+	}
+	next := coord.OperatorLimits{MaxPeople: asked.MaxPeople, MaxAgentSeats: asked.MaxAgentSeats,
+		Notices: before.Notices, SetAt: a.now().UTC(), Version: asked.Version}
+	if asked.Notices != nil || noticesNull(raw) {
+		next.Notices = nil
+		if asked.Notices != nil && len(*asked.Notices) > 0 {
+			next.Notices = *asked.Notices
+		}
+	}
+	if err = next.Validate(); err != nil {
+		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid,
+			map[string]string{"detail": err.Error()})
 		return
 	}
 	stored, ok, err := a.operate.Limits.SetOperatorLimits(r.Context(), next)
@@ -623,13 +642,32 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 	log.Info("operate_limits_set", "remote", a.guard.Client(r), "version", stored.Version,
 		"max_people", limitWords(stored.MaxPeople), "max_agent_seats", limitWords(stored.MaxAgentSeats),
 		"was_max_people", limitWords(before.MaxPeople),
-		"was_max_agent_seats", limitWords(before.MaxAgentSeats))
+		"was_max_agent_seats", limitWords(before.MaxAgentSeats),
+		"notices", len(stored.Notices), "was_notices", len(before.Notices))
 	a.auditOperateRecord(r, types.OperatorActed{Tool: "set_limits", Outcome: types.AuditApplied,
-		Limits: &types.LimitsChange{
-			Before: types.OperatorLimitsSet{MaxPeople: before.MaxPeople, MaxAgentSeats: before.MaxAgentSeats},
-			After:  types.OperatorLimitsSet{MaxPeople: stored.MaxPeople, MaxAgentSeats: stored.MaxAgentSeats},
-		}})
+		Limits: &types.LimitsChange{Before: limitsSet(before), After: limitsSet(stored)}})
 	writeJSON(w, http.StatusOK, operateLimitsOf(stored))
+}
+
+// noticesNull reports a limits write that names `notices` as null, which
+// clears them where leaving the member out keeps them.
+func noticesNull(raw []byte) bool {
+	var members map[string]json.RawMessage
+	if json.Unmarshal(raw, &members) != nil {
+		return false
+	}
+	value, named := members["notices"]
+	return named && string(value) == "null"
+}
+
+// limitsSet is the limits as the audit records them: each notice by its id
+// alone, since its words are the writer's to keep.
+func limitsSet(l coord.OperatorLimits) types.OperatorLimitsSet {
+	out := types.OperatorLimitsSet{MaxPeople: l.MaxPeople, MaxAgentSeats: l.MaxAgentSeats}
+	for _, n := range l.Notices {
+		out.Notices = append(out.Notices, n.ID)
+	}
+	return out
 }
 
 // limitWords is a limit as a log line says it: its number, or none.

@@ -126,6 +126,8 @@ type LimitsChange struct {
 type OperatorLimitsSet struct {
 	MaxPeople     *int `json:"max_people"`
 	MaxAgentSeats *int `json:"max_agent_seats"`
+	// Notices is the id of each notice the record held.
+	Notices []string `json:"notices,omitempty"`
 }
 
 // AssistantRef is what a write the Dashboard Assistant carried out was carried
