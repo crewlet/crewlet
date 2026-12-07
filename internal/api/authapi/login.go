@@ -149,7 +149,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	// internal/iam/credential owns the cost; this is the branch that spends
 	// it.
 	if held.ID == "" {
-		if s.decoy(w, r, adm, in.Password) {
+		if s.decoy(w, r, in.Password) {
 			s.refuseSignIn(w, r, adm, attempt, "no such "+method)
 		}
 		return
@@ -159,7 +159,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		// suspension measurable: an attacker with a known-good password
 		// would learn from the timing alone which accounts had been
 		// turned off, which is the roster again in a different shape.
-		if s.decoy(w, r, adm, in.Password) {
+		if s.decoy(w, r, in.Password) {
 			s.refuseSignIn(w, r, adm, attempt, "stage "+string(held.Stage))
 		}
 		return
@@ -170,7 +170,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		// A PERSON WITH NO PASSWORD — one who never set one, or whose
 		// password was revoked. The decoy again, for the same reason the
 		// stage arm pays it.
-		if s.decoy(w, r, adm, in.Password) {
+		if s.decoy(w, r, in.Password) {
 			s.refuseSignIn(w, r, adm, attempt, "no password credential")
 		}
 		return
@@ -178,7 +178,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	proved, stale, err := s.hasher.Verify(r.Context(), verifier.Verifier,
 		in.Password)
 	if err != nil {
-		abandoned(w, r, adm.source, err)
+		abandoned(w, r, err)
 		return
 	}
 	if !proved {
@@ -688,7 +688,7 @@ func (s *Service) proveSecondFactor(w http.ResponseWriter, r *http.Request,
 		httpjson.Throttled(w, credential.RetryAfter(err))
 		return factorUse{}, false
 	case err != nil:
-		abandoned(w, r, adm.source, err)
+		abandoned(w, r, err)
 		return factorUse{}, false
 	}
 	defer curve.Release()

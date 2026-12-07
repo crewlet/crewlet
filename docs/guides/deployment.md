@@ -2287,6 +2287,12 @@ A value the build does not recognise is treated differently in the two places, o
 
 `console` adapts to its sink. Colour appears only on a live terminal; a redirected stream is read *later*, so its lines carry the full date where a terminal's carry the wall-clock time alone. `CREWLET_LOG_COLOR=always|never` overrides the detection (for a CI viewer that renders ANSI without being a terminal), and `NO_COLOR` suppresses it. A **log file is never a terminal**: a `console`-format file is never coloured and always carries the full date, whatever `CREWLET_LOG_COLOR` says.
 
+#### What a line at info carries
+
+A line at `info`, `warn` or `error` carries **no company content**: no message, page or file, prompt, model or tool output, secret or token. It says what happened and how much (an id, a count, a size in `_bytes`), so a node shipping `info` to a collector it does not run hands that collector no company's words. Where the words help a person diagnose their own node, they are logged at `debug` alone. A test in the engine's own suite holds every line of the source to this. Credential shapes are also stripped from every line at every level.
+
+Every request a listener serves has an id. The engine answers it in `X-Request-Id`: the caller's or a proxy's where it is one token of at most 128 letters, digits or `._~:+/=-`, else a minted UUID. The lines logged while serving the request carry that id as `request_id`. A line that names the client names it as `remote`: its address, resolved through `api.trusted_proxies`, with no port. The two names are the same on every listener, so a collector can join a request's lines and mask its client's address the same way everywhere.
+
 #### The log file
 
 `logging.file.path` adds a durable copy of the log. It is a **second destination, not a redirect**: stderr keeps every line. Stderr is the only sink that exists before the document naming the file has been read, it is what a container platform captures, and it is where a boot failure and the [watchdog's exit

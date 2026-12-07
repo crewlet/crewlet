@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/version"
@@ -250,13 +251,13 @@ func (a *App) mountOperate(mux httpjson.Router, grant config.Operate, sources Op
 		// the grant learns nothing of which operate routes exist.
 		client := a.guard.Client(r)
 		if !grant.Allows(client) {
-			log.Warn("operate_refused_source", "route", r.URL.Path, "remote", client)
+			log.WarnContext(r.Context(), "operate_refused_source", "route", r.URL.Path, logging.Remote(auth.ClientOf(r)))
 			httpjson.NoRoute(w, r)
 			return
 		}
 		presented := a.guard.Credential(r)
 		if !grant.Admits(presented) {
-			a.refuseOperate(w, r, presented, client)
+			a.refuseOperate(w, r, presented)
 			return
 		}
 		routes.ServeHTTP(w, r)
@@ -267,14 +268,14 @@ func (a *App) mountOperate(mux httpjson.Router, grant config.Operate, sources Op
 // refuseOperate answers a request the grant did not admit, 401. A refused
 // credential is a failed attempt, counted by source as the guard counts one;
 // nothing presented is a caller that has not tried, and only logged.
-func (a *App) refuseOperate(w http.ResponseWriter, r *http.Request, presented, client string) {
+func (a *App) refuseOperate(w http.ResponseWriter, r *http.Request, presented string) {
 	if presented == "" {
-		log.Debug("operate_refused", "route", r.URL.Path, "method", r.Method,
-			"remote", client, "reason", "no credential")
+		log.DebugContext(r.Context(), "operate_refused", "route", r.URL.Path, "method", r.Method,
+			logging.Remote(auth.ClientOf(r)), "reason", "no credential")
 	} else {
 		a.guard.CountFailed(r)
-		log.Warn("operate_refused", "route", r.URL.Path, "method", r.Method,
-			"remote", client, "reason", "credential refused")
+		log.WarnContext(r.Context(), "operate_refused", "route", r.URL.Path, "method", r.Method,
+			logging.Remote(auth.ClientOf(r)), "reason", "credential refused")
 	}
 	httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
 }
@@ -454,8 +455,8 @@ const operateBackupLayout = "20060102T150405.000000000Z"
 func (a *App) serveOperateBackup(w http.ResponseWriter, r *http.Request) {
 	held, err := operateBackups(a.operateStaging)
 	if err != nil {
-		log.Warn("api_backup_failed", "by", operateActor.Name, "dir", a.operateStaging,
-			"remote", a.guard.Client(r), "error", err)
+		log.WarnContext(r.Context(), "api_backup_failed", "by", operateActor.Name, "dir", a.operateStaging,
+			logging.Remote(auth.ClientOf(r)), "error", err)
 		httpjson.FailWith(w, unnamedDestination.status, unnamedDestination.code,
 			map[string]string{"hint": unnamedDestination.hint})
 		return
@@ -499,8 +500,7 @@ type OperateDrain struct {
 // finishes the turns running here and hands the seats back, and /ready and
 // GET /operate/v1/health say how far it has got. One way, as SIGTERM's is.
 func (a *App) serveOperateDrain(w http.ResponseWriter, r *http.Request) {
-	client := a.guard.Client(r)
-	log.Info("operate_drain_asked", "by", operateActor.Name, "remote", client,
+	log.InfoContext(r.Context(), "operate_drain_asked", "by", operateActor.Name, logging.Remote(auth.ClientOf(r)),
 		"draining", a.runtime.ShuttingDown())
 	a.operateDrain.begin(a.operate.Node)
 	a.auditOperate(r, "drain", types.AuditApplied, 0)
@@ -518,7 +518,7 @@ func (a *App) serveOperateStopBoxes(w http.ResponseWriter, r *http.Request) {
 	if len(stopped.Failed) > 0 {
 		outcome = types.AuditFailed
 	}
-	log.Info("operate_boxes_stopped", "remote", a.guard.Client(r),
+	log.InfoContext(r.Context(), "operate_boxes_stopped", logging.Remote(auth.ClientOf(r)),
 		"seats", len(stopped.Seats), "failed", len(stopped.Failed))
 	a.auditOperate(r, "stop_boxes", outcome, len(stopped.Seats))
 	writeJSON(w, http.StatusOK, map[string]any{"seats": stopped.Seats, "failed": stopped.Failed})
@@ -620,7 +620,7 @@ func (a *App) serveOperateSetLimits(w http.ResponseWriter, r *http.Request) {
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeStaleVersion, detail)
 		return
 	}
-	log.Info("operate_limits_set", "remote", a.guard.Client(r), "version", stored.Version,
+	log.InfoContext(r.Context(), "operate_limits_set", logging.Remote(auth.ClientOf(r)), "version", stored.Version,
 		"max_people", limitWords(stored.MaxPeople), "max_agent_seats", limitWords(stored.MaxAgentSeats),
 		"was_max_people", limitWords(before.MaxPeople),
 		"was_max_agent_seats", limitWords(before.MaxAgentSeats))

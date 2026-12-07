@@ -80,7 +80,7 @@ Every round of the report's 1:1 is a normal turn, so the post-turn
 [`PersistDecider`](agent-learning.md#1-persistdecider-post-turn-personal-memory) runs on each, seeing who spoke and what they said (inbound message and sender are in its prompt). Residue lands on its own:
 
 - **Facts** ("my manager wants EOD updates") are written to the report's private `agent_diary` as `LONG` / `SHORT`.
-- **Standing directives** ("always get review before merging") are classified `DOC` and deliberately **not** memorised: the decider writes nothing and logs the rule as `persist_decider_doc_observed`, with the model's hint for where it belongs. A standing rule reaches the team when somebody puts it in the **team docs** (Confluence), which every member picks up via the
+- **Standing directives** ("always get review before merging") are classified `DOC` and deliberately **not** memorised: the decider writes nothing and logs `persist_decider_doc_observed` with the model's hint for where it belongs; the rule's own words are logged at `debug` alone (`persist_decider_doc_text`), as every line carrying company content is. A standing rule reaches the team when somebody puts it in the **team docs** (Confluence), which every member picks up via the
   [`## Relevant knowledge`](agent-learning.md#relevant-knowledge-prefetch) prefetch; the bundled `skill:observed_directives` tool skill tells agents to share a team-relevant directive on their broadcast surface. Memory holds declarative facts, not instructions (the PersistDecider writing-style rule).
 
 The conversation stays private and ephemeral: the channel is a row saying who spoke to whom and that it is closed, never a browsable transcript. What persists is its *outcomes*: diary facts, Jira action items, Confluence policy.

@@ -55,7 +55,7 @@ func (a *App) serveMigrateObjects(w http.ResponseWriter, r *http.Request) {
 		engine.ObjectMigration{Target: target, Final: final})
 	switch {
 	case errors.Is(err, engine.ErrMigrationRefused):
-		log.Warn("api_objects_migration_refused", "by", by.Name, "operator", by.OperatorID,
+		log.WarnContext(r.Context(), "api_objects_migration_refused", "by", by.Name, "operator", by.OperatorID,
 			"target", target, "final", final, "error", err)
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeMigrationRefused, httpjson.Detail{
 			"detail": err.Error(), "report": report,
@@ -65,7 +65,7 @@ func (a *App) serveMigrateObjects(w http.ResponseWriter, r *http.Request) {
 		// THE STORES' OWN WORDS GO TO THE LOG, for the backup's reason:
 		// they name objects and the files that hold them. The body says
 		// what was copied before the pass stopped.
-		log.Warn("api_objects_migration_failed", "by", by.Name, "operator", by.OperatorID,
+		log.WarnContext(r.Context(), "api_objects_migration_failed", "by", by.Name, "operator", by.OperatorID,
 			"target", target, "final", final, "error", err)
 		httpjson.UnavailableWith(w, httpjson.CodeMigrationFailed,
 			httpjson.RetrySeconds(statelog.ElectionRetryHint), httpjson.Detail{
@@ -75,7 +75,7 @@ func (a *App) serveMigrateObjects(w http.ResponseWriter, r *http.Request) {
 			})
 		return
 	}
-	log.Info("objects_migration", "by", by.Name, "operator", by.OperatorID, "target", target,
+	log.InfoContext(r.Context(), "objects_migration", "by", by.Name, "operator", by.OperatorID, "target", target,
 		"final", final, "from", report.From, "to", report.To, "moved", report.Moved,
 		"copied", report.Pass.Copied, "present", report.Pass.Present)
 	writeJSON(w, http.StatusOK, report)

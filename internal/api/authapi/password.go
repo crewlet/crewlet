@@ -127,21 +127,21 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 				"again."})
 	}
 	if held.ID != principal.ID.String() || !stageAdmits(held.Stage) {
-		if s.decoy(w, r, adm, in.CurrentPassword) {
+		if s.decoy(w, r, in.CurrentPassword) {
 			refuse("password change: subject not active")
 		}
 		return
 	}
 	current, found := firstCredential(held.Credentials, iamdomain.MethodPassword)
 	if !found {
-		if s.decoy(w, r, adm, in.CurrentPassword) {
+		if s.decoy(w, r, in.CurrentPassword) {
 			refuse("password change: no password credential")
 		}
 		return
 	}
 	proved, _, err := s.hasher.Verify(r.Context(), current.Verifier, in.CurrentPassword)
 	if err != nil {
-		abandoned(w, r, adm.source, err)
+		abandoned(w, r, err)
 		return
 	}
 	if !proved {
@@ -176,7 +176,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	adm.ticket.Succeed()
-	fresh, hashed := s.hash(w, r, adm, in.NewPassword, "password")
+	fresh, hashed := s.hash(w, r, in.NewPassword, "password")
 	if !hashed {
 		return
 	}
