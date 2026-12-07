@@ -1,6 +1,7 @@
 package artifactupload_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -671,3 +672,31 @@ func TestASecondRunOfOnePublishWaitsForTheFirst(t *testing.T) {
 		t.Fatalf("the run after the lease lapsed was refused: %v", err)
 	}
 }
+
+// AN INTENT PAST THE STORAGE LIMIT IS REFUSED BEFORE ANY KEY IS MINTED, as a
+// full store, presigned or not: a presigned put's bytes never pass the
+// store's own check, so the intent is the only place left to hold them.
+//
+// Mutation: drop the intent's check, and the presigned intent is answered
+// with an address the client fills past the limit.
+func TestAnIntentPastTheStorageLimitIsRefusedAsAFullStore(t *testing.T) {
+	t.Parallel()
+	for _, presign := range []bool{false, true} {
+		h := newHarness(t, options{presign: presign})
+		h.objects.LimitRoom(&limitedRoom{left: 3})
+		_, err := h.svc.Intend(t.Context(), h.person("ada", ""), artifacts.ID{},
+			declare(map[string]string{"index.html": page}))
+		if !errors.Is(err, objstore.ErrStorageLimit) || !errors.Is(err, objstore.ErrFull) {
+			t.Errorf("presign=%v: an intent past the limit answered %v, want a full store", presign, err)
+		}
+		if held := h.held(); held != 0 {
+			t.Errorf("presign=%v: a refused intent left %d bytes reserved", presign, held)
+		}
+	}
+}
+
+// limitedRoom is a storage limit with left bytes under it.
+type limitedRoom struct{ left int64 }
+
+func (r *limitedRoom) Left(context.Context) (int64, bool, error) { return r.left, true, nil }
+func (*limitedRoom) Took(int64)                                  {}

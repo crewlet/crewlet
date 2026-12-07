@@ -646,3 +646,43 @@ func TestARetiredTableIsSweptAndOutlivesItsLongestRead(t *testing.T) {
 			r.grace, longest, twoClocks, r.grace-longest-twoClocks)
 	}
 }
+
+// THE STORAGE COUNT RUNS ON THE SCHEMA A NODE RUNS: each domain's required
+// tables, counted together as the count reads them (collect's StoredBytes),
+// answer a number on the freshly migrated estate, and none of a retired or
+// derived table is counted, since the company is not owed those objects.
+//
+// Mutation: name a size column a table lacks, or count a retired table, and
+// this names it.
+func TestTheStorageCountRunsOnTheReplicatedSchema(t *testing.T) {
+	t.Parallel()
+	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
+	t.Cleanup(func() { _ = db.Close() })
+	byDomain := map[string][]objstore.ReferenceTable{}
+	for _, ref := range references.All {
+		if ref.Standing == objstore.Required {
+			byDomain[ref.Domain] = append(byDomain[ref.Domain], ref)
+		}
+	}
+	if len(byDomain) < 3 {
+		t.Fatalf("premise: %d domains hold required tables", len(byDomain))
+	}
+	for domain, tables := range byDomain {
+		query, err := objstore.StoredBytes(tables)
+		if err != nil {
+			t.Fatalf("%s: %v", domain, err)
+		}
+		for _, ref := range references.All {
+			if ref.Standing != objstore.Required && strings.Contains(query, " FROM "+ref.Table+" ") {
+				t.Errorf("%s's count reads %s, whose objects the company is not owed", domain, ref.Table)
+			}
+		}
+		var n int64
+		err = storetest.ReplicatedDB(t, db.Replicated()).Read(t.Context(), func(tx *sql.Tx) error {
+			return tx.QueryRowContext(t.Context(), query).Scan(&n)
+		})
+		if err != nil || n != 0 {
+			t.Errorf("%s's count on an empty estate = %d, %v; want 0", domain, n, err)
+		}
+	}
+}

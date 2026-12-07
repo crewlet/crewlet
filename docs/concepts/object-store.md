@@ -225,6 +225,17 @@ An artifact's files reach the store in three steps, and the first moves no bytes
 
 So unnamed bytes never exceed the reservation budget, and a row's SHA-256 is always the digest of the stored bytes, established by the engine however they travelled. The decision is [ADR-0036](https://github.com/crewlet/crewlet/blob/main/adr/0036-bytes-are-reserved-before-they-move.md).
 
+### The company's storage limit
+
+Whatever runs the engine may hold the company's files to one byte limit, `max_storage_bytes` on the [operate limits record](../guides/operate.md#limits). It covers every object a required reference names, each counted once: project files, artifacts and their assets, the brand, Ask Crewlet's files, Gitlet's packs and check logs, and the sealed executor sessions. With `storage_counts_backups` it also covers each node's newest backup, as the node that took it measured it. **It is held at write time, in the engine**, because a store need not hold a quota of its own (an S3-compatible bucket may have none).
+
+- **What is used is counted from the engine's own records, never by listing the store.** One data node at a time (the `storage-count` fleet duty) counts the bytes the rows name every minute and records the count in the coordination store. Every node adds the bytes it has stored since that count read the rows.
+- **Every put is checked before a byte moves.** A put once the limit is reached, or one that would pass it, is refused the way a full store is refused (`objstore.ErrFull`, over REST `503` with no `Retry-After`, in a person's words "There's no room left for the company's files"). Nothing is stored, and the refusal names who makes the room. An artifact intent is checked for its whole upload before any key is minted, since a presigned put never passes through the engine.
+- **A lowered limit deletes nothing.** A company already past it keeps every file and is refused every new one until files are deleted or the limit is raised. A deletion frees its bytes at the next count after its row is gone.
+- **The limit can be passed by what other nodes store between two counts**, never more. A node that cannot read the limit or the count refuses the put as unanswered and stores nothing. A backup is never refused by the limit, since it is the copy a restore needs; its bytes count only where the record says so.
+
+The decision is [ADR-0199](https://github.com/crewlet/crewlet/blob/main/adr/0199-a-companys-files-are-held-to-one-byte-limit-at-write-time.md).
+
 ### An unchanged file is carried, never copied
 
 A publish names every file by SHA-256; a file **the same artifact already holds** is carried: the new version's row names the existing object and no bytes move. A carry is the one way a key is named by a record other than its uploading write, and three rules keep the collector's lock-free deletion sound:
