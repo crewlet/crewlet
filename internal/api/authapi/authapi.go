@@ -864,7 +864,7 @@ func (s *Service) refuseSignInWith(w http.ResponseWriter, r *http.Request,
 		// reader reconstruct who was being guessed at from a feed an
 		// operator's screen renders.
 		"reason", why, "method", string(attempt.Method), "route", r.URL.Path,
-		logging.Remote(attempt.Source))
+		logging.Remote(auth.ClientOf(r)))
 	httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused, detail)
 }
 
@@ -902,7 +902,7 @@ func (s *Service) admit(w http.ResponseWriter, r *http.Request,
 		httpjson.Throttled(w, credential.RetryAfter(err))
 		return admission{}, false
 	}
-	abandoned(w, r, attempt.Source, err)
+	abandoned(w, r, err)
 	return admission{}, false
 }
 
@@ -911,20 +911,19 @@ func (s *Service) admit(w http.ResponseWriter, r *http.Request,
 // or this node is stopping. Nothing was attempted and nothing was
 // decided, so the answer is for a node that will take the attempt later, and a
 // caller that defers [credential.Ticket.Release] counts it as nothing.
-func abandoned(w http.ResponseWriter, r *http.Request, source string, err error) {
+func abandoned(w http.ResponseWriter, r *http.Request, err error) {
 	log.DebugContext(r.Context(), "api_sign_in_wait_abandoned",
-		"error", err, logging.Remote(source))
+		"error", err, logging.Remote(auth.ClientOf(r)))
 	httpjson.Unavailable(w, httpjson.CodeUnavailable, auth.RetryIdentity(err))
 }
 
 // decoy spends the derivation a verification would have, for a subject with no
 // verifier to check, answering false once it has answered a request that went
 // away before a slot of the cap freed — see [credential.Hasher.Decoy].
-func (s *Service) decoy(w http.ResponseWriter, r *http.Request, in admission,
-	presented string) bool {
+func (s *Service) decoy(w http.ResponseWriter, r *http.Request, presented string) bool {
 
 	if err := s.hasher.Decoy(r.Context(), presented); err != nil {
-		abandoned(w, r, in.source, err)
+		abandoned(w, r, err)
 		return false
 	}
 	return true
@@ -932,15 +931,15 @@ func (s *Service) decoy(w http.ResponseWriter, r *http.Request, in admission,
 
 // hash is a new password's verifier, derived under the verify cap, or false
 // once it has answered.
-func (s *Service) hash(w http.ResponseWriter, r *http.Request, in admission,
-	password, route string) (string, bool) {
+func (s *Service) hash(w http.ResponseWriter, r *http.Request, password, route string) (string,
+	bool) {
 
 	verifier, err := s.hasher.Hash(r.Context(), password)
 	switch {
 	case err == nil:
 		return verifier, true
 	case r.Context().Err() != nil:
-		abandoned(w, r, in.source, err)
+		abandoned(w, r, err)
 	default:
 		log.ErrorContext(r.Context(), "api_"+route+"_hash_failed", "error", err)
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)

@@ -664,7 +664,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			// to who meets it. Logged at info, as a resolved refusal is: a
 			// browser that changed hands is an ordinary afternoon.
 			log.InfoContext(ctx, "api_auth_reader_moved", "route", path,
-				logging.Remote(g.Client(r)))
+				logging.Remote(ClientOf(r)))
 			refuseMovedReader(w)
 			return
 		}
@@ -677,7 +677,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			// second factor yet is an ordinary first day.
 			log.InfoContext(ctx, "api_auth_refused_resolved",
 				"route", path, "code", refusal.Code,
-				"detail", refusal.Detail, logging.Remote(g.Client(r)))
+				"detail", refusal.Detail, logging.Remote(ClientOf(r)))
 			if GitAccess(r) != GitNone {
 				// A GIT CLIENT PRINTS ONLY TEXT: the JSON envelope
 				// reaches a person at a terminal as a bare "returned
@@ -700,7 +700,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 			// at the one frame that could still undo it.
 			//nolint:contextcheck // r is the resolved request; see Resolve above
 			log.Log(r.Context(), UnreadLevel(r.Context()), "api_auth_unavailable",
-				"route", path, logging.Remote(g.Client(r)))
+				"route", path, logging.Remote(ClientOf(r)))
 			if GitAccess(r) != GitNone {
 				// In git's form, and still saying when to come back:
 				// git does not retry on its own, so the sentence is
@@ -737,7 +737,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 					// proxy every line would otherwise name the
 					// proxy, which is the one address that tells an
 					// operator nothing about who is guessing.
-					logging.Remote(g.Client(r)))
+					logging.Remote(ClientOf(r)))
 			case git == GitFetch, git == GitPush:
 				// A GIT CLIENT'S FIRST REQUEST PRESENTS NOTHING BY DESIGN:
 				// git asks its credential helper only once a 401 carrying
@@ -746,7 +746,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 				// debug, so an operator reading a Gitlet node's log tells
 				// the protocol's first step from a browser signed out.
 				log.DebugContext(ctx, "api_auth_challenge", "route", path,
-					logging.Remote(g.Client(r)))
+					logging.Remote(ClientOf(r)))
 			default:
 				// NOTHING PRESENTED IS NOBODY, NOT A FAILURE: a signed-out
 				// tab, an invitation's page and a probe all ask without
@@ -754,7 +754,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 				// an hour from one browser, burying the ones that are
 				// somebody's credential turned away.
 				log.DebugContext(ctx, "api_auth_anonymous", "route", path,
-					logging.Remote(g.Client(r)))
+					logging.Remote(ClientOf(r)))
 			}
 			// THE SAME REFUSAL ENVELOPE EVERY OTHER SURFACE
 			// ANSWERS WITH. This was a hand-written JSON literal
@@ -802,7 +802,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 }
 
 // bindClient puts the caller's address, resolved through the trusted proxies,
-// on every request the guard sees, for the lines written past it ([clientOf]).
+// on every request the guard sees, for the lines it and those past it write ([ClientOf]).
 func (g *Guard) bindClient(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientKey{}, g.Client(r))))
@@ -832,10 +832,10 @@ func (g *Guard) resolveUnguarded(w http.ResponseWriter, r *http.Request) *http.R
 // clientKey carries the caller's address the guard resolved.
 type clientKey struct{}
 
-// clientOf is r's caller as the guard resolved it through the trusted proxies,
-// for a line written past the guard ([Caller], [CSRF]); the peer's host where
-// no guard ran, which is a wiring bug those lines name.
-func clientOf(r *http.Request) string {
+// ClientOf is r's caller as the guard resolved it, once, through the trusted
+// proxies: the address every line naming the client logs (logging.Remote). The
+// peer's host where no guard ran, which is a wiring bug.
+func ClientOf(r *http.Request) string {
 	if client, ok := r.Context().Value(clientKey{}).(string); ok {
 		return client
 	}

@@ -103,7 +103,7 @@ func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor, d
 		// other route here — except the two an operator can actually act
 		// on, which are their own fault and are named.
 		log.WarnContext(r.Context(), "api_backup_failed", "by", by.Name, "operator", by.OperatorID,
-			"dir", dir, logging.Remote(a.guard.Client(r)), "error", err)
+			"dir", dir, logging.Remote(auth.ClientOf(r)), "error", err)
 		// THE DETAIL IS RETURNED ONLY FOR THE CALLER'S OWN MISTAKE.
 		// Everywhere else on this surface the internal reason goes to
 		// the log alone, and that holds here: a copy that failed on the
@@ -137,7 +137,7 @@ func (a *App) takeBackup(w http.ResponseWriter, r *http.Request, by iam.Actor, d
 		return
 	}
 	log.InfoContext(r.Context(), "backup_taken", "by", by.Name, "operator", by.OperatorID, "dir", dir,
-		logging.Remote(a.guard.Client(r)), "streams", len(manifest.Streams))
+		logging.Remote(auth.ClientOf(r)), "streams", len(manifest.Streams))
 	writeJSON(w, http.StatusOK, manifest)
 }
 

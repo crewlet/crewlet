@@ -141,7 +141,7 @@ func (g *Guard) CountFailed(r *http.Request) {
 func (g *Guard) overreached(r *http.Request, entry config.APIToken, status int) {
 	log.WarnContext(r.Context(), "api_auth_token_overreach",
 		"token", entry.ID, "route", r.URL.Path, "status", status,
-		logging.Remote(g.Client(r)),
+		logging.Remote(ClientOf(r)),
 		"detail", "An API token tried a route its grants don't cover.")
 }
 

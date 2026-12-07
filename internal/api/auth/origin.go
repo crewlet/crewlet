@@ -218,7 +218,7 @@ const addressHint = "Set this deployment's address in `api.external_url`, and an
 // what to change.
 func (c *CSRF) refuse(w http.ResponseWriter, r *http.Request, why, hint string) {
 	log.WarnContext(r.Context(), "api_csrf_refused", "route", r.URL.Path, "reason", why,
-		logging.Remote(clientOf(r)))
+		logging.Remote(ClientOf(r)))
 	httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeCSRFOrigin,
 		map[string]string{"detail": why, "hint": hint})
 }

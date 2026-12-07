@@ -93,6 +93,7 @@ func TestARequestsLinesNameItsClientAndIDOneWay(t *testing.T) {
 		`package p; func f() { log.Info("x", "request_id", id) }`:                                         {"fixed name"},
 		`package p; func f(r *http.Request) { log.Warn("x", "source", sourceOf(r)) }`:                     {"client address"},
 		`package p; func f(r *http.Request) { log.Info("x", "peer", r.RemoteAddr) }`:                      {"client address"},
+		`package p; func f(r *http.Request) { log.Info("x", "ip", auth.ClientOf(r)) }`:                    {"client address"},
 		`package p; func f(r *http.Request) { log.Debug("x", logging.Remote(g.Client(r))) }`:              nil,
 		`package p; func f(w http.ResponseWriter, r *http.Request) { log.Warn("x") }`:                     {"request context"},
 		`package p; func f(w http.ResponseWriter, r *http.Request) { log.WarnContext(r.Context(), "x") }`: nil,
@@ -357,7 +358,7 @@ func calledIn(x ast.Expr) string {
 }
 
 // clientAddress reports a value read off a request's peer or the guard's
-// client resolution.
+// client resolution (auth.ClientOf, Guard.Client).
 func clientAddress(value ast.Expr) bool {
 	found := false
 	ast.Inspect(value, func(n ast.Node) bool {
@@ -369,9 +370,9 @@ func clientAddress(value ast.Expr) bool {
 		case *ast.CallExpr:
 			switch fun := x.Fun.(type) {
 			case *ast.Ident:
-				found = found || fun.Name == "clientOf" || fun.Name == "sourceOf"
+				found = found || fun.Name == "ClientOf" || fun.Name == "sourceOf"
 			case *ast.SelectorExpr:
-				found = found || (fun.Sel.Name == "Client" && len(x.Args) == 1)
+				found = found || fun.Sel.Name == "ClientOf" || (fun.Sel.Name == "Client" && len(x.Args) == 1)
 			}
 		}
 		return !found
