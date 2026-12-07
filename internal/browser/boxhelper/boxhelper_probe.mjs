@@ -218,6 +218,14 @@
 //                                          screencast until O is false
 //   {"op":"cdp_resized","times":N}         the page in view's session says, N
 //                                          times at once, the page resized
+//   {"op":"cdp_hang","on":O}               with O, the page in view's session
+//                                          never answers a capture asked until
+//                                          O is false, as Chromium answers none
+//                                          in flight as its page navigates
+//   {"op":"cdp_navigated","sub":B}         the page in view's session says a
+//                                          new document committed: in a frame
+//                                          inside the page with B, else in its
+//                                          main frame
 //   {"op":"frame_ack","seq":N}             the relay acknowledges frame N
 //   {"op":"sent","boot":B,"seqs":S}        only what the screen keeps of each
 //                                          of S's frames of boot B it sent:
@@ -858,7 +866,8 @@ function countUnhandled() {
 // in turn, the last of them every later one; each start of its screencast
 // is answered, then followed by a frame of its page, start1, start2 and on,
 // as Chromium's every start is, of what the last capture showed or of cast
-// where a case set one; and while stops are held it answers none.
+// where a case set one; while stops are held it answers none; and a capture
+// asked while it hangs is never answered.
 class Session {
   constructor(tab, shot, viewport) {
     this.tab = tab
@@ -870,6 +879,7 @@ class Session {
     this.scale = 1
     this.listeners = new Map()
     this.failing = false
+    this.hanging = false
   }
   async send(method, params) {
     const told = {
@@ -885,6 +895,7 @@ class Session {
       screened.push({ kind: "stop_answered", tab: this.tab, at: clock.now() })
     }
     if (this.failing) throw new Error(`the probe fails ${method}`)
+    if (method === "Page.captureScreenshot" && this.hanging) return new Promise(() => {})
     if (method === "Target.getTargetInfo") return { targetInfo: { targetId: this.tab, type: "page", title: "" } }
     if (method === "Page.getLayoutMetrics") {
       const viewport = { pageX: 0, pageY: 0, clientWidth: this.viewport.width, clientHeight: this.viewport.height }
@@ -1217,6 +1228,16 @@ const commands = {
   },
   cdp_resized({ times }) {
     for (let i = 0; i < times; i++) stage.session.emit("Page.frameResized", {})
+    return screenAnswer()
+  },
+  cdp_hang({ on }) {
+    stage.session.hanging = on
+    return screenAnswer()
+  },
+  cdp_navigated({ sub }) {
+    const frame = sub ? { id: "f2", parentId: stage.id, loaderId: "l2", url: "https://example.com/inner" }
+      : { id: stage.id, loaderId: "l2", url: "https://example.com/" }
+    stage.session.emit("Page.frameNavigated", { frame, type: "Navigation" })
     return screenAnswer()
   },
   frame_ack({ seq }) {

@@ -475,6 +475,39 @@ func TestACaptureWaitsOnlyForItsOwnPagesStop(t *testing.T) {
 	})
 }
 
+// A NEW DOCUMENT STARTS THE SCREEN AGAIN: a capture asked as its page
+// navigates, which Chromium never answers, holds the screen up until the
+// page's main frame commits the new document, which opens the run again with
+// one capture, sent though it shows what the last frame did; a frame inside
+// the page committing one starts nothing. On the probe's clock, on each Node.
+//
+// Mutations, each red: start nothing on a commit; start again on a frame's.
+func TestANewDocumentStartsTheScreenAgain(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := screenOn(t, env, browser.WatchFPS)
+		slot := 1000 / browser.WatchFPS
+		p.ack(1)
+		p.do(map[string]any{"op": "cdp_hang", "on": true})
+		p.advance(slot)
+		p.do(map[string]any{"op": "cdp_hang", "on": false})
+		p.advance(2 * slot)
+		if n, f := p.count("captured"), p.forwarded(); n != 2 || len(f) != 1 {
+			t.Fatalf("a capture never answered held up %d captures and %d frames sent, want 2 and the opening one",
+				n, len(f))
+		}
+		p.do(map[string]any{"op": "cdp_navigated", "sub": true})
+		if n := p.count("captured"); n != 2 {
+			t.Fatalf("a frame inside the page committing a document started %d captures, want none", n-2)
+		}
+		p.do(map[string]any{"op": "cdp_navigated", "sub": false})
+		if f := p.forwarded(); p.count("captured") != 3 || len(f) != 2 || f[1].Capture != "screenshot" ||
+			f[1].SHA256 != sum(t, p.still) {
+			t.Errorf("the main frame committing a document took %d captures and sent %+v, want one, sent as the "+
+				"run's opening capture", p.count("captured")-2, f[1:])
+		}
+	})
+}
+
 // A CHANGE STOPS THE SCREENCAST AT ONCE, AND THE CAPTURES TAKE OVER: a frame
 // after a start's first, mid-slot, stops the screencast in its own turn,
 // never at a slot; a frame that comes once the stop is sent starts and

@@ -21,6 +21,7 @@ export const SENDS = Object.freeze({
 export const READS = Object.freeze([
   "Page.screencastFrame",
   "Page.frameResized",
+  "Page.frameNavigated",
   "Page.frameStartedLoading",
   "Page.frameStoppedLoading",
 ])

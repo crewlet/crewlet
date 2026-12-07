@@ -4,9 +4,10 @@
 // before it did; once two agree a screencast stands watch over the still
 // page, which costs nothing while nothing changes: its first frame, the page
 // as it is, is sent, and any later frame showing anything else, or a resize,
-// stops it, and the captures take over, the first sent whatever it shows. A capture never runs
-// beside its page's screencast. internal/browser/boxhelper/live's package
-// doc carries the argument.
+// stops it, and the captures take over, the first sent whatever it shows. A
+// capture never runs beside its page's screencast, and a new document starts
+// the screen again. internal/browser/boxhelper/live's package doc carries
+// the argument.
 
 import { on, send } from "./cdp.mjs"
 import { jpegSize } from "./jpeg.mjs"
@@ -86,7 +87,19 @@ export class Screen {
     this.run = run
     run.stops.push(on(run.session, "Page.screencastFrame", guarded(this.log, "screen_failed", (f) => this.frame(run, f))))
     run.stops.push(on(run.session, "Page.frameResized", guarded(this.log, "screen_failed", () => this.resized(run))))
+    run.stops.push(on(run.session, "Page.frameNavigated", guarded(this.log, "screen_failed", (e) => this.navigated(run, e))))
     this.slot()
+  }
+
+  // navigated is run's page committing a new document in its main frame: the
+  // run starts again, as on a change of page, since Chromium may never answer
+  // a call in flight on the document left, a capture's among them, and a
+  // frame held of it shows a page gone. A frame inside the page restarts
+  // nothing.
+  navigated(run, e) {
+    if (this.run !== run || e?.frame?.parentId !== undefined) return
+    this.stop(run)
+    this.update()
   }
 
   // stop ends run: its screencast stopped, where one runs, and a frame held

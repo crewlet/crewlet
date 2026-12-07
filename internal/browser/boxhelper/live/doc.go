@@ -74,9 +74,11 @@
 // newest watch says on; never Playwright's screencast, whose frames carry no
 // device size and whose frames in flight it fixes. It stops on a watch of
 // off, on the relay's bye and on its connection's close, and what it runs
-// stops with it; the next relay's watch starts it again. Each start, and
-// each change of page, opens with one capture of the page as it is, sent
-// whatever it shows.
+// stops with it; the next relay's watch starts it again. Each start, each
+// change of page and each new document the page's main frame commits opens
+// with one capture of the page as it is, sent whatever it shows: Chromium
+// may never answer a capture in flight on the document left, and a frame
+// held of it shows a page gone.
 //
 // While the page changes the screen takes one capture a slot and runs no
 // screencast: Chromium's screencast copies every frame the compositor draws,
