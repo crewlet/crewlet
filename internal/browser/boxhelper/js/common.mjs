@@ -1,7 +1,8 @@
 // common.mjs: what the box helper's modules share. config.json, the document
 // the engine writes beside them; the modes the helper writes at; its sockets'
 // names; what the helper prints, the answer a failed check gives and the line
-// that says it; the longest line the shim and the supervisor pass; the cause a
+// that says it; the longest line the shim and the supervisor pass; the most of
+// a peer's word a log keeps, and an error as a log carries it; the cause a
 // failed write stands for; the clock every timer runs on, and a version asked
 // on it; canonical JSON; and what the kernel says of a process, and which pid
 // may be signalled. Node's built-ins alone, in the oldest Node the helper
@@ -37,10 +38,23 @@ export const LINE_PREFIX = "crewlet-browser-ensure/1"
 export const LINE_MAX = 32 << 20
 
 // WORD_MAX is the most of a word a peer chose (an error's code, a refusal's
-// reason, an MCP method, a command's kind) the helper keeps to log or compare:
-// every word the engine, Node and MCP name fits well within it, so the cut only
-// bounds what a broken or hostile peer can write into the box's log.
+// reason, an MCP method, a command's kind) the helper writes to a log or
+// compares with one of its own: every word the engine, Node and MCP name fits
+// well within it, so the cut only bounds what a broken or hostile peer can
+// write into the supervisor's log, a relay's, or, through the shim's stderr,
+// the harness's.
 export const WORD_MAX = 64
+
+// MESSAGE_MAX is the most of an error's message describe keeps, a sentence
+// where WORD_MAX bounds a word: one entry of supervisor.log keeps no more of
+// it (supervise.mjs's ENTRY_MAX), so the cut loses nothing the log would show.
+const MESSAGE_MAX = 512
+
+// describe is an error, or a rejection's reason, as a log carries it: its
+// message, bounded.
+export function describe(reason) {
+  return String(reason?.message ?? reason).slice(0, MESSAGE_MAX)
+}
 
 // VERSION_PROBE_MS bounds one --version the helper asks a program: a build or
 // an npm answers in well under a second (npm in 0.13-0.18 s), so one silent

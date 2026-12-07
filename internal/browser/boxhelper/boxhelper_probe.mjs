@@ -37,6 +37,9 @@
 //                                          nothing
 //   {"op":"prints"}                        every reason the modules print,
 //                                          with its causes
+//   {"op":"word_max"}                      the most of a peer's word the
+//                                          modules log or compare
+//                                          (common.mjs's WORD_MAX)
 //   {"op":"folder","folder":F,"fail":X}    ensure's hold of its folder F: ok,
 //                                          or the reason and cause it gives
 //   {"op":"lock","folder":F,"fail":X,"watch":E}
@@ -234,8 +237,13 @@
 //                                          relay told its supervisor when
 //   {"op":"dial","url":U}                  one POST of the relay's dialer to
 //                                          U, in the probe's environment: its
-//                                          status and the hub it names, or
-//                                          the code it failed with
+//                                          status, the hub it names, and the
+//                                          wait its Retry-After asks in ms,
+//                                          null with none; or the code it
+//                                          failed with
+//   {"op":"error_code","code":C,"name":N}
+//                                          what the relay's log carries of an
+//                                          error of code C and name N
 //   {"op":"relay_slot","verb":V,"answers":A,"puts":P,"until":U,"hubs":H,"named":N}
 //                                          a relay on the probe's clock told
 //                                          a document of V, state (the
@@ -398,7 +406,7 @@ import { getSystemErrorName } from "node:util"
 
 const folder = process.argv[2]
 const module = (name) => import(pathToFileURL(path.join(folder, name)).href)
-const { PRINTS, carries, gone, readConfig, realClock, running, signal, Withheld } = await module("common.mjs")
+const { PRINTS, WORD_MAX, carries, gone, readConfig, realClock, running, signal, Withheld } = await module("common.mjs")
 const tree = await module("tree.mjs")
 const chromium = await module("chromium.mjs")
 const { holdFolder, takeLock } = await module("ensure.mjs")
@@ -411,7 +419,7 @@ const { States } = await module("state.mjs")
 const { Pages, tabsListed } = await module("pages.mjs")
 const { Screen } = await module("screen.mjs")
 const { attachment: liveView } = await module("live.mjs")
-const { Relay } = await module("relay.mjs")
+const { Relay, errorCode } = await module("relay.mjs")
 const { dialer } = await module("dial.mjs")
 const { record: recordOf } = await module("frames.mjs")
 const { Hold } = await module("hold.mjs")
@@ -1278,13 +1286,16 @@ const commands = {
     const config = await readConfig(folder)
     const d = dialer({ clock: realClock, bodyBytes: config.relay.body_bytes })
     try {
-      const { status, hub } = await d.request(url, { method: "POST", bound: 10_000 })
-      return { status, hub }
+      const { status, hub, retryAfter } = await d.request(url, { method: "POST", bound: 10_000 })
+      return { status, hub, retry_after_ms: retryAfter ?? null }
     } catch (err) {
       return { failed: String(err?.code ?? err) }
     } finally {
       d.close()
     }
+  },
+  error_code({ code, name }) {
+    return { error: errorCode({ code, name }) }
   },
   async relay_slot({ verb: asked = "state", answers, puts, until, hubs = [], named = true }) {
     const posts = []
@@ -1528,6 +1539,9 @@ const commands = {
   },
   prints() {
     return { prints: PRINTS }
+  },
+  word_max() {
+    return { word_max: WORD_MAX }
   },
   async folder({ folder, fail }) {
     try {

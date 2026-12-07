@@ -134,6 +134,20 @@ func (p *Probe) Killed(command any) {
 	}
 }
 
+// WordMax is the most of a peer's word the box's modules log or compare,
+// common.mjs's WORD_MAX, which a case pins a cut to rather than a copy of it.
+func (p *Probe) WordMax() int {
+	p.t.Helper()
+	var got struct {
+		WordMax int `json:"word_max"`
+	}
+	p.Do(map[string]string{"op": "word_max"}, &got)
+	if got.WordMax <= 0 {
+		p.t.Fatalf("the probe read WORD_MAX as %d, want a bound", got.WordMax)
+	}
+	return got.WordMax
+}
+
 // send writes command to the probe and answers its op.
 func (p *Probe) send(command any) string {
 	p.t.Helper()

@@ -114,10 +114,11 @@ func TestAProfileHeldOnAnotherHostIsNeverTakenOver(t *testing.T) {
 
 // event is one entry a supervisor logged, as the probe reports it.
 type event struct {
-	Kind string `json:"kind"`
-	PID  int    `json:"pid"`
-	Sent bool   `json:"sent"`
-	Hook string `json:"hook"`
+	Kind   string `json:"kind"`
+	PID    int    `json:"pid"`
+	Sent   bool   `json:"sent"`
+	Hook   string `json:"hook"`
+	Method string `json:"method"`
 }
 
 // supervisedAnswer is the probe's answer about the supervisor it runs.

@@ -14,7 +14,7 @@ import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
-import { DIR_MODE, Withheld, carries, gone, realClock, running, signal, writeWhole } from "./common.mjs"
+import { DIR_MODE, Withheld, carries, describe, gone, realClock, running, signal, writeWhole } from "./common.mjs"
 import { launchFailure } from "./chromium.mjs"
 import { mcpConfig, serve } from "./serve.mjs"
 import { load } from "./tree.mjs"
@@ -507,11 +507,6 @@ async function lockHolder(profile, io) {
   } catch {
     return undefined
   }
-}
-
-// describe is an error or a rejection's reason, bounded for the log.
-function describe(reason) {
-  return String(reason?.message ?? reason).slice(0, ENTRY_MAX)
 }
 
 // fileLog is the supervisor's log: one line an entry on its standard error,
