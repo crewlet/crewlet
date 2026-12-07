@@ -44,9 +44,9 @@ func acted(t *testing.T, r boxhelpertest.Result, what string) {
 	}
 }
 
-// holding is a box of the newest pair whose ensure answered ready, the model
-// of job A on its held page, and relay.sock dialled and hello'd for job A, as
-// a case plays the relay; last is the hold the case last read of its states.
+// holding is a box whose ensure answered ready, the model of job A on its
+// held page, and relay.sock dialled and hello'd for job A, as a case plays
+// the relay; last is the hold the case last read of its states.
 type holding struct {
 	box   *boxhelpertest.Box
 	page  *boxhelpertest.HeldPage
@@ -55,10 +55,18 @@ type holding struct {
 	last  *browser.StateHold
 }
 
-// hold lays a box out as holding says, as o differs from the engine's.
+// hold lays a box of the newest pair out as holding says, as o differs from
+// the engine's.
 func hold(t *testing.T, o boxhelpertest.Options) *holding {
 	t.Helper()
-	box := boxhelpertest.Start(t, boxhelpertest.Newest(t), o)
+	return holdOn(t, boxhelpertest.Newest(t), o)
+}
+
+// holdOn lays a box of env out as holding says, as o differs from the
+// engine's.
+func holdOn(t *testing.T, env boxhelpertest.Env, o boxhelpertest.Options) *holding {
+	t.Helper()
+	box := boxhelpertest.Start(t, env, o)
 	if got := box.Ensure(t); got.Verdict != browser.EnsureReady {
 		t.Fatalf("ensure answered %+v", got)
 	}

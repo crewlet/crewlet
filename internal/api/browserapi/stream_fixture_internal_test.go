@@ -132,9 +132,10 @@ var (
 )
 
 // fixtureView is a ready browser's view with every field set: two watchers and
-// more, and two tabs, one in front whose title opens with a right-to-left
-// override and holds `<`, `>` and `&`, which HTML escaping would rewrite, and
-// one on an internationalised host.
+// more; two tabs, one in front whose title opens with a right-to-left override
+// and holds `<`, `>` and `&`, which HTML escaping would rewrite, and one on an
+// internationalised host; two dialogs, a prompt cut to fit and a confirm, and
+// a file chooser, each page word holding `<`, `>` and `&` too.
 func fixtureView() *screen.StreamView {
 	return &screen.StreamView{Status: screen.Status{V: screen.StatusVersion, TurnID: "turn-7",
 		LaunchID: fixtureLaunch, Outcome: screen.OutcomeReady, Floor: browser.MinChromiumMajor,
@@ -149,7 +150,13 @@ func fixtureView() *screen.StreamView {
 				URL: "https://example.com/menu?a=1&b=2", Front: true},
 			{ID: "t2", Title: "Bücher", URL: "https://bücher.example/straße", URLCut: true, Loading: true},
 		},
-		Boot: "0123456789abcdef", Rev: 12}
+		Dialogs: []browser.Dialog{
+			{ID: "d3", Tab: "t1", Type: browser.DialogPrompt, Message: "Table for <two> & a dog?\nSay > 1",
+				Cut: true, Default: "<two> & more"},
+			{ID: "d4", Tab: "t2", Type: browser.DialogConfirm, Message: "Leave <b>Bücher</b> & lose > 3 items?"},
+		},
+		FileChooser: &browser.FileChooser{Tab: "t1", Multiple: true},
+		Boot:        "0123456789abcdef", Rev: 12}
 }
 
 // fixtureRefused is a stream whose watcher no longer leads its seat, as a

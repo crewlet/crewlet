@@ -148,10 +148,22 @@
 //   {"op":"jpeg_size","jpeg_b64":J}        the width and height jpeg.mjs reads
 //                                          of J, or none
 //   {"op":"tabs_listed","answer":A}        what a browser_tabs answer A lists
-//   {"op":"state_make","boot":B,"running":R,"tabs":T,"times":N}
-//                                          the document made of T N times over
-//                                          (default 1), the last, and its bytes
-//                                          as the relay posts it
+//   {"op":"state_make","boot":B,"running":R,"tabs":T,"fields":F,"times":N}
+//                                          the document made of T and the
+//                                          control's fields F (none by
+//                                          default) N times over (default 1),
+//                                          under the box's state and control
+//                                          bounds, the last, and its bytes as
+//                                          the relay posts it
+//   {"op":"state_reads","length":L}        the document made of one tab and a
+//                                          prompt on it under the box's
+//                                          bounds, the prompt's message and
+//                                          default each L code points that
+//                                          count each one read through their
+//                                          iterator and all L for any other
+//                                          read of their text: the prompt as
+//                                          listed, and how many of each were
+//                                          read
 //   {"op":"tabs_overflow","next":N,"live":L}
 //                                          a registry whose next number is N
 //                                          numbers L pages, then one more: each
@@ -296,11 +308,40 @@
 //   {"op":"control","call":C,"args":A}     C "new" makes the control
 //                                          (control.mjs) on the probe's clock
 //                                          under the box's control and words,
-//                                          its cuts and log kept; "gate" and
+//                                          beside a registry of no page, its
+//                                          cuts and log kept; "gate" and
 //                                          "flown" are its gate and onFlight
 //                                          hooks, and any other C that method
 //                                          of it, called with A: answered as
 //                                          the hold op is
+//   {"op":"dialog_ids","next":N,"open":O,"tabs":T,"tabs_from":F}
+//                                          what pages ask (prompts.mjs), beside
+//                                          a registry numbering T pages from F
+//                                          (default 1), its next dialog number
+//                                          N, numbers O dialogs, then one more:
+//                                          each id, the tabs' ids, and the boot
+//                                          before and after
+//   {"op":"chooser_reads"}                 what pages ask (prompts.mjs) over a
+//                                          stand-in browser of one page, t1,
+//                                          told a file chooser before any
+//                                          hold, then during one, then of a
+//                                          frame's and its main frame's
+//                                          navigations, another chooser and
+//                                          the hold's end: its fields after
+//                                          each, and every member it read of
+//                                          a chooser, in order
+//   {"op":"hold_over"}                     the control (control.mjs) under the
+//                                          box's control and words over a
+//                                          stand-in browser of one page, t1,
+//                                          in view, told by its relay a hold
+//                                          of epoch 1, a confirm opening that
+//                                          nothing else listens for, a file
+//                                          chooser, a hold of epoch 2 before
+//                                          epoch 1's ended, and a release:
+//                                          after each, what was done to the
+//                                          confirm, the hold's epoch, the
+//                                          dialogs' types, the file chooser
+//                                          and how many listen for one on t1
 // Each screen op answers what the screen did so far, in order, each by the
 // probe's own word for it, so a case spells no DevTools method: a session
 // told metrics, captured (a capture), started {params} (the screencast),
@@ -359,6 +400,7 @@ const { Relay } = await module("relay.mjs")
 const { dialer } = await module("dial.mjs")
 const { record: recordOf } = await module("frames.mjs")
 const { Hold } = await module("hold.mjs")
+const { Prompts } = await module("prompts.mjs")
 const { control } = await module("control.mjs")
 
 const answer = (fields) => process.stdout.write(JSON.stringify(fields) + "\n")
@@ -996,6 +1038,20 @@ const aCheckin = { v: 1, job: "0a1b2c3d-0000-4000-8000-00000000000a", connected:
   supervisor: "answering" }
 const aFrame = { t: "frame", v: 1, boot: "0123456789abcdef", seq: 1, tab: "t1", capture: "screencast", at_ms: 1,
   width: 1, height: 1, device_width: 1, device_height: 1, offset_top: 0, page_scale: 1 }
+
+// standIn is a stand-in browser of one context and one page, which a stand-in
+// registry numbers t1 and holds in view where inView: all of either that what
+// pages ask (prompts.mjs) reads.
+function standIn({ inView = false } = {}) {
+  const frame = {}
+  const page = Object.assign(new EventEmitter(), { mainFrame: () => frame })
+  const ctx = Object.assign(new EventEmitter(), { pages: () => [page] })
+  const browser = Object.assign(new EventEmitter(), { contexts: () => [ctx] })
+  ctx.browser = () => browser
+  const pages = { view: inView ? { page } : undefined, tabOf: (p) => (p === page ? "t1" : undefined), renew() {} }
+  return { frame, page, ctx, pages }
+}
+
 const commands = {
   async config_read() {
     try {
@@ -1024,12 +1080,38 @@ const commands = {
   tabs_listed({ answer }) {
     return { listed: tabsListed(answer) ?? null }
   },
-  async state_make({ boot, running, tabs, times = 1 }) {
+  async state_make({ boot, running, tabs, fields, times = 1 }) {
     const config = await readConfig(folder)
-    const states = new States(config.state)
+    const states = new States(config.state, config.control)
     let doc
-    for (let i = 0; i < times; i++) doc = states.make(boot, running, tabs)
+    for (let i = 0; i < times; i++) doc = states.make(boot, running, tabs, fields)
     return { doc, bytes: Buffer.byteLength(JSON.stringify(doc)) }
+  },
+  async state_reads({ length }) {
+    const config = await readConfig(folder)
+    const read = { message: 0, default: 0 }
+    const words = "x".repeat(length)
+    // counted is words as a page's, counting each code point read through
+    // their iterator under key, and every one for any other read of the text.
+    const counted = (key) =>
+      Object.assign(new String(words), {
+        *[Symbol.iterator]() {
+          for (const point of words) {
+            read[key] += 1
+            yield point
+          }
+        },
+        [Symbol.toPrimitive]() {
+          read[key] = length
+          return words
+        },
+      })
+    const tab = { id: "t1", title: "", url: "https://example.com/", front: true, loading: false, crashed: false }
+    const prompt = { id: "d1", tab: "t1", type: "prompt", message: counted("message"), default: counted("default") }
+    const doc = new States(config.state, config.control).make("00000000000000c1", "running", [tab], {
+      dialogs: [prompt],
+    })
+    return { listed: doc.dialogs[0], read }
   },
   tabs_overflow({ next, live }) {
     const logged = []
@@ -1627,7 +1709,8 @@ const commands = {
         launch: { control: config.control, words: config.words },
         cut: (job, text) => c.cuts.push({ job, text, at: clock.now() }),
       }
-      c.control = control(s, { changed: () => {} })
+      const pages = new Pages({ boot: "0123456789abcdef", log: s.io.log, onChange: () => {} })
+      c.control = control(s, { pages, changed: () => {} })
       controlling = c
     }
     const target = controlling.control
@@ -1640,6 +1723,97 @@ const commands = {
       cuts: controlling.cuts,
       logged: controlling.logged,
     }
+  },
+  dialog_ids({ next, open, tabs, tabs_from: from = 1 }) {
+    const logged = []
+    const log = (kind, fields) => logged.push({ kind, ...fields })
+    const boots = ["00000000000000a1", "00000000000000b2"]
+    const pages = new Pages({ boot: "00000000000000f0", newBoot: () => boots.shift(), log, onChange: () => {} })
+    pages.next = from
+    for (let i = 0; i < tabs; i++) pages.records.push({ id: pages.nextID() })
+    const prompts = new Prompts({ pages, log, changed: () => {} })
+    prompts.next = next
+    const before = pages.boot
+    for (let i = 0; i < open; i++) prompts.open.push({ id: prompts.nextID() })
+    const numbered = prompts.open.map((d) => d.id)
+    const added = prompts.nextID()
+    const ids = prompts.open.map((d) => d.id)
+    return { numbered, ids, added, tabs: pages.records.map((r) => r.id), boot_before: before, boot: pages.boot, logged }
+  },
+  chooser_reads() {
+    const reads = []
+    const { frame, page, ctx, pages } = standIn()
+    const prompts = new Prompts({ pages, log: () => {}, changed: () => {} })
+    prompts.launched(ctx)
+    // chooser is a file chooser that records every member read of it, each
+    // other than isMultiple a function doing nothing.
+    const chooser = (multiple) =>
+      new Proxy(
+        { isMultiple: () => multiple },
+        {
+          get(target, key) {
+            reads.push(String(key))
+            return target[key] ?? (async () => {})
+          },
+        },
+      )
+    const seen = []
+    const step = (what) => seen.push({ what, fields: prompts.fields() })
+    page.emit("filechooser", chooser(true))
+    step("asked before any hold")
+    prompts.held({ job: aCheckin.job, epoch: 1, phase: "held" })
+    page.emit("filechooser", chooser(true))
+    step("asked during the hold")
+    page.emit("framenavigated", {})
+    step("a frame of its page navigated")
+    page.emit("framenavigated", frame)
+    step("its page navigated")
+    page.emit("filechooser", chooser(false))
+    step("asked again")
+    prompts.held(undefined)
+    step("the hold ended")
+    return { reads, seen }
+  },
+  async hold_over() {
+    const config = await readConfig(folder)
+    const { page, ctx, pages } = standIn({ inView: true })
+    const s = { clock, io: { log: () => {} }, launch: { control: config.control, words: config.words }, cut: () => {} }
+    const c = control(s, { pages, changed: () => {} })
+    c.launched(ctx)
+    // confirm closes as Playwright's dialog does once answered.
+    const done = []
+    const answer = (how) => {
+      done.push(how)
+      ctx.emit("dialogclosed", confirm)
+    }
+    const confirm = {
+      type: () => "confirm",
+      message: () => "Go on?",
+      defaultValue: () => "",
+      page: () => page,
+      accept: async () => answer("accepted"),
+      dismiss: async () => answer("dismissed"),
+    }
+    const job = aCheckin.job
+    const holdOf = (epoch) => ({ t: "hold", v: 1, job, epoch, ttl_ms: config.control.ttl_max_ms, refusal: "r",
+      cut: "c", lost: "l" })
+    const seen = []
+    const step = (what) => {
+      const f = c.fields()
+      seen.push({ what, done: [...done], epoch: f.hold?.epoch ?? 0, dialogs: f.dialogs.map((d) => d.type),
+        file_chooser: f.file_chooser ?? null, choosers_heard: page.listenerCount("filechooser") })
+    }
+    c.record(job, holdOf(1))
+    step("epoch 1 placed")
+    ctx.emit("dialog", confirm)
+    step("a confirm nothing else listens for")
+    page.emit("filechooser", { isMultiple: () => true })
+    step("a file chooser")
+    c.record(job, holdOf(2))
+    step("epoch 2 placed over epoch 1")
+    c.record(job, { t: "hold", v: 1, epoch: 0 })
+    step("released")
+    return { seen }
   },
   async tools({ launch }) {
     const l = JSON.parse(await fsp.readFile(launch, "utf8"))

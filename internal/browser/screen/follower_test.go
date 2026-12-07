@@ -2,6 +2,7 @@ package screen
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -728,6 +729,93 @@ func holderRig(t *testing.T, broker *memory.Broker) *Hub {
 	}
 	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
 	return h
+}
+
+// askingOf is a state of boot at rev whose two tabs' pages ask what dialogs
+// and chooser say, nil for nothing.
+func askingOf(boot string, rev int64, dialogs []browser.Dialog, chooser *browser.FileChooser) []byte {
+	raw, err := json.Marshal(browser.State{V: 1, Boot: boot, Rev: rev, Running: browser.RunStateRunning,
+		Tabs: []browser.Tab{{ID: "t1", Title: "a page", URL: "https://example.com/", Front: true},
+			{ID: "t2", Title: "another", URL: "https://example.com/2"}}, Dialogs: dialogs, FileChooser: chooser})
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+// A WATCHED STREAM IS SHOWN THE BOX'S DIALOGS AND FILE CHOOSER: over a seat's
+// real holder, a stream of its job shows dialogs [] and no file chooser while
+// the box's state names none; the box's next state, new in its rev alone
+// beside two dialogs and a file chooser, reaches the stream with them as the
+// box wrote them, every page word whole; and a read's reply and the query's
+// answer carry none of them, so they cross the fleet only for a watch.
+//
+// Mutations, each red: pass them in a read's reply; drop rev from sameView.
+func TestAWatchedStreamIsShownTheBoxsDialogsAndFileChooser(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		h := holderRig(t, broker)
+		boot := bootOf(12)
+		if err := h.State(t.Context(), readOf(askingOf(boot, 1, nil, nil))); err != nil {
+			t.Fatal(err)
+		}
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		s := v.watch(t, uuid.New(), "kim")
+		shown, err := v.drain(t, s)
+		quiet := lastView(shown)
+		if err != nil || quiet == nil || quiet.Rev != 1 || quiet.Dialogs == nil || len(quiet.Dialogs) != 0 ||
+			quiet.FileChooser != nil {
+			t.Fatalf("a stream of a page asking nothing shows %+v (%v), want rev 1, dialogs [] and no file chooser",
+				quiet, err)
+		}
+		dialogs := []browser.Dialog{
+			{ID: "d1", Tab: "t1", Type: browser.DialogPrompt, Message: "Name <it> & go\non", Cut: true,
+				Default: "a <default> & more"},
+			{ID: "d2", Tab: "t2", Type: browser.DialogConfirm, Message: "Leave <b>this</b> & that?"},
+		}
+		chooser := browser.FileChooser{Tab: "t1", Multiple: true}
+		if err := h.State(t.Context(), readOf(askingOf(boot, 2, dialogs, &chooser))); err != nil {
+			t.Fatal(err)
+		}
+		shown, err = v.drain(t, s)
+		if asked := lastView(shown); err != nil || asked == nil || asked.Rev != 2 ||
+			!slices.Equal(asked.Dialogs, dialogs) || asked.FileChooser == nil || *asked.FileChooser != chooser {
+			t.Fatalf("the box's next state reached the stream as %+v (%v), want rev 2 with %+v and %+v", asked, err,
+				dialogs, chooser)
+		}
+
+		kept := &replies{Queue: startedClient(t, broker)}
+		r, err := NewReader(FleetOptions{Node: viewAsker, Broker: kept, Leases: &seatLease{owner: viewOwner},
+			Wires: suiteWires()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := r.View(t.Context(), ViewQuery{Run: running(), Found: true, TurnID: "turn-1",
+			LaunchID: uuid.MustParse(job), Viewer: uuid.New()})
+		if err != nil || st.Outcome != OutcomeReady {
+			t.Fatalf("the read was answered %s, %v; want ready", st.Outcome, err)
+		}
+		raw, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, word := range []string{`"dialogs"`, `"file_chooser"`, "Name <it>", "Name \\u003cit", "Leave"} {
+			if strings.Contains(string(raw), word) {
+				t.Errorf("the query's answer carries %s: %s", word, raw)
+			}
+		}
+		kept.mu.Lock()
+		defer kept.mu.Unlock()
+		for _, rep := range kept.got {
+			if rep.View == nil || rep.View.Dialogs != nil || rep.View.FileChooser != nil {
+				t.Errorf("the read was sent a view %+v, want one with no dialog and no file chooser", rep.View)
+			}
+		}
+		if len(kept.got) == 0 {
+			t.Error("the read was handed no reply")
+		}
+	})
 }
 
 // THE LAST STREAM'S CLOSE UNWATCHES WITHIN THE FLOOR: a job's hub, watched for

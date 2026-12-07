@@ -593,11 +593,11 @@ The prerequisites that legitimately vary by machine:
   it with each. The helper's live view (`internal/browser/boxhelper/live`: the
   screen, the tabs, the check-in and the job's relay) and a person's control
   beside it (`internal/browser/boxhelper/control`: the hold that keeps the
-  model off the browser) run the same way, and two suites outside them run the
-  real relay: `internal/browser/screen` carries a real box's screen across the
-  real bridge to a hub, and `internal/sandbox/executor` has a run's own script
-  start the relay and dial a bridge on the token of the session its box
-  started.
+  model off the browser, and what its pages ask a person) run the same way,
+  and two suites outside them run the real relay: `internal/browser/screen`
+  carries a real box's screen across the real bridge to a hub, and
+  `internal/sandbox/executor` has a run's own script start the relay and dial
+  a bridge on the token of the session its box started.
 
 - **`npm`** builds and tests the dashboard. Vitest runs its assertions (the
   wire protocol, the router's history rules, the ordering comparators, the

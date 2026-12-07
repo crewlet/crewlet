@@ -239,8 +239,9 @@ const SCALE_MAX = 100
 // rate, where the engine asks 2, so more is no engine's.
 const FPS_MAX = 60
 
-// TABS_MAX is the most tabs config.json may let a state list: a thousand,
-// where the engine lets 32, so more is no engine's.
+// TABS_MAX is the most tabs, and the most dialogs, config.json may let a state
+// list: a thousand, where the engine lets 32 tabs and 4 dialogs, so more of
+// either is no engine's.
 const TABS_MAX = 1000
 
 // UNTOLD_MAX is the most ends config.json may let the box keep untold for the
@@ -409,6 +410,9 @@ function liveBounds(config, file) {
     ttl_max_ms: [1, BOUND_MAX],
     words_bytes: [1, SIZE_MAX],
     untold: [1, UNTOLD_MAX],
+    dialogs: [1, TABS_MAX],
+    dialog_chars: [0, SIZE_MAX],
+    default_chars: [0, SIZE_MAX],
   })
   if (control !== "") refuseAt("control", control)
   if (!isObject(config.words)) refuseAt("words")

@@ -154,11 +154,13 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 	// A person's control's bounds are read where they are declared: the lease
 	// class's TTL and its count of ends from coord, never a copy, so a box
 	// keeps a hold no longer than the seat's holder states one, and as many
-	// ends untold as the hub keeps for it.
+	// ends untold as the hub keeps for it; and the dialogs a state lists from
+	// the bounds the hub reads them to.
 	for block, want := range map[string]map[string]any{
 		"control": {"arm_limit_ms": int(browser.ArmLimit / time.Millisecond),
 			"ttl_max_ms": int(coord.BrowserControlTTL / time.Millisecond), "words_bytes": browser.MaxHoldWordsBytes,
-			"untold": coord.MaxBrowserControlEnds},
+			"untold": coord.MaxBrowserControlEnds, "dialogs": browser.MaxDialogs,
+			"dialog_chars": browser.MaxDialogMessageChars, "default_chars": browser.MaxTitleChars},
 		"frames": {"quality": browser.FrameQuality, "max_width": browser.MaxFrameWidth,
 			"max_height": browser.MaxFrameHeight, "max_bytes": browser.MaxFrameBytes,
 			"meta_bytes": browser.MaxFrameMetaBytes, "jpeg_header_bytes": browser.JPEGHeaderBytes,
@@ -274,9 +276,9 @@ func TestASandboxNobodyResolvedIsRefusedNeverReadAsEither(t *testing.T) {
 // config.json whose frames, state, relay, control or words block is missing,
 // or holds a key missing, of another type, or past its range, a closing
 // sentence past a sentence's bound among them, naming the key, so a box never
-// runs its live view or a person's hold on a bound it guessed, nor tells the
-// model words of its own; the engine's own is read. On each Node, whose JSON
-// and numbers the helper reads them with.
+// runs its live view, a person's hold or the dialogs it lists on a bound it
+// guessed, nor tells the model words of its own; the engine's own is read. On
+// each Node, whose JSON and numbers the helper reads them with.
 //
 // Mutations, each red: read frames without holding it to its shape; read
 // control so; read words so.
@@ -302,6 +304,9 @@ func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
 		{"control", "", nil}, {"control", "arm_limit_ms", 0}, {"control", "ttl_max_ms", nil},
 		{"control", "ttl_max_ms", "30000"}, {"control", "words_bytes", 0}, {"control", "untold", 0},
 		{"control", "untold", 65}, {"control", "untold", "4"}, {"control", "untold", nil},
+		{"control", "dialogs", 0}, {"control", "dialogs", 1001}, {"control", "dialogs", nil},
+		{"control", "dialog_chars", -1}, {"control", "dialog_chars", "1000"}, {"control", "default_chars", nil},
+		{"control", "default_chars", 1.5},
 		{"words", "", nil}, {"words", "closing", nil}, {"words", "closing", ""}, {"words", "closing", 4},
 		{"words", "closing", strings.Repeat("x", browser.MaxHoldWordsBytes+1)},
 	}

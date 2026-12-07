@@ -671,6 +671,7 @@ func (h *Hub) viewLocked(now time.Time) View {
 	}
 	if s := h.state; s != nil {
 		v.Running, v.Tabs, v.Boot, v.Rev = s.Running, s.Tabs, s.Boot, s.Rev
+		v.Dialogs, v.FileChooser = s.Dialogs, s.FileChooser
 	}
 	if c := h.checkin; c != nil {
 		v.Checkin = &Checkin{Connected: c.connected, Supervisor: c.supervisor, Since: c.since}
