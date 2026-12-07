@@ -24,6 +24,14 @@
   - `internal/browser/boxhelper/control.TestTheFirstCallAfterAnUntoldEndIsRefusedOnceWithEveryEnd`
   - `internal/browser/control.TestTheViewSaysHeldOnlyForThisJobsLiveEpochWithItsRelayHeard`
   - `internal/browser/screen.TestAHubWhoseBoxPlaysNoHoldOffersNoControl`
+  - `internal/api/browserapi.TestOnlyAPersonSignedInThroughTheirOwnBrowserTakesABrowser`
+  - `internal/api/browserapi.TestControlIsDecidedOnTheRunsSealedAnchor`
+  - `internal/api/browserapi.TestEveryRenewalDecidesTheVerbAgainAndARefusalRevokes`
+  - `internal/authz.TestControllingABrowserIsDecidedForExactlyWhoMaySteerTheSeat`
+  - `internal/browser/control.TestAHoldIsOnTheRecordFromItsTakeUntilItsEnd`
+  - `internal/browser/control.TestAnEndNoJobReadLiveIsOnTheRecordOnceTheNextJobReadsIt`
+  - `internal/agent/runner.TestACollectedRoundCarriesItsBrowserHoldsToItsReview`
+  - `internal/e2e.TestAPersonTakesASeatsBrowserFromItsAgentInAContainer`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -85,6 +93,24 @@ ends before the next holder first reads it, like one that begins and ends
 between two reads, is untraced, as it is untold. The report is the box's
 claim, and the trace's detail is `internal/browser/control`'s.
 
+**A person who may steer the seat takes its browser, decided again at
+every take and renewal on the run's sealed anchor.** The verb is
+`executors.browser.control`: the seat's leads and administrators, each in
+their own dashboard session, never a token, an agent seat or Ask Crewlet.
+Each take and each renewal decides it again, on the seat the run's record
+names under its seal, never the record's plain handle, and a renewal it
+refuses ends the hold. The routes' detail is `internal/api/browserapi`'s.
+
+**Every hold is on the run's record, for its round's reviewer.** The node
+holding the seat writes each hold it reads live to the run's record as it
+first reads it, and completes it as it reads its end, so a collection,
+which reads the record before the job's opening closes, finds a hold live
+at the job's end. An end no job read live, as one that came while the seat
+moved, is completed by the seat's next job as it first reads the lease, so
+no reviewer reads an ended hold as lasting until its job ended. The
+round's reviewer is shown who held the browser, from when to when and how
+it ended, as no doing of the agent's browser tools.
+
 ## Why the obvious alternatives are wrong
 
 **A deadline judged on its reader's clock.** The seat's holder would keep or
@@ -124,11 +150,16 @@ Refused once, it is made again, if the agent still needs it, on a fresh
 snapshot. Telling the end only to an agent that asks leaves one that never
 asks acting on that page blind.
 
+**A take decided once, or on the record's plain handle.** Decided once, a
+person who no longer leads the seat keeps its browser for as long as their
+client renews it. The plain handle is written in the clear, so a write could
+move whose browser a decision is about.
+
 ## What this does not decide
 
-Who may take a seat's browser and the routes a person takes, renews, lets go
-and hands it back on; the box's arming, lapse and refusals in detail, which
-its helper decides; the words of each end and how many wait, which the control
-package decides; the lease class itself, which is coord's; and how a box's
-screen reaches the seat's holder, which is
+The routes a person takes, renews, lets go and hands it back on, which are
+`internal/api/browserapi`'s; the box's arming, lapse and refusals in detail,
+which its helper decides; the words of each end and how many wait, which the
+control package decides; the lease class itself, which is coord's; and how a
+box's screen reaches the seat's holder, which is
 [ADR-0182](0182-a-seats-browser-screen-leaves-its-box-only-for-its-seats-holder.md)'s.
