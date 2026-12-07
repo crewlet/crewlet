@@ -254,6 +254,10 @@ const UNTOLD_MAX = 64
 // no engine's.
 const REPORTED_MAX = 1000
 
+// KEPT_MAX is the most frames config.json may let the screen keep of those
+// it sent: a thousand, where the engine's are 64, so more is no engine's.
+const KEPT_MAX = 1000
+
 // WORDS are config.json's words: the closing words and those the tabs are
 // told in, each the engine's, more with one %d, the count.
 const WORDS = ["closing", "tabs", "opened", "closed", "more"]
@@ -378,6 +382,7 @@ function liveBounds(config, file) {
     device_max: [1, VIEWPORT_MAX],
     watch_fps: [1, FPS_MAX],
     oversize_quality: [1, QUALITY_MAX],
+    kept: [1, KEPT_MAX],
   })
   if (frames !== "") refuseAt("frames", frames)
   const scale = (v, most) => typeof v === "number" && Number.isFinite(v) && v > 0 && v <= most

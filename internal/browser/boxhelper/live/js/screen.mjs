@@ -31,6 +31,15 @@ export class Screen {
     this.stopping = new WeakMap()
     this.seq = 0
     this.seqBoot = undefined
+    // kept is the last frames.kept frames sent, the oldest first, each {boot,
+    // seq, tab, device_width, device_height, page_scale}: what a person's
+    // point was mapped on (sent).
+    this.kept = []
+  }
+
+  // sent is the frame of boot and seq among the last kept, or undefined.
+  sent(boot, seq) {
+    return this.kept.find((f) => f.boot === boot && f.seq === seq)
   }
 
   // show is the page in view, a registry's record or undefined: told again
@@ -305,6 +314,8 @@ export class Screen {
       height, device_width, device_height, offset_top, page_scale }
     this.inFlight = { boot, seq: this.seq }
     this.lastSlot = this.clock.now()
+    this.kept.push({ boot, seq: this.seq, tab: header.tab, device_width, device_height, page_scale })
+    if (this.kept.length > this.frames.kept) this.kept.shift()
     this.emit(header, frame.jpeg)
   }
 

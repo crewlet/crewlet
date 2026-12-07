@@ -306,6 +306,66 @@ func TestAPageThatKeepsChangingIsNeverCastAndGetsOneCaptureASlot(t *testing.T) {
 	})
 }
 
+// THE SCREEN KEEPS THE FRAMES IT LAST SENT, FOR A PERSON'S POINT: past
+// live.FramesKept frames sent, each of the newest FramesKept is found by its
+// boot and seq, with the tab and the viewport it was sent with, and the
+// older ones, and any seq of another boot, are not, so a point mapped on a
+// frame the person no longer sees is never read. On the probe's clock, on
+// each Node.
+//
+// Mutations, each red: keep every frame sent; find a frame by its seq alone.
+func TestTheScreenKeepsTheFramesItLastSent(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := screenOn(t, env, browser.WatchFPS)
+		sent := int64(live.FramesKept + 2)
+		p.shots(pictures(t, int(sent)+1)...)
+		for seq := int64(1); seq < sent; seq++ {
+			p.ack(seq)
+			p.advance(1000 / browser.WatchFPS)
+		}
+		if got := len(p.forwarded()); int64(got) != sent {
+			t.Fatalf("the screen sent %d frames, want %d", got, sent)
+		}
+		type kept struct {
+			Boot         string  `json:"boot"`
+			Seq          int64   `json:"seq"`
+			Tab          string  `json:"tab"`
+			DeviceWidth  int     `json:"device_width"`
+			DeviceHeight int     `json:"device_height"`
+			PageScale    float64 `json:"page_scale"`
+		}
+		var seqs []int64
+		for seq := int64(1); seq <= sent; seq++ {
+			seqs = append(seqs, seq)
+		}
+		const boot = "0123456789abcdef"
+		var got struct {
+			Kept []*kept `json:"kept"`
+		}
+		p.probe.Do(map[string]any{"op": "sent", "boot": boot, "seqs": seqs}, &got)
+		for i, f := range got.Kept {
+			seq := seqs[i]
+			want := seq > sent-live.FramesKept
+			switch {
+			case want && f == nil:
+				t.Errorf("frame %d of the last %d sent is not kept", seq, live.FramesKept)
+			case !want && f != nil:
+				t.Errorf("frame %d, older than the last %d sent, is kept", seq, live.FramesKept)
+			case f != nil && (*f != kept{Boot: boot, Seq: seq, Tab: "t1", DeviceWidth: 1280, DeviceHeight: 800,
+				PageScale: 1}):
+				t.Errorf("frame %d is kept as %+v, want t1's 1280 by 800 at scale 1", seq, *f)
+			}
+		}
+		var other struct {
+			Kept []*kept `json:"kept"`
+		}
+		p.probe.Do(map[string]any{"op": "sent", "boot": "fedcba9876543210", "seqs": []int64{sent}}, &other)
+		if other.Kept[0] != nil {
+			t.Errorf("another boot's frame %d is found as %+v, want none", sent, *other.Kept[0])
+		}
+	})
+}
+
 // NO CAPTURE RUNS WHILE A SCREENCAST DOES: a change stops the screencast,
 // and the slot's capture waits for the session's answer to the stop, held
 // here past the slot, and is taken once it comes; every case's end checks

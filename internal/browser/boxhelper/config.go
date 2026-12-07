@@ -272,8 +272,8 @@ type configWords struct {
 	More    string `json:"more"`
 }
 
-// configFrames is how the box captures its screen, and the bounds a frame
-// keeps.
+// configFrames is how the box captures its screen, the bounds a frame keeps,
+// and how many of the frames it sent the screen keeps.
 type configFrames struct {
 	Quality         int     `json:"quality"`
 	MaxWidth        int     `json:"max_width"`
@@ -287,6 +287,7 @@ type configFrames struct {
 	WatchFPS        int     `json:"watch_fps"`
 	OversizeQuality int     `json:"oversize_quality"`
 	OversizeScale   float64 `json:"oversize_scale"`
+	Kept            int     `json:"kept"`
 }
 
 // configState is the bounds of the box's state of its tabs, and how often
@@ -365,7 +366,7 @@ func configJSON(s Settings) ([]byte, error) {
 		MaxHeight: browser.MaxFrameHeight, MaxBytes: browser.MaxFrameBytes, MetaBytes: browser.MaxFrameMetaBytes,
 		JPEGHeaderBytes: browser.JPEGHeaderBytes, DeviceMax: browser.MaxDeviceSize, ScaleMin: browser.MinPageScale,
 		ScaleMax: browser.MaxPageScale, WatchFPS: browser.WatchFPS, OversizeQuality: live.OversizeQuality,
-		OversizeScale: live.OversizeScale}
+		OversizeScale: live.OversizeScale, Kept: live.FramesKept}
 	c.State = configState{MaxBytes: browser.MaxStateBytes, MaxTabs: browser.MaxTabs, TitleChars: browser.MaxTitleChars,
 		URLBytes: browser.MaxURLBytes, TitleMS: live.TitleMS}
 	c.Relay = configRelay{WiringV: browser.RelayWiringVersion, HeaderBytes: live.MaxHeaderBytes,

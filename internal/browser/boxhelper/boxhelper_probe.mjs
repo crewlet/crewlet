@@ -219,6 +219,9 @@
 //   {"op":"cdp_resized","times":N}         the page in view's session says, N
 //                                          times at once, the page resized
 //   {"op":"frame_ack","seq":N}             the relay acknowledges frame N
+//   {"op":"sent","boot":B,"seqs":S}        only what the screen keeps of each
+//                                          of S's frames of boot B it sent:
+//                                          its tab and viewport, or null
 //   {"op":"cdp_fail"}                      every later call of the page in
 //                                          view's session fails
 //   {"op":"page_closed"}                   no page is in view
@@ -1219,6 +1222,10 @@ const commands = {
   frame_ack({ seq }) {
     screen.acked("0123456789abcdef", seq)
     return screenAnswer()
+  },
+  // sent is what the screen kept of each frame of boot it sent, by seq.
+  sent({ boot, seqs }) {
+    return { kept: seqs.map((seq) => screen.sent(boot, seq) ?? null) }
   },
   cdp_fail() {
     stage.session.failing = true

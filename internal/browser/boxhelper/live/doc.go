@@ -129,6 +129,10 @@
 // and every call it makes is in cdp.mjs's table, which refuses one off it and
 // which the suite holds to each pin.
 //
+// The screen keeps the last frames.kept frames it sent, each one's tab and
+// viewport by its boot and seq: a person's point is read on the frame it was
+// mapped on, and an older one, or another boot's, maps nothing they still see.
+//
 // # The state and the check-in
 //
 // The state is the boot, a rev rising with each document the boot makes, what
