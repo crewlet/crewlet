@@ -7,6 +7,7 @@
 // alone, and a page's words inside a fence. internal/browser/boxhelper's
 // package doc carries the argument.
 
+import { randomBytes } from "node:crypto"
 import fsp from "node:fs/promises"
 import net from "node:net"
 
@@ -72,18 +73,18 @@ export function mcpConfig(launch) {
   }
 }
 
-// serve listens on socket, mode 0600, and answers {close, cut}: close stops
-// it listening, which removes the socket (libuv unlinks a listening pipe's
-// path as it closes it), and ends every connection; cut(job, text) cuts off
-// every call in flight on the model connection where it is job's (Edits).
-// o is {socket, protocol, helper, helloMs, clock, log, state,
-// createConnection, context, config, onModel, onTabs, gate, onFlight}:
-// state() is the supervisor's, context() the browser's context, and config
-// Playwright MCP's; onModel(job) is told the model connection's job as it is
-// accepted, and undefined as it closes, and onTabs(job, action, answer) each
+// serve listens on socket, mode 0600, and answers {close, cut, call}: close
+// stops it listening, which removes the socket (libuv unlinks a listening
+// pipe's path as it closes it), and ends every connection; cut(job, text) cuts
+// off the calls in flight on job's model connection, and call(job, tool, args)
+// makes one of its own there, bounded at the server's action bound, or answers
+// undefined with none (Edits). o is {socket, protocol, helper, helloMs, clock,
+// log, state, createConnection, context, config, onModel, onTabs, gate,
+// onFlight}: state() is the supervisor's, context() the browser's context,
+// config Playwright MCP's; onModel(job) is told a model connection's job as it
+// is accepted, undefined as it closes; onTabs(job, action, answer) each
 // browser_tabs call that moved the current tab; gate(job, call) is asked of
-// each call of an allowed tool, and onFlight(job, n) told the model
-// connection's calls in flight as they change (Edits).
+// each call of an allowed tool; onFlight(job, n) told how many are in flight.
 export async function serve(o) {
   await fsp.rm(o.socket, { force: true })
   const connections = new Set()
@@ -116,6 +117,7 @@ export async function serve(o) {
     cut: (job, text) => {
       if (box.model?.job === job) box.model.cut(text)
     },
+    call: (job, tool, args) => (box.model?.job === job ? box.model.call(tool, args) : Promise.resolve(undefined)),
   }
 }
 
@@ -141,6 +143,7 @@ async function accept(o, sock, said, box) {
       void this.mcp?.close().catch(() => {})
     },
     cut: (text) => transport.cut(text),
+    call: (tool, args) => transport.call(tool, args, o.clock, o.config.timeouts.action),
   }
   const prior = box.model
   box.model = current
@@ -259,8 +262,10 @@ function kind(m) {
 const TAB_MOVES = new Set(["new", "select", "close"])
 
 // CUT_REASON is the reason a call cut off (cut) is cancelled with toward the
-// server, which no model reads.
+// server, which no model reads, and OWN_REASON one of what attaches that
+// passed its bound (own).
 const CUT_REASON = "the box cut this call off"
+const OWN_REASON = "the box's own call passed its bound"
 
 // Edits is what the supervisor does to one model connection's messages, in
 // each one's order of travel (the package doc's edits), with the table of the
@@ -288,8 +293,10 @@ export class Edits {
     this.gate = gate
     this.onFlight = onFlight
     // pending is each request of the model's handed to the server and not
-    // yet answered, by id, as {method}, and a tools/call's {tool, action}.
+    // yet answered, by id, as {method}, and a tools/call's {tool, action};
+    // owned each call of what attaches, apart (own).
     this.pending = new Map()
+    this.owned = new Map()
     // flying is the number of calls in the table onFlight was told last.
     this.flying = 0
   }
@@ -309,7 +316,7 @@ export class Edits {
     const k = kind(m)
     if (k === undefined) return { refused: "not_jsonrpc" }
     if (k === "request") {
-      if (this.pending.has(m.id)) return { refused: "id_in_flight" }
+      if (this.pending.has(m.id) || this.owned.has(m.id)) return { refused: "id_in_flight" }
       const call = { method: m.method }
       if (m.method === "tools/call") {
         const name = m.params?.name
@@ -360,6 +367,26 @@ export class Edits {
     return { toModel, toServer }
   }
 
+  // own is a tools/call of what attaches, never the model's: its id crewlet-
+  // and 32 hex digits, kept apart from the model's table, so it is never
+  // counted in flight, gated or cut, and its result goes to answer and, for a
+  // tab move, to onTabs as a model's does, never to the model; an error, or
+  // none, answers undefined. {message, cancel}: the request toward the server,
+  // and cancel(), which forgets the call, answers it undefined, and is the
+  // cancellation toward the server, or undefined once it was answered.
+  own(tool, args, answer) {
+    const id = `crewlet-${randomBytes(16).toString("hex")}`
+    this.owned.set(id, { tool, action: isObject(args) ? args.action : undefined, answer })
+    const cancel = () => {
+      const call = this.owned.get(id)
+      if (call === undefined) return undefined
+      this.owned.delete(id)
+      call.answer(undefined)
+      return { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id, reason: OWN_REASON } }
+    }
+    return { message: { jsonrpc: "2.0", id, method: "tools/call", params: { name: tool, arguments: args } }, cancel }
+  }
+
   // flown tells onFlight the calls in flight, where their number changed.
   flown() {
     const n = this.inFlight.length
@@ -381,6 +408,16 @@ export class Edits {
     const none = { toModel: [], toServer: [] }
     const k = kind(m)
     if (k === "response") {
+      const own = this.owned.get(m.id)
+      if (own !== undefined) {
+        this.owned.delete(m.id)
+        const result = "result" in m && m.result?.isError !== true ? m.result : undefined
+        if (own.tool === "browser_tabs" && TAB_MOVES.has(own.action) && result !== undefined) {
+          this.onTabs(own.action, result)
+        }
+        own.answer(result)
+        return none
+      }
       if (!this.pending.has(m.id)) {
         // One the model cancelled, or none of its requests asked for.
         this.log("answer_dropped", {})
@@ -423,10 +460,13 @@ export class Edits {
   }
 
   // closed forgets every request in flight: the connection ended, and the
-  // server answers none of them.
+  // server answers none of them, each call of what attaches answered
+  // undefined.
   closed() {
     this.pending.clear()
     this.flown()
+    for (const own of this.owned.values()) own.answer(undefined)
+    this.owned.clear()
   }
 
   // fenced is a tools/call result as the model reads it: each text item
@@ -503,7 +543,7 @@ export class Edits {
 // newline-delimited JSON of at most LINE_MAX a line, each message through
 // edits on its way. A line past the bound, one that is not JSON, or one the
 // edits refuse ends the connection.
-class ModelTransport {
+export class ModelTransport {
   constructor(sock, rest, edits, log) {
     this.sock = sock
     // rest is what came after the hello, read as the first chunk once the
@@ -569,6 +609,28 @@ class ModelTransport {
     const out = this.edits.cut(text)
     for (const l of out.toModel) void this.write(l)
     for (const m of out.toServer) queueMicrotask(() => this.onmessage?.(m))
+  }
+
+  // call is what attaches calling tool with args on this connection (Edits'
+  // own), answered with the server's result, or undefined where it answered an
+  // error, the connection was not yet served or closed, or ms passed on clock
+  // first, the call then cancelled toward the server.
+  call(tool, args, clock, ms) {
+    if (this.onmessage === undefined || this.sock.destroyed) return Promise.resolve(undefined)
+    return new Promise((resolve) => {
+      let timer
+      const own = this.edits.own(tool, args, (result) => {
+        clock.clearTimeout(timer)
+        resolve(result)
+      })
+      timer = clock.setTimeout(() => {
+        const cancel = own.cancel()
+        if (cancel === undefined) return
+        this.log("own_call_cut", { tool: String(tool).slice(0, NAME_MAX) })
+        this.onmessage?.(cancel)
+      }, ms)
+      queueMicrotask(() => this.onmessage?.(own.message))
+    })
   }
 
   // send is the server's message on its way to the model, through the edits;

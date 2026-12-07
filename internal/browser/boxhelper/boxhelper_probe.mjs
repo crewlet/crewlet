@@ -106,6 +106,18 @@
 //   {"op":"cut","job":J,"text":T}          the supervisor cuts off the calls
 //                                          in flight on J's model connection
 //                                          with T
+//   {"op":"own_call","job":J,"tool":N,"args":A}
+//                                          the supervisor makes a call of
+//                                          its own, N with A, on J's model
+//                                          connection, answering at once
+//   {"op":"own_answer"}                    answer once that call is answered:
+//                                          its result, or null
+//   {"op":"own_cut","tool":N,"args":A}     a call of what attaches, N with A,
+//                                          over a model connection's transport
+//                                          on a stand-in socket, past its
+//                                          bound on the probe's clock: each
+//                                          message handed the server, in
+//                                          order, and its answer, or null
 //   {"op":"events"}                        the supervisor's state and events
 //   {"op":"reject"}                        raise a rejection nobody handles
 //   {"op":"fence","boundary":B,"text":T}   T fenced as a page's words under B
@@ -124,6 +136,12 @@
 //                                          told what attaches, in order
 //   {"op":"edit_cut","text":T}             that connection's calls in flight
 //                                          cut off with T, answered as edit
+//   {"op":"edit_own","tool":N,"args":A}    a call of what attaches on that
+//                                          connection: its request toward the
+//                                          server, answered as edit; edit's
+//                                          answers carry too each tab move it
+//                                          told onTabs and each own call's
+//                                          answer, in order
 //   {"op":"edit_closed"}                   that connection closed: its table
 //   {"op":"sdk_cut","tree":T,"text":W}     a model connection's edits before
 //                                          a server of the MCP SDK installed
@@ -404,7 +422,7 @@ const chromium = await module("chromium.mjs")
 const { holdFolder, takeLock } = await module("ensure.mjs")
 const { supervise } = await module("supervise.mjs")
 const { fence } = await module("fence.mjs")
-const { Edits, mcpConfig } = await module("serve.mjs")
+const { Edits, ModelTransport, mcpConfig } = await module("serve.mjs")
 const cdp = await module("cdp.mjs")
 const { jpegSize } = await module("jpeg.mjs")
 const { States } = await module("state.mjs")
@@ -583,7 +601,10 @@ let controlling
 // gateSays is what the edit op's stand-in gate answers its next call, and
 // flights each count of the calls in flight the probe's edits told it.
 let gateSays
+let ownCall
 const flights = []
+const tabsTold = [] // each tab move the probe's edits told onTabs
+const ownAnswers = [] // each answer of an own call of the probe's edits
 const events = []
 const reports = []
 const logged = new Set() // each called with every event as it is logged
@@ -1685,17 +1706,22 @@ const commands = {
       log: (kind, fields = {}) => events.push({ kind, ...fields }),
       gate: () => gateSays,
       onFlight: (n) => flights.push(n),
+      onTabs: (action, answer) => tabsTold.push({ action, text: texts(answer) }),
     })
     gateSays = gate
     const out = from === "model" ? edits.fromModel(message) : edits.fromServer(message)
-    return { ...out, in_flight: edits.inFlight, flights, events }
+    return { ...out, in_flight: edits.inFlight, flights, events, tabs: tabsTold, owned: ownAnswers }
+  },
+  edit_own({ tool, args }) {
+    const { message: request } = edits.own(tool, args, (answer) => ownAnswers.push(answer ?? null))
+    return { request, in_flight: edits.inFlight, flights, events, tabs: tabsTold, owned: ownAnswers }
   },
   edit_cut({ text }) {
     return { ...edits.cut(text), in_flight: edits.inFlight, flights, events }
   },
   edit_closed() {
     edits.closed()
-    return { in_flight: edits.inFlight, flights }
+    return { in_flight: edits.inFlight, flights, owned: ownAnswers }
   },
   sdk_cut({ tree: dir, text }) {
     return cutBeforePinned(dir, text)
@@ -1703,6 +1729,23 @@ const commands = {
   cut({ job, text }) {
     supervisor.cut(job, text)
     return supervised()
+  },
+  own_call({ job, tool, args }) {
+    ownCall = supervisor.call(job, tool, args)
+    return supervised()
+  },
+  async own_answer() {
+    return { answered: (await ownCall) ?? null, ...supervised() }
+  },
+  async own_cut({ tool, args }) {
+    const toServer = []
+    const log = () => {}
+    const transport = new ModelTransport({ destroyed: false }, Buffer.alloc(0), new Edits({ log }), log)
+    transport.onmessage = (m) => toServer.push(m)
+    const answered = transport.call(tool, args, clock, 1)
+    await settledChains()
+    clock.advance(1)
+    return { to_server: toServer, answered: (await answered) ?? null }
   },
   async hold({ call, args }) {
     if (call === "new") {
