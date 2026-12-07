@@ -1,6 +1,11 @@
 package prompts
 
-import "github.com/crewlet/crewlet/internal/org"
+import (
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/org"
+)
 
 // The REAL-SHAPED inputs the outline tests build every prompt from: embedded
 // content carries headings of its own, as production content does, so an
@@ -124,6 +129,10 @@ func richExecutorInput() ExecutorInput {
 	}
 }
 
+// anasHold is a person's hold of the agent's browser, released.
+var anasHold = BrowserHold{Seat: "ana", From: time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC),
+	To: time.Date(2026, 10, 1, 9, 4, 0, 0, time.UTC), EndedBy: coord.ControlReleased}
+
 func richReviewInput() ReviewInput {
 	return ReviewInput{
 		Intent:            "Post the deploy summary — in the thread.",
@@ -132,6 +141,7 @@ func richReviewInput() ReviewInput {
 		OpenQuestions:     "Which channel next week? 🤔",
 		Produced:          producedReport,
 		ToolLog:           "- `slack_post` → success",
+		BrowserHolds:      BrowserHolds([]BrowserHold{anasHold}, 1),
 		RefusedReplies:    RefusedReplies([]RefusedReply{{Messages: 2, Bytes: 600 << 10, MaxBytes: 512 << 10}}),
 		EarlierIterations: iterationLedger,
 		Delivered:         DeliveredRefs([]string{"acme/api#41 — fix the flake 🧪"}, 2),

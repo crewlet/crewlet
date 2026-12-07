@@ -990,7 +990,7 @@ func accountOf(req sandbox.ResumeRequest) runAccount {
 // (TestAResumedRecordCarriesTheRunsWholeAccount) rather than a reader of the
 // dashboard.
 func runRecordOf(run sandbox.PendingRun, account runAccount) runner.RunRecord {
-	return runner.RunRecord{
+	record := runner.RunRecord{
 		Harness:   run.Harness,
 		SandboxID: run.SandboxID,
 		// AND WHICH ENTRY RAN IT, as the launch recorded the member it
@@ -1011,6 +1011,15 @@ func runRecordOf(run sandbox.PendingRun, account runAccount) runner.RunRecord {
 		// round from its calls and finds none of them there (ADR-0114).
 		RefusedReplies: refusedRepliesOf(run.RoundRefusals),
 	}
+	// AND WHO HELD ITS BROWSER IN THE ROUND, which none of the run's calls
+	// show: while they held it, the agent's browser tools did nothing there.
+	holds, dropped := run.RoundBrowserHolds()
+	for _, h := range holds {
+		record.BrowserHolds = append(record.BrowserHolds, turn.BrowserHold{Seat: h.Seat, From: h.From, To: h.To,
+			EndedBy: h.EndedBy})
+	}
+	record.BrowserHoldsDropped = dropped
+	return record
 }
 
 // refusedRepliesOf is the round's refused replies as the runner carries them to

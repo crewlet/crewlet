@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/origin"
@@ -96,6 +97,15 @@ type Work struct {
 	// be held against.
 	RefusedReplies []RefusedReply
 
+	// BrowserHolds are the people who held the browser of the round's run
+	// (internal/sandbox's BrowserHolds), oldest first, and BrowserHoldsDropped
+	// how many earlier ones its record dropped: a take holds the run's browser
+	// tools off once it reaches the box, a call already running let finish, so
+	// what happened there then is none of their doing, which its reviewer is
+	// told.
+	BrowserHolds        []BrowserHold
+	BrowserHoldsDropped int
+
 	// Suspended marks an executor whose run was launched: the work happens
 	// in the run, detached in its box, and this segment of the turn ends
 	// here. The run's collection resumes the turn, so the loop hands the
@@ -125,6 +135,15 @@ type Work struct {
 // words, which no record of the run keeps.
 type RefusedReply struct {
 	Messages, Bytes, MaxBytes int
+}
+
+// BrowserHold is a person's hold of the browser of the round's run: their
+// seat's handle, from when and to when, and how it ended, To and EndedBy zero
+// where the run's record has no end.
+type BrowserHold struct {
+	Seat     string `untrusted:"name"`
+	From, To time.Time
+	EndedBy  coord.BrowserControlEnd
 }
 
 // Review is what the reviewer produced.
