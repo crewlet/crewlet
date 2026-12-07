@@ -429,9 +429,8 @@ func (t *getArtifact) Parameters() map[string]any {
 
 func artifactParam() map[string]any {
 	return map[string]any{
-		"type": "string",
-		"description": "The artifact: the `artifact` id an earlier answer gave, or its " +
-			"dashboard address.",
+		"type":        "string",
+		"description": "The artifact: its `artifact` id or the `url` an earlier answer gave.",
 	}
 }
 

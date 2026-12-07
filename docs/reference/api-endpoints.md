@@ -22,7 +22,7 @@ Every route is served on `api.port`, unless the node's Tier A sets `api.public.p
 | `/box/gitlet/*` | A check's box reading the commit its check measures, with its check's token ([Check boxes](../concepts/gitlet.md#check-boxes)); mounted where `gitlet` is among the node's roles | `api.port` | `api.public` only |
 | `/git/*`, `/gitlet/*` | A person's git client, with their own token; the CLI | `api.port` | `api.port` only, never published: the credential is a person's own token ([Gitlet](#gitlet-git-and-gitlet)) |
 | `/operate/*` | Whatever runs the engine, with the operate grant ([`/operate/*`](#operate-the-operate-grant)) | `api.port` | `api.port` only, never published |
-| Everything else: `/health`, `/ready`, `/`, `/dashboard`, `/favicon.ico`, `/static/*`, `/auth/*`, `/iam/*`, `/ws/stream`, `/ws/dictation`, `/query/*`, every REST read, `/config`, `/secrets`, `/setup`, `/operator/*`, `/backup`, the `/worklet/*` and `/fleet/*` gestures | People, the dashboard, the CLI, orchestrators | `api.port` | `api.port` only |
+| Everything else: `/health`, `/ready`, `/`, `/dashboard`, `/favicon.ico`, `/static/*`, `/artifact/*`, `/auth/*`, `/iam/*`, `/ws/stream`, `/ws/dictation`, `/query/*`, every REST read, `/config`, `/secrets`, `/setup`, `/operator/*`, `/backup`, the `/worklet/*` and `/fleet/*` gestures | People, the dashboard, the CLI, orchestrators | `api.port` | `api.port` only |
 
 A public route asked of `api.port` answers `404` `no_route` with a `hint` naming `api.public` (the caller is on the operator's own network, likely a vendor with the wrong port). Every other route asked of the public listener answers exactly what an unserved path answers (the same `404 no_route`, the same generic hint), so the published socket reveals nothing of the admin routes. It decides before the guard runs and asks for no credential, so a guarded route there is that `404` whatever credential is sent. The probes are deliberately **not** public (`/health` describes the node to whoever runs it): point every health check at `api.port`. A node without `ingress` serves the network only its [probes](#probes-on-a-node-without-ingress) on `api.port`, on either listener, plus the routes its own boxes dial on its host's loopback; with `api.port` `0` it serves nothing. See [Deployment → Exposing webhooks without the admin API](../guides/deployment.md#exposing-webhooks-without-the-admin-api).
 
@@ -401,7 +401,8 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 > its URL**, the socket included: `?token=…` authenticates nobody (URLs land in
 > proxy logs and history). Never guarded: `/health`, `/ready`, `/webhooks/*`,
 > `/otlp/*`, `/mcp/*`, `/box/git/*`, `/box/gitlet/*`, the dashboard shell (`/`,
-> `/dashboard`, `/dashboard/`, `/favicon.ico`, `/static/*`), and `/auth/config`,
+> `/dashboard`, `/dashboard/`, `/favicon.ico`, `/static/*`), an artifact's link
+> (`/artifact/*`, which decides nothing), and `/auth/config`,
 > `/auth/login`, `/auth/logout`, `/auth/oidc/start`, `/auth/oidc/callback`,
 > `/auth/invite/*` and `/auth/reset/*` (a login cannot require a login). That is an **exact list, not a `/auth/` prefix**: the
 > same surface ends sessions and enrols second factors, and a prefix would leave
@@ -6497,6 +6498,10 @@ An artifact is filed in at most one folder, and **a folder grants nothing**: who
 **Names.** A name is 1 to 80 bytes, trimmed and NFC, with no `/`, no control, bidi or zero-width character, and not `.` or `..`. Siblings are unique without regard to case. At the top level the company's folders are unique among themselves and each owner's own among their own, so a name is never refused because of a folder its creator cannot see; a path naming both a private and a company folder is `422 folder_ambiguous` on a write (`candidates` lists each by id) and `400 bad_params` on the listing: list it by `folder` id. Folders nest at most four deep; a company holds at most 2000 live folders and one folder at most 1000 children.
 
 **Listing by folder.** The listing places every row in the tree as its reader sees it: an artifact filed in a folder the reader cannot see is at their top level, and its `folder` and `folder_path` are answered only where they see that folder. One artifact's head and its history's moves (`from_folder`, `to_folder`) name a folder on the same rule. A `prefix` or `folder` that names nothing the caller sees is `404 not_found`, never an empty page. The continuation token carries the folder's id rather than its path, so a rename between pages does not move the next one; a token is held to the delimiter it was minted under, and a query naming another folder beside a token (by `folder`, or by a `prefix` that names a folder now) is refused. Each common prefix is `{prefix, folder, name, visibility, items, folders}`, counting only what the reader may open, by the same filter the page and its `total` use.
+
+### An artifact's link
+
+`GET /artifact/{ref}` is an artifact's link on your engine's own address, `{ref}` its 26-character label or its id: the `url` the artifact tools hand out, `<api.external_url>/artifact/<label>`. It answers `302` to the artifact's standalone page in the dashboard (`<api.external_url>/dashboard#/artifacts/<id>/standalone`), whatever the caller holds, and `404 not_found` to a `{ref}` that names no artifact. It decides nothing and reads no session, token or record ([ADR-0200](../../adr/0200-an-artifacts-link-opens-it-on-the-companys-address-and-decides-nothing.md)): the page signs a browser in, then reads the artifact as the person, so a link to an artifact nothing holds and one to an artifact the reader may not open land on the same refusal, and an artifact they may open runs in its frame on the artifact origin. A chat message carrying a link is previewed as the artifact, and a decision citing one cites the artifact.
 
 ### Viewing a version
 

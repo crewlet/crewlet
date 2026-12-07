@@ -470,6 +470,11 @@ sequenceDiagram
     B->>API: each call as the viewer (session cookie)
 ```
 
+- **A link on the company's address.** An artifact's link is
+  `<api.external_url>/artifact/<label>`, what the artifact tools answer as its
+  `url`. It opens the artifact's page of its own in the dashboard, where a
+  person signs in first and the frame above is minted, and decides nothing
+  itself ([An artifact's link](../reference/api-endpoints.md#an-artifacts-link)).
 - **A listener of its own.** `api.artifacts` serves one file of a ticket's
   version, one asset of a ticket's artifact, the embedded runtime and kit, and
   the files of the company's adopted brand by hash. It mounts no guard, API
