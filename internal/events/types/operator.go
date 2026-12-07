@@ -126,8 +126,8 @@ type LimitsChange struct {
 type OperatorLimitsSet struct {
 	MaxPeople            *int   `json:"max_people"`
 	MaxAgentSeats        *int   `json:"max_agent_seats"`
-	MaxStorageBytes      *int64 `json:"max_storage_bytes,omitempty"`
-	StorageCountsBackups bool   `json:"storage_counts_backups,omitempty"`
+	MaxStorageBytes      *int64 `json:"max_storage_bytes"`
+	StorageCountsBackups bool   `json:"storage_counts_backups"`
 }
 
 // AssistantRef is what a write the Dashboard Assistant carried out was carried
