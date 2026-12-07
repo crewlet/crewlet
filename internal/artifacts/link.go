@@ -2,7 +2,7 @@ package artifacts
 
 import "strings"
 
-// THE ARTIFACT'S LINK on the company's own address (ADR-0198): the one address
+// THE ARTIFACT'S LINK on the company's own address (ADR-0200): the one address
 // the engine hands out for an artifact. Its route on the API listener and every
 // reader of a link (the tools, a decision's evidence, a chat preview) spell it
 // from here, so a link one of them prints is one the others read.

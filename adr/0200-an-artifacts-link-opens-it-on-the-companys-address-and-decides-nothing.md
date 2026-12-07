@@ -1,4 +1,4 @@
-# ADR-0198: An artifact's link opens it on the company's address and decides nothing
+# ADR-0200: An artifact's link opens it on the company's address and decides nothing
 
 - **Status:** accepted
 - **Authority:** `internal/artifacts`

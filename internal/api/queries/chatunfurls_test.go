@@ -80,7 +80,7 @@ func TestALinkIsPreviewedAsTheRecordItOpens(t *testing.T) {
 		t.Errorf("the record questions asked were %v, want one per own address", *asked)
 	}
 
-	// AN ARTIFACT'S LINK IS PREVIEWED AS THE ARTIFACT (ADR-0198), opening its
+	// AN ARTIFACT'S LINK IS PREVIEWED AS THE ARTIFACT (ADR-0200), opening its
 	// page in place; the same link on another host, or carrying more, is not.
 	id, err := artifacts.ParseID("0b9d2a52-6d1c-4f0e-9a51-2a7f3c1d9e32")
 	if err != nil {

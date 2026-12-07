@@ -22,7 +22,7 @@ func linkApp(t *testing.T) *api.App {
 
 // AN ARTIFACT'S LINK OPENS ITS STANDALONE PAGE on the company's own address, by
 // the label the engine hands out or the id, with no credential asked: the page
-// signs a browser in and frames the artifact on the artifacts origin (ADR-0198).
+// signs a browser in and frames the artifact on the artifacts origin (ADR-0200).
 //
 // Mutation: build the page on the request's host, or on the gallery's
 // `#/artifacts/{id}` without `/standalone`, and the location check fails.

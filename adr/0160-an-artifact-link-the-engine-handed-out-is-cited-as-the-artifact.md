@@ -28,7 +28,7 @@ a decision applies, so one stored decision could be valid on one node and
 refused on another. It also leaves an address that moves when the deployment's
 URL does.
 
-**Accepting any address that carries an artifact's link path (`/artifact/<label>`, ADR-0198).** A different host
+**Accepting any address that carries an artifact's link path (`/artifact/<label>`, ADR-0200).** A different host
 with the same path is not this engine's artifact, and a person shown a button
 for it would leave the dashboard believing they had not.
 

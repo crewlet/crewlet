@@ -188,7 +188,7 @@ var unfurlRecords = map[string]struct {
 
 // ownAddress is the record screen a link names when it is one of this
 // dashboard's own addresses: same scheme and host as base, and a fragment the
-// link table builds, or an artifact's link under base exactly (ADR-0198).
+// link table builds, or an artifact's link under base exactly (ADR-0200).
 func ownAddress(base, raw string) (string, map[string]string, bool) {
 	if base == "" {
 		return "", nil, false

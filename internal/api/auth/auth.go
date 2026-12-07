@@ -144,7 +144,7 @@ var unguardedExact = map[string]struct{}{
 // /static/ is the shell of the admin surface, served where that surface is, and
 // the invitation and reset links are BROWSER routes a person follows to the
 // dashboard, which the public listener never serves. So is an artifact's link
-// ([artifacts.LinkPrefix], ADR-0198), which decides nothing and opens the
+// ([artifacts.LinkPrefix], ADR-0200), which decides nothing and opens the
 // artifact's page, whose own reads are guarded.
 var unguardedPrefixes = slices.Concat(publicPrefixes, []string{
 	"/static/", AuthInvitePrefix, AuthResetPrefix, OperatePrefix, artifacts.LinkPrefix,

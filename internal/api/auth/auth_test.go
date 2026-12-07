@@ -179,7 +179,7 @@ func TestTheProbesAndTheShellAreNeverGuarded(t *testing.T) {
 }
 
 // AN ARTIFACT'S LINK IS SERVED WITHOUT A CREDENTIAL, AND THE ARTIFACTS API IS
-// NOT (ADR-0198). The two differ by one letter, so a prefix written as
+// NOT (ADR-0200). The two differ by one letter, so a prefix written as
 // `/artifact` would exempt the whole JSON surface. Mutation: exempt
 // `/artifact` without its slash, and every API row is served to nobody.
 func TestAnArtifactsLinkIsUnguardedAndTheArtifactsAPIIsNot(t *testing.T) {

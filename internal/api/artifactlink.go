@@ -9,7 +9,7 @@ import (
 )
 
 // artifactLinkPattern is an artifact's link on the company's own address
-// (ADR-0198), by its label or its id.
+// (ADR-0200), by its label or its id.
 const artifactLinkPattern = "GET " + artifacts.LinkPrefix + "{ref}"
 
 // artifactLink answers an artifact's link: the artifact's standalone page in

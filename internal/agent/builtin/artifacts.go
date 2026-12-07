@@ -675,7 +675,7 @@ func (d ArtifactDeps) settle(ctx context.Context, at statelog.Position) {
 // ---- reading the artifact a call names ---------------------------------- //
 
 // artifactRef reads the `artifact` argument: an id, the artifact's 26-character
-// label, its link (`/artifact/<label>`, ADR-0198) or a dashboard address
+// label, its link (`/artifact/<label>`, ADR-0200) or a dashboard address
 // carrying `#/artifacts/<id>`, which a person copies from their tab.
 func artifactRef(raw string) (artifacts.ID, error) {
 	ref := strings.TrimSpace(raw)

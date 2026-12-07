@@ -29,7 +29,7 @@
 // # What lives here, and what does not
 //
 // Identifiers, the host label and the link on the company's own address
-// (ADR-0198), kinds and capabilities, the role ladder, audiences and shares,
+// (ADR-0200), kinds and capabilities, the role ladder, audiences and shares,
 // manifest entries and the script policy a linter derives for them, the plan
 // quotas and every bound with its reason, the authority stamp, the upload
 // intent, the view ticket's claims and the frame the dashboard embeds, and the

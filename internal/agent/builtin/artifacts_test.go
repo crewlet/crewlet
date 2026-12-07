@@ -484,7 +484,7 @@ func TestACallerWithNoRelationIsToldTheArtifactDoesNotExist(t *testing.T) {
 }
 
 // EVERY SPELLING THE ENGINE PRINTS AN ARTIFACT IN NAMES IT to a tool: its id,
-// its label, the link an answer's `url` carries (ADR-0198) and the dashboard
+// its label, the link an answer's `url` carries (ADR-0200) and the dashboard
 // address a person copies from their tab. Mutation: drop the link from
 // artifactRef, and the `url` an earlier answer gave is refused.
 func TestAnArtifactIsNamedByEverySpellingTheEnginePrints(t *testing.T) {

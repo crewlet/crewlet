@@ -428,7 +428,7 @@ func turnFor(t *testing.T, handle string) *turnctx.Turn {
 	return &turnctx.Turn{RunID: "run-1", Seat: o.Roles[0], Org: o}
 }
 
-// THE LINK IS THE ARTIFACT'S OWN on api.external_url (ADR-0198), and nothing
+// THE LINK IS THE ARTIFACT'S OWN on api.external_url (ADR-0200), and nothing
 // where the deployment names none.
 func TestAnArtifactsLinkIsOnTheCompanysAddress(t *testing.T) {
 	t.Parallel()
