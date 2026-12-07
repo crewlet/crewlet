@@ -7,16 +7,22 @@ import { useState, useSyncExternalStore } from "react";
 import { newActOpID } from "~/protocol/index.ts";
 import { useClient } from "../store-hooks.ts";
 import { useOwned } from "../useOwned.ts";
-import { ArtifactDataStore, rowID } from "./datastore.ts";
+import { ArtifactDataStore, rowID, type DataStoreOptions } from "./datastore.ts";
 import type { DataVia } from "./api.ts";
 
 /**
  * A store for artifact `id`, written as `via` says, or null while `enabled` is
  * false. A new artifact or a new `via` (another version of a page) is a new
  * store, since what the engine holds a write to has changed; it is null until
- * that store is made, so a screen never reads the one it replaced.
+ * that store is made, so a screen never reads the one it replaced. The holder
+ * says whether the screens it draws from the store offer a Retry.
  */
-export function useDataStore(id: string, via: DataVia, enabled: boolean): ArtifactDataStore | null {
+export function useDataStore(
+  id: string,
+  via: DataVia,
+  enabled: boolean,
+  { offersRetry }: Pick<DataStoreOptions, "offersRetry">,
+): ArtifactDataStore | null {
   const { socket } = useClient();
   const viaKey = via.via === "bridge" ? `bridge:${via.version}` : "dashboard";
   // ONE CLIENT ID PER STORE, so a page and the sheet beside it recognise
@@ -27,11 +33,18 @@ export function useDataStore(id: string, via: DataVia, enabled: boolean): Artifa
   return useOwned(
     () =>
       enabled && id
-        ? new ArtifactDataStore({ artifact: id, socket, via, clientID, newKey: () => newActOpID() })
+        ? new ArtifactDataStore({
+            artifact: id,
+            socket,
+            via,
+            clientID,
+            newKey: () => newActOpID(),
+            offersRetry,
+          })
         : null,
     (store) => store.stop(),
     // `via` is read through its key: a new object naming the same surface is the same store.
-    [enabled, id, socket, viaKey, clientID],
+    [enabled, id, socket, viaKey, clientID, offersRetry],
   );
 }
 

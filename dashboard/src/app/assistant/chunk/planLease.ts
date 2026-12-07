@@ -39,10 +39,13 @@ export function planActOf(act: LeasedAct): AssistantPlanAct {
 
 /**
  * The runner's round for `act` ([claim] in `planRunner.ts`): its act and its
- * round, as the engine keys a claim, so two acts after one run are two.
+ * round, as the engine keys a claim, so two acts after one run are two; the
+ * check before a run, which takes no claim, by its round alone ([roundOf]),
+ * the one [claim] keeps the press's ask through for the run the check lets
+ * start.
  */
 export function leaseRound(act: OneShot): string {
-  return `${isLeased(act) ? planActOf(act) : act.kind}\u0000${roundOf(act)}`;
+  return isLeased(act) ? `${planActOf(act)}\u0000${roundOf(act)}` : roundOf(act);
 }
 
 /** The claim this tab takes for `act`. */

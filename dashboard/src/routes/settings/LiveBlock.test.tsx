@@ -8,6 +8,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { LiveBlock, mintsFirst, useMintFirst } from "./LiveBlock.tsx";
 import type { SetupRequirement } from "~/contract/setup.ts";
 import { eventually } from "~/test/settle.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 function stubFetch(handler: (path: string, body: Record<string, unknown>) => Response) {
   const spy = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -65,13 +66,13 @@ test("the block is redrawn from what is typed, and a refusal says why instead of
   const spy = stubFetch((_path, body) => {
     const values = body.values as Record<string, string>;
     if (values.identity_project === "Acme IDs") {
-      return new Response(
-        JSON.stringify({
-          code: "invalid_input",
+      return engineJson(
+        {
+          error: "invalid_input",
           detail: "This is not a Google Cloud project ID.",
           field: "identity_project",
-        }),
-        { status: 400 },
+        },
+        400,
       );
     }
     return new Response(
@@ -113,4 +114,39 @@ test("the block is redrawn from what is typed, and a refusal says why instead of
     "identity_project",
     "This is not a Google Cloud project ID.",
   );
+});
+
+// A GATEWAY'S REFUSAL OF A REDRAW NAMES NO FIELD and says nothing of what is
+// typed: its JSON's field and detail are not the engine's
+// ([RestError.unanswered]), so the block says who answered and no field is told
+// it was refused.
+// Mutation: read the field and the detail off any answer, and the gateway's
+// words land under a field.
+test("a redraw a gateway refused says who answered and names no field", async () => {
+  stubFetch(
+    () =>
+      new Response(
+        JSON.stringify({
+          error: "invalid_input",
+          detail: "Request blocked by policy",
+          field: "identity_project",
+        }),
+        { status: 400 },
+      ),
+  );
+  const onRefused = vi.fn();
+  render(
+    <LiveBlock
+      kind="google_cloud"
+      field="federation_key"
+      view={{ text: "IDENTITY=crewlet-acme-1a2b", language: "sh", live: true }}
+      typed={{ identity_project: "acme-ids" }}
+      onRefused={onRefused}
+    />,
+  );
+  await eventually(() =>
+    expect(screen.getByText("Something in front of the engine answered 400.")).toBeTruthy(),
+  );
+  expect(screen.queryByText(/blocked by policy/)).toBeNull();
+  expect(onRefused).not.toHaveBeenCalled();
 });

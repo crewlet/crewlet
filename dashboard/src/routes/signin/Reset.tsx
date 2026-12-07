@@ -78,7 +78,9 @@ function ResetLink({ id, secret }: { id: string; secret: string }) {
       (view) => live && setRead({ state: "ready", view }),
       (err: unknown) => {
         if (!live) return;
-        if (err instanceof RestError && err.status === 410) {
+        // SPENT ON THE ENGINE'S WORD ALONE: a 410 something in front of it
+        // wrote says nothing of the link ([RestError.unanswered]).
+        if (err instanceof RestError && err.status === 410 && !err.unanswered) {
           setRead({ state: "spent", sentence: err.sentence || refusalText(err) });
         } else {
           setRead({ state: "failed", sentence: refusalText(err) });
@@ -198,7 +200,7 @@ function Choose({
       const answer = await auth.spendReset(id, { secret, password });
       onSet(answer.login || view.login);
     } catch (err) {
-      if (err instanceof RestError && err.status === 410) {
+      if (err instanceof RestError && err.status === 410 && !err.unanswered) {
         onSpent(err.sentence || refusalText(err));
         return;
       }

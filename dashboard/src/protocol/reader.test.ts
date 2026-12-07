@@ -18,7 +18,7 @@ import { ACT_ERRORS } from "../contract/errors.ts";
 import { act } from "./act.ts";
 import { api } from "./api.ts";
 import { auth } from "./auth.ts";
-import { rest, RestError } from "./rest.ts";
+import { openStream, rest, RestError } from "./rest.ts";
 import { SessionFloors } from "./session.ts";
 import { setTabReader } from "./signin.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
@@ -81,16 +81,19 @@ afterEach(() => {
 });
 
 describe("a request made for the tab's reader", () => {
-  // Mutation: send `readerHeaders()` nowhere in `attempt`, or in `stream`,
-  // and these go out naming nobody, served as the new person.
-  test("names them, on a read, a write, a download and a stream alike", async () => {
+  // Mutation: send `readerHeaders()` nowhere in `attempt`, or in
+  // `openStream`, and these go out naming nobody, served as the new person.
+  test("names them, on a read, a write, a download, a text stream and an opened stream alike", async () => {
     engine(() => json({}, 200));
     reader = HOLDER;
     await rest.get("/agents");
     await rest.post("/iam/tokens", {});
     await rest.blob("/worklet/files/ENG/report.md").catch(() => undefined);
     await rest.stream("/assistant/conversations/c/stream").catch(() => undefined);
-    expect(sent.map((s) => s.reader)).toEqual([HOLDER, HOLDER, HOLDER, HOLDER]);
+    await openStream("/executors/t/browser/frames", { accept: "application/octet-stream" }).catch(
+      () => undefined,
+    );
+    expect(sent.map((s) => s.reader)).toEqual([HOLDER, HOLDER, HOLDER, HOLDER, HOLDER]);
   });
 
   // A CALLER'S OWN HEADER CANNOT NAME SOMEBODY ELSE in the tab's place: the
@@ -157,7 +160,10 @@ describe("the refusal that says the browser is somebody else's", () => {
     expect((err as RestError).code).toBe("reader_changed");
     await rest.blob("/worklet/files/ENG/report.md").catch(() => undefined);
     await rest.stream("/assistant/conversations/c/stream").catch(() => undefined);
-    expect(moved).toBe(3);
+    await openStream("/executors/t/browser/frames", { accept: "application/octet-stream" }).catch(
+      () => undefined,
+    );
+    expect(moved).toBe(4);
   });
 
   // THE CONTROL: a 409 that is about the request — a version that moved, a

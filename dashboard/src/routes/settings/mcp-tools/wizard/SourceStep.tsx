@@ -49,7 +49,9 @@ import {
 import { href } from "~/app/router.tsx";
 import type { McpCatalogueEntry, McpMemberServerStatus, McpProbeAnswer } from "~/contract/mcp.ts";
 import { fmtDate } from "~/lib/format.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
+import type { RestError } from "~/protocol/rest.ts";
 import { probeAddress, readCatalogue } from "../api.ts";
 import { ServerMark } from "../parts.tsx";
 import { failureWords, SIGN_IN, STATE } from "../words.ts";
@@ -99,6 +101,13 @@ function entryCard(e: McpCatalogueEntry): ChoiceCardOption {
   };
 }
 
+/**
+ * Why a read of the catalogue was refused: the engine's sentence, or who
+ * answered where the engine did not ([RestError.unanswered]).
+ */
+function unreadWords(err: RestError): string {
+  return err.unanswered ? refusalText(err) : err.sentence || err.detail;
+}
 export function SourceStep({
   draft,
   set,
@@ -152,7 +161,7 @@ export function SourceStep({
       {draft.source === "catalogue" ? (
         catalogue.error && !catalogue.data ? (
           <Callout variant="danger" title="The catalogue could not be read">
-            {catalogue.error.sentence || catalogue.error.detail}
+            {unreadWords(catalogue.error)}
           </Callout>
         ) : (
           <Curated
@@ -620,7 +629,7 @@ function Community({
         </div>
       ) : search.error ? (
         <Callout variant="danger" title="The registry was not searched">
-          {search.error.sentence || search.error.detail}
+          {unreadWords(search.error)}
         </Callout>
       ) : found.length > 0 ? (
         <ChoiceCards

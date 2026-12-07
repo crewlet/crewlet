@@ -11,6 +11,8 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { ADA, actEngine, applied, type Pressed } from "~/test/chat.tsx";
+import { LIVE_REFETCH_MS } from "~/lib/chatLive.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
 import type { Store } from "~/protocol/index.ts";
 import { CHAT_ORG, SERVED, WRITE_READERS, heldWith } from "~/test/chatAccess.ts";
 
@@ -191,6 +193,63 @@ describe("a reply on its way", () => {
     await waitFor(() => expect(screen.queryByText(/Waiting for this node to catch up/)).toBeNull());
     expect(screen.getAllByText("on it")).toHaveLength(1);
   });
+});
+
+// A REPLY MOVES THE THREAD'S FIRST PAGE, and a move never gives up the read
+// out: the replies that land while it is out are answered by one read after
+// it, and that read lands. Given up at every window, a thread whose replies
+// came faster than one read's round trip drew none of them until they
+// stopped. The clock is faked, so every window is the case's own.
+// Mutation: hand the first page to the pager's refresh, which asks it through
+// `refetch`, and every window gives the read out up for another.
+test("replies that land while the first page is out cost one read after it, and the page lands", async () => {
+  const held: (() => void)[] = [];
+  let hold = false;
+  const { socket, store } = open();
+  await screen.findByText("said m-3");
+  const reads = () => socket.query.mock.calls.filter(([what]) => what === "chat_thread").length;
+  socket.query.mockImplementation(async (what: string) => {
+    if (what === "viewer") return structuredClone(ADA);
+    if (what !== "chat_thread" || !hold) return answers[what] ?? {};
+    const answer = answers.chat_thread;
+    return new Promise((resolve) => held.push(() => resolve(answer)));
+  });
+  const before = reads();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    hold = true;
+    answers.chat_thread = {
+      ...THREAD,
+      replies: [...THREAD.replies, view("m-4", "ops", { thread_root: "m-1" })],
+    };
+    const reply = (seq: number) =>
+      act(() =>
+        store.applyChatChange({
+          channel_id: ROOM,
+          op: "post",
+          op_id: `op-${seq}`,
+          message_id: `m-${seq}`,
+          thread_root: "m-1",
+          channel_seq: seq,
+          at: "2026-10-30T09:01:00Z",
+          position: SERVED.position,
+        } as never),
+      );
+    reply(4);
+    for (let seq = 5; seq <= 9; seq++) {
+      await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS - 50));
+      reply(seq);
+    }
+    await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS));
+    expect(reads() - before, "the first reply's read, still out through the burst").toBe(1);
+    hold = false;
+    await act(async () => held.shift()?.());
+    await afterMicrotasks();
+    expect(screen.getByText("said m-4"), "the read out lands").toBeTruthy();
+    expect(reads() - before, "and one read after it, for the replies it was sent before").toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe("who is writing a reply", () => {

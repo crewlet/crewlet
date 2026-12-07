@@ -15,28 +15,37 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  ArtifactChangedPush,
-  ArtifactDataPush,
-  ArtifactJoined,
-  RoomMember,
-  ArtifactPresencePush,
-  ArtifactRole,
-  PresenceActivity,
-  PresenceFocus,
-  QueryError,
+import {
+  isLogRefusal,
+  type ArtifactChangedPush,
+  type ArtifactDataPush,
+  type ArtifactJoined,
+  type RoomMember,
+  type ArtifactPresencePush,
+  type ArtifactRole,
+  type PresenceActivity,
+  type PresenceFocus,
+  type QueryError,
 } from "~/protocol/index.ts";
 import { PRESENCE_FRAMES_PER_SECOND } from "~/contract/presence.ts";
 import { useClient } from "../store-hooks.ts";
 
 /** Where the tab stands in the room. */
 export type RoomState =
-  /** Asked, and the engine has not answered (or the socket is reconnecting). */
+  /**
+   * Asked, and the engine has not answered, the socket is reconnecting, or a
+   * node that could not decide is being asked again on the wait it named.
+   */
   | { kind: "joining" }
   /** In the room, at this role. */
   | { kind: "joined"; role: ArtifactRole; session: string }
-  /** The engine refused the join, or withdrew the room: the reader's access ended. */
-  | { kind: "refused"; code: string };
+  /**
+   * The engine refused the join or withdrew the room, and nothing asks again
+   * until the socket next opens: the reader's access ended, or (`unavailable`)
+   * a node that could not decide said no wait changes that, `detail` then its
+   * words for what does, where it wrote any.
+   */
+  | { kind: "refused"; code: string; detail: string | null };
 
 /** Who is in the room, as the engine last described it. */
 export interface Roster {
@@ -85,6 +94,12 @@ export function rosterOf(answer: ArtifactJoined): Roster {
   };
 }
 
+/** A refusal nothing asks again, with the engine's words for a node no wait clears. */
+function refusedState(error: QueryError): RoomState {
+  const said = error.refusal !== null && isLogRefusal(error.refusal) ? error.refusal.detail : null;
+  return { kind: "refused", code: error.message, detail: said };
+}
+
 /**
  * Be in artifact `id`'s room while the screen is mounted and `enabled`.
  *
@@ -112,11 +127,11 @@ export function useArtifactRoom(
         setRoster(rosterOf(answer));
         latest.current.onJoined?.(answer);
       },
-      refused: (error: QueryError) => {
-        // UNAVAILABLE IS A NODE THAT COULD NOT DECIDE, which the socket asks
-        // again on the engine's clock: the room is still being joined.
-        if (error.message === "unavailable") setState({ kind: "joining" });
-        else setState({ kind: "refused", code: error.message });
+      refused: (error: QueryError, retrying: boolean) => {
+        // STILL BEING JOINED ONLY WHILE THE SOCKET ASKS AGAIN, as it says: a
+        // node that could not decide named a wait. Read off the socket, never
+        // the code, since an `unavailable` no wait clears arms nothing.
+        setState(retrying ? { kind: "joining" } : refusedState(error));
         setRoster(EMPTY_ROSTER);
       },
       changed: (push) => latest.current.onChanged?.(push),

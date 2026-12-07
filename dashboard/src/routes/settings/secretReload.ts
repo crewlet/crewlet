@@ -8,6 +8,8 @@
  * the operator the opposite.
  */
 
+import { codeWords } from "~/lib/refusal.ts";
+
 /** The `reload` member of a secret write's answer, as the engine writes it. */
 interface Reload {
   error?: string;
@@ -16,11 +18,13 @@ interface Reload {
 
 /**
  * Why the re-activation did not land, or null when it did, was not needed
- * (nothing reads the name), or the answer says nothing about it.
+ * (nothing reads the name), or the answer says nothing about it: the
+ * engine's detail, else the dashboard's words for its code, never the bare
+ * code ([codeWords]).
  */
 export function reloadFailure(answer: unknown): string | null {
   if (!answer || typeof answer !== "object") return null;
   const reload = (answer as { reload?: Reload | null }).reload;
   if (!reload || !reload.error) return null;
-  return reload.detail || reload.error;
+  return reload.detail || codeWords(reload.error);
 }

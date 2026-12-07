@@ -559,6 +559,44 @@ describe("changing the password while holding a second factor", () => {
     expect(currentSessionNeed()).toBeNull();
   });
 
+  // ONLY THE ENGINE ANSWERS ABOUT WHAT WAS TYPED: a gateway's 401 naming the
+  // sign-in's codes is no wrong code and no ask for one (`RestError.unanswered`),
+  // so the change is said unconfirmed by who answered, and no code field is
+  // drawn.
+  // Mutation: read the code whoever wrote the answer, and the gateway's 401 says
+  // the code was wrong, or draws a code field.
+  test("a gateway's 401 naming the sign-in's codes is no wrong code and no ask for one", async () => {
+    const gateway = (error: string) => () =>
+      new Response(JSON.stringify({ error }), { status: 401 });
+    engine({ writes: { "POST /auth/password": gateway("sign_in_refused") } });
+    mount();
+    await fill("000000");
+    expect(
+      await screen.findByText(
+        "Something in front of the engine answered 401. Couldn’t confirm the change. Try your new password.",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByText("Wrong password or code. Try again.")).toBeNull();
+    cleanup();
+    engine({
+      credentials: [PASSWORD],
+      writes: { "POST /auth/password": gateway("second_factor_required") },
+    });
+    mount();
+    await screen.findByRole("button", { name: "Set up…" });
+    await openPasswordDialog();
+    type("Current password", "the old long passphrase");
+    type("New password", "a brand new long passphrase");
+    type("Confirm new password", "a brand new long passphrase");
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(
+      await screen.findByText(
+        "Something in front of the engine answered 401. Couldn’t confirm the change. Try your new password.",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByLabelText("Code")).toBeNull();
+  });
+
   // THE ENGINE IS WHAT DECIDES whether a code is held: a list that is behind
   // — a factor enrolled in another tab — draws no field, and the engine's
   // `second_factor_required` draws it, saying why, with nobody signed out.

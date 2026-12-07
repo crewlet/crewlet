@@ -17,16 +17,15 @@ import { readableAnswer, readableVerdict } from "~/protocol/browserAnswer.ts";
 import type { ExecutorBrowserAnswer, ExecutorRow } from "~/protocol/index.ts";
 import {
   BUILD_CLAIMS,
-  CAUSE_WORDS,
   OUTCOME_WORDS,
   OUTDATED_CLAIM,
   PRESENCE_WORDS,
-  REASON_CLAUSES,
   RUN_STATE_WORDS,
   SANDBOX_CLAIMS,
   UNREADABLE_ANSWER,
   chromiumWords,
   silentHolderWords,
+  withheldWords,
 } from "./words.ts";
 
 /** The row's word for a job's browser, as the executors board says it. */
@@ -49,16 +48,10 @@ export function browserWords(row: BrowserRowState, state: ExecutorBrowserAnswer 
 function answerWords(state: ExecutorBrowserAnswer): string {
   const b = state.browser;
   switch (state.outcome) {
-    case "withheld": {
-      if (!b?.reason) return OUTCOME_WORDS.withheld;
-      const cause = b.cause ? CAUSE_WORDS[b.cause] : "";
-      return [
-        `${OUTCOME_WORDS.withheld}. This box cannot run the agent's browser: ${REASON_CLAUSES[b.reason]}.`,
-        cause,
-      ]
-        .filter(Boolean)
-        .join(" ");
-    }
+    case "withheld":
+      return b?.reason
+        ? `${OUTCOME_WORDS.withheld}. ${withheldWords(b.reason, b.cause)}`
+        : OUTCOME_WORDS.withheld;
     case "ready": {
       const said =
         (state.checkin ? PRESENCE_WORDS[state.checkin.supervisor] : "") ||

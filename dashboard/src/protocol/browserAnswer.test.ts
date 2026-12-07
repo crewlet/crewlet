@@ -4,7 +4,7 @@
  */
 
 import { expect, test } from "vitest";
-import { readableAnswer, readableVerdict } from "./browserAnswer.ts";
+import { readableAnswer, readableUnwatchable, readableVerdict } from "./browserAnswer.ts";
 import type { ExecutorBrowserAnswer } from "./types.ts";
 
 /** A withheld browser's answer, as the engine sends it, with what `extra`
@@ -95,9 +95,57 @@ test("an answer is read only with each closed value on its list and a known vers
   }
 });
 
-// THE EXECUTORS ROW'S WORD IS READ AS ITS LIST TOO: a verdict a newer build
-// records is not one this build has a word for.
-test("a row's verdict is read only when it is one this build knows", () => {
+// AN OUTCOME IN A STREAM'S PLACE IS READ ONLY AS THE ENGINE WRITES IT: a `409
+// not_running` with its record's status, or a `409 no_browser` with an outcome
+// a watch is refused for, its reason and cause each on its list or "", and a
+// whole floor and Chromium major; an end carries the same envelope. Anything
+// else is a newer build's, and its reader says it cannot say more. Mutation:
+// let any outcome stand for no browser, or a cause off its list, and this
+// names the case.
+test("an outcome in a stream's place is read only as the engine writes it", () => {
+  const notRunning = {
+    error: "not_running",
+    message: "The run is not running.",
+    status: "replaced",
+  };
+  const withheld = {
+    error: "no_browser",
+    message: "The job has no browser to show.",
+    outcome: "withheld",
+    reason: "playwright_missing",
+    cause: "npm_too_old",
+    floor: 153,
+    chromium_major: 0,
+  };
+  const none = { reason: "", cause: "" };
+  const cases: [string, Record<string, unknown>, boolean][] = [
+    ["a launch a later one replaced", notRunning, true],
+    ["a run with no record left", { ...notRunning, status: "" }, true],
+    ["not running, no status", { error: "not_running" }, false],
+    ["a withheld browser", withheld, true],
+    ["a job with no browser", { ...withheld, ...none, outcome: "no_browser" }, true],
+    [
+      "a browser below the floor",
+      { ...withheld, ...none, outcome: "live_view_unavailable", chromium_major: 150 },
+      true,
+    ],
+    ["an outcome a watch is not refused for", { ...withheld, outcome: "ready" }, false],
+    ["an outcome off the list", { ...withheld, outcome: "frozen" }, false],
+    ["a reason off the list", { ...withheld, reason: "kernel_old" }, false],
+    ["a cause off the list", { ...withheld, cause: "kernel" }, false],
+    ["a floor that is no number", { ...withheld, floor: "153" }, false],
+    ["no Chromium major", { ...withheld, chromium_major: undefined }, false],
+    ["another refusal", { error: "unauthorized", reason: "not_lead", grants: ["admin"] }, false],
+  ];
+  for (const [what, envelope, readable] of cases) {
+    expect(readableUnwatchable(envelope), what).toBe(readable);
+  }
+});
+
+// THE EXECUTORS ROW'S WORD AND A LAUNCH ANNOUNCEMENT'S VERDICT ARE READ AS
+// THEIR LIST TOO: a verdict a newer build records is not one this build has a
+// word for, and the trace's span carries none for it.
+test("a verdict, a row's or an announcement's, is read only when it is one this build knows", () => {
   expect(readableVerdict("ready")).toBe(true);
   expect(readableVerdict("withheld")).toBe(true);
   expect(readableVerdict("partial")).toBe(false);

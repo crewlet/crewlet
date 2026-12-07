@@ -62,6 +62,7 @@ import {
   serverFormHeld,
   type ServerForm,
 } from "./sshServer.ts";
+import { engineWords, refusalText } from "~/lib/refusal.ts";
 
 const SSH_STATE = "/setup/integrations/ssh";
 
@@ -76,10 +77,14 @@ function reads(containers: boolean): string {
     : "Lists the TCP ports the server listens on. It names no process.";
 }
 
-/** What a refused or failed request says: the engine's detail, else its code's sentence. */
+/**
+ * What a refused or failed request says: the engine's detail, else its code's
+ * sentence; who answered, where the engine did not ([RestError.unanswered]),
+ * and a fault of the page's own as one, never in its exception's words
+ * ([refusalText]).
+ */
 export function said(err: unknown): string {
-  if (err instanceof RestError) return err.detail || err.sentence || err.message;
-  return String(err);
+  return err instanceof RestError && !err.unanswered ? engineWords(err) : refusalText(err);
 }
 
 export function SshServers({ managed }: { managed: string | null }) {

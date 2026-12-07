@@ -1,6 +1,9 @@
 /**
  * Each loaded history page's checks and changes, asked once per page; asked
- * again each minute only while a check on screen is still running.
+ * again each minute only while a check on screen is still running. A re-ask
+ * the node could not answer yet is asked again on the wait it named, and one
+ * it said no wait answers is said beside the marks drawn and leaves the
+ * minute's asks until Try again.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -8,7 +11,12 @@ import type { TabsMarker } from "@crewlethq/ui";
 import { notPassedWords } from "~/lib/checks.ts";
 import { codeRest } from "~/lib/useCodeQuery.ts";
 import type { QueryResult } from "~/lib/useQuery.ts";
-import { QueryError, type CodeCommitMark, type CodeRepoDetail } from "~/protocol/index.ts";
+import {
+  QueryError,
+  unavailableRetryMs,
+  type CodeCommitMark,
+  type CodeRepoDetail,
+} from "~/protocol/index.ts";
 
 /** How often a page holding a running or pending rollup is asked again: the code log's minute. */
 export const MARKS_POLL_MS = 60_000;
@@ -63,10 +71,24 @@ export function failureOf(err: unknown): MarksFailure {
   return { code: err.message, sentence: err.detail ?? refusal?.detail ?? null };
 }
 
+/**
+ * When a failed ask is asked again: after the wait an `unavailable` named, ms;
+ * not on a timer (null) where it named a zero; on the minute (undefined) for
+ * any other failure, which names no wait.
+ */
+function againAfter(err: unknown): number | null | undefined {
+  if (!(err instanceof QueryError) || err.message !== "unavailable") return undefined;
+  return unavailableRetryMs(err.refusal);
+}
+
 /** The marks of every list of whole commit ids given (a history's pages, a page of branch heads). */
 export function useCommitMarks(repo: string, pages: readonly (readonly string[])[]): CommitMarks {
   const [held, setHeld] = useState<Readonly<Record<string, PageMarks>>>({});
+  const heldNow = useRef(held);
+  heldNow.current = held;
   const asking = useRef(new Map<string, AbortController>());
+  // A PAGE THE ENGINE NAMED A WAIT FOR, asked again when it ends.
+  const waiting = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const keys = useMemo(
     () =>
       pages
@@ -76,21 +98,42 @@ export function useCommitMarks(repo: string, pages: readonly (readonly string[])
   );
 
   const ask = useCallback(
-    (key: string, oids: string) => {
+    function ask(key: string, oids: string) {
       if (asking.current.has(key)) return;
       const abort = new AbortController();
       asking.current.set(key, abort);
       codeRest
         .query("code_commit_marks", { name: repo, commits: oids }, abort.signal)
         .then(
-          (answer): PageMarks => ({ marks: answer.commit_marks ?? [] }),
-          (err: unknown): PageMarks => ({ failed: failureOf(err) }),
+          (answer) => ({
+            page: { marks: answer.commit_marks ?? [] } as PageMarks,
+            again: undefined,
+          }),
+          (err: unknown) => ({
+            page: { failed: failureOf(err) } as PageMarks,
+            again: againAfter(err),
+          }),
         )
-        .then((page) => {
+        .then(({ page, again }) => {
           if (abort.signal.aborted) return;
           asking.current.delete(key);
-          // A FAILED RE-ASK keeps the marks already drawn; the next minute asks again.
-          setHeld((h) => ({ ...h, [key]: page.failed && h[key]?.marks ? h[key] : page }));
+          const kept = heldNow.current[key]?.marks;
+          if (!page.failed || !kept) {
+            setHeld((h) => ({ ...h, [key]: page }));
+            return;
+          }
+          // A FAILED RE-ASK KEEPS THE MARKS DRAWN. A zero is said beside them
+          // and leaves the minute's asks; a wait named is asked again when it
+          // ends; anything else, the next minute asks again.
+          if (again === null) {
+            setHeld((h) => ({ ...h, [key]: { marks: kept, failed: page.failed } }));
+          } else if (again !== undefined) {
+            const timer = setTimeout(() => {
+              waiting.current.delete(key);
+              ask(key, oids);
+            }, again);
+            waiting.current.set(key, timer);
+          }
         });
     },
     [repo],
@@ -110,24 +153,35 @@ export function useCommitMarks(repo: string, pages: readonly (readonly string[])
         asking.current.delete(key);
       }
     }
+    for (const [key, timer] of waiting.current) {
+      if (!live.has(key)) {
+        clearTimeout(timer);
+        waiting.current.delete(key);
+      }
+    }
   }, [keys]);
   useEffect(() => {
     const running = asking.current;
+    const timers = waiting.current;
     return () => {
       for (const abort of running.values()) abort.abort();
       running.clear();
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
     };
   }, []);
 
-  // ASKED AGAIN EACH MINUTE only while a page holds a check still running or pending.
-  const polling = keys.filter(({ key }) => unsettled(held[key]?.marks));
+  // ASKED AGAIN EACH MINUTE only while a page holds a check still running or
+  // pending and no refusal is said for it (Try again asks that one), and never
+  // inside a wait the engine named, which its own ask ends.
+  const polling = keys.filter(({ key }) => unsettled(held[key]?.marks) && !held[key]?.failed);
   const pollingNow = useRef(polling);
   pollingNow.current = polling;
   const pollKey = polling.map((p) => p.key).join("\n\n");
   useEffect(() => {
     if (pollKey === "") return undefined;
     const tick = setInterval(() => {
-      for (const { key, oids } of pollingNow.current) ask(key, oids);
+      for (const { key, oids } of pollingNow.current) if (!waiting.current.has(key)) ask(key, oids);
     }, MARKS_POLL_MS);
     return () => clearInterval(tick);
   }, [pollKey, ask]);

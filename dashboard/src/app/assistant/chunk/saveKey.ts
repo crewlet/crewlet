@@ -72,10 +72,12 @@ export async function saveHeldKey(
     return { saved: true };
   } catch (err) {
     // A CONFIRMATION CLOSED UNANSWERED is the person's no: nothing was saved.
+    // Only the engine's step-up is ever asked ([RestError.unanswered]): a
+    // gateway's JSON naming the code is said as who answered.
     return {
       saved: false,
       said:
-        err instanceof RestError && err.code === "step_up_required"
+        err instanceof RestError && !err.unanswered && err.code === "step_up_required"
           ? "You did not confirm it’s you, so the key was not saved."
           : refusalWords(err),
     };

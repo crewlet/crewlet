@@ -63,7 +63,17 @@ export async function runNow(): Promise<void> {
   try {
     await rest.request("POST", "/advisor/runs", { body: {} });
   } catch (err) {
-    if (err instanceof RestError && err.status === 409) return;
+    // THE ENGINE'S `409 conflict` ALONE is a run already going: a gateway's
+    // says nothing of one ([RestError.unanswered]), nor does the engine's
+    // `reader_changed`, a 409 any route answers, and each is the failure it is.
+    if (
+      err instanceof RestError &&
+      !err.unanswered &&
+      err.status === 409 &&
+      err.code === "conflict"
+    ) {
+      return;
+    }
     throw err;
   }
 }

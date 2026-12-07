@@ -414,12 +414,12 @@ function NewArtifactRedirect() {
 /**
  * Follows what the transports say the session needs.
  *
- * A `401` anywhere — the socket's refusal probe, any REST call — means this
- * browser holds nothing the engine accepts, and the answer is the sign-in
- * screen, carrying the address the reader was on as `next`. A session that
- * may only enrol a second factor goes to the enrolment instead. Both REPLACE
- * the entry: the screen the reader was on cannot be drawn for them, and Back
- * from the sign-in must not land on it again.
+ * The engine's `401` anywhere — the socket's refusal probe, any REST call —
+ * means this browser holds nothing the engine accepts, and the answer is the
+ * sign-in screen, carrying the address the reader was on as `next`. A session
+ * that may only enrol a second factor goes to the enrolment instead. Both
+ * REPLACE the entry: the screen the reader was on cannot be drawn for them,
+ * and Back from the sign-in must not land on it again.
  *
  * THE SIGN-IN SCREENS THEMSELVES ARE LEFT ALONE: they answer their own
  * refusals, and a sign-in form routed to itself would lose what was typed.

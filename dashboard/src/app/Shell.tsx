@@ -93,6 +93,7 @@ import { ViewerProvider, useHeldGrants, useViewer } from "~/lib/viewer.ts";
 import { SessionReading, useFrameSession } from "~/lib/frameSession.ts";
 import { InboxCountsProvider } from "~/lib/useInboxCounts.ts";
 import { QueueCountProvider } from "~/lib/useQueueCount.ts";
+import { RunsBoardProvider } from "~/lib/runs.ts";
 import { useViewerPrefs } from "~/lib/prefs.ts";
 import {
   ASSISTANT_MAX,
@@ -393,11 +394,13 @@ const PageCovered = createContext(false);
  * the page ([PageCovered]).
  *
  * FOR A SCREEN THAT WRITES DOWN WHAT ITS READER HAS SEEN, a chat room's read
- * cursor (`routes/chatlet/Room.tsx`). A row drawn in a tab in the background,
- * under the assistant or behind a dialog is drawn for nobody, and counted as
- * seen it clears a badge on every device over messages nobody read. A value
- * the screen re-renders on, so what it drew meanwhile can count the moment
- * the page is back in view.
+ * cursor (`routes/chatlet/Room.tsx`), or that opens what the engine records
+ * as watched, a seat's browser panel (`routes/live/browser/watch.ts`). A row
+ * drawn in a tab in the background, under the assistant or behind a dialog is
+ * drawn for nobody, and counted as seen it clears a badge on every device over
+ * messages nobody read; a stream open there is a watch recorded of nobody. A
+ * value the screen re-renders on, so what it drew meanwhile can count, and a
+ * stream open again, the moment the page is back in view.
  */
 export function usePageInView(): boolean {
   const covered = useContext(PageCovered);
@@ -468,38 +471,41 @@ function PageCover({
 
 /**
  * What the frame reads ONCE for every surface in it: who this browser is,
- * how much is waiting on them, how much open work is on them, and where the
- * company's apps live, which project keys are real and which rooms a `#name`
- * may be, which every rendered link, key and room reads (`lib/linkHosts.ts`,
- * `lib/projectKeys.ts`, `lib/roomNames.ts`), and the reader's own rooms, which
- * the sidebar's Chatlet badge and the Chatlet screen both draw
- * (`lib/chatRooms.ts`).
+ * how much is waiting on them, how much open work is on them, every run in a
+ * box (`lib/runs.ts`), and where the company's apps live, which project keys
+ * are real and which rooms a `#name` may be, which every rendered link, key
+ * and room reads (`lib/linkHosts.ts`, `lib/projectKeys.ts`,
+ * `lib/roomNames.ts`), and the reader's own rooms, which the sidebar's Chatlet
+ * badge and the Chatlet screen both draw (`lib/chatRooms.ts`).
  *
- * All three are standing reads, and the first two used to be made per caller
+ * All four are standing reads, and the first two used to be made per caller
  * — the viewer by the frame, the sidebar and the Inbox count, the count by the
  * sidebar, Home and the Inbox — so one tab held up to six slots of the
  * socket's four on two facts, and the badge and the screen beside it polled on
  * separate minutes and could name two numbers. The third is the same case: the
  * sidebar's My work figure and the Queue tab on the reader's own day are one
- * number (`lib/useQueueCount.ts`). Mounted here, every caller reads one
- * answer. A suite that mounts a screen without the frame mounts this around
- * it, because a hook that fell back to its own read would bring the
- * per-caller reads back without a sound.
+ * number (`lib/useQueueCount.ts`); and so is the fourth, which every screen
+ * that draws a run and the count read. Mounted here, every caller reads one
+ * answer, the runs above the count that reads them. A suite that mounts a
+ * screen without the frame mounts this around it, because a hook that fell
+ * back to its own read would bring the per-caller reads back without a sound.
  */
 export function FrameReadings({ children }: { children: ReactNode }) {
   return (
     <ViewerProvider>
-      <InboxCountsProvider>
-        <QueueCountProvider>
-          <LinkHostsProvider>
-            <ProjectKeysProvider>
-              <RoomNamesProvider>
-                <ChatRoomsProvider>{children}</ChatRoomsProvider>
-              </RoomNamesProvider>
-            </ProjectKeysProvider>
-          </LinkHostsProvider>
-        </QueueCountProvider>
-      </InboxCountsProvider>
+      <RunsBoardProvider>
+        <InboxCountsProvider>
+          <QueueCountProvider>
+            <LinkHostsProvider>
+              <ProjectKeysProvider>
+                <RoomNamesProvider>
+                  <ChatRoomsProvider>{children}</ChatRoomsProvider>
+                </RoomNamesProvider>
+              </ProjectKeysProvider>
+            </LinkHostsProvider>
+          </QueueCountProvider>
+        </InboxCountsProvider>
+      </RunsBoardProvider>
     </ViewerProvider>
   );
 }
@@ -516,13 +522,13 @@ export function FrameReadings({ children }: { children: ReactNode }) {
  * frame dials for the session it reads.
  *
  * AND ONLY FOR SOMEBODY. The frame asks `GET /auth/session` first
- * (`lib/frameSession.ts`): a `401` is nobody, which `rest.ts` turns into the
- * sign-in the app follows, and nothing is dialled; any session is dialled,
- * whatever access it holds, because the socket serves everybody the overview
- * and decides each push by the reader's access; any other failure says
- * nothing about a session, and the socket — which holds a dial for a tab that
- * has recorded no reader behind a session read of its own (`learnReader` in
- * `protocol/socket.ts`) — decides.
+ * (`lib/frameSession.ts`): the engine's `401` is nobody, which `rest.ts` turns
+ * into the sign-in the app follows, and nothing is dialled; any session is
+ * dialled, whatever access it holds, because the socket serves everybody the
+ * overview and decides each push by the reader's access; any other failure
+ * says nothing about a session, and the socket — which holds a dial for a tab
+ * that has recorded no reader behind a session read of its own (`learnReader`
+ * in `protocol/socket.ts`) — decides.
  */
 export function Shell({
   children,
@@ -562,11 +568,10 @@ function Frame({ children, standalone }: { children: ReactNode; standalone: bool
   const held = useHeldGrants();
 
   // DIAL FOR SOMEBODY — see [Shell] — when the session is first read. A read
-  // that failed on anything but a `401` says nothing about the session, and
-  // the socket reads it again itself before it dials.
+  // that failed on anything but the engine's `401` says nothing about the
+  // session, and the socket reads it again itself before it dials.
   const serves = session.answer !== null;
-  const undecided =
-    session.answer === null && session.error !== null && session.error.status !== 401;
+  const undecided = session.answer === null && session.error !== null && !session.error.needsSignIn;
   useEffect(() => {
     if (serves || undecided) socket.start();
   }, [serves, undecided, socket]);
