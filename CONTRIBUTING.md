@@ -516,7 +516,8 @@ prerequisite's own skip, an `allowed.go` entry for it, or a requirement
 variable of its own: each is a second copy of that rule. What the suite only
 uses where a machine has it (a container runtime, which no make target
 requires) keeps its `Environment` entry. So do two facts of the host that
-`internal/e2e`'s case watching a browser seat's job in a container box needs:
+`internal/e2e`'s cases watching and taking a browser seat's browser in a
+container box need:
 the runtime's default network's gateway is an address of the host, which a
 rootless runtime's or a virtual machine's is not, and the host's firewall lets
 a container on that network connect to it, which Ubuntu's ufw does not until

@@ -1157,10 +1157,11 @@ jobs:
       - *node-restore
       - *playwright-tree-cache-dir
       - *playwright-tree-restore
-      # THE BROWSER BOX IMAGE, the one internal/e2e's three browser cases run
+      # THE BROWSER BOX IMAGE, the one internal/e2e's four browser cases run
       # a seat's browser in (TestABrowserSeatsBoxRunsItsBrowserInAContainer,
-      # TestABrowserIsWithheldWhereItsBoxReachesItsHostsLoopback and
-      # TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer), kept as a
+      # TestABrowserIsWithheldWhereItsBoxReachesItsHostsLoopback,
+      # TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer and
+      # TestAPersonTakesASeatsBrowserFromItsAgentInAContainer), kept as a
       # tar in CREWLET_BROWSERBOX_CACHE and loaded through internal/imagetest,
       # as the sshd test images are and for their reasons (the race shards
       # above): its build runs apt too. KEYED ON browserbox_test.go, which
