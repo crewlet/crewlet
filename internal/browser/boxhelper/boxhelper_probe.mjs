@@ -81,7 +81,9 @@
 //                                          this process, on the probe's own
 //                                          clock, its profile's lock read
 //                                          through X's file system, once it is
-//                                          ready or failed, or with O at once;
+//                                          ready or failed, or with O at once,
+//                                          a start that throws logged as its
+//                                          supervise_failed {error};
 //                                          with R an unhandled rejection is
 //                                          raised just before it starts, with
 //                                          U the probe's umask is U as it
@@ -138,8 +140,8 @@
 //                                          or nothing with G unset; and each
 //                                          count of the calls in flight it
 //                                          told what attaches, and every
-//                                          entry logged in the probe, its own
-//                                          and any supervisor's, in order
+//                                          entry it and any supervisor
+//                                          logged, in order
 //   {"op":"edit_cut","text":T}             that connection's calls in flight
 //                                          cut off with T, answered as edit
 //   {"op":"edit_closed"}                   that connection closed: its table
@@ -423,8 +425,9 @@
 // that dies as its command line is read; with blank_reading such a read
 // answers nothing, as the kernel does once a browser's main thread exits;
 // with hold it waits for the release op, then runs as itself.
-// A supervisor's answers carry its state, every event it logged, the line it
-// reported to ensure, if any, and every call "record" recorded.
+// A supervisor's answers carry its state, every event it and the edit op's
+// connection logged, in order, the line it reported to ensure, if any, and
+// every call "record" recorded.
 // A command that throws anything else answers {"op":"error","message":M}.
 
 import { createHash } from "node:crypto"
@@ -783,8 +786,8 @@ function settled(states) {
   })
 }
 
-// supervised is a supervisor's state, every event it logged and every call
-// "record" recorded.
+// supervised is a supervisor's answer, whose parts the op table's paragraph
+// on a supervisor's answers names.
 const supervised = () => ({ state: supervisor?.state ?? "starting", events, reports, attached })
 
 // gate is a promise and the function that settles it.
