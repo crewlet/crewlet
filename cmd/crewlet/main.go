@@ -2031,6 +2031,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Channels: e.Backends().Fleet,
 			// The fleet's record of the operating insights it shares (ADR-0119).
 			Insights: e.Backends().Fleet,
+			// The company's limits record, whose notices every member reads.
+			OperatorLimits: e.Backends().Fleet,
 			// What the Advisor's model pass runs on (ADR-0164).
 			AdvisorModel: engine.AdvisorModels(e),
 			// The company's one knowledge backend, behind the seam a seat's
@@ -2176,7 +2178,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// /config masks it, the directory's people, and this node's drain and
 		// box stop. Mounted only where Tier A sets the operate grant.
 		Operate: api.OperateSources{Document: configSurface, People: e, Node: e,
-			Limits: e.Backends().Fleet, Totals: e.Backends().Fleet, Boxes: e.Backends().Fleet},
+			Limits: e.Backends().Fleet, Storage: e.Backends().Fleet, Totals: e.Backends().Fleet, Boxes: e.Backends().Fleet},
 		// Whether this node can answer from the estate at all, for /ready:
 		// the engine's own verdict on keeping its seats, so the two agree.
 		// [engine.Engine.SeatsServiceable] rather than

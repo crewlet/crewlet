@@ -262,6 +262,10 @@ type Sources struct {
 	// shares (ADR-0119); nil leaves `diagnostics_insights` unregistered.
 	Insights coord.InsightRecords
 
+	// OperatorLimits is the company's limits record, whose open notices
+	// `operator_notices` answers; nil leaves it unregistered.
+	OperatorLimits coord.OperatorLimitsRecords
+
 	// Advisor is the advisor log's reads (ADR-0164), nil on a node that
 	// reaches no copy, which leaves the findings, the run and the notices
 	// unregistered. AdvisorModel is what the Advisor's model pass runs on.
@@ -851,6 +855,11 @@ func Register(r *Registry, s Sources) {
 	if s.IssueReports != nil {
 		// THE COMPANY'S CHOICE, and an administrator's as the setting is.
 		r.Register("issue_reports", Requires(iam.GrantAdmin), s.issueReports)
+	}
+	if s.OperatorLimits != nil {
+		// WHAT WHATEVER RUNS THE ENGINE TELLS THE MEMBERS, everybody's,
+		// unlike the advisor's notices, which only an administrator acts on.
+		r.Register("operator_notices", Everybody(), s.operatorNotices)
 	}
 	if s.Insights != nil {
 		// THE COMPANY'S CONSENT and what it shares, an administrator's as the setting is.

@@ -447,8 +447,13 @@ func (s *Service) addAsset(ctx context.Context, c artifactsdomain.Call, id artif
 		}
 		return asset, err
 	}
+	var named int64
 	closed, err := s.updateRecord(context.WithoutCancel(ctx), upload, func(r *record) error {
+		named = 0
 		if j := r.fileAt(p); j >= 0 {
+			if r.Files[j].held() {
+				named = r.Files[j].Size
+			}
 			r.Files[j].State = fileNamed
 		}
 		if r.heldBytes() == 0 {
@@ -463,7 +468,7 @@ func (s *Service) addAsset(ctx context.Context, c artifactsdomain.Call, id artif
 		log.WarnContext(ctx, "artifact_upload_record_failed", "upload", upload, "error", err.Error())
 		return asset, nil
 	}
-	s.release(ctx, closed.ID)
+	s.release(ctx, closed.ID, named)
 	return asset, nil
 }
 

@@ -35,6 +35,7 @@ var dutyTTLs = map[string]struct {
 	"retentionDutyTTL":     {retentionDutyTTL, true},
 	"embedDutyTTL":         {embedDutyTTL, true},
 	"collectorDutyTTL":     {collectorDutyTTL, true},
+	"storageCountTTL":      {storageCountTTL, true},
 	"codeRetentionDutyTTL": {codeRetentionDutyTTL, true},
 	"trashReaperDutyTTL":   {trashReaperDutyTTL, true},
 	"chatPruneDutyTTL":     {chatPruneDutyTTL, true},
