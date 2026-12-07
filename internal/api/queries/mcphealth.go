@@ -5,7 +5,6 @@ package queries
 
 import (
 	"context"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -225,8 +224,9 @@ func resolvedOf(company *config.Company, roster *org.Organization, server *confi
 
 // placementWarning is why a box of a seat in cell, given server, is expected
 // to fail, false where nothing is: a stdio server a box starts from what it
-// holds, and an HTTP server on this host's loopback, which a remote box (on
-// another machine, dialling every address as written) cannot reach.
+// holds, and an HTTP server on this host's loopback, which a remote or
+// kubernetes box (on another machine, dialling every address as written)
+// cannot reach.
 func placementWarning(server *config.MCPServer, seat string, cell config.Placement) (MCPPlacementWarning, bool) {
 	runs := "seat " + seat + "'s executor runs in a " + string(cell) + " box, "
 	switch {
@@ -237,19 +237,17 @@ func placementWarning(server *config.MCPServer, seat string, cell config.Placeme
 		return MCPPlacementWarning{Seat: seat, Message: runs + "which starts this server's command in the box " +
 			"its box service makes: the service's image, or a setup step, must provide " +
 			strings.TrimSpace(server.Command)}, true
-	case server.Kind() == config.TransportHTTP && cell == config.PlacementRemote && loopbackAddress(server.URL):
+	case server.Kind() == config.TransportStdio && cell == config.PlacementKubernetes:
+		return MCPPlacementWarning{Seat: seat, Message: runs + "which starts this server's command from the " +
+			"image providers.sandbox.kubernetes names: the image, or a setup step, must provide " +
+			strings.TrimSpace(server.Command)}, true
+	case server.Kind() == config.TransportHTTP && cell.OffHost() && httpx.LoopbackURL(server.URL):
 		return MCPPlacementWarning{Seat: seat, Message: runs + "on another machine, which dials this server's " +
 			"address as written, and " + strings.TrimSpace(server.URL) + " is this host's loopback, which the " +
-			"box cannot reach: serve the server at an address the box service's boxes reach, or leave it out " +
+			"box cannot reach: serve the server at an address the cell's boxes reach, or leave it out " +
 			"of the seat's sandbox.mcp.servers so the tool bridge serves it"}, true
 	}
 	return MCPPlacementWarning{}, false
-}
-
-// loopbackAddress reports whether raw names this host's loopback.
-func loopbackAddress(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	return err == nil && u.Host != "" && httpx.LoopbackHost(u.Hostname())
 }
 
 // authOf is how the engine proves who it is to server.

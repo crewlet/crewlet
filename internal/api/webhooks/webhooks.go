@@ -53,6 +53,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/redeliver"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -151,6 +152,12 @@ type Options struct {
 	// cannot answer fails open; see [Receiver.claim].
 	Claims coord.Claims
 
+	// Deliveries is the fleet's long memory of the GitHub and GitLab
+	// deliveries it took, by the vendor's id ([redeliver.DeliveryKey]): a
+	// redelivery keeps its id for days, far past a claim. Nil keeps the
+	// claim alone (ADR-0193).
+	Deliveries DeliveryMemory
+
 	// Configured reports whether a company revision is active here. An
 	// unconfigured node cannot have the secrets a delivery is verified
 	// with, so it answers 503 and the provider retries.
@@ -182,6 +189,12 @@ type Receiver struct {
 
 	slackInstalls SlackInstaller
 	oauthSignIns  OAuthSignIns
+
+	// memory is [Options.Deliveries]; appNoted is when this process last
+	// remembered each per-seat app's delivery ([Receiver.noteApp]).
+	memory     DeliveryMemory
+	appNotedMu sync.Mutex
+	appNoted   map[string]time.Time
 
 	// recheck asks the reconcile loop to look at GitHub now, and
 	// recheckedAt is when this route last did. See [recheckEvery]: the
@@ -225,6 +238,8 @@ func New(opts Options) (*Receiver, error) {
 		slackInstalls: opts.SlackInstalls,
 		oauthSignIns:  opts.OAuthSignIns,
 		claims:        opts.Claims,
+		memory:        opts.Deliveries,
+		appNoted:      map[string]time.Time{},
 		configured:    opts.Configured,
 		now:           opts.Now,
 		cloudIDs:      opts.CloudIDs,
@@ -381,6 +396,10 @@ type delivery struct {
 	// key is the provider's own delivery id, empty when it sends none.
 	key string
 
+	// remember is a vendor that redelivers under key for days, so a taken
+	// delivery is remembered past its claim ([Options.Deliveries]).
+	remember bool
+
 	// headers are the request's, credential-bearing ones redacted.
 	headers map[string]string
 }
@@ -398,9 +417,23 @@ type delivery struct {
 // agent never heard about, and a retry refused by the claim.
 func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, d delivery, answer any) {
 	ctx := req.Context()
+	if r.remembered(ctx, d) {
+		duplicate(w, d)
+		return
+	}
 	if !r.claim(ctx, d) {
-		log.Debug("webhook_delivery_duplicate", "source", d.source, "key", d.key)
-		accepted(w, map[string]string{"status": "duplicate"})
+		// A CLAIM IS NOT A RECORD: one nobody remembers yet is in flight, or
+		// its node stopped before it published, so the vendor is asked to
+		// try again rather than told the delivery was taken.
+		if r.remembers(d) && !r.remembered(ctx, d) {
+			log.Info("webhook_delivery_in_flight", "source", d.source, "key", d.key)
+			httpjson.UnavailableWith(w, httpjson.CodeUnavailable,
+				httpjson.RetrySeconds(coord.ClaimTTL), httpjson.Detail{
+					"detail": "another request is handling this delivery",
+				})
+			return
+		}
+		duplicate(w, d)
 		return
 	}
 
@@ -467,10 +500,18 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 		return
 	}
 
+	r.remember(ctx, d)
+	r.noteApp(ctx, d)
 	log.Info("webhook_received", "source", d.source, "route", v.source,
 		"event", d.label, "handle", d.handle)
 	r.record(ctx, v, d)
 	accepted(w, answer)
+}
+
+// duplicate answers a delivery the fleet already took.
+func duplicate(w http.ResponseWriter, d delivery) {
+	log.Debug("webhook_delivery_duplicate", "source", d.source, "key", d.key)
+	accepted(w, map[string]string{"status": "duplicate"})
 }
 
 // claim reports whether this caller may handle the delivery.
@@ -513,7 +554,7 @@ func (r *Receiver) release(ctx context.Context, d delivery) {
 // The SOURCE is in it, so two third-party apps that happen to mint the same delivery
 // id do not suppress each other — a UUID from one and a sequence number from
 // another collide far more easily than either third-party app's own ids do.
-func claimKey(d delivery) string { return d.source + "|" + d.key }
+func claimKey(d delivery) string { return redeliver.DeliveryKey(d.source, d.key) }
 
 // record publishes the delivery's record, best effort: it runs after the wake
 // is safely queued, and cannot fail the delivery.

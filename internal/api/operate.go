@@ -144,6 +144,10 @@ type OperateSources struct {
 	// Totals is the series the usage totals are counted in
 	// ([coord.UsageTotalsRecords]).
 	Totals coord.UsageTotalsRecords
+	// Boxes is the box meter's shards ([coord.BoxMeters]), which the totals'
+	// box meters sum; nil lists them at zero, as a company with no
+	// kubernetes boxes counts.
+	Boxes coord.BoxMeters
 }
 
 // operateDocument is the active company document and its revision, redacted.

@@ -183,17 +183,17 @@ func keptLaunch(t *testing.T, rig *waiterRig, c *Coordinator, first, again Launc
 }
 
 // A LAUNCH OUTSIDE A CONTAINER BOX NEVER RUNS ANYTHING IN IT for the browser:
-// in every cell but container the browser is withheld before the box's
-// network is checked, before anything is written and before ensure: no check,
-// no helper file, no ensure, no browser server, and the job's record says
-// cell_not_container, with no cause.
+// in every cell but container and kubernetes ([BrowserCells]) the browser is
+// withheld before the box's network is checked, before anything is written
+// and before ensure: no check, no helper file, no ensure, no browser server,
+// and the job's record says cell_not_container, with no cause.
 //
 // Mutations, each red: check the box's network before the cell; check the
 // cell after the helper's write; write the rule as a comparison with direct.
 func TestALaunchOutsideAContainerBoxNeverRunsAnythingInIt(t *testing.T) {
 	t.Parallel()
 	for _, cell := range Placements {
-		if cell == Container {
+		if slices.Contains(BrowserCells, cell) {
 			continue
 		}
 		t.Run(string(cell), func(t *testing.T) {
@@ -223,7 +223,8 @@ func TestALaunchOutsideAContainerBoxNeverRunsAnythingInIt(t *testing.T) {
 }
 
 // kernelless is a box whose handle cannot say which kernel its runtime runs
-// on: it hides the double's EngineKernel behind the interface.
+// on, nor whether its pod shares its node's network: it hides the double's
+// EngineKernel and SharesNodeNetwork behind the interface.
 type kernelless struct{ Sandbox }
 
 // kernellessBoxes is a provider of [kernelless] boxes.
@@ -309,6 +310,73 @@ func TestABoxThatMayReachItsHostsLoopbackNeverRunsEnsure(t *testing.T) {
 	}
 }
 
+// A KUBERNETES BOX'S NETWORK IS ITS POD'S, NEVER THE HOST CHECK'S: a box pod
+// is in a network namespace of its own, which no route to the engine's
+// loopback crosses, so the launch never runs the check of the box's network
+// there. A pod in its own namespace has its helper written and ensure run,
+// and its run is handed the server; one whose pod shares its node's network
+// (hostNetwork), or whose handle cannot say, is withheld as host_network,
+// loopback or unchecked, with no helper and no ensure, and a browser it
+// already runs stopped.
+//
+// Mutations, each red: run the host check in a kubernetes box; read the
+// pod's own network as its node's; treat a handle that cannot say as clean.
+func TestAKubernetesBoxsNetworkIsItsPodsNeverTheHostChecks(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		onNode, cannotSay bool
+		cause             browser.EnsureCause
+	}{
+		"its own namespace":        {},
+		"its node's namespace":     {onNode: true, cause: browser.CauseLoopback},
+		"a handle that cannot say": {cannotSay: true, cause: browser.CauseUnchecked},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newWaiterRigIn(t, Kubernetes)
+			rig.provider.Made = func(box *FakeSandbox) {
+				ensureAnswers(box, readyEnsure)
+				box.OnNodeNetwork = c.onNode
+			}
+			m := rig.manager
+			if c.cannotSay {
+				var err error
+				if m, err = NewManager(ManagerOptions{
+					Providers: map[Placement]Provider{Kubernetes: kernellessBoxes{FakeProvider: rig.provider}},
+					Runners:   map[string]Runner{"claude-code": rig.runner},
+				}); err != nil {
+					t.Fatalf("NewManager: %v", err)
+				}
+			}
+			res, err := rig.launchVia(t.Context(), m, browserReq("t1", Kubernetes))
+			if err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			box := rig.provider.Box(res.SandboxID)
+			if n := checkRuns(box); n > 0 {
+				t.Errorf("the launch ran the host check %d times in a kubernetes box", n)
+			}
+			_, served := rig.runner.Started()[0].MCPServers[browser.ServerName]
+			got := rig.get("t1").Launch.Browser
+			if c.cause == "" {
+				if got == nil || got.State != browser.EnsureReady || !served || ensureRuns(box) != 1 {
+					t.Errorf("the job's record holds %+v, served %v, ensure run %d times; want it ready and "+
+						"served after one ensure", got, served, ensureRuns(box))
+				}
+				return
+			}
+			if files := helperFiles(box); len(files) > 0 || ensureRuns(box) > 0 || stopRuns(box) != 1 || served {
+				t.Errorf("the box was written %q, ran ensure %d times and stop %d, and served %v; want stop once "+
+					"and nothing else", files, ensureRuns(box), stopRuns(box), served)
+			}
+			if got == nil || got.State != browser.EnsureWithheld || got.Reason != browser.ReasonHostNetwork ||
+				got.Cause != c.cause {
+				t.Errorf("the job's record holds %+v, want withheld host_network %s", got, c.cause)
+			}
+		})
+	}
+}
+
 // THE NETWORK CHECK RUNS WITH THE RUN'S ENVIRONMENT BEFORE ANYTHING IS
 // WRITTEN: in the box's home, with the run's environment and every one of the
 // check's variables over it, capped in the box at exactly the check's bound,
@@ -383,6 +451,7 @@ func TestAWithheldBrowsersDetailNamesWhatToChange(t *testing.T) {
 		reach     func(context.Context, ExecOptions) (ExecResult, error)
 		webDenied bool
 		deferAt   int
+		onNode    bool
 		want      []string
 	}
 	cases := map[string]tc{
@@ -405,17 +474,19 @@ func TestAWithheldBrowsersDetailNamesWhatToChange(t *testing.T) {
 			want: []string{"Docker Engine or Podman"}},
 	}
 	for _, cell := range Placements {
-		if cell != Container {
+		if !slices.Contains(BrowserCells, cell) {
 			cases["a box in "+string(cell)] = tc{cell: cell,
-				want: []string{"providers.llm.coder", "in " + string(cell), "run_in to container"}}
+				want: []string{"providers.llm.coder", "in " + string(cell), "run_in to container or kubernetes"}}
 		}
 	}
+	cases["a pod on its node's network"] = tc{cell: Kubernetes, onNode: true,
+		want: []string{"hostNetwork: true", "admission webhook", "next fresh box"}}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			box := NewFakeSandbox("box-1")
 			ensureAnswers(box, readyEnsure)
-			box.ReachFunc = c.reach
+			box.ReachFunc, box.OnNodeNetwork = c.reach, c.onNode
 			out, err := EnsureBrowser(t.Context(), box, BrowserStep{Placement: c.cell,
 				Browser: BrowserLaunch{Sandbox: browser.SandboxRequired}, LaunchID: "launch-1",
 				WebDenied: c.webDenied, ProviderKey: "coder", Harness: "muse-code", DeferAt: c.deferAt, Bridged: 70,
@@ -758,7 +829,7 @@ func TestTheBrowserServerReachesOnlyABoxWhoseEnsureAnsweredReady(t *testing.T) {
 		"an answer it cannot read": {cell: Container, stdout: "warming up"},
 	}
 	for _, cell := range Placements {
-		if cell != Container {
+		if !slices.Contains(BrowserCells, cell) {
 			withheld["a box in "+string(cell)] = withheldCase{cell: cell, stdout: readyEnsure}
 		}
 	}

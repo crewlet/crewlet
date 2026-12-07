@@ -245,6 +245,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return mcprelay.Run(rest, os.Stdin, stdout, stderr)
 	case "speech":
 		return runSpeech(rest, stdout, stderr)
+	case "box-serve":
+		return runBoxServe(rest, stderr)
 	case "speech-worker":
 		// The literal is speech.WorkerCommand, held together as mcp-relay's.
 		return speech.RunWorker(rest, os.Stdin, stdout, stderr)
@@ -319,6 +321,8 @@ Usage:
                               DIR, for dictation.recognizer_dir or an image
   crewlet speech-worker       Not for people: the dictation recognizer the engine
                               runs as a child process
+  crewlet box-serve           Not for people: the helper inside a kubernetes box,
+                              serving the box protocol for its one box
   crewlet gitlab <cmd>        Register a GitLab group's webhook and its signing secret
   crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
@@ -2171,7 +2175,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// /config masks it, the directory's people, and this node's drain and
 		// box stop. Mounted only where Tier A sets the operate grant.
 		Operate: api.OperateSources{Document: configSurface, People: e, Node: e,
-			Limits: e.Backends().Fleet, Totals: e.Backends().Fleet},
+			Limits: e.Backends().Fleet, Totals: e.Backends().Fleet, Boxes: e.Backends().Fleet},
 		// Whether this node can answer from the estate at all, for /ready:
 		// the engine's own verdict on keeping its seats, so the two agree.
 		// [engine.Engine.SeatsServiceable] rather than
@@ -2194,12 +2198,13 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// whichever node the load balancer picks, so a node-local claim
 		// would suppress nothing.
 		Inbound: api.Inbound{
-			Secrets:   func() webhooks.Secrets { return companySecrets(e) },
-			Publisher: e.Backends().Queue,
-			Claims:    e.Backends().Fleet,
-			AppFlow:   setupSurface.AppFlow(),
-			Recheck:   e,
-			CloudIDs:  e.AtlassianCloudIDs(),
+			Secrets:    func() webhooks.Secrets { return companySecrets(e) },
+			Publisher:  e.Backends().Queue,
+			Claims:     e.Backends().Fleet,
+			Deliveries: e.Backends().Fleet,
+			AppFlow:    setupSurface.AppFlow(),
+			Recheck:    e,
+			CloudIDs:   e.AtlassianCloudIDs(),
 			// Each agent's Slack install, finished here when Slack returns the
 			// browser; the object the setup surface mints links with.
 			SlackInstalls: slackInstalls,
@@ -2364,6 +2369,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		surface.public = listeners.public
 		publicAddr = listeners.public.socket.Addr().String()
 	}
+	// Every listener a vendor delivers to serves now; the vendors are asked
+	// for what failed meanwhile once this node's readiness verdict holds.
+	e.StartWebhookEdge(ctx, app.Ready)
 	// The artifact origin, the third listener, last: it serves no probe and
 	// no route an outside party calls.
 	if origin != nil {

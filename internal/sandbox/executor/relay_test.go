@@ -636,9 +636,11 @@ func TestTheRelaysFilesAreClearedBeforeEveryRun(t *testing.T) {
 // box's relay dials from inside the box, where 127.0.0.1 is its own loopback,
 // so both of a continuing run's wirings and a single session's are written
 // with the engine host by its alias, the job and the version as handed. A
-// browser runs only in a container box, so this is its relay's one path.
+// kubernetes box has no alias and is handed the fleet's published address,
+// which its wiring keeps as written (ADR-0196).
 //
-// Mutation: drop either rewrite from Start, and a row goes red alone.
+// Mutation: drop either rewrite from Start, and a row goes red alone; rewrite
+// the browser's address to the alias in every box, and the kubernetes row.
 func TestTheRelaysWiringsNameTheEngineHostAsTheBoxReachesIt(t *testing.T) {
 	t.Parallel()
 	job := uuid.NewString()
@@ -647,11 +649,14 @@ func TestTheRelaysWiringsNameTheEngineHostAsTheBoxReachesIt(t *testing.T) {
 	}
 	p := executor.Paths{Home: sandbox.DefaultHome}
 	for name, tc := range map[string]struct {
-		req  sandbox.RunRequest
-		want map[string]string
+		req     sandbox.RunRequest
+		offHost bool
+		want    map[string]string
 	}{
 		"a run of one session": {req: sandbox.RunRequest{Brief: "b", Browser: at("127.0.0.1", "run-token")},
 			want: map[string]string{p.BrowserRelay(): "run-token"}},
+		"a run in a kubernetes box": {req: sandbox.RunRequest{Brief: "b", Browser: at("bridge.example.com", "pod-token")},
+			offHost: true, want: map[string]string{p.BrowserRelay(): "pod-token"}},
 		"a continuing run": {req: sandbox.RunRequest{Brief: "b", Resume: uuid.NewString(),
 			Browser: at("127.0.0.1", "continued-token"), FreshWiring: &sandbox.Wiring{Browser: at("127.0.0.1", "fresh-token")}},
 			want: map[string]string{p.BrowserRelayContinued(): "continued-token", p.BrowserRelayFresh(): "fresh-token"}},
@@ -659,7 +664,12 @@ func TestTheRelaysWiringsNameTheEngineHostAsTheBoxReachesIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runner := executor.NewClaudeCode()
-			b := containerLike{sandbox.NewFakeSandbox("box-1").CapReads(boxReadCap)}
+			fake := sandbox.NewFakeSandbox("box-1").CapReads(boxReadCap)
+			var b sandbox.Sandbox = containerLike{fake}
+			host := "host.docker.internal"
+			if tc.offHost {
+				b, host = fake, "bridge.example.com"
+			}
 			if err := runner.Install(t.Context(), b); err != nil {
 				t.Fatalf("Install: %v", err)
 			}
@@ -680,8 +690,8 @@ func TestTheRelaysWiringsNameTheEngineHostAsTheBoxReachesIt(t *testing.T) {
 					}
 				case err != nil:
 					t.Errorf("reading %s: %v", file, err)
-				case string(body) != relayWiring(t, at("host.docker.internal", token)):
-					t.Errorf("%s holds %s, want the engine host by its alias under the %s", file, body, token)
+				case string(body) != relayWiring(t, at(host, token)):
+					t.Errorf("%s holds %s, want the engine host at %s under the %s", file, body, host, token)
 				}
 			}
 			if tc.req.Browser.URL != handed {

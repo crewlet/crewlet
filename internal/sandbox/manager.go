@@ -260,6 +260,29 @@ type runBoxLister interface {
 	RunBoxes(ctx context.Context) ([]HostBox, error)
 }
 
+// roomProber is a backend whose cell can run out of room for another box
+// ([ErrNoRoom]) and can ask whether it has room without making one
+// ([KubeBoxes.Room]).
+type roomProber interface {
+	Room(ctx context.Context) error
+}
+
+// Room reports whether placement's cell can run out of room for another box
+// (bounded) and, where it can, whether it has room now: nil, an error that is
+// [ErrNoRoom] where it has none, or another where it could not tell. A cell
+// that cannot run out (a container's) is unbounded and answers nil.
+func (m *Manager) Room(ctx context.Context, placement Placement) (bounded bool, err error) {
+	provider, err := m.configured(placement)
+	if err != nil {
+		return false, err
+	}
+	prober, ok := provider.(roomProber)
+	if !ok {
+		return false, nil
+	}
+	return true, prober.Room(ctx)
+}
+
 // checkBoxLister is a backend that can list the boxes this node made with the
 // check attempt each was made for ([Local.CheckBoxes], [BoxService.CheckBoxes]).
 type checkBoxLister interface {

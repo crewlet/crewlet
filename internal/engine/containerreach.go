@@ -12,16 +12,16 @@ import (
 
 // ContainerReachWarnings is the advisory for a Linux host (goos, as
 // runtime.GOOS) whose container boxes cannot reach the engine: one starts on
-// this node — a seat's, where it runs seats and a seat's box is placed in the
-// `container` cell, or a check's, where it serves Gitlet and the company runs
-// checks — and the listener a box dials binds loopback. Neither tier can say
-// it alone (the bind is Tier A's, the cells the company's). On Linux a box
-// reaches [sandbox.EngineAddress] from its runtime's network, which a 127.0.0.1
-// bind never hears. A warning, not a refusal: a proxy on that network, or a
-// runtime forwarding loopback (Docker Desktop for Linux), works unseen. It
-// judges the public listener when `api.public.port` is set, else `api` (no
-// listener at all is the launch's to report), on an ingress node alone, the
-// one serving what a box dials. A `direct` box shares the host's loopback.
+// this node (a seat's, where it runs seats placed in the `container` cell, or a
+// check's, where it serves Gitlet and the company's checks run there), and the
+// listener a box dials binds loopback. Neither tier can say it alone (the bind
+// is Tier A's, the cells the company's). On Linux a box reaches
+// [sandbox.EngineAddress] from its runtime's network, which a 127.0.0.1 bind
+// never hears. A warning, not a refusal: a proxy on that network, or a runtime
+// forwarding loopback (Docker Desktop for Linux), works unseen. It judges the
+// public listener when `api.public.port` is set, else `api` (no listener at all
+// is the launch's to report), on an ingress node alone, the one serving what a
+// box dials. A `direct` box shares the host's loopback.
 func ContainerReachWarnings(boot *config.Bootstrap, c *config.Company, goos string) []config.Warning {
 	if boot == nil || c == nil || goos != "linux" {
 		return nil
@@ -29,7 +29,7 @@ func ContainerReachWarnings(boot *config.Bootstrap, c *config.Company, goos stri
 	profile := boot.Profile("")
 	_, contained := c.SeatPlacements()[config.PlacementContainer]
 	seats := profile.RunsSeats() && contained
-	checks := profile.Roles.Has(placement.RoleGitlet) && c.ChecksRefusal() == ""
+	checks := profile.Roles.Has(placement.RoleGitlet) && c.ChecksCell() == config.PlacementContainer
 	if !profile.RunsIngress() || (!seats && !checks) {
 		return nil
 	}

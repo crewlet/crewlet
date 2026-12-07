@@ -158,7 +158,7 @@ const (
 	// CodeDefaultCheckMaxTimeout is an unset code.checks.max_timeout_seconds: AN
 	// HOUR, GitLab CI's and Azure Pipelines' default job timeout, so a pipeline
 	// moved here keeps its default. It is how long one hung check holds one of
-	// its node's gitlet.max_checks container slots before it ends timed out, and
+	// its node's gitlet.max_checks slots before it ends timed out, and
 	// the round validate prices a merge queue at ([Company.mergeRateWarnings]):
 	// a company whose checks take minutes lowers it, one whose take hours raises
 	// it toward [CodeCheckTimeoutCeiling].
@@ -416,9 +416,10 @@ func (s CodeScratch) validate(scratch Path) error {
 // `.crewlet/checks.yaml` (internal/gitlet's ParseChecks): the secrets a check
 // may name, and how long one may run. The file names; this block decides
 // (docs/concepts/gitlet.md, "Checks"). Every field unset is a valid block. A
-// check runs in a container made from providers.sandbox.local.image on the
-// Gitlet node that claims it, and a company that sets no image runs none
-// ([Company.ChecksRefusal]).
+// check runs in a box the Gitlet node that claims it makes in
+// [Company.ChecksCell], a container made from providers.sandbox.local.image or
+// a pod of providers.sandbox.kubernetes, and a company that sets neither runs
+// none ([Company.ChecksRefusal]).
 //
 // THE EPOCH'S, read where used (timeout when a check's box is made, secrets
 // when its environment is), so a revision holds from activation.

@@ -66,10 +66,16 @@ const (
 	// A build that does not know it reads it as a cause it does not know,
 	// which leaves no box to read and is said in general terms.
 	LossLaunchNodeStoreSilent LossCause = "launch_node_store_silent"
+	// LossBoxOutOfMemory is a running job whose box the kernel ended for
+	// holding all the memory it is limited to ([ErrBoxOutOfMemory]): a
+	// kubernetes box at its ceiling. A build that does not know it reads it in
+	// general terms.
+	LossBoxOutOfMemory LossCause = "box_out_of_memory"
 )
 
-// LossCauses are the four.
-var LossCauses = []LossCause{LossEngineRestarted, LossBoxGone, LossLaunchNodeGone, LossLaunchNodeStoreSilent}
+// LossCauses are the five.
+var LossCauses = []LossCause{LossEngineRestarted, LossBoxGone, LossLaunchNodeGone, LossLaunchNodeStoreSilent,
+	LossBoxOutOfMemory}
 
 // Valid reports whether this build knows c.
 func (c LossCause) Valid() bool { return slices.Contains(LossCauses, c) }
@@ -88,6 +94,8 @@ func (c LossCause) Why() string {
 	case LossLaunchNodeStoreSilent:
 		return "the node it ran on could not reach the coordination store for the host grace, " +
 			"which left its box unreadable"
+	case LossBoxOutOfMemory:
+		return "its box reached its memory ceiling (providers.sandbox.kubernetes.ceiling), and the kernel ended it"
 	}
 	return "it was lost with the host it ran on"
 }
