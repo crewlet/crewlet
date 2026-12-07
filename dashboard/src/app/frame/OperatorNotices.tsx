@@ -11,7 +11,6 @@
 
 import { useEffect, useState } from "react";
 import { Callout } from "@crewlethq/ui";
-import { BanknoteGlyph, GaugeGlyph, MegaphoneGlyph, WrenchGlyph } from "@crewlethq/icons/glyphs";
 import type {
   OperatorNotice,
   OperatorNoticeKind,
@@ -27,17 +26,17 @@ import { useQuery } from "~/lib/useQuery.ts";
  */
 export const NOTICES_POLL_MS = 5 * 60_000;
 
-/** Each kind's mark, beside its title. */
-const GLYPHS: Record<OperatorNoticeKind, typeof WrenchGlyph> = {
-  maintenance: WrenchGlyph,
-  limit: GaugeGlyph,
-  billing: BanknoteGlyph,
-  general: MegaphoneGlyph,
+/** Each kind in a word, said before the notice's own words. */
+const KIND_WORDS: Record<OperatorNoticeKind, string> = {
+  maintenance: "Maintenance",
+  limit: "Limit",
+  billing: "Billing",
+  general: "Notice",
 };
 
-/** A kind's mark; one a later engine adds wears the general one. */
-export function noticeGlyph(kind: OperatorNoticeKind): typeof WrenchGlyph {
-  return Object.hasOwn(GLYPHS, kind) ? GLYPHS[kind] : MegaphoneGlyph;
+/** A kind in a word; one a later engine adds is said as a notice. */
+export function kindWords(kind: OperatorNoticeKind): string {
+  return Object.hasOwn(KIND_WORDS, kind) ? KIND_WORDS[kind] : "Notice";
 }
 
 /** The kit's tone for a severity; one a later engine adds is drawn as a warning. */
@@ -72,23 +71,15 @@ export function OperatorNotices() {
   if (notices.length === 0) return null;
   return (
     <div aria-label="Notices from whoever runs this engine" role="region">
-      {notices.map((n) => {
-        const Glyph = noticeGlyph(n.kind);
-        return (
-          <Callout
-            key={n.id}
-            variant={noticeTone(n.severity)}
-            layout="banner"
-            title={n.title}
-            icon={<Glyph size="sm" />}
-          >
-            {n.body}
-            {n.ends_at !== undefined && (
-              <span className="t-caption"> Until {fmtDateTime(n.ends_at)}.</span>
-            )}
-          </Callout>
-        );
-      })}
+      {notices.map((n) => (
+        <Callout key={n.id} variant={noticeTone(n.severity)} layout="banner" title={n.title}>
+          <span className="t-caption">{kindWords(n.kind)}. </span>
+          {n.body}
+          {n.ends_at !== undefined && (
+            <span className="t-caption"> Until {fmtDateTime(n.ends_at)}.</span>
+          )}
+        </Callout>
+      ))}
     </div>
   );
 }

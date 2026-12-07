@@ -7,9 +7,8 @@
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { MegaphoneGlyph, WrenchGlyph } from "@crewlethq/icons/glyphs";
 import type { OperatorNoticeKind, OperatorNoticeSeverity } from "~/contract/operatorNotices.ts";
-import { OperatorNotices, noticeGlyph, noticeTone } from "./OperatorNotices.tsx";
+import { OperatorNotices, kindWords, noticeTone } from "./OperatorNotices.tsx";
 
 const query = vi.hoisted(() => vi.fn());
 vi.mock("~/lib/useQuery.ts", async (original) => ({
@@ -51,7 +50,7 @@ test("every open notice is a banner in the engine's order, and none can be dismi
   const region = screen.getByRole("region", { name: /whoever runs this engine/ });
   const text = region.textContent ?? "";
   expect(text.indexOf("Payment failed")).toBeLessThan(text.indexOf("Maintenance tonight"));
-  expect(text).toContain("Expect a short pause.");
+  expect(text).toContain("Maintenance. Expect a short pause.");
   expect(text).toContain("Until");
   // Mutation: draw every notice the answer carries, and the ended one shows.
   expect(text).not.toContain("Already over");
@@ -75,7 +74,7 @@ test("a severity this build cannot name is drawn as a warning, never as the leas
   expect(noticeTone("severe" as OperatorNoticeSeverity)).toBe("warning");
 });
 
-test("a kind this build cannot name wears the general mark", () => {
-  expect(noticeGlyph("maintenance")).toBe(WrenchGlyph);
-  expect(noticeGlyph("outage" as OperatorNoticeKind)).toBe(MegaphoneGlyph);
+test("a kind is said in a word, and one this build cannot name as a notice", () => {
+  expect(kindWords("maintenance")).toBe("Maintenance");
+  expect(kindWords("outage" as OperatorNoticeKind)).toBe("Notice");
 });
