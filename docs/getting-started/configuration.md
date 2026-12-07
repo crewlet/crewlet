@@ -478,7 +478,7 @@ providers:
                                         #   with the harness's own sign-in error, which names it, where
                                         #   a missing model has no such tell
       run_in: ""                        # optional — where a seat's executor runs when it launches
-                                        #   on this entry: direct | container | remote; empty takes
+                                        #   on this entry: direct | container | remote | kubernetes; empty takes
                                         #   providers.sandbox.default_run_in. Only the ten harnesses
                                         #   with an in-box runner (claude-code, codex, gemini-cli,
                                         #   qwen-code, opencode, copilot, grok, muse-code, kimi-code,
@@ -591,8 +591,17 @@ providers:
     # remote:                           # a box service for run_in remote, driven over the
     #   url: https://boxes.example.com  #   remote box protocol (reference/box-protocol.md)
     #   token: "${BOX_SERVICE_TOKEN}"
+    # kubernetes:                       # pods the engine starts in its own cluster, for
+    #   namespace: acme-box             #   run_in kubernetes (code-sandbox.md, Kubernetes boxes)
+    #   image: registry.example/box@sha256:<64 hex>   # pinned by digest
+    #   runtime_class: gvisor
+    #   default_size: {cpu_millicores: 500, memory_mib: 1024}
+    #   ceiling: {cpu_millicores: 2000, memory_mib: 4096}
+    #   max_run_seconds: 21600          # each box pod's hard time limit, at least 600
+    #   chromium_sandbox: required      # or waived: Chromium's own sandbox in a browser seat's
+    #                                   #   kubernetes box (code-sandbox.md)
     # fake: true                        # the in-process double, for demonstrations;
-                                        #   never beside local: or remote:
+                                        #   never beside local:, remote: or kubernetes:
     default_run_in: direct              # where a run on an entry with no run_in happens. direct
                                         #   runs the harness on this host as the engine's user.
                                         #   Required unless fake: true, or every entry an
@@ -1525,7 +1534,7 @@ store:
                                     #   holds memory for its whole life, so
                                     #   size it to memory
 #   max_checks: 4                   #   the company's checks this node runs at
-                                    #   once in container cells; unset is a
+                                    #   once, a box each; unset is a
                                     #   quarter of its cores, at least one; 0
                                     #   is none
 #   import_allow_private: false     #   let this node's imports and mirrors
@@ -2403,7 +2412,7 @@ The order is checked on what a push is actually held to, defaults included: `max
 
 The 10 000 repositories `code.repos` may list is also what a tool's create of a **project** repository is held to: all project repositories Gitlet holds, declared and tool-made, short of purged; a create at it is refused `repo_limit`. Scratch repositories never count there. Like the rest of the block, `code.scratch` is refused on a company not setting `code.backend: gitlet`.
 
-`code.checks` is how the company runs the [checks](../concepts/gitlet.md#checks) its repositories define in `.crewlet/checks.yaml`: the file names what to run, this block with which secrets and for how long at most. A check runs in a [box](../concepts/code-sandbox.md#check-boxes) with no harness: a container made from `providers.sandbox.local.image` (one holding git 2.40 or newer and what the checks build with) on the Gitlet node that claims it, so a company that sets no image runs no check, each ending `errored` `defs_invalid`. Every field is read off the **current** revision when a box is made, and the block is refused on a company not setting `code.backend: gitlet`:
+`code.checks` is how the company runs the [checks](../concepts/gitlet.md#checks) its repositories define in `.crewlet/checks.yaml`: the file names what to run, this block with which secrets and for how long at most. A check runs in a [box](../concepts/code-sandbox.md#check-boxes) with no harness, made by the Gitlet node that claims it: a pod of `providers.sandbox.kubernetes` where `default_run_in` is `kubernetes`, otherwise a container made from `providers.sandbox.local.image`, otherwise a pod of the `kubernetes:` block; the image holds git 2.40 or newer and what the checks build with. A company that sets neither runs no check, each ending `errored` `defs_invalid`. Every field is read off the **current** revision when a box is made, and the block is refused on a company not setting `code.backend: gitlet`:
 
 - **`env`**: the secrets a check may be given, variable names to values: a check gets exactly the entries its file names in its `env`, since each is a credential the change's own code reads. A key is a variable name (a letter or underscore, then letters, digits and underscores, at most 128 bytes) and none of the names the engine sets in a box (`CREWLET_GIT_*`, `CREWLET_CHECK_*`), refused naming the variable. A value takes `${VAR}`, resolved when the box is made; a config read shows it as `__redacted__` ([Configuration](../concepts/configuration.md)).
 - **`max_timeout_seconds`**: the longest any check runs, whatever its file's `timeout_seconds` says: 60 to 21 600 (six hours); unset is 3 600, an hour: GitLab CI's and Azure Pipelines' default job timeout, so a pipeline moved here keeps its default, and the longest one hung check holds one of its Gitlet node's `gitlet.max_checks` slots. A company whose checks take longer raises it. It is also the round `crewlet validate` prices a merge queue's capacity at, so a value far above what checks take reads as a slower queue than there is.

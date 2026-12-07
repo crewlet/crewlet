@@ -474,9 +474,10 @@ Required keys: `name`, the command to `run`, and `timeout_seconds`. The rest
 narrow it: `paths` runs a check only for a change touching one of its globs,
 `report` names the JUnit or SARIF file it writes, `checkout` checks out a cone
 of directories (or `none`), and `env` names the company's check secrets it is
-given. Every check runs in a container made from the company's
-`providers.sandbox.local.image` on a Gitlet node; a company that sets none runs
-no check. Every key,
+given. Every check runs in a box a Gitlet node makes: a container made from the
+company's `providers.sandbox.local.image`, or a pod of
+`providers.sandbox.kubernetes` where `default_run_in` is `kubernetes` or no
+image is set; a company that sets neither runs no check. Every key,
 bound and reason is in [The checks
 file](../concepts/gitlet.md#the-checks-file).
 

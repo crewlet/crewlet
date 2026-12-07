@@ -222,13 +222,14 @@ func QueueReasons() []QueueReason {
 // Valid reports a reason this build knows.
 func (r QueueReason) Valid() bool { return slices.Contains(QueueReasons(), r) }
 
-// CheckPlacement is where an attempt runs: a runner's container on a Gitlet
-// node, or a person's own CI, which reports it.
+// CheckPlacement is where an attempt runs: a box a Gitlet node's runner made,
+// or a person's own CI, which reports it.
 type CheckPlacement string
 
 const (
-	// PlacementContainer is a container on the Gitlet node that claimed the
-	// attempt, the only place a runner runs one (internal/gitlet/checkrun).
+	// PlacementContainer is a box the Gitlet node that claimed the attempt
+	// made, a container or a pod (ADR-0195), the only place a runner runs one
+	// (internal/gitlet/checkrun). The wire value predates pods and stays.
 	PlacementContainer CheckPlacement = "container"
 	// PlacementExternal is a person's own CI, which reports the attempt.
 	PlacementExternal CheckPlacement = "external"

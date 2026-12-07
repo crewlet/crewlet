@@ -16,17 +16,18 @@ import (
 // quiet wherever the bind answers or is not the one a box dials: another OS, a
 // wider bind, a public listener boxes dial instead, a node without ingress or
 // starting no container box, a company with no container cell. A Gitlet node
-// running checks warns too, its check boxes dialling it; a seats node of the
-// same company, whose seats run direct, does not.
+// running checks in containers warns too; a seats node whose seats run direct,
+// or a Gitlet node whose checks run as pods, does not.
 //
-// Mutation: drop the checks arm, and the Gitlet node running checks is quiet;
-// judge the seats arm on every cell the company reaches, and the seats node
-// warns; leave a variable out of the advisory: red.
+// Mutation: drop the checks arm, and the Gitlet node is quiet; judge the seats
+// arm on every cell, or the checks arm on any company running checks, and a
+// quiet node warns; leave a variable out of the advisory: red.
 func TestALoopbackBindOnLinuxWarnsAContainerCompany(t *testing.T) {
 	t.Parallel()
 	container := sandboxCompany(t, "container")
 	direct := sandboxCompany(t, "direct")
 	checks := checksCompany(t)
+	kubeChecks := kubeChecksCompany(t)
 	for _, tc := range []struct {
 		name     string
 		api      config.API
@@ -60,6 +61,8 @@ func TestALoopbackBindOnLinuxWarnsAContainerCompany(t *testing.T) {
 			config.API{Host: "127.0.0.1", Port: 8000}, []string{"data", "ingress", "seats"}, "linux", checks, ""},
 		{"a Gitlet node of a company running no checks, running no seats",
 			config.API{Host: "127.0.0.1", Port: 8000}, []string{"data", "gitlet", "ingress"}, "linux", container, ""},
+		{"a Gitlet node whose checks run in the kubernetes cell, running no seats",
+			config.API{Host: "127.0.0.1", Port: 8000}, []string{"data", "gitlet", "ingress"}, "linux", kubeChecks, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -138,6 +141,43 @@ roles:
 	}
 	if refusal := cfg.ChecksRefusal(); refusal != "" {
 		t.Fatalf("the premise: the company runs checks, not %q", refusal)
+	}
+	return cfg
+}
+
+// kubeChecksCompany is a minimal company hosting its code on Gitlet whose seats
+// and checks all run as pods in the kubernetes cell.
+func kubeChecksCompany(t *testing.T) *config.Company {
+	t.Helper()
+	cfg, err := config.ParseCompanyDocument([]byte(`
+name: Acme
+providers:
+  llm:
+    default: {model: sonnet, auth: {mode: api-key, api_key: "${ANTHROPIC_API_KEY}"}}
+  sandbox:
+    kubernetes:
+      namespace: acme-box
+      image: registry.example/box@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      runtime_class: gvisor
+      default_size: {cpu_millicores: 500, memory_mib: 1024}
+      ceiling: {cpu_millicores: 2000, memory_mib: 4096}
+      max_run_seconds: 21600
+    default_run_in: kubernetes
+code:
+  backend: gitlet
+roles:
+  - name: Engineer
+    handle: eng
+    goal: build
+`))
+	if err == nil {
+		err = cfg.Validate()
+	}
+	if err != nil {
+		t.Fatalf("company: %v", err)
+	}
+	if cell := cfg.ChecksCell(); cell != config.PlacementKubernetes {
+		t.Fatalf("the premise: the company's checks run in the kubernetes cell, not %q", cell)
 	}
 	return cfg
 }

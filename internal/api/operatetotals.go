@@ -38,6 +38,13 @@ const (
 	MeterLLMInputTokens  = "llm_input_tokens"
 	MeterLLMOutputTokens = "llm_output_tokens"
 	MeterToolCalls       = "tool_calls"
+
+	// The kubernetes boxes' meters (ADR-0197): box time in seconds, and CPU
+	// in millicore-seconds and memory in MiB-seconds above the default box
+	// size.
+	MeterBoxSeconds            = "box_seconds"
+	MeterBoxCPUAboveDefault    = "box_cpu_above_default_millicore_seconds"
+	MeterBoxMemoryAboveDefault = "box_memory_above_default_mib_seconds"
 )
 
 // usageTotalsAttempts bounds the compare-and-set on the epoch's high-water
@@ -62,6 +69,16 @@ func meterTotals(m usage.Meters) map[string]int64 {
 	}
 }
 
+// boxMeterTotals is the box meter's figures by name, each in whole seconds,
+// rounded down once summed.
+func boxMeterTotals(f coord.BoxMeterFigures) map[string]int64 {
+	return map[string]int64{
+		MeterBoxSeconds:            f.BoxMS / 1000,
+		MeterBoxCPUAboveDefault:    f.CPUMilliMS / 1000,
+		MeterBoxMemoryAboveDefault: f.MemoryMiBMS / 1000,
+	}
+}
+
 // operateMeters lists totals sorted by name.
 func operateMeters(totals map[string]int64) []OperateMeter {
 	out := make([]OperateMeter, 0, len(totals))
@@ -83,29 +100,35 @@ func below(seen, held map[string]int64) bool {
 	return false
 }
 
-// settleUsageTotals is what an answer from a copy makes of the epoch's
-// high-water mark (ADR-0190): the next mark, whether it must be written, and
-// whether the copy proves the totals went back, which mints a new epoch.
-func settleUsageTotals(mark coord.UsageTotalsMark, copied usage.Totals, now time.Time) (
+// settleUsageTotals is what an answer from a copy and the box meter makes of
+// the epoch's high-water mark (ADR-0190, ADR-0197): the next mark, whether it
+// must be written, and whether either proves the totals went back, which mints
+// a new epoch. boxes must be read after mark: the box meter's figures only
+// grow and are read from the store's leader, so any below the mark prove the
+// store lost them.
+func settleUsageTotals(mark coord.UsageTotalsMark, copied usage.Totals, boxes map[string]int64, now time.Time) (
 	next coord.UsageTotalsMark, write, wentBack bool) {
 
 	seen, at := meterTotals(copied.Meters), copied.At
+	answered := maps.Clone(seen)
+	maps.Copy(answered, boxes)
 	if mark.Totals == nil {
 		next = mark
-		next.Totals, next.Generation, next.Sequence = seen, at.Generation, at.Seq
+		next.Totals, next.Generation, next.Sequence = answered, at.Generation, at.Seq
 		return next, true, false
 	}
 	// A COPY AT OR PAST THE MARK'S POSITION holds every record the mark's
 	// totals were read from, so holding less proves those records are gone.
-	if at.Generation == mark.Generation && at.Seq >= mark.Sequence && below(seen, mark.Totals) {
+	if (at.Generation == mark.Generation && at.Seq >= mark.Sequence && below(seen, mark.Totals)) ||
+		below(boxes, mark.Totals) {
 		next = coord.MintUsageTotalsSeries(now).Epoch
-		next.Totals, next.Generation, next.Sequence = seen, at.Generation, at.Seq
+		next.Totals, next.Generation, next.Sequence = answered, at.Generation, at.Seq
 		next.Version = mark.Version
 		return next, true, true
 	}
 	next = mark
 	next.Totals = maps.Clone(mark.Totals)
-	for name, total := range seen {
+	for name, total := range answered {
 		if total > next.Totals[name] {
 			next.Totals[name], write = total, true
 		}
@@ -141,7 +164,16 @@ func (a *App) serveOperateUsageTotals(w http.ResponseWriter, r *http.Request) {
 			unavailable("the usage totals", err)
 			return
 		}
-		next, write, wentBack := settleUsageTotals(series.Epoch, copied, a.now())
+		// THE BOX METER AFTER THE SERIES, so it holds at least every box
+		// figure the mark was raised to.
+		var boxes coord.BoxMeterFigures
+		if a.operate.Boxes != nil {
+			if boxes, err = coord.BoxMeterTotals(ctx, a.operate.Boxes); err != nil {
+				unavailable("the box meter", err)
+				return
+			}
+		}
+		next, write, wentBack := settleUsageTotals(series.Epoch, copied, boxMeterTotals(boxes), a.now())
 		if write {
 			var landed bool
 			if next, landed, err = a.operate.Totals.SetUsageTotalsEpoch(ctx, next); err != nil {
@@ -163,8 +195,9 @@ func (a *App) serveOperateUsageTotals(w http.ResponseWriter, r *http.Request) {
 		if wentBack {
 			log.Warn("operate_usage_totals_went_back", "epoch", series.Epoch.Value, "minted", next.Value,
 				"position", copied.At.String(), "detail", "this node's usage copy has applied the log past "+
-					"the position the epoch's largest totals were read at and holds less, so the totals went "+
-					"back (a restore that kept the epoch); a new epoch begins at what the copy holds")
+					"the position the epoch's largest totals were read at and holds less, or the box meter "+
+					"holds less than the epoch's largest totals, so the totals went back (a restore that kept "+
+					"the epoch); a new epoch begins at what the copy and the box meter hold")
 		}
 		writeJSON(w, http.StatusOK, OperateUsageTotals{Source: series.Source.Value, Epoch: next.Value,
 			ObservedAt: a.now().UTC(), Meters: operateMeters(next.Totals)})

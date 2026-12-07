@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -252,6 +253,46 @@ func WidestPositionsRecords() []PositionsWidest {
 			past := reading
 			past.Cell += "<"
 			return f.PutBoxReading(ctx, past)
+		}})
+
+	uses := coord.SeatBoxUse{Seat: seat}
+	for range coord.MaxSeatBoxUses {
+		uses.Boxes = append(uses.Boxes, coord.BoxUse{CPUMillicores: math.MaxInt64, MemoryMiB: math.MaxInt64, At: widestAt})
+	}
+	add(PositionsWidest{Class: coord.BoxUseClass, Key: coord.BoxUseKey(seat), Bound: coord.SmallValueBytes,
+		Record: uses,
+		Write:  func(ctx context.Context, f coord.Fleet) error { return f.PutSeatBoxUse(ctx, uses) },
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := uses
+			past.Boxes = append(slices.Clone(uses.Boxes), uses.Boxes[0])
+			return f.PutSeatBoxUse(ctx, past)
+		}})
+
+	meter := coord.BoxMeterShard{Shard: 0, Folded: coord.BoxMeterFigures{BoxMS: math.MaxInt64,
+		CPUMilliMS: math.MaxInt64, MemoryMiBMS: math.MaxInt64}}
+	for i := 0; len(meter.Boxes) < coord.MaxBoxMeterBoxes; i++ {
+		if uid := numbered(i, coord.MaxBoxMeterUID); coord.BoxMeterShardOf(uid) == meter.Shard {
+			meter.Boxes = append(meter.Boxes, coord.BoxMeterEntry{UID: uid, BoxMeterFigures: meter.Folded,
+				Sampled: widestAt, Gone: widestAt})
+		}
+	}
+	add(PositionsWidest{Class: coord.BoxMeterClass, Key: coord.BoxMeterKey(meter.Shard),
+		Bound: coord.SmallValueBytes, Record: meter,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.PutBoxMeterShard(ctx, meter)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := meter.Clone()
+			for i := 0; ; i++ {
+				uid := numbered(1_000_000+i, coord.MaxBoxMeterUID)
+				if coord.BoxMeterShardOf(uid) == past.Shard {
+					past.Boxes = append(past.Boxes, coord.BoxMeterEntry{UID: uid})
+					break
+				}
+			}
+			_, _, err := f.PutBoxMeterShard(ctx, past)
+			return err
 		}})
 
 	held := coord.ConversationHold{Seat: seat, Conversation: escaped(coord.MaxConversationIDBytes),

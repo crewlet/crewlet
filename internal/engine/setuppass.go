@@ -94,12 +94,12 @@ func (p *slackPass) Run(ctx context.Context, in setup.PassInput) ([]integration.
 	return p.engine.withSeatAccess(ctx, p.Kind(), in, p.run)
 }
 
-func (p *slackPass) run(context.Context, setup.PassInput) ([]integration.Finding, error) {
+func (p *slackPass) run(ctx context.Context, _ setup.PassInput) ([]integration.Finding, error) {
 	company := p.engine.Company()
 	if company == nil || company.Config.Integrations.Slack == nil {
 		return nil, integration.ErrNotConfigured
 	}
-	return nil, nil
+	return p.engine.slackDeliveriesMissed(ctx, time.Now()), nil
 }
 
 // atlassianPass creates one Atlassian service account per agent. It is its
@@ -924,7 +924,13 @@ func (p *gitlabPass) run(ctx context.Context, in setup.PassInput) ([]integration
 	if err != nil {
 		return nil, fmt.Errorf("engine: gitlab pass: %w", err)
 	}
-	return res.Findings(), nil
+	now := time.Now()
+	for _, woken := range res.Woken {
+		if woken.Err == nil {
+			p.engine.noteHookWoken(ctx, woken.Hook, now)
+		}
+	}
+	return append(res.Findings(), p.engine.gitlabWokenFindings(ctx, res.Checked, now)...), nil
 }
 
 // Teardown withdraws the hooks, as the group Owner token the pass uses

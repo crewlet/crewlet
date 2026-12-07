@@ -1533,6 +1533,207 @@ test.each(["engine", "gateway"] as const)(
   },
 );
 
+/** What the engine says of a check it cannot record now, naming no wait. */
+const NO_CHECK = "This node cannot record a check now.";
+
+// AN ACT'S REFUSAL IS SAID ONLY WHILE THAT ACT IS ITS STEP'S: this view's
+// check before a run, refused with no wait, says why with Try again; once the
+// plan the card reads finds the step on its way at the vendor (another tab's
+// check), it is watched and says only that Crewlet checks again, through the
+// watch's answered checks; and once the check is the step's act again, the
+// old words are not said again. Mutation: read a refusal by its step whatever
+// its act, or keep it past the step's act moving on, and this fails.
+test("a check before a run refused says why only while that check is the step's act", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const reader = (patch: Partial<AssistantPlanStep>): AssistantPlanCard => ({
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    steps: browserPlan.steps.map((s) =>
+      s.id === "reader" ? { ...s, watch: "check" as const, ...patch } : s,
+    ),
+  });
+  let now = reader({});
+  let checks = 0;
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/check" && ++checks === 1) {
+      throw await engineRefusal(NO_CHECK);
+    }
+    return now;
+  });
+  const step = () => stepItem("Invite the company reader");
+  const says = () => ({
+    words: within(step()).queryByText(NO_CHECK) !== null,
+    checksAgain: within(step()).queryByText(CHECKS_AGAIN) !== null,
+    tryAgain: within(step()).queryByRole("button", { name: "Try again" }) !== null,
+  });
+  const focus = async () => {
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(700);
+  };
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  try {
+    drawOpen(now, true);
+    await wait(700);
+    expect(checks).toBe(1);
+    expect(says()).toEqual({ words: true, checksAgain: false, tryAgain: true });
+    // ANOTHER TAB'S CHECK FOUND THE STEP ON ITS WAY at the vendor.
+    now = reader({ check: { outcome: "pending", said: "", at: new Date().toISOString() } });
+    await focus();
+    expect(says()).toEqual({ words: false, checksAgain: true, tryAgain: false });
+    const watched = checks;
+    await wait(10_000);
+    expect(checks).toBeGreaterThan(watched);
+    expect(says()).toEqual({ words: false, checksAgain: true, tryAgain: false });
+    // THE CHECK IS THE STEP'S ACT AGAIN, the reading on the plan a minute old.
+    now = reader({
+      state: "failed",
+      check: { outcome: "missing", said: "", at: new Date(Date.now() - 60_000).toISOString() },
+    });
+    await focus();
+    expect(within(step()).queryByText(CHECKS_AGAIN)).toBeNull();
+    expect(says().words).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A CHECK'S REFUSAL ENDS THE SAME WHICHEVER CAME BACK FIRST, it or a later
+// read that moved its step on: this view's check before a run, refused with
+// no wait before or after the plan the card reads finds the step on its way
+// at the vendor (another tab's check), says nothing while the step is
+// watched, nor once the check is the step's act again, which then offers
+// Continue. Mutation: keep a refusal whenever it comes back, or weigh it by
+// when it came back, and the refusal after the read is said with Try again.
+test.each(["before", "after"] as const)(
+  "a check before a run refused %s a later read moved its step on ends saying nothing",
+  async (order) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const reader = (patch: Partial<AssistantPlanStep>): AssistantPlanCard => ({
+      ...browserPlan,
+      mode: "auto",
+      proceeded: 1,
+      steps: browserPlan.steps.map((s) =>
+        s.id === "reader" ? { ...s, watch: "check" as const, ...patch } : s,
+      ),
+    });
+    let now = reader({});
+    let checks = 0;
+    let refuse: (err: unknown) => void = () => {};
+    call.mockImplementation(async (route: string) => {
+      if (route === "POST /assistant/cards/{id}/plan/check" && ++checks === 1) {
+        if (order === "before") throw await engineRefusal(NO_CHECK);
+        return new Promise((_, reject) => {
+          refuse = reject;
+        });
+      }
+      return now;
+    });
+    const step = () => stepItem("Invite the company reader");
+    const says = () => ({
+      words: within(step()).queryByText(NO_CHECK) !== null,
+      checksAgain: within(step()).queryByText(CHECKS_AGAIN) !== null,
+      tryAgain: within(step()).queryByRole("button", { name: "Try again" }) !== null,
+      cont: within(step()).queryByRole("button", { name: "Continue" }) !== null,
+    });
+    const focus = async () => {
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(700);
+    };
+    installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+    try {
+      drawOpen(now, true);
+      await wait(700);
+      expect(checks).toBe(1);
+      // ANOTHER TAB'S CHECK FOUND THE STEP ON ITS WAY at the vendor: watched.
+      now = reader({ check: { outcome: "pending", said: "", at: new Date().toISOString() } });
+      await focus();
+      await wait(10_000);
+      expect(checks).toBeGreaterThan(2);
+      const watched = { words: false, checksAgain: true, tryAgain: false, cont: false };
+      expect(says()).toEqual(watched);
+      // THIS VIEW'S CHECK IS REFUSED only now, where it was still out.
+      refuse(await engineRefusal(NO_CHECK));
+      await wait(700);
+      expect(says()).toEqual(watched);
+      // THE CHECK IS THE STEP'S ACT AGAIN, the reading on the plan a minute old.
+      now = reader({
+        state: "failed",
+        check: { outcome: "missing", said: "", at: new Date(Date.now() - 60_000).toISOString() },
+      });
+      await focus();
+      expect(says()).toEqual({ words: false, checksAgain: false, tryAgain: false, cont: true });
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A RUN'S CLAIM ON THE PLAN IS A CHECK THAT LET IT START, whichever view
+// checked: once this view's own check before the run was refused, another
+// tab's check and the run it claimed are read here as that run, within the
+// check's gap and after it, so the step says another tab started it, with
+// Continue, and nothing runs here or says this view's old refusal.
+// Mutation: count only this view's check or the gap's reading, and after the
+// gap the step offers its check again with the old words.
+test.each(["within", "after"] as const)(
+  "a run another tab claimed after a check is said started there, %s the check's gap",
+  async (gap) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const reader = (patch: Partial<AssistantPlanStep>): AssistantPlanCard => ({
+      ...browserPlan,
+      mode: "auto",
+      proceeded: 1,
+      steps: browserPlan.steps.map((s) =>
+        s.id === "reader" ? { ...s, watch: "check" as const, ...patch } : s,
+      ),
+    });
+    let now = reader({});
+    call.mockImplementation(async (route: string) => {
+      if (route === "POST /assistant/cards/{id}/plan/check") throw await engineRefusal(NO_CHECK);
+      return now;
+    });
+    const askInBrowser = vi.fn();
+    const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+    const step = () => stepItem("Invite the company reader");
+    const taken =
+      "Ask Crewlet started this step in another tab or window. Press Continue to start it here instead.";
+    try {
+      drawOpen(now, true, { ...handlers(), askInBrowser } as typeof on);
+      await wait(700);
+      expect(within(step()).getByText(NO_CHECK)).toBeTruthy();
+      // ANOTHER TAB'S CHECK LEFT THE STEP TO DO, and its run claimed it.
+      const ago = gap === "within" ? 0 : 60_000;
+      now = claimedInOtherTab(
+        reader({
+          state: "failed",
+          check: { outcome: "missing", said: "", at: new Date(Date.now() - ago).toISOString() },
+        }),
+        "reader",
+        "browser",
+      );
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(700);
+      expect(within(step()).getByText(taken)).toBeTruthy();
+      expect(within(step()).getByRole("button", { name: "Continue" })).toBeTruthy();
+      expect(within(step()).queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(within(step()).queryByText(NO_CHECK)).toBeNull();
+      await wait(60_000);
+      expect(within(step()).getByText(taken)).toBeTruthy();
+      expect(app.invoke).not.toHaveBeenCalledWith("browser.begin", expect.anything());
+      expect(askInBrowser).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
 // WALK ME THROUGH IT IS THE PERSON'S OWN HANDS: its press shows the guided
 // steps at once, and nothing starts by itself. Mutation: run the plan
 // whatever the mode, and the browser is asked.
@@ -2338,6 +2539,500 @@ test("a browser step the person declined in the app waits with Try again", async
     removeDesktop();
   }
 });
+
+// AN APP'S QUESTION DECLINED ENDS THE SAME WHICHEVER CAME BACK FIRST, it or a
+// later read that moved its step on: a browser step's question declined in
+// the app before or after the plan the card reads finds the step done
+// (another tab ran it) is not said once Ask Crewlet makes the step current
+// again, which then waits for Continue and asks the app nothing. Mutation:
+// keep a refusal whenever it comes back, or weigh it by when it came back,
+// and the question declined after the read is said again with Try again.
+test.each(["before", "after"] as const)(
+  "a browser step's question declined %s a later read moved it on is not said once it comes back",
+  async (order) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const reader = (patch: Partial<AssistantPlanStep>): AssistantPlanCard => ({
+      ...browserPlan,
+      mode: "auto",
+      proceeded: 1,
+      steps: browserPlan.steps.map((s) => (s.id === "reader" ? { ...s, ...patch } : s)),
+    });
+    let now = reader({});
+    call.mockImplementation(async () => now);
+    let decline = () => {};
+    const app = installDesktop(["browser.begin"], (method) =>
+      method === "browser.begin"
+        ? new Promise((_, reject) => {
+            decline = () => reject({ name: "CrewletDesktopError", code: "denied", message: "No." });
+          })
+        : {},
+    );
+    const declined = "You did not let Crewlet work in your browser, so nothing was started.";
+    const focus = async () => {
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(700);
+    };
+    try {
+      drawOpen(now, true);
+      await wait(700);
+      const asks = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+      expect(asks()).toBe(1);
+      if (order === "before") {
+        decline();
+        await wait(700);
+        expect(screen.getByText(declined)).toBeTruthy();
+      }
+      // ANOTHER TAB RAN THE STEP, and the plan the card reads holds it done.
+      now = reader({
+        state: "done",
+        run: { turn_id: "t-other", outcome: "done", said: "Invited.", at: "", attempt: 1 },
+      });
+      await focus();
+      if (order === "after") {
+        decline();
+        await wait(700);
+      }
+      expect(screen.queryByText(declined)).toBeNull();
+      // ASK CREWLET MAKES THE STEP CURRENT AGAIN, held for the person's press.
+      now = reader({ awaits_press: true });
+      await focus();
+      const step = stepItem("Invite the company reader");
+      expect(within(step).queryByText(declined)).toBeNull();
+      expect(within(step).queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(within(step).getByRole("button", { name: "Continue" })).toBeTruthy();
+      expect(asks()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A PRESS ON A STEP'S RUN KEEPS THE RUN ITS ACT until this view's claim of it
+// is read, though the press clears the run's claim and the check before it
+// was made past the engine's gap: Try again on a vendor step whose question
+// in the app was declined, held for the press or not, and Continue on a run
+// another tab took, ask the app again and check nothing more, and the
+// question declined again says why with Try again, the plan read before that
+// or not; a read after that claim then says where the step stands, so a press
+// made elsewhere has it checked again before its run. Mutation: let the run
+// go as the act before its claim is read, or keep it so past that read, and
+// this fails.
+test.each([
+  ["held for the press", "with nothing read before"],
+  ["not held", "with the plan read before"],
+  ["not held", "with nothing read before"],
+  ["taken by another tab", "with nothing read before"],
+] as const)(
+  "a press on a step's run %s says why its question was declined again, %s",
+  async (how, between) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const elsewhere = how === "taken by another tab";
+    const minuteAgo = () => new Date(Date.now() - 60_000).toISOString();
+    // THE ENGINE AS internal/assistant KEEPS A PLAN: every move counts its
+    // version, a check stamps the step, a claim is recorded, and a press
+    // clears the step's claim and its hold and counts itself.
+    let now: AssistantPlanCard = {
+      ...browserPlan,
+      mode: "auto",
+      proceeded: 1,
+      version: 1,
+      steps: browserPlan.steps.map((s) =>
+        s.id !== "reader"
+          ? s
+          : {
+              ...s,
+              watch: "check" as const,
+              ...(elsewhere
+                ? {
+                    state: "failed" as const,
+                    check: { outcome: "missing" as const, said: "", at: minuteAgo() },
+                    claim: { act: "browser" as const, tab: OTHER_TAB },
+                  }
+                : {}),
+            },
+      ),
+    };
+    const move = (change: (s: AssistantPlanStep) => AssistantPlanStep) => {
+      now = {
+        ...now,
+        version: (now.version ?? 0) + 1,
+        steps: now.steps.map((s) => (s.id === "reader" ? change(s) : s)),
+      };
+    };
+    let checks = 0;
+    call.mockImplementation(
+      async (route: string, body: { act?: AssistantPlanAct; tab?: string }) => {
+        if (route === "POST /assistant/cards/{id}/plan/check") {
+          checks++;
+          const at = new Date().toISOString();
+          move((s) => ({ ...s, state: "failed", check: { outcome: "missing", said: "", at } }));
+        } else if (route === "POST /assistant/cards/{id}/plan/claim") {
+          move((s) => ({ ...s, claim: { act: body.act!, tab: body.tab! } }));
+        } else if (route === "POST /assistant/cards/{id}/plan/resume") {
+          move(({ claim: _claim, awaits_press: _held, ...s }) => ({
+            ...s,
+            presses: (s.presses ?? 0) + 1,
+          }));
+        }
+        return now;
+      },
+    );
+    const denied = { name: "CrewletDesktopError", code: "denied", message: "No." };
+    let begins = 0;
+    let decline = () => {};
+    installDesktop(["browser.begin"], (method) => {
+      if (method !== "browser.begin") return {};
+      if (++begins === 1 && !elsewhere) return Promise.reject(denied);
+      return new Promise((_, reject) => {
+        decline = () => reject(denied);
+      });
+    });
+    const declined = "You did not let Crewlet work in your browser, so nothing was started.";
+    const says = () => {
+      const step = stepItem("Invite the company reader");
+      return {
+        begins,
+        checks,
+        words: within(step).queryByText(declined) !== null,
+        tryAgain: within(step).queryByRole("button", { name: "Try again" }) !== null,
+        cont: within(step).queryByRole("button", { name: "Continue" }) !== null,
+      };
+    };
+    const focus = async () => {
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(700);
+    };
+    try {
+      drawOpen(now, true);
+      await wait(700);
+      // THE FIRST QUESTION DECLINED, where this view checked and claimed the
+      // run; a minute later its check is past the engine's gap.
+      const first = elsewhere
+        ? { begins: 0, checks: 0, words: false, tryAgain: false, cont: true }
+        : { begins: 1, checks: 1, words: true, tryAgain: true, cont: false };
+      expect(says()).toEqual(first);
+      await wait(60_000);
+      if (how === "held for the press") {
+        move((s) => ({ ...s, awaits_press: true }));
+        await focus();
+      }
+      const press = elsewhere ? "Continue" : "Try again";
+      fireEvent.click(
+        within(stepItem("Invite the company reader")).getByRole("button", { name: press }),
+      );
+      await wait(700);
+      if (between === "with the plan read before") await focus();
+      act(() => decline());
+      await wait(700);
+      const again = { begins: first.begins + 1, checks: first.checks };
+      expect(says()).toEqual({ ...again, words: true, tryAgain: true, cont: false });
+      await wait(30_000);
+      expect(says()).toEqual({ ...again, words: true, tryAgain: true, cont: false });
+      // ANOTHER TAB'S TRY AGAIN, which clears the run's claim: this view checks first.
+      move(({ claim: _claim, ...s }) => ({ ...s, presses: (s.presses ?? 0) + 1 }));
+      await focus();
+      expect(says().checks).toBe(again.checks + 1);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A PRESS ON A STEP'S RUN TAKES NOTHING FOR A CARD CLOSED before the engine
+// took it: Continue on a held run another tab took, pressed as Ask Crewlet
+// closes, leaves the run to the plan as read once it is opened again, so
+// Continue there checks the step first, the check past the engine's gap.
+// Mutation: keep the run the press took past its card, and this fails.
+test("a press on a step's run whose card closed before the engine took it leaves the run to the plan", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  let now: AssistantPlanCard = {
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    version: 1,
+    steps: browserPlan.steps.map((s) =>
+      s.id !== "reader"
+        ? s
+        : {
+            ...s,
+            watch: "check" as const,
+            state: "failed" as const,
+            check: {
+              outcome: "missing" as const,
+              said: "",
+              at: new Date(Date.now() - 60_000).toISOString(),
+            },
+            claim: { act: "browser" as const, tab: OTHER_TAB },
+            awaits_press: true,
+          },
+    ),
+  };
+  let checks = 0;
+  let begins = 0;
+  let answered = () => {};
+  let holdPress = true;
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/check") {
+      checks++;
+      // OUT FOR GOOD: what the press did first is all this case reads.
+      return new Promise(() => {});
+    }
+    if (route === "POST /assistant/cards/{id}/plan/resume") {
+      now = {
+        ...now,
+        version: (now.version ?? 0) + 1,
+        steps: now.steps.map(({ claim: _claim, awaits_press: _held, ...s }) =>
+          s.id === "reader" ? { ...s, presses: (s.presses ?? 0) + 1 } : s,
+        ),
+      };
+      if (holdPress) {
+        holdPress = false;
+        await new Promise<void>((resolve) => {
+          answered = resolve;
+        });
+      }
+    }
+    return now;
+  });
+  installDesktop(["browser.begin"], (method) => {
+    if (method === "browser.begin") begins++;
+    return new Promise(() => {});
+  });
+  const press = () =>
+    fireEvent.click(
+      within(stepItem("Invite the company reader")).getByRole("button", { name: "Continue" }),
+    );
+  try {
+    drawOpen(now, true);
+    await wait(700);
+    press();
+    await wait(0);
+    // ASK CREWLET CLOSES before the engine takes the press.
+    cleanup();
+    await act(async () => answered());
+    drawOpen(now, true);
+    await wait(700);
+    expect({ checks, begins }).toEqual({ checks: 0, begins: 0 });
+    press();
+    await wait(700);
+    expect({ checks, begins }).toEqual({ checks: 1, begins: 0 });
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A RUN A LATER PRESS TOOK OUTLASTS AN EARLIER CLAIM OF IT: on a vendor step
+// checked before its run, past the engine's gap, Try again pressed again
+// while the first press's claim is out, Continue pressed while the runner's
+// own claim is out, and Try again in a card drawn again while the closed
+// card's claim is out; that earlier claim comes back before the press's own
+// and a read is drawn between. The press's run stays the step's act, so its
+// question declined says why with Try again and nothing checks the step.
+// Mutation: let any claim of the step's run end what a press took.
+test.each(["an earlier press's", "the runner's own", "a closed card's"] as const)(
+  "a press's run outlasts %s claim of it come back before the press's own",
+  async (whose) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const engine = claimingEngine();
+    const runner = whose === "the runner's own";
+    const desk = declinableDesktop(!runner);
+    // THE EARLIER CLAIM is applied at once and answered late; the press's is
+    // applied only once that answer is back.
+    const earlier = gateOpen();
+    const own = gateOpen();
+    engine.gates.set(runner ? 1 : 2, { after: earlier.wait });
+    engine.gates.set(runner ? 2 : 3, { before: own.wait });
+    const press = (name: string) =>
+      fireEvent.click(within(stepItem("Invite the company reader")).getByRole("button", { name }));
+    try {
+      drawOpen(engine.now(), true);
+      await wait(700);
+      if (runner) {
+        await wait(11_000);
+        press("Continue");
+      } else {
+        await wait(60_000);
+        press("Try again");
+        await wait(700);
+        if (whose === "a closed card's") {
+          cleanup();
+          drawOpen(engine.now(), true);
+          await wait(700);
+        }
+        act(() => desk.pending.shift()!());
+        await wait(700);
+        press("Try again");
+      }
+      await wait(700);
+      await act(async () => earlier.open());
+      await wait(0);
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(700);
+      await act(async () => own.open());
+      await wait(700);
+      act(() => {
+        for (const decline of desk.pending.splice(0)) decline();
+      });
+      await wait(700);
+      const said = { checks: 1, words: true, tryAgain: true, cont: false };
+      expect(engine.says()).toEqual(said);
+      await wait(30_000);
+      expect(engine.says()).toEqual(said);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A PRESS WHOSE CLAIM IS REFUSED STILL HOLDS THE RUN IT TOOK until a read
+// after that refusal is drawn: Try again on a step held for the press, past
+// the check's gap, whose claim another tab's claim beats, says the step was
+// started elsewhere and checks nothing beside the press. Mutation: forget
+// what the press took when its claim is refused, and this fails.
+test("a press whose claim of a run another tab beat checks nothing beside it", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const engine = claimingEngine();
+  declinableDesktop(true);
+  const own = gateOpen();
+  engine.gates.set(2, { before: own.wait });
+  const focus = async () => {
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(700);
+  };
+  try {
+    drawOpen(engine.now(), true);
+    await wait(60_700);
+    engine.change((s) => ({ ...s, awaits_press: true }));
+    await focus();
+    fireEvent.click(
+      within(stepItem("Invite the company reader")).getByRole("button", { name: "Try again" }),
+    );
+    await wait(700);
+    // ANOTHER TAB CLAIMS THE RUN between this press and this view's claim.
+    engine.change((s) => ({ ...s, claim: { act: "browser" as const, tab: OTHER_TAB } }));
+    await act(async () => own.open());
+    await wait(700);
+    const step = stepItem("Invite the company reader");
+    expect(engine.says().checks).toBe(1);
+    expect(step.textContent).toContain("Ask Crewlet started this step in another tab or window");
+    await wait(30_000);
+    expect(engine.says().checks).toBe(1);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+/**
+ * The engine as internal/assistant keeps a browser plan: a check stamps the
+ * step and lifts only its hold, a claim is refused as plan.go's claimRefusal
+ * does or recorded, and a press clears the step's claim and hold and counts
+ * itself. `gates` holds a claim, by its number, before or after it applies.
+ */
+function claimingEngine() {
+  let now = {
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    version: 1,
+    steps: browserPlan.steps.map((s) =>
+      s.id === "reader" ? { ...s, watch: "check" as const } : s,
+    ),
+  } as AssistantPlanCard;
+  const change = (f: (s: AssistantPlanStep) => AssistantPlanStep) => {
+    now = {
+      ...now,
+      version: (now.version ?? 0) + 1,
+      steps: now.steps.map((s) => (s.id === "reader" ? f(s) : s)),
+    };
+  };
+  const reader = () => now.steps.find((s) => s.id === "reader")!;
+  const gates = new Map<number, { before?: Promise<void>; after?: Promise<void> }>();
+  let checks = 0;
+  let claims = 0;
+  call.mockImplementation(
+    async (route: string, body: { act?: AssistantPlanAct; round?: string; tab?: string }) => {
+      if (route === "POST /assistant/cards/{id}/plan/check") {
+        checks++;
+        change(({ awaits_press: _held, ...s }) => ({
+          ...s,
+          state: "failed",
+          check: { outcome: "missing", said: "", at: new Date().toISOString() },
+        }));
+      } else if (route === "POST /assistant/cards/{id}/plan/claim") {
+        const gate = gates.get(++claims);
+        await gate?.before;
+        const held = reader().claim;
+        const taken =
+          held &&
+          (held.round ?? "") === (body.round ?? "") &&
+          (held.act === body.act || held.tab !== body.tab);
+        if (reader().awaits_press || taken) {
+          throw new LeaseError(409, { error: "invalid_input", message: "taken" }, null, true);
+        }
+        change((s) => ({
+          ...s,
+          claim: { act: body.act!, ...(body.round ? { round: body.round } : {}), tab: body.tab! },
+        }));
+        const answer = now;
+        await gate?.after;
+        return answer;
+      } else if (route === "POST /assistant/cards/{id}/plan/release") {
+        change(({ claim: _claim, ...s }) => s);
+      } else if (route === "POST /assistant/cards/{id}/plan/resume") {
+        change(({ claim: _claim, awaits_press: _held, ...s }) => ({
+          ...s,
+          presses: (s.presses ?? 0) + 1,
+        }));
+      }
+      return now;
+    },
+  );
+  const declined = "You did not let Crewlet work in your browser, so nothing was started.";
+  const says = () => {
+    const step = stepItem("Invite the company reader");
+    return {
+      checks,
+      words: within(step).queryByText(declined) !== null,
+      tryAgain: within(step).queryByRole("button", { name: "Try again" }) !== null,
+      cont: within(step).queryByRole("button", { name: "Continue" }) !== null,
+    };
+  };
+  return { now: () => now, change, gates, says };
+}
+
+/** The app: its first question declined at once where `firstDeclined`; each later one waits, `pending` declining it. */
+function declinableDesktop(firstDeclined: boolean) {
+  const denied = { name: "CrewletDesktopError", code: "denied", message: "No." };
+  const pending: (() => void)[] = [];
+  let begins = 0;
+  installDesktop(["browser.begin"], (method) => {
+    if (method !== "browser.begin") return {};
+    if (++begins === 1 && firstDeclined) return Promise.reject(denied);
+    return new Promise((_, reject) => {
+      pending.push(() => reject(denied));
+    });
+  });
+  return { pending };
+}
+
+/** A promise, and what resolves it. */
+function gateOpen(): { wait: Promise<void>; open: () => void } {
+  let open = () => {};
+  const wait = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { wait, open };
+}
 
 /** A goal plan whose check step, watched by `how`, follows a done outside step, in `mode`. */
 function watchPlan(
@@ -3476,6 +4171,695 @@ test("a run the plan holds no record of says nothing of its end, and the step of
     removeDesktop();
   }
 });
+
+/** What the engine says of a plan read it refuses while its copy catches up. */
+const BEHIND = "This node's copy is behind its log.";
+
+// THE CARD'S OWN READ IS ASKED AGAIN AFTER THE ENGINE'S WAIT, as every REST
+// read is, where no step is read in place to time it: the read after a save,
+// or after a turn's end, refused naming two seconds is read again at two
+// seconds, which draws the step the engine now holds done; one refused naming
+// no wait is read again by nothing on its own. Mutation: drop the card's own
+// wait, or read again after a refusal naming none, and this fails.
+test.each([
+  { trigger: "a save", seconds: 2 },
+  { trigger: "a turn's end", seconds: 2 },
+  { trigger: "a save", seconds: null },
+] as const)(
+  "the card's read after $trigger, refused naming $seconds seconds, is read again at that wait",
+  async ({ trigger, seconds }) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const { emit } = await import("../bus.ts");
+    const title = "Invite the company reader";
+    let now: AssistantPlanCard = plan;
+    let refuse = false;
+    call.mockImplementation(async (route: string) => {
+      if (route === "GET /assistant/cards/{id}/plan" && refuse) {
+        refuse = false;
+        throw await engineRefusal(BEHIND, seconds);
+      }
+      return now;
+    });
+    const reads = () =>
+      call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+    try {
+      draw(plan);
+      await wait(0);
+      expect(reads()).toBe(1);
+      // THE ENGINE NOW HOLDS THE STEP DONE, and refuses the card's next read.
+      now = {
+        ...plan,
+        version: 2,
+        steps: plan.steps.map((s) => (s.id === "reader" ? { ...s, state: "done" as const } : s)),
+      };
+      refuse = true;
+      act(() => {
+        if (trigger === "a save") {
+          emit("assistant.context.invalidate", { reason: "data", revision: "r2", revisions: {} });
+        } else {
+          for (const told of turnDone) told();
+        }
+      });
+      await wait(0);
+      expect(reads()).toBe(2);
+      expect(stateOfStep(title)).toBe("next");
+      if (seconds === null) {
+        await wait(120_000);
+        expect(reads()).toBe(2);
+        expect(stateOfStep(title)).toBe("next");
+        return;
+      }
+      await wait(seconds * 1_000 - 1);
+      expect(reads()).toBe(2);
+      await wait(1);
+      expect(reads()).toBe(3);
+      expect(stateOfStep(title)).toBe("done");
+      await wait(120_000);
+      expect(reads()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+// A RUN'S END SETTLES ONLY ON AN ANSWER: the read after a browser run's end
+// refused naming a wait leaves the step reading where it stands, with no
+// press, and is read again once the wait is out, which draws the engine's
+// record; one refused naming none says why on the step in place of reading,
+// still with no press, until a read is answered (the tab come back to).
+// Mutation: settle the run on its read refused, read it again on no wait, or
+// say it reads where nothing does, and this fails.
+test.each([2, null] as const)(
+  "a run's end whose read is refused naming %s seconds offers nothing until a read is answered",
+  async (seconds) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const title = "Make a new team key at Apple";
+    let now = threeStepKeyPlan(0, "auto");
+    let refuse = false;
+    call.mockImplementation(async (route: string) => {
+      if (route === "GET /assistant/cards/{id}/plan" && refuse) {
+        refuse = false;
+        throw await engineRefusal(BEHIND, seconds);
+      }
+      return now;
+    });
+    const reads = () =>
+      call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+    const says = () => {
+      const step = stepItem(title);
+      return {
+        reading: within(step).queryByText("Reading where the step stands…") !== null,
+        why: within(step).queryByText(BEHIND) !== null,
+        press: within(step).queryByRole("button", { name: /Continue|Try again/ }) !== null,
+      };
+    };
+    installDesktop(["browser.begin", "file.taken", "file.get"]);
+    try {
+      const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
+        runTurn("make-key", "working"),
+      ]);
+      await wait(0);
+      // THE RUN ENDS: the engine recorded it done, and refuses the read after it.
+      const ended = runTurn("make-key", "completed", [{}], "Made the key.");
+      now = recordedOn(ended, "done", "Made the key.");
+      refuse = true;
+      view.redraw([ended]);
+      await wait(0);
+      const refused = reads();
+      expect(says()).toEqual({ reading: seconds !== null, why: seconds === null, press: false });
+      if (seconds === null) {
+        // NOTHING READS IT AGAIN ON ITS OWN, and the step offers nothing meanwhile.
+        await wait(120_000);
+        expect(reads()).toBe(refused);
+        expect(says()).toEqual({ reading: false, why: true, press: false });
+        act(() => void window.dispatchEvent(new Event("focus")));
+      } else {
+        await wait(seconds * 1_000 - 1);
+        expect(reads()).toBe(refused);
+        expect(says()).toEqual({ reading: true, why: false, press: false });
+        await wait(1);
+      }
+      expect(reads()).toBe(refused + 1);
+      await wait(700);
+      expect(stateOfStep(title)).toBe("done");
+      expect(screen.getByText("Done in your browser: Made the key.")).toBeTruthy();
+      expect(screen.queryByText(BEHIND)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A RUN'S END WHOSE READ NOBODY REFUSED IS READ AGAIN ON A BACKOFF: a read
+// after a browser run's end that nothing answered, that a gateway answered,
+// or that the engine failed on leaves the step reading where it stands, with
+// no press, and the plan is read again five seconds later, then ten after a
+// second such failure, until an answer draws the engine's record; once it is
+// drawn, a read that fails is read again by nothing on its own. Mutation:
+// read nothing again on such a failure, keep the first wait, settle on the
+// failure, or read again with no run's end waiting, and this fails.
+test.each(["nothing answered", "a gateway answered", "the engine failed"] as const)(
+  "a run's end whose read fails as %s is read again on a backoff until one is answered",
+  async (failure) => {
+    const { RestError } = await import("~/protocol/rest.ts");
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const title = "Make a new team key at Apple";
+    const failed = () =>
+      failure === "nothing answered"
+        ? new RestError(0, { error: "network" })
+        : failure === "a gateway answered"
+          ? new RestError(502, {}, null, false)
+          : new RestError(500, { error: "internal", message: "Something broke." }, null, true);
+    let now = threeStepKeyPlan(0, "auto");
+    let fails = 0;
+    call.mockImplementation(async (route: string) => {
+      if (route === "GET /assistant/cards/{id}/plan" && fails > 0) {
+        fails--;
+        throw failed();
+      }
+      return now;
+    });
+    const reads = () =>
+      call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+    const says = () => {
+      const step = stepItem(title);
+      return {
+        reading: within(step).queryByText("Reading where the step stands…") !== null,
+        press: within(step).queryByRole("button", { name: /Continue|Try again/ }) !== null,
+      };
+    };
+    installDesktop(["browser.begin", "file.taken", "file.get"]);
+    try {
+      const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
+        runTurn("make-key", "working"),
+      ]);
+      await wait(0);
+      // THE RUN ENDS: the engine recorded it done, and its read and the next fail.
+      const ended = runTurn("make-key", "completed", [{}], "Made the key.");
+      now = recordedOn(ended, "done", "Made the key.");
+      fails = 2;
+      view.redraw([ended]);
+      await wait(0);
+      const first = reads();
+      expect(says()).toEqual({ reading: true, press: false });
+      await wait(5_000 - 1);
+      expect(reads()).toBe(first);
+      await wait(1);
+      expect(reads()).toBe(first + 1);
+      expect(says()).toEqual({ reading: true, press: false });
+      await wait(10_000 - 1);
+      expect(reads()).toBe(first + 1);
+      expect(says()).toEqual({ reading: true, press: false });
+      await wait(1);
+      expect(reads()).toBe(first + 2);
+      await wait(700);
+      expect(stateOfStep(title)).toBe("done");
+      expect(screen.getByText("Done in your browser: Made the key.")).toBeTruthy();
+      // NO RUN'S END WAITS NOW: a read that fails is read again by nothing on its own.
+      fails = 1;
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(0);
+      expect(reads()).toBe(first + 3);
+      await wait(120_000);
+      expect(reads()).toBe(first + 3);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A REFUSAL NAMING NO WAIT OUTLASTS A LATER FAILURE: the read after a run's
+// end refused naming no wait says why on its step, and a later read nobody
+// answered (the tab come back to) leaves it so, with no press, read again by
+// nothing on its own, until a read is answered. Mutation: read it again on
+// the backoff past that refusal, or let the failure take its words, and
+// this fails.
+test("a run's end refused naming no wait says so through a later failure, read again by nothing", async () => {
+  const { RestError } = await import("~/protocol/rest.ts");
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const title = "Make a new team key at Apple";
+  let now = threeStepKeyPlan(0, "auto");
+  const outcomes: Error[] = [];
+  call.mockImplementation(async (route: string) => {
+    const failure = route === "GET /assistant/cards/{id}/plan" ? outcomes.shift() : undefined;
+    if (failure) throw failure;
+    return now;
+  });
+  const reads = () =>
+    call.mock.calls.filter(([r]) => r === "GET /assistant/cards/{id}/plan").length;
+  const says = () => {
+    const step = stepItem(title);
+    return {
+      reading: within(step).queryByText("Reading where the step stands…") !== null,
+      why: within(step).queryByText(BEHIND) !== null,
+      press: within(step).queryByRole("button", { name: /Continue|Try again/ }) !== null,
+    };
+  };
+  const focus = () => act(() => void window.dispatchEvent(new Event("focus")));
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  try {
+    const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
+      runTurn("make-key", "working"),
+    ]);
+    await wait(0);
+    const ended = runTurn("make-key", "completed", [{}], "Made the key.");
+    now = recordedOn(ended, "done", "Made the key.");
+    outcomes.push(await engineRefusal(BEHIND), new RestError(0, { error: "network" }));
+    view.redraw([ended]);
+    await wait(0);
+    const refused = reads();
+    expect(says()).toEqual({ reading: false, why: true, press: false });
+    // THE TAB COME BACK TO, and nothing answers its read.
+    focus();
+    await wait(0);
+    expect(reads()).toBe(refused + 1);
+    await wait(120_000);
+    expect(reads()).toBe(refused + 1);
+    expect(says()).toEqual({ reading: false, why: true, press: false });
+    focus();
+    await wait(700);
+    expect(reads()).toBe(refused + 2);
+    expect(stateOfStep(title)).toBe("done");
+    expect(screen.queryByText(BEHIND)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A RUN'S END'S BACKOFF STARTS AT ITS OWN READ, weighed by when each read was
+// sent: the read for a browser run's end failing with nobody's refusal is
+// made again five seconds later, then ten after that one fails too, whatever
+// failed before it (the turn's end read, sent before or after it and failing
+// first or last; the card's first read as it is drawn again; reads as the
+// tab was come back to) and whatever fails meanwhile. Mutation: count every
+// failed read of the card, count them as they come back, or time the wait
+// from a later failure, and this fails.
+test.each([
+  "the turn's end read sent first fails first",
+  "the turn's end read sent first fails last",
+  "the turn's end read sent after it fails",
+  "the card drawn again after the run ended fails its first read",
+  "three reads failed before",
+  "a read the tab sends fails meanwhile",
+] as const)(
+  "a run's end is read again five seconds after its own read fails, when %s",
+  async (how) => {
+    const { RestError } = await import("~/protocol/rest.ts");
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    // A TENTH OF A SECOND AT A TIME, so the card draws between its timers.
+    const pass = async (ms: number) => {
+      for (let t = 0; t < ms; t += 100) await wait(100);
+    };
+    const title = "Make a new team key at Apple";
+    const failure = () => new RestError(0, { error: "network" });
+    let now = threeStepKeyPlan(0, "auto");
+    let fails = 0;
+    let hold = false;
+    let release: (err: Error) => void = () => {};
+    let from = Date.now();
+    const gets: number[] = [];
+    call.mockImplementation(async (route: string) => {
+      if (route !== "GET /assistant/cards/{id}/plan") return now;
+      gets.push(Date.now() - from);
+      if (hold) {
+        hold = false;
+        return new Promise((_, reject) => {
+          release = reject;
+        });
+      }
+      if (fails > 0) {
+        fails--;
+        throw failure();
+      }
+      return now;
+    });
+    const told = () =>
+      act(() => {
+        for (const t of turnDone) t();
+      });
+    const focus = () => act(() => void window.dispatchEvent(new Event("focus")));
+    const says = () => {
+      const step = stepItem(title);
+      return {
+        reading: within(step).queryByText("Reading where the step stands…") !== null,
+        press: within(step).queryByRole("button", { name: /Continue|Try again/ }) !== null,
+      };
+    };
+    const using = { ...handlers(), askInBrowser: vi.fn() } as typeof on;
+    const ended = runTurn("make-key", "completed", [{}], "Made the key.");
+    // THE RUN'S END AND THE READS AROUND IT, after which its read again fails once more.
+    const end = async (view: { redraw: (runs: TurnView[]) => void }) => {
+      now = recordedOn(ended, "done", "Made the key.");
+      from = Date.now();
+      gets.length = 0;
+      switch (how) {
+        case "the turn's end read sent first fails first":
+          fails = 3;
+          told();
+          view.redraw([ended]);
+          break;
+        case "the turn's end read sent first fails last":
+          hold = true;
+          fails = 2;
+          told();
+          view.redraw([ended]);
+          await wait(0);
+          await pass(1_000);
+          await act(async () => release(failure()));
+          break;
+        case "the turn's end read sent after it fails":
+          fails = 3;
+          view.redraw([ended]);
+          told();
+          break;
+        case "three reads failed before":
+          fails = 2;
+          view.redraw([ended]);
+          break;
+        case "a read the tab sends fails meanwhile":
+          fails = 1;
+          view.redraw([ended]);
+          await wait(0);
+          await pass(2_000);
+          fails = 2;
+          focus();
+          break;
+      }
+    };
+    installDesktop(["browser.begin", "file.taken", "file.get"]);
+    try {
+      if (how === "the card drawn again after the run ended fails its first read") {
+        now = recordedOn(ended, "done", "Made the key.");
+        fails = 3;
+        drawInPanel(threeStepKeyPlan(0, "auto"), using, [ended]);
+      } else {
+        const view = drawInPanel(now, using, [runTurn("make-key", "working")]);
+        await wait(0);
+        if (how === "three reads failed before") {
+          fails = 3;
+          for (let i = 0; i < 3; i++) {
+            focus();
+            await pass(1_000);
+          }
+        }
+        await end(view);
+      }
+      await wait(0);
+      expect(says()).toEqual({ reading: true, press: false });
+      await pass(4_900 - (Date.now() - from));
+      expect(says()).toEqual({ reading: true, press: false });
+      await pass(16_000 - (Date.now() - from));
+      const before = how === "three reads failed before" ? [0] : [0, 0];
+      const meanwhile = how === "a read the tab sends fails meanwhile" ? [0, 2_000] : before;
+      expect(gets).toEqual([...meanwhile, 5_000, 15_000]);
+      expect(stateOfStep(title)).toBe("done");
+      expect(screen.getByText("Done in your browser: Made the key.")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// THE BACKOFF FOR A RUN'S END WAITS ON THE NEWEST READ OF THE CARD'S OWN: the
+// read made once the engine's wait for a refused read is out is the one its
+// end waits on, and nothing more is sent for it until that read comes back,
+// though a later read failed meanwhile (the tab come back to), the run's own
+// read failed before a read sent earlier came back refused naming that wait,
+// or the backoff's read sent before it fails while it is out; the backoff
+// then starts at its failure. Mutation: arm the backoff while the read at the
+// wait is out, or on the failure of a read of the card's own before it, and
+// this fails.
+test.each([
+  "a later read fails meanwhile",
+  "an earlier read comes back refused late",
+  "the backoff's read fails while it is out",
+] as const)(
+  "a run's end read again at the engine's wait sends nothing more until that read comes back, when %s",
+  async (how) => {
+    const { RestError } = await import("~/protocol/rest.ts");
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    // A TENTH OF A SECOND AT A TIME, so the card draws between its timers.
+    const pass = async (ms: number) => {
+      for (let t = 0; t < ms; t += 100) await wait(100);
+    };
+    const title = "Make a new team key at Apple";
+    const failure = () => new RestError(0, { error: "network" });
+    let now = threeStepKeyPlan(0, "auto");
+    const outcomes: (Error | "hold")[] = [];
+    let release: (err: Error) => void = () => {};
+    let from = Date.now();
+    const gets: number[] = [];
+    call.mockImplementation(async (route: string) => {
+      if (route !== "GET /assistant/cards/{id}/plan") return now;
+      gets.push(Date.now() - from);
+      const next = outcomes.shift();
+      if (next === "hold") {
+        return new Promise((_, reject) => {
+          release = reject;
+        });
+      }
+      if (next) throw next;
+      return now;
+    });
+    const focus = () => act(() => void window.dispatchEvent(new Event("focus")));
+    installDesktop(["browser.begin", "file.taken", "file.get"]);
+    try {
+      const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
+        runTurn("make-key", "working"),
+      ]);
+      await wait(0);
+      let early: (err: Error) => void = () => {};
+      if (how !== "a later read fails meanwhile") {
+        // THE TAB COME BACK TO AS THE RUN WORKS: its read is still out at the run's end.
+        outcomes.push("hold");
+        focus();
+        early = release;
+      }
+      const ended = runTurn("make-key", "completed", [{}], "Made the key.");
+      now = recordedOn(ended, "done", "Made the key.");
+      from = Date.now();
+      gets.length = 0;
+      if (how === "a later read fails meanwhile") {
+        outcomes.push(await engineRefusal(BEHIND, 2), failure(), "hold");
+        view.redraw([ended]);
+        await wait(0);
+        await pass(1_000);
+        focus();
+      } else if (how === "an earlier read comes back refused late") {
+        outcomes.push(failure(), "hold");
+        view.redraw([ended]);
+        await wait(0);
+        await pass(1_000);
+        const refused = await engineRefusal(BEHIND, 2);
+        await act(async () => early(refused));
+      } else {
+        outcomes.push(failure(), "hold", "hold");
+        view.redraw([ended]);
+        await wait(0);
+        await pass(5_100);
+        const backoff = release;
+        await pass(900);
+        const refused = await engineRefusal(BEHIND, 2);
+        await act(async () => early(refused));
+        await pass(3_000);
+        await act(async () => backoff(failure()));
+      }
+      // THE READ AT THE WAIT IS OUT until it fails, five seconds before the next.
+      const fails = how === "the backoff's read fails while it is out" ? 25_000 : 10_000;
+      await pass(fails - (Date.now() - from));
+      await act(async () => release(failure()));
+      await pass(fails + 6_000 - (Date.now() - from));
+      const before = {
+        "a later read fails meanwhile": [0, 1_000, 2_000],
+        "an earlier read comes back refused late": [0, 3_000],
+        "the backoff's read fails while it is out": [0, 5_000, 8_000],
+      }[how];
+      expect(gets).toEqual([...before, fails + 5_000]);
+      expect(stateOfStep(title)).toBe("done");
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A RUN'S END WHOSE ANSWER A PRESS SET ASIDE IS READ AGAIN ON ITS OWN: an
+// answer drawn only once the phase on screen has been read, set aside by a
+// press the engine did not take (Stop plan failing or refused, a way chosen
+// after Change failing), has the read the press makes in its place count as
+// the card's own, so that read failing with nobody's refusal is made again
+// five seconds later and the step goes done: the run's own answer set aside,
+// or a read's that ended its backoff, sent after it though answered at an
+// older version. A press that set aside nothing, or only an answer sent
+// before the card's own newest read, leaves the backoff's schedule as it was.
+// Mutation: make that read as any read is, as the card's own whatever the
+// press set aside, or weigh what it set aside by the answer it would draw.
+test.each([
+  "Stop plan fails",
+  "Stop plan is refused",
+  "a way chosen after Change fails",
+  "Stop plan fails after a read the tab sent ended the backoff",
+  "Stop plan fails after an older version a read since answered ended the backoff",
+  "Stop plan fails while the backoff runs",
+  "Stop plan fails, the turn's end read sent before the run's own set aside",
+] as const)(
+  "a run's end whose answer a press set aside is read again on its own, when %s",
+  async (how) => {
+    const { RestError } = await import("~/protocol/rest.ts");
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    // A TENTH OF A SECOND AT A TIME, so the card draws between its timers.
+    const pass = async (ms: number) => {
+      for (let t = 0; t < ms; t += 100) await wait(100);
+    };
+    const title = "Make a new team key at Apple";
+    const failure = () => new RestError(0, { error: "network" });
+    let now = threeStepKeyPlan(0, "auto");
+    // HOW EACH READ OF THE PLAN COMES BACK, in the order sent: answered once these run out.
+    const reads: ("fails" | "held")[] = [];
+    const held: ((card: AssistantPlanCard) => void)[] = [];
+    const answer = (version?: number) =>
+      act(async () => held.shift()!(version === undefined ? now : { ...now, version }));
+    let from = Date.now();
+    const gets: number[] = [];
+    const refused =
+      how === "Stop plan is refused"
+        ? new RestError(409, { error: "plan_moved", message: "The plan moved on." }, null, true)
+        : failure();
+    call.mockImplementation(async (route: string) => {
+      if (route === "POST /assistant/cards/{id}/plan/stop") throw refused;
+      if (route === "POST /assistant/cards/{id}/plan/mode") throw failure();
+      if (route !== "GET /assistant/cards/{id}/plan") return now;
+      gets.push(Date.now() - from);
+      const next = reads.shift();
+      if (next === "fails") throw failure();
+      if (next === "held") return new Promise<AssistantPlanCard>((resolve) => held.push(resolve));
+      return now;
+    });
+    const focus = () => act(() => void window.dispatchEvent(new Event("focus")));
+    const says = () => {
+      const step = stepItem(title);
+      return {
+        reading: within(step).queryByText("Reading where the step stands…") !== null,
+        press: within(step).queryByRole("button", { name: /Continue|Try again/ }) !== null,
+      };
+    };
+    const press = () => {
+      if (how === "a way chosen after Change fails") {
+        fireEvent.click(screen.getByRole("button", { name: "Change how to do this" }));
+        const ways = screen.getByRole("group", { name: WAYS });
+        fireEvent.click(within(ways).getByRole("button", { name: GUIDE_WAY }));
+      } else {
+        fireEvent.click(screen.getByRole("button", { name: "Stop plan" }));
+      }
+    };
+    installDesktop(["browser.begin", "file.taken", "file.get"]);
+    try {
+      const view = drawInPanel(now, { ...handlers(), askInBrowser: vi.fn() } as typeof on, [
+        runTurn("make-key", "working"),
+      ]);
+      await wait(0);
+      const ended = runTurn("make-key", "completed", [{}], "Made the key.");
+      now = recordedOn(ended, "done", "Made the key.");
+      from = Date.now();
+      gets.length = 0;
+      let last = 5_000;
+      switch (how) {
+        case "Stop plan fails after a read the tab sent ended the backoff":
+          // THE RUN'S READ FAILS, AND THE TAB'S READ ANSWERED, DRAWN ONLY ONCE THE
+          // PHASE IS READ, ENDS ITS BACKOFF before the press sets that answer aside.
+          reads.push("fails");
+          view.redraw([ended]);
+          await wait(0);
+          await pass(100);
+          focus();
+          await pass(100);
+          reads.push("fails");
+          press();
+          last = 5_200;
+          break;
+        case "Stop plan fails after an older version a read since answered ended the backoff":
+          // THE TURN'S END READ, SENT BEFORE THE RUN'S OWN, ANSWERS AT A NEWER
+          // VERSION, which is the one drawn, before the tab's read sent after it
+          // answers at an older one, ending its backoff.
+          reads.push("held", "fails", "held");
+          act(() => {
+            for (const told of turnDone) told();
+          });
+          view.redraw([ended]);
+          await wait(0);
+          await pass(100);
+          focus();
+          await pass(100);
+          await answer(3);
+          await pass(100);
+          await answer(2);
+          await pass(100);
+          reads.push("fails");
+          press();
+          last = 5_400;
+          break;
+        case "Stop plan fails while the backoff runs":
+          reads.push("fails", "fails", "fails");
+          view.redraw([ended]);
+          await wait(0);
+          await pass(7_000);
+          press();
+          last = 15_000;
+          break;
+        case "Stop plan fails, the turn's end read sent before the run's own set aside":
+          reads.push("held", "fails");
+          act(() => {
+            for (const told of turnDone) told();
+          });
+          view.redraw([ended]);
+          await wait(0);
+          await pass(100);
+          await answer();
+          await pass(100);
+          reads.push("fails");
+          press();
+          break;
+        default:
+          // THE RUN'S OWN READ ANSWERED, DRAWN ONLY ONCE THE PHASE IS READ.
+          view.redraw([ended]);
+          await wait(0);
+          reads.push("fails");
+          press();
+      }
+      await wait(0);
+      await pass(last - 100 - (Date.now() - from));
+      expect(says()).toEqual({ reading: true, press: false });
+      await pass(last + 1_000 - (Date.now() - from));
+      const before = {
+        "Stop plan fails": [0, 0],
+        "Stop plan is refused": [0, 0],
+        "a way chosen after Change fails": [0, 0],
+        "Stop plan fails after a read the tab sent ended the backoff": [0, 100, 200],
+        "Stop plan fails after an older version a read since answered ended the backoff": [
+          0, 0, 100, 400,
+        ],
+        "Stop plan fails while the backoff runs": [0, 5_000, 7_000],
+        "Stop plan fails, the turn's end read sent before the run's own set aside": [0, 0, 200],
+      }[how];
+      expect(gets).toEqual([...before, last]);
+      expect(stateOfStep(title)).toBe("done");
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
 
 // A STEP MADE CURRENT AGAIN KEEPS ITS EARLIER RUN AS HISTORY: Ask Crewlet
 // reopened a step whose run is still the thread's newest of it, the reopen
@@ -5086,6 +6470,91 @@ test.each([
     expect(reads.sent()).toBe(out);
     await wait(1);
     expect(reads.sent()).toBe(out + 1);
+  } finally {
+    Reflect.deleteProperty(document, "visibilityState");
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// EACH START OF A WATCH IS A ROUND OF ITS OWN: a look of step A still out as
+// the plan moves to step B, another step read in place, and back to A (Do it
+// again on A) counts for nothing as it comes back, so A's new watch reads on
+// its own schedule alone, 10, 15, 30 and 60 s apart, nothing while the tab
+// is hidden and nothing once the card goes. Mutation: key a watch's round by
+// its step and Check now alone, and that look starts a second schedule.
+test("a look out across another watched step counts for nothing in the watch started again", async () => {
+  vi.useFakeTimers();
+  const twoReads = (a: "next" | "done", b: "next" | "waiting", version: number) => {
+    const base = watchPlan("next", "read");
+    return {
+      ...base,
+      version,
+      steps: [
+        base.steps[0]!,
+        { ...base.steps[1]!, id: "a", title: "Step A", state: a, reopenable: a === "done" },
+        { ...base.steps[1]!, id: "b", title: "Step B", state: b, reopenable: false },
+      ],
+    };
+  };
+  let now: AssistantPlanCard = twoReads("next", "waiting", 1);
+  // A's FIRST LOOK, the plan's second read, is out until the test answers it.
+  let release: (() => void) | null = null;
+  let sent = 0;
+  call.mockImplementation((route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/reopen") {
+      now = twoReads("next", "waiting", 3);
+      return Promise.resolve(now);
+    }
+    if (route !== "GET /assistant/cards/{id}/plan") return Promise.resolve(now);
+    const answer = now;
+    if (++sent !== 2) return Promise.resolve(answer);
+    return new Promise((resolve) => (release = () => resolve(answer)));
+  });
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const hidden = (yes: boolean) => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => (yes ? "hidden" : "visible"),
+    });
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+  };
+  try {
+    installDesktop(["browser.begin"]);
+    drawOpen(twoReads("next", "waiting", 1), true);
+    await wait(0);
+    expect(sent).toBe(2);
+    // THE TAB'S READ DRAWS A DONE AND B CURRENT, whose first look is answered.
+    now = twoReads("done", "next", 2);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(0);
+    await wait(0);
+    expect(stateOfStep("Step B")).toBe("next");
+    expect(sent).toBe(4);
+    // DO IT AGAIN ON A: its watch starts again, its first look at once.
+    const fold = within(stepItem("Step A")).queryByRole("button", { name: /Step A/ });
+    if (fold?.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
+    fireEvent.click(within(stepItem("Step A")).getByRole("button", { name: "Do it again" }));
+    for (let i = 0; i < 5; i++) await wait(0);
+    expect(stateOfStep("Step A")).toBe("next");
+    expect(sent).toBe(5);
+    // A's LOOK FROM BEFORE B COMES BACK, and starts nothing.
+    await act(async () => release!());
+    await wait(0);
+    expect(sent).toBe(5);
+    const marks: number[] = [];
+    for (const ms of [10_000, 15_000, 30_000, 60_000]) {
+      await wait(ms);
+      marks.push(sent);
+    }
+    expect(marks).toEqual([6, 7, 8, 9]);
+    hidden(true);
+    await wait(240_000);
+    expect(sent).toBe(9);
+    hidden(false);
+    cleanup();
+    await wait(300_000);
+    expect(sent).toBe(9);
   } finally {
     Reflect.deleteProperty(document, "visibilityState");
     vi.useRealTimers();
@@ -7114,6 +8583,47 @@ test("Continue on a held step begins the browser step only once the engine took 
       resetRunnerForTest();
       call.mockReset();
     }
+  }
+});
+
+// THE CHECK BEFORE A RUN AND THE RUN IT LETS START ARE ONE PRESS'S ACTION on
+// a held step too: Continue on a vendor step a revision changed after the
+// choice checks it first, and the check leaving it to do starts its run with
+// no second press. Mutation: let the check's claim spend the press, and the
+// step offers Continue again, its run unstarted.
+test("Continue on a held step checked before its run starts the run once the check leaves it to do", async () => {
+  const held = heldSecond({ marked: false, revised: true });
+  const second = (patch: Partial<AssistantPlanStep>): AssistantPlanCard => ({
+    ...held,
+    steps: held.steps.map((s) =>
+      s.id === "second" ? { ...s, watch: "check" as const, ...patch } : s,
+    ),
+  });
+  let now = second({});
+  const order: string[] = [];
+  call.mockImplementation(async (route: string) => {
+    order.push(route);
+    if (route === "POST /assistant/cards/{id}/plan/check") {
+      const at = new Date().toISOString();
+      now = second({ state: "failed", check: { outcome: "missing", said: "", at } });
+    }
+    return now;
+  });
+  const askInBrowser = vi.fn();
+  installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  try {
+    draw(now, { using: { ...handlers(), askInBrowser } as typeof on });
+    fireEvent.click(
+      await within(stepItem("Invite the second reader")).findByRole("button", {
+        name: "Continue",
+      }),
+    );
+    await waitFor(() => expect(askInBrowser).toHaveBeenCalledOnce());
+    const resumed = order.indexOf("POST /assistant/cards/{id}/plan/resume");
+    expect(order.indexOf("POST /assistant/cards/{id}/plan/check")).toBeGreaterThan(resumed);
+    expect(order.filter((r) => r === "POST /assistant/cards/{id}/plan/resume")).toHaveLength(1);
+  } finally {
+    removeDesktop();
   }
 });
 

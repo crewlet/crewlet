@@ -86,3 +86,10 @@ func DirectPlainHTTP(t *http.Transport) { directPlainHTTP(t) }
 func BoxServiceProxy(s *BoxService, req *http.Request) (*url.URL, error) {
 	return s.client.Transport.(*http.Transport).Proxy(req)
 }
+
+// ReachKubeBoxesAt points k at each pod's helper through url, and bounds a
+// pod's start by budget, for a suite whose helpers listen on loopback.
+func ReachKubeBoxesAt(k *KubeBoxes, url func(pod string) string, budget time.Duration) {
+	k.ReachHelpersAt(url)
+	k.startBudget = budget
+}

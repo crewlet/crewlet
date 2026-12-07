@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/remotetest"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // The reference service's credentials in these tests: two accounts, and a
@@ -170,6 +172,49 @@ func TestARemoteBoxRunsCommandsAndJobsInItsHome(t *testing.T) {
 	}
 	if err := box.EndJob(t.Context(), id, 1); !errors.Is(err, sandbox.ErrNotJobProcess) {
 		t.Fatalf("EndJob to pid 1 = %v, want ErrNotJobProcess unsent", err)
+	}
+}
+
+// A HOME-RELATIVE PATH IS THE BOX'S HOME'S over the protocol, as in a local
+// box: a setup step's files (a run's Gitlet credential among them) land in
+// the home, written relative to it or under "~/", and read back by any name.
+// No spelling leaves the home: a path climbing out of it, an absolute one
+// elsewhere, or one through a link out of it is refused, and nothing lands
+// where the link leads.
+//
+// Mutation: send a path as written (inBox), and the setup is refused.
+func TestAHomeRelativePathIsTheHomesInARemoteBox(t *testing.T) {
+	t.Parallel()
+	box := newRemote(t, "acme/node-a").create(t, "turn-1")
+	ctx := t.Context()
+	if err := sandbox.ApplySetup(ctx, box, []sandbox.SetupStep{sandbox.GitAccessStep("a-token"),
+		{Name: "npm", Files: map[string]string{"~/.npmrc": "registry"}}}, nil); err != nil {
+		t.Fatalf("ApplySetup: %v", err)
+	}
+	for file, want := range map[string]string{sandbox.GitAccessFile: "a-token",
+		boxproto.Home + "/" + sandbox.GitAccessFile: "a-token", "~/.npmrc": "registry",
+		boxproto.Home + "/.npmrc": "registry"} {
+		if got, err := box.ReadFile(ctx, file); err != nil || string(got) != want {
+			t.Errorf("ReadFile(%s) = %q, %v; want %q", file, got, err, want)
+		}
+	}
+
+	outside := t.TempDir()
+	if err := box.WriteFile(ctx, "workspace/keep", nil); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if res, err := box.Exec(ctx, "ln -s "+shellword.Quote(outside)+" out",
+		sandbox.ExecOptions{Cwd: boxproto.Home + "/workspace"}); err != nil || res.ExitCode != 0 {
+		t.Fatalf("link out of the home: %+v, %v", res, err)
+	}
+	for _, escape := range []string{"../escape", "~/../escape", "workspace/../../escape", "/etc/escape",
+		boxproto.Home + "/../escape", "workspace/out/escape", boxproto.Home + "/workspace/out/escape"} {
+		if err := box.WriteFile(ctx, escape, []byte("x")); err == nil {
+			t.Errorf("WriteFile(%s) was taken, want a path out of the home refused", escape)
+		}
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Errorf("the link's target holds %v (%v), want nothing written through it", entries, err)
 	}
 }
 

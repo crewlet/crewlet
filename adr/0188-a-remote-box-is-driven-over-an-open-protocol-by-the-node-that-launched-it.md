@@ -27,8 +27,9 @@ write its files, keep it, pause and resume it, and remove it. Any service that
 answers every route is a backend: the protocol names no runtime or scheduler,
 and how a service isolates and sizes a box is its own decision. The engine's
 side is `internal/sandbox`'s `BoxService`, and `internal/sandbox/remotetest` is
-a reference service over any of the engine's own backends, so the suites that
-certify a local box certify the protocol too.
+a reference service over any of the engine's own backends (its routes of one
+box are `internal/boxserve`'s), so the suites that certify a local box certify
+the protocol too.
 
 **The service, and the token the engine presents to it, are trusted with
 everything a box holds.** A box is made with its run's environment, which
