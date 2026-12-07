@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -206,5 +208,88 @@ func TestEveryDottedVerbIsAskedByANonTestCallSite(t *testing.T) {
 	}
 	if dotted == 0 {
 		t.Fatal("no dotted verb was read, so this walk certifies nothing")
+	}
+}
+
+// CONTROLLING A BROWSER IS DECIDED FOR EXACTLY WHO MAY STEER THE SEAT. A take
+// holds a seat's agent off its browser as a steer overrules its turn, so the
+// people who may are the steer's: the seat's lead, admin and the person the
+// seat is, never a colleague or an agent; and before the record names the run's
+// seat, a lead is sent to read it and a person who leads nobody is refused. The
+// answers are stated as well as compared, so the rows cannot drift together.
+//
+// Mutation: give the control row ClassAdmin, and the lead and the person the
+// seat is are refused what the steer admits.
+func TestControllingABrowserIsDecidedForExactlyWhoMaySteerTheSeat(t *testing.T) {
+	t.Parallel()
+	run := authz.Object{Kind: authz.KindPerson, Owner: "sre"}
+	unresolved := authz.Object{Kind: authz.KindPerson, ID: uuid.NewString(),
+		Owner: authz.UnresolvedOwner, Unresolved: true}
+	for _, c := range []struct {
+		name   string
+		p      iam.Principal
+		object authz.Object
+		want   string // allowed, refused, resolve
+		reason authz.Reason
+	}{
+		{"the seat's lead", personLeading("cto"), run, "allowed", authz.ReasonLead},
+		{"admin", person("jane.doe", iam.GrantAdmin), run, "allowed", authz.ReasonGrant},
+		{"the person the seat is", personLeading("sre"), run, "allowed", authz.ReasonSelf},
+		{"a colleague holding every app", personLeading("sam", iam.Apps...), run, "refused",
+			authz.ReasonNotSelf},
+		{"an agent holding admin", seat("cto", iam.GrantAdmin), run, "refused", authz.ReasonSeatRefused},
+		{"a lead, before the record is read", personLeading("cto"), unresolved, "resolve",
+			authz.ReasonNotLead},
+		{"admin, before it", person("jane.doe", iam.GrantAdmin), unresolved, "allowed", authz.ReasonGrant},
+		{"a person who leads nobody, before it", personLeading("sre"), unresolved, "refused",
+			authz.ReasonNotSelf},
+	} {
+		steer := authz.Decide(t.Context(), c.p, authz.ActionTurnSteer, c.object, nimbus(), decidedAt)
+		control := authz.Decide(t.Context(), c.p, authz.ActionBrowserControl, c.object, nimbus(), decidedAt)
+		if outcome(control) != outcome(steer) || control.Reason != steer.Reason {
+			t.Errorf("%s: a take decided %s as %s, a steer %s as %s", c.name, outcome(control),
+				control.Reason, outcome(steer), steer.Reason)
+		}
+		if got := outcome(control); got != c.want || control.Reason != c.reason {
+			t.Errorf("%s: a take decided %s as %s, want %s as %s", c.name, got, control.Reason,
+				c.want, c.reason)
+		}
+	}
+}
+
+// CONTROLLING A BROWSER NEEDS A PERSON ON EVERY ARM. A hold is somebody's own
+// hands on an agent's browser, so a credential with nobody at a keyboard never
+// takes one however it is granted: a person's machine token, on the arm of
+// their own seat too, and a credential acting as itself holding admin are
+// refused token_refused, while the same people signed in are decided by the
+// class.
+//
+// Mutation: make the row's presence PresenceRequired, and the credential acting
+// as itself is admitted by its grant; PresenceRequiredForOthers, and so is the
+// token of the person the seat is.
+func TestControllingABrowserNeedsAPersonOnEveryArm(t *testing.T) {
+	t.Parallel()
+	run := authz.Object{Kind: authz.KindPerson, Owner: "sre"}
+	for _, c := range []struct {
+		name    string
+		p       iam.Principal
+		allowed bool
+		reason  authz.Reason
+	}{
+		{"admin signed in", person("jane.doe", iam.GrantAdmin), true, authz.ReasonGrant},
+		{"admin's machine token", throughToken(person("jane.doe", iam.GrantAdmin)), false,
+			authz.ReasonTokenRefused},
+		{"a credential acting as itself holding admin", machine("ci:release", iam.GrantAdmin), false,
+			authz.ReasonTokenRefused},
+		{"the seat's lead signed in", personLeading("cto"), true, authz.ReasonLead},
+		{"the lead's machine token", throughToken(personLeading("cto")), false, authz.ReasonTokenRefused},
+		{"the person the seat is, signed in", personLeading("sre"), true, authz.ReasonSelf},
+		{"their machine token", throughToken(personLeading("sre")), false, authz.ReasonTokenRefused},
+		{"a colleague signed in", personLeading("sam"), false, authz.ReasonNotSelf},
+	} {
+		d := authz.Decide(t.Context(), c.p, authz.ActionBrowserControl, run, nimbus(), decidedAt)
+		if d.Allowed != c.allowed || d.Reason != c.reason {
+			t.Errorf("%s: a take decided %+v, want allowed %v as %s", c.name, d, c.allowed, c.reason)
+		}
 	}
 }

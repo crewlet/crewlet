@@ -334,6 +334,14 @@ type NodeRuntime interface {
 	// ExecutorTails' reason.
 	BrowserWatches() browserapi.Watches
 
+	// BrowserControls takes and ends a person's control of a seat's browser
+	// (`PUT` and `DELETE /executors/{turn_id}/browser/control`) in the
+	// coordination store's control class, and opens the seat a run's record
+	// names under its seal, which a take and every renewal are decided on:
+	// nil where the store offers no control class, which mounts no control
+	// route. Read here for ExecutorTails' reason.
+	BrowserControls() browserapi.Controls
+
 	// MCPValues is the secret store a server's value is sealed in, under
 	// the engine's keyring.
 	MCPValues() mcpapi.ValueStore

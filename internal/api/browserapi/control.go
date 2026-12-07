@@ -1,0 +1,624 @@
+package browserapi
+
+import (
+	"container/list"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/api/operator"
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
+	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/plainjson"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// The control's routes (the package doc's "Taking a seat's browser").
+const (
+	controlRoute = "PUT /executors/{turn_id}/browser/control"
+	releaseRoute = "DELETE /executors/{turn_id}/browser/control"
+)
+
+// MaxControlBodyBytes bounds a take's or a renewal's body: two ids and an
+// epoch, under 150 bytes, so 1 KiB refuses nothing a caller sends.
+const MaxControlBodyBytes = 1 << 10
+
+// controlRetry is the wait a take names when it is answered 503 before the
+// seat's holder can say whether the box can hold (a box not yet checked in, a
+// holder that did not answer): coord.HolderRetryCeiling, the pace a caller
+// waiting on a seat's holder reads again at. A store that could not be read
+// names the refusal's own wait (stream.UnavailableOf), and a seal that does
+// not open names none ([Service.seatOf]).
+const controlRetry = coord.HolderRetryCeiling
+
+// seatCacheTurns bounds the turns whose seats a node keeps for renewals: far
+// past the browsers its people control at once, a few each. A turn past it is
+// read again from its record at its next renewal, so it bounds memory (about
+// 200 KB of anchors), never what is decided.
+const seatCacheTurns = 1024
+
+// Controls is a node's hand on who controls each seat's browser: the
+// coordination store's control class (coord.BrowserControls), which a take, a
+// renewal and an end are written to, and the seat a run's record names, opened
+// under the record's seal (builtin.RunSeat), which a take and every renewal
+// are decided on.
+type Controls interface {
+	TakeBrowserControl(ctx context.Context, t coord.BrowserControlTake, ttl time.Duration) (coord.BrowserControl,
+		coord.BrowserControlTaken, error)
+	RenewBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner, epoch int64,
+		ttl time.Duration) (coord.BrowserControl, bool, error)
+	EndBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner, epoch int64,
+		by coord.BrowserControlEnd) (coord.BrowserControl, bool, error)
+	BrowserControl(ctx context.Context, launch uuid.UUID) (coord.BrowserControl, bool, error)
+	RunSeat(run sandbox.PendingRun) builtin.RunSeat
+}
+
+// Runs reads a run's record, whose sealed anchor names its seat.
+type Runs interface {
+	Get(ctx context.Context, turnID string) (sandbox.PendingRun, bool, error)
+}
+
+// Views reads a seat's browser's state as its holder tells it
+// (screen.Reader.View), which says whether it can be held.
+type Views interface {
+	View(ctx context.Context, q screen.ViewQuery) (screen.Status, error)
+}
+
+// controlBody is a take's body, or with the tenure's epoch a renewal's: zero
+// names no tenure, since an epoch starts at 1.
+type controlBody struct {
+	LaunchID uuid.UUID `json:"launch_id"`
+	Take     uuid.UUID `json:"take"`
+	Epoch    int64     `json:"epoch"`
+}
+
+// taken is a take's answer: the tenure's epoch, its phase until the box holds
+// the agent off, and the figures its caller counts on its own clock.
+type taken struct {
+	Epoch        int64         `json:"epoch"`
+	Phase        control.Phase `json:"phase"`
+	TTLMS        int64         `json:"ttl_ms"`
+	RenewEveryMS int64         `json:"renew_every_ms"`
+	ArmLimitMS   int64         `json:"arm_limit_ms"`
+	IdleLimitMS  int64         `json:"idle_limit_ms"`
+	IdleWarnMS   int64         `json:"idle_warn_ms"`
+}
+
+// serveControl is a take, or naming the tenure's epoch a renewal, by a person
+// signed in through their own session: the router admitted them on their own
+// record, and the gesture decides the verb on the run's seat.
+func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
+	p, ok := signedInPerson(w, r)
+	if !ok {
+		return
+	}
+	turn, ok := turnOf(w, r)
+	if !ok {
+		return
+	}
+	var body controlBody
+	if !readControlBody(w, r, &body) {
+		return
+	}
+	owner := coord.BrowserControlOwner{Person: p.ID, Credential: p.Via, Take: body.Take}
+	if body.Epoch == 0 {
+		s.take(w, r, p, turn, body.LaunchID, owner)
+		return
+	}
+	s.renew(w, r, turn, body.LaunchID, owner, body.Epoch)
+}
+
+// take is the package doc's take, in its order: the verb on the run as named,
+// the record, its seat and the verb on it, the holder's view, then the store.
+func (s *Service) take(w http.ResponseWriter, r *http.Request, p iam.Principal, turn, launch uuid.UUID,
+	owner coord.BrowserControlOwner) {
+
+	ctx := r.Context()
+	if d := s.decide(r, authz.Object{Kind: authz.KindPerson, ID: turn.String(), Owner: authz.UnresolvedOwner,
+		Unresolved: true}); !d.Allowed && !errors.Is(d.Err, authz.ErrUnresolved) {
+		authz.EnvelopeRefusal(w, r, controlPolicy, d)
+		return
+	}
+	run, found, err := s.o.Runs.Get(ctx, turn.String())
+	if err != nil {
+		unavailable(ctx, w, "executor_browser_control_unread", err, turn.String(), launch)
+		return
+	}
+	if !found {
+		refusalOf(&screen.Unwatchable{Outcome: screen.OutcomeNotRunning}).write(w)
+		return
+	}
+	seat, handle, ok := s.seatOf(ctx, w, turn, run)
+	if !ok || !s.admitted(w, r, turn, handle) {
+		return
+	}
+	s.seats.put(turn.String(), seat)
+	view, err := s.o.Views.View(ctx, screen.ViewQuery{Run: run, Found: true, TurnID: turn.String(),
+		LaunchID: launch, Viewer: p.ID})
+	if err != nil {
+		unavailable(ctx, w, "executor_browser_control_unviewed", err, turn.String(), launch)
+		return
+	}
+	if refuseUntakable(w, view) {
+		return
+	}
+	agent, _ := uuid.Parse(seat.Agent)
+	t := coord.BrowserControlTake{Launch: launch, Turn: turn, Seat: agent, Owner: owner,
+		Holder: coord.BrowserControlHolder{Seat: p.Seat}}
+	if err = t.Validate(); err != nil {
+		log.ErrorContext(ctx, "executor_browser_control_failed", "error", err.Error())
+		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
+		return
+	}
+	c, outcome, err := s.o.Controls.TakeBrowserControl(ctx, t, coord.BrowserControlTTL)
+	g := gesture{turn: turn, launch: launch, agent: agent, handle: handle}
+	switch {
+	case err != nil:
+		s.untaken(ctx, g, owner)
+		unavailable(ctx, w, "executor_browser_control_untaken", err, turn.String(), launch)
+		return
+	case outcome == coord.ControlHeld && c.Current != nil:
+		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeBrowserHeld, httpjson.Detail{
+			"holder": c.Current.Holder.Seat, "since": c.Current.TakenAt.UTC(),
+			"you": c.Current.Owner.Person == p.ID})
+		return
+	case (outcome == coord.ControlTaken || outcome == coord.ControlKept) && c.Current != nil:
+		// RECORDED BEFORE IT IS ANSWERED, a kept take again under the one
+		// identity its tenure fixes, so a take asked again after its answer
+		// was lost is recorded all the same; one whose record cannot be
+		// published is 503 and let go, with no record, or lapses unrenewed
+		// where the store cannot end it either.
+		g.epoch = c.Current.Epoch
+		if err := s.record(ctx, g, types.ControlPhaseTaken, c.Current.TakenAt); err != nil {
+			s.endTenure(ctx, g, owner, coord.ControlReleased)
+			unavailable(ctx, w, "executor_browser_control_unrecorded", err, turn.String(), launch)
+			return
+		}
+	default:
+		log.ErrorContext(ctx, "executor_browser_control_failed", "outcome", string(outcome))
+		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
+		return
+	}
+	httpjson.Write(w, http.StatusAccepted, taken{Epoch: c.Current.Epoch, Phase: control.PhaseTaking,
+		TTLMS: coord.BrowserControlTTL.Milliseconds(), RenewEveryMS: coord.BrowserControlRenewEvery.Milliseconds(),
+		ArmLimitMS: browser.ArmLimit.Milliseconds(), IdleLimitMS: browser.IdleLimit.Milliseconds(),
+		IdleWarnMS: browser.IdleWarn.Milliseconds()})
+}
+
+// renew is the package doc's renewal: the caller's own live tenure of the
+// path's run, the verb decided again on the run's seat, a refusal ending the
+// tenure revoked, then the store.
+func (s *Service) renew(w http.ResponseWriter, r *http.Request, turn, launch uuid.UUID,
+	owner coord.BrowserControlOwner, epoch int64) {
+
+	ctx := r.Context()
+	c, found, err := s.o.Controls.BrowserControl(ctx, launch)
+	switch {
+	case err != nil:
+		unavailable(ctx, w, "executor_browser_control_unread", err, turn.String(), launch)
+		return
+	case !found || c.Turn != turn:
+		notHeld(w, "")
+		return
+	}
+	if held, live := c.Held(); !live || held.Epoch != epoch || held.Owner != owner {
+		s.recordEnd(ctx, gesture{turn: turn, launch: launch, agent: c.Seat, handle: s.handleOf(c), epoch: epoch}, c,
+			owner)
+		notHeld(w, tenureEnd(c, owner, epoch))
+		return
+	}
+	seat, cached := s.seats.get(turn.String())
+	if !cached {
+		var run sandbox.PendingRun
+		run, found, err = s.o.Runs.Get(ctx, turn.String())
+		switch {
+		case err != nil:
+			unavailable(ctx, w, "executor_browser_control_unread", err, turn.String(), launch)
+			return
+		case !found:
+			refusalOf(&screen.Unwatchable{Outcome: screen.OutcomeNotRunning}).write(w)
+			return
+		}
+		if seat, _, cached = s.seatOf(ctx, w, turn, run); !cached {
+			return
+		}
+		s.seats.put(turn.String(), seat)
+	}
+	handle, _ := seat.Owner(s.o.Company())
+	d := s.decide(r, authz.Object{Kind: authz.KindPerson, ID: turn.String(), Owner: handle})
+	if !d.Unknown() && !d.Allowed {
+		g := gesture{turn: turn, launch: launch, agent: c.Seat, handle: handle, epoch: epoch}
+		s.recordEnd(ctx, g, s.endTenure(ctx, g, owner, coord.ControlRevoked), owner)
+	}
+	if d.Unknown() || !d.Allowed {
+		authz.EnvelopeRefusal(w, r, controlPolicy, d)
+		return
+	}
+	c, renewed, err := s.o.Controls.RenewBrowserControl(ctx, launch, owner, epoch, coord.BrowserControlTTL)
+	switch {
+	case err != nil:
+		unavailable(ctx, w, "executor_browser_control_unrenewed", err, turn.String(), launch)
+	case !renewed:
+		notHeld(w, tenureEnd(c, owner, epoch))
+	default:
+		httpjson.Write(w, http.StatusOK, map[string]int64{"epoch": epoch})
+	}
+}
+
+// serveRelease ends the caller's own tenure, named by its launch, epoch and
+// take, `released`: the router's precondition and the tenure's owner only,
+// since letting go reduces authority. 204 whatever it found, audited where
+// the store holds that tenure released by them, so a release asked again
+// after its answer was lost is recorded all the same; 503 where the store did
+// not answer.
+func (s *Service) serveRelease(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.Caller(w, r)
+	if !ok {
+		return
+	}
+	turn, ok := turnOf(w, r)
+	if !ok {
+		return
+	}
+	launch, epoch, take, ok := releaseOf(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	owner := coord.BrowserControlOwner{Person: p.ID, Credential: p.Via, Take: take}
+	// A CALLER ACTING THROUGH NO SESSION holds no control to end.
+	if owner.Validate() == nil {
+		c, _, err := s.o.Controls.EndBrowserControl(ctx, launch, owner, epoch, coord.ControlReleased)
+		if err != nil {
+			unavailable(ctx, w, "executor_browser_control_unreleased", err, turn.String(), launch)
+			return
+		}
+		s.recordEnd(ctx, gesture{turn: c.Turn, launch: launch, agent: c.Seat, handle: s.handleOf(c), epoch: epoch},
+			c, owner)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleOf is the handle of the seat whose browser c is: by the anchor this
+// node keeps for its turn where that names its seat, else by its id in the
+// running company.
+func (s *Service) handleOf(c coord.BrowserControl) string {
+	seat, cached := s.seats.get(c.Turn.String())
+	if !cached || seat.Agent != c.Seat.String() {
+		seat = builtin.RunSeat{Agent: c.Seat.String()}
+	}
+	handle, _ := seat.Owner(s.o.Company())
+	return handle
+}
+
+// controlPolicy is the routes' verb, which every decision a gesture makes
+// again on the run asks.
+var controlPolicy = authz.Policy{Action: authz.ActionBrowserControl, Object: authz.CallersOwnRecord}
+
+// decide is the control verb on o for the request's caller, at the instant its
+// route was decided at, through the guard the route was admitted by.
+func (s *Service) decide(r *http.Request, o authz.Object) authz.Decision {
+	return s.o.Guard(r, authz.Policy{Action: authz.ActionBrowserControl,
+		Object: func(*http.Request) authz.Object { return o }})
+}
+
+// admitted decides the verb on the run's seat, handle, answering a refusal or
+// an undecided 503 itself.
+func (s *Service) admitted(w http.ResponseWriter, r *http.Request, turn uuid.UUID, handle string) bool {
+	d := s.decide(r, authz.Object{Kind: authz.KindPerson, ID: turn.String(), Owner: handle})
+	if d.Unknown() || !d.Allowed {
+		authz.EnvelopeRefusal(w, r, controlPolicy, d)
+		return false
+	}
+	return true
+}
+
+// seatOf opens run's sealed anchor, answering 503 where it names no seat
+// anybody can vouch for, which decides nothing; the seat and its handle in the
+// running company otherwise. THAT 503 NAMES NO WAIT, as a steer's refusal of
+// the same record does: the launch sealed the anchor once, so no wait opens
+// it, and one sealed under a key this node does not hold opens once an
+// operator gives the fleet's nodes the same keys, which its detail says.
+func (s *Service) seatOf(ctx context.Context, w http.ResponseWriter, turn uuid.UUID,
+	run sandbox.PendingRun) (builtin.RunSeat, string, bool) {
+
+	seat := s.o.Controls.RunSeat(run)
+	handle, named := seat.Owner(s.o.Company())
+	if seat.Unverified != nil || !named {
+		log.WarnContext(ctx, "executor_browser_control_unanchored", "turn_id", turn.String(),
+			"error", fmt.Sprint(seat.Unverified))
+		why := "the record of this run names no seat its seal vouches for, so whether you may take its " +
+			"browser cannot be decided"
+		if errors.Is(seat.Unverified, steer.ErrSeatKeyUnknown) {
+			why = "the record of this run names its seat under a key this node does not hold, so whether " +
+				"you may take its browser cannot be decided: an administrator needs to give the fleet's " +
+				"nodes the same keys"
+		}
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, 0, httpjson.Detail{"detail": why})
+		return builtin.RunSeat{}, "", false
+	}
+	return seat, handle, true
+}
+
+// endTenure ends the gesture's tenure as by, apart from the request, whose end
+// it may be undoing, answering the record as the store left it: read back
+// where the end's answer was lost, since an end that landed is recorded, and
+// none where the store cannot be read either, which is logged; a tenure
+// nobody renews lapses within a TTL on the store's clock.
+func (s *Service) endTenure(ctx context.Context, g gesture, owner coord.BrowserControlOwner,
+	by coord.BrowserControlEnd) coord.BrowserControl {
+
+	ctx = context.WithoutCancel(ctx)
+	c, _, err := s.o.Controls.EndBrowserControl(ctx, g.launch, owner, g.epoch, by)
+	if err == nil {
+		return c
+	}
+	log.WarnContext(ctx, "executor_browser_control_unended", "launch_id", g.launch.String(),
+		"ended_by", string(by), "error", err.Error())
+	c, _, err = s.o.Controls.BrowserControl(ctx, g.launch)
+	if err != nil {
+		return coord.BrowserControl{}
+	}
+	return c
+}
+
+// untaken lets go of the tenure a take whose answer was lost may have
+// written, apart from the request: owner carries the gesture's own take, so a
+// live tenure of theirs is that take's. It is recorded taken, since the
+// seat's holder may have held the agent off meanwhile, then released, its
+// end recorded where its take was. One the store cannot be read for lapses
+// within a TTL, unless the take asked again keeps it, recording it.
+func (s *Service) untaken(ctx context.Context, g gesture, owner coord.BrowserControlOwner) {
+	ctx = context.WithoutCancel(ctx)
+	c, found, err := s.o.Controls.BrowserControl(ctx, g.launch)
+	if held, live := c.Held(); err == nil && found && live && held.Owner == owner {
+		g.epoch = held.Epoch
+		recorded := s.audit(ctx, g, types.ControlPhaseTaken, held.TakenAt)
+		if c = s.endTenure(ctx, g, owner, coord.ControlReleased); recorded {
+			s.recordEnd(ctx, g, c, owner)
+		}
+	}
+}
+
+// recordEnd records the end of the gesture's tenure of owner's where c holds
+// it ended by a gesture of theirs, `released` or `revoked`: whichever answer
+// found it, a release's, a renewal's or a take's let go, the record is the
+// one row ([Service.record]).
+func (s *Service) recordEnd(ctx context.Context, g gesture, c coord.BrowserControl, owner coord.BrowserControlOwner) {
+	t, ok := c.Of(g.epoch)
+	switch {
+	case !ok || t.Owner != owner:
+	case t.EndedBy == coord.ControlReleased:
+		s.audit(ctx, g, types.ControlPhaseReleased, t.EndedAt)
+	case t.EndedBy == coord.ControlRevoked:
+		s.audit(ctx, g, types.ControlPhaseRevoked, t.EndedAt)
+	}
+}
+
+// controlNamespace derives a gesture's record's id from its job, its tenure
+// and its phase, the fact it records.
+var controlNamespace = uuid.MustParse("9c4e2b7a-3f1d-5a8e-b6c2-7d0f1e3a5b94")
+
+// record publishes the gesture's record of phase under the one identity the
+// fact fixes (operator.Once): its id from the job, the epoch and the phase,
+// its instant the store's, at, so a gesture asked again, here or on another
+// node, publishes the row it published before.
+func (s *Service) record(ctx context.Context, g gesture, phase types.ControlPhase, at time.Time) error {
+	id := uuid.NewSHA1(controlNamespace, []byte(g.launch.String()+"/"+strconv.FormatInt(g.epoch, 10)+"/"+
+		string(phase)))
+	return operator.PublishOnce(ctx, s.o.Audit, g.record(ctx, phase), operator.Once{ID: id, At: at})
+}
+
+// audit is [Service.record] for a gesture that has already happened, its
+// failure logged: whether it was published.
+func (s *Service) audit(ctx context.Context, g gesture, phase types.ControlPhase, at time.Time) bool {
+	err := s.record(ctx, g, phase, at)
+	if err != nil {
+		log.ErrorContext(context.WithoutCancel(ctx), "executor_browser_control_unaudited", "phase", string(phase),
+			"launch_id", g.launch.String(), "epoch", g.epoch, "error", err.Error(),
+			"detail", "the gesture was made; only its runtime audit record is missing")
+	}
+	return err == nil
+}
+
+// refuseUntakable answers a take the holder's view refuses, and reports
+// whether it did: `ready` with a control takes; a ready browser that cannot
+// hold its agent off is 409 control_unavailable naming the holder or the box,
+// or 503 before the box's helper first checked in, its relay's own check-in
+// (its supervisor absent) naming nothing it plays; owner_silent is 503;
+// not_running and every other outcome are refused as a watch is.
+func refuseUntakable(w http.ResponseWriter, st screen.Status) bool {
+	unavailableWhy := func(why string) {
+		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeControlUnavailable, httpjson.Detail{"why": why})
+	}
+	switch {
+	case st.Outcome == screen.OutcomeReady && st.Control != nil:
+		return false
+	case st.Outcome == screen.OutcomeReady && !st.ControlServed:
+		unavailableWhy("holder")
+	case st.Outcome == screen.OutcomeReady && (st.Checkin == nil || st.Checkin.Supervisor == browser.SupervisorAbsent),
+		st.Outcome == screen.OutcomeOwnerSilent:
+		httpjson.Unavailable(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(controlRetry))
+	case st.Outcome == screen.OutcomeReady:
+		unavailableWhy("box")
+	default:
+		refusalOf(&screen.Unwatchable{Outcome: st.Outcome, Status: st.RecordStatus, Browser: st.Browser,
+			Floor: st.Floor}).write(w)
+	}
+	return true
+}
+
+// notHeld answers a renewal of a tenure the caller no longer holds, naming how
+// it ended: empty where the record carries no tenure of theirs at that epoch.
+func notHeld(w http.ResponseWriter, by coord.BrowserControlEnd) {
+	httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeControlNotHeld, httpjson.Detail{"ended_by": by})
+}
+
+// tenureEnd is how c records the caller's tenure at epoch ended, "" where it
+// carries none of theirs.
+func tenureEnd(c coord.BrowserControl, owner coord.BrowserControlOwner, epoch int64) coord.BrowserControlEnd {
+	if t, ok := c.Of(epoch); ok && t.Owner == owner {
+		return t.EndedBy
+	}
+	return ""
+}
+
+// gesture is what every record of a gesture on a run's job names: whose
+// browser, which run's job and which tenure.
+type gesture struct {
+	turn, launch, agent uuid.UUID
+	handle              string
+	epoch               int64
+}
+
+// record is the gesture's record of phase, by the request's caller.
+func (g gesture) record(ctx context.Context, phase types.ControlPhase) types.ExecutorBrowserControlled {
+	by := auth.AttributionOf(ctx)
+	return types.ExecutorBrowserControlled{ActorName: by.Name, ActorKind: string(by.Kind),
+		OperatorID: by.OperatorID, Phase: phase, Agent: g.agent.String(), AgentHandle: g.handle,
+		RunTurnID: g.turn.String(), LaunchID: g.launch.String(), Epoch: g.epoch}
+}
+
+// signedInPerson is the caller where they are a person signed in through
+// their own browser session (iam.SignedInPerson), answering 403 forbidden
+// saying why otherwise: authapi's precedent, since no permission lifts it.
+func signedInPerson(w http.ResponseWriter, r *http.Request) (iam.Principal, bool) {
+	p, ok := auth.Caller(w, r)
+	if !ok {
+		return iam.Principal{}, false
+	}
+	if why := iam.SignedInPerson(p); why != "" {
+		httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeForbidden, map[string]string{
+			"detail": "Only a person signed in through their own dashboard session can take an agent's " +
+				"browser: " + why + "."})
+		return iam.Principal{}, false
+	}
+	return p, true
+}
+
+// turnOf is the path's run, a UUID in its canonical spelling, as every run's
+// id is.
+func turnOf(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	raw := r.PathValue("turn_id")
+	if turn, err := uuid.Parse(raw); err == nil && turn != uuid.Nil && turn.String() == raw {
+		return turn, true
+	}
+	badParams(w, fmt.Sprintf("the turn_id in the path is the run's id, a UUID, and %q isn't one", raw))
+	return uuid.Nil, false
+}
+
+// readControlBody reads a take's or a renewal's body: declared JSON, within
+// [MaxControlBodyBytes], one object of its own fields, naming a job and a
+// take, and an epoch of zero or more.
+func readControlBody(w http.ResponseWriter, r *http.Request, body *controlBody) bool {
+	if !httpjson.DeclaresJSON(r.Header.Get("Content-Type")) {
+		httpjson.FailWithFields(w, http.StatusUnsupportedMediaType, httpjson.CodeUnsupportedMediaType,
+			httpjson.Detail{"detail": "the body must be declared Content-Type: application/json"})
+		return false
+	}
+	raw, err := httpjson.ReadBody(w, r, MaxControlBodyBytes)
+	if err != nil {
+		httpjson.Refuse(w, err)
+		return false
+	}
+	why := ""
+	switch err := httpjson.DecodeStrict(raw, body); {
+	case err != nil:
+		why = plainjson.Unreadable("the body", err) + ". Send one JSON object of launch_id, take and, " +
+			"to renew, epoch"
+	case body.LaunchID == uuid.Nil || body.Take == uuid.Nil:
+		why = "launch_id is the job's id, a UUID, and take names the gesture, a UUID the caller mints for each"
+	case body.Epoch < 0:
+		why = "epoch names the tenure renewed, from 1, and a take names none"
+	}
+	if why != "" {
+		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeInvalidBody, httpjson.Detail{"detail": why})
+		return false
+	}
+	return true
+}
+
+// releaseOf reads a release's three parameters, each exactly once, refusing
+// anything else bad_params, as the stream's are read ([launchOf]).
+func releaseOf(w http.ResponseWriter, r *http.Request) (uuid.UUID, int64, uuid.UUID, bool) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	names := []string{"epoch", "launch_id", "take"}
+	if err != nil || !slices.Equal(slices.Sorted(maps.Keys(query)), names) ||
+		slices.ContainsFunc(names, func(n string) bool { return len(query[n]) != 1 }) {
+		badParams(w, "a release names its tenure by launch_id, epoch and take, each exactly once, and nothing else")
+		return uuid.Nil, 0, uuid.Nil, false
+	}
+	launch, errLaunch := uuid.Parse(query.Get("launch_id"))
+	epoch, errEpoch := strconv.ParseInt(query.Get("epoch"), 10, 64)
+	take, errTake := uuid.Parse(query.Get("take"))
+	if errLaunch != nil || errEpoch != nil || errTake != nil || launch == uuid.Nil || take == uuid.Nil || epoch < 1 {
+		badParams(w, "launch_id and take are UUIDs, and epoch the tenure's, from 1")
+		return uuid.Nil, 0, uuid.Nil, false
+	}
+	return launch, epoch, take, true
+}
+
+// seatCache is each turn's seat as its run's sealed anchor named it, the
+// [seatCacheTurns] most recently used: the anchor, never a decision, which a
+// take and every renewal make again. A turn's anchor never changes, and a
+// record can run to megabytes, so a renewal every ten seconds reads none.
+type seatCache struct {
+	mu    sync.Mutex
+	order *list.List
+	by    map[string]*list.Element
+}
+
+// seatEntry is one turn's seat in the cache's order.
+type seatEntry struct {
+	turn string
+	seat builtin.RunSeat
+}
+
+func newSeatCache() *seatCache {
+	return &seatCache{order: list.New(), by: map[string]*list.Element{}}
+}
+
+func (c *seatCache) get(turn string) (builtin.RunSeat, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.by[turn]
+	if !ok {
+		return builtin.RunSeat{}, false
+	}
+	c.order.MoveToFront(e)
+	return e.Value.(*seatEntry).seat, true
+}
+
+func (c *seatCache) put(turn string, seat builtin.RunSeat) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.by[turn]; ok {
+		e.Value.(*seatEntry).seat = seat
+		c.order.MoveToFront(e)
+		return
+	}
+	c.by[turn] = c.order.PushFront(&seatEntry{turn: turn, seat: seat})
+	if c.order.Len() > seatCacheTurns {
+		oldest := c.order.Back()
+		c.order.Remove(oldest)
+		delete(c.by, oldest.Value.(*seatEntry).turn)
+	}
+}

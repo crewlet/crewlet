@@ -2,7 +2,8 @@
  * The runtime audit: what a person did through a running node on the surfaces
  * that keep no record of their own — every operator tool call that is not a
  * proven read, every `POST /backup`, every gesture on a model or an MCP
- * server, and every watch of an agent's browser. The Audit log's fifth source.
+ * server, and every watch and take of an agent's browser. The Audit log's
+ * fifth source.
  *
  * EXACTLY WHAT `internal/events/types` PUBLISHES — held there by
  * `TestTheAuditLogReadsEveryRuntimeAuditType`.
@@ -22,4 +23,5 @@ export const RUNTIME_AUDIT_TYPES = [
   "assistant_conversation_read",
   "assistant_turn_completed",
   "executor_browser_watched",
+  "executor_browser_controlled",
 ] as const;

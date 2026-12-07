@@ -17,6 +17,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
@@ -38,6 +40,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 	"github.com/crewlet/crewlet/internal/org"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -117,6 +120,10 @@ type fakeRuntime struct {
 	browsers    queries.ExecutorBrowsers
 	readsNone   bool
 	followsNone bool
+	// controls is the store's control of a seat's browser, none by default:
+	// api.New refuses one beside no run records, which a case names in its
+	// Sources.Sandbox.
+	controls browserapi.Controls
 
 	// presenceHangs makes Fleet's presence read one that never returns on
 	// its own, the way a wedged broker's key scan does: it answers only
@@ -215,6 +222,22 @@ func (noWatches) Admit(screen.WatchSpec) (screen.Admission, error) { return scre
 
 func (noWatches) Watch(context.Context, screen.Admission) (browserapi.Watched, error) {
 	return nil, screen.ErrFollowersClosed
+}
+
+// BrowserControls is the control a case set, none otherwise.
+func (f *fakeRuntime) BrowserControls() browserapi.Controls { return f.controls }
+
+// unanchoredControls is a memory store's control class opening no run's seat,
+// so a take decides nothing: what a take does is held by browserapi's own
+// suite.
+type unanchoredControls struct{ coord.BrowserControls }
+
+func anyControls() browserapi.Controls {
+	return unanchoredControls{BrowserControls: coordmemory.New()}
+}
+
+func (unanchoredControls) RunSeat(sandbox.PendingRun) builtin.RunSeat {
+	return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}
 }
 
 func (f *fakeRuntime) SeatPauses() queries.SeatPauseLister { return nil }

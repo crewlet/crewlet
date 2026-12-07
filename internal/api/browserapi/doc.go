@@ -1,7 +1,8 @@
 // Package browserapi is a person's REST surface onto a seat's browser: the
 // frames stream, `GET /executors/{turn_id}/browser/frames?launch_id=`, which
 // shows one job's browser, as its box reports it, to a person who leads the
-// seat or administers the company.
+// seat or administers the company; and its control, `PUT` and `DELETE
+// /executors/{turn_id}/browser/control`, which puts it in their hands.
 //
 // # A REST read, not the socket
 //
@@ -76,6 +77,54 @@
 // reader that left, or one cut for its pace (internal/api/paced), is told
 // nothing more. The dashboard's reader is held to these records by a golden
 // this codec writes (testdata/stream.json, `make browser-stream`).
+//
+// # Taking a seat's browser
+//
+// A `PUT` of `{launch_id, take}`, the take a UUID the caller mints per
+// gesture, takes the job's browser; with the tenure's `epoch` it renews it,
+// every coord.BrowserControlRenewEvery; a `DELETE` naming `launch_id`, `epoch`
+// and `take` lets it go. Both are mounted on `executors.browser.control`, whose
+// row asks a person (authz.PresencePerson): the router refuses a machine
+// token, a credential acting as itself, an agent seat and the assistant, and
+// the `PUT`'s handler anybody but a person signed in through their own
+// dashboard session (iam.SignedInPerson), `403 forbidden` naming why, since
+// no permission lifts it. The `DELETE` asks no more than the route: letting go
+// takes no authority, and it ends only a tenure the caller owns, which only a
+// take made.
+//
+// DECIDED AGAIN AT EVERY TAKE AND RENEWAL, ON THE RUN'S SEALED ANCHOR: first
+// on the run as named (authz.UnresolvedOwner), refusing a caller who leads
+// nobody before the record is read; then on the seat the record's sealed
+// anchor names (Controls.RunSeat, a steer's anchor), never its plain handle,
+// which a write in the clear could move. An anchor nobody vouches for decides
+// nothing, 503 with no Retry-After, since no wait opens it. The anchor is kept
+// by turn ([seatCacheTurns]), since it never changes, so a renewal reads no
+// record; the decision never is, and a renewal refused ends the tenure
+// `revoked`. A renewal that must read the record and finds it gone is `409
+// not_running`, its tenure left to end with the job.
+//
+// A take reads the holder's view and takes only a `ready` browser whose box
+// plays a hold: a holder serving no control, or a box that plays no hold, is
+// `409 control_unavailable` naming which, since waiting changes neither; a box
+// whose helper has not checked in (none yet, or its relay's own alone), or a
+// holder that did not answer, `503`; any other outcome is refused as a watch
+// is. The same take again keeps its tenure, 202 at the same epoch, so a
+// retried take is one; any other take of a held browser is `409
+// browser_held`. A renewal holds only the caller's own live tenure of the
+// path's run, `409 control_not_held` naming how it ended otherwise, so a
+// renewal through another run's path renews nothing.
+//
+// EVERY TENURE IS AUDITED, `executor_browser_controlled`, each record under
+// an id and an instant its tenure fixes, so a gesture asked again after its
+// answer was lost records what the first did, once: `taken` before the 202;
+// a take whose record cannot be published 503 and let go, and one whose
+// store answer was lost read back, recorded and let go, either left to lapse
+// unrenewed where the store does not answer that too, the box having perhaps
+// begun to hold the agent off, which the hold's trace and the run's record
+// keep; `released` and `revoked` wherever the store holds the caller's tenure
+// so ended, a `DELETE` answering 204 whatever it found, or 503 where the
+// store did not answer. What the person did in the browser is the hold's
+// trace and the run's record's (internal/browser/control).
 //
 // # The drain
 //

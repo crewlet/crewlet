@@ -429,6 +429,17 @@ func (s *runSteers) openSeat(run sandbox.PendingRun) builtin.RunSeat {
 	return builtin.RunSeat{Agent: sealed.AgentID, Handle: sealed.Handle}
 }
 
+// RunSeat is the seat run's record names, opened under its seal: the anchor a
+// person's authority over the run is decided on, as a steer is (a take of its
+// browser among them, internal/api/browserapi). Unverified, deciding nothing,
+// on an engine assembled without its run steers.
+func (e *Engine) RunSeat(run sandbox.PendingRun) builtin.RunSeat {
+	if e.runSteers == nil {
+		return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}
+	}
+	return e.runSteers.openSeat(run)
+}
+
 // Seat is the seat a turn's run record names — see [builtin.RunSteers].
 func (s *runSteers) Seat(ctx context.Context, turnID string) (builtin.RunSeat, bool, error) {
 	run, found, err := s.store.Get(ctx, turnID)

@@ -1,0 +1,937 @@
+package browserapi_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
+	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// controls is a memory store's control class, counting renewals, failing
+// each call as a case has it fail, and each run's sealed anchor by turn: a
+// run no case anchored opens unverified, as a record whose seal does not
+// verify. Its clock stands still, so no tenure lapses during a case however
+// slowly a loaded machine runs it.
+type controls struct {
+	*coordmemory.Backend
+	renewals atomic.Int64
+
+	mu      sync.Mutex
+	anchors map[string]builtin.RunSeat
+	fail    map[string]failure
+}
+
+// failure is how the store fails a call a case names ("take", "renew", "end"
+// or "read"): lost applies it and answers an error, an answer lost on its way
+// back, and down answers one having applied nothing. Both are unknown.
+type failure int
+
+const (
+	answered failure = iota
+	lost
+	down
+)
+
+var errStore = errors.New("the coordination store did not answer")
+
+func newControls() *controls {
+	at := time.Now()
+	return &controls{Backend: &coordmemory.Backend{Clock: func() time.Time { return at }},
+		anchors: map[string]builtin.RunSeat{}, fail: map[string]failure{}}
+}
+
+// failing has the store fail name as f from now on.
+func (c *controls) failing(name string, f failure) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fail[name] = f
+}
+
+// call is do as the store answers it under name's failure.
+func call[T, U any](c *controls, name string, do func() (T, U, error)) (T, U, error) {
+	c.mu.Lock()
+	f := c.fail[name]
+	c.mu.Unlock()
+	var t T
+	var u U
+	if f == down {
+		return t, u, errStore
+	}
+	got, also, err := do()
+	if f == lost {
+		return t, u, errStore
+	}
+	return got, also, err
+}
+
+func (c *controls) TakeBrowserControl(ctx context.Context, t coord.BrowserControlTake,
+	ttl time.Duration) (coord.BrowserControl, coord.BrowserControlTaken, error) {
+
+	return call(c, "take", func() (coord.BrowserControl, coord.BrowserControlTaken, error) {
+		return c.Backend.TakeBrowserControl(ctx, t, ttl)
+	})
+}
+
+func (c *controls) RenewBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner,
+	epoch int64, ttl time.Duration) (coord.BrowserControl, bool, error) {
+
+	c.renewals.Add(1)
+	return call(c, "renew", func() (coord.BrowserControl, bool, error) {
+		return c.Backend.RenewBrowserControl(ctx, launch, owner, epoch, ttl)
+	})
+}
+
+func (c *controls) EndBrowserControl(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner,
+	epoch int64, by coord.BrowserControlEnd) (coord.BrowserControl, bool, error) {
+
+	return call(c, "end", func() (coord.BrowserControl, bool, error) {
+		return c.Backend.EndBrowserControl(ctx, launch, owner, epoch, by)
+	})
+}
+
+func (c *controls) BrowserControl(ctx context.Context, launch uuid.UUID) (coord.BrowserControl, bool, error) {
+	return call(c, "read", func() (coord.BrowserControl, bool, error) { return c.Backend.BrowserControl(ctx, launch) })
+}
+
+func (c *controls) RunSeat(run sandbox.PendingRun) builtin.RunSeat {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if seat, ok := c.anchors[run.TurnID]; ok {
+		return seat
+	}
+	return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}
+}
+
+// views answers each launch's view as a case set it, else a ready browser
+// whose box checked in and plays a hold, free.
+type views struct {
+	mu sync.Mutex
+	by map[uuid.UUID]screen.Status
+}
+
+func (v *views) View(_ context.Context, q screen.ViewQuery) (screen.Status, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if st, ok := v.by[q.LaunchID]; ok {
+		return st, nil
+	}
+	return screen.Status{V: screen.StatusVersion, TurnID: q.TurnID, LaunchID: q.LaunchID,
+		Outcome: screen.OutcomeReady, Checkin: &screen.Checkin{Connected: true}, ControlServed: true,
+		Control: &screen.StatusControl{Phase: control.PhaseFree}}, nil
+}
+
+// run records a running job on a run of its own, whose sealed anchor and
+// plain handle both name the seat handle, and answers the run and its job.
+func (s *surface) run(handle string) (turn, launch uuid.UUID) {
+	turn, launch = uuid.New(), uuid.New()
+	agent := uuid.NewString()
+	s.runs.set(sandbox.PendingRun{TurnID: turn.String(), LaunchID: launch.String(), AgentHandle: handle,
+		AgentID: agent, Status: sandbox.StatusRunning})
+	s.controls.mu.Lock()
+	s.controls.anchors[turn.String()] = builtin.RunSeat{Agent: agent, Handle: handle}
+	s.controls.mu.Unlock()
+	return turn, launch
+}
+
+// gesture sends method to the run's control as `as`, with body as JSON
+// where one is given, query added: a person by their session cookie through
+// the guard, naming them as reader; anybody else as the guard would hand them
+// over. It answers the status and the body.
+func (s *surface) gesture(t *testing.T, as iam.Principal, method string, turn uuid.UUID, query string,
+	body any) (int, map[string]any) {
+
+	t.Helper()
+	status, _, answer := s.answer(t, as, method, turn, query, body)
+	return status, answer
+}
+
+// answer is a gesture's whole answer: its status, its header and its body.
+func (s *surface) answer(t *testing.T, as iam.Principal, method string, turn uuid.UUID, query string,
+	body any) (int, http.Header, map[string]any) {
+
+	t.Helper()
+	return s.answerAt(t, as, method, turn.String(), query, body)
+}
+
+// sent is a body sent as it is, declared as contentType.
+type sent struct {
+	contentType string
+	body        []byte
+}
+
+// answerAt is [surface.answer] on the run the path spells turn, body sent
+// as JSON unless it is [sent].
+func (s *surface) answerAt(t *testing.T, as iam.Principal, method, turn, query string,
+	body any) (int, http.Header, map[string]any) {
+
+	t.Helper()
+	raw, contentType := []byte(nil), "application/json"
+	if b, ok := body.(sent); ok {
+		raw, contentType = b.body, b.contentType
+	} else if body != nil {
+		raw, _ = json.Marshal(body)
+	}
+	r := httptest.NewRequestWithContext(t.Context(), method, "/executors/"+turn+"/browser/control"+query,
+		bytes.NewReader(raw))
+	r.Header.Set("Content-Type", contentType)
+	var h http.Handler = s.mux
+	if cookie, person := s.sessions.cookies[as.ID]; person && as.Via == "" {
+		r.AddCookie(&http.Cookie{Name: session.CookieBaseName, Value: cookie})
+		r.Header.Set("X-Crewlet-Reader", as.ID.String())
+		h = s.guard.Middleware(s.mux)
+	} else {
+		r = r.WithContext(iam.WithPrincipal(r.Context(), as))
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	var answer map[string]any
+	if rec.Body.Len() > 0 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("%s answered %d with no JSON object: %q", method, rec.Code, rec.Body)
+		}
+	}
+	return rec.Code, rec.Header(), answer
+}
+
+// take is a take of launch on turn under take, as `as`.
+func (s *surface) take(t *testing.T, as iam.Principal, turn, launch, take uuid.UUID) (int, map[string]any) {
+	t.Helper()
+	return s.gesture(t, as, http.MethodPut, turn, "", map[string]any{"launch_id": launch, "take": take})
+}
+
+// renew is a renewal of the tenure at epoch.
+func (s *surface) renew(t *testing.T, as iam.Principal, turn, launch, take uuid.UUID,
+	epoch int64) (int, map[string]any) {
+
+	t.Helper()
+	return s.gesture(t, as, http.MethodPut, turn, "",
+		map[string]any{"launch_id": launch, "take": take, "epoch": epoch})
+}
+
+// release lets the tenure at epoch go.
+func (s *surface) release(t *testing.T, as iam.Principal, turn, launch, take uuid.UUID, epoch int64) int {
+	t.Helper()
+	status, _ := s.gesture(t, as, http.MethodDelete, turn, "?launch_id="+launch.String()+"&epoch="+
+		strconv.FormatInt(epoch, 10)+"&take="+take.String(), nil)
+	return status
+}
+
+// tenure is launch's control as the store holds it, whatever a case has the
+// store's answers do.
+func (s *surface) tenure(t *testing.T, launch uuid.UUID) (coord.BrowserControl, bool) {
+	t.Helper()
+	c, found, err := s.controls.Backend.BrowserControl(t.Context(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, found
+}
+
+// gestured is every gesture's record as the event log keeps it: one row by
+// its id and its instant, so a record published again is the row it was.
+func (a *audit) gestured() []*types.ExecutorBrowserControlled {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var rows []*types.ExecutorBrowserControlled
+	kept := map[string]bool{}
+	for _, ev := range a.gestures {
+		if row := ev.ID.String() + ev.Timestamp.Format(time.RFC3339Nano); !kept[row] {
+			kept[row] = true
+			rows = append(rows, ev.Data.(*types.ExecutorBrowserControlled))
+		}
+	}
+	return rows
+}
+
+// ONLY A PERSON SIGNED IN THROUGH THEIR OWN BROWSER TAKES A BROWSER. The
+// router refuses a machine token and a Tier A token acting as itself
+// `token_refused`, an agent seat as a seat, and the assistant, under an
+// approved request's grant too, in the person's own words (ADR-0052); the
+// handler refuses a Tier A token bound to a person and a session exchanged
+// from one `403 forbidden`, saying why. A person's own session takes it, and
+// the store holds that take alone.
+//
+// Mutation: skip iam.SignedInPerson, and the bound token and its session take
+// the browser.
+func TestOnlyAPersonSignedInThroughTheirOwnBrowserTakesABrowser(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch := s.run("swe")
+	bound := iam.Principal{ID: uuid.New(), Kind: iam.KindPerson, Login: iam.TokenLogin("ci"), Seat: "ana",
+		Stage: iam.StageActive}
+	exchanged := bound
+	exchanged.Via = iam.SessionName(uuid.NewString())
+	approved := ana
+	approved.Via, approved.AssistScope = iam.AssistName(uuid.Must(uuid.NewV7())), iam.AssistScopeExec
+	for _, c := range []struct {
+		name   string
+		as     iam.Principal
+		reason authz.Reason
+		detail string
+	}{
+		{"a machine token", token(ana), authz.ReasonTokenRefused, ""},
+		{"a Tier A token acting as itself", iam.Principal{ID: uuid.New(), Kind: iam.KindMachine,
+			Login: iam.TokenLogin("ci"), Stage: iam.StageActive}, authz.ReasonTokenRefused, ""},
+		{"an agent seat", agent, authz.ReasonSeatRefused, ""},
+		{"the assistant under an approved request's grant", approved, authz.ReasonAssistRefused,
+			authz.AssistNeverSentence(authz.ActionBrowserControl)},
+		{"a Tier A token bound to a person", bound, "", "the request acts through no browser session"},
+		{"a session exchanged from a Tier A token", exchanged, "", "the session was exchanged from a Tier A token"},
+	} {
+		status, body := s.take(t, c.as, turn, launch, uuid.New())
+		detail, _ := body["detail"].(string)
+		switch {
+		case status != http.StatusForbidden:
+			t.Errorf("%s: answered %d %v, want 403", c.name, status, body)
+		case c.reason != "" && body["reason"] != string(c.reason):
+			t.Errorf("%s: refused %v, want the reason %s", c.name, body, c.reason)
+		case c.reason == "" && (body["error"] != "forbidden" || !strings.Contains(detail, c.detail)):
+			t.Errorf("%s: refused %v, want forbidden saying %q", c.name, body, c.detail)
+		case c.reason == authz.ReasonAssistRefused && detail != c.detail:
+			t.Errorf("%s: refused %v, want the person's sentence %q", c.name, body, c.detail)
+		}
+	}
+	if _, found := s.tenure(t, launch); found {
+		t.Fatal("a refused caller's take reached the store")
+	}
+	take := uuid.New()
+	if status, body := s.take(t, ana, turn, launch, take); status != http.StatusAccepted {
+		t.Fatalf("ana's own session answered %d %v, want 202", status, body)
+	}
+	c, _ := s.tenure(t, launch)
+	if held, live := c.Held(); !live || held.Owner.Person != ana.ID || held.Owner.Take != take ||
+		!strings.HasPrefix(held.Owner.Credential, "session:") || held.Holder.Seat != "ana" || len(c.Earlier) != 0 {
+		t.Errorf("the store holds %+v, want ana's take alone, in her session, held as ana", c)
+	}
+}
+
+// CONTROL IS DECIDED ON THE RUN'S SEALED ANCHOR. A record whose plain handle
+// names a seat its anchor does not moves no decision: the anchor's seat's lead
+// takes it, the plain handle's is refused; and an anchor that does not open
+// decides nothing, 503 with no Retry-After, since no wait opens it, the store
+// untouched; one sealed under a key the node does not hold names the fix.
+//
+// Mutation: decide on the record's AgentHandle, and ana takes ops's browser;
+// name the holder's wait on an unopened anchor, and a caller polls forever.
+func TestControlIsDecidedOnTheRunsSealedAnchor(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch := s.run("ops")
+	run, _, _ := s.runs.Get(t.Context(), turn.String())
+	run.AgentHandle = "swe"
+	s.runs.set(run)
+	if status, body := s.take(t, ana, turn, launch, uuid.New()); status != http.StatusForbidden {
+		t.Errorf("ana, who leads the plain handle's seat, answered %d %v, want 403", status, body)
+	}
+	if status, body := s.take(t, bo, turn, launch, uuid.New()); status != http.StatusAccepted {
+		t.Errorf("bo, who leads the anchor's seat, answered %d %v, want 202", status, body)
+	}
+	for _, c := range []struct {
+		name   string
+		anchor *builtin.RunSeat
+		says   string
+	}{
+		{"an anchor that does not verify", nil, "names no seat its seal vouches for"},
+		{"an anchor sealed under a key the node does not hold",
+			&builtin.RunSeat{Unverified: steer.ErrSeatKeyUnknown}, "give the fleet's nodes the same keys"},
+	} {
+		unsealed, other := s.run("swe")
+		s.controls.mu.Lock()
+		delete(s.controls.anchors, unsealed.String())
+		if c.anchor != nil {
+			s.controls.anchors[unsealed.String()] = *c.anchor
+		}
+		s.controls.mu.Unlock()
+		status, header, body := s.answer(t, ana, http.MethodPut, unsealed, "",
+			map[string]any{"launch_id": other, "take": uuid.New()})
+		if detail, _ := body["detail"].(string); status != http.StatusServiceUnavailable ||
+			body["error"] != "unavailable" || !strings.Contains(detail, c.says) {
+			t.Errorf("%s answered %d %v, want 503 unavailable saying %q", c.name, status, body, c.says)
+		}
+		if after := header.Get("Retry-After"); after != "" {
+			t.Errorf("%s carries Retry-After %q, want none: no wait opens it", c.name, after)
+		}
+		if _, found := s.tenure(t, other); found {
+			t.Errorf("a take on %s reached the store", c.name)
+		}
+	}
+}
+
+// EVERY RENEWAL DECIDES THE VERB AGAIN, AND A REFUSAL REVOKES. A renewal is
+// decided on the run's seat as a take is, so a person whose lead the company
+// took away is refused at their next renewal: 403, and their tenure ended
+// `revoked`, which a renewal after it is told.
+//
+// Mutation: keep the decision with the seat, and the renewal holds the browser.
+func TestEveryRenewalDecidesTheVerbAgainAndARefusalRevokes(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch := s.run("swe")
+	take := uuid.New()
+	if status, body := s.take(t, ana, turn, launch, take); status != http.StatusAccepted {
+		t.Fatalf("the take answered %d %v", status, body)
+	}
+	if status, body := s.renew(t, ana, turn, launch, take, 1); status != http.StatusOK || body["epoch"] != 1.0 {
+		t.Fatalf("the renewal answered %d %v, want 200 at epoch 1", status, body)
+	}
+	s.chart.lead("ana", "ops")
+	if status, body := s.renew(t, ana, turn, launch, take, 1); status != http.StatusForbidden {
+		t.Fatalf("a renewal by a person who no longer leads the seat answered %d %v, want 403", status, body)
+	}
+	if c, _ := s.tenure(t, launch); c.Current == nil || c.Current.EndedBy != coord.ControlRevoked {
+		t.Errorf("the refused renewal left %+v, want the tenure revoked", c.Current)
+	}
+	s.chart.lead("ana", "swe")
+	status, body := s.renew(t, ana, turn, launch, take, 1)
+	if status != http.StatusConflict || body["error"] != "control_not_held" || body["ended_by"] != "revoked" {
+		t.Errorf("a renewal of the revoked tenure answered %d %v, want control_not_held, revoked", status, body)
+	}
+}
+
+// A RENEWAL THROUGH ANOTHER TURN'S PATH RENEWS NOTHING. A person holding one
+// run's browser who may no longer control it would otherwise keep it by
+// renewing through the path of a run they may: the renewal is the caller's
+// own live tenure of the path's run, or it is 409 and the store is not asked.
+//
+// Mutation: leave the lease's turn unchecked, and the renewal holds it.
+func TestARenewalThroughAnotherTurnsPathRenewsNothing(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	held, launch := s.run("ops")
+	theirs, _ := s.run("swe")
+	take := uuid.New()
+	if status, body := s.take(t, root, held, launch, take); status != http.StatusAccepted {
+		t.Fatalf("the take answered %d %v", status, body)
+	}
+	before := s.controls.renewals.Load()
+	status, body := s.renew(t, root, theirs, launch, take, 1)
+	if status != http.StatusConflict || body["error"] != "control_not_held" {
+		t.Errorf("a renewal through another run's path answered %d %v, want 409 control_not_held", status, body)
+	}
+	if s.controls.renewals.Load() != before {
+		t.Error("a renewal through another run's path reached the store")
+	}
+}
+
+// A TAKE OF A BROWSER THAT CANNOT BE HELD IS REFUSED NAMING WHY. Only a `ready`
+// browser whose box plays a hold is taken: one whose holder serves no control,
+// checked in or not, or whose box plays no hold, is 409 control_unavailable
+// naming which; one whose helper has not checked in (none, or the relay's own
+// alone), or whose holder did not answer, 503 at the holder's pace, which a
+// wait clears; every other outcome is refused as a watch is. None reaches the
+// store or the audit.
+//
+// Mutations, each red: take on any outcome; name no wait on the 503s; ask the
+// check-in before the holder; read the relay's own check-in as the helper's.
+func TestATakeOfABrowserThatCannotBeHeldIsRefusedNamingWhy(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	helper, relay := &screen.Checkin{Connected: true}, &screen.Checkin{Supervisor: browser.SupervisorAbsent}
+	ready := func(served bool, checkin *screen.Checkin) screen.Status {
+		return screen.Status{Outcome: screen.OutcomeReady, ControlServed: served, Checkin: checkin}
+	}
+	pace := strconv.Itoa(httpjson.RetrySeconds(coord.HolderRetryCeiling))
+	for _, c := range []struct {
+		name   string
+		view   screen.Status
+		status int
+		code   string
+		field  string
+		value  any
+		retry  string
+	}{
+		{"a holder that serves no control", ready(false, helper), http.StatusConflict, "control_unavailable",
+			"why", "holder", ""},
+		{"a holder that serves no control, its box not yet checked in", ready(false, nil), http.StatusConflict,
+			"control_unavailable", "why", "holder", ""},
+		{"a box that plays no hold", ready(true, helper), http.StatusConflict, "control_unavailable", "why",
+			"box", ""},
+		{"a box not yet checked in", ready(true, nil), http.StatusServiceUnavailable, "unavailable", "", nil,
+			pace},
+		{"a box whose relay alone checked in", ready(true, relay), http.StatusServiceUnavailable, "unavailable",
+			"", nil, pace},
+		{"a holder that did not answer", screen.Status{Outcome: screen.OutcomeOwnerSilent},
+			http.StatusServiceUnavailable, "unavailable", "", nil, pace},
+		{"a run no longer running", screen.Status{Outcome: screen.OutcomeNotRunning,
+			RecordStatus: screen.StatusEnded}, http.StatusConflict, "not_running", "status", screen.StatusEnded,
+			""},
+	} {
+		turn, launch := s.run("swe")
+		s.views.mu.Lock()
+		s.views.by[launch] = c.view
+		s.views.mu.Unlock()
+		status, header, body := s.answer(t, ana, http.MethodPut, turn, "",
+			map[string]any{"launch_id": launch, "take": uuid.New()})
+		if status != c.status || body["error"] != c.code || c.field != "" && body[c.field] != c.value {
+			t.Errorf("%s: answered %d %v, want %d %s with %s %v", c.name, status, body, c.status, c.code,
+				c.field, c.value)
+		}
+		if after := header.Get("Retry-After"); after != c.retry {
+			t.Errorf("%s: carries Retry-After %q, want %q", c.name, after, c.retry)
+		}
+		if _, found := s.tenure(t, launch); found {
+			t.Errorf("%s: the take reached the store", c.name)
+		}
+	}
+	for _, outcome := range []screen.ViewOutcome{screen.OutcomeLaunching, screen.OutcomeNoBrowser,
+		screen.OutcomeWithheld, screen.OutcomeLiveViewUnavailable, screen.OutcomeBoxPaused,
+		screen.OutcomeHelperSilent} {
+		turn, launch := s.run("swe")
+		s.views.mu.Lock()
+		s.views.by[launch] = screen.Status{Outcome: outcome}
+		s.views.mu.Unlock()
+		status, body := s.take(t, ana, turn, launch, uuid.New())
+		if status != http.StatusConflict || body["error"] != "no_browser" || body["outcome"] != string(outcome) {
+			t.Errorf("%s: answered %d %v, want 409 no_browser naming it", outcome, status, body)
+		}
+		if _, found := s.tenure(t, launch); found {
+			t.Errorf("%s: the take reached the store", outcome)
+		}
+	}
+	if gestures := s.audit.gestured(); len(gestures) != 0 {
+		t.Errorf("refused takes were audited: %+v", gestures)
+	}
+}
+
+// A SECOND TAB'S TAKE IS BROWSER_HELD, AND A RETRY IS THE SAME TAKE. The same
+// take again keeps its tenure, 202 at the same epoch; another tab of the same
+// session, minting its own take, is told it holds the browser already
+// (`you`); anybody else is told who does.
+//
+// Mutation: leave the take out of the owner, and the second tab's take keeps
+// the first's tenure.
+func TestASecondTabsTakeIsBrowserHeldAndARetryIsTheSameTake(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch := s.run("swe")
+	first := uuid.New()
+	for range 2 {
+		status, body := s.take(t, ana, turn, launch, first)
+		if status != http.StatusAccepted || body["epoch"] != 1.0 || body["phase"] != "taking" ||
+			body["ttl_ms"] != 30000.0 || body["renew_every_ms"] != 10000.0 || body["arm_limit_ms"] != 90000.0 ||
+			body["idle_limit_ms"] != 300000.0 || body["idle_warn_ms"] != 240000.0 {
+			t.Fatalf("the take answered %d %v, want 202 at epoch 1 with its figures", status, body)
+		}
+	}
+	status, body := s.take(t, ana, turn, launch, uuid.New())
+	if status != http.StatusConflict || body["error"] != "browser_held" || body["holder"] != "ana" ||
+		body["you"] != true {
+		t.Errorf("a second tab's take answered %d %v, want browser_held by ana, you", status, body)
+	}
+	status, body = s.take(t, root, turn, launch, uuid.New())
+	if status != http.StatusConflict || body["holder"] != "ana" || body["you"] != false || body["since"] == nil {
+		t.Errorf("another person's take answered %d %v, want browser_held by ana since her take", status, body)
+	}
+}
+
+// A RELEASE ENDS ONLY THE CALLER'S OWN TAKE. A DELETE names the tenure by its
+// epoch and its take, and ends it only for its owner: anybody else's, another
+// tab's take or another epoch is answered 204 and ends nothing, and the
+// owner's own ends it `released`.
+//
+// Mutation: end by the epoch alone, and an administrator's DELETE ends ana's
+// control.
+func TestAReleaseEndsOnlyTheCallersOwnTake(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch := s.run("swe")
+	take := uuid.New()
+	if status, body := s.take(t, ana, turn, launch, take); status != http.StatusAccepted {
+		t.Fatalf("the take answered %d %v", status, body)
+	}
+	for _, c := range []struct {
+		name  string
+		as    iam.Principal
+		take  uuid.UUID
+		epoch int64
+	}{
+		{"an administrator naming ana's take", root, take, 1},
+		{"another tab of ana's", ana, uuid.New(), 1},
+		{"another epoch of ana's take", ana, take, 2},
+	} {
+		if status := s.release(t, c.as, turn, launch, c.take, c.epoch); status != http.StatusNoContent {
+			t.Errorf("%s: answered %d, want 204", c.name, status)
+		}
+		if tenure, _ := s.tenure(t, launch); tenure.Current == nil || tenure.Current.Ended() {
+			t.Fatalf("%s ended ana's control: %+v", c.name, tenure.Current)
+		}
+	}
+	if status := s.release(t, ana, turn, launch, take, 1); status != http.StatusNoContent {
+		t.Fatalf("ana's release answered %d, want 204", status)
+	}
+	if c, _ := s.tenure(t, launch); c.Current == nil || c.Current.EndedBy != coord.ControlReleased {
+		t.Errorf("ana's release left %+v, want her tenure released", c.Current)
+	}
+}
+
+// EVERY CONTROL GESTURE IS AUDITED ONCE. A take that began a tenure is
+// `taken`, a retry keeping it the same row; a release is `released`, asked
+// again the same row, naming the tenure's run whatever path it came by; a
+// renewal refused is `revoked`. Each names the person, the anchor's seat, the
+// run as `run_turn_id`, its job and the tenure.
+//
+// Mutations, each red: mint each record's id afresh; record a release that
+// ended nothing; name the release's path's run.
+func TestEveryControlGestureIsAuditedOnce(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch := s.run("swe")
+	other, _ := s.run("swe")
+	take, again := uuid.New(), uuid.New()
+	s.take(t, ana, turn, launch, take)
+	s.take(t, ana, turn, launch, take)
+	s.renew(t, ana, turn, launch, take, 1)
+	s.release(t, ana, turn, launch, uuid.New(), 1)
+	s.release(t, ana, other, launch, take, 1)
+	s.release(t, ana, turn, launch, take, 1)
+	s.take(t, ana, turn, launch, again)
+	s.chart.lead("ana", "ops")
+	s.renew(t, ana, turn, launch, again, 2)
+	run, _, _ := s.runs.Get(t.Context(), turn.String())
+	want := []struct {
+		phase types.ControlPhase
+		epoch int64
+	}{{types.ControlPhaseTaken, 1}, {types.ControlPhaseReleased, 1}, {types.ControlPhaseTaken, 2},
+		{types.ControlPhaseRevoked, 2}}
+	got := s.audit.gestured()
+	if len(got) != len(want) {
+		t.Fatalf("the gestures were audited as %d records, want %d: %+v", len(got), len(want), got)
+	}
+	for i, g := range got {
+		if g.Phase != want[i].phase || g.Epoch != want[i].epoch || g.ActorName != "ana" || g.ActorKind == "" ||
+			!strings.HasPrefix(g.OperatorID, "session:") || g.Agent != run.AgentID || g.AgentHandle != "swe" ||
+			g.RunTurnID != turn.String() || g.LaunchID != launch.String() {
+			t.Errorf("record %d is %+v, want %s at epoch %d by ana of swe's run", i, g, want[i].phase,
+				want[i].epoch)
+		}
+	}
+}
+
+// A TAKE THAT CANNOT BE RECORDED IS LET GO AT ONCE. Its record is published
+// before it is answered, so a take whose record the audit refuses ends at
+// once, `released`, and is 503 naming when to ask again: nobody is answered
+// a hold the audit does not keep.
+//
+// Mutations, each red: answer 202 whatever the publish did; name no wait.
+func TestATakeThatCannotBeRecordedIsLetGoAtOnce(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch := s.run("swe")
+	s.audit.mu.Lock()
+	s.audit.refuse = errors.New("the event store is unreachable")
+	s.audit.mu.Unlock()
+	status, header, body := s.answer(t, ana, http.MethodPut, turn, "",
+		map[string]any{"launch_id": launch, "take": uuid.New()})
+	if status != http.StatusServiceUnavailable || header.Get("Retry-After") == "" {
+		t.Errorf("a take whose record was refused answered %d %v %v, want 503 naming a wait", status, header, body)
+	}
+	if c, _ := s.tenure(t, launch); c.Current == nil || c.Current.EndedBy != coord.ControlReleased {
+		t.Errorf("a take whose record was refused left %+v, want it released", c.Current)
+	}
+}
+
+// THE SEAT CACHE KEEPS THE ANCHOR, NEVER THE DECISION. A renewal reads no
+// record while its run's anchor is kept, the 1,024 most recent turns'; the
+// 1,025th take sends the oldest out, and its next renewal reads its record
+// once, or, the record gone with its run, is 409 not_running, the tenure left
+// to end with its job. Whatever is kept, the verb is decided again.
+//
+// Mutations: read the record at every renewal, or keep every turn, and the
+// reads differ; revoke where the record is gone.
+func TestTheSeatCacheKeepsTheAnchorNeverTheDecision(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch := s.run("swe")
+	take := uuid.New()
+	if status, body := s.take(t, ana, turn, launch, take); status != http.StatusAccepted {
+		t.Fatalf("the take answered %d %v", status, body)
+	}
+	reads := s.runs.reads.Load()
+	if status, _ := s.renew(t, ana, turn, launch, take, 1); status != http.StatusOK ||
+		s.runs.reads.Load() != reads {
+		t.Fatalf("a renewal of a kept run answered %d and read %d records, want 200 and none", status,
+			s.runs.reads.Load()-reads)
+	}
+	gone, job := s.run("swe")
+	_, body := s.take(t, ana, gone, job, take)
+	for range 1024 {
+		other, job := s.run("swe")
+		if status, body := s.take(t, ana, other, job, uuid.New()); status != http.StatusAccepted {
+			t.Fatalf("a take answered %d %v", status, body)
+		}
+	}
+	reads = s.runs.reads.Load()
+	if status, _ := s.renew(t, ana, turn, launch, take, 1); status != http.StatusOK ||
+		s.runs.reads.Load() != reads+1 {
+		t.Errorf("a renewal of the turn 1,024 others sent out answered %d and read %d records, want 200 and one",
+			status, s.runs.reads.Load()-reads)
+	}
+	s.runs.mu.Lock()
+	delete(s.runs.by, gone.String())
+	s.runs.mu.Unlock()
+	status, body := s.renew(t, ana, gone, job, take, int64(body["epoch"].(float64)))
+	if c, _ := s.tenure(t, job); status != http.StatusConflict || body["error"] != "not_running" ||
+		c.Current == nil || c.Current.Ended() {
+		t.Errorf("a renewal whose run's record is gone answered %d %v and left %+v, want 409 not_running and "+
+			"the tenure live", status, body, c.Current)
+	}
+	s.chart.lead("ana", "ops")
+	if status, _ := s.renew(t, ana, turn, launch, take, 1); status != http.StatusForbidden {
+		t.Errorf("a renewal on a kept anchor by a person who no longer leads the seat answered %d, want 403",
+			status)
+	}
+}
+
+// A GESTURE ASKED AGAIN AFTER ITS ANSWER WAS LOST IS RECORDED ONCE. Every
+// error of the store is unknown: a take whose answer was lost is read back,
+// recorded and let go, and one that cannot be read back is recorded when it
+// is asked again and kept; a release whose answer was lost is 503 and
+// recorded wherever its end is next read, a renewal's answer or the release
+// asked again; a revocation whose answer was lost is read back and recorded.
+// Each record is one row however often it is published.
+//
+// Mutations, each red: leave a lost take as it is; record only a take that
+// began a tenure; record a release only as its own answer says; leave a lost
+// revocation unread; record nothing a renewal finds ended.
+func TestAGestureAskedAgainAfterItsAnswerWasLostIsRecordedOnce(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	want := func(name string, launch uuid.UUID, rows ...string) {
+		t.Helper()
+		var got []string
+		for _, g := range s.audit.gestured() {
+			if g.LaunchID == launch.String() {
+				got = append(got, string(g.Phase))
+			}
+		}
+		if !slices.Equal(got, rows) {
+			t.Errorf("%s: recorded %q, want %q", name, got, rows)
+		}
+	}
+	lostTake := func(turn, launch, take uuid.UUID) (int, http.Header, int64) {
+		t.Helper()
+		s.controls.failing("take", lost)
+		defer s.controls.failing("take", answered)
+		status, header, _ := s.answer(t, ana, http.MethodPut, turn, "",
+			map[string]any{"launch_id": launch, "take": take})
+		c, _ := s.tenure(t, launch)
+		return status, header, c.Current.Epoch
+	}
+	turn, launch := s.run("swe")
+	take := uuid.New()
+	status, header, epoch := lostTake(turn, launch, take)
+	if c, _ := s.tenure(t, launch); status != http.StatusServiceUnavailable || header.Get("Retry-After") == "" ||
+		c.Current.EndedBy != coord.ControlReleased {
+		t.Errorf("a take whose answer was lost answered %d and left %+v, want 503 and it released", status, c.Current)
+	}
+	if status, body := s.take(t, ana, turn, launch, take); status != http.StatusAccepted ||
+		body["epoch"] == float64(epoch) {
+		t.Errorf("the take asked again answered %d %v, want 202 afresh", status, body)
+	}
+	want("a take whose answer was lost", launch, "taken", "released", "taken")
+
+	turn, launch = s.run("swe")
+	s.controls.failing("read", down)
+	_, _, epoch = lostTake(turn, launch, take)
+	s.controls.failing("read", answered)
+	if status, body := s.take(t, ana, turn, launch, take); status != http.StatusAccepted ||
+		body["epoch"] != float64(epoch) {
+		t.Errorf("a take kept after its answer was lost answered %d %v, want 202 at epoch %d", status, body, epoch)
+	}
+	s.controls.failing("end", lost)
+	if status := s.release(t, ana, turn, launch, take, epoch); status != http.StatusServiceUnavailable {
+		t.Errorf("a release whose answer was lost answered %d, want 503", status)
+	}
+	s.controls.failing("end", answered)
+	if status, body := s.renew(t, ana, turn, launch, take, epoch); status != http.StatusConflict ||
+		body["ended_by"] != "released" {
+		t.Errorf("a renewal after the release's lost answer answered %d %v, want 409 ended released", status, body)
+	}
+	want("a release whose answer was lost, read by a renewal", launch, "taken", "released")
+	for range 2 {
+		if status := s.release(t, ana, turn, launch, take, epoch); status != http.StatusNoContent {
+			t.Errorf("the release asked again answered %d, want 204", status)
+		}
+	}
+	want("a take and a release whose answers were lost", launch, "taken", "released")
+
+	turn, launch = s.run("swe")
+	_, body := s.take(t, ana, turn, launch, take)
+	s.chart.lead("ana", "ops")
+	s.controls.failing("end", lost)
+	if status, _ := s.renew(t, ana, turn, launch, take, int64(body["epoch"].(float64))); status !=
+		http.StatusForbidden {
+		t.Errorf("a refused renewal whose end's answer was lost answered %d, want 403", status)
+	}
+	want("a revocation whose answer was lost", launch, "taken", "revoked")
+}
+
+// A STORE THAT DOES NOT ANSWER IS 503, AND A GESTURE IT DID NOT TAKE CHANGES
+// NOTHING. A take, a renewal or a release the store applied nothing of, a run
+// record that cannot be read, is 503 naming when to ask again; the tenure is
+// as it was, and nothing is recorded. A DELETE asked again once the store
+// answers lets go.
+//
+// Mutations, each red: answer a failed renewal 200, or a failed release 204.
+func TestAStoreThatDoesNotAnswerIs503AndChangesNothing(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch := s.run("swe")
+	take := uuid.New()
+	var epoch int64
+	refused := func(name, call string, gesture func() int) {
+		t.Helper()
+		s.controls.failing(call, down)
+		defer s.controls.failing(call, answered)
+		if status := gesture(); status != http.StatusServiceUnavailable {
+			t.Errorf("%s answered %d, want 503", name, status)
+		}
+	}
+	renew := func() int { status, _ := s.renew(t, ana, turn, launch, take, epoch); return status }
+	refused("a take the store did not answer", "take", func() int {
+		status, _ := s.take(t, ana, turn, launch, take)
+		return status
+	})
+	if _, found := s.tenure(t, launch); found {
+		t.Fatal("a take the store applied nothing of holds the browser")
+	}
+	_, body := s.take(t, ana, turn, launch, take)
+	epoch = int64(body["epoch"].(float64))
+	refused("a renewal the store did not read", "read", renew)
+	refused("a renewal the store did not renew", "renew", renew)
+	refused("a release the store did not end", "end", func() int { return s.release(t, ana, turn, launch, take, epoch) })
+	if c, _ := s.tenure(t, launch); c.Current == nil || c.Current.Ended() {
+		t.Errorf("gestures the store did not answer left %+v, want ana's tenure live", c.Current)
+	}
+	if status := s.release(t, ana, turn, launch, take, epoch); status != http.StatusNoContent {
+		t.Errorf("the release asked again answered %d, want 204", status)
+	}
+	s.runs.mu.Lock()
+	s.runs.unread = errors.New("the fleet's store is unreachable")
+	s.runs.mu.Unlock()
+	if status, _ := s.take(t, ana, turn, launch, uuid.New()); status != http.StatusServiceUnavailable {
+		t.Errorf("a take whose run's record cannot be read answered %d, want 503", status)
+	}
+	if got := len(s.audit.gestured()); got != 2 {
+		t.Errorf("recorded %d gestures, want the take and its release alone", got)
+	}
+}
+
+// AN UNDECIDED VERB IS 503, AND REVOKES NOTHING. A decision whose company
+// cannot be read is unknown, neither held nor refused: a take is 503 with no
+// tenure, and a renewal 503 with the tenure live and no `revoked`.
+//
+// Mutations, each red: admit an unknown take; revoke on an unknown renewal.
+func TestAnUndecidedVerbIs503AndRevokesNothing(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch := s.run("swe")
+	other, job := s.run("swe")
+	take := uuid.New()
+	s.take(t, ana, turn, launch, take)
+	s.chart.mu.Lock()
+	s.chart.unread = errors.New("the company cannot be read")
+	s.chart.mu.Unlock()
+	if status, _ := s.take(t, ana, other, job, uuid.New()); status != http.StatusServiceUnavailable {
+		t.Errorf("an undecided take answered %d, want 503", status)
+	}
+	if status, _ := s.renew(t, ana, turn, launch, take, 1); status != http.StatusServiceUnavailable {
+		t.Errorf("an undecided renewal answered %d, want 503", status)
+	}
+	if _, found := s.tenure(t, job); found {
+		t.Error("an undecided take holds the browser")
+	}
+	if c, _ := s.tenure(t, launch); c.Current == nil || c.Current.Ended() || len(s.audit.gestured()) != 1 {
+		t.Errorf("an undecided renewal left %+v and %d records, want the tenure live and its take alone",
+			c.Current, len(s.audit.gestured()))
+	}
+}
+
+// A GESTURE THE ROUTE CANNOT READ IS REFUSED BEFORE ANYTHING IS ASKED: a body
+// not declared JSON, past its bound, of another shape, naming no job or take
+// or a negative epoch; a path's run that is no UUID in its canonical
+// spelling; a release naming its tenure other than by its three parameters,
+// each once; and a caller who leads nobody. None reads a run's record or
+// reaches the store.
+//
+// Mutations, each red: drop any one check.
+func TestAGestureTheRouteCannotReadIsRefusedBeforeAnythingIsAsked(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t, &watches{})
+	turn, launch := s.run("swe")
+	id, take := turn.String(), uuid.NewString()
+	ok := `{"launch_id":"` + launch.String() + `","take":"` + take + `"}`
+	release := "?launch_id=" + launch.String() + "&epoch=1&take=" + take
+	for _, c := range []struct {
+		name, method, turn, query string
+		body                      any
+		status                    int
+		code                      string
+	}{
+		{"a body not declared JSON", http.MethodPut, id, "", sent{"text/plain", []byte(ok)},
+			http.StatusUnsupportedMediaType, "unsupported_media_type"},
+		{"a body past its bound", http.MethodPut, id, "", sent{"application/json",
+			[]byte(ok[:len(ok)-1] + `,"pad":"` + strings.Repeat("x", 1<<10) + `"}`)},
+			http.StatusRequestEntityTooLarge, "body_too_large"},
+		{"a body of another key", http.MethodPut, id, "", sent{"application/json",
+			[]byte(ok[:len(ok)-1] + `,"seat":"swe"}`)}, http.StatusBadRequest, "invalid_body"},
+		{"a body naming no take", http.MethodPut, id, "", map[string]any{"launch_id": launch},
+			http.StatusBadRequest, "invalid_body"},
+		{"a body naming no job", http.MethodPut, id, "", map[string]any{"take": take},
+			http.StatusBadRequest, "invalid_body"},
+		{"a negative epoch", http.MethodPut, id, "", map[string]any{"launch_id": launch, "take": take,
+			"epoch": -1}, http.StatusBadRequest, "invalid_body"},
+		{"a run spelled in capitals", http.MethodPut, strings.ToUpper(id), "", sent{"application/json",
+			[]byte(ok)}, http.StatusBadRequest, "bad_params"},
+		{"a release missing its take", http.MethodDelete, id, "?launch_id=" + launch.String() + "&epoch=1", nil,
+			http.StatusBadRequest, "bad_params"},
+		{"a release naming its epoch twice", http.MethodDelete, id, release + "&epoch=1", nil,
+			http.StatusBadRequest, "bad_params"},
+		{"a release naming more", http.MethodDelete, id, release + "&seat=swe", nil, http.StatusBadRequest,
+			"bad_params"},
+		{"a release at epoch 0", http.MethodDelete, id, strings.Replace(release, "epoch=1", "epoch=0", 1), nil,
+			http.StatusBadRequest, "bad_params"},
+	} {
+		reads := s.runs.reads.Load()
+		status, _, body := s.answerAt(t, ana, c.method, c.turn, c.query, c.body)
+		if status != c.status || body["error"] != c.code || s.runs.reads.Load() != reads {
+			t.Errorf("%s: answered %d %v, read %d records; want %d %s, none read", c.name, status, body,
+				s.runs.reads.Load()-reads, c.status, c.code)
+		}
+	}
+	s.chart.lead("ana", "")
+	reads := s.runs.reads.Load()
+	if status, _ := s.take(t, ana, turn, launch, uuid.New()); status != http.StatusForbidden ||
+		s.runs.reads.Load() != reads {
+		t.Errorf("a take by a person who leads nobody answered %d and read %d records, want 403 and none",
+			status, s.runs.reads.Load()-reads)
+	}
+	if _, found := s.tenure(t, launch); found || len(s.audit.gestured()) != 0 {
+		t.Error("a gesture the route could not read reached the store or the audit")
+	}
+}

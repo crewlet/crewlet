@@ -31,6 +31,29 @@ func TestAWatchsEndsAreOneClosedSet(t *testing.T) {
 	}
 }
 
+// EVERY GESTURE OF A PERSON'S CONTROL IS SAID IN ITS RECORD'S SUMMARY, the
+// Audit row's line: a take, a release and a revocation each in words of its
+// own, naming the seat, and a phase this build does not know, a later
+// build's, as no more than that they controlled it.
+//
+// Mutations, each red: word a release as a take; drop a phase's words.
+func TestEveryGestureOfAPersonsControlIsSaid(t *testing.T) {
+	t.Parallel()
+	for phase, want := range map[ControlPhase]string{
+		ControlPhaseTaken:    "jane took control of swe's browser",
+		ControlPhaseReleased: "jane let go of swe's browser",
+		ControlPhaseRevoked:  "jane lost control of swe's browser: they may no longer control it",
+		"withdrawn":          "jane controlled swe's browser",
+	} {
+		if got := (ExecutorBrowserControlled{Phase: phase, AgentHandle: "swe"}).SummaryFor("jane"); got != want {
+			t.Errorf("a %s record reads %q, want %q", phase, got, want)
+		}
+	}
+	if len(ControlPhases()) != 3 {
+		t.Errorf("this build records %d phases, and the summary words 3", len(ControlPhases()))
+	}
+}
+
 // EVERY WAY A WATCH ENDS IS SAID IN ITS RECORD'S SUMMARY, and nothing else is:
 // the Audit log reads the summary as what became of the watch.
 //

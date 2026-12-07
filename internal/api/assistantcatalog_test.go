@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/llmapi"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/api/operator"
+	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/api/workapi"
@@ -71,6 +72,10 @@ func everySurfaceApp(t *testing.T) *api.App {
 		Delegations: delegations, Dispatcher: auth.NewDispatcher(delegations),
 		OtelReceiver: otlpReceiver(t, "http://127.0.0.1:1"),
 		Bridge:       bridgeFor(t, mcpbridge.Options{Material: keys, BaseURL: "http://x"}),
+		// A SEAT'S BROWSER'S CONTROL, mounted beside the run records it is
+		// decided on, as on a node.
+		Runtime: &fakeRuntime{state: api.RuntimeState{Posture: "serve"}, controls: anyControls()},
+		Sources: queries.Sources{Sandbox: noExecutors{}},
 	}
 	v := reflect.ValueOf(opts)
 	for i := range v.NumField() {

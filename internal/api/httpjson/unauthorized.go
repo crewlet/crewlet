@@ -27,7 +27,9 @@ import (
 // is told the right sentence without a change of its own. A function that
 // answers "" leaves the code's own sentence in place.
 var situated = map[Code]func(Detail) string{
-	CodeUnauthorized: unauthorizedMessage,
+	CodeUnauthorized:       unauthorizedMessage,
+	CodeBrowserHeld:        browserHeldMessage,
+	CodeControlUnavailable: controlUnavailableMessage,
 }
 
 // messageFor is the sentence a refusal under code is shown, given its detail:

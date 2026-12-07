@@ -90,6 +90,11 @@ const (
 	// five minutes without input, so a browser held from a forgotten tab
 	// comes back to its agent.
 	IdleLimit = 5 * time.Minute
+	// IdleWarn is how long past the box first saying it holds the browser a
+	// person's client warns them that control ends at IdleLimit: a minute
+	// before, time to act or let go. The take's answer hands it to the
+	// caller, which counts it on its own clock.
+	IdleWarn = IdleLimit - time.Minute
 	// MaxHoldWordsBytes bounds each of a hold's sentences, in UTF-8 bytes:
 	// eight times the 512 the engine's longest stays under (a stopped call's,
 	// naming the holder twice, at a seat handle's width). A hold whose three

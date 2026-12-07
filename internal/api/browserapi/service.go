@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -60,8 +61,9 @@ type Holds interface {
 	Hold(ctx context.Context, guard *auth.Guard, r *http.Request, opts stream.HoldOptions) *stream.Held
 }
 
-// Options are what the stream is served with. Every field is required but
-// Now.
+// Options are what the stream and the control are served with. Every field is
+// required but Now, and the control's four, which come together or not at
+// all.
 type Options struct {
 	// Watches judges and starts a person's stream on this node.
 	Watches Watches
@@ -81,8 +83,18 @@ type Options struct {
 	// CrossSite refuses a request that carries the session cookie and names
 	// no reader.
 	CrossSite *auth.CSRF
-	// Audit is where each watch's two records go.
+	// Audit is where each watch's two records go, and each gesture's of a
+	// person's control.
 	Audit operator.AuditPublisher
+	// Controls takes and ends a person's control of a seat's browser and
+	// opens the seat a run's record names, Runs reads that record, Views the
+	// holder's view a take reads, and Company is the running org a seat is
+	// named in. Nil Controls mounts no control route: a node whose store
+	// offers no control class takes none; the other three are then unread.
+	Controls Controls
+	Runs     Runs
+	Views    Views
+	Company  func() *org.Organization
 	// Now is the clock the pace and a watch's duration are measured on; the
 	// wall clock in UTC where nil.
 	Now func() time.Time
@@ -92,33 +104,43 @@ type Options struct {
 // stream it serves.
 type Service struct {
 	o      Options
+	seats  *seatCache
 	ending chan struct{}
 	end    sync.Once
 }
 
 // errOptions is a surface built without what it is served with.
 var errOptions = errors.New("browserapi: Watches, Decide, Recheck, Holds, Credentials, Guard, CrossSite " +
-	"and Audit are all required")
+	"and Audit are all required, and Runs, Views and Company with Controls")
 
 // New builds the stream's surface.
 func New(o Options) (*Service, error) {
 	if o.Watches == nil || o.Decide == nil || o.Recheck == nil || o.Holds == nil || o.Credentials == nil ||
-		o.Guard == nil || o.CrossSite == nil || o.Audit == nil {
+		o.Guard == nil || o.CrossSite == nil || o.Audit == nil ||
+		o.Controls != nil && (o.Runs == nil || o.Views == nil || o.Company == nil) {
 		return nil, errOptions
 	}
 	if o.Now == nil {
 		o.Now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Service{o: o, ending: make(chan struct{})}, nil
+	return &Service{o: o, seats: newSeatCache(), ending: make(chan struct{})}, nil
 }
 
-// Routes mounts the stream on the watch verb, the caller admitted on their own
-// record: the router refuses an agent seat and the assistant before the
+// Routes mounts the stream on the watch verb and, given Controls, the control
+// on its own, the caller admitted on their own record: the router refuses an
+// agent seat and the assistant, and the control's a token, before the
 // handler, which decides the verb again on the run's seat.
 func (s *Service) Routes(mux authz.Mux) error {
-	return authz.NewRouter(mux, s.o.Guard).Handle(framesRoute,
-		authz.Policy{Action: authz.ActionBrowserWatch, Object: authz.CallersOwnRecord},
+	router := authz.NewRouter(mux, s.o.Guard)
+	err := router.Handle(framesRoute, authz.Policy{Action: authz.ActionBrowserWatch, Object: authz.CallersOwnRecord},
 		http.HandlerFunc(s.serveFrames))
+	if err != nil || s.o.Controls == nil {
+		return err
+	}
+	if err := router.Handle(controlRoute, controlPolicy, http.HandlerFunc(s.serveControl)); err != nil {
+		return err
+	}
+	return router.Handle(releaseRoute, controlPolicy, http.HandlerFunc(s.serveRelease))
 }
 
 // End ends every stream this surface serves, and every one begun after it,

@@ -97,7 +97,7 @@ func catalogue() []events.Payload {
 		// assistant.go
 		AssistantTurnCompleted{},
 		// browser.go
-		ExecutorBrowserWatched{}, AgentTurnBrowserHeld{},
+		ExecutorBrowserWatched{}, ExecutorBrowserControlled{}, AgentTurnBrowserHeld{},
 		// seat.go
 		SeatPaused{}, SeatResumed{}, AgentTurnStopped{}, AgentTurnSteered{}, AgentTurnJoined{},
 		// seataccess.go
@@ -193,6 +193,7 @@ var wireTypes = []string{
 	"executor_asked",
 	"executor_answered",
 	"executor_browser_watched",
+	"executor_browser_controlled",
 	"executor_collected",
 	"executor_finished",
 	"executor_failed",
@@ -472,6 +473,7 @@ var wireTags = map[string][]string{
 	"executor_answer_given":         {"agent_handle", "agent_id", "answer", "answered_by", "answered_by_kind", "approval", "choice", "delegated_rule", "fold_in", "launch_id", "operator_id", "turn_id"},
 	"executor_wait_over":            {"agent_handle", "agent_id", "launch_id", "turn_id"},
 	"executor_browser_watched":      {"actor", "actor_kind", "agent_handle", "agent_id", "duration_ms", "ended_by", "launch_id", "operator_id", "phase", "run_turn_id", "session"},
+	"executor_browser_controlled":   {"actor", "actor_kind", "agent_handle", "agent_id", "epoch", "launch_id", "operator_id", "phase", "run_turn_id"},
 	"executor_answered":             {"agent_handle", "agent_id", "answer", "answer_bytes", "answer_max_bytes", "answered_by", "answered_by_kind", "asked_at", "audience_handles", "choice", "decision", "delegated_rule", "launch_id", "operator_id", "outcome", "question", "question_context", "role", "turn_id", "via", "work_item", "work_key"},
 	"phase.tool_skill_blocked":      {"agent_id", "iteration", "phase", "role", "skill_keys", "tool_name", "turn_id", "work_key"},
 	"prompt.size":                   {"agent_id", "approximate_tokens", "iteration", "phase", "role", "system_bytes", "tool_bytes", "tool_count", "turn_id", "user_bytes", "work_key"},

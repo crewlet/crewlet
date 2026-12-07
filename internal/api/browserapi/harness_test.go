@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tokens"
@@ -172,10 +173,12 @@ func token(p iam.Principal) iam.Principal {
 }
 
 // chart is a company where ana leads swe and bo leads ops, until a case
-// publishes another (lead).
+// publishes another (lead); while unread is set, it answers whether a person
+// leads a seat with that error, as a chart that could not be read.
 type chart struct {
-	mu    sync.Mutex
-	leads map[string]string
+	mu     sync.Mutex
+	leads  map[string]string
+	unread error
 }
 
 func newChart() *chart { return &chart{leads: map[string]string{"ana": "swe", "bo": "ops"}} }
@@ -190,7 +193,7 @@ func (c *chart) lead(actor, subject string) {
 func (c *chart) Leads(_ context.Context, actor, subject string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.leads[actor] == subject, nil
+	return c.leads[actor] == subject, c.unread
 }
 func (*chart) LeadsProject(context.Context, string, string) (bool, error)   { return false, nil }
 func (*chart) LeadsUnit(context.Context, string, string) (bool, error)      { return false, nil }
@@ -242,13 +245,15 @@ func (r *runs) BridgeLog(context.Context, sandbox.PendingRun) (sandbox.BridgeLog
 	return sandbox.BridgeLog{}, nil
 }
 
-// audit keeps every record published, refusing each while refuse is set; a
-// publish made while it is held waits for its release ([audit.hold]).
+// audit keeps every record published, each watch's and each gesture's of a
+// person's control apart, refusing each while refuse is set; a publish made
+// while it is held waits for its release ([audit.hold]).
 type audit struct {
-	mu      sync.Mutex
-	refuse  error
-	held    chan struct{}
-	records []*types.ExecutorBrowserWatched
+	mu       sync.Mutex
+	refuse   error
+	held     chan struct{}
+	records  []*types.ExecutorBrowserWatched
+	gestures []*events.Event
 }
 
 func (a *audit) Publish(_ context.Context, _ string, ev *events.Event) error {
@@ -262,6 +267,10 @@ func (a *audit) Publish(_ context.Context, _ string, ev *events.Event) error {
 	defer a.mu.Unlock()
 	if a.refuse != nil {
 		return a.refuse
+	}
+	if _, ok := ev.Data.(*types.ExecutorBrowserControlled); ok {
+		a.gestures = append(a.gestures, ev)
+		return nil
 	}
 	a.records = append(a.records, ev.Data.(*types.ExecutorBrowserWatched))
 	return nil
@@ -406,6 +415,8 @@ type surface struct {
 	runs     *runs
 	audit    *audit
 	watches  browserapi.Watches
+	controls *controls
+	views    *views
 }
 
 // newRuns are the fleet's records of runs.
@@ -449,11 +460,12 @@ func newSurfaceOver(t *testing.T, w browserapi.Watches, r *runs) *surface {
 	}
 	t.Cleanup(held.Stop)
 	s := &surface{mux: http.NewServeMux(), guard: guard, held: held, sessions: sessions, chart: company, runs: r,
-		audit: &audit{}, watches: w}
+		audit: &audit{}, watches: w, controls: newControls(), views: &views{by: map[uuid.UUID]screen.Status{}}}
 	sources := queries.Sources{Sandbox: s.runs, Chart: company}
 	s.svc, err = browserapi.New(browserapi.Options{Watches: w, Decide: sources.MayWatchBrowser,
 		Recheck: sources.WatchDecision, Holds: held, Credentials: guard,
-		Guard: authz.ContextGuard(company), CrossSite: auth.NewCSRF(&b), Audit: s.audit})
+		Guard: authz.ContextGuard(company), CrossSite: auth.NewCSRF(&b), Audit: s.audit,
+		Controls: s.controls, Runs: s.runs, Views: s.views, Company: func() *org.Organization { return nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
