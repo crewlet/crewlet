@@ -1284,11 +1284,14 @@ export function Plan({
    * of the person's took it or the plan moved under it, and the plan is read
    * again to say so; taken by a card no longer drawn, it is handed back
    * unstarted. The claim's answer is not drawn: it says only what this view
-   * did, and the act's own run is drawn as it goes. The act begins with the
-   * claim, which takes its place in the send order.
+   * did, and the act's own run is drawn as it goes, so a first run it claims
+   * is taken as a press's is ([takeRun]), never turned back to its check by
+   * a gap running out meanwhile. The act begins with the claim, which takes
+   * its place in the send order.
    */
   async function leased(step: AssistantPlanStep, act: OneShot) {
     const began = send();
+    if (isFirstRun(act)) takeRun(plan.plan_id, step.id, began);
     if (await claimed(step, act, began)) runAct(step, act, began);
   }
 
@@ -1299,10 +1302,10 @@ export function Plan({
   async function claimed(step: AssistantPlanStep, act: OneShot, began: number): Promise<boolean> {
     // THE CHECK BEFORE A RUN TAKES NO CLAIM (planLease.ts): the run it lets start does.
     if (!isLeased(act)) return alive.current;
-    // A RUN A PRESS HERE TOOK is the plan's to say once a read sent after
-    // that press's claim came back, answered or refused, is drawn; a claim
-    // handed back for a card no longer drawn leaves the press holding none.
-    // Only the press begun at `began` holds it ([tookRun]).
+    // A RUN THIS VIEW TOOK, at a press or by itself, is the plan's to say
+    // once a read sent after its claim came back, answered or refused, is
+    // drawn; a claim handed back for a card no longer drawn leaves it holding
+    // none. Only the take begun at `began` holds it ([tookRun]).
     const back = (held: boolean) => {
       if (isFirstRun(act)) tookRun(plan.plan_id, step.id, began, held ? send() : null);
     };
@@ -1574,8 +1577,8 @@ export function Plan({
       saved: savedHere(plan.plan_id, s.id),
       watchedOut: watchedOut(plan.plan_id, watchKey(s), Date.now()),
       // A CHECK ALREADY LET ITS RUN START where the plan holds the run's claim,
-      // whichever view's check it was, or a press here asked for that run
-      // and no read since its claim says where it stands ([takeRun]).
+      // whichever view's check it was, or this view took that run, at a press
+      // or by itself, and no read since its claim says where it stands ([takeRun]).
       checkedNow:
         checkedWithinGap(s, Date.now()) ||
         checkedHere(plan.plan_id, s.id) ||

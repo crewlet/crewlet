@@ -2991,6 +2991,41 @@ test.each(["an earlier press's", "the runner's own", "a closed card's"] as const
   },
 );
 
+// A RUN THE RUNNER CLAIMS ON ANOTHER VIEW'S CHECK STAYS ITS STEP'S ACT: a
+// check another tab made inside the engine's gap starts the run here at
+// once, and that gap running out while the app's question is out never
+// turns the step back to its check. Declined past the gap, the step says why
+// with Try again and checks nothing, both before a read draws the run's
+// claim and after. Mutation: claim the run without taking it, and the
+// question's words go, Continue is offered and a check runs.
+test("a run the runner claimed inside another view's check gap outlasts that gap", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const engine = claimingEngine();
+  engine.change((s) => ({
+    ...s,
+    state: "failed",
+    check: { outcome: "missing", said: "", at: new Date(Date.now() - 2_000).toISOString() },
+  }));
+  const desk = declinableDesktop(false);
+  try {
+    drawOpen(engine.now(), true);
+    await wait(700);
+    expect(desk.pending).toHaveLength(1);
+    await wait(12_000);
+    act(() => desk.pending.shift()!());
+    await wait(700);
+    const said = { checks: 0, words: true, tryAgain: true, cont: false };
+    expect(engine.says()).toEqual(said);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(30_000);
+    expect(engine.says()).toEqual(said);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 // A PRESS WHOSE CLAIM IS REFUSED STILL HOLDS THE RUN IT TOOK until a read
 // after that refusal is drawn: Try again on a step held for the press, past
 // the check's gap, whose claim another tab's claim beats, says the step was

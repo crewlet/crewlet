@@ -37,14 +37,15 @@
  *
  * CHECKED BEFORE ITS RUN: a vendor step its own check reads is checked first,
  * unless a check read it within [ASSISTANT_PLAN_CHECK_GAP_MS] or let its run
- * start already (the run's claim is on the plan, whichever view took it, or a
- * press here asked for that run, [takeRun]), so a step done since (by hand,
- * or by an earlier run) asks the person nothing, and one on its way at the
- * vendor is watched; the engine checks it again before it binds a run. The
- * check and the run it lets start are one press's action: the check keeps
- * the press's ask for the run, which starts as any act does, held by every
- * gate the runner holds an act to, until a plan drawn since holds no check of
- * the step: a reopen cleared it, and the step is checked again ([sawDrawn]).
+ * start already (the run's claim is on the plan, whichever view took it, or
+ * this view claims that run, at a press or by itself, [takeRun]), so a step
+ * done since (by hand, or by an earlier run) asks the person nothing, and one
+ * on its way at the vendor is watched; the engine checks it again before it
+ * binds a run. The check and the run it lets start are one press's action:
+ * the check keeps the press's ask for the run, which starts as any act does,
+ * held by every gate the runner holds an act to, until a plan drawn since
+ * holds no check of the step: a reopen cleared it, and the step is checked
+ * again ([sawDrawn]).
  *
  * EVERY WATCH HAS AN EXIT: a step whose finished browser run a check since
  * reads missing is run once more by itself, then asked about, and run once
@@ -202,8 +203,8 @@ export interface StepFacts {
    * ([checkedWithinGap]), this view's check before its run left it to do
    * since a press asked for it and no reopen cleared it since
    * ([checkedHere]), the plan holds its run's claim, which a check let start
-   * in whichever view took it, or a press here asked for that run, until a
-   * read sent after its claim is drawn ([takingRun]).
+   * in whichever view took it, or this view took that run, at a press or by
+   * itself, until a read sent after its claim is drawn ([takingRun]).
    */
   checkedNow: boolean;
 }
@@ -509,9 +510,9 @@ interface Runs {
   /** The newest plan drawn: its version, and the steps it holds a check of ([sawDrawn]). */
   drawn: { version: number; checks: ReadonlySet<string> };
   /**
-   * The steps whose first run a press here took, by step: where in the send
-   * order that press began, and where its claim came back, Infinity while it
-   * is out ([takeRun]).
+   * The steps whose first run this view took, at a press or by itself, by
+   * step: where in the send order the take began, and where its claim came
+   * back, Infinity while it is out ([takeRun]).
    */
   taking: Map<string, { began: number; until: number }>;
   /** Each step's press count as this view last saw it, null before the plan was first seen. */
@@ -826,12 +827,13 @@ export function checkedHere(plan: string, step: string): boolean {
 }
 
 /**
- * The engine took a press here on `step`'s first run, begun at `began` in the
- * send order ([nextSend]): the press clears the run's claim and this view's
- * check of it ([arm]), and the claim the press takes next is not drawn, so
- * the run stays the step's act ([StepFacts]'s `checkedNow`) until a read sent
- * after that claim came back is drawn ([tookRun], [sawDrawn]), which then
- * says where the step stands. A later press's takes the place of an earlier.
+ * This view takes `step`'s first run, begun at `began` in the send order
+ * ([nextSend]): the runner's own claim of it, or a press here the engine
+ * took, which clears the run's claim and this view's check of it ([arm]).
+ * The claim taken next is not drawn, so the run stays the step's act
+ * ([StepFacts]'s `checkedNow`), whatever age its check has meanwhile, until a
+ * read sent after that claim came back is drawn ([tookRun], [sawDrawn]),
+ * which then says where the step stands. A later take replaces an earlier.
  */
 export function takeRun(plan: string, step: string, began: number): void {
   runsOf(plan).taking.set(step, { began, until: Infinity });
@@ -839,11 +841,11 @@ export function takeRun(plan: string, step: string, began: number): void {
 }
 
 /**
- * The claim of the press begun at `began` that took `step`'s run ([takeRun])
- * came back, answered or refused, at `at` in the send order; null forgets the
- * run it took, which no claim of the press holds: none was made, or one was
- * handed back for a card no longer drawn. Any other claim of the run, an
- * earlier press's or the runner's own, leaves alone what the press took.
+ * The claim of the take begun at `began` of `step`'s run ([takeRun]) came
+ * back, answered or refused, at `at` in the send order; null forgets the run
+ * it took, which no claim of it holds: none was made, or one was handed back
+ * for a card no longer drawn. Any other claim of the run, an earlier take's,
+ * leaves alone what a later one took.
  */
 export function tookRun(plan: string, step: string, began: number, at: number | null): void {
   const r = plans.get(plan);
@@ -853,14 +855,14 @@ export function tookRun(plan: string, step: string, began: number, at: number | 
   changed();
 }
 
-/** Whether a press here took `step`'s first run and no read drawn since says where it stands ([takeRun]). */
+/** Whether this view took `step`'s first run and no read drawn since says where it stands ([takeRun]). */
 export function takingRun(plan: string, step: string): boolean {
   return plans.get(plan)?.taking.has(step) ?? false;
 }
 
 /**
  * `card`, the plan as answered to a request sent `at` ([nextSend]), is drawn:
- * a run a press here took whose claim came back before that request is the
+ * a run this view took whose claim came back before that request is the
  * plan's to say ([takeRun]), and a check before a step's run lets no run
  * start once the newest version drawn in any card of the plan, later than
  * the answer the check was read off, holds no check of the step, which a
