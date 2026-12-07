@@ -98,6 +98,32 @@ const (
 	MaxHoldWordsBytes = 4 << 10
 )
 
+// The bounds of a hold's report (the package doc's "A person's hold on the
+// wire"), which config.json renders for the box, so it fits its report where
+// the hub reads it.
+const (
+	// MaxOutcomeBytes bounds an outcome's body, a hold's report: a state's
+	// bound, the most of one box post the hub reads whole. A report at every
+	// bound below, each title at four bytes a character, takes about 53 KB,
+	// so it fits with a fifth to spare; the box fits its report to it all the
+	// same, tabs left out first, should a bound below ever grow past it.
+	MaxOutcomeBytes = 64 << 10
+	// MaxReportOrigins bounds the origins a report names, the first: room for
+	// the sites a person goes to by hand, one at a time, so a report that
+	// reaches it is of a page redirecting through many, the rest noise; at
+	// every bound the report still fits MaxOutcomeBytes.
+	MaxReportOrigins = 64
+	// MaxOriginBytes bounds one origin: the longest a page commits to by name,
+	// https, a host at DNS's 253 bytes and the root's dot, and a five-digit
+	// port; the box says a longer one, which no DNS name resolves to, by its
+	// scheme alone.
+	MaxOriginBytes = len("https://") + 254 + len(":65535")
+	// MaxReportTabs bounds the tabs a report names each way, opened and
+	// closed, the rest counted: more than a person opens in a hold, and the
+	// most of each the model is told of, so it reads lines, not a list.
+	MaxReportTabs = 16
+)
+
 // The bounds of the dialogs a box's state names (the package doc's "The box's
 // screen on the wire"). A prompt's default is bounded as a title is
 // ([MaxTitleChars]).
@@ -135,12 +161,13 @@ const (
 	WhyState      Why = "state"
 	WhyCheckin    Why = "checkin"
 	WhyQuery      Why = "query"
+	WhyReport     Why = "report"
 )
 
 // Valid reports whether w is a reason the wire refuses with.
 func (w Why) Valid() bool {
 	switch w {
-	case WhyNotJPEG, WhyDimensions, WhyMetadata, WhyState, WhyCheckin, WhyQuery:
+	case WhyNotJPEG, WhyDimensions, WhyMetadata, WhyState, WhyCheckin, WhyQuery, WhyReport:
 		return true
 	}
 	return false
@@ -596,20 +623,39 @@ func SupervisorPresences() []SupervisorPresence {
 // Valid reports whether p says whether a supervisor answers.
 func (p SupervisorPresence) Valid() bool { return slices.Contains(SupervisorPresences(), p) }
 
+// Play is a part of a person's control a box's helper plays, which its
+// check-in names: hold, a supervisor keeping the model off the browser while
+// a person holds it.
+type Play string
+
+// PlayHold is a box that holds the model off while a person holds its browser.
+const PlayHold Play = "hold"
+
+// Plays is every part this build reads a box naming.
+func Plays() []Play { return []Play{PlayHold} }
+
+// Valid reports whether p is a part this build reads.
+func (p Play) Valid() bool { return slices.Contains(Plays(), p) }
+
 // Checkin is whether a job's model connection holds its box's browser, and
 // since when by the box's clock, as the relay reports it; Supervisor says
-// whether the supervisor that would know answers the relay at all.
+// whether the supervisor that would know answers the relay at all, and Plays
+// what of a person's control its helper plays, as that supervisor says, none
+// on the relay's own check-in.
 type Checkin struct {
 	V          int                `json:"v"`
 	Job        string             `json:"job"`
 	Connected  bool               `json:"connected"`
 	SinceMS    int64              `json:"since_ms"`
 	Supervisor SupervisorPresence `json:"supervisor"`
+	Plays      []Play             `json:"plays"`
 }
 
 // ParseCheckin reads a check-in for job, the hub's launch, refusing it whole,
 // why checkin, past MaxCheckinBytes, of another job, or saying neither that
-// a supervisor answers nor that none does.
+// a supervisor answers nor that none does. Its plays are read as this build
+// knows them, each once: a part a later build plays is dropped, as a report's
+// key this build does not declare is, and the rest kept.
 func ParseCheckin(body []byte, job string) (Checkin, error) {
 	if len(body) > MaxCheckinBytes {
 		return Checkin{}, refuse(WhyCheckin, "the check-in is %d bytes, past %d", len(body), MaxCheckinBytes)
@@ -628,6 +674,13 @@ func ParseCheckin(body []byte, job string) (Checkin, error) {
 	case !c.Supervisor.Valid():
 		return Checkin{}, refuse(WhyCheckin, "supervisor is neither %s nor %s", SupervisorAnswering, SupervisorAbsent)
 	}
+	var known []Play
+	for _, p := range c.Plays {
+		if p.Valid() && !slices.Contains(known, p) {
+			known = append(known, p)
+		}
+	}
+	c.Plays = known
 	return c, nil
 }
 
@@ -737,6 +790,125 @@ const (
 	// ClosingWords are both, in that order.
 	ClosingWords = SnapshotWords + " " + NotRunWords
 )
+
+// The words a box tells the model the tabs in that were opened and closed
+// while the holds it tells of lived, after the ends' own: a line of
+// TabsWords, then a line a tab, OpenedWords or ClosedWords and the tab's
+// title and origin in a page's fence, and MoreWords counting the rest, its one
+// %d the count. The engine's, as the closing words are.
+const (
+	TabsWords   = "Tabs opened or closed while a person had your browser:"
+	OpenedWords = "Opened"
+	ClosedWords = "Closed"
+	MoreWords   = "And %d more tabs."
+)
+
+// OutcomeKind is what an outcome a box posts reports.
+type OutcomeKind string
+
+// OutcomeHoldReport is a hold's report ([HoldReport]).
+const OutcomeHoldReport OutcomeKind = "hold_report"
+
+// Valid reports whether k is an outcome this build reads.
+func (k OutcomeKind) Valid() bool { return k == OutcomeHoldReport }
+
+// HoldReport is a box's report of one hold of a person's, posted once as the
+// hold ends: the epoch it held under, and its own ID, which the box draws as
+// it makes it, so a post repeated after its answer was lost is taken once and
+// an epoch's hold placed again after it lapsed is a second report; where the
+// person took the browser, the origins any tab's main frame committed to and
+// the tabs opened and closed, each list at most [MaxReportTabs], More counting
+// those left out; how many calls of the model it refused, and whether it cut
+// one off at [ArmLimit]; and Hubs, how many hubs' answers stated it, which the
+// relay adds. A report, the box's word: keys it does not declare are ignored.
+type HoldReport struct {
+	V            int           `json:"v"`
+	T            OutcomeKind   `json:"t"`
+	Epoch        int64         `json:"epoch"`
+	ID           string        `json:"id"`
+	Origins      []string      `json:"origins" untrusted:"name"`
+	TabsOpened   []ReportedTab `json:"tabs_opened"`
+	TabsClosed   []ReportedTab `json:"tabs_closed"`
+	More         int64         `json:"more"`
+	ModelRefused int64         `json:"model_refused"`
+	Cut          bool          `json:"cut"`
+	Hubs         int64         `json:"hubs"`
+}
+
+// ReportedTab is a tab a hold's report names: its id, and its title and
+// origin, an opened tab's as the hold ended and a closed one's as it closed.
+type ReportedTab struct {
+	ID     string `json:"id"`
+	Title  string `json:"title" untrusted:"name"`
+	Origin string `json:"origin" untrusted:"name"`
+}
+
+// ParseHoldReport reads an outcome's body as a hold's report, refusing it
+// whole, why report, past any bound: MaxOutcomeBytes; t a hold's report; an
+// epoch of at least 1 and an id of 16 lower-case hex digits; at most
+// MaxReportOrigins origins and MaxReportTabs tabs each way, each origin at
+// most MaxOriginBytes and carrying no user name or password, each tab's id a
+// tab's, its title within MaxTitleChars and its origin an origin's bound; and
+// counts of zero or more. Never trimmed: the box fits its report to these
+// before it sends it.
+func ParseHoldReport(body []byte) (HoldReport, error) {
+	if len(body) > MaxOutcomeBytes {
+		return HoldReport{}, refuse(WhyReport, "the report is %d bytes, past %d", len(body), MaxOutcomeBytes)
+	}
+	var r HoldReport
+	if err := json.Unmarshal(body, &r); err != nil {
+		return HoldReport{}, refuse(WhyReport, "the report is no JSON object of its fields")
+	}
+	switch {
+	case r.V < 1 || r.V > WireVersion:
+		return HoldReport{}, refuse(WhyReport, "v is %d, and this build reads %d", r.V, WireVersion)
+	case r.T != OutcomeHoldReport:
+		return HoldReport{}, refuse(WhyReport, "t is %q, and this build reads %s alone", r.T, OutcomeHoldReport)
+	case r.Epoch < 1:
+		return HoldReport{}, refuse(WhyReport, "epoch is %d, below 1", r.Epoch)
+	case !lowerHex(r.ID, 16):
+		return HoldReport{}, refuse(WhyReport, "id is not 16 lower-case hex digits")
+	case len(r.Origins) > MaxReportOrigins:
+		return HoldReport{}, refuse(WhyReport, "the report names %d origins, past %d", len(r.Origins),
+			MaxReportOrigins)
+	case len(r.TabsOpened) > MaxReportTabs || len(r.TabsClosed) > MaxReportTabs:
+		return HoldReport{}, refuse(WhyReport, "the report names %d tabs opened and %d closed, past %d each",
+			len(r.TabsOpened), len(r.TabsClosed), MaxReportTabs)
+	case r.More < 0 || r.ModelRefused < 0 || r.Hubs < 0:
+		return HoldReport{}, refuse(WhyReport, "more, model_refused and hubs are %d, %d and %d, one below 0",
+			r.More, r.ModelRefused, r.Hubs)
+	}
+	for i, origin := range r.Origins {
+		if why := originRule(origin); why != "" {
+			return HoldReport{}, refuse(WhyReport, "origin %d %s", i, why)
+		}
+	}
+	for i, tab := range slices.Concat(r.TabsOpened, r.TabsClosed) {
+		switch why := originRule(tab.Origin); {
+		case !numbered(tab.ID, 't'):
+			return HoldReport{}, refuse(WhyReport, "tab %d's id is not t and 1 to 9 digits", i)
+		case titleChars(tab.Title) > MaxTitleChars:
+			return HoldReport{}, refuse(WhyReport, "tab %d's title is %d characters, past %d", i,
+				titleChars(tab.Title), MaxTitleChars)
+		case why != "":
+			return HoldReport{}, refuse(WhyReport, "tab %d's origin %s", i, why)
+		}
+	}
+	return r, nil
+}
+
+// originRule is the bound a report's origin breaks, as the words that follow
+// naming it, or "" for one within them: at most MaxOriginBytes, and no user
+// name or password, which a state's address never carries either.
+func originRule(origin string) string {
+	switch {
+	case len(origin) > MaxOriginBytes:
+		return fmt.Sprintf("is %d bytes, past %d", len(origin), MaxOriginBytes)
+	case carriesUser(origin):
+		return "carries a user name or password"
+	}
+	return ""
+}
 
 // Hold is a person's hold on a box's browser, as each poll's answer restates
 // it: the job, the epoch of their control, how long past this answer the box

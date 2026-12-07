@@ -14,9 +14,10 @@ const (
 	// sends, as a bucket, so frames bunched in transit are all taken.
 	frameRate  = 20
 	frameBurst = 4
-	// reportBurst is a job's states' burst, and its check-ins', each at
-	// browser.ReportRate: a relay meeting a hub lacking both restates them
-	// and retries each.
+	// reportBurst is a job's states' burst, its check-ins' and its
+	// outcomes', each at browser.ReportRate: a relay meeting a hub lacking
+	// both restates them and retries each, and a box reports each hold once,
+	// its relay retrying the post through a 503.
 	reportBurst = 4
 	// nodeRate and nodeBurst are a node's, each verb's: ten times a job's
 	// frames, which the browser jobs one node's memory holds never reach.
@@ -34,7 +35,7 @@ const nodeScope = "node"
 // limits"). Built once a node ([NewLimits]) and handed to every hub there, so
 // the node's buckets are one.
 type Limits struct {
-	Frames, States, Checkins *costlimit.Limiter
+	Frames, States, Checkins, Outcomes *costlimit.Limiter
 }
 
 // NewLimits builds a node's limits on a clock (nil is the wall clock).
@@ -46,12 +47,15 @@ func NewLimits(now func() time.Time) Limits {
 			ScopeRate: nodeRate, ScopeBurst: nodeBurst}, now),
 		States:   costlimit.New(report, now),
 		Checkins: costlimit.New(report, now),
+		Outcomes: costlimit.New(report, now),
 	}
 }
 
 // complete reports whether every limiter is set: a hub with one missing
 // would take that verb without a bound.
-func (l Limits) complete() bool { return l.Frames != nil && l.States != nil && l.Checkins != nil }
+func (l Limits) complete() bool {
+	return l.Frames != nil && l.States != nil && l.Checkins != nil && l.Outcomes != nil
+}
 
 // charge pays for one post of launch's on limiter, before anything of the
 // post is read, its body included ([Hub.admit]), so a box posting in a loop

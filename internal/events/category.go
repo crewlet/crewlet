@@ -295,13 +295,15 @@ var categories = map[string]placement{
 	// history: a turn that began and never finished is a start with no
 	// completion, and a reader can only see that if both are rows. A
 	// person's note to a running turn is AUTHENTICATED-rated: whoever sent
-	// it holds a credential, and how many they send is theirs to decide.
+	// it holds a credential, and how many they send is theirs to decide; so
+	// is a person's hold of a turn's browser, each one a take of theirs.
 	"budget_exhausted":         {"system", RateEngine},
 	"llm_unavailable":          {"system", RateEngine},
 	"agent_turn_started":       {"system", RateEngine},
 	"agent_turn_completed":     {"system", RateEngine},
 	"agent_turn_stopped":       {"system", RateEngine},
 	"agent_turn_steered":       {"system", RateAuthenticated},
+	"agent_turn_browser_held":  {"system", RateAuthenticated},
 	"agent_turn_joined":        {"system", RateEngine},
 	"agent_phase_started":      {"system", RateEngine},
 	"agent_phase_completed":    {"system", RateEngine},

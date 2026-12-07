@@ -208,6 +208,18 @@
 // ended, in the engine's words for the model, which [ClosingWords] close once
 // after every end the model is told of.
 //
+// A box's check-in names what its helper plays of a person's control
+// ([Play]): hold, where its supervisor keeps the model off the browser while
+// a person holds it; a part a later build plays is dropped, the rest kept. As
+// a hold ends, the box reports it once through the bridge's outcome verb
+// ([HoldReport]), under an id of its own, so a repeated post is one report:
+// the origins its tabs committed to and the tabs opened and closed, how many
+// calls of the model it refused and whether it cut one off, and how many hubs
+// stated it, which the relay adds. It is the box's word, refused whole past
+// any bound ([MaxOutcomeBytes] and its fellows) and never trimmed, so the box
+// leaves tabs out to fit it, counting them; and the model is told those tabs
+// with the ends, in [TabsWords] and its fellows.
+//
 // # DevTools only through the artifact render's client
 //
 // DevTools is full control of a browser — its pages' script, storage and

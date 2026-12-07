@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/holderask"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -605,6 +606,40 @@ func TestTheQueryCarriesNoWordOfThePage(t *testing.T) {
 			"0123456789abcdef", `"rev"`, `"dialogs"`, "SECRET-IN-DIALOG", "SECRET-IN-DEFAULT", `"file_chooser"`} {
 			if strings.Contains(string(raw), word) {
 				t.Errorf("the answer carries %s of the page: %s", word, raw)
+			}
+		}
+	})
+}
+
+// A READ CARRIES THE HOLDER'S CONTROL ACROSS THE FLEET: a holder's view of a
+// person's control crosses the signed view reply whole, so the node asking
+// tells each reader its phase, epoch, the holder's seat handle and since
+// when, marked you for the person holding it alone, which the holder's id,
+// crossing between nodes and told no reader, is what lets it; and whether the
+// holder serves control. One ask's answer is every reader's here, so only the
+// id it carries can mark each.
+//
+// Mutations, each red: leave the control out of the view between nodes;
+// leave its owner out.
+func TestAReadCarriesTheHoldersControlAcrossTheFleet(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		jane, ben := uuid.New(), uuid.New()
+		since := time.Date(2026, 12, 5, 14, 5, 0, 0, time.UTC)
+		serveHolder(t, broker, viewOwner, says(answerReady, &View{Outcome: OutcomeReady,
+			Running: browser.RunStateRunning, Watchers: []Watcher{}, ControlServed: true,
+			Control: &control.View{Phase: control.PhaseHeld, Epoch: 3, Owner: jane, Holder: "jane-founder",
+				Since: since}}))
+		r := newReader(t, broker, &seatLease{owner: viewOwner})
+		for _, viewer := range []uuid.UUID{jane, ben} {
+			st, err := r.View(t.Context(), ViewQuery{Run: runOf(sandbox.StatusRunning, readyBrowser(158)),
+				Found: true, TurnID: "turn-1", LaunchID: uuid.MustParse(job), Viewer: viewer})
+			want := StatusControl{Phase: control.PhaseHeld, Epoch: 3, Holder: "jane-founder", You: viewer == jane,
+				Since: &since}
+			if err != nil || st.Control == nil || !reflect.DeepEqual(*st.Control, want) || !st.ControlServed {
+				t.Errorf("a read for %s across the fleet showed %+v (served %v, %v), want %+v", viewer, st.Control,
+					st.ControlServed, err, want)
 			}
 		}
 	})

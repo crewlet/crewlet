@@ -362,7 +362,7 @@ func TestAJobsControlOpenedForARefusedHubIsClosed(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		leases := &readCounted{Backend: coordmemory.New()}
-		controls, err := control.NewControls(t.Context(), leases)
+		controls, err := control.NewControls(t.Context(), leases, untracedHolds{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -383,6 +383,12 @@ func TestAJobsControlOpenedForARefusedHubIsClosed(t *testing.T) {
 		}
 	})
 }
+
+// untracedHolds is a node's hold book that keeps nothing, for a case that
+// traces no hold.
+type untracedHolds struct{}
+
+func (untracedHolds) Published(context.Context, control.Held) error { return nil }
 
 // readCounted is a coordination store whose reads of a browser's control are
 // counted.
@@ -450,7 +456,8 @@ func TestEveryJobsScreenOnANodeSharesItsLimits(t *testing.T) {
 	e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
 		BaseURL: "https://engine.example.com"}),
 		screenLimits: screen.Limits{Frames: costlimit.New(one, nil), States: costlimit.New(one, nil),
-			Checkins: costlimit.New(one, nil)}, screenPublisher: screenPublisherOn(t, memory.New())}
+			Checkins: costlimit.New(one, nil), Outcomes: costlimit.New(one, nil)},
+		screenPublisher: screenPublisherOn(t, memory.New())}
 	_ = e.bridge.Handler()
 	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
 	var answers []error

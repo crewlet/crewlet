@@ -238,12 +238,41 @@ func (l *logged) count(event string) int {
 // controlsOn is a node's controls over s, its watch begun, closed as t ends.
 func controlsOn(t *testing.T, s Class) *Controls {
 	t.Helper()
-	c, err := NewControls(t.Context(), s)
+	c, _ := controlsBooked(t, s)
+	return c
+}
+
+// controlsBooked is controlsOn with the book it traces each hold in.
+func controlsBooked(t *testing.T, s Class) (*Controls, *book) {
+	t.Helper()
+	b := &book{}
+	c, err := NewControls(t.Context(), s, b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close(context.WithoutCancel(t.Context())) })
-	return c
+	return c, b
+}
+
+// book is a node's hold book as a case reads it: every hold traced, in the
+// order its controls published them.
+type book struct {
+	mu   sync.Mutex
+	held []Held
+}
+
+func (b *book) Published(_ context.Context, h Held) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.held = append(b.held, h)
+	return nil
+}
+
+// traced is every hold the book was handed so far.
+func (b *book) traced() []Held {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.held)
 }
 
 // opened is a job's control with its hub's wakes counted.

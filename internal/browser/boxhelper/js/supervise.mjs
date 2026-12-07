@@ -57,11 +57,11 @@ export async function run(file, attachments = []) {
 //
 // Each of attachments is {attach(supervisor)}, which answers, once what it
 // serves can be found and with nothing awaited of the browser, the hooks it
-// is told by, each optional: onLaunched(context), each browser the supervisor
-// serves, the first at once; onState(state); onModel(job), the model
-// connection's, undefined once it closes; onTabs(job, action, answer),
-// onFlight(job, n) and gate(job), each tab move, count of calls in flight and
-// call (serve.mjs); and close(), first on a stop, waited for by nothing.
+// is told by, each optional: onLaunched(context), each browser it serves, the
+// first at once; onState(state); onModel(job), the model connection's,
+// undefined once it closes; onTabs(job, action, answer), onFlight(job, n) and
+// gate(job, call), each tab move, count of calls in flight and call, with its
+// connection's fence (serve.mjs); and close(), first on a stop, never awaited.
 export async function supervise(file, io, attachments = []) {
   const s = new Supervisor(file, io, attachments)
   policy(s, io)
@@ -168,7 +168,7 @@ export class Supervisor {
       config: mcpConfig(launch),
       onModel: (job) => this.tell("onModel", job),
       onTabs: (job, action, answer) => this.tell("onTabs", job, action, answer),
-      gate: (job) => this.ask("gate", job),
+      gate: (job, call) => this.ask("gate", job, call),
       onFlight: (job, n) => this.tell("onFlight", job, n),
     })
     for (const a of this.attachments) {

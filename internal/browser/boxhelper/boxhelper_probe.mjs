@@ -276,7 +276,8 @@
 //                                          polls are answered in turn, N of
 //                                          them: how many it asked, and the
 //                                          most in flight at once
-//   {"op":"relay_hold","answers":A,"breaks":B,"down":D,"until":U}
+//   {"op":"relay_hold","answers":A,"breaks":B,"down":D,"until":U,
+//    "reports":R,"outcomes":O}
 //                                          a relay on the probe's clock, its
 //                                          backoff unjittered, whose polls are
 //                                          answered A in turn, each {after,
@@ -292,10 +293,15 @@
 //                                          answering its hello at once, but
 //                                          closed unanswered where it begins
 //                                          within one of D's [from, to)
-//                                          spans; until U ms on: each poll's
-//                                          time and query, and every record
+//                                          spans; each of R's [at, record]
+//                                          sent the relay on its link at at
+//                                          ms, and its outcome posts answered
+//                                          O in turn as A's refusals are, a
+//                                          204 past them; until U ms on: each
+//                                          poll's time and query, every record
 //                                          the relay handed a supervisor, in
-//                                          order, each with its link and time
+//                                          order, each with its link and time,
+//                                          and each outcome's time and body
 // A person's control's (internal/browser/boxhelper/control), on the box's
 // config:
 //   {"op":"hold","call":C,"args":A}        C "new" makes a hold on the probe's
@@ -307,13 +313,22 @@
 //                                          cut, end and log entry so far
 //   {"op":"control","call":C,"args":A}     C "new" makes the control
 //                                          (control.mjs) on the probe's clock
-//                                          under the box's control and words,
-//                                          beside a registry of no page, its
-//                                          cuts and log kept; "gate" and
-//                                          "flown" are its gate and onFlight
-//                                          hooks, and any other C that method
-//                                          of it, called with A: answered as
-//                                          the hold op is
+//                                          under the box's control, state and
+//                                          words, beside a registry of no
+//                                          page, its cuts, log and the records
+//                                          it sent kept; "gate" [J, B] and
+//                                          "flown" are its gate, asking of
+//                                          job J's call fenced under B, and
+//                                          onFlight; "link" [J] links a relay
+//                                          of J and tells the control its
+//                                          hello, none for J null; "page" [K,
+//                                          {id, title, url}]
+//                                          tells its page observer K of that
+//                                          page; any other C is that method of
+//                                          it, called with A: answered as the
+//                                          hold op is, with what it sent and
+//                                          the tabs the live hold's report
+//                                          keeps each way, null with none
 //   {"op":"dialog_ids","next":N,"open":O,"tabs":T,"tabs_from":F}
 //                                          what pages ask (prompts.mjs), beside
 //                                          a registry numbering T pages from F
@@ -331,8 +346,8 @@
 //                                          each, and every member it read of
 //                                          a chooser, in order
 //   {"op":"hold_over"}                     the control (control.mjs) under the
-//                                          box's control and words over a
-//                                          stand-in browser of one page, t1,
+//                                          box's control, state and words over
+//                                          a stand-in browser of one page, t1,
 //                                          in view, told by its relay a hold
 //                                          of epoch 1, a confirm opening that
 //                                          nothing else listens for, a file
@@ -1040,15 +1055,21 @@ const aFrame = { t: "frame", v: 1, boot: "0123456789abcdef", seq: 1, tab: "t1", 
   width: 1, height: 1, device_width: 1, device_height: 1, offset_top: 0, page_scale: 1 }
 
 // standIn is a stand-in browser of one context and one page, which a stand-in
-// registry numbers t1 and holds in view where inView: all of either that what
-// pages ask (prompts.mjs) reads.
+// registry numbers t1, holds in view where inView, and tells no observer of:
+// all of either that what pages ask (prompts.mjs) and the control
+// (control.mjs) read.
 function standIn({ inView = false } = {}) {
   const frame = {}
   const page = Object.assign(new EventEmitter(), { mainFrame: () => frame })
   const ctx = Object.assign(new EventEmitter(), { pages: () => [page] })
   const browser = Object.assign(new EventEmitter(), { contexts: () => [ctx] })
   ctx.browser = () => browser
-  const pages = { view: inView ? { page } : undefined, tabOf: (p) => (p === page ? "t1" : undefined), renew() {} }
+  const pages = {
+    view: inView ? { page } : undefined,
+    tabOf: (p) => (p === page ? "t1" : undefined),
+    renew() {},
+    observe() {},
+  }
   return { frame, page, ctx, pages }
 }
 
@@ -1392,11 +1413,12 @@ const commands = {
     await settledChains()
     return { stayed, gone, bye: told.find((m) => m.t === "bye")?.at ?? null }
   },
-  async relay_hold({ answers, breaks, down, until }) {
+  async relay_hold({ answers, breaks, down, until, reports, outcomes = [] }) {
     const config = await readConfig(folder)
     const start = clock.now()
     const polls = []
     const records = []
+    const posts = []
     let links = 0
     let current
     // connect is the stand-in supervisor's side of each link the relay
@@ -1429,8 +1451,13 @@ const commands = {
       current = sock
       return sock
     }
-    const request = (url) => {
+    const request = (url, o) => {
       const u = new URL(url)
+      if (u.pathname.split("/").pop() === "outcome") {
+        const { status = 204, code = "" } = outcomes[posts.length] ?? {}
+        posts.push({ at: clock.now() - start, body: JSON.parse(o.body.toString("utf8")) })
+        return Promise.resolve({ status, body: Buffer.from(JSON.stringify({ error: code })) })
+      }
       if (u.pathname.split("/").pop() !== "poll") return never()
       const turn = polls.length
       polls.push({ at: clock.now() - start, query: u.search.slice(1) })
@@ -1449,9 +1476,10 @@ const commands = {
       io: { clock, log: () => {}, exit: () => {}, ppid: () => 4242, connect, request, random: () => 0.5 },
     })
     for (const at of breaks ?? []) clock.setTimeout(() => current.destroy(), at)
+    for (const [at, rec] of reports ?? []) clock.setTimeout(() => current.emit("data", recordOf(rec)), at)
     relay.start()
     await untilDone(() => clock.now() >= start + until)
-    return { polls, records }
+    return { polls, records, posts }
   },
   async install({ folder, fail, abort }) {
     const pids = []
@@ -1702,26 +1730,50 @@ const commands = {
   async control({ call, args }) {
     if (call === "new") {
       const config = await readConfig(folder)
-      const c = { cuts: [], logged: [] }
+      const c = { cuts: [], logged: [], sent: [], linked: undefined, observer: undefined, pages: new Map() }
       const s = {
         clock,
         io: { log: (kind, fields = {}) => c.logged.push({ kind, ...fields, at: clock.now() }) },
-        launch: { control: config.control, words: config.words },
+        launch: { control: config.control, state: config.state, words: config.words },
         cut: (job, text) => c.cuts.push({ job, text, at: clock.now() }),
       }
-      const pages = new Pages({ boot: "0123456789abcdef", log: s.io.log, onChange: () => {} })
-      c.control = control(s, { pages, changed: () => {} })
+      const registry = new Pages({ boot: "0123456789abcdef", log: s.io.log, onChange: () => {} })
+      const view = {
+        changed: () => {},
+        pages: registry,
+        send: (job, header) => job === c.linked && c.sent.push({ job, header, at: clock.now() }) > 0,
+      }
+      c.control = control(s, view)
+      c.observer = registry.observer
       controlling = c
     }
-    const target = controlling.control
+    const c = controlling
+    const target = c.control
     const hooks = target.hooks()
-    const calls = { gate: hooks.gate, flown: hooks.onFlight }
+    const calls = {
+      gate: (job, boundary) => hooks.gate(job, { fence: (text) => fence(boundary, text) }),
+      flown: hooks.onFlight,
+      link: (job) => {
+        c.linked = job ?? undefined
+        if (job !== null) target.relayed(job)
+      },
+      page: (kind, { id, title, url }) => {
+        const page = c.pages.get(id) ?? { id, title: "", url: "about:blank" }
+        Object.assign(page, title === undefined ? {} : { title }, url === undefined ? {} : { url })
+        page.page = { url: () => page.url }
+        c.pages.set(id, page)
+        c.observer[kind](page, url)
+      },
+    }
     const answered = call === "new" ? undefined : (calls[call] ?? target[call].bind(target))(...args)
+    const report = target.report
     return {
       answered: answered ?? null,
       hold: target.fields().hold ?? null,
-      cuts: controlling.cuts,
-      logged: controlling.logged,
+      cuts: c.cuts,
+      logged: c.logged,
+      sent: c.sent,
+      kept: report === undefined ? null : { opened: report.opened.size, closed: report.closed.length },
     }
   },
   dialog_ids({ next, open, tabs, tabs_from: from = 1 }) {
@@ -1777,8 +1829,9 @@ const commands = {
   async hold_over() {
     const config = await readConfig(folder)
     const { page, ctx, pages } = standIn({ inView: true })
-    const s = { clock, io: { log: () => {} }, launch: { control: config.control, words: config.words }, cut: () => {} }
-    const c = control(s, { pages, changed: () => {} })
+    const launch = { control: config.control, state: config.state, words: config.words }
+    const s = { clock, io: { log: () => {} }, launch, cut: () => {} }
+    const c = control(s, { pages, changed: () => {}, send: () => true })
     c.launched(ctx)
     // confirm closes as Playwright's dialog does once answered.
     const done = []

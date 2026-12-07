@@ -183,20 +183,24 @@ func TestEveryWatchOfTheClassIsFollowedByAReadOfEveryLaunchItFollows(t *testing.
 	})
 }
 
-// A NODE'S CONTROLS ARE BUILT ONLY OVER A CLASS, AND A JOB ONLY FOR A LAUNCH
-// AND A FENCE: controls over no class are refused, as is a job naming no
-// launch or no valid fence, and once the controls close every job opened is
-// refused and every job still open is closed, its poll stating no hold.
+// A NODE'S CONTROLS ARE BUILT ONLY OVER A CLASS AND A BOOK, AND A JOB ONLY FOR
+// A LAUNCH AND A FENCE: controls over no class, or tracing in no book, are
+// refused, as is a job naming no launch or no valid fence, and once the
+// controls close every job opened is refused and every job still open is
+// closed, its poll stating no hold.
 //
-// Mutation: open jobs on closed controls, and one follows a lease nobody
-// watches.
+// Mutations, each red: open jobs on closed controls, and one follows a lease
+// nobody watches; build controls with no book.
 func TestControlsAreBuiltOverAClassAndJobsForALaunchAndAFence(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		if c, err := NewControls(t.Context(), nil); err == nil || c != nil {
+		if c, err := NewControls(t.Context(), nil, &book{}); err == nil || c != nil {
 			t.Errorf("controls over no class were built: %v", err)
 		}
-		c, err := NewControls(t.Context(), memory.New())
+		if c, err := NewControls(t.Context(), memory.New(), nil); err == nil || c != nil {
+			t.Errorf("controls tracing in no book were built: %v", err)
+		}
+		c, err := NewControls(t.Context(), memory.New(), &book{})
 		if err != nil {
 			t.Fatal(err)
 		}

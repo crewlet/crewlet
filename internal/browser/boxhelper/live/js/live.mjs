@@ -4,8 +4,8 @@
 // the screen while the relay's watch says on, the state, and the check-in of
 // the relay's job; and beside it, where helper.mjs composes one, a person's
 // control (internal/browser/boxhelper/control), which it hands relay.sock's
-// holds, each browser launched and its registry of pages. The supervisor
-// imports nothing of either.
+// holds, each browser launched, its registry of pages and a way to its job's
+// relay. The supervisor imports nothing of either.
 // internal/browser/boxhelper/live's package doc carries the argument.
 
 import { randomBytes } from "node:crypto"
@@ -59,7 +59,11 @@ class Live {
       boot: () => this.pages.boot,
       emit: (header, jpeg) => this.relay?.send(header, jpeg),
     })
-    this.control = control?.(s, { pages: this.pages, changed: () => this.changed() })
+    this.control = control?.(s, {
+      changed: () => this.changed(),
+      pages: this.pages,
+      send: (job, header) => this.sendTo(job, header),
+    })
   }
 
   // listen opens relay.sock, and awaits nothing of the browser.
@@ -147,9 +151,21 @@ class Live {
     this.checkin()
   }
 
+  // sendTo sends header to the relay where it is job's, answering whether it
+  // did: a hold's report is its job's hub's alone.
+  sendTo(job, header) {
+    if (this.relay?.job !== job) return false
+    this.relay.send(header)
+    return true
+  }
+
+  // checkin tells the relay whether its job's shim holds the browser, and
+  // what of a person's control the box plays, which only the control says.
   checkin() {
     const r = this.relay
-    if (r !== undefined) r.send({ t: "checkin", v: 1, job: r.job, connected: r.connected, since_ms: r.since })
+    if (r === undefined) return
+    const plays = this.control?.plays() ?? []
+    r.send({ t: "checkin", v: 1, job: r.job, connected: r.connected, since_ms: r.since, plays })
   }
 
   // changed publishes what changed once the current task is done, so a

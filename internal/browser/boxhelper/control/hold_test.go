@@ -197,8 +197,9 @@ func TestATakeIsArmedOnlyOnceTheModelsRunningCallHasEnded(t *testing.T) {
 	h.expect(t, h.relay, "the second hold once the model cancelled its call", jobA, 2, browser.HoldHeld)
 }
 
-// holdSeen is the probe's answer to a hold op: what the call answered, the
-// hold, every cut and log entry so far, and the probe's clock.
+// holdSeen is the probe's answer to a hold or a control op: what the call
+// answered, the hold, every cut and log entry so far, every record the
+// control sent its job's relay, and the tabs the live hold's report keeps.
 type holdSeen struct {
 	Answered json.RawMessage    `json:"answered"`
 	Hold     *browser.StateHold `json:"hold"`
@@ -211,6 +212,14 @@ type holdSeen struct {
 		Epoch int64  `json:"epoch"`
 		Why   string `json:"why"`
 	} `json:"logged"`
+	Sent []struct {
+		Job    string          `json:"job"`
+		Header json.RawMessage `json:"header"`
+	} `json:"sent"`
+	Kept *struct {
+		Opened int `json:"opened"`
+		Closed int `json:"closed"`
+	} `json:"kept"`
 }
 
 // holdDo calls the probe's hold, one on the probe's clock under the box's

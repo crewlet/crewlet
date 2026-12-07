@@ -353,15 +353,17 @@ func TestFiveMinutesAfterHeldEndControlIdle(t *testing.T) {
 
 // A RUN'S END ENDS ITS CONTROL, AND A SEAT MOVE DOES NOT: a job closed as its
 // run's end hands the tenure it read live to the node, which ends it
-// job_ended though the job is gone; one closed as its seat left, or opened
-// again, leaves the lease live for the job serving it next.
+// job_ended though the job is gone and traces it at once, as the store ended
+// it; one closed as its seat left, or opened again, leaves the lease live,
+// and its trace, for the job serving it next.
 //
-// Mutation: end the lease on every close, and the seat's move ends it.
+// Mutations, each red: end the lease on every close, and the seat's move ends
+// it; trace nothing at a run's end; trace a seat's move.
 func TestARunsEndEndsItsControlAndASeatMoveDoesNot(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newStore()
-		c := controlsOn(t, s)
+		c, b := controlsBooked(t, s)
 		over, moved := uuid.New(), uuid.New()
 		ended, left := open(t, c, over), open(t, c, moved)
 		synctest.Wait()
@@ -376,6 +378,11 @@ func TestARunsEndEndsItsControlAndASeatMoveDoesNot(t *testing.T) {
 		}
 		if tenure := tenureOf(t, s, moved, movedEpoch); tenure.Ended() {
 			t.Errorf("the seat's move ended its control %s, which its next holder serves", tenure.EndedBy)
+		}
+		want := tenureOf(t, s, over, overEpoch)
+		if got := b.traced(); len(got) != 1 || got[0].Launch != over || got[0].Tenure != want || got[0].Report != nil {
+			t.Errorf("the run's end and the seat's move traced %+v, want the run's tenure once, %+v, as the store "+
+				"ended it and with no report", got, want)
 		}
 	})
 }

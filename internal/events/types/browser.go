@@ -4,6 +4,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 )
 
@@ -50,6 +52,7 @@ func (e WatchEnd) Valid() bool { return slices.Contains(WatchEnds(), e) }
 
 func init() {
 	events.Register[ExecutorBrowserWatched]()
+	events.Register[AgentTurnBrowserHeld]()
 }
 
 // WatchPhase is which end of one person's watch of a seat's browser a record
@@ -129,4 +132,81 @@ var watchEndWords = map[WatchEnd]string{
 	WatchTooSlow:    "it was read slower than the stream's pace",
 	WatchFailed:     "the stream could not go on",
 	WatchSuperseded: "a newer stream of theirs replaced it",
+}
+
+// AgentTurnBrowserHeld is one person's hold of a seat's browser in a turn,
+// traced once it ended by the node holding the seat (internal/browser/control):
+// whose turn and which job, who held it, by their seat's handle, from when to
+// when, both the store's instants, and how it ended; when the box first told
+// that node it held the agent off, by its clock, and whether the job's model
+// connection was there throughout; and the box's report of the hold, where it
+// came: the calls it refused, whether it cut one off, the origins the tabs
+// went to and the tabs opened and closed, and how many hubs stated it. Every
+// word of the box's is its claim, bounded as its wire bounds it, and shown as
+// plain text.
+type AgentTurnBrowserHeld struct {
+	Agent       string `json:"agent_id"`
+	AgentHandle string `json:"agent_handle"`
+	RoleName    string `json:"role"`
+	TurnID      string `json:"turn_id"`
+	// WorkKey is the unit of work the turn was dispatched for — see
+	// [AgentPhaseCompleted.WorkKey] and ADR-0017.
+	WorkKey  string `json:"work_key,omitempty"`
+	LaunchID string `json:"launch_id"`
+	Epoch    int64  `json:"epoch"`
+
+	// Person is who held the browser, by their seat's handle.
+	Person  string                  `json:"person" untrusted:"name"`
+	From    time.Time               `json:"from"`
+	To      time.Time               `json:"to"`
+	EndedBy coord.BrowserControlEnd `json:"ended_by"`
+	// ArmedAt is when the box first told the node tracing the hold that it
+	// held the agent off, by that node's clock, zero where it never did;
+	// AgentHeldOff whether the check-ins that node took said the agent's
+	// model connection held the browser throughout, so the hold had an agent
+	// to keep off, false where none came.
+	ArmedAt      time.Time `json:"armed_at,omitzero"`
+	AgentHeldOff bool      `json:"agent_held_off"`
+
+	// BoxReport is whether the box's report came; the rest is it, zero
+	// where it did not.
+	BoxReport    bool                  `json:"box_report"`
+	ModelRefused int64                 `json:"model_refused"`
+	Cut          bool                  `json:"cut"`
+	Origins      []string              `json:"origins" untrusted:"name"`
+	TabsOpened   []browser.ReportedTab `json:"tabs_opened"`
+	TabsClosed   []browser.ReportedTab `json:"tabs_closed"`
+	TabsMore     int64                 `json:"tabs_more"`
+	Hubs         int64                 `json:"hubs"`
+}
+
+// EventType is the "agent_turn_browser_held" wire type.
+func (AgentTurnBrowserHeld) EventType() string { return "agent_turn_browser_held" }
+
+// Role is the seat whose browser was held.
+func (e AgentTurnBrowserHeld) Role() string { return e.RoleName }
+
+// AgentID is the instance whose browser was held.
+func (e AgentTurnBrowserHeld) AgentID() string { return e.Agent }
+
+// SummaryFor names who held the browser, from when to when in hours and
+// minutes UTC, and how it ended: an end this build does not know, a newer
+// peer's, as no more than that it ended.
+func (e AgentTurnBrowserHeld) SummaryFor(actor string) string {
+	how, ok := heldEndWords[e.EndedBy]
+	if !ok {
+		how = "it ended"
+	}
+	return lead(actor, "had its browser held by "+e.Person+" from "+e.From.UTC().Format("15:04")+" to "+
+		e.To.UTC().Format("15:04")+" UTC: "+how)
+}
+
+// heldEndWords is how a hold's end is said in its record's summary.
+var heldEndWords = map[coord.BrowserControlEnd]string{
+	coord.ControlReleased:   "they let it go",
+	coord.ControlHandedBack: "they handed it back",
+	coord.ControlLapsed:     "their panel stopped answering",
+	coord.ControlIdle:       "it sat idle past the limit",
+	coord.ControlJobEnded:   "the job ended under it",
+	coord.ControlRevoked:    "they lost the right to control it",
 }

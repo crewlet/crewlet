@@ -55,12 +55,17 @@ var ErrClosed = errors.New("control: the node's browser controls have closed")
 var errNoClass = errors.New("control: a node's browser controls follow its store's control class, and none was " +
 	"handed; a node whose store offers none builds no Controls")
 
+// errNoBook is controls asked for with no book to trace each hold in.
+var errNoBook = errors.New("control: a node's browser controls trace each hold of its seats' browsers in a " +
+	"HoldBook, and none was handed")
+
 // Controls is a node's following of the person's control of every browser its
 // seats run (the package doc's "One class watch a node"): one watch of the
 // class, each write's launch woken in that launch's jobs, and what a job's end
 // leaves to outlive it. Build it with [NewControls]; safe for concurrent use.
 type Controls struct {
 	class   Class
+	book    HoldBook
 	life    context.Context
 	end     context.CancelFunc
 	watched chan struct{}
@@ -74,14 +79,18 @@ type Controls struct {
 	outliving sync.WaitGroup
 }
 
-// NewControls builds a node's controls over class and begins its watch of the
-// class, which lives until [Controls.Close], whatever becomes of ctx.
-func NewControls(ctx context.Context, class Class) (*Controls, error) {
-	if class == nil {
+// NewControls builds a node's controls over class, tracing each hold in book,
+// and begins its watch of the class, which lives until [Controls.Close],
+// whatever becomes of ctx.
+func NewControls(ctx context.Context, class Class, book HoldBook) (*Controls, error) {
+	switch {
+	case class == nil:
 		return nil, errNoClass
+	case book == nil:
+		return nil, errNoBook
 	}
 	life, end := context.WithCancel(context.WithoutCancel(ctx))
-	c := &Controls{class: class, life: life, end: end, watched: make(chan struct{}),
+	c := &Controls{class: class, book: book, life: life, end: end, watched: make(chan struct{}),
 		jobs: map[uuid.UUID]map[*Job]struct{}{}}
 	go c.watch() //nolint:contextcheck // the watch runs on the controls' own lifetime (c.life), until Close
 	return c, nil
@@ -156,7 +165,7 @@ func (c *Controls) Open(o JobOptions) (*Job, error) {
 		return nil, err
 	}
 	j := &Job{controls: c, launch: o.Launch, launchID: o.Launch.String(), turn: o.Turn, seat: o.Seat,
-		boundary: o.Boundary}
+		boundary: o.Boundary, traces: map[int64]*unreported{}}
 	j.life, j.end = context.WithCancel(c.life)
 	c.mu.Lock()
 	if c.closed {
@@ -196,23 +205,29 @@ func (c *Controls) outlive(work func(ctx context.Context)) bool {
 	return true
 }
 
-// endRun ends owner's tenure of launch's browser at epoch as job_ended, the
-// run under it over: asked again at the pace while the store does not answer,
-// for one TTL, past which the lease lapses unless the person's panel renews
-// it, which the run's end tells it not to.
-func (c *Controls) endRun(ctx context.Context, launch uuid.UUID, owner coord.BrowserControlOwner, epoch int64,
-	turn, seat string) {
+// endRun ends live, a tenure of launch's browser, as job_ended, the run under
+// it over, answering it as it ended: asked again at the pace while the store
+// does not answer, for one TTL, past which the lease lapses unless the
+// person's panel renews it, which the run's end tells it not to, and live is
+// answered ended job_ended now, as this node knows it. One another ended
+// first is answered as they ended it.
+func (c *Controls) endRun(ctx context.Context, launch uuid.UUID, live coord.BrowserControlTenure,
+	turn, seat string) coord.BrowserControlTenure {
 	ctx, cancel := context.WithTimeout(ctx, coord.BrowserControlTTL)
 	defer cancel()
-	attrs := []any{"turn_id", turn, "launch_id", launch.String(), "seat", seat, "epoch", epoch,
+	attrs := []any{"turn_id", turn, "launch_id", launch.String(), "seat", seat, "epoch", live.Epoch,
 		"ended_by", string(coord.ControlJobEnded)}
 	for failures := 1; ; failures++ {
-		_, ended, err := c.class.EndBrowserControl(ctx, launch, owner, epoch, coord.ControlJobEnded)
+		control, ended, err := c.class.EndBrowserControl(ctx, launch, live.Owner, live.Epoch,
+			coord.ControlJobEnded)
 		if err == nil {
 			if ended {
 				log.InfoContext(ctx, "executor_browser_control_ended", attrs...)
 			}
-			return
+			if t, ok := control.Of(live.Epoch); ok && t.Ended() {
+				return t
+			}
+			return runEnded(live)
 		}
 		timer := time.NewTimer(paceAfter(failures))
 		select {
@@ -222,9 +237,16 @@ func (c *Controls) endRun(ctx context.Context, launch uuid.UUID, owner coord.Bro
 			log.WarnContext(context.WithoutCancel(ctx), "executor_browser_control_not_ended",
 				append(attrs, "error", err.Error(), "detail", "the run is over and the store did not "+
 					"answer its end within a TTL; the control lapses once its person's panel stops renewing it")...)
-			return
+			return runEnded(live)
 		}
 	}
+}
+
+// runEnded is live as this node knows it ended where the store did not say:
+// job_ended, now.
+func runEnded(live coord.BrowserControlTenure) coord.BrowserControlTenure {
+	live.EndedBy, live.EndedAt = coord.ControlJobEnded, time.Now().UTC()
+	return live
 }
 
 // Close ends the node's watch, closes every job still open as one whose seat

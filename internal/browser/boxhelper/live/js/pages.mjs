@@ -1,14 +1,19 @@
 // pages.mjs: every page of every context of the box's browser, each with a
 // tab id of its boot, a DevTools session of the helper's own, its title, read
 // for every page at once on the clock and as a page loads, its address,
-// whether it loads and whether it crashed; and the page in view, which
-// follows the model's own tab calls, since no page's state says which is
-// shown. internal/browser/boxhelper/live's package doc carries the argument.
+// whether it loads and whether it crashed; the page in view, which follows
+// the model's own tab calls, since no page's state says which is shown; and
+// what is told every page's opening, closing and main frame's commits.
+// internal/browser/boxhelper/live's package doc carries the argument.
 
 import { on, send } from "./cdp.mjs"
 
 // ID_MAX is the highest number a tab id of one boot takes: nine digits.
 export const ID_MAX = 999_999_999
+
+// BLANK is the empty document every page begins on, which no navigation
+// committed.
+const BLANK = "about:blank"
 
 // TAB_LINE is one tab of a browser_tabs answer: its index, whether it is the
 // server's current tab, and the rest, its title and address.
@@ -59,6 +64,27 @@ export class Pages {
     this.persistent = undefined
     this.generation = 0
     this.stops = []
+    this.observer = undefined
+  }
+
+  // observe tells observer of every page from now on: opened(record) as it
+  // is added, then committed(record, url) for the address it holds unless
+  // that is the empty document every page begins on, since a popup is added
+  // once its first navigation has committed; committed at each commit of
+  // its main frame after; and closed(record) as it closes, every page closing
+  // as the browser served is forgotten.
+  observe(observer) {
+    this.observer = observer
+  }
+
+  // tell tells the observer kind of record, what it throws logged and never
+  // thrown into the registry's own work.
+  tell(kind, record, url) {
+    try {
+      this.observer?.[kind](record, url)
+    } catch (err) {
+      this.log("observer_failed", { kind, error: describe(err) })
+    }
   }
 
   // launched starts the registry again on the browser context served, the
@@ -86,6 +112,7 @@ export class Pages {
     for (const record of this.records) {
       record.closed = true
       record.session?.detach().catch(() => {})
+      this.tell("closed", record)
     }
     this.browserSession?.detach().catch(() => {})
     this.browserSession = undefined
@@ -190,7 +217,9 @@ export class Pages {
     page.on(
       "framenavigated",
       guard((frame) => {
-        if (frame === page.mainFrame()) this.changed()
+        if (frame !== page.mainFrame()) return
+        this.tell("committed", record, frame.url())
+        this.changed()
       }),
     )
     const m = this.mirror
@@ -201,6 +230,8 @@ export class Pages {
         if (this.view === undefined) this.see(record)
       }
     }
+    this.tell("opened", record)
+    if (page.url() !== BLANK) this.tell("committed", record, page.url())
     this.open(record, this.generation).catch((err) => this.log("pages_failed", { error: describe(err) }))
     this.changed()
   }
@@ -245,6 +276,7 @@ export class Pages {
   closed(record) {
     if (record.closed) return
     record.closed = true
+    this.tell("closed", record)
     this.records = this.records.filter((r) => r !== record)
     this.byPage.delete(record.page)
     record.session?.detach().catch(() => {})

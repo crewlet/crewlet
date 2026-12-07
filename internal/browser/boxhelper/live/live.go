@@ -87,4 +87,9 @@ const (
 	// changes: one read a second costs nothing, and a relay outlives its
 	// script by at most this and TermMS.
 	ParentMS = 1000
+	// OutcomeGiveUpMS is how long a hold's report is posted for: three of the
+	// poll's holds, past the one its seat's holder waits for a report before
+	// it traces the hold without it, so a post a 503 or an older node's 404
+	// turned away is tried well into that wait and stops soon after it.
+	OutcomeGiveUpMS = 30_000
 )
