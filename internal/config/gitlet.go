@@ -50,14 +50,16 @@ type Gitlet struct {
 	ImportAllowPrivate bool `yaml:"import_allow_private,omitempty" json:"import_allow_private,omitempty" desc:"Let this node's imports and mirrors — pull and push alike, whatever the name says — dial a host that resolves to a loopback, link-local, private or otherwise non-public address, such as a forge on this node's own network. Off, a host any of whose addresses is not on the public internet is refused before git runs. A proxy the process names (HTTPS_PROXY, NO_PROXY) is dialed either way, and resolves the host itself."`
 
 	// MaxChecks is how many of the company's checks this node runs at once
-	// (internal/gitlet/checkrun), each a CONTAINER: a process tree on this
-	// node's own machine — a build, a test suite — so what it may run beside
-	// the node's own work is a fact about the node's cores.
+	// (internal/gitlet/checkrun), each a box it makes and drives: a CONTAINER,
+	// a process tree on this node's own machine (a build, a test suite), so
+	// what it may run beside the node's own work is a fact about the node's
+	// cores; or a pod in the kubernetes cell, which the node still polls and
+	// reads, the cell's quota bounding it too (ADR-0195).
 	// A POINTER, because unset and 0 are two settings: unset is a quarter of
 	// the node's cores and at least one ([Gitlet.MaxChecksFor]), and 0 is none,
 	// a Gitlet node that serves the company's repositories and leaves its
 	// checks to the fleet's other Gitlet nodes.
-	MaxChecks *int `yaml:"max_checks,omitempty" json:"max_checks,omitempty" js:"min=0;max=1024" desc:"Checks this node runs at once, each a container on this machine running a repository's build or tests; unset is a quarter of the node's cores (GOMAXPROCS), at least one; 0 is none, leaving the company's checks to its other Gitlet nodes."`
+	MaxChecks *int `yaml:"max_checks,omitempty" json:"max_checks,omitempty" js:"min=0;max=1024" desc:"Checks this node runs at once, each a container on this machine running a repository's build or tests, or a pod it makes in the kubernetes cell; unset is a quarter of the node's cores (GOMAXPROCS), at least one; 0 is none, leaving the company's checks to its other Gitlet nodes."`
 }
 
 const (
@@ -116,7 +118,7 @@ func (g Gitlet) IsZero() bool {
 		g.MaxProcesses == 0 && g.MaxTransfers == 0 && g.MaxChecks == nil && !g.ImportAllowPrivate
 }
 
-// MaxChecksFor is how many checks this node runs at once in container cells
+// MaxChecksFor is how many checks this node runs at once, in either cell,
 // on a machine of cores (GOMAXPROCS): gitlet.max_checks as written where it is
 // set — 0 is none — and otherwise one for every [GitletCoresPerCheck] cores, AT
 // LEAST ONE, so a two-core node runs one. THE ONE PLACE the default is
@@ -225,7 +227,7 @@ func (g Gitlet) validate(path Path, store Store) error {
 	}
 	if n := g.MaxChecks; n != nil && (*n < 0 || *n > GitletMaxChecksCeiling) {
 		p.add(at(path, "max_checks"), ErrOutOfRange,
-			"%d is outside 0..%d container checks at once (0 runs none on this node), or unset for a "+
+			"%d is outside 0..%d checks at once (0 runs none on this node), or unset for a "+
 				"quarter of the node's cores, at least one", *n, GitletMaxChecksCeiling)
 	}
 	if held, what := g.holdsStore(store); held != "" {

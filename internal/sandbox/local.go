@@ -127,6 +127,9 @@ func DefaultBoxRoot() string {
 type boxLayout struct {
 	id   string
 	root string
+	// fixedHome is the box's home where its backend keeps it at a fixed path
+	// ([LocalOptions.Home]), else empty and the home is under root.
+	fixedHome string
 	// credentialSteps observes this box's teardown login write-back
 	// ([hostbox.CredentialSteps]): its backend's ([Local.credentialSteps]), nil
 	// in production. On the layout because the layout is the one value every
@@ -135,7 +138,12 @@ type boxLayout struct {
 }
 
 // home is the box's own side: its HOME, and its mount in container mode.
-func (l boxLayout) home() string { return filepath.Join(l.root, "home") }
+func (l boxLayout) home() string {
+	if l.fixedHome != "" {
+		return l.fixedHome
+	}
+	return filepath.Join(l.root, "home")
+}
 
 // records is the engine's side, out of the box's reach in container mode.
 func (l boxLayout) records() string { return filepath.Join(l.root, "records") }
@@ -1054,6 +1062,12 @@ type LocalOptions struct {
 	// Homes is told each cached home's build that cached less than it was
 	// given ([Local.CreateProvisioned]). Nil records nothing.
 	Homes HomeMeter
+
+	// Home, where set, is the one box's home at exactly this absolute path:
+	// the helper inside a kubernetes box (ADR-0192), whose pod gives it the
+	// protocol's home empty, so a command naming that path reaches the files
+	// a route does. Direct alone; the backend then makes one box.
+	Home string
 }
 
 // Local mints sandboxes on the engine host, directly or in a container.
@@ -1086,6 +1100,11 @@ func NewLocal(opts LocalOptions) (*Local, error) {
 	if opts.Placement != Direct && opts.Placement != Container {
 		return nil, localErrorf("the local backend runs %q or %q, not %q",
 			Direct, Container, opts.Placement)
+	}
+	if opts.Home != "" && (opts.Placement != Direct || !filepath.IsAbs(opts.Home) ||
+		filepath.Clean(opts.Home) != opts.Home) {
+		return nil, localErrorf("the local backend keeps a box's home at a fixed path only in the %q "+
+			"cell, and only at a clean absolute path, not %q", Direct, opts.Home)
 	}
 	root := BoxRoot(opts.StateDir)
 	abs, err := filepath.Abs(root)
@@ -1127,7 +1146,8 @@ func (l *Local) layout(id string) (boxLayout, error) {
 		// comparison on a path that is about to be deleted from.
 		return boxLayout{}, localErrorf("local sandbox: %q is not a usable box id", id)
 	}
-	return boxLayout{id: id, root: filepath.Join(l.root, "boxes", id), credentialSteps: l.credentialSteps}, nil
+	return boxLayout{id: id, root: filepath.Join(l.root, "boxes", id), fixedHome: l.opts.Home,
+		credentialSteps: l.credentialSteps}, nil
 }
 
 func (l *Local) containerName(id string) string { return ContainerPrefix + id }
@@ -1161,6 +1181,13 @@ type createOptions struct {
 }
 
 func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sandbox, error) {
+	if l.opts.Home != "" {
+		// ONE HOME, ONE BOX: a second box would share the first one's files.
+		if held, err := os.ReadDir(filepath.Join(l.root, "boxes")); err == nil && len(held) > 0 {
+			return nil, localErrorf("local sandbox: this backend keeps its box's home at %s and "+
+				"already holds a box there", l.opts.Home)
+		}
+	}
 	id := uuid.NewString()
 	id = strings.ReplaceAll(id, "-", "")[:16]
 	layout, err := l.layout(id)
@@ -1171,6 +1198,9 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 	// THE BOX'S OWN DIRECTORIES BY PATH — its root, its home and its
 	// records are the roots every later access is made through — and what
 	// is IN the home through the home ([boxLayout.mkdirHome]).
+	if err = os.MkdirAll(layout.root, hostbox.DirMode); err != nil {
+		return nil, localErrorf("could not create local sandbox %s at %s: %v", id, layout.root, err)
+	}
 	if err = os.MkdirAll(layout.home(), hostbox.DirMode); err != nil {
 		return nil, localErrorf("could not create local sandbox %s at %s: %v", id, layout.root, err)
 	}
@@ -1656,7 +1686,8 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 			continue
 		}
 		layout := boxLayout{
-			id: entry.Name(), root: filepath.Join(boxes, entry.Name()), credentialSteps: l.credentialSteps,
+			id: entry.Name(), root: filepath.Join(boxes, entry.Name()), fixedHome: l.opts.Home,
+			credentialSteps: l.credentialSteps,
 		}
 		if !lastSeen(layout).Before(cutoff) {
 			continue

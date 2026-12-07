@@ -689,8 +689,10 @@ func TestARelaunchOnTheBoxsHostContinuesInIt(t *testing.T) {
 }
 
 // A LAUNCH RECORDS ITS OWN NODE AS THE BOX'S HOST, and its box records the turn
-// it was made for — which is how that host tells, later, whether a run still
-// names it.
+// it was made for, which is how that host tells, later, whether a run still
+// names it, and the seat, which a kubernetes box is sized by (ADR-0194).
+//
+// Mutation: make the box for no seat, and this fails.
 func TestALaunchRecordsItsNodeAndItsBoxRecordsItsTurn(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
@@ -711,6 +713,9 @@ func TestALaunchRecordsItsNodeAndItsBoxRecordsItsTurn(t *testing.T) {
 	}
 	if !slices.Contains(boxes, HostBox{SandboxID: res.SandboxID, TurnID: "t1", Placement: Direct}) {
 		t.Errorf("this host lists %+v; want the launch's box made for t1", boxes)
+	}
+	if seat := rig.provider.SpecOf(res.SandboxID).Seat; seat != req.Turn.AgentID || seat == "" {
+		t.Errorf("the launch's box was made for seat %q; want the turn's agent %q", seat, req.Turn.AgentID)
 	}
 }
 

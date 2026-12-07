@@ -109,23 +109,24 @@ func (e *Engine) probeRunners(ctx context.Context) *coord.RunnerStatus {
 	if c := e.Company(); c != nil && c.Config != nil {
 		spec = c.Config.Providers.Sandbox
 	}
-	var remote sandbox.Provider
+	var remote, kube sandbox.Provider
 	if m := e.sandboxManager(); m != nil {
 		remote, _ = m.Provider(sandbox.Remote)
+		kube, _ = m.Provider(sandbox.Kubernetes)
 	}
-	return probeCells(ctx, spec, remote, time.Now().UTC())
+	return probeCells(ctx, spec, remote, kube, time.Now().UTC())
 }
 
 // probeCells probes each cell when spec configures boxes, and says every cell
-// is unconfigured when it does not. remote is the remote cell's backend, nil
-// where none is built.
-func probeCells(ctx context.Context, spec *config.SandboxProvider, remote sandbox.Provider,
+// is unconfigured when it does not. remote and kube are the remote and
+// kubernetes cells' backends, nil where none is built.
+func probeCells(ctx context.Context, spec *config.SandboxProvider, remote, kube sandbox.Provider,
 	now time.Time) *coord.RunnerStatus {
 	cell := func(p config.Placement, probe func() sandbox.CellProbe) coord.RunnerCell {
 		if !slices.Contains(spec.Cells(), p) {
 			block := "local"
-			if p == config.PlacementRemote {
-				block = "remote"
+			if p == config.PlacementRemote || p == config.PlacementKubernetes {
+				block = string(p)
 			}
 			return coord.RunnerCell{State: coord.RunnerUnconfigured, CheckedAt: now,
 				Detail: "providers.sandbox declares no " + string(p) + " cell",
@@ -159,6 +160,9 @@ func probeCells(ctx context.Context, spec *config.SandboxProvider, remote sandbo
 		}),
 		Remote: cell(config.PlacementRemote, func() sandbox.CellProbe {
 			return sandbox.ProbeRemote(ctx, remote)
+		}),
+		Kubernetes: cell(config.PlacementKubernetes, func() sandbox.CellProbe {
+			return sandbox.ProbeKubernetes(ctx, kube)
 		}),
 	}
 }

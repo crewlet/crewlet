@@ -1980,12 +1980,13 @@ var table = []rule{
 				r.CodeChecksBacklog > 0
 		},
 		remedy: "A queued attempt waits for a Gitlet node that runs checks to " +
-			"claim it, so the backlog is no Gitlet node claiming — the fleet's Gitlet " +
+			"claim it, so the backlog is no Gitlet node claiming: the fleet's Gitlet " +
 			"nodes gone, stopped or failing their checks' boxes, none setting " +
-			"CREWLET_BOX_GIT_URL (`code_checks_not_run`), or none with a container " +
-			"backend (`code_checks_container_unconfigured`) — or every Gitlet " +
-			"node's containers busy, `gitlet.max_checks` of them a node " +
-			"(`crewlet.code.checks.running` pinned there). Read the Gitlet nodes' " +
+			"CREWLET_BOX_GIT_URL (`code_checks_not_run`), or none able to make a " +
+			"box in the cell the company's checks run in (`code_checks_cell_unconfigured`); " +
+			"or every Gitlet node's check boxes busy, `gitlet.max_checks` of them a " +
+			"node (`crewlet.code.checks.running` pinned there), or the cell they run in " +
+			"with no room for another box (`code_checks_cell_full`). Read the Gitlet nodes' " +
 			"logs and `crewlet.code.checks.claims`: claims refused `claimed` are " +
 			"nodes racing for the same attempts, which is no backlog. Against the " +
 			"rate attempts end (`crewlet.code.checks.finished`) the queue's " +

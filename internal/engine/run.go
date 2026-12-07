@@ -468,6 +468,10 @@ type Engine struct {
 	// ([Engine.ShuttingDown]).
 	shuttingDown atomic.Bool
 
+	// edge is what this node owes its vendors while its edge serves
+	// ([Engine.StartWebhookEdge]), ended as the drain begins.
+	edge webhookEdge
+
 	// mediaInline is why takes last kept their media inline, a node below or
 	// readers unread, logged once each time it changes
 	// ([Engine.executorMediaRead]).
@@ -1052,6 +1056,10 @@ type Engine struct {
 	// the embedding duty's reason; armed only where the runtime hosts code and
 	// the node publishes; reads the epoch's retention per pass.
 	codeRetention *codeRetentionDuty
+
+	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
+	// a node that runs the sandbox arms it.
+	boxMeter atomic.Pointer[boxMeter]
 
 	// codeRepos runs this node's reconciles of code.repos beside the applies
 	// that ask for them ([codeReconciler]): never nil, idle on a node hosting
@@ -2380,6 +2388,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err := e.startSandboxWaiter(ctx); err != nil {
 		return nil, fmt.Errorf("engine: sandbox waiter: %w", err)
 	}
+	e.startBoxMeter(ctx)
 	e.startMaintenance(ctx)
 	// The core's duties (the log's own trim, the identity estate's) and this
 	// node's usage publisher, on every publishing data node, company or not: a
@@ -2760,6 +2769,9 @@ func (e *Engine) Drain(ctx context.Context) {
 		if e.watchdog != nil {
 			e.watchdog.Stop()
 		}
+		// Before the edge answers draining: a redelivery asked into a draining
+		// edge fails, and GitLab counts it toward switching the hook off.
+		e.stopWebhookEdge()
 		// No apply runs on a stopping node: one past this point would restart
 		// what the drain and teardown end (the scheduler and its duty, passes
 		// handed to loops that are gone, the inbound edge). The drain waits out

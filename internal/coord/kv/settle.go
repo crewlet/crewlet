@@ -174,9 +174,10 @@ var (
 	// counters' buckets: a window's count, or a counter's slot per period, a
 	// label period.At cuts, a count and an instant.
 	counterHolding = holding{rest: smallValue}
-	// claimHolding is the delivery claims', the scheduled fires', the
-	// operation-id rebases' and the event custody's buckets: a claim of one
-	// or two instants, and custody's keeper, a node's id.
+	// claimHolding is the delivery claims', the delivery memory's, the
+	// scheduled fires', the operation-id rebases' and the event custody's
+	// buckets: a claim or a record of one to three instants, and custody's
+	// keeper, a node's id.
 	claimHolding = holding{rest: smallValue}
 	// ledgerHolding is the completion ledger's: a completion's detail
 	// ([coord.MaxLedgerDetailBytes]) and instant, or a seen-through mark
@@ -253,6 +254,8 @@ var (
 		{keys: coord.DocumentFilter(coord.FeedMarkClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.SeatPauseClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.BoxReadingClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.BoxUseClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.BoxMeterClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ConversationHoldClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ModelRetryClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.MCPAcceptedClass), class: smallValue},

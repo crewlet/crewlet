@@ -153,8 +153,18 @@ beforeEach(() => {
       direct: { ready_on: ["node-1"], not_ready_on: [] },
       container: { ready_on: ["node-1"], not_ready_on: [] },
       remote: { ready_on: [], not_ready_on: [] },
+      kubernetes: { ready_on: [], not_ready_on: [] },
     },
-    nodes: [{ id: "node-1", reported: true, direct: null, container: null, remote: null }],
+    nodes: [
+      {
+        id: "node-1",
+        reported: true,
+        direct: null,
+        container: null,
+        remote: null,
+        kubernetes: null,
+      },
+    ],
   };
   vi.mocked(getConfig).mockImplementation(async () => {
     calls.push("read");
@@ -634,6 +644,7 @@ test("a place the company never set up says so in plain words, never the configu
       direct: { ready_on: [], not_ready_on: [] },
       container: { ready_on: [], not_ready_on: [] },
       remote: { ready_on: [], not_ready_on: [] },
+      kubernetes: { ready_on: [], not_ready_on: [] },
     },
     nodes: [
       {
@@ -642,6 +653,7 @@ test("a place the company never set up says so in plain words, never the configu
         direct: unconfigured("direct"),
         container: unconfigured("container"),
         remote: unconfigured("remote"),
+        kubernetes: unconfigured("kubernetes"),
       },
     ],
   };
@@ -652,6 +664,9 @@ test("a place the company never set up says so in plain words, never the configu
   );
   expect(document.body.textContent).toContain(
     "A box service isn't set up for this company. Set it up in Configuration.",
+  );
+  expect(document.body.textContent).toContain(
+    "Kubernetes boxes aren't set up for this company. Set them up in Configuration.",
   );
   // THIS HOST IS SET UP BY THE SAVE, so it is never said to be missing.
   expect(document.body.textContent).toContain("Set up when you save");
@@ -674,6 +689,7 @@ test("a box service the company has not set up is not offered beside its host an
       direct: { ready_on: ["node-1"], not_ready_on: [] },
       container: { ready_on: ["node-1"], not_ready_on: [] },
       remote: { ready_on: [], not_ready_on: [] },
+      kubernetes: { ready_on: [], not_ready_on: [] },
     },
     nodes: [
       {
@@ -685,6 +701,12 @@ test("a box service the company has not set up is not offered beside its host an
           state: "unconfigured",
           detail: "providers.sandbox declares no remote cell",
           fix: "Add providers.sandbox.remote to run executors in remote",
+          checked_at: null,
+        },
+        kubernetes: {
+          state: "unconfigured",
+          detail: "providers.sandbox declares no kubernetes cell",
+          fix: "Add providers.sandbox.kubernetes to run executors in kubernetes",
           checked_at: null,
         },
       },

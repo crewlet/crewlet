@@ -104,10 +104,7 @@ func (c *Client) open(ctx context.Context, path string, params url.Values, accep
 		// means — 404 is "not there yet", 403 is "this credential
 		// cannot" — would otherwise substring-match a message whose
 		// wording differs by GitLab version and by locale.
-		return nil, &APIError{
-			Method: http.MethodGet, Path: path, Status: resp.StatusCode,
-			Detail: httpx.ReadRefusal(resp),
-		}
+		return nil, refusal(http.MethodGet, path, resp)
 	}
 	return resp, nil
 }
@@ -139,15 +136,7 @@ func (c *Client) getPage(ctx context.Context, path string, params url.Values, ou
 // page token of the `next` link a keyset listing sends, or the page number an
 // instance that pages by offset sends instead. Nil is the last page.
 func nextPage(h http.Header) url.Values {
-	for _, link := range strings.Split(h.Get("Link"), ",") {
-		target, rel, _ := strings.Cut(link, ";")
-		if !strings.Contains(rel, `rel="next"`) {
-			continue
-		}
-		u, err := url.Parse(strings.Trim(strings.TrimSpace(target), "<>"))
-		if err != nil {
-			continue
-		}
+	if u := httpx.NextLink(h); u != nil {
 		for _, key := range []string{"page_token", "page"} {
 			if v := u.Query().Get(key); v != "" {
 				return url.Values{key: {v}}

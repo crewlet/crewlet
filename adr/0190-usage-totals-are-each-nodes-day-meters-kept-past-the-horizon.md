@@ -48,6 +48,13 @@ log, so a restore still renews the epoch itself. `crewlet restore` mints one too
 to the backup's; a restore by hand purges the epoch's entry and the first read
 mints one.
 
+**The kubernetes boxes' meters join the totals from the box meter**
+([ADR-0197](0197-the-fleet-counts-every-kubernetes-box-once.md)), the fleet's
+one counter in the coordination store rather than a node's day. Each answer
+reads it after the epoch's mark, so it holds at least every box figure the
+mark was raised to, and one that holds less proves the totals went back and
+mints a new epoch, as a caught-up copy holding less does.
+
 ## Why the obvious alternative is wrong
 
 The obvious alternative is to fold a day's rows into a running total in the
