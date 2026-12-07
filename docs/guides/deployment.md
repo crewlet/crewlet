@@ -862,7 +862,7 @@ api:
 | `/mcp/{token}` — the executors' tool bridge | `api.public` only |
 | `/box/git/*` — a box's git, a coding box's or a check's, on a node whose roles name `gitlet` | `api.public` only |
 | `/box/gitlet/*` — a check's box's reads of its commit, on a node whose roles name `gitlet` | `api.public` only |
-| everything else: `/health`, `/ready`, `/dashboard` and its assets, the sign-in routes under `/auth`, every REST read, `/ws/stream`, `/config`, `/secrets`, `/setup`, `/iam/*`, `/operator/*`, `/backup`, `/fleet/*`, `/worklet/*`, `/doclet/pages/*` | `api.port` only |
+| everything else: `/health`, `/ready`, `/dashboard` and its assets, artifact links (`/artifact/*`), the sign-in routes under `/auth`, every REST read, `/ws/stream`, `/config`, `/secrets`, `/setup`, `/iam/*`, `/operator/*`, `/backup`, `/fleet/*`, `/worklet/*`, `/doclet/pages/*` | `api.port` only |
 
 `api.port` answers a public route with `404 no_route` and a hint naming `api.public`, so a vendor pointed at the wrong port learns it from the first delivery. The public listener answers every other route exactly as it answers a path nothing serves: the same `404`, the same generic hint, nothing saying an admin port exists. It requires no credential and decides before the guard runs, so `/config` there is that same `404` whatever credential is sent. The split is the engine's own, from one list (the `/webhooks/`, `/otlp/`, `/mcp/`, `/box/git/` and `/box/gitlet/` prefixes, the routes that authenticate by a provider signature or a signed per-run or per-check token rather than a person's or token's credential), so there is no allow-list to keep in step with a release's new routes.
 

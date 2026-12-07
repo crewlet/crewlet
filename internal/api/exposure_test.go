@@ -21,6 +21,8 @@ import (
 // decision in a diff.
 var apiOwnUnguarded = []string{
 	"GET /health", "GET /ready", "GET /{$}", "GET /dashboard", "GET /dashboard/{$}", "GET /favicon.ico", "GET /static/",
+	// An artifact's link, which reads its path and opens the artifact's page (ADR-0198).
+	"GET /artifact/{ref}",
 	"POST /otlp/{token}/v1/{signal}",
 	// Dispatchers to Gitlet, which checks the box's token itself.
 	host.PatternBoxInfoRefs, host.PatternBoxUploadPack, host.PatternBoxReceivePack,

@@ -178,6 +178,27 @@ func TestTheProbesAndTheShellAreNeverGuarded(t *testing.T) {
 	}
 }
 
+// AN ARTIFACT'S LINK IS SERVED WITHOUT A CREDENTIAL, AND THE ARTIFACTS API IS
+// NOT (ADR-0198). The two differ by one letter, so a prefix written as
+// `/artifact` would exempt the whole JSON surface. Mutation: exempt
+// `/artifact` without its slash, and every API row is served to nobody.
+func TestAnArtifactsLinkIsUnguardedAndTheArtifactsAPIIsNot(t *testing.T) {
+	t.Parallel()
+	const id = "0b9d2a52-6d1c-4f0e-9a51-2a7f3c1d9e32"
+	for path, exempt := range map[string]bool{
+		"/artifact/1edtmamd3m5xg3kd1ssy7x1sw8": true,
+		"/artifact/" + id:                      true,
+		"/artifacts":                           false,
+		"/artifacts/" + id:                     false,
+		"/artifacts/" + id + "/frames":         false,
+		"/artifactsx/" + id:                    false,
+	} {
+		if auth.Unguarded(path) != exempt {
+			t.Errorf("%s: unguarded = %v, want %v", path, !exempt, exempt)
+		}
+	}
+}
+
 func TestASiblingOfAProbeIsGuarded(t *testing.T) {
 	t.Parallel()
 	// The exact/prefix split is the point. As prefixes, /health and /ready

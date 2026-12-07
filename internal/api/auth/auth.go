@@ -112,6 +112,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -142,9 +143,11 @@ var unguardedExact = map[string]struct{}{
 // [publicPrefixes]. The rest are exempt and NOT public: the dashboard's
 // /static/ is the shell of the admin surface, served where that surface is, and
 // the invitation and reset links are BROWSER routes a person follows to the
-// dashboard, which the public listener never serves.
+// dashboard, which the public listener never serves. So is an artifact's link
+// ([artifacts.LinkPrefix], ADR-0198), which decides nothing and opens the
+// artifact's page, whose own reads are guarded.
 var unguardedPrefixes = slices.Concat(publicPrefixes, []string{
-	"/static/", AuthInvitePrefix, AuthResetPrefix, OperatePrefix,
+	"/static/", AuthInvitePrefix, AuthResetPrefix, OperatePrefix, artifacts.LinkPrefix,
 })
 
 // OperatePrefix is the operate surface: the routes whatever runs this engine

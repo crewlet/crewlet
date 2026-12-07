@@ -28,19 +28,21 @@
 //
 // # What lives here, and what does not
 //
-// Identifiers and the host label, kinds and capabilities, the role ladder,
-// audiences and shares, manifest entries and the script policy a linter
-// derives for them, the plan quotas and every bound with its reason, the
-// authority stamp, the upload intent, the view ticket's claims and the frame
-// the dashboard embeds, and the datastore's op and schema shapes.
+// Identifiers, the host label and the link on the company's own address
+// (ADR-0198), kinds and capabilities, the role ladder, audiences and shares,
+// manifest entries and the script policy a linter derives for them, the plan
+// quotas and every bound with its reason, the authority stamp, the upload
+// intent, the view ticket's claims and the frame the dashboard embeds, and the
+// datastore's op and schema shapes.
 //
 // Behaviour does not: the label codec and id derivation belong to the domain
-// that mints ids, the ladder's ordering to the authority table that compares
-// roles, the manifest grammar to internal/artifacts/manifest, the media table
-// to internal/artifacts/mediatype, and every validation of a datastore value to
-// internal/artifactdata. A small, named set of files in this package is added
-// by those owners (role.go, id.go, label.go, audience.go); nothing else here
-// changes without changing the contract every one of them was built against.
+// that mints ids, the link to the API route that opens it, the ladder's
+// ordering to the authority table that compares roles, the manifest grammar to
+// internal/artifacts/manifest, the media table to internal/artifacts/mediatype,
+// and every validation of a datastore value to internal/artifactdata. A small,
+// named set of files in this package is added by those owners (role.go, id.go,
+// label.go, link.go, audience.go); nothing else here changes without changing
+// the contract every one of them was built against.
 //
 // THE KIND TABLE (kind.go) is the one place a kind's rules are decided: native
 // or framed, its entry, its format, its store and its search, with every

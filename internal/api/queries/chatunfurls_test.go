@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/github"
 )
@@ -77,6 +78,29 @@ func TestALinkIsPreviewedAsTheRecordItOpens(t *testing.T) {
 	}
 	if len(*asked) != 3 {
 		t.Errorf("the record questions asked were %v, want one per own address", *asked)
+	}
+
+	// AN ARTIFACT'S LINK IS PREVIEWED AS THE ARTIFACT (ADR-0198), opening its
+	// page in place; the same link on another host, or carrying more, is not.
+	id, err := artifacts.ParseID("0b9d2a52-6d1c-4f0e-9a51-2a7f3c1d9e32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = r.Answer(asAna(t), "chat_unfurls", map[string]any{"urls": []any{
+		id.Link("https://crewlet.example.com"),
+		id.Link("https://lookalike.example.net"),
+		id.Link("https://crewlet.example.com") + "?panel=details",
+		id.Link("https://crewlet.example.com") + "/standalone",
+	}})
+	body = chatJSON(t, got, err)
+	unfurls, _ = body["unfurls"].([]any)
+	if len(unfurls) != 1 {
+		t.Fatalf("previewed %d links, want the artifact's own link alone: %v", len(unfurls), unfurls)
+	}
+	linked, _ := unfurls[0].(map[string]any)
+	if linked["kind"] != "artifact" || linked["href"] != "#/artifacts/"+id.String() ||
+		linked["url"] != id.Link("https://crewlet.example.com") {
+		t.Errorf("the artifact's link previewed as %v", linked)
 	}
 
 	// ONE MESSAGE'S LINKS AT A TIME.
