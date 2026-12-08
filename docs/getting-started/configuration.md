@@ -1657,6 +1657,9 @@ api:
                                  #   at most 168h (default 168h)
       max_idle_timeout: 720h     # 15m..720h (default 720h)
       max_step_up: 24h           # 5m..24h (default 24h)
+      issuer_second_factor: none # none (default) | admins | everyone: the
+                                 #   least the company's
+                                 #   sign_in.issuer_second_factor may ask
     oidc:               # the OpenID Connect issuer this node signs people
                         #   in through (unset: none). Needs an https
                         #   external_url. See Identity and access
@@ -2207,6 +2210,11 @@ sign_in:
   step_up_seconds: 3600                  # 300..86400 (default 1 hour): how long a
                                          #   proof of identity authorises a sensitive
                                          #   change before it is asked again
+  issuer_second_factor: none             # none (default) | admins | everyone: who
+                                         #   also gives their own second factor after
+                                         #   signing in through the node's issuer.
+                                         #   At least the node's
+                                         #   api.auth.limits.issuer_second_factor
 ```
 
 The company's sign-in policy is the **company's**, the same on every node and changed from Settings › Sign-in policy without a restart. Each node holds it within its operator's [`api.auth.limits`](#tier-a): a write past a limit is refused, and a value set before the operator lowered the limit is enforced at the limit. A change asks for a recent proof, is recorded in the revision history and audit log, and if it weakens the policy is checked with a warning saying what it allows. A lower lifetime or idle limit ends a live session at its next request; a higher one reaches only later sign-ins. A second factor applies at each person's next sign-in, and a higher password floor at the next password they set. See [Identity and access § The company sets its sign-in policy](../concepts/identity-and-access.md#the-company-sets-its-sign-in-policy-within-each-nodes-limits).

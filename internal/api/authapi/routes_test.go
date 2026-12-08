@@ -36,7 +36,7 @@ func TestEveryAuthRouteIsClassified(t *testing.T) {
 	unguarded := []string{
 		auth.PathAuthConfig, auth.PathAuthLogin,
 		auth.AuthInvitePrefix + "{id}", auth.AuthResetPrefix + "{id}",
-		auth.PathAuthLogout, auth.PathAuthOIDCStart, auth.PathAuthOIDCCallback,
+		auth.PathAuthLogout, auth.PathAuthOIDCStart, auth.PathAuthOIDCCallback, auth.PathAuthOIDCFactor,
 		// The issuer's own notices, public: the signed token is the credential.
 		auth.PathAuthOIDCEvents, auth.PathAuthOIDCLogout,
 	}

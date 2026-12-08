@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -223,6 +224,13 @@ const (
 	outcomeAddressMismatch = "issuer_address_mismatch"
 	// outcomeTaken: the subject is already linked to somebody else here.
 	outcomeTaken = "issuer_taken"
+	// outcomeFactor: the company asks this person's own second factor after
+	// the issuer's sign-in; the screen asks for the code
+	// ([Service.IssuerFactor]).
+	outcomeFactor = "issuer_second_factor"
+	// outcomeFactorMissing: the company asks a second factor of this person,
+	// who holds none here; an administrator's sign-in link sets one up.
+	outcomeFactorMissing = "issuer_second_factor_missing"
 )
 
 // The dashboard screens a callback lands a browser on: the screens around the
@@ -395,11 +403,118 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, u
 		log.InfoContext(r.Context(), "api_issuer_sign_in_refused", "reason", "stage "+string(held.Stage))
 		nav.refuse(string(httpjson.CodeSignInRefused))
 		return
+	case s.policy().IssuerSecondFactor.Asks(slices.Contains(held.Grants, iam.GrantAdmin)):
+		s.askIssuerFactor(nav, r, held, under)
+		return
 	}
 	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true,
 		issuerSession: under, provedAt: &time.Time{}}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
+}
+
+// askIssuerFactor holds an issuer's sign-in the company's policy asks the
+// engine's own second factor of (ADR-0185) in a factor flight, and lands the
+// browser where it asks for the code. A person holding no factor is refused
+// and told why: nothing here can enrol one from the issuer's word.
+func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, held iamdomain.Sighting,
+	under string) {
+
+	if !holdsSecondFactor(held) {
+		s.issuerRefused(r)
+		log.InfoContext(r.Context(), "api_issuer_sign_in_refused", "reason", "no second factor to ask")
+		nav.refuse(outcomeFactorMissing)
+		return
+	}
+	sealed, err := s.flights.seal(flight{Purpose: purposeFactor, Person: held.ID, Under: under,
+		Began: s.now()})
+	if err != nil {
+		log.ErrorContext(r.Context(), "api_issuer_flight_seal_failed", "error", err)
+		nav.refuse(outcomeUnavailable)
+		return
+	}
+	http.SetCookie(nav, flightCookie(sealed))
+	log.InfoContext(r.Context(), "api_issuer_factor_asked", "person", held.ID)
+	nav.refuse(outcomeFactor)
+}
+
+// issuerFactorIn is what the factor's form presents: an authenticator code or
+// a recovery code.
+type issuerFactorIn struct {
+	Code string `json:"code"`
+}
+
+// IssuerFactor completes an issuer's sign-in the company's policy asks the
+// engine's own second factor of: the code, checked and spent as a password
+// sign-in's is, on the person's own curve, opens the session the issuer's
+// sign-in would have, its proof now. The factor flight is the credential,
+// sealed and short-lived; a wrong code leaves it for another try.
+//
+// UNGUARDED, as the callback is, and origin-checked like every write.
+func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
+	if s.issuer == nil {
+		noIssuer(w)
+		return
+	}
+	body, err := httpjson.ReadBody(w, r, MaxLoginBodyBytes)
+	if err != nil {
+		httpjson.Refuse(w, err)
+		return
+	}
+	var in issuerFactorIn
+	if json.Unmarshal(body, &in) != nil {
+		httpjson.Fail(w, http.StatusBadRequest, httpjson.CodeInvalidBody)
+		return
+	}
+	f, held := s.readFlight(r)
+	if !held || f.Purpose != purposeFactor || f.Person == "" {
+		httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused,
+			map[string]string{"detail": "That sign-in has expired. Sign in with single sign-on again."})
+		return
+	}
+	person, ok := s.factorPerson(w, r, f.Person)
+	if !ok {
+		return
+	}
+	if in.Code == "" {
+		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSecondFactorRequired)
+		return
+	}
+	adm := s.uncounted(r)
+	attempt := authevents.Failure{Source: adm.source, Method: types.FailSecondFactor}
+	factor, factored := s.proveSecondFactor(w, r, adm, attempt, person, in.Code)
+	if !factored {
+		return
+	}
+	http.SetCookie(w, flightCookie(""))
+	s.completeSignIn(w, r, person, signIn{method: types.SignInIssuer, factor: factor.factor,
+		issuer: true, issuerSession: f.Under})
+}
+
+// factorPerson is the person a factor flight names, read again: one removed,
+// suspended or holding no factor since the issuer's sign-in is refused as a
+// sign-in is.
+func (s *Service) factorPerson(w http.ResponseWriter, r *http.Request, id string) (
+	iamdomain.Sighting, bool) {
+
+	row, err := s.directory.Person(r.Context(), id)
+	var held iamdomain.Sighting
+	switch {
+	case errors.Is(err, iamdomain.ErrNotFound):
+		err = nil
+	case err == nil && row.ID != "":
+		held, err = s.directory.PersonByLogin(r.Context(), row.Login)
+	}
+	switch {
+	case err != nil:
+		auth.UnavailableIdentity(w, err)
+		return iamdomain.Sighting{}, false
+	case held.ID != id || !stageAdmits(held.Stage) || !holdsSecondFactor(held):
+		s.issuerRefused(r)
+		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSignInRefused)
+		return iamdomain.Sighting{}, false
+	}
+	return held, true
 }
 
 // redeemThroughIssuer redeems the flight's invitation for the subject the

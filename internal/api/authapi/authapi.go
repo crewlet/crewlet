@@ -32,7 +32,10 @@
 // password's with NO DATABLE PROOF, since the issuer's word is no step-up, its
 // bearer marked ([session.Bearer.Issuer]): its step-up asks the engine's own
 // factor alone, and it never enrols or replaces one. A redemption through the
-// issuer, proved by the invitation, opens a session that may only enrol. The
+// issuer, proved by the invitation, opens a session that may only enrol. Where
+// the company's `sign_in.issuer_second_factor` asks a person's own factor, the
+// return seals a factor flight instead of a session, and POST
+// /auth/oidc/factor opens it on the code ([Service.IssuerFactor]). The
 // issuer's own notices arrive on public routes whose token is the credential:
 // an account-disabled event moves the revocation epoch of the person holding
 // its subject ([Service.IssuerEvent]), and a back-channel logout closes the

@@ -7534,6 +7534,16 @@
             "null"
           ]
         },
+        "issuer_second_factor": {
+          "description": "Who must also give their own second factor (an authenticator code) when signing in through the node's OpenID Connect issuer: none, admins (people holding admin) or everyone. Empty is none. The issuer's word about its own factors is never read. At least the node's api.auth.limits.issuer_second_factor.",
+          "enum": [
+            "none",
+            "admins",
+            "everyone",
+            "",
+            null
+          ]
+        },
         "min_password_length": {
           "description": "Shortest password a person may set: 12 to 256 characters. Empty is 12.",
           "type": [
