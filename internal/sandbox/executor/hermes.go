@@ -46,10 +46,22 @@ func (Hermes) Name() string { return HermesName }
 // progress token, so the bridge's progress keeps the response from it.
 func (Hermes) MCPCallCeiling() time.Duration { return 0 }
 
-// ResidentPeak is a stand-in, the heaviest measured curve (residentpeak.go):
-// the measuring host could not install it.
+// hermesResumeFrameBytes is the most history a Hermes resume carries: the
+// largest frame its client takes from its gateway, and a `session.resume`
+// answer carries the whole history (0.23.3's hermes_cli/gateway_client.py,
+// connect_gateway's max_size). Measured: 7 MiB of history resumed, and 8 MiB
+// ended the run "Gateway disconnected" with no model request (#2396).
+const hermesResumeFrameBytes = 8 << 20
+
+// ResidentPeak is measured on 0.23.3 (residentpeak.go), in a container from
+// its image, the gateway and the client together: MiB at one turn, then
+// resuming 16, 64, 128 and 256 MiB of session. Past [hermesResumeFrameBytes]
+// the gateway loads the session and the client drops it, so the larger points
+// are what such a launch holds before it fails; 16 MiB's is 6 and 7 MiB's 454.
 func (Hermes) ResidentPeak() ResidentPeak {
-	return ResidentPeak{StandIn: "Hermes Agent 0.23.3 ships as a Python package and an image the measuring host could not install"}
+	p := measuredPeak("0.23.3", 409, 454, 860, 1447, 2301)
+	p.ResumesUpTo = hermesResumeFrameBytes
+	return p
 }
 
 // HandsSkills reports that a Hermes run takes skills of its own, installed in
