@@ -721,6 +721,7 @@ func worstRow(t *testing.T) PendingRun {
 			ContentKey: plain(secrets.MaxStreamKeyIDBytes), Carried: true})
 	}
 	capture.ArchiveBytes, capture.MediaCount = executorkeep.ArchiveMaxBytes, executorkeep.MediaMaxCount
+	capture.PlainBytes = executorkeep.SessionPlainMaxBytes
 	if err := capture.Bounded(); err != nil {
 		t.Fatalf("the worst capture is past what the row carries: %v", err)
 	}

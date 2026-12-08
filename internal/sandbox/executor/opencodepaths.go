@@ -54,10 +54,14 @@ func (p Paths) OpenCodeToolEnvPlugin() string { return p.WorkDir() + "/opencode-
 // written in ([openCodeCountPlugin]).
 func (p Paths) OpenCodeCountPlugin() string { return p.WorkDir() + "/opencode-count" }
 
-// OpenCodeCountRecord is the file a capped OpenCode run's count plugin writes,
-// a line a request its server answered ([openCodeCountRecord]): under the work
+// OpenCodeCount is the counter a capped OpenCode run's count plugin keeps of
+// the requests its server answered ([openCodeCountCounter]): under the work
 // directory, which no pack reads, cleared with every run.
-func (p Paths) OpenCodeCountRecord() string { return p.WorkDir() + "/opencode-count.jsonl" }
+func (p Paths) OpenCodeCount() string { return p.WorkDir() + "/opencode-count.json" }
+
+// OpenCodeCountLost marks that the count plugin ended its server for a count
+// it could not write ([openCodeCountLostEvent]).
+func (p Paths) OpenCodeCountLost() string { return p.OpenCodeCount() + ".lost" }
 
 // OpenCodeSkills is the DIRECTORY an OpenCode run's own skills are written into
 // ([sandbox.RunRequest.Skills], [OpenCode.WriteConfig]), a directory per skill,

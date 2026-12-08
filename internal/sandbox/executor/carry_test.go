@@ -899,6 +899,92 @@ func TestATakeSaysWhetherItsArchivesResumeWasRead(t *testing.T) {
 	}
 }
 
+// tarPlain is the plaintext of a gzipped tar up to its end marker: what a tar
+// reader reads of it, its members and their headers, never the zero padding a
+// writer may leave past the marker, which holds nothing a resume loads.
+func tarPlain(t *testing.T, archive string) int64 {
+	t.Helper()
+	zr, err := gzip.NewReader(strings.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := &readCount{r: zr}
+	tr := tar.NewReader(read)
+	for {
+		if _, err := tr.Next(); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatalf("reading the box's archive: %v", err)
+		}
+		if _, err := io.Copy(io.Discard, tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if read.n == 0 {
+		t.Fatal("the box's archive holds no plaintext")
+	}
+	return read.n
+}
+
+// readCount counts what is read through it.
+type readCount struct {
+	r io.Reader
+	n int64
+}
+
+func (c *readCount) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// A TAKE ASKED TO COUNT THE PLAINTEXT ITS ARCHIVE EXPANDS TO COUNTS IT: the box's
+// archive gunzipped up to its tar's end, which a resume of the session loads and the
+// node's memory weighs the run continuing it by; none where the take was not
+// asked, and none where its body was not read whole.
+//
+// Mutation: count one reading's last read rather than its total, count the
+// rewritten archive, or hand a count the take was not asked for, and a case
+// goes red.
+func TestATakeAskedCountsThePlaintextItsArchiveExpandsTo(t *testing.T) {
+	t.Parallel()
+	runner, b := sessionBox(t, "2.1.310")
+	runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x"})
+	want := tarPlain(t, boxFile(t, b, paths(b).SessionCapture()))
+	take := func(count bool) sandbox.TakenSession {
+		taken, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t), MaxBytes: takeBound,
+			CountPlain: count})
+		if err != nil || taken.Body == nil {
+			t.Fatalf("TakeSession = %+v, %v", taken, err)
+		}
+		return taken
+	}
+	whole := take(true)
+	if _, err := io.Copy(io.Discard, whole.Body); err != nil {
+		t.Fatal(err)
+	}
+	if err := whole.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := whole.Plain(); got != want {
+		t.Errorf("a take read whole counts %d bytes of plaintext, want the archive's %d", got, want)
+	}
+	cut := take(true)
+	if err := cut.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := cut.Plain(); got != 0 {
+		t.Errorf("a take closed unread counts %d bytes of plaintext, want none", got)
+	}
+	unasked := take(false)
+	if err := unasked.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if unasked.Plain != nil {
+		t.Error("a take not asked to count its plaintext hands a count")
+	}
+}
+
 // WHAT THE RUN DID IS ITS SCRIPT'S RECORD: the session the harness ran (the
 // result's, else the record's), whether it continued the one asked, why not, and
 // the release `--version` printed; a capture the box holds is described for that

@@ -140,6 +140,9 @@ type Stream struct {
 	final   int64
 	held    int
 	emitted int64
+	// pieces is a piece stream's writer ([NewPieceStream]), nil in any
+	// other stream, which never builds what a piece stream does.
+	pieces PieceWriter
 }
 
 // live is what a live stream keeps beside its stages: the text past the
@@ -201,6 +204,12 @@ func (s *Stream) Write(p []byte) (int, error) {
 		s.settleIn(p)
 		return len(p), s.err
 	case s.p != nil:
+		s.p.feed(p)
+		s.endErr()
+		s.stopOnMiss()
+		return len(p), s.err
+	case s.pieces != nil:
+		s.startPieces()
 		s.p.feed(p)
 		s.endErr()
 		s.stopOnMiss()
@@ -449,13 +458,24 @@ type pipeline struct {
 
 // newPipeline is the stages, writing what they redact to out: the rules alone
 // where keys is false, for a text that holds no key's armour; the keys' stage
-// deciding a window once the text has run hold past it ([holdBytes]).
+// deciding a window once the text has run hold past it ([holdBytes]); and,
+// where out hands pieces, every stage it writes through tracking where what
+// it writes stands in the text as written ([NewPieceStream]).
 func newPipeline(out *endSink, keys bool, hold int) *pipeline {
+	pieces := out.pieces != nil
 	table := rules()
 	// The rules over what the keys' stage writes, last first.
 	var next sink = out
+	var room *[]edit
+	if pieces {
+		room = new([]edit)
+	}
 	for i := len(table) - 1; i >= 0; i-- {
-		next = newRuleStage(ruleStage{r: table[i], to: next})
+		stage := ruleStage{r: table[i], to: next}
+		if pieces {
+			stage.raw, stage.handed = &rawMap{}, room
+		}
+		next = newRuleStage(stage)
 	}
 	p := &pipeline{rules: next}
 	if !keys {
@@ -487,7 +507,7 @@ func newPipeline(out *endSink, keys bool, hold int) *pipeline {
 		claims = stage
 		p.claims = stage
 	}
-	p.keys = &keyStage{to: next, sources: p.sources, hold: hold, out: out}
+	p.keys = &keyStage{to: next, sources: p.sources, hold: hold, out: out, pieces: pieces}
 	p.keys.in.bound, p.keys.in.grow = keysBytes+hold, keysBytes
 	for _, src := range p.sources {
 		src.keys = p.keys
@@ -688,9 +708,16 @@ type endSink struct {
 	n       int64
 	skip    int64
 	scratch [512]byte
+	// pieces is a piece stream's, which hands what it is written to its
+	// writer a piece at a time ([pieceMap]); nil in any other stream.
+	pieces *pieceMap
 }
 
 func (e *endSink) put(b []byte) {
+	if e.pieces != nil {
+		e.pieces.buf = append(e.pieces.buf, b...)
+		return
+	}
 	if e.skip > 0 {
 		k := min(e.skip, int64(len(b)))
 		e.skip -= k
@@ -722,10 +749,25 @@ func (e *endSink) putRepeat(c byte, n int) {
 	}
 }
 
-func (e *endSink) took([]edit)   {}
-func (e *endSink) closeEdit(int) {}
-func (e *endSink) close()        {}
-func (e *endSink) decideHeld()   {}
+func (e *endSink) took(edits []edit) {
+	if e.pieces != nil {
+		e.pieces.took(e, edits)
+	}
+}
+
+func (e *endSink) closeEdit(rawEnd int) {
+	if e.pieces != nil {
+		e.pieces.closeEdit(e, rawEnd)
+	}
+}
+
+func (e *endSink) close() {
+	if e.pieces != nil {
+		e.pieces.close(e)
+	}
+}
+
+func (e *endSink) decideHeld() {}
 
 // fanout hands its input to several readers.
 type fanout []sink
@@ -915,6 +957,19 @@ func (m *rawMap) at(i int) int {
 		return e.raw
 	}
 	return i - e.end + e.rawEnd
+}
+
+// through is where place i of the input ends in the text as written, i the end
+// of a stretch: past the marker it falls inside, where what that replaced
+// ends, so a stretch ending in a marker stands for all the marker replaced.
+func (m *rawMap) through(i int) int {
+	k, _ := slices.BinarySearchFunc(m.edits, i, func(e edit, i int) int { return e.at - i })
+	if k > 0 {
+		if e := m.edits[k-1]; i < e.end && e.rawEnd >= 0 {
+			return e.rawEnd
+		}
+	}
+	return m.at(i)
 }
 
 // prune lets go of the edits that end at or before lo.
@@ -1130,7 +1185,7 @@ func (s *ruleStage) decideHeld() {
 	for s.step() {
 	}
 	s.in.eof, s.done = false, false
-	if s.raw != nil {
+	if s.src != nil {
 		s.src.frontier = s.raw.at(s.pos)
 	}
 	if s.to != nil {
@@ -1193,6 +1248,8 @@ func (s *ruleStage) resume(pos int, eof bool) {
 	s.in.release(s.pos - stageReach)
 	if s.raw != nil {
 		s.raw.prune(s.pos)
+	}
+	if s.src != nil {
 		s.src.frontier = s.raw.at(s.pos)
 		if s.run.separator && !s.run.claimed {
 			s.src.frontier = s.raw.at(s.run.start)
@@ -1217,7 +1274,7 @@ func (s *ruleStage) resume(pos int, eof bool) {
 // key in its own input, past a marker standing for any length, so what it
 // holds before a marker is decided only with what follows it.
 func (s *ruleStage) markerToStepAt() (edit, bool) {
-	if s.raw == nil || s.mode == reads || s.in.eof {
+	if s.src == nil || s.mode == reads || s.in.eof {
 		return edit{}, false
 	}
 	es := s.raw.edits
@@ -1586,10 +1643,12 @@ func (s *ruleStage) replace(start, end int, write func(io.StringWriter), closed 
 	}
 	rawEnd := -1
 	if closed {
-		rawEnd = s.raw.at(end)
+		rawEnd = s.rawEnd(end)
 	}
 	raw := s.raw.at(start)
-	s.src.token([2]int{raw, rawEnd})
+	if s.src != nil {
+		s.src.token([2]int{raw, rawEnd})
+	}
 	written := s.outLen - n
 	s.hand(edit{s.outPos, s.outPos + written, raw, rawEnd})
 	s.outPos += written
@@ -1614,13 +1673,25 @@ func (s *ruleStage) closeRun(end int) {
 	if s.raw == nil {
 		return
 	}
-	rawEnd := s.raw.at(end)
+	rawEnd := s.rawEnd(end)
 	if s.mode == reads {
 		s.src.endWord(-1, rawEnd)
 		return
 	}
-	s.src.endToken(rawEnd)
+	if s.src != nil {
+		s.src.endToken(rawEnd)
+	}
 	s.to.closeEdit(rawEnd)
+}
+
+// rawEnd is where end, the end of a stretch of the stage's input, ends in the
+// text as written: a claims stage's as it always read it, and a piece
+// stream's stage's past a marker it ends inside ([rawMap.through]).
+func (s *ruleStage) rawEnd(end int) int {
+	if s.src == nil {
+		return s.raw.through(end)
+	}
+	return s.raw.at(end)
 }
 
 // open begins reading on a run that ev, decided where it begins, runs on past
@@ -2111,6 +2182,12 @@ type keyStage struct {
 	// observe is told what the stage and its claims do, where a test sets
 	// it; nil in every stream.
 	observe *keyObserver
+	// pieces says the stage hands the next one each block's marker as an
+	// edit, in handing, at outPos, where it stands in what the stage wrote
+	// ([NewPieceStream]).
+	pieces  bool
+	outPos  int
+	handing []edit
 }
 
 // keyObserver is what a test is told of a keys' stage: each claim that
@@ -2571,14 +2648,21 @@ func (k *keyStage) write(text []byte, lo, writeTo int, c *claims) {
 		k.wrote = k.pending[whole-1]
 	}
 	put := 0
+	took := func() {
+		k.to.took(k.handing)
+		k.handing = k.handing[:0]
+	}
 	piece := func(s []byte) {
 		for len(s) > 0 {
 			n := min(len(s), pieceBytes-put)
 			k.to.put(s[:n])
 			put += n
+			if k.pieces {
+				k.outPos += n
+			}
 			s = s[n:]
 			if put >= pieceBytes {
-				k.to.took(nil)
+				took()
 				put = 0
 			}
 		}
@@ -2589,6 +2673,9 @@ func (k *keyStage) write(text []byte, lo, writeTo int, c *claims) {
 			o.wrote(s)
 		}
 		piece(text[at-lo : s[0]-lo])
+		if k.pieces {
+			k.handing = append(k.handing, edit{k.outPos, k.outPos + len(keyMarkerBytes), s[0], s[1]})
+		}
 		piece(keyMarkerBytes)
 		at = s[1]
 	}
@@ -2597,7 +2684,7 @@ func (k *keyStage) write(text []byte, lo, writeTo int, c *claims) {
 		at = writeTo
 	}
 	if put > 0 {
-		k.to.took(nil)
+		took()
 	}
 	k.pending = slices.Delete(k.pending, 0, whole)
 	k.pos = max(k.pos, at)

@@ -591,6 +591,38 @@ func TestACapturesArchiveSizeReachesTheRow(t *testing.T) {
 	}
 }
 
+// A CAPTURE'S PLAINTEXT REACHES THE ROW: what its archive expands to, which
+// the node's memory weighs a launch continuing it by, kept through a turn's
+// first capture (insert) and a later one (update), the newest's winning, zero
+// where one states none; one past the plaintext bound is refused naming it.
+//
+// Mutation: drop the size from the payload Writer.Capture builds, from either
+// statement or from the read, or let the bound pass, and a case goes red.
+func TestACapturesPlaintextReachesTheRow(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	turn := newTurnID()
+	for i, plain := range []int64{9 << 20, executorkeep.SessionPlainMaxBytes, 0} {
+		c := newCaptureOf("ana", "chat:a", turn, int64(i+1), 1<<20, 64<<20)
+		c.PlainBytes = plain
+		if res, err := n.writer.Capture(t.Context(), engineCall(), c); err != nil || !res.Recorded {
+			t.Fatalf("capture %d answered (%+v, %v)", i+1, res, err)
+		}
+		if s := n.session("ana", turn); s.PlainBytes != plain || s.Kept().PlainBytes != plain {
+			t.Errorf("after capture %d the row expands to %d bytes (kept %d), want its %d", i+1, s.PlainBytes,
+				s.Kept().PlainBytes, plain)
+		}
+	}
+	for _, plain := range []int64{-1, executorkeep.SessionPlainMaxBytes + 1} {
+		past := newCaptureOf("ana", "chat:a", turn, 4, 1<<20, 64<<20)
+		past.PlainBytes = plain
+		if _, err := n.writer.Capture(t.Context(), engineCall(), past); !errors.Is(err, executordomain.ErrInvalid) ||
+			!strings.Contains(err.Error(), "expands") {
+			t.Errorf("a capture expanding to %d bytes: %v, want ErrInvalid naming it", plain, err)
+		}
+	}
+}
+
 // A CAPTURE'S ENTRY REACHES THE ROW: the providers.llm entry its session ran
 // under, which every launch that would continue the session is held to
 // (internal/sandbox's EntryContinues), through a turn's first capture (insert)
