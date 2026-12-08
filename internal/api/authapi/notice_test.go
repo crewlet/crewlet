@@ -176,8 +176,8 @@ func TestALateDeliveryOfADisableIsTakenOnce(t *testing.T) {
 	})
 }
 
-// gatheringClaims holds every claim until want have arrived, or a while has
-// passed, so the notices they belong to are all in flight together.
+// gatheringClaims holds every claim until want notices have arrived or been
+// answered without one, so those that claim are all in flight together.
 type gatheringClaims struct {
 	*memory.Fleet
 	want    int
@@ -186,17 +186,19 @@ type gatheringClaims struct {
 	all     chan struct{}
 }
 
-func (c *gatheringClaims) Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+// arrive counts one notice in, releasing every claim held once all are.
+func (c *gatheringClaims) arrive() {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.arrived++
 	if c.arrived == c.want {
 		close(c.all)
 	}
-	c.mu.Unlock()
-	select {
-	case <-c.all:
-	case <-time.After(2 * time.Second):
-	}
+}
+
+func (c *gatheringClaims) Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+	c.arrive()
+	<-c.all
 	return c.Fleet.Claim(ctx, key, ttl, now)
 }
 
@@ -220,7 +222,12 @@ func TestABurstOfTheIssuersNoticesIsTakenWhole(t *testing.T) {
 	codes := make([]int, burst)
 	var wg sync.WaitGroup
 	for i, token := range tokens {
-		wg.Go(func() { codes[i] = r.push(t, issuerSource, auth.PathAuthOIDCEvents, token).Code })
+		wg.Go(func() {
+			codes[i] = r.push(t, issuerSource, auth.PathAuthOIDCEvents, token).Code
+			if codes[i] != http.StatusAccepted {
+				claims.arrive() // answered before its claim
+			}
+		})
 	}
 	wg.Wait()
 	for i, code := range codes {
@@ -577,10 +584,8 @@ func TestABackChannelLogoutOnANodeBehindIsFinishedOnceItCatchesUp(t *testing.T) 
 	r.estate.mu.Lock()
 	r.estate.behind = false
 	r.estate.mu.Unlock()
-	deadline := time.Now().Add(10 * time.Second)
-	for len(r.closedLineages()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
+	// STOP WAITS FOR THE FOLLOW-UP, which ends once the rows vouch.
+	r.svc.Stop(t.Context())
 	if got := r.closedLineages(); !slices.Equal(got, lineages) {
 		t.Errorf("closed %v once caught up, want %v", got, lineages)
 	}
