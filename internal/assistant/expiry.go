@@ -21,10 +21,10 @@ import (
 // proposal expired) and, as the backstop for a turn nobody meets again, by
 // the reaper every [ExpiryReapInterval].
 
-// ExpiryReapInterval is how often a node looks for parked turns whose
-// proposals have all expired: a minute, a small fraction of the shortest
+// ExpiryReapInterval is how often a node looks for parked turns none of whose
+// proposals can still move them: a minute, a small fraction of the shortest
 // proposal lifetime a company may set (sixty seconds), so a lapsed turn is
-// closed within a minute of its last proposal expiring.
+// closed within a minute of lapsing ([proposal.Lapsed]).
 const ExpiryReapInterval = time.Minute
 
 // expiryReapBatch is how many lapsed turns one pass nominates; the next pass
@@ -91,7 +91,7 @@ func (s *Service) lapse(ctx context.Context, owner uuid.UUID, row assistantdomai
 		return false, err
 	}
 	if state == wire.TurnExpired {
-		s.settleWaiting(ctx, w, waitingSteps(t, row.ID), wire.ProposalExpired, nil, nil)
+		s.settleWaiting(ctx, w, waitingSteps(t, row.ID), wire.ProposalExpired, nil, "", nil)
 		// The frame log this node may hold ends waiting for approval; a
 		// stream of the turn now is answered from the transcript, which
 		// says it expired.
@@ -137,12 +137,13 @@ func (s *Service) Lapse(ctx context.Context, owner, conversation, turn uuid.UUID
 	return nil
 }
 
-// ReapLapsed is one pass of the expiry backstop: every parked turn whose
-// proposals have all expired, as nominated by the store, is decided again and
+// ReapLapsed is one pass of the expiry backstop: every parked turn none of
+// whose proposals can still move it, as nominated by the store, is decided again and
 // closed expired where it has lapsed. It answers how many it closed. A turn
 // that cannot be decided now is logged and left to the next pass.
 func (s *Service) ReapLapsed(ctx context.Context) (int, error) {
-	due, err := s.transcripts.ParkedPast(ctx, s.now(), expiryReapBatch)
+	now := s.now()
+	due, err := s.transcripts.ParkedPast(ctx, now, proposal.BrowserCutoffs(now), expiryReapBatch)
 	if err != nil {
 		return 0, s.readFailure(err)
 	}

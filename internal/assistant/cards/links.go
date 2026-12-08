@@ -27,16 +27,20 @@ type screen struct {
 	// apart from address, which the printed-address suite resolves as a path.
 	query string
 	app   iam.Grant
-	// label is the link's text when nothing names it.
+	// label is the link's text when nothing names it. A LINK'S TEXT NAMES THE
+	// PLACE, never a verb: whoever draws it says its own ("Open Inbox").
 	label string
 	// noun is what one record of a record screen is, for the link's text
-	// when nothing names it ("Open seat"): a seat's handle or a turn's id
+	// when nothing names it ("the seat"): a seat's handle or a turn's id
 	// is how the address spells it, and "pm" or a UUID on a button names
 	// nothing a person knows.
 	noun string
 	// title, where set, is the link's text from its parameters when nothing
 	// names it: an integration's page by the integration's name.
 	title func(params map[string]string) string
+	// named, where set, is the link's text once the record its address names
+	// is read, called name ([RecordLabel]); unset, the record's name alone.
+	named func(params map[string]string, name string) string
 	// setup marks a place where what it names is connected or set up, which
 	// a request to connect it asks to be taken to.
 	setup bool
@@ -86,6 +90,16 @@ var links = sync.OnceValue(func() map[string]screen {
 			app: iam.GrantAdmin, title: integrationTitle("'s activity")},
 		"integration-settings": {address: "#/company/integrations/{kind}", query: "tab=settings",
 			app: iam.GrantAdmin, title: integrationTitle("'s settings")},
+		// ONE AGENT ON THE AGENTS TAB: its row opened (`seat=`), and one of the
+		// row's own actions opened on it (`do=`, [SeatActions]). Each names the
+		// seat by its read ([RecordLabel]), which also holds the handle to a seat
+		// the company has.
+		"integration-agent": {address: "#/company/integrations/{kind}",
+			query: "tab=agents&seat={handle}", app: iam.GrantAdmin,
+			title: unnamedAgent(agentOn), named: agentOn},
+		ScreenAgentAction: {address: "#/company/integrations/{kind}",
+			query: "tab=agents&seat={handle}&do={action}", app: iam.GrantAdmin,
+			title: unnamedAgent(agentAction), named: agentAction},
 		// THE GOOGLE PAGE: the connection, reader and sign-in client every Google
 		// product shares, and a switch per product.
 		"google":           {address: "#/company/integrations/google", app: iam.GrantAdmin, label: "Google"},
@@ -106,17 +120,19 @@ var links = sync.OnceValue(func() map[string]screen {
 		"nodes":            {address: "#/settings/nodes", app: iam.GrantAdmin, label: "Nodes"},
 		"backups":          {address: "#/settings/backups", app: iam.GrantAdmin, label: "Backups"},
 		"config":           {address: "#/settings/config/revisions", app: iam.GrantAdmin, label: "Configuration"},
+		"models":           {address: "#/settings/models", app: iam.GrantAdmin, label: "Models"},
+		"mcp-tools":        {address: "#/settings/mcp-tools", app: iam.GrantAdmin, label: "Tool servers"},
 		// THE ATLAS, by the keys its screens read on arrival: an entry's page by
 		// its id, and the map with the frame's peek open on an entry (the
 		// frame's `peek=` key, `app/frame/peekAddress.ts`), lit along its trace
-		// where the answer was one (the map's `trace=` key). Both map links read
-		// "Show on the map", which is what they do.
+		// where the answer was one (the map's `trace=` key). Both map links name
+		// the entry on the map.
 		"atlas":       {address: "#/company/atlas", app: iam.GrantAtlas, label: "Atlas"},
 		"atlas-entry": {address: "#/company/atlas/{id}", app: iam.GrantAtlas, noun: "entry"},
 		"atlas-entry-on-map": {address: "#/company/atlas", query: "peek=atlas:{id}",
-			app: iam.GrantAtlas, label: "Show on the map"},
+			app: iam.GrantAtlas, label: "the entry on the map", named: onTheMap},
 		"atlas-trace-on-map": {address: "#/company/atlas", query: "peek=atlas:{id}&trace={direction}",
-			app: iam.GrantAtlas, label: "Show on the map"},
+			app: iam.GrantAtlas, label: "the entry on the map", named: onTheMap},
 	}
 })
 
@@ -135,6 +151,10 @@ type paramGrammar interface {
 	MatchString(string) bool
 	String() string
 }
+
+// ScreenAgentAction is the screen of one of an agent's row actions on an
+// integration's Agents tab, its identity sheet among them (`do=identity`).
+const ScreenAgentAction = "integration-agent-action"
 
 // pattern is a placeholder's pattern as its grammar.
 func pattern(compiled func() *regexp.Regexp) func() paramGrammar {
@@ -156,11 +176,79 @@ func (integrationKeys) String() string {
 	return "one of " + words.Or(keys)
 }
 
-// integrationTitle names an integration's link by its name and what of it the
-// link opens ("Open Google Cloud setup").
-func integrationTitle(what string) func(map[string]string) string {
-	return func(p map[string]string) string { return "Open " + integrationName(p["kind"]) + what }
+// seatHandles holds `{handle}` to a seat handle's one definition
+// ([iam.ValidSeatHandle]), which the dashboard reads `seat=` by too.
+type seatHandles struct{}
+
+func (seatHandles) MatchString(v string) bool { return iam.ValidSeatHandle(v) }
+
+func (seatHandles) String() string {
+	return "a seat's handle (lowercase letters, digits and hyphens)"
 }
+
+// integrationTitle names an integration's link by its name and what of it the
+// link opens ("Google Cloud setup").
+func integrationTitle(what string) func(map[string]string) string {
+	return func(p map[string]string) string { return integrationName(p["kind"]) + what }
+}
+
+// unnamedAgent is an agent's link before its seat is read: "the agent" in the
+// place's words, since a handle names nothing a person knows.
+func unnamedAgent(named func(map[string]string, string) string) func(map[string]string) string {
+	return func(p map[string]string) string { return named(p, "the agent") }
+}
+
+// agentOn names an agent's row on an integration's Agents tab ("Ada on GitHub").
+func agentOn(p map[string]string, agent string) string {
+	return agent + " on " + integrationName(p["kind"])
+}
+
+// agentAction names the sheet one of an agent's row actions opens.
+func agentAction(p map[string]string, agent string) string {
+	i := slices.IndexFunc(seatActions, func(a seatAction) bool { return a.key == p["action"] })
+	if i < 0 {
+		return agentOn(p, agent)
+	}
+	return seatActions[i].place(agent, integrationName(p["kind"]))
+}
+
+// onTheMap names an atlas entry on the map.
+func onTheMap(_ map[string]string, entry string) string { return entry + " on the map" }
+
+// seatAction is one action of an agent's row on an integration's Agents tab a
+// link may open, by the tab's own key, and the sheet it opens in words.
+type seatAction struct {
+	key   string
+	place func(agent, integration string) string
+}
+
+// seatActions are the row actions a link opens (`do=`), the dashboard's
+// SEAT_LINK_ACTIONS (TestTheAgentsTabOpensTheActionsTheLinkTableNames). Never
+// a removal: nothing destructive opens from a link.
+var seatActions = []seatAction{
+	{"identity", func(a, i string) string { return a + "'s " + i + " identity" }},
+	{"grant", func(a, i string) string { return "a new " + i + " grant for " + a }},
+	{"permissions", func(a, i string) string { return a + "'s " + i + " permissions" }},
+	{"scope", func(a, i string) string { return a + "'s " + i + " scope" }},
+	{"rotate", func(a, i string) string { return a + "'s " + i + " credential" }},
+}
+
+// SeatActions are the keys of the row actions a link to an agent on an
+// integration's Agents tab may open, in the row's order.
+func SeatActions() []string {
+	out := make([]string, len(seatActions))
+	for i, a := range seatActions {
+		out[i] = a.key
+	}
+	return out
+}
+
+// seatActionKeys holds `{action}` to [SeatActions].
+type seatActionKeys struct{}
+
+func (seatActionKeys) MatchString(v string) bool { return slices.Contains(SeatActions(), v) }
+
+func (seatActionKeys) String() string { return "one of " + words.Or(SeatActions()) }
 
 // integrationName is the name of the integration whose page key is key, ""
 // for none.
@@ -179,11 +267,12 @@ var placeholders = sync.OnceValue(func() map[string]placeholder {
 		"{CONTAINER}": {"key", pattern(lazyGrammar(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`))},
 		"{id}":        {"id", pattern(uuidName)},
 		"{turn_id}":   {"id", pattern(uuidName)},
-		"{handle}":    {"handle", pattern(lazyGrammar(`^[a-z0-9][a-z0-9_-]{0,63}$`))},
+		"{handle}":    {"handle", func() paramGrammar { return seatHandles{} }},
 		// A TRACE'S DIRECTION, as the atlas walks one: up to what depends on an
 		// entry, down to what it depends on.
 		"{direction}": {"direction", pattern(lazyGrammar(`^(?:up|down)$`))},
 		"{kind}":      {"kind", func() paramGrammar { return integrationKeys{} }},
+		"{action}":    {"action", func() paramGrammar { return seatActionKeys{} }},
 	}
 })
 
@@ -350,9 +439,9 @@ func Link(name string, params map[string]string, label string) (wire.Link, error
 	case s.title != nil:
 		label = s.title(params)
 	case s.noun != "":
-		label = "Open " + s.noun
+		label = "the " + s.noun
 	case s.label != "":
-		// A SCREEN NAMED FOR WHAT IT DOES ("Show on the map") is named so
+		// A SCREEN NAMED BY ITS PLACE ("the entry on the map") is named so
 		// whatever its query carries: an id names nothing a person knows.
 		label = s.label
 	default:
@@ -364,6 +453,16 @@ func Link(name string, params map[string]string, label string) (wire.Link, error
 		href += "?" + query.Encode()
 	}
 	return wire.Link{Label: label, Screen: name, Href: href}, nil
+}
+
+// RecordLabel is the text of a link to screen with params once the record its
+// address names is read, called name: the place in the screen's words ("Ada
+// on GitHub"), or the record's name where the screen says no more.
+func RecordLabel(screen string, params map[string]string, name string) string {
+	if s, ok := links()[screen]; ok && s.named != nil {
+		return s.named(params, name)
+	}
+	return name
 }
 
 // ScreenOf is the record screen a dashboard address opens and the parameters

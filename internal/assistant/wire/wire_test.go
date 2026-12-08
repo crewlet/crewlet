@@ -2,9 +2,11 @@ package wire_test
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -486,5 +488,163 @@ func TestAPhraseReadsAsItsWords(t *testing.T) {
 	}
 	if wire.Plain("") != nil {
 		t.Error("no words is a phrase of no runs")
+	}
+}
+
+// A QUESTION'S HELD FILES ARE HELD TO THEIR SHAPE: at most HeldFilesMax, each
+// naming its plan and step, in the app with a time or in Downloads without
+// one, and never a name of the site's. Mutation: accept a held file in the
+// app with no time, or one more than the bound, and a case fails.
+func TestAQuestionsHeldFilesAreHeldToTheirShape(t *testing.T) {
+	t.Parallel()
+	until := time.Date(2026, 12, 1, 21, 32, 0, 0, time.UTC)
+	plan := uuid.New()
+	ok := wire.HeldFile{PlanID: plan, Step: "hand-in", Where: wire.HeldInApp, Until: &until}
+	gone := wire.HeldFile{PlanID: plan, Step: "hand-in", Where: wire.HeldInDownloads}
+	if err := wire.ValidateHeldFiles([]wire.HeldFile{ok, gone}); err != nil {
+		t.Fatalf("a held file and one in Downloads are refused: %v", err)
+	}
+	for name, files := range map[string][]wire.HeldFile{
+		"no plan":              {{Step: "hand-in", Where: wire.HeldInApp, Until: &until}},
+		"no step":              {{PlanID: plan, Where: wire.HeldInApp, Until: &until}},
+		"an unknown place":     {{PlanID: plan, Step: "hand-in", Where: "desk", Until: &until}},
+		"in the app, no time":  {{PlanID: plan, Step: "hand-in", Where: wire.HeldInApp}},
+		"in Downloads, a time": {{PlanID: plan, Step: "hand-in", Where: wire.HeldInDownloads, Until: &until}},
+		"more than the bound":  slices.Repeat([]wire.HeldFile{ok}, wire.HeldFilesMax+1),
+	} {
+		if err := wire.ValidateHeldFiles(files); !errors.Is(err, wire.ErrInvalid) {
+			t.Errorf("%s: ValidateHeldFiles = %v, want ErrInvalid", name, err)
+		}
+	}
+}
+
+// A CLAIM AND A PLAN STEP REQUEST NAME ONLY WHAT THE ENGINE KNOWS (ADR-0186):
+// a known act, a round and a tab by id, and a plan step question only for an
+// act that asks. Mutation: drop any of the checks, and this fails.
+func TestAClaimAndAPlanStepRequestNameOnlyWhatTheEngineKnows(t *testing.T) {
+	t.Parallel()
+	tab, round := uuid.NewString(), uuid.NewString()
+	for _, c := range []struct {
+		claim wire.PlanClaim
+		ok    bool
+	}{
+		{wire.PlanClaim{Act: wire.PlanActBrowser, Tab: tab}, true},
+		{wire.PlanClaim{Act: wire.PlanActMissing, Round: round, Tab: tab}, true},
+		{wire.PlanClaim{Act: "rerun", Tab: tab}, false},
+		{wire.PlanClaim{Act: wire.PlanActBrowser, Round: "the last run", Tab: tab}, false},
+		{wire.PlanClaim{Act: wire.PlanActBrowser, Tab: "my tab"}, false},
+		{wire.PlanClaim{Act: wire.PlanActBrowser}, false},
+	} {
+		if err := c.claim.Validate(); (err == nil) != c.ok {
+			t.Errorf("%+v validated %v, want ok %v", c.claim, err, c.ok)
+		}
+	}
+	card := uuid.New()
+	for _, c := range []struct {
+		req wire.PlanStepRequest
+		ok  bool
+	}{
+		{wire.PlanStepRequest{CardID: card, Step: "invite", Act: wire.PlanActAsk}, true},
+		{wire.PlanStepRequest{CardID: card, Step: "invite", Act: wire.PlanActBrowser}, false},
+		{wire.PlanStepRequest{CardID: card, Step: "", Act: wire.PlanActPrepare}, false},
+		{wire.PlanStepRequest{Step: "invite", Act: wire.PlanActPrepare}, false},
+	} {
+		if err := c.req.Validate(); (err == nil) != c.ok {
+			t.Errorf("%+v validated %v, want ok %v", c.req, err, c.ok)
+		}
+	}
+}
+
+// AN OUTSIDE CARD IS A VENDOR'S PAGE OR A SITE, NEVER HALF OF EACH (ADR-0187):
+// a site names no integration, root or place, and its one label; a page names
+// its integration and its root or place. Mutation: accept a site that names an
+// integration, or a page that names none, and this fails.
+func TestAnOutsideCardIsAVendorsPageOrASite(t *testing.T) {
+	t.Parallel()
+	page := wire.OpenOutsideCard{Integration: "github", Root: "home", Label: []string{"GitHub"},
+		URL: "https://github.com/", Host: "github.com"}
+	site := wire.OpenOutsideCard{Site: true, Label: []string{"shop.example.com"},
+		URL: "https://shop.example.com/orders", Host: "shop.example.com"}
+	withIntegration := site
+	withIntegration.Integration = "github"
+	twoLabels := site
+	twoLabels.Label = []string{"Shop", "Orders"}
+	noIntegration := page
+	noIntegration.Integration = ""
+	for name, c := range map[string]struct {
+		card wire.OpenOutsideCard
+		ok   bool
+	}{
+		"page": {page, true}, "site": {site, true}, "site naming an integration": {withIntegration, false},
+		"site with two labels": {twoLabels, false}, "page naming no integration": {noIntegration, false},
+	} {
+		err := (wire.Card{Type: wire.CardOpenOutside, OpenOutside: &c.card}).Validate()
+		if (err == nil) != c.ok {
+			t.Errorf("%s: Validate() = %v, want ok %v", name, err, c.ok)
+		}
+	}
+}
+
+// A BROWSER CONTEXT AND A TAB LIST ARE HELD TO THEIR SHAPE: a site is one host,
+// a page rides only beside the readable site it is on and within its bounds,
+// and a report lists at most the browser's cap of tabs, each by its id. A
+// title's line break is folded where it is told, never a refusal of the
+// person's question. Mutation: drop any bound and its case passes.
+func TestABrowserContextAndATabListAreHeldToTheirShape(t *testing.T) {
+	t.Parallel()
+	page := func(url, title, selection string) *wire.BrowserPage {
+		return &wire.BrowserPage{URL: url, Title: title, Selection: selection}
+	}
+	ok := []wire.BrowserContext{
+		{Open: false},
+		{Open: true, Site: "docs.example.com", Working: true},
+		{Open: true, Site: "[::1]"},
+		{Open: true, Site: "docs.example.com", Page: page("https://docs.example.com/a", "A\nB", "x")},
+	}
+	for _, c := range ok {
+		if err := c.Validate(); err != nil {
+			t.Errorf("Validate(%+v) = %v, want nil", c, err)
+		}
+	}
+	long := strings.Repeat("a", wire.BrowserSiteMaxBytes+1)
+	for name, c := range map[string]wire.BrowserContext{
+		"a site with a path":     {Open: true, Site: "docs.example.com/a"},
+		"a site with a user":     {Open: true, Site: "ada@docs.example.com"},
+		"a site with a space":    {Open: true, Site: "docs example.com"},
+		"a site past its bound":  {Open: true, Site: long},
+		"a page with no site":    {Open: true, Page: page("https://docs.example.com/", "", "")},
+		"a page while closed":    {Site: "docs.example.com", Page: page("https://docs.example.com/", "", "")},
+		"a page with no address": {Open: true, Site: "docs.example.com", Page: page("", "T", "")},
+		"an address of two lines": {Open: true, Site: "docs.example.com",
+			Page: page("https://docs.example.com/\nx", "", "")},
+		"an address past its bound": {Open: true, Site: "docs.example.com",
+			Page: page("https://docs.example.com/"+strings.Repeat("a", wire.BrowserPageURLMaxBytes), "", "")},
+		"a title past its bound": {Open: true, Site: "docs.example.com",
+			Page: page("https://docs.example.com/", strings.Repeat("t", wire.PageValueMaxBytes+1), "")},
+		"a selection past its bound": {Open: true, Site: "docs.example.com",
+			Page: page("https://docs.example.com/", "", strings.Repeat("s", wire.BrowserSelectionMaxBytes+1))},
+		"a selection not UTF-8": {Open: true, Site: "docs.example.com",
+			Page: page("https://docs.example.com/", "", "\xff")},
+	} {
+		if err := c.Validate(); !errors.Is(err, wire.ErrInvalid) {
+			t.Errorf("%s: Validate = %v, want ErrInvalid", name, err)
+		}
+	}
+	tab := wire.BrowserTab{ID: uuid.New(), URL: "https://docs.example.com/", Title: "Docs"}
+	if err := (&wire.BrowserReport{Tabs: slices.Repeat([]wire.BrowserTab{tab}, wire.BrowserMaxTabs)}).Validate(); err != nil {
+		t.Errorf("a report of the browser's cap of tabs: %v", err)
+	}
+	nilTab := uuid.Nil
+	for name, r := range map[string]wire.BrowserReport{
+		"past the cap":           {Tabs: slices.Repeat([]wire.BrowserTab{tab}, wire.BrowserMaxTabs+1)},
+		"others past the cap":    {Tabs: []wire.BrowserTab{tab}, OtherTabs: wire.BrowserMaxTabs},
+		"fewer than none others": {OtherTabs: -1},
+		"a tab with no id":       {Tabs: []wire.BrowserTab{{URL: "https://docs.example.com/"}}},
+		"a tab with no address":  {Tabs: []wire.BrowserTab{{ID: uuid.New()}}},
+		"a report naming no tab": {TabID: &nilTab},
+	} {
+		if err := r.Validate(); !errors.Is(err, wire.ErrInvalid) {
+			t.Errorf("%s: Validate = %v, want ErrInvalid", name, err)
+		}
 	}
 }

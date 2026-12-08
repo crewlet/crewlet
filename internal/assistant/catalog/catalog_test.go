@@ -111,8 +111,8 @@ func mustTool(t *testing.T, name string) catalog.Tool {
 func TestEveryToolSendsOnlyItsOwnRoutes(t *testing.T) {
 	t.Parallel()
 	for _, tool := range catalog.Tools() {
-		// A LINK AND THE ENGINE'S OWN DOCUMENTATION SEND NOTHING.
-		if tool.Kind == catalog.KindNavigate || tool.Kind == catalog.KindDocs {
+		// A LINK, THE ENGINE'S OWN DOCUMENTATION AND A COMPOSED PLAN SEND NOTHING.
+		if tool.Kind == catalog.KindNavigate || tool.Kind == catalog.KindDocs || tool.Composes {
 			continue
 		}
 		req, err := tool.Request(assistanttest.ExampleArgs(t, tool.Parameters))
@@ -305,7 +305,7 @@ func TestAnOpenInAppCardNamesOnlyWhatItOpens(t *testing.T) {
 		t.Errorf("the list's link reads %q, want the screen's own name", link.Label)
 	}
 	link, probe, err := catalog.Open(catalog.Args{"screen": "integration-setup", "kind": "google_cloud"})
-	if err != nil || probe != nil || link.Label != "Open Google Cloud setup" ||
+	if err != nil || probe != nil || link.Label != "Google Cloud setup" ||
 		link.Href != "#/company/integrations/google_cloud?edit=settings" {
 		t.Errorf("an integration's link = %+v, probe %+v, %v", link, probe, err)
 	}

@@ -85,6 +85,9 @@ func (s *suite) runLane(t *testing.T) {
 		q := s.start(ctx, t)
 		topic := inbox()
 		queueBacklog(ctx, t, q, topic, "g", append(backlog(5), person())...)
+		// BEHIND THE BACKLOG MEANS IN THE LANE: a broker may count it there a
+		// moment after the publish returns, as in a_requeued_priority_partition_returns_whole.
+		waitingIs(t, q, topic, queue.Waiting{Priority: 1, Background: 5})
 		batches := newBatchJournal()
 		subscribeBatch(ctx, t, q, topic, "g", recordingBatchHandler(batches),
 			queue.NewBatchOptions(0, 2))
@@ -152,6 +155,7 @@ func (s *suite) runLane(t *testing.T) {
 		q := s.start(ctx, t)
 		topic := inbox()
 		queueBacklog(ctx, t, q, topic, "g", append(backlog(5), followUp(), person())...)
+		waitingIs(t, q, topic, queue.Waiting{Priority: 1, Background: 6})
 		batches := newBatchJournal()
 		subscribeBatch(ctx, t, q, topic, "g", recordingBatchHandler(batches),
 			queue.NewBatchOptions(0, 2))
@@ -308,6 +312,7 @@ func (s *suite) runLane(t *testing.T) {
 		q := s.start(ctx, t)
 		topic := inbox()
 		queueBacklog(ctx, t, q, topic, "g", append(backlog(3), person())...)
+		waitingIs(t, q, topic, queue.Waiting{Priority: 1, Background: 3})
 		seen := newJournal()
 		subscribe(ctx, t, q, topic, "g", recordingHandler(seen))
 		seen.await(t, "the person's message delivered first", func(got []string) bool {

@@ -39,6 +39,12 @@ import { ChangeList, CODE_LIST_POLL_MS, ReviewList } from "~/routes/gitlet/Chang
 import { changesHref } from "~/routes/gitlet/paths.ts";
 import { ACTIVITY_DAYS } from "./Overview.tsx";
 
+/**
+ * The seat's code: its open changes, the reviews asked of it and those it gave.
+ * The first two follow the push for the seat's record (`refetchOnInboxOf`):
+ * a change of theirs merging or turning, and a review asked of them, each
+ * write them a code notice. A seat the tab does not watch gets no frame.
+ */
 export function SeatCode({ seat, human }: { seat: Seat; human: boolean }) {
   const handle = seat.handle;
   return (
@@ -57,6 +63,7 @@ export function SeatCode({ seat, human }: { seat: Seat; human: boolean }) {
         <ChangeList
           params={{ owner: handle, state: "open" }}
           enabled={handle !== ""}
+          refetchOnInboxOf={handle}
           empty={{
             title: "No open change",
             hint: human
@@ -78,6 +85,7 @@ export function SeatCode({ seat, human }: { seat: Seat; human: boolean }) {
         <ChangeList
           params={{ needs: "review", reviewer: handle }}
           enabled={handle !== ""}
+          refetchOnInboxOf={handle}
           name="Reviews asked"
           empty={{
             title: "No review asked",

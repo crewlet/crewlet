@@ -36,6 +36,12 @@ export const LINE_PREFIX = "crewlet-browser-ensure/1"
 // many times over.
 export const LINE_MAX = 32 << 20
 
+// WORD_MAX is the most of a word a peer chose (an error's code, a refusal's
+// reason, an MCP method, a command's kind) the helper keeps to log or compare:
+// every word the engine, Node and MCP name fits well within it, so the cut only
+// bounds what a broken or hostile peer can write into the box's log.
+export const WORD_MAX = 64
+
 // VERSION_PROBE_MS bounds one --version the helper asks a program: a build or
 // an npm answers in well under a second (npm in 0.13-0.18 s), so one silent
 // for ten has hung, and a caller keeps room for several inside its deadline.
@@ -233,13 +239,24 @@ const SCALE_MAX = 100
 // rate, where the engine asks 2, so more is no engine's.
 const FPS_MAX = 60
 
-// MAJOR_MAX is the highest Chromium major config.json may name: four digits,
-// as chromium.expected_version's grammar holds a version's.
-const MAJOR_MAX = 9999
-
-// TABS_MAX is the most tabs config.json may let a state list: a thousand,
-// where the engine lets 32, so more is no engine's.
+// TABS_MAX is the most tabs, and the most dialogs, config.json may let a state
+// list: a thousand, where the engine lets 32 tabs and 4 dialogs, so more of
+// either is no engine's.
 const TABS_MAX = 1000
+
+// UNTOLD_MAX is the most ends config.json may let the box keep untold for the
+// model: sixty-four, sixteen times the engine's four, each end's words within
+// control.words_bytes, so more is no engine's.
+const UNTOLD_MAX = 64
+
+// REPORTED_MAX is the most origins, and tabs each way, config.json may let a
+// hold's report name: a thousand, where the engine lets 64 and 16, so more is
+// no engine's.
+const REPORTED_MAX = 1000
+
+// WORDS are config.json's words: the closing words and those the tabs are
+// told in, each the engine's, more with one %d, the count.
+const WORDS = ["closing", "tabs", "opened", "closed", "more"]
 
 // outside is the first key of block, an object of config.json's, that is
 // not a whole number within counts' [least, most] for it, or "" where every
@@ -341,8 +358,9 @@ export async function readConfig(folder, io = fsp) {
   return config
 }
 
-// liveBounds holds config.json's frames, state and relay blocks to the
-// shape this helper reads, refusing the first key out of it by its path.
+// liveBounds holds config.json's frames, state, relay, control and words
+// blocks to the shape this helper reads, refusing the first key out of it by
+// its path.
 function liveBounds(config, file) {
   const refuseAt = (block, key) => {
     const value = isObject(config[block]) ? config[block][key] : config[block]
@@ -359,8 +377,6 @@ function liveBounds(config, file) {
     jpeg_header_bytes: [4, SIZE_MAX],
     device_max: [1, VIEWPORT_MAX],
     watch_fps: [1, FPS_MAX],
-    flow_major: [1, MAJOR_MAX],
-    quiet_ms: [1, BOUND_MAX],
     oversize_quality: [1, QUALITY_MAX],
   })
   if (frames !== "") refuseAt("frames", frames)
@@ -392,11 +408,34 @@ function liveBounds(config, file) {
     log_bytes: [1, SIZE_MAX],
     body_bytes: [1, SIZE_MAX],
     checkin_bytes: [1, SIZE_MAX],
+    outcome_bytes: [1, SIZE_MAX],
+    outcome_give_up_ms: [1, BOUND_MAX],
   })
   if (relay !== "") refuseAt("relay", relay)
   if (config.relay.retry_ceiling_ms < config.relay.retry_base_ms) refuseAt("relay", "retry_ceiling_ms")
   const jitter = config.relay.retry_jitter
   if (typeof jitter !== "number" || !(jitter >= 0 && jitter < 1)) refuseAt("relay", "retry_jitter")
+  if (!isObject(config.control)) refuseAt("control")
+  const control = outside(config.control, {
+    arm_limit_ms: [1, BOUND_MAX],
+    ttl_max_ms: [1, BOUND_MAX],
+    words_bytes: [1, SIZE_MAX],
+    untold: [1, UNTOLD_MAX],
+    report_bytes: [1, SIZE_MAX],
+    report_origins: [1, REPORTED_MAX],
+    origin_bytes: [1, SIZE_MAX],
+    report_tabs: [1, REPORTED_MAX],
+    dialogs: [1, TABS_MAX],
+    dialog_chars: [0, SIZE_MAX],
+    default_chars: [0, SIZE_MAX],
+  })
+  if (control !== "") refuseAt("control", control)
+  if (!isObject(config.words)) refuseAt("words")
+  for (const key of WORDS) {
+    const v = config.words[key]
+    if (typeof v !== "string" || v === "" || Buffer.byteLength(v) > config.control.words_bytes) refuseAt("words", key)
+  }
+  if (config.words.more.split("%d").length !== 2) refuseAt("words", "more")
 }
 
 // bootID is the boot the kernel's tick counts belong to, read once: ticks

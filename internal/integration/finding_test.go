@@ -14,7 +14,7 @@ import (
 // derived so a kind added without deciding whether it blocks fails a test.
 var advisories = []FindingKind{
 	FindingCredentialExpiring, FindingGrantExcess, FindingLevelUnavailable, FindingRegistrationOrphaned,
-	FindingCoveragePartial,
+	FindingCoveragePartial, FindingDeliveriesMissed,
 }
 
 // isAdvisory reports a kind from the list above.
@@ -38,6 +38,7 @@ var knownKinds = []FindingKind{
 	FindingLevelUnavailable,
 	FindingRegistrationOrphaned,
 	FindingCoveragePartial,
+	FindingDeliveriesMissed,
 }
 
 // A pass that found nothing is ready. This is the whole success path: a
@@ -391,6 +392,7 @@ func TestTheSeverityOrderIsPinned(t *testing.T) {
 		// THE ADVISORIES, the expiring credential first because it is the
 		// only note with a deadline on it.
 		FindingCredentialExpiring,
+		FindingDeliveriesMissed,
 		FindingGrantExcess,
 		FindingLevelUnavailable,
 		FindingRegistrationOrphaned,

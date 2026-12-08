@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
@@ -240,6 +241,33 @@ func (r engineRuntime) AgentAccess() queries.AgentAccess {
 func (r engineRuntime) IssueReports() queries.IssueReportReader {
 	if reporter := r.engine.IssueReporter(); reporter != nil {
 		return reporter
+	}
+	return nil
+}
+
+// ExecutorTails is the engine's tail reader, nil where it built none, for
+// IssueReports' reason.
+func (r engineRuntime) ExecutorTails() queries.ExecutorTails {
+	if reader := r.engine.ExecutorTails(); reader != nil {
+		return reader
+	}
+	return nil
+}
+
+// ExecutorBrowsers is the engine's reader of its seats' browsers, nil where it
+// built none, for IssueReports' reason.
+func (r engineRuntime) ExecutorBrowsers() queries.ExecutorBrowsers {
+	if reader := r.engine.BrowserReader(); reader != nil {
+		return reader
+	}
+	return nil
+}
+
+// BrowserWatches is the engine's followers of its seats' browsers, nil where
+// it built none, for IssueReports' reason.
+func (r engineRuntime) BrowserWatches() browserapi.Watches {
+	if followers := r.engine.BrowserFollowers(); followers != nil {
+		return browserapi.Followers(followers)
 	}
 	return nil
 }

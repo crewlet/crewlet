@@ -328,6 +328,59 @@ test("a replaced value is tested before it is stored, and a refused one says why
   expect(screen.queryByRole("heading", { name: "Replace Authorization" })).toBeNull();
 });
 
+// A GATEWAY'S 503 IS NO TEST NOBODY ANSWERED: whether the value was stored is
+// not known (D23), so it is said unconfirmed, with who answered and that the
+// same value sent again settles it, never "Nothing was stored" nor a Save
+// untested. Mutation: read the 503 whoever wrote it, and the gateway's says
+// nothing was stored.
+test("a value a gateway answered 503 for is said unconfirmed, never not stored", async () => {
+  vi.mocked(storeValue).mockResolvedValueOnce({
+    kind: "refused",
+    status: 503,
+    code: "",
+    sentence: "Something in front of the engine answered 503.",
+    body: {},
+  });
+  mountAt("#/settings/mcp-tools?flow=value&server=linear&key=Authorization");
+  await settle();
+  fireEvent.change(screen.getByLabelText("New value"), {
+    target: { value: "Bearer lin_not_real" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Test and save" }));
+  await settle();
+  expect(screen.getByText("Couldn’t confirm the value was stored")).toBeDefined();
+  expect(
+    screen.getByText(
+      "Something in front of the engine answered 503. Save it again to be sure: the same value is stored.",
+    ),
+  ).toBeDefined();
+  expect(screen.queryByText(/Nothing was stored/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save untested" })).toBeNull();
+});
+
+// A VALUE SEALED WHOSE REVISION IS NOT ACTIVE says why in the engine's words,
+// or the dashboard's for its code where it named none: never the bare code.
+// Mutation: fall back to the code, and the toast reads "...: unavailable".
+test("a value sealed but not active says why in words, never its bare code", async () => {
+  vi.mocked(storeValue).mockResolvedValueOnce({
+    ...STORED,
+    value: { ...STORED.value, reload: { error: "unavailable" } },
+  } as unknown as typeof STORED);
+  mountAt("#/settings/mcp-tools?flow=value&server=linear&key=Authorization");
+  await settle();
+  fireEvent.change(screen.getByLabelText("New value"), {
+    target: { value: "Bearer lin_not_real" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Test and save" }));
+  await settle();
+  expect(
+    screen.getAllByText(
+      /the revision that reads it is not active yet: The engine refused this \(unavailable\)\./,
+    ).length,
+  ).toBeGreaterThan(0);
+  expect(screen.queryByText(/not active yet: unavailable/)).toBeNull();
+});
+
 // A VALUE NO NODE COULD TEST is stored untested only when the person says so.
 test("a value no node answered for is stored untested only on request", async () => {
   vi.mocked(storeValue)

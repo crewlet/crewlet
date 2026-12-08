@@ -330,6 +330,19 @@ func ContextGuard(chart Chart) Guard {
 	}
 }
 
+// CallersOwnRecord is the caller's own record ([iam.RecordOwner]), the object
+// a person's verb about a seat is admitted on before the handler has read the
+// seat: a principal that has a record is admitted to it by its verb's self
+// arm, and the handler decides the verb again on the seat once it knows it.
+//
+// ONE FUNCTION, because every route of that shape (a held call's answer, a
+// person's tracker verbs) needs this rule, and a copy that built the object
+// another way would admit a caller on a record that is not theirs.
+func CallersOwnRecord(r *http.Request) Object {
+	principal, _ := iam.From(r.Context())
+	return Object{Kind: KindPerson, Owner: iam.RecordOwner(principal)}
+}
+
 // decidedAtKey carries the instant a request's route was decided at.
 type decidedAtKey struct{}
 

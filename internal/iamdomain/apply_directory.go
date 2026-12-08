@@ -56,6 +56,8 @@ func (a *Applier) applyDirectory(ctx context.Context, tx *sql.Tx,
 		return a.writeCancellation(ctx, tx, cancelled)
 	case OpIdentity:
 		return a.writeIdentity(ctx, tx, *at)
+	case OpLink:
+		return a.writeLink(ctx, tx, *at)
 	case OpRemove:
 		return a.writeRemoval(ctx, tx, *at)
 	}
@@ -92,13 +94,13 @@ func (a *Applier) writeEnrolment(ctx context.Context, tx *sql.Tx,
 	held := enrolled.Holds
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO iam_people
-			(id, kind, stage, login, email_blind, seat_id,
+			(id, kind, stage, login, email_blind, seat_id, issuer_blind,
 			 name_sealed, email_sealed, bucket,
 			 created_at, updated_at, version, document)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO NOTHING`,
 		id, string(enrolled.Person.Kind), string(enrolled.Person.Stage),
-		held.Login, held.EmailBlind, held.SeatID,
+		held.Login, held.EmailBlind, held.SeatID, held.Issuer,
 		[]byte(enrolled.Person.NameSealed), []byte(enrolled.Person.EmailSealed),
 		at.bucket(), at.unix(), at.unix(), at.packed, document)
 	if err != nil {
@@ -213,6 +215,34 @@ func (a *Applier) writeIdentity(ctx context.Context, tx *sql.Tx,
 			}
 		}
 	}
+	return int(written), nil
+}
+
+// writeLinkStatement sets one person's issuer link, by their key under the
+// version guard.
+const writeLinkStatement = `
+	UPDATE iam_people SET issuer_blind = ?, updated_at = ?, version = ?
+	WHERE id = ? AND version < ?`
+
+// writeLink sets an enrolled person's issuer link to what the record states,
+// freeing the one they held in the same statement. A link changes no session's
+// standing: it decides only who a later sign-in through the issuer resolves to.
+func (a *Applier) writeLink(ctx context.Context, tx *sql.Tx,
+	at applyContext) (int, error) {
+
+	id := at.record.Person
+	link, err := DecodeIssuerLink(at.record.Mutation)
+	if err != nil {
+		return 0, fmt.Errorf("iamdomain: the link record at %s: %w",
+			at.position, err)
+	}
+	result, err := tx.ExecContext(ctx, writeLinkStatement,
+		link.Issuer, at.unix(), at.packed, id, at.packed)
+	if err != nil {
+		return 0, fmt.Errorf("iamdomain: change person %s's issuer link: %w",
+			id, err)
+	}
+	written, _ := result.RowsAffected()
 	return int(written), nil
 }
 

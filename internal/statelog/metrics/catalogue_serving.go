@@ -277,6 +277,19 @@ func servingInstruments() []Instrument {
 				"its own validation.",
 		},
 		{
+			Name: AssistantOutsideUnlinked, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"integration"},
+			Shows: "Ask Crewlet answers that still sent a person to a vendor's page in words, " +
+				"with no link, after their one correction round, by `integration`. A climb " +
+				"names a vendor page no root or shortcut reaches.",
+		},
+		{
+			Name: AssistantPlanMissed, Kind: KindCounter, Unit: UnitCount,
+			Shows: "Ask Crewlet answers that drew a vendor page or prepared a change and still " +
+				"left the person to verify, wait or take another step with no plan, after their " +
+				"one correction round. A climb is goals the model keeps walking in prose.",
+		},
+		{
 			Name: AssistantStreamsActive, Kind: KindGauge, Unit: UnitCount,
 			Shows: "Ask Crewlet live streams this node is serving. Each holds a " +
 				"connection and a subscription to one turn's frame log; a count that " +

@@ -162,8 +162,8 @@ func budgetPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	}
 	held := heldCeiling(doc, window)
 	if equalCeiling(held, ceiling) {
-		return proposal.Preview{}, fmt.Errorf("%w: that is already the %s ceiling", ErrInvalidArguments,
-			windowAdjective[window])
+		return proposal.Preview{}, fmt.Errorf("%w: %w: that is already the %s ceiling", ErrInvalidArguments,
+			proposal.ErrNoChange, windowAdjective[window])
 	}
 
 	whose := "the company's"

@@ -778,17 +778,21 @@ func TestAPersonsReadReadsAnExportAsItsDecodeWalkDid(t *testing.T) {
 		personRead{bounds: person, valueMax: 1 << 10, refuse: true},
 		personRead{bounds: person, valueMax: 1 << 10, from: 1000},
 		personRead{bounds: person, valueMax: 1 << 10, filter: TranscriptFilter{Kinds: []EntryKind{EntryModel}}})
+	// Each document is its own subtest, run beside the others.
 	check := func(name string, doc string, reads []personRead) {
-		archive := gzipOf(t, doc)
-		for _, r := range reads {
-			want := personReadOf(t, wholeOpenCode{}, archive, r)
-			if got := personReadOf(t, OpenCode{}, archive, r); got != want {
-				t.Errorf("%s %.200q read %+v:\nwalk   %.600s\nwant   %.600s", name, doc, r, got, want)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			archive := gzipOf(t, doc)
+			for _, r := range reads {
+				want := personReadOf(t, wholeOpenCode{}, archive, r)
+				if got := personReadOf(t, OpenCode{}, archive, r); got != want {
+					t.Errorf("%s %.200q read %+v:\nwalk   %.600s\nwant   %.600s", name, doc, r, got, want)
+				}
+				if got := personReadOf(t, piecesOpenCode{n: 17}, archive, r); got != want {
+					t.Errorf("%s %.200q read %+v in pieces:\nwalk   %.600s\nwant   %.600s", name, doc, r, got, want)
+				}
 			}
-			if got := personReadOf(t, piecesOpenCode{n: 17}, archive, r); got != want {
-				t.Errorf("%s %.200q read %+v in pieces:\nwalk   %.600s\nwant   %.600s", name, doc, r, got, want)
-			}
-		}
+		})
 	}
 	for _, d := range exportCorpus(t) {
 		check(d.name, d.doc, wide)

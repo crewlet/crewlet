@@ -43,13 +43,23 @@ const FinishPolls = 2
 // box still runs. SweepPolls counts this in.
 const EndPolls = 4
 
+// HoldBudget is how long past its claim an attempt whose cell had no room
+// for its box asks again: HALF gitlet.CheckBoxGrace, five minutes, so a box
+// made at its end still has the other half for its pod to start and its setup
+// to clone. Only a race reaches it: a runner claims nothing while its cell
+// says it has no room (Runner.roomIn).
+const HoldBudget = gitlet.CheckBoxGrace / 2
+
+// errEnded is an attempt whose row somebody else ended while it was held.
+var errEnded = errors.New("checkrun: the attempt was ended while it waited for room")
+
 // The files of a run, in the box's home, never the checkout, which the
 // check's own command may clean: its output, exit status, summary
 // ($CREWLET_CHECK_SUMMARY) and the copies of its reports.
 //
 // AT sandbox.DefaultHome, NEVER A BOX'S OWN Home: the summary's path is in the
-// box's environment, fixed before the box exists, and a check's container
-// keeps its home there.
+// box's environment, fixed before the box exists, and a check's container or
+// pod keeps its home there.
 const (
 	checkHome   = sandbox.DefaultHome + "/.crewlet-check"
 	outputFile  = checkHome + "/output"
@@ -136,31 +146,46 @@ func (a *attempt) run(ctx context.Context) (*gitlet.CheckFinished, string) {
 		return a.ended(gitlet.CheckStateErrored, gitlet.CheckReasonBoxFailed, nil,
 			"the Gitlet node that claimed the check has no sandbox catalogue now (providers.sandbox)"), opID
 	}
+	// THE CELL THE EPOCH NAMES, read again here since an apply may have moved
+	// it, or taken the company's checks away, since the walk that claimed it.
+	if refusal := company.Config.ChecksRefusal(); refusal != "" {
+		return a.ended(gitlet.CheckStateErrored, gitlet.CheckReasonDefsInvalid, nil, refusal), opID
+	}
+	cell := sandbox.Placement(company.Config.ChecksCell())
 	a.timeout = min(a.c.Def.Timeout(), company.Config.Code.Checks.MaxTimeout())
-	spec, setup, refused := a.spec(company, boxes.EngineHost(sandbox.Container))
+	spec, setup, refused := a.spec(company, cell, boxes.EngineHost(cell))
 	if refused != nil {
 		return refused, opID
 	}
 
 	// THE BOX, made within the setup's budget, which the check's token
-	// outlives its timeout by.
+	// outlives its timeout by, and held within half of it while its cell is
+	// full (HoldBudget).
 	made, cancel := context.WithDeadline(ctx, a.claimed.Add(gitlet.CheckBoxGrace))
-	box, err := boxes.AcquireBox(made, spec, setup)
+	box, err := a.acquire(made, boxes, spec, setup)
 	cancel()
 	if err != nil {
+		if errors.Is(err, errEnded) {
+			return nil, ""
+		}
 		if ctx.Err() != nil {
 			return a.stopped(), opID
 		}
 		var failed *sandbox.SetupError
-		if errors.As(err, &failed) {
+		switch {
+		case errors.As(err, &failed):
 			return a.ended(gitlet.CheckStateErrored, gitlet.CheckReasonSetupFailed, nil,
 				"its box's setup failed: "+err.Error()), opID
+		case errors.Is(err, sandbox.ErrNoRoom):
+			return a.ended(gitlet.CheckStateErrored, gitlet.CheckReasonBoxFailed, nil,
+				fmt.Sprintf("its %s cell had no room for its box within %s of its claim: %v", cell, HoldBudget,
+					err)), opID
 		}
 		return a.ended(gitlet.CheckStateErrored, gitlet.CheckReasonBoxFailed, nil,
 			"its box could not be made: "+err.Error()), opID
 	}
 	// CLOSED ON EVERY PATH, under a context the runner's stop does not reach:
-	// a box left open is a container holding its node's disk and memory.
+	// a box left open holds its node's disk and memory, or its cell's room.
 	defer func() {
 		if err := box.Close(context.WithoutCancel(ctx)); err != nil {
 			r.log.Warn("code_check_box_not_closed", "box", box.ID(), "repo_id", a.c.RepoID, "check", a.c.Name,
@@ -174,11 +199,71 @@ func (a *attempt) run(ctx context.Context) (*gitlet.CheckFinished, string) {
 	return a.command(ctx, box)
 }
 
-// spec is the attempt's box and its setup (package doc, "What a check's box
-// holds"), its two bases written as a box whose engine host is host dials
-// them, or the ending of an attempt whose box cannot be specified.
-func (a *attempt) spec(company Company, host sandbox.EngineHost) (sandbox.Spec, []sandbox.SetupStep,
-	*gitlet.CheckFinished) {
+// acquire is the attempt's box, asked of boxes again every poll while its cell
+// has no room (sandbox.ErrNoRoom), a race its runner's room check lost: the
+// attempt is HELD, and its runner claims nothing more meanwhile (Runner.room).
+// It asks no more once HoldBudget past its claim, answering the last refusal,
+// or once its row is ended (errEnded). Any other answer is the box's.
+func (a *attempt) acquire(ctx context.Context, boxes Boxes, spec sandbox.Spec, setup []sandbox.SetupStep) (
+	sandbox.Sandbox, error) {
+	held := false
+	defer func() {
+		if held {
+			a.r.unhold()
+		}
+	}()
+	until := a.claimed.Add(HoldBudget)
+	for {
+		box, err := boxes.AcquireBox(ctx, spec, setup)
+		a.r.answered(a.c.CheckKey)
+		if err == nil || !errors.Is(err, sandbox.ErrNoRoom) {
+			return box, err
+		}
+		if !held {
+			held = true
+			a.r.hold()
+			a.r.log.InfoContext(ctx, "code_check_held", "repo_id", a.c.RepoID, "check", a.c.Name,
+				"attempt", a.c.Attempt, "cell", string(spec.Placement), "detail", err.Error())
+		}
+		wait := time.NewTimer(a.r.timing.Poll)
+		select {
+		case <-ctx.Done():
+			wait.Stop()
+			return nil, err
+		case <-wait.C:
+		}
+		if !a.r.now().Before(until) {
+			return nil, err
+		}
+		if a.rowEnded(ctx) {
+			return nil, errEnded
+		}
+	}
+}
+
+// rowEnded reports whether somebody else ended the attempt's row (its head
+// moved on, a person stopped it, the home's sweep): it then needs no box.
+func (a *attempt) rowEnded(ctx context.Context) bool {
+	key := a.c.CheckKey
+	row, err := a.r.o.Estate.Read(ctx, gitlet.ReadQuery{Kind: gitlet.ReadCheckBox, CheckBox: &key, Fresh: stale})
+	return err == nil && len(row.Checks) == 1 && row.Checks[0].State.Ended()
+}
+
+// deadline is when a command begun at began has run past its timeout: its
+// timeout after it began, and never later than its box's grace and its timeout
+// after its claim, the pod life a kubernetes cell must allow (config).
+func (a *attempt) deadline(began time.Time) time.Time {
+	if latest := a.claimed.Add(gitlet.CheckBoxGrace + a.timeout); latest.Before(began.Add(a.timeout)) {
+		return latest
+	}
+	return began.Add(a.timeout)
+}
+
+// spec is the attempt's box in cell and its setup (package doc, "What a
+// check's box holds"), its two bases written as a box whose engine host is
+// host dials them, or the ending of an attempt whose box cannot be specified.
+func (a *attempt) spec(company Company, cell sandbox.Placement, host sandbox.EngineHost) (sandbox.Spec,
+	[]sandbox.SetupStep, *gitlet.CheckFinished) {
 	r, def := a.r, a.c.Def
 	env := map[string]string{}
 	secrets := company.Config.Code.Checks.Env
@@ -228,7 +313,7 @@ func (a *attempt) spec(company Company, host sandbox.EngineHost) (sandbox.Spec, 
 		}
 		setup = append(setup, sandbox.GitVersionStep(), clone)
 	}
-	spec := sandbox.Spec{Placement: sandbox.Container, Check: check, Env: env}
+	spec := sandbox.Spec{Placement: cell, Check: check, Env: env}
 	return spec, setup, nil
 }
 
@@ -251,7 +336,7 @@ func (a *attempt) checkEnv(host sandbox.EngineHost) map[string]string {
 
 // nameBox records the box's handle on the attempt, repeating its claim, and
 // reports a row that has ENDED meanwhile, which runs nothing more. The handle
-// is the attempt's provenance — which container on which runner node — on
+// is the attempt's provenance (which box of which runner node) on
 // every row the API answers, and the record's `claimed` refusal is what stops
 // a box whose row ended before its command started. A record that could not
 // be made leaves the box unnamed and runs on: the measurement needs no handle.
@@ -310,8 +395,7 @@ func (a *attempt) command(ctx context.Context, box sandbox.Sandbox) (*gitlet.Che
 			"its command could not be started in its box: "+err.Error()), opID
 	}
 	began := r.now()
-	deadline := began.Add(a.timeout)
-	key := a.c.CheckKey
+	deadline := a.deadline(began)
 	tick := time.NewTicker(r.timing.Poll)
 	defer tick.Stop()
 	lost := 0
@@ -322,10 +406,8 @@ func (a *attempt) command(ctx context.Context, box sandbox.Sandbox) (*gitlet.Che
 		case <-tick.C:
 		}
 		now := r.now()
-		// THE ROW FIRST: an attempt ended by somebody else (its head moved
-		// on, a person stopped it, the home's sweep) needs no box.
-		if row, err := r.o.Estate.Read(ctx, gitlet.ReadQuery{Kind: gitlet.ReadCheckBox, CheckBox: &key,
-			Fresh: stale}); err == nil && len(row.Checks) == 1 && row.Checks[0].State.Ended() {
+		// THE ROW FIRST: an attempt ended by somebody else needs no box.
+		if a.rowEnded(ctx) {
 			return nil, ""
 		}
 		state, err := box.Job(ctx, job)

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -161,6 +162,41 @@ func TestAStopEndsTheSeatsParkedRunAndClosesItsTurnAsStopped(t *testing.T) {
 		closing.Spend.Output < 600 || closing.Spend.Turns != 0 {
 		t.Fatalf("the closing segment charged %+v; want it stopped, paying the run's 4000/600 "+
 			"tokens and counting no second turn", closing)
+	}
+}
+
+// THE OPERATE STOP ENDS EVERY HELD SEAT'S RUNNING RUN AS A PAUSE'S STOP DOES,
+// and pauses nothing: the run ended and its turn closed as stopped by the stop
+// it names, and the seat left free for its next turn.
+//
+// Mutation: skip a held seat, and its run is never stopped.
+func TestTheOperateStopEndsEveryHeldSeatsRunAndPausesNothing(t *testing.T) {
+	t.Parallel()
+	e, _ := spendingEngine(t)
+	q := e.backends.Queue.(*memory.Queue)
+	rigRuns(t, e, halfwayPlay)
+	parkOnRun(t, e)
+
+	got := e.StopHeldRuns(t.Context(), sandbox.RunStop{By: "operate", ByKind: string(iam.ActorOperator),
+		OperatorID: "operate", Reason: "stopped by whatever runs the deployment"})
+	if !slices.Contains(got.Seats, "swe") || len(got.Failed) != 0 {
+		t.Fatalf("StopHeldRuns = %+v, want swe stopped and nothing failed", got)
+	}
+	stopFinished(t, e, "run-1")
+	records := closedAsStopped(t, q, "run-1")
+	if len(records.stops) != 1 {
+		t.Fatalf("published %d agent_turn_stopped, want one", len(records.stops))
+	}
+	if stop := records.stops[0].Data.(*types.AgentTurnStopped); stop.StoppedBy != "operate" ||
+		stop.OperatorID != "operate" {
+		t.Fatalf("the turn's stop names %+v, want the operate stop", stop)
+	}
+	pauses, err := e.backends.Fleet.ListSeatPauses(t.Context())
+	if err != nil {
+		t.Fatalf("ListSeatPauses: %v", err)
+	}
+	if len(pauses) != 0 {
+		t.Fatalf("the stop paused %d seats, want none", len(pauses))
 	}
 }
 

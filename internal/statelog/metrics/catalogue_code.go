@@ -230,11 +230,11 @@ func codeInstruments() []Instrument {
 		},
 		{
 			Name: CodeChecksRunning, Kind: KindGauge, Unit: UnitCount,
-			Shows: "Checks this Gitlet node's runner is running now — each an " +
-				"attempt it claimed, from its claim to its ending, in a " +
-				"container on this node — at most `gitlet.max_checks`. Pinned " +
-				"there while code_checks_backlog stands is a fleet whose Gitlet " +
-				"nodes run too few containers for its checks.",
+			Shows: "Checks this Gitlet node's runner is running now, each an " +
+				"attempt it claimed, from its claim to its ending, in a box it " +
+				"made (a container on this node or a pod in the kubernetes cell), " +
+				"at most `gitlet.max_checks`. Pinned there while code_checks_backlog " +
+				"stands is a fleet whose Gitlet nodes run too few boxes for its checks.",
 		},
 		{
 			Name: CodeChecksWithheld, Kind: KindCounter, Unit: UnitCount,

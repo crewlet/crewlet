@@ -193,6 +193,9 @@ var categories = map[string]placement{
 	// A person's Dashboard Assistant turn: the runtime audit of the reads
 	// it made as them, one row per segment, never its content.
 	"assistant_turn_completed": {"lifecycle", RateAuthenticated},
+	// A person's watch of a seat's browser, recorded as it starts and as it
+	// ends, NOT FED: see [unfed].
+	"executor_browser_watched": {"lifecycle", RateAuthenticated},
 	// A person pausing and resuming a seat — the change itself, published
 	// once by the writer whose compare-and-set won. Beside the runtime
 	// audit rather than folded into it: operator_acted records that a call
@@ -292,13 +295,15 @@ var categories = map[string]placement{
 	// history: a turn that began and never finished is a start with no
 	// completion, and a reader can only see that if both are rows. A
 	// person's note to a running turn is AUTHENTICATED-rated: whoever sent
-	// it holds a credential, and how many they send is theirs to decide.
+	// it holds a credential, and how many they send is theirs to decide; so
+	// is a person's hold of a turn's browser, each one a take of theirs.
 	"budget_exhausted":         {"system", RateEngine},
 	"llm_unavailable":          {"system", RateEngine},
 	"agent_turn_started":       {"system", RateEngine},
 	"agent_turn_completed":     {"system", RateEngine},
 	"agent_turn_stopped":       {"system", RateEngine},
 	"agent_turn_steered":       {"system", RateAuthenticated},
+	"agent_turn_browser_held":  {"system", RateAuthenticated},
 	"agent_turn_joined":        {"system", RateEngine},
 	"agent_phase_started":      {"system", RateEngine},
 	"agent_phase_completed":    {"system", RateEngine},
@@ -540,6 +545,10 @@ var excluded = map[string]Exclusion{
 // rows (type filter, turn, trace, work key); the history scatter carries
 // `feed_only` (internal/eventfan) and each node applies this list.
 var unfed = map[string]string{
+	"executor_browser_watched": "AN AUDIT, NOT ACTIVITY: one start and one end per person's " +
+		"watch of an agent's browser, opened and closed as fast as a person scrolls past a " +
+		"run's panel, faster than a feed is read. The Audit log keeps every one, read with " +
+		"every other runtime audit record",
 	"code_mirror_pushed": "AN AUDIT, NOT ACTIVITY: what a repository's home " +
 		"published to its push mirror, as often as once a minute for a busy " +
 		"repository, which went where the repository's " +

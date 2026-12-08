@@ -169,7 +169,7 @@ var mintingCases = []struct {
 	name: "a take while another owner's take is minting is unknown, never held naming nobody",
 	fn: func(t *testing.T, b BrowserControlStore, gate *mintGate) {
 		ctx := t.Context()
-		l, ada, grace := newLaunch(), newPerson("Ada Lovelace"), newPerson("Grace Hopper")
+		l, ada, grace := newLaunch(), newPerson("ada"), newPerson("grace")
 		minting, release := gate.arm(coord.BrowserControlResource(l.launch))
 		defer release()
 		type answer struct {

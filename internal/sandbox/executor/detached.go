@@ -170,6 +170,11 @@ type Harness interface {
 	// declaration; the bridge answers a call still running before it
 	// (internal/api/mcpbridge, "A call longer than its harness waits").
 	MCPCallCeiling() time.Duration
+
+	// ResidentPeak is the most memory the harness's process tree holds in its
+	// box, by the session its run resumes, as measured on its release, or a
+	// stand-in naming why it was not measured (residentpeak.go).
+	ResidentPeak() ResidentPeak
 }
 
 // Session is the harness session one run works in, as [Runner.Start] settles it
@@ -755,8 +760,8 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		req.SkillLoads.URL = sandbox.EngineAddress(box, req.SkillLoads.URL)
 	}
 	// And where its browser's relay posts, which the relay dials from inside
-	// the box as the harness dials the bridge ([relayStep]); a browser runs only
-	// in a container box, so this is the rewrite its relay always takes.
+	// the box as the harness dials the bridge ([relayStep]): a container box's
+	// alias for the host, or a kubernetes box's published address as written.
 	if req.Browser.Set() {
 		req.Browser.URL = sandbox.EngineAddress(box, req.Browser.URL)
 	}

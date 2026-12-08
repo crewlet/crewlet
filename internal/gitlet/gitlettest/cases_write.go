@@ -390,7 +390,10 @@ func aSeatsPushToAPersonsBranchIsRefused(t *testing.T, newFleet NewFleet) {
 // asked again completes as one push.
 func anEngineWriteCrashedAtEveryPointIsOnePush(t *testing.T, newFleet NewFleet) {
 	for _, point := range gitletfault.WritePath() {
-		t.Run(string(point), func(t *testing.T) { writeCrashAt(t, newFleet, point) })
+		t.Run(string(point), func(t *testing.T) {
+			t.Parallel()
+			writeCrashAt(t, newFleet, point)
+		})
 	}
 }
 

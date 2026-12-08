@@ -1,6 +1,9 @@
 # A comment asks Ask Crewlet to answer a question put to somebody else; the
 # engine refuses that answer before any card, naming whom it is asked of, while
 # a question put to the founder is still answered.
+# Scripted only: it plays an answer to a question put to somebody else, which a
+# correct model does not make, to hold the engine's refusal of it.
+scripted_only: true
 person:
   apps: [worklet]
   acts: [comment_on_work_item]

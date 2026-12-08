@@ -178,6 +178,13 @@ func (f *listingsHeld) AtlasWakes(ctx context.Context) (map[string]coord.AtlasWa
 	return f.wrappedFleet.AtlasWakes(ctx)
 }
 
+func (f *listingsHeld) WatchRuns(ctx context.Context) (map[string][]byte, error) {
+	if err := f.hold(ctx); err != nil {
+		return nil, err
+	}
+	return f.wrappedFleet.WatchRuns(ctx)
+}
+
 func (f *listingsHeld) MaintenanceAcks(ctx context.Context, stream string) ([]coord.MaintenanceAck, error) {
 	if err := f.hold(ctx); err != nil {
 		return nil, err
@@ -211,6 +218,13 @@ func (f *listingsHeld) ListSeatPauses(ctx context.Context) ([]coord.SeatPause, e
 		return nil, err
 	}
 	return f.wrappedFleet.ListSeatPauses(ctx)
+}
+
+func (f *listingsHeld) ListSeatBoxUses(ctx context.Context) ([]coord.SeatBoxUse, error) {
+	if err := f.hold(ctx); err != nil {
+		return nil, err
+	}
+	return f.wrappedFleet.ListSeatBoxUses(ctx)
 }
 
 func (f *listingsHeld) WatchSeatPauses(ctx context.Context) (<-chan coord.SeatPauseUpdate, error) {

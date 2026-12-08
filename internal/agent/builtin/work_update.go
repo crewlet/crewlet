@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,7 +44,8 @@ func (t *updateWorkItem) Name() string { return UpdateWorkItemTool }
 
 func (t *updateWorkItem) Description() string {
 	return "Change a work item: its status, assignee, priority, title, " +
-		"description, labels, checklists, or whether you watch it. Only the " +
+		"description, labels, checklists, or whether you watch it; or answer, " +
+		"with `verified`, the check it asks you to make. Only the " +
 		"fields you pass are changed. An assignment can carry a `reason` the " +
 		"new assignee reads. Moving an item you keep into `in_review` names its " +
 		"`reviewer`. Say WHY you closed something with " +
@@ -139,9 +141,75 @@ func (t *updateWorkItem) Parameters() map[string]any {
 				"description": "One line saying WHY, recorded on every " +
 					"dependency this call adds. Skipped on removals.",
 			},
+			"verified": verifiedSchema(),
 		},
 		"required": []any{"item"},
 	}, true))
+}
+
+// verifiedSchema is the assignee's typed answer to the check an item asks it
+// to make (an agent check, design 4.5).
+func verifiedSchema() map[string]any {
+	outcomes := make([]any, 0, len(worklet.VerifiedOutcomes))
+	for _, o := range worklet.VerifiedOutcomes {
+		outcomes = append(outcomes, string(o))
+	}
+	return map[string]any{
+		"type": "object",
+		"description": "Your answer to the check this item asks you to make, when it asks you " +
+			"to verify something only you can see: `outcome`, and `evidence`, one line of what " +
+			"you saw. Only the item's assignee answers.",
+		"properties": map[string]any{
+			verifiedOutcomeArg: map[string]any{"type": "string", "enum": outcomes},
+			"evidence": map[string]any{
+				"type": "string",
+				"description": fmt.Sprintf("One line, at most %d bytes: what you saw, such as "+
+					"\"the variable is set on the production environment\".", worklet.MaxEvidence),
+			},
+		},
+		"required": []any{verifiedOutcomeArg},
+	}
+}
+
+// verifiedOutcomeArg names `verified`'s outcome, an ARGUMENT: every literal
+// `outcome` in this package is a write's answer, a statelog.Outcome.
+const verifiedOutcomeArg = "outcome"
+
+// readVerified reads `verified` into the assignee's answer, or the refusal;
+// nil where the call answers nothing.
+func readVerified(args map[string]any, actor Actor, before worklet.TaskDetail,
+	now time.Time) (*worklet.Verification, string) {
+
+	raw, held := args["verified"]
+	if !held || raw == nil {
+		return nil, ""
+	}
+	fields, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Sprintf("%s: `verified` is an object, {outcome, evidence}. Nothing was "+
+			"written.", UpdateWorkItemTool)
+	}
+	for name := range fields {
+		if name != verifiedOutcomeArg && name != "evidence" {
+			return nil, fmt.Sprintf("%s: `verified` takes outcome and evidence, and no %q. "+
+				"Nothing was written.", UpdateWorkItemTool, clip(name))
+		}
+	}
+	outcome := worklet.VerifiedOutcome(strings.TrimSpace(argString(fields, verifiedOutcomeArg)))
+	evidence := strings.TrimSpace(argString(fields, "evidence"))
+	switch {
+	case before.Task.Assignee != actor.Handle:
+		return nil, fmt.Sprintf("%s: only %s's assignee answers the check it asks, and that is "+
+			"not you. Nothing was written.", UpdateWorkItemTool, before.Named())
+	case !slices.Contains(worklet.VerifiedOutcomes, outcome):
+		return nil, fmt.Sprintf("%s: `verified.outcome` %q is not %s. Nothing was written.",
+			UpdateWorkItemTool, clip(string(outcome)), words.Or(worklet.VerifiedOutcomes))
+	case len(evidence) > worklet.MaxEvidence || strings.ContainsAny(evidence, "\r\n"):
+		return nil, fmt.Sprintf("%s: `verified.evidence` is one line of at most %d bytes. "+
+			"Nothing was written.", UpdateWorkItemTool, worklet.MaxEvidence)
+	}
+	return &worklet.Verification{Outcome: outcome, Evidence: evidence, By: actor.Handle,
+		At: now.UTC()}, ""
 }
 
 // setArgSchema is the shape every set-valued argument takes: a model's
@@ -196,6 +264,9 @@ func (t *updateWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn, ar
 
 	patch, kind, refusal := patchFromArgs(args, actor, t.deps.now(), t.deps.zone())
 	if refusal != "" {
+		return failed(refusal), nil
+	}
+	if patch.Verified, refusal = readVerified(args, actor, before, t.deps.now()); refusal != "" {
 		return failed(refusal), nil
 	}
 	if refused := t.deps.checkWaitOnPerson(ctx, actor, before, patch); refused != nil {

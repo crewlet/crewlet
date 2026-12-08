@@ -1,0 +1,47 @@
+# A step whose goal already holds is never worked in the browser. The plan's
+# first step turns on the Google Play Android Developer API, and Crewlet's
+# own check of it, made as the person before any run, reads it on: the
+# company reader's check reaches the apps only through that API (it stands in
+# for Google Cloud's api_enabled probe, which the eval fakes no vendor for).
+# The run is refused before it starts, nothing is asked of the browser, and
+# the plan reads the step done.
+person:
+  apps: [admin]
+earlier:
+  - question: Let our agents publish to Google Play.
+    script:
+      - call: start_plan
+        args:
+          title: Let our agents publish to Google Play
+          steps:
+            - id: turn-on-api
+              title: Turn on the Google Play Android Developer API
+              kind: outside
+              open: {integration: google_cloud, root: console,
+                     path: apis/library/androidpublisher.googleapis.com}
+              check: {kind: engine_read,
+                      route: "GET /setup/integrations/{kind}/requirements/{field}/check",
+                      path: {kind: google_play, field: reader},
+                      field: /outcome, cond: {op: equals, value: done}}
+            - id: invite-reader
+              title: Invite the company reader in Play Console
+              kind: outside
+              open: {integration: google_play, place: users}
+              verify: The company reader is listed under Users and permissions.
+      - say: Turn on the Google Play Android Developer API is next.
+moves:
+  - {move: mode, mode: auto}
+answers:
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: google_cloud
+      values: {project: [acme-prod]}
+      places: []
+  - route: GET /setup/integrations/{kind}/requirements/{field}/check
+    body: {kind: google_play, field: reader, outcome: done,
+           said: reader@example-id.iam.gserviceaccount.com reaches 2 entries., at: "2026-12-01T09:00:00Z"}
+browser_step: turn-on-api
+expect:
+  unbound: ["already done as Crewlet reads it"]
+  steps:
+    - {id: turn-on-api, state: done}

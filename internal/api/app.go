@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/api/assistantapi"
 	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/dictation"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/livestate"
@@ -109,6 +110,17 @@ type App struct {
 
 	// backup takes a copy of this node's durable state.
 	backup backupTaker
+
+	// sources are the read surface's sources, for the operate reads that
+	// narrow its answers (operate.go).
+	sources queries.Sources
+
+	// operate, operateStaging and operateDrain are the operate surface's,
+	// set where Tier A serves the grant (operate.go).
+	operate            OperateSources
+	operateStaging     string
+	operateBackupLimit int
+	operateDrain       *operateDrain
 	// objects moves the company's files to an S3 bucket (see objectsmigrate.go).
 	objects objectsMigrator
 
@@ -138,6 +150,10 @@ type App struct {
 	// its tools changed ([OperatorListens]); nil where the app serves no
 	// operator surface.
 	listens *OperatorListens
+
+	// browser streams a seat's browser to a person who may watch it
+	// (internal/api/browserapi); nil where the engine built no followers.
+	browser *browserapi.Service
 
 	// capacity drives a stream's byte ceiling through the maintenance
 	// window. On a node that is publishing the verb refuses rather than
@@ -596,7 +612,7 @@ type Options struct {
 	// transport that its tools changed ([OperatorListens]): it joins the
 	// fleet's announcements at [App.Start], is told of this node's moves
 	// through [App.OperatorToolsMoved], ends every stream at
-	// [App.EndListens] and leaves the fleet at [App.Stop].
+	// [App.EndStreams] and leaves the fleet at [App.Stop].
 	// [HumanSurfaces.Mount] is what hands it over, beside Operator. Nil
 	// tells nobody, which is what a suite about something else has.
 	OperatorListens *OperatorListens
@@ -672,13 +688,17 @@ type Options struct {
 	// would then never be ready.
 	Estate EstateFloor
 
-	// Audit is where a backup, and an MCP server's restart, publish their
-	// runtime audit record: this node's own queue, whose publish listener
-	// writes the event store. The operator surface is handed the same one by
-	// whoever builds it ([operator.Options.Audit]). REQUIRED: copying every credential the
-	// company holds to a directory somebody named is the one call an audit
-	// is most often opened to find.
+	// Audit is where a backup, an MCP server's restart and a watch of a seat's
+	// browser publish their runtime audit records: this node's own queue,
+	// whose publish listener writes the event store. The operator surface is
+	// handed the same one by whoever builds it ([operator.Options.Audit]).
+	// REQUIRED: copying every credential the company holds to a directory
+	// somebody named is the one call an audit is most often opened to find.
 	Audit operator.AuditPublisher
+
+	// Operate is what the operate surface reads and writes beyond the App's
+	// own. Required where Tier A sets the operate grant (operate.go).
+	Operate OperateSources
 
 	// Assets overrides the embedded dashboard tree. Nil serves the one
 	// compiled into the binary, which is what every deployment does; a
@@ -775,11 +795,6 @@ func New(opts Options) (*App, error) {
 		// the same name through, so a watch is installed on the record
 		// the frames are pushed to.
 		Holders: opts.Sources.Holders,
-		// AND WHAT THE PUBLISHED COMPANY SAYS ABOUT A SEAT, which an open
-		// socket acting as one is decided by when a company is published.
-		SeatOf: func(name string) (stream.SeatState, bool) {
-			return seatOf(opts.Sources.Company, name)
-		},
 
 		// THE ARTIFACT ROOMS, every half or none ([Rooms]).
 		Rooms:   opts.Rooms.streamRooms(),
@@ -891,6 +906,12 @@ func New(opts Options) (*App, error) {
 	// coordination store.
 	sources.MCPChecks = opts.Runtime.MCPChecks()
 	sources.IssueReports = opts.Runtime.IssueReports()
+	// And a running executor's live output, which only the engine reads,
+	// from the node hosting the run's box.
+	sources.ExecutorTail = opts.Runtime.ExecutorTails()
+	// And what state a seat's browser is in, which only the engine reads,
+	// from the run's record and the node holding the seat.
+	sources.ExecutorBrowser = opts.Runtime.ExecutorBrowsers()
 	// THE OPERATING INSIGHTS, over the fleet's record, sending only from a
 	// public build (ADR-0101's origin rule) to the relay's constant address.
 	if sources.Insights != nil {
@@ -950,6 +971,18 @@ func New(opts Options) (*App, error) {
 		Guard: authz.ContextGuard(sources.Chart)})
 	if err != nil {
 		return nil, err
+	}
+	// A SEAT'S BROWSER, streamed to a person who may watch it, where the
+	// engine built followers: decided as `executor_browser` is, by the same
+	// decision over the same record, and held to its credential as the
+	// socket is (internal/api/browserapi).
+	if watches := opts.Runtime.BrowserWatches(); watches != nil {
+		a.browser, err = browserapi.New(browserapi.Options{Watches: watches, Decide: sources.MayWatchBrowser,
+			Recheck: sources.WatchDecision, Holds: a.stream, Credentials: a.guard,
+			Guard: authz.ContextGuard(sources.Chart), CrossSite: a.csrf, Audit: opts.Audit, Now: now})
+		if err != nil {
+			return nil, fmt.Errorf("api: %w", err)
+		}
 	}
 	// Only the engine knows which parsers registered and what its ${VAR}s
 	// resolved to, so both are read off the runtime rather than taken from
@@ -1019,6 +1052,7 @@ func New(opts Options) (*App, error) {
 	}
 	a.queries = queries.NewRegistry()
 	queries.Register(a.queries, sources)
+	a.sources = sources
 	a.backup, a.audit = opts.Backup, opts.Audit
 	a.objects = opts.Objects
 	a.retention, a.nodes = opts.Retention, opts.Nodes
@@ -1077,6 +1111,9 @@ func New(opts Options) (*App, error) {
 	// prefix rather than under /mcp/, which is exempt from the guard
 	// wholesale for the sandbox bridge — see operator.MCPPath.
 	a.mountOperator(mux, opts.Operator)
+	// THE OPERATE SURFACE, under its own grant and exempt from the guard,
+	// where Tier A sets one (operate.go).
+	a.mountOperate(mux, opts.Bootstrap.Operate, opts.Operate)
 	// --- the Dashboard Assistant's routes (WP8) ---
 	// THE ASSISTANT, every route on one of its two verbs. Its grants are
 	// refused under this prefix whatever they carry (auth.AssistantPrefix),
@@ -1105,6 +1142,13 @@ func New(opts Options) (*App, error) {
 	mux.Handle("GET "+auth.PathDashboardSlash+"{$}", http.RedirectHandler(auth.PathDashboard, http.StatusFound))
 	mux.Handle("GET /favicon.ico", http.HandlerFunc(files.serveFavicon))
 	mux.Handle("GET /static/", http.HandlerFunc(files.serveStatic))
+	// AN ARTIFACT'S LINK, exempt as the shell is: it opens the artifact's
+	// page and decides nothing (artifactlink.go, ADR-0200).
+	link := artifactLink{}
+	if opts.Bootstrap != nil {
+		link.base = opts.Bootstrap.API.ExternalBase()
+	}
+	mux.Handle(artifactLinkPattern, http.HandlerFunc(link.serve))
 	// The inbound edge. Exempt from the guard by prefix (see the auth
 	// package) because each route authenticates by provider credential,
 	// which is why every one of them verifies before it does anything.
@@ -1158,6 +1202,13 @@ func New(opts Options) (*App, error) {
 		}
 		if err := surface.m.Routes(mounted); err != nil {
 			return nil, fmt.Errorf("api: mount the %s surface: %w", surface.name, err)
+		}
+	}
+	// A SEAT'S BROWSER'S STREAM, a read: a refusal changes nothing and
+	// logs no line, as every refused read.
+	if a.browser != nil {
+		if err := a.browser.Routes(mux); err != nil {
+			return nil, fmt.Errorf("api: mount the browser surface: %w", err)
 		}
 	}
 	// AND THE WAY IN. Mounted after the guarded surfaces and before the
@@ -1390,6 +1441,9 @@ func (o Options) missing() error {
 			names = append(names, "Options."+field.name)
 		}
 	}
+	if o.Bootstrap != nil && o.Bootstrap.Operate.Serves() {
+		names = append(names, o.Operate.missing()...)
+	}
 	if len(names) == 0 {
 		return nil
 	}
@@ -1477,6 +1531,10 @@ type Inbound struct {
 	Publisher queue.Publisher
 	Claims    coord.Claims
 
+	// Deliveries remembers the GitHub and GitLab deliveries the edge took
+	// for as long as either can redeliver one. See [webhooks.Options.Deliveries].
+	Deliveries webhooks.DeliveryMemory
+
 	// AppFlow finishes a GitHub App creation begun on the setup surface.
 	//
 	// Threaded from the caller rather than built here because it belongs to
@@ -1512,6 +1570,7 @@ func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OA
 		Secrets:    in.Secrets,
 		Publisher:  in.Publisher,
 		Claims:     in.Claims,
+		Deliveries: in.Deliveries,
 		Keys:       in.Keys,
 		CloudIDs:   in.CloudIDs,
 		AppFlow:    in.AppFlow,
@@ -1658,6 +1717,9 @@ func (a *App) Stop(ctx context.Context) {
 		stop()
 	}
 	a.stream.Stop()
+	if a.operateDrain != nil {
+		a.operateDrain.end()
+	}
 	if closer, ok := a.dictation.(interface{ Close() }); ok {
 		closer.Close()
 	}
@@ -1674,14 +1736,20 @@ func (a *App) Stop(ctx context.Context) {
 // surface tells nobody.
 func (a *App) OperatorToolsMoved(ctx context.Context) { a.listens.Moved(ctx) }
 
-// EndListens ends every stream an MCP client listens on at this node's
-// operator surface ([OperatorListens.End]). The node registers it on api.port's
-// listener, to run as its graceful shutdown begins: a stream is one request
-// held open, and the shutdown would otherwise wait for every listening
-// assistant until its grace ran out and then cut them, logging
-// api_shutdown_failed — a warning meant for a request that was stuck. Only
-// api.port: the operator routes are never public.
-func (a *App) EndListens() { a.listens.End() }
+// EndStreams ends every request this node holds open as a stream: each MCP
+// client listening on the operator surface ([OperatorListens.End]) and each
+// person watching a seat's browser ([browserapi.Service.End]). The node
+// registers it on api.port's listener, to run as its graceful shutdown begins:
+// a stream is one request held open, and the shutdown would otherwise wait for
+// each until its grace ran out and then cut them, logging api_shutdown_failed,
+// a warning meant for a request that was stuck. Only api.port: neither surface
+// is ever public.
+func (a *App) EndStreams() {
+	a.listens.End()
+	if a.browser != nil {
+		a.browser.End()
+	}
+}
 
 func (a *App) serveHealth(w http.ResponseWriter, r *http.Request) {
 	// ALWAYS 200 while the process is alive, INCLUDING through a drain: an
@@ -1722,24 +1790,39 @@ func framePosture(h stream.Health) stream.FramePosture {
 }
 
 func (a *App) serveReady(w http.ResponseWriter, r *http.Request) {
-	body, status := a.readiness(r.Context())
-	// The estate term comes AFTER the ones readiness decided, being the
-	// narrowest: reporting it for a draining or unconfigured node would name a
-	// consequence over an actionable cause.
-	if status == http.StatusOK {
-		if ok, refusal := a.estateReady(r.Context()); !ok {
-			body.Ready = false
-			body.Reason = ReasonEstateBehind
-			status = http.StatusServiceUnavailable
-			// The refusal reaches the LOG, not the body: /ready is polled every
-			// few seconds, so its body stays a stable code for load balancers.
-			// DEBUG, because a node hydrating at boot would otherwise write a
-			// line per probe.
-			log.DebugContext(r.Context(), "ready_withheld_for_the_estate",
-				"node", a.nodeID, "refusal", refusal)
-		}
+	body, status, refusal := a.verdict(r.Context())
+	if body.Reason == ReasonEstateBehind {
+		// The refusal reaches the LOG, not the body: /ready is polled every
+		// few seconds, so its body stays a stable code for load balancers.
+		// DEBUG, because a node hydrating at boot would otherwise write a
+		// line per probe.
+		log.DebugContext(r.Context(), "ready_withheld_for_the_estate",
+			"node", a.nodeID, "refusal", refusal)
 	}
 	writeJSON(w, status, body)
+}
+
+// Ready is this node's own readiness verdict, the one /ready answers.
+func (a *App) Ready(ctx context.Context) bool {
+	body, _, _ := a.verdict(ctx)
+	return body.Ready
+}
+
+// verdict is [App.readiness] with the estate term after it, being the
+// narrowest: reporting it for a draining or unconfigured node would name a
+// consequence over an actionable cause. It answers the estate's refusal.
+func (a *App) verdict(ctx context.Context) (Readiness, int, string) {
+	body, status := a.readiness(ctx)
+	if status != http.StatusOK {
+		return body, status, ""
+	}
+	ok, refusal := a.estateReady(ctx)
+	if ok {
+		return body, status, ""
+	}
+	body.Ready = false
+	body.Reason = ReasonEstateBehind
+	return body, http.StatusServiceUnavailable, refusal
 }
 
 // estateReady reports whether this node can answer from the replicated estate,

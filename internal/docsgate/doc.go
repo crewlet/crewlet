@@ -5,7 +5,7 @@
 //
 // # Why prose needs a gate
 //
-// docs/ is published at docs.crewlet.ai and its index is the site's
+// docs/ is published at docs.crewlet.com and its index is the site's
 // navigation, so a page the index does not list is a page the site cannot
 // build, and a link whose target was renamed is a dead link a stranger follows.
 // Nothing compiles markdown. Before this package existed, links and anchors in

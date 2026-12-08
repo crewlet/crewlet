@@ -86,15 +86,24 @@ type Refusal struct {
 	fields httpjson.Detail
 }
 
-// write answers the refusal in the engine's envelope: the sentence as
-// `detail`, and any machine-readable fields beside it.
+// Write answers the refusal in the engine's envelope: the sentence as
+// `detail`, and any machine-readable fields beside it ([Refusal.Fields]).
 //
-// THE ONE WRITER, so a refusal the guard writes looks the same whichever frame
-// decided it.
-func (f *Refusal) write(w http.ResponseWriter) {
+// THE ONE WRITER, so a refusal the guard resolved looks the same whichever
+// frame decided it and whichever surface answers it: a socket's handshake
+// refused by the guard is written here too, never field by field beside it.
+func (f *Refusal) Write(w http.ResponseWriter) {
+	httpjson.FailWithFields(w, f.Status, f.Code, f.Fields())
+}
+
+// Fields is the detail the refusal is answered with: the sentence as `detail`,
+// and any machine-readable fields beside it. A connection held open past its
+// answer, which a later decision ends with this refusal, tells its client
+// these, so the refusal reads there as it does from [Refusal.Write].
+func (f *Refusal) Fields() httpjson.Detail {
 	detail := httpjson.Detail{"detail": f.Detail}
 	maps.Copy(detail, f.fields)
-	httpjson.FailWithFields(w, f.Status, f.Code, detail)
+	return detail
 }
 
 // Applies reports whether this refusal answers r, or whether r is one of the
@@ -567,7 +576,8 @@ func (s *Sessions) resolve(w http.ResponseWriter, r *http.Request,
 // later, so a grant bounded by the presented one never outlives the cookie the
 // browser actually held.
 func presentedOf(v session.Validation) presentedSession {
-	return presentedSession{idle: v.Ends.Idle, enrolmentOnly: v.EnrolmentOnly()}
+	return presentedSession{idle: v.Ends.Idle, enrolmentOnly: v.EnrolmentOnly(),
+		issuer: v.Bearer.Issuer}
 }
 
 // awaitStart waits for this node to apply the start of the session a write

@@ -3,6 +3,7 @@ package iamdomain_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -27,13 +28,14 @@ func TestTheIdentityDomainIsACertifiedDomain(t *testing.T) {
 			// Migrate is nil: the tables ship in the replicated estate's
 			// migrations, so the suite proves the schema they create.
 			Encode: encodeSuiteRecord,
-			// THE PRODUCTION TABLE, which is empty. A row added to it
-			// needs a Carrying here, built through the writer's own
-			// encoder; the suite refuses a table without one.
-			Fields: iamdomain.VersionedFields(),
-			Kinds:  suiteKinds(),
-			Rows:   iamdomain.NewRows,
-			Write:  suiteWrite,
+			// THE PRODUCTION TABLE, and a record carrying each field alone:
+			// an issuer link's record and an enrolment holding a link
+			// (version 2). A build reading version 1 retains each.
+			Fields:   iamdomain.VersionedFields(),
+			Carrying: carryingSuiteRecord,
+			Kinds:    suiteKinds(),
+			Rows:     iamdomain.NewRows,
+			Write:    suiteWrite,
 			// THE PRODUCTION ENCODER the engine hands the trim (ADR-0080).
 			EncodeTrimmed: iamdomain.EncodeTrimmed,
 			// AND OF ITS READ INDEX'S BARRIER: certified to write no row.
@@ -203,6 +205,42 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 		rec.Mutation = body
 	}
 	return iamdomain.Encode(rec)
+}
+
+// carryingSuiteRecord is a record carrying exactly the versioned field named
+// and no other, its version left to the domain's encoder to stamp.
+func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
+	const id = "018f3a9c-0000-7000-8000-0000000ca44e"
+	op, person, payload, scope := suitePayload(iamdomain.KindDirectory, id)
+	subject := iamdomain.DirectorySubject()
+	switch field.Name {
+	case "Session.IssuerSession":
+		op, person, payload, scope = suitePayload(iamdomain.KindSession, id)
+		opened := payload.(iamdomain.Session)
+		opened.IssuerSession = "issuer-session-blind-" + id
+		payload, subject = opened, iamdomain.SessionSubject(id)
+	case "RecordEnvelope.Op link":
+		op, payload = iamdomain.OpLink, iamdomain.IssuerLink{
+			V: iamdomain.DocumentVersion, Issuer: "issuer-blind-" + id}
+	case "Identifiers.Issuer":
+		enrolled := payload.(iamdomain.Enrolled)
+		enrolled.Holds.Issuer = "issuer-blind-" + id
+		payload = enrolled
+	default:
+		return nil, fmt.Errorf("no carrying record for %s", field.Name)
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return iamdomain.Encode(iamdomain.MutationRecord{
+		RecordEnvelope: iamdomain.RecordEnvelope{
+			OpID: "carrying-" + field.Name, Subject: subject,
+			Op: op, CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Gen: 1,
+			Writer: "suite-node", Scope: scope,
+		},
+		Mutation: body, Person: person, Actor: "suite", ActorKind: iam.KindMachine,
+	})
 }
 
 // suitePerson is the person a session, a status change and a sweep are about.

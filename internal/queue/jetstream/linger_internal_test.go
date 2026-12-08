@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nats-io/nats.go/jetstream"
-
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/queuetest"
 )
@@ -33,7 +31,7 @@ func TestTheLingerWindowEndsAtItsDeadlineWhateverItsFetchesBring(t *testing.T) {
 	)
 	clock := &queuetest.Clock{}
 	cons := &scriptedConsumer{t: t, clock: clock, step: window / 4,
-		answers: []pullAnswer{{delivered: []jetstream.Msg{eventMsg{}}}}}
+		answers: []pullAnswer{{delivered: []mail{eventMsg{}}}}}
 	a := &attachment{
 		q:        &Queue{cfg: Config{clock: clock}},
 		cons:     cons,

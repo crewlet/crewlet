@@ -286,7 +286,7 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 		authz.ActionSessionEnd, authz.ActionSessionInvalidate,
 		// a credential or a secret in clear
 		authz.ActionSecretReveal, authz.ActionSecretWrite, authz.ActionSetupConnect,
-		authz.ActionArtifactTicket, authz.ActionSSHAuditRead,
+		authz.ActionArtifactTicket, authz.ActionSSHAuditRead, authz.ActionBrowserWatch,
 		// the assistant's own decisions
 		authz.ActionAssistantConverse, authz.ActionAssistantConversationRead,
 		authz.ActionAssistantApprove, authz.ActionAssistantDecline,

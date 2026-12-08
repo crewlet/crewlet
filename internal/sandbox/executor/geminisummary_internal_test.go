@@ -306,7 +306,7 @@ func geminiSummaryString(s sandbox.ThreadSummary) string {
 // a thought for a summary's words, or let a removal pass: a case fails.
 func TestAGeminiSummaryOnTheCountsWalkIsItsWholeLineReplay(t *testing.T) {
 	t.Parallel()
-	eachChatCountRecord(chatCountHarnessOf(t, "gemini"), func(name, record string) {
+	eachChatCountRecord(t, chatCountHarnessOf(t, "gemini"), func(t *testing.T, name, record string) {
 		got, want := geminiSummaryOnTheWalk(t.Context(), record), geminiSummaryWholeOf(record)
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: the summary on the walk reads %s, want %s", name, geminiSummaryString(got),

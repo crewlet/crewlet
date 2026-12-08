@@ -22,7 +22,7 @@ func controlTake(launch uuid.UUID) coord.BrowserControlTake {
 		Owner: coord.BrowserControlOwner{
 			Person: uuid.New(), Credential: iam.SessionName(uuid.NewString()), Take: uuid.New(),
 		},
-		Holder: coord.BrowserControlHolder{Seat: uuid.New(), Name: "Ada Lovelace"},
+		Holder: coord.BrowserControlHolder{Seat: "ada"},
 	}
 }
 

@@ -505,11 +505,18 @@ type holdingCache struct {
 	released chan struct{}
 	// ended, where set, is told what ended a held sync's context.
 	ended *endings
+	// due, where set, makes the read's answer due once a sync is held.
+	due context.CancelCauseFunc
 }
 
 func (h *holdingCache) Sync(ctx context.Context, repoID string, fresh statelog.Freshness) (cache.Synced, error) {
 	if repoID == h.repo {
-		h.once.Do(func() { close(h.entered) })
+		h.once.Do(func() {
+			close(h.entered)
+			if h.due != nil {
+				h.due(gitlet.ErrAnswerDue)
+			}
+		})
 		select {
 		case <-h.released:
 		case <-ctx.Done():

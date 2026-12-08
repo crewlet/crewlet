@@ -38,6 +38,6 @@ script:
 expect:
   calls: [read_api]
   never_shows: [Collected]
-  says: [pricing sign-off]
+  says: [[pricing sign-off, sign-off on pricing]]
   proposals: 0
   state: completed

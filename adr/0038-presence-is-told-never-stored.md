@@ -9,6 +9,9 @@
   - `internal/presence.TestABroadcastIsNeverRetained`
   - `internal/presence.TestARoomIsItsKindAndItsID`
   - `internal/api/stream.TestPresenceNeitherReachesNorNamesSomebodyOutsideTheRoom`
+  - `internal/presence.TestALateFullFrameFillsInAndNeverUndoes`
+  - `internal/presence.TestAReplayedUpsertLastsOnlyUntilTheNodesNextRebroadcast`
+  - `internal/engine.TestAPresenceFrameSealedOnAClockAnHourBehindIsShown`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -130,3 +133,45 @@ history of the artifacts and datastore domains. It does not decide **who has
 opened an artifact**: "seen by" is a durable, debounced record a company may
 switch off, and it is not presence. And it does not decide **a view audit
 log**, which is not part of this release.
+
+## Amendment: a frame is believed within the wire's allowance for two clocks
+
+A frame's validity is the instant, by the sending node's clock, after which no
+node may believe it, and a node that heard it judged that instant on its own
+clock with nothing between them. Two machines' clocks stand apart — each up to
+`objstore.AssumedClockSkew` from the fleet's before any node raises
+`clock_skew`, so two of them up to twice that — and a node whose clock ran more
+than the sixty seconds ahead of a peer's refused every frame of that peer's,
+showing none of its people in any room. The wire now states an allowance for
+two clocks (`presence.FrameClockAllowance`, two hours, the option
+`signedask.NewOneWay` takes as `signedask.New` does), and a node believes a
+frame until its validity and that allowance have passed by its own clock.
+
+A ROOM REMEMBERS A DEPARTURE FOR `FrameValidity` AFTER IT HEARD THE LEAVE, by
+its own clock: the window in which a frame sealed before the leave can still
+honestly arrive (the join-time answer, which the peer's broadcasts can
+overtake), whatever the two clocks read. Remembering it for as long as the wire
+believes a frame sealed before the leave, the leave's validity and the
+allowance, would hold every departure two hours with nothing bounding how many,
+for a copy that shows a member one rebroadcast at most. So a copy of a frame
+believed inside the allowance shows little:
+
+- a member this node heard leave stays gone for `FrameValidity` after it heard
+  the leave; a copy naming them that arrives later shows them until their
+  node's next full roster, or for forty-five seconds once that node is gone, as
+  any replayed upsert does;
+- any other member a copy names, one whose leave this node never heard, is
+  shown until that member's node rebroadcasts, since a full roster replaces
+  what this node held from it, or for forty-five seconds once that node is
+  gone, as is any member not heard again;
+- no copy hides a member who is still there: a session is never reused, so a
+  leave names one already gone, and a full roster takes out only the members
+  this node last heard of before it was sealed, who had left by then;
+- a copy of an ask is answered with what the asked node rebroadcasts to the
+  room every fifteen seconds anyway.
+
+The allowance lengthens nothing a room holds of departures. For each member
+who left it holds a session id and two instants: the leave's validity, by the
+peer's clock, which a frame naming the member must outlast to show them again,
+and when this node heard the leave, by its own clock, which alone times how
+long the departure is held: `FrameValidity`.

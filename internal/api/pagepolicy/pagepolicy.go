@@ -53,11 +53,12 @@
 // The one gzip negotiation ([AcceptsGzip], [GzipTag], [GzipSmaller]) lives here
 // for the dashboard's assets and the artifact origin alike.
 //
-// # And a repository's bytes on the dashboard's origin
+// # And somebody's bytes on the dashboard's origin
 //
-// A file's bytes and a commit's ZIP, served under /git/ beside git, are
-// somebody's content on the session's origin, so they are served inert
-// ([Download], ADR-0153): text or an attachment, sandboxed, never framed.
+// A file's bytes and a commit's ZIP, served under /git/ beside git, and a box's
+// browser screen, streamed under /executors/, are somebody's content on the
+// session's origin, so they are served inert ([Download], ADR-0153): text, an
+// attachment or a type no browser renders, sandboxed, never framed.
 package pagepolicy
 
 import (
@@ -81,8 +82,8 @@ import (
 //   - style-src still permits React's `style` prop, written through the CSSOM,
 //     which style-src does not govern.
 //   - img-src adds data: for images Vite inlines, and blob: for a native
-//     artifact's image, fetched with the reader's credential and shown through
-//     an object URL minted by script already on this origin: it widens nothing.
+//     artifact's image and a seat's browser frames, which script already on
+//     this origin fetches and shows as object URLs it mints: it widens nothing.
 //   - object-src and base-uri are 'none': an injected base would re-point every
 //     relative URL.
 const Dashboard = "default-src 'self'; script-src 'self'; style-src 'self'; " +
@@ -112,8 +113,8 @@ const API = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-a
 // Inert is the policy of a response nothing may run in, load from or frame.
 const Inert = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox"
 
-// Download sets the headers of a repository's bytes served on this origin
-// (ADR-0153).
+// Download sets the headers of somebody's bytes served on this origin: a
+// repository's (ADR-0153) and a box's browser screen (ADR-0182).
 func Download(h http.Header) {
 	Set(h, Inert)
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")

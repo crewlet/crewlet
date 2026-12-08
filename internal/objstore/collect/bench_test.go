@@ -140,6 +140,9 @@ func (p *paged) Required(statelog.Position) []objstore.Walk { return []objstore.
 // Moved is the audit's walk too: every reference is a required table's.
 func (p *paged) Moved(at statelog.Position) []objstore.Walk { return p.Required(at) }
 
+// StoredBytes counts nothing: no case here is about the storage limit.
+func (p *paged) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+
 type pagedWalk struct {
 	p    *paged
 	next int

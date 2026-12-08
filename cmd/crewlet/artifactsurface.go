@@ -87,12 +87,13 @@ func artifactsSurfaces(e *engine.Engine, boot *config.Bootstrap) (
 // surface that touches one (the artifacts' routes and questions and the
 // datastore's alike): the artifact's head and its reader records through the
 // estate router, the chart the rest of the API decides by, the company's own
-// artifacts settings read per decision, the company's roster, and the Tier A
-// plan quotas this node stamps.
+// artifacts settings read per decision, the company's roster, the Tier A
+// plan quotas this node stamps, and the address every artifact's link is on.
 func artifactsGate(e *engine.Engine, boot *config.Bootstrap, arts estate.Artifacts) artifactsapi.Gate {
 	return artifactsapi.Gate{
 		Heads: arts, Chart: engine.ChartAuthorityOf(e), Marks: arts,
 		Roster: companyRoster{e: e}, Limits: boot.Artifacts.Stamp,
+		ExternalBase: boot.API.ExternalBase(),
 		Company: func() config.CompanyArtifacts {
 			if company, _ := companyConfig(e); company != nil {
 				return company.Artifacts

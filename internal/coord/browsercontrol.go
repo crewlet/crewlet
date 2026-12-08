@@ -7,10 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -33,16 +30,6 @@ const BrowserControlTTL = 30 * time.Second
 // is one nothing downstream still tells. At its worst the record then fits
 // [MaxLeaseMetaBytes] (TestABrowserControlAtItsWorstFitsTheLeaseMetaBound).
 const MaxBrowserControlEnds = 4
-
-// MaxBrowserControlHolderName is the most characters a holder's display name
-// may have: 200, a round figure just under the most the record can carry. It
-// holds five holders' names, its newest tenure's and its carried ends', and
-// with each character at its worst, a six-byte escape, five of 200 still leave
-// the record within [MaxLeaseMetaBytes]
-// (TestABrowserControlAtItsWorstFitsTheLeaseMetaBound). A person's display
-// name may run longer (internal/iamdomain's MaxName is 256 bytes) or hold what
-// a holder may not, so a caller conforms it first ([BrowserControlHolderName]).
-const MaxBrowserControlHolderName = 200
 
 // BrowserControlResource names the lease of one executor launch's browser
 // control ([ClassBrowserControl]).
@@ -159,65 +146,26 @@ func (o BrowserControlOwner) Validate() error {
 }
 
 // BrowserControlHolder is who a browser control's owner is to everybody
-// watching: their human seat and their display name, made a holder's name by
-// [BrowserControlHolderName]. Owner and holder ride the lease's Meta beside
-// the launch, the turn and the seat, so a take, a renewal and an end each stay
-// one write, and a reader gets them with the tenure.
+// watching: the handle of the human seat they act as, the name [iam.ActorFor]
+// writes a seated person down by, so a control, the watchers of a browser and
+// the audit name a person alike. The record keeps no display name beside it:
+// one copied onto a lease goes stale once its person renames themselves, so a
+// reader that shows one reads it by this handle. Owner and holder ride the
+// lease's Meta beside the launch, the turn and the seat, so a take, a renewal
+// and an end each stay one write, and a reader gets them with the tenure.
 type BrowserControlHolder struct {
-	Seat uuid.UUID
-	Name string
+	Seat string
 }
 
-// validate refuses a holder that breaks the record's bound: a seat, and a name
-// of 1 to [MaxBrowserControlHolderName] characters of valid UTF-8 with no
-// control character, each of which encoding/json writes in at most six bytes.
+// validate refuses a holder whose Seat is no seat handle
+// ([iam.ValidSeatHandle]): at most [iam.MaxLogin] bytes of a grammar
+// encoding/json writes byte for byte, which bounds the record.
 func (h BrowserControlHolder) validate() error {
-	switch n := utf8.RuneCountInString(h.Name); {
-	case h.Seat == uuid.Nil:
-		return errors.New("coord: a browser control's Holder.Seat is the nil uuid: a holder is a human seat")
-	case !utf8.ValidString(h.Name):
-		return errors.New("coord: a browser control's Holder.Name is not valid UTF-8")
-	case n == 0 || n > MaxBrowserControlHolderName:
-		return fmt.Errorf("coord: a browser control's Holder.Name has %d characters, outside 1 to %d",
-			n, MaxBrowserControlHolderName)
-	case strings.IndexFunc(h.Name, unicode.IsControl) >= 0:
-		return errors.New("coord: a browser control's Holder.Name holds a control character")
+	if !iam.ValidSeatHandle(h.Seat) {
+		return fmt.Errorf("coord: a browser control's Holder.Seat %q is no seat handle: a holder is named by "+
+			"the handle of the human seat they act as, iam.ActorFor's name for them", h.Seat)
 	}
 	return nil
-}
-
-// BrowserControlHolderName is the name a holder is shown by, made from display,
-// a person's display name as the identity estate keeps it, which may run past
-// the bound or hold what a holder may not: each run of bytes that is not UTF-8
-// becomes U+FFFD and each control character a space, cut to
-// [MaxBrowserControlHolderName] characters. A name the rule passes comes back
-// as it is unless it is only white space: a name that shows nothing is made
-// from fallback alike, the person's human seat's handle, as the dashboard names
-// a seat with no name. It is empty only where fallback shows nothing either,
-// which a take refuses as a caller's mistake.
-func BrowserControlHolderName(display, fallback string) string {
-	if name := holderNameOf(display); name != "" {
-		return name
-	}
-	return holderNameOf(fallback)
-}
-
-// holderNameOf is name made to keep a holder's rule, or empty where it shows
-// nothing.
-func holderNameOf(name string) string {
-	name = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, strings.ToValidUTF8(name, string(utf8.RuneError)))
-	if utf8.RuneCountInString(name) > MaxBrowserControlHolderName {
-		name = string([]rune(name)[:MaxBrowserControlHolderName])
-	}
-	if strings.TrimSpace(name) == "" {
-		return ""
-	}
-	return name
 }
 
 // BrowserControlTake is one take of a launch's browser: the launch, its turn
@@ -472,7 +420,6 @@ const (
 	keyCredential = "credential"
 	keyTake       = "take"
 	keyHolderSeat = "holder_seat"
-	keyHolderName = "holder_name"
 	keyEndedBy    = "ended_by"
 	keyEndedAt    = "ended_at"
 )
@@ -500,7 +447,7 @@ func BrowserControlTakeMeta(t BrowserControlTake, prior map[string]any, was Brow
 	meta[keyLaunch], meta[keyTurn], meta[keySeat] = t.Launch.String(), t.Turn.String(), t.Seat.String()
 	meta[keyTenure] = map[string]any{
 		keyPerson: t.Owner.Person.String(), keyCredential: t.Owner.Credential, keyTake: t.Owner.Take.String(),
-		keyHolderSeat: t.Holder.Seat.String(), keyHolderName: t.Holder.Name,
+		keyHolderSeat: t.Holder.Seat,
 	}
 	delete(meta, keyEarlier)
 	if len(ends) > 0 {
@@ -716,10 +663,7 @@ func whoIn(tenure map[string]any) (BrowserControlOwner, BrowserControlHolder, er
 	if o.Take, err = uuidIn(tenure, keyTake); err != nil {
 		return o, h, err
 	}
-	if h.Seat, err = uuidIn(tenure, keyHolderSeat); err != nil {
-		return o, h, err
-	}
-	h.Name, err = stringIn(tenure, keyHolderName, false)
+	h.Seat, err = handleIn(tenure, keyHolderSeat)
 	return o, h, err
 }
 
@@ -778,6 +722,18 @@ func uuidIn(m map[string]any, key string) (uuid.UUID, error) {
 		return uuid.Nil, recordErr("holds %q as %q, which is no uuid", key, s)
 	}
 	return id, nil
+}
+
+// handleIn is m's seat handle at key, which every tenure names its holder by.
+func handleIn(m map[string]any, key string) (string, error) {
+	s, err := stringIn(m, key, false)
+	if err != nil {
+		return "", err
+	}
+	if !iam.ValidSeatHandle(s) {
+		return "", recordErr("holds %q as %q, which is no seat handle", key, s)
+	}
+	return s, nil
 }
 
 // instantIn is m's instant at key, in UTC; absent is the zero instant where

@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
-	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -22,15 +21,15 @@ import (
 // and query, as the contract gates read them) is read through its named route
 // where it has one and through `GET /query/{what}` otherwise, and every
 // literal path the dashboard hands rest.get is matched to the route the App
-// mounts for it. Each such route must be in the assistant's table, unless its
-// verb stays with the person (ADR-0052's AssistNever), the edge refuses every
-// grant its path, or it is the node's probe. Mutation: refuse a route the
-// dashboard reads to the assistant in AssistantRoutes, and this names it.
+// mounts for it. Each such route must be in the assistant's table, unless the
+// table kept it for a verb that stays with the person (ADR-0052's AssistNever),
+// the edge refuses every grant its path, or it is the node's probe. Mutation:
+// refuse a route the dashboard reads to the assistant in AssistantRoutes, and
+// this names it.
 func TestEveryScreenReadIsAnAssistantRead(t *testing.T) {
 	t.Parallel()
 	app := everySurfaceApp(t)
-	routes := app.AssistantRoutes()
-	table, err := catalog.NewRouteTable(routes)
+	table, err := catalog.NewRouteTable(app.AssistantRoutes())
 	if err != nil {
 		t.Fatalf("the App's assistant routes: %v", err)
 	}
@@ -40,19 +39,15 @@ func TestEveryScreenReadIsAnAssistantRead(t *testing.T) {
 			readable[r.Pattern] = true
 		}
 	}
-	kept := map[string]bool{}
-	for _, r := range routes {
-		if class, _ := authz.AssistOf(r.Action); r.Action != "" && class == authz.AssistNever {
-			kept[r.Pattern] = true
-		}
-	}
 	// THE PROBES answer a load balancer about this node, not a person about
 	// the company.
 	probes := map[string]bool{"GET /health": true, "GET /ready": true}
 	covered := func(pattern string) bool {
 		_, path, _ := strings.Cut(pattern, " ")
-		return readable[pattern] || kept[pattern] || probes[pattern] ||
-			auth.AssistRefusedPath(path)
+		// WHAT STAYS WITH THE PERSON is the table's own word: a route
+		// mounted on a verb the assistant never takes, or deciding by one.
+		_, kept := table.Kept(pattern)
+		return readable[pattern] || kept || probes[pattern] || auth.AssistRefusedPath(path)
 	}
 
 	tree := clientsource.Tree(t)
@@ -119,7 +114,7 @@ func TestEveryScreenReadIsAnAssistantRead(t *testing.T) {
 // apps its route draws on, so a person who later loses one is no longer shown
 // it. A named read takes its question's registered posture, the question
 // route the posture of the question it names, a guarded route its verb's row.
-// Mutation: drop AppsOf from the generic read, or QuestionApps from
+// Mutation: drop AppsOf from the generic read, or Questions from
 // AssistantRoutes, and this fails.
 func TestAGenericReadIsTaggedWithTheAppsItDrewOn(t *testing.T) {
 	t.Parallel()

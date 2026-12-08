@@ -262,6 +262,10 @@ type Sources struct {
 	// shares (ADR-0119); nil leaves `diagnostics_insights` unregistered.
 	Insights coord.InsightRecords
 
+	// OperatorLimits is the company's limits record, whose open notices
+	// `operator_notices` answers; nil leaves it unregistered.
+	OperatorLimits coord.OperatorLimitsRecords
+
 	// Advisor is the advisor log's reads (ADR-0164), nil on a node that
 	// reaches no copy, which leaves the findings, the run and the notices
 	// unregistered. AdvisorModel is what the Advisor's model pass runs on.
@@ -377,9 +381,18 @@ type Sources struct {
 	// ExecutorTail is a running executor's live output, ANSWERED BY THE
 	// NODE THAT HOSTS ITS BOX (internal/sandbox/livetail.go): the box is
 	// reachable only through the node that launched it, and what it has said so
-	// far is on no record anywhere until the run is collected. Nil leaves
-	// the question unregistered.
+	// far is on no record anywhere until the run is collected. The app sets
+	// it from its NodeRuntime, whichever root built it; nil leaves the
+	// question unregistered.
 	ExecutorTail ExecutorTails
+
+	// ExecutorBrowser is what state a seat's browser is in, judged from the
+	// run's record and ASKED OF THE SEAT'S HOLDER only where the record leaves
+	// it to them (internal/browser/screen): the box's screen reaches only the
+	// node holding the seat. The app sets it from its NodeRuntime, as it sets
+	// ExecutorTail; nil, or a nil Sandbox, which names the run's seat and
+	// launch, leaves the question unregistered.
+	ExecutorBrowser ExecutorBrowsers
 
 	// ExecutorSessions is the seats' executor sessions — a row per turn whose
 	// executor captured its harness's session (ADR-0073) — read THROUGH THE
@@ -843,6 +856,11 @@ func Register(r *Registry, s Sources) {
 		// THE COMPANY'S CHOICE, and an administrator's as the setting is.
 		r.Register("issue_reports", Requires(iam.GrantAdmin), s.issueReports)
 	}
+	if s.OperatorLimits != nil {
+		// WHAT WHATEVER RUNS THE ENGINE TELLS THE MEMBERS, everybody's,
+		// unlike the advisor's notices, which only an administrator acts on.
+		r.Register("operator_notices", Everybody(), s.operatorNotices)
+	}
 	if s.Insights != nil {
 		// THE COMPANY'S CONSENT and what it shares, an administrator's as the setting is.
 		r.Register("diagnostics_insights", Requires(iam.GrantAdmin), s.insightsReading)
@@ -963,6 +981,15 @@ func Register(r *Registry, s Sources) {
 		// prints is its transcript, as a phase record's prompt and
 		// response are, so its lead reads it and an admin reads any.
 		r.Register("executor_tail", DecidedBy(authz.ActionSeatTrailRead), s.executorTail)
+	}
+	if s.ExecutorBrowser != nil && s.Sandbox != nil {
+		// A SEAT'S BROWSER'S STATE, asked while a run's box card is open or a
+		// panel of its browser is seen: read from the run's record and, only
+		// where it leaves the state to them, from the seat's holder, which
+		// takes no lease and hands over no word of the page. DECIDED AS A
+		// WATCH IS, on the run's seat: its leads and an admin, and never an
+		// agent or the assistant.
+		r.Register("executor_browser", DecidedBy(authz.ActionBrowserWatch), s.executorBrowser)
 	}
 	if s.ExecutorSessions != nil {
 		// A SEAT'S EXECUTOR SESSIONS, the session each turn's harness kept

@@ -338,6 +338,29 @@ func (c *Client) EnabledServices(ctx context.Context, project string) (map[strin
 	return out, nil
 }
 
+// ServiceState is an API's state on a project.
+type ServiceState string
+
+// The states Service Usage answers.
+const (
+	ServiceEnabled  ServiceState = "ENABLED"
+	ServiceDisabled ServiceState = "DISABLED"
+)
+
+// Valid reports whether s is a state this build knows.
+func (s ServiceState) Valid() bool { return s == ServiceEnabled || s == ServiceDisabled }
+
+// Service is one API's state on project, by its service name. Only the state
+// is decoded: the rest is the API's title and documentation.
+func (c *Client) Service(ctx context.Context, project, name string) (ServiceState, error) {
+	var out struct {
+		State ServiceState `json:"state"`
+	}
+	err := c.call(ctx, http.MethodGet, serviceUsageAPI+"/projects/"+url.PathEscape(project)+"/services/"+
+		url.PathEscape(name), nil, &out)
+	return out.State, err
+}
+
 // enableBatch is the most services one batchEnable call names.
 const enableBatch = 20
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -222,15 +223,31 @@ func resolvedOf(company *config.Company, roster *org.Organization, server *confi
 }
 
 // placementWarning is why a box of a seat in cell, given server, is expected
-// to fail, false where nothing is.
+// to fail, false where nothing is: a stdio server a box starts from what it
+// holds, and an HTTP server on this host's loopback, which a remote or
+// kubernetes box (on another machine, dialling every address as written)
+// cannot reach.
 func placementWarning(server *config.MCPServer, seat string, cell config.Placement) (MCPPlacementWarning, bool) {
-	if server.Kind() != config.TransportStdio || cell != config.PlacementContainer {
-		return MCPPlacementWarning{}, false
-	}
-	return MCPPlacementWarning{Seat: seat,
-		Message: "seat " + seat + "'s executor runs in a " + string(cell) + " box, which starts this " +
-			"server's command from its own image: the image, or a setup step, must provide " +
+	runs := "seat " + seat + "'s executor runs in a " + string(cell) + " box, "
+	switch {
+	case server.Kind() == config.TransportStdio && cell == config.PlacementContainer:
+		return MCPPlacementWarning{Seat: seat, Message: runs + "which starts this server's command from its own " +
+			"image: the image, or a setup step, must provide " + strings.TrimSpace(server.Command)}, true
+	case server.Kind() == config.TransportStdio && cell == config.PlacementRemote:
+		return MCPPlacementWarning{Seat: seat, Message: runs + "which starts this server's command in the box " +
+			"its box service makes: the service's image, or a setup step, must provide " +
 			strings.TrimSpace(server.Command)}, true
+	case server.Kind() == config.TransportStdio && cell == config.PlacementKubernetes:
+		return MCPPlacementWarning{Seat: seat, Message: runs + "which starts this server's command from the " +
+			"image providers.sandbox.kubernetes names: the image, or a setup step, must provide " +
+			strings.TrimSpace(server.Command)}, true
+	case server.Kind() == config.TransportHTTP && cell.OffHost() && httpx.LoopbackURL(server.URL):
+		return MCPPlacementWarning{Seat: seat, Message: runs + "on another machine, which dials this server's " +
+			"address as written, and " + strings.TrimSpace(server.URL) + " is this host's loopback, which the " +
+			"box cannot reach: serve the server at an address the cell's boxes reach, or leave it out " +
+			"of the seat's sandbox.mcp.servers so the tool bridge serves it"}, true
+	}
+	return MCPPlacementWarning{}, false
 }
 
 // authOf is how the engine proves who it is to server.

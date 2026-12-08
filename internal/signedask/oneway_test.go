@@ -46,8 +46,54 @@ func TestAOneWayFrameIsBelievedUntilItExpires(t *testing.T) {
 		}
 	}
 	got, d, err := receiver.Open(sealed, here.Until)
-	if d != Stale || err == nil || !strings.Contains(err.Error(), "expired") {
+	if d != Stale || err == nil || !strings.Contains(err.Error(), "had passed") {
 		t.Fatalf("a frame at its expiry opened as (%+v, %s, %v), want it stale", got, d, err)
+	}
+}
+
+// A FRAME IS BELIEVED UNTIL ITS EXPIRY PLUS ITS CHANNEL'S ALLOWANCE FOR TWO
+// CLOCKS, judged on the receiving node's clock: a nanosecond inside it the
+// frame is admitted, and from it the frame is stale, the sentence naming the
+// allowance that passed too. A channel that states none still judges the expiry
+// alone, and a negative allowance builds no channel.
+//
+// Mutation: drop the allowance from Open, and this fails.
+func TestAOneWayFrameIsBelievedUntilItsExpiryPlusItsChannelsAllowance(t *testing.T) {
+	t.Parallel()
+	const apart = time.Hour
+	plain := oneWay(t, "test.presence", fleetRing)
+	allowing, err := NewOneWay[beacon]("test.presence", fleetRing, ClockAllowance(apart))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := plain.Seal(here)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	last := here.Until.Add(apart - time.Nanosecond)
+	if got, d, err := allowing.Open(sealed, last); d != Admitted || err != nil || got != here {
+		t.Fatalf("a frame a nanosecond inside its expiry plus the channel's %v opened as "+
+			"(%+v, %s, %v), want it admitted", apart, got, d, err)
+	}
+	got, d, err := allowing.Open(sealed, here.Until.Add(apart))
+	if d != Stale || err == nil || !strings.Contains(err.Error(), apart.String()) || got != here {
+		t.Fatalf("a frame at its expiry plus the channel's %v opened as (%+v, %s, %v), want it "+
+			"stale, naming the allowance that passed", apart, got, d, err)
+	}
+
+	if _, d, err := plain.Open(sealed, here.Until.Add(-time.Nanosecond)); d != Admitted {
+		t.Fatalf("a frame a nanosecond inside its expiry, on a channel that states no "+
+			"allowance, opened as %s (%v), want it admitted", d, err)
+	}
+	if _, d, err := plain.Open(sealed, here.Until); d != Stale || err == nil ||
+		strings.Contains(err.Error(), "clocks") {
+		t.Fatalf("a frame at its expiry, on a channel that states no allowance, opened as "+
+			"%s (%v), want it stale with no allowance named", d, err)
+	}
+
+	if _, err := NewOneWay[beacon]("test.presence", fleetRing, ClockAllowance(-time.Second)); err == nil {
+		t.Error("a one-way channel allowing two clocks a negative distance was built")
 	}
 }
 

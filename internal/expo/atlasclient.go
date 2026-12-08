@@ -3,11 +3,14 @@ package expo
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"time"
 )
 
 // What the atlas reads at Expo: the account's projects and the latest build
-// of each on each platform. THE QUERY NAMES EVERY FIELD IT IS SENT, so a
-// build's credentials, its environment and its artifacts are never asked for.
+// of each on each platform, and one project's latest build for the build
+// probe. EACH QUERY NAMES EVERY FIELD IT IS SENT, so a build's credentials,
+// its environment and its artifacts are never asked for.
 
 // The bounds of the listing: a page of projects, and the pages a listing may
 // run to, which ten thousand projects of one account do not reach.
@@ -36,10 +39,15 @@ type Project struct {
 	Builds []Build
 }
 
-// Build is one build: its platform and where it stands.
+// Build is one build: its platform and where it stands, and where a read asks
+// for them, its build profile, its versions and when it last changed.
 type Build struct {
-	Platform string `json:"platform"`
-	Status   string `json:"status"`
+	Platform     string    `json:"platform"`
+	Status       string    `json:"status"`
+	Profile      string    `json:"buildProfile"`
+	AppVersion   string    `json:"appVersion"`
+	BuildVersion string    `json:"appBuildVersion"`
+	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
 // Projects is the account's own name and every project of it, each with its
@@ -107,4 +115,39 @@ func (c *Client) Projects(ctx context.Context, account string) (string, []Projec
 		after = page.Apps.PageInfo.EndCursor
 	}
 	return "", nil, fmt.Errorf("expo: the projects of %q did not end within %d pages", account, maxProjectPages)
+}
+
+// LatestBuild is the latest build of the project slug of account on platform,
+// of the build profile named profile where it is not "", and false where the
+// project has none. A project the robot cannot see answers a 404. The query
+// names every field it is sent, so a commit, its message and the artifacts
+// are never asked for.
+func (c *Client) LatestBuild(ctx context.Context, account, slug, platform, profile string) (Build, bool, error) {
+	const op = "CrewletLatestBuild"
+	const q = `query CrewletLatestBuild($fullName: String!, $filter: BuildFilter) { app { ` +
+		`byFullName(fullName: $fullName) { builds(offset: 0, limit: 1, filter: $filter) { ` +
+		`platform status buildProfile appVersion appBuildVersion updatedAt } } } }`
+	filter := map[string]any{"platform": platform}
+	if profile != "" {
+		filter["buildProfile"] = profile
+	}
+	var data struct {
+		App struct {
+			ByFullName *struct {
+				Builds []Build `json:"builds"`
+			} `json:"byFullName"`
+		} `json:"app"`
+	}
+	full := "@" + account + "/" + slug
+	if err := c.do(ctx, op, q, map[string]any{"fullName": full, "filter": filter}, &data); err != nil {
+		return Build{}, false, err
+	}
+	if data.App.ByFullName == nil {
+		return Build{}, false, &APIError{Op: op, Status: http.StatusNotFound, Detail: "no project " + full}
+	}
+	builds := data.App.ByFullName.Builds
+	if len(builds) == 0 {
+		return Build{}, false, nil
+	}
+	return builds[0], true, nil
 }

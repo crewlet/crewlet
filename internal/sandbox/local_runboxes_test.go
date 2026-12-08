@@ -50,7 +50,7 @@ func TestAHostListsItsBoxesByTheRunEachWasMadeFor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	boxes, err := manager.HostBoxes()
+	boxes, err := manager.HostBoxes(t.Context())
 	if err != nil {
 		t.Fatalf("HostBoxes: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestAHostListsItsBoxesByTheRunEachWasMadeFor(t *testing.T) {
 	if !slices.Equal(boxes, want) {
 		t.Errorf("the host lists %+v; want %+v (and never %s, made for no run)", boxes, want, nobodys.ID())
 	}
-	checks, err := manager.CheckBoxes()
+	checks, err := manager.CheckBoxes(t.Context())
 	if err != nil {
 		t.Fatalf("CheckBoxes: %v", err)
 	}

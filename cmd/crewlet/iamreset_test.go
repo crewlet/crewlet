@@ -102,3 +102,31 @@ func TestTheInvitationAndResetCommandsReachTheirRoutes(t *testing.T) {
 		}
 	}
 }
+
+// THE CLI SAYS WHO SENDS AN INVITATION'S LINK, from the answer: the node's
+// mail hook where it took the mail, else the issuer, told why a hook could
+// not take it; never "Crewlet doesn't send email" beside a link it mailed.
+func TestAnInvitationsNoteSaysWhoSendsTheLink(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		answer map[string]any
+		says   []string
+		never  string
+	}{
+		"mailed": {map[string]any{"mail": "queued"}, []string{"by mail"}, "doesn't send email"},
+		"not mailed": {map[string]any{"mail": "not_queued", "mail_detail": "Too many mails are waiting to be sent."},
+			[]string{"could not be mailed (Too many mails are waiting to be sent)", "send it to them yourself"},
+			"doesn't send email"},
+		"platform mail off": {map[string]any{}, []string{"Crewlet doesn't send email"}, "by mail"},
+	} {
+		got := inviteMailNote(c.answer)
+		for _, want := range c.says {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: %q does not say %q", name, got, want)
+			}
+		}
+		if strings.Contains(got, c.never) {
+			t.Errorf("%s: %q says %q", name, got, c.never)
+		}
+	}
+}

@@ -77,6 +77,7 @@ import { ServerGlyph } from "@crewlethq/icons/glyphs";
 import { GATE_REQUEST_TIMEOUT_MS } from "~/contract/gate.ts";
 import { keepsOperation, newGateOpID, pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { RetentionGateDomain, RetentionGateResult } from "~/protocol/index.ts";
+import { engineWords } from "~/lib/refusal.ts";
 
 /**
  * A gesture the screen is holding for one node and one sign: the operation id
@@ -126,7 +127,7 @@ function remedies(result: RetentionGateResult): string[][] {
  * answered with a body of its own.
  */
 function unansweredWhy(err: RestError): string {
-  if (err.status === 0 || err.code === "unreadable_body") return err.message;
+  if (err.status === 0 || err.unread) return err.message;
   return `a ${err.status} came back with no engine error code, so something in front of the node answered`;
 }
 
@@ -261,7 +262,10 @@ export function GateDialog({
         setRefusal(
           err instanceof RestError
             ? {
-                detail: err.message,
+                // THE ENGINE'S WORDS: its sentence for the code where it named
+                // nothing more, never the bare code `message` falls back to
+                // ([engineWords]).
+                detail: engineWords(err),
                 hint: err.hint,
                 actions: Array.isArray(err.body.actions)
                   ? err.body.actions.filter((a): a is string => typeof a === "string")

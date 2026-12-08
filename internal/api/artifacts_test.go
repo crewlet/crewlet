@@ -42,7 +42,8 @@ type apiArtifacts struct{}
 // artifactsGate is the artifacts' one admission over estate, with no chart.
 func artifactsGate(estate apiArtifacts) artifactsapi.Gate {
 	return artifactsapi.Gate{Heads: estate, Chart: authz.NoChart{}, Marks: estate, Roster: estate,
-		Limits: func() artifacts.Limits { return artifacts.Limits{CompanyBytes: 1, Artifacts: 1} }}
+		Limits:       func() artifacts.Limits { return artifacts.Limits{CompanyBytes: 1, Artifacts: 1} },
+		ExternalBase: "https://crewlet.example.com"}
 }
 
 func (apiArtifacts) Brand(context.Context, statelog.Freshness) (artifactsdomain.Adoption, bool, error) {

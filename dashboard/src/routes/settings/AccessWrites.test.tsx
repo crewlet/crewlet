@@ -32,7 +32,8 @@ import { LiveSocket, setStepUpConfirmer, Store } from "~/protocol/index.ts";
 import { healthFrame } from "~/test/health.ts";
 import { CHART_ORG } from "~/test/orgchart.ts";
 import { SessionReading } from "~/lib/frameSession.ts";
-import { pick } from "~/testing.tsx";
+import { pick, toastText } from "~/testing.tsx";
+import { IAM_PENDING } from "~/lib/iamWrite.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
@@ -496,14 +497,12 @@ test("a stale refusal leaves the cancel dialog only a way out", async () => {
   expect(eng.writes()).toHaveLength(1);
 });
 
-// A GESTURE RECORDED AND NOT YET APPLIED HERE (202) IS DONE, AND THE DIALOG
-// OFFERS ONLY A WAY OUT. It kept "Keep it", which read as undoing a
-// cancellation already durable, beside an enabled "Cancel invitation" that sent
-// a second DELETE under a new key; and the edit kept Save, which sent the same
-// change again. The CONTROL is the outcome, which says it is recorded.
-// Mutation: draw the confirm or Save on a pending answer and it is offered
-// again.
-test("a write recorded but not yet applied here leaves its dialog only Done", async () => {
+// RECORDED AND NOT YET APPLIED HERE (202) IS SAID BY ITS TOAST, as every
+// write's pending answer is, and the dialog closes: nothing is left in it to
+// press, so neither a second DELETE nor the same change again can be sent.
+// Mutation: keep the dialog open on a pending answer, or draw the sentence
+// in it, and this fails.
+test("a write recorded but not yet applied here is said by its toast, and its dialog closes", async () => {
   const eng = engine({
     "DELETE /iam/invitations/inv-1": [json(202, { outcome: "pending", op_id: "k" })],
     "PATCH /iam/people/p-bo": [json(202, { id: "p-bo", outcome: "pending", op_id: "k" })],
@@ -514,12 +513,7 @@ test("a write recorded but not yet applied here leaves its dialog only Done", as
   const cancel = await screen.findByRole("dialog", { name: "Cancel this invitation?" });
   fireEvent.click(within(cancel).getByRole("button", { name: "Cancel invitation" }));
   await settle();
-  expect(within(cancel).getByRole("status").textContent).toMatch(
-    /^Saved\. The list will update in a moment\./,
-  );
-  expect(within(cancel).queryByRole("button", { name: "Cancel invitation" })).toBeNull();
-  expect(within(cancel).queryByRole("button", { name: "Keep it" })).toBeNull();
-  fireEvent.click(within(cancel).getByRole("button", { name: "Done" }));
+  expect(toastText()).toContain(IAM_PENDING);
   expect(screen.queryByRole("dialog", { name: "Cancel this invitation?" })).toBeNull();
 
   location.hash = "#/settings/people?peek=person:p-bo";
@@ -528,10 +522,7 @@ test("a write recorded but not yet applied here leaves its dialog only Done", as
   fireEvent.click(within(edit).getByRole("checkbox", { name: "Worklet" }));
   fireEvent.click(within(edit).getByRole("button", { name: "Save" }));
   await settle();
-  expect(within(edit).getByRole("status").textContent).toMatch(
-    /^Saved\. The list will update in a moment\./,
-  );
-  expect(within(edit).queryByRole("button", { name: "Save" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Edit Bo Lang" })).toBeNull();
   expect(eng.writes()).toHaveLength(2);
 });
 
@@ -1347,6 +1338,42 @@ test("an unclaimed node running no company says to create the company first", as
   // THE GRID SAYS IT TOO, as a sentence rather than a failure.
   expect(await screen.findByText(/it has no human seat to list/)).toBeTruthy();
   expect(screen.queryByText(/the engine failed to answer/)).toBeNull();
+});
+
+// A GATEWAY'S JSON NAMING THE CODE IS NO COMPANY MISSING: its body is not the
+// engine's (`RestError.unanswered`), so the callout sends nobody to create a
+// company over a read that did not land.
+// Mutation: read the code whoever wrote the answer, and the gateway's JSON
+// says no company yet.
+test("a gateway's answer naming no company is no company missing", async () => {
+  invitations = { invitations: [], next: "" };
+  seatsAnswer = new Response(JSON.stringify({ error: "no_active_revision" }), { status: 409 });
+  engine();
+  mount(ADMIN, "unclaimed");
+  await screen.findByText("Bo Lang");
+  await settle();
+  expect(screen.queryByText("No company yet. Create one in Structure.")).toBeNull();
+});
+
+// THE SEATS A DIALOG OFFERS, UNREAD, ARE SAID UNREAD BY WHO ANSWERED: a
+// gateway's words are not the engine's, and the engine's refusal naming
+// nothing more is its sentence, never its bare code (`refusalText`).
+// Mutation: say the refusal's `message`, and the gateway's detail is drawn.
+test("the open seats a dialog could not read are said by who answered", async () => {
+  seatsAnswer = new Response(
+    JSON.stringify({ error: "unavailable", detail: "Upstream overloaded" }),
+    { status: 503 },
+  );
+  engine();
+  mount(ADMIN, "ready", ServiceAccounts);
+  fireEvent.click(await screen.findByRole("button", { name: "Add service account" }));
+  const create = await screen.findByRole("dialog", { name: "Add service account" });
+  expect(
+    await within(create).findByText(
+      "The seats nothing holds could not be read. Something in front of the engine answered 503.",
+    ),
+  ).toBeTruthy();
+  expect(within(create).queryByText(/Upstream overloaded/)).toBeNull();
 });
 
 // A SEAT LISTING STILL ON ITS WAY DECIDES NOTHING: drawn once the

@@ -2,6 +2,7 @@ package screen
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,12 +12,16 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/recordseal"
 )
 
 // The job every case's hub serves, and another's.
@@ -27,6 +32,13 @@ const (
 
 // bootOf is a boot of 16 lower-case hex digits from n.
 func bootOf(n uint64) string { return fmt.Sprintf("%016x", n) }
+
+// orders is the last number a case's watch or unwatch was decided under.
+var orders atomic.Int64
+
+// nextOrder is the number the next watch or unwatch of a case is decided under,
+// each above every one before it, as a viewer's node draws them.
+func nextOrder() int64 { return orders.Add(1) }
 
 // shot is an 8 by 8 JPEG, the size frameOf's metadata names.
 var shot = sync.OnceValue(func() []byte {
@@ -70,14 +82,52 @@ func checkinOf(launch string, connected bool, sinceMS int64) []byte {
 	return raw
 }
 
-// newHub is a serving hub of launch on limits.
-func newHub(t *testing.T, launch string, limits Limits) *Hub {
+// fleetRing is the fleet keyring every case's wires are built from.
+var fleetRing = recordseal.OneKey("k1", "the browser screen suite's fleet key material")
+
+// suiteWires are the wires every case's hubs broadcast with and its listeners
+// open what they hear with, built once.
+var suiteWires = sync.OnceValue(func() *Wires {
+	w, err := NewWires(fleetRing)
+	if err != nil {
+		panic(err)
+	}
+	return w
+})
+
+// nowhere is a broker that takes every broadcast and hands it to nobody, for a
+// case that reads none of its hub's.
+type nowhere struct{}
+
+func (nowhere) Broadcast(context.Context, string, []byte) error { return nil }
+
+// newPublisher is a publisher broadcasting on broker, closed as t ends, after
+// every hub built after it.
+func newPublisher(t *testing.T, broker Broadcaster) *Publisher {
 	t.Helper()
-	h, err := NewHub(HubOptions{Launch: launch, Turn: "turn-1", Seat: "dev", Serving: true, Limits: limits})
+	p, err := NewPublisher(PublisherOptions{Broker: broker, Wires: suiteWires()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(h.Close)
+	t.Cleanup(func() { p.Close(context.WithoutCancel(t.Context())) })
+	return p
+}
+
+// newHub is a serving hub of launch on limits, broadcasting to nobody.
+func newHub(t *testing.T, launch string, limits Limits) *Hub {
+	t.Helper()
+	return newHubOn(t, launch, limits, newPublisher(t, nowhere{}))
+}
+
+// newHubOn is a serving hub of launch on limits, broadcasting through p.
+func newHubOn(t *testing.T, launch string, limits Limits, p *Publisher) *Hub {
+	t.Helper()
+	h, err := NewHub(HubOptions{Launch: uuid.MustParse(launch), Turn: "turn-1", Seat: "dev", Serving: true,
+		Limits: limits, Publisher: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.Close(false) })
 	return h
 }
 
@@ -99,7 +149,7 @@ func keptFrame(h *Hub) (string, int64, bool) {
 	if h.frame == nil {
 		return "", 0, false
 	}
-	return h.frame.meta.Boot, h.frame.meta.Seq, true
+	return h.frame.Meta.Boot, h.frame.Meta.Seq, true
 }
 
 // keptState is the state h keeps: its boot and rev, or false for none.
@@ -145,7 +195,7 @@ func TestTheNewestFrameOfABootReplacesAndAnOlderOneIsDropped(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newHub(t, job, NewLimits(nil))
-		if err := h.Watch("node-a"); err != nil {
+		if err := h.Watch("node-a", nextOrder(), nil, 0); err != nil {
 			t.Fatal(err)
 		}
 		want := func(step, boot string, seq int64) {
@@ -374,7 +424,7 @@ func TestAFrameIsKeptOnlyWhileAWatchLeaseLives(t *testing.T) {
 		if _, seq, ok := keptFrame(h); ok {
 			t.Errorf("a frame nobody watches was kept, seq %d", seq)
 		}
-		if err := h.Watch("node-a"); err != nil {
+		if err := h.Watch("node-a", nextOrder(), nil, 0); err != nil {
 			t.Fatal(err)
 		}
 		if err := post(t, h, boot, 2); err != nil {
@@ -383,7 +433,9 @@ func TestAFrameIsKeptOnlyWhileAWatchLeaseLives(t *testing.T) {
 		if _, seq, ok := keptFrame(h); !ok || seq != 2 {
 			t.Errorf("a watched frame: the hub keeps seq %d (any: %v), want 2", seq, ok)
 		}
-		h.Unwatch("node-a")
+		if err := h.Unwatch("node-a", nextOrder()); err != nil {
+			t.Fatal(err)
+		}
 		if _, seq, ok := keptFrame(h); ok {
 			t.Errorf("the last lease ended and the hub still keeps frame %d", seq)
 		}
@@ -410,28 +462,95 @@ func TestAHeldPollIsAnsweredWhenItsLevelMoves(t *testing.T) {
 		if err != nil || moved == nil {
 			t.Fatalf("a poll naming the hub at its level: moved %v, error %v; want it held", moved, err)
 		}
-		if err := h.Watch("node-a"); err != nil {
+		if err := h.Watch("node-a", nextOrder(), nil, 0); err != nil {
 			t.Fatal(err)
 		}
 		if !closedNow(moved) {
 			t.Fatal("the first lease left the held poll held")
 		}
-		if answer, err := h.Answer(); err != nil || answer.Level != 1 || !answer.Watch.On {
+		if answer, err := h.Answer(browser.PollQuery{}); err != nil || answer.Level != 1 || !answer.Watch.On {
 			t.Errorf("the answer once watched: %+v, %v; want level 1, watched", answer, err)
 		}
 		_, moved, err = h.Poll(t.Context(), browser.PollQuery{Hub: h.ID(), Level: 1})
 		if err != nil || moved == nil {
 			t.Fatalf("a poll at the new level: moved %v, error %v; want it held", moved, err)
 		}
-		if err := h.Watch("node-a"); err != nil || closedNow(moved) {
+		if err := h.Watch("node-a", nextOrder(), nil, 0); err != nil || closedNow(moved) {
 			t.Errorf("a renewal of a live lease answered the held poll (error %v)", err)
 		}
-		h.Unwatch("node-a")
+		if err := h.Unwatch("node-a", nextOrder()); err != nil {
+			t.Fatal(err)
+		}
 		if !closedNow(moved) {
 			t.Fatal("the last lease's end left the held poll held")
 		}
-		if answer, err := h.Answer(); err != nil || answer.Level != 2 || answer.Watch.On {
+		if answer, err := h.Answer(browser.PollQuery{}); err != nil || answer.Level != 2 || answer.Watch.On {
 			t.Errorf("the answer once unwatched: %+v, %v; want level 2, not watched", answer, err)
+		}
+	})
+}
+
+// A NODE'S WATCH OR UNWATCH OLDER THAN ONE THE HUB APPLIED CHANGES NOTHING:
+// ordered by the number its viewer drew as it decided each, an unwatch older
+// than the node's lease leaves it, and a watch older than the node's unwatch
+// takes no lease, whether that unwatch dropped one or found none: a node's
+// renewal still crossing the broker after its own unwatch, and its first
+// watch landing after the unwatch that followed it. Each newer one is
+// applied; other nodes' are ordered apart; and an unwatch is remembered for
+// [WatchLapse], after which an older watch, one held back in transit past
+// it, renews the lease as one would.
+//
+// Mutations, each red: apply every watch and unwatch whatever its number;
+// forget an unwatch at once; remember only an unwatch that dropped a lease.
+func TestANodesOlderWatchOrUnwatchChangesNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newHub(t, job, NewLimits(nil))
+		watching := func() bool {
+			answer, err := h.Answer(browser.PollQuery{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return answer.Watch.On
+		}
+		if err := h.Watch("node-a", 5, nil, 0); err != nil || !watching() {
+			t.Fatalf("node-a's watch 5 was answered %v, watched %v", err, watching())
+		}
+		if err := h.Unwatch("node-a", 4); !errors.Is(err, errOvertaken) || !watching() {
+			t.Errorf("node-a's unwatch 4, older than its lease's 5, was answered %v, watched %v; want it "+
+				"overtaken and the lease kept", err, watching())
+		}
+		if err := h.Unwatch("node-a", 7); err != nil || watching() {
+			t.Fatalf("node-a's unwatch 7 was answered %v, watched %v; want the lease dropped", err, watching())
+		}
+		if err := h.Watch("node-a", 6, nil, 0); !errors.Is(err, errOvertaken) || watching() {
+			t.Errorf("node-a's renewal 6, landing after its unwatch 7, was answered %v, watched %v; want it "+
+				"overtaken, taking no lease", err, watching())
+		}
+		if err := h.Watch("node-b", 1, nil, 0); err != nil || !watching() {
+			t.Errorf("node-b's watch 1 was answered %v, watched %v: another node's numbers are its own", err,
+				watching())
+		}
+		if err := h.Unwatch("node-b", 2); err != nil || watching() {
+			t.Fatalf("node-b's unwatch 2 was answered %v, watched %v", err, watching())
+		}
+		if err := h.Unwatch("node-c", 3); err != nil || watching() {
+			t.Fatalf("node-c's unwatch 3, holding no lease, was answered %v, watched %v", err, watching())
+		}
+		if err := h.Watch("node-c", 2, nil, 0); !errors.Is(err, errOvertaken) || watching() {
+			t.Errorf("node-c's first watch 2, landing after its unwatch 3 that found no lease, was answered %v, "+
+				"watched %v; want it overtaken, taking no lease", err, watching())
+		}
+		if err := h.Watch("node-a", 8, nil, 0); err != nil || !watching() {
+			t.Errorf("node-a's watch 8, newer than its unwatch 7, was answered %v, watched %v", err, watching())
+		}
+		if err := h.Unwatch("node-a", 9); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(WatchLapse)
+		if err := h.Watch("node-a", 8, nil, 0); err != nil || !watching() {
+			t.Errorf("node-a's watch 8, a lapse after its unwatch 9, was answered %v, watched %v; want the "+
+				"unwatch forgotten and the lease renewed", err, watching())
 		}
 	})
 }
@@ -459,7 +578,7 @@ func TestOnlyOnePollOfAJobIsHeld(t *testing.T) {
 		if closedNow(second) {
 			t.Error("the second poll was answered by taking the first's place")
 		}
-		if answer, err := h.Answer(); err != nil || answer.Hub != h.ID() || answer.Level != 0 {
+		if answer, err := h.Answer(browser.PollQuery{}); err != nil || answer.Hub != h.ID() || answer.Level != 0 {
 			t.Errorf("the first poll's answer: %+v, %v; want the hub's, at level 0", answer, err)
 		}
 	})
@@ -476,7 +595,7 @@ func TestAPollNamingAnotherHubIsAnsweredAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHub(t, job, NewLimits(nil))
 		other := newHub(t, job, NewLimits(nil))
-		if err := h.Watch("node-a"); err != nil {
+		if err := h.Watch("node-a", nextOrder(), nil, 0); err != nil {
 			t.Fatal(err)
 		}
 		for _, q := range []browser.PollQuery{{Hub: "", Level: 0}, {Hub: other.ID(), Level: 1},
@@ -498,8 +617,7 @@ func TestAPollNamingAnotherHubIsAnsweredAtOnce(t *testing.T) {
 
 // A WATCH LEASE LAPSES UNLESS RENEWED: by the hub's own clock, at WatchLapse
 // past its last renewal and not before, the screen staying on while another
-// node's lease lives; and a node past MaxWatchNodes is refused, a renewal of
-// one it holds never.
+// node's lease lives.
 //
 // Mutation: never lapse a lease, and the screen stays on past every one.
 func TestAWatchLeaseLapsesUnlessRenewed(t *testing.T) {
@@ -507,7 +625,7 @@ func TestAWatchLeaseLapsesUnlessRenewed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHub(t, job, NewLimits(nil))
 		level := func() (int, bool) {
-			answer, err := h.Answer()
+			answer, err := h.Answer(browser.PollQuery{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -520,17 +638,17 @@ func TestAWatchLeaseLapsesUnlessRenewed(t *testing.T) {
 				t.Errorf("%s: level %d, watched %v; want level %d, watched %v", when, got, on, wantLevel, wantOn)
 			}
 		}
-		if err := h.Watch("node-a"); err != nil {
+		if err := h.Watch("node-a", nextOrder(), nil, 0); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(WatchLapse - time.Second)
 		want("a second before the lapse", 1, true)
-		if err := h.Watch("node-a"); err != nil {
+		if err := h.Watch("node-a", nextOrder(), nil, 0); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(WatchLapse - time.Second)
 		want("a second before the renewal's lapse", 1, true)
-		if err := h.Watch("node-b"); err != nil {
+		if err := h.Watch("node-b", nextOrder(), nil, 0); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(time.Second)
@@ -545,18 +663,6 @@ func TestAWatchLeaseLapsesUnlessRenewed(t *testing.T) {
 		want("node-b's lapse, the last", 2, false)
 		if !closedNow(moved) {
 			t.Error("the last lease's lapse left the held poll held")
-		}
-
-		for n := range MaxWatchNodes {
-			if err := h.Watch(fmt.Sprintf("node-%d", n)); err != nil {
-				t.Fatalf("node %d's lease: %v", n, err)
-			}
-		}
-		if err := h.Watch("node-past"); !errors.Is(err, ErrTooManyWatchers) {
-			t.Errorf("a lease past %d nodes: %v, want %v", MaxWatchNodes, err, ErrTooManyWatchers)
-		}
-		if err := h.Watch("node-0"); err != nil {
-			t.Errorf("a renewal at %d nodes: %v, want it taken", MaxWatchNodes, err)
 		}
 	})
 }
@@ -635,26 +741,27 @@ func TestAClosedHubAnswersItsHeldPollAndTakesNothing(t *testing.T) {
 		if err != nil || moved == nil {
 			t.Fatalf("a poll at the level: moved %v, error %v; want it held", moved, err)
 		}
-		h.Close()
+		h.Close(false)
 		if !closedNow(moved) {
 			t.Error("closing the hub left its held poll held")
 		}
 		meta, body := frameOf(bootOf(1), 1)
 		_, _, pollErr := h.Poll(t.Context(), browser.PollQuery{})
-		_, answerErr := h.Answer()
+		_, answerErr := h.Answer(browser.PollQuery{})
 		for name, err := range map[string]error{
 			"a frame":    h.Frame(t.Context(), meta, readOf(body)),
 			"a state":    h.State(t.Context(), readOf(stateOf(bootOf(1), 1))),
 			"a check-in": h.Checkin(t.Context(), readOf(checkinOf(job, true, 1))),
 			"a poll":     pollErr,
 			"an answer":  answerErr,
-			"a watch":    h.Watch("node-a"),
+			"a watch":    h.Watch("node-a", nextOrder(), nil, 0),
+			"an unwatch": h.Unwatch("node-a", nextOrder()),
 		} {
 			if !errors.Is(err, browser.ErrScreenClosed) {
 				t.Errorf("%s after the close: %v, want %v", name, err, browser.ErrScreenClosed)
 			}
 		}
-		h.Close()
+		h.Close(false)
 	})
 }
 
@@ -665,11 +772,12 @@ func TestAClosedHubAnswersItsHeldPollAndTakesNothing(t *testing.T) {
 // Mutation: serve from creation, and the waiting hub serves.
 func TestAWaitingHubServesNothingUntilItIsReady(t *testing.T) {
 	t.Parallel()
-	waiting, err := NewHub(HubOptions{Launch: job, Limits: NewLimits(nil)})
+	p := newPublisher(t, nowhere{})
+	waiting, err := NewHub(HubOptions{Launch: uuid.MustParse(job), Limits: NewLimits(nil), Publisher: p})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer waiting.Close()
+	defer waiting.Close(false)
 	if waiting.Serving() {
 		t.Error("a hub built for a launch serves before its ensure answered ready")
 	}
@@ -677,44 +785,61 @@ func TestAWaitingHubServesNothingUntilItIsReady(t *testing.T) {
 	if !waiting.Serving() {
 		t.Error("a hub told its browser is ready does not serve")
 	}
-	recovered, err := NewHub(HubOptions{Launch: job, Serving: true, Limits: NewLimits(nil)})
+	recovered, err := NewHub(HubOptions{Launch: uuid.MustParse(job), Serving: true, Limits: NewLimits(nil),
+		Publisher: p})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer recovered.Close()
+	defer recovered.Close(false)
 	if !recovered.Serving() {
 		t.Error("a hub built from a ready record does not serve at once")
 	}
 }
 
-// A HUB IS BUILT ONLY FOR A JOB, UNDER ITS NODE'S LIMITS: one with no job has
-// no check-in it could take, and one missing a limiter would take that verb
-// without a bound.
-func TestAHubIsBuiltOnlyForAJobUnderItsNodesLimits(t *testing.T) {
+// A HUB SERVES ONE LAUNCH, ON ITS NODE'S LIMITS AND PUBLISHER: one with no job
+// has no check-in it could take and no live subject to broadcast on, one
+// missing a limiter would take that verb without a bound, and one with no
+// publisher could be watched from no node, its own included. A publisher is
+// built only on a broker, sealing with its node's wires.
+//
+// Mutation: accept a hub with no publisher, and that case is built.
+func TestAHubServesOneLaunchOnItsNodesPublisher(t *testing.T) {
 	t.Parallel()
 	limits := NewLimits(nil)
 	partial := limits
 	partial.Checkins = nil
+	p := newPublisher(t, nowhere{})
+	launch := uuid.MustParse(job)
 	for _, c := range []struct {
 		name string
 		opts HubOptions
 		want error
 	}{
-		{"no job", HubOptions{Limits: limits}, ErrNoLaunch},
-		{"no limits", HubOptions{Launch: job}, ErrNoLimits},
-		{"a limiter missing", HubOptions{Launch: job, Limits: partial}, ErrNoLimits},
+		{"the nil launch", HubOptions{Launch: uuid.Nil, Limits: limits, Publisher: p}, ErrNoLaunch},
+		{"no limits", HubOptions{Launch: launch, Publisher: p}, ErrNoLimits},
+		{"a limiter missing", HubOptions{Launch: launch, Limits: partial, Publisher: p}, ErrNoLimits},
+		{"no publisher", HubOptions{Launch: launch, Limits: limits}, ErrNoPublisher},
 	} {
 		if h, err := NewHub(c.opts); !errors.Is(err, c.want) || h != nil {
 			t.Errorf("%s: hub %v, error %v; want none and %v", c.name, h, err, c.want)
+		}
+	}
+	for name, opts := range map[string]PublisherOptions{
+		"no broker": {Wires: suiteWires()},
+		"no wires":  {Broker: nowhere{}},
+	} {
+		if got, err := NewPublisher(opts); err == nil || got != nil {
+			t.Errorf("a publisher with %s: %v, %v; want none and a refusal", name, got, err)
 		}
 	}
 }
 
 // EACH HUB ANSWERS UNDER AN ID OF ITS OWN: 32 lower-case hex digits drawn per
 // hub, so a relay meeting a job's next hub, the same job's on a recovery
-// included, sees the change and restates what it holds; and its answer says
-// every field, the wire's version and the watched rate among them, whether or
-// not anybody watches.
+// included, sees the change and sends it what it holds that the hub has not
+// answered; and its answer says every field, the wire's version, the watched
+// rate and an empty list of commands among them, whether or not anybody
+// watches.
 func TestEachHubAnswersUnderAnIdOfItsOwn(t *testing.T) {
 	t.Parallel()
 	limits := NewLimits(nil)
@@ -727,10 +852,14 @@ func TestEachHubAnswersUnderAnIdOfItsOwn(t *testing.T) {
 			t.Errorf("a hub's id is %q, want 32 lower-case hex digits", id)
 		}
 	}
-	answer, err := a.Answer()
-	if want := (browser.PollAnswer{V: browser.WireVersion, Hub: a.ID(),
-		Watch: browser.Watch{FPS: browser.WatchFPS}}); err != nil || answer != want {
-		t.Errorf("an unwatched hub's answer: %+v, %v; want %+v", answer, err, want)
+	answer, err := a.Answer(browser.PollQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(answer)
+	if want := `{"v":1,"hub":"` + a.ID() + `","level":0,"watch":{"on":false,"fps":2},"hold":null,"cursor":0,` +
+		`"commands":[]}`; err != nil || string(got) != want {
+		t.Errorf("an unwatched hub's answer: %s, %v; want %s", got, err, want)
 	}
 }
 

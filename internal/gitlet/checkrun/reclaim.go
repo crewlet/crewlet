@@ -39,16 +39,18 @@ func (r *Runner) reclaim(ctx context.Context) {
 	if !ok || boxes == nil {
 		return
 	}
-	listed, err := boxes.CheckBoxes()
-	if err != nil {
-		if !r.unlisted {
-			r.unlisted = true
-			r.log.WarnContext(ctx, "code_check_boxes_unlisted", "error", err.Error(), "detail",
-				"this node's check boxes could not be listed, so none an attempt left is reclaimed until they are")
-		}
-		return
+	// A BACKEND THAT CANNOT LIST holds back its own boxes alone: every box
+	// listed is judged as usual, and an unlisted one is never killed.
+	listed, err := boxes.CheckBoxes(ctx)
+	switch {
+	case err != nil && !r.unlisted:
+		r.unlisted = true
+		r.log.WarnContext(ctx, "code_check_boxes_unlisted", "error", err.Error(), "detail",
+			"some of this node's check boxes could not be listed, so none of those an attempt left is "+
+				"reclaimed until they are; every box that was listed is judged as usual")
+	case err == nil:
+		r.unlisted = false
 	}
-	r.unlisted = false
 	on := make(map[string]bool, len(listed))
 	judged := 0
 	for _, box := range listed {

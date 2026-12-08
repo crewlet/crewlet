@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/e2e/standintest"
 )
 
 // THE STAND-IN'S INVOCATION IS SEEN WHOLE OR NOT AT ALL.
@@ -20,7 +22,7 @@ import (
 // it finds, and a record it cannot decode is the failure.
 func TestTheStandInsInvocationIsSeenWholeOrNotAtAll(t *testing.T) {
 	t.Parallel()
-	want := codingInvocation{Argv: []string{"-p", "--output-format", "stream-json"},
+	want := standintest.Invocation{Argv: []string{"-p", "--output-format", "stream-json"},
 		Stdin: strings.Repeat("the brief, at the length a long one runs to. ", 1<<15)}
 	raw, err := json.Marshal(want)
 	if err != nil {
@@ -32,7 +34,7 @@ func TestTheStandInsInvocationIsSeenWholeOrNotAtAll(t *testing.T) {
 		stop := make(chan struct{})
 		seen := make(chan error, 1)
 		go func() { seen <- readWhenThere(path, stop) }()
-		if recordErr := recordWhole(path, raw); recordErr != nil {
+		if recordErr := standintest.RecordWhole(path, raw); recordErr != nil {
 			close(stop)
 			t.Fatalf("recording the invocation: %v", recordErr)
 		}
@@ -60,7 +62,7 @@ func readWhenThere(path string, stop <-chan struct{}) error {
 		if err != nil {
 			return err
 		}
-		var got codingInvocation
+		var got standintest.Invocation
 		if err := json.Unmarshal(raw, &got); err != nil {
 			return fmt.Errorf("%d bytes of the record decoded: %w", len(raw), err)
 		}

@@ -61,6 +61,9 @@ type AskAnswer struct {
 	// Withdrawn is why the asker withdrew it and what covers it now, where
 	// the withdrawal recorded them ([Withdrawal]).
 	Withdrawn *Withdrawn `json:"withdrawn,omitempty"`
+
+	// Deferral is the person's "not yet" this answer was ([Deferral]).
+	Deferral *Deferral `json:"deferral,omitempty"`
 }
 
 // AskFollowUp is the asker's first record on the task after the ask closed.
@@ -291,7 +294,7 @@ func readAnswered(ctx context.Context, tx *sql.Tx, handle string, since time.Tim
 					return nil, false, fmt.Errorf("worklet: decode the answer %s: %w",
 						c.id.String, err)
 				}
-				answer.Choice = stored.Choice
+				answer.Choice, answer.Deferral = stored.Choice, stored.Deferral
 			}
 			closedBy = c.record.String
 		} else {

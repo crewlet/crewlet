@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net/http"
 	"sync"
-	"sync/atomic"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -38,17 +37,18 @@ const (
 //
 // ctx is the client's request's: the exchange lasts as long as the response
 // does — an event stream for as long as its client keeps it — and ends when the
-// client goes. What Forward bounds itself is the OPEN, which it sends
-// [openTries] times under one exchange id before it answers [Unanswered].
+// client goes. Forward bounds the OPEN itself, sent [openTries] times under one
+// exchange id at most once a round trip ([openWait]) before it answers
+// [Unanswered], or sooner once giveUp closes (nil never does) and the holder
+// was asked once (the package doc's "Both sides know when the other has gone").
 //
-// A response the holder stops answering after its status was written is cut
-// by panicking with [http.ErrAbortHandler], which is how a handler tells its
-// server to drop the connection rather than end the response as though it
-// were complete: a client reading a cut stream must see that it was cut.
-func (rl *Relay) Forward(ctx context.Context, w http.ResponseWriter, req *Request, owner string) (Outcome, string) {
+// A response its holder stops answering once its status is written is cut by
+// panicking with [http.ErrAbortHandler], so its server drops the connection
+// rather than end it as complete: a client reading a cut stream must see it.
+func (rl *Relay) Forward(ctx context.Context, w http.ResponseWriter, req *Request, owner string,
+	giveUp <-chan struct{}) (Outcome, string) {
 	id := signedask.NewID()
-	in := &inbound{rl: rl, id: id, frames: make(chan delivery), stopped: make(chan struct{}),
-		guard: signedask.NewGuard()}
+	in := newInbound(rl, id)
 	// SERVED BEFORE THE OPEN GOES OUT, so the holder's first frame — which
 	// can follow its reply within a microsecond — has an answerer waiting.
 	stop, err := rl.fabric.Serve(ctx, exchangeSubject(rl.name, id), queue.ConcurrentAnswers, in.answer)
@@ -62,7 +62,7 @@ func (rl *Relay) Forward(ctx context.Context, w http.ResponseWriter, req *Reques
 	defer close(in.stopped)
 
 	node := config.IncarnationNode(owner)
-	verdict, why := rl.open(ctx, node, owner, id, req, in)
+	verdict, why := rl.open(ctx, giveUp, node, owner, id, req, in)
 	switch verdict {
 	case Elsewhere:
 		return Rerouted, why
@@ -83,55 +83,106 @@ func (rl *Relay) Forward(ctx context.Context, w http.ResponseWriter, req *Reques
 	return Served, ""
 }
 
-// open sends one exchange's OPEN until it is answered, a frame arrives, or
-// [openTries] have gone unanswered; the empty verdict is the last.
-func (rl *Relay) open(ctx context.Context, node, owner, id string, req *Request, in *inbound) (Verdict, string) {
-	why := "the holder answered no open in " + (openTries * rl.clock.openWait).String()
-	for range openTries {
-		if ctx.Err() != nil {
-			return "", "the client went away"
+// open sends one exchange's OPEN until it is answered, a frame arrives, the
+// client goes, giveUp closes, or [openTries] have gone unanswered, at most once
+// a round trip ([Relay.openOnce]); the empty verdict is the last three.
+func (rl *Relay) open(ctx context.Context, giveUp <-chan struct{}, node, owner, id string, req *Request,
+	in *inbound) (Verdict, string) {
+	why := ""
+	for try := range openTries {
+		// ASKED ONCE WHATEVER giveUp SAYS ([Relay.Forward]).
+		if ctx.Err() != nil || (try > 0 && closed(giveUp)) {
+			break
 		}
-		v, answered, reason := rl.ask(ctx, node, openRequest{
+		v, answered, reason := rl.openOnce(ctx, giveUp, node, openRequest{
 			Kind: kindOpen, Owner: owner, Exchange: id, Request: req,
-		})
-		if answered {
+		}, in)
+		switch {
+		case answered:
 			return v, reason
-		}
-		// A FRAME IS AN ANSWER TOO: the holder started the exchange and its
-		// reply was lost.
-		if in.arrived.Load() {
+		case in.started():
+			// A FRAME IS AN ANSWER TOO: the holder started the exchange
+			// and its reply was lost.
 			return Serve, ""
-		}
-		if reason != "" {
+		case reason != "":
 			why = reason
 		}
 	}
-	if in.arrived.Load() {
-		return Serve, ""
+	// NEVER A SPAN OF TRIES THAT DID NOT RUN: the client's going is the reason
+	// wherever it ended them, the last one's wait included; a caller's giving
+	// up keeps what a try said, else says the holder answered none before it.
+	switch {
+	case ctx.Err() != nil:
+		return "", "the client went away"
+	case why != "":
+		return "", why
+	case closed(giveUp):
+		return "", "the holder answered no open before this node stopped waiting"
 	}
-	return "", why
+	return "", "the holder answered no open in " + (openTries * rl.clock.openWait).String()
+}
+
+// openOnce sends one OPEN of in's exchange and waits up to [openWait] for its
+// reply. One answered returns at once; one not returns only once that round
+// trip has passed, however the ask ended, so an OPEN is sent at most once a
+// round trip (the package doc's "Both sides know when the other has gone"),
+// unless what ends the OPEN comes first: a frame of the exchange, which answers
+// it as surely as a reply, or the client going, each ending the ask too; or
+// giveUp, which ends only the wait after an ask that is over.
+func (rl *Relay) openOnce(ctx context.Context, giveUp <-chan struct{}, node string, q openRequest,
+	in *inbound) (Verdict, bool, string) {
+	askCtx, done := rl.time.WithTimeout(ctx, rl.clock.openWait)
+	defer done()
+	go func() {
+		select {
+		case <-in.arrived:
+			done()
+		case <-askCtx.Done():
+		}
+	}()
+	v, answered, why := rl.ask(askCtx, node, q)
+	if !answered {
+		select {
+		case <-askCtx.Done():
+		case <-giveUp:
+		}
+	}
+	return v, answered, why
+}
+
+// closed reports whether c is closed; a nil c never is.
+func closed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
 }
 
 // sendClose tells the holder its exchange's client has gone, whether or not
-// the holder has started it ([Relay.cancel]). Best effort: an entry that
-// cannot say so leaves the holder to find out at [Idle].
+// the holder has started it ([Relay.cancel]). Best effort, and sent once: it
+// waits up to [openWait] for its reply and for nothing past its ask, however
+// that ended, since nothing follows it to pace and [Relay.Forward] returns only
+// after it. An entry that cannot say so leaves the holder to find out at
+// [Idle].
 func (rl *Relay) sendClose(ctx context.Context, node, owner, id string) {
-	rl.ask(ctx, node, openRequest{Kind: kindClose, Owner: owner, Exchange: id})
+	askCtx, done := rl.time.WithTimeout(ctx, rl.clock.openWait)
+	defer done()
+	rl.ask(askCtx, node, openRequest{Kind: kindClose, Owner: owner, Exchange: id})
 }
 
-// ask sends one request to a holder's node subject and waits up to [openWait]
-// for its reply.
+// ask sends one request to a holder's node subject under ctx, which bounds its
+// round trip, and answers the verdict of the reply it believes, or, where it can
+// say, why there is none.
 func (rl *Relay) ask(ctx context.Context, node string, q openRequest) (Verdict, bool, string) {
 	q.ID, q.Deadline = signedask.NewID(), rl.time.Now().Add(rl.clock.openWait)
 	sealed, err := rl.opens.SealRequest(q)
 	if err != nil {
 		return "", false, "the open could not be signed: " + err.Error()
 	}
-	askCtx, done := rl.time.WithTimeout(ctx, rl.clock.openWait)
-	defer done()
-	replies, err := rl.fabric.Ask(askCtx, nodeSubject(rl.name, node), sealed, 1)
+	replies, err := rl.fabric.Ask(ctx, nodeSubject(rl.name, node), sealed, 1)
 	if err != nil {
-		<-askCtx.Done()
 		return "", false, "the broker refused the open: " + err.Error()
 	}
 	for _, raw := range replies {
@@ -162,9 +213,11 @@ type inbound struct {
 	// stopped is closed once the pump has returned: nothing more is
 	// written, and every frame is answered as closed.
 	stopped chan struct{}
-	// arrived is set by the first frame, which is proof the holder took
-	// the exchange whatever became of its reply to the OPEN.
-	arrived atomic.Bool
+	// arrived is closed by the first frame (arrive, which closes it once),
+	// proof the holder took the exchange whatever became of its reply to
+	// the OPEN.
+	arrived chan struct{}
+	arrive  func()
 
 	// mu orders the frames: a frame pushed again while its first copy is
 	// still being written waits for it, and is then acknowledged unwritten.
@@ -174,6 +227,16 @@ type inbound struct {
 	written int
 	closed  bool
 }
+
+// newInbound is the entry's half of the exchange id, before its OPEN goes out.
+func newInbound(rl *Relay, id string) *inbound {
+	arrived := make(chan struct{})
+	return &inbound{rl: rl, id: id, guard: signedask.NewGuard(), frames: make(chan delivery),
+		stopped: make(chan struct{}), arrived: arrived, arrive: sync.OnceFunc(func() { close(arrived) })}
+}
+
+// started reports whether a frame has arrived.
+func (in *inbound) started() bool { return closed(in.arrived) }
 
 type delivery struct {
 	f    frameRequest
@@ -199,7 +262,7 @@ func (in *inbound) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	if f.Exchange != in.id {
 		return nil, errors.New("httprelay: a frame for another exchange")
 	}
-	in.arrived.Store(true)
+	in.arrive()
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	ack := func() ([]byte, error) {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
@@ -150,6 +152,15 @@ type Conversation struct {
 
 	// LastTurnState is the newest turn's state, empty before the first.
 	LastTurnState wire.TurnState
+	// LastTurnBrowsing is whether the newest turn is a plan step's browser
+	// run under way (ADR-0186) with no change of its own waiting on the
+	// person: parked on a browser call or running, which a listing says as
+	// one state rather than as the approval wait its parks are recorded as.
+	LastTurnBrowsing bool
+	// LastTurnNeedsInput is whether that browser run's newest call waits on
+	// the person: a page handed to them, or the desktop app asking them to
+	// allow a site.
+	LastTurnNeedsInput bool
 }
 
 // Summary is the conversation as a listing shows it.
@@ -167,6 +178,7 @@ func (c Conversation) Summary() wire.ConversationSummary {
 		state := c.LastTurnState
 		s.LastTurnState = &state
 	}
+	s.LastTurnBrowsing, s.LastTurnNeedsInput = c.LastTurnBrowsing, c.LastTurnNeedsInput
 	if c.OpenTurn != uuid.Nil {
 		open := c.OpenTurn
 		s.OpenTurnID = &open
@@ -195,6 +207,12 @@ type Turn struct {
 	ErrorCode     string
 	TraceID       string
 	Page          *wire.PageChip
+	// Browser is the plan step the turn worked in the person's desktop
+	// browser, nil for any other turn.
+	Browser *wire.TurnBrowser
+	// Asked is the plan step the turn's question asked about in the engine's
+	// words, nil for a question the person wrote.
+	Asked *wire.TurnAsked
 }
 
 // Message is one message, opened.
@@ -210,6 +228,9 @@ type Message struct {
 	Apps []string
 	// Attachments are the files a user message was sent with.
 	Attachments []wire.FileRef
+	// Outside is the source of the text from outside the company an answer
+	// was written after ([NewMessage.Outside]), empty for none.
+	Outside provenance.Source
 }
 
 // Wire is the message as a transcript carries it.
@@ -294,6 +315,8 @@ type Transcript struct {
 	// messages, empty with 0 before one is written.
 	Summary        string
 	SummaryThrough int
+	// Plans are where the person took each setup plan the conversation shows.
+	Plans Plans
 }
 
 // TurnTranscript is what one turn wrote, in a [Transcript]'s order.
@@ -414,12 +437,37 @@ func decodeCursor(cursor string) (*cursorAt, error) {
 	return &cursorAt{at: n, id: id}, nil
 }
 
+// browsingTurn is whether turn t (of conversation c) is a browser run under
+// way, a plan step's or one that asked to use a site, that waits on no change
+// of its own ([Conversation.LastTurnBrowsing]).
+const browsingTurn = `(t.browser_plan != '' OR EXISTS (SELECT 1 FROM assistant_proposals b
+			WHERE b.conversation_id = c.id AND b.turn_id = t.id AND b.scope = 'browser'))
+		AND t.state IN ('running', 'waiting_for_approval')
+		AND NOT EXISTS (SELECT 1 FROM assistant_proposals p WHERE p.conversation_id = c.id
+			AND p.turn_id = t.id AND p.state = 'proposed' AND p.scope != 'browser')`
+
+// askingTurn is whether browsing turn t's newest browser call waits on the
+// person, in the page or in the app's own question
+// ([Conversation.LastTurnNeedsInput]).
+var askingTurn = `EXISTS (SELECT 1 FROM (SELECT n.path, n.state FROM assistant_proposals n
+			WHERE n.conversation_id = c.id AND n.turn_id = t.id AND n.scope = 'browser'
+			ORDER BY n.created_at DESC, n.id DESC LIMIT 1) w
+		WHERE w.path IN ('` + wire.BrowserActionPath + string(wire.BrowserHandoff) + `', '` +
+	wire.BrowserActionPath + string(wire.BrowserOpen) + `', '` +
+	wire.BrowserActionPath + string(wire.BrowserUseTab) + `')
+			AND w.state IN ('approved', 'applying'))`
+
 // conversationColumns is every column a Conversation is read from, in
-// [Reader.scanConversation]'s order, the newest turn's state included.
-const conversationColumns = `c.id, c.owner_id, c.title_sealed, c.title_set_by, c.created_at, c.updated_at,
+// [Reader.scanConversation]'s order: the newest turn's state, whether it is a
+// browser run under way, and whether that run waits on the person.
+var conversationColumns = `c.id, c.owner_id, c.title_sealed, c.title_set_by, c.created_at, c.updated_at,
 	c.last_activity_at, c.turns, c.open_turn_id,
 	COALESCE((SELECT t.state FROM assistant_turns t WHERE t.conversation_id = c.id
-		ORDER BY t.seq DESC LIMIT 1), '')`
+		ORDER BY t.seq DESC LIMIT 1), ''),
+	COALESCE((SELECT ` + browsingTurn + `
+		FROM assistant_turns t WHERE t.conversation_id = c.id ORDER BY t.seq DESC LIMIT 1), 0),
+	COALESCE((SELECT (` + browsingTurn + `) AND ` + askingTurn + `
+		FROM assistant_turns t WHERE t.conversation_id = c.id ORDER BY t.seq DESC LIMIT 1), 0)`
 
 // rowScanner is a row or a cursor over rows.
 type rowScanner interface{ Scan(dest ...any) error }
@@ -432,9 +480,10 @@ func (r *Reader) scanConversation(row rowScanner) (Conversation, int64, error) {
 		by                         string
 		created, updated, activity int64
 		last                       string
+		browsing, asking           int64
 	)
 	if err := row.Scan(&id, &owner, &title, &by, &created, &updated, &activity, &c.Turns,
-		&open, &last); err != nil {
+		&open, &last, &browsing, &asking); err != nil {
 		return Conversation{}, 0, err
 	}
 	var err error
@@ -456,6 +505,8 @@ func (r *Reader) scanConversation(row rowScanner) (Conversation, int64, error) {
 	c.CreatedAt, c.UpdatedAt = store.DecodeTime(created), store.DecodeTime(updated)
 	c.LastActivityAt = store.DecodeTime(activity)
 	c.LastTurnState = wire.TurnState(last)
+	c.LastTurnBrowsing = browsing != 0
+	c.LastTurnNeedsInput = asking != 0
 	return c, activity, nil
 }
 
@@ -565,6 +616,9 @@ func (r *Reader) transcriptIn(ctx context.Context, tx *sql.Tx, id uuid.UUID,
 		ColumnSummary)); err != nil {
 		return Transcript{}, fmt.Errorf("conversation %s's summary: %w", id, err)
 	}
+	if t.Plans, err = readPlans(ctx, tx, r.sealer, id); err != nil {
+		return Transcript{}, err
+	}
 	written, err := r.recordsIn(ctx, tx, id, uuid.Nil)
 	if err != nil {
 		return Transcript{}, err
@@ -673,7 +727,7 @@ func recordQueries(oneTurn bool) recordStatements {
 	}
 	return recordStatements{
 		messages: `SELECT id, turn_id, role, text_sealed, created_at, page_title_sealed,
-			page_screen, apps, attachments_sealed FROM assistant_messages
+			page_screen, apps, attachments_sealed, outside FROM assistant_messages
 			WHERE ` + of("") + ` ORDER BY version, id`,
 		steps: `SELECT id, body_sealed FROM assistant_steps
 			WHERE ` + of("") + ` ORDER BY turn_id, idx, id`,
@@ -773,14 +827,37 @@ type TurnRef struct {
 	Owner, Conversation, Turn uuid.UUID
 }
 
-// ParkedPast nominates parked turns none of whose proposals expires after
-// now, the longest parked first, at most limit of them: the expiry
-// backstop's question. It only nominates: whether a turn lapsed is decided
-// again by internal/assistant/proposal.Lapsed, and the close is arbitrated.
-func (r *Reader) ParkedPast(ctx context.Context, now time.Time, limit int) ([]TurnRef, error) {
+// BrowserCutoffs are the instants a browser call stops holding its turn: an
+// unclaimed one made at or before Unclaimed, a claimed one claimed at or
+// before Step, or, for the call at HandoffPath, at or before Handoff.
+type BrowserCutoffs struct {
+	Unclaimed, Step, Handoff time.Time
+	HandoffPath              string
+}
+
+// ParkedPast nominates parked turns none of whose proposals still holds them
+// at now, oldest first, at most limit: internal/assistant/proposal.Lapsed in
+// SQL, the browser windows as browser says. Lapsed decides each one again.
+func (r *Reader) ParkedPast(ctx context.Context, now time.Time, browser BrowserCutoffs, limit int) ([]TurnRef, error) {
 	if limit <= 0 {
 		return nil, invalid("a parked listing names how many it wants")
 	}
+	settled := []any{}
+	for _, s := range wire.ProposalStates {
+		if s.Settled() {
+			settled = append(settled, string(s))
+		}
+	}
+	at := store.EncodeTime(now)
+	args := slices.Concat([]any{string(wire.TurnWaitingForApproval)}, settled, []any{
+		string(wire.ProposalProposed), at,
+		string(wire.ScopePage), string(wire.ProposalApproved), string(wire.ProposalApplying), at,
+		string(wire.ScopeBrowser), string(wire.ProposalApproved), store.EncodeTime(browser.Unclaimed),
+		string(wire.ScopeBrowser), string(wire.ProposalApplying), browser.HandoffPath,
+		store.EncodeTime(browser.Step),
+		string(wire.ScopeBrowser), string(wire.ProposalApplying), browser.HandoffPath,
+		store.EncodeTime(browser.Handoff),
+		limit})
 	out := []TurnRef{}
 	err := r.read(ctx, DomainScope(), true, func(tx *sql.Tx) error {
 		out = out[:0]
@@ -788,9 +865,17 @@ func (r *Reader) ParkedPast(ctx context.Context, now time.Time, limit int) ([]Tu
 			SELECT t.owner_id, t.conversation_id, t.id FROM assistant_parked k
 			JOIN assistant_turns t ON t.id = k.turn_id
 			WHERE t.state = ? AND NOT EXISTS (
-				SELECT 1 FROM assistant_proposals p WHERE p.turn_id = t.id AND p.expires_at > ?)
+				SELECT 1 FROM assistant_proposals p WHERE p.turn_id = t.id
+				AND p.state NOT IN (?`+strings.Repeat(", ?", len(settled)-1)+`)
+				AND NOT (p.state = ? AND p.expires_at <= ?)
+				AND NOT (p.scope = ? AND p.state IN (?, ?) AND p.expires_at <= ?)
+				AND NOT (p.scope = ? AND p.state = ? AND p.created_at <= ?)
+				AND NOT (p.scope = ? AND p.state = ? AND p.path <> ? AND
+					(CASE WHEN p.decided_at > 0 THEN p.decided_at ELSE p.created_at END) <= ?)
+				AND NOT (p.scope = ? AND p.state = ? AND p.path = ? AND
+					(CASE WHEN p.decided_at > 0 THEN p.decided_at ELSE p.created_at END) <= ?))
 			ORDER BY t.started_at, t.id LIMIT ?`,
-			[]any{string(wire.TurnWaitingForApproval), store.EncodeTime(now), limit},
+			args,
 			func(row rowScanner) error {
 				var owner, conversation, turn string
 				if err := row.Scan(&owner, &conversation, &turn); err != nil {
@@ -863,7 +948,8 @@ func eachRow(ctx context.Context, tx *sql.Tx, query string, args []any,
 // order.
 const turnColumns = `id, conversation_id, owner_id, seq, state, node, started_at,
 	ended_at, prompt_version, model, provider_key, steps, input_tokens, output_tokens,
-	cache_read, error_code, trace_id, page_title_sealed, page_screen`
+	cache_read, error_code, trace_id, page_title_sealed, page_screen, browser_plan, browser_step,
+	asked_plan, asked_step, asked_act`
 
 // scanTurn reads one turn.
 func (r *Reader) scanTurn(row rowScanner) (Turn, error) {
@@ -872,12 +958,28 @@ func (r *Reader) scanTurn(row rowScanner) (Turn, error) {
 		id, conversation, owner, state string
 		started, ended                 int64
 		pageTitle, pageScreen          string
+		browserPlan, browserStep       string
+		askedPlan, askedStep, askedAct string
 	)
 	if err := row.Scan(&id, &conversation, &owner, &t.Seq, &state, &t.Node, &started,
 		&ended, &t.PromptVersion, &t.Model, &t.ProviderKey, &t.Steps, &t.InputTokens,
 		&t.OutputTokens, &t.CacheRead, &t.ErrorCode, &t.TraceID, &pageTitle,
-		&pageScreen); err != nil {
+		&pageScreen, &browserPlan, &browserStep, &askedPlan, &askedStep, &askedAct); err != nil {
 		return Turn{}, err
+	}
+	if browserPlan != "" {
+		plan, err := uuid.Parse(browserPlan)
+		if err != nil {
+			return Turn{}, fmt.Errorf("assistantdomain: turn %s's browser plan: %w", id, err)
+		}
+		t.Browser = &wire.TurnBrowser{PlanID: plan, Step: browserStep}
+	}
+	if askedPlan != "" {
+		plan, err := uuid.Parse(askedPlan)
+		if err != nil {
+			return Turn{}, fmt.Errorf("assistantdomain: turn %s's asked plan: %w", id, err)
+		}
+		t.Asked = &wire.TurnAsked{PlanID: plan, Step: askedStep, Act: wire.PlanAct(askedAct)}
 	}
 	var err error
 	if t.ID, t.Conversation, t.Owner, err = parseThree(id, conversation, owner); err != nil {
@@ -899,11 +1001,13 @@ func (r *Reader) scanMessage(row rowScanner, conversation uuid.UUID) (Message, e
 		created               int64
 		pageTitle, pageScreen string
 		apps, attachments     string
+		outside               string
 	)
 	if err := row.Scan(&id, &turn, &role, &text, &created, &pageTitle, &pageScreen,
-		&apps, &attachments); err != nil {
+		&apps, &attachments, &outside); err != nil {
 		return Message{}, err
 	}
+	m.Outside = provenance.Source(outside)
 	if err := json.Unmarshal([]byte(apps), &m.Apps); err != nil {
 		return Message{}, fmt.Errorf("assistantdomain: message %s's apps: %w", id, err)
 	}

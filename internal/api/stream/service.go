@@ -110,10 +110,6 @@ type Service struct {
 	// holders resolves a `watch` frame's login. See [Options.Holders].
 	holders iam.Holders
 
-	// seatOf is the published company's word on a seat. See
-	// [Options.SeatOf].
-	seatOf SeatOfFunc
-
 	// listeners is every open socket, by what it was opened with — see
 	// lifetime.go. The service holds it because what ends a socket arrives
 	// here: an identity move, a published company.
@@ -159,8 +155,8 @@ type PlacementFunc func() (map[string]bool, error)
 
 // Options configure a service.
 //
-// Health, Posture, Seats, Roster, Org, Tools, Schedules, Placement, Chart,
-// Holders and SeatOf are REQUIRED, and [NewService] refuses a missing one by name. Each is
+// Health, Posture, Seats, Roster, Org, Tools, Schedules, Placement, Chart and
+// Holders are REQUIRED, and [NewService] refuses a missing one by name. Each is
 // something the engine beside the API always answers, so a missing one is a
 // wiring mistake, and serving around it would push a confident answer where
 // there is none: a health frame reading "ok", an empty catalogue, an
@@ -231,13 +227,6 @@ type Options struct {
 	// of the process.
 	Holders iam.Holders
 
-	// SeatOf answers what the company this node has published says about a
-	// seat, which is what an open socket acting as a seat is decided by
-	// when a company is published — in memory, with no identity read (see
-	// lifetime.go). REQUIRED for [Options.Chart]'s reason: a service built
-	// without it could never say a seat is gone.
-	SeatOf SeatOfFunc
-
 	// Rooms decides and feeds artifact rooms. Optional, and every half or
 	// none: the zero value serves no room, which is a node with no
 	// artifacts domain, and a join there is `unknown_query`. A partial one
@@ -271,7 +260,6 @@ func NewService(state *livestate.LiveState, opts Options) (*Service, error) {
 		{"Schedules", opts.Schedules == nil},
 		{"Chart", opts.Chart == nil},
 		{"Holders", opts.Holders == nil},
-		{"SeatOf", opts.SeatOf == nil},
 		{"Placement", opts.Placement == nil},
 	} {
 		if field.absent {
@@ -300,7 +288,6 @@ func NewService(state *livestate.LiveState, opts Options) (*Service, error) {
 		schedules: opts.Schedules,
 		chart:     opts.Chart,
 		holders:   opts.Holders,
-		seatOf:    opts.SeatOf,
 		placement: opts.Placement,
 		now:       opts.Now,
 		interval:  opts.HealthInterval,

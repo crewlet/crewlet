@@ -67,6 +67,13 @@ type ConversationSummarized struct {
 	Through       int    `json:"through"`
 }
 
+// ConversationPlanned is where the person took the conversation's setup
+// plans, the whole set as it stands after one move ([PlanState]).
+type ConversationPlanned struct {
+	V           int    `json:"v"`
+	PlansSealed string `json:"plans_sealed"`
+}
+
 // ConversationPurged removes a conversation. A retention purge names the
 // instant the conversation had to be untouched since, and the apply refuses it
 // when activity landed after the writer decided: that activity is on a turn's
@@ -129,6 +136,12 @@ type TurnOpened struct {
 	TraceID         string `json:"trace_id,omitempty"`
 	PageTitleSealed string `json:"page_title_sealed,omitempty"`
 	PageScreen      string `json:"page_screen,omitempty"`
+	// Browser is the plan step the turn works in the person's desktop
+	// browser (ADR-0186), nil for every other turn.
+	Browser *wire.TurnBrowser `json:"browser,omitempty"`
+	// Asked is the plan step the turn's question asked about in the engine's
+	// words, nil for a question the person wrote (ADR-0186).
+	Asked *wire.TurnAsked `json:"asked,omitempty"`
 }
 
 // TurnParked parks a running turn, its loop's conversation sealed beside it.
@@ -172,6 +185,10 @@ type MessageRecorded struct {
 	// AttachmentsSealed is the files a user message was sent with: a JSON
 	// array of wire FileRefs, sealed.
 	AttachmentsSealed string `json:"attachments_sealed,omitempty"`
+	// Outside is the source of the text from outside the company an answer
+	// was written after (a provenance.Source), empty for none and on every
+	// message of the person's.
+	Outside string `json:"outside,omitempty"`
 }
 
 // StepRecorded is one tool step at its latest state: its place, its tool, its
@@ -289,6 +306,8 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[ConversationTitled](rec)
 	case k == KindConversation && op == OpConversationSummarized:
 		return decodePayload[ConversationSummarized](rec)
+	case k == KindConversation && op == OpConversationPlanned:
+		return decodePayload[ConversationPlanned](rec)
 	case k == KindConversation && op == OpConversationPurged:
 		return decodePayload[ConversationPurged](rec)
 	case k == KindConversation && op == OpConversationAuditRead:

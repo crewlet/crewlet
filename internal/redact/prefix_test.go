@@ -46,6 +46,7 @@ func TestAnOpeningIsTheWholeRedactionsOpening(t *testing.T) {
 			if len(text) > streamWhole+1 {
 				ns = []int{0, streamWhole + 1, random, len(want), len(want) + 1}
 			}
+			// Each opening is its own subtest, run beside the others.
 			for _, n := range ns {
 				reads := map[string]func(string, int) (string, int){"whole": redact.Prefix}
 				if len(text) <= streamWhole+1 || n == random {
@@ -53,13 +54,16 @@ func TestAnOpeningIsTheWholeRedactionsOpening(t *testing.T) {
 				}
 				wantOpening := want[:min(max(n, 0), len(want))]
 				for read, prefix := range reads {
-					opening, whole := prefix(text, n)
-					if whole != len(want) {
-						t.Errorf("%d bytes, %s, an opening of %d: states a whole of %d bytes, want %d", len(text), read, n, whole, len(want))
-					}
-					if opening != wantOpening {
-						t.Errorf("%d bytes, %s, an opening of %d: %s", len(text), read, n, streamParted(opening, wantOpening))
-					}
+					t.Run(fmt.Sprintf("%s, an opening of %d", read, n), func(t *testing.T) {
+						t.Parallel()
+						opening, whole := prefix(text, n)
+						if whole != len(want) {
+							t.Errorf("%d bytes, %s, an opening of %d: states a whole of %d bytes, want %d", len(text), read, n, whole, len(want))
+						}
+						if opening != wantOpening {
+							t.Errorf("%d bytes, %s, an opening of %d: %s", len(text), read, n, streamParted(opening, wantOpening))
+						}
+					})
 				}
 			}
 		})

@@ -2,6 +2,8 @@ package backup
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,6 +103,10 @@ type StreamArtifact struct {
 
 	// Bytes is the snapshot's size.
 	Bytes int64 `json:"bytes"`
+
+	// SHA256 is the hex digest of the snapshot as the broker sent it, which a
+	// restore checks before it hands a byte of the file back to a broker.
+	SHA256 string `json:"sha256"`
 
 	// Messages is how many the stream held when the snapshot was taken.
 	// Recorded because it is the one number an operator can sanity-check a
@@ -330,12 +336,12 @@ func snapshotOnce(ctx context.Context, nc *nats.Conn, api jsapi.API, name, root 
 	}
 
 	file := filepath.Join(streamDirName, name+".snapshot")
-	written, err := receiveSnapshot(ctx, sub, filepath.Join(root, file), name)
+	written, digest, err := receiveSnapshot(ctx, sub, filepath.Join(root, file), name)
 	if err != nil {
 		return StreamArtifact{}, err
 	}
 
-	artifact := StreamArtifact{Name: name, File: file, Bytes: written}
+	artifact := StreamArtifact{Name: name, File: file, Bytes: written, SHA256: digest}
 	if answer.Config != nil {
 		if artifact.Config, err = json.Marshal(answer.Config); err != nil {
 			return StreamArtifact{}, fmt.Errorf("backup: record %s's config: %w", name, err)
@@ -350,11 +356,13 @@ func snapshotOnce(ctx context.Context, nc *nats.Conn, api jsapi.API, name, root 
 	return artifact, nil
 }
 
-// receiveSnapshot drains the chunk stream into path, answering each chunk.
-func receiveSnapshot(ctx context.Context, sub *nats.Subscription, path, name string) (int64, error) {
+// receiveSnapshot drains the chunk stream into path, answering each chunk, and
+// reports the bytes written and their SHA-256, taken over the chunks as they
+// land so a restore can tell the file it reads from the one the broker sent.
+func receiveSnapshot(ctx context.Context, sub *nats.Subscription, path, name string) (int64, string, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return 0, fmt.Errorf("backup: create %s: %w", path, err)
+		return 0, "", fmt.Errorf("backup: create %s: %w", path, err)
 	}
 	// Closed on every path, and the close error is CHECKED on the happy
 	// one: a snapshot whose last write failed to reach the disk is a
@@ -372,27 +380,29 @@ func receiveSnapshot(ctx context.Context, sub *nats.Subscription, path, name str
 	}()
 
 	var written int64
+	sum := sha256.New()
 	for {
 		chunk, err := nextChunk(ctx, sub)
 		if err != nil {
 			_ = os.Remove(path)
-			return 0, fmt.Errorf("backup: receive %s: %w", name, err)
+			return 0, "", fmt.Errorf("backup: receive %s: %w", name, err)
 		}
 		// The empty message ends the transfer, and its status says
 		// whether what came before it is a whole snapshot.
 		if len(chunk.Data) == 0 {
 			if verdictErr := snapshotVerdict(chunk); verdictErr != nil {
 				_ = os.Remove(path)
-				return 0, fmt.Errorf("backup: %s: %w", name, verdictErr)
+				return 0, "", fmt.Errorf("backup: %s: %w", name, verdictErr)
 			}
 			break
 		}
 		n, err := file.Write(chunk.Data)
 		if err != nil {
 			_ = os.Remove(path)
-			return 0, fmt.Errorf("backup: write %s: %w", path, err)
+			return 0, "", fmt.Errorf("backup: write %s: %w", path, err)
 		}
 		written += int64(n)
+		sum.Write(chunk.Data[:n])
 		// THE CREDIT. Not an acknowledgement anybody reads — the
 		// server hands out a fixed number of in-flight slots and this
 		// returns one. Skipping it stalls the transfer into the
@@ -400,20 +410,20 @@ func receiveSnapshot(ctx context.Context, sub *nats.Subscription, path, name str
 		if chunk.Reply != "" {
 			if err := chunk.Respond(nil); err != nil {
 				_ = os.Remove(path)
-				return 0, fmt.Errorf("backup: keep %s flowing: %w", name, err)
+				return 0, "", fmt.Errorf("backup: keep %s flowing: %w", name, err)
 			}
 		}
 	}
 	if err := file.Sync(); err != nil {
 		_ = os.Remove(path)
-		return 0, fmt.Errorf("backup: flush %s: %w", path, err)
+		return 0, "", fmt.Errorf("backup: flush %s: %w", path, err)
 	}
 	closed = true
 	if err := file.Close(); err != nil {
 		_ = os.Remove(path)
-		return 0, fmt.Errorf("backup: close %s: %w", path, err)
+		return 0, "", fmt.Errorf("backup: close %s: %w", path, err)
 	}
-	return written, nil
+	return written, hex.EncodeToString(sum.Sum(nil)), nil
 }
 
 // nextChunk waits for the next message, bounded.

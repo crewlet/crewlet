@@ -62,6 +62,10 @@ func (Grok) Name() string { return GrokName }
 // under a 1050-second one was answered whole (measured on 1.0.92).
 func (Grok) MCPCallCeiling() time.Duration { return 0 }
 
+// ResidentPeak is measured on 1.0.92 (residentpeak.go): MiB at
+// one turn, then resuming 16, 64, 128 and 256 MiB of session.
+func (Grok) ResidentPeak() ResidentPeak { return measuredPeak("1.0.92", 129, 191, 339, 535, 952) }
+
 // Resumes says Grok Build continues a session it ran: `-r` on an id its
 // sessions directory holds under the run's directory resumes it (measured on
 // 1.0.92).
@@ -1200,9 +1204,8 @@ const grokChargeBytes sandbox.Charge = 1
 
 // sessionTraits is how a relaunch judges a Grok Build session, each value the
 // one that never under-counts its next request, since Grok compacts at a window
-// its record does not hold (measured on 1.0.92): FirstRequestBox, with no
-// point its box can say; CallKeyingNone; [grokChargeBytes].
+// its record does not hold (measured on 1.0.92): in its box (its profile's
+// first_request), with no point its box can say; CallKeyingNone; [grokChargeBytes].
 func (Grok) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
-		Charge: grokChargeBytes}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: grokChargeBytes}
 }

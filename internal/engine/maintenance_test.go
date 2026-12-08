@@ -138,6 +138,10 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// and `code_check_logs` past gitlet.CheckHistory (each ending, and
 		// the duty's checks_sweep), for the same reason.
 		"pages_ops",
+		// Platform mail an hour past its deadline, in the ageless positions
+		// register: registered whatever Tier A says, so a fleet that removed
+		// platform_mail does not keep what it queued for ever.
+		"platform_mail",
 		// No native backend sweeps rows: the knowledge base's prune rides
 		// each commit, a create is one transaction, and history is a
 		// Replicated table only an applier deletes.
@@ -317,6 +321,7 @@ func TestEveryRetentionOutlastsTheSweepInterval(t *testing.T) {
 		"chat_read_state":        maintenance.ChatReadForgetGrace,
 		"home_board":             maintenance.HomeBoardForgetGrace,
 		"assistant_instructions": maintenance.HomeBoardForgetGrace,
+		"platform_mail":          maintenance.PlatformMailExpiredGrace,
 		// No native backend has a row sweep: an applier writes its rows,
 		// and chat's message horizon is a prune record a fleet duty
 		// publishes. Their operation ledgers are the exception, one entry

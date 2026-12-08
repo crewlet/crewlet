@@ -112,7 +112,7 @@ func keptBox(t *testing.T, runtime keepingRuntime) (*Local, boxLayout) {
 // finds one to reclaim.
 func listedBy(t *testing.T, local *Local, box string) bool {
 	t.Helper()
-	boxes, err := local.RunBoxes()
+	boxes, err := local.RunBoxes(t.Context())
 	if err != nil {
 		t.Fatalf("RunBoxes: %v", err)
 	}
@@ -292,7 +292,7 @@ func TestAContainerAFailedStartMadeGoesOnlyWithItsBox(t *testing.T) {
 			if !strings.Contains(err.Error(), "executable file not found") {
 				t.Errorf("the runtime's own account of the failed start was dropped: %v", err)
 			}
-			boxes, err := local.RunBoxes()
+			boxes, err := local.RunBoxes(t.Context())
 			if err != nil {
 				t.Fatalf("RunBoxes: %v", err)
 			}

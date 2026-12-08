@@ -39,7 +39,7 @@ import type { AccessSeat } from "~/contract/access.ts";
 import type { SetupVerdict } from "~/protocol/index.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { VerdictResult } from "../../VerdictResult.tsx";
-import type { RefusalParts } from "./api.ts";
+import type { RefusalParts } from "~/lib/seatAccess/api.ts";
 import { scopeGuide, type Handoff, type Lane, type ScopeSection } from "./logic.ts";
 import {
   laneWords,

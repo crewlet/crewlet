@@ -19,11 +19,12 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { repoRoot } from "~/test/engineFiles.ts";
-import type {
-  AssistantCardEvent,
-  AssistantEventKind,
-  AssistantFrame,
-  AssistantProposalCard,
+import {
+  ASSISTANT_PLAN_ASK_QUESTIONS,
+  type AssistantCardEvent,
+  type AssistantEventKind,
+  type AssistantFrame,
+  type AssistantProposalCard,
 } from "~/contract/assistant.ts";
 import {
   createAssistantStreamParser,
@@ -147,6 +148,38 @@ describe("one row per move of the state machine", () => {
     expect(phase(view)).toBe("refused");
     expect(view.turns[0]!.refusal?.retryAfterSeconds).toBe(30);
     expect(openTurn(view)).toBeNull();
+  });
+
+  // A REFUSAL IS NO TURN: drawn after an answer still running, it never hides
+  // it, so the answer keeps its Stop and nothing waiting for it is sent into it.
+  test("a send refused while an answer runs leaves that answer open", () => {
+    const view = after(...SENT, { ...SENT[0]!, key: "k2" } as TurnEvent, {
+      type: "refused",
+      key: "k2",
+      refusal: {
+        code: "assistant_turn_running",
+        sentence: "An answer is still running in this conversation. Wait for it to finish.",
+        hint: null,
+        retryAfterSeconds: null,
+        remedy: null,
+      },
+    });
+    expect(phase(view)).toBe("refused");
+    expect(openTurn(view)?.id).toBe(TURN);
+    expect(activityOf(view)).toBe("working");
+  });
+
+  // ITS WORDS WAIT IN THE QUEUE, so the thread draws no refusal for them, and
+  // the answer still running keeps its Stop.
+  test("a send withdrawn for an answer still running leaves the thread, the answer open", () => {
+    const view = after(
+      ...SENT,
+      { ...SENT[0]!, key: "k2", text: "And the week before?" } as TurnEvent,
+      { type: "withdrawn", key: "k2" },
+    );
+    expect(view.turns.map((t) => t.key)).toEqual(["k1"]);
+    expect(openTurn(view)?.id).toBe(TURN);
+    expect(activityOf(view)).toBe("working");
   });
 
   test("thinking, step running: working", () => {
@@ -365,7 +398,7 @@ describe("one row per move of the state machine", () => {
   });
 
   test("any open, Stop: stopping until the engine answers, then stopped", () => {
-    const stopping = after(...SENT, { type: "stopping", turnId: TURN });
+    const stopping = after(...SENT, { type: "stopping", turnId: TURN, cause: "you" });
     expect(stopping.turns[0]!.stopping).toBe(true);
     expect(phase(stopping)).toBe("thinking");
     const stopped = reduce(stopping, { type: "stopped", turnId: TURN, state: "stopped" });
@@ -376,7 +409,7 @@ describe("one row per move of the state machine", () => {
   test("a stop that failed is not a stopped turn", () => {
     const view = after(
       ...SENT,
-      { type: "stopping", turnId: TURN },
+      { type: "stopping", turnId: TURN, cause: "you" },
       { type: "stop_failed", turnId: TURN },
     );
     expect(view.turns[0]!.stopping).toBe(false);
@@ -600,6 +633,8 @@ describe("a reloaded transcript's compliance reads", () => {
           title_set_by: "model",
           last_turn_state: null,
           open_turn_id: null,
+          last_turn_browsing: false,
+          last_turn_needs_input: false,
           created_at: "2026-10-24T09:00:00Z",
           updated_at: "2026-10-24T09:05:00Z",
           last_activity_at: "2026-10-24T09:05:00Z",
@@ -628,6 +663,8 @@ describe("a reloaded transcript", () => {
           title_set_by: "model",
           last_turn_state: null,
           open_turn_id: null,
+          last_turn_browsing: false,
+          last_turn_needs_input: false,
           created_at: "2026-10-24T09:00:00Z",
           updated_at: "2026-10-24T09:05:00Z",
           last_activity_at: "2026-10-24T09:05:00Z",
@@ -712,6 +749,8 @@ describe("a reloaded transcript's ended turns", () => {
           title_set_by: "model",
           last_turn_state: null,
           open_turn_id: null,
+          last_turn_browsing: false,
+          last_turn_needs_input: false,
           created_at: "2026-10-24T09:00:00Z",
           updated_at: "2026-10-24T09:05:00Z",
           last_activity_at: "2026-10-24T09:05:00Z",
@@ -754,7 +793,7 @@ describe("a reloaded transcript's ended turns", () => {
               retryable: false,
             },
           },
-          { turn_id: "t3", state: "completed" },
+          { turn_id: "t3", state: "completed", browser: { plan_id: "p1", step: "make-key" } },
         ],
       },
     });
@@ -763,6 +802,62 @@ describe("a reloaded transcript's ended turns", () => {
       ["Add a role", "failed", "model_timeout"],
       ["Agents?", "completed", null],
     ]);
+    // THE ENGINE'S RECORD OF A BROWSER RUN'S STEP, which the live send carried too.
+    expect(view.turns.map((t) => t.browser ?? null)).toEqual([
+      null,
+      null,
+      { plan_id: "p1", step: "make-key" },
+    ]);
+  });
+});
+
+describe("a reloaded transcript's plan questions", () => {
+  // THE PLAN'S OWN QUESTION IS DRAWN AS THE PLAN'S after a reload (ADR-0186):
+  // the engine names the step it asked about on the turn, and nothing but
+  // that record makes a question the plan's. Mutation: read the plan's
+  // question as the person's on a reload, and this fails.
+  test("are the plan's, as the engine recorded them, and every other question is the person's", () => {
+    const question = (id: string, turn: string, text: string) => ({
+      id,
+      turn_id: turn,
+      role: "user" as const,
+      text,
+      created_at: "2026-10-24T09:00:00Z",
+    });
+    const view = after({
+      type: "transcript",
+      transcript: {
+        conversation: {
+          id: CONV,
+          title: "Invite the reader",
+          title_set_by: "model",
+          last_turn_state: null,
+          open_turn_id: null,
+          last_turn_browsing: false,
+          last_turn_needs_input: false,
+          created_at: "2026-10-24T09:00:00Z",
+          updated_at: "2026-10-24T09:05:00Z",
+          last_activity_at: "2026-10-24T09:05:00Z",
+        },
+        messages: [
+          question("q1", "t1", ASSISTANT_PLAN_ASK_QUESTIONS.missing),
+          question("q2", "t2", "please do it for me"),
+        ],
+        steps: [],
+        cards: [],
+        open_turn: null,
+        audit_reads: [],
+        turns: [
+          {
+            turn_id: "t1",
+            state: "completed",
+            asked: { plan_id: "p1", step: "invite", act: "missing" },
+          },
+          { turn_id: "t2", state: "completed" },
+        ],
+      },
+    });
+    expect(view.turns.map((t) => t.fromPlan ?? false)).toEqual([true, false]);
   });
 });
 
@@ -787,6 +882,8 @@ describe("a reloaded transcript's steps", () => {
           title_set_by: null,
           last_turn_state: null,
           open_turn_id: null,
+          last_turn_browsing: false,
+          last_turn_needs_input: false,
           created_at: "2026-10-24T09:00:00Z",
           updated_at: "2026-10-24T09:05:00Z",
           last_activity_at: "2026-10-24T09:05:00Z",
@@ -820,5 +917,102 @@ describe("a reloaded transcript's steps", () => {
       },
     });
     expect(view.turns.map((t) => t.steps.map((s) => s.step_id))).toEqual([["s1"], ["s2", "s3"]]);
+  });
+});
+
+describe("a browser run reads as one state until it ends", () => {
+  /** The turn sent from a plan step's browser button, and accepted. */
+  const BOUND: TurnEvent[] = [
+    {
+      ...(SENT[0] as Extract<TurnEvent, { type: "send" }>),
+      browser: { plan_id: "p1", step: "make-key" },
+    },
+    SENT[1]!,
+  ];
+  /** One browser call: run, park on it, and resume on the tab's report. */
+  const call = (at: number): TurnEvent[] => [
+    frame("step", at, {
+      ...STEP,
+      tool: "browser_act",
+      label: "Pressing a control",
+      state: "running",
+    }),
+    frame("step", at + 1, {
+      ...STEP,
+      tool: "browser_act",
+      label: "Pressing a control",
+      state: "waiting",
+    }),
+    frame("status", at + 2, { state: "waiting_for_approval", steps_done: 1 }),
+    frame("done", at + 3, { state: "waiting_for_approval", steps: 1, duration_ms: 900 }),
+    frame("status", at + 4, { state: "thinking", steps_done: 1 }),
+    frame("step", at + 5, {
+      ...STEP,
+      tool: "browser_act",
+      label: "Pressing a control",
+      state: "done",
+    }),
+  ];
+
+  // EVERY PARK AND RESUME OF A BROWSER CALL IS THE SAME RUN: its phase, and
+  // so the Stop button, the Ask button and the conversation's row, never
+  // read a wait for the person's approval. Mutation: map a bound turn's park
+  // to awaiting_approval, as an unbound one is, and this fails.
+  test("parks on its browser calls and resumes without ever leaving browsing", () => {
+    let view = after(...BOUND);
+    expect(phase(view)).toBe("browsing");
+    const seen = new Set<string>();
+    for (const event of [...call(1), ...call(7), ...call(13)]) {
+      view = reduce(view, event);
+      seen.add(`${phase(view)}/${activityOf(view)}`);
+    }
+    expect([...seen]).toEqual(["browsing/working"]);
+    expect(openTurn(view)).not.toBeNull();
+  });
+
+  // A CHANGE OF ITS OWN WAITS ON THE PERSON: the one approval a run asks for
+  // reads as one, and the run is browsing again once it is applied.
+  test("waits for the person only on a change of its own, then runs on", () => {
+    const view = after(...BOUND, ...call(1), frame("card", 7, proposal("proposed")));
+    expect(phase(view)).toBe("awaiting_approval");
+    expect(activityOf(view)).toBe("waiting");
+    const applying = reduce(view, { type: "approve", proposalId: PROPOSAL_ID });
+    expect(phase(applying)).toBe("applying");
+    const settled = reduce(applying, {
+      type: "approval_settled",
+      proposalId: PROPOSAL_ID,
+      state: "applied",
+    });
+    expect(phase(settled)).toBe("browsing");
+  });
+
+  test("ends where the engine ends it, and a new question ends a parked one", () => {
+    const ended = after(
+      ...BOUND,
+      ...call(1),
+      frame("done", 7, { state: "completed", steps: 1, duration_ms: 2000 }),
+    );
+    expect(phase(ended)).toBe("completed");
+    const parked = after(...BOUND, ...call(1).slice(0, 4));
+    expect(phase(parked)).toBe("browsing");
+    const next = reduce(
+      reduce(parked, { ...(SENT[0] as Extract<TurnEvent, { type: "send" }>), key: "k2" }),
+      {
+        type: "accepted",
+        key: "k2",
+        turnId: "77777777-7777-4777-8777-777777777777",
+        afterSeq: 0,
+      },
+    );
+    expect(next.turns[0]!.phase).toBe("completed");
+  });
+
+  // AN UNBOUND TURN'S PARK IS STILL A WAIT ON THE PERSON.
+  test("a turn bound to no browser step still waits for approval when it parks", () => {
+    const view = after(
+      ...SENT,
+      frame("done", 1, { state: "waiting_for_approval", steps: 0, duration_ms: 1 }),
+    );
+    expect(phase(view)).toBe("awaiting_approval");
   });
 });

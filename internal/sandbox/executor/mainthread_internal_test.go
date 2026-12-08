@@ -57,8 +57,8 @@ func (w *slotWait) Done() <-chan struct{} {
 }
 
 // selfWait is a case's context that ends itself where the code under test is
-// about to wait for a large slot while every one is held: in a case that holds
-// none itself, a pass waiting for the slot it already holds.
+// about to wait for a large slot while every one is held: by the case, or, in
+// a case that holds none itself, by a pass waiting for the slot it holds.
 type selfWait struct {
 	context.Context
 	cancel func()

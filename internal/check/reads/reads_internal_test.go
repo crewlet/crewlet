@@ -1,0 +1,51 @@
+package reads
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/check"
+)
+
+// fakeProber answers Holds from a table, counting each ask.
+type fakeProber struct {
+	holds map[string]bool
+	err   error
+
+	mu    sync.Mutex
+	asked int
+}
+
+func (f *fakeProber) Holds(_ context.Context, probe string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked++
+	return f.holds[probe], f.err
+}
+
+func (f *fakeProber) Run(context.Context, string, map[string]string) (check.Observation, error) {
+	return check.Observation{}, errors.New("a registration runs no probe")
+}
+
+// ONLY A PROBE ITS PROBER HOLDS IS OFFERED: one whose credential lacks the
+// read, one of an integration with no prober, and every probe of an
+// integration whose answer failed are left out, the failed one asked once.
+func TestOnlyAProbeItsProberHoldsIsOffered(t *testing.T) {
+	t.Parallel()
+	gh := &fakeProber{holds: map[string]bool{"workflow_run": true, "checks": false, "deployment": true}}
+	cf := &fakeProber{holds: map[string]bool{"dns_record": true}, err: errors.New("cloudflare: 503")}
+	got := held(t.Context(), map[string]check.Prober{"github": gh, "cloudflare": cf}, declared())
+	var offered []string
+	for _, p := range got {
+		offered = append(offered, p.Integration+"."+p.Name)
+	}
+	if want := []string{"github.workflow_run", "github.deployment"}; !slices.Equal(offered, want) {
+		t.Errorf("offered %v, want %v", offered, want)
+	}
+	if cf.asked != 1 {
+		t.Errorf("a prober whose answer failed was asked %d times, want once", cf.asked)
+	}
+}

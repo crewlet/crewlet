@@ -185,7 +185,7 @@ func loseTheRace(ctx context.Context, t *testing.T, nc *nats.Conn, js jetstream.
 		t.Fatal(err)
 	}
 	path := filepath.Join(root, "lost.snapshot")
-	_, err = receiveSnapshot(ctx, sub, path, stream)
+	_, _, err = receiveSnapshot(ctx, sub, path, stream)
 	var abandoned *abandonedSnapshot
 	if !errors.As(err, &abandoned) {
 		t.Fatalf("the server did not abandon a snapshot whose consumer ended under "+

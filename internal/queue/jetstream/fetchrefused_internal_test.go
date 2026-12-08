@@ -2,8 +2,10 @@ package jetstream
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -12,17 +14,16 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/queuetest"
 )
 
-// scriptedConsumer is a consumer whose broker answers each pull request with
+// scriptedConsumer is a mailbox whose broker answers each pull request with
 // the next of its answers, the last one standing for every pull after it.
 // fetches is the clock at each pull, read inside the test's bubble where it
 // has one.
 type scriptedConsumer struct {
-	jetstream.Consumer // nil: nothing but Fetch is called
-
 	t       *testing.T
 	answers []pullAnswer
 	fetches []time.Time
@@ -34,11 +35,11 @@ type scriptedConsumer struct {
 	step  time.Duration
 }
 
-// pullAnswer is the batch the vendored client makes of the broker's answer
-// to one pull request: the messages it delivered, then the status it kept for
-// Error, nil for an ordinary ending.
+// pullAnswer is the broker's answer to one pull request: the messages it
+// delivered, then the failure a refusing status ended it with, nil for an
+// ordinary ending.
 type pullAnswer struct {
-	delivered []jetstream.Msg
+	delivered []mail
 	refusal   error
 }
 
@@ -47,7 +48,7 @@ type pullAnswer struct {
 // inside the loop rather than hanging.
 const spunPulls = 64
 
-func (c *scriptedConsumer) Fetch(int, ...jetstream.FetchOpt) (jetstream.MessageBatch, error) {
+func (c *scriptedConsumer) take(context.Context, int, time.Duration) ([]mail, bool, error) {
 	c.fetches = append(c.fetches, time.Now())
 	if len(c.fetches) > spunPulls {
 		c.t.Fatalf("the broker was asked %d times and the loop never rested", len(c.fetches))
@@ -56,26 +57,19 @@ func (c *scriptedConsumer) Fetch(int, ...jetstream.FetchOpt) (jetstream.MessageB
 		c.clock.Advance(c.step)
 	}
 	answer := c.answers[min(len(c.fetches), len(c.answers))-1]
-	msgs := make(chan jetstream.Msg, len(answer.delivered))
-	for _, m := range answer.delivered {
-		msgs <- m
-	}
-	close(msgs)
-	return answeredBatch{msgs: msgs, err: answer.refusal}, nil
+	return slices.Clone(answer.delivered), answer.refusal == nil, answer.refusal
 }
 
-type answeredBatch struct {
-	msgs <-chan jetstream.Msg
-	err  error
-}
-
-func (b answeredBatch) Messages() <-chan jetstream.Msg { return b.msgs }
-func (b answeredBatch) Error() error                   { return b.err }
+func (*scriptedConsumer) late() []mail       { return nil }
+func (*scriptedConsumer) held() []mail       { return nil }
+func (*scriptedConsumer) lend(func(mail))    {}
+func (*scriptedConsumer) release(func(mail)) {}
+func (*scriptedConsumer) end(func(mail))     {}
 
 // eventMsg is a delivered message holding an event, its metadata unreadable
 // (a drain takes a message's stream sequence where it parses), and nothing
 // else a drain reads of it.
-type eventMsg struct{ jetstream.Msg }
+type eventMsg struct{ mail }
 
 func (eventMsg) Data() []byte { return []byte(`{"type":"test.delivered"}`) }
 
@@ -83,31 +77,38 @@ func (eventMsg) Metadata() (*jetstream.MsgMetadata, error) {
 	return nil, errors.New("a test message carries no metadata")
 }
 
-// refusals are the errors the client keeps for a pull request the broker
-// answered at once with a status (checkMsg in nats.go's jetstream package):
-// every status it does not read as "nothing for you yet".
+// refusals are the failures a standing pull reads off a status that refuses a
+// pull request (jsapi.PullStatus): every status it does not read as an
+// ordinary ending.
 var refusals = map[string]error{
-	"no responders (503)":        nats.ErrNoResponders,
-	"consumer deleted (409)":     jetstream.ErrConsumerDeleted,
-	"leadership changed (409)":   jetstream.ErrConsumerLeadershipChanged,
-	"server shutting down (409)": jetstream.ErrServerShutdown,
-	"bad request (400)":          jetstream.ErrBadRequest,
+	"no responders (503)":        refusalOf("503", "No Responders"),
+	"consumer deleted (409)":     refusalOf("409", "Consumer Deleted"),
+	"leadership changed (409)":   refusalOf("409", "Leadership Change"),
+	"server shutting down (409)": refusalOf("409", "Server Shutdown"),
+	"bad request (400)":          refusalOf("400", "Bad Request"),
+}
+
+// refusalOf is the failure a standing pull reads off a status of code and text.
+func refusalOf(code, text string) error {
+	_, failure := jsapi.PullStatus(&nats.Msg{Header: nats.Header{
+		"Status": []string{code}, "Description": []string{text}}})
+	return failure
 }
 
 // A FETCH THE BROKER REFUSED IS A FAILED FETCH, after what it did deliver:
-// the client closes a refused request's batch empty and keeps the status for
-// Error, so a fetch reading only the messages would take it for an empty one.
+// read as an empty one, the loop would ask again at once for as long as the
+// refusal lasted, and send what it owes ahead of the mail still waiting.
 func TestAFetchTheBrokerRefusedIsAFailure(t *testing.T) {
 	t.Parallel()
 	for name, refusal := range refusals {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			cons := &scriptedConsumer{t: t, answers: []pullAnswer{
-				{delivered: []jetstream.Msg{eventMsg{}}, refusal: refusal},
+				{delivered: []mail{eventMsg{}}, refusal: refusal},
 			}}
 			a := &attachment{cons: cons, fetching: t.Context()}
 			taken := 0
-			answered, err := a.fetch(1, time.Second, func(jetstream.Msg) { taken++ })
+			answered, err := a.fetch(1, time.Second, func(mail) { taken++ })
 			if !errors.Is(err, refusal) {
 				t.Errorf("a fetch the broker refused with %v returned %v", refusal, err)
 			}
@@ -171,7 +172,7 @@ func TestARefusalInsideADrainsWindowEndsIt(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				cons := &scriptedConsumer{t: t, answers: []pullAnswer{
-					{delivered: []jetstream.Msg{eventMsg{}}},
+					{delivered: []mail{eventMsg{}}},
 					{refusal: refusal},
 				}}
 				a := &attachment{
@@ -188,6 +189,30 @@ func TestARefusalInsideADrainsWindowEndsIt(t *testing.T) {
 					t.Errorf("the drain asked the broker %d times, want 2: its first fetch and the one refused", len(cons.fetches))
 				}
 			})
+		})
+	}
+}
+
+// A DRAIN'S FIRST FETCH THAT FAILS AFTER HANDING OVER A DELIVERY STILL HANDS IT
+// OVER: dropped, it would sit in flight until its ack window, nobody's to
+// dispatch or hand back.
+//
+// Mutation: return nothing from a drain whose first fetch failed, and the
+// delivery the broker handed over before the refusal is lost.
+func TestADrainKeepsWhatItsFailedFirstFetchHandedOver(t *testing.T) {
+	t.Parallel()
+	for name, refusal := range refusals {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cons := &scriptedConsumer{t: t, answers: []pullAnswer{
+				{delivered: []mail{eventMsg{}}, refusal: refusal},
+			}}
+			a := &attachment{q: &Queue{}, cons: cons, log: slog.New(slog.DiscardHandler),
+				fetching: t.Context()}
+			if got := a.drain(t.Context(), queue.DefaultBatchOptions()); len(got) != 1 {
+				t.Errorf("the drain handed over %d deliveries, want the 1 delivered before the "+
+					"broker refused the fetch", len(got))
+			}
 		})
 	}
 }

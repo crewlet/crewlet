@@ -107,6 +107,19 @@ type IdentityChange struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
+// IssuerLink is a link record's payload ([OpLink]): the issuer link a person
+// holds from this record on, the blind of the issuer and the subject it names
+// them by ([Blinder.IssuerSubject]), or empty for none.
+type IssuerLink struct {
+	V int `json:"v"`
+
+	// Issuer is the blind, never the subject: the estate holds no value an
+	// issuer could be asked about.
+	Issuer string `json:"issuer"`
+
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
 // Invitation is an address and a human seat spoken for by somebody who has no
 // person yet.
 type Invitation struct {
@@ -145,6 +158,10 @@ type Invitation struct {
 	// it against the BROKER's instant, never the writer's clock, so two
 	// nodes reach the same verdict.
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
+
+	// FirstPerson marks an invitation asked only while nobody is enrolled
+	// ([InviteMint.Unclaimed]): its redemption is refused once anybody is.
+	FirstPerson bool `json:"first_person,omitempty"`
 
 	Extra map[string]json.RawMessage `json:"-"`
 }
@@ -193,6 +210,12 @@ type Session struct {
 	// alone. Empty on a session a Tier A token's exchange opened.
 	UserAgent string `json:"user_agent,omitempty"`
 	Remote    string `json:"remote,omitempty"`
+
+	// IssuerSession is the keyed blind of the issuer's own session (`sid`)
+	// an issuer's sign-in opened it under, or the session it replaces was
+	// ([Blinder.IssuerSession]): what the issuer's back-channel logout names
+	// it by (ADR-0185). Empty elsewhere, and never the `sid` itself.
+	IssuerSession string `json:"issuer_session,omitempty"`
 
 	// EndedReason is why a session stopped, on the CLOSE record: signed out,
 	// revoked or expired. It is what an investigation looks for, and what a
@@ -542,11 +565,14 @@ type Identifiers struct {
 	EmailBlind string `json:"email_blind,omitempty"`
 	Login      string `json:"login,omitempty"`
 	SeatID     string `json:"seat_id,omitempty"`
+
+	// Issuer is the person's issuer link ([IssuerLink.Issuer]), or empty.
+	Issuer string `json:"issuer,omitempty"`
 }
 
 // Empty reports a person holding no identifiers at all.
 func (c Identifiers) Empty() bool {
-	return c.EmailBlind == "" && c.Login == "" && c.SeatID == ""
+	return c.EmailBlind == "" && c.Login == "" && c.SeatID == "" && c.Issuer == ""
 }
 
 // Sweep deletes one bucket's expired rows below a POSITION, never a clock,
@@ -742,6 +768,25 @@ func DecodeIdentity(data []byte) (IdentityChange, error) {
 	}
 	c.Extra = extra
 	return c, nil
+}
+
+// EncodeIssuerLink is the bytes a link record's payload travels as.
+func EncodeIssuerLink(l IssuerLink) ([]byte, error) { return jsoncarry.Encode(l, l.Extra) }
+
+// DecodeIssuerLink reads a link record's payload, keeping every field this
+// build has no home for, and refuses one written at a version above
+// [DocumentVersion].
+func DecodeIssuerLink(data []byte) (IssuerLink, error) {
+	var l IssuerLink
+	extra, err := jsoncarry.Decode(data, &l, issuerLinkFields)
+	if err != nil {
+		return IssuerLink{}, fmt.Errorf("iamdomain: decode an issuer link: %w", err)
+	}
+	if err := checkVersion(l.V); err != nil {
+		return IssuerLink{}, err
+	}
+	l.Extra = extra
+	return l, nil
 }
 
 // EncodeInvitation is the bytes an invitation's document travels as, with
@@ -997,6 +1042,7 @@ var (
 	personFields         = jsoncarry.Names(Person{})
 	enrolledFields       = jsoncarry.Names(Enrolled{})
 	identityFields       = jsoncarry.Names(IdentityChange{})
+	issuerLinkFields     = jsoncarry.Names(IssuerLink{})
 	invitationFields     = jsoncarry.Names(Invitation{})
 	sessionFields        = jsoncarry.Names(Session{})
 	cancellationFields   = jsoncarry.Names(Cancellation{})

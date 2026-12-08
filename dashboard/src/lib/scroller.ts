@@ -111,7 +111,7 @@ export function scrollToPlace(el: HTMLElement): void {
 }
 
 /** How long a held scroll is re-applied while a page fills: two seconds of frames. */
-const HOLD_FRAMES = 120;
+export const HOLD_FRAMES = 120;
 /** How many frames a held scroll must stay put before it is left to the reader. */
 const HELD_FRAMES = 3;
 /** What a reader does that ends a hold: the page is theirs from then on. */

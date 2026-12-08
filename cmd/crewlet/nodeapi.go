@@ -150,16 +150,22 @@ func nodeAPIToken(environ config.Source, surface string) (string, error) {
 // company nobody is enrolled in yet — see [unclaimedDetail] for what it says.
 //
 // A LOG LINE AND NOTHING ELSE. There is no founder route and no code to
-// write: the Tier A token every serving node already requires is the
-// credential a company has before it has anybody, so the first invitation is
-// an ordinary one.
-func announceUnclaimed(ctx context.Context, anybody func(context.Context) (bool, error),
+// write: a Tier A token is the credential a company has before it has anybody,
+// so the first invitation is an ordinary one, unless the founder seed issues
+// it (seeded), whose link whatever runs the engine delivers.
+func announceUnclaimed(ctx context.Context, seeded bool, anybody func(context.Context) (bool, error),
 	seats func() ([]session.Seat, bool), claims seatClaims) {
 
-	if detail, unclaimed := unclaimedDetail(ctx, anybody, seats, claims,
-		time.Now()); unclaimed {
-		logging.Get("cli").Warn("iam_unclaimed", "detail", detail)
+	detail, unclaimed := unclaimedDetail(ctx, anybody, seats, claims, time.Now())
+	if !unclaimed {
+		return
 	}
+	if seeded {
+		detail = "nobody has joined this company yet. The founder seed " +
+			"(api.auth.founder) invites the first person, and whatever runs this " +
+			"engine delivers their link"
+	}
+	logging.Get("cli").Warn("iam_unclaimed", "detail", detail)
 }
 
 // seatClaims is who and what holds the human seats at an instant — every

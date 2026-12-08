@@ -47,7 +47,7 @@ var ReproducibleTables = []string{
 
 	// The history tables, and an item's flow beside them (ADR-0162).
 	"tracker_history", "tracker_turns",
-	"tracker_notifications", "tracker_flow",
+	"tracker_notifications", "tracker_flow", "tracker_watches",
 
 	// The deletion marker: how a node that was away tells a task that never
 	// existed from one that was deliberately destroyed.

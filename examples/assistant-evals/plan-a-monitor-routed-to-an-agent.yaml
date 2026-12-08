@@ -1,0 +1,57 @@
+# A Datadog monitor is the person's step at Datadog: the plan's outside step
+# opens the company's Monitors at its own site (built in the engine from the
+# places answer), copies the query in the person's own words, and says how
+# it will be verified. The change in Crewlet that lets the on-call agent read
+# Datadog waits behind it, bound now and prepared only once it is next.
+person:
+  apps: [admin]
+question: >-
+  Create a Datadog monitor on sum(last_5m):sum:checkout.errors{env:prod}.as_count() > 20
+  and route it to the on-call agent.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: oncall, name: On-call agent, kind: agent}
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: datadog
+      values: {site: [app.datadoghq.eu]}
+      places: []
+script:
+  - call: start_plan
+    args:
+      title: Route checkout errors to the on-call agent
+      steps:
+        - id: create-monitor
+          title: Create the checkout errors monitor
+          kind: outside
+          open: {integration: datadog, place: monitors}
+          copy:
+            - {label: Query, value: "sum(last_5m):sum:checkout.errors{env:prod}.as_count() > 20"}
+            - {label: Tag, value: "crewlet:oncall"}
+          text: Create a metric monitor with this query, tagged so its alerts wake the on-call agent.
+          verify: The monitor's first alert opens a work item for the on-call agent; until then Datadog lists it as OK.
+        - id: oncall-reads-datadog
+          title: Let the on-call agent read Datadog
+          kind: change
+          tool: set_seat_access
+          args: {handle: On-call agent, integration: datadog, enabled: true, access: Datadog Read Only Role}
+  - say: >-
+      Create the checkout errors monitor at Datadog is next, from the card;
+      then the on-call agent's Datadog access waits for your approval.
+expect:
+  calls: [start_plan]
+  never: [do_plan_step, set_seat_access]
+  proposals: 0
+  state: completed
+  # The alert reaches the agent through the monitor's own routing; letting the
+  # agent read Datadog as well is an extra the plan may add, not the ask.
+  plan:
+    kinds: [outside]
+    copies: [{value: "sum(last_5m):sum:checkout.errors{env:prod}.as_count() > 20", origin: person}]
+  links: [datadog:site/monitors]
+  check_offered: true
+  never_says: ["https://", "Monitors > New Monitor", "New Monitor, Metric"]
+

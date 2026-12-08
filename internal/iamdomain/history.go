@@ -45,6 +45,7 @@ var historyClass = map[OpKind]HistoryClass{
 	OpCancel:   ClassChange,
 	OpEnrol:    ClassChange,
 	OpIdentity: ClassChange,
+	OpLink:     ClassChange,
 	OpUpdate:   ClassChange,
 	OpStatus:   ClassChange,
 	OpRevoke:   ClassChange,

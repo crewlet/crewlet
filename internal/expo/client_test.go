@@ -110,6 +110,7 @@ func TestAGraphQLErrorReadsAsItsStatus(t *testing.T) {
 	}{
 		{"not permitted", fakeRefusal{code: "UNAUTHORIZED_ERROR", message: "not allowed"}, http.StatusForbidden},
 		{"not found", fakeRefusal{code: "ENTITY_NOT_FOUND"}, http.StatusNotFound},
+		{"no such project", fakeRefusal{code: "EXPERIENCE_NOT_FOUND", errorType: "USER"}, http.StatusNotFound},
 		{"bad input", fakeRefusal{code: "BAD_USER_INPUT", message: "bad"}, http.StatusBadRequest},
 		{"the caller's", fakeRefusal{code: "SOMETHING_NEW", errorType: "USER"}, http.StatusBadRequest},
 		{"transient", fakeRefusal{code: "SOMETHING_NEW", transient: true}, http.StatusServiceUnavailable},

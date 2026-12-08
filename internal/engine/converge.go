@@ -59,6 +59,10 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 	// not inside it: see [Engine.applyCodeRepos].
 	e.applyCodeRepos(ctx, c, c.ActivatedAt)
 	steps = append(steps, "code_repos")
+	// The first person, while nobody is enrolled: the seat must be the
+	// company's, so it follows the chart. See founder.go.
+	e.seedFounder(ctx, c)
+	steps = append(steps, "founder_seed")
 
 	if e.node != nil {
 		// Unconditional because it converges: it asks the broker what is
@@ -91,12 +95,13 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 		e.readmitResumes(waitBudget)
 		// State keyed on a seat, model or server this company removed goes
 		// with it: seatpause.go, accessreview.go (so a reused handle starts
-		// with no review), modelretry.go, mcprestart.go, mcpcheck.go,
-		// modelcheckrun.go and devicesignin.go.
+		// with no review), boxuse.go, modelretry.go, mcprestart.go,
+		// mcpcheck.go, modelcheckrun.go and devicesignin.go.
 		e.clearRemovedSeatPauses(ctx, c)
 		e.liftChangedFailurePauses(ctx, c)
 		e.clearRemovedConversationHolds(ctx, c)
 		e.clearRemovedBoxReadings(ctx, c)
+		e.clearRemovedBoxUses(ctx, c)
 		e.rereadConversationHolds()
 		e.clearRemovedSeatReviews(ctx, c)
 		e.clearRemovedModelRetries(ctx, c)

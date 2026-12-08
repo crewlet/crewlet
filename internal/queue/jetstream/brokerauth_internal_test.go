@@ -322,8 +322,10 @@ func TestARefusalIsLoggedOnceAMinutePerClass(t *testing.T) {
 	tagged := runtoken.KeyTag(RouteKeyDomain, "k9")
 
 	auth.Check(route(stranger))
-	if got := lines(); len(got) != 1 || got[0]["refused"] != float64(1) || got[0]["key"] != "" {
-		t.Fatalf("the first refusal logged %v, want one line with refused 1 naming no key", got)
+	if got := lines(); len(got) != 1 || got[0]["refused"] != float64(1) || got[0]["key"] != "" ||
+		got[0]["remote"] != "127.0.0.1" {
+		t.Fatalf("the first refusal logged %v, want one line with refused 1 naming no key, "+
+			"and the peer's host without its port", got)
 	}
 	for range 99 {
 		advance(100 * time.Millisecond)

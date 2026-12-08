@@ -6,6 +6,8 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
 // Coordination is a connection to the fleet's broker for a process that needs
@@ -16,6 +18,7 @@ import (
 // does that, under the budgets it sizes them by.
 type Coordination struct {
 	conn  *nats.Conn
+	api   jsapi.API
 	js    jetstream.JetStream
 	owned *embeddedServer
 	where string
@@ -44,7 +47,7 @@ func OpenCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 			conn.Close()
 			return nil, fmt.Errorf("open jetstream: %w", err)
 		}
-		return &Coordination{conn: conn, js: js,
+		return &Coordination{conn: conn, api: cfg.API(), js: js,
 			where: "the external broker at " + serverAddresses(cfg.URL)}, nil
 	}
 
@@ -52,7 +55,7 @@ func OpenCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 	if err != nil {
 		return nil, fmt.Errorf("start embedded nats: %w", err)
 	}
-	c := &Coordination{owned: e, where: "this node's broker on " + cfg.StoreDir}
+	c := &Coordination{owned: e, api: cfg.API(), where: "this node's broker on " + cfg.StoreDir}
 	if c.conn, err = e.connect(watched{}, e.auth.engine); err != nil {
 		c.Close()
 		return nil, fmt.Errorf("connect nats: %w", err)
@@ -78,6 +81,18 @@ func OpenCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 // JetStream is the client the coordination store is built over, in the API
 // the broker speaks ([Config.API]).
 func (c *Coordination) JetStream() jetstream.JetStream { return c.js }
+
+// Conn is the connection the client rides, and API the JetStream API it
+// addresses, for a caller speaking the server's protocol past the client: a
+// restore's stream snapshots (internal/backup).
+func (c *Coordination) Conn() *nats.Conn { return c.conn }
+
+// External reports whether this dialled a broker somebody else runs rather
+// than starting this node's own.
+func (c *Coordination) External() bool { return c.owned == nil }
+
+// API is the JetStream API the broker serves ([Config.API]).
+func (c *Coordination) API() jsapi.API { return c.api }
 
 // Where names the broker this reached: the external broker's addresses (never
 // stream.url itself, which may carry a password) or this node's store

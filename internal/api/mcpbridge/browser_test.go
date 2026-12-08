@@ -16,9 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/httprelay"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -28,27 +33,55 @@ import (
 // every refusal of the screen's answered in its own code. What the screen takes
 // is internal/browser/screen's, whose hub these cases run where they can.
 
-// browserJob is the launch every case's session serves.
-const browserJob = "job-1"
+// browserJob is the launch every case's session serves, a UUID as every
+// launch the store mints is.
+const browserJob = "2b7e4d19-8c3a-4f60-9e15-7a0d2c4b6e81"
+
+// screenWires are the wires every case's hubs broadcast with, built once.
+var screenWires = sync.OnceValue(func() *screen.Wires {
+	wires, err := screen.NewWires(recordseal.OneKey("k1", "the bridge cases' fleet key material"))
+	if err != nil {
+		panic(err)
+	}
+	return wires
+})
+
+// nowhere is a broker that takes every broadcast and hands it to nobody.
+type nowhere struct{}
+
+func (nowhere) Broadcast(context.Context, string, []byte) error { return nil }
+
+// quietPublisher is a publisher whose broadcasts reach nobody, closed as t
+// ends: these cases read what the bridge answers its relay, not the fleet.
+func quietPublisher(t *testing.T) *screen.Publisher {
+	t.Helper()
+	p, err := screen.NewPublisher(screen.PublisherOptions{Broker: nowhere{}, Wires: screenWires()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Close(context.WithoutCancel(t.Context())) })
+	return p
+}
 
 // recordedHub is a real hub as its bridge serves it, saying when it holds a
-// poll and counting its closes.
+// poll, counting its closes and keeping what the last said of the run.
 type recordedHub struct {
 	*screen.Hub
-	held   chan struct{}
-	closes atomic.Int32
+	held    chan struct{}
+	closes  atomic.Int32
+	runOver atomic.Bool
 }
 
 // newRecordedHub is a hub of the fixture's job on limits of its own, serving
 // where serving.
 func newRecordedHub(t *testing.T, serving bool) *recordedHub {
 	t.Helper()
-	hub, err := screen.NewHub(screen.HubOptions{Launch: browserJob, Turn: "run-1", Seat: "dev", Serving: serving,
-		Limits: screen.NewLimits(nil)})
+	hub, err := screen.NewHub(screen.HubOptions{Launch: uuid.MustParse(browserJob), Turn: "run-1", Seat: "dev",
+		Serving: serving, Limits: screen.NewLimits(nil), Publisher: quietPublisher(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(hub.Close)
+	t.Cleanup(func() { hub.Close(false) })
 	return &recordedHub{Hub: hub, held: make(chan struct{}, 16)}
 }
 
@@ -60,9 +93,10 @@ func (h *recordedHub) Poll(ctx context.Context, q browser.PollQuery) (browser.Po
 	return answer, moved, err
 }
 
-func (h *recordedHub) Close() {
+func (h *recordedHub) Close(runOver bool) {
 	h.closes.Add(1)
-	h.Hub.Close()
+	h.runOver.Store(runOver)
+	h.Hub.Close(runOver)
 }
 
 // fakeScreen is a serving screen that answers every post and poll with what a
@@ -77,6 +111,11 @@ type fakeScreen struct {
 }
 
 func (f *fakeScreen) Serving() bool { return true }
+
+// fakeHub is the id every fakeScreen answers under.
+const fakeHub = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+
+func (f *fakeScreen) ID() string { return fakeHub }
 
 func (f *fakeScreen) take() error {
 	f.mu.Lock()
@@ -109,12 +148,18 @@ func (f *fakeScreen) Checkin(_ context.Context, read func() ([]byte, error)) err
 	return f.post(read)
 }
 
+func (f *fakeScreen) Outcome(_ context.Context, read func() ([]byte, error)) error {
+	return f.post(read)
+}
+
 func (f *fakeScreen) Poll(context.Context, browser.PollQuery) (browser.PollAnswer, <-chan struct{}, error) {
 	return f.answers, nil, f.take()
 }
 
-func (f *fakeScreen) Answer() (browser.PollAnswer, error) { return f.answers, f.take() }
-func (f *fakeScreen) Close()                              {}
+func (f *fakeScreen) Answer(browser.PollQuery) (browser.PollAnswer, error) {
+	return f.answers, f.take()
+}
+func (f *fakeScreen) Close(bool) {}
 
 // browserFixture is a bridge serving one run whose session holds a browser
 // screen, on every route of the bridge's.
@@ -187,7 +232,7 @@ type browserCall struct {
 	host                                   string
 }
 
-// The four verbs, each as a relay makes it, the poll naming no hub yet.
+// The five verbs, each as a relay makes it, the poll naming no hub yet.
 func frameCall(seq int64) browserCall {
 	return browserCall{method: http.MethodPost, verb: "frame", contentType: browser.FrameType, meta: frameHead(seq),
 		body: frameShot()}
@@ -203,19 +248,27 @@ func checkinCall() browserCall {
 func pollCall(hub string, level int) browserCall {
 	return browserCall{method: http.MethodGet, verb: "poll", query: "hub=" + hub + "&level=" + strconv.Itoa(level)}
 }
+func outcomeCall(body string) browserCall {
+	return browserCall{method: http.MethodPost, verb: "outcome", contentType: "application/json", body: []byte(body)}
+}
+
+// reportBody is a hold's report of the fixture's epoch 1, as a relay posts it.
+const reportBody = `{"v":1,"t":"hold_report","epoch":1,"id":"0123456789abcdef","origins":["https://example.com"],` +
+	`"tabs_opened":[],"tabs_closed":[],"more":0,"model_refused":2,"cut":false,"hubs":1}`
 
 // everyVerb is one call of each verb.
 func everyVerb() map[string]browserCall {
 	return map[string]browserCall{"a frame": frameCall(1), "a state": stateCall(1), "a check-in": checkinCall(),
-		"a poll": pollCall("", 0)}
+		"an outcome": outcomeCall(reportBody), "a poll": pollCall("", 0)}
 }
 
 // browserAnswer is a browser route's answer: its status, its refusal's code and
-// why, its Retry-After, and a poll's answer.
+// why, its Retry-After, the hub it names, and a poll's answer.
 type browserAnswer struct {
 	status     int
 	code, why  string
 	retryAfter string
+	hub        string
 	poll       browser.PollAnswer
 	raw        string
 }
@@ -246,7 +299,8 @@ func (c browserCall) to(ctx context.Context, t *testing.T, client *http.Client, 
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(res.Body)
-	got := browserAnswer{status: res.StatusCode, retryAfter: res.Header.Get("Retry-After"), raw: string(raw)}
+	got := browserAnswer{status: res.StatusCode, retryAfter: res.Header.Get("Retry-After"),
+		hub: res.Header.Get(browser.HubHeader), raw: string(raw)}
 	var refusal struct {
 		Error string `json:"error"`
 		Why   string `json:"why"`
@@ -319,9 +373,9 @@ func TestTheBrowserRoutesReachTheHubOnlyThroughTheirToken(t *testing.T) {
 		t.Errorf("a poll naming a public Host was answered %d %+v (%s), want the hub's answer", got.status,
 			got.poll, got.raw)
 	}
-	outcome := browserCall{method: http.MethodPost, verb: "outcome", contentType: "application/json",
+	later := browserCall{method: http.MethodPost, verb: "later", contentType: "application/json",
 		body: []byte(`{"v":1}`)}
-	wantRefused(t, "a verb this build does not serve", outcome.to(ctx, t, client, f.url), http.StatusNotFound,
+	wantRefused(t, "a verb this build does not serve", later.to(ctx, t, client, f.url), http.StatusNotFound,
 		"no_route")
 	for name, c := range map[string]browserCall{
 		"a state fetched": {method: http.MethodGet, verb: "state"},
@@ -539,48 +593,60 @@ func TestOnlyAPollOfItsOwnRouteIsHeld(t *testing.T) {
 	}
 }
 
+// openingEnd is one way a browser fixture's opening ends: how, whether its
+// run is over for its box as it does, and the screen of the opening that
+// replaces it, nil for none.
+type openingEnd struct {
+	end     func(t *testing.T, f *browserFixture) *recordedHub
+	runOver bool
+}
+
+// openingEnds is every way an opening ends, by name: the run's end, a
+// relaunch's replacement, a recovery's, and the seat leaving this node.
+var openingEnds = map[string]openingEnd{
+	"the run ends": {func(_ *testing.T, f *browserFixture) *recordedHub {
+		f.bridge.Close("run-1")
+		return nil
+	}, true},
+	"a relaunch replaces it": {func(t *testing.T, f *browserFixture) *recordedHub {
+		next := newRecordedHub(t, false)
+		relaunch := &mcpbridge.Session{RunID: "run-1", Launch: "job-2", Handle: "dev", Role: "Engineer",
+			Surface: f.surface, Ledger: f.ledger, Browser: next}
+		if f.bridge.Open(t.Context(), relaunch) == "" {
+			t.Fatal("the relaunch minted no endpoint")
+		}
+		return next
+	}, true},
+	"a recovery replaces it": {func(t *testing.T, f *browserFixture) *recordedHub {
+		next := newRecordedHub(t, true)
+		f.session.Browser = next
+		if f.bridge.Open(t.Context(), f.session) == "" {
+			t.Fatal("the recovery minted no endpoint")
+		}
+		return next
+	}, false},
+	"the seat leaves": {func(_ *testing.T, f *browserFixture) *recordedHub {
+		f.bridge.ReleaseSeat(seat())
+		return nil
+	}, false},
+}
+
 // EVERY END OF AN OPENING CLOSES ITS SCREEN, once: the run's end, a relaunch's
 // replacement, a recovery's, and the seat leaving this node alike, unlike the
 // note inbox a recovery keeps. An opening of the job again gets a screen of
-// its own, under a new hub id the relay reads as its cue to restate what it
-// holds, and the new one stays open.
+// its own, under a new hub id on which the relay sends again what it holds
+// that the screen has not answered, and the new one stays open.
 //
 // Mutation: keep the screen on a recovery, as the inbox is kept, and the
 // recovery's and the seat's leaving go red.
 func TestEveryEndOfAnOpeningClosesItsBrowser(t *testing.T) {
 	t.Parallel()
-	for name, end := range map[string]func(t *testing.T, f *browserFixture) *recordedHub{
-		"the run ends": func(_ *testing.T, f *browserFixture) *recordedHub {
-			f.bridge.Close("run-1")
-			return nil
-		},
-		"a relaunch replaces it": func(t *testing.T, f *browserFixture) *recordedHub {
-			next := newRecordedHub(t, false)
-			relaunch := &mcpbridge.Session{RunID: "run-1", Launch: "job-2", Handle: "dev", Role: "Engineer",
-				Surface: f.surface, Ledger: f.ledger, Browser: next}
-			if f.bridge.Open(t.Context(), relaunch) == "" {
-				t.Fatal("the relaunch minted no endpoint")
-			}
-			return next
-		},
-		"a recovery replaces it": func(t *testing.T, f *browserFixture) *recordedHub {
-			next := newRecordedHub(t, true)
-			f.session.Browser = next
-			if f.bridge.Open(t.Context(), f.session) == "" {
-				t.Fatal("the recovery minted no endpoint")
-			}
-			return next
-		},
-		"the seat leaves": func(_ *testing.T, f *browserFixture) *recordedHub {
-			f.bridge.ReleaseSeat(seat())
-			return nil
-		},
-	} {
+	for name, way := range openingEnds {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			hub := newRecordedHub(t, true)
 			f := newBrowserFixture(t, hub, nil)
-			next := end(t, f)
+			next := way.end(t, f)
 			if closes := hub.closes.Load(); closes != 1 {
 				t.Errorf("the ended opening's screen was closed %d times, want once", closes)
 			}
@@ -588,6 +654,91 @@ func TestEveryEndOfAnOpeningClosesItsBrowser(t *testing.T) {
 				t.Error("the opening that replaced it closed its own screen")
 			}
 		})
+	}
+}
+
+// AN OPENING'S END TELLS ITS BROWSER WHETHER THE RUN IS OVER: the run's end
+// and a relaunch's replacement close the screen as a run over for its box, so
+// its job's control can end a person's hold on it; a recovery's replacement
+// and the seat leaving close it as a box going on, served next by another
+// opening, so the control leaves the hold to that opening's.
+//
+// Mutation: close every screen as a run over, and the recovery and the seat's
+// leaving end a hold the box still serves.
+func TestAnOpeningsEndTellsItsBrowserWhetherTheRunIsOver(t *testing.T) {
+	t.Parallel()
+	for name, way := range openingEnds {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hub := newRecordedHub(t, true)
+			way.end(t, newBrowserFixture(t, hub, nil))
+			if hub.closes.Load() != 1 || hub.runOver.Load() != way.runOver {
+				t.Errorf("the opening's screen was closed %d times, its run over %v; want once, %v",
+					hub.closes.Load(), hub.runOver.Load(), way.runOver)
+			}
+		})
+	}
+}
+
+// unreadControl is a job's control of its browser that has not read who
+// controls it, and never does.
+type unreadControl struct{}
+
+func (unreadControl) Attach(func())             { /* it never wakes the hub */ }
+func (unreadControl) Box(*browser.StateHold)    { /* it counts nothing of the box */ }
+func (unreadControl) Close(bool)                { /* it holds nothing to end */ }
+func (unreadControl) Checkin(browser.Checkin)   { /* it counts nothing of the box */ }
+func (unreadControl) Report(browser.HoldReport) { /* it traces nothing */ }
+func (unreadControl) View(bool) *control.View   { return nil }
+func (unreadControl) Poll(int64, int) (control.Poll, error) {
+	return control.Poll{}, browser.ErrHoldUnread
+}
+
+// heldControl is a job's control of its browser that read a person's hold on
+// it, which every poll's answer states and which never moves.
+type heldControl struct{}
+
+func (heldControl) Attach(func()) { /* the hold never moves */ }
+func (heldControl) Poll(int64, int) (control.Poll, error) {
+	return control.Poll{Hold: &browser.Hold{Job: browserJob, Epoch: 1, TTLMS: 30_000,
+		Refusal: "A person holds the browser.", Cut: "A person took the browser.",
+		Lost: "A person held the browser."}, Commands: []browser.Command{}}, nil
+}
+func (heldControl) Box(*browser.StateHold)    { /* it counts nothing of the box */ }
+func (heldControl) Close(bool)                { /* it holds nothing to end */ }
+func (heldControl) Checkin(browser.Checkin)   { /* it counts nothing of the box */ }
+func (heldControl) Report(browser.HoldReport) { /* it traces nothing */ }
+func (heldControl) View(bool) *control.View   { return nil }
+
+// newControlledHub is a serving hub of the fixture's job on limits of its
+// own, whose job's control is c.
+func newControlledHub(t *testing.T, c screen.JobControl) *screen.Hub {
+	t.Helper()
+	hub, err := screen.NewHub(screen.HubOptions{Launch: uuid.MustParse(browserJob), Turn: "run-1", Seat: "dev",
+		Serving: true, Limits: screen.NewLimits(nil), Publisher: quietPublisher(t), Control: c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hub.Close(false) })
+	return hub
+}
+
+// A POLL BEFORE THE HUB READ ITS LEASE IS ASKED AGAIN IN TWO SECONDS: a job's
+// screen whose control has not read who controls the browser holds the
+// relay's first poll, and at the poll's hold the bridge answers it 503
+// `unavailable` with a Retry-After of 2, the pace a seat's next holder is
+// asked again at, never a 200 stating no hold, which would release a hold the
+// box carries from the seat's last holder.
+//
+// Mutation: answer the unread poll 200, and the relay is told nobody holds it.
+func TestAPollBeforeTheHubReadItsLeaseIsAskedAgainInTwoSeconds(t *testing.T) {
+	t.Parallel()
+	f := newBrowserFixture(t, newControlledHub(t, unreadControl{}), nil)
+	mcpbridge.HoldPollsFor(f.bridge, time.Millisecond)
+	got := pollCall("", 0).to(t.Context(), t, f.server.Client(), f.url)
+	if got.status != http.StatusServiceUnavailable || got.code != "unavailable" || got.retryAfter != "2" {
+		t.Errorf("a poll before the hub read its lease was answered %d %q, Retry-After %q (%s); want 503 "+
+			"unavailable, Retry-After 2", got.status, got.code, got.retryAfter, got.raw)
 	}
 }
 
@@ -623,8 +774,10 @@ func TestEachHubRefusalIsAnsweredInItsCode(t *testing.T) {
 			http.StatusServiceUnavailable, "unavailable", "", "2", true},
 		{"a poll of a closed screen", browser.ErrScreenClosed, pollCall("", 0),
 			http.StatusServiceUnavailable, "unavailable", "", "2", true},
-		{"a poll asking after a cursor", nil, browserCall{method: http.MethodGet, verb: "poll",
-			query: "hub=&level=0&after=3"}, http.StatusBadRequest, "invalid_query", "query", "", false},
+		{"a poll naming its after twice", nil, browserCall{method: http.MethodGet, verb: "poll",
+			query: "hub=&level=0&after=3&after=4"}, http.StatusBadRequest, "invalid_query", "query", "", false},
+		{"a poll naming a parameter no build declares", nil, browserCall{method: http.MethodGet, verb: "poll",
+			query: "hub=&level=0&cursor=3"}, http.StatusBadRequest, "invalid_query", "query", "", false},
 		{"a state past its bound", nil, browserCall{method: http.MethodPost, verb: "state",
 			body: bytes.Repeat([]byte(" "), browser.MaxStateBytes+1)}, http.StatusRequestEntityTooLarge,
 			"body_too_large", "", "", true},
@@ -670,6 +823,105 @@ func TestEachHubRefusalIsAnsweredInItsCode(t *testing.T) {
 	})
 }
 
+// EVERY ANSWER OF A SERVING SCREEN NAMES ITS HUB, a refusal's as a taken
+// post's, so the relay restates what it holds only to a hub that has not
+// answered it: a real hub's 204 to a state and a check-in, its 400 to a
+// check-in of another job or a state whose hold the wire refuses, its 413, the
+// 415 and 405 answered before it, its poll's 200, stating a hold or none, its
+// poll's 503 before its control read the lease, and a verb this build does not
+// serve each name it, as a screen's 429 and its closed 503 do; a state relayed
+// to the seat's holder names the holder's hub; and the 404 of a session with no
+// browser, or of a screen not yet serving, names none: no hub serves there.
+//
+// Mutation: name the hub on a 2xx alone, and every refusal goes red; drop it
+// from a hold's 200, 503 or 400 alone, and that one does.
+func TestEveryAnswerOfAServingScreenNamesItsHub(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	hub := newRecordedHub(t, true)
+	f := newBrowserFixture(t, hub, nil)
+	other := `{"v":1,"job":"9c3e5a71-2d4b-4f68-8e10-6a7b8c9d0e1f","connected":true,"since_ms":1,` +
+		`"supervisor":"answering"}`
+	refusedHold := strings.Replace(stateBody(2), `"tabs":`,
+		`"hold":{"job":"`+browserJob+`","epoch":0,"phase":"held"},"tabs":`, 1)
+	for _, c := range []struct {
+		name   string
+		call   browserCall
+		status int
+	}{
+		{"a state taken", stateCall(1), http.StatusNoContent},
+		{"a check-in taken", checkinCall(), http.StatusNoContent},
+		{"a check-in of another job", browserCall{method: http.MethodPost, verb: "checkin",
+			contentType: "application/json", body: []byte(other)}, http.StatusBadRequest},
+		{"a state whose hold the wire refuses", browserCall{method: http.MethodPost, verb: "state",
+			contentType: "application/json", body: []byte(refusedHold)}, http.StatusBadRequest},
+		{"a state past its bound", browserCall{method: http.MethodPost, verb: "state",
+			body: bytes.Repeat([]byte(" "), browser.MaxStateBytes+1)}, http.StatusRequestEntityTooLarge},
+		{"a frame declared a PNG", browserCall{method: http.MethodPost, verb: "frame", contentType: "image/png",
+			meta: frameHead(1), body: frameShot()}, http.StatusUnsupportedMediaType},
+		{"a state fetched", browserCall{method: http.MethodGet, verb: "state"}, http.StatusMethodNotAllowed},
+		{"a poll", pollCall("", 0), http.StatusOK},
+		{"a verb this build does not serve", browserCall{method: http.MethodPost, verb: "later",
+			contentType: "application/json", body: []byte(`{"v":1}`)}, http.StatusNotFound},
+	} {
+		if got := c.call.to(ctx, t, f.server.Client(), f.url); got.status != c.status || got.hub != hub.ID() {
+			t.Errorf("%s was answered %d naming hub %q (%s), want %d naming the screen's %q", c.name, got.status,
+				got.hub, got.raw, c.status, hub.ID())
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		answer error
+	}{
+		{"a state past its rate", &browser.TooFast{RetryAfter: time.Second}},
+		{"a state of a closed screen", browser.ErrScreenClosed},
+	} {
+		fx := newBrowserFixture(t, &fakeScreen{answer: c.answer}, nil)
+		if got := stateCall(1).to(ctx, t, fx.server.Client(), fx.url); got.hub != fakeHub {
+			t.Errorf("%s was answered %d naming hub %q, want the screen's %q", c.name, got.status, got.hub, fakeHub)
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		control screen.JobControl
+		status  int
+	}{
+		{"a poll stating a person's hold", heldControl{}, http.StatusOK},
+		{"a poll before the hub's control read the lease", unreadControl{}, http.StatusServiceUnavailable},
+	} {
+		controlled := newControlledHub(t, c.control)
+		fx := newBrowserFixture(t, controlled, nil)
+		mcpbridge.HoldPollsFor(fx.bridge, time.Millisecond)
+		if got := pollCall("", 0).to(ctx, t, fx.server.Client(), fx.url); got.status != c.status ||
+			got.hub != controlled.ID() || (c.status == http.StatusOK && got.poll.Hold == nil) {
+			t.Errorf("%s was answered %d naming hub %q (%s), want %d naming the screen's %q", c.name, got.status,
+				got.hub, got.raw, c.status, controlled.ID())
+		}
+	}
+	holder := newRecordedHub(t, true)
+	fleet, url := browserFleet(t, holder, nil)
+	if got := stateCall(1).to(ctx, t, fleet.members[0].server.Client(), url); got.status != http.StatusNoContent ||
+		got.hub != holder.ID() {
+		t.Errorf("a state through the fleet's address was answered %d naming hub %q, want 204 naming the holder's %q",
+			got.status, got.hub, holder.ID())
+	}
+	waiting := newBrowserFixture(t, newRecordedHub(t, false), nil)
+	none := f.bridge.Open(ctx, &mcpbridge.Session{RunID: "run-2", Launch: "job-2", Handle: "dev", Role: "Engineer",
+		Surface: f.surface, Ledger: f.ledger})
+	for name, c := range map[string]struct {
+		fx  *browserFixture
+		url string
+	}{
+		"a screen not yet serving":  {waiting, waiting.url},
+		"a session with no browser": {f, none},
+	} {
+		if got := stateCall(2).to(ctx, t, c.fx.server.Client(), c.url); got.status != http.StatusNotFound ||
+			got.hub != "" {
+			t.Errorf("a state of %s was answered %d naming hub %q, want 404 naming none", name, got.status, got.hub)
+		}
+	}
+}
+
 // A POST IS CHARGED BEFORE ITS BODY IS READ: frames past their bound, posted
 // back to back to a real hub whose limits' clock stands still, are each
 // refused 413 for the job's burst of four, each spending the job's rate as a
@@ -681,12 +933,12 @@ func TestEachHubRefusalIsAnsweredInItsCode(t *testing.T) {
 func TestAPostIsChargedBeforeItsBodyIsRead(t *testing.T) {
 	t.Parallel()
 	still := time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
-	hub, err := screen.NewHub(screen.HubOptions{Launch: browserJob, Turn: "run-1", Seat: "dev", Serving: true,
-		Limits: screen.NewLimits(func() time.Time { return still })})
+	hub, err := screen.NewHub(screen.HubOptions{Launch: uuid.MustParse(browserJob), Turn: "run-1", Seat: "dev",
+		Serving: true, Limits: screen.NewLimits(func() time.Time { return still }), Publisher: quietPublisher(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(hub.Close)
+	t.Cleanup(func() { hub.Close(false) })
 	f := newBrowserFixture(t, hub, nil)
 	call := browserCall{method: http.MethodPost, verb: "frame", contentType: browser.FrameType, meta: frameHead(1),
 		body: bytes.Repeat([]byte{0xff}, browser.MaxFrameBytes+1)}
@@ -706,7 +958,8 @@ func TestAPostIsChargedBeforeItsBodyIsRead(t *testing.T) {
 // the hub at its level is held: the first watch lease moves it, and it is
 // answered at once with the answer as it then stands; one nothing moves is
 // answered at its hold with the answer it waited on. Every field is sent, the
-// watch's false and the level's 0 among them.
+// watch's false, the level's and the cursor's 0 and an empty list of commands
+// among them.
 //
 // Mutation: answer a moved poll with the answer it was held on, and it says
 // the level it already had.
@@ -719,7 +972,7 @@ func TestAHeldBrowserPollIsAnsweredWhenItMovesAndAtItsHold(t *testing.T) {
 	if first.status != http.StatusOK || first.poll.Hub != hub.ID() {
 		t.Fatalf("the first poll was answered %d %+v, want the hub's answer at once", first.status, first.poll)
 	}
-	for _, field := range []string{`"v":1`, `"level":0`, `"on":false`, `"fps":2`} {
+	for _, field := range []string{`"v":1`, `"level":0`, `"on":false`, `"fps":2`, `"cursor":0`, `"commands":[]`} {
 		if !strings.Contains(first.raw, field) {
 			t.Errorf("the first answer %s does not say %s", first.raw, field)
 		}
@@ -727,7 +980,7 @@ func TestAHeldBrowserPollIsAnsweredWhenItMovesAndAtItsHold(t *testing.T) {
 	answered := make(chan browserAnswer, 1)
 	go func() { answered <- pollCall(hub.ID(), 0).to(t.Context(), t, f.server.Client(), f.url) }()
 	<-hub.held
-	if err := hub.Watch("node-a"); err != nil {
+	if err := hub.Watch("node-a", 1, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-answered; got.status != http.StatusOK || got.poll.Level != 1 || !got.poll.Watch.On {
@@ -736,9 +989,52 @@ func TestAHeldBrowserPollIsAnsweredWhenItMovesAndAtItsHold(t *testing.T) {
 	quiet := newRecordedHub(t, true)
 	short := newBrowserFixture(t, quiet, nil)
 	mcpbridge.HoldPollsFor(short.bridge, time.Millisecond)
-	if got := pollCall(quiet.ID(), 0).to(t.Context(), t, short.server.Client(), short.url); got.status !=
-		http.StatusOK || got.poll != (browser.PollAnswer{V: 1, Hub: quiet.ID(), Watch: browser.Watch{FPS: 2}}) {
-		t.Errorf("a poll nothing moved was answered %d %+v at its hold, want the answer it waited on",
-			got.status, got.poll)
+	got := pollCall(quiet.ID(), 0).to(t.Context(), t, short.server.Client(), short.url)
+	if want := `{"v":1,"hub":"` + quiet.ID() + `","level":0,"watch":{"on":false,"fps":2},"hold":null,"cursor":0,` +
+		`"commands":[]}`; got.status != http.StatusOK || strings.TrimSpace(got.raw) != want {
+		t.Errorf("a poll nothing moved was answered %d %s at its hold, want the answer it waited on, %s",
+			got.status, got.raw, want)
 	}
+}
+
+// A RELAY IS HEARD WELL INSIDE THE SILENCE ITS SCREEN READS: the bridge holds a
+// relay's poll at most PollHold and the relay polls again at once, so a live
+// relay reaches its hub at least that often, and the hub calls it silent only
+// past three such holds; a hold any longer would show a person a live box's
+// browser as silent between two polls.
+//
+// Mutation: hold a poll fifteen seconds, and three holds pass RelaySilent.
+func TestARelayIsHeardWellInsideTheSilenceItsScreenReads(t *testing.T) {
+	t.Parallel()
+	if 3*mcpbridge.PollHold > screen.RelaySilent {
+		t.Errorf("three polls held %s each take %s, past the %s after which a hub calls its relay silent",
+			mcpbridge.PollHold, 3*mcpbridge.PollHold, screen.RelaySilent)
+	}
+}
+
+// A JOB'S SCREEN IS FOUND BY THE VERDICT A BOX'S CALL GETS: before this node has
+// finished taking the job's seat it is held elsewhere; once taken, the
+// opening's screen serves; another job of the run, with no opening here, is
+// refused as over; and once the seat is released it is held elsewhere again,
+// its screen gone with it.
+//
+// Mutation: answer from the openings without the seat's readiness, and the
+// seat not yet taken serves.
+func TestAJobsScreenIsFoundByTheVerdictABoxsCallGets(t *testing.T) {
+	t.Parallel()
+	hub := newRecordedHub(t, true)
+	f := newBrowserFixture(t, hub, nil)
+	look := func(step, launch string, want httprelay.Verdict, wantScreen mcpbridge.Browser) {
+		t.Helper()
+		got, verdict := f.bridge.ScreenOf(seat(), "run-1", launch)
+		if verdict != want || got != wantScreen {
+			t.Errorf("%s: the job's screen is %v under %s, want %v under %s", step, got, verdict, wantScreen, want)
+		}
+	}
+	look("before the seat is taken", browserJob, httprelay.Elsewhere, nil)
+	f.bridge.SeatReady(seat())
+	look("once the seat is taken", browserJob, httprelay.Serve, hub)
+	look("another job of the run", "9c3e5a71-2d4b-4f68-8e10-6a7b8c9d0e1f", httprelay.Refuse, nil)
+	f.bridge.ReleaseSeat(seat())
+	look("once the seat is released", browserJob, httprelay.Elsewhere, nil)
 }

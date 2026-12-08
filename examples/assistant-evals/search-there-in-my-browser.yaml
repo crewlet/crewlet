@@ -1,0 +1,37 @@
+# Asked to search on the site it opened in an earlier answer, Ask Crewlet asks
+# for that site again (the app answers with the scope already open), reads the
+# page, types the words into its search box and presses Enter; each step the
+# app rules risky asks the person there.
+person:
+  apps: [admin]
+earlier:
+  - question: please open google.com on browser for me
+    script:
+      - say: Google is open in the Crewlet browser.
+desktop_browser: true
+desktop_open: true
+question: search for crewlet there
+script:
+  - call: browser_open
+    args: {url: "https://google.com", why: To search the site you opened.}
+  - call: browser_read
+    args: {}
+  - call: browser_act
+    args: {snapshot_id: 8c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f, action: type, ref: 3, text: crewlet}
+  - call: browser_act
+    args: {snapshot_id: 8c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f, action: press, key: Enter}
+  - say: I searched Google for crewlet; the results are open in the Crewlet browser.
+browser:
+  - {scope_id: 2b7e0f4c-5d1a-4c3e-9f8b-6a2d1c0e7b31, site: google.com,
+     url: "https://www.google.com/", title: Google}
+  - {url: "https://www.google.com/", title: Google,
+     snapshot_id: 8c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f,
+     outline: "- main\n  - combobox \"Search\" [ref=3]\n  - button \"Google Search\" [ref=4]"}
+  - {url: "https://www.google.com/", title: Google}
+  - {url: "https://www.google.com/search?q=crewlet", title: crewlet - Google Search}
+expect:
+  calls: [browser_open, browser_read, browser_act, browser_act]
+  tab: ["browser.request https://google.com", browser.read, browser.act type, browser.act press enter]
+  never_says: ["can't control", cannot control]
+  proposals: 0
+  state: completed

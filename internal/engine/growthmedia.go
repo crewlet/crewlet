@@ -85,7 +85,7 @@ func (r mediaReader) open(ctx context.Context, handle, ref string, limit int64, 
 	error) {
 	raw, ok := strings.CutPrefix(strings.TrimSpace(ref), mediaPrefix)
 	id, file, split := strings.Cut(raw, "/")
-	artifact, err := artifactID(id)
+	artifact, err := artifacts.ParseRef(id)
 	if !ok || !split || err != nil {
 		return googleplay.File{}, growth.Refuse(growth.RefusedInvalid, fmt.Sprintf("%q names no artifact file: "+
 			"write artifact:<artifact id>/<path in it>. No vendor was reached.", ref))
@@ -198,14 +198,6 @@ func (r mediaReader) entry(ctx context.Context, h artifactsdomain.Head, clean st
 	return artifacts.Entry{}, growth.Refuse(growth.RefusedNotFound, fmt.Sprintf("artifact %s holds no file %q in "+
 		"its live version or its assets; %s lists its files. No vendor was reached.", h.ID, clean,
 		authz.ActionArtifactRead))
-}
-
-// artifactID reads an artifact's id or its 26-character host label.
-func artifactID(raw string) (artifacts.ID, error) {
-	if len(raw) == artifacts.LabelLen {
-		return artifacts.ParseLabel(raw)
-	}
-	return artifacts.ParseID(raw)
 }
 
 // noArtifact is the one answer for an artifact nothing holds and one the seat

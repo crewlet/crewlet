@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -62,6 +66,19 @@ func newFleet(t *testing.T, n int, holderWait time.Duration) *fleetOf {
 // newFleetOn is [newFleet] over leases, the lease table its members share.
 func newFleetOn(t *testing.T, leases *coordmemory.Backend, n int, holderWait time.Duration) *fleetOf {
 	t.Helper()
+	keys := make([]runtoken.Material, n)
+	for i := range keys {
+		keys[i] = runtoken.OneKey("k", "test-key")
+	}
+	return newFleetKeyed(t, leases, keys, holderWait)
+}
+
+// newFleetKeyed is [newFleetOn] with a member per keyring, whose bridge signs
+// and verifies a box's token under it.
+func newFleetKeyed(t *testing.T, leases *coordmemory.Backend, keys []runtoken.Material,
+	holderWait time.Duration) *fleetOf {
+	t.Helper()
+	n := len(keys)
 	f := &fleetOf{broker: memory.NewBroker(), leases: leases, held: map[string]*coord.Lease{}}
 	servers := make([]*httptest.Server, n)
 	muxes := make([]*http.ServeMux, n)
@@ -71,9 +88,7 @@ func newFleetOn(t *testing.T, leases *coordmemory.Backend, n int, holderWait tim
 		t.Cleanup(servers[i].Close)
 	}
 	for i := range n {
-		bridge := bridgeFor(t, mcpbridge.Options{
-			Material: runtoken.OneKey("k", "test-key"), BaseURL: servers[0].URL,
-		})
+		bridge := bridgeFor(t, mcpbridge.Options{Material: keys[i], BaseURL: servers[0].URL})
 		muxes[i].Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())
 		muxes[i].Handle(mcpbridge.ServerPattern, bridge.Handler())
 		node := "node-" + string(rune('a'+i))
@@ -495,49 +510,204 @@ func postWith(ctx context.Context, t *testing.T, client *http.Client, url, body 
 	return polled{res: res, refusal: refusal.Error}
 }
 
-// A STOPPING NODE ANSWERS A CALL WAITING FOR A HOLDER AT ONCE: draining, and
-// when to try again. Nothing of the call runs anywhere while it waits, so the
-// box's retry lands on a node that stays, where a node that went on waiting
-// held its listener for the whole of a graceful stop's grace — the hold here
-// is an hour, so a wait that ignored the shutdown never answers inside the
-// case's bound — and was then cut.
+// A WAIT FOR A HOLDER ENDS THE MOMENT WHAT BOUNDS IT DOES, wherever the call is
+// in it: the node stopping, answered draining and when to retry (one that went
+// on waiting held its listener through the grace and was then cut), or the
+// wait's bound, answered unavailable; between attempts, and through the
+// holder's open, which the relay sends and waits out no more once the wait is
+// over. A call landing on a stopping node still asks its holder once, and one
+// that answers serves it. IN A BUBBLE, on its clock, the bridge's and relay's.
 //
-// Mutation: drop the shutdown from the holder wait (Bridge.forward), and the
-// call waits out its hour.
-func TestAStoppingNodeAnswersACallWaitingForAHolderAtOnce(t *testing.T) {
+// Mutations: drop the shutdown from the pause (Bridge.forward), or hand the
+// relay no end of the wait or the shutdown alone: the call waits out a pause or
+// a gone holder's tries: red. Start no attempt once stopping: the answering
+// holder is never asked: red.
+func TestAWaitForAHolderEndsTheMomentWhatBoundsItDoes(t *testing.T) {
 	t.Parallel()
-	fx := newFixture(t)
-	f := newFleet(t, 2, time.Hour)
-	entry, holder := f.members[0], f.members[1]
-	url := f.takeOver(t, holder, &mcpbridge.Session{RunID: "run-1", Launch: "job-1",
-		Handle: "dev", Role: "Engineer", Surface: fx.surface, Ledger: fx.ledger})
-	// THE HOLDER IS GONE: its lease released and nobody has taken the seat.
-	resource := coord.SeatResource(seat())
-	lease := f.held[holder.owner]
-	if _, err := f.leases.Release(t.Context(), resource, holder.owner, lease.Epoch); err != nil {
-		t.Fatalf("Release: %v", err)
+	// midOpen is inside the relay's first try, whose round trip is two
+	// seconds (internal/httprelay's openWait).
+	const midOpen = time.Second
+	draining, unavailable := string(httpjson.CodeDraining), string(httpjson.CodeUnavailable)
+	for _, c := range []waitCase{
+		{name: "nobody holding the seat, the node stopping as the call pauses", holderWait: time.Hour,
+			stopAt: midOpen, status: http.StatusServiceUnavailable, answer: draining, at: midOpen},
+		{name: "nobody holding the seat, a call landing on a stopping node", holderWait: time.Hour,
+			stopped: true, status: http.StatusServiceUnavailable, answer: draining},
+		{name: "its holder gone, the node stopping during the holder's open", holder: goneHolder,
+			holderWait: time.Hour, stopAt: midOpen, status: http.StatusServiceUnavailable, answer: draining,
+			at: midOpen, asked: []time.Duration{0, midOpen}},
+		{name: "its holder gone, a call landing on a stopping node", holder: goneHolder, holderWait: time.Hour,
+			stopped: true, status: http.StatusServiceUnavailable, answer: draining, asked: []time.Duration{0, 0}},
+		{name: "its holder gone, the wait's bound passing during the holder's open", holder: goneHolder,
+			holderWait: midOpen, status: http.StatusServiceUnavailable, answer: unavailable, at: midOpen,
+			asked: []time.Duration{0, midOpen}},
+		{name: "its holder answering, a call landing on a stopping node", holder: answeringHolder,
+			holderWait: time.Hour, stopped: true, status: http.StatusOK, answer: "held",
+			asked: []time.Duration{0}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				got := waitInABubble(t, c)
+				if got.status != c.status || got.answer != c.answer {
+					t.Errorf("the call was answered %d %q, want %d %q", got.status, got.answer, c.status, c.answer)
+				}
+				if c.status == http.StatusServiceUnavailable && got.retryAfter == "" {
+					t.Error("the call was turned away with no Retry-After")
+				}
+				if got.at != c.at {
+					t.Errorf("the call was answered %s after it began, want %s", got.at, c.at)
+				}
+				if !slices.Equal(got.asked, c.asked) {
+					t.Errorf("the node asked the holder's node %v after the call began, want %v", got.asked, c.asked)
+				}
+			})
+		})
 	}
-	// THE ENTRY IS STOPPING, the node every call of the box lands on.
-	entry.bridge.Shutdown()
+}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(`{}`))
-	if err != nil {
-		t.Fatal(err)
+// waitCase is a call landing on a node that holds no session for it, so it
+// waits for the seat's holder ([waitInABubble]).
+type waitCase struct {
+	name       string
+	holder     leaseHolder
+	holderWait time.Duration
+	// stopAt is when after the call began its node stops; stopped has it
+	// stopped before.
+	stopAt  time.Duration
+	stopped bool
+	// status and answer are what the call is answered: a refusal's code, or
+	// the body served. at is when after it began, and asked is when the node
+	// asked the holder's node anything: its relay's opens, and its close.
+	status int
+	answer string
+	at     time.Duration
+	asked  []time.Duration
+}
+
+// leaseHolder is who a [waitCase]'s seat lease names.
+type leaseHolder string
+
+const (
+	// noHolder: no node holds the seat.
+	noHolder leaseHolder = ""
+	// goneHolder: a node nobody serves, its process gone and its lease left.
+	goneHolder leaseHolder = "gone"
+	// answeringHolder: a node whose relay serves every call, answering "held".
+	answeringHolder leaseHolder = "answering"
+)
+
+// waited is what became of a [waitCase]'s call.
+type waited struct {
+	status     int
+	answer     string
+	retryAfter string
+	at         time.Duration
+	asked      []time.Duration
+}
+
+// waitInABubble has a node of a fleet take c's call, on a token it minted for a
+// session that left it with the seat, so the seat's lease names who answers.
+// Every instant is on the bubble's clock, which the bridge and its relay read.
+//
+//fixedwait:bubble
+func waitInABubble(t *testing.T, c waitCase) waited {
+	t.Helper()
+	broker, leases, keys := memory.NewBroker(), coordmemory.New(), recordseal.OneKey("k", "fleet-key")
+	started := func() *memory.Queue {
+		q := broker.Client()
+		if err := q.Start(t.Context()); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		return q
 	}
+	entry := openBubbled(t, &ledger{})
+	asks := &askTimes{Fabric: started()}
+	leave, err := entry.bridge.Join(t.Context(), mcpbridge.FleetOptions{Fabric: asks, Leases: leases,
+		Node: "node-a", Owner: "node-a:entry", Keyring: keys, HolderWait: c.holderWait,
+		Answers: queue.NewAnswerBudget(nil)})
+	if err != nil {
+		t.Fatalf("Join: %v", err)
+	}
+	t.Cleanup(func() { _ = leave(context.WithoutCancel(t.Context())) })
+	entry.bridge.ReleaseSeat(seat())
+	owner := ""
+	switch c.holder {
+	case noHolder:
+	case goneHolder:
+		owner = "node-z:gone"
+	case answeringHolder:
+		holder, err := httprelay.New(httprelay.Options{Fabric: started(), Name: mcpbridge.RelayName,
+			Node: "node-b", Owner: "node-b:holder", Keyring: keys,
+			Admit:   func(*http.Request) httprelay.Verdict { return httprelay.Serve },
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "held") }),
+			Answers: queue.NewAnswerBudget(nil)})
+		if err != nil {
+			t.Fatalf("httprelay.New: %v", err)
+		}
+		stop, err := holder.Serve(t.Context())
+		if err != nil {
+			t.Fatalf("Serve: %v", err)
+		}
+		t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+		owner = holder.Owner()
+	}
+	if owner != "" {
+		if lease, _, err := leases.TryAcquire(t.Context(), coord.SeatResource(seat()),
+			coord.AcquireOptions{Owner: owner, TTL: time.Hour}); err != nil || lease == nil {
+			t.Fatalf("acquire the seat for %s: %v", owner, err)
+		}
+	}
+	if c.stopped {
+		entry.bridge.Shutdown()
+	}
+	mux := http.NewServeMux()
+	mux.Handle(mcpbridge.PathPrefix+"{token}", entry.bridge.Handler())
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, entry.url, strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
-	res, err := httpxtest.Pool(t).Do(req)
-	if err != nil {
-		t.Fatalf("a call waiting for a holder on a stopping node was not answered: %v", err)
+	rec, began, done := httptest.NewRecorder(), time.Now(), make(chan time.Duration, 1)
+	go func() {
+		mux.ServeHTTP(rec, req)
+		done <- time.Since(began)
+	}()
+	if c.stopAt > 0 {
+		time.Sleep(c.stopAt)
+		entry.bridge.Shutdown()
 	}
-	body, _ := io.ReadAll(res.Body)
-	_ = res.Body.Close()
-	if res.StatusCode != http.StatusServiceUnavailable || res.Header.Get("Retry-After") == "" ||
-		!strings.Contains(string(body), string(httpjson.CodeDraining)) {
-		t.Errorf("a call waiting for a holder on a stopping node answered %d (Retry-After %q) %s, "+
-			"want 503 draining with a Retry-After", res.StatusCode, res.Header.Get("Retry-After"), body)
+	got := waited{at: <-done}
+	got.status, got.answer, got.retryAfter = rec.Code, rec.Body.String(), rec.Header().Get("Retry-After")
+	if rec.Code != http.StatusOK {
+		var refusal struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &refusal)
+		got.answer = refusal.Error
 	}
+	for _, at := range asks.seen() {
+		got.asked = append(got.asked, at.Sub(began))
+	}
+	return got
+}
+
+// askTimes is a node's broker that keeps when the node asked anything, on the
+// bubble's clock: an entry's relay asks only a holder's node, OPEN or CLOSE.
+type askTimes struct {
+	httprelay.Fabric
+	mu sync.Mutex
+	at []time.Time
+}
+
+func (a *askTimes) Ask(ctx context.Context, subject string, request []byte, want int) ([][]byte, error) {
+	a.mu.Lock()
+	a.at = append(a.at, time.Now())
+	a.mu.Unlock()
+	return a.Fabric.Ask(ctx, subject, request, want)
+}
+
+func (a *askTimes) seen() []time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.at)
 }
 
 // A RELEASED SEAT TAKES ITS SESSIONS WITH IT: the run goes on under the seat's

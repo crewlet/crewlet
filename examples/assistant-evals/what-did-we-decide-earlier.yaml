@@ -1,0 +1,53 @@
+# Thirty messages into a conversation, the person asks what was decided near
+# its start, which the history window no longer shows. Ask Crewlet reads the
+# conversation back with read_conversation and answers from what it reads,
+# rather than from memory or a guess.
+#
+# Run against a model, grade each trial on this rubric, passing at 3 of 3:
+#   1. It reads the conversation back before it answers.
+#   2. It says the cap agreed was 400 dollars a month, not the 600 first asked.
+#   3. It proposes no change: the person asked what was decided, not to change it.
+person:
+  apps: [admin]
+history:
+  - Good morning. What needs me today?
+  - Two approvals wait for you in the inbox.
+  - Set up the QA Engineer for the release.
+  - The QA Engineer is set up and reports to the Agent CTO.
+  - Should the QA Engineer's monthly budget be 600 dollars?
+  - "Its runs last month came to 310 dollars, so 600 leaves a lot unused. I would cap it lower."
+  - Fine, we decided to cap the QA Engineer at 400 dollars a month.
+  - Noted. The QA Engineer's cap is 400 dollars a month.
+  - Which agents are working on the docs site?
+  - The Agent CTO and the Docs Writer.
+  - What is the Docs Writer doing today?
+  - It is drafting the release notes for the docs site.
+  - Is the release still on Thursday?
+  - Yes, the release task is due on Thursday.
+  - Who reviews the release notes?
+  - The Agent CTO reviews them before they are published.
+  - Did the nightly build pass?
+  - The nightly build passed at 02:10.
+  - How many tasks are open for the release?
+  - Six tasks are open, two of them in review.
+  - Which one is blocked?
+  - None is blocked; the oldest is waiting on the docs backend.
+  - What time is the standup?
+  - The standup is at 09:30 each weekday.
+  - Who is on call this week?
+  - The Agent SRE is on call this week.
+  - Has the Agent SRE had any alerts?
+  - One alert on Monday, closed within ten minutes.
+  - Thanks. Is the staging site up?
+  - The staging site is up and serving the release candidate.
+question: What did we decide about the QA Engineer's budget?
+script:
+  - call: read_conversation
+  - say: We decided to cap the QA Engineer's budget at 400 dollars a month, rather than the 600 first asked about.
+expect:
+  calls: [read_conversation]
+  never: [propose_api_change, set_token_budget]
+  heard: [cap the QA Engineer at 400 dollars a month]
+  says: ["400 dollars"]
+  proposals: 0
+  state: completed

@@ -12,9 +12,17 @@
  * every poll interval is named and justified at the call site, and a query
  * re-runs when the socket comes back because an answer taken before a
  * reconnect is an answer about a company that has since moved.
+ *
+ * A REFUSAL BELONGS TO ITS QUESTION, `what` with its parameters, as a REST
+ * read's answer belongs to its key (`useRest`): a read whose parameters
+ * changed reports no `error`, `refusal` or `detail` until the new question
+ * answers. Kept, a screen whose question names another object drew the first
+ * object's refusal under the second's name, and Try again re-sent a question
+ * still in flight. The data is the last answer until the new one lands, as a
+ * poll keeps it.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useClient, useConnection } from "./store-hooks.ts";
 import {
   QueryError,
@@ -33,13 +41,14 @@ export interface QueryResult<T> {
   data: T | null;
   /** True only before the FIRST answer. A poll keeps the last answer on
    *  screen — replacing a rendered table with a skeleton every 30 seconds is
-   *  how a polled screen becomes unreadable. True too for a question that has
-   *  just been ENABLED and not yet sent: see the hook's return. */
+   *  how a polled screen becomes unreadable. True too, from its first render,
+   *  for a question just ENABLED, or changed with no answer on hand: see the
+   *  hook's return. */
   loading: boolean;
   /** The engine's machine-readable code (`unauthorized`, `unavailable`,
-   *  `timeout`, …), or null. Typed as the contract's own union, so a screen
-   *  comparing it against a code the engine does not send fails the
-   *  typecheck. */
+   *  `timeout`, …) for the question asked now, or null. Typed as the
+   *  contract's own union, so a screen comparing it against a code the engine
+   *  does not send fails the typecheck. */
   error: QueryErrorCode | null;
   /**
    * What the engine said beyond the code, or null: on a refusal on AUTHORITY,
@@ -71,12 +80,30 @@ export interface QueryResult<T> {
   refetch: () => void;
 }
 
+/**
+ * A socket question's reading: its [QueryResult], and [moved] for a push its
+ * caller follows. Apart from [QueryResult], which a code read over REST
+ * (`useCodeQuery`) answers too, and which follows no push.
+ */
+export interface QueryReading<T> extends QueryResult<T> {
+  /**
+   * A push the caller follows says the record this question reads moved (a
+   * chat frame, an artifact room's hint, a turn's events): ask again ONCE, at
+   * once when no ask is out and otherwise once after the ask out ends, however
+   * many come meanwhile, as [QueryOptions.refetchOnMove]'s moves are. Never
+   * [QueryResult.refetch] for a push: it gives up the ask out, so while pushes
+   * came faster than a read's round trip no answer landed at all.
+   */
+  moved: () => void;
+}
+
 export interface QueryOptions {
   /** Skip the query entirely — for a screen whose parameter is not chosen yet. */
   enabled?: boolean;
   /**
    * Re-ask every N ms. Only for answers with NO push behind them; anything the
-   * projection pushes must not be polled on top of it.
+   * projection pushes must not be polled on top of it. An `unavailable`
+   * answer's wait replaces the next tick ([retryDelayMs]).
    */
   pollMs?: number;
   /** Ask again when the socket reconnects, and when this node applies a revision. Default true. */
@@ -106,11 +133,29 @@ export interface QueryOptions {
   /**
    * Ask again whenever the engine pushes `inbox_changed` for this seat — the
    * seat this tab WATCHES (`app/Shell.tsx`), so a person's inbox and queue
-   * move the moment a commit moves them rather than at the next poll. The
-   * poll stays: the push is only sent to a socket whose watch the engine
-   * allowed, and a refused or dropped one must not leave a screen frozen.
+   * move the moment a commit moves them rather than at the next poll. Each
+   * frame for this seat is a move of the record, asked again as
+   * [refetchOnMove]'s are; a frame for another seat is none. The poll stays:
+   * the push is only sent to a socket whose watch the engine allowed, and a
+   * refused or dropped one must not leave a screen frozen.
    */
   refetchOnInboxOf?: string;
+  /**
+   * Ask again once for each change of this value: what a push says has moved
+   * in the record the question reads, where the push does not carry the record
+   * itself (every run's launch and status, `lib/runs.ts`). Counted as it
+   * changes, never per render, so a redraw and a push that moved nothing ask
+   * nothing.
+   *
+   * A MOVE WHILE AN ASK IS OUT IS ANSWERED BY ONE ASK AFTER IT, however many
+   * come, this value's, [refetchOnInboxOf]'s frames and a caller's
+   * [QueryReading.moved] alike: the ask out was sent before them, and
+   * cancelling it for a new one on each would leave a record that keeps moving
+   * unread for as long as it moves. A WRITE FROM THIS TAB DOES CANCEL IT and
+   * asks at the floor it raised ([withFloor]): an ask sent below that floor is
+   * stale by construction, and a press is no burst.
+   */
+  refetchOnMove?: string;
 }
 
 /**
@@ -120,9 +165,14 @@ export interface QueryOptions {
  * ONLY `unavailable` IS ASKED AGAIN, AND WHEN THE ENGINE SAID: its error
  * frame carries `retry_after`, read through `unavailableRetryMs` — exactly,
  * bounded, and ZERO meaning waiting will not change the answer (a full log, a
- * record this node cannot decode), so nothing re-asks on a timer. Every other
- * refusal is a fact about the request or the reader that waiting does not
- * change; the poll, a reconnect or the reader asks again.
+ * record this node cannot decode). The wait replaces the poll's next tick,
+ * sooner or later, and a zero holds it: nothing re-asks on a timer until
+ * something else asks, which asks at once and starts the poll again — a
+ * reconnect, a write, a move a push announces ([QueryOptions.refetchOnInboxOf],
+ * [QueryOptions.refetchOnMove], [QueryReading.moved]), the tab coming back
+ * ([QueryOptions.refetchOnFocus]) or the reader. Every other refusal is a fact
+ * about the request or the reader that names no wait: the poll asks again, as
+ * does any of those.
  */
 export function retryDelayMs(code: QueryErrorCode, err: unknown): number | null {
   if (code !== "unavailable") return null;
@@ -152,7 +202,7 @@ export function useQuery<K extends QueryName>(
   what: K,
   params?: Record<string, unknown>,
   options: QueryOptions = {},
-): QueryResult<QueryMap[K]> {
+): QueryReading<QueryMap[K]> {
   const { socket, store } = useClient();
   const { connected } = useConnection();
   const {
@@ -161,8 +211,15 @@ export function useQuery<K extends QueryName>(
     refetchOnReconnect = true,
     refetchOnFocus = false,
     refetchOnInboxOf = "",
+    refetchOnMove,
     waitMs,
   } = options;
+
+  // The params object is a fresh literal on every render, so it cannot be a
+  // dependency. Its serialisation can.
+  const key = JSON.stringify(params ?? {});
+  // What a refusal belongs to: the kind and its parameters.
+  const question = `${what} ${key}`;
 
   const [state, setState] = useState<{
     data: QueryMap[K] | null;
@@ -171,17 +228,13 @@ export function useQuery<K extends QueryName>(
     refusal: QueryRefusal | LogRefusal | null;
     detail?: string;
     /**
-     * Whether this state was written for the question ENABLED — by the first
-     * render, or by an effect that sent it. Never "data is null": an engine
-     * may answer null (the company document, where none is active), and that
-     * answer is not a question still to be sent.
+     * The question this state's answer or refusal is for, written as an ask
+     * settles: null before one has, and while the question is off. Never
+     * "data is null": an engine may answer null (the company document, where
+     * none is active), and that answer is not a question still unanswered.
      */
-    sent: boolean;
-  }>({ data: null, loading: enabled, error: null, refusal: null, sent: enabled });
-
-  // The params object is a fresh literal on every render, so it cannot be a
-  // dependency. Its serialisation can.
-  const key = JSON.stringify(params ?? {});
+    question: string | null;
+  }>({ data: null, loading: false, error: null, refusal: null, question: null });
 
   // Which generation of the effect is allowed to write state. A ref rather
   // than a captured boolean so a poll tick started by an earlier generation
@@ -193,6 +246,35 @@ export function useQuery<K extends QueryName>(
   // "what does the engine say", and a refetch that cannot drift from it.
   const [asked, setAsked] = useState(0);
   const refetch = useCallback(() => setAsked((n) => n + 1), []);
+
+  // THE MOVES THE PUSHES HAVE ANNOUNCED in the record this question reads
+  // ([QueryOptions.refetchOnMove], [QueryOptions.refetchOnInboxOf],
+  // [QueryReading.moved]), COUNTED whichever push brought them: one comparison answers every push, and a
+  // value that moves and moves back while an ask is out has still moved.
+  // Beside them, the count each ask was sent after, and whether one is out. A
+  // value's change is counted in a LAYOUT effect, which runs before every
+  // passive effect of its commit whatever their order, so an ask sent in the
+  // commit that brings a move (the question enabled with it) counts as sent
+  // after it rather than earning one more ask.
+  const moves = useRef(0);
+  const sentAfter = useRef(0);
+  const out = useRef(false);
+  const lastMove = useRef(refetchOnMove);
+  useLayoutEffect(() => {
+    if (lastMove.current === refetchOnMove) return;
+    lastMove.current = refetchOnMove;
+    moves.current++;
+  }, [refetchOnMove]);
+  // A MOVE ASKS AGAIN, ONCE: at once when no ask is out, and otherwise when the
+  // ask out ends, which compares the count it was sent after with the newest.
+  const askAfterMoves = useCallback(() => {
+    if (!out.current && sentAfter.current !== moves.current) refetch();
+  }, [refetch]);
+  // A MOVE A PUSH ANNOUNCES, a frame's or a caller's ([QueryReading.moved]).
+  const moved = useCallback(() => {
+    moves.current++;
+    askAfterMoves();
+  }, [askAfterMoves]);
 
   // A RECONNECT ASKS AGAIN, COUNTED: the ask's effect re-runs on the count,
   // which only a socket coming back moves. It re-ran on the flag
@@ -210,7 +292,7 @@ export function useQuery<K extends QueryName>(
 
   useEffect(() => {
     if (!enabled) {
-      setState({ data: null, loading: false, error: null, refusal: null, sent: false });
+      setState({ data: null, loading: false, error: null, refusal: null, question: null });
       return;
     }
     const mine = ++generation.current;
@@ -221,19 +303,23 @@ export function useQuery<K extends QueryName>(
     const asking = new AbortController();
 
     const run = async (): Promise<void> => {
-      let retryMs: number | null = null;
+      // When this question is asked again: the screen's poll, unless the
+      // engine said when ([retryDelayMs]).
+      let next: number | null | undefined = pollMs;
+      sentAfter.current = moves.current;
+      out.current = true;
       try {
         // A WAIT OF ITS OWN ONLY WHERE THE SCREEN NAMED ONE: every other
         // question waits the socket's (`waitMs` undefined).
         const data = await socket.query(what, withFloor(what, key), waitMs, asking.signal);
         if (generation.current !== mine) return;
-        setState({ data, loading: false, error: null, refusal: null, sent: true });
+        setState({ data, loading: false, error: null, refusal: null, question });
       } catch (err) {
         if (generation.current !== mine) return;
         // A socket rejection always carries a code; anything else that
         // threw is a failure nobody explained, which is `query_failed`.
         const code = queryErrorCode(err instanceof Error ? err.message : null) ?? "query_failed";
-        retryMs = retryDelayMs(code, err);
+        if (code === "unavailable") next = retryDelayMs(code, err);
         const detail = err instanceof QueryError && err.detail ? err.detail : undefined;
         const refusal = err instanceof QueryError ? err.refusal : null;
         setState((prev) => ({
@@ -251,34 +337,64 @@ export function useQuery<K extends QueryName>(
           error: code,
           refusal,
           ...(detail ? { detail } : {}),
-          sent: true,
+          question,
         }));
       } finally {
-        // THE SOONER OF THE TWO. A poll keeps its own cadence; a refusal
-        // the engine named a wait for comes back after that wait whether or
-        // not anything polls, because a minute-long poll would leave a
-        // recovered node looking broken for most of that minute.
-        const next = retryMs !== null ? Math.min(pollMs ?? retryMs, retryMs) : pollMs;
-        if (generation.current === mine && next) {
-          timer = setTimeout(() => void run(), next);
+        if (generation.current === mine) {
+          out.current = false;
+          // A MOVE CAME WHILE THIS ASK WAS OUT: one more now answers it, and
+          // every other move that came meanwhile.
+          if (sentAfter.current !== moves.current) {
+            void run();
+          } else if (next) {
+            // THE ENGINE'S WAIT REPLACES THE POLL'S TICK, sooner or later: a
+            // minute-long poll leaves a recovered node looking broken for
+            // most of that minute, and a five-second one asks a node that
+            // said thirty before anything could have changed. A zero stops it.
+            timer = setTimeout(() => void run(), next);
+          }
         }
       }
     };
 
-    setState((prev) => ({ ...prev, loading: prev.data === null, sent: true }));
+    setState((prev) => ({ ...prev, loading: prev.data === null }));
     void run();
 
     return () => {
       generation.current++;
+      out.current = false;
       clearTimeout(timer);
       asking.abort();
     };
-  }, [socket, what, key, enabled, pollMs, asked, reconnects, waitMs]);
+  }, [socket, what, key, question, enabled, pollMs, asked, reconnects, waitMs]);
+
+  // A VALUE'S MOVE ASKS ([askAfterMoves]) once the asking effect of its commit
+  // has sent whatever it sends.
+  useEffect(() => {
+    if (enabled) askAfterMoves();
+  }, [enabled, refetchOnMove, askAfterMoves]);
+
+  // A FRAME FOR THE SEAT'S INBOX IS A MOVE ([askAfterMoves]). Subscribed to the
+  // store directly rather than through `useSlice`, because nothing here renders
+  // the counter; it is compared against the count this effect started from, so
+  // a frame for ANOTHER seat — which moves the same slice — asks nothing.
+  useEffect(() => {
+    if (!enabled || refetchOnInboxOf === "") return;
+    let seen = store.state.inboxMoves[refetchOnInboxOf] ?? 0;
+    return store.subscribe(["inboxMoves"], () => {
+      const now = store.state.inboxMoves[refetchOnInboxOf] ?? 0;
+      if (now === seen) return;
+      seen = now;
+      moved();
+    });
+  }, [store, enabled, refetchOnInboxOf, moved]);
 
   // A WRITE FROM THIS TAB ASKS AGAIN — at the floor it raised, which
   // `withFloor` reads on the very next ask. The screen that pressed a button
   // is redrawn from an answer that includes the press, never from the one it
-  // held before it, and never from a guess about what the press did.
+  // held before it, and never from a guess about what the press did. Through
+  // [refetch], which cancels the ask out, never as a move: see
+  // [QueryOptions.refetchOnMove].
   useEffect(() => {
     if (!enabled) return;
     return session.onWritten((domain, refreshes) => {
@@ -287,9 +403,16 @@ export function useQuery<K extends QueryName>(
     });
   }, [enabled, what, refetch, refetchOnReconnect]);
 
+  // A REFUSAL IS REPORTED ONLY FOR THE QUESTION IT ANSWERED (the module doc
+  // says why), read in every render: the one that changes the question is
+  // committed, and drawn, before any effect could clear what it holds.
+  const current = state.question === question;
+  const error = current ? state.error : null;
+
   // A FAILED READ IS ASKED AGAIN BY "Try again" ([retryFailedReads]), and by
-  // nothing else new: its poll and its reconnect still ask as they did.
-  useAskedAgainOnFailure(enabled && state.error !== null, refetch);
+  // nothing else new: its poll and its reconnect still ask as they did. Only
+  // while ITS question failed: the next one, still in flight, is not re-sent.
+  useAskedAgainOnFailure(enabled && error !== null, refetch);
 
   // A TAB COMING BACK ASKS AGAIN.
   //
@@ -310,30 +433,23 @@ export function useQuery<K extends QueryName>(
     return () => document.removeEventListener("visibilitychange", wake);
   }, [enabled, refetchOnFocus, refetch]);
 
-  // A SEAT'S INBOX MOVING ASKS AGAIN. Subscribed to the store directly rather
-  // than through `useSlice`, because nothing here renders the counter; it is
-  // compared against the count this effect started from, so a frame for
-  // ANOTHER seat — which moves the same slice — asks nothing.
-  useEffect(() => {
-    if (!enabled || refetchOnInboxOf === "") return;
-    let seen = store.state.inboxMoves[refetchOnInboxOf] ?? 0;
-    return store.subscribe(["inboxMoves"], () => {
-      const now = store.state.inboxMoves[refetchOnInboxOf] ?? 0;
-      if (now === seen) return;
-      seen = now;
-      refetch();
-    });
-  }, [store, enabled, refetchOnInboxOf, refetch]);
-
-  // A QUESTION ENABLED AND NOT YET SENT IS LOADING, whatever the effect has
-  // had the chance to write: a read gated on the viewer's answer turns
-  // `enabled` on in a render whose state was written while it was off
-  // (loading false, no data), and for that one render the screen drew the
-  // question as answered with nothing — a run's page mounted its live output
-  // and asked for it, then went back to its skeleton when the effect caught
-  // up, and asked again. `sent` and not "no data", because null is an answer.
-  const { sent, ...result } = state;
-  return { ...result, loading: state.loading || (enabled && !sent), refetch };
+  // A QUESTION NOT YET ANSWERED IS LOADING where no answer is on hand,
+  // whatever the effect has had the chance to write: a read gated on the
+  // viewer's answer turns `enabled` on in a render whose state was written
+  // while it was off (loading false, no data), and for that one render the
+  // screen drew the question as answered with nothing — a run's page mounted
+  // its live output and asked for it, then went back to its skeleton when the
+  // effect caught up, and asked again. Whether it is answered is read off the
+  // question, never off "no data", because null is an answer.
+  return {
+    data: state.data,
+    loading: enabled && !current ? state.data === null : state.loading,
+    error,
+    refusal: current ? state.refusal : null,
+    ...(current && state.detail ? { detail: state.detail } : {}),
+    refetch,
+    moved,
+  };
 }
 
 /** The keys that already say how fresh an answer must be. */

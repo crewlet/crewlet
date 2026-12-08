@@ -483,6 +483,26 @@ func TestACallerWithNoRelationIsToldTheArtifactDoesNotExist(t *testing.T) {
 	}
 }
 
+// EVERY SPELLING THE ENGINE PRINTS AN ARTIFACT IN NAMES IT to a tool: its id,
+// its label, the link an answer's `url` carries (ADR-0200) and the dashboard
+// address a person copies from their tab. Mutation: drop the link from
+// artifactRef, and the `url` an earlier answer gave is refused.
+func TestAnArtifactIsNamedByEverySpellingTheEnginePrints(t *testing.T) {
+	t.Parallel()
+	r := newArtifactRig(t, artifactChart{}, requesters{}, nil)
+	turn := turnFor(t, "agent-cto")
+	h := r.f.seed("agent-cto", iam.ActorAgent, cto, nil, [2]string{"index.html", "x"})
+	for _, ref := range []string{h.ID.String(), string(h.ID.Label()),
+		h.ID.Link("https://crewlet.example.com"),
+		h.ID.Link("https://crewlet.example.com") + "?panel=details",
+		"https://crewlet.example.com/dashboard#/artifacts/" + h.ID.String() + "/standalone"} {
+		got := r.call(t, turn, builtin.GetArtifactTool, map[string]any{"artifact": ref})
+		if got.Failed {
+			t.Errorf("%s was refused: %s", ref, got.Output)
+		}
+	}
+}
+
 // AN AGENT'S NEW ARTIFACT IS ITS OWN, and the person who asked for it is its
 // editor: the agent hands a teammate a review table with no second gesture.
 func TestAnAgentsNewArtifactIsSharedWithThePersonWhoAsked(t *testing.T) {
@@ -508,8 +528,8 @@ func TestAnAgentsNewArtifactIsSharedWithThePersonWhoAsked(t *testing.T) {
 		t.Errorf("files = %+v, want the content as index.html inline", c.Files)
 	}
 	out := decode(t, got)
-	if !strings.HasPrefix(out["url"].(string), "https://crewlet.example.com/dashboard#/artifacts/") {
-		t.Errorf("the answer carries no dashboard url: %v", out["url"])
+	if !strings.HasPrefix(out["url"].(string), "https://crewlet.example.com/artifact/") {
+		t.Errorf("the answer carries no link on the company's address: %v", out["url"])
 	}
 	// WITH NOBODY ASKING, nobody is shared.
 	r.call(t, turnFor(t, "agent-cto"), builtin.CreateArtifactTool, map[string]any{

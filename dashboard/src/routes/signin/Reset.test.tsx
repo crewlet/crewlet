@@ -15,6 +15,7 @@ import { Router } from "~/app/router.tsx";
 import { RESET_SECRET_HEADER } from "~/contract/identity.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, needSession, Store, sessionRestored } from "~/protocol/index.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -32,7 +33,8 @@ interface Sent {
   body: unknown;
 }
 
-type Answer = { status: number; body: unknown };
+/** One route's answer; `gateway` for one something in front of the engine wrote, without its mark. */
+type Answer = { status: number; body: unknown; gateway?: boolean };
 
 /**
  * A message that OPENS a card's description: the card's own title and
@@ -57,11 +59,13 @@ function engine(routes: Record<string, Answer>): Sent[] {
         body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       });
       const answer = routes[`${method} ${url.pathname}`];
-      if (!answer) return new Response(JSON.stringify({ error: "no_route" }), { status: 404 });
-      return new Response(JSON.stringify(answer.body), {
-        status: answer.status,
-        headers: { "Content-Type": "application/json" },
-      });
+      if (!answer) return engineJson({ error: "no_route" }, 404);
+      return answer.gateway
+        ? new Response(JSON.stringify(answer.body), {
+            status: answer.status,
+            headers: { "Content-Type": "application/json" },
+          })
+        : engineJson(answer.body, answer.status);
     }),
   );
   return sent;
@@ -165,6 +169,22 @@ describe("opening the link", () => {
       ),
     ).toBeDefined();
     expect(screen.queryByLabelText("New password")).toBeNull();
+  });
+
+  // SPENT ON THE ENGINE'S WORD ALONE ([RestError.unanswered]): a 410 something
+  // in front of it wrote says nothing of the link, and its sentence is not the
+  // engine's. Mutation: read the status alone, as the screen did, and the
+  // gateway's 410 says the link is spent, in the gateway's words.
+  test("a 410 something in front of the engine wrote is no spent link", async () => {
+    engine({ [`GET ${PATH}`]: { ...SPENT, gateway: true } });
+    await mount();
+    expect(
+      await screen.findByText(opening("Something in front of the engine answered 410.")),
+    ).toBeDefined();
+    expect(screen.queryByText(/no longer valid/)).toBeNull();
+    // NOTHING WAS DECIDED ABOUT THE LINK, so it may be read again.
+    expect(screen.getByText("Your password link could not be read")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
   });
 });
 

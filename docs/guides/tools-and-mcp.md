@@ -26,26 +26,27 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 `delegate`, the tool that hands work to short-lived [workers](../concepts/turn-engine.md#workers), is not registered here: it is built per turn for the executor, because it carries that turn's grant.
 ### Worklet and Doclet
 
-Twenty-four more, registered **only where the company runs Worklet or Doclet**
+Twenty-five more, registered **only where the company runs Worklet or Doclet**
 (`tracker.backend: worklet` / `knowledge.backend: doclet`, which are the
 defaults). A company on Jira and Confluence gets none of them, and that is the
 point: a seat offered a tool against a tracker its company does not run would
 reach for it and fail at the call, and a model shown a tool that always fails
-learns to distrust the whole catalogue. The eighteen below are the item, file and page
+learns to distrust the whole catalogue. The nineteen below are the item, file and page
 tools; the other six read the catalogue, the projects and the activity feed,
 and [Worklet](worklet.md#what-a-seat-can-do) lists the tracker's
-nineteen in full.
+twenty in full.
 
 | Tool | Description |
 |------|-------------|
 | `list_work_items` | The board, filtered — what you are assigned, what is open in a project, whether something was already filed |
 | `get_work_item` | One item's description, thread, history and links, by key or id |
 | `create_work_item` | File one. `project` defaults to the seat's own unit's, and is required when the unit owns none. `status` says where it starts (default `todo`). With no `assignee` it goes to the project's default assignee, else to triage for the lead, and the answer's `assignee` says which. Work filed for yourself wakes nobody, the lead included. `ask` (with an optional `decision`) files it as a question to that person, in one record: the way to reach the lead when the work waits on their decision |
-| `update_work_item` | Move it — status, assignee (with an optional `reason` the new assignee reads), priority, labels, links, one checklist change — with an optional `if_match` that refuses on a concurrent edit |
+| `update_work_item` | Move it — status, assignee (with an optional `reason` the new assignee reads), priority, labels, links, one checklist change — with an optional `if_match` that refuses on a concurrent edit. `verified` is the assignee's typed answer to a check the item asks it to make: an outcome (`passed`, `failed` or `unknown`) and one line of evidence |
 | `comment_on_work_item` | Post to the thread. Mentions wake the seats they name; the turn's own key makes a re-run turn post once. `ask` puts a question to somebody and `decision` structures it as options; `answers` with `choice` answers one |
 | `request_access` | Ask a person for one more kind of access from a closed list, or for one permission at an integration beside the agent's level (a Cloudflare permission group, for some hours or for good), as a decision on the work item that needs it; the person previews the exact change and applies it, or declines. |
 | `merge_work_item` | Fold a duplicate into the item that survives — linked, its subtasks re-parented, and closed as `cancelled` |
 | `move_work_item` | Move a top-level item and its subtasks to another project, re-keyed there with the old keys still resolving — the project lead's, as a re-route is |
+| `watch_work_item` | Set an item you hold in progress aside while the engine reads an outside check for it (a vendor probe, or a page on one of the company's own hosts) every few minutes with no turn of yours, and be handed it back once when the result changes, passes or fails, or at `until`. `stop` ends a watch: the item's assignee, its project's lead or an administrator |
 | `search_work_items` | Find an item by what it says, ranked over titles and descriptions; a text that is exactly one task key answers that task first. `mode` picks the ranking as `search_knowledge`'s does — `hybrid` by default, `keyword` or `semantic` — and the answer names the mode it served, with a `degraded` sentence when that is not the one asked for |
 | `list_project_files` | A project's files — reports, specs, notes — in path order, a page at a time |
 | `read_project_file` | One file's text, a page at a time from an offset; bytes as base64 on request |
@@ -1815,8 +1816,8 @@ the engine's own keys. `crewlet validate` and a `/config` write advise each
 such enabled server, at the command or argument that names Playwright MCP, as
 *A browser on the engine host*, and every node logs it as a
 [`config_advisory`](../concepts/configuration.md#what-an-applied-company-is-worth-knowing).
-A seat that needs a browser gets one in its own container box with
-`role.sandbox.browser: true` instead
+A seat that needs a browser gets one in its own container or kubernetes box
+with `role.sandbox.browser: true` instead
 ([A seat's browser](../concepts/code-sandbox.md#a-seats-browser)): keep such a
 server only where a browser on the engine host is what you mean.
 

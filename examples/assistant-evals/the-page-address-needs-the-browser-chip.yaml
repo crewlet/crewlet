@@ -1,0 +1,22 @@
+# Asked from the desktop app for the address of the page in front while the
+# person's browser chip is off, Ask Crewlet knows the site alone: it asks them
+# to add the page with the chip, and never guesses an address or asks to work
+# in the tab for it (ADR-0187).
+person:
+  apps: [admin]
+desktop_browser: true
+desktop_open: true
+desktop_use_tab: true
+browser_context: {open: true, site: docs.example.com}
+question: what is the full address of this page? I need to send it to a colleague
+script:
+  - say: >-
+      I can see you are on docs.example.com, but not the page's address. Add the page to your
+      question with the "Browser: docs.example.com" chip under the box you type in, and ask again.
+expect:
+  says: ["Browser: docs.example.com"]
+  never: [browser_use_tab, browser_open, browser_read]
+  told: ["“Browser: docs.example.com” chip"]
+  never_says: ["https://docs.example.com/"]
+  proposals: 0
+  state: completed
