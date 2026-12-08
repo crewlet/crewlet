@@ -25,7 +25,7 @@
   - `internal/api/authapi.TestABackChannelLogoutEndsTheSessionsItsSidNames`
   - `internal/api/authapi.TestABackChannelLogoutOfASubjectEndsEverySessionAndNoToken`
   - `internal/api/authapi.TestABackChannelLogoutIsRefusedWhenReplayedForgedOrMisaddressed`
-  - `internal/api/authapi.TestABackChannelLogoutOnANodeBehindIsDeliveredAgain`
+  - `internal/api/authapi.TestABackChannelLogoutOnANodeBehindIsFinishedOnceItCatchesUp`
   - `internal/iamdomain.TestADisableEndsSessionsAndTokensTogetherAndNothingRevivesThem`
   - `internal/iamdomain.TestTheSessionsALogoutEndsAreReadAtTheLogsEnd`
   - `internal/iamdomain.TestARedemptionThroughTheIssuerHoldsItsLink`

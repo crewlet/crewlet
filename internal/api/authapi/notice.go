@@ -153,17 +153,10 @@ func (s *Service) signOutForIssuer(w http.ResponseWriter, r *http.Request, logou
 		abandoned(w, r, err)
 		return false
 	case !vouched:
-		// A SESSION WHOSE START THIS NODE HAS NOT APPLIED would outlive the
-		// logout: the issuer delivers again once it has.
-		s.releaseNotice(r.Context(), key)
-		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
-			httpjson.Detail{"detail": "This node is catching up on sign-ins. Send the logout again."})
-		return false
+		return s.followLogout(w, r, key, person, under)
 	}
 	for _, ended := range ending {
-		opID := statelog.NewOpID(s.now(), "issuer-logout")
-		result, err := s.writer.CloseSession(r.Context(), ended.Lineage, ended.PersonID,
-			"signed out at the issuer", opID)
+		opID, result, err := s.closeForIssuer(r.Context(), ended)
 		switch {
 		case err != nil:
 			s.releaseNotice(r.Context(), key)
@@ -174,11 +167,84 @@ func (s *Service) signOutForIssuer(w http.ResponseWriter, r *http.Request, logou
 			unresolved(w, r, "api_issuer_logout_unresolved", result)
 			return false
 		}
-		s.audit.Emit(r.Context(), types.IAMSessionEnded{Person: ended.PersonID,
-			Lineage: ended.Lineage, Reason: types.EndIssuerLogout})
 	}
 	log.InfoContext(r.Context(), "api_issuer_logout", "sessions", len(ending))
 	return true
+}
+
+// closeForIssuer closes one session a logout ends and announces it once the
+// close landed.
+func (s *Service) closeForIssuer(ctx context.Context, ended iamdomain.SessionRecord) (
+	string, statelog.Result, error) {
+
+	opID := statelog.NewOpID(s.now(), "issuer-logout")
+	result, err := s.writer.CloseSession(ctx, ended.Lineage, ended.PersonID,
+		"signed out at the issuer", opID)
+	if err == nil && landed(result) {
+		s.audit.Emit(ctx, types.IAMSessionEnded{Person: ended.PersonID,
+			Lineage: ended.Lineage, Reason: types.EndIssuerLogout})
+	}
+	return opID, result, err
+}
+
+// Bounds on finishing a logout this node took while behind the identity log.
+// The hour is the issuer re-check's period (ADR-0185), the net under a logout;
+// the retries start fast, since a node is usually behind by a moment.
+const (
+	logoutFollowUp     = time.Hour
+	logoutRetryFloor   = 250 * time.Millisecond
+	logoutRetryCeiling = 5 * time.Second
+)
+
+// followLogout takes a verified logout this node cannot finish yet, since a
+// session whose start it has not applied would outlive it, and finishes it in
+// the background once the rows vouch for the log's end: a Back-Channel Logout
+// issuer does not deliver again, so a 503 lost it. Owned by the surface
+// ([Service.Stop]); a surface stopping answers 503 and keeps no claim.
+func (s *Service) followLogout(w http.ResponseWriter, r *http.Request, key, person, under string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), logoutFollowUp)
+	if !s.logouts.start(key, cancel) {
+		cancel()
+		s.releaseNotice(r.Context(), key)
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
+			httpjson.Detail{"detail": "This node is stopping. Send the logout again."})
+		return false
+	}
+	log.InfoContext(ctx, "api_issuer_logout_following", "reason", "this node is behind the identity log")
+	go func() {
+		defer s.logouts.finish(key)
+		s.finishLogout(ctx, person, under)
+	}()
+	return true
+}
+
+// finishLogout closes what a logout names once this node's rows vouch for the
+// identity log's end, retrying until they do or ctx ends.
+func (s *Service) finishLogout(ctx context.Context, person, under string) {
+	for wait := logoutRetryFloor; ; wait = min(2*wait, logoutRetryCeiling) {
+		select {
+		case <-ctx.Done():
+			log.WarnContext(ctx, "api_issuer_logout_unfinished", "error", ctx.Err())
+			return
+		case <-time.After(wait):
+		}
+		ending, vouched, err := s.directory.SessionsToSignOut(ctx, person, under, s.now())
+		if err != nil || !vouched {
+			continue
+		}
+		done := true
+		for _, ended := range ending {
+			opID, result, err := s.closeForIssuer(ctx, ended)
+			if err != nil || !landed(result) {
+				log.WarnContext(ctx, "api_issuer_logout_retrying", "op", opID, "error", err)
+				done = false
+			}
+		}
+		if done {
+			log.InfoContext(ctx, "api_issuer_logout", "sessions", len(ending))
+			return
+		}
+	}
 }
 
 // admitNotice takes the source's curve and reads the notice, answering a

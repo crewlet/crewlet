@@ -556,28 +556,39 @@ func TestABackChannelLogoutIsRefusedWhenReplayedForgedOrMisaddressed(t *testing.
 	})
 }
 
-// A NODE BEHIND THE IDENTITY LOG ENDS NOTHING IT CANNOT SEE: a session whose
-// start it has not applied would outlive the logout, so it answers 503 and
-// keeps no claim, and the issuer's next delivery, once it has caught up, ends
-// the session. Mutation: list the sessions without the vouch and the logout
-// answers 200 having ended nothing.
-func TestABackChannelLogoutOnANodeBehindIsDeliveredAgain(t *testing.T) {
+// A LOGOUT TAKEN BY A NODE BEHIND THE IDENTITY LOG IS NOT LOST: a session
+// whose start it has not applied would outlive the logout, and the issuer does
+// not deliver again, so the node answers 200, keeps the claim, and ends the
+// session once its rows catch up. Mutation: answer 503 on a node behind, or
+// list the sessions without the vouch, and the session is never closed.
+func TestABackChannelLogoutOnANodeBehindIsFinishedOnceItCatchesUp(t *testing.T) {
 	r := issuerNoticeRig(t, nil, nil)
 	lineages, sids := r.issuerSignIns(t, 1)
 	token := r.logoutFor(t, dana, sids[0], nil)
 	r.estate.mu.Lock()
 	r.estate.behind = true
 	r.estate.mu.Unlock()
-	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, token); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("answered %d (%s), want 503", rec.Code, rec.Body)
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, token); rec.Code != http.StatusOK {
+		t.Fatalf("answered %d (%s), want 200", rec.Code, rec.Body)
+	}
+	if got := r.closedLineages(); len(got) != 0 {
+		t.Fatalf("closed %v while behind, want nothing yet", got)
 	}
 	r.estate.mu.Lock()
 	r.estate.behind = false
 	r.estate.mu.Unlock()
-	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, token); rec.Code != http.StatusOK {
-		t.Fatalf("the next delivery answered %d (%s), want 200", rec.Code, rec.Body)
+	deadline := time.Now().Add(10 * time.Second)
+	for len(r.closedLineages()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
 	}
 	if got := r.closedLineages(); !slices.Equal(got, lineages) {
-		t.Errorf("closed %v, want %v", got, lineages)
+		t.Errorf("closed %v once caught up, want %v", got, lineages)
+	}
+	ended := r.sessionsEnded()
+	if len(ended) != 1 || ended[0].Lineage != lineages[0] || ended[0].Reason != types.EndIssuerLogout {
+		t.Errorf("announced %+v, want the session's ending by the issuer's logout", ended)
+	}
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, token); rec.Code != http.StatusBadRequest {
+		t.Errorf("a replay answered %d (%s), want 400: the claim was kept", rec.Code, rec.Body)
 	}
 }

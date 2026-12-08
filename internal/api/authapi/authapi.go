@@ -766,16 +766,23 @@ type Service struct {
 	// sign-in has answered — see [Service.rehashPassword] — and what
 	// [Service.Stop] ends.
 	rehashes rehashes
+
+	// logouts are the issuer's logouts this surface finishes once its rows
+	// catch up ([Service.followLogout]), by claim key: owned as rehashes are.
+	logouts rehashes
 }
 
 // Stop ends the work this surface runs after its answers: no password rewrite
-// starts from now on, and those in flight are waited for until ctx ends and
+// or logout follow-up starts from now on, and those in flight are waited for until ctx ends and
 // then cancelled — returning only once every one has.
 //
 // CALLED ONCE THE LISTENER HAS STOPPED, so no request can start another, and
 // before the engine the writes go to is torn down. Safe to call more than
 // once.
-func (s *Service) Stop(ctx context.Context) { s.rehashes.stop(ctx) }
+func (s *Service) Stop(ctx context.Context) {
+	s.rehashes.stop(ctx)
+	s.logouts.stop(ctx)
+}
 
 // New builds the surface, or refuses a missing dependency by name.
 //
