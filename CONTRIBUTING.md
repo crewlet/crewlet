@@ -384,14 +384,17 @@ CPU in `make test`'s half, and its wall time in `make test-solo`'s, which runs
 one package at a time; skipgate reads a package's CPU at its test binary, through
 go test's `-exec`, which it hands the `go test` it runs whenever `TEST_TIMINGS`
 is set. The file must exist (`internal/solo/partition` refuses one it cannot
-open), and an empty file is `go list`'s order. CI's weights are the shards'
-timings from the last passing run on `main`, merged by `go run
-./internal/solo/partition merge`. The Actions cache keeps them for CI, and each
-run also publishes them as its `test-weights` artifact, which a local run can
-download with `gh run download <run-id> -n test-weights`. Under each package's
+open), and an empty file is `go list`'s order. CI's weights are `main`'s
+measurement, the `test-weights` artifact each run's `measure the suite` job
+publishes: the measurement its plan dealt from, each package moved half the way
+to what this run's shards timed, red shards included (`go run
+./internal/solo/partition measure`). A local run can download it with `gh run
+download <run-id> -n test-weights`. Under each package's
 line the file names each of its top-level tests' share of the package's time
 (each moment divided among the tests running in it), which is where to look for
-what a slow package spends its time on; the gate's last lines say how
+what a slow package spends its time on, and its `-parallel`, `-solo` and
+`-dashboard` lines are each sharded suite's summed wall time and CPU-seconds;
+the gate's last lines say how
 much CPU the run used against the CPUs it had (telling a shard short of cores
 from one that waits) and list the run's slowest tests and subtests. None of the
 three variables changes which packages are in a half; left unset, `make test` is
