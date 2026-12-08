@@ -184,6 +184,18 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	boxserve.Answer(w, http.StatusOK, out)
 }
 
+// Backing is the backend's box the service answers for as id, so a test can
+// edit its files where they are, as a writer inside the box does.
+func (s *Service) Backing(id string) (sandbox.Sandbox, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.boxes[id]
+	if !ok {
+		return nil, false
+	}
+	return b.Sandbox, true
+}
+
 // lookup is the request's box, gone to every account but the one that made it.
 func (s *Service) lookup(w http.ResponseWriter, r *http.Request) (*boxserve.Box, bool) {
 	s.mu.Lock()

@@ -960,17 +960,17 @@ func (b *remoteBox) ReadFile(ctx context.Context, path string) (_ []byte, err er
 func (b *remoteBox) OpenWhole(ctx context.Context, path string) (_ io.ReadCloser, _ int64, err error) {
 	defer b.remote.boundTo(&err)
 	limit := readLimit(b.readCap)
-	r, size, err := b.open(ctx, path, url.Values{boxproto.ParamMax: {strconv.Itoa(limit)}}, int64(limit))
+	r, size, err := b.open(ctx, path, url.Values{boxproto.ParamMax: {strconv.Itoa(limit)}}, wholeSpan)
 	if err == nil && size > int64(limit) {
 		_ = r.Close()
 		return nil, 0, &FileTooLargeError{Path: path, Limit: limit, Size: size}
 	}
-	return r, size, err
+	return readBody(r, size, err)
 }
 
 func (b *remoteBox) OpenFile(ctx context.Context, path string) (_ io.ReadCloser, err error) {
 	defer b.remote.boundTo(&err)
-	r, _, err := b.open(ctx, path, url.Values{}, -1)
+	r, _, err := b.open(ctx, path, url.Values{}, wholeSpan)
 	if err != nil {
 		return nil, err
 	}
@@ -994,7 +994,8 @@ func (b *remoteBox) ReadTail(ctx context.Context, path string, n int) (_ FileTai
 func (b *remoteBox) OpenTail(ctx context.Context, path string, n int64) (_ io.ReadCloser, _ int64, err error) {
 	defer b.remote.boundTo(&err)
 	n = max(n, 0)
-	return b.open(ctx, path, url.Values{boxproto.ParamTail: {strconv.FormatInt(n, 10)}}, n)
+	return readBody(b.open(ctx, path, url.Values{boxproto.ParamTail: {strconv.FormatInt(n, 10)}},
+		func(size int64) (int64, int64) { from := max(size-n, 0); return from, size - from }))
 }
 
 func (b *remoteBox) OpenRange(ctx context.Context, path string, off, n int64) (_ io.ReadCloser, _ int64, err error) {
@@ -1005,7 +1006,21 @@ func (b *remoteBox) OpenRange(ctx context.Context, path string, off, n int64) (_
 	query := url.Values{
 		boxproto.ParamOffset: {strconv.FormatInt(off, 10)}, boxproto.ParamLength: {strconv.FormatInt(n, 10)},
 	}
-	return b.open(ctx, path, query, n)
+	return readBody(b.open(ctx, path, query, func(size int64) (int64, int64) {
+		from := min(off, size)
+		return from, min(n, size-from)
+	}))
+}
+
+// wholeSpan is the span of a read of a file's whole: its every byte at the open.
+func wholeSpan(size int64) (int64, int64) { return 0, size }
+
+// readBody is a read's answer as a box's open returns it: no body where it failed.
+func readBody(r *remoteRead, size int64, err error) (io.ReadCloser, int64, error) {
+	if err != nil {
+		return nil, 0, err
+	}
+	return r, size, nil
 }
 
 // inBox is path as the protocol names it, an absolute path in its home: a
@@ -1019,10 +1034,13 @@ func inBox(path string) string {
 	return path
 }
 
-// open reads path with query's mode, its body held to at most most bytes
-// (unbounded where negative) and the file's size from [boxproto.HeaderFileSize],
-// which an answer must carry.
-func (b *remoteBox) open(ctx context.Context, path string, query url.Values, most int64) (io.ReadCloser, int64, error) {
+// open reads path with query's mode, its body held to the span of the file
+// span names by the file's size at the open (where the range begins, and how
+// many bytes it holds), the file's size from [boxproto.HeaderFileSize]
+// and the open it read from [boxproto.HeaderFileIdentity], which an answer
+// must carry.
+func (b *remoteBox) open(ctx context.Context, path string, query url.Values,
+	span func(size int64) (from, n int64)) (*remoteRead, int64, error) {
 	query.Set(boxproto.ParamPath, inBox(path))
 	resp, err := b.remote.stream(ctx, nil, http.MethodGet, boxproto.RouteReadFile, b.id, query)
 	if err != nil {
@@ -1038,11 +1056,130 @@ func (b *remoteBox) open(ctx context.Context, path string, query url.Values, mos
 		return nil, 0, Because(WhyConfiguration, fmt.Errorf("sandbox: a remote box answered a read with no "+
 			"usable %s header, which the protocol requires", boxproto.HeaderFileSize))
 	}
-	body := boundReader{ReadCloser: resp.Body, remote: b.remote}
-	if most >= 0 {
-		return readCloser{io.LimitReader(body, most), body}, size, nil
+	id, ierr := ParseFileIdentity(resp.Header.Get(boxproto.HeaderFileIdentity))
+	if ierr != nil {
+		_ = resp.Body.Close()
+		return nil, 0, Because(WhyConfiguration, fmt.Errorf("sandbox: a remote box answered a read with no "+
+			"usable %s header, which the protocol requires: a box service older than this engine cannot say "+
+			"whether what it served was one version of the file; update it", boxproto.HeaderFileIdentity))
 	}
-	return body, size, nil
+	from, n := span(size)
+	raw := boundReader{ReadCloser: resp.Body, remote: b.remote}
+	return &remoteRead{
+		limited: io.LimitReader(raw, n), raw: raw, resp: resp, box: b, path: path, opened: id, from: from, most: n,
+	}, size, nil
+}
+
+// remoteRead is a remote box's read of a file: told what became of the file
+// ([ChangeOf]) as the service's trailer says of the read and a later read of
+// the same path says of the file since, and read again ([ReadAgain]) by a
+// ranged read of the path that names the same file. Its later reads live as
+// long as its own request, whose context they take: a body's methods carry
+// none.
+type remoteRead struct {
+	limited io.Reader
+	raw     io.ReadCloser
+	resp    *http.Response
+	box     *remoteBox
+	path    string
+	opened  FileIdentity
+	// from and most are the range the open read: where it began in the file
+	// and the most bytes the answer may carry. read is how many it has.
+	from, most, read int64
+	// ended is an answer read to its end; past is one that carried more
+	// than most.
+	ended, past bool
+}
+
+func (r *remoteRead) Read(p []byte) (int, error) {
+	n, err := r.limited.Read(p)
+	r.read += int64(n)
+	return n, err
+}
+
+func (r *remoteRead) Close() error { return r.raw.Close() }
+
+// Identity implements [IdentityOf].
+func (r *remoteRead) Identity() FileIdentity { return r.opened }
+
+// told is the service's trailer: what became of the file by the end of its
+// read, the rest of the answer read for it. An answer past what it may carry,
+// or one ending without the trailer, is [FileChanged].
+func (r *remoteRead) told() (FileChange, error) {
+	if !r.ended {
+		extra, err := io.Copy(io.Discard, io.LimitReader(r.raw, r.most-r.read+1))
+		if err != nil {
+			return "", err
+		}
+		r.ended, r.past = true, r.read+extra > r.most
+	}
+	if r.past {
+		return FileChanged, nil
+	}
+	if c := FileChange(r.resp.Trailer.Get(boxproto.HeaderFileChange)); c.Valid() {
+		return c, nil
+	}
+	return FileChanged, nil
+}
+
+// Change implements [ChangeOf]: the worse of the service's trailer, which
+// covers the read, and a later read of the path, which covers the file since
+// where it is still the same file. A file replaced at its path since is the
+// trailer's alone: what was read is no longer at the path to change.
+func (r *remoteRead) Change() (FileChange, error) {
+	told, err := r.told()
+	if err != nil || told == FileChanged || r.opened.Absent {
+		return told, err
+	}
+	now, _, err := r.box.open(r.resp.Request.Context(), r.path, url.Values{
+		boxproto.ParamOffset: {"0"}, boxproto.ParamLength: {"0"},
+	}, func(int64) (int64, int64) { return 0, 0 })
+	if err != nil {
+		return "", err
+	}
+	_ = now.Close()
+	if !r.opened.SameFile(now.opened) {
+		return told, nil
+	}
+	if since := r.opened.Change(now.opened); since != FileUnchanged {
+		return since, nil
+	}
+	return told, nil
+}
+
+// ReadAgain implements [ReadAgain]: a ranged read of the path within the
+// range the open read, refused [ErrCannotReadAgain] where the path no longer
+// names the file the open opened.
+func (r *remoteRead) ReadAgain(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, errors.New("sandbox: a negative offset")
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if r.opened.Absent || off >= r.most {
+		return 0, io.EOF
+	}
+	want := min(int64(len(p)), r.most-off)
+	again, _, err := r.box.open(r.resp.Request.Context(), r.path, url.Values{
+		boxproto.ParamOffset: {strconv.FormatInt(r.from+off, 10)},
+		boxproto.ParamLength: {strconv.FormatInt(want, 10)},
+	}, func(size int64) (int64, int64) {
+		from := min(r.from+off, size)
+		return from, min(want, size-from)
+	})
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = again.Close() }()
+	if !r.opened.SameFile(again.opened) {
+		return 0, fmt.Errorf("%w: %s is no longer the file the read opened", ErrCannotReadAgain, r.path)
+	}
+	n, err := io.ReadFull(again, p[:want])
+	if errors.Is(err, io.ErrUnexpectedEOF) || err == nil && n < len(p) {
+		err = io.EOF
+	}
+	return n, err
 }
 
 // readCloser is a limited reader closing what it reads from.

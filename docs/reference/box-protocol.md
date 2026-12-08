@@ -90,7 +90,15 @@ A file's `path` is absolute and under the home; anything else is `400 outside_ho
 
 ### Reading a file
 
-Every read answers `200`, the header `Box-File-Size` with the file's whole size when it was opened (required: the engine refuses an answer without it), and the bytes. A missing file is `Box-File-Size: 0` and no bytes. The query picks one of four reads:
+Every read answers `200`, two headers, the bytes and a trailer. Both headers are required: the engine refuses an answer without either.
+
+- **`Box-File-Size`** is the file's whole size when it was opened. A missing file is `Box-File-Size: 0` and no bytes.
+- **`Box-File-Identity`** names the open: the file's device, inode, size, modification and change times in nanoseconds, and link count, as six dot-separated decimals (`2049.1311.5120.1733650000000000000.1733650000000000000.1`), or `absent` for a missing file.
+- **`Box-File-Change`**, declared in the `Trailer` header and sent after the bytes, is what became of the opened file by the end of the read: `unchanged`; `appended`, grown past the size it was opened at; or `changed`, cut, or written within that size.
+
+The engine shows what it reads of a run's box only where the read was of one version of the file. A body that ends without the trailer, or with a value it does not know, is `changed`. To ask what became of the file since, or to read part of it again, the engine reads the same path again: a later answer whose identity names the same device and inode is the same file, compared as the engine compares its own boxes' files. One that names another is a file replaced at the path, which the engine does not read again.
+
+The query picks one of four reads:
 
 | Query | Bytes |
 |---|---|

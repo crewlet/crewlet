@@ -135,7 +135,8 @@ func (h *hostileService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close()
 		close(h.hungUp)
 	case "a trailer":
-		raw(w, "HTTP/1.1 200 OK\r\n"+boxproto.HeaderFileSize+": 1\r\nTransfer-Encoding: chunked\r\n\r\n"+
+		raw(w, "HTTP/1.1 200 OK\r\n"+boxproto.HeaderFileSize+": 1\r\n"+boxproto.HeaderFileIdentity+
+			": 1.2.1.3.4.1\r\nTransfer-Encoding: chunked\r\n\r\n"+
 			"1\r\nx\r\n0\r\n"+tok+" "+hostileWord+"\r\n\r\n")
 	case "body code, kind and message":
 		body, _ := json.Marshal(boxproto.Problem{Error: boxproto.ProblemBody{Code: boxproto.Code(tok),
