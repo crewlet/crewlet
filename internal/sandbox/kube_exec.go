@@ -43,8 +43,11 @@ func kubeFlatten(script string) (string, error) {
 	return strings.NewReplacer(`\`, `\\`, "\n", `\n`).Replace(script), nil
 }
 
-// kubeEnvFile is where a box's environment, its Secret's env key, is mounted.
-const kubeEnvFile = KubeBoxDir + "/" + kubeEnvKey
+// kubeEnvScript is where a box's environment, its Secret's env key, is
+// mounted: a shell fragment each exec sources, never a dotenv file, so it is
+// written in the shell's quoting (envfile's grammar refuses the quotes and
+// newlines a value here may carry, for readers this file never has).
+const kubeEnvScript = KubeBoxDir + "/" + kubeEnvKey
 
 // kubeEnvKey is the box Secret's key holding the run's environment, as the
 // export lines [kubeExports] writes.
@@ -91,7 +94,7 @@ func (b *kubeBox) script(body string, opts ExecOptions) string {
 		cwd = DefaultHome + "/" + WorkspaceSubdir
 	}
 	q := shellword.Quote
-	return ". " + q(kubeEnvFile) + "\n" + kubeExports(b.id, opts.Env) +
+	return ". " + q(kubeEnvScript) + "\n" + kubeExports(b.id, opts.Env) +
 		"mkdir -p -- " + q(cwd) + " && cd -- " + q(cwd) + " || exit 126\n" + body
 }
 
@@ -165,19 +168,19 @@ func (b *kubeBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecR
 }
 
 // control runs script for one of the box's own requests (a job's probe or
-// kill, a pause), from the box's home, bounded by [ControlTimeout], and
-// answers what it printed; a non-zero exit is an error naming what.
-func (b *kubeBox) control(ctx context.Context, what, script string) (string, error) {
+// kill, a pause), from the box's home, bounded by [ControlTimeout]; a
+// non-zero exit is an error naming what.
+func (b *kubeBox) control(ctx context.Context, what, script string) error {
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
-	var stdout, stderr capture
-	code, err := b.run(ctx, b.script(script, ExecOptions{Cwd: DefaultHome}), nil, &stdout, &stderr)
+	var stderr capture
+	code, err := b.run(ctx, b.script(script, ExecOptions{Cwd: DefaultHome}), nil, io.Discard, &stderr)
 	if err != nil {
-		return "", fmt.Errorf("sandbox: kubernetes box %s could not %s: %w", b.id, what, err)
+		return fmt.Errorf("sandbox: kubernetes box %s could not %s: %w", b.id, what, err)
 	}
 	if code != 0 {
-		return stdout.String(), fmt.Errorf("sandbox: kubernetes box %s could not %s (exit %d): %s", b.id, what,
+		return fmt.Errorf("sandbox: kubernetes box %s could not %s (exit %d): %s", b.id, what,
 			code, strings.TrimSpace(stderr.String()))
 	}
-	return stdout.String(), nil
+	return nil
 }

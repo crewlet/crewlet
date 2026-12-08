@@ -33,7 +33,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -725,17 +724,16 @@ func (c *Cluster) reaperLocked(pod string) (*reaperConn, error) {
 	if err := os.WriteFile(filepath.Join(dir, "run", "env"), env, 0o600); err != nil {
 		return nil, err
 	}
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	ours, theirs, err := socketPair()
 	if err != nil {
 		return nil, err
 	}
-	ours, theirs := os.NewFile(uintptr(fds[0]), "suite"), os.NewFile(uintptr(fds[1]), "reaper")
 	defer func() { _ = theirs.Close() }()
 	cmd := exec.Command(os.Args[0]) //nolint:noctx // the reaper ends when the pod does ([Cluster.endProcesses])
 	cmd.Env = append(os.Environ(), reaperEnv+"=1")
 	cmd.ExtraFiles = []*os.File{theirs}
 	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
+	if err = cmd.Start(); err != nil {
 		_ = ours.Close()
 		return nil, err
 	}
@@ -797,7 +795,7 @@ func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []s
 	for i := range pipes {
 		theirs[i] = int(pipes[i][1].Fd())
 	}
-	_, _, err := r.sock.WriteMsgUnix(req, unix.UnixRights(theirs...), nil)
+	err := sendSpawn(r.sock, req, theirs)
 	for i := range pipes {
 		_ = pipes[i][1].Close()
 	}

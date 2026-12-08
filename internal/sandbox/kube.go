@@ -262,7 +262,7 @@ func (k *KubeBoxes) Connect(ctx context.Context, sandboxID string) (Sandbox, err
 		return nil, err
 	}
 	box := k.boxOf(pod)
-	if _, err := box.control(ctx, "resume its job", kubeResume); err != nil {
+	if err := box.control(ctx, "resume its job", kubeResume); err != nil {
 		log.WarnContext(ctx, "kubernetes_box_job_not_resumed", "sandbox_id", sandboxID, "error", err.Error())
 	}
 	return box, nil

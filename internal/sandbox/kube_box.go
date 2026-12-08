@@ -140,7 +140,7 @@ var (
 // Pause stops the box's job where it stands, its pod and files kept, so its
 // room in the namespace's quota stays held; [KubeBoxes.Connect] continues it.
 func (b *kubeBox) Pause(ctx context.Context) error {
-	_, err := b.control(ctx, "pause its job", kubePause)
+	err := b.control(ctx, "pause its job", kubePause)
 	return err
 }
 
@@ -482,7 +482,7 @@ func (b *kubeBox) WriteStream(ctx context.Context, p string, content io.Reader) 
 	source.held.release()
 	q := shellword.Quote
 	unstage := func() {
-		if _, err := b.control(context.WithoutCancel(ctx), "remove a staged write", "rm -f -- "+q(stage)); err != nil {
+		if err := b.control(context.WithoutCancel(ctx), "remove a staged write", "rm -f -- "+q(stage)); err != nil {
 			log.WarnContext(ctx, "kubernetes_box_stage_not_removed", "sandbox_id", b.id, "error", err.Error())
 		}
 	}
