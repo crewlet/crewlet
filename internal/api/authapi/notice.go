@@ -279,7 +279,9 @@ func (s *Service) followLogout(r *http.Request, p *pendingLogout, cause error) b
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), logoutFollowUp)
 	if !s.logouts.start(p.key, cancel) {
 		cancel()
-		log.WarnContext(r.Context(), "api_issuer_logout_not_followed", "person", p.person, "error", cause)
+		// LOST: the issuer never delivers it again, so it is an error.
+		log.ErrorContext(r.Context(), "api_issuer_logout_not_followed", "person", p.person,
+			"sessions_open", p.pending, "error", cause)
 		return false
 	}
 	log.InfoContext(ctx, "api_issuer_logout_following", "person", p.person, "error", cause)

@@ -634,13 +634,18 @@ func (r *Reader) SessionsToSignOut(ctx context.Context, person, under string,
 			return err
 		}
 		// ONE INDEX PER BRANCH, never an OR across both, which scans.
-		// THE SEQUENCE OF THE START, compared with the end as [CoversLog]
-		// compares one.
+		// THE WHOLE POSITION OF THE START, the end taken in the generation
+		// these rows are at: a reanchor restarts the sequence, and a start
+		// from before it, whatever its sequence, is earlier.
+		prefix, err := statelog.PrefixIn(ctx, tx, Domain{})
+		if err != nil {
+			return fmt.Errorf("iamdomain: read the generation these rows are at: %w", err)
+		}
+		by := statelog.Position{Generation: prefix.Applied().Generation, Seq: end}.Packed()
 		query, args := `
 			SELECT lineage, person_id FROM iam_sessions WHERE person_id = ?
-			   AND ended_at = 0 AND absolute_expires_at > ?
-			   AND start_position % ? <= ?`,
-			[]any{person, millis(now), int64(statelog.GenerationStride), int64(end)}
+			   AND ended_at = 0 AND absolute_expires_at > ? AND start_position <= ?`,
+			[]any{person, millis(now), by}
 		if under != "" {
 			query, args = `
 			SELECT lineage, person_id FROM iam_sessions WHERE issuer_session = ?
