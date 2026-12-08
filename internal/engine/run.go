@@ -482,6 +482,15 @@ type Engine struct {
 	// ([Engine.executorMediaRead]).
 	keptAtText atomic.Pointer[string]
 
+	// boxHarnesses is the harnesses the node's first company runs in boxes on
+	// its own host (config.Company.HostHarnesses), fixed for the process as
+	// the lines sized from them are ([Engine.holdBoxHarnesses]).
+	boxHarnesses atomic.Pointer[[]string]
+
+	// boxMemory is what the node sized its box line by ([Engine.keepBoxes]),
+	// nil until its first company's lines are sized.
+	boxMemory atomic.Pointer[boxMemory]
+
 	// drainOnce makes the drain one operation however many callers ask:
 	// [Engine.Stop] drains for a caller that did not, and a second run would
 	// announce a second stop.

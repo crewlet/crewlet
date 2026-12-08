@@ -36,7 +36,7 @@ paths:
 
 **`make test-solo` runs at `-p 1`**, because N embedded NATS servers in one starved process leave replicated creates unanswered. A package joins it by importing `internal/solo` from its `TestMain`, and `internal/solo`'s roster guard fails the build in both directions. Never use a build tag, `-short`, `-skip` or a custom flag instead: each fails silently (`go doc ./internal/solo`).
 
-In CI, `test plan` deals each half into shards by measured duration, a heavy package by top-level test (`go doc ./internal/solo/partition`); the `test (race) I/N` legs run `make test` and the `end-to-end gates I/N` legs `make test-solo`, with `TEST_SHARD`, `TEST_WEIGHTS` and `TEST_TIMINGS`. The required checks `test (race)` and `end-to-end gates` prove each test ran once.
+In CI, `test plan` sizes every sharded suite from main's measurement and deals each half by it, a heavy package by top-level test (`go doc ./internal/solo/partition`): `test (race) I/N` legs run `make test`, `end-to-end gates I/N` legs `make test-solo`, with `TEST_SHARD`, `TEST_WEIGHTS` and `TEST_TIMINGS`; the required `test (race)` and `end-to-end gates` prove each test ran once.
 
 **`internal/skipgate`** reads both test targets' `go test -json`. Each `allowed.go` entry has a reason and a `When`: `Always` (also reported once it stops firing) or `Environment`.
 

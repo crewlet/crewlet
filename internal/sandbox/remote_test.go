@@ -3,6 +3,7 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -127,12 +128,75 @@ func whyOf(err error) sandbox.Why {
 }
 
 // A remote box keeps the file contract every box keeps, read and written over
-// the protocol through the reference service.
+// the protocol through the reference service, its files edited in place in the
+// backend's box the service answers for.
 func TestARemoteBoxKeepsTheFileContract(t *testing.T) {
 	t.Parallel()
-	sandboxtest.Box(t, func(t *testing.T) sandbox.Sandbox {
-		return sandbox.CapReads(newRemote(t, "acme/node-a").create(t, "turn-1"), sandboxtest.ReadCap)
+	sandboxtest.Box(t, func(t *testing.T) (sandbox.Sandbox, sandboxtest.InPlace) {
+		f := newRemote(t, "acme/node-a")
+		box := f.create(t, "turn-1")
+		backing, ok := f.service.Backing(box.ID())
+		if !ok {
+			t.Fatalf("the service holds no box %q", box.ID())
+		}
+		edits := hostEdits(boxproto.Home, backing.Home())
+		edits.AgainByPath = true
+		return sandbox.CapReads(box, sandboxtest.ReadCap), edits
 	})
+}
+
+// A REMOTE READ STANDS FOR ONE VERSION OF ITS FILE ONLY AS ITS SERVICE SAYS: a
+// read answered without the file's identity is refused as a service older than
+// the engine, and one whose body ends without the change trailer, or with one
+// that does not say the file was left alone, tells [sandbox.FileChanged],
+// however the file stands at a later read.
+//
+// Mutations, each red: take a missing identity for an absent file; take a
+// missing, garbled or changed trailer for the later read's answer.
+func TestARemoteReadStandsForOneVersionOnlyAsItsServiceSays(t *testing.T) {
+	t.Parallel()
+	const identity = "1.2.5.3.4.1"
+	answer := func(id, trailer string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set(boxproto.HeaderFileSize, "5")
+			if id != "" {
+				w.Header().Set(boxproto.HeaderFileIdentity, id)
+			}
+			w.Header().Set("Trailer", boxproto.HeaderFileChange)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("bytes"))
+			if trailer != "" {
+				w.Header().Set(boxproto.HeaderFileChange, trailer)
+			}
+		}
+	}
+	read := func(t *testing.T, h http.HandlerFunc) (sandbox.FileChange, error) {
+		t.Helper()
+		box := newRemote(t, "acme/node-a", on(boxproto.RouteReadFile, h)).create(t, "turn-1")
+		r, _, err := box.OpenWhole(t.Context(), box.Home()+"/report.md")
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = r.Close() }()
+		if got, err := io.ReadAll(r); err != nil || string(got) != "bytes" {
+			t.Fatalf("reading the answer: %q, %v", got, err)
+		}
+		return sandbox.ChangeOf(r)
+	}
+	if _, err := read(t, answer("", string(sandbox.FileUnchanged))); whyOf(err) != sandbox.WhyConfiguration ||
+		!strings.Contains(err.Error(), boxproto.HeaderFileIdentity) {
+		t.Errorf("a read with no identity = %v (%q), want configuration naming %s", err, whyOf(err),
+			boxproto.HeaderFileIdentity)
+	}
+	if got, err := read(t, answer(identity, string(sandbox.FileUnchanged))); err != nil || got != sandbox.FileUnchanged {
+		t.Errorf("a read told unchanged of a file the same since tells %q (%v), want %q", got, err,
+			sandbox.FileUnchanged)
+	}
+	for _, trailer := range []string{"", "garbled", string(sandbox.FileChanged)} {
+		if got, err := read(t, answer(identity, trailer)); err != nil || got != sandbox.FileChanged {
+			t.Errorf("a read whose trailer is %q tells %q (%v), want %q", trailer, got, err, sandbox.FileChanged)
+		}
+	}
 }
 
 // A REMOTE BOX RUNS COMMANDS AND DETACHED JOBS IN ITS HOME, with the box's

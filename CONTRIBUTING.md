@@ -82,12 +82,12 @@ variables to run them by hand, with `CREWLET_REQUIRE_PREREQUISITES=1` to make a
 missing one fail. A git named there must be an absolute path to a build of its
 floor's own series (2.55.x, 2.40.x); a newer git is refused naming the variable.
 
-ci.yml's `git recipe (macOS)` job runs `make test-gitproc` (gitproc's own suite
+ci.yml's `macOS` job runs `make test-gitproc` (gitproc's own suite
 on the three pins) on macOS for every pull request, so the recipe's macOS branch
 is built where a Mac contributor builds it; on Linux `make test` runs the same
-packages. Its `harness capture (macOS)` job runs `make test-capture` the same
-way: internal/flock's pin cases, a harness's output capture cases and
-internal/sockcount's suite, which rest on darwin calls no Linux job makes.
+packages. It then runs `make test-capture`: internal/flock's pin cases, a
+harness's output capture cases and internal/sockcount's suite, which rest on
+darwin calls no Linux job makes.
 
 **What fetching Chromium takes**: `curl`, `unzip` and the same SHA-256 tool;
 `zip` for `make chromium-test` (the recipe's own suite, in `make check`); and on
@@ -354,8 +354,11 @@ four binaries at a time, on any machine, compiled first the same way. Four, not 
 one per core, keeps every machine at the per-core load of CI's four-vCPU runners,
 where the suite's timing bounds are measured.
 
-**In CI each half runs on several runners at once.** A `test plan` job deals each
-half into shards by measured weight (the race half by each package's CPU, since
+**In CI each half runs on several runners at once.** A `test plan` job sizes
+each half, and the dashboard's unit suite, from the measurement: every suite
+gets the shards it needs to end near the longest unit the measurement names,
+which no shard can end before (`go run ./internal/solo/partition size`). It
+deals each half into its shards by measured weight (the race half by each package's CPU, since
 its runners are CPU-bound, and the solo half by wall time): every package whole
 in one shard or, when heavier or longer than a shard, dealt by top-level test
 across several, every test in exactly one piece. Each `test (race) I/N` leg runs
@@ -384,14 +387,17 @@ CPU in `make test`'s half, and its wall time in `make test-solo`'s, which runs
 one package at a time; skipgate reads a package's CPU at its test binary, through
 go test's `-exec`, which it hands the `go test` it runs whenever `TEST_TIMINGS`
 is set. The file must exist (`internal/solo/partition` refuses one it cannot
-open), and an empty file is `go list`'s order. CI's weights are the shards'
-timings from the last passing run on `main`, merged by `go run
-./internal/solo/partition merge`. The Actions cache keeps them for CI, and each
-run also publishes them as its `test-weights` artifact, which a local run can
-download with `gh run download <run-id> -n test-weights`. Under each package's
+open), and an empty file is `go list`'s order. CI's weights are `main`'s
+measurement, the `test-weights` artifact each run's `measure the suite` job
+publishes: the measurement its plan dealt from, each package moved half the way
+to what this run's shards timed, red shards included (`go run
+./internal/solo/partition measure`). A local run can download it with `gh run
+download <run-id> -n test-weights`. Under each package's
 line the file names each of its top-level tests' share of the package's time
 (each moment divided among the tests running in it), which is where to look for
-what a slow package spends its time on; the gate's last lines say how
+what a slow package spends its time on, and its `-parallel`, `-solo` and
+`-dashboard` lines are each sharded suite's summed wall time and CPU-seconds;
+the gate's last lines say how
 much CPU the run used against the CPUs it had (telling a shard short of cores
 from one that waits) and list the run's slowest tests and subtests. None of the
 three variables changes which packages are in a half; left unset, `make test` is
@@ -1340,7 +1346,7 @@ on each pull request and decides whether it lands. Thirteen things to know:
   week](#the-chromium-pin-is-checked-every-week) and [The floor Node is checked
   every week](#the-floor-node-is-checked-every-week).
 - **goreleaser itself floats within its major.** Every goreleaser step in
-  `.github/workflows/release.yml` asks for `version: "~> v2"`, because Dependabot
+  `.github/workflows/release.yml` and `release-check.yml` ask for `version: "~> v2"`, because Dependabot
   never bumps a `with:` input, so an exact version would age unwatched. The major
   is held because `.goreleaser.yaml` is a `version: 2` config: v3 is a hand
   migration of that file in the same change, rehearsed with `make snapshot`.
@@ -1704,7 +1710,7 @@ every week](#the-floor-node-is-checked-every-week)).
    to <b>` for the node pin, `build(deps): bump git's node floor from <a> to
    <b>` or `… client floor …` for a floor.
 
-The pull request runs the snapshot job (builds the image's git from the new pin
+The pull request runs `release-check.yml`'s snapshot (builds the image's git from the new pin
 on both platforms and holds it to the pin), and the suite builds the three gits
 on CI (about four minutes) until `main` saves them. A diff to the pin, to
 [`scripts/git.sh`](scripts/git.sh) or to the key changes the git every Gitlet
@@ -2104,9 +2110,9 @@ renders, calls, copies, runs or links:
   writes: it runs as a non-root user with a read-only root filesystem and only a
   data volume, `/tmp` and the user's home writable, so a new place the engine
   writes is a write the pod refuses.
-- **The engine image and the tag.** The `Dockerfile`, `.goreleaser.yaml`,
-  `make image-context`, `.github/workflows/main-image.yml` and the image job of
-  `.github/workflows/release.yml`: the image's
+- **The engine image and the tag.** The `Dockerfile`, `.dockerignore`,
+  `.goreleaser.yaml`, `make image`, `.github/workflows/main-image.yml` and the
+  build job of `.github/workflows/release.yml`: the image's
   entrypoint, user ID and home directory, platforms, tags and labels (it reads
   the commit from `org.opencontainers.image.revision`) and the workflow's own
   path and name, which its release verifies the keyless signature against. A
@@ -2133,7 +2139,7 @@ When it does:
   image has been rebuilt. Its `CONTRIBUTING.md` ("The engine suite") and
   ADR-0002 say how to run them against another engine: `CREWLET_VERSION` for a
   commit, `CREWLET_IMG` for an image built from a checkout of this repository
-  (`make image-context`). Say what you could not run.
+  (`make image`, tagged `crewlet:dev`). Say what you could not run.
 - **Land the pair back to back, this one first.** Its tests read `main`, so its
   pull request is green only once this change is on `main` and the image
   rebuilt; a change that breaks `crewlet-operator` leaves every run of it that

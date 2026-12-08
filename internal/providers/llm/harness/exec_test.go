@@ -970,7 +970,7 @@ func TestAPhaseOnAProfileWithNoToolRouteIsRefused(t *testing.T) {
 }
 
 // The cap is what keeps a fleet of seats starting their turns together from
-// exhausting the engine host — each harness is a full runtime at 200-400 MB.
+// exhausting the engine host — each harness is a full runtime at 120-630 MiB.
 func TestConcurrencyIsCapped(t *testing.T) {
 	t.Parallel()
 	p := fakeProvider(t, map[string]string{"FAKE_STDOUT": "ok", "FAKE_SLEEP_MS": "250"}, nil)

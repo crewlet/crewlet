@@ -272,14 +272,14 @@ type LLMProvider struct {
 	// on this same entry (a delegated worker, an auxiliary rewrite) runs in the
 	// caller's slot, which a run holding the last slot could never free.
 	//
-	// Each is a full Node or Rust runtime at roughly 200-400 MB resident; 4
-	// keeps peak near 1.5 GB, fitting the smallest realistic host while
-	// overlapping long I/O waits. Subscription plans throttle concurrency below
+	// Each is a full Node or Rust runtime at 120 to 630 MiB resident on one
+	// turn (executor.ResidentPeak); 4 keeps peak near 2.5 GB at the heaviest,
+	// fitting the smallest realistic host while overlapping long I/O waits. Subscription plans throttle concurrency below
 	// what an API key allows, so more mostly buys rate-limit errors.
 	//
 	// THE PHASES ON THIS HOST ONLY, like timeout_seconds: an executor run is a
-	// process in its own box, and each seat runs at most one.
-	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Concurrent harness processes on this host; each costs 200-400 MB. Executor runs are not counted: each seat runs at most one."`
+	// process in its own box, whose memory node.max_box_runs sizes.
+	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Concurrent harness processes on this host; each holds 120 to 630 MiB on one turn. Executor runs are not counted: node.max_box_runs sizes their memory."`
 
 	// Env is extra environment for every invocation, ${VAR}-resolved. The
 	// child gets an ALLOWLISTED environment, not the engine's, so anything the

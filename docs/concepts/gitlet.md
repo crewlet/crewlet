@@ -1355,7 +1355,7 @@ An attempt's **state** is one of seven: `queued`; `running`; and five endings. `
 
 A failed run's **log** is one object in the [object store](object-store.md), named by a `code_check_logs` row: a live reference, audited and carried by every backup, since nothing builds it again.
 
-**What leaves the box is redacted.** A runner redacts every text its ending carries out of the box before it is cut or kept: its summary, each failure's message and test id, its tail and its log. The tail and the log open on a whole line, and the log is at most 64 MiB of the output's end once redacted; a log that cannot be redacted so is not kept, its summary saying why. A failure's path is kept as written.
+**What leaves the box is redacted.** A runner redacts every text its ending carries out of the box before it is cut or kept: its summary, each failure's message and test id, its tail and its log. The tail and the log open on a whole line, and the log is at most 64 MiB of the output's end once redacted; a log that cannot be redacted so is not kept, its summary saying why. Both are read as one version of the output: an output cut, grown or written over while it is read keeps no log, its summary saying so, and leaves no tail. Each log not kept and tail not shown is counted by `crewlet.code.checks.withheld` ([metrics](../reference/metrics.md)). A failure's path is kept as written.
 
 **An ending's counts.** A run's tests are its JUnit report's, on a run that passed or failed. A failed run's output lines are counted in its box, over the bytes its tail ends at, less the line breaks the redaction took out of what the tail was read from (a key's block is one marker): the tail's first line is that count less the tail's own lines, plus one, and the ending says whether that first line began before the 16 KiB, which only a last line longer than the tail does. A person's CI reports its own. Only data nodes of this build keep the counts: one of an earlier build holds back each ending that carries them, and every later record of its repository's checks, until upgraded ([Which records an upgrade holds back](../guides/replication.md#which-records-an-upgrade-holds-back)).
 
@@ -2132,8 +2132,12 @@ core). The engine's memory limit is nine tenths of what git's transfers, the
 background budget, the page cache and the read lane leave, so it holds the
 same lines. The lanes' and the budget's figures in this section, but the table
 below, are of the memory the pools, the answers, the page cache and the read lane leave. The pools are the executor's in-process pools alone: a node running
-seats also holds its harness calls and boxes
-([Replica count](../guides/deployment.md#replica-count)).
+seats also holds its harness calls
+([Replica count](../guides/deployment.md#replica-count)), and its boxes' harness
+runs on its own host keep a line of their own, sized after one run and Gitlet's
+shape ([The boxes' line](../guides/deployment.md#the-boxes-line)): with Claude
+Code's 216 MiB runs, a seats node of 8 GiB on four cores keeps Gitlet 4 GiB, two
+cores' shape, and its boxes 897 MiB.
 The rest is the budget of its background work. Every step (the bitmap, the
 index without one, a cold cache's included, the commit-graph, the tip, a
 connectivity check, a compaction's build, a publication's) is held to the budget
