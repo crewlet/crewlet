@@ -382,6 +382,5 @@ const hermesChargeBytes sandbox.Charge = 1
 // model's window this build does not read before the run (the run reads the
 // window after, [hermesEvents.reportedWindow]).
 func (Hermes) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
-		Charge: hermesChargeBytes}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: hermesChargeBytes}
 }

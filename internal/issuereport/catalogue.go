@@ -10,12 +10,18 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/panics"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
 // maxMigrationNumber bounds a migration's number: its four digits.
 const maxMigrationNumber = 9999
+
+// maxIdentityCombinations is the most fingerprints one class may fan out to at
+// one site, the relay's bound on every class it vendors: its identity's values
+// multiplied, the harness's name counting once per runner ([knownHarnesses]).
+const maxIdentityCombinations = 16
 
 // Class is a catalogue id: which defect a report describes.
 type Class string
@@ -46,6 +52,7 @@ const (
 	FactContextWindowTokens FactKey = "context_window_tokens"
 	FactSessionSizeBucket   FactKey = "session_size_bucket"
 	FactSessionContinued    FactKey = "session_continued"
+	FactFirstRequest        FactKey = "first_request"
 	FactMessageLost         FactKey = "message_lost"
 	FactDeferCause          FactKey = "defer_cause"
 	FactReason              FactKey = "reason"
@@ -131,7 +138,8 @@ type Entry struct {
 	// Identity is what feeds the fingerprint beyond the class, component and site,
 	// sorted: required boolean or closed-enum facts, or [IdentityHarnessName], so
 	// one class can be several defects. Never a number, a version or a pattern: a
-	// value that varies per engine would split one defect into many issues.
+	// value that varies per engine would split one defect into many issues. Its
+	// values multiply to at most [maxIdentityCombinations].
 	Identity  []FactKey `json:"identity,omitempty"`
 	Threshold Threshold `json:"threshold"`
 	// Security is always false: see [Class].
@@ -155,6 +163,20 @@ const maxWindowFact = 1 << 24
 // deferCauses is the closed set a hand-back's cause takes ([queue.DeferCauses]).
 func deferCauses() []string { return enumStrings(queue.DeferCauses) }
 
+// firstRequests is the closed set a runner's profile states its first request
+// in ([harnessprofile.StatedFirstRequests]).
+func firstRequests() []string { return enumStrings(harnessprofile.StatedFirstRequests()) }
+
+// firstRequestOf is how a continued session of the runner named harness is
+// judged, as its profile states it; false for a harness that runs no executor.
+func firstRequestOf(harness string) (FactValue, bool) {
+	block, ok := harnessprofile.ExecutorOf(harness)
+	if !ok {
+		return FactValue{}, false
+	}
+	return enumFact(string(block.FirstRequest)), true
+}
+
 // catalogue is the one table. Each threshold is a judgment recorded here: see
 // `docs/guides/engine-issue-reports.md` for what each class reports.
 var catalogue = []Entry{{
@@ -163,18 +185,21 @@ var catalogue = []Entry{{
 	Summary: "A conversation's executor runs failed on context exhaustion several times in a row. " +
 		"The engine retires a session that runs out, so each launch should run on another session: with " +
 		"`session_continued` false, none of them fit its model's context, and the brief or the window is the " +
-		"likelier cause; with it true, a session that ran out was continued anyway.",
+		"likelier cause; with it true, a session that ran out was continued anyway. `first_request` is how the " +
+		"engine judges a continued session of the run's harness: by the run's `window`, or in its `box`.",
 	Component: "internal/sandbox",
 	Site:      "internal/sandbox.collectedRecord",
 	Facts: []Fact{
-		// OPTIONAL: only a Claude Code record carries the window its run was pinned to.
+		// OPTIONAL: only the record of a harness the engine pins a window for carries it.
 		{Key: FactContextWindowTokens, Type: FactInteger, Max: maxWindowFact, Optional: true, example: intFact(1_000_000)},
 		{Key: FactSessionSizeBucket, Type: FactEnum, Enum: sessionSizeBuckets, example: enumFact("512KiB-1MiB")},
 		{Key: FactSessionContinued, Type: FactBoolean, example: boolFact(true)},
+		{Key: FactFirstRequest, Type: FactEnum, Enum: firstRequests(), example: enumFact(string(harnessprofile.FirstRequestWindow))},
 	},
-	// TWO DEFECTS ON ONE SITE, split by whether the session was continued, per
-	// harness, since each harness keeps its sessions its own way.
-	Identity: []FactKey{IdentityHarnessName, FactSessionContinued},
+	// TWO DEFECTS PER WAY A CONTINUED SESSION IS JUDGED, the code path that chose
+	// it: harnesses grouped so, since one identity per harness outgrows the
+	// relay's per-class bound as runners are added ([maxIdentityCombinations]).
+	Identity: []FactKey{FactFirstRequest, FactSessionContinued},
 	// THREE IN SIX HOURS: one is a long conversation whose session is retired
 	// and a second can be the session it fell back on; a third is a conversation
 	// no session of its own fits, which retiring them does not end.

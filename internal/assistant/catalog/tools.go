@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // all is the catalogue, built and checked once.
@@ -13,6 +14,8 @@ var all = sync.OnceValues(func() ([]Tool, error) {
 	var out []Tool
 	out = append(out, writeTools()...)
 	out = append(out, interactionTools()...)
+	out = append(out, outsideTools()...)
+	out = append(out, setupPlanTools()...)
 	out = append(out, engineDocTools()...)
 	seen := map[string]bool{}
 	for i := range out {
@@ -73,7 +76,7 @@ func Offered(p iam.Principal, acts []string) []Tool {
 	var out []Tool
 	for _, t := range Tools() {
 		switch t.Kind {
-		case KindRead:
+		case KindRead, KindPlan:
 			if t.offeredTo(p) {
 				out = append(out, t)
 			}
@@ -85,7 +88,7 @@ func Offered(p iam.Principal, acts []string) []Tool {
 			if slices.Contains(acts, t.Act) || (isDotted(t.Act) && t.offeredTo(p)) {
 				out = append(out, t)
 			}
-		case KindPageAction, KindNavigate, KindDocs:
+		case KindPageAction, KindNavigate, KindOutside, KindDocs:
 			// THE ENGINE'S OWN DOCUMENTATION is everybody's, as its site
 			// is: it holds no company's data.
 			out = append(out, t)
@@ -122,6 +125,17 @@ func (t Tool) validate() error {
 				t.Name)
 		}
 		return nil
+	case t.Kind == KindRecall:
+		if t.Docs != nil || t.Build != nil || len(t.Routes) > 0 || len(t.Apps) > 0 {
+			return fmt.Errorf("catalog: %s answers from the turn's own conversation, and sends "+
+				"nothing", t.Name)
+		}
+		return nil
+	case t.Composes:
+		if t.Kind != KindPlan || t.Build != nil || len(t.Routes) > 0 {
+			return fmt.Errorf("catalog: %s composes a plan, and sends nothing itself", t.Name)
+		}
+		return nil
 	case t.Build == nil:
 		return fmt.Errorf("catalog: %s builds no request", t.Name)
 	case t.Routed && (t.Kind != KindWrite || t.Act != ""):
@@ -129,9 +143,13 @@ func (t Tool) validate() error {
 			"act tool of its own", t.Name)
 	case !t.Routed && (t.Kind == KindWrite) != (t.Act != ""):
 		return fmt.Errorf("catalog: %s names an act tool exactly when it is a write", t.Name)
-	case t.Kind != KindPageAction && len(t.Routes) == 0:
+	case t.Kind != KindPageAction && t.Kind != KindBrowser && len(t.Routes) == 0:
 		return fmt.Errorf("catalog: %s names no route", t.Name)
-	case (t.Kind == KindWrite || t.Kind == KindPageAction) != (t.Preview != nil):
+	case t.Kind == KindBrowser && (len(t.Routes) > 0 || t.Source != provenance.SourceBrowserPage ||
+		t.Trust != provenance.TrustExternal):
+		return fmt.Errorf("catalog: %s calls the person's browser, sends no route, and reads its "+
+			"page as a browser page at external trust", t.Name)
+	case (t.Kind == KindWrite || t.Kind == KindPageAction || t.Kind == KindBrowser) != (t.Preview != nil):
 		return fmt.Errorf("catalog: %s has a preview exactly when it proposes", t.Name)
 	case t.Kind == KindWrite && isDotted(t.Act) && len(t.Apps) == 0:
 		return fmt.Errorf("catalog: %s executes as %s, which no operator tool is named for, "+

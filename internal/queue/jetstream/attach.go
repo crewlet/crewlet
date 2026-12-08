@@ -142,15 +142,16 @@ func LeastTimeToDeadLetter() time.Duration {
 // because there membership IS ownership, but a fleet-wide worker group may
 // legitimately run more than one member on a node.
 type attachment struct {
-	q    *Queue
-	key  attachKey
-	cons jetstream.Consumer
+	q   *Queue
+	key attachKey
+	// cons is the topic's consumer, read through a standing pull (mailbox.go).
+	cons mailbox
 
 	// lane is the topic's priority lane, nil on a topic that carries none
 	// ([queue.HasLane]). Fetched before cons on every cycle, and part of
 	// this one attachment rather than one of its own, so every hold,
 	// quiesce, pause and detach of the topic stops both.
-	lane jetstream.Consumer
+	lane mailbox
 
 	// running is the mail a handler of this attachment is running on right
 	// now, per mailbox: what [Queue.Waiting] takes off the consumers'
@@ -396,64 +397,14 @@ func (a *attachment) stop() {
 // to take and reports whether the broker answered (sent, and not refused); the
 // one way every loop fetches, so a stop reaches it ([attachment.fetching]).
 //
-// Two context options, no expiry option: FetchMaxWait is a timer only, so a stop
-// waited out the window. The context option's deadline both becomes the
-// request's expiry (a tenth held back) and ends the client's wait, so a message
-// handed over just before the expiry is dropped and sits out the ack window. So
-// the first carries only a deadline, past wait by the held-back share so the
-// broker's expiry is wait itself; the second, [attachment.fetching], has none,
-// ending on the broker's timeout plus grace or a stop (pinned by
-// [TestAFetchExpiresAfterItsWaitAndAStopEndsItAtOnce]).
-func (a *attachment) fetch(n int, wait time.Duration, take func(jetstream.Msg)) (bool, error) {
-	if err := a.fetching.Err(); err != nil {
-		return false, err
-	}
-	deadline := time.Now().Add(wait + expiryHeldBack(wait))
-	expiry, cancel := context.WithDeadline(context.Background(), deadline)
-	batch, err := a.cons.Fetch(n, jetstream.FetchContext(expiry), jetstream.FetchContext(a.fetching))
-	// The options are applied before Fetch returns, and the first one's
-	// context is read for its deadline alone.
-	cancel()
-	if err != nil {
-		// A WINDOW THAT LAPSED BEFORE THE REQUEST WAS SENT IS AN EMPTY
-		// FETCH, not a failure. The client reads that deadline when it
-		// applies the option and refuses one already past, so a goroutine
-		// descheduled between taking it and sending the request for longer
-		// than the window — fifty-five milliseconds on a tail fetch, on a
-		// loaded runner — was told "invalid option", logged fetch_failed
-		// and slept a whole poll. Nothing was sent, so nothing was missed,
-		// and the window it asked for has gone by all the same: the loop
-		// asks again, as after any empty fetch. Judged by the deadline
-		// itself rather than by the context's Err, which its timer sets a
-		// moment after the instant the client compared against.
-		if errors.Is(err, jetstream.ErrInvalidOption) && !time.Now().Before(deadline) {
-			return false, nil
-		}
-		return false, err
-	}
-	for msg := range batch.Messages() {
+// One request stands for exactly wait ([puller.ask]); an answer that comes later
+// reaches a later fetch, and a refusal (jsapi.PullStatus) fails this one.
+func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, error) {
+	msgs, answered, err := a.cons.take(a.fetching, n, wait)
+	for _, msg := range msgs {
 		take(msg)
 	}
-	// A REFUSED REQUEST IS A FAILED FETCH, not an empty one. The broker can
-	// answer a pull at once with a status: a 503 (no responders), a 409 (a
-	// deleted consumer, a leadership change, a server shutdown) or a 400.
-	// The client then closes the batch with nothing in it and keeps the
-	// status for Error, reading only the broker's own "nothing for you"
-	// (404, 408) as no error. Dropped here, the refusal read as an empty
-	// fetch, and both consume loops asked again at once for as long as it
-	// lasted, with no fetch_failed and no poll of rest. Returned, it is
-	// logged and waited out like any failed fetch, and a stop still reads
-	// as the cancellation logFetchErr passes over. Read after the drain:
-	// the client sets the error before it closes the channel.
-	err = batch.Error()
-	return err == nil, err
-}
-
-// expiryHeldBack is how far past the wanted expiry a fetch's deadline is set,
-// so that what the client keeps back of it — a tenth, at most a second
-// (jetstream.FetchContext) — leaves exactly the wanted expiry.
-func expiryHeldBack(wait time.Duration) time.Duration {
-	return min(wait/9, time.Second)
+	return answered, err
 }
 
 // wait blocks until the consume loop has exited, or the deadline passes.
@@ -723,25 +674,28 @@ func (q *Queue) attach(ctx context.Context, topic, group string, loop func(conte
 	// read is inside by construction: EnsureSubscription has just created
 	// the consumer, so the member that made it can still be told it is not
 	// there. Silence and not-yet-visible need different remedies.
-	cons, err := q.openConsumer(ctx, stream, topic, group, consumerName(topic, group))
-	if err != nil {
+	if err = q.findConsumer(ctx, stream, topic, group, consumerName(topic, group)); err != nil {
 		return err
 	}
-	var lane jetstream.Consumer
 	if queue.HasLane(topic) {
 		// EnsureSubscription above made the lane with the topic's own
-		// consumer, so a laned attachment that cannot open it is refused
-		// the way one that cannot open the topic's is.
-		if lane, err = q.openConsumer(ctx, stream, topic, group,
+		// consumer, so a laned attachment that cannot find it is refused
+		// the way one that cannot find the topic's is.
+		if err = q.findConsumer(ctx, stream, topic, group,
 			consumerName(queue.LaneOf(topic), group)); err != nil {
 			return err
 		}
+	}
+	cons, lane, err := q.mailboxesFor(stream, topic, group)
+	if err != nil {
+		return fmt.Errorf("read %s/%s: %w", topic, group, err)
 	}
 
 	key := attachKey{topic, group}
 	q.mu.Lock()
 	if q.closed {
 		q.mu.Unlock()
+		releaseUnread(cons, lane)
 		return ErrClosed
 	}
 	// A process-wide delivery pause must apply to an attachment created
@@ -760,6 +714,9 @@ func (q *Queue) attach(ctx context.Context, topic, group string, loop func(conte
 	a.paused.Store(paused)
 	q.attachments[key] = append(q.attachments[key], a)
 	q.mu.Unlock()
+	for _, box := range a.mailboxes() {
+		box.lend(a.handBackIdle)
+	}
 
 	go a.run(loopCtx, loop)
 	return nil
@@ -778,6 +735,7 @@ func (a *attachment) run(ctx context.Context, loop func(context.Context, *attach
 	// What it held aside goes back first, before the loop is forgotten and a
 	// stop closes the connection under it, and what it owes spaced with it.
 	defer a.handBackAside(ctx)
+	defer a.releaseMail()
 	defer a.sendSpaced()
 	// Beside the loop until done closes: what it holds with no handler on it
 	// stays in progress ([attachment.keepHeld]).
@@ -805,11 +763,10 @@ func (q *Queue) loopEnded(a *attachment) {
 	delete(q.retired, a)
 }
 
-// openConsumer opens one durable consumer an attachment reads from, by its
+// findConsumer finds one durable consumer an attachment reads from, by its
 // durable name: the topic's own, or its priority lane's. The topic and group
 // name it in an error.
-func (q *Queue) openConsumer(ctx context.Context, stream, topic, group, name string) (
-	jetstream.Consumer, error) {
+func (q *Queue) findConsumer(ctx context.Context, stream, topic, group, name string) error {
 	lookupCtx, cancelLookup := context.WithTimeout(ctx, q.provisioning().Lookup)
 	stopLookup := jsprovision.WhenSlow(lookupCtx, func(after time.Duration) {
 		q.log.WarnContext(ctx, "jetstream_consumer_attach_slow", "stream", stream,
@@ -820,19 +777,19 @@ func (q *Queue) openConsumer(ctx context.Context, stream, topic, group, name str
 	consumer := func(ctx context.Context) (jetstream.Consumer, error) {
 		return q.js.Consumer(ctx, stream, name)
 	}
-	cons, err := jsprovision.ReadWith(lookupCtx, q.provisioning(), consumer, nil)
+	_, err := jsprovision.ReadWith(lookupCtx, q.provisioning(), consumer, nil)
 	stopLookup()
 	cancelLookup()
 	if jsprovision.NotYetVisible(err) {
 		// ON ctx, NOT lookupCtx, for the reason [jsprovision.SettleWith]
 		// gives: lookupCtx may be the deadline that just expired, and a
 		// read-back handed an expired context asks once and gives up.
-		cons, err = jsprovision.SettleWith(ctx, q.provisioning(), consumer)
+		_, err = jsprovision.SettleWith(ctx, q.provisioning(), consumer)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open consumer %s/%s: %w", topic, group, q.brokerFailed(ctx, err))
+		return fmt.Errorf("open consumer %s/%s: %w", topic, group, q.brokerFailed(ctx, err))
 	}
-	return cons, nil
+	return nil
 }
 
 // Subscribe attaches a competing-consumer handler.
@@ -847,6 +804,7 @@ func (q *Queue) Subscribe(ctx context.Context, topic, group string, h queue.Hand
 			blocked := a.blocked()
 			a.reachedTop(blocked)
 			if blocked {
+				a.setBackLate(ctx)
 				// Nothing is fetched while blocked, so nothing is held
 				// hostage — the pull model's quiet advantage over a
 				// pushed prefetch.
@@ -873,13 +831,13 @@ func (q *Queue) Subscribe(ctx context.Context, topic, group string, h queue.Hand
 // TestAHandlerRunsInlineOnTheGoroutineThatTookItsDelivery follows.
 func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 	took := false
-	if a.readmittedOne(func(msg jetstream.Msg) {
+	if a.readmittedOne(func(msg mail) {
 		took = true
 		a.dispatchOne(ctx, msg, true, h)
 	}); took {
 		return
 	}
-	if err := a.fetchLane(1, func(msg jetstream.Msg) {
+	if err := a.fetchLane(1, func(msg mail) {
 		took = true
 		a.dispatchOne(ctx, msg, false, h)
 	}); err != nil {
@@ -889,7 +847,7 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 		return
 	}
 	//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
-	answered, err := a.fetch(1, a.q.fetchWait(), func(msg jetstream.Msg) {
+	answered, err := a.fetch(1, a.q.fetchWait(), func(msg mail) {
 		took = true
 		a.dispatchOne(ctx, msg, false, h)
 	})
@@ -908,25 +866,15 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 // empty, so a wait would be added to every delivery the topic makes. An event
 // landing just after is taken next cycle, at most one poll away
 // ([Queue.fetchWait]).
-//
-// Not on the fetch scope ([attachment.fetching]), which only bounds a waiting
-// fetch: a no-wait request is answered at once, at worst one second after a
-// silent broker, so a stop is held no longer than that.
-func (a *attachment) fetchLane(n int, take func(jetstream.Msg)) error {
+func (a *attachment) fetchLane(n int, take func(mail)) error {
 	if a.lane == nil || n < 1 {
 		return nil
 	}
-	if err := a.fetching.Err(); err != nil {
-		return err
-	}
-	batch, err := a.lane.FetchNoWait(n)
-	if err != nil {
-		return err
-	}
-	for msg := range batch.Messages() {
+	msgs, _, err := a.lane.take(a.fetching, n, 0)
+	for _, msg := range msgs {
 		take(msg)
 	}
-	return batch.Error()
+	return err
 }
 
 // logLaneFetchErr reports a priority lane that could not be read, and does
@@ -952,7 +900,7 @@ func (a *attachment) logFetchErr(ctx context.Context, err error) {
 // dispatchOne runs a handler for one message and applies its outcome;
 // readmitted says a Readmit handed it back ([queue.OutcomeAside]). The spaced
 // returns the loop owes go back first, behind msg ([attachment.sendSpaced]).
-func (a *attachment) dispatchOne(ctx context.Context, msg jetstream.Msg, readmitted bool, h queue.Handler) {
+func (a *attachment) dispatchOne(ctx context.Context, msg mail, readmitted bool, h queue.Handler) {
 	a.sendSpaced()
 	held, ok := a.toDelivery(msg)
 	if !ok {
@@ -1063,7 +1011,7 @@ func (a *attachment) withProgress(ctx context.Context, ds ...delivery) context.C
 // A corrupt payload is never NAKed: redelivering it cannot make it parse, so
 // a NAK just spends its delivery budget until it dead-letters, having
 // blocked the subscription for every retry in between.
-func (a *attachment) decode(msg jetstream.Msg) (*events.Event, bool) {
+func (a *attachment) decode(msg mail) (*events.Event, bool) {
 	var ev events.Event
 	if err := json.Unmarshal(msg.Data(), &ev); err != nil {
 		a.log.Error("event_decode_failed", "error", err.Error())
@@ -1163,7 +1111,7 @@ func (a *attachment) apply(ctx context.Context, held delivery, res queue.Result)
 // must grow is the one every node shares, or four nodes would give a message
 // up in four minutes, not the budget's ten. Not quiesced, unlike a deferral:
 // nothing is wrong with this node, only with this message.
-func (a *attachment) pass(ctx context.Context, msg jetstream.Msg, ev *events.Event, reason string) {
+func (a *attachment) pass(ctx context.Context, msg mail, ev *events.Event, reason string) {
 	// A MESSAGE WHOSE METADATA WILL NOT PARSE is passed at the shortest
 	// spacing, for [attachment.nakOrDeadLetter]'s reason: returnMsg reads
 	// the same metadata for the budget and treats an unreadable one as "not
@@ -1186,7 +1134,7 @@ func (a *attachment) pass(ctx context.Context, msg jetstream.Msg, ev *events.Eve
 // marked on the broker once before the message goes back
 // ([attachment.markFailed]), so whichever member retires it keeps it with the
 // poison.
-func (a *attachment) nakOrDeadLetter(ctx context.Context, msg jetstream.Msg, ev *events.Event,
+func (a *attachment) nakOrDeadLetter(ctx context.Context, msg mail, ev *events.Event,
 	itself bool) {
 
 	// A MESSAGE WHOSE METADATA WILL NOT PARSE STILL GOES BACK, at the
@@ -1246,7 +1194,7 @@ func (a *attachment) clearMark(ctx context.Context, mark uint64) {
 // goes through the budget boundary, because a Nak spends a delivery whatever
 // it means — so a message whose deliveries went on handoffs is dead-lettered
 // with a line rather than discarded by the broker's backstop in silence.
-func (a *attachment) handBack(ctx context.Context, msg jetstream.Msg, ev *events.Event, reason string) {
+func (a *attachment) handBack(ctx context.Context, msg mail, ev *events.Event, reason string) {
 	a.returnMsg(ctx, msg, ev, 0, queue.OutcomeDefer, reason, false)
 }
 
@@ -1262,7 +1210,7 @@ func (a *attachment) handBack(ctx context.Context, msg jetstream.Msg, ev *events
 // broker's backstop stands [keepRetries] deliveries past it ([backstopFor]),
 // so a message whose keep failed, or whose budget delivery never settled, is
 // delivered again and retired by whichever return meets it.
-func (a *attachment) returnMsg(ctx context.Context, msg jetstream.Msg, ev *events.Event,
+func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
 	delay time.Duration, spent queue.Outcome, reason string, itself bool) {
 
 	md, err := msg.Metadata()
@@ -1293,7 +1241,7 @@ func (a *attachment) returnMsg(ctx context.Context, msg jetstream.Msg, ev *event
 // spacedReturn is a failure's or a pass's return of msg at delay, which the
 // loop owes until [attachment.sendSpaced].
 type spacedReturn struct {
-	msg   jetstream.Msg
+	msg   mail
 	delay time.Duration
 }
 
@@ -1351,7 +1299,7 @@ func (a *attachment) keepHeld() {
 		}
 		if failed > 0 {
 			a.log.Warn("aside_progress_failed", "deliveries", failed, "error", last.Error(),
-				"detail", "an aside delivery whose ack window lapses is redelivered, at one delivery")
+				"detail", "a held delivery whose ack window lapses is redelivered, at one delivery")
 		}
 	}
 }
@@ -1384,7 +1332,7 @@ func (a *attachment) renewSpaced() (int, error) {
 // cancellation, since a stop would lose the copy; the write is bounded
 // ([Queue.write]), and a drain and a stop wait for it ([attachment.dispatchOne],
 // [Queue.awaitKeeps]). Its line is the contract's ([queue.LogDeadLettered]).
-func (a *attachment) retire(ctx context.Context, msg jetstream.Msg, ev *events.Event,
+func (a *attachment) retire(ctx context.Context, msg mail, ev *events.Event,
 	md *jetstream.MsgMetadata, spent queue.Outcome, reason string, itself bool) {
 
 	a.q.keeping.Begin()
@@ -1442,7 +1390,7 @@ func (a *attachment) failedAsItself(ctx context.Context, md *jetstream.MsgMetada
 // goes back, at the failure path's spacing, for its next delivery to keep —
 // unless md is the broker's last delivery of it ([backstopFor]), when nothing
 // would bring it back and the copy is lost.
-func (a *attachment) keepFailed(ctx context.Context, msg jetstream.Msg, md *jetstream.MsgMetadata,
+func (a *attachment) keepFailed(ctx context.Context, msg mail, md *jetstream.MsgMetadata,
 	subject string, err error) {
 
 	if md.NumDelivered >= uint64(backstopFor(a.q.cfg)) {

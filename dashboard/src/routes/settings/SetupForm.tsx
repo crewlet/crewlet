@@ -73,6 +73,7 @@ import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupConsentSignIn } from "~/contract/setup.ts";
 import { isWholeReference } from "~/lib/references.ts";
 import { asSentence, listed } from "~/lib/format.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { useSecretNames } from "~/lib/useSecretNames.ts";
 import type {
   SetupCaution,
@@ -84,6 +85,17 @@ import type {
 } from "~/protocol/index.ts";
 import { href } from "~/app/router.tsx";
 import { useAssistantDraft, useDraftState, writeVia } from "~/app/assistant/draft.ts";
+import { clearSpotlight, useSpotlight } from "~/app/assistant/spotlight.ts";
+import {
+  fileFilled,
+  fileSaved,
+  heldFile,
+  letGo,
+  onHandedFile,
+  readFile,
+  type HandedFile,
+} from "~/lib/desktop/handoff.ts";
+import { Spotlit } from "~/components/Spotlit.tsx";
 import { SETUP_ASSISTANT_HELP, setupDraftFields } from "./setupDraft.ts";
 import { linkSegment } from "~/lib/segment.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
@@ -748,6 +760,7 @@ export function SetupForm({
     [sections],
   );
 
+  const spot = useSpotlight();
   const [values, setValues] = useDraftState<Record<string, string>>(() => {
     const initial: Record<string, string> = {};
     for (const section of sections) {
@@ -1009,6 +1022,68 @@ export function SetupForm({
     blocked: () => (busy ? waiting.reason : null),
   });
 
+  // A FILE THE PERSON'S BROWSER STEP DOWNLOADED (the desktop app's
+  // `file.received`, `app/desktopSteps.ts`) goes on its field as a person
+  // choosing it would; it stays held until this form's save lands.
+  // Only the company's own fields take one, never an agent's section.
+  // ITS TEXT IS READ FROM THE APP, which holds the file (`file.get` after a
+  // reload), and the field is filled once it answers.
+  const handed = useRef(new Map<string, { file: HandedFile; key: string; text: string }>());
+  const taking = useRef(new Set<string>());
+  const takeFiles = useRef<() => void>(() => {});
+  takeFiles.current = () => {
+    for (const { section, r } of onForm()) {
+      if (section.seat) continue;
+      const file = heldFile(section.tool.key, r.field);
+      if (!file || handed.current.has(file.fileId) || taking.current.has(file.fileId)) continue;
+      taking.current.add(file.fileId);
+      void readFile(file).then((text) => {
+        taking.current.delete(file.fileId);
+        if (text === null) return;
+        handed.current.set(file.fileId, { file, key: valueKey(section, r), text });
+        changeValue(section, r, text);
+        fileFilled(file);
+      });
+    }
+  };
+  useEffect(() => {
+    takeFiles.current();
+    return onHandedFile(() => takeFiles.current());
+  }, []);
+
+  /** Put `v` in `r`'s box, as typing or choosing a file does. */
+  function changeValue(section: SetupSection, r: SetupRequirement, v: string): void {
+    const key = valueKey(section, r);
+    setValues((c) => ({ ...c, [key]: v }));
+    // AN ERROR IS ABOUT THE VALUE IT JUDGED, so a new value takes it off.
+    setFieldErrors((was) => {
+      if (!(key in was)) return was;
+      const next = { ...was };
+      delete next[key];
+      return next;
+    });
+    // A NEW PRINTED VALUE ANSWERS A BLOCK THAT CHANGED.
+    if (r.printed_by) {
+      const block = refKey(section, r.printed_by);
+      setRerun((was) => {
+        if (!(block in was)) return was;
+        const next = { ...was };
+        delete next[block];
+        return next;
+      });
+    }
+    // A VERDICT IS ABOUT THE VALUES IT CHECKED: typing over one makes it a
+    // verdict about something no longer in the box, whether this field's own
+    // or a check this field is part of.
+    const stale = [key, ...checksMadeWith(section, r.field)];
+    setVerdicts((was) => {
+      if (!stale.some((k) => k in was)) return was;
+      const next = { ...was };
+      for (const k of stale) delete next[k];
+      return next;
+    });
+  }
+
   /** Every requirement on the form, with the section it is answered in and its value key. */
   function onForm(): { section: SetupSection; r: SetupRequirement; key: string }[] {
     return sections.flatMap((section) =>
@@ -1213,6 +1288,16 @@ export function SetupForm({
         answers.push({ section, state: answer.state });
       }
       refused.current = undefined;
+      // A SAVE ENDS WHAT ASK CREWLET POINTED AT on this form, and lets go of
+      // the files it filled.
+      clearSpotlight();
+      // ONLY A FILE SAVED AS HANDED is the app's to drop; one the person
+      // replaced stays the app's, and is no longer held here.
+      for (const { file, key, text } of handed.current.values()) {
+        if (values[key] === text) fileSaved(file);
+        else letGo(file);
+      }
+      handed.current.clear();
       await onDone();
       // WHAT IS LEFT AT THE APP keeps the form open on the block, redrawn from
       // what was just saved: closing it sent the person to reopen the form
@@ -1269,6 +1354,12 @@ export function SetupForm({
         setError(String(err));
         return;
       }
+      // AN ANSWER THE ENGINE DID NOT WRITE ([RestError.unanswered]) names no
+      // field and refuses nothing: it is said as the answer it is.
+      if (err.unanswered) {
+        setError(refusalText(err));
+        return;
+      }
       // The engine's refusals are specific, and the specific ones belong
       // beside the field rather than in a banner nobody connects to an
       // input.
@@ -1305,7 +1396,7 @@ export function SetupForm({
         return;
       }
       {
-        const said = err.detail || err.hint || err.code || "The engine refused that.";
+        const said = err.detail || err.hint || err.sentence || "The engine refused that.";
         // A LINE NAMING A FIELD ON THE FORM GOES UNDER THAT FIELD, in the
         // form's words where the engine says it is missing; the rest stays
         // in the banner, where a reader still sees every problem.
@@ -1693,6 +1784,12 @@ export function SetupForm({
     ));
   }
 
+  /** `control`, ringed while a setup plan points at its field. */
+  function spotlit(section: SetupSection, r: SetupRequirement, control: ReactNode): ReactNode {
+    if (spot === null || spot.kind !== section.tool.key || spot.field !== r.field) return control;
+    return <Spotlit spot={spot}>{control}</Spotlit>;
+  }
+
   function renderField(section: SetupSection, r: SetupRequirement) {
     const key = valueKey(section, r);
     // WHAT THIS FORM CURRENTLY HOLDS, falling back to the field's own
@@ -1727,92 +1824,67 @@ export function SetupForm({
             {renderBlock(section, r, key, shown)}
           </FormField>
         ) : editable(section, r) ? (
-          <ValueField
-            // OUR OWN CLASS ON THE PACKAGE'S COMPONENT: `.int-form .field > label`
-            // sets this form's questions in sentence case, and a class we write
-            // is a better anchor for that rule than one the package owns.
-            className="field"
-            label={r.label}
-            kind={fieldKind(r)}
-            accept={r.accept}
-            rows={r.multiline ? 4 : undefined}
-            value={values[key] ?? ""}
-            onChange={(v) => {
-              setValues((c) => ({ ...c, [key]: v }));
-              // AN ERROR IS ABOUT THE VALUE IT JUDGED, so a new value takes it off.
-              setFieldErrors((was) => {
-                if (!(key in was)) return was;
-                const next = { ...was };
-                delete next[key];
-                return next;
-              });
-              // A NEW PRINTED VALUE ANSWERS A BLOCK THAT CHANGED.
-              if (r.printed_by) {
-                const block = refKey(section, r.printed_by);
-                setRerun((was) => {
-                  if (!(block in was)) return was;
-                  const next = { ...was };
-                  delete next[block];
-                  return next;
-                });
+          spotlit(
+            section,
+            r,
+            <ValueField
+              // OUR OWN CLASS ON THE PACKAGE'S COMPONENT: `.int-form .field > label`
+              // sets this form's questions in sentence case, and a class we write
+              // is a better anchor for that rule than one the package owns.
+              className="field"
+              label={r.label}
+              kind={fieldKind(r)}
+              accept={r.accept}
+              rows={r.multiline ? 4 : undefined}
+              value={values[key] ?? ""}
+              onChange={(v) => changeValue(section, r, v)}
+              // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
+              // placeholder is not a value, so any keystroke produces
+              // exactly what was typed. See [HELD].
+              placeholder={r.kind === "secret" && !r.value && r.present ? HELD : undefined}
+              references={secretNames}
+              onReferencesNeeded={refreshSecrets}
+              // THE ENGINE'S GRAMMAR decides what reads as a sealed entry's name.
+              isReference={isWholeReference}
+              // WHAT THE APP SAYS, and nothing about which button opened the
+              // form. Marking a connect field required while connecting and
+              // optional afterwards made one field wear two labels in two
+              // renderings of one form, and the app's own answer is the true
+              // one: Datadog routes alerts with no keys at all, so its keys
+              // are optional whoever is looking.
+              // WHAT THE APP SAYS, and nothing about the state of this
+              // company. A stored required secret read "(optional)" here and
+              // required on the connect form, which is one field wearing two
+              // labels in two renderings of what is meant to be one form.
+              //
+              // It does not force a re-entry: nothing here is an HTML
+              // required attribute, and an empty credential field means keep
+              // the stored one (see payloadFor).
+              // WHAT THE APP SAYS, AND WHAT THIS FORM NOW HOLDS. A gated
+              // field is required by an ANSWER, so the marker follows the
+              // answer rather than a static flag: see [neededField].
+              required={neededField(r, answeredIn(section, ownBy.get(sectionKey(section)) ?? []))}
+              // AND SAID OUT LOUD FOR A GATED FIELD, whose requiredness is
+              // news: it was not on screen a moment ago, and it is now the one
+              // thing standing between the answer above it and its working.
+              // Required is the unmarked default everywhere else.
+              markRequired={r.required_when !== undefined}
+              error={withProblems(fieldErrors[key])}
+              choices={
+                r.kind === "toggle"
+                  ? [
+                      { value: "true", label: "On" },
+                      { value: "false", label: "Off" },
+                    ]
+                  : r.choices?.map((c) => ({
+                      value: c.value,
+                      label: c.label,
+                      hint: c.hint,
+                    }))
               }
-              // A VERDICT IS ABOUT THE VALUES IT CHECKED: typing over one
-              // makes it a verdict about something no longer in the box,
-              // whether this field's own or a check this field is part of.
-              const stale = [key, ...checksMadeWith(section, r.field)];
-              setVerdicts((was) => {
-                if (!stale.some((k) => k in was)) return was;
-                const next = { ...was };
-                for (const k of stale) delete next[k];
-                return next;
-              });
-            }}
-            // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
-            // placeholder is not a value, so any keystroke produces
-            // exactly what was typed. See [HELD].
-            placeholder={r.kind === "secret" && !r.value && r.present ? HELD : undefined}
-            references={secretNames}
-            onReferencesNeeded={refreshSecrets}
-            // THE ENGINE'S GRAMMAR decides what reads as a sealed entry's name.
-            isReference={isWholeReference}
-            // WHAT THE APP SAYS, and nothing about which button opened the
-            // form. Marking a connect field required while connecting and
-            // optional afterwards made one field wear two labels in two
-            // renderings of one form, and the app's own answer is the true
-            // one: Datadog routes alerts with no keys at all, so its keys
-            // are optional whoever is looking.
-            // WHAT THE APP SAYS, and nothing about the state of this
-            // company. A stored required secret read "(optional)" here and
-            // required on the connect form, which is one field wearing two
-            // labels in two renderings of what is meant to be one form.
-            //
-            // It does not force a re-entry: nothing here is an HTML
-            // required attribute, and an empty credential field means keep
-            // the stored one (see payloadFor).
-            // WHAT THE APP SAYS, AND WHAT THIS FORM NOW HOLDS. A gated
-            // field is required by an ANSWER, so the marker follows the
-            // answer rather than a static flag: see [neededField].
-            required={neededField(r, answeredIn(section, ownBy.get(sectionKey(section)) ?? []))}
-            // AND SAID OUT LOUD FOR A GATED FIELD, whose requiredness is
-            // news: it was not on screen a moment ago, and it is now the one
-            // thing standing between the answer above it and its working.
-            // Required is the unmarked default everywhere else.
-            markRequired={r.required_when !== undefined}
-            error={withProblems(fieldErrors[key])}
-            choices={
-              r.kind === "toggle"
-                ? [
-                    { value: "true", label: "On" },
-                    { value: "false", label: "Off" },
-                  ]
-                : r.choices?.map((c) => ({
-                    value: c.value,
-                    label: c.label,
-                    hint: c.hint,
-                  }))
-            }
-            help={help}
-          />
+              help={help}
+            />,
+          )
         ) : null}
         {r.checkable && editable(section, r) && (
           <KeyCheck
@@ -1965,16 +2037,17 @@ export function SetupForm({
       // THE CHECK DID NOT RUN, which is not the app refusing the key: a
       // request the engine turned away (a ${NAME} that names no secret, a
       // field the check needs left empty) says why and claims nothing, and
-      // what to do where the engine says.
-      const action = err instanceof RestError && err.detail ? err.hint : undefined;
+      // what to do where the engine says. An answer it did not write says who
+      // answered ([RestError.unanswered]).
+      const turned = err instanceof RestError && !err.unanswered ? err : null;
+      const action = turned?.detail ? turned.hint : undefined;
       setVerdicts((was) => ({
         ...was,
         [key]: {
           outcome: "unchecked",
-          summary:
-            err instanceof RestError
-              ? err.detail || err.hint || err.code || "The engine refused the check."
-              : String(err),
+          summary: turned
+            ? turned.detail || turned.hint || turned.sentence || "The engine refused the check."
+            : refusalText(err),
           ...(action ? { warnings: [{ action: asSentence(action) }] } : {}),
         },
       }));
@@ -2063,7 +2136,9 @@ export function ConsentSignIn({
       )) as SetupConsentSignIn;
       window.location.assign(answer.authorize_url ?? "");
     } catch (err) {
-      setRefused(err instanceof RestError ? err.message : String(err));
+      // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]), never a body's
+      // words or its bare code.
+      setRefused(refusalText(err));
       setBusy(false);
     }
   }

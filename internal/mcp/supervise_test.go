@@ -111,17 +111,15 @@ func TestAChildThatDiesIsRestartedAndTheToolItServedWorksAgain(t *testing.T) {
 	}
 
 	// Restarted without anybody asking: a healthy child's first death
-	// restarts at once.
-	eventually(t, "the restarted child", func() bool {
-		return startsIn(starts) == 2 && serving(b, "crashy")
+	// restarts at once. The restart's record is waited for with it: the
+	// child serves before the supervisor logs it (supervise.go, revive).
+	eventually(t, "the restarted child, and the restart reported", func() bool {
+		return startsIn(starts) == 2 && serving(b, "crashy") && rec.has("server_restarted")
 	})
 	if !rec.hasAttr("server_exited", "cause", "its process exited (exit status "+
 		strconv.Itoa(helperCrashCode)+")") {
 		t.Errorf("the death was not reported with the child's exit status: %+v",
 			rec.find("server_exited"))
-	}
-	if !rec.has("server_restarted") {
-		t.Error("the restart was not reported")
 	}
 
 	again, err := tool.Call(t.Context(), map[string]any{"q": "second"})

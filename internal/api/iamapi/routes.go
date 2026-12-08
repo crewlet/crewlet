@@ -107,6 +107,10 @@ func (s *Service) Routes(mux authz.Mux) error {
 		about(authz.ActionSessionEnd), s.DeleteSessions)
 	mount("POST /iam/people/{id}/mfa/reset",
 		at(authz.ActionSignInWrite).Destroying(), s.PostMFAReset)
+	// REMOVING A SINGLE SIGN-ON LINK clears how somebody proves who they are,
+	// as a second factor's reset does (ADR-0185).
+	mount("DELETE /iam/people/{id}/issuer-link",
+		at(authz.ActionSignInWrite), s.DeleteIssuerLink)
 	// THE SAME VERB AS THE SECOND FACTOR'S RESET, for its reason: both
 	// change how somebody else proves who they are, from outside.
 	mount("POST /iam/people/{id}/password-reset",
@@ -438,6 +442,16 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, opID string,
 			"field": "seat",
 			"detail": "Every person needs a human seat. To free this one, " +
 				"move them to another seat or remove them.",
+		})
+		return
+	case errors.Is(err, iamdomain.ErrPeopleLimit):
+		// AN OPERATOR'S LIMIT, which no permission here lifts: room is made by
+		// removing somebody or withdrawing an invitation.
+		refuse(http.StatusConflict, httpjson.CodeLimitReached, httpjson.Detail{
+			"limit": "max_people",
+			"detail": "The company holds as many people and open invitations as " +
+				"the limit set for this company. Remove somebody or withdraw an " +
+				"invitation to make room.",
 		})
 		return
 	case errors.Is(err, iamdomain.ErrNoCompany):

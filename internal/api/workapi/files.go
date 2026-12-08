@@ -147,7 +147,7 @@ func (s *served) getFile(w http.ResponseWriter, r *http.Request) {
 		// A LIVE FILE NAMING NO OBJECT is one the applier refuses to write,
 		// so this is the engine's own fault: no retry reads it, which rules
 		// out a 503, and nothing is gone, which rules out a 404 or a 410.
-		log.Warn("api_file_names_no_object", "project", f.Project, "path", f.Path)
+		log.WarnContext(r.Context(), "api_file_names_no_object", "project", f.Project, "path", f.Path)
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
@@ -165,7 +165,7 @@ func (s *served) getFile(w http.ResponseWriter, r *http.Request) {
 		// DAMAGED, NOT UNREACHABLE: the store answered, and what it holds
 		// is not the content the file records. A retry reads the same
 		// bytes, so this is no 503.
-		log.Warn("api_file_content_corrupt", "project", f.Project, "path", f.Path,
+		log.WarnContext(r.Context(), "api_file_content_corrupt", "project", f.Project, "path", f.Path,
 			"error", err)
 		httpjson.FailWith(w, http.StatusInternalServerError, httpjson.CodeContentCorrupt,
 			map[string]string{"detail": f.Path + " exists and the object store holds " +
@@ -176,7 +176,7 @@ func (s *served) getFile(w http.ResponseWriter, r *http.Request) {
 	// it answers again — the broker's own election at the soonest, the
 	// default store being the data nodes' NATS bucket. The store's own words
 	// are the log's.
-	log.Warn("api_file_content_unavailable", "project", f.Project, "path", f.Path,
+	log.WarnContext(r.Context(), "api_file_content_unavailable", "project", f.Project, "path", f.Path,
 		"error", err)
 	httpjson.UnavailableWith(w, httpjson.CodeContentUnavailable,
 		httpjson.RetrySeconds(statelog.ElectionRetryHint), httpjson.Detail{

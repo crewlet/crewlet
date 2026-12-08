@@ -34,6 +34,10 @@ import { reloadForTest } from "~/lib/prefs.ts";
 import { LiveSocket, Store, setStepUpConfirmer } from "~/protocol/index.ts";
 import { FrameReadings } from "~/app/Shell.tsx";
 import { healthFrame } from "~/test/health.ts";
+
+/** The host a link names, parsed as the browser parses it, never read off its text. */
+const hostOf = (href: string | null) =>
+  href === null ? null : new URL(href, location.href).hostname;
 import { installScreen } from "~/testing.tsx";
 import { withDerived } from "~/test/org.ts";
 import { settled } from "~/test/settle.ts";
@@ -1295,7 +1299,7 @@ describe("the pane", () => {
     const hrefs = [...pane.querySelectorAll("a")].map((a) => a.getAttribute("href"));
     expect(hrefs).toContain("https://github.com/acme/backend");
     expect(hrefs).toContain("https://github.com/acme/backend/pull/11");
-    expect(hrefs.some((h) => h?.includes("evil.example.net"))).toBe(false);
+    expect(hrefs.map(hostOf)).not.toContain("evil.example.net");
     expect(pane.textContent).toContain("https://evil.example.net/c?q=secret");
     expect(
       screen.getByRole("link", { name: /GP-20 sitemap fix, blocked on this access/ }),
@@ -1426,8 +1430,8 @@ describe("the pane", () => {
     });
     await settle();
     const pane = document.querySelector(".crewlet-reading-pane")!;
-    const button = [...pane.querySelectorAll("a")].find((a) =>
-      a.getAttribute("href")?.startsWith("https://acme.atlassian.net"),
+    const button = [...pane.querySelectorAll("a")].find(
+      (a) => hostOf(a.getAttribute("href")) === "acme.atlassian.net",
     )!;
     expect(button.getAttribute("href")).toBe(
       "https://acme.atlassian.net/wiki/spaces/DES/pages/123",
@@ -1841,7 +1845,8 @@ describe("the pane", () => {
 
   // NEVER LEFT OVER NOTHING, even where the row's motion never reports an end
   // (a tab put away mid motion): the kit's wait is bounded by the motion's
-  // own length, and the row is told closed when it runs out. Mutation: hold
+  // own length, and the row is told closed when it runs out. That bound runs
+  // on the case's clock, run out by the case, never waited for. Mutation: hold
   // the group until the row is heard closing by any other means, and the
   // heading stays.
   test("the last row's group goes even where its motion never reports an end", async () => {
@@ -1850,10 +1855,13 @@ describe("the pane", () => {
       location.hash = "#/inbox/ask/c-12";
       mount({ answers: { decisions: decisionsOf(askItem()) } });
       await settle();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       fireEvent.click(screen.getByRole("button", { name: /Hold release/ }));
       await settle();
       expect(screen.getByRole("region", { name: /^Needs you/ })).toBeTruthy();
-      await waitFor(() => expect(screen.queryByRole("region", { name: /^Needs you/ })).toBeNull());
+      await act(() => vi.runOnlyPendingTimersAsync());
+      await settle();
+      expect(screen.queryByRole("region", { name: /^Needs you/ })).toBeNull();
       expect(document.querySelectorAll(".crewlet-empty-state")).toHaveLength(1);
     } finally {
       motion.restore();
@@ -2001,6 +2009,52 @@ describe("the pane", () => {
     expect(row.textContent).toContain("You replied “Yes, but keep the golden files.”");
   });
 
+  // AN ANSWER SENT BEFORE THE EXECUTOR'S RECORD IS READ IS SENT, AND NO MORE:
+  // a record nobody has read says nothing about an ending. The pane took the
+  // board for read from its first render, since a read's data is null before
+  // its first answer and never undefined, so an answer accepted while that
+  // read was out said the executor was no longer running.
+  //
+  // Mutation: take the board for read before it answers, and the pane says
+  // the executor is no longer running.
+  test("an answer sent before the executor's record is read is drawn sent, never ended", async () => {
+    location.hash = "#/inbox/run/turn-7";
+    const run = {
+      turn_id: "turn-7",
+      launch_id: "q1",
+      agent_handle: "cto",
+      status: "awaiting_clarification",
+      question: "May I delete the fixtures directory?",
+      question_context: "",
+      audience_handles: ["jane"],
+      started_at: new Date(Date.now() - 20 * 60_000).toISOString(),
+      updated_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+    };
+    actAnswers = {
+      answer_executor: { outcome: "pending", receipt: { launch_id: "q1", answer_id: "a1" } },
+    };
+    mount({
+      answers: {
+        decisions: decisionsOf({
+          kind: "run",
+          at: new Date(Date.now() - 5 * 60_000).toISOString(),
+          run,
+        }),
+        // THE BOARD NEVER ANSWERS in this case: the record stays unread.
+        executors: () => new Promise(() => {}),
+      },
+    });
+    await settle();
+    fireEvent.change(screen.getByRole("textbox", { name: "Your answer to the executor" }), {
+      target: { value: "Yes, but keep the golden files." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
+    await waitFor(() => expect(posted.some((p) => p.tool === "answer_executor")).toBe(true));
+    await settle();
+    expect(screen.queryByText(/is no longer running/)).toBeNull();
+    expect(screen.getByText(/Answer sent\. Waiting for .+ to take it\./)).toBeTruthy();
+  });
+
   // THE E-W9 LINE: only an ask that promised a channel says it posts to one.
   test("the posts-to line is drawn only for an ask that promised a channel", async () => {
     location.hash = "#/inbox/ask/c-12";
@@ -2020,7 +2074,13 @@ describe("the pane", () => {
     expect(screen.getByText("Your answer is also posted to #leadership.")).toBeTruthy();
   });
 
+  // THE PANE MOVES ON A MOMENT AFTER A MARK (`ADVANCE_MS`), on the case's
+  // clock, which stands still here: the mark's undo is read while it is on
+  // screen because the clock holds that moment off, never because the case
+  // happened to read it before a real timer fired.
   test("Mark as read marks the one update, and turns into its undo", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(PINNED_NOW));
     location.hash = "#/inbox/notice/r-2";
     mount({ answers: { inbox: inboxes({ unread: [notice("r-1"), notice("r-2")] }) } });
     await settle();
@@ -2068,8 +2128,11 @@ describe("the pane", () => {
   });
 
   // A COMMENT ON AN ARTIFACT IS ONE ROW SAYING WHO DID WHAT TO WHICH ARTIFACT, the remark as plain
-  // words under it, marked through the artifacts' own tool at its own position.
+  // words under it, marked through the artifacts' own tool at its own position. Its undo is
+  // pressed before the pane moves on, on the case's clock, as Mark as read's is above.
   test("a comment on an artifact is listed beside the others and marked through its own tool", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(PINNED_NOW));
     location.hash = "#/inbox/artifact/a-5";
     mount({
       answers: { inbox: inboxes({ unread: [artifactNotice("a-5"), notice("r-1")] }) },
@@ -2777,7 +2840,6 @@ describe("the pane", () => {
       fireEvent.change(screen.getByRole("textbox", { name: /Note to the agent/ }), {
         target: { value: "Once." },
       });
-      await new Promise((resolve) => setTimeout(resolve, 600));
       fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
       await waitFor(() => expect(sent.filter((s) => s.method === "POST")).toHaveLength(2));
       for (const post of sent.filter((s) => s.method === "POST")) {
@@ -3368,7 +3430,7 @@ describe("the pane", () => {
       const hrefs = [...pane().querySelectorAll("a")].map((a) => a.getAttribute("href"));
       expect(hrefs).toContain("https://github.com/acme/backend/pull/11");
       expect(hrefs).toContain("https://github.com/acme/backend/pull/14");
-      expect(hrefs.some((h) => h?.includes("evil.example.net"))).toBe(false);
+      expect(hrefs.map(hostOf)).not.toContain("evil.example.net");
       expect(lead()?.textContent).toContain("https://evil.example.net/c?q=secret");
       const evidence = document.querySelector(".inbox-evidence") as HTMLElement;
       expect(evidence.textContent).toContain("https://evil.example.net/p");
@@ -3869,6 +3931,105 @@ function answeredItem(extra: Record<string, unknown> = {}) {
     ...extra,
   };
 }
+
+// WHAT THE PUSH FOR THE READER'S RECORD SAYS MOVED is drawn on it, by every
+// read of that record the screen draws: the frame's badge counts an ask the
+// moment its notice lands, and a list that waited for its poll drew it up to
+// a beat later. NO TIMER RUNS in these cases, so a poll cannot stand in for
+// the push.
+describe("the push for the reader's record", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(PINNED_NOW));
+  });
+
+  // Mutation: ask `decisions` on the poll alone, and Needs you stays empty.
+  test("an ask put to the reader shows on Needs you on the push", async () => {
+    let put = decisionsOf();
+    const { store } = mount({ answers: { decisions: async () => put } });
+    await settle();
+    expect(screen.queryByRole("region", { name: /^Needs you/ })).toBeNull();
+    put = decisionsOf(askItem());
+    await act(async () =>
+      store.applyInboxChanged({
+        handle: "jane",
+        unread_delta: 1,
+        subject: "t-12",
+        reason: "asked",
+      }),
+    );
+    await settle();
+    const needs = within(screen.getByRole("region", { name: /^Needs you/ }));
+    expect(needs.getAllByRole("listitem")).toHaveLength(1);
+    expect(needs.getByText(DECISION.question)).toBeTruthy();
+  });
+
+  // THE OPEN AND THE CLOSED ASKS ARE HALVES OF ONE RECORD, paired
+  // ([pairAnswered]): an ask answered in another tab leaves `decisions` and
+  // joins `answered_decisions` at once, and the next frame for the reader's
+  // record (a mention, here) re-reads both. Mutation: ask the answered ones on
+  // the poll alone, and the ask leaves Needs you for nowhere.
+  test("an ask the push takes out of Needs you lands in Answered on it", async () => {
+    let put = decisionsOf(askItem());
+    let answered: unknown[] = [];
+    const { store } = mount({
+      answers: {
+        decisions: async () => put,
+        answered_decisions: async () => ({ handle: "jane", items: answered }),
+      },
+    });
+    await settle();
+    expect(screen.getByRole("region", { name: /^Needs you/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Answered/ })).toBeNull();
+    put = decisionsOf();
+    answered = [
+      answeredItem({
+        ask: { ...askItem().ask, open: false, answer_with: undefined },
+        answer: {
+          by: "jane",
+          by_kind: "human",
+          at: new Date(Date.now() - 60_000).toISOString(),
+          comment: "c-22",
+          choice: "hold",
+          body: "Chose “Hold release”",
+        },
+      }),
+    ];
+    await act(async () =>
+      store.applyInboxChanged({
+        handle: "jane",
+        unread_delta: 1,
+        subject: "t-91",
+        reason: "mention",
+      }),
+    );
+    await settle();
+    expect(screen.queryByRole("region", { name: /^Needs you/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Answered, 1" })).toBeTruthy();
+  });
+
+  // A QUESTION AN AGENT PUTS TO THE READER HOLDS ITS ITEM ON THEM and lands as
+  // a notice, so the lead naming the agent work they hold up moves with it, as
+  // My work's own count does. Mutation: ask `work_my_work` on the poll alone,
+  // and the lead never appears.
+  test("the agent work the reader holds up leads the Inbox on the push", async () => {
+    let day: unknown = { holding_agents: { items: 0, agent_items: 0 } };
+    const { store } = mount({ answers: { work_my_work: async () => day } });
+    await settle();
+    expect(screen.queryByText(/^You hold/)).toBeNull();
+    day = { holding_agents: { items: 1, agent_items: 1 } };
+    await act(async () =>
+      store.applyInboxChanged({
+        handle: "jane",
+        unread_delta: 1,
+        subject: "t-12",
+        reason: "asked",
+      }),
+    );
+    await settle();
+    expect(screen.getByText("You hold 1 item that 1 agent item waits on.")).toBeTruthy();
+  });
+});
 
 describe("what was answered", () => {
   test("answers from before this visit wait in a closed, counted group after Updates", async () => {
@@ -4733,6 +4894,19 @@ describe("every item has its own address", () => {
     await waitFor(() => expect(location.hash).toBe("#/inbox/ask/c-12"));
     await settle();
     expect(current()).toBe("#/inbox/ask/c-12");
+  });
+
+  // A FOLD-IN'S CAPTION SAYS WHAT APPROVING WOULD DO, as a condition: nothing
+  // has happened until the person approves.
+  test("a fold-in's caption says what happens if it is approved", async () => {
+    location.hash = "#/inbox/fold_in/fold-1";
+    mount(everyKind());
+    await settle();
+    const pane = document.querySelector<HTMLElement>(".crewlet-reading-pane")!;
+    expect(pane.textContent).toMatch(
+      /If approved, \S.* works on it as part of what it is doing for /,
+    );
+    expect(pane.textContent).not.toMatch(/(^|[^f] )Approved, /);
   });
 
   test("opening an item pushes, so Back and Forward step between the items read", async () => {

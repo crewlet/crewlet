@@ -215,36 +215,50 @@ func signs(seat SeatApp) bool {
 	return err == nil
 }
 
-// openInstallation reads as one seat's installation: it reads the
-// installation back and mints the read's token, carrying what wants picks of
-// what the installation holds. Nil is an installation the read cannot be made
-// as, which is never a fault: it is not recorded, is gone, is suspended, sits
-// on another account, its key does not sign for it, or wants declines it.
-func openInstallation(ctx context.Context, hc *http.Client, apiBase, org string, seat SeatApp,
-	wants func(held map[string]string) (map[string]string, bool)) (*atlasInstall, error) {
+// installationOf reads one seat's installation on org back, with the app
+// client that read it. Nil is an installation nothing can be read as, which
+// is never a fault: it is not recorded, is gone, is suspended, sits on
+// another account, or its key does not sign for it.
+func installationOf(ctx context.Context, hc *http.Client, apiBase, org string, seat SeatApp) (*AppClient,
+	*Installation, error) {
 
 	if seat.Key == "" || seat.InstallationID == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// A KEY THAT DOES NOT PARSE signs nothing, which is a seat to finish
 	// setting up, never a fault of the read.
 	if !signs(seat) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	app, err := NewAppClient(seat.AppID, seat.Key, apiBase, nil)
 	if err != nil {
-		return nil, fmt.Errorf("github: build an agent's app client: %w", err)
+		return nil, nil, fmt.Errorf("github: build an agent's app client: %w", err)
 	}
 	app.http = hc
 	inst, err := app.Installation(ctx, seat.InstallationID)
 	switch {
 	case refused(err):
-		return nil, nil
+		return nil, nil, nil
 	case err != nil:
-		return nil, fmt.Errorf("github: read an agent's installation: %w", err)
+		return nil, nil, fmt.Errorf("github: read an agent's installation: %w", err)
 	}
 	if inst.Suspended() || !strings.EqualFold(strings.TrimSpace(inst.Account.Login), org) {
-		return nil, nil
+		return nil, nil, nil
+	}
+	return app, inst, nil
+}
+
+// openInstallation reads as one seat's installation: it reads the
+// installation back and mints the read's token, carrying what wants picks of
+// what the installation holds, narrowed to repos where any are named. Nil is
+// an installation the read cannot be made as ([installationOf]), one wants
+// declines, or one that does not cover every one of repos.
+func openInstallation(ctx context.Context, hc *http.Client, apiBase, org string, seat SeatApp,
+	wants func(held map[string]string) (map[string]string, bool), repos ...string) (*atlasInstall, error) {
+
+	app, inst, err := installationOf(ctx, hc, apiBase, org, seat)
+	if err != nil || inst == nil {
+		return nil, err
 	}
 	// READ-ONLY OF WHAT THE INSTALLATION HOLDS, whatever the seat's own
 	// tokens carry: the read never writes, and asking for a permission the
@@ -253,9 +267,10 @@ func openInstallation(ctx context.Context, hc *http.Client, apiBase, org string,
 	if !ok {
 		return nil, nil
 	}
-	token, err := app.mint(ctx, seat.InstallationID, perms, nil)
+	token, err := app.mint(ctx, seat.InstallationID, perms, repos)
 	switch {
-	// 422 is GitHub refusing a permission the installation has just lost.
+	// 422 is GitHub refusing a permission the installation has just lost,
+	// or a repository it does not cover.
 	case refused(err, http.StatusUnprocessableEntity):
 		return nil, nil
 	case err != nil:

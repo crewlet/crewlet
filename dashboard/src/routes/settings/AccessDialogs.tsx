@@ -51,6 +51,7 @@ import { useIamGesture } from "~/lib/iamWrite.ts";
 import { loginProblem } from "~/lib/login.ts";
 import { useWaiting } from "~/lib/waiting.ts";
 import { pathSegment } from "~/protocol/rest.ts";
+import { refusalText } from "~/lib/refusal.ts";
 
 /** A directory row, as much of it as an edit and a mint need. */
 export interface EditableRow {
@@ -216,7 +217,7 @@ export function ServiceAccountDialog({
           </FormField>
           {seats.error && (
             <Text as="p" variant="caption" tone="secondary">
-              The seats nothing holds could not be read: {seats.error.message}
+              The seats nothing holds could not be read. {refusalText(seats.error)}
             </Text>
           )}
           <AccessPicker value={grants} onChange={setGrants} held={held} />
@@ -470,7 +471,7 @@ export function EditPersonDialog({
     });
     if (!answer) return;
     onDone();
-    if (answer.kind === "done" && !answer.pending) onClose();
+    if (answer.kind === "done") onClose();
   }
 
   return (

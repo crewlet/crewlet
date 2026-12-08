@@ -14,6 +14,7 @@ import { useMemo } from "react";
 import { Skeleton, useToast } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
 import { useKeyedGesture } from "~/lib/keyedWrite.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { adoptBrand } from "~/lib/brand/api.ts";
 import type { Adoption } from "~/lib/brand/brand.ts";
 import { adoptionSource, logoDigests } from "~/lib/brand/useBrand.ts";
@@ -46,7 +47,7 @@ export function ReviewAdopt({
       <Modal open onClose={onClose} title={`Version ${version}`} placement="top">
         {read.error ? (
           <p className="brand-refusal" role="alert">
-            {read.error.message}
+            {refusalText(read.error)}
           </p>
         ) : (
           <Skeleton variant="text" rows={4} label={`Reading version ${version}`} />

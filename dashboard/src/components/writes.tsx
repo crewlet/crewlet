@@ -53,6 +53,7 @@ import { isAccessOption, requestOption } from "~/lib/grants.ts";
 import { RequestGrantDialog } from "./requestGrant.tsx";
 import { AccessGrantDialog } from "~/components/advisorFix.tsx";
 import { AnswerChoices } from "./AnswerChoices.tsx";
+import { NotYet, type Later } from "./AskLater.tsx";
 import { Recommendation } from "./Recommendation.tsx";
 import { projectEditHold, useAnswerHold } from "~/lib/useWriteAccess.ts";
 import { useSeatMessage } from "~/lib/seatMessage.ts";
@@ -71,9 +72,9 @@ import {
   STUCK_AFTER_HOURS_MIN,
   VIEW_NAME_MAX_BYTES,
 } from "~/contract/work.ts";
-import { plural, possessive, textBudget } from "~/lib/format.ts";
+import { fmtCivilDay, plural, possessive, textBudget } from "~/lib/format.ts";
 import { CHECKED_WORDS, renderMarkdown, renderTokens } from "~/lib/markdown.ts";
-import { RUNS_POLL_MS, runAskTexts, unanswerable } from "~/lib/runs.ts";
+import { runAskTexts, unanswerable, useRunsBoard } from "~/lib/runs.ts";
 import { RunQuestion } from "./RunQuestion.tsx";
 import { HeldCallButtons } from "./HeldCallButtons.tsx";
 import { TokenScope } from "./InlineToken.tsx";
@@ -351,6 +352,38 @@ export function RestoreButton({
       onPress={() => void write.run({ item }, { done: `Restored ${named}` })}
     >
       Restore
+    </WriteButton>
+  );
+}
+
+/**
+ * Stop a watch the engine runs for a task: it ends, and the wait it set comes
+ * off the task. The task's assignee, its project's lead or an admin may, as the
+ * engine decides on the task it reads.
+ */
+export function StopWatchButton({
+  item,
+  watch,
+  label,
+}: {
+  /** The task's address ([itemAddress]), for [RestoreButton]'s reason. */
+  item: string;
+  /** The watch's id. */
+  watch: string;
+  /** What the control and its toast call the watch: its words. */
+  label: string;
+}) {
+  const write = useAct("watch_work_item");
+  return (
+    <WriteButton
+      write={write}
+      size="small"
+      variant="ghost"
+      flush
+      aria-label={`Stop ${label}`}
+      onPress={() => void write.run({ item, stop: watch }, { done: `Stopped ${label}` })}
+    >
+      Stop
     </WriteButton>
   );
 }
@@ -1046,7 +1079,8 @@ function SaveViewDialog({
  */
 export type AskAnswer =
   | { kind: "choice"; id: string; label: string; recommended: boolean }
-  | { kind: "reply"; text: string };
+  | { kind: "reply"; text: string }
+  | { kind: "later"; until: string; reason: string };
 
 /** The value the "Something else" choice carries in the list of options. */
 const OTHER = "\u0000other";
@@ -1229,6 +1263,18 @@ function AskAnswer({
     return true;
   };
 
+  // "NOT YET" IS AN ANSWER OF ITS OWN, through the same write (ADR-0122).
+  const putOff = async (later: Later): Promise<boolean> => {
+    const result = await write.run(
+      { item, answers: comment, later },
+      { done: `Put off ${named} until ${fmtCivilDay(later.until)}` },
+    );
+    if (!result || (result.kind !== "applied" && result.kind !== "pending")) return false;
+    onAnswered({ kind: "later", until: later.until, reason: later.reason });
+    return true;
+  };
+  const notYet = <NotYet asker={asker} write={write} onSend={putOff} />;
+
   const other = chosen === OTHER;
   const blocked = other
     ? text.trim()
@@ -1298,6 +1344,7 @@ function AskAnswer({
               dictation={dictation}
               actions={
                 <>
+                  {words && notYet}
                   {!words && (
                     <Button size="small" variant="ghost" onClick={close} disabled={write.busy}>
                       Cancel
@@ -1334,6 +1381,7 @@ function AskAnswer({
             setChosen(OTHER);
             onOpenChange(true);
           }}
+          beside={notYet}
         />
       );
     }
@@ -1369,6 +1417,7 @@ function AskAnswer({
                   one card did two different things. */}
               {rec ? "Change" : "Answer"}
             </WriteButton>
+            {notYet}
           </span>
           <RefusalNote write={write} />
         </div>
@@ -1555,8 +1604,8 @@ function AnswerRunDialog({
     write.dismiss();
     close();
   };
-  const runs = useQuery("executors", undefined, { pollMs: RUNS_POLL_MS });
-  const shown = runs.data?.runs.find((r) => r.turn_id === run.turn_id) ?? run;
+  const board = useRunsBoard();
+  const shown = board.data?.runs.find((r) => r.turn_id === run.turn_id) ?? run;
   const question = (shown.question ?? "").trim();
   const context = shown.question_context.trim();
   const decision = shown.decision;

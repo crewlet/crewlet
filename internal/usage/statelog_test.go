@@ -40,7 +40,7 @@ func TestTheUsageDomainIsACertifiedDomain(t *testing.T) {
 			Fields:   usage.VersionedFields(),
 			Carrying: carryingSuiteField,
 			Kinds: []string{string(usage.KindSeat), string(usage.KindSchedule),
-				string(usage.KindPerson), string(usage.KindRepoRead)},
+				string(usage.KindPerson), string(usage.KindRepoRead), string(usage.KindMeters)},
 			Rows:  usage.NewRows,
 			Write: suiteWrite,
 			// NO READ INDEX: the engine registers no barrier for the
@@ -73,6 +73,12 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 			rec.RepoReadersElided = 3
 		}
 		return rec.Encode()
+	case "Subject.Kind meters", "Record.Meters":
+		body, err := encodeSuiteRecord(string(usage.KindMeters), "carrying", "", 0)
+		if err != nil {
+			return nil, err
+		}
+		return body, nil
 	case "Record.Code", "Record.Code.ChecksFailed", "Record.Code.Ejections":
 		seat := usage.Record{
 			RecordEnvelope: usage.RecordEnvelope{Writer: "suite-node",
@@ -252,6 +258,11 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 			Model: "m", Input: 40, Output: 2, Total: 42, Calls: 1}}
 	case usage.KindRepoRead:
 		return suiteRepoRead(id, opID, version).Encode()
+	case usage.KindMeters:
+		// A NODE'S DAY IS THE OBJECT, so each id is a node of its own.
+		subject.Node, rec.Writer = "suite-node-"+id, "suite-node-"+id
+		rec.Meters = &usage.Meters{AgentRuns: 1, BusyMS: 40_000, InputTokens: 10, OutputTokens: 5,
+			ToolCalls: 2}
 	}
 	rec.Subject = subject
 	return rec.Encode()

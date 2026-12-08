@@ -134,6 +134,10 @@ type WorkPickup struct {
 	Waited     *time.Time         `json:"waited,omitempty"`
 	WaitReason string             `json:"wait_reason,omitempty" untrusted:"name"`
 	WaitBy     *provenance.Author `json:"wait_by,omitempty"`
+
+	// CheckBack says the wait was a person's "not yet" to the seat's question
+	// on the item: the brief asks for the question again.
+	CheckBack bool `json:"check_back,omitempty"` //wiregate:absent-is-false a brief line drawn only when set
 }
 
 // DeadChange is a change (a pull request) a work item waits on that nothing
@@ -457,6 +461,14 @@ func (p WorkPickup) brief() string {
 	}
 	if p.Waited != nil {
 		b.WriteString(" It waited until " + p.Waited.UTC().Format(time.RFC3339) + ".")
+	}
+	if p.CheckBack {
+		who := "The person you asked"
+		if p.WaitBy != nil && p.WaitBy.Seat != "" {
+			who = p.WaitBy.Seat
+		}
+		b.WriteString(" " + who + " asked you to check back now. Re-check what your question rested " +
+			"on, then ask again with up-to-date steps, or carry on if it is resolved.")
 	}
 	switch {
 	case p.ReadyCapped:

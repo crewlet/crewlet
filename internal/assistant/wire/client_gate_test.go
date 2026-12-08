@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -21,35 +23,46 @@ import (
 // union that holds it.
 func closedSets() map[string][]string {
 	return map[string][]string{
-		"AssistantEventKind":       strs(wire.EventKinds),
-		"AssistantTurnState":       strs(wire.TurnStates),
-		"AssistantStatusState":     strs(wire.StatusStates),
-		"AssistantStepState":       strs(wire.StepStates),
-		"AssistantCardKind":        strs(wire.CardKinds),
-		"AssistantProposalState":   strs(wire.ProposalStates),
-		"AssistantProposalScope":   strs(wire.ProposalScopes),
-		"AssistantProposalRisk":    strs(wire.ProposalRisks),
-		"AssistantChangeKind":      strs(wire.ChangeKinds),
-		"AssistantWordOp":          strs(wire.WordOps),
-		"AssistantColumnType":      strs(wire.ColumnTypes),
-		"AssistantAlign":           strs(wire.Aligns),
-		"AssistantNoticeTone":      strs(wire.NoticeTones),
-		"AssistantErrorCode":       strs(wire.ErrorCodes),
-		"AssistantResourceKind":    strs(wire.ResourceKinds),
-		"AssistantViewerReason":    strs(wire.ViewerReasons),
-		"AssistantActionConfirm":   strs(wire.ActionConfirms),
-		"AssistantActionState":     strs(wire.ActionStates),
-		"AssistantMessageRole":     strs(wire.MessageRoles),
-		"AssistantOpenReason":      strs(wire.OpenReasons),
-		"AssistantDraftKind":       strs(wire.DraftKinds),
-		"AssistantDraftFieldKind":  strs(wire.DraftFieldKinds),
-		"AssistantViewRole":        strs(wire.ViewRoles),
-		"AssistantViewFieldKind":   strs(wire.ViewFieldKinds),
-		"AssistantRecordNoun":      strs(wire.RecordNouns),
-		"AssistantTurnMode":        strs(wire.TurnModes),
-		"AssistantBriefTone":       strs(wire.BriefTones),
-		"AssistantBriefActionKind": strs(wire.BriefActionKinds),
-		"AssistantTitleSource":     strs(wire.TitleSources),
+		"AssistantEventKind":        strs(wire.EventKinds),
+		"AssistantTurnState":        strs(wire.TurnStates),
+		"AssistantStatusState":      strs(wire.StatusStates),
+		"AssistantStepState":        strs(wire.StepStates),
+		"AssistantCardKind":         strs(wire.CardKinds),
+		"AssistantProposalState":    strs(wire.ProposalStates),
+		"AssistantProposalScope":    strs(wire.ProposalScopes),
+		"AssistantProposalRisk":     strs(wire.ProposalRisks),
+		"AssistantChangeKind":       strs(wire.ChangeKinds),
+		"AssistantWordOp":           strs(wire.WordOps),
+		"AssistantColumnType":       strs(wire.ColumnTypes),
+		"AssistantAlign":            strs(wire.Aligns),
+		"AssistantNoticeTone":       strs(wire.NoticeTones),
+		"AssistantPlanStepKind":     strs(wire.PlanStepKinds),
+		"AssistantPlanStepState":    strs(wire.PlanStepStates),
+		"AssistantPlanCheckOutcome": strs(wire.PlanCheckOutcomes),
+		"AssistantPlanRunOutcome":   strs(wire.PlanRunOutcomes),
+		"AssistantPlanSource":       strs(wire.PlanSources),
+		"AssistantPlanCopyOrigin":   strs(wire.PlanCopyOrigins),
+		"AssistantPlanMode":         strs(wire.PlanModes),
+		"AssistantPlanWatch":        strs(wire.PlanWatches),
+		"AssistantErrorCode":        strs(wire.ErrorCodes),
+		"AssistantResourceKind":     strs(wire.ResourceKinds),
+		"AssistantViewerReason":     strs(wire.ViewerReasons),
+		"AssistantActionConfirm":    strs(wire.ActionConfirms),
+		"AssistantActionState":      strs(wire.ActionStates),
+		"AssistantMessageRole":      strs(wire.MessageRoles),
+		"AssistantOpenReason":       strs(wire.OpenReasons),
+		"AssistantDraftKind":        strs(wire.DraftKinds),
+		"AssistantDraftFieldKind":   strs(wire.DraftFieldKinds),
+		"AssistantViewRole":         strs(wire.ViewRoles),
+		"AssistantViewFieldKind":    strs(wire.ViewFieldKinds),
+		"AssistantRecordNoun":       strs(wire.RecordNouns),
+		"AssistantTurnMode":         strs(wire.TurnModes),
+		"AssistantBriefTone":        strs(wire.BriefTones),
+		"AssistantBriefActionKind":  strs(wire.BriefActionKinds),
+		"AssistantTitleSource":      strs(wire.TitleSources),
+		"AssistantBrowserCall":      strs(wire.BrowserCalls),
+		"AssistantBrowserCode":      strs(wire.BrowserCodes),
+		"AssistantPlanAct":          strs(wire.PlanActs),
 		// A proposal's taint is the surface its outside text came from.
 		"AssistantTaintSource": strs(provenance.Sources),
 		// --- a question's attachments ---
@@ -98,25 +111,52 @@ func TestTheDashboardBoundsTheAssistantAtTheEnginesLimits(t *testing.T) {
 	t.Parallel()
 	tree := clientsource.Tree(t)
 	for name, want := range map[string]string{
-		"ASSISTANT_PROTOCOL_VERSION":           strconv.Itoa(wire.ProtocolVersion),
-		"ASSISTANT_INPUT_MAX_RUNES":            strconv.Itoa(wire.InputMaxRunes),
-		"ASSISTANT_PAGE_CONTEXT_MAX_BYTES":     strconv.Itoa(wire.PageContextMaxBytes),
-		"ASSISTANT_PAGE_CONTEXT_MAX_RESOURCES": strconv.Itoa(wire.PageContextMaxResources),
-		"ASSISTANT_PAGE_CONTEXT_MAX_ACCEPTS":   strconv.Itoa(wire.PageContextMaxAccepts),
-		"ASSISTANT_PAGE_DRAFT_MAX_FIELDS":      strconv.Itoa(wire.PageDraftMaxFields),
-		"ASSISTANT_PAGE_DRAFT_VALUE_MAX_RUNES": strconv.Itoa(wire.PageDraftValueMaxRunes),
-		"ASSISTANT_PAGE_DRAFT_HELP_MAX_RUNES":  strconv.Itoa(wire.PageDraftHelpMaxRunes),
-		"ASSISTANT_PAGE_DRAFT_LABEL_MAX_RUNES": strconv.Itoa(wire.PageDraftLabelMaxRunes),
-		"ASSISTANT_PAGE_DRAFT_HINT_MAX_RUNES":  strconv.Itoa(wire.PageDraftHintMaxRunes),
-		"ASSISTANT_PAGE_DRAFT_SECRET_PATH":     wire.PageDraftSecretPath,
-		"ASSISTANT_PAGE_VIEW_MAX_BYTES":        strconv.Itoa(wire.PageViewMaxBytes),
-		"ASSISTANT_PAGE_VIEW_MAX_NODES":        strconv.Itoa(wire.PageViewMaxNodes),
-		"ASSISTANT_PAGE_VIEW_NAME_MAX_RUNES":   strconv.Itoa(wire.PageViewNameMaxRunes),
-		"ASSISTANT_PAGE_VIEW_ERROR_MAX_RUNES":  strconv.Itoa(wire.PageViewErrorMaxRunes),
-		"ASSISTANT_AUDIT_REASON_MAX_RUNES":     strconv.Itoa(wire.AuditReasonMaxRunes),
-		"ASSISTANT_KEEPALIVE_SECONDS":          strconv.Itoa(wire.KeepaliveSeconds),
-		"ASSISTANT_ACTION_CONTEXT_INVALIDATE":  wire.ActionContextInvalidate,
-		"ASSISTANT_DIGEST_PREFIX":              wire.DigestPrefix,
+		"ASSISTANT_PROTOCOL_VERSION":            strconv.Itoa(wire.ProtocolVersion),
+		"ASSISTANT_INPUT_MAX_RUNES":             strconv.Itoa(wire.InputMaxRunes),
+		"ASSISTANT_BROWSER_MAX_SITES":           strconv.Itoa(wire.BrowserMaxSites),
+		"ASSISTANT_BROWSER_OUTLINE_MAX_BYTES":   strconv.Itoa(wire.BrowserOutlineMaxBytes),
+		"ASSISTANT_BROWSER_MAX_TABS":            strconv.Itoa(wire.BrowserMaxTabs),
+		"ASSISTANT_BROWSER_SITE_MAX_BYTES":      strconv.Itoa(wire.BrowserSiteMaxBytes),
+		"ASSISTANT_BROWSER_PAGE_URL_MAX_BYTES":  strconv.Itoa(wire.BrowserPageURLMaxBytes),
+		"ASSISTANT_BROWSER_SELECTION_MAX_BYTES": strconv.Itoa(wire.BrowserSelectionMaxBytes),
+		"ASSISTANT_BROWSER_FILE_NAME_MAX_BYTES": strconv.Itoa(wire.BrowserFileNameMaxBytes),
+		"ASSISTANT_BROWSER_MAX_FILES":           strconv.Itoa(wire.BrowserMaxFiles),
+		"ASSISTANT_PLAN_LABEL_DONE":             wire.PlanLabelDone,
+		"ASSISTANT_PLAN_LABEL_SHOW_FIELD":       wire.PlanLabelShowField,
+		"ASSISTANT_PLAN_LABEL_PREPARE":          wire.PlanLabelPrepare,
+		"ASSISTANT_PLAN_LABEL_APPROVE":          wire.PlanLabelApprove,
+		"ASSISTANT_PLAN_LABEL_DO_IT":            wire.PlanLabelDoIt,
+		"ASSISTANT_PLAN_LABEL_CHECK":            wire.PlanLabelCheck,
+		"ASSISTANT_HELD_FILES_MAX":              strconv.Itoa(wire.HeldFilesMax),
+		"ASSISTANT_PLAN_LABEL_OPEN":             wire.PlanLabelOpen,
+		"ASSISTANT_PLAN_LABEL_AUTO":             wire.PlanLabelAuto,
+		"ASSISTANT_PLAN_LABEL_GUIDE":            wire.PlanLabelGuide,
+		"ASSISTANT_PLAN_LABEL_CONTINUE":         wire.PlanLabelContinue,
+		"ASSISTANT_PLAN_LABEL_RETRY":            wire.PlanLabelRetry,
+		"ASSISTANT_PLAN_LABEL_REOPEN":           wire.PlanLabelReopen,
+		"ASSISTANT_PLAN_RUNS_BY_ITSELF":         strconv.Itoa(wire.PlanRunsByItself),
+		"ASSISTANT_PLAN_WATCH_ASK_AFTER_MS":     strconv.FormatInt(wire.PlanWatchAskAfter.Milliseconds(), 10),
+		"ASSISTANT_PLAN_CHECK_GAP_MS":           strconv.FormatInt(wire.PlanCheckGap.Milliseconds(), 10),
+		"ASSISTANT_BROWSER_CLAIM_WINDOW_MS":     strconv.FormatInt(proposal.BrowserClaimWindow.Milliseconds(), 10),
+		"ASSISTANT_BROWSER_STEP_WINDOW_MS":      strconv.FormatInt(proposal.BrowserStepWindow.Milliseconds(), 10),
+		"ASSISTANT_BROWSER_HANDOFF_WINDOW_MS":   strconv.FormatInt(proposal.BrowserHandoffWindow.Milliseconds(), 10),
+		"ASSISTANT_PAGE_CONTEXT_MAX_BYTES":      strconv.Itoa(wire.PageContextMaxBytes),
+		"ASSISTANT_PAGE_CONTEXT_MAX_RESOURCES":  strconv.Itoa(wire.PageContextMaxResources),
+		"ASSISTANT_PAGE_CONTEXT_MAX_ACCEPTS":    strconv.Itoa(wire.PageContextMaxAccepts),
+		"ASSISTANT_PAGE_DRAFT_MAX_FIELDS":       strconv.Itoa(wire.PageDraftMaxFields),
+		"ASSISTANT_PAGE_DRAFT_VALUE_MAX_RUNES":  strconv.Itoa(wire.PageDraftValueMaxRunes),
+		"ASSISTANT_PAGE_DRAFT_HELP_MAX_RUNES":   strconv.Itoa(wire.PageDraftHelpMaxRunes),
+		"ASSISTANT_PAGE_DRAFT_LABEL_MAX_RUNES":  strconv.Itoa(wire.PageDraftLabelMaxRunes),
+		"ASSISTANT_PAGE_DRAFT_HINT_MAX_RUNES":   strconv.Itoa(wire.PageDraftHintMaxRunes),
+		"ASSISTANT_PAGE_DRAFT_SECRET_PATH":      wire.PageDraftSecretPath,
+		"ASSISTANT_PAGE_VIEW_MAX_BYTES":         strconv.Itoa(wire.PageViewMaxBytes),
+		"ASSISTANT_PAGE_VIEW_MAX_NODES":         strconv.Itoa(wire.PageViewMaxNodes),
+		"ASSISTANT_PAGE_VIEW_NAME_MAX_RUNES":    strconv.Itoa(wire.PageViewNameMaxRunes),
+		"ASSISTANT_PAGE_VIEW_ERROR_MAX_RUNES":   strconv.Itoa(wire.PageViewErrorMaxRunes),
+		"ASSISTANT_AUDIT_REASON_MAX_RUNES":      strconv.Itoa(wire.AuditReasonMaxRunes),
+		"ASSISTANT_KEEPALIVE_SECONDS":           strconv.Itoa(wire.KeepaliveSeconds),
+		"ASSISTANT_ACTION_CONTEXT_INVALIDATE":   wire.ActionContextInvalidate,
+		"ASSISTANT_DIGEST_PREFIX":               wire.DigestPrefix,
 		// --- a page action's report ---
 		"ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES": strconv.Itoa(wire.ActionReportLineMaxBytes),
 		// --- a page context's grammars and its strings' bounds ---
@@ -184,6 +224,29 @@ func shapes() map[string]reflect.Type {
 		"AssistantTechnicalRequest":    reflect.TypeFor[wire.TechnicalRequest](),
 		"AssistantFailure":             reflect.TypeFor[wire.Failure](),
 		"AssistantOpenInAppCard":       reflect.TypeFor[wire.OpenInAppCard](),
+		"AssistantOpenOutsideCard":     reflect.TypeFor[wire.OpenOutsideCard](),
+		"AssistantPlanCard":            reflect.TypeFor[wire.PlanCard](),
+		"AssistantPlanRevision":        reflect.TypeFor[wire.PlanRevision](),
+		"AssistantPlanSeat":            reflect.TypeFor[wire.PlanSeat](),
+		"AssistantPlanGoal":            reflect.TypeFor[wire.PlanGoal](),
+		"AssistantPlanDropped":         reflect.TypeFor[wire.PlanDropped](),
+		"AssistantPlanChange":          reflect.TypeFor[wire.PlanChange](),
+		"AssistantPlanStep":            reflect.TypeFor[wire.PlanStep](),
+		"AssistantPlanCopy":            reflect.TypeFor[wire.PlanCopy](),
+		"AssistantPlanCheck":           reflect.TypeFor[wire.PlanCheck](),
+		"AssistantPlanBrowser":         reflect.TypeFor[wire.PlanBrowser](),
+		"AssistantPlanRun":             reflect.TypeFor[wire.PlanRun](),
+		"AssistantTurnBrowser":         reflect.TypeFor[wire.TurnBrowser](),
+		"AssistantTurnAsked":           reflect.TypeFor[wire.TurnAsked](),
+		"AssistantBrowserRequest":      reflect.TypeFor[wire.BrowserRequest](),
+		"AssistantHeldFile":            reflect.TypeFor[wire.HeldFile](),
+		"AssistantPlanBrowserIdentity": reflect.TypeFor[wire.PlanBrowserIdentity](),
+		"AssistantBrowserReport":       reflect.TypeFor[wire.BrowserReport](),
+		"AssistantBrowserContext":      reflect.TypeFor[wire.BrowserContext](),
+		"AssistantBrowserPage":         reflect.TypeFor[wire.BrowserPage](),
+		"AssistantBrowserTab":          reflect.TypeFor[wire.BrowserTab](),
+		"AssistantPlanClaim":           reflect.TypeFor[wire.PlanClaim](),
+		"AssistantPlanStepRequest":     reflect.TypeFor[wire.PlanStepRequest](),
 		"AssistantErrorCard":           reflect.TypeFor[wire.ErrorCard](),
 		"AssistantNoticeCard":          reflect.TypeFor[wire.NoticeCard](),
 		"AssistantOversizeCard":        reflect.TypeFor[wire.OversizeCard](),
@@ -372,5 +435,63 @@ func TestEveryWireShapeIsHeldAgainstTheClient(t *testing.T) {
 	if found < len(held) {
 		t.Fatalf("the walk found %d shapes and the table holds %d, so it read less "+
 			"than the package declares", found, len(held))
+	}
+}
+
+// THE TAB ENDS A BROWSER STEP ON THE CODES THE ENGINE ENDS IT ON (ADR-0186).
+// The tab lets go of its scope after a refusal with one of these codes, and
+// the engine then offers no browser tool; a code only one side ends on leaves
+// a model driving a scope the tab has dropped, or a scope nobody ends.
+// Mutation: add a code to BrowserCode.Ends and this fails.
+func TestTheTabEndsABrowserStepOnTheEnginesEndingCodes(t *testing.T) {
+	t.Parallel()
+	var want []string
+	for _, c := range wire.BrowserCodes {
+		if c.Ends() {
+			want = append(want, string(c))
+		}
+	}
+	body, err := clientsource.Literal(clientsource.Tree(t), "ASSISTANT_BROWSER_ENDING_CODES")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := clientsource.Strings(body); !slices.Equal(slices.Sorted(slices.Values(got)),
+		slices.Sorted(slices.Values(want))) {
+		t.Errorf("contract/assistant.ts ASSISTANT_BROWSER_ENDING_CODES is %v, want exactly the "+
+			"codes the engine ends a step on %v", got, want)
+	}
+}
+
+// THE DASHBOARD SHOWS A PLAN'S QUESTION IN THE ENGINE'S WORDS (ADR-0186). The
+// drawer draws a plan step question before its turn is read back, and the
+// turn records the engine's own: a sentence changed on one side only shows
+// one question as it is asked and another once the conversation is read
+// again. Mutation: change one of wire.PlanAskQuestions and this fails.
+func TestTheDashboardShowsAPlansQuestionInTheEnginesWords(t *testing.T) {
+	t.Parallel()
+	body, err := clientsource.Literal(clientsource.Tree(t), "ASSISTANT_PLAN_ASK_QUESTIONS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := clientsource.Keys(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := clientsource.Strings(body)
+	if len(keys) != len(values) {
+		t.Fatalf("contract/assistant.ts ASSISTANT_PLAN_ASK_QUESTIONS has %d keys and %d strings: "+
+			"write each question as one string literal", len(keys), len(values))
+	}
+	got := map[string]string{}
+	for i, k := range keys {
+		got[k] = values[i]
+	}
+	want := map[string]string{}
+	for _, act := range wire.PlanAsks {
+		want[string(act)] = wire.PlanAskQuestions()[act]
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("contract/assistant.ts ASSISTANT_PLAN_ASK_QUESTIONS is %q, want the engine's %q",
+			got, want)
 	}
 }

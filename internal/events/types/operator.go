@@ -46,6 +46,7 @@ var RuntimeAuditTypes = []string{
 	MCPServerActed{}.EventType(),
 	AssistantConversationRead{}.EventType(),
 	AssistantTurnCompleted{}.EventType(),
+	ExecutorBrowserWatched{}.EventType(),
 }
 
 // AuditOutcome is what became of an audited call.
@@ -87,7 +88,7 @@ func (o AuditOutcome) failed() bool { return o == AuditRefused || o == AuditFail
 // which is what records the call — so the transport is the ONLY thing about
 // the record that depends on which surface a person used. The fifth is a
 // person's own git client, whose every push Gitlet records
-// (internal/gitlet/host).
+// (internal/gitlet/host). The sixth is no person's: the operate grant's.
 const (
 	// TransportAct is the dashboard's write surface, `/operator/act`.
 	TransportAct = "act"
@@ -108,7 +109,28 @@ const (
 	// person, as every record the write left does; its [AssistantRef] says
 	// which conversation, turn, grant, session and proposal carried it.
 	TransportAssistant = "assistant"
+	// TransportOperate is whatever runs the engine, through its operate
+	// grant at `/operate/`: a drain or a stop of every box, under the
+	// actor `operate`.
+	TransportOperate = "operate"
 )
+
+// LimitsChange is an operate limits write: each limit before and after it.
+type LimitsChange struct {
+	Before OperatorLimitsSet `json:"before"`
+	After  OperatorLimitsSet `json:"after"`
+}
+
+// OperatorLimitsSet is the operator limits at one moment, each null where none
+// was set.
+type OperatorLimitsSet struct {
+	MaxPeople            *int   `json:"max_people"`
+	MaxAgentSeats        *int   `json:"max_agent_seats"`
+	MaxStorageBytes      *int64 `json:"max_storage_bytes"`
+	StorageCountsBackups bool   `json:"storage_counts_backups"`
+	// Notices is the id of each notice the record held.
+	Notices []string `json:"notices,omitempty"`
+}
 
 // AssistantRef is what a write the Dashboard Assistant carried out was carried
 // by: the conversation and turn that proposed it, the grant it was sent under,
@@ -131,7 +153,8 @@ type AssistantRef struct {
 // Assistant's approved writes call the same catalogue, and a person's git
 // client pushes through Gitlet (ADR-0085), one record a push
 // (internal/gitlet/host). An audit depending on which one a person used would
-// miss a surface.
+// miss a surface. The operate grant's drain and stop of every box are recorded
+// here too, under [TransportOperate].
 //
 // The ARGUMENTS ARE NEVER HERE, as in the act log line: a page body or comment
 // is the company's content and lives in its object's history. Here are who,
@@ -173,6 +196,13 @@ type OperatorActed struct {
 	Position string `json:"position,omitempty"`
 	// Refusal is the refusal class of a `refused` call.
 	Refusal string `json:"refusal,omitempty"`
+	// Remote is the client address an operate call came from, and Count how
+	// many seats it acted on; both are empty on every other transport.
+	Remote string `json:"remote,omitempty"`
+	Count  int    `json:"count,omitempty"` //wiregate:absent-is-zero only an operate stop counts seats, and none counted is none stopped
+	// Limits is what an operate limits write changed, absent on every
+	// other call.
+	Limits *LimitsChange `json:"limits,omitempty"`
 	// Failed is stamped for `refused` and `failed`, so the event store
 	// tags the row and the log's failure filter finds it.
 	Failed bool `json:"failed,omitempty"`
@@ -263,6 +293,8 @@ type BackupRequested struct {
 	OperatorID string `json:"operator_id"`
 
 	Dir string `json:"dir"`
+	// Remote is the client address the backup was asked from.
+	Remote string `json:"remote,omitempty"`
 	// Outcome is `applied` for a backup whose manifest was written and
 	// `failed` for one that was not — never anything else, since the
 	// route is synchronous and finishes the copy even if the caller hangs

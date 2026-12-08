@@ -2,7 +2,11 @@
 
 - **Status:** accepted
 - **Authority:** `docs/reference/dashboard-design.md`
-- **Enforced-by:** `internal/api.TestTheDashboardFitsItsBudget` (the editor is a chunk of its own, under the lazy budget), and the dashboard's `src/lib/richEditor.test.tsx` (every Markdown body in this repository, loaded and saved with no edit, byte for byte, and rewritten whole, read the same) and `src/app/trustedTypes.test.ts`, with the design system's own suites over the editor
+- **Enforced-by:**
+  - `internal/api.TestTheDashboardFitsItsBudget` (the editor is a chunk of its own, under the lazy budget)
+  - the dashboard's `src/lib/richEditor.test.tsx` (every Markdown body in this repository, loaded and saved with no edit, byte for byte, and rewritten whole, read the same)
+  - the dashboard's `src/app/trustedTypes.test.ts`
+  - the design system's own suites over the editor
 - **Measured:** each candidate as the lazy chunk an edit would fetch, built with every package it needs (minified, then gzip at level 9): ProseMirror's packages 228 KB and 71 KB; TipTap with its starter kit, Markdown and tables 530 KB and 167 KB; Lexical with rich text, lists, tables, code, links, history and Markdown 440 KB and 142 KB; Milkdown with CommonMark, GFM, history and its clipboard 463 KB and 142 KB. The editor as built is 270 KB and 85 KB against a 150 KiB budget per chunk, and the 138 Markdown bodies of this repository round-trip unchanged
 - **Cost-when-tried:** the Markdown source editor these surfaces had (a textarea, a formatting bar and a Preview tab) made every page look like its source while it was edited, and the people writing pages found it old-fashioned. Every rich editor considered reads pasted HTML by assigning it to `innerHTML` behind a pass-through Trusted Types policy of its own (ProseMirror's `ProseMirrorClipboard`, Lexical's and TipTap's `DOMParser` paths); under the dashboard's `trusted-types 'none'` that throws on the first paste, and a policy that allowed it would be the hole the header exists to close
 - **Tag-status:** unreleased

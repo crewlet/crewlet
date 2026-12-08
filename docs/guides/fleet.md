@@ -134,8 +134,10 @@ warns, since only a node that runs seats reports a cell its boxes cannot reach
 seats' executors `direct` on nodes that bind `api.port`: each box dials its own
 node's loopback listener, which relays a call whose seat has moved. A
 `container` box always dials the variable; a loopback value reaches a
-`container` box under the runtime's name for the engine host, which on Linux
-needs the API to listen beyond loopback.
+`container` box under the runtime's name for the engine host where its runtime
+delivers that name on the host's loopback, and under Docker Engine or Podman on
+Linux the variable names the address the boxes' network reaches the host at
+([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
 
 **One keyring on every node.** Every node holds the same `secrets.keys`:
 records are signed under it, the company document is sealed under it, and an
@@ -315,7 +317,7 @@ node:
 | `gitlet` | Serves the company's git repositories, where the company sets [`code.backend: gitlet`](../concepts/gitlet.md): a disposable [cache](../concepts/gitlet.md#the-cache-on-a-gitlet-node) of them on this node's disk, sized by its Tier A [`gitlet` block](../concepts/configuration.md#gitlet), and git itself run for their clones, fetches and pushes. Needs `ingress`, whose listener its routes are served on — and so, in this release, `data` too. Does nothing for a company that hosts no code |
 | `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
-| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the embedding duty, the object store's collector, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, the atlas wake duty, and the learning passes (skill clustering, curation, episode compaction, promotion) on one lease |
+| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, the atlas wake duty, and the learning passes (skill clustering, curation, episode compaction, promotion) on one lease |
 
 Roles decide what a node serves and which duties it holds. Only `data` decides
 **which state logs it applies**: a data node applies all eleven (the tracker,
@@ -622,6 +624,10 @@ seat that claims fine and fails every run. The engine knows
 only what a node says it is, not what it can talk to.
 
 ## Draining and rolling upgrades
+
+Nodes of two consecutive releases serve one fleet together while it rolls, so
+upgrade one release at a time; which versions run together, and pinning the
+one you run, is [Versions and Upgrades](versions-and-upgrades.md).
 
 A node stops by draining: it stops taking new work, lets in-flight turns
 finish, releases each seat as it goes idle, gives back every fleet duty once

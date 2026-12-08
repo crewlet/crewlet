@@ -9,13 +9,14 @@
  * that: it opens in this tab, on this origin, through the router, and can go
  * nowhere the reader could not reach from the sidebar.
  *
- * TWO SPELLINGS, ONE PAGE: the route itself (`#/doclet/pages/…`, what a page
- * link inserts) and the whole address a Copy link writes out
+ * THREE SPELLINGS, ONE PAGE: the route itself (`#/doclet/pages/…`, what a page
+ * link inserts), the whole address a Copy link writes out
  * (`https://<this dashboard>/#/chatlet/…`), which is that route on this
- * page's own origin and path. Any other origin, a query before the fragment,
- * a backslash or a control character (what a browser rewrites), `#//` (the
- * shape of a protocol-relative address) and a path the router resolves to no
- * framed page (a sign-in screen, Not Found) are not one.
+ * page's own origin and path, and an artifact's link on this origin (what an
+ * artifact's Copy link writes, ADR-0200), which is its page. Any other origin,
+ * a query, a backslash or a control character (what a browser rewrites), `#//`
+ * (the shape of a protocol-relative address) and a path the router resolves
+ * to no framed page (a sign-in screen, Not Found) are not one.
  *
  * WRITTEN BY SOMEBODY ELSE, IT OPENS REBUILT FROM ITS PATH ALONE
  * ([AppTarget.canonical]): the page, with no query the writer chose, as an
@@ -32,9 +33,11 @@ import {
   GOOGLE_PRODUCTS,
   GOOGLE_TABS,
   INTEGRATION_TABS,
+  artifactPath,
   resolve,
   type ScreenName,
 } from "~/app/routes.ts";
+import { linkedArtifact } from "./artifacts/link.ts";
 
 /**
  * The `tab=` values a written link may keep, by the screen it opens: tabs
@@ -82,7 +85,10 @@ export function appRoute(address: string): AppTarget | null {
   };
 }
 
-/** The fragment of an address on this page's own origin and path, or null. */
+/**
+ * The fragment of an address on this page's own origin and path, or the
+ * artifact page an artifact's link on this origin opens; null for any other.
+ */
 function ownFragment(address: string): string | null {
   if (typeof location === "undefined") return null;
   let url: URL;
@@ -91,8 +97,11 @@ function ownFragment(address: string): string | null {
   } catch {
     return null;
   }
-  if (url.origin !== location.origin || url.pathname !== location.pathname || url.search) {
-    return null;
-  }
-  return url.hash || null;
+  if (url.origin !== location.origin || url.search) return null;
+  if (url.pathname === location.pathname) return url.hash || null;
+  // THE DEPLOYMENT'S OWN PATH is the shell's parent: the engine serves the shell
+  // at `<api.external_url>/dashboard` and an artifact's link beside it.
+  const root = new URL(".", location.href).pathname.replace(/\/$/, "");
+  const id = url.hash ? null : linkedArtifact(url.pathname, root);
+  return id === null ? null : href(artifactPath(id));
 }

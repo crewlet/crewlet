@@ -16,6 +16,7 @@ const (
 	codeRoleDenied      = "FORBIDDEN_ERROR"
 	codeAgreements      = "FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED"
 	codeNotAuthorized   = "NOT_AUTHORIZED"
+	codeParameter       = "PARAMETER_ERROR"
 	appStoreConnectHome = "https://appstoreconnect.apple.com/"
 )
 
@@ -29,6 +30,17 @@ func codeIs(code, want string) bool {
 // team lacks) says nothing about the role.
 func (e *APIError) RoleDenied() bool {
 	return e.Status == http.StatusForbidden && codeIs(e.Code, codeRoleDenied)
+}
+
+// RequestShape reports Apple refusing the request itself, before any role
+// check: a parameter it does not take or lacks (400 PARAMETER_ERROR), an
+// answer type it cannot give (406), or a body it cannot read (415, 422).
+func (e *APIError) RequestShape() bool {
+	switch e.Status {
+	case http.StatusNotAcceptable, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+		return true
+	}
+	return e.Status == http.StatusBadRequest && codeIs(e.Code, codeParameter)
 }
 
 // VendorRefusal is Apple's definite answer as a refusal a person acts on, in

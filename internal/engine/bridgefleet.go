@@ -36,10 +36,14 @@ func (e *Engine) joinBridgeFleet(ctx context.Context, boot *config.Bootstrap) er
 	if boot.API.Port == 0 && boot.Profile(e.node.ID()).RunsIngress() {
 		return nil
 	}
+	records, err := recordKeyring(boot)
+	if err != nil {
+		return err
+	}
 	leave, err := e.bridge.Join(ctx, mcpbridge.FleetOptions{
 		Fabric: e.backends.Queue, Leases: e.backends.Coord,
 		Node: e.node.ID(), Owner: e.node.Owner(),
-		Keyring:    recordKeyring(boot),
+		Keyring:    records,
 		Answers:    e.answerBudget,
 		HolderWait: bridgeHolderWaitLeases * leaseTTL(boot),
 	})

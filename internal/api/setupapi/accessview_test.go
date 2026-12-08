@@ -48,6 +48,29 @@ func TestOneAgentsLaneIsReadInWords(t *testing.T) {
 	}
 }
 
+// EVERY ACCESS SEAT ROUTE READS ITS PATH ONE WAY: each wildcard trimmed, so a
+// seat and lane the read finds are found by the seat's actions too. Mutation:
+// read the lane or the kind untrimmed, or the action's handle, and this fails.
+func TestEveryAccessSeatRouteReadsItsPathTrimmed(t *testing.T) {
+	t.Parallel()
+	s := newAccessSurface(t)
+	for _, path := range []string{
+		"/setup/integrations/datadog/access/seats/sre-lead/datadog%20",
+		"/setup/integrations/%20datadog/access/seats/sre-lead/datadog",
+		"/setup/integrations/datadog/access/seats/sre-lead%0A/%09datadog",
+	} {
+		res := s.do(t, http.MethodGet, path, "", nil)
+		if res.Code != http.StatusOK {
+			t.Errorf("GET %s = %d %s, want the SRE Lead's lane", path, res.Code, res.Body)
+		}
+	}
+	res := s.do(t, http.MethodPost, "/setup/integrations/datadog%20/access/seats/%20sre-lead/datadog%20/retry%20",
+		`{}`, nil)
+	if res.Code != http.StatusOK {
+		t.Errorf("retry = %d %s, want the seat the read finds", res.Code, res.Body)
+	}
+}
+
 // ONE AGENT'S LANE CARRIES ITS OWN OPEN REQUESTS AND A LOOKUP, and an over-long
 // lookup is refused. Mutation: drop the requests or the lookup and this fails.
 func TestOneAgentsLaneCarriesItsRequestsAndALookup(t *testing.T) {

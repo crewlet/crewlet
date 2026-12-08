@@ -16,30 +16,16 @@ import (
 // creation did not finish.
 const leafLag = 500 * time.Millisecond
 
-// The leaf's queue windows through a link that lags leafLag, in place of
-// testTimings', which are sized for a loopback that answers at once.
-//
-// EVERY WINDOW THAT WAITS FOR AN ANSWER HAS TO HOLD THE ROUND TRIP, or the lag
-// does not slow a delivery down, it loses it: the client listens for a fetch's
-// expiry plus nats.go's fixed second, and a handout crosses back a round trip
-// after the fetch was sent. A handout that lands after its fetch stopped
-// listening comes round an ack window later into the same race, forever.
+// The leaf's queue windows through a link that lags leafLag. A fetch keeps
+// testTimings' poll: an answer that crosses back after it ends reaches the next.
 const (
-	// lagFetchWait is two round trips, so a fetch listens for three
-	// seconds: a redelivery handed over about a second in (lagNakDelay)
-	// crosses back with most of a second to spare.
-	lagFetchWait = 4 * leafLag
-	// lagNakDelay spaces each redelivery a round trip after the failure
-	// reaches the member, flat (the ceiling is the delay): the handout lands
-	// a second into the fetch sent beside the Nak, where a doubling would
-	// push the third onto the window's end. It also puts the redelivery
-	// case's attempts two seconds apart, so a wait bounded at three seconds
-	// from its start cuts it every run.
+	// lagNakDelay spaces each redelivery flat, a round trip after the failure
+	// lands, so a wait bounded at three seconds from its start cuts the
+	// redelivery case every run.
 	lagNakDelay = 2 * leafLag
 	// lagAckWait is ten round trips: a handout's ack takes about three
 	// seconds to reach the member here, past testTimings' two, which would
-	// redeliver an event its handler still held; ten still redelivers a lost
-	// handout well inside queuetest's stallFor.
+	// redeliver an event its handler still held.
 	lagAckWait = 20 * leafLag
 )
 
@@ -62,9 +48,6 @@ func TestCasesThroughALaggingLeaf(t *testing.T) {
 // wherever cfg leaves them unset.
 func openLaggingLeafForTest(t *testing.T, cfg Config, opts ...queue.Option) *Queue {
 	t.Helper()
-	if cfg.FetchWait == 0 {
-		cfg.FetchWait = lagFetchWait
-	}
 	if cfg.NakDelay == 0 && cfg.NakCeiling == 0 {
 		cfg.NakDelay, cfg.NakCeiling = lagNakDelay, lagNakDelay
 	}

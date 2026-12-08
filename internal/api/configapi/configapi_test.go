@@ -399,6 +399,33 @@ func TestTheActiveConfigComesBackRedacted(t *testing.T) {
 	}
 }
 
+// THE DOCUMENT A CALLER OUTSIDE THE GUARD READS IS MASKED TOO: the operate
+// surface answers DocumentOf as it stands, with no route of its own to redact.
+func TestTheDocumentOfIsRedacted(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seed(t, companyDoc)
+
+	company, revision, err := s.svc.DocumentOf(t.Context())
+	if err != nil {
+		t.Fatalf("DocumentOf: %v", err)
+	}
+	if revision.ID == "" {
+		t.Error("DocumentOf named no revision")
+	}
+	raw, err := json.Marshal(company)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	if strings.Contains(body, "sk-literal") || strings.Contains(body, signingSecret) {
+		t.Errorf("DocumentOf answered a credential: %s", body)
+	}
+	if !strings.Contains(body, "${ROTATED}") {
+		t.Error("the reference was masked, so the document cannot be read for what it names")
+	}
+}
+
 func TestTheConfigCanBeReadAsYAML(t *testing.T) {
 	t.Parallel()
 	// YAML is the form an operator edits and the form every example is

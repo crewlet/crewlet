@@ -192,24 +192,61 @@ func (m *MCP) ListTools() []Tool {
 // Call calls the tool name with args and answers what the server answered.
 func (m *MCP) Call(name string, args map[string]any) Result {
 	m.t.Helper()
+	return m.Begin(name, args).Await()
+}
+
+// Running is a call [MCP.Begin] made, which the case awaits or cancels.
+type Running struct {
+	m      *MCP
+	id     int
+	name   string
+	answer chan Message
+}
+
+// Begin calls the tool name with args and answers at once, the call running:
+// for a case whose subject is what happens while a call runs.
+func (m *MCP) Begin(name string, args map[string]any) *Running {
+	m.t.Helper()
 	if args == nil {
 		args = map[string]any{}
 	}
-	answer := m.Request("tools/call", map[string]any{"name": name, "arguments": args})
+	id, answer := m.send("tools/call", map[string]any{"name": name, "arguments": args})
+	return &Running{m: m, id: id, name: name, answer: answer}
+}
+
+// Await is the server's answer to the call, failing the case on none within
+// callWithin.
+func (r *Running) Await() Result {
+	r.m.t.Helper()
+	answer := r.m.await("tools/call "+r.name, r.answer)
 	if answer.Error != nil {
 		return Result{Error: answer.Error}
 	}
-	var r Result
-	if err := json.Unmarshal(answer.Result, &r); err != nil {
-		m.t.Fatalf("%s was answered %s: %v", name, clip(answer.Line), err)
+	var res Result
+	if err := json.Unmarshal(answer.Result, &res); err != nil {
+		r.m.t.Fatalf("%s was answered %s: %v", r.name, clip(answer.Line), err)
 	}
-	return r
+	return res
+}
+
+// Cancel sends the client's notifications/cancelled of the call, as a
+// harness that gave up on it does.
+func (r *Running) Cancel() {
+	r.m.t.Helper()
+	r.m.Notify("notifications/cancelled", map[string]any{"requestId": r.id, "reason": "the case gave up"})
 }
 
 // Request sends a request of method with params and answers the server's
 // answer to it, failing the case on none within callWithin.
 func (m *MCP) Request(method string, params any) Message {
 	m.t.Helper()
+	_, answer := m.send(method, params)
+	return m.await(method, answer)
+}
+
+// send sends a request of method with params, answering its id and where its
+// answer arrives.
+func (m *MCP) send(method string, params any) (int, chan Message) {
 	m.mu.Lock()
 	m.next++
 	n := m.next
@@ -217,15 +254,22 @@ func (m *MCP) Request(method string, params any) Message {
 	m.waiting[strconv.Itoa(n)] = answer
 	m.mu.Unlock()
 	m.write(map[string]any{"jsonrpc": "2.0", "id": n, "method": method, "params": params})
+	return n, answer
+}
+
+// await is the answer to the request of what that arrives on answer, failing
+// the case on none within callWithin.
+func (m *MCP) await(what string, answer chan Message) Message {
+	m.t.Helper()
 	ctx, cancel := context.WithTimeout(m.t.Context(), callWithin)
 	defer cancel()
 	select {
 	case msg := <-answer:
 		return msg
 	case <-m.closed:
-		m.t.Fatalf("the MCP server's output ended before it answered %s%s", method, m.shimSaid())
+		m.t.Fatalf("the MCP server's output ended before it answered %s%s", what, m.shimSaid())
 	case <-ctx.Done():
-		m.t.Fatalf("the MCP server did not answer %s within %s%s", method, callWithin, m.shimSaid())
+		m.t.Fatalf("the MCP server did not answer %s within %s%s", what, callWithin, m.shimSaid())
 	}
 	return Message{}
 }

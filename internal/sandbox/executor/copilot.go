@@ -928,13 +928,13 @@ const copilotChargeBytes sandbox.Charge = 1
 // sessionTraits is how a relaunch judges a Copilot session, each value the one
 // that never under-counts its next request, since Copilot compacts at a share
 // of a model window this build cannot read (its catalogue's, behind a sign-in):
-//   - FirstRequestBox, with no point its box can say ([Runner.ReadBoxPoint]
-//     marks it unread) and no count of the session: the relaunch always hands
-//     the summarized telling, retelling the round's calls from its start;
+//   - in its box (its profile's first_request), with no point its box can say
+//     ([Runner.ReadBoxPoint] marks it unread) and no count of the session: the
+//     relaunch always hands the summarized telling, retelling the round's
+//     calls from its start;
 //   - CallKeyingNone: no reading of the session thins a telling, so every
 //     call after the save point is told;
 //   - [copilotChargeBytes].
 func (Copilot) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
-		Charge: copilotChargeBytes}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: copilotChargeBytes}
 }

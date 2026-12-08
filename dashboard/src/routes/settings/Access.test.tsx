@@ -31,6 +31,7 @@ import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { CHART_ORG } from "~/test/orgchart.ts";
 import { SessionReading } from "~/lib/frameSession.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -121,11 +122,9 @@ const ALL_INVITATIONS = {
   next: "",
 };
 
+/** An answer as the engine writes one, under its mark (`test/engineAnswer.ts`). */
 function json(status: number, payload: unknown): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+  return engineJson(payload, status);
 }
 
 /** `/iam` answering, with `override` consulted first. */

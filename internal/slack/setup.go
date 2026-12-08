@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -175,7 +176,7 @@ func ManageURL(appID string) string {
 	if id == "" {
 		return ""
 	}
-	return "https://api.slack.com/apps/" + url.PathEscape(id)
+	return outside.SlackAppsURL + "/" + url.PathEscape(id)
 }
 
 // ManagePath is what a person clicks once [ManageURL] has opened.
@@ -186,7 +187,7 @@ func ManageURL(appID string) string {
 func ManagePath() string { return "Settings > Basic Information > Delete App" }
 
 // appsURL is Slack's page listing the apps a person manages.
-const appsURL = "https://api.slack.com/apps"
+const appsURL = outside.SlackAppsURL
 
 // Guide is what the connect form says around its fields: what the reader has
 // to do first, which depends on whether they hold an app configuration token.
@@ -196,13 +197,16 @@ func Guide() setup.Guide {
 			"creates the apps and you approve each install.",
 		Prepare: []setup.Step{
 			{
+				ID: "create-an-app-configuration-token",
 				Text: vendortext.Of(vendortext.W("Optionally, create an "),
 					vendortext.W("app configuration token").At("https://api.slack.com/reference/manifests#config-tokens"),
 					vendortext.W(" so Crewlet makes each agent's app.")),
 				Yields: "app_config_token",
 			},
-			{Text: vendortext.Plain("Without one, create each agent's app from the manifest in its block below.")},
-			{Text: vendortext.Plain("Install each app, and paste its Bot token and Signing secret."), Yields: "bot_token"},
+			{ID: "without-one-create-each-agents", Text: vendortext.Plain("Without one, create each agent's app from the manifest in its block below."),
+				PerAgent: true},
+			{ID: "install-each-app-and-paste", Text: vendortext.Plain("Install each app, and paste its Bot token and Signing secret."), Yields: "bot_token",
+				PerAgent: true},
 		},
 	}
 }

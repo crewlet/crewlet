@@ -78,14 +78,19 @@ export function listTotal(answer: WorkItemsAnswer | null): WorkClaimTotal | unde
 /**
  * The standing read for one person's queue count.
  *
- * 30 SECONDS, the interval My work's other readings of a day take: a count
- * that moves when somebody assigns work is read, not watched, and it has no
- * push behind it.
+ * ASKED AGAIN ON THE PUSH FOR THEIR RECORD (`refetchOnInboxOf`): work handed
+ * to them, taken off them or moved on by somebody else writes them a notice
+ * (Worklet's `assignee`, `unassigned`), so the frame that moves their inbox has
+ * moved this count, as it asks My work's lists of the same work again. Only
+ * the watched seat's frames come, so anybody else's count, and a change of
+ * their own made in another tab, are the poll's: 30 SECONDS, the interval My
+ * work's other readings of a day take.
  */
 export function useQueueCountRead(handle: string, enabled = true): WorkClaimTotal | undefined {
   const read = useQuery("work_items", handle ? queueCountParams(handle) : undefined, {
     enabled: enabled && handle !== "",
     pollMs: 30_000,
+    refetchOnInboxOf: handle,
   });
   return useMemo(() => listTotal(read.data), [read.data]);
 }

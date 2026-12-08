@@ -677,7 +677,7 @@ and corrects the document from what it finds.
 
 **An agent with no app at all is reported too** (it used to give `phase: ready`, `findings: []`), as **one** `approval_required` naming the count and up to three handles, with the whole list beside the sentence (creating an app is the same act for every one). It is not `identity_missing`: the engine can never create an app (a form POST from a page carrying your own GitHub session), so a card reading *Setting up agents* would wait for an act nobody performs.
 
-**The card is not Connected while no agent can act**: one GitHub App is one bot identity. The satisfaction check asks only about seats that have *started* (a company running GitHub for three of ten agents is finished when those three are), but `satisfied: true` with `seats_required: true` is no longer possible when nobody has started.
+**An agent without its app is that agent's step, not the connection's**: one GitHub App is one bot identity, so an agent turned on with no working app is listed in the setup's `agents_waiting`, and the Agents tab says how many wait and draws each one's step on its row. The connection (`satisfied`) is finished once the organization and the webhook secret are answered, so the page lands on the agents rather than a settings form with nothing left to answer.
 
 Every one of these reads as **Action needed**, waiting on a person at GitHub:
 the engine cannot create or install an app for anybody, both being acts in a
@@ -773,12 +773,27 @@ It reads as each agent's installation that holds Contents, under one token minte
 
 ---
 
+## What a check reads
+
+A [check](../concepts/checks.md) reads GitHub through the same agent installations the atlas does: the latest run of a workflow (`workflow_run`), whether its logs hold a literal (`run_log_contains`), a ref's combined check runs (`checks`) and an environment's newest deployment (`deployment`). Each run mints a token of an installation that already holds the read, with that one permission (and Metadata) on that one repository, and revokes it after; a probe no installation holds is not offered. A log search downloads the run's archive (at most 8 MiB) through the public-address guard, searches it in the engine, and answers only whether the literal was found.
+
+---
+
 ## Webhooks
 
 `POST /webhooks/github` verifies HMAC-SHA256 over the raw body against
 `X-Hub-Signature-256`, and dedupes on `X-GitHub-Delivery`, a per-delivery uuid
 that is the same on every retry and on a manual redelivery, so a redelivery
-does not wake the seat again.
+does not wake the seat again. The fleet remembers every delivery it took for
+eight days, past the three GitHub keeps one it can redeliver, so a redelivery
+of a taken delivery is answered `duplicate` however late it comes.
+
+GitHub does not send a failed delivery again on its own. A node that becomes
+ready asks GitHub to redeliver what got no answer or a `5xx` in the last
+three days, on the organization hook, each repository hook and each agent's
+app hook that delivers to this engine, pacing the asks of each credential and
+resting one GitHub rate-limits
+([Webhook Catch-up](../concepts/webhook-catch-up.md)).
 
 The event name arrives in the **`X-GitHub-Event` header**, not the body: the
 payload holds only the action (`{"action": "created"}`), not created *what*.

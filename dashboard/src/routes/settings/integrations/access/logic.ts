@@ -28,7 +28,7 @@ import { inTime, plural } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import { grantEntry, grantReach } from "~/lib/grants.ts";
 import { integrationDocHref } from "../docs.ts";
-import type { AccessDraft } from "./api.ts";
+import type { AccessDraft } from "~/lib/seatAccess/api.ts";
 import { GITHUB_ACCESS_NAMES, laneWords, type LaneWords } from "./words.ts";
 import { ago } from "~/lib/ago.ts";
 

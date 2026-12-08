@@ -3217,7 +3217,7 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 // session, in a company that keeps sessions ([Coordinator.capturing]), or for
 // its served notes' receipts ([PendingRun.asksReceipts]), whatever the company
 // keeps; of a run whose job was in a box, by a loss that leaves the box behind
-// ([LossCause.leavesBox]). A job already taken whole ([keptWhole]) is read
+// ([LossCause.LeavesBox]). A job already taken whole ([keptWhole]) is read
 // again only for its receipts: beside a take still being kept, the read stands
 // by for it.
 func (c *Coordinator) capturesLoss(run PendingRun) bool {
@@ -3225,7 +3225,7 @@ func (c *Coordinator) capturesLoss(run PendingRun) bool {
 	if (!c.capturing() && !receipts) || run.SandboxID == "" || !run.lost() || (keptWhole(run) && !receipts) {
 		return false
 	}
-	return run.Lost == nil || run.Lost.Cause.leavesBox()
+	return run.Lost == nil || run.Lost.Cause.LeavesBox()
 }
 
 // keepsSessions reports whether this coordinator records on an executor log: an

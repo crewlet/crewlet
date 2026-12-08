@@ -71,6 +71,11 @@ export class MemoryEngine {
   private readonly stores = new Set<ArtifactDataStore>();
   /** Collections the viewer may not read: the read is refused on authority. */
   readonly unreadable = new Set<string>();
+  /**
+   * How many writes, next, lose their answer before the engine takes them:
+   * nothing is written, and each is answered as nobody could confirm it.
+   */
+  lostAnswers = 0;
 
   constructor(
     private readonly collections: DataCollection[],
@@ -126,6 +131,10 @@ export class MemoryEngine {
   readonly write = async (req: KeyedRequest): Promise<KeyedAnswer> => {
     const body = req.body as { ops?: DataOp[]; seq?: number };
     if (req.path.endsWith("/data/undo")) return this.undo(Number(body.seq));
+    if (this.lostAnswers > 0) {
+      this.lostAnswers--;
+      return { kind: "unknown", key: req.key ?? "", text: "Try again. It won’t happen twice." };
+    }
     const ops = body.ops ?? [];
     const wrong = this.wrongValue(ops);
     if (wrong) {
@@ -254,7 +263,7 @@ export interface PageRuntime {
   data: {
     collection(name: string): {
       subscribe(
-        cb: (docs: { id: string; data: Record<string, unknown> }[]) => void,
+        cb: (docs: { id: string; data: Record<string, unknown>; pending: boolean }[]) => void,
         onError?: (err: PageError) => void,
       ): () => void;
       merge(id: string, fields: Record<string, unknown>): Promise<PageOutcome>;
@@ -321,6 +330,8 @@ export async function openPage(options: PageOptions): Promise<OpenPage> {
     clientID: "page-harness",
     write: options.engine.write,
     newKey: () => `key-${++n}`,
+    // AS A PAGE'S FRAME HOLDS IT, offering no Retry (`FrameView`).
+    offersRetry: false,
   });
   options.engine.attach(store);
   const host = options.host({

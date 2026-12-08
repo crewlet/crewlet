@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/jsonwhole"
 )
 
 // AN AGENT'S WRITE THAT WAKES SOMEBODY CARRIES WHOM IT WAS WRITTEN FOR, AND
@@ -112,7 +113,7 @@ func TestAPageActorCrossesTheWireAsItWasStated(t *testing.T) {
 			WrittenFor: c.writtenFor}, wire)
 		var back doclet.Actor
 		if err == nil {
-			err = jsonv2.Unmarshal(got, &back, jsonv2.RejectUnknownMembers(true))
+			err = jsonv2.Unmarshal(got, &back, jsonwhole.Rule)
 		}
 		if err != nil || string(got) != c.want || !back.WrittenFor.Stated() ||
 			!reflect.DeepEqual(back.WrittenFor.Carrier(), c.writtenFor.Carrier()) {
@@ -123,7 +124,7 @@ func TestAPageActorCrossesTheWireAsItWasStated(t *testing.T) {
 
 	var older doclet.Actor
 	if err := jsonv2.Unmarshal([]byte(`{"Handle":"dev","Kind":"agent"}`), &older,
-		jsonv2.RejectUnknownMembers(true)); err != nil || !older.WrittenFor.Stated() ||
+		jsonwhole.Rule); err != nil || !older.WrittenFor.Stated() ||
 		older.WrittenFor.Carrier() != nil {
 		t.Errorf("an older node's actor arrives written for %+v, stated %v (%v), want nobody, stated",
 			older.WrittenFor.Carrier(), older.WrittenFor.Stated(), err)
@@ -135,7 +136,7 @@ func TestAPageActorCrossesTheWireAsItWasStated(t *testing.T) {
 			"/Actor/WrittenFor/later"},
 	} {
 		var args struct{ Actor doclet.Actor }
-		err := jsonv2.Unmarshal([]byte(c.raw), &args, jsonv2.RejectUnknownMembers(true))
+		err := jsonv2.Unmarshal([]byte(c.raw), &args, jsonwhole.Rule)
 		var semantic *jsonv2.SemanticError
 		if !errors.As(err, &semantic) || !errors.Is(err, jsonv2.ErrUnknownName) ||
 			string(semantic.JSONPointer) != c.at {

@@ -436,8 +436,8 @@ func (r *Resolver) resolveEntry(ctx context.Context, t Tool, arg, path string, h
 }
 
 // resolve is one value of t's argument arg as the call should send it: the key
-// of the record it names; or raw itself where it is empty, where its directory
-// could not be read, or where it is sent as written (a read's key, a member's
+// of the record it names; or the value itself, trimmed, where its directory
+// could not be read or where it is sent as written (a read's key, a member's
 // handle). A value that names no record, or several, is its fault at path.
 func (r *Resolver) resolve(ctx context.Context, t Tool, arg, path, raw string) (string, *nameFault) {
 	value := strings.TrimSpace(raw)
@@ -453,12 +453,12 @@ func (r *Resolver) resolve(ctx context.Context, t Tool, arg, path, raw string) (
 		// read answered; a room named by its id, or one its read cannot
 		// place, is sent as written ([DirRoom]).
 		if roomName(value) == "" {
-			return raw, nil
+			return value, nil
 		}
 		if room := r.room(ctx, value); room.ok {
 			return room.id, nil
 		}
-		return raw, nil
+		return value, nil
 	}
 	asWritten := t.Kind != KindWrite || dir == DirMember
 	if asWritten && keyShaped(dir, value) {
@@ -468,11 +468,11 @@ func (r *Resolver) resolve(ctx context.Context, t Tool, arg, path, raw string) (
 		// directory could only have told it the key it already has. A
 		// member's handle is sent the same way, for the write's preview to
 		// decide against the room.
-		return raw, nil
+		return value, nil
 	}
 	entries, readable := r.Entries(ctx, dir)
 	if !readable {
-		return raw, nil
+		return value, nil
 	}
 	key, named := match(dir, value, entries)
 	switch {
@@ -481,7 +481,7 @@ func (r *Resolver) resolve(ctx context.Context, t Tool, arg, path, raw string) (
 	case key != "":
 		return key, nil
 	case asWritten && !strings.ContainsFunc(value, unicode.IsSpace):
-		return raw, nil
+		return value, nil
 	}
 	return "", &nameFault{path: path, value: value, dir: dir, choices: entries}
 }
@@ -509,6 +509,28 @@ func (r *Resolver) atlasEntry(ctx context.Context, path, value string) (string, 
 		return value, nil
 	}
 	return "", &nameFault{path: path, value: value, dir: DirAtlasEntry, choices: hits}
+}
+
+// AtlasKeys are the keys of the entries of kind that the atlas's own search
+// for value answers, read as the person: records the engine holds, never
+// a value a call merely names.
+func (r *Resolver) AtlasKeys(ctx context.Context, value string, kind atlas.Kind) []string {
+	if r.read == nil {
+		return nil
+	}
+	doc, err := readGet(ctx, r.read, atlasSearchRoute, nil,
+		url.Values{"q": {value}, "limit": {strconv.Itoa(atlas.PageMax)}})
+	if err != nil {
+		return nil
+	}
+	rows, _ := cards.Lookup(doc, "rows").([]any)
+	var keys []string
+	for _, row := range rows {
+		if cards.Text(cards.Lookup(row, "kind")) == string(kind) {
+			keys = append(keys, cards.Text(cards.Lookup(row, "key")))
+		}
+	}
+	return keys
 }
 
 // atlasHits are the entries the atlas's own search for value answers the

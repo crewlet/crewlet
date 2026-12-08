@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -15,9 +16,9 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
-// A DOMAIN CONSUMER'S STANDING PULL, made by hand: each pull bounded by both a
-// count and a byte total, answered on one inbox for the handle's life (package
-// doc, "A pull allocates for what it receives, never for what it may").
+// A CONSUMER'S STANDING PULL, made by hand, bounded by a count and a byte total
+// and answered on one inbox for the reader's life (package doc, "A pull is
+// answered on an inbox that outlives it"); an attachment's by [puller.ask].
 //
 // Not the library's Consume / Messages: its prefetch keeps requests standing
 // ahead of the reader, holding records in flight whether or not an applier
@@ -80,6 +81,22 @@ type puller struct {
 	// fetch will run again, and a record the inbox still hands over is
 	// handed back rather than buffered.
 	released bool
+	// owner hands back the records of an attachment's pull (mailbox.go): those
+	// past room while lent, every one once given back. Nil for a domain
+	// consumer's, whose buffer is bounded by its own fetches.
+	owner func(*nats.Msg)
+	lent  bool
+	// room is the most one take has asked for ([puller.ask]): what the next
+	// take hands over, and so all a late answer may wait in the buffer for.
+	room int
+	// key is the consumer this pull reads, and gen how many times its queue
+	// had deleted it when the pull was made ([pullPool]).
+	key pullKey
+	gen uint64
+	// lastSent is when the newest request was sent; idle ends the pull an ack
+	// window past it while no attachment holds it ([Queue.expirePulls]).
+	lastSent time.Time
+	idle     *time.Timer
 }
 
 // standingRequest is one request as the client counts it: what the server
@@ -103,7 +120,7 @@ func (q *Queue) newPuller(stream, consumer string) (*puller, error) {
 		return nil, fmt.Errorf("jetstream: address the pulls on %s: %w", consumer, err)
 	}
 	p := &puller{nc: q.nc, log: q.log, subject: subject, inbox: q.nc.NewInbox(),
-		wake: make(chan struct{}, 1)}
+		wake: make(chan struct{}, 1), key: pullKey{stream, consumer}}
 	// A CALLBACK SUBSCRIPTION: a channel one drops what finds it full, leaving
 	// a record in flight until the ack window, so it would have to be sized by
 	// the largest batch, the allocation this file removes. ONE WILDCARD, so
@@ -121,6 +138,17 @@ func (q *Queue) newPuller(stream, consumer string) (*puller, error) {
 // going too — see [DomainConsumer.Reset]. A handle whose consumer stays is
 // [puller.release]d instead.
 func (p *puller) close() { _ = p.sub.Unsubscribe() }
+
+// closed ends an attachment's pull: unsubscribed first, so nothing it hands
+// back comes to it again, its owner dropped, and what it held returned.
+func (p *puller) closed() []*nats.Msg {
+	p.close()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	held := p.buffered
+	p.buffered, p.owner, p.lent = nil, nil, false
+	return held
+}
 
 // release gives the pull up for good, for a consumer that stays (an engine
 // stopping while the process and a new engine's handle go on). The server
@@ -181,7 +209,7 @@ func (p *puller) handBack(msgs []*nats.Msg) {
 // request sends one pull for up to batch records and maxBytes of them (zero is
 // no byte bound), standing for wait; a wait of zero or less asks for what is
 // there now and waits for nothing. Held under p.mu.
-func (p *puller) request(batch, maxBytes int, wait time.Duration) error {
+func (p *puller) request(batch, maxBytes int, wait time.Duration) (*standingRequest, error) {
 	request := server.JSApiConsumerGetNextRequest{Batch: batch, MaxBytes: maxBytes}
 	if wait > 0 {
 		request.Expires = wait
@@ -190,18 +218,20 @@ func (p *puller) request(batch, maxBytes int, wait time.Duration) error {
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
-		return fmt.Errorf("jetstream: encode a pull: %w", err)
+		return nil, fmt.Errorf("jetstream: encode a pull: %w", err)
 	}
 	p.sent++
 	reply := p.inbox + "." + strconv.FormatUint(p.sent, 10)
 	if err := p.nc.PublishRequest(p.subject, reply, body); err != nil {
-		return fmt.Errorf("jetstream: send a pull: %w", err)
+		return nil, fmt.Errorf("jetstream: send a pull: %w", err)
 	}
-	p.requests = append(p.requests, &standingRequest{
+	p.lastSent = time.Now()
+	r := &standingRequest{
 		reply: reply, batch: batch, bytesLeft: maxBytes, bounded: maxBytes > 0,
-		until: time.Now().Add(max(wait, 0) + pullGrace),
-	})
-	return nil
+		until: p.lastSent.Add(max(wait, 0) + pullGrace),
+	}
+	p.requests = append(p.requests, r)
+	return r, nil
 }
 
 // deliver is the inbox's callback: one delivery, or one status about the
@@ -218,7 +248,6 @@ func (p *puller) deliver(msg *nats.Msg) {
 	}
 	switch {
 	case status == "":
-		p.buffered = append(p.buffered, msg)
 		// THE BURST IS COMPLETE when the consumer had nothing left to
 		// deliver behind this record. A delivery whose metadata cannot
 		// be read says nothing either way, and is treated as complete
@@ -245,6 +274,12 @@ func (p *puller) deliver(msg *nats.Msg) {
 				p.requests = p.requests[1:]
 			}
 		}
+		if owner := p.owner; owner != nil && (!p.lent || len(p.buffered) >= max(p.room, 1)) {
+			p.mu.Unlock()
+			owner(msg)
+			return
+		}
+		p.buffered = append(p.buffered, msg)
 	case status == jsapi.StatusHeartbeat:
 		// Not asked for, and no answer about any request.
 		p.mu.Unlock()
@@ -338,7 +373,7 @@ func (p *puller) fetch(ctx context.Context, maxMessages, maxBytes int,
 			if wait <= 0 {
 				ask = 0
 			}
-			if err := p.request(maxMessages, maxBytes, ask); err != nil {
+			if _, err := p.request(maxMessages, maxBytes, ask); err != nil {
 				p.mu.Unlock()
 				return nil, err
 			}
@@ -357,6 +392,66 @@ func (p *puller) fetch(ctx context.Context, maxMessages, maxBytes int,
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// ask is an attachment's fetch: up to n records, the buffer's first, then one
+// request standing up to wait, returned once it ends or is presumed gone so none
+// stands while a handler runs. answered is false for one refused or never sent.
+func (p *puller) ask(ctx context.Context, n int, wait time.Duration) ([]*nats.Msg, bool, error) {
+	p.fetching.Lock()
+	defer p.fetching.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.room = max(p.room, n)
+	got := p.take(n, 0)
+	if len(got) >= n {
+		return got, true, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return got, false, err
+	}
+	r, err := p.request(n-len(got), 0, wait)
+	if err != nil {
+		return got, false, err
+	}
+	timer := time.NewTimer(time.Until(r.until))
+	defer timer.Stop()
+	for {
+		if failure := p.failure; failure != nil {
+			p.failure = nil
+			return append(got, p.take(n-len(got), 0)...), false, failure
+		}
+		if !slices.Contains(p.requests, r) || !time.Now().Before(r.until) {
+			p.requests = slices.DeleteFunc(p.requests, func(s *standingRequest) bool {
+				return s == r || !time.Now().Before(s.until)
+			})
+			return append(got, p.take(n-len(got), 0)...), true, nil
+		}
+		p.mu.Unlock()
+		select {
+		case <-p.wake:
+		case <-timer.C:
+		case <-ctx.Done():
+			p.mu.Lock()
+			return got, false, ctx.Err()
+		}
+		p.mu.Lock()
+	}
+}
+
+// held is what the buffer holds, left in it; drained is the same, taken out.
+func (p *puller) held() []*nats.Msg {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.buffered)
+}
+
+func (p *puller) drained() []*nats.Msg {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := p.buffered
+	p.buffered = nil
+	return out
 }
 
 // wakeAt is when a fetch waiting at now has to look again without being woken:

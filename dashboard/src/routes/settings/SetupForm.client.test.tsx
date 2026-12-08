@@ -8,7 +8,7 @@ import type { ReactElement, ReactNode } from "react";
 import { cleanup, fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import { LayerHost } from "@crewlethq/ui";
 import { afterEach, expect, test, vi } from "vitest";
-import { SetupForm } from "./SetupForm.tsx";
+import { ConsentSignIn, SetupForm } from "./SetupForm.tsx";
 import {
   Store,
   type SetupRequirement,
@@ -19,6 +19,7 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { healthFrame } from "~/test/health.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 const CALLBACK = "https://crewlet.example.com/webhooks/mcp-oauth";
 
@@ -42,12 +43,17 @@ function analytics(
   const required = over.required ?? false;
   const prepare: SetupStep[] = [
     {
+      id: "step-1",
       text: [{ text: "Connect Google Cloud first; no project needs preparing." }],
       needs: "google_cloud",
       connected: over.connected ?? false,
       done: false,
     },
-    { text: [{ text: "Add the company reader below to each property." }], done: false },
+    {
+      id: "step-2",
+      text: [{ text: "Add the company reader below to each property." }],
+      done: false,
+    },
   ];
   return {
     key: "google_analytics",
@@ -55,6 +61,7 @@ function analytics(
     enabled: false,
     satisfied: true,
     form_complete: true,
+    agents_waiting: [],
     prepare,
     requirements: [
       req({
@@ -140,6 +147,46 @@ function openSteps(): void {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+// A SIGN-IN THE CONSENT ROUTE REFUSED IS SAID IN A PERSON'S WORDS: who answered
+// where the engine did not, and the engine's sentence for its code where its
+// refusal named nothing more, never a gateway's words or the engine's bare
+// code (`refusalText`).
+// Mutation: say the refusal's `message`, and the gateway's detail and the bare
+// code come back.
+test.each([
+  [
+    "a gateway's JSON",
+    () =>
+      new Response(JSON.stringify({ error: "bad_gateway", detail: "Upstream failed" }), {
+        status: 502,
+      }),
+    "Something in front of the engine answered 502.",
+  ],
+  [
+    "the engine's refusal naming nothing more",
+    () => engineJson({ error: "conflict", message: "Save the client first." }, 409),
+    "Save the client first.",
+  ],
+])("a consent sign-in answered with %s says who answered", async (_what, answer, said) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => answer()),
+  );
+  render(
+    <ConsentSignIn
+      kind="google_analytics"
+      label="Admin sign-in"
+      optional={false}
+      signedIn={false}
+      help={null}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  expect(await screen.findByText(said)).toBeTruthy();
+  expect(screen.queryByText(/Upstream failed|^conflict$/)).toBeNull();
 });
 
 test("the redirect URI is the engine's, copied whole, and says what it is built on", () => {

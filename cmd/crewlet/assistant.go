@@ -22,6 +22,13 @@ import (
 	"github.com/crewlet/crewlet/internal/tabular"
 )
 
+// assistantOwnURLs are the addresses this deployment is reached at, whose
+// hosts browser_open never opens: the person's, the public listener's and the
+// artifact origin's (ADR-0187).
+func assistantOwnURLs(a config.API) []string {
+	return []string{a.ExternalBase(), a.WebhookBase(), a.Artifacts.ExternalBase()}
+}
+
 // mountAssistant builds the Dashboard Assistant over this node's engine and
 // hands its routes, its grants and their dispatcher to opts. It runs after
 // [api.HumanSurfaces.Mount], because the writes a person may propose are the
@@ -36,7 +43,11 @@ import (
 // request a listener's grace would otherwise wait out whole.
 func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	opts *api.Options) (*assistantNode, error) {
-	delegations, err := auth.NewDelegations(boot.Secrets.TokenMaterial(), e, nil)
+	material, err := boot.Secrets.TokenMaterial()
+	if err != nil {
+		return nil, fmt.Errorf("assistant: grants: %w", err)
+	}
+	delegations, err := auth.NewDelegations(material, e, nil)
 	if err != nil {
 		return nil, fmt.Errorf("assistant: grants: %w", err)
 	}
@@ -77,6 +88,8 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 		Files:        engine.AssistantFiles(e),
 		Instructions: engine.AssistantInstructions(e),
 		Sessions:     engine.AssistantToolSessions(e),
+		Checks:       engine.AssistantCheckReads(e),
+		OwnURLs:      assistantOwnURLs(boot.API),
 	})
 	if err != nil {
 		return nil, err

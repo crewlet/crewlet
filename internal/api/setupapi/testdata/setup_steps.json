@@ -5,6 +5,7 @@
       {
         "name": "nothing saved",
         "tool": {
+          "agents_waiting": [],
           "can_provision": false,
           "configured": false,
           "enabled": false,
@@ -13,6 +14,7 @@
           "prepare": [
             {
               "done": false,
+              "id": "choose-the-identity-project",
               "result": [
                 {
                   "ui": [
@@ -71,6 +73,7 @@
             },
             {
               "done": false,
+              "id": "run-the-block-in-cloud-shell",
               "result": [
                 {
                   "text": "Its last line is the provider, `projects/\u003cproject number\u003e/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine`, with the project's number, not its ID."
@@ -133,7 +136,7 @@
                     },
                     {
                       "text": "the docs list",
-                      "url": "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#undo-the-cloud-shell-block"
+                      "url": "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#undo-the-cloud-shell-block"
                     },
                     {
                       "text": "."
@@ -150,6 +153,7 @@
             },
             {
               "done": false,
+              "id": "paste-the-provider",
               "result": [
                 {
                   "text": "The form closes, and within about a minute the status goes from "
@@ -240,6 +244,7 @@
             },
             {
               "done": false,
+              "id": "prepare-each-project-agents-work-in",
               "result": [
                 {
                   "text": "The test lists the project under "
@@ -259,7 +264,7 @@
                 },
                 {
                   "text": "Prepare a project",
-                  "url": "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet"
+                  "url": "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet"
                 },
                 {
                   "text": " block with `IDENTITY` set to the identity project's ID and `TARGET` to that project."
@@ -284,6 +289,7 @@
             },
             {
               "done": false,
+              "id": "turn-agents-on",
               "result": [
                 {
                   "text": "Crewlet creates each agent's service account in the identity project and grants its level on its projects. An agent you do not turn on has no access."
@@ -615,6 +621,27 @@
               "resolved": null
             },
             {
+              "config_path": "integrations.google_cloud.sign_in_client.project",
+              "field": "sign_in_client_project",
+              "group": "sign_in",
+              "hint": [
+                {
+                  "text": "The ID of the project the client was made in."
+                }
+              ],
+              "kind": "id",
+              "label": "Project ID",
+              "more": [
+                {
+                  "text": "Optional. With it, Ask Crewlet links that project's Credentials, Audience and API pages."
+                }
+              ],
+              "present": false,
+              "required": false,
+              "resolved": null,
+              "shape": "google_project"
+            },
+            {
               "check_note": "The client is proven by the Google sign-in, once saved.",
               "config_path": "integrations.google_cloud.sign_in_client.client_secret",
               "field": "sign_in_client_secret",
@@ -648,6 +675,7 @@
       {
         "name": "the identity project saved",
         "tool": {
+          "agents_waiting": [],
           "can_provision": false,
           "configured": true,
           "enabled": true,
@@ -656,6 +684,7 @@
           "prepare": [
             {
               "done": true,
+              "id": "choose-the-identity-project",
               "result": [
                 {
                   "ui": [
@@ -714,6 +743,7 @@
             },
             {
               "done": false,
+              "id": "run-the-block-in-cloud-shell",
               "result": [
                 {
                   "text": "Its last line is the provider, `projects/\u003cproject number\u003e/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine`, with the project's number, not its ID."
@@ -776,7 +806,7 @@
                     },
                     {
                       "text": "the docs list",
-                      "url": "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#undo-the-cloud-shell-block"
+                      "url": "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#undo-the-cloud-shell-block"
                     },
                     {
                       "text": "."
@@ -793,6 +823,7 @@
             },
             {
               "done": false,
+              "id": "paste-the-provider",
               "result": [
                 {
                   "text": "The form closes, and within about a minute the status goes from "
@@ -883,6 +914,7 @@
             },
             {
               "done": false,
+              "id": "prepare-each-project-agents-work-in",
               "result": [
                 {
                   "text": "The test lists the project under "
@@ -902,7 +934,7 @@
                 },
                 {
                   "text": "Prepare a project",
-                  "url": "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet"
+                  "url": "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet"
                 },
                 {
                   "text": " block with `IDENTITY` set to the identity project's ID and `TARGET` to that project."
@@ -927,6 +959,7 @@
             },
             {
               "done": false,
+              "id": "turn-agents-on",
               "result": [
                 {
                   "text": "Crewlet creates each agent's service account in the identity project and grants its level on its projects. An agent you do not turn on has no access."
@@ -1269,6 +1302,27 @@
               "resolved": null
             },
             {
+              "config_path": "integrations.google_cloud.sign_in_client.project",
+              "field": "sign_in_client_project",
+              "group": "sign_in",
+              "hint": [
+                {
+                  "text": "The ID of the project the client was made in."
+                }
+              ],
+              "kind": "id",
+              "label": "Project ID",
+              "more": [
+                {
+                  "text": "Optional. With it, Ask Crewlet links that project's Credentials, Audience and API pages."
+                }
+              ],
+              "present": false,
+              "required": false,
+              "resolved": null,
+              "shape": "google_project"
+            },
+            {
               "check_note": "The client is proven by the Google sign-in, once saved.",
               "config_path": "integrations.google_cloud.sign_in_client.client_secret",
               "field": "sign_in_client_secret",
@@ -1302,6 +1356,7 @@
       {
         "name": "the provider saved",
         "tool": {
+          "agents_waiting": [],
           "can_provision": false,
           "configured": true,
           "enabled": true,
@@ -1310,6 +1365,7 @@
           "prepare": [
             {
               "done": true,
+              "id": "choose-the-identity-project",
               "result": [
                 {
                   "ui": [
@@ -1368,6 +1424,7 @@
             },
             {
               "done": true,
+              "id": "run-the-block-in-cloud-shell",
               "result": [
                 {
                   "text": "Its last line is the provider, `projects/\u003cproject number\u003e/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine`, with the project's number, not its ID."
@@ -1430,7 +1487,7 @@
                     },
                     {
                       "text": "the docs list",
-                      "url": "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#undo-the-cloud-shell-block"
+                      "url": "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#undo-the-cloud-shell-block"
                     },
                     {
                       "text": "."
@@ -1447,6 +1504,7 @@
             },
             {
               "done": true,
+              "id": "paste-the-provider",
               "result": [
                 {
                   "text": "The form closes, and within about a minute the status goes from "
@@ -1537,6 +1595,7 @@
             },
             {
               "done": false,
+              "id": "prepare-each-project-agents-work-in",
               "result": [
                 {
                   "text": "The test lists the project under "
@@ -1556,7 +1615,7 @@
                 },
                 {
                   "text": "Prepare a project",
-                  "url": "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet"
+                  "url": "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet"
                 },
                 {
                   "text": " block with `IDENTITY` set to the identity project's ID and `TARGET` to that project."
@@ -1581,6 +1640,7 @@
             },
             {
               "done": false,
+              "id": "turn-agents-on",
               "result": [
                 {
                   "text": "Crewlet creates each agent's service account in the identity project and grants its level on its projects. An agent you do not turn on has no access."
@@ -1924,6 +1984,27 @@
               "resolved": null
             },
             {
+              "config_path": "integrations.google_cloud.sign_in_client.project",
+              "field": "sign_in_client_project",
+              "group": "sign_in",
+              "hint": [
+                {
+                  "text": "The ID of the project the client was made in."
+                }
+              ],
+              "kind": "id",
+              "label": "Project ID",
+              "more": [
+                {
+                  "text": "Optional. With it, Ask Crewlet links that project's Credentials, Audience and API pages."
+                }
+              ],
+              "present": false,
+              "required": false,
+              "resolved": null,
+              "shape": "google_project"
+            },
+            {
               "check_note": "The client is proven by the Google sign-in, once saved.",
               "config_path": "integrations.google_cloud.sign_in_client.client_secret",
               "field": "sign_in_client_secret",
@@ -1962,6 +2043,7 @@
       {
         "name": "nothing saved",
         "tool": {
+          "agents_waiting": [],
           "can_provision": false,
           "configured": false,
           "enabled": false,
@@ -1970,6 +2052,7 @@
           "prepare": [
             {
               "done": false,
+              "id": "name-the-stack-and-its-region",
               "result": [
                 {
                   "text": "Crewlet makes its certificate authority, and "
@@ -2026,6 +2109,7 @@
             },
             {
               "done": false,
+              "id": "run-the-block-in-cloudshell",
               "result": [
                 {
                   "text": "It creates the stack crewlet-\u003cname\u003e and prints its output last: five ARNs joined by commas, or seven with the Atlas reader."
@@ -2102,6 +2186,7 @@
             },
             {
               "done": false,
+              "id": "paste-the-stack-output",
               "result": [
                 {
                   "text": "The form closes, and within about a minute the status goes to "
@@ -2164,6 +2249,7 @@
             },
             {
               "done": false,
+              "id": "turn-agents-on",
               "result": [
                 {
                   "text": "Crewlet creates each agent's IAM role, limited by the Crewlet boundary. An agent you do not turn on has no access."
@@ -2552,6 +2638,7 @@
       {
         "name": "the short name and Region saved",
         "tool": {
+          "agents_waiting": [],
           "can_provision": false,
           "configured": true,
           "enabled": true,
@@ -2560,6 +2647,7 @@
           "prepare": [
             {
               "done": true,
+              "id": "name-the-stack-and-its-region",
               "result": [
                 {
                   "text": "Crewlet makes its certificate authority, and "
@@ -2616,6 +2704,7 @@
             },
             {
               "done": false,
+              "id": "run-the-block-in-cloudshell",
               "result": [
                 {
                   "text": "It creates the stack crewlet-\u003cname\u003e and prints its output last: five ARNs joined by commas, or seven with the Atlas reader."
@@ -2692,6 +2781,7 @@
             },
             {
               "done": false,
+              "id": "paste-the-stack-output",
               "result": [
                 {
                   "text": "The form closes, and within about a minute the status goes to "
@@ -2754,6 +2844,7 @@
             },
             {
               "done": false,
+              "id": "turn-agents-on",
               "result": [
                 {
                   "text": "Crewlet creates each agent's IAM role, limited by the Crewlet boundary. An agent you do not turn on has no access."
@@ -3154,6 +3245,7 @@
       {
         "name": "the stack output saved",
         "tool": {
+          "agents_waiting": [],
           "can_provision": false,
           "configured": true,
           "enabled": true,
@@ -3162,6 +3254,7 @@
           "prepare": [
             {
               "done": true,
+              "id": "name-the-stack-and-its-region",
               "result": [
                 {
                   "text": "Crewlet makes its certificate authority, and "
@@ -3218,6 +3311,7 @@
             },
             {
               "done": true,
+              "id": "run-the-block-in-cloudshell",
               "result": [
                 {
                   "text": "It creates the stack crewlet-\u003cname\u003e and prints its output last: five ARNs joined by commas, or seven with the Atlas reader."
@@ -3294,6 +3388,7 @@
             },
             {
               "done": true,
+              "id": "paste-the-stack-output",
               "result": [
                 {
                   "text": "The form closes, and within about a minute the status goes to "
@@ -3356,6 +3451,7 @@
             },
             {
               "done": false,
+              "id": "turn-agents-on",
               "result": [
                 {
                   "text": "Crewlet creates each agent's IAM role, limited by the Crewlet boundary. An agent you do not turn on has no access."

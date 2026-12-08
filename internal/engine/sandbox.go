@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -74,10 +75,10 @@ import (
 // fails the apply, because the alternative publishes a company whose seats
 // cannot run a single turn.
 //
-// play is what a `providers.sandbox.fake` company's runs do ([fakeRunners]);
-// nil plays every run as the double's own demonstration.
+// play is what a `providers.sandbox.fake` company's runs do ([fakeRunners]), nil the double's demonstration;
+// owner names this node's off-host boxes ([remoteBoxOwner]); uses keeps what kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
-	play fakePlayer, homes sandbox.HomeMeter) (*sandbox.Manager, error) {
+	play fakePlayer, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
 	if spec == nil || !spec.Enabled() {
 		return nil, nil
@@ -87,7 +88,7 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 	// container backend for a company whose seats all run direct, and failed
 	// the apply demanding an image the validator had just refused as a field
 	// nothing would read.
-	providers, err := buildSandboxProviders(spec, env, c.SandboxPlacements(), homes)
+	providers, err := buildSandboxProviders(spec, env, c.SandboxPlacements(), homes, owner, uses)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +175,8 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 }
 
 // buildSandboxProviders turns the catalogue into one backend per placement the
-// company reaches (`local:` and the double each serve both cells).
+// company reaches (`local:` serves direct and container, `remote:` the remote
+// cell, `kubernetes:` the kubernetes cell, and the double every cell).
 //
 // THE CLOSED SET AND THIS FUNCTION ARE THE SAME LIST, asserted by a test: a
 // default naming a backend with no case here validates cleanly and fails at the
@@ -184,7 +186,7 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 // have to be told which cell it serves on every call, a block-wide mode in
 // disguise.
 func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, reached map[config.Placement]string,
-	homes sandbox.HomeMeter) (map[sandbox.Placement]sandbox.Provider, error) {
+	homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (map[sandbox.Placement]sandbox.Provider, error) {
 	built := make(map[sandbox.Placement]sandbox.Provider, len(reached))
 	// WALKED IN THE CLOSED SET'S ORDER, not the map's: a map iterates
 	// randomly, and an error naming whichever backend happened to come
@@ -193,7 +195,7 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 		if _, want := reached[placement]; !want {
 			continue
 		}
-		provider, err := buildSandboxProvider(spec, env, placement, homes)
+		provider, err := buildSandboxProvider(spec, env, placement, homes, owner, uses)
 		if err != nil {
 			return nil, err
 		}
@@ -203,7 +205,7 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 }
 
 func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	homes sandbox.HomeMeter) (sandbox.Provider, error) {
+	homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (sandbox.Provider, error) {
 	if spec.Fake {
 		// The in-process double, for a deployment demonstrating the flow
 		// without a real box. Named in config rather than inferred, so
@@ -215,6 +217,30 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 	switch placement {
 	case config.PlacementDirect, config.PlacementContainer:
 		return sandbox.NewLocal(localOptions(spec, env, placement, homes))
+	case config.PlacementRemote:
+		if owner == "" {
+			return nil, errors.New("providers.sandbox.remote: this node has no name unique to its fleet " +
+				"to make remote boxes under, since its keyring (secrets.keys) derives none: give the " +
+				"keyring an active key, as every node's must have")
+		}
+		// The token is resolved here, at the edge, as runtime_env is
+		// ([localOptions]): Tier B keeps its reference verbatim.
+		return sandbox.NewBoxService(sandbox.BoxServiceOptions{
+			URL: spec.Remote.URL, Token: env.Value(spec.Remote.Token), Owner: owner, HostGrace: spec.HostGrace(),
+		})
+	case config.PlacementKubernetes:
+		if owner == "" {
+			return nil, errors.New("providers.sandbox.kubernetes: this node has no name unique to its fleet " +
+				"to make boxes under, since its keyring (secrets.keys) derives none: give the keyring an " +
+				"active key, as every node's must have")
+		}
+		api, err := kubeAPI()
+		if err != nil {
+			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
+		}
+		opts := kubeOptions(spec.Kubernetes, owner, spec.HostGrace())
+		opts.API, opts.Uses = api, uses
+		return sandbox.NewKubeBoxes(opts)
 	default:
 		// UNREACHABLE THROUGH A PARSED CONFIG, because the closed set and
 		// this switch are the same list.
@@ -223,6 +249,32 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 		// hand is a caller, not an operator to be crashed at.
 		return nil, fmt.Errorf("providers.sandbox: %q is not one of %s",
 			placement, words.Or(config.Placements))
+	}
+}
+
+// kubeAPI is the client of the cluster the engine runs in, through its pod's
+// own token; a suite stands its own server in.
+var kubeAPI = func() (*kubeapi.Client, error) {
+	in, err := kubeapi.InCluster()
+	if err != nil {
+		return nil, err
+	}
+	return kubeapi.New(in)
+}
+
+// kubeOptions maps the kubernetes block onto the backend's options.
+func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration) sandbox.KubeBoxesOptions {
+	tolerations := make([]kubeapi.Toleration, 0, len(k.Tolerations))
+	for _, t := range k.Tolerations {
+		tolerations = append(tolerations, kubeapi.Toleration{Key: t.Key, Operator: t.Operator, Value: t.Value,
+			Effect: t.Effect})
+	}
+	return sandbox.KubeBoxesOptions{
+		Namespace: k.Namespace, Image: k.Image, RuntimeClass: k.RuntimeClass,
+		NodeSelector: k.NodeSelector, Tolerations: tolerations,
+		DefaultSize:   sandbox.KubeSize{CPUMillicores: k.DefaultSize.CPUMillicores, MemoryMiB: k.DefaultSize.MemoryMiB},
+		Ceiling:       sandbox.KubeSize{CPUMillicores: k.Ceiling.CPUMillicores, MemoryMiB: k.Ceiling.MemoryMiB},
+		MaxRunSeconds: k.MaxRunSeconds, Owner: owner, HostGrace: grace,
 	}
 }
 
@@ -2692,7 +2744,8 @@ func (e *Engine) sandboxCoordinator() *sandbox.Coordinator {
 // An apply builds the catalogue itself, earlier, so that a revision whose
 // catalogue cannot be built is refused before anything else moves.
 func (e *Engine) startSandboxFor(ctx context.Context, c *Company) error {
-	manager, err := buildSandbox(c.Config, e.resolver(), e.sandboxOtel, e.fakePlay, homeMeter{metrics: e.metrics})
+	manager, err := buildSandbox(c.Config, e.resolver(), e.sandboxOtel, e.fakePlay, homeMeter{metrics: e.metrics},
+		e.boxOwner, e.kubeUses())
 	if err != nil {
 		return err
 	}
@@ -2735,6 +2788,7 @@ func (e *Engine) startSandbox(ctx context.Context, manager *sandbox.Manager) (bo
 			return true, err
 		}
 	}
+	e.startBoxMeter(ctx)
 	e.prepareHeldSeats(ctx, rt)
 	return true, nil
 }
@@ -3135,6 +3189,7 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 // last ([sandbox.Coordinator.Stop]), through [holdLeases], one step of the
 // allowance every lease give-back shares ([Engine.stopping]).
 func (e *Engine) stopSandbox() {
+	e.stopBoxMeter()
 	if w := e.sandboxWaiter.Load(); w != nil {
 		w.Stop()
 	}

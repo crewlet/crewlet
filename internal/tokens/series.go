@@ -475,13 +475,13 @@ func BucketDaily(cells []Cell, opts SeriesOptions) Series {
 		if _, inside := index[c.Day]; !inside {
 			continue
 		}
-		out.Totals.merge(c.Bucket)
+		out.Totals.Merge(c.Bucket)
 		key, ok := opts.Group.key(c, opts.Seats)
 		if !ok {
 			continue
 		}
-		out.Grouped.merge(c.Bucket)
-		bucketFor(total, key).merge(c.Bucket)
+		out.Grouped.Merge(c.Bucket)
+		bucketFor(total, key).Merge(c.Bucket)
 		who := c.who()
 		seat, known := opts.Seats.lookup(who)
 		switch opts.Group {
@@ -503,7 +503,7 @@ func BucketDaily(cells []Cell, opts SeriesOptions) Series {
 				parts[key] = map[string]*Bucket{}
 			}
 			seats[key][who] = true
-			bucketFor(parts[key], who).merge(c.Bucket)
+			bucketFor(parts[key], who).Merge(c.Bucket)
 			labelFor(partNames, who).fold(cmp.Or(c.Role, c.Handle), c.Day, seat, known)
 			partHandles[who] = c.handleNow(seat)
 		}
@@ -538,7 +538,7 @@ func BucketDaily(cells []Cell, opts SeriesOptions) Series {
 	if len(ranked) > limit {
 		residual := GroupRow{Other: true, Folded: len(ranked) - limit}
 		for _, r := range ranked[limit:] {
-			residual.merge(r.Bucket)
+			residual.Merge(r.Bucket)
 		}
 		ranked = append(ranked[:limit:limit], residual)
 	}
@@ -555,16 +555,16 @@ func BucketDaily(cells []Cell, opts SeriesOptions) Series {
 			continue
 		}
 		point := &out.Points[i]
-		point.merge(c.Bucket)
+		point.Merge(c.Bucket)
 		key, grouped := opts.Group.key(c, opts.Seats)
 		switch {
 		case !grouped:
 		case kept[key]:
 			b := point.Groups[key]
-			b.merge(c.Bucket)
+			b.Merge(c.Bucket)
 			point.Groups[key] = b
 		default:
-			point.Residual.merge(c.Bucket)
+			point.Residual.Merge(c.Bucket)
 		}
 	}
 	return out

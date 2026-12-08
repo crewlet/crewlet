@@ -3,6 +3,7 @@ package cloudflare
 import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 	"github.com/crewlet/crewlet/internal/words"
@@ -35,7 +36,7 @@ func Requirements(in *config.Cloudflare, resolve func(string) (string, bool)) []
 			Connect:    true,
 			Format:     "32 hexadecimal characters",
 			Hint: vendortext.Of(vendortext.W("Shown on your account's "),
-				vendortext.W("overview page").At("https://dash.cloudflare.com/"), vendortext.W(".")),
+				vendortext.W("overview page").At(outside.CloudflareDashboardURL), vendortext.W(".")),
 			Blocks: integration.FindingCredentialMissing,
 		},
 		{
@@ -90,14 +91,14 @@ func Guide() setup.Guide {
 		Summary: "Crewlet gives each agent its own Cloudflare API token, scoped to your zones, and rolls, " +
 			"narrows and deletes it for you.",
 		Prepare: []setup.Step{
-			{Text: vendortext.Of(vendortext.W("Create an account API token on your "),
+			{ID: "create-an-account-api-token", Text: vendortext.Of(vendortext.W("Create an account API token on your "),
 				vendortext.W("account API tokens page").At(apiTokensURL), vendortext.W(".")), Yields: "api_token"},
-			{Text: vendortext.Plain("Give it these account permissions:"), Grants: account},
-			{Text: vendortext.Plain("And these zone permissions, on all zones:"), Grants: zone},
+			{ID: "give-it-these-account-permissions", Text: vendortext.Plain("Give it these account permissions:"), Grants: account},
+			{ID: "and-these-zone-permissions-on", Text: vendortext.Plain("And these zone permissions, on all zones:"), Grants: zone},
 			// OPTIONAL, AND SAID SO (ADR-0145): a token without them is whole.
-			{Text: vendortext.Plain("Optional, to see " + words.And(atlasShows()) + " in Atlas, also give it these account permissions:"),
+			{ID: "optional-to-see", Text: vendortext.Plain("Optional, to see " + words.And(atlasShows()) + " in Atlas, also give it these account permissions:"),
 				Grants: atlasGrants()},
-			{Text: vendortext.Plain("Paste the token here and test it.")},
+			{ID: "paste-the-token-here-and", Text: vendortext.Plain("Paste the token here and test it.")},
 		},
 		Caution: &setup.Caution{
 			Title: "The token holds every permission an agent can be given",
@@ -121,7 +122,7 @@ func provisionerMore() vendortext.Text {
 
 // apiTokensURL is the account's API tokens page, the account picked at
 // Cloudflare (`:account`): the token comes before the account ID is known.
-const apiTokensURL = "https://dash.cloudflare.com/?to=/:account/api-tokens"
+const apiTokensURL = outside.CloudflareAPITokensURL
 
 // atlasGrants is the atlas's optional permissions as the token builder
 // names them, and atlasShows what each lets the atlas show.

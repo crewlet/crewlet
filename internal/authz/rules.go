@@ -66,6 +66,9 @@ const (
 	ActionPageComment  Action = "comment_on_page"
 	// Keeping a file in a project is ordinary work, as filing an item is.
 	ActionFileWrite Action = "write_project_file"
+	// A WATCH IS AN ITEM'S OWN WAIT: the tool takes the app, and registering
+	// one is the item's assignee's, which the tool checks on the item it read.
+	ActionWorkWatch Action = "watch_work_item"
 
 	// ActionWorkThread admits a post on a work item's THREAD over HTTP and
 	// decides nothing else: who may post is [ActionWorkComment]'s decision,
@@ -245,6 +248,10 @@ const (
 	ActionWorkRoute      Action = "work.route"
 	ActionProjectPolicy  Action = "work.project.policy"
 	ActionProjectArchive Action = "work.project.archive"
+	// ActionWorkWatchStop is stopping a watch on somebody else's item, asked
+	// from inside `watch_work_item` once it has read the item's project; the
+	// item's assignee stops their own without it.
+	ActionWorkWatchStop Action = "work.watch.stop"
 
 	// --- a person's arrangement of a board --------------------------- //
 	//
@@ -403,6 +410,11 @@ const (
 	// [ActionSetupAccessWrite] and refused to a machine token: making an agent
 	// a vendor administrator is a person's decision at a keyboard.
 	ActionSetupAccessRaise Action = "setup.access.raise"
+	// ActionSetupSettingsWrite is writing an integration's settings that are
+	// not credentials (`POST /setup/integrations/{kind}/settings`): its own
+	// verb, not [ActionSetupConnect], because it carries no credential and
+	// mints none, so a person's assistant may prepare it for their approval.
+	ActionSetupSettingsWrite Action = "setup.settings.write"
 	// ActionFleetOperate is the deployment's own controls: a backup, retention,
 	// the capacity window, the fleet broker's membership, discarding a wake
 	// feed's dead letter, and a verify of a Gitlet node's cache of one
@@ -540,6 +552,12 @@ const (
 	// because the object is ONE seat: a question naming one asks this, the
 	// company-wide trail asks the other.
 	ActionSeatTrailRead Action = "audit.seat.read"
+	// ActionBrowserWatch is a person's live view of ONE SEAT'S BROWSER, as its
+	// box shows it, and the state it is in (internal/browser/screen). DOTTED:
+	// no tool watches a browser. ITS OWN VERB rather than the trail's: a page
+	// can show a credential in clear, which its pixels do not redact, so no
+	// agent and no assistant ever takes it ([assistantNever]).
+	ActionBrowserWatch Action = "executors.browser.watch"
 
 	// --- the identity directory -------------------------------------- //
 	//
@@ -1028,6 +1046,8 @@ var rules = map[Action]rule{
 		assist: AssistApprove},
 	ActionWorkMerge: {class: ClassApp, app: iam.GrantWorklet, recency: iam.RecencyAny,
 		assist: AssistApprove},
+	ActionWorkWatch: {class: ClassApp, app: iam.GrantWorklet, recency: iam.RecencyAny,
+		assist: AssistApprove},
 	// A PLACE IS THE APP ON THE TASK, although the record arbitrates on the
 	// project's ORDER, an object nobody owns, so no relation is asked. A
 	// person's gesture ([ActionWorkPlace]).
@@ -1279,6 +1299,10 @@ var rules = map[Action]rule{
 	// decides which team hears about the work, and the project comes out of
 	// the stored row, not the arguments.
 	ActionWorkRoute: {class: ClassContainer, app: iam.GrantWorklet, recency: iam.RecencyAny,
+		assist: AssistApprove},
+	// AND SO IS STOPPING A WATCH ON AN ITEM THAT IS NOT YOURS: the lead of
+	// its project, or admin, decides what the work there waits on.
+	ActionWorkWatchStop: {class: ClassContainer, app: iam.GrantWorklet, recency: iam.RecencyAny,
 		assist: AssistApprove},
 	// ARCHIVING A PROJECT TAKES IT OUT OF CIRCULATION for everybody: the lead's
 	// like the rest of the policy, and never an agent's (a company decision).
@@ -1533,6 +1557,11 @@ var rules = map[Action]rule{
 	// somebody who merely shares the company does not read every prompt. The
 	// COMPANY-WIDE trail stays admin's ([ActionAuditRead]).
 	ActionSeatTrailRead: {class: ClassOwnOrLead, recency: iam.RecencyAny, assist: AssistRead},
+	// A SEAT'S BROWSER IS ITS LEADS' TO WATCH, and admin's, as its trail is,
+	// and A PERSON'S ALONE: no agent watches another seat's browser, and the
+	// assistant never does ([assistantNever]). No presence: a question may not
+	// be decided by a presence verb, and its state is one.
+	ActionBrowserWatch: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny, assist: AssistRead},
 
 	// --- running the company ------------------------------------------ //
 	//
@@ -1615,8 +1644,10 @@ var rules = map[Action]rule{
 		assist: AssistApprove},
 	ActionSetupAccessRaise: {class: ClassAdmin, humanOnly: true, recency: iam.RecencyStepUp,
 		presence: PresenceRequired, assist: AssistApprove},
-	ActionFleetOperate: {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
-	ActionFleetRead:    {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
+	// A SETTING IS ADMIN'S AT THE STEP-UP, as the connect it is part of.
+	ActionSetupSettingsWrite: {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
+	ActionFleetOperate:       {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
+	ActionFleetRead:          {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
 	// THE FLEET'S HEALTH IS ADMIN'S, as the `fleet` question is, and A SEAT'S
 	// ONLY BY ITS ROLE'S GRANT: an agent whose role carries `health_tools` reads
 	// both, every other is refused before the class is read ([rule.seatGrant]).
@@ -1889,14 +1920,24 @@ var rules = map[Action]rule{
 	// approve would be the assistant acting for itself.
 	// TestTheHumanOnlyListIsExactlyTheIntendedSet holds every row here to it.
 	//
-	// EVERYBODY'S BY CLASS, still only a PERSON's: a machine token, service
-	// account or Tier A session gets 403 assistant_not_available through
-	// iam.Assistable, since only a person signed in through their browser has a
-	// you the assistant may act as (decision D04).
+	// EVERYBODY'S BY CLASS, still only a PERSON's: only a person signed in
+	// through their browser has a you the assistant may act as (decision D04).
+	// The presence refuses every machine token, and conversing asks
+	// iam.SignedInPerson, answering a Tier A token or its session 403
+	// assistant_not_available.
 	ActionAssistantConverse: {class: ClassEverybody, humanOnly: true,
 		presence: PresenceRequired, recency: iam.RecencyAny, assist: AssistApprove},
+	// READING asks it too, but for a kept file's download, which opens only
+	// the caller's own file: a Tier A token holds none, and is answered 404
+	// not_found.
 	ActionAssistantConversationRead: {class: ClassEverybody, humanOnly: true,
 		presence: PresenceRequired, recency: iam.RecencyAny, assist: AssistRead},
+	// DECIDING asks no such rule, since only a person who converses holds a
+	// proposal. The approver answers a Tier A token, presented or through its
+	// session, 403 assistant_not_available where it acts as itself, and 404
+	// not_found where it is bound to a seat: a person to the approver, it
+	// holds no proposal of its own. A page's claim and report, on the approve
+	// row, are answered alike.
 	ActionAssistantApprove: {class: ClassEverybody, humanOnly: true, recency: iam.RecencyAny,
 		presence: PresenceRequired, assist: AssistApprove},
 	ActionAssistantDecline: {class: ClassEverybody, humanOnly: true, recency: iam.RecencyAny,
@@ -2093,19 +2134,21 @@ const (
 		"Ask Crewlet runs no CI."
 	tellSSHAudit = "An SSH command's text can carry a credential typed into it, so the SSH audit " +
 		"stays with you: read it from Integrations."
+	tellBrowser = "An agent's browser can show a credential on its page, so watching it stays with " +
+		"you: open the agent's run in Live."
 )
 
 // assistantNever is THE HUMAN-ONLY LIST: every verb the Dashboard Assistant
 // never takes, each with a reviewer's reason and the person's sentence
 // (ADR-0052). Every other verb is the person's own (ADR-0050, ADR-0051).
-// FIVE KINDS AND NO OTHER; a verb joins only in a reviewed diff that names
+// SIX KINDS AND NO OTHER; a verb joins only in a reviewed diff that names
 // which: a sign-in or session ceremony; an answer or body carrying a
 // credential in clear (it would sit in a model's context and stored
 // proposal); the assistant's own decisions; a gesture whose effect a grant
 // would falsify (spend outside the turn's meter, a render or check result only
-// its source reports); a person's approval of an agent's call. Seat-only verbs
-// are kept out by parity alone. BUILT AT FIRST USE: Gitlet's push hook pays
-// every init.
+// its source reports); an agent seat's own verb, which no person takes; a
+// person's approval of an agent's call. BUILT AT FIRST USE: Gitlet's push hook
+// pays every init.
 var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 	return map[Action]neverEntry{
 		ActionCredentialWrite: {"a machine token's mint answers the token in clear, and revoking " +
@@ -2165,6 +2208,9 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			tellApproval},
 		ActionSSHAuditRead: {"the SSH audit answers each command's text in clear, which can carry a " +
 			"credential typed into it", tellSSHAudit},
+		ActionBrowserWatch: {"an agent's browser is shown as its box reports it, unredacted: a page, a title " +
+			"or an address can carry a credential in clear, and pixels are not redacted by shape as live " +
+			"output is", tellBrowser},
 	}
 })
 

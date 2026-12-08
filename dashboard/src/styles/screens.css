@@ -5806,6 +5806,24 @@ span.list-position-step {
   gap: var(--spacing-2);
   min-height: var(--size-control-sm);
 }
+/* A watch's words shrink and wrap, even a long repository name, so its Stop
+   keeps its place inside the rail; two watches stand apart. */
+.task-watch + .task-watch {
+  margin-top: var(--spacing-3);
+}
+.task-watch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+}
+.task-watch-row > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-watch-row > :last-child {
+  flex: none;
+}
 .task-peek .task-rail-body {
   padding-bottom: var(--spacing-2);
 }
@@ -7338,6 +7356,30 @@ ul.md-tasks > li > input[type="checkbox"] {
   flex-wrap: wrap;
   gap: 6px;
   max-width: 100%;
+}
+/* "Not yet" (AskLater.tsx): the menu's head and the dialog's month picker. */
+.ask-later-head {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+.ask-later-date {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  width: max-content;
+  max-width: 100%;
+  margin: 0 auto;
+}
+.ask-later-date-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ask-later-date-month {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
 }
 .decision-answered {
   display: flex;
@@ -8997,11 +9039,11 @@ ul.md-tasks > li > input[type="checkbox"] {
 .ceiling-value.muted {
   color: var(--color-text-tertiary);
 }
-.ceiling-applying {
+.ceiling-refused {
   margin-left: var(--spacing-1);
   color: var(--color-text-tertiary);
 }
-/* A setting's value in its row, and the word that says a save is applying. */
+/* A setting's value in its row, and the word that says this node refused a save. */
 .setting-value {
   display: inline-flex;
   flex-wrap: wrap;
@@ -9009,7 +9051,7 @@ ul.md-tasks > li > input[type="checkbox"] {
   column-gap: var(--spacing-2);
   min-width: 0;
 }
-.setting-value-applying {
+.setting-value-refused {
   font-weight: var(--font-weight-regular);
   color: var(--color-text-tertiary);
 }
@@ -10748,6 +10790,17 @@ ul.md-tasks > li > input[type="checkbox"] {
 
 /* A conversation on its way or not opened (Conversation.tsx's AskOpening): a
    skeleton at the thread's inset, or the reason centred in its place. */
+/* A CONVERSATION'S THREAD AND EACH OF ITS TURNS ARE BOXES OF THEIR OWN
+   (`RecoveringBoundary`), so focus has somewhere to land once Try again draws
+   one again. Each lays its rows out as the thread's items do, at their gap. */
+.ask-thread-body,
+.ask-turn {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-width: 0;
+}
+
 .ask-opening {
   display: grid;
   flex: 1;
@@ -10771,4 +10824,80 @@ ul.md-tasks > li > input[type="checkbox"] {
   flex-direction: column;
   width: 100%;
   min-width: 0;
+}
+
+/* A plan in Ask Crewlet's answer (`app/assistant/chunk/plan.tsx`). */
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.plan-card-head,
+.plan-card-mode,
+.plan-card-task,
+.plan-card-run,
+.plan-card-copy,
+.plan-card-copy-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.plan-card-head,
+.plan-card-copy-row {
+  gap: var(--spacing-1);
+}
+/* A STEP THE PLAN'S CAUTION COVERS: its quiet tag keeps its own width. */
+.plan-card-tainted {
+  align-self: flex-start;
+}
+/* A RUN WAITING ON THE PERSON: the chip, the line pointing at the browser,
+   and the press that brings it forward, on one wrapping row. */
+.plan-card-needs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.plan-card-actions,
+.plan-card-copy-head,
+.plan-card-updated {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+.plan-card-copy-head,
+.plan-card-updated {
+  align-items: baseline;
+}
+.plan-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding-top: var(--spacing-3);
+  border-top: 1px solid var(--color-border-default);
+}
+.outside-card-open {
+  display: flex;
+  padding-top: var(--spacing-2);
+}
+.outside-card-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-2);
+  min-width: 0;
+}
+/* A long path wraps at any character rather than widening the card. */
+.outside-card-address {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A segment moves to the next line whole; it breaks inside only where it alone overflows. */
+.outside-card-segment {
+  display: inline-block;
+  max-width: 100%;
 }

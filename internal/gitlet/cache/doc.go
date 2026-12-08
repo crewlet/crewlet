@@ -187,7 +187,9 @@
 // ([Cache.BackgroundBudget]). A pool that cannot read the memory refuses to start:
 // a guessed budget is the OOM it exists to prevent. A copy without a bitmap
 // is slower, never wrong. The budget and the git lanes are sized by what the
-// engine's memory lines leave (gitproc.Pool.Reserved).
+// engine's memory lines leave (gitproc.Pool.Reserved). A suite outside the
+// package runs the passes as though the debounce had passed (cachetest.Settle,
+// settle.go), through a seam no option or other package reaches.
 //
 // # The directory
 //

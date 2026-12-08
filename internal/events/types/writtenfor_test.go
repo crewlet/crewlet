@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/jsonwhole"
 )
 
 // AN AGENT'S WRITE STATES WHOM IT WAS MADE FOR, AND NOBODY ELSE'S CARRIES
@@ -111,7 +112,7 @@ func TestWhomAWriteWasMadeForCrossesTheWireAsStated(t *testing.T) {
 	// UNDER THE CALLER'S RULE, through the caller's own decoder.
 	var strict actor
 	err := jsonv2.Unmarshal([]byte(`{"Handle":"dev","WrittenFor":{"kind":"seat","seat":"ada","later":1}}`),
-		&strict, jsonv2.RejectUnknownMembers(true))
+		&strict, jsonwhole.Rule)
 	var semantic *jsonv2.SemanticError
 	if !errors.As(err, &semantic) || !errors.Is(err, jsonv2.ErrUnknownName) || semantic.JSONPointer != "/WrittenFor/later" {
 		t.Errorf("a carrier holding a member nothing declares decoded as %v, want it refused at /WrittenFor/later", err)

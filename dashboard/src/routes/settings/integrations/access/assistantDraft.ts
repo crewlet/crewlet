@@ -89,7 +89,7 @@ import {
 } from "~/app/assistant/draft.ts";
 import { handleLabel } from "~/lib/seats.ts";
 import { andList, orList } from "~/lib/words.ts";
-import type { AccessDraft } from "./api.ts";
+import type { AccessDraft } from "~/lib/seatAccess/api.ts";
 import {
   emptyLevel,
   grantWords,

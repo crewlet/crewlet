@@ -27,7 +27,7 @@ import (
 // buildChecks builds this node's check runner and registers the home's sweep
 // with its home loop: over the router's code seam and git orders, the sandbox
 // catalogue and epoch read at every walk and attempt, Gitlet's check tokens,
-// gitlet.max_checks containers of this machine's cores, nudged by a watch on
+// gitlet.max_checks boxes of this machine's cores, nudged by a watch on
 // this node's code log. BUILT here, STARTED beside the home's loop
 // ([Engine.startNativeDuties]), stopped FIRST in Gitlet's bounded stop, before
 // that loop and the host its boxes clone from ([native.stopGitletHost]).

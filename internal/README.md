@@ -100,6 +100,8 @@
 | `mcp` | MCP client: supervises each server (a stdio child is a process tree on an allowlisted environment), files and levels its tools, and reports why a server failed. |
 | `inbox` | A person's inbox as every native domain keeps one: the marks over a domain's notices, the one gesture that moves them, the classifier a page is marked by, and the movement an applier announces. |
 | `mcp/oauth` | The OAuth client a remote MCP server is signed in with: PKCE S256 only, resource-bound (RFC 8707), refresh required, renewal, revocation, dynamic registration. Holds nothing; the grant is `engine`'s (ADR-0075) |
+| `oidc` | The OpenID Connect relying party for the one issuer a node configures (ADR-0185): discovery, PKCE S256, the code exchange and every ID token check. Holds no session; `api/authapi` signs the person in |
+| `oidc/oidctest` | An OpenID Connect issuer a test serves itself over https: discovery, keys, PKCE-checked codes and ID tokens a test reshapes to prove each refusal |
 | `mcp/catalogue` | The MCP servers this build knows: the curated table, the one recognition of a configured server by address or command, and the search of a community registry |
 | `a2a` | Agent-to-agent asking: one ask, one answer, then closed; the channel is an authorization record over the durable seat inbox, with a `Service` that addresses and a `Sweeper` that retires. |
 | `decision` | The shape of a structured ask (question, two to four options, recommendation, evidence, role) and its validation, shared by the tracker and executor asks that put a choice to a person. |
@@ -132,8 +134,14 @@
 | `providers/llm/harness/harnessprofile` | The harness profile table (`profiles.yaml`): what each harness accepts, the merge of an entry's `overrides` and the rules a merged profile is held to; a leaf so `config` can judge entries against it. |
 | `providers/embeddings` | The vector backend: the one place a text becomes a vector for the knowledge corpus, knowledge search queries, and diary and episode recall, enforcing each model's input limits. |
 | `speech` | Dictation's speech-to-text: a local streaming recognizer (sherpa-onnx, embedded per platform, in a re-executed worker process) behind the `Streamer` interface, its pinned model table and the `Fake`. |
+| `boxproto` | The remote box protocol: the authenticated HTTP routes, wire types and refusal codes through which the engine drives boxes on a box service (ADR-0188). |
+| `boxserve` | The remote box protocol's routes of one box over a sandbox backend, and the helper inside a kubernetes box that serves the one box its pod was made for (`One`, ADR-0192). |
+| `kubeapi` | The engine's own Kubernetes API client for the `kubernetes` cell: plain HTTPS with the pod's projected token, read per call, and the pod, Secret and ConfigMap shapes the cell writes and reads (ADR-0192). |
+| `kubeapi/kubeapitest` | TEST-ONLY: a stand-in API server holding pods, Secrets and ConfigMaps in memory, with a pod quota, owner-reference collection and watches a test drives. |
 | `sandbox` | The executor runtime: every agent seat's executor is its harness's own run in a box, launched detached, collected and resumed by the engine, its session kept between boxes; the in-box runners are `sandbox/executor`'s. |
 | `sandbox/homecache` | A node's cache of provisioned container box homes: a seat's setup run once per key, a new box's home copied from it, no credential ever kept. |
+| `sandbox/kubetest` | TEST-ONLY: the box helpers of the pods `kubeapi/kubeapitest` holds, each a real `boxserve` helper over a suite's backend behind the certificate in its pod's Secret, so a suite drives the `kubernetes` cell end to end. |
+| `sandbox/remotetest` | A reference box service: the remote box protocol served over any sandbox backend (one box's routes are `boxserve`'s), so the remote backend is certified by the suites that certify a local box. |
 | `notehelper` | A `main` package built per box arch with the engine and written into a box: beside a harness with no hook or plugin, hands it the bridge's notes, caps a turn's model responses and reports skill loads, through an adapter (Codex app-server). |
 | `notehelper/helperbuild` | The one recipe that builds the note helper per box arch, for the release, the image, `make notehelper` and the tests (`WithHelpers`). |
 | `notehelper/helpersource` | The committed digest of the note helper's source, which the helper carries and the engine checks, so a helper from other source is refused. |
@@ -149,6 +157,7 @@
 | `nodebudget` | The lines of a node's memory budget beside Gitlet's lanes (the Go runtime's share, the page cache, the read lane), which Gitlet's reserve and the Go memory limit both read. |
 | `gitlet/gitproc` | The one wrapper that starts git: every git process the engine runs, with its built environment and configuration, lane slot, process-tree end and classified failure, plus the git version floors (ADR-0087). |
 | `gitlet/cache` | Each Gitlet node's disposable bare repositories, one a repository it serves, derived by convergence from the code log's rows and the object store, from which real git upload-pack answers clones and fetches. |
+| `gitlet/cache/cachetest`, `gitlet/cache/internal/seam` | A suite's reach into a running cache from outside package cache (its maintainer's passes run at once, as though the debounce had passed), and the seam cache hands it over through, which no other package reaches. |
 | `gitlet/compact` | The maintainer's three loops over a repository's packs: compaction bounds their count, publication writes its bitmap layers, expunge drops what no ref reaches. |
 | `gitlet/host` | Gitlet's smart-HTTP git surface for persons and boxes: admission, fetch and push serving, the one landing every push and engine write takes to an applied row, cache repair, verifies, merge chains and downloads. |
 | `gitlet/gitlettest` | The one suite every Gitlet topology passes, real git through a real code log, and the data-node and Gitlet-node blocks every topology is built from |
@@ -171,6 +180,7 @@
 |---|---|
 | `api` | REST, the sockets and the dashboard, served inside the engine's process over its own store, broker and coordination plane; every request is guarded, and each surface states its authority where it mounts. |
 | `api/webhooks` | Inbound vendor webhooks (GitHub, GitLab, Jira, Confluence, Slack, Datadog, Forge) and the OAuth landings, each verified before the delivery is recorded |
+| `redeliver` | Webhook catch-up: asks GitHub and GitLab to redeliver what failed while the edge was away, and the edge serving record behind the Slack advisory (ADR-0193) |
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
 | `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that imports nothing of the engine, so every sealing channel can use it. |
 | `signedask` | The one rule for a request one node asks another to carry out over the queue's ephemeral verbs, and its reply: sealed with the fleet's record seal, bound to an id and deadline, never replayable (ADR-0031) |
@@ -192,19 +202,24 @@
 | `assistant` | The Dashboard Assistant's orchestrator: a person's question answered by a model through `agent/toolloop`, every read made as that person and every write a proposal they approve; not a seat (ADR-0050). |
 | `assistant/wire` | The Dashboard Assistant's protocol vocabulary, a leaf: event kinds, closed sets, frames, cards and route bodies, and the stream's one encoding, held to the dashboard's TypeScript contract both ways |
 | `assistant/catalog` | The Dashboard Assistant's tool catalogue: curated tools with their own schema, card and preview, and the generic API tools that reach any route the person may use, each call a proposal or read. |
+| `check` | The closed set of read-only checks a plan step or a watch makes (an engine route read, a setup requirement, a vendor probe an integration declares, a public URL on the company's hosts, a seat asked to verify), each bound to the company's targets; imports no write path. |
+| `check/reads` | What a check reads with, as a plan's person or a watch's seat: the vendor probes the engine's credentials hold, their probers, and the company's bound values and hosts. |
+| `watch` | Watches: a check run on a work item's behalf with no model turn, waking the item only when the result changes or matches; the caps, the cadence and the duty (ADR-0162). |
 | `research` | The web pages Ask Crewlet reads: any public `https` page, `GET` with no credentials, redirects only to public `https` addresses, 2 MiB in 15 s through the guarded dial, text in 12 KiB parts, cached ten minutes per node. |
 | `assistant/exec` | The ordinary request an assistant tool call becomes: `Request`, `Response`, and the `Dispatcher` and `Grant` seams, a leaf `api/auth` implements |
 | `enginedocs` | The engine's own `docs/` and `adr/` pages, embedded (the module root's `Docs`), searched with `textindex`'s BM25 and read by section; `Anchor` is the one GitHub-slug rule the docs gate also uses. |
 | `assistant/cards` | Turns a tool's answer into the engine-built cards the Dashboard Assistant shows (table, entity, open in app, error, notice), never authored by the model |
 | `assistant/proposal` | The pure logic of a Dashboard Assistant proposal: the digest binding an approval to the previewed request, the legal state moves, expiry, and the card's rows drawn from the server's preview. No I/O (ADR-0051) |
+| `assistant/plan` | Builds plan cards: an integration's setup from its own setup, and a goal's typed steps bound as the person, each step's state read anew (ADR-0183, ADR-0184) |
 | `assistant/proposal/approval` | Carries a person's decision on a Dashboard Assistant proposal out: approve, decline, Stop on a parked turn, and a page action's claim and report (ADR-0051) |
 | `assistant/live` | A Dashboard Assistant turn's live stream: a bounded in-memory frame log on the running node, and the fleet half that lets another node follow it and stop it |
 | `assistant/assistanttest` | The Dashboard Assistant's test-only support: golden files, a turn-frame builder, example args, a sample company and the suite rig over `assistant/evals` |
 | `assistant/evals` | The Dashboard Assistant run without a node, as production code: the one scripted provider, the shared rig and the evaluation cases `crewlet assistant eval` loads and judges. |
 | `api/assistantapi` | `/assistant/`: a person's assistant conversations, turns, streams, files and approvals over HTTP, guarded and refusing in the engine's envelope. |
 | `api/secretsapi` | `/secrets`: the company's credentials, written through a running node because the coordination broker has no socket; admin-only, reveals are break-glass and logged, a write re-activates the revision that reads it. |
-| `api/stream` | The dashboard's `/ws/stream` socket: live pushes decided per reader and room, its query channel, and how an open socket's credential is decided again. |
+| `api/stream` | The dashboard's `/ws/stream` socket: pushes decided per reader and room, its query channel, and how any held connection's credential is decided again. |
 | `api/dictation` | The `/ws/dictation` socket: a person's audio to the recognizer and its partials and finals back, admitted and kept decided as `/ws/stream` is, with its session limits. |
+| `api/browserapi` | A person's REST surface onto a seat's browser: the frames stream, decided by `executors.browser.watch` on the run's seat, held to its credential, served inert under a fixed type and audited as one watch session. Decisions are in the package doc. |
 | `observe` | The observability edge: what becomes a durable event-store row, what reaches the live dashboard, and the custody that lets a node without `data` keep its events on the fleet's data nodes. |
 | `eventfan` | Answers the fleet's turn-level history (events, turns, traces, tool calls, outcomes) by asking every data node its own store at query time and merging exactly, with a coverage naming nodes that did not answer (ADR-0021) |
 | `tokens` | Rolls LLM spend into the one breakdown a dashboard renders (phase, model, provider, worker, seat, time), for the live window and for named windows read from the replicated `usage` domain. |
@@ -225,10 +240,12 @@
 | `googleplay` | Google Play: every Android Developer, Reporting and reports bucket method in one catalog, edits opened and committed by the engine, writes classed by their target, as the seat's Google growth identity. |
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
 | `issuereport` | Opt-in anonymous reports of the engine's own defects, built from typed fields only and filed by a relay as GitHub issues. |
+| `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |
 | `panics` | The one way a contained panic is read: every `recover()` that keeps a defect from ending the process calls `Recovered`, which names the panicking function and its kind and tells the observers. |
 | `integration` | The app-neutral reconcile spine for external surfaces: the finding/phase vocabulary, the who-acts schedule, the fleet-singleton worker, the disconnect intent and the tool roll-up; `integrationtest` certifies every reconciler. |
 | `capability` | What one agent seat can reach, as the seat is told it: a pure snapshot of its access, the closed list of what counts as a change, the difference between two snapshots, and the two prompt sections that say them. |
 | `fleetsecrets` | The company's credential store on the coordination KV: this package owns the sealing key, coordination owns the bytes; an operator view and a separate engine view over one bucket. |
+| `vaultkeyring`, `vaultkeyring/vaultkeyringtest` | Opens a keyring kept as Vault transit ciphertext (`secrets.vault`) at start, one login and one decrypt per entry, the token dropped; and a recorded fake of those two calls. |
 | `compact` | Fits text to a size budget by having the seat's auxiliary model rewrite it, never by cutting it; refuses with an error rather than degrade to a cut. |
 | `textcut` | Shortening a string on a rune boundary, with one marker and one rule for every cut: the last resort, never a way to fit text a model or person acts on |
 | `activityline` | The executor activity transcript's line grammar: a numbered call, its whole input where cut, its timed result; written by `sandbox/executor`, read by `assistant` and the dashboard. |
@@ -236,6 +253,7 @@
 | `named` | What a sentence the engine writes NAMES (a work item, a change, a commit, a page, a turn), carried beside its words as typed refs, each a kind, an id and the words that spell it, built by one builder so the two cannot drift. |
 | `words` | Says a set in a sentence (`Or`, `And`, `AndMore`, `Said`) instead of Go's bracketed slice, and gates the module against brackets, hand-joined lists and em dashes in person-facing text. |
 | `jsoncarry` | How a record round-trips through a build that only half understands it: a decode keeps the fields the struct has no home for and the next encode folds them back in; a carried field loses to a known one. A leaf over `encoding/json` and `reflect`. |
+| `jsonwhole` | The one rule a message that makes its reader act is read by: whole, or refused naming the first member its build does not declare, by its JSON pointer. A leaf over the standard library. |
 | `httprelay` | Carries one HTTP exchange from the node that received it to the process holding what answers it, over the broker's ephemeral request and reply, as signed, acknowledged frames. |
 | `plainjson` | JSON written for a reader who reads it as text: `Marshal` leaves `<`, `>` and `&` unescaped and ends where its value does, and `Unreadable` says a caller's undecodable JSON in field terms. A leaf over the standard library. |
 | `jsonscan` | Reads one JSON text a token at a time from an `io.Reader`, never holding a string, name or number whole, so session readers handle lines of any size. |
@@ -243,19 +261,22 @@
 | `toolname` | Declares once the engine's own tool names that a package must spell but cannot import from the tool's owner; a leaf, with a suite walking the module's string literals for copies. |
 | `toolname/toolnametest` | TEST-ONLY: the set of tool names `toolname`'s walk holds every string literal to, shared with the suites that hold a tool surface to it. |
 | `httpx` | The one outbound HTTP transport every client shares, the public-address guard for a URL a remote party named (ADR-0072), and the rate-limit rule a vendor client waits out a 429 by. |
-| `browser` | The Chromium floor (`MinChromiumMajor`), the Playwright release a box installs (`Outdated`), a box's ensure values, the browser server's name (`ServerName`), the wire a box's relay posts its screen on, and that no Go but the artifact render's client names a DevTools method. |
+| `browser` | The Chromium floor (`MinChromiumMajor`), the Playwright release a box installs (`Outdated`), a box's ensure values, the browser server's name (`ServerName`), the wire a box's relay speaks, and that no Go but the artifact render's client names a DevTools method. |
 | `browser/boxhelper` | The helper written into a seat's box to run its browser: ensure (`EnsureCommand`, `ParseEnsure`), installing the tree locked in `tree/` with the box's npm, a supervisor serving Chromium through Playwright MCP behind a fenced shim (`ShimArgs`), the Node and npm floors. |
 | `browser/boxhelper/boxhelpertest` | Test support: a seat's box as the engine writes it (`Start`), ensure run as the engine runs it, an MCP client over the shim (`MCPOver`), the probe, a stand-in registry (`Registry`), each Node with its npm and a Chromium (`Each`) and the suite's tree (`Tree`). |
+| `browser/boxhelper/control` | The box helper's side of a person's control of a seat's browser: the hold that keeps the model off it while a person has it, what the model is told when it ends, and the dialogs and file chooser its pages open. Decisions are in the package doc. |
 | `browser/boxhelper/live` | The box helper's live view of a seat's browser: its tabs, its screen while somebody watches, the check-in, and the relay, one per job, that carries them over `relay.sock` to the run's bridge. Decisions are in the package doc. |
 | `browser/chromiumtest` | Test support: the two pinned Chromiums a case drives (`Newest`, `Floor`, `Each`), how one is launched, and what its protocol describes (`Protocol`), never the machine's Chrome. |
+| `browser/control` | A person's control of a seat's browser on the node holding the seat: the lease followed through one class watch a node, the hold each job's hub restates to its box and its words, who holds it, and each hold's trace. Decisions are in the package doc. |
+| `browser/holderask` | The one loop asking a seat's holder on the browser's signed channels, generic over the channel: the seat's lease read, the incarnation it names asked, only its bound reply believed, a move followed within one budget. Decisions are in the package doc. |
 | `browser/hostreach` | The launch's check that a browser seat's box is off its host's network: the box on the engine's own kernel (`EngineKernel`), and no route of it reaching a listener on the engine's loopback (`Check`), with the box's half (`reach.js`). |
-| `browser/screen` | A seat's browser screen on the seat's holder: the per-job hub that bounds what a box's relay posts and tells it, on its one held poll, whether anybody watches. Decisions are in the package doc. |
+| `browser/screen` | A seat's browser screen across the fleet: the hub on the seat's holder bounding what a box's relay posts, and the follower streaming it to whoever watches. Decisions are in the package doc. |
 | `sigv4` | AWS request signing on the standard library alone: Signature Version 4 with an access key, and the IAM Roles Anywhere form that signs the same canonical request with an X.509 key. |
 | `modelcatalog` | What a model step suggests: each coding harness vendor's models, read from models.dev's public keyless catalogue and cached in memory on this node, never through a model vendor's API. |
 | `api/httpjson` | How every JSON surface answers: the refusal envelope, 503/429 with `Retry-After`, immutable answers, strict body reading, the engine header. |
 | `api/opkey` | The HTTP half of an operation id: the `Idempotency-Key` header, the rule a caller's key is held to, and the request digest and canonical encoding that bind a key to the request that asked for it |
-| `api/paced` | The per-mebibyte pace a client's connection is held to, both ways, in one package for every streaming surface (project files, artifacts, Gitlet transfers): `Body`, `Writer`, `Send`. |
-| `api/pagepolicy` | The browser-facing response policy: Content-Security-Policy, framing, sniffing, referrer and HSTS headers for the API, the dashboard, the artifact origin and repository downloads, plus the one gzip negotiation. |
+| `api/paced` | The per-mebibyte pace a client's connection is held to, both ways, in one package for every streaming surface (files, artifacts, git, a box's screen): `Body`, `Writer`, `Send`. |
+| `api/pagepolicy` | The browser-facing response policy: Content-Security-Policy, framing, sniffing, referrer and HSTS headers for the API, the dashboard, the artifact origin and somebody's bytes, plus the one gzip negotiation. |
 | `artifactupload` | How bytes become an artifact version: upload intents, reservations, the transfer legs, the verified finalize and the one publish pipeline every surface calls. |
 | `artifactupload/edits`, `artifactupload/lint`, `artifactupload/vendor` | Publish-time machinery for an HTML artifact: pure exactly-once edits, the policy linter that rewrites and verifies a page, and the guarded fetch of allowlisted CDN files copied into each version. |
 | `artifactserve` | The artifact origin: the `api.artifacts` listener that serves artifact versions' bytes under a path-borne view ticket and re-decides every document request, plus the frame builder the API mints a viewer's frame through. `artifactserve/ticket` mints and opens the tickets |
@@ -270,6 +291,7 @@
 | `artifactspike` | Test-only: the artifacts capacity spikes as reproducible benchmarks over the shipped components; they gate nothing and run alone |
 | `setup` | What an integration needs before it works, in one vocabulary every vendor and the dashboard share: requirements, the secret-then-pointer-then-epoch write order, vendor passes and credential checks |
 | `vendortext` | The one form of the words a person follows at a vendor: plain words, the vendor's own UI names and menu paths, and each page linked on the words that name it. |
+| `outside` | Each integration's vendor roots (a host and the company's values) a path extends, and shortcuts: what setup steps link and Ask Crewlet offers as a vendor page card. |
 | `jsprovision` | The one place that decides how long a replicated JetStream create gets, how a forming cluster is re-asked, and how metadata reads are hedged; shared by `queue/jetstream` and `coord/kv`. |
 | `jsinflight` | Waits out a conditional JetStream publish refused as in flight (10164), which decides nothing, so it is never read as a lost compare-and-set race (10071). |
 | `jsapi` | Which JetStream API a connection speaks (embedded fleet domain vs external cluster), decided once; leader reads, hedged listings, pulls and write budgets for the JetStream clients. |
@@ -284,6 +306,7 @@
 | `prereqtest` | Test support: the one rule for a program or directory a machine may lack (fail under the make targets, skip in a bare `go test`), plus pin-file reading. |
 | `imagetest` | Test support: a container image a case runs, built from its Dockerfile once a process, held by the runtime, or loaded from a cache directory CI keeps between runs (`Provide`). |
 | `e2e` | The gates only a whole running node can answer: a real engine, API and scripted-model turn, with the dashboard's own protocol module reading the frames that come out; no exported surface, runs in `make test-solo` |
+| `e2e/standintest` | Test support: `e2e`'s stand-in for Claude Code in a box, one harness run by the e2e test binary in a `direct` box and as `./standin`, built static and small, in a container box |
 | `docsgate` | Test-only gates holding the tree's markdown links, anchors, docs index, coordination-bucket inventories and the always-loaded agent instructions to the files and code they name |
 | `commentgate` | Test-only: holds every comment block outside a package doc to 12 lines and every row of this file to one line, each against an inventory of older code that only shrinks (#1474) |
 | `wiregate` | Test-only: every flag and number a client receives is sent at zero or its field says why it may be left out, and the dashboard's wire types declare each as it is sent, each against an inventory of older code that only shrinks |

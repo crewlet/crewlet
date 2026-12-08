@@ -12,6 +12,8 @@
  *
  *     sending            --accepted-->            thinking
  *     sending            --refused-->             refused
+ *     sending            --withdrawn-->           gone: an answer was running, so it waits
+ *                                                 to go next (`session.ts`'s queue)
  *     thinking, working  --step-->                working
  *     thinking, working  --proposal card-->       awaiting_approval
  *     thinking, working  --action, confirm none-> applying
@@ -22,6 +24,16 @@
  *     applying           --unknown-->             unconfirmed
  *     any open           --done-->                the done's state
  *     any open           --stopped-->             stopped
+ *
+ * A TURN BOUND TO A PLAN STEP'S BROWSER RUN (`browser`) reads as one state,
+ * `browsing`, from its acceptance until it ends ([asRun]). The engine parks
+ * it on every browser call and resumes it on the tab's report, so its wire
+ * state swings between running and waiting for approval once per call; none
+ * of those waits is the person's approval, and drawn as they arrive every
+ * indicator flickered between at work and waiting. Only a change of its own
+ * waiting on the person takes it to `awaiting_approval`, and an approved one
+ * to `applying`; the person's turn in the browser itself is the desktop
+ * app's to say (`browser.changed`'s `waiting`) or a hand-off step's.
  *
  * A FRAME AT OR BELOW THE SEQ A TURN HAS IS DROPPED, so a resumed stream that
  * replays what the drawer already drew never draws a delta twice, and a
@@ -45,6 +57,7 @@ import type {
   AssistantStatusEvent,
   AssistantStepEvent,
   AssistantTranscript,
+  AssistantTurnBrowser,
 } from "~/contract/assistant.ts";
 import { ASSISTANT_ACTION_CONTEXT_INVALIDATE } from "~/contract/assistant.ts";
 import type { AssistantNarrowFrame } from "~/protocol/assistantWire.ts";
@@ -69,6 +82,8 @@ export type TurnPhase =
   | "working"
   /** A proposed change waits on the person. */
   | "awaiting_approval"
+  /** A plan step's browser run, from its acceptance until it ends: see the file's doc. */
+  | "browsing"
   /** An approved change is being applied. */
   | "applying"
   /** An approved change was sent and nobody can say whether it landed. */
@@ -132,6 +147,13 @@ export interface DecisionRefusal {
   hint: string | null;
 }
 
+/**
+ * Who or what stopped a turn this tab stopped: the person's own Stop, or a
+ * plan taking its step's run back (stopped, walked through, a step made
+ * current again).
+ */
+export type StopCause = "you" | "plan_stopped" | "plan_guided" | "step_reopened";
+
 /** One turn, and everything the drawer draws for it. */
 export interface TurnView {
   /** The drawer's own key for it, fixed from the moment it is sent. */
@@ -184,6 +206,16 @@ export interface TurnView {
   refusal: SendRefusal | null;
   /** A stop is on its way. */
   stopping: boolean;
+  /** Who or what stopped the turn, where this tab sent the stop; absent otherwise. */
+  stoppedBy?: StopCause;
+  /**
+   * The plan step the turn works in the desktop browser, from the request
+   * this tab sent or the engine's record of it: the drawer draws the turn
+   * inside that step, never as a question of the person's.
+   */
+  browser?: AssistantTurnBrowser;
+  /** A plan's own question (its runner asking for a step), never the person's words. */
+  fromPlan?: boolean;
 }
 
 /** Why the conversation's stream stopped for good, as the drawer says it. */
@@ -246,14 +278,17 @@ export type TurnEvent =
       attachments: AssistantFileRef[];
       mode: AssistantTurnMode;
       at: string;
+      browser?: AssistantTurnBrowser;
+      fromPlan?: boolean;
     }
   | { type: "created"; id: string; title: string }
   | { type: "accepted"; key: string; turnId: string; afterSeq: number }
   | { type: "refused"; key: string; refusal: SendRefusal }
+  | { type: "withdrawn"; key: string }
   | { type: "frame"; frame: AssistantNarrowFrame }
   | { type: "stream"; state: StreamState; since: number | null }
   | { type: "fault"; fault: Exclude<ConversationFault, null> }
-  | { type: "stopping"; turnId: string }
+  | { type: "stopping"; turnId: string; cause: StopCause }
   | { type: "stop_failed"; turnId: string }
   | { type: "stopped"; turnId: string; state: WireTurnState }
   | { type: "approve"; proposalId: string }
@@ -315,9 +350,118 @@ export function proposalOf(card: AssistantCardEvent): AssistantProposalCard | nu
   return card.card.type === "proposal" ? (card.card.proposal ?? null) : null;
 }
 
-/** Whether any proposal in the turn still waits on the person. */
+/** Whether any proposal in the turn still waits on the person: a browser call's never does. */
 function waitsOnPerson(turn: TurnView): boolean {
-  return turn.cards.some((card) => proposalOf(card)?.state === "proposed");
+  return turn.cards.some((card) => {
+    const proposal = proposalOf(card);
+    return proposal?.state === "proposed" && proposal.scope !== "browser";
+  });
+}
+
+/** What a browser run says while it is at work, wherever it is drawn. */
+export const BROWSER_RUN = "Working in your browser";
+
+/** What a browser run says while it waits on the person: a hand-off, or the app asking. */
+export const NEEDS_INPUT = "Needs your input";
+
+/** The calls that work the person's desktop browser, a plan step's or a site's they allowed. */
+const BROWSER_CALLS: ReadonlySet<string> = new Set([
+  "browser_open",
+  "browser_use_tab",
+  "browser_tabs",
+  "browser_read",
+  "browser_act",
+  "browser_handoff",
+  "browser_end",
+]);
+
+/** The calls that ask the person, in the app, to let Ask Crewlet use a site or the page in front. */
+const SITE_CALLS: ReadonlySet<string> = new Set(["browser_open", "browser_use_tab"]);
+
+/** Whether `tool` asks the person to let Ask Crewlet use a site or the page in front (ADR-0187). */
+export function asksForSite(tool: string): boolean {
+  return SITE_CALLS.has(tool);
+}
+
+/**
+ * Whether the drawer offers Stop for `turn`: while the assistant is at work on
+ * it, never while it waits on the person (a change to approve, a page handed
+ * to them, the app asking about a site), which is answered where it asks.
+ */
+export function stoppable(turn: TurnView | null): boolean {
+  return (
+    turn !== null &&
+    turn.phase !== "awaiting_approval" &&
+    turn.phase !== "unconfirmed" &&
+    !(turn.phase === "browsing" && needsInput(turn))
+  );
+}
+
+/** The calls whose step waits on the person: a page handed to them, or the app asking about a site. */
+const ASKING_CALLS: ReadonlySet<string> = new Set(["browser_handoff", ...SITE_CALLS]);
+
+/**
+ * Whether a browser run's newest call waits on the person: a page handed to
+ * them, or the desktop app asking them to allow a site. The run then needs
+ * their input, not their patience.
+ */
+export function needsInput(turn: Pick<TurnView, "steps">): boolean {
+  const last = turn.steps.findLast((s) => BROWSER_CALLS.has(s.tool));
+  return last !== undefined && ASKING_CALLS.has(last.tool) && last.state === "waiting";
+}
+
+/** Whether `tool` works the person's desktop browser. */
+export function isBrowserTool(tool: string): boolean {
+  return BROWSER_CALLS.has(tool);
+}
+
+/**
+ * Whether a step used the person's browser, or is using it now: a call that
+ * ran there, never one refused before it ran nor a site the person or the app
+ * did not open.
+ */
+export function usedBrowser(step: Pick<AssistantStepEvent, "tool" | "state">): boolean {
+  if (!BROWSER_CALLS.has(step.tool) || step.state === "refused") return false;
+  return !SITE_CALLS.has(step.tool) || (step.state !== "failed" && step.state !== "stopped");
+}
+
+/**
+ * Whether `turn` is a browser run: bound to a plan step's browser by the
+ * person's press, or one that asked to use a site in the desktop browser
+ * (ADR-0187), from its first browser call that ran or runs.
+ */
+export function isBrowserRun(turn: Pick<TurnView, "browser" | "steps">): boolean {
+  return turn.browser !== undefined || turn.steps.some(usedBrowser);
+}
+
+/** The phases a bound turn reads as its one browser run. */
+const RUN_PHASES: ReadonlySet<TurnPhase> = new Set([
+  "thinking",
+  "working",
+  "awaiting_approval",
+  "browsing",
+]);
+
+/**
+ * `turn` as its browser run reads: `browsing` while it is bound to a plan
+ * step's browser and at work or parked on a browser call, `awaiting_approval`
+ * only while a change of its own waits on the person. Any other turn as it is.
+ */
+function asRun(turn: TurnView): TurnView {
+  if (!isBrowserRun(turn) || !RUN_PHASES.has(turn.phase)) return turn;
+  const phase: TurnPhase = waitsOnPerson(turn) ? "awaiting_approval" : "browsing";
+  return phase === turn.phase ? turn : { ...turn, phase };
+}
+
+/** Every bound turn of `view` as its run reads, the same view where none moved. */
+function asRuns(view: ConversationView): ConversationView {
+  let moved = false;
+  const turns = view.turns.map((turn) => {
+    const run = asRun(turn);
+    moved ||= run !== turn;
+    return run;
+  });
+  return moved ? { ...view, turns } : view;
 }
 
 /** Insert or replace by key, keeping arrival order for a new one. */
@@ -460,6 +604,10 @@ function fromTranscript(transcript: AssistantTranscript): TurnView[] {
         error: open?.turn_id === message.turn_id ? null : (ended?.error ?? null),
         refusal: null,
         stopping: false,
+        ...(ended?.browser ? { browser: ended.browser } : {}),
+        // THE PLAN'S OWN QUESTION, as the engine recorded it: drawn as the
+        // plan's after a reload and in every other view, never as the person's.
+        ...(ended?.asked ? { fromPlan: true } : {}),
       };
       turns.set(message.turn_id, turn);
     }
@@ -502,6 +650,12 @@ function fromTranscript(transcript: AssistantTranscript): TurnView[] {
 
 /** The conversation after `event`. */
 export function reduce(view: ConversationView, event: TurnEvent): ConversationView {
+  const next = move(view, event);
+  return next === view ? view : asRuns(next);
+}
+
+/** The conversation after `event`, before a bound turn is read as its run ([asRun]). */
+function move(view: ConversationView, event: TurnEvent): ConversationView {
   switch (event.type) {
     case "reset":
       return EMPTY;
@@ -535,6 +689,8 @@ export function reduce(view: ConversationView, event: TurnEvent): ConversationVi
             error: null,
             refusal: null,
             stopping: false,
+            ...(event.browser ? { browser: event.browser } : {}),
+            ...(event.fromPlan ? { fromPlan: true } : {}),
           },
         ],
       };
@@ -549,8 +705,10 @@ export function reduce(view: ConversationView, event: TurnEvent): ConversationVi
       // if it follows that turn again), and its cards keep their own states,
       // so a proposal in it stays approvable until it expires.
       if (accepted === view) return view;
+      // A BROWSER RUN STILL OPEN HERE was parked: a running one would have
+      // refused this question.
       const turns = accepted.turns.map((t) =>
-        t.key !== event.key && t.phase === "awaiting_approval"
+        t.key !== event.key && (t.phase === "awaiting_approval" || t.phase === "browsing")
           ? { ...t, phase: "completed" as const }
           : t,
       );
@@ -562,6 +720,13 @@ export function reduce(view: ConversationView, event: TurnEvent): ConversationVi
         (t) => t.key === event.key && t.phase === "sending",
         (t) => ({ ...t, phase: "refused", refusal: event.refusal }),
       );
+    case "withdrawn": {
+      // A QUESTION THE ENGINE TURNED AWAY FOR AN ANSWER STILL RUNNING leaves the
+      // thread: its words wait to go next (`session.ts`'s queue), and a refusal
+      // standing for them would draw them twice, once as turned away.
+      const turns = view.turns.filter((t) => t.key !== event.key || t.phase !== "sending");
+      return turns.length === view.turns.length ? view : { ...view, turns };
+    }
     case "frame": {
       const { frame } = event;
       const withTitle =
@@ -586,7 +751,7 @@ export function reduce(view: ConversationView, event: TurnEvent): ConversationVi
       return withTurn(
         view,
         (t) => t.id === event.turnId && isOpen(t.phase),
-        (t) => ({ ...t, stopping: true }),
+        (t) => ({ ...t, stopping: true, stoppedBy: event.cause }),
       );
     case "stop_failed":
       return withTurn(
@@ -785,9 +950,14 @@ function withProposal(
   );
 }
 
-/** The turn that is still moving, if any: the last one, while it is open. */
+/**
+ * The turn that is still moving, if any: the last one, while it is open. A
+ * refusal is an answer to a request, never a turn, so one drawn after an
+ * answer still running never hides it: the answer keeps its Stop, and nothing
+ * waiting for it to end is sent into it.
+ */
 export function openTurn(view: ConversationView): TurnView | null {
-  const last = view.turns.at(-1);
+  const last = view.turns.findLast((t) => t.phase !== "refused");
   return last && isOpen(last.phase) ? last : null;
 }
 

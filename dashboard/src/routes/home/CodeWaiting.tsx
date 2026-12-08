@@ -81,10 +81,17 @@ export function CodeWaiting() {
   // SIZED BY THE READER, each half reads a page and shows the rows that fit.
   const sized = useWidgetSized();
   const keep = sized ? WIDGET_PAGE : HOME_CODE_ROWS;
+  // THE READER'S OWN REVIEWS FOLLOW THEIR INBOX PUSH: a review asked of them
+  // writes them a code notice, so its frame moves this half.
   const mine = useCodeQuery(
     "code_changes",
     { needs: "review", limit: keep, cards: true },
-    { enabled: reads && seated, pollMs: CODE_LIST_POLL_MS, fill: keep },
+    {
+      enabled: reads && seated,
+      pollMs: CODE_LIST_POLL_MS,
+      fill: keep,
+      refetchOnInboxOf: viewer.handle,
+    },
   );
   const person = useCodeQuery(
     "code_changes",

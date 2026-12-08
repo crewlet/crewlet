@@ -130,14 +130,14 @@ func (s *served) postChatErase(w http.ResponseWriter, r *http.Request) {
 		string(authz.ActionChatErase), key, written.Outcome.Outcome,
 		written.Outcome.Position, err)
 	if err != nil {
-		log.Warn("api_chat_erase_failed", "channel", channelID, "actor", actor.Name(),
+		log.WarnContext(r.Context(), "api_chat_erase_failed", "channel", channelID, "actor", actor.Name(),
 			"error", err)
 		failErr(w, r, err, key)
 		return
 	}
 	// LOGGED AT INFO WITH THE REASON, for the purge's reason: what it was
 	// about no longer exists to be inspected.
-	log.Info("chat_erased", "channel", channelID, "messages", len(set),
+	log.InfoContext(r.Context(), "chat_erased", "channel", channelID, "messages", len(set),
 		"actor", actor.Name(), "reason", reason, "outcome", written.Outcome.Outcome)
 	answer(w, key, written.Outcome.Outcome, written.Outcome.Unvouched, map[string]any{
 		"channel_id": channelID, "messages": len(set),
@@ -199,12 +199,12 @@ func (s *served) postChatPrune(w http.ResponseWriter, r *http.Request) {
 		string(authz.ActionChatPrune), key, written.Outcome.Outcome,
 		written.Outcome.Position, err)
 	if err != nil {
-		log.Warn("api_chat_prune_failed", "channel", channelID, "actor", actor.Name(),
+		log.WarnContext(r.Context(), "api_chat_prune_failed", "channel", channelID, "actor", actor.Name(),
 			"error", err)
 		failErr(w, r, err, key)
 		return
 	}
-	log.Info("chat_pruned", "channel", channelID,
+	log.InfoContext(r.Context(), "chat_pruned", "channel", channelID,
 		"cutoff", cutoff.Format(time.RFC3339Nano), "actor", actor.Name(),
 		"outcome", written.Outcome.Outcome)
 	answer(w, key, written.Outcome.Outcome, written.Outcome.Unvouched, map[string]any{
@@ -281,12 +281,12 @@ func (s *served) putChatRetention(w http.ResponseWriter, r *http.Request) {
 		string(authz.ActionChatRetention), key, written.Outcome.Outcome,
 		written.Outcome.Position, err)
 	if err != nil {
-		log.Warn("api_chat_retention_failed", "channel", channelID,
+		log.WarnContext(r.Context(), "api_chat_retention_failed", "channel", channelID,
 			"actor", actor.Name(), "error", err)
 		failErr(w, r, err, key)
 		return
 	}
-	log.Info("chat_retention_set", "channel", channelID, "retention_days", held,
+	log.InfoContext(r.Context(), "chat_retention_set", "channel", channelID, "retention_days", held,
 		"actor", actor.Name(), "outcome", written.Outcome.Outcome)
 	var answered any
 	if days != nil {

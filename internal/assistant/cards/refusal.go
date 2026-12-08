@@ -149,15 +149,47 @@ var codeSentences = map[string]string{
 // zero for a call refused before anything was sent. The detail is left
 // behind: it is the model's.
 func PersonRefusal(r wire.Refusal, status int) wire.Refusal {
-	return wire.Refusal{Code: r.Code, Message: personSentence(r, status), Reason: r.Reason,
+	return wire.Refusal{Code: r.Code, Message: personSentence(r, status, false), Reason: r.Reason,
 		Grants: slices.Clone(r.Grants)}
+}
+
+// AskedRefusal is [PersonRefusal] for a request the assistant made on its own
+// within the turn (a read, a change's preview, a call refused before it was
+// sent). A 404 there is the call naming something that is not here, which is
+// said as the call's ([askedMissing]), never as a record gone; it and a call
+// refused as written are marked [wire.Refusal.OwnCall].
+func AskedRefusal(r wire.Refusal, status int) wire.Refusal {
+	out := wire.Refusal{Code: r.Code, Message: personSentence(r, status, true), Reason: r.Reason,
+		Grants: slices.Clone(r.Grants)}
+	out.OwnCall = status == http.StatusNotFound || status == 0 && r.Code == CodeInvalidCall
+	return out
+}
+
+// askedMissing is the sentence for r, a 404 of the assistant's own call: what
+// it asked for that is not here, naming the integration where the call named
+// one, never the value it sent.
+func askedMissing(r wire.Refusal) string {
+	on := "here"
+	if r.Integration != "" {
+		on = "on " + r.Integration
+	}
+	switch r.Code {
+	case string(httpjson.CodeNoSuchSeat):
+		return "Ask Crewlet asked for an agent that is not set up " + on + "."
+	case string(httpjson.CodeNoSeatAccess):
+		if r.Integration != "" {
+			return "Ask Crewlet asked for access that is not set up " + on + "."
+		}
+		return "Ask Crewlet asked for an integration that is not set up here."
+	}
+	return "Ask Crewlet asked for something that is not here."
 }
 
 // personSentence is the sentence for refusal r, answered at status: its
 // rule's, where the authority table refused; a person's words, where the
 // route wrote them for a person ([wire.Refusal.Said]) and they keep the rule
-// every sentence here keeps; else its code's ([codeSentences]); else its
-// status's class.
+// every sentence here keeps; [askedMissing] for an asked call's 404; else
+// its code's ([codeSentences]); else its status's class.
 //
 // A person's own words are read as they are: a route answering a tool's
 // refusal answers in the words the refusal carries for a person, and in no
@@ -165,7 +197,7 @@ func PersonRefusal(r wire.Refusal, status int) wire.Refusal {
 // route marks that `detail` as a person's by telling the tool's sentence beside
 // it in process, never on the answer. Such words are redacted and held to
 // [ForAPerson]; an unmarked detail is the model's.
-func personSentence(r wire.Refusal, status int) string {
+func personSentence(r wire.Refusal, status int, asked bool) string {
 	if r.Reason != "" {
 		if said := httpjson.RefusalMessage(httpjson.Code(r.Code), r.Reason, r.Grants); said != "" {
 			return said
@@ -173,6 +205,9 @@ func personSentence(r wire.Refusal, status int) string {
 	}
 	if said := redact.Secrets(r.Said); ForAPerson(said) {
 		return said
+	}
+	if asked && status == http.StatusNotFound {
+		return askedMissing(r)
 	}
 	code := r.Code
 	if said, ok := codeSentences[code]; ok {

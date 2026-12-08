@@ -21,6 +21,8 @@ import { useDataStore } from "~/lib/artifacts/useDataStore.ts";
 import type { ArtifactDetail, ArtifactVersionSummary } from "~/protocol/index.ts";
 
 const ID = "0192f2c4-3333-7000-8000-000000000003";
+/** The artifact's link as the engine answers it (ADR-0200). */
+const LINK = "https://crewlet.example.com/artifact/0j5vg7a3xgc1nbzj4rt0y1h9x8";
 
 let detail: ArtifactDetail;
 const versions = [3, 2, 1].map(
@@ -41,9 +43,11 @@ let threads: unknown = null;
 vi.mock("~/lib/useQuery.ts", () => ({ useQuery: vi.fn() }));
 vi.mock("~/lib/artifacts/useDataStore.ts", () => ({ useDataStore: vi.fn(() => null) }));
 const roomOthers = vi.hoisted(() => [] as unknown[]);
+/** Where the page stands in the artifact's room. */
+const room = vi.hoisted(() => ({ state: { kind: "joined" } as Record<string, unknown> }));
 vi.mock("~/lib/artifacts/room.ts", () => ({
   useArtifactRoom: () => ({
-    state: { kind: "joined" },
+    state: room.state,
     others: roomOthers,
     roster: { members: [] },
   }),
@@ -200,6 +204,7 @@ beforeEach(() => {
     status: "live",
     capabilities: [],
     share_count: 2,
+    link: LINK,
     created_by: { name: "ada", kind: "human" },
     updated_by: { name: "ada", kind: "human" },
     created_at: "2026-10-17T10:00:00Z",
@@ -224,6 +229,7 @@ beforeEach(() => {
   reader.login = "";
   reader.owner = "";
   roomOthers.length = 0;
+  room.state = { kind: "joined" };
   folders = [];
   threads = null;
   laterThreads.length = 0;
@@ -246,6 +252,68 @@ test("draws one bar over the artifact: the title as the heading, and no tab stri
   expect(screen.queryByRole("tablist")).toBeNull();
   expect(screen.getByText("The artifact itself")).toBeTruthy();
   expect(screen.queryByRole("complementary")).toBeNull();
+});
+
+// COPY LINK COPIES THE ARTIFACT'S LINK (ADR-0200), from the bar's More and
+// from Details alike: the link the engine answered, never the dashboard's own
+// fragment address. Mutation: copy `#/artifacts/<id>` on this origin and
+// neither write is the link.
+test("Copy link, in More and in Details, copies the artifact's link the engine answered", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const had = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    mount(`#/artifacts/${ID}?panel=details`);
+    const more = [...screen.getByRole("banner").querySelectorAll(".crewlet-artifact-bar__wide")]
+      .map((el) => within(el as HTMLElement).queryByRole("button", { name: /^More for/ }))
+      .find(Boolean)!;
+    fireEvent.click(more);
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Copy link" }));
+    expect(await screen.findByText("Link copied")).toBeTruthy();
+    const details = screen.getByRole("complementary", { name: "Details" });
+    fireEvent.click(within(details).getByRole("button", { name: "Copy link" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(writeText.mock.calls).toEqual([[LINK], [LINK]]);
+  } finally {
+    if (had) Object.defineProperty(navigator, "clipboard", had);
+    else delete (navigator as unknown as Record<string, unknown>).clipboard;
+  }
+});
+
+// A ROOM NOTHING ASKS AGAIN IS A PAUSE, SAID AS THE ZERO RULE ASKS: a node no
+// wait clears in its words for what does, or that waiting won't where it wrote
+// none; any other refusal says the pause alone, and a join still being asked
+// again is no pause at all. Mutation: leave the refusal's words out and the
+// first two rows lose their sentence.
+test.each([
+  [
+    "a node no wait clears, in its words",
+    {
+      kind: "refused",
+      code: "unavailable",
+      detail: "This node is shutting down. Ask another node.",
+    },
+    "This node is shutting down. Ask another node.",
+  ],
+  [
+    "a node no wait clears, naming nothing",
+    { kind: "refused", code: "unavailable", detail: null },
+    "Waiting won't change that.",
+  ],
+  ["a tab in too many rooms", { kind: "refused", code: "bad_params", detail: null }, null],
+])("a room refused by %s pauses live changes, saying so", (_what, state, said) => {
+  room.state = state;
+  mount(`#/artifacts/${ID}`);
+  expect(screen.getByText("Live changes are paused")).toBeTruthy();
+  const words =
+    "This page could not join the artifact's room, so others' changes and who is here are not shown live.";
+  expect(screen.getByText(said === null ? words : `${words} ${said}`)).toBeTruthy();
+});
+
+test("a room still being joined pauses nothing", () => {
+  room.state = { kind: "joining" };
+  mount(`#/artifacts/${ID}`);
+  expect(screen.queryByText("Live changes are paused")).toBeNull();
 });
 
 test("a control opens its panel beside the artifact, in the address, and pressing it again closes it", () => {
@@ -367,6 +435,14 @@ test("Data is a control and a key only where the artifact keeps data", () => {
   // A table the side cannot hold is expanded to the whole workspace, in the address.
   fireEvent.click(within(panel).getByRole("button", { name: "Expand to the full view" }));
   expect(location.hash).toBe(`#/artifacts/${ID}?panel=data&expand=1`);
+});
+
+// THE SHEET AND THE DATA PANEL OFFER A RETRY of a write nobody could confirm,
+// so the store they draw keeps such a write for it.
+test("the store the sheet and the Data panel draw offers their Retry", () => {
+  detail = { ...detail, kind: "sheet" } as ArtifactDetail;
+  mount(`#/artifacts/${ID}`);
+  expect(useDataStore).toHaveBeenCalledWith(ID, { via: "dashboard" }, true, { offersRetry: true });
 });
 
 test("a sheet's version names nothing a reader sees change, so it draws no chip", () => {

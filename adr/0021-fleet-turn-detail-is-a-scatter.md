@@ -2,7 +2,9 @@
 
 - **Status:** accepted
 - **Authority:** `internal/eventfan`
-- **Enforced-by:** `internal/api/queries.TestEventReadsGoThroughTheFleet`, plus the compile-time `queries.FleetEvents` interface, every method of which answers a coverage — so a bare `*store.EventLog` does not fit in `queries.Sources`
+- **Enforced-by:**
+  - `internal/api/queries.TestEventReadsGoThroughTheFleet`
+  - the compile-time `queries.FleetEvents` interface, every method of which answers a coverage — so a bare `*store.EventLog` does not fit in `queries.Sources`
 - **Cost-when-tried:** every history read was a query over the serving node's own `crewlet_events`. A three-node fleet's turn list was a third of the company's turns on whichever node the dashboard reached; a turn resumed on another node after a restart showed half its phases and read as never finished; a trace whose inbound webhook landed on one node and whose agent work ran on another was two unrelated half-traces; and a seat's history restarted at every placement move. None of it said so — a short answer looked exactly like a quiet company.
 - **Tag-status:** unreleased
 

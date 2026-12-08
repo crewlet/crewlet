@@ -10,12 +10,15 @@
  *
  * | `GET /config` answers                            | The builder shows |
  * |---|---|
- * | 200                                              | edit mode |
+ * | 200 with its revision                            | edit mode |
  * | 404 `no_active_revision`, no company in the org  | create mode |
  * | 404 `no_active_revision`, a company in the org   | this node has not caught up (never create mode) |
- * | 401 or 403                                       | a request to sign in, worded by whether anybody is |
- * | any other 404 (`no_route`), or a body not JSON    | this process does not serve the configuration |
+ * | the engine's 401 or 403                          | a request to sign in, worded by whether anybody is |
+ * | any other 404, the engine's (`no_route`) or not  | this process does not serve the configuration |
+ * | any other answer of the engine's (a 503, a 500)  | the engine could not serve the configuration, saying why |
  * | nothing (status 0)                               | the engine could not be reached |
+ * | any other answer not the engine's, a page too    | the engine could not be reached, and who answered |
+ * | under the engine's mark, unread, any status      | the configuration could not be read, and what came back |
  *
  * A new reader mid-edit re-reads without discarding the draft: the draft and
  * its log stay on screen, the check runs again for the new reader, and a
@@ -88,6 +91,8 @@ import { PROVIDER_STEPS } from "~/contract/providersteps.ts";
 import { principlesEditQuery } from "~/routes/settings/principles/edit/address.ts";
 import { useMayWriteCharter } from "~/routes/settings/principles/edit/access.ts";
 import { managedSentence, managerOf } from "~/protocol/configAnswer.ts";
+import { answeredByEngine } from "~/protocol/engineAnswer.ts";
+import { answeredInFront } from "~/lib/refusal.ts";
 import { useLeadScope, type LedUnit } from "~/lib/leadScope.ts";
 import type { ConfigProblem, ConfigWarning } from "~/protocol/index.ts";
 import type { Tone } from "@crewlethq/ui";
@@ -324,6 +329,8 @@ export type Posture =
   | { readonly kind: "reader" }
   | { readonly kind: "unserved" }
   | { readonly kind: "unreachable"; readonly detail: string }
+  /** What came back under the engine's mark could not be read: nothing here knows what it said. */
+  | { readonly kind: "unread"; readonly detail: string }
   | { readonly kind: "failed"; readonly detail: string };
 
 /** Whether a posture is one the builder is still settling into, drawn as its short skeleton. */
@@ -374,8 +381,29 @@ export function postureOf(answer: HttpAnswer, org: OrgKnowledge, signedIn: boole
     }
     return { kind: "edit", document: answer.body, revision };
   }
+  if (answer.status === 0) {
+    return { kind: "unreachable", detail: text(body.detail) };
+  }
+  // AN ANSWER THE ENGINE DID NOT WRITE ([answeredByEngine]) refuses nothing
+  // and names no company, whatever its body: a 404 alone says nothing is
+  // served at the address, and anything else says who answered, a proxy's
+  // 401 page and a page served as a success among them (a sign-in a proxy
+  // redirected to is one, as an answer cut short is). What came back under
+  // the engine's mark and could not be read says that, whatever its status:
+  // nothing here knows what it said, so it names neither an unreachable
+  // engine nor a process that does not serve the configuration.
+  if (!answeredByEngine(answer.status, code, answer.fromEngine)) {
+    if (answer.fromEngine && answer.unread === true) {
+      return { kind: "unread", detail: answeredInFront(answer.status, true, text(body.detail)) };
+    }
+    return answer.status === 404
+      ? { kind: "unserved" }
+      : {
+          kind: "unreachable",
+          detail: answeredInFront(answer.status, answer.unread === true, text(body.detail)),
+        };
+  }
   if (answer.status === 401 || answer.status === 403) return guardedPosture(org, signedIn);
-  if (code === "unreadable_body") return { kind: "unserved" };
   if (answer.status === 404) {
     if (code !== "no_active_revision") return { kind: "unserved" };
     // A NODE THAT CANNOT SAY WHAT THE COMPANY IS IS NEVER OFFERED CREATE
@@ -387,9 +415,6 @@ export function postureOf(answer: HttpAnswer, org: OrgKnowledge, signedIn: boole
     if (!org.known) return { kind: "loading" };
     return org.name ? { kind: "behind" } : { kind: "create" };
   }
-  if (answer.status === 0) {
-    return { kind: "unreachable", detail: text(body.detail) };
-  }
   // A 503 `unavailable` says why in `reason` (the fleet's pointer could not
   // be read), not `detail`: without it the screen printed the bare code.
   return {
@@ -397,7 +422,7 @@ export function postureOf(answer: HttpAnswer, org: OrgKnowledge, signedIn: boole
     detail:
       text(body.detail) ||
       text(body.reason) ||
-      code ||
+      text(body.message) ||
       `The engine answered with status ${answer.status}.`,
   };
 }
@@ -462,11 +487,13 @@ function guardedLabel(code: string, signedIn: boolean): string {
 
 /**
  * What the toolbar says of a check left unchecked, by why: "could not reach"
- * only where the engine's answer never arrived. A drain, a start and an
- * engine that failed each answered, and said so.
+ * only where the engine's answer never arrived, never of one that came back
+ * under its mark and could not be read. A drain, a start and an engine that
+ * failed each answered, and said so.
  */
 const UNCHECKED_LABELS: Readonly<Record<UncheckedWhy, string>> = {
   unanswered: "Could not reach the engine to check",
+  unread: "Not checked: its answer could not be read",
   failed: "The engine failed to check",
   draining: "Not checked: this node is draining",
   starting: "Not checked: this node is starting",
@@ -2063,6 +2090,7 @@ function BuilderScreen({
           <Callout variant="warning">Can’t reach the engine. Your draft is kept.</Callout>
         )}
         {(posture.kind === "failed" ||
+          posture.kind === "unread" ||
           posture.kind === "unserved" ||
           posture.kind === "behind") && (
           <Callout
@@ -2642,6 +2670,15 @@ function PostureScreen({
           icon={<PlugGlyph />}
           title="The engine could not be reached"
           description={posture.detail || "Nothing answered the request for the configuration."}
+          action={retry}
+        />
+      );
+    case "unread":
+      return (
+        <EmptyState
+          icon={<CircleAlertGlyph />}
+          title="The configuration could not be read"
+          description={posture.detail}
           action={retry}
         />
       );

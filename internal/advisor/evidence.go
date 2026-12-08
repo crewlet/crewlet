@@ -104,6 +104,9 @@ type Evidence struct {
 	Flow []worklet.FlowHours
 	// Skips is every scheduled run the dispatch ledger skipped in the window.
 	Skips []ScheduleSkip
+	// Unlinked is every Ask Crewlet answer in the window that still sent a
+	// person to a vendor in words, once per integration it named.
+	Unlinked []OutsideUnlinked
 	// StaffingWeek and StaffingFortnight are the staffing classes' exact
 	// reads over their windows of whole company days; nil where unread.
 	StaffingWeek, StaffingFortnight *Staffing
@@ -116,6 +119,7 @@ type Evidence struct {
 	// classes raise nothing and the answer names it.
 	WorkUnread, LedgerUnread, AlarmsUnread, PausesUnread, RunsUnread, FiresUnread      bool
 	StopsUnread, MergesUnread, EpisodesUnread, FlowUnread, SkipsUnread, StaffingUnread bool
+	UnlinkedUnread                                                                     bool
 }
 
 // source is the record a detector reads.
@@ -148,6 +152,8 @@ const (
 	sourceStaffing
 	// sourceCapacity is the seats' park records, [Evidence.Capacity].
 	sourceCapacity
+	// sourceUnlinked is Ask Crewlet's turn records, [Evidence.Unlinked].
+	sourceUnlinked
 )
 
 // unread reports whether ev could not read src.
@@ -179,6 +185,8 @@ func (ev Evidence) unread(src source) bool {
 		return ev.StaffingUnread
 	case sourceCapacity:
 		return ev.CapacityUnread
+	case sourceUnlinked:
+		return ev.UnlinkedUnread
 	}
 	panic(fmt.Sprintf("advisor: a detector reads source %d, which is none", src))
 }
@@ -227,6 +235,7 @@ var detectors = []detector{
 	{ClassMergeNoChecks, sourceMerges, mergeNoChecks},
 	{ClassPoolWaits, sourceEpisodes, poolWaits},
 	{ClassFalseAlarm, sourceEpisodes, falseAlarm},
+	{ClassOutsideUnlinked, sourceUnlinked, outsideUnlinked},
 }
 
 // Thresholds, each the point where a pattern stops being a slip: routing on
@@ -394,6 +403,9 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 	}
 	if ev.CapacityUnread {
 		answer.Unread = append(answer.Unread, UnreadCapacity)
+	}
+	if ev.UnlinkedUnread {
+		answer.Unread = append(answer.Unread, UnreadUnlinked)
 	}
 	return answer
 }

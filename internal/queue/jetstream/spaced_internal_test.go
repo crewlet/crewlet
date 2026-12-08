@@ -43,7 +43,7 @@ func TestASpacedReturnGoesBackOnlyOnceTheLoopHoldsItsNextDelivery(t *testing.T) 
 			t.Parallel()
 			returned, next := deliveredEvent("test.returned", 7), deliveredEvent("test.next", 8)
 			cons := &pullWitness{returned: returned, scriptedConsumer: &scriptedConsumer{t: t,
-				answers: []pullAnswer{{delivered: []jetstream.Msg{returned}}, {delivered: []jetstream.Msg{next}}}}}
+				answers: []pullAnswer{{delivered: []mail{returned}}, {delivered: []mail{next}}}}}
 			a := spacingAttachment(t, cons)
 			sentAtNext := -1
 			h := func(_ context.Context, ev *events.Event) queue.Result {
@@ -114,7 +114,7 @@ func TestASpacedReturnIsSentOnceTheLoopTakesNothingMore(t *testing.T) {
 			t.Parallel()
 			returned := deliveredEvent("test.returned", 7)
 			a := spacingAttachment(t, &scriptedConsumer{t: t,
-				answers: []pullAnswer{{delivered: []jetstream.Msg{returned}}, {}}})
+				answers: []pullAnswer{{delivered: []mail{returned}}, {}}})
 			then(t, a)
 			if len(returned.delays) != 1 {
 				t.Errorf("the pass was sent %d times once the loop took nothing more, want once",
@@ -176,7 +176,7 @@ func TestAPassedPartitionGoesBackOnlyOnceTheNextDrainIsInHand(t *testing.T) {
 	t.Parallel()
 	returned, waiting := deliveredEvent("test.returned", 7), deliveredEvent("test.waiting", 8)
 	cons := &pullWitness{returned: returned, scriptedConsumer: &scriptedConsumer{t: t,
-		answers: []pullAnswer{{delivered: []jetstream.Msg{waiting}}, {}}}}
+		answers: []pullAnswer{{delivered: []mail{waiting}}, {}}}}
 	a := spacingAttachment(t, cons)
 	opts := queue.DefaultBatchOptions()
 	ev := &events.Event{Type: "test.returned"}
@@ -219,9 +219,9 @@ func TestAReturnOwedWhenItsProcessDiesIsDeliveredAgain(t *testing.T) {
 	if err := q.Publish(ctx, topic, ev(1)); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
-	cons, err := q.js.Consumer(ctx, q.mustStream(t, topic), consumerName(topic, group))
+	cons, err := q.mailboxFor(q.mustStream(t, topic), consumerName(topic, group))
 	if err != nil {
-		t.Fatalf("Consumer: %v", err)
+		t.Fatalf("mailbox: %v", err)
 	}
 	dying := &attachment{q: q, cons: cons, log: slog.New(slog.DiscardHandler), fetching: ctx}
 	dying.takeOne(ctx, func(context.Context, *events.Event) queue.Result { return spacedOutcomes["pass"] })
@@ -234,7 +234,7 @@ func TestAReturnOwedWhenItsProcessDiesIsDeliveredAgain(t *testing.T) {
 	var md *jetstream.MsgMetadata
 	taker := &attachment{cons: cons, fetching: ctx}
 	for range 4 {
-		if _, err := taker.fetch(1, 5*time.Second, func(msg jetstream.Msg) {
+		if _, err := taker.fetch(1, 5*time.Second, func(msg mail) {
 			md, _ = msg.Metadata()
 			_ = msg.Ack()
 		}); err != nil {
@@ -267,14 +267,14 @@ func TestAReturnOwedPastItsAckWindowIsKeptInProgress(t *testing.T) {
 	cases := map[string]func(t *testing.T, a *attachment, returned *clockedMsg, wait func()){
 		"a pull open past the window": func(t *testing.T, a *attachment, returned *clockedMsg, wait func()) {
 			a.cons = &slowPull{wait: wait, scriptedConsumer: &scriptedConsumer{t: t,
-				answers: []pullAnswer{{delivered: []jetstream.Msg{returned}}, {}}}}
+				answers: []pullAnswer{{delivered: []mail{returned}}, {}}}}
 			h := func(context.Context, *events.Event) queue.Result { return pass }
 			a.takeOne(t.Context(), h)
 			a.takeOne(t.Context(), h)
 		},
 		"a drain's later handler running past it": func(t *testing.T, a *attachment, returned *clockedMsg, wait func()) {
 			a.cons = &scriptedConsumer{t: t, answers: []pullAnswer{
-				{delivered: []jetstream.Msg{deliveredEvent("test.waiting", 9)}}, {}}}
+				{delivered: []mail{deliveredEvent("test.waiting", 9)}}, {}}}
 			at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 			first := &events.Event{Type: "test.returned", Timestamp: at}
 			later := &events.Event{Type: "test.later", Timestamp: at.Add(time.Second)}
@@ -363,11 +363,11 @@ type slowPull struct {
 	wait func()
 }
 
-func (c *slowPull) Fetch(n int, opts ...jetstream.FetchOpt) (jetstream.MessageBatch, error) {
+func (c *slowPull) take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error) {
 	if len(c.fetches) > 0 {
 		c.wait()
 	}
-	return c.scriptedConsumer.Fetch(n, opts...)
+	return c.scriptedConsumer.take(ctx, n, wait)
 }
 
 // pullWitness is a scripted broker that reads, at each pull, how many spaced
@@ -378,9 +378,9 @@ type pullWitness struct {
 	sent     []int
 }
 
-func (c *pullWitness) Fetch(n int, opts ...jetstream.FetchOpt) (jetstream.MessageBatch, error) {
+func (c *pullWitness) take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error) {
 	c.sent = append(c.sent, len(c.returned.delays))
-	return c.scriptedConsumer.Fetch(n, opts...)
+	return c.scriptedConsumer.take(ctx, n, wait)
 }
 
 // deliveredEvent is the first delivery of an event of type typ, stored at seq.
@@ -391,7 +391,7 @@ func deliveredEvent(typ string, seq uint64) *answeredMsg {
 
 // spacingAttachment is an attachment reading cons at the shipped spacing, with
 // no broker behind it: nothing here spends a budget or writes a mark.
-func spacingAttachment(t *testing.T, cons jetstream.Consumer) *attachment {
+func spacingAttachment(t *testing.T, cons mailbox) *attachment {
 	t.Helper()
 	return &attachment{
 		q:        &Queue{cfg: Config{NakDelay: time.Second, NakCeiling: 30 * time.Second}},

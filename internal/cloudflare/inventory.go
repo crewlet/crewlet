@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas/collect"
@@ -62,10 +63,28 @@ const dnsPageSize = 1000
 
 // DNSRecords reads every record of a zone.
 func (c *Client) DNSRecords(ctx context.Context, zoneID string) ([]DNSRecord, error) {
+	return c.dnsRecords(ctx, zoneID, nil)
+}
+
+// DNSRecordsNamed reads a zone's records of one name and type, each read as
+// [Client.DNSRecords] reads it.
+func (c *Client) DNSRecordsNamed(ctx context.Context, zoneID, name, recordType string) ([]DNSRecord, error) {
+	records, err := c.dnsRecords(ctx, zoneID, url.Values{"name": {name}, "type": {recordType}})
+	if err != nil {
+		return nil, err
+	}
+	// CLOUDFLARE FILTERS BY BOTH, and the answer is still held to them.
+	return slices.DeleteFunc(records, func(r DNSRecord) bool {
+		return !strings.EqualFold(r.Name, name) || r.Type != recordType
+	}), nil
+}
+
+// dnsRecords reads the records of a zone that query selects.
+func (c *Client) dnsRecords(ctx context.Context, zoneID string, query url.Values) ([]DNSRecord, error) {
 	seen := map[string]bool{}
 	var out []DNSRecord
 	path := "/zones/" + url.PathEscape(zoneID) + "/dns_records"
-	err := c.listPages(ctx, path, nil, dnsPageSize, func(raw json.RawMessage) (int, error) {
+	err := c.listPages(ctx, path, query, dnsPageSize, func(raw json.RawMessage) (int, error) {
 		var rows []json.RawMessage
 		if err := json.Unmarshal(raw, &rows); err != nil {
 			return 0, err

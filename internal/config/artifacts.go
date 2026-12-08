@@ -11,6 +11,7 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // ---- api.artifacts --------------------------------------------------------- //
@@ -73,6 +74,10 @@ func (a APIArtifacts) PerArtifact() bool {
 // sampleLabel stands in for a real label wherever a template must be read as
 // a URL: the same length and alphabet as every [artifacts.Label].
 var sampleLabel = strings.Repeat("a", artifacts.LabelLen)
+
+// ArtifactSampleLabel is the label a template is read with as a URL, for a
+// reader outside this package that must read it as its check here did.
+func ArtifactSampleLabel() string { return sampleLabel }
 
 // rendered is the external URL with the placeholder filled, so it parses as
 // an address.
@@ -150,7 +155,7 @@ func (a *APIArtifacts) validate(path Path, api *API, ingress bool) error {
 			"scheme://host[:port]", raw)
 	}
 	host := strings.ToLower(parsed.Hostname())
-	if parsed.Scheme == "http" && !loopbackHost(host) {
+	if parsed.Scheme == "http" && !httpx.LoopbackHost(host) {
 		p.add(urlPath, ErrShape, "%q uses plain http on a routable host: an "+
 			"artifact's frame and every byte it loads would travel in the "+
 			"clear. Use https, or a loopback address for local development", raw)
@@ -260,23 +265,12 @@ func artifactHostShape(host, template, apex string) bool {
 	return len(first) == artifacts.LabelLen+len(suffix) && strings.HasSuffix(first, suffix)
 }
 
-// loopbackHost reports whether a browser reaches host on this machine: a
-// loopback address, localhost, or a name under localhost.
-func loopbackHost(host string) bool {
-	host = strings.ToLower(strings.Trim(host, "[]"))
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
 // siteOf is a host's registrable domain, or the host itself where none can be
 // derived (an address, localhost): two such hosts are one site only when they
 // are equal, which errs toward the opaque origin.
 func siteOf(host string) string {
 	host = strings.ToLower(strings.Trim(host, "[]"))
-	if loopbackHost(host) {
+	if httpx.LoopbackHost(host) {
 		return "localhost"
 	}
 	if site, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {

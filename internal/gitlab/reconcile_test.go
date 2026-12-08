@@ -199,6 +199,8 @@ type adminInstance struct {
 	// was SENT rather than what the fake chose to remember about it.
 	mintBodies []map[string]any
 	calls      []string
+	// tested is every hook a test delivery was sent to.
+	tested []string
 }
 
 // str reads a JSON string field, or "" where it is absent or not one.
@@ -855,6 +857,20 @@ func (f *adminInstance) serve(w http.ResponseWriter, r *http.Request) {
 		hook := hookRow{id: f.nextGroupHookID(), attrs: f.kept(body), signed: f.signs(body)}
 		f.hooks = append(f.hooks, hook)
 		json.NewEncoder(w).Encode(hook.render())
+
+	case r.Method == http.MethodPost && strings.HasSuffix(path, "/test/push_events"):
+		// A 2xx answer switches the hook back on, as GitLab's forced test does.
+		f.tested = append(f.tested, path)
+		at := strings.LastIndex(path, "/hooks/")
+		id := atoi(strings.TrimSuffix(path[at+len("/hooks/"):], "/test/push_events"))
+		for i := range f.hooks {
+			if f.hooks[i].id == id {
+				f.hooks[i].attrs["alert_status"] = gitlab.HookExecutable
+				delete(f.hooks[i].attrs, "disabled_until")
+			}
+		}
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(map[string]any{})
 
 	case r.Method == http.MethodPut && strings.Contains(path, "/hooks/"):
 		var body map[string]any

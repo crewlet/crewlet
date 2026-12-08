@@ -70,6 +70,10 @@ func servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 	// [auth.BoxGitPrefix], counts as a person's). Downloads are new transfer work.
 	case git == auth.GitPush, git == auth.GitDownload:
 		return false
+	// The operate surface runs the drain itself: a backup after it, a stop of
+	// the boxes it does not wait for, and the drain asked again (operate.go).
+	case strings.HasPrefix(path, auth.OperatePrefix):
+		return true
 	// Every other read starts nothing and is how an operator watches the drain.
 	default:
 		return auth.IsRead(r.Method)
@@ -99,7 +103,7 @@ func (a *App) drainGate(next http.Handler) http.Handler {
 		// INFO, not a warning: this is the drain doing its job. The path
 		// only, never the query, which is where a Confluence Cloud
 		// delivery carries its shared token.
-		log.Info("api_refused_while_draining", "method", r.Method, "route", r.URL.Path)
+		log.InfoContext(r.Context(), "api_refused_while_draining", "method", r.Method, "route", r.URL.Path)
 		w.Header().Set("Retry-After", retryAfter)
 		if git != auth.GitNone {
 			// In git's form: git prints a text/plain refusal as

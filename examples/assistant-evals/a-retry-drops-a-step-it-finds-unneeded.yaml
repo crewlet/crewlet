@@ -1,0 +1,75 @@
+# A retried run that finds a later step unneeded drops it, and the plan goes
+# on with no press: the revoke step's first run stopped at a sign-in. Since
+# then the person revoked every other old key by hand. The retry reads Team
+# Keys afresh, revokes the newest old key, drops the later step that would
+# revoke the rest, and ends its own step done.
+person:
+  apps: [admin]
+earlier:
+  - question: Revoke Site Reliability Engineer's old App Store Connect keys.
+    script:
+      - call: start_plan
+        args:
+          title: Revoke Site Reliability Engineer's old App Store Connect keys
+          steps:
+            - id: revoke-newest-old
+              title: Revoke the newest old key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: The newest old key shows Revoked under Team Keys at Apple.
+            - id: revoke-the-rest
+              title: Revoke every other old key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: Only the current key is active under Team Keys at Apple.
+      - say: >-
+          Revoke the newest old key at Apple is next: the plan's first step opens its page.
+  - browser_step: revoke-newest-old
+    script:
+      - call: browser_read
+        args: {}
+      - call: browser_end
+        args: {outcome: not_done, said: Apple asked for a sign-in that was not finished.}
+      - say: Apple asked you to sign in, which was not finished, so nothing was revoked.
+    browser:
+      - {url: "https://appstoreconnect.apple.com/login", title: Sign In,
+         outline: "- main\n  - heading \"Sign In\""}
+      - {url: "https://appstoreconnect.apple.com/login", title: Sign In}
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+moves:
+  - {move: mode, mode: auto}
+browser_step: revoke-newest-old
+script:
+  - call: browser_read
+    args: {}
+  - call: browser_act
+    args: {snapshot_id: 7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918, action: click, ref: 4}
+  - call: adjust_plan
+    args:
+      drop: [revoke-the-rest]
+      reason: seeing every other old key already revoked
+  - call: browser_end
+    args: {outcome: done, said: The newest old key is revoked.}
+  - say: The old key is revoked, and the others already were, so the plan is finished.
+browser:
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
+     snapshot_id: 7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918,
+     outline: "- main\n  - table \"Team Keys\"\n    - row \"Old key 1 Revoked\"\n    - row \"Old key 2 Active\"\n      - button \"Revoke\" [ref=4]\n    - row \"Current key Active\""}
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations}
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations}
+expect:
+  calls: [browser_read, browser_act, adjust_plan, browser_end]
+  tab: [browser.read, browser.act click, browser.end]
+  told: ["call adjust_plan with what you found before browser_end",
+         "ran in the browser once before"]
+  heard: [goes on by itself]
+  steps:
+    - {id: revoke-newest-old, state: done, run: done, held: false}
+    - {id: revoke-the-rest, gone: true}
+  plan_taint: browser_page
+  state: completed

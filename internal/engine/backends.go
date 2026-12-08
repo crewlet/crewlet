@@ -310,6 +310,9 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, c *config.Company, r
 	if b == nil {
 		return nil, fmt.Errorf("engine: no bootstrap config")
 	}
+	if err := refuseUnfinishedRestore(b); err != nil {
+		return nil, err
+	}
 	var out *Backends
 	var err error
 	switch b.Stream.Type {
@@ -526,7 +529,11 @@ func streamConfig(b *config.Bootstrap) (jetstream.Config, error) {
 	// never presented — because which listeners a broker opens is the jetstream
 	// package's to decide from the rest of this config, and one derivation for
 	// every node is one fewer rule about which nodes need one.
-	fleet, err := jetstream.FleetAuthFrom(b.Secrets.TokenMaterial())
+	material, err := b.Secrets.TokenMaterial()
+	if err != nil {
+		return jetstream.Config{}, fmt.Errorf("engine: stream: the broker's credentials: %w", err)
+	}
+	fleet, err := jetstream.FleetAuthFrom(material)
 	if err != nil {
 		return jetstream.Config{}, fmt.Errorf("engine: stream: the broker's credentials "+
 			"from secrets.keys: %w", err)
@@ -999,18 +1006,19 @@ func coordinationStoresOf(b *config.Bootstrap) coordinationStores {
 	reach, replicas, clustered := coordinationReach(b), b.Stream.Replicas, clusteredStream(b)
 	return coordinationStores{
 		fleet: kv.FleetConfig{
-			MaxRateWindow:    coord.MaxRateWindow,
-			MaxClaimTTL:      coord.MaxClaimTTL,
-			LedgerRetention:  coord.LedgerRetention,
-			FireRetention:    coord.FireRetention,
-			FollowRetention:  coord.FollowRetention,
-			RebaseRetention:  coord.RebaseRetention,
-			BudgetRetention:  coord.BudgetRetention,
-			StatusFreshness:  coord.StatusFreshness,
-			CustodyRetention: coord.CustodyRetention,
-			Replicas:         replicas,
-			Clustered:        clustered,
-			Reach:            reach,
+			MaxRateWindow:     coord.MaxRateWindow,
+			MaxClaimTTL:       coord.MaxClaimTTL,
+			LedgerRetention:   coord.LedgerRetention,
+			FireRetention:     coord.FireRetention,
+			FollowRetention:   coord.FollowRetention,
+			RebaseRetention:   coord.RebaseRetention,
+			BudgetRetention:   coord.BudgetRetention,
+			StatusFreshness:   coord.StatusFreshness,
+			CustodyRetention:  coord.CustodyRetention,
+			DeliveryRetention: coord.DeliveryRetention,
+			Replicas:          replicas,
+			Clustered:         clustered,
+			Reach:             reach,
 		},
 		epochs: kv.EpochsConfig{Replicas: replicas, Clustered: clustered, Reach: reach},
 		leases: kv.Config{TTL: leaseTTL(b), Replicas: replicas, Clustered: clustered, Reach: reach},

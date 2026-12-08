@@ -34,17 +34,20 @@ var dutyNames = map[string][]string{
 	"trashreap.Name":        {trashreap.Name},
 	"embedDutyName":         {embedDutyName},
 	"objectCollectorDuty":   {objectCollectorDuty},
+	"storageCountDuty":      {storageCountDuty},
 	"chatPruneDutyName":     {chatPruneDutyName},
 	"delegatedSweepName":    {delegatedSweepName},
 	"flowDutyName":          {flowDutyName},
+	"watchDutyName":         {watchDutyName},
 	"codeRetentionDutyName": {codeRetentionDutyName},
+	"boxMeterDutyName":      {boxMeterDutyName},
 	"name":                  identityDutyNames(),
 }
 
 // liveDuties are the duties claimed through liveDuty: held where the live
 // projection is seeded rather than by the workers role (ADR-0162), so the
 // pages' duty tables name them and the workers role's lists do not.
-var liveDuties = []string{flowDutyName}
+var liveDuties = []string{flowDutyName, watchDutyName}
 
 // dutyPhrases is how the pages name each duty in prose, lower-cased. A duty
 // dutyNames lists with no phrase here fails TestEveryDutyListNamesEveryDuty.
@@ -60,10 +63,13 @@ var dutyPhrases = map[string][]string{
 	trashreap.Name:        {"trash reaper"},
 	embedDutyName:         {"embedding"},
 	objectCollectorDuty:   {"collector"},
+	storageCountDuty:      {"storage count", "storage-count"},
 	chatPruneDutyName:     {"message horizon", "chat prune"},
 	delegatedSweepName:    {"delegated decisions sweep", "delegated-decisions"},
 	flowDutyName:          {"flow duty", "tracker-flow"},
+	watchDutyName:         {"watch duty", "tracker-watch"},
 	codeRetentionDutyName: {"code retention", "code-retention"},
+	boxMeterDutyName:      {"box meter", "box-meter"},
 	identitySweepDuty:     {"identity sweep"},
 }
 

@@ -470,6 +470,11 @@ sequenceDiagram
     B->>API: each call as the viewer (session cookie)
 ```
 
+- **A link on the company's address.** An artifact's link is
+  `<api.external_url>/artifact/<label>`, what the artifact tools answer as its
+  `url` and the dashboard's Copy link copies. It opens the artifact's page of its own in the dashboard, where a
+  person signs in first and the frame above is minted, and decides nothing
+  itself ([An artifact's link](../reference/api-endpoints.md#an-artifacts-link)).
 - **A listener of its own.** `api.artifacts` serves one file of a ticket's
   version, one asset of a ticket's artifact, the embedded runtime and kit, and
   the files of the company's adopted brand by hash. It mounts no guard, API
@@ -657,7 +662,7 @@ flowchart LR
 - A browser sends its focus (a version, a region, or a collection, document and field) and activity (`viewing`, `editing`, `idle`), at most ten frames a second. A node fans a room out to its sockets at most ten times a second, ten members a frame (longest-waiting change first), and tells other nodes its members' moves at most twenty times a second: a cursor crosses nodes in about 150 ms.
 - Each node rebroadcasts its roster every 15 s; an entry expires 45 s after the last frame naming it. A node gaining its first member of a room asks its peers once.
 - A joining tab gets the room, itself included, then every change in the order the node took it, never one ahead of the room it changes: no tab keeps showing somebody who left or as they were before moving.
-- Frames between nodes are sealed under the fleet keyring, valid 60 s; an unsealed frame shows nobody.
+- Frames between nodes are sealed under the fleet keyring, valid 60 s by the sending node's clock, which a receiving node judges with two hours' allowance for the two clocks ([every machine's clock](../guides/deployment.md#every-machines-clock)); an unsealed frame shows nobody.
 - Past 50 members a room shows the 50 most recently active plus counts of people and agents, and returns to the full roster below 40.
 - **Agents are present.** An agent reading or writing an artifact appears in its room, naming its turn, so a person sees which agent edits which row and opens that turn.
 - **The People rail** (from the presence stack, `rail=people`) lists everybody here, one entry a person however many tabs, with what each does and where. **Follow** moves the reader to the version (on a sheet, the collection) the followed person has open, under a banner, until the reader scrolls, presses or uses a navigation key in the page, presses Escape, or the followed person leaves. `follow={handle}` in the address starts it: how to watch a presenter on a phone.

@@ -137,6 +137,15 @@ cosign verify-blob checksums.txt \
 sha256sum -c checksums.txt --ignore-missing
 ```
 
+Every archive also carries [SLSA](https://slsa.dev/) build provenance naming the
+workflow, tag and commit that built it, which the
+[GitHub CLI](https://cli.github.com/) verifies:
+
+```bash
+gh attestation verify crewlet_<version>_<os>_<arch>.tar.gz --repo crewlet/crewlet \
+  --signer-workflow crewlet/crewlet/.github/workflows/release.yml --source-ref refs/tags/v<version>
+```
+
 Each archive holds the `crewlet` binary, beside it the note helper's builds for
 a linux/amd64 and a linux/arm64 box (`notehelper-linux-amd64`,
 `notehelper-linux-arm64`; keep them beside the binary), `LICENSE`, `NOTICE`, `README.md` and
@@ -147,13 +156,28 @@ packages with the NOTICE files they ship, the Geist and Geist Mono faces (OFL-1.
 with Feather's MIT text for the glyphs derived from it). The container image carries the same files under
 `/usr/share/doc/crewlet/`, and a running engine serves the dashboard's at
 `/static/dashboard/THIRD_PARTY_NOTICES.txt`.
-Or run the container image, `ghcr.io/crewlet/crewlet`. It is Debian rather than distroless because the engine spawns process trees (the harness every model runs through, stdio MCP servers, the local sandbox's harness). It ships no harness, so a company runs it as the base of an image of its own ([above](#a-harness)). Each release pushes `ghcr.io/crewlet/crewlet:<tag>` (`v0.2.0`, the tag itself) for linux/amd64 and linux/arm64; a stable release also moves `latest`. The image is signed by digest with the same keyless identity as the checksums, which names the release workflow at that tag (cosign 3, or cosign 2 with `--new-bundle-format`):
+Or run the container image, `ghcr.io/crewlet/crewlet`. It is Debian rather than distroless because the engine spawns process trees (the harness every model runs through, stdio MCP servers, the local sandbox's harness). It ships no harness, so a company runs it as the base of an image of its own ([above](#a-harness)). Each release pushes `ghcr.io/crewlet/crewlet:<tag>` (`v1.0.0`, the tag itself) for linux/amd64 and linux/arm64; a stable release also moves `latest`. The image is signed by digest with the same keyless identity as the checksums, which names the release workflow at that tag (cosign 3, or cosign 2 with `--new-bundle-format`):
 
 ```bash
 cosign verify ghcr.io/crewlet/crewlet:<tag> \
   --certificate-identity 'https://github.com/crewlet/crewlet/.github/workflows/release.yml@refs/tags/<tag>' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/crewlet/crewlet:<tag> --repo crewlet/crewlet \
+  --signer-workflow crewlet/crewlet/.github/workflows/release.yml --source-ref refs/tags/<tag>
 ```
+
+Every image, a release's and `main`'s, carries Debian's security fixes as of
+its build and holds no setuid or setgid file. It is signed and tagged only
+after a [Trivy](https://trivy.dev) scan of both platforms, by the digest it is
+published at, finds no HIGH or CRITICAL vulnerability that has a fix. The
+findings the project has assessed and accepts are in
+[`.trivyignore.yaml`](https://github.com/crewlet/crewlet/blob/main/.trivyignore.yaml),
+each with its reason and a review date; give it to your own scanner
+(`trivy image --ignorefile`) to see them as accepted.
+
+Pin the release you run by its tag or digest, never `latest`; which releases
+run together and how to upgrade is [Versions and
+Upgrades](../guides/versions-and-upgrades.md).
 
 `main` is published too, **unreleased**, as one tag, `ghcr.io/crewlet/crewlet:main`, for linux/amd64 and linux/arm64. It is rebuilt on every push to `main`; nothing else is published from `main` (no tag per commit, never `latest`). When pushes land close together only the newest is built, and a commit that starts no build (the dependency bumps Dependabot merges with GitHub's workflow token) is never built: `main` stays on the last pushed commit's image until the next push. Its binary reports `main-` and the first twelve hex digits of the commit, then the whole commit:
 

@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
@@ -156,6 +157,10 @@ type Models struct {
 	Images bool
 	// Search is whether the model's harness has a search-only run.
 	Search bool
+	// Summary answers a conversation's background summary call where set, so
+	// a case's scripted or measured rounds are its turns' own; nil answers it
+	// from Provider.
+	Summary llm.Provider
 }
 
 // ReadsImages implements [assistant.Models].
@@ -165,11 +170,27 @@ func (m Models) ReadsImages() bool { return m.Images && m.Err == nil }
 func (m Models) Searches() bool { return m.Search && m.Err == nil }
 
 // Model implements [assistant.Models].
-func (m Models) Model(context.Context, iam.Principal, auxspend.Use) (llm.Provider, string, error) {
+func (m Models) Model(_ context.Context, _ iam.Principal, use auxspend.Use) (llm.Provider, string, error) {
 	if m.Err != nil {
 		return nil, "", m.Err
 	}
+	if use.Purpose == types.AuxAssistantSummary && m.Summary != nil {
+		return m.Summary, m.Key, nil
+	}
 	return m.Provider, m.Key, nil
+}
+
+// HeldSummary answers every summary call with the same words: a call no turn
+// makes, which is neither a case's to measure nor its script's to play.
+type HeldSummary struct{}
+
+// Model implements [llm.Provider].
+func (HeldSummary) Model() string { return "held-summary" }
+
+// Complete implements [llm.Provider].
+func (HeldSummary) Complete(context.Context, llm.Request) (*llm.Completion, error) {
+	return &llm.Completion{Content: "An earlier part of this conversation.", Model: "held-summary",
+		StopReason: llm.StopEnd}, nil
 }
 
 // Unready implements [assistant.Models] the engine's way: the model's own

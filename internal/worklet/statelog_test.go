@@ -191,6 +191,10 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		record.Actor, record.ActorKind = "ada", worklet.AuthorAgent
 		record.Notify = &worklet.Notify{Kind: worklet.ChangeCreated,
 			Snapshot: worklet.Snapshot{Assignee: "ada", ProjectLead: "lead", ByOwner: true}}
+	case "Snapshot.AnswerDeferred":
+		// A "NOT YET" TO AN ASK, whose asker a build before the rule wakes now.
+		record.Notify = &worklet.Notify{Kind: worklet.ChangeComment,
+			Snapshot: worklet.Snapshot{Assignee: "ada", AnsweredAuthor: "ada", AnswerDeferred: true}}
 	case "Snapshot.LeftUnassigned":
 		// A TASK LEFT UNASSIGNED, whose lead a build before the rule is never
 		// offered.
@@ -287,6 +291,21 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		}
 		record.Op, record.Subject = worklet.OpPatch, worklet.Subject{Kind: worklet.KindTask, ID: "carrying"}
 		record.Kind, record.Mutation = worklet.ChangeCommentRemoved, patch
+	case "Comment.Deferral":
+		// A PERSON'S "NOT YET" TO AN ASK, with the wait it sets.
+		until := time.Date(2026, 3, 9, 9, 0, 0, 0, time.UTC)
+		reason := "the vendor review is still open"
+		answers := "c-ask"
+		patch, err := json.Marshal(worklet.TaskPatch{StartAt: &until, WaitReason: &reason,
+			Comment: &worklet.Comment{ID: "c-later", Task: "carrying", Author: "ada",
+				AuthorKind: worklet.AuthorHuman, Answers: &answers,
+				Body:     "Not yet, check back on Mon 9 Mar 2026: the vendor review is still open",
+				Deferral: &worklet.Deferral{Until: until, Reason: "the vendor review is still open"}}})
+		if err != nil {
+			return nil, err
+		}
+		record.Op, record.Subject = worklet.OpPatch, worklet.Subject{Kind: worklet.KindTask, ID: "carrying"}
+		record.Kind, record.Mutation = worklet.ChangeComment, patch
 	case "Comment.Withdrawal":
 		// A RESOLVE THAT WITHDRAWS A QUESTION, SAYING WHY AND WHAT COVERS IT.
 		patch, err := json.Marshal(worklet.TaskPatch{Comment: &worklet.Comment{
@@ -375,6 +394,29 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		record.Op, record.Mutation = worklet.OpFlow, body
 		record.Subject = worklet.FlowSubject("carrying")
 		record.Scope = worklet.ScopeSet{Subject: true, Container: "CARRYING"}
+	case "Subject.Kind watch":
+		// A WATCH REGISTERED ON AN ITEM, which a build that knows no watch
+		// would file under no table.
+		until := at.Add(48 * time.Hour)
+		body, err := json.Marshal(worklet.WatchRecord{Watch: "carrying-watch", Task: "carrying",
+			Event: worklet.WatchRegistered, Seat: "ada", Every: 300, Until: &until,
+			WakeOn: worklet.WakeOnChange, Said: "watching the latest deploy.yml run",
+			Check: json.RawMessage(`{"kind":"public_url","url":{"host":"acme.example"},"cond":{"op":"equals","value":"200"}}`)})
+		if err != nil {
+			return nil, err
+		}
+		record.Op, record.Mutation = worklet.OpWatch, body
+		record.Subject = worklet.WatchSubject("carrying")
+		record.Scope = worklet.ScopeSet{Subject: true, Container: "CARRYING"}
+	case "TaskPatch.Verified":
+		// A SEAT'S ANSWER TO ITS ITEM'S CHECK.
+		patch, err := json.Marshal(worklet.TaskPatch{Verified: &worklet.Verification{
+			Outcome: worklet.VerifiedPassed, Evidence: "the log shows it", By: "ada", At: at}})
+		if err != nil {
+			return nil, err
+		}
+		record.Op, record.Expect, record.Mutation = worklet.OpPatch, 1, patch
+		record.Subject = worklet.Subject{Kind: worklet.KindTask, ID: "carrying"}
 	case "TaskPatch.ClearStart", "TaskPatch.ClearDue":
 		// A TASK PATCH TAKING A DATE OFF by its flag, which a build that
 		// decodes no flag would apply as a patch naming no date.

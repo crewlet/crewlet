@@ -75,11 +75,8 @@ function detail(extra: Record<string, unknown> = {}) {
   };
 }
 
-const json = (payload: unknown, status = 200) =>
-  new Response(JSON.stringify(payload), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+/** An answer as the engine writes one, under its mark (`test/engineAnswer.ts`). */
+const json = (payload: unknown, status = 200) => engineJson(payload, status);
 
 type Answer = (url: URL) => Response;
 

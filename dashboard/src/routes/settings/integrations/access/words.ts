@@ -619,10 +619,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
   },
 };
 
-/** The line a read-only Agents tab shows when the Kubernetes operator manages access. */
-export const OPERATOR_MANAGED =
-  "Access settings are managed by the operator through each agent's Seat object.";
-
 export function laneWords(lane: string): LaneWords {
   return LANE_WORDS[lane] ?? GENERIC;
 }

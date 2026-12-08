@@ -11,7 +11,9 @@
  * are not refusals are read by their code: `second_factor_required`, reached
  * only by somebody whose password proved itself, which asks for the code; and
  * `429 throttled`, whose `Retry-After` is the wait before the next attempt is
- * even looked at, shown as a number and held on the button.
+ * even looked at, held on the button and said beside the refusal: read as
+ * every `429`'s wait is (`throttledWaitMs`), so at most thirty seconds, and a
+ * proxy's header or a date far off cannot hold the form shut until a reload.
  *
  * # The password form is always here; the token is the way in before anybody
  *
@@ -56,10 +58,11 @@
  * as though they had never been signed in. The engine answers every refused
  * credential with one `401`, so the sentence names what can end a session
  * rather than guessing which one did; the person's own Account page lists
- * each session with what ended it. ONLY a `401` says so: a node behind on the
- * identity log answers `503` precisely so a browser is never told its session
- * ended when it may not have, and a throttle or a dropped connection says
- * nothing either way.
+ * each session with what ended it. ONLY the engine's `401` says so: a node
+ * behind on the identity log answers `503` precisely so a browser is never
+ * told its session ended when it may not have, a proxy's `401` is no session
+ * the engine refused, and a throttle or a dropped connection says nothing
+ * either way.
  *
  * # Already signed in is said, not assumed
  *
@@ -69,8 +72,8 @@
  * it does not send them on unasked, because "sign in as somebody else" is a
  * thing people mean.
  *
- * AND NOT ASKED TWICE: a reader the app routed here because a request was
- * just answered `401` (the `sign_in` need, `protocol/signin.ts`) holds no
+ * AND NOT ASKED TWICE: a reader the app routed here because the engine just
+ * answered a request `401` (the `sign_in` need, `protocol/signin.ts`) holds no
  * session, which the engine has already said — asking `GET /auth/session`
  * again was one more refused request on every way a session ends.
  *
@@ -92,7 +95,13 @@ import { currentReader } from "~/lib/reader.ts";
 import { fmtWait } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useSignedIn, type SignedInAs } from "~/lib/session.ts";
-import { auth, currentSessionNeed, RestError, type SessionAnswer } from "~/protocol/index.ts";
+import {
+  auth,
+  currentSessionNeed,
+  RestError,
+  throttledWaitMs,
+  type SessionAnswer,
+} from "~/protocol/index.ts";
 import { SignInPage } from "./SignInPage.tsx";
 
 export function SignIn() {
@@ -106,7 +115,8 @@ export function SignIn() {
   // UNDEFINED UNTIL `/auth/session` HAS ANSWERED, and null once it answered
   // nobody: a tab holding a good session must not flash "you were signed out"
   // for the round trip it takes to say so, nor on an answer that was no answer.
-  // NULL AT ONCE where a `401` routed the reader here — see the package doc.
+  // NULL AT ONCE where the engine's `401` routed the reader here — see the
+  // package doc.
   const [routed] = useState(() => currentSessionNeed() === "sign_in");
   const [current, setCurrent] = useState<SessionAnswer | null | undefined>(
     routed ? null : undefined,
@@ -124,12 +134,13 @@ export function SignIn() {
     if (!routed) {
       auth.session().then(
         (session) => live && setCurrent(session),
-        // NOBODY SIGNED IN is a 401, which is why this screen is usually open.
-        // Anything else — a node behind on the identity log (503), a throttle,
-        // the network — says nothing about this browser's session, so it
-        // stays unanswered and the page claims nothing.
+        // NOBODY SIGNED IN is the engine's 401, which is why this screen is
+        // usually open. Anything else — a node behind on the identity log
+        // (503), a proxy's 401, a throttle, the network — says nothing about
+        // this browser's session, so it stays unanswered and the page claims
+        // nothing.
         (err: unknown) => {
-          if (live && err instanceof RestError && err.status === 401) setCurrent(null);
+          if (live && err instanceof RestError && err.needsSignIn) setCurrent(null);
         },
       );
     }
@@ -195,9 +206,10 @@ export function SignIn() {
 
 /**
  * The whole seconds until a throttled attempt is looked at again, 0 when there
- * is no wait. It ticks once a second, so the button can count it down.
+ * is no wait, and the way to hold the next attempt for a wait in milliseconds.
+ * It ticks once a second, so the button can count it down.
  */
-function useWait(): [number, (seconds: number) => void] {
+function useWait(): [number, (ms: number) => void] {
   const [until, setUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -212,10 +224,12 @@ function useWait(): [number, (seconds: number) => void] {
   const left = until === 0 ? 0 : Math.max(0, Math.ceil((until - now) / 1000));
   return [
     left,
-    (seconds) => {
+    (ms) => {
+      // A ZERO IS "NOW" (`throttledWaitMs`): nothing to hold.
+      if (!(ms > 0)) return;
       const start = Date.now();
       setNow(start);
-      setUntil(start + seconds * 1000);
+      setUntil(start + ms);
     },
   ];
 }
@@ -239,7 +253,7 @@ function PasswordForm({
   const [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const [left, wait] = useWait();
+  const [left, hold] = useWait();
   const waiting = left > 0;
 
   // A CHANGED LOGIN OR PASSWORD IS A NEW ATTEMPT, and the code prompt was an
@@ -264,18 +278,24 @@ function PasswordForm({
       });
       onSignedIn(answer);
     } catch (err) {
-      if (err instanceof RestError && err.code === "second_factor_required") {
+      // THE ENGINE'S ASK ALONE: a gateway's JSON naming the code asks for no
+      // second factor ([RestError.unanswered]).
+      if (err instanceof RestError && !err.unanswered && err.code === "second_factor_required") {
         setAsked(true);
         return;
       }
-      if (err instanceof RestError && err.status === 429 && err.retryAfterSeconds !== null) {
-        wait(err.retryAfterSeconds);
-      }
+      // THE WAIT IS HELD AS `throttledWaitMs` READS IT, bounded, and the refusal
+      // says the wait the button holds rather than the header's.
+      const held =
+        err instanceof RestError && err.status === 429
+          ? throttledWaitMs(err.retryAfterSeconds)
+          : null;
+      if (held !== null) hold(held);
       // A CODE IS SPENT OR WRONG after one try, so it is not left to be sent
       // again; the password stays, because retyping it is not what fixes a
       // code.
       setCode("");
-      setRefusal(refusalText(err));
+      setRefusal(refusalText(err, held === null ? undefined : held / 1000));
     } finally {
       setBusy(false);
     }

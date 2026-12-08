@@ -25,7 +25,8 @@ import { useState } from "react";
 import { Button, Callout, ResourceName, type ConsequenceItem } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
 import { KeyGlyph } from "@crewlethq/icons/glyphs";
-import { pathSegment, rest, RestError } from "~/protocol/index.ts";
+import { pathSegment, rest } from "~/protocol/index.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { reloadFailure } from "./secretReload.ts";
 
 export function RemoveSecretDialog({
@@ -66,7 +67,9 @@ export function RemoveSecretDialog({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof RestError ? err.message : String(err));
+      // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]), never a body's
+      // words or its bare code.
+      setError(refusalText(err));
     } finally {
       setBusy(false);
     }

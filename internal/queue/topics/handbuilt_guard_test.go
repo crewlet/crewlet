@@ -53,6 +53,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		"crewlet.tracker.log", "crewlet.pages.log", "crewlet.iam.log",
 		"crewlet.chat.log", "crewlet.executor.log", "crewlet.code.log",
 		"crewlet.access.log", "crewlet.atlas.log", "crewlet.advisor.log", "crewlet.rooms",
+		"crewlet.browser",
 	} {
 		if !markers[want] {
 			t.Errorf("marker %q was not derived from topics.go's constants; the "+
@@ -76,6 +77,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		"crewlet.atlas.log.entry.x", "crewlet.atlas.log.%s.%s",
 		"crewlet.advisor.log.finding.x", "crewlet.advisor.log.%s.%s",
 		"crewlet.rooms.artifact.0f3c", "crewlet.rooms.chat.0f3c", "crewlet.rooms.ask",
+		"crewlet.browser.live.0f3c", "crewlet.browser.view.node-a",
 		// A leaf suffix: the base of a concatenation, and the end of a
 		// format string a seat's subject would come from.
 		".inbox", "crewlet.agent.%s.control", "crewlet.agent.%s.reflect",
@@ -107,6 +109,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		topics.PresenceSubject("artifact", uuid.New()),
 		topics.PresenceSubject("chat", uuid.New()),
 		topics.PresenceAsk,
+		topics.BrowserLive(uuid.New()),
 	} {
 		if _, hit := violation(markers, built); !hit {
 			t.Errorf("control: the builder's own output %q is not flagged when "+
@@ -115,7 +118,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 	}
 	for _, negative := range []string{
 		"crewlet.db",
-		"https://docs.crewlet.ai/engine/latest/schema/bootstrap.schema.json",
+		"https://docs.crewlet.com/engine/latest/schema/bootstrap.schema.json",
 		"agent-only field set on a human seat",
 		"Maximum depth of agent-to-agent delegation chains.",
 		"github.com/crewlet/crewlet/internal/queue/topics",
@@ -219,21 +222,29 @@ type driftKey struct{ pkg, literal string }
 var acknowledgedDrift = map[driftKey]string{}
 
 // anotherVocabulary is every literal the walk flags that is a word of ANOTHER
-// SYSTEM'S vocabulary, naming no subject or group of this engine's, keyed as
-// drift is, each with whose word it is and what reads it.
+// vocabulary, naming no subject or group of this engine's, keyed as drift is,
+// each with whose word it is and what reads it.
 //
 // It is not drift, and nothing here excuses a hand-built name. A dotless marker
-// is matched by shape ([violation]), and another system's names are spelled in
-// the same characters as a wire name, so where one carries a marker no shape
-// tells it from a hand-built group: `agent-switched` is as much a seat's group
-// by shape as `agent-alice`. Such a word is declared here, where the guard
-// reads, rather than respelled where it is used to slip past the guard. Exact
-// in both directions, as drift is: an entry the walk no longer finds fails, so
-// a declaration goes with its literal.
+// or a leaf suffix is matched by shape ([violation]), so where another system's
+// word or a logger's component carries one, no shape tells it from a hand-built
+// name: `agent-switched` is as much a seat's group by shape as `agent-alice`,
+// and `browser.control` a seat's control subject. Such a word is declared here,
+// where the guard reads, rather than respelled where it is used to slip past
+// the guard. Exact in both directions, as drift is: an entry the walk no longer
+// finds fails, so a declaration goes with its literal.
 var anotherVocabulary = map[driftKey]string{
 	{"executor", "agent-switched"}: "OpenCode 2's kind of message for a switch of a session's " +
 		"agent (`SessionMessage.Info`'s `type`), which a session's transcript reads off its " +
 		"export (internal/sandbox/executor/opencodetranscript.go) and this engine never publishes",
+	{"cards", "integration-agent-action"}: "a screen of the assistant's link table " +
+		"(internal/assistant/cards/links.go), the open_in_app tool's `screen`, which the " +
+		"dashboard's link suites replay and this engine never publishes",
+	{"catalog", "integration-agent-action"}: "the same link-table screen, keyed in open_in_app's " +
+		"record probes (internal/assistant/catalog/interact.go)",
+	{"control", "browser.control"}: "the component internal/browser/control's logger names its " +
+		"lines with (logging.Get), as browser.screen names the screen's, which a reader of a " +
+		"node's log filters on and this engine never publishes",
 }
 
 type hit struct {

@@ -119,6 +119,10 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// AND THEIR ASK CREWLET INSTRUCTIONS, likewise. See
 		// [maintenance.InstructionsJobs].
 		jobs = append(jobs, maintenance.InstructionsJobs(fleet, e.humanSeatHandles)...)
+		// AND PLATFORM MAIL PAST ITS DEADLINE, whatever this node's Tier A
+		// says: no outbox drops what a fleet that removed `platform_mail`
+		// left queued. See [maintenance.PlatformMailJobs].
+		jobs = append(jobs, maintenance.PlatformMailJobs(fleet)...)
 		// The NATIVE backends' records: only some of their classes age out,
 		// so no bucket age expresses the retention. Contributed only where
 		// THIS node runs the backend; the duty is a singleton, so one node's

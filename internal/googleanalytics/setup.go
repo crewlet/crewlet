@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/googlegrowth"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -15,7 +16,7 @@ const roleViewerName = "Viewer"
 
 // adminHome is Google Analytics' web app, whose Admin adds an identity to an
 // account or a property.
-const adminHome = "https://analytics.google.com/analytics/web/"
+const adminHome = outside.GoogleAnalyticsURL
 
 // Requirements says what the company still needs for Google Analytics: the
 // integration turned on, and the company's reader added to the account at
@@ -48,6 +49,7 @@ func Guide() setup.Guide {
 		ui("+"), w(", then "), ui("Add users"))
 	steps = append(steps,
 		setup.Step{
+			ID:    "add-the-company-reader",
 			Title: "Add the company reader", Where: "Google Analytics",
 			Text: append(append(vendortext.Of(w("In ")), add...), w(". Paste the company reader's email "+
 				"shown on this form, untick "), ui("Notify new users by email"), w(", choose "), ui(roleViewerName), w(" and press "),
@@ -57,6 +59,7 @@ func Guide() setup.Guide {
 		},
 		googlegrowth.AgentsOn("Google Analytics", "Properties"),
 		setup.Step{
+			ID:    "add-each-agents-account",
 			Title: "Add each agent's account", Where: "Google Analytics",
 			Text: vendortext.Of(w("When the agent's row reads Needs you, add its account to each property its "+
 				"identity steps list, under "), ui("Property access management"), w(", at the role they name: "),

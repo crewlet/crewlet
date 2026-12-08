@@ -80,6 +80,17 @@
 // healthy stream, and eight downloads at 60 MB/s each spend under half of one
 // core on hashing — about one and a third on a CPU without the instructions.
 //
+// # The company's storage limit
+//
+// ADR-0199. Whatever runs the engine may hold the company's files to one byte
+// limit, and every put through a [Store] takes its room as its bytes move
+// ([Room]), under the room's lock so puts at once never share the last of it:
+// refused as a [*Full] past it, since a store need not hold a quota of its
+// own. What is used is counted from the rows that name objects
+// ([StoredBytes]), never by listing the store, plus what reservations hold.
+// Bytes a reservation already holds, and rewrites of what the rows already
+// name, go through [Store.Unlimited].
+//
 // # The inventory is the estate
 //
 // Which objects SHOULD exist is not a list this package keeps: every row that
@@ -337,7 +348,7 @@ const RecordWithin = 12 * time.Hour
 // (collect.PendingGrace against [RecordWithin], gitlet's RetireGrace,
 // PruneGrace, PushDaysKept and holds, sandbox's capture, standby, box-read,
 // ledger, handed-lapse and row-timed waits, the engine's join donors,
-// statelog's ages), each argued at its rule or in
+// statelog's ages, signedask's one-way frames), each argued at its rule or in
 // docs/guides/deployment.md. Any TWO held machines differ by up to TWICE it, so
 // each margin takes twice it. Nodes without the data role and external NATS
 // servers are unmeasured: run NTP on every one. AN HOUR: further off means no
