@@ -1162,10 +1162,6 @@ func breakText(r *rand.Rand) (run, rest string) {
 // redact's piece stream, and (a) does.
 func TestABreaksShapePassDropsNoMarkerAndWritesNoRunByteTwice(t *testing.T) {
 	t.Parallel()
-	if payloadCrossingBytes != 16<<10 {
-		t.Fatalf("a break's crossing room is %d bytes: move redact's payloadCrossingBytes, which its "+
-			"TestABreaksPrimeHoldsEveryCredentialThatCrossesIt reads, with it", payloadCrossingBytes)
-	}
 	r := rand.New(rand.NewPCG(1008, 1029))
 	crossed := 0
 	for i := range 24 {

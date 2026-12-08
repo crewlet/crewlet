@@ -7,13 +7,9 @@ import (
 	"unicode/utf8"
 )
 
-// payloadCrossingBytes mirrors internal/sandbox/executor's: how much of a
-// real credential a payload-like run can hold before its break crosses it,
-// which the break's shape pass reads beside every rule's reach back.
-const payloadCrossingBytes = 16 << 10
-
 // crossingLongest is, for each rule whose pattern does not bound its match,
-// the longest real credential of its shape, and where that is from.
+// the longest real credential of its shape, and where that is from: a
+// documented limit, or a size derived from the credential's format.
 var crossingLongest = map[string]struct {
 	bytes  int
 	source string
@@ -28,9 +24,11 @@ var crossingLongest = map[string]struct {
 	"github-token":         {headerBytes, "GitHub's tokens (40 and 93 characters) are bearer tokens in a header"},
 	"gitlab-token":         {headerBytes, "GitLab's tokens are sent in an HTTP request header (PRIVATE-TOKEN)"},
 	"digitalocean-token":   {headerBytes, "DigitalOcean's tokens are bearer tokens in an HTTP request header"},
-	"ssh-certificate": {12 << 10, "an OpenSSH certificate at OpenSSH's largest RSA keys (16,384 bits, " +
-		"SSH_RSA_MAXIMUM_MODULUS_SIZE): its key's and its CA's modulus and the CA's signature, 2,048 bytes " +
-		"each, and its fields, about 7.2 KiB, 9.6 KiB as base64"},
+	"ssh-certificate": {12 << 10, "DERIVED from the format (PROTOCOL.certkeys), not a documented limit: " +
+		"at OpenSSH's largest RSA key (16,384 bits, SSH_RSA_MAXIMUM_MODULUS_SIZE) the key's modulus, " +
+		"the CA's and the CA's signature are 2,048 bytes each; with every fixed field and length 6,323 " +
+		"bytes, and ssh-keygen's five default extensions 130 more, 6,453. 12 KiB of base64 is 9,216 " +
+		"bytes, so it holds such a certificate with 2,763 bytes of key id and principals"},
 }
 
 // headerBytes is the most an HTTP request header holds at a server's default:
@@ -95,14 +93,15 @@ func patternLongest(t *testing.T, pattern string) int {
 
 // A BREAK'S PRIME HOLDS EVERY CREDENTIAL THAT CROSSES IT: a payload-like run's
 // break is shaped after the run's last bytes, every rule's reach back
-// ([MaxReach]) and payloadCrossingBytes, so a credential whose head the run
+// ([MaxReach]) and [MaxCredentialBytes], so a credential whose head the run
 // holds is read from that head. Of every rule: a token's longest match, where
 // its pattern bounds one, or the longest real credential of its shape, cited
 // ([crossingLongest]); a keyed rule's key and the `=` its value follows, since
 // any other separator, or a space, breaks the run first.
 //
-// Mutation: lower payloadCrossingBytes under a rule's longest, or add a rule
-// whose pattern bounds no match and cite none, and the case goes red.
+// Mutation: lower MaxCredentialBytes under a rule's longest or a cited
+// credential's, or add a rule whose pattern bounds no match and cite none, and
+// the case goes red.
 func TestABreaksPrimeHoldsEveryCredentialThatCrossesIt(t *testing.T) {
 	t.Parallel()
 	awsKey := 0
@@ -130,14 +129,18 @@ func TestABreaksPrimeHoldsEveryCredentialThatCrossesIt(t *testing.T) {
 			}
 			n = c.bytes
 		}
-		if n > payloadCrossingBytes {
+		if n > MaxCredentialBytes {
 			t.Errorf("the %s rule's credential runs %d bytes, past the %d a break's prime holds before it", what,
-				n, payloadCrossingBytes)
+				n, MaxCredentialBytes)
 		}
 	}
-	for what := range crossingLongest {
+	for what, c := range crossingLongest {
 		if !named[what] {
 			t.Errorf("crossingLongest cites %q, which no rule writes", what)
+		}
+		if c.bytes > MaxCredentialBytes {
+			t.Errorf("crossingLongest cites a %s of %d bytes, past MaxCredentialBytes (%d): raise it", what,
+				c.bytes, MaxCredentialBytes)
 		}
 	}
 }

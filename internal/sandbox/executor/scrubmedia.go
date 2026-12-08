@@ -805,16 +805,8 @@ func (p *payloadScrub) took() int64 {
 // payloadPrimeBytes is how much of a run a break's shape pass reads before
 // what follows the break ([payloadBreak]): every read a rule makes back from
 // where it decides ([redact.MaxReach]), from as far back as a credential that
-// crosses the break begins in the run. redact's
-// TestABreaksPrimeHoldsEveryCredentialThatCrossesIt holds it to the rules.
-const payloadPrimeBytes = redact.MaxReach + payloadCrossingBytes
-
-// payloadCrossingBytes is the longest stretch of a real credential a run can
-// hold before a break crosses it: 16 KiB, past an OpenSSH certificate at the
-// largest keys OpenSSH takes and the 8 KiB header a bearer token travels in
-// (redact's TestABreaksPrimeHoldsEveryCredentialThatCrossesIt holds each rule
-// to it, with its longest and its source).
-const payloadCrossingBytes = 16 << 10
+// crosses the break begins in the run ([redact.MaxCredentialBytes]).
+const payloadPrimeBytes = redact.MaxReach + redact.MaxCredentialBytes
 
 // payloadRun is where a payload's by-value pass writes: onto out as decided,
 // its last [payloadPrimeBytes] kept, so that a break's shape pass reads them

@@ -3332,6 +3332,14 @@ const MaxKeyBlockBytes = 64 << 10
 // key blocks' reach holds every rule's, and every format is far inside it.
 const MaxReach = MaxKeyBlockBytes
 
+// MaxCredentialBytes is the longest real credential of any rule's shape: 16
+// KiB, past the 8 KiB HTTP header a bearer token travels in and an OpenSSH
+// certificate at the largest key OpenSSH takes. A stream started afresh on
+// text already written (the executor's payload break) first reads MaxReach and
+// this much of it, so a credential whose head that text holds is read whole.
+// TestABreaksPrimeHoldsEveryCredentialThatCrossesIt holds every rule to it.
+const MaxCredentialBytes = 16 << 10
+
 // minKeyLine is the shortest base64 run read as a FULL line of a key's body.
 // A key's body is wrapped at 64 characters (PEM as OpenSSL and Go write it,
 // PKCS#8, OpenPGP), 70 (OpenSSH) or 76 (MIME's base64), so a shorter run is a

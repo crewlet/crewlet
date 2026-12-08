@@ -6961,9 +6961,9 @@ D928's 183 s figure, for one such string at the plaintext bound.
 follows it, as a payload's text is; configured values are still taken out
 there, and keyed and credential rules still apply. From the break, the by-value
 pass writes into a fresh shape pass (`executor.payloadBreak`) that first reads
-the run's last `redact.MaxReach` + 16 KiB (`executor.payloadPrimeBytes`). Of
-what that pass writes, nothing that stands for the run is written again, and
-everything from the break on is. A marker for a match that begins in the run
+the run's last `redact.MaxReach` + `redact.MaxCredentialBytes`, 80 KiB
+(`executor.payloadPrimeBytes`). Of what that pass writes, nothing that stands
+for the run is written again, and everything from the break on is. A marker for a match that begins in the run
 and crosses the break is written where the break is. So a key in the run names
 a value after the break, and `<run>/password=v` loses its value after the `=`,
 which a pad reads, so the run breaks at the value's first byte. A token
@@ -6974,8 +6974,11 @@ run can hold before a break crosses it. The bounded rules give their longest
 match. A keyed rule's in-run part is its key and the `=`, since any other
 separator breaks the run first. The unbounded token shapes are each cited:
 8 KiB for a bearer token in an HTTP header, and Google's documented 2,048-byte
-access tokens and 512-byte refresh tokens. An OpenSSH certificate at OpenSSH's
-largest RSA keys is about 9.6 KiB as base64
+access tokens and 512-byte refresh tokens. An OpenSSH certificate's size is
+derived from its format, not a documented limit: 6,453 bytes at OpenSSH's
+largest RSA key with ssh-keygen's default extensions, so the 12 KiB cited holds
+2,763 bytes of key id and principals beside it. `redact.MaxCredentialBytes`,
+16 KiB, is past every one, and the test fails on a rule or a citation past it
 (`redact.TestABreaksPrimeHoldsEveryCredentialThatCrossesIt`).
 
 **Only redact says where a piece of its output stands.** The break's pass
