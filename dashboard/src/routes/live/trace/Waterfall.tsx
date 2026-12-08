@@ -1108,14 +1108,8 @@ const FOLLOW_SLACK_PX = 24;
  * here.
  */
 export function holdingLine(view: LiveView): string {
-  const parts: string[] = [];
-  if (view.dropped > 0) {
-    parts.push(
-      `the last ${fmtBytes(utf8Bytes(view.text))} held; ${fmtBytes(view.dropped)} earlier not held here`,
-    );
-  }
-  if (view.front) parts.push("read from partway through the launch");
-  return parts.join("; ");
+  if (view.dropped <= 0) return "";
+  return `the last ${fmtBytes(utf8Bytes(view.text))} held; ${fmtBytes(view.dropped)} earlier not held here`;
 }
 
 /**

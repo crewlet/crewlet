@@ -5565,8 +5565,9 @@ export interface ExecutorOutput {
   digest: string;
   /** The text replaces what the asker holds rather than following it. */
   reset?: boolean;
-  /** The host's reading began after the job's own start. */
-  front?: boolean;
+  /** Bytes of the job's stream the host's reading has not read yet, while it
+   *  catches up: `finished` may be true already. */
+  behind?: number;
   /** Bytes written but not shown yet, until their redaction is settled. */
   held?: number;
 }

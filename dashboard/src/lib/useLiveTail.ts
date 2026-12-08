@@ -64,8 +64,8 @@ export interface LiveView {
   /** Bytes of the reading before `text` the view does not hold: never sent
    *  (a reset began after them) or dropped from its front. */
   dropped: number;
-  /** The host's reading began after the job's own start. */
-  front: boolean;
+  /** Bytes of the job's stream the host's reading has not read yet. */
+  behind: number;
   /** Bytes written but not shown yet, until their redaction is settled. */
   held: number;
   /** The job is not running: the view has stopped asking. */
@@ -79,7 +79,7 @@ export const EMPTY_VIEW: LiveView = {
   end: 0,
   digest: "",
   dropped: 0,
-  front: false,
+  behind: 0,
   held: 0,
   final: false,
 };
@@ -105,7 +105,7 @@ export function foldTail(view: LiveView, answer: ExecutorTailAnswer): LiveView {
   const kept: ExecutorTailAnswer = out ? { ...answer, output: { ...out, text: "" } } : answer;
   const next: LiveView = { ...view, answer: kept, final: answer.outcome === "not_running" };
   if (answer.outcome !== "tail" || !out) return next;
-  next.front = out.front ?? false;
+  next.behind = out.behind ?? 0;
   next.held = out.held ?? 0;
   // `start` IS ALWAYS A NUMBER on an answer, 0 included: compared with an
   // offset left out at 0, a delta from the start of a reading that had
