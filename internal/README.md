@@ -136,8 +136,8 @@
 | `speech` | Dictation's speech-to-text: a local streaming recognizer (sherpa-onnx, embedded per platform, in a re-executed worker process) behind the `Streamer` interface, its pinned model table and the `Fake`. |
 | `boxproto` | The remote box protocol: the authenticated HTTP routes, wire types and refusal codes through which the engine drives boxes on a box service (ADR-0188). |
 | `boxserve` | The remote box protocol's routes of one box over a sandbox backend, and the helper inside a kubernetes box that serves the one box its pod was made for (`One`, ADR-0192). |
-| `kubeapi` | The engine's own Kubernetes API client for the `kubernetes` cell: plain HTTPS with the pod's projected token, read per call, and the pod, Secret and ConfigMap shapes the cell writes and reads (ADR-0192). |
-| `kubeapi/kubeapitest` | TEST-ONLY: a stand-in API server holding pods, Secrets and ConfigMaps in memory, with a pod quota, owner-reference collection and watches a test drives. |
+| `kubeapi` | The engine's own Kubernetes API client for the `kubernetes` cell: plain HTTPS with the pod's projected token, read per call, and the pod and Secret shapes the cell writes and reads (ADR-0192). |
+| `kubeapi/kubeapitest` | TEST-ONLY: a stand-in API server holding pods and Secrets in memory, with a pod quota, owner-reference collection and watches a test drives. |
 | `sandbox` | The executor runtime: every agent seat's executor is its harness's own run in a box, launched detached, collected and resumed by the engine, its session kept between boxes; the in-box runners are `sandbox/executor`'s. |
 | `sandbox/homecache` | A node's cache of provisioned container box homes: a seat's setup run once per key, a new box's home copied from it, no credential ever kept. |
 | `sandbox/kubetest` | TEST-ONLY: the box helpers of the pods `kubeapi/kubeapitest` holds, each a real `boxserve` helper over a suite's backend behind the certificate in its pod's Secret, so a suite drives the `kubernetes` cell end to end. |
