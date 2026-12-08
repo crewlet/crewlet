@@ -356,15 +356,16 @@ func TestAFullShardFoldsNoBoxEarly(t *testing.T) {
 	if got := f.totals(t).BoxMS; got != settled {
 		t.Fatalf("the overlapping pass raised box time from %d to %d ms: a killed box is counted twice", settled, got)
 	}
-	// 54 boxes ran 10.5 minutes and the two killed 10; the new one is not
-	// filed until the killed ones fold.
-	want := int64(54*630_000 + 2*600_000)
+	// The shard's other boxes ran 10.5 minutes and the two killed 10; the new
+	// one is not filed until the killed ones fold.
+	running := int64(coord.MaxBoxMeterBoxes - 2)
+	want := running*630_000 + 2*600_000
 	if settled != want {
 		t.Fatalf("box time = %d ms; want %d, the new box uncounted", settled, want)
 	}
 	f.api.Advance(coord.BoxMeterRetention)
 	meter(t, f.boxes)
-	if got := f.totals(t).BoxMS; got != want+54*coord.BoxMeterRetention.Milliseconds()+330_000 {
+	if got := f.totals(t).BoxMS; got != want+running*coord.BoxMeterRetention.Milliseconds()+330_000 {
 		t.Fatalf("once the killed boxes folded, box time = %d ms; want the new box's 330000 ms counted", got)
 	}
 }
