@@ -70,42 +70,18 @@ func (m *maxCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.Reque
 		if err != nil {
 			errs = append(errs, err)
 		}
-		if rc, ok := p.(*recordCount); ok && !rc.armed() {
+		if a, ok := p.(armedCounter); ok && !a.armed() {
 			unarmed = true
 		}
 	}
 	out := reachOf(counts...)
-	// A RECORD THAT NEVER STARTED while the stream shows a request may hide
+	// A COUNTER THAT NEVER STARTED while the stream shows a request may hide
 	// every request it should have held: the run is not judged within its cap
-	// ([armedRecord]).
+	// ([armedCounter]).
 	if unarmed && len(counts) > 0 && counts[0].Requests > 0 {
 		out.Undecided = max(out.Undecided, 1)
 	}
 	return out, errors.Join(errs...)
-}
-
-// armedRecord is a record a capped run must have started writing: one a
-// plugin of the run's writes, which says it loaded by its first line. A
-// capped run whose record never started is never judged within its cap.
-type armedRecord interface {
-	recordCounted
-	// unarmed is why a run capped at turnCap had nothing recording its requests.
-	unarmed(turnCap int) string
-}
-
-// armedTally is a record's count that knows whether its record started.
-type armedTally interface {
-	armed() bool
-}
-
-// armed reports whether c's record is not one that must start ([armedRecord]),
-// or has started.
-func (c *recordCount) armed() bool {
-	if _, ok := c.harness.(armedRecord); !ok {
-		return true
-	}
-	t, ok := c.rec.(armedTally)
-	return ok && t.armed()
 }
 
 // reachOf is counts read as one: the most requests any shows, and undecided
@@ -284,30 +260,45 @@ func (r *Runner) collectedRecord(ctx context.Context, box sandbox.Sandbox, rc re
 	return c.read(ctx, box, true)
 }
 
-// collectedRecords is the requests a harness counted off several records shows
-// once its job is over ([recordsCounted]): the largest of streamed, its
-// stream's count of the records whose lines its script appends there, and
-// each record its collection reads itself ([recordCollected]), as [maxCount]
-// reads them live.
-func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, rs recordsCounted,
-	streamed sandbox.RequestCount, turnCap int) (sandbox.RequestCount, string, error) {
+// collectedRecords is the requests a harness counted off several records or
+// counters shows once its job is over ([countedBeside]): the largest of
+// streamed, its stream's count of the records whose lines its script appends
+// there, each record its collection reads itself ([recordCollected]) and each
+// counter it keeps ([countersKept]), as [maxCount] reads them live; and the
+// most requests a counter knew of but could not count, which the verdict names.
+func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, streamed sandbox.RequestCount,
+	turnCap int) (sandbox.RequestCount, string, int, error) {
 
-	counts, unheld := []sandbox.RequestCount{streamed}, ""
+	counts, unheld, doubted := []sandbox.RequestCount{streamed}, "", 0
+	if ck, ok := r.harness.(countersKept); ok {
+		for _, k := range ck.keptCounters() {
+			c := r.keptCount(k)
+			count, err := c.Read(ctx, box)
+			if err != nil {
+				return sandbox.RequestCount{}, "", 0, err
+			}
+			counts, doubted = append(counts, count), max(doubted, count.Undecided)
+			if turnCap > 0 && !c.armed() && unheld == "" {
+				unheld = k.unarmed(turnCap)
+			}
+		}
+	}
+	rs, ok := r.harness.(recordsCounted)
+	if !ok {
+		return reachOf(counts...), unheld, doubted, nil
+	}
 	for _, rc := range rs.countedRecords() {
 		if collected, ok := rc.(recordCollected); ok {
 			c := &recordCount{harness: collected, bound: r.lineBound, readBytes: math.MaxInt64,
 				inFlight: r.harness.Events().InFlight()}
 			count, err := c.read(ctx, box, true)
 			if err != nil {
-				return sandbox.RequestCount{}, "", err
+				return sandbox.RequestCount{}, "", 0, err
 			}
 			counts = append(counts, count)
-			if a, ok := rc.(armedRecord); ok && turnCap > 0 && !c.armed() && unheld == "" {
-				unheld = a.unarmed(turnCap)
-			}
 		}
 	}
-	return reachOf(counts...), unheld, nil
+	return reachOf(counts...), unheld, doubted, nil
 }
 
 // restart begins the reading at the record's first byte, with a fresh count.
