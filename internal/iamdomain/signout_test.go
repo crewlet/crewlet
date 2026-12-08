@@ -82,6 +82,19 @@ func TestTheSessionsALogoutEndsAreReadAtTheLogsEnd(t *testing.T) {
 		t.Errorf("a node behind the log's end vouched %v (%v), want false", vouched, err)
 	}
 
+	// A SIGN-IN SINCE THE LOGOUT ARRIVED LIVES: read at the end the logout
+	// arrived at, the person's sessions are those started by then.
+	since := open("")
+	listed, vouched, err := rig.reader(t).SessionsToSignOut(t.Context(), person, "",
+		time.Now().UTC(), end)
+	if err != nil || !vouched {
+		t.Fatalf("read at the logout's end: vouched %v, %v", vouched, err)
+	}
+	if slices.ContainsFunc(listed, func(s iamdomain.SessionRecord) bool { return s.Lineage == since }) ||
+		len(listed) != 2 {
+		t.Errorf("at the logout's end listed %+v, want the two started by then and not %s", listed, since)
+	}
+
 	if err := rig.draining(func() error {
 		_, err := rig.writer.CloseSession(t.Context(), underIssuer, person, "signed out at the issuer",
 			"close:"+underIssuer)

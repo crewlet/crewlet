@@ -611,9 +611,13 @@ func (r *Reader) Sessions(ctx context.Context, personID string) (
 // SessionsToSignOut lists the sessions not ended and not past their absolute
 // deadline that a back-channel logout ends: the person's, the issuer's
 // session blind names ([Session.IssuerSession]), or both together; at least
-// one is named. Proved against the identity log's end, read first: vouched
-// is false where these rows do not hold every record the log held then, so a
-// session whose start this node has not applied is never left running.
+// one is named. Proved against end, the identity log's end the caller read
+// when the logout arrived: vouched is false where these rows do not hold every
+// record the log held then, so a session whose start this node has not
+// applied is never left running. A person's sessions are those STARTED BY end:
+// one opened after the logout arrived is a sign-in since, and lives. An issuer
+// session's are all of them, a replacement started since included, since a
+// sign-in after the logout is under another one.
 func (r *Reader) SessionsToSignOut(ctx context.Context, person, under string,
 	now time.Time, end uint64) ([]SessionRecord, bool, error) {
 
@@ -630,9 +634,13 @@ func (r *Reader) SessionsToSignOut(ctx context.Context, person, under string,
 			return err
 		}
 		// ONE INDEX PER BRANCH, never an OR across both, which scans.
+		// THE SEQUENCE OF THE START, compared with the end as [CoversLog]
+		// compares one.
 		query, args := `
 			SELECT lineage, person_id FROM iam_sessions WHERE person_id = ?
-			   AND ended_at = 0 AND absolute_expires_at > ?`, []any{person, millis(now)}
+			   AND ended_at = 0 AND absolute_expires_at > ?
+			   AND start_position % ? <= ?`,
+			[]any{person, millis(now), int64(statelog.GenerationStride), int64(end)}
 		if under != "" {
 			query, args = `
 			SELECT lineage, person_id FROM iam_sessions WHERE issuer_session = ?
