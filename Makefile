@@ -1337,7 +1337,7 @@ browser-stream: ## regenerate internal/api/browserapi/testdata/stream.json from 
 	  -run TestTheStreamFixtureIsTheCodecsOwn
 
 # The whole release pipeline, without a tag and without touching GitHub: the
-# commands release.yml's snapshot job runs, in the same order, but its scan.
+# commands release-check.yml's snapshot runs, in the same order, but its scan.
 #
 # `check` first so a config error is reported as a config error rather than
 # as whatever the build does with a bad field. `--skip=sign` because signing

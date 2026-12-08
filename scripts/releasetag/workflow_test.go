@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +16,7 @@ import (
 
 // workflow is the part of a GitHub Actions workflow these tests read.
 type workflow struct {
+	On   yaml.Node `yaml:"on"`
 	Jobs map[string]struct {
 		Needs needs  `yaml:"needs"`
 		Steps []step `yaml:"steps"`
@@ -108,26 +110,114 @@ func TestAnImageTagMovesOnlyAfterEveryCheckOfThatImage(t *testing.T) {
 }
 
 // EVERY CHECK OF GORELEASER'S OUTPUT ALSO HOLDS THE IMAGE'S BINARIES TO IT:
-// the snapshot job makes the comparison on a pull request, so a build changed
-// in only one of .goreleaser.yaml and the Makefile fails there, and a tag's
-// publish job is never the first to make it.
-// Mutation, red: drop -image from any job's releasetag verify.
+// release-check.yml's snapshot makes the comparison on a pull request, so a
+// build changed in only one of .goreleaser.yaml and the Makefile fails there,
+// and a tag's publish job is never the first to make it.
+// Mutation, red: drop -image from either workflow's releasetag verify, or drop
+// the verify step from either.
 func TestEveryReleaseCheckHoldsTheImageToTheArchives(t *testing.T) {
 	t.Parallel()
-	w := readWorkflow(t, "release.yml")
-	var checks int
-	for name, job := range w.Jobs {
-		for _, s := range job.Steps {
-			if !runsVerify.MatchString(s.Run) {
-				continue
-			}
-			checks++
-			if !verifiesImage.MatchString(s.Run) {
-				t.Errorf("release.yml: job %s, step %q runs releasetag verify without -image", name, s.Name)
+	for _, file := range []string{"release.yml", "release-check.yml"} {
+		w := readWorkflow(t, file)
+		var checks int
+		for name, job := range w.Jobs {
+			for _, s := range job.Steps {
+				if !runsVerify.MatchString(s.Run) {
+					continue
+				}
+				checks++
+				if !verifiesImage.MatchString(s.Run) {
+					t.Errorf("%s: job %s, step %q runs releasetag verify without -image", file, name, s.Name)
+				}
 			}
 		}
+		if checks == 0 {
+			t.Errorf("%s runs no releasetag verify: its goreleaser output is held to nothing", file)
+		}
 	}
-	if checks < 2 {
-		t.Errorf("release.yml runs releasetag verify in %d steps, want the snapshot job's and the publish job's", checks)
+}
+
+// A `v*` TAG STARTS release.yml AND NOTHING ELSE, AND release.yml STARTS FOR
+// NOTHING ELSE: two workflows on one tag race to create its Release, and
+// docs-publish.yml reads every successful release.yml run as a published
+// version, so another trigger there republishes the site for a release that
+// never happened. A push trigger runs for tags unless it filters only branches
+// (GitHub's rule for a push with branch or tag filters).
+// Mutation, red: add `workflow_dispatch:` or `pull_request:` to release.yml,
+// or `tags: ["v*"]` (or a bare `push:`) to another workflow.
+func TestOnlyTheReleaseWorkflowRunsForAVersionTag(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(sourcetree.Root(t), ".github", "workflows")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
+	var read int
+	for _, e := range entries {
+		ext := filepath.Ext(e.Name())
+		if e.IsDir() || (ext != ".yml" && ext != ".yaml") {
+			continue
+		}
+		read++
+		triggers := triggersOf(t, e.Name(), readWorkflow(t, e.Name()).On)
+		if e.Name() == "release.yml" {
+			push, ok := triggers["push"]
+			if len(triggers) != 1 || !ok {
+				t.Errorf("release.yml runs on %v, want a push of a v* tag alone", slices.Sorted(maps.Keys(triggers)))
+				continue
+			}
+			if want := map[string][]string{"tags": {"v*"}}; !maps.EqualFunc(push, want, slices.Equal) {
+				t.Errorf("release.yml's push filters are %v, want %v", push, want)
+			}
+			continue
+		}
+		push, ok := triggers["push"]
+		if !ok {
+			continue
+		}
+		_, branches := push["branches"]
+		_, branchesIgnore := push["branches-ignore"]
+		_, tags := push["tags"]
+		_, tagsIgnore := push["tags-ignore"]
+		if tags || tagsIgnore || (!branches && !branchesIgnore) {
+			t.Errorf("%s runs for a pushed tag (push filters %v): only release.yml may", e.Name(), push)
+		}
+	}
+	if read == 0 {
+		t.Fatalf("no workflow under %s: nothing was checked", dir)
+	}
+}
+
+// triggersOf reads a workflow's `on:` in each of its three spellings (an
+// event, a list of them, or a map), giving each event its filters: a list of
+// patterns per filter key.
+func triggersOf(t *testing.T, file string, on yaml.Node) map[string]map[string][]string {
+	t.Helper()
+	triggers := map[string]map[string][]string{}
+	switch on.Kind {
+	case yaml.ScalarNode:
+		triggers[on.Value] = nil
+	case yaml.SequenceNode:
+		for _, event := range on.Content {
+			triggers[event.Value] = nil
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(on.Content); i += 2 {
+			filters := map[string][]string{}
+			if config := on.Content[i+1]; config.Kind == yaml.MappingNode {
+				for j := 0; j+1 < len(config.Content); j += 2 {
+					var patterns []string
+					if err := config.Content[j+1].Decode(&patterns); err != nil {
+						// Not a pattern list (a schedule's or dispatch's inputs).
+						patterns = nil
+					}
+					filters[config.Content[j].Value] = patterns
+				}
+			}
+			triggers[on.Content[i].Value] = filters
+		}
+	default:
+		t.Fatalf("%s: no `on:` this suite can read", file)
+	}
+	return triggers
 }

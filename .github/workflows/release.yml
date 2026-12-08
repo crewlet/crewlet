@@ -1,76 +1,45 @@
 name: release
 
-# Publishes the Crewlet archives, checksums and Release with goreleaser, and
-# the container image. See RELEASING.md for the runbook.
+# Publishes a `v*` tag: the archives, checksums and GitHub Release with
+# goreleaser, and the container image. See RELEASING.md for the runbook.
 #
 # A release is one command: `git tag v0.2.0 && git push origin v0.2.0`. The
-# TAG is the version — it is stamped into internal/version at link time, and
-# nothing in the tree records one for it to disagree with.
+# TAG is the version: it is stamped into internal/version at link time, and
+# nothing in the tree records one for it to disagree with. A release tag is
+# semver and the next version (scripts/releasetag), and its archives and image
+# carry SLSA build provenance.
 #
-# The same pipeline runs in SNAPSHOT mode, publishing nothing, on demand and
-# on any pull request that touches the release surface, so it never runs for
-# the first time on the tag that publishes. A release tag is semver and the
-# next version (scripts/releasetag), and its archives and image carry SLSA
-# build provenance.
+# A TAG IS THE ONLY TRIGGER, so every job here publishes and none is skipped.
+# The same pipeline's rehearsal, publishing nothing, is release-check.yml, on
+# demand and on every pull request touching the release surface, so the
+# pipeline never runs for the first time on the tag that publishes.
+# scripts/releasetag's suite holds this file to the one trigger:
+# docs-publish.yml reads every completed run of it as a published tag, and two
+# workflows on a tag race to create one Release.
 #
 # THE IMAGE IS BUILT ONCE, SCANNED, AND ONLY THEN SIGNED AND TAGGED.
 # goreleaser builds the binaries, archives, checksums and the Release, and no
 # image: its dockers_v2 builds and pushes under the tags in one step, so the
 # image a tag names could only be scanned once public, or be a rebuild of the
-# one scanned. On a tag the image job builds it from `make image-context`, as
+# one scanned. The image job builds it from `make image-context`, as
 # main-image.yml builds main's, and pushes it by digest with no tag; the scan
 # job holds each platform's digest to the image scan (RELEASING.md, "The image
 # scan"); the publish job signs that digest, publishes the archives, holds the
-# image's binaries to theirs, and only then tags and attests the digest. The
-# snapshot job builds the same images into the local Docker, scans them and
-# holds the image context's binaries to goreleaser's, so no tag makes that
-# comparison first.
+# image's binaries to theirs, and only then tags and attests the digest.
 #
-# The image of main is built by main-image.yml, a workflow of its own:
-# docs-publish.yml reads every completed run of THIS workflow whose event was
-# a push as a new v* tag, so a push-to-main trigger here would republish the
-# docs site on every merge.
+# The image of main is built by main-image.yml, a workflow of its own, for the
+# same reason: a push-to-main trigger here would republish the docs site on
+# every merge.
 #
 # EVERY ACTION IS PINNED BY COMMIT SHA, with its release in a trailing comment
 # that Dependabot keeps in step when it bumps the pin. A version tag is a ref
-# its owner can move, and the image and publish jobs run whatever it resolves
-# to with write access to the image registry, the publish job also to the
-# Releases and an OIDC identity that signs. A SHA is the one ref nobody can
-# repoint.
+# its owner can move, and these jobs run whatever it resolves to with write
+# access to the image registry, the publish job also to the Releases and an
+# OIDC identity that signs. A SHA is the one ref nobody can repoint.
 
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
-  pull_request:
-    # Only when the release surface itself changes. A full build of the four
-    # targets and both images on every engine pull request would buy
-    # nothing: what breaks here is this config, the Dockerfile, the module's
-    # own toolchain, or the variable the -X flag stamps — internal/version is
-    # release surface because moving or renaming `value` is what makes the
-    # stamp apply to nothing, and running the built binary is what proves it
-    # still lands.
-    paths:
-      - ".goreleaser.yaml"
-      - "Dockerfile"
-      - ".github/workflows/release.yml"
-      - "go.mod"
-      - "internal/version/**"
-      # The tag check, and the output check the snapshot job runs.
-      - "scripts/releasetag/**"
-      # The before hook's generator: a module it can no longer read, or a
-      # change to what it copies, fails the release rather than the pull
-      # request unless the pipeline runs here too.
-      - "scripts/notices/**"
-      # The git the image builds: a pin bump or a recipe change is checked by
-      # the image's own build — every platform, the arm64 one cross-compiled —
-      # on the pull request that makes it, not first on the tag.
-      - "scripts/git.sh"
-      - "scripts/git-pin.env"
-      # `make image-context`, which builds every engine image's binaries: the
-      # snapshot job holds them to goreleaser's, so a build changed in only
-      # one of the two fails here, not first on a tag.
-      - "Makefile"
 
 permissions:
   contents: read
@@ -81,150 +50,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  snapshot:
-    name: goreleaser snapshot
-    # Everything except a tag. Same pipeline, pushing nothing.
-    if: github.event_name != 'push'
-    # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
-    runs-on: ubuntu-24.04
-    steps:
-      # Full history and tags: goreleaser derives the version from the most
-      # recent tag, and a shallow clone has none — which turns every run into
-      # a v0.0.0 snapshot that proves nothing about the real version path.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      # THE GO CACHES, on ci.yml's policy. setup-go's own cache is OFF: its one
-      # entry, keyed on the runner, the Go version and go.mod, is one nothing
-      # on main writes any more (ci.yml keeps a cache per job), so a pull
-      # request here would restore nothing and then SAVE under its own ref —
-      # an entry no other ref can read, which only pushes main's entries out
-      # of the repository's 10 GB. No GOTOOLCHAIN is set: setup-go installs
-      # go.mod's own toolchain and exports GOTOOLCHAIN=local to every later
-      # step, which overrode the workflow-level `auto` this file used to set. The module cache
-      # ci.yml's build + vet saves on main is restored, read-only, under the
-      # same exact key. No build cache is: goreleaser builds four targets with
-      # -trimpath and its own -ldflags, which share no build action with any
-      # ci.yml job, so a release compiles cold, once per tag.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: locate the module cache
-        run: echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
-      - name: restore the module cache main saved
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.GOMODCACHE }}
-          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-
-      # The image is built for linux/arm64 as well as amd64, and the base
-      # image's package install RUNs on the target architecture. Without
-      # binfmt registered, the arm64 leg fails at apt-get with an exit code
-      # and no explanation.
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      # goreleaser ITSELF FLOATS within its major, `~> v2` in every step: the
-      # newest v2 on each run, so the snapshot rehearses with the goreleaser
-      # a tag pushed today would publish with. Not an exact version, because
-      # Dependabot bumps the action's ref and never a `with:` input — an
-      # exact goreleaser would be a version nothing watches, aging until
-      # somebody remembered, which is golangci-lint's reason in ci.yml. Not
-      # `latest`, because .goreleaser.yaml is a `version: 2` config and a v3
-      # is a migration of it, made by hand with the config rather than met
-      # at tag time. The cost: a release is built by whatever v2 was newest
-      # that day, which the action checks only against the checksums file of
-      # that same release.
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: "~> v2"
-          # `check` first so a config error is reported as a config error
-          # rather than as whatever the build does with a bad field.
-          args: check
-
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: "~> v2"
-          args: release --snapshot --clean --skip=sign
-
-      # The images' context, built as a tag's and main's are (make
-      # image-context) and stamped with the snapshot's version.
-      - name: build the image context
-        run: |
-          set -euo pipefail
-          make image-context VERSION="v$(jq -er .version dist/metadata.json)" IMAGE_CONTEXT="${RUNNER_TEMP}/image"
-          (cd "${RUNNER_TEMP}/image" && sha256sum linux/*/crewlet) > "${RUNNER_TEMP}/image.sha256"
-
-      - name: Prove the built binary reports the stamped version
-        # THIS IS THE CHECK THAT CAN SEE A DEAD STAMP, and the tag jobs'
-        # cannot: at a tagged commit an unstamped binary's build info is the
-        # tag itself. The snapshot's version (v0.2.0-SNAPSHOT-<commit>) is never
-        # what Go derives from the repository, so a stamp that applied to
-        # nothing fails here. scripts/releasetag says how it compares, and
-        # holds the image context's binaries to goreleaser's, as a tag's are.
-        run: go run ./scripts/releasetag verify -image "${RUNNER_TEMP}/image.sha256" dist
-
-      # One image per platform, into the local Docker: nothing here pushes.
-      - name: build the linux/amd64 image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: ${{ runner.temp }}/image
-          file: Dockerfile
-          platforms: linux/amd64
-          load: true
-          tags: crewlet:snapshot-amd64
-      - name: build the linux/arm64 image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: ${{ runner.temp }}/image
-          file: Dockerfile
-          platforms: linux/arm64
-          load: true
-          tags: crewlet:snapshot-arm64
-      # The image scan's settings, the same in the scan jobs here and in
-      # main-image.yml. Read from the local Docker only.
-      - name: scan the linux/amd64 image
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_IMAGE_SRC: docker
-        with:
-          image-ref: crewlet:snapshot-amd64
-          scanners: vuln
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-          cache: false
-      - name: scan the linux/arm64 image
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_IMAGE_SRC: docker
-        with:
-          image-ref: crewlet:snapshot-arm64
-          scanners: vuln
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-          cache: false
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: snapshot-dist
-          # The unarchived per-target directories are the same binaries
-          # again; uploading only what a user would download keeps this
-          # under a gigabyte.
-          path: |
-            dist/*.tar.gz
-            dist/checksums.txt
-          if-no-files-found: error
-
   # A TAG'S IMAGE, pushed by digest with no tag, so nothing names it until
   # the scan job has passed it and the publish job has signed it. Built as
   # main-image.yml builds main's, from the same make target and Dockerfile.
   image:
     name: build and push the release image by digest
-    if: github.event_name == 'push'
     # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
     runs-on: ubuntu-24.04
     # main-image.yml's build and its 30-minute limit, plus the tag holds,
@@ -245,8 +75,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The Go caches as in the snapshot job, for its reasons: the module
-      # cache main saved, read-only, and no build cache.
+      # The Go caches as in release-check.yml's snapshot, for its reasons:
+      # the module cache main saved, read-only, and no build cache.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -323,7 +153,6 @@ jobs:
   # this job holds no token that can push, sign or publish.
   scan:
     name: scan the release image (${{ matrix.platform }})
-    if: github.event_name == 'push'
     needs: image
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -333,8 +162,8 @@ jobs:
       matrix:
         platform: [linux/amd64, linux/arm64]
     steps:
-      # The image scan's settings, the same in the snapshot job and in
-      # main-image.yml.
+      # The image scan's settings, the same in release-check.yml's snapshot
+      # and in main-image.yml.
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_PLATFORM: ${{ matrix.platform }}
@@ -348,11 +177,14 @@ jobs:
 
   publish:
     name: publish the release
-    if: github.event_name == 'push'
     # The tag held, its image pushed by digest, and both platforms scanned.
     needs: [image, scan]
     # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
     runs-on: ubuntu-24.04
+    # goreleaser's four cold builds are most of it (release-check.yml's
+    # snapshot, which also builds two images, took 15-29 minutes); the image
+    # job's own limit.
+    timeout-minutes: 40
     permissions:
       # The GitHub Release and its attached archives.
       contents: write
@@ -368,13 +200,16 @@ jobs:
     steps:
       # Full history and tags. goreleaser reads the tag it was triggered by
       # AND the one before it, because GitHub generates the release notes
-      # from the pull requests merged between them.
+      # from the pull requests merged between them. No credential stays in
+      # .git: goreleaser takes its token from the environment and pushes
+      # nothing with git.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      # The Go caches as in the snapshot job, for its reasons: the module
-      # cache main saved, read-only, and no build cache.
+      # The Go caches as in release-check.yml's snapshot, for its reasons:
+      # the module cache main saved, read-only, and no build cache.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -431,8 +266,9 @@ jobs:
         # This is the artifact people download, and a wrong version on it is
         # permanent. The tag goreleaser built must be the ref that triggered
         # this run, and the stamp that tag exactly, `v` included. It cannot
-        # see HOW the binary came to report it; the snapshot job can. The
-        # image's binaries, built by the image job, must be these byte for byte.
+        # see HOW the binary came to report it; release-check.yml's snapshot
+        # can. The image's binaries, built by the image job, must be these
+        # byte for byte.
         env:
           IMAGE_BINARIES: ${{ needs.image.outputs.binaries }}
         run: |

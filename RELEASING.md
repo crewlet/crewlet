@@ -224,7 +224,7 @@ Building the `linux/arm64` image on an amd64 machine needs binfmt registered
 (`docker run --privileged --rm tonistiigi/binfmt --install all`), or the arm64
 leg fails inside `apt-get` with an exit code and no explanation.
 
-CI runs the snapshot job on demand (**Actions → release → Run workflow**) and
+CI runs the snapshot, `release-check.yml`, on demand (**Actions → release check → Run workflow**) and
 on any pull request touching `.goreleaser.yaml`, `Dockerfile`, the `Makefile`,
 `go.mod`, `internal/version/**`, `scripts/notices/**`, `scripts/releasetag/**`,
 the git pin or its recipe (`scripts/git-pin.env`, `scripts/git.sh`) or the
@@ -338,8 +338,8 @@ just before the index that tags them).
 
 The workflow runs only on a push to `main`. A pull
 request changing what the image is built from (the `Dockerfile`, the
-`Makefile`, `go.mod`, `internal/version/**`, `scripts/notices/**`) runs release.yml's
-snapshot job, which builds the release image from the same `Dockerfile`,
+`Makefile`, `go.mod`, `internal/version/**`, `scripts/notices/**`) runs
+`release-check.yml`'s snapshot, which builds the release image from the same `Dockerfile`,
 checks the binary's version and scans both platforms' images. A change to `main-image.yml` is first
 exercised on `main`: read its run after the merge. Locally,
 `make image-context VERSION=main-dev` stages the context in `build/image`, and
@@ -367,10 +367,11 @@ release pipeline does when it runs:
 - **The publish job verifies the provenance it wrote**, with the
   `gh attestation verify` commands [Verifying a download](#verifying-a-download)
   gives, for every archive and the image.
-- **The snapshot job builds everything** (four targets, archives,
+- **`release-check.yml`'s snapshot builds everything** (four targets, archives,
   checksums, container images) on demand and on any pull request touching `.goreleaser.yaml`, `Dockerfile`, the `Makefile`, `go.mod`, `internal/version/**`,
-  `scripts/notices/**`, `scripts/git-pin.env`, `scripts/git.sh` or the
-  workflow. A dependency needing cgo, or a `Dockerfile` that no longer
+  `scripts/notices/**`, `scripts/git-pin.env`, `scripts/git.sh` or its own
+  workflow. `release.yml` runs for a `v*` tag and nothing else, so each of its
+  jobs runs on each of its runs. A dependency needing cgo, or a `Dockerfile` that no longer
   copies from `${TARGETPLATFORM}`, fails there, not at tag time.
 - **The image checks its own git** in the `Dockerfile`'s last git step, on
   both platforms, every build: its `git version` is the
@@ -381,7 +382,7 @@ release pipeline does when it runs:
   licence is there, and the source tarball beside it hashes to the pin's
   SHA-256. A stage that stopped building the pin, built another, dropped
   the recipe's choices, or linked a library the runtime stage does
-  not install fails the snapshot job on that pull request.
+  not install fails the snapshot on that pull request.
 - **Every release job runs the built binary** (`releasetag verify`) and
   compares its report with
   the version goreleaser recorded in `dist/metadata.json`: the only
@@ -399,7 +400,7 @@ release pipeline does when it runs:
 - **A release's image runs the binaries its archives carry.** goreleaser
   builds no image, so the image job's binaries come from `make image-context`,
   and `releasetag verify -image` holds them to goreleaser's byte for byte: in
-  the publish job before any tag names the image, and in the snapshot job on
+  the publish job before any tag names the image, and in the snapshot on
   every pull request touching the release surface. A flag,
   stamp or platform changed in only one of `.goreleaser.yaml` and the Makefile
   fails there.
@@ -407,7 +408,12 @@ release pipeline does when it runs:
   `scripts/releasetag`'s suite reads the workflows: every job that tags an
   image, in `release.yml` and `main-image.yml`, needs the job that scans it and
   signs it first, a release's runs `releasetag verify -image` first, and every
-  `releasetag verify` in `release.yml` passes `-image`.
+  `releasetag verify` in `release.yml` and `release-check.yml` passes `-image`.
+- **A `v*` tag starts `release.yml` and nothing else, and nothing else starts
+  it.** The same suite reads every workflow's triggers: two workflows on one
+  tag race to create its Release, and `docs-publish.yml` reads every
+  successful `release` run as a published version, so `main`'s image is a
+  workflow of its own, `main-image.yml`.
 - **The binary of `main` is checked before its image is pushed.** The amd64
   binary must report `main-<commit>` on every push to `main`, which catches an
   inapplicable stamp like the snapshot comparison. Then the image is pushed by
@@ -416,7 +422,7 @@ release pipeline does when it runs:
   [The image scan](#the-image-scan) holds both platforms' images of every tag
   (by digest, before the publish job signs and tags it), of every push to
   `main` (before `main` moves) and of every pull request that runs the
-  snapshot job.
+  snapshot.
 - **No image holds a setuid or setgid file.** The `Dockerfile` strips the
   bits from every file the packages install, and its last `RUN`, after every
   layer that adds files, fails the build on any file that still has one.
@@ -437,7 +443,7 @@ doing the thing, or does more), so read the file when you touch it:
   `-`). Lose either and a release candidate becomes GitHub's "Latest" or
   answers `docker pull crewlet` for everyone who pinned nothing.
 - **The `signs:` arguments match the cosign the publish job installs.** The
-  snapshot job and `make snapshot` both pass `--skip=sign`, so the checksum
+  snapshot and `make snapshot` both pass `--skip=sign`, so the checksum
   signature is first exercised by the publishing tag. cosign 3 (from
   `sigstore/cosign-installer` v4) writes one `.sigstore.json` bundle and
   refuses the older `--output-signature`/`--output-certificate` pair without
@@ -447,9 +453,9 @@ doing the thing, or does more), so read the file when you touch it:
   commands here and in `docs/getting-started/installation.md`.
 - **`changelog.use: github-native`.** Any other mode builds the body from commit
   subjects, not pull request titles, leaving `.github/release.yml` dead.
-- **Exactly one workflow carries `push: tags: ["v*"]`.** Two race to create one
-  Release and the loser fails after building; a trigger
-  somewhere Actions ignores publishes nothing. Both `.yml` and `.yaml` count.
+- **The `v*` trigger is in `.github/workflows/`.** A trigger somewhere
+  Actions ignores publishes nothing (that only `release.yml` carries one is
+  held, above).
 - **`main-image.yml` runs only on a push to `main`.** Its jobs hold
   `packages: write` and `id-token: write`, and the trigger list is the only
   guard (no job has an event condition), so a `pull_request`,
@@ -463,7 +469,7 @@ doing the thing, or does more), so read the file when you touch it:
   to land last and move `main` backwards. Every run stays green.
 - **The image scan's settings are written four times, uncompared**: in
   `main-image.yml`'s scan job, `release.yml`'s scan job and both scan steps of
-  its snapshot job (and `crewlet-operator` writes them again for its copy of the
+  `release-check.yml` (and `crewlet-operator` writes them again for its copy of the
   image). A drift in one (a severity dropped, `exit-code` lost, another ignore
   file) scans that image more loosely, and its run stays green.
 - **A release's publish job signs and tags the digest the image job
@@ -481,10 +487,6 @@ doing the thing, or does more), so read the file when you touch it:
   (`actions/delete-package-versions` with `delete-only-untagged-versions`)
   removes them from under `main` and every release, and the next pull
   fails with *manifest unknown*. Its `older-than` keeps an image mid-push. The run stays green.
-- **The image of `main` is its own workflow, named `main image`.** Folded into
-  `release.yml`, it would make `docs-publish.yml` (which reads every completed `release`
-  run whose event was a push as a new tag) republish the docs site on every
-  merge.
 - **`docs-publish.yml` watches the release workflow by its exact `name:`.**
   GitHub reports nothing when that string matches no workflow, so a rename on
   either side stops the trigger: the site has no
@@ -577,13 +579,13 @@ The binary is self-contained: dashboard assets embedded, the store a file it cre
 
 The image is `debian:trixie-slim` with `ca-certificates`, `libcurl3t64-gnutls` and `tini`, every package upgraded to Debian's fixes as of the build ([The image scan](#the-image-scan)), not `distroless` or `scratch`, because the engine **spawns process trees**: the local sandbox backend runs a harness as a child process, setup recipes are shell, stdio MCP servers are child processes the config names, and Gitlet runs git. On `scratch` all four fail when used, from an image that started fine. Reasoning is at the top of the [`Dockerfile`](Dockerfile).
 
-**Its git is the pin's, built rather than installed.** Debian trixie ships git 2.47. The image builds the release [`scripts/git-pin.env`](scripts/git-pin.env) names, from its checksummed tarball, with [`scripts/git.sh`](scripts/git.sh) (the recipe CI and `make git` run, so the suite tests the git the image ships), in a `Dockerfile` stage that runs on the build platform and cross-compiles per target. Under QEMU, compiling git for linux/arm64 took 812 s against 87 s cross-compiled, and the cross-compiled stage runs beside the runtime stage's emulated `apt-get`. Measured on one four-vCPU machine (cold cache, both platforms in one buildx run): 187-191 s with Debian's git, 246-248 s with the pin's, so **about a minute more a release**, where a QEMU-built stage would add about fourteen minutes. On the release runner (`ubuntu-24.04`, the snapshot job of `release.yml`, measured when one goreleaser step built the four binaries, the archives and both platforms' images) the step took 10 min 31 s with the pin's git ([run 39377818703](https://github.com/crewlet/crewlet/actions/runs/39377818703), commit `5ccb7d89a`) against 9 min 46 s with Debian's ([run 39258293385](https://github.com/crewlet/crewlet/actions/runs/39258293385), the newest successful snapshot run without the git stage). These are single shared-runner runs, so read it as about a minute; every pull request touching the pin or recipe reruns the snapshot job for a later figure. A builder that keeps its layer cache pays none of it.
+**Its git is the pin's, built rather than installed.** Debian trixie ships git 2.47. The image builds the release [`scripts/git-pin.env`](scripts/git-pin.env) names, from its checksummed tarball, with [`scripts/git.sh`](scripts/git.sh) (the recipe CI and `make git` run, so the suite tests the git the image ships), in a `Dockerfile` stage that runs on the build platform and cross-compiles per target. Under QEMU, compiling git for linux/arm64 took 812 s against 87 s cross-compiled, and the cross-compiled stage runs beside the runtime stage's emulated `apt-get`. Measured on one four-vCPU machine (cold cache, both platforms in one buildx run): 187-191 s with Debian's git, 246-248 s with the pin's, so **about a minute more a release**, where a QEMU-built stage would add about fourteen minutes. On the release runner (`ubuntu-24.04`, the snapshot job, then in `release.yml`, measured when one goreleaser step built the four binaries, the archives and both platforms' images) the step took 10 min 31 s with the pin's git ([run 39377818703](https://github.com/crewlet/crewlet/actions/runs/39377818703), commit `5ccb7d89a`) against 9 min 46 s with Debian's ([run 39258293385](https://github.com/crewlet/crewlet/actions/runs/39258293385), the newest successful snapshot run without the git stage). These are single shared-runner runs, so read it as about a minute; every pull request touching the pin or recipe reruns the snapshot for a later figure. A builder that keeps its layer cache pays none of it.
 
 The image checks its own git as it is built (see [What CI already guards](#what-ci-already-guards)). It carries git's licence texts, source tarball, the recipe and a `SOURCE` file under `/usr/local/share/doc/git/`, because it redistributes a git binary it built and owes the source (GPLv2 §3).
 
 **What of OpenSSL a git process holds.** git is GPLv2-only; OpenSSL 3 is Apache-2.0, which the FSF reads as not combinable with GPLv2. So the recipe builds git with no OpenSSL of its own (`NO_OPENSSL`) and the image's libcurl does TLS through GnuTLS (`libcurl3t64-gnutls`), Debian's own pairing. That keeps OpenSSL out of everything git links itself, but not out of git's processes: libcurl's dependencies link it (on trixie, libssh2 links `libcrypto.so.3`; OpenLDAP links `libssl.so.3` and `libcrypto.so.3`), so every `git-remote-https` maps both, as Debian's git does, and `libssl3t64` is in the image as their dependency. For that transitive load the image relies on Debian's reading of the licence, not its own. No OpenSSL at all in git's processes would need a libcurl built without libssh2 and LDAP, which the image does not build.
 
-**A git security release is an engine release.** Every Gitlet node runs the image's git, so a git CVE reaches a deployment only through a pin bump and an image built from it; Debian's security updates never do. Hold a release cut while the pin is behind a security patch of its series until the pin moves. A bump changes a version and its SHA-256 together in `scripts/git-pin.env`; the pull request runs the snapshot job (the image builds and checks the new git on both platforms) and the suite, and lands before the tag. Nothing has to remember to look: [`pins.yml`](.github/workflows/pins.yml) runs [`scripts/git-pin-check.sh`](scripts/git-pin-check.sh) every Monday, and while any pin is behind it keeps ONE issue open, `git pin behind upstream`, naming each stale pin's two new lines (the SHA-256 of a tarball whose signature it verified against the git maintainer's key) and the pull request that moves it, and fails its run; it closes the issue once every pin is current. The run also fails 60 days before the key's signing subkeys expire, because after that no release can be verified and every later run fails (CONTRIBUTING.md, "The git pin is checked every week", says how to refresh it).
+**A git security release is an engine release.** Every Gitlet node runs the image's git, so a git CVE reaches a deployment only through a pin bump and an image built from it; Debian's security updates never do. Hold a release cut while the pin is behind a security patch of its series until the pin moves. A bump changes a version and its SHA-256 together in `scripts/git-pin.env`; the pull request runs `release-check.yml`'s snapshot (the image builds and checks the new git on both platforms) and the suite, and lands before the tag. Nothing has to remember to look: [`pins.yml`](.github/workflows/pins.yml) runs [`scripts/git-pin-check.sh`](scripts/git-pin-check.sh) every Monday, and while any pin is behind it keeps ONE issue open, `git pin behind upstream`, naming each stale pin's two new lines (the SHA-256 of a tarball whose signature it verified against the git maintainer's key) and the pull request that moves it, and fails its run; it closes the issue once every pin is current. The run also fails 60 days before the key's signing subkeys expire, because after that no release can be verified and every later run fails (CONTRIBUTING.md, "The git pin is checked every week", says how to refresh it).
 
 ### The image scan
 
