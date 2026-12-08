@@ -81,16 +81,16 @@ func TestAStreamIsRecordsEachLengthPrefixedWithItsHead(t *testing.T) {
 }
 
 // THE LARGEST VIEW THE HUB HOLDS IS A HEAD THE READER TAKES: a state at
-// [browser.MaxStateBytes], its fields at their widest (stateOf), decoded as
-// the hub decodes it and shown at its widest beside a person's control
-// (widestView), is written under [browserapi.MaxStreamHeadBytes] and read
-// back as sent, but for ControlServed, which no client is told. Two texts
-// fill the state: the widest (widestState); and `<`, one byte as plainjson
-// writes it and six HTML-escaped (ltState).
+// [browser.MaxStateBytes] (stateOf), decoded as the hub decodes it and shown
+// at its widest beside a person's control (widestView), is written under
+// [browserapi.MaxStreamHeadBytes] and read back as sent, but for
+// ControlServed, which no client is told. Two texts fill the state: the
+// widest (widestState); and `<`, one byte as plainjson writes it and six
+// HTML-escaped, beside a file chooser, so one is read back too (ltState).
 //
 // Mutations: write the head with HTML escaping, and the `<` state is past the
-// bound; bound it at 128 KiB, and the widest is; or write the view without
-// its control, and it reads back short of it.
+// bound; bound it a byte below the widest view's head, and that is; or write
+// the view without its control, and it reads back short of it.
 func TestTheLargestViewTheHubHoldsIsAHeadTheReaderTakes(t *testing.T) {
 	t.Parallel()
 	for name, build := range map[string]func() []byte{"the widest text": widestState, "`<`": ltState} {
@@ -135,10 +135,10 @@ func TestTheLargestViewTheHubHoldsIsAHeadTheReaderTakes(t *testing.T) {
 // not_running carries, and that ends a stream; a silent holder's node at the
 // widest id a node takes; a ready browser, with no reason or cause, at the
 // widest version ensure reads; 64 watchers each named in 64 controls, six
-// bytes each as plainjson writes them, and the count past them at the widest
-// int; a person taking control under the widest seat handle at the widest
-// epoch, the hub serving control; every instant to the nanosecond; and every
-// flag false, the longer word.
+// bytes each as plainjson writes them, and the most a hub counts past them;
+// a person taking control under the widest seat handle at the widest epoch,
+// the hub serving control; every instant to the nanosecond; and every flag
+// false, the longer word.
 func widestView(t *testing.T, state browser.State) *screen.StreamView {
 	t.Helper()
 	node, holder := strings.Repeat("n", 64), strings.Repeat("h", iam.MaxLogin)
@@ -158,22 +158,24 @@ func widestView(t *testing.T, state browser.State) *screen.StreamView {
 		Browser: &screen.Browser{State: browser.EnsureReady, Chromium: "9999.9999.999999.999999",
 			ChromiumMajor: 9999, Build: browser.BuildUntested, Sandbox: browser.SandboxRequired},
 		Running: state.Running, Checkin: &screen.Checkin{Supervisor: browser.SupervisorAnswering, Since: at},
-		RelaySeen: &at, Watchers: watchers, WatchersMore: math.MaxInt,
+		RelaySeen: &at, Watchers: watchers, WatchersMore: screen.MaxWatchersMore,
 		Control: &screen.StatusControl{Phase: control.PhaseTaking, Epoch: math.MaxInt64, Holder: holder,
 			Since: &at}, ControlServed: true},
 		Tabs: state.Tabs, Dialogs: state.Dialogs, FileChooser: state.FileChooser, Boot: state.Boot, Rev: state.Rev}
 }
 
-// stateOf is a state at every bound ParseState holds one to but its bytes:
-// MaxTabs tabs and MaxDialogs dialogs, each id at its widest, each dialog a
-// beforeunload, a file chooser, the widest rev, the browser crashed out, and
-// every flag left out, so false; text writes the i-th tab's title and url and
-// the i-th dialog's message and default.
-func stateOf(text func(field string, i int) string) []byte {
-	tab := func(i int) string { return "t" + strconv.Itoa(999999999-i) }
+// stateOf is a state of MaxTabs tabs and MaxDialogs dialogs, each holding its
+// text (the i-th tab's title and url and the i-th dialog's message and
+// default, as text writes them), in the fewest bytes of its own: the shortest
+// ids ParseState takes, each dialog an alert, rev 1, the browser running,
+// every flag left out, so false, and a file chooser only where chooser asks.
+// Each of those bytes is one in the head, where a byte of the room they leave
+// is more as text (widestState).
+func stateOf(chooser bool, text func(field string, i int) string) []byte {
+	tab := func(i int) string { return "t" + strconv.Itoa(i) }
 	var raw bytes.Buffer
-	raw.WriteString(`{"v":1,"boot":"0123456789abcdef","rev":` + strconv.FormatInt(math.MaxInt64, 10) +
-		`,"running":"` + string(browser.RunStateCrashedOut) + `","tabs":[`)
+	raw.WriteString(`{"v":1,"boot":"0123456789abcdef","rev":1,"running":"` + string(browser.RunStateRunning) +
+		`","tabs":[`)
 	for i := range browser.MaxTabs {
 		if i > 0 {
 			raw.WriteByte(',')
@@ -185,25 +187,30 @@ func stateOf(text func(field string, i int) string) []byte {
 		if i > 0 {
 			raw.WriteByte(',')
 		}
-		raw.WriteString(`{"id":"d` + strconv.Itoa(999999999-i) + `","tab":"` + tab(i) + `","type":"` +
-			string(browser.DialogBeforeUnload) + `","message":"` + text("message", i) + `","default":"` +
+		raw.WriteString(`{"id":"d` + strconv.Itoa(i) + `","tab":"` + tab(i) + `","type":"` +
+			string(browser.DialogAlert) + `","message":"` + text("message", i) + `","default":"` +
 			text("default", i) + `"}`)
 	}
-	raw.WriteString(`],"file_chooser":{"tab":"` + tab(0) + `"}}`)
+	raw.WriteByte(']')
+	if chooser {
+		raw.WriteString(`,"file_chooser":{"tab":"` + tab(0) + `"}`)
+	}
+	raw.WriteByte('}')
 	return raw.Bytes()
 }
 
 // widestState is stateOf at MaxStateBytes in the text that encodes widest
-// there: every unit a bound counts (a title's, message's or default's
-// character, an address's three bytes) an invalid byte, which the hub decodes
-// as U+FFFD, three bytes for one; as many of them as the room left holds, the
-// first, U+2028 instead, three bytes encoding/json writes as six; and an odd
-// byte left a DEL, a control no title counts.
+// there, with no file chooser, whose bytes the text writes wider than the
+// head writes the chooser: every unit a bound counts (a title's, message's or
+// default's character, an address's three bytes) an invalid byte, which the
+// hub decodes as U+FFFD, three bytes for one; as many of them as the room
+// left holds, the first, U+2028 instead, three bytes encoding/json writes as
+// six; and an odd byte left a DEL, a control no title counts.
 func widestState() []byte {
 	units := map[string]int{"title": browser.MaxTitleChars, "url": browser.MaxURLBytes / 3,
 		"message": browser.MaxDialogMessageChars, "default": browser.MaxTitleChars}
 	build := func(wide, odd int) []byte {
-		return stateOf(func(field string, i int) string {
+		return stateOf(false, func(field string, i int) string {
 			var b strings.Builder
 			if field == "title" && i == 0 {
 				b.WriteString(strings.Repeat("\x7f", odd))
@@ -223,12 +230,12 @@ func widestState() []byte {
 	return build(room/2, room%2)
 }
 
-// ltState is stateOf at MaxStateBytes in `<`: every title, message and
-// default at its bound, and the addresses sharing what room is left, the
-// first taking what does not share evenly.
+// ltState is stateOf at MaxStateBytes in `<`, beside a file chooser: every
+// title, message and default at its bound, and the addresses sharing what
+// room is left, the first taking what does not share evenly.
 func ltState() []byte {
 	build := func(url, rest int) []byte {
-		return stateOf(func(field string, i int) string {
+		return stateOf(true, func(field string, i int) string {
 			switch {
 			case field == "url" && i == 0:
 				return strings.Repeat("<", url+rest)
