@@ -2,7 +2,7 @@
 
 The remote box protocol is the HTTP API through which the engine drives boxes on a **box service** it does not run: a service that makes an isolated box for each executor run, runs commands and detached jobs in it, reads and writes its files, and removes it. Any service that answers every route below is a box backend the engine can drive: a company places runs on it with `run_in: remote` and a `providers.sandbox.remote` block ([Remote sandboxes](../concepts/code-sandbox.md#remote-sandboxes)). The protocol names no runtime or scheduler: how a service isolates, sizes and places a box is its own decision.
 
-This page is for the author of a service. Why the engine drives boxes this way is [ADR-0188](../../adr/0188-a-remote-box-is-driven-over-an-open-protocol-by-the-node-that-launched-it.md); the wire types are `internal/boxproto`, and `internal/sandbox/remotetest` is a complete reference service over the engine's own local backend. The engine's own kubernetes cell serves the same protocol from inside each box pod (`crewlet box-serve`, [ADR-0192](../../adr/0192-an-engine-on-kubernetes-starts-its-boxes-as-pods-itself-and-drives-them-over-the-box-protocol.md)), one box per pod, its routes shared with the reference service (`internal/boxserve`).
+This page is for the author of a service. Why the engine drives boxes this way is [ADR-0188](../../adr/0188-a-remote-box-is-driven-over-an-open-protocol-by-the-node-that-launched-it.md); the wire types are `internal/boxproto`, and `internal/sandbox/remotetest` is a complete reference service over the engine's own local backend.
 
 ## Requests
 
@@ -63,8 +63,6 @@ A service that cannot make a box now (at its own capacity, or out of room) answe
 ```
 
 `state` is `running` or `paused`. `home` is `/home/user` in every box, the path a container box's home is at, so setup steps and images name one home whichever cell runs them; the engine refuses a box whose home is elsewhere.
-
-`GET /v1/boxes/{box}` may also carry `usage`, what the box has used so far, and only that route: `{"memory_peak_bytes": 3221225472, "cpu_peak_millicores": 1200}`, the most memory the box held at once less its inactive page cache (its working set), or all it held where its cgroup does not account for that cache, as under gVisor, and its busiest minute of CPU, each left out where it was not read. The field is optional and a service without it is answered as before. The engine reads it only from the helper in a `kubernetes` box (`crewlet box-serve`, which reads it from the box's own cgroup files, v2's or else v1's) and ignores it from any other service ([ADR-0194](../../adr/0194-a-kubernetes-box-asks-for-what-its-seats-last-boxes-used.md)).
 
 ### Commands
 
