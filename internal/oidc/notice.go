@@ -14,8 +14,8 @@ import (
 // (RFC 8417) of the OpenID RISC `account-disabled` type, pushed to the engine
 // (RFC 8935). It is verified as an ID token is (signature, `iss`, `aud`)
 // and then held to its own rules: an explicit `typ`, so an ID token or another
-// kind of notice is never read as this one; a recent `iat`; a `jti`, which the
-// caller refuses a second time for [ReplayWindow]; no `nonce`, which only an ID
+// kind of notice is never read as this one; an `iat` within its lifetime; a
+// `jti`, which the caller takes once; no `nonce`, which only an ID
 // token carries; and exactly the one event it is read as.
 
 const (
@@ -28,16 +28,19 @@ const (
 	EventAccountDisabled = "https://schemas.openid.net/secevent/risc/event-type/account-disabled"
 )
 
-// NoticeLifetime is how old a notice's `iat` may be, beside [Skew]: an issuer
-// signs a notice for each delivery attempt and sends it at once, so minutes
-// cover a slow delivery and nothing a captured notice could wait out.
-const NoticeLifetime = 5 * time.Minute
+// EventLifetime is how old a Security Event Token's `iat` may be, beside
+// [Skew]. A transmitter delivers the SET it first signed again until it is
+// taken (RFC 8935 section 2.4), with the same `iat` and `jti`, so a refused
+// late retry would lose the event: a day covers a retry schedule and an
+// outage here, and a captured notice gains nothing it could not do at once.
+const EventLifetime = 24 * time.Hour
 
-// ReplayWindow is how long the caller must remember a notice's `jti`: the
-// longest a notice passes the `iat` check after it first arrives, an `iat`
-// [Skew] ahead of this node's clock that is accepted until [NoticeLifetime]
-// and another [Skew] past it. A `jti` forgotten sooner is replayable.
-const ReplayWindow = NoticeLifetime + 2*Skew
+// ReplayWindow is how long the caller claims a notice's `jti` fleet-wide,
+// which stops a burst of deliveries and a prompt retry taking it twice: under
+// the fleet's longest claim. A SET verifying past it is held to once by the
+// operation its effect is written under, derived from its `jti`, which the
+// identity log remembers for far longer than [EventLifetime].
+const ReplayWindow = 5*time.Minute + 2*Skew
 
 // MaxNoticeBytes bounds a notice as an ID token is bounded.
 const MaxNoticeBytes = maxIDToken
@@ -62,12 +65,14 @@ type Disable struct {
 	Subject string
 	// ID is the notice's `jti`, which the caller refuses a second time.
 	ID string
+	// IssuedAt is the notice's `iat`, which every delivery of it repeats.
+	IssuedAt time.Time
 }
 
 // VerifyDisable verifies a pushed Security Event Token and reads the one
 // `account-disabled` event it must carry.
 func (rp *RelyingParty) VerifyDisable(ctx context.Context, raw string) (Disable, error) {
-	c, err := rp.notice(ctx, raw, TypeSecurityEvent)
+	c, err := rp.notice(ctx, raw, TypeSecurityEvent, EventLifetime)
 	if err != nil {
 		return Disable{}, err
 	}
@@ -85,12 +90,13 @@ func (rp *RelyingParty) VerifyDisable(ctx context.Context, raw string) (Disable,
 	if reason != "" {
 		return Disable{}, &Refusal{Reason: reason}
 	}
-	return Disable{Subject: subject, ID: c.ID}, nil
+	return Disable{Subject: subject, ID: c.ID, IssuedAt: c.IssuedAt.time()}, nil
 }
 
-// notice verifies a notice of the type typ and holds its claims to the rules
-// every notice shares (this file's head).
-func (rp *RelyingParty) notice(ctx context.Context, raw, typ string) (noticeClaims, error) {
+// notice verifies a notice of the type typ, issued within lifetime, and holds
+// its claims to the rules every notice shares (this file's head).
+func (rp *RelyingParty) notice(ctx context.Context, raw, typ string,
+	lifetime time.Duration) (noticeClaims, error) {
 	doc, err := rp.discovered(ctx)
 	if err != nil {
 		return noticeClaims{}, err
@@ -113,7 +119,7 @@ func (rp *RelyingParty) notice(ctx context.Context, raw, typ string) (noticeClai
 	case !slices.Contains(c.Audience, rp.clientID):
 		return c, &Refusal{Reason: ReasonAudience}
 	case c.IssuedAt == nil || c.IssuedAt.time().After(now.Add(Skew)) ||
-		c.IssuedAt.time().Before(now.Add(-NoticeLifetime-Skew)):
+		c.IssuedAt.time().Before(now.Add(-lifetime-Skew)):
 		return c, &Refusal{Reason: ReasonIssuedAt}
 	case c.Expires != nil && c.Expires.time().Add(Skew).Before(now):
 		return c, &Refusal{Reason: ReasonExpired}

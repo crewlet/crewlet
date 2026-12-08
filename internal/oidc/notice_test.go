@@ -39,7 +39,7 @@ func TestADisableIsRefusedForEachReason(t *testing.T) {
 			oidc.ReasonAudience},
 		{"no iat", func(_ rig, tok *oidctest.Token) { delete(tok.Claims, "iat") }, oidc.ReasonIssuedAt},
 		{"stale", func(r rig, tok *oidctest.Token) {
-			tok.Claims["iat"] = r.clock.now().Add(-oidc.NoticeLifetime - oidc.Skew - time.Second).Unix()
+			tok.Claims["iat"] = r.clock.now().Add(-oidc.EventLifetime - oidc.Skew - time.Second).Unix()
 		}, oidc.ReasonIssuedAt},
 		{"from the future", func(r rig, tok *oidctest.Token) {
 			tok.Claims["iat"] = r.clock.now().Add(oidc.Skew + time.Minute).Unix()

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,13 +109,124 @@ func TestAReplayedDisableIsRefused(t *testing.T) {
 	if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusAccepted {
 		t.Fatalf("the first delivery answered %d (%s)", rec.Code, rec.Body)
 	}
-	r.advance(oidc.NoticeLifetime)
+	r.advance(oidc.ReplayWindow - oidc.Skew)
 	rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token)
 	if rec.Code != http.StatusBadRequest || errorOf(rec) != "invalid_request" {
 		t.Errorf("the replay answered %d (%s), want 400 invalid_request", rec.Code, rec.Body)
 	}
 	if got := r.revoked(); len(got) != 1 {
 		t.Errorf("revoked %v, want the first delivery's one revocation", got)
+	}
+}
+
+// A LATE DELIVERY OF A NOTICE IS TAKEN, AND TAKEN ONCE. A transmitter sends
+// the SET it first signed again until it is taken, same `iat` and `jti`, so a
+// retry hours after a 503 still revokes; and a delivery after its claim
+// lapsed is written under the first's operation, which the identity log's
+// ledger collapses onto it. Mutation: hold the `iat` to minutes and the late
+// retry is refused; mint the operation afresh and the two differ.
+func TestALateDeliveryOfADisableIsTakenOnce(t *testing.T) {
+	t.Run("a retry hours after a 503", func(t *testing.T) {
+		r := issuerNoticeRig(t, nil, nil)
+		r.link(t, dana)
+		r.estate.mu.Lock()
+		r.estate.unresolved = map[string]bool{"Revoke": true}
+		r.estate.mu.Unlock()
+		token := r.disableFor(t, dana, nil)
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("answered %d (%s), want 503", rec.Code, rec.Body)
+		}
+		r.estate.mu.Lock()
+		r.estate.unresolved = nil
+		r.estate.mu.Unlock()
+		r.advance(6 * time.Hour)
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusAccepted {
+			t.Errorf("the retry six hours later answered %d (%s), want 202", rec.Code, rec.Body)
+		}
+	})
+	t.Run("a delivery after its claim lapsed", func(t *testing.T) {
+		r := issuerNoticeRig(t, nil, nil)
+		r.link(t, dana)
+		token := r.disableFor(t, dana, nil)
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusAccepted {
+			t.Fatalf("the first delivery answered %d (%s)", rec.Code, rec.Body)
+		}
+		r.advance(oidc.ReplayWindow + time.Hour)
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusAccepted {
+			t.Fatalf("the late delivery answered %d (%s)", rec.Code, rec.Body)
+		}
+		r.estate.mu.Lock()
+		ops := slices.Clone(r.estate.revokeOps)
+		r.estate.mu.Unlock()
+		if len(ops) != 2 || ops[0] != ops[1] {
+			t.Errorf("revoked under %v, want both deliveries under one operation", ops)
+		}
+		other := r.disableFor(t, dana, nil)
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, other); rec.Code != http.StatusAccepted {
+			t.Fatalf("another notice answered %d (%s)", rec.Code, rec.Body)
+		}
+		r.estate.mu.Lock()
+		defer r.estate.mu.Unlock()
+		if got := r.estate.revokeOps; len(got) != 3 || got[2] == got[0] {
+			t.Errorf("revoked under %v, want another notice under an operation of its own", got)
+		}
+	})
+}
+
+// gatheringClaims holds every claim until want have arrived, or a while has
+// passed, so the notices they belong to are all in flight together.
+type gatheringClaims struct {
+	*memory.Fleet
+	want    int
+	mu      sync.Mutex
+	arrived int
+	all     chan struct{}
+}
+
+func (c *gatheringClaims) Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+	c.mu.Lock()
+	c.arrived++
+	if c.arrived == c.want {
+		close(c.all)
+	}
+	c.mu.Unlock()
+	select {
+	case <-c.all:
+	case <-time.After(2 * time.Second):
+	}
+	return c.Fleet.Claim(ctx, key, ttl, now)
+}
+
+// A BURST OF THE ISSUER'S NOTICES IS TAKEN WHOLE. Notices in flight together
+// from the issuer's address count nothing against it; only a refused one
+// climbs its curve. Mutation: count a notice in flight as a failure and the
+// fourth of the burst is answered 429.
+func TestABurstOfTheIssuersNoticesIsTakenWhole(t *testing.T) {
+	const burst = 6
+	claims := &gatheringClaims{Fleet: memory.NewFleet(), want: burst, all: make(chan struct{})}
+	r := issuerNoticeRig(t, claims, func(o *authapi.Options) {
+		o.Throttle = credential.NewThrottle(credential.ThrottleDeps{
+			Now: func() time.Time { return clock }, Sleep: func(context.Context, time.Duration) {},
+		})
+	})
+	r.link(t, dana)
+	tokens := make([]string, burst)
+	for i := range tokens {
+		tokens[i] = r.disableFor(t, dana, nil)
+	}
+	codes := make([]int, burst)
+	var wg sync.WaitGroup
+	for i, token := range tokens {
+		wg.Go(func() { codes[i] = r.push(t, issuerSource, auth.PathAuthOIDCEvents, token).Code })
+	}
+	wg.Wait()
+	for i, code := range codes {
+		if code != http.StatusAccepted {
+			t.Errorf("notice %d of a burst answered %d, want 202", i, code)
+		}
+	}
+	if got := r.revoked(); len(got) != burst {
+		t.Errorf("revoked %d times, want each of the burst's %d taken", len(got), burst)
 	}
 }
 
