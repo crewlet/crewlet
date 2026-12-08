@@ -235,10 +235,13 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// own doc.
 	s.completeSignIn(w, r, held, signIn{
 		method: types.SignInPassword, factor: factor.factor, stepUp: true,
-		replaces: replaced.Bearer.Lineage.String(),
-		signedIn: replaced.Bearer.SignedInAt,
-		absolute: replaced.Bearer.AbsoluteExpiresAt,
-		because:  ownPasswordChanged,
+		// UNDER THE ISSUER'S SESSION the replaced one was, so its logout
+		// still ends this browser's session.
+		issuerSession: replaced.Session.IssuerSession,
+		replaces:      replaced.Bearer.Lineage.String(),
+		signedIn:      replaced.Bearer.SignedInAt,
+		absolute:      replaced.Bearer.AbsoluteExpiresAt,
+		because:       ownPasswordChanged,
 	})
 }
 

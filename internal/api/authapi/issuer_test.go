@@ -699,6 +699,27 @@ func (r *issuerRig) issuerSession(t *testing.T, issuer, restricted bool, proved 
 	return cookie
 }
 
+// A PASSWORD CHANGED FROM AN ISSUER'S SESSION KEEPS ITS REPLACEMENT UNDER THE
+// ISSUER'S SESSION, so a logout naming it still ends this browser's session.
+// Mutation: open the replacement without the replaced one's issuer session
+// and it is under none.
+func TestAPasswordChangedFromAnIssuersSessionStaysUnderIt(t *testing.T) {
+	t.Parallel()
+	r := newIssuerRig(t, nil)
+	cookie := r.issuerSession(t, true, false, clock.Add(-2*time.Hour))
+	rec := r.post(t, "/auth/password", codedChange(password, newPassword, appCode(t, clock)), cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the change answered %d (%s)", rec.Code, rec.Body)
+	}
+	r.estate.mu.Lock()
+	replaced, replacement := r.estate.starts[0], r.estate.starts[len(r.estate.starts)-1]
+	r.estate.mu.Unlock()
+	if replacement.IssuerSession == "" || replacement.IssuerSession != replaced.IssuerSession {
+		t.Errorf("the replacement is under the issuer's session %q, want the replaced one's %q",
+			replacement.IssuerSession, replaced.IssuerSession)
+	}
+}
+
 // A STEP-UP AFTER AN ISSUER'S SIGN-IN ASKS THE ENGINE'S OWN FACTOR ALONE: a
 // code confirms it, without the password a person who joined through the
 // issuer never had, and its replacement stays the issuer's; no code is the
