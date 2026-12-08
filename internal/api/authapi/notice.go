@@ -65,7 +65,7 @@ func (s *Service) IssuerEvent(w http.ResponseWriter, r *http.Request) {
 	if !s.noticeVerified(w, r, ticket, err, refuseEvent) {
 		return
 	}
-	key, ok := s.claimNotice(w, r, disable.ID, refuseEvent)
+	key, ok := s.claimNotice(w, r, ticket, disable.ID, refuseEvent)
 	if !ok {
 		return
 	}
@@ -105,7 +105,7 @@ func (s *Service) IssuerLogout(w http.ResponseWriter, r *http.Request) {
 	if !s.noticeVerified(w, r, ticket, err, refuseLogout) {
 		return
 	}
-	key, ok := s.claimNotice(w, r, logout.ID, refuseLogout)
+	key, ok := s.claimNotice(w, r, ticket, logout.ID, refuseLogout)
 	if !ok {
 		return
 	}
@@ -283,7 +283,8 @@ func (s *Service) noticeVerified(w http.ResponseWriter, r *http.Request, ticket 
 	var refused *oidc.Refusal
 	switch {
 	case err == nil:
-		ticket.Succeed()
+		// SUCCEEDED ONLY ONCE CLAIMED ([Service.claimNotice]): a replayed
+		// notice still verifies, and must not clear its source's curve.
 		return true
 	case errors.As(err, &refused):
 		ticket.Fail()
@@ -300,8 +301,9 @@ func (s *Service) noticeVerified(w http.ResponseWriter, r *http.Request, ticket 
 // or a store it cannot reach itself: FAILS CLOSED, unlike a webhook's claim,
 // since a notice taken twice is a replay the issuer's signature cannot tell
 // from the first. The issuer delivers again on a 503.
-func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, id string,
-	refuse noticeRefusal) (string, bool) {
+func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, ticket *credential.Ticket,
+	id string, refuse noticeRefusal) (string, bool) {
+
 	sum := sha256.Sum256([]byte(s.issuer.Issuer() + "\x00" + id))
 	key := "oidc-notice|" + hex.EncodeToString(sum[:])
 	won, err := s.claims.Claim(r.Context(), key, oidc.ReplayWindow, s.now())
@@ -312,11 +314,13 @@ func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, id string,
 			httpjson.Detail{"detail": "This node can't record the notice now. Send it again."})
 		return "", false
 	case !won:
+		ticket.Fail()
 		s.audit.Failed(r.Context(), s.noticeFailure(r))
 		log.WarnContext(r.Context(), "api_issuer_notice_refused", "reason", "replayed")
 		refuse(w, "", "oidc: the notice's jti was already received")
 		return "", false
 	}
+	ticket.Succeed()
 	return key, true
 }
 
@@ -363,6 +367,11 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disabl
 		s.releaseNotice(r.Context(), key)
 		unresolved(w, r, "api_issuer_disable_unresolved", result)
 		return false
+	}
+	if !built(result) {
+		// A LATE DELIVERY, collapsed onto the first's record: announced once.
+		log.InfoContext(r.Context(), "api_issuer_disable_taken_before", "person", held.ID)
+		return true
 	}
 	s.audit.Emit(r.Context(), types.IAMSessionEnded{Person: held.ID, Reason: types.EndIssuerDisabled})
 	log.InfoContext(r.Context(), "api_issuer_disabled", "person", held.ID)

@@ -22,11 +22,13 @@
   - `internal/api/authapi.TestAForgedOrMisaddressedDisableMovesNothing`
   - `internal/api/authapi.TestALateDeliveryOfADisableIsTakenOnce`
   - `internal/api/authapi.TestABurstOfTheIssuersNoticesIsTakenWhole`
+  - `internal/api/authapi.TestAReplayedNoticeClearsNoRefusals`
   - `internal/api/authapi.TestABackChannelLogoutEndsTheSessionsItsSidNames`
   - `internal/api/authapi.TestABackChannelLogoutOfASubjectEndsEverySessionAndNoToken`
   - `internal/api/authapi.TestABackChannelLogoutIsRefusedWhenReplayedForgedOrMisaddressed`
   - `internal/api/authapi.TestABackChannelLogoutOnANodeBehindIsFinishedOnceItCatchesUp`
   - `internal/iamdomain.TestADisableEndsSessionsAndTokensTogetherAndNothingRevivesThem`
+  - `internal/iamdomain.TestADisableDeliveredAgainCollapsesOntoTheFirst`
   - `internal/iamdomain.TestTheSessionsALogoutEndsAreReadAtTheLogsEnd`
   - `internal/iamdomain.TestARedemptionThroughTheIssuerHoldsItsLink`
   - `internal/iamdomain.TestALinkIsADirectoryValueWithOneHolder`
