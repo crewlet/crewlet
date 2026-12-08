@@ -2222,7 +2222,6 @@ func (c *Coordinator) readBox(ctx context.Context, run PendingRun, read BoxRead)
 // where that is another node than this, the box's host, so the run's seat
 // moved since its launch ([RunHandle.BridgeHolderChanged]).
 func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRead, away bool) (Result, bool, error) {
-	ctx = CountingWithheld(ctx, c.collectMeter)
 	manager := c.mgr()
 	box, runner, err := manager.Reconnect(ctx, Placement(run.Placement), run.SandboxID, run.Harness)
 	if err != nil {
@@ -2265,6 +2264,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	handle.BridgeHolderChanged = away
 	handle.FailureReadBy = failureReadBy(ctx, run, read, ThreadTraitsOf(runner))
 	result, err := runner.Collect(ctx, box, handle, c.answerBudget)
+	countWithheld(c.collectMeter, result.Withheld)
 	if err != nil {
 		return Result{}, false, err
 	}
@@ -2316,6 +2316,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// answer handing the read back box-answered ([boxAnsweredError]).
 	asked := c.asksSummary(runner)
 	reading := c.readMainThread(ctx, run, box, runner, read, at, result, asked)
+	countWithheld(c.collectMeter, reading.Withheld)
 	result.ResumedCount, result.CountProvider, result.NextRequest = reading.Count, reading.Provider, reading.Next
 	if err := c.settleReceipts(ctx, run, reading.Receipts, read); err != nil {
 		return Result{}, false, &boxAnsweredError{err: err, end: at.harnessEnd()}

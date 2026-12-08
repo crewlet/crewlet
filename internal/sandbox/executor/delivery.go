@@ -197,7 +197,7 @@ type recordConfirmer interface {
 // The record is matched against every serve in order, read notes' included
 // ([sandbox.MainThreadAsk.Served]), and answers the takes asked alone.
 func recordReceipts(ctx context.Context, h recordConfirmer, box sandbox.Sandbox,
-	ask sandbox.MainThreadAsk, summary *summaryRead) sandbox.TakeReceipts {
+	ask sandbox.MainThreadAsk, summary *summaryRead) (sandbox.TakeReceipts, []sandbox.Withholding) {
 
 	served := ask.Served
 	if served == nil {
@@ -212,9 +212,8 @@ func recordReceipts(ctx context.Context, h recordConfirmer, box sandbox.Sandbox,
 		ids = append(ids, take.Take)
 	}
 	held, err := h.notesHeld(ctx, box, Session{ID: ask.Session}, takes, summary)
-	countRecordChanged(ctx, err)
 	if err != nil {
-		return sandbox.TakeReceipts{Why: "the session record could not be read: " + err.Error()}
+		return sandbox.TakeReceipts{Why: "the session record could not be read: " + err.Error()}, recordChanged(err)
 	}
 	var out sandbox.TakeReceipts
 	for _, id := range ids {
@@ -225,5 +224,5 @@ func recordReceipts(ctx context.Context, h recordConfirmer, box sandbox.Sandbox,
 	if len(out.Held) == 0 {
 		out.Why = "the session record holds none of the notes asked"
 	}
-	return out
+	return out, nil
 }

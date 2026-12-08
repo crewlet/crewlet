@@ -241,8 +241,7 @@ func (k Kimi) readMainThread(ctx context.Context, box sandbox.Sandbox, _ Paths,
 	defer large.release()
 	summary := summaryRead{claim: newSummaryClaim(ctx, &large)}
 	_, err := k.notesHeld(ctx, box, Session{ID: ask.Session}, nil, &summary)
-	countRecordChanged(ctx, err)
-	return sandbox.MainThreadReading{Summary: summary.reading()}
+	return sandbox.MainThreadReading{Summary: summary.reading(), Withheld: recordChanged(err)}
 }
 
 // threadTraits is what Kimi's main-thread read settles: the newest summary

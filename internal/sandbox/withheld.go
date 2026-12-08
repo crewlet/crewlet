@@ -1,7 +1,5 @@
 package sandbox
 
-import "context"
-
 // A Withholding is a piece of a run's box a read of it refused, or did not
 // show, and why: counted by the node's [CollectMeter], so what a collection
 // gives up is seen beside what it reads.
@@ -75,23 +73,13 @@ type CollectMeter interface {
 	Withheld(Withholding)
 }
 
-// withheldKey is the context key a read's [CollectMeter] rides under.
-type withheldKey struct{}
-
-// CountingWithheld is ctx carrying meter, which a read of a box under it
-// hands what it withholds ([MeterOf]): a context value, since a run's handle
-// is compared and a meter is not. A nil meter counts nothing.
-func CountingWithheld(ctx context.Context, meter CollectMeter) context.Context {
-	if meter == nil {
-		return ctx
+// countWithheld hands each of withheld to meter, where there is one: a read returns
+// what it withheld ([Result.Withheld], [MainThreadReading.Withheld]) and the
+// node that made it counts it, so no reader holds the node's meter.
+func countWithheld(meter CollectMeter, withheld []Withholding) {
+	for _, w := range withheld {
+		w.To(meter)
 	}
-	return context.WithValue(ctx, withheldKey{}, meter)
-}
-
-// MeterOf is the meter ctx carries ([CountingWithheld]), nil where none.
-func MeterOf(ctx context.Context) CollectMeter {
-	meter, _ := ctx.Value(withheldKey{}).(CollectMeter)
-	return meter
 }
 
 // To hands w to meter, where there is one.

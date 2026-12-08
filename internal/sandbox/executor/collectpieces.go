@@ -42,15 +42,18 @@ type piece struct {
 	size       int64
 	refusal    string
 	// kind and reason say what the piece is, and why it was refused where
-	// it was, to count ([sandbox.Withholding]); meter is what counts it.
-	kind   sandbox.WithheldPiece
-	reason sandbox.WithheldReason
-	meter  sandbox.CollectMeter
+	// it was ([sandbox.Withholding]); withheld is its collection's list of
+	// what it gave up, which the collection returns ([sandbox.Result.Withheld]).
+	kind     sandbox.WithheldPiece
+	reason   sandbox.WithheldReason
+	withheld *[]sandbox.Withholding
 }
 
-// withhold counts the piece withheld for reason, and answers refusal.
+// withhold records the piece withheld for reason, and answers refusal.
 func (p *piece) withhold(reason sandbox.WithheldReason, refusal string) string {
-	sandbox.Withholding{Piece: p.kind, Reason: reason}.To(p.meter)
+	if p.withheld != nil {
+		*p.withheld = append(*p.withheld, sandbox.Withholding{Piece: p.kind, Reason: reason})
+	}
 	return refusal
 }
 
@@ -136,27 +139,26 @@ func unchangedRecord(body io.Reader, what string, err error) error {
 // ([unchangedRecord]).
 var errRecordChanged = errors.New("executor: a session record changed while it was read")
 
-// countRecordChanged counts, to the meter ctx carries ([sandbox.MeterOf]), a
-// walk of a session record err says changed while it was read
-// ([errRecordChanged]).
-func countRecordChanged(ctx context.Context, err error) {
+// recordChanged is what a walk of a session record gave up, where err says
+// the record changed while it was read ([errRecordChanged]): the record,
+// for the reading to return ([sandbox.MainThreadReading.Withheld]).
+func recordChanged(err error) []sandbox.Withholding {
 	if errors.Is(err, errRecordChanged) {
-		sandbox.Withholding{Piece: sandbox.WithheldSessionRecord, Reason: sandbox.WithheldChanged}.
-			To(sandbox.MeterOf(ctx))
+		return []sandbox.Withholding{{Piece: sandbox.WithheldSessionRecord, Reason: sandbox.WithheldChanged}}
 	}
+	return nil
 }
 
-// counting has every piece of c counted by the meter ctx carries
-// ([sandbox.MeterOf]), those refused at their open counted now.
-func (c *collectionPieces) counting(ctx context.Context) {
-	meter := sandbox.MeterOf(ctx)
+// recording has every piece of c record what it gives up in c.withheld,
+// those refused at their open recorded now.
+func (c *collectionPieces) recording() {
 	for _, p := range c.all() {
 		if p == nil {
 			continue
 		}
-		p.meter = meter
+		p.withheld = &c.withheld
 		if p.reason != "" {
-			sandbox.Withholding{Piece: p.kind, Reason: p.reason}.To(meter)
+			c.withheld = append(c.withheld, sandbox.Withholding{Piece: p.kind, Reason: p.reason})
 		}
 	}
 }
@@ -215,6 +217,9 @@ type collectionPieces struct {
 	// at most a line's bound.
 	keep int
 	last int64
+	// withheld is every piece the collection gave up, in order
+	// ([sandbox.Result.Withheld]).
+	withheld []sandbox.Withholding
 }
 
 // all is every piece, absent ones nil.

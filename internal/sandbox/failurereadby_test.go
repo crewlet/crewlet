@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -92,33 +94,46 @@ func TestAReadsErrorStreamIsGivenOnlyWhatItsWaitLeaves(t *testing.T) {
 	}
 }
 
-// A READ OF A BOX COUNTS WHAT IT WITHHOLDS TO THE NODE'S METER: the read hands
-// its collection a context carrying [CoordinatorOptions.Collects], which the
-// runner counts each piece it refuses or does not show to ([MeterOf]); a node
-// given none hands none.
+// A READ OF A BOX COUNTS WHAT IT WITHHOLDS TO THE NODE'S METER: what its
+// collection returns withheld ([Result.Withheld]) is counted once, to
+// [CoordinatorOptions.Collects], by the node that read the box; a node given
+// none counts nothing and still reads.
 //
-// Mutation: read the box under the context it was asked under.
+// Mutation: leave the count out, or count a collection's list twice.
 func TestAReadOfABoxCountsWhatItWithholdsToTheNodesMeter(t *testing.T) {
 	t.Parallel()
+	withheld := []Withholding{
+		{Piece: WithheldErrorStream, Reason: WithheldPastBound},
+		{Piece: WithheldWholePiece, Reason: WithheldChanged},
+	}
 	meter := &countedMeter{}
 	for name, given := range map[string]CollectMeter{"given one": meter, "given none": nil} {
 		rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.Collects = given })
-		var handed CollectMeter
-		rig.runner.CollectFunc = func(ctx context.Context) error {
-			handed = MeterOf(ctx)
-			return nil
-		}
+		rig.runner.Finish(Result{Withheld: withheld})
 		run := rig.launchedBy("t1", "")
 		if _, _, err := rig.coordinator.readBox(t.Context(), run, BoxReadCollect); err != nil {
 			t.Fatalf("%s: readBox: %v", name, err)
 		}
-		if handed != given {
-			t.Errorf("a node %s handed its collection the meter %v, want %v", name, handed, given)
-		}
+	}
+	if got := meter.all(); !slices.Equal(got, withheld) {
+		t.Errorf("the node given a meter counted %v, want its collection's %v once", got, withheld)
 	}
 }
 
-// countedMeter is a meter a case hands a node.
-type countedMeter struct{}
+// countedMeter is a meter a case hands a node, keeping what it is told.
+type countedMeter struct {
+	mu  sync.Mutex
+	got []Withholding
+}
 
-func (*countedMeter) Withheld(Withholding) {}
+func (m *countedMeter) Withheld(w Withholding) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.got = append(m.got, w)
+}
+
+func (m *countedMeter) all() []Withholding {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.got)
+}

@@ -709,6 +709,11 @@ type Result struct {
 	// still paid for. Set by the coordinator, never by a runner; the segment
 	// that resumes from this collection pays it ([ResumeRequest.Engine]).
 	Condensed AuxTokens
+
+	// Withheld is every piece the collection refused or did not show, for
+	// the node that read the box to count ([CoordinatorOptions.Collects]);
+	// never sent on, so each is counted once, where it was read.
+	Withheld []Withholding `json:"-"`
 }
 
 // usageFloored is r with every count of what the run spent made non-negative,

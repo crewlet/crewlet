@@ -8,7 +8,6 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -265,8 +264,8 @@ func TestAFailuresTailHoldsItsBoundNeverItsStream(t *testing.T) {
 	}
 }
 
-// EVERY PIECE A COLLECTION REFUSES OR DOES NOT SHOW IS COUNTED, WITH WHY
-// ([sandbox.CountingWithheld]): an error stream past its bound, a report
+// EVERY PIECE A COLLECTION REFUSES OR DOES NOT SHOW IS RETURNED, WITH WHY
+// ([sandbox.Result.Withheld]), for its node to count: an error stream past its bound, a report
 // past the whole-read cap and a session record cut while it was read, each
 // once, by its piece and reason; a collection that gives up nothing counts
 // nothing.
@@ -309,35 +308,15 @@ func TestEveryPieceACollectionWithholdsIsCounted(t *testing.T) {
 			b.Put(p.ExitCode(), "1")
 			b.Put(p.SessionRecord(), "9a8b7c6d-0000-4000-8000-000000000002 0\n")
 			c.box(b, p)
-			meter := &withholdings{}
-			_, err := runner.Collect(sandbox.CountingWithheld(t.Context(), meter), b, sandbox.RunHandle{},
-				queue.NewAnswerBudget(nil))
+			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
 			if err != nil {
 				t.Fatalf("Collect: %v", err)
 			}
-			if got := meter.all(); !slices.Equal(got, c.want) {
-				t.Errorf("the collection counted %v, want %v", got, c.want)
+			if !slices.Equal(res.Withheld, c.want) {
+				t.Errorf("the collection returned %v withheld, want %v", res.Withheld, c.want)
 			}
 		})
 	}
-}
-
-// withholdings is a meter that keeps what it is told, in order.
-type withholdings struct {
-	mu  sync.Mutex
-	got []sandbox.Withholding
-}
-
-func (m *withholdings) Withheld(w sandbox.Withholding) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.got = append(m.got, w)
-}
-
-func (m *withholdings) all() []sandbox.Withholding {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.got)
 }
 
 // A FAILURE'S TAIL IS READ AS ONE VERSION OF ITS STREAM: one still being
@@ -463,15 +442,13 @@ func TestUnparseableOutputItsRedactionRefusedIsCounted(t *testing.T) {
 		strings.Repeat("ok\n", 256<<10)
 	b.Put(p.Result(), refused)
 	b.Put(p.ExitCode(), "1")
-	meter := &withholdings{}
-	res, err := NewClaudeCode().Collect(sandbox.CountingWithheld(t.Context(), meter), b, sandbox.RunHandle{},
-		queue.NewAnswerBudget(nil))
+	res, err := NewClaudeCode().Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
-	if !strings.Contains(res.Error, redactionRefused) || !slices.Contains(meter.all(),
+	if !strings.Contains(res.Error, redactionRefused) || !slices.Contains(res.Withheld,
 		sandbox.Withholding{Piece: sandbox.WithheldWholePiece, Reason: sandbox.WithheldRefused}) {
-		t.Errorf("a refused unparseable output failed with %.200q and counted %v; want it said and counted",
-			res.Error, meter.all())
+		t.Errorf("a refused unparseable output failed with %.200q and returned %v withheld; want it said and "+
+			"returned", res.Error, res.Withheld)
 	}
 }

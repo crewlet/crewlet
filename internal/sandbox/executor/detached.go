@@ -1163,7 +1163,7 @@ func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.R
 // ([transcriptHoldBytes]), past it as the record keeps it, its redaction
 // streamed ([transcriptLines]): the coordinator bounds what is sent, in one place.
 func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle,
-	answers *queue.AnswerBudget) (sandbox.Result, error) {
+	answers *queue.AnswerBudget) (collected sandbox.Result, _ error) {
 	paths := PathsFor(box)
 	out := r.harness.Output(paths)
 	// EVERY PIECE OPENED, WEIGHED AND HELD before any is read (collectpieces.go).
@@ -1171,7 +1171,10 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	if openErr != nil {
 		return sandbox.Result{}, openErr
 	}
-	pieces.counting(ctx)
+	pieces.recording()
+	// What it gave up goes back with whatever it returns, a failure's
+	// included, for the node that read the box to count.
+	defer func() { collected.Withheld = pieces.withheld }()
 	defer pieces.close()
 	release, holdErr := holdCollection(ctx, answers, pieces)
 	if holdErr != nil {

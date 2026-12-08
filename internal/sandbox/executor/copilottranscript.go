@@ -835,8 +835,7 @@ func (c Copilot) readMainThread(ctx context.Context, box sandbox.Sandbox, _ Path
 	defer large.release()
 	summary := summaryRead{claim: newSummaryClaim(ctx, &large)}
 	_, err := c.notesHeld(ctx, box, Session{ID: ask.Session}, nil, &summary)
-	countRecordChanged(ctx, err)
-	return sandbox.MainThreadReading{Summary: summary.reading()}
+	return sandbox.MainThreadReading{Summary: summary.reading(), Withheld: recordChanged(err)}
 }
 
 // threadTraits is what Copilot's main-thread read settles: the newest summary
