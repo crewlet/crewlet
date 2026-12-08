@@ -12,6 +12,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -127,6 +128,9 @@ type scrubBounds struct {
 	// split is where a take that keeps its media apart writes its body
 	// ([scrubBounds.splitting]); a nil body keeps none apart.
 	split mediaSplit
+	// seen is where each reading counts the plaintext it read
+	// ([scrubBounds.counting]); nil counts none.
+	seen *plainSeen
 }
 
 // plainBounds is a scrub that reads at most plain bytes of plaintext in one
@@ -148,6 +152,34 @@ func (b scrubBounds) gatedBy(ctx context.Context, large *passBudget) scrubBounds
 func (b scrubBounds) remembering(use *memoUse) scrubBounds {
 	b.memo = use
 	return b
+}
+
+// counting is b telling seen how much plaintext each of its readings read.
+func (b scrubBounds) counting(seen *plainSeen) scrubBounds {
+	b.seen = seen
+	return b
+}
+
+// plainSeen is the most plaintext one reading of an archive read: a reading
+// that reached the archive's end read all of it, and a later one from a unit
+// it goes on from reads less, so the largest is the archive's.
+type plainSeen struct{ most atomic.Int64 }
+
+func (p *plainSeen) read(n int64) {
+	for {
+		was := p.most.Load()
+		if n <= was || p.most.CompareAndSwap(was, n) {
+			return
+		}
+	}
+}
+
+// bytes is the most plaintext one reading read; zero for a nil count.
+func (p *plainSeen) bytes() int64 {
+	if p == nil {
+		return 0
+	}
+	return p.most.Load()
 }
 
 // checking is b feeding check the raw bytes of the archive's members as its
@@ -928,7 +960,7 @@ func rewriteExport(src io.Reader, dst io.Writer, s scrubber, b scrubBounds) erro
 	if err != nil {
 		return fmt.Errorf("executor: the session's export is not gzip: %w", err)
 	}
-	return rewriteDocument(dst, boundedPlain(zr, b.plain), s, b.gate)
+	return rewriteDocument(dst, b.boundedPlain(zr), s, b.gate)
 }
 
 // scrubTar streams a gzipped tar with every regular file rewritten: read once
@@ -1107,7 +1139,7 @@ func eachMember(src io.Reader, b scrubBounds, member func(*tar.Header, io.Reader
 	if err != nil {
 		return fmt.Errorf("executor: the session's archive is not gzip: %w", err)
 	}
-	tr := tar.NewReader(boundedPlain(zr, b.plain))
+	tr := tar.NewReader(b.boundedPlain(zr))
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -1128,10 +1160,16 @@ func boundedPlain(r io.Reader, bound int64) io.Reader {
 	return &plainBound{r: r, left: bound, bound: bound}
 }
 
+// boundedPlain is r bounded at b's plaintext, each read counted where b counts.
+func (b scrubBounds) boundedPlain(r io.Reader) io.Reader {
+	return &plainBound{r: r, left: b.plain, bound: b.plain, seen: b.seen}
+}
+
 // plainBound is [boundedPlain]'s reader.
 type plainBound struct {
 	r           io.Reader
 	left, bound int64
+	seen        *plainSeen
 }
 
 func (p *plainBound) Read(buf []byte) (int, error) {
@@ -1150,6 +1188,9 @@ func (p *plainBound) Read(buf []byte) (int, error) {
 	}
 	n, err := p.r.Read(buf)
 	p.left -= int64(n)
+	if p.seen != nil {
+		p.seen.read(p.bound - p.left)
+	}
 	return n, err
 }
 

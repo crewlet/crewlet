@@ -45,6 +45,12 @@ type TurnRow struct {
 	Media        []MediaObject
 	ArchiveBytes int64
 
+	// PlainBytes is the plaintext the session's archive expands to, as its
+	// take read it: what a resume of it loads, which the node's memory weighs
+	// its run by. Zero where its capture stated none (one taken before the
+	// count, or while a node read no capture carrying it).
+	PlainBytes int64
+
 	// Ended is a turn whose end applied: no relaunch of it continues its
 	// session, and only its conversation's next turn may, where the row is
 	// that conversation's head (executordomain.Head: of its ended turns that
