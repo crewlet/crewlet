@@ -235,8 +235,13 @@ func (e *endRing) Write(p []byte) (int, error) {
 		take := min(room, len(q))
 		if len(e.buf)+take > cap(e.buf) {
 			// Grown by hand, never past keep: append's doubling would hold
-			// up to twice the bound the collection weighs it at.
-			grown := make([]byte, len(e.buf), min(e.keep, max(2*cap(e.buf), len(e.buf)+take)))
+			// up to twice the bound the collection weighs it at. Doubled only
+			// below half of keep, so the size never overflows.
+			size := e.keep
+			if held := cap(e.buf); held <= e.keep/2 {
+				size = max(2*held, len(e.buf)+take)
+			}
+			grown := make([]byte, len(e.buf), size)
 			e.buf = grown[:copy(grown, e.buf)]
 		}
 		e.buf = append(e.buf, q[:take]...)
