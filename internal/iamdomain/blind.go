@@ -138,6 +138,19 @@ func (b *Blinder) IssuerSubject(issuer, subject string) (string, error) {
 	return b.derive("issuer", issuer+"\x00"+subject)
 }
 
+// IssuerSession is the blind of one session the issuer names by `sid`, which
+// a session its sign-in opened holds and its back-channel logout ends by: in
+// its own MAC domain, so no subject's blind is a session's, and keyed, so the
+// estate never holds an issuer's session id a backup could join on.
+func (b *Blinder) IssuerSession(issuer, sid string) (string, error) {
+	if issuer == "" || sid == "" || strings.ContainsRune(issuer, 0) ||
+		strings.ContainsRune(sid, 0) {
+		return "", fmt.Errorf("%w: an issuer's session needs the issuer and "+
+			"the sid it names", ErrInvalid)
+	}
+	return b.derive("issuer-session", issuer+"\x00"+sid)
+}
+
 // InvitationID is the invitation an issue names, derived from the operation
 // key it is published under, so a retry whose outcome nobody could establish
 // names the invitation its first attempt issued and hands back its link.

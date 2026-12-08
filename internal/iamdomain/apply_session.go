@@ -50,14 +50,14 @@ func (a *Applier) writeSessionOpen(ctx context.Context, tx *sql.Tx,
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO iam_sessions
 			(lineage, person_id, epoch, start_position, absolute_expires_at,
-			 ended_at, ended_reason, bucket, created_at, version, document)
-		VALUES (?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?)
+			 ended_at, ended_reason, issuer_session, bucket, created_at, version, document)
+		VALUES (?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?, ?)
 		ON CONFLICT(lineage) DO UPDATE SET
 			version  = excluded.version,
 			document = excluded.document
 		WHERE excluded.version > iam_sessions.version`,
 		at.record.Subject.ID, session.Person, int64(session.Epoch), at.packed,
-		millis(session.AbsoluteExpiresAt), at.bucket(), at.unix(), at.packed,
+		millis(session.AbsoluteExpiresAt), session.IssuerSession, at.bucket(), at.unix(), at.packed,
 		document)
 	if err != nil {
 		return 0, fmt.Errorf("iamdomain: open session %s: %w",

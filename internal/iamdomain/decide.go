@@ -1290,6 +1290,7 @@ func (w *Writer) OpenSession(ctx context.Context, in SessionStart) (
 			EnrolmentOnly:     in.EnrolmentOnly,
 			UserAgent:         clipUserAgent(in.UserAgent),
 			Remote:            in.Remote,
+			IssuerSession:     in.IssuerSession,
 		})
 		return err
 	}
@@ -1410,6 +1411,10 @@ type SessionStart struct {
 	// ([Session.UserAgent]), empty where nothing names them.
 	UserAgent string
 	Remote    string
+
+	// IssuerSession is the blind of the issuer's session an issuer's sign-in
+	// opens this under ([Session.IssuerSession]), or empty.
+	IssuerSession string
 
 	// NoWait asks for the answer the broker's acknowledgement establishes,
 	// rather than waiting for this node's applier. Correct for a SIGN-IN only

@@ -1,0 +1,96 @@
+package iamdomain_test
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/iamdomain"
+)
+
+// THE SESSIONS A BACK-CHANNEL LOGOUT ENDS are read off the applied rows: the
+// ones opened under the issuer's session it names, any person's or the named
+// person's alone, or every live one of the named person; never a closed one;
+// and only by a node whose rows hold the identity log's end, so a session
+// whose start it has not applied is never left out unknowingly. Mutation:
+// leave the issuer session out of the row the applier writes, or the vouch
+// out of the read, and a case goes red.
+func TestTheSessionsALogoutEndsAreReadAtTheLogsEnd(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	open := func(under string) string {
+		t.Helper()
+		lineage := uuid.Must(uuid.NewV7()).String()
+		if err := rig.draining(func() error {
+			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
+				Lineage: lineage, Person: person, IssuerSession: under,
+				AbsoluteExpiresAt: time.Now().UTC().Add(time.Hour),
+				OpID:              "session:" + lineage,
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		rig.drain()
+		return lineage
+	}
+	underIssuer, byPassword := open("issuer-session-a"), open("")
+	ask := func(person, under string) []string {
+		t.Helper()
+		end, err := rig.end(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed, vouched, err := rig.reader(t).SessionsToSignOut(t.Context(), person, under,
+			time.Now().UTC(), end)
+		if err != nil || !vouched {
+			t.Fatalf("read (%q, %q): vouched %v, %v", person, under, vouched, err)
+		}
+		var lineages []string
+		for _, s := range listed {
+			lineages = append(lineages, s.Lineage)
+		}
+		slices.Sort(lineages)
+		return lineages
+	}
+	both := []string{underIssuer, byPassword}
+	slices.Sort(both)
+	for _, c := range []struct {
+		name, person, under string
+		want                []string
+	}{
+		{"the issuer's session", "", "issuer-session-a", []string{underIssuer}},
+		{"the issuer's session, held by its person", person, "issuer-session-a", []string{underIssuer}},
+		{"the issuer's session, named with somebody else", uuid.NewString(), "issuer-session-a", nil},
+		{"another issuer session", "", "issuer-session-b", nil},
+		{"every session of the person", person, "", both},
+	} {
+		if got := ask(c.person, c.under); !slices.Equal(got, c.want) {
+			t.Errorf("%s: listed %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	end, err := rig.end(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, vouched, err := rig.reader(t).SessionsToSignOut(t.Context(), person, "",
+		time.Now().UTC(), end+1); err != nil || vouched {
+		t.Errorf("a node behind the log's end vouched %v (%v), want false", vouched, err)
+	}
+
+	if err := rig.draining(func() error {
+		_, err := rig.writer.CloseSession(t.Context(), underIssuer, person, "signed out at the issuer",
+			"close:"+underIssuer)
+		return err
+	}); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	rig.drain()
+	if got := ask("", "issuer-session-a"); len(got) != 0 {
+		t.Errorf("a closed session is still listed: %v", got)
+	}
+}

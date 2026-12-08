@@ -608,6 +608,60 @@ func (r *Reader) Sessions(ctx context.Context, personID string) (
 	return out, nil
 }
 
+// SessionsToSignOut lists the sessions not ended and not past their absolute
+// deadline that a back-channel logout ends: the person's, the issuer's
+// session blind names ([Session.IssuerSession]), or both together; at least
+// one is named. Proved against the identity log's end, read first: vouched
+// is false where these rows do not hold every record the log held then, so a
+// session whose start this node has not applied is never left running.
+func (r *Reader) SessionsToSignOut(ctx context.Context, person, under string,
+	now time.Time, end uint64) ([]SessionRecord, bool, error) {
+
+	if person == "" && under == "" {
+		return nil, false, errors.New("iamdomain: a sign-out names a person or an issuer's session")
+	}
+	var (
+		out     []SessionRecord
+		vouched bool
+	)
+	err := r.withTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if vouched, err = vouches(ctx, tx, end); err != nil || !vouched {
+			return err
+		}
+		// ONE INDEX PER BRANCH, never an OR across both, which scans.
+		query, args := `
+			SELECT lineage, person_id FROM iam_sessions WHERE person_id = ?
+			   AND ended_at = 0 AND absolute_expires_at > ?`, []any{person, millis(now)}
+		if under != "" {
+			query, args = `
+			SELECT lineage, person_id FROM iam_sessions WHERE issuer_session = ?
+			   AND ended_at = 0 AND absolute_expires_at > ?`, []any{under, millis(now)}
+		}
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("iamdomain: read the sessions to sign out: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var row SessionRecord
+			if err := rows.Scan(&row.Lineage, &row.PersonID); err != nil {
+				return fmt.Errorf("iamdomain: scan a session: %w", err)
+			}
+			// BOTH NAMED: the issuer's session, held by this subject's
+			// person alone.
+			if person == "" || row.PersonID == person {
+				out = append(out, row)
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, vouched, nil
+}
+
 // HistoryRow is one entry of the identity estate's own trail.
 type HistoryRow struct {
 	ID    string
