@@ -27,19 +27,19 @@ type SecretsVault struct {
 	CAFile string `yaml:"ca_file,omitempty" json:"ca_file,omitempty" desc:"A PEM bundle Vault's certificate is verified against. Empty trusts the system's roots."`
 
 	// AuthMount is the auth method's mount path, without auth/.
-	AuthMount string `yaml:"auth_mount" json:"auth_mount" js:"required;pattern=^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$" desc:"The JWT or Kubernetes auth mount the engine logs in at, without auth/ (kubernetes logs in at auth/kubernetes/login)."`
+	AuthMount string `yaml:"auth_mount" json:"auth_mount" js:"required;maxlen=255;pattern=^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$" desc:"The JWT or Kubernetes auth mount the engine logs in at, without auth/ (kubernetes logs in at auth/kubernetes/login)."`
 
 	// Role is the role the engine logs in as.
-	Role string `yaml:"role" json:"role" js:"required;maxlen=512" desc:"The auth role the engine logs in as. Its policy needs update on <transit_mount>/decrypt/<transit_key> and nothing else."`
+	Role string `yaml:"role" json:"role" js:"required;maxlen=255" desc:"The auth role the engine logs in as. Its policy needs update on <transit_mount>/decrypt/<transit_key> and nothing else."`
 
 	// TokenFile is the token presented at login.
 	TokenFile string `yaml:"token_file" json:"token_file" js:"required" desc:"A file holding the service account token the engine logs in with, such as a projected token with audience vault. Read once, at start."`
 
 	// TransitMount is the transit engine's path; empty is transit.
-	TransitMount string `yaml:"transit_mount,omitempty" json:"transit_mount,omitempty" js:"pattern=^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$" desc:"The transit secrets engine's mount path. Empty is transit."`
+	TransitMount string `yaml:"transit_mount,omitempty" json:"transit_mount,omitempty" js:"maxlen=255;pattern=^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$" desc:"The transit secrets engine's mount path. Empty is transit."`
 
 	// TransitKey wraps every entry.
-	TransitKey string `yaml:"transit_key" json:"transit_key" js:"required;pattern=^[A-Za-z0-9._-]+$" desc:"The transit key every keyring entry is wrapped under."`
+	TransitKey string `yaml:"transit_key" json:"transit_key" js:"required;maxlen=255;pattern=^[A-Za-z0-9._-]+$" desc:"The transit key every keyring entry is wrapped under."`
 
 	// WrappedDir holds one file per key id, its ciphertext.
 	WrappedDir string `yaml:"wrapped_dir" json:"wrapped_dir" js:"required" desc:"A directory holding one file per keyring entry, named by its key id and holding its transit ciphertext (vault:v1:...), as a mounted Kubernetes Secret lays it out."`
@@ -47,6 +47,11 @@ type SecretsVault struct {
 
 // defaultTransitMount is Vault's own default path for the transit engine.
 const defaultTransitMount = "transit"
+
+// MaxVaultNameBytes bounds the role, the transit key and each mount path:
+// far past any name a person writes, so a longer one is a template gone wrong,
+// refused here rather than sent to Vault in a request line.
+const MaxVaultNameBytes = 255
 
 // vaultPathPattern is a mount path: segments of letters, digits, '.', '_' and
 // '-'. [vaultPath] also refuses a `.` or `..` segment, so a path built from it
@@ -89,6 +94,13 @@ func (v *SecretsVault) validate(path Path) error {
 	}
 	if v.WrappedDir == "" {
 		p.add(at(path, "wrapped_dir"), ErrMissing, "required: the directory holding the wrapped entries")
+	}
+	for _, f := range []struct{ name, value string }{
+		{"auth_mount", v.AuthMount}, {"role", v.Role}, {"transit_mount", v.TransitMount}, {"transit_key", v.TransitKey},
+	} {
+		if len(f.value) > MaxVaultNameBytes {
+			p.add(at(path, f.name), ErrOutOfRange, "is %d bytes, and at most %d are allowed", len(f.value), MaxVaultNameBytes)
+		}
 	}
 	return p.err()
 }

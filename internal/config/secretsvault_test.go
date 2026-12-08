@@ -65,6 +65,12 @@ func TestAVaultKeyringIsRefusedWhereItCannotOpen(t *testing.T) {
 		{"no token file", "secrets.vault.token_file", func(s *Secrets) { s.Vault.TokenFile = "" }},
 		{"a key name with a slash", "secrets.vault.transit_key", func(s *Secrets) { s.Vault.TransitKey = "a/b" }},
 		{"no wrapped entries", "secrets.vault.wrapped_dir", func(s *Secrets) { s.Vault.WrappedDir = "" }},
+		{"a role past the bound", "secrets.vault.role", func(s *Secrets) {
+			s.Vault.Role = strings.Repeat("r", MaxVaultNameBytes+1)
+		}},
+		{"a transit key past the bound", "secrets.vault.transit_key", func(s *Secrets) {
+			s.Vault.TransitKey = strings.Repeat("k", MaxVaultNameBytes+1)
+		}},
 	} {
 		b := serving()
 		b.Secrets = Secrets{ActiveKeyID: "key-1", Vault: &SecretsVault{

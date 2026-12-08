@@ -142,6 +142,7 @@ secrets:
 ```
 
 - **At start, once.** The engine reads every file in `wrapped_dir` (its name the key id, its content the ciphertext; a mounted Kubernetes Secret has this shape), logs in at `auth/<auth_mount>/login` with `role` and the token in `token_file`, and decrypts each entry at `<transit_mount>/decrypt/<transit_key>`. It keeps the keyring in memory, drops the Vault token and never calls Vault again. A command that opens the store with the engine stopped (`crewlet config`, `crewlet secrets`, `crewlet restore`) does the same; `crewlet validate` reaches nothing.
+- **Names are bounded**: `auth_mount`, `role`, `transit_mount` and `transit_key` are at most 255 bytes each, and a mount path or key holds no `.` or `..` segment.
 - **An entry is a 256-bit data key**, as `transit/datakey/wrapped/<key>` with `bits=256` returns it: whoever creates the keyring never sees a key. `active_key_id` must name one of the entries.
 - **Fails closed.** A keyring that does not open is a node that does not start, as one without a keyring is refused: no token, a refused login, an entry Vault cannot decrypt or one that is not 32 bytes ends the start with an error naming the role, mount and entry, never a token, ciphertext or key. A supervisor's restart backoff retries.
 - **https only**, or plain http to a literal loopback address or `localhost`: Vault's answers carry the keys. The calls use a transport of their own, with no proxy from the environment, and a redirect is refused rather than followed, since it would carry the token elsewhere.
