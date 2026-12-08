@@ -1,12 +1,10 @@
 name: release check
 
-# release.yml's pipeline in SNAPSHOT mode, publishing nothing: goreleaser
-# builds the four targets, archives and checksums, the image context is built
-# as a tag's is, its binaries are held to goreleaser's, and both platforms'
-# images are built and scanned. On demand, and on every pull request touching
-# the release surface, so the pipeline never runs for the first time on the
-# tag that publishes. A workflow of its own, so release.yml runs only for a
-# tag and every job of each runs on every one of its runs.
+# release.yml's build in SNAPSHOT mode, publishing nothing: goreleaser builds
+# the four targets, archives and checksums, the built binary must report its
+# stamped version, and both platforms' images are built from dist/ and
+# scanned. On demand, and on every pull request touching the release surface,
+# so the build never runs for the first time on the tag that publishes.
 #
 # EVERY ACTION IS PINNED BY COMMIT SHA, as in release.yml: this job runs the
 # same actions, which Dependabot moves together.
@@ -14,35 +12,26 @@ name: release check
 on:
   workflow_dispatch:
   pull_request:
-    # Only when the release surface itself changes. A full build of the four
-    # targets and both images on every engine pull request would buy
-    # nothing: what breaks here is this config, the Dockerfile, the module's
-    # own toolchain, or the variable the -X flag stamps — internal/version is
-    # release surface because moving or renaming `value` is what makes the
-    # stamp apply to nothing, and running the built binary is what proves it
-    # still lands. Not release.yml: this job runs none of it, and
-    # scripts/releasetag's suite, in ci.yml, reads it.
+    # Only when the release surface itself changes. What breaks here is this
+    # config, the Dockerfile and what it reads, the module's own toolchain, or
+    # the variable the -X flag stamps: moving or renaming internal/version's
+    # `value` makes the stamp apply to nothing, and running the built binary
+    # is what proves it still lands.
     paths:
       - ".goreleaser.yaml"
       - "Dockerfile"
+      - ".dockerignore"
       - ".github/workflows/release-check.yml"
       - "go.mod"
       - "internal/version/**"
-      # The tag check, and the output check the snapshot job runs.
-      - "scripts/releasetag/**"
-      # The before hook's generator: a module it can no longer read, or a
-      # change to what it copies, fails the release rather than the pull
-      # request unless the pipeline runs here too.
+      # The before hooks' generators: a module the notices can no longer
+      # read, or a note helper that no longer builds, fails the release
+      # rather than the pull request unless the build runs here too.
       - "scripts/notices/**"
-      # The git the image builds: a pin bump or a recipe change is checked by
-      # the image's own build — every platform, the arm64 one cross-compiled —
-      # on the pull request that makes it, not first on the tag.
+      - "scripts/notehelper/**"
+      # The git the image builds, checked by the image's own build.
       - "scripts/git.sh"
       - "scripts/git-pin.env"
-      # `make image-context`, which builds every engine image's binaries: the
-      # snapshot job holds them to goreleaser's, so a build changed in only
-      # one of the two fails here, not first on a tag.
-      - "Makefile"
 
 permissions:
   contents: read
@@ -61,9 +50,8 @@ jobs:
     # four cold builds and the arm64 image under QEMU.
     timeout-minutes: 45
     steps:
-      # Full history and tags: goreleaser derives the version from the most
-      # recent tag, and a shallow clone has none — which turns every run into
-      # a v0.0.0 snapshot that proves nothing about the real version path.
+      # Full history and tags, as release.yml checks out: goreleaser reads the
+      # newest tag and the history behind it in snapshot mode too.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -123,42 +111,34 @@ jobs:
           version: "~> v2"
           args: release --snapshot --clean --skip=sign
 
-      # The images' context, built as a tag's and main's are (make
-      # image-context) and stamped with the snapshot's version.
-      - name: build the image context
-        run: |
-          set -euo pipefail
-          make image-context VERSION="v$(jq -er .version dist/metadata.json)" IMAGE_CONTEXT="${RUNNER_TEMP}/image"
-          (cd "${RUNNER_TEMP}/image" && sha256sum linux/*/crewlet) > "${RUNNER_TEMP}/image.sha256"
-
       - name: Prove the built binary reports the stamped version
-        # THIS IS THE CHECK THAT CAN SEE A DEAD STAMP, and the tag jobs'
-        # cannot: at a tagged commit an unstamped binary's build info is the
-        # tag itself. The snapshot's version (v0.2.0-SNAPSHOT-<commit>) is never
-        # what Go derives from the repository, so a stamp that applied to
-        # nothing fails here. scripts/releasetag says how it compares, and
-        # holds the image context's binaries to goreleaser's, as a tag's are.
-        run: go run ./scripts/releasetag verify -image "${RUNNER_TEMP}/image.sha256" dist
+        # THE CHECK THAT CAN SEE A DEAD STAMP: the snapshot's version,
+        # `main-` and the commit, is never what Go derives from the module, so
+        # a -X flag that applies to nothing fails here.
+        run: |
+          want="$(jq -er .version dist/metadata.json)"
+          reported="$(dist/crewlet_linux_amd64_v1/crewlet --version | awk '{print $2}')"
+          [ "${reported}" = "${want}" ] || {
+            echo "::error::the binary reports ${reported}, not ${want}"
+            exit 1
+          }
 
       # One image per platform, into the local Docker: nothing here pushes.
       - name: build the linux/amd64 image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: ${{ runner.temp }}/image
-          file: Dockerfile
+          context: .
           platforms: linux/amd64
           load: true
           tags: crewlet:snapshot-amd64
       - name: build the linux/arm64 image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: ${{ runner.temp }}/image
-          file: Dockerfile
+          context: .
           platforms: linux/arm64
           load: true
           tags: crewlet:snapshot-arm64
-      # The image scan's settings, the same in release.yml's scan job and in
-      # main-image.yml's. Read from the local Docker only.
+      # The image scan's settings, the same in release.yml and main-image.yml. Read from the local Docker only.
       - name: scan the linux/amd64 image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:

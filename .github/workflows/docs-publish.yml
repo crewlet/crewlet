@@ -92,9 +92,8 @@ jobs:
     # missing secret fails the run, on purpose.
     #
     # Only a release run that published is worth a rebuild: the release
-    # workflow runs for a `v*` tag and nothing else (scripts/releasetag's suite
-    # holds it to that), so a successful run is a published version and a
-    # failed one published none. Every other trigger of THIS workflow passes
+    # workflow runs for a `v*` tag and nothing else, so a successful run is a
+    # published version and a failed one published none. Every other trigger of THIS workflow passes
     # through.
     if: >-
       github.repository == 'crewlet/crewlet' &&

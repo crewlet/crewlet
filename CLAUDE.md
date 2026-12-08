@@ -84,7 +84,7 @@ A `v*` tag is the only compatibility boundary; a surface no tag has shipped has 
 - `dashboard/` — the dashboard's SOURCE (React 19, TypeScript, Vite). `make dashboard` builds it into `static/dashboard/`, `static/artifacts/` and `static/protocol/`, which are committed and NEVER hand-edited (`.claude/rules/dashboard.md`).
 - `examples/`: the Nimbus example company, a working two-tier config. `docs/`: product documentation (docs.crewlet.com). `skills/`: FOUNDER-facing authoring skills for an AI assistant (not `.claude/skills/`).
 - `schema/` — GENERATED JSON Schema for both config tiers (`crewlet schema <tier>`; a test regenerates and compares): change the Go models, never the files.
-- `scripts/`: the two vendor dev-loop bootstraps, the DCO gate, the release tag check, the git, Chromium and floor Node pins, and the Playwright tree's install (`.claude/rules/dependencies.md`).
+- `scripts/`: the two vendor dev-loop bootstraps, the DCO gate, the git, Chromium and floor Node pins, and the Playwright tree's install (`.claude/rules/dependencies.md`).
 
 ## Checks and Tests
 - **Before committing, ALWAYS run `make check`**, every gate CI runs on a pull request (`.claude/rules/testing.md` lists them). It needs GnuPG, `xz`, `zip`, `unzip`, `node` (with its npm), `python3`, and a prebuilt `golangci-lint` built with a Go whose language version is no older than `go.mod`'s. List unformatted files with `gofmt -l` over `go run ./internal/sourcetree/gofiles`, never `gofmt -l .`, which enters the nested checkouts under `.claude/worktrees/`. Repair with `make fmt` (`gofmt -s -w`) or `golangci-lint fmt` on that list (it also fixes import grouping), never plain `gofmt -w`, which cannot fix what the linter reports.

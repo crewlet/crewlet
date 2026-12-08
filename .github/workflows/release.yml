@@ -1,41 +1,29 @@
 name: release
 
-# Publishes a `v*` tag: the archives, checksums and GitHub Release with
-# goreleaser, and the container image. See RELEASING.md for the runbook.
+# Publishes a `v*` tag: the archives, checksums and GitHub Release, and the
+# container image. See RELEASING.md for the runbook.
 #
 # A release is one command: `git tag v0.2.0 && git push origin v0.2.0`. The
-# TAG is the version: it is stamped into internal/version at link time, and
-# nothing in the tree records one for it to disagree with. A release tag is
-# semver and the next version (scripts/releasetag), and its archives and image
-# carry SLSA build provenance.
+# TAG is the version: goreleaser stamps it into internal/version at link time,
+# and refuses a tag that is not semver.
 #
 # A TAG IS THE ONLY TRIGGER, so every job here publishes and none is skipped.
-# The same pipeline's rehearsal, publishing nothing, is release-check.yml, on
-# demand and on every pull request touching the release surface, so the
-# pipeline never runs for the first time on the tag that publishes.
-# scripts/releasetag's suite holds this file to the one trigger:
-# docs-publish.yml reads every completed run of it as a published tag, and two
-# workflows on a tag race to create one Release.
+# release-check.yml rehearses the same build on every pull request touching
+# the release surface, publishing nothing. docs-publish.yml reads every
+# completed run of this workflow as a published tag.
 #
-# THE IMAGE IS BUILT ONCE, SCANNED, AND ONLY THEN SIGNED AND TAGGED.
-# goreleaser builds the binaries, archives, checksums and the Release, and no
-# image: its dockers_v2 builds and pushes under the tags in one step, so the
-# image a tag names could only be scanned once public, or be a rebuild of the
-# one scanned. The image job builds it from `make image-context`, as
-# main-image.yml builds main's, and pushes it by digest with no tag; the scan
-# job holds each platform's digest to the image scan (RELEASING.md, "The image
-# scan"); the publish job signs that digest, publishes the archives, holds the
-# image's binaries to theirs, and only then tags and attests the digest.
-#
-# The image of main is built by main-image.yml, a workflow of its own, for the
-# same reason: a push-to-main trigger here would republish the docs site on
-# every merge.
+# ONE BUILD, AND NOTHING IS PUBLIC UNTIL THE IMAGE IS SCANNED:
+# - build: goreleaser builds the binaries, archives and checksums, signs the
+#   checksums and creates the Release as a DRAFT. The image is built from
+#   goreleaser's dist/ (Dockerfile) and pushed by digest, with no tag.
+# - scan: each platform's digest, held to the image scan (RELEASING.md, "The
+#   image scan"), with no credential that can push, sign or publish.
+# - publish: signs the digest, tags it, attests it and publishes the draft.
 #
 # EVERY ACTION IS PINNED BY COMMIT SHA, with its release in a trailing comment
-# that Dependabot keeps in step when it bumps the pin. A version tag is a ref
-# its owner can move, and these jobs run whatever it resolves to with write
-# access to the image registry, the publish job also to the Releases and an
-# OIDC identity that signs. A SHA is the one ref nobody can repoint.
+# that Dependabot keeps in step. A version tag is a ref its owner can move, and
+# these jobs run with write access to the registry and the Releases and an OIDC
+# identity that signs. A SHA is the one ref nobody can repoint.
 
 on:
   push:
@@ -50,26 +38,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # A TAG'S IMAGE, pushed by digest with no tag, so nothing names it until
-  # the scan job has passed it and the publish job has signed it. Built as
-  # main-image.yml builds main's, from the same make target and Dockerfile.
-  image:
-    name: build and push the release image by digest
+  build:
+    name: build the release
     # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
     runs-on: ubuntu-24.04
-    # main-image.yml's build and its 30-minute limit, plus the tag holds,
-    # whose catalogue export compiles the engine once more (a few minutes).
-    timeout-minutes: 40
+    # release-check.yml's snapshot does this job's work (goreleaser's four cold
+    # builds and both images, arm64 under QEMU) in 15-29 minutes.
+    timeout-minutes: 45
     permissions:
-      contents: read
-      # The image, to this repository's own GHCR namespace, untagged.
+      # The draft Release and its archives.
+      contents: write
+      # The image, pushed by digest with no tag.
       packages: write
+      # The OIDC identity cosign signs the checksums with, and the archives'
+      # provenance is signed with. There is no private key to leak.
+      id-token: write
+      attestations: write
     outputs:
       digest: ${{ steps.image.outputs.digest }}
-      binaries: ${{ steps.context.outputs.binaries }}
+      tags: ${{ steps.meta.outputs.tags }}
     steps:
-      # Full history and tags: the tag check reads every earlier tag, and the
-      # main check reads origin/main.
+      # Full history and tags: goreleaser reads the tag before this one, since
+      # GitHub writes the notes from the pull requests merged between them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -89,12 +79,8 @@ jobs:
           path: ${{ env.GOMODCACHE }}
           key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
 
-      # A TAG IS THE NEXT VERSION, ON MAIN. A mistyped or re-used number, or
-      # a tag on a commit main never merged, publishes nothing.
-      - name: Hold the tag to semver and to main
+      - name: Hold the tag to main
         run: |
-          set -euo pipefail
-          git tag --list 'v*' | go run ./scripts/releasetag check "${GITHUB_REF_NAME}"
           git merge-base --is-ancestor "${GITHUB_SHA}" origin/main || {
             echo "::error::${GITHUB_REF_NAME} is not on main: tag a commit main has merged (RELEASING.md)"
             exit 1
@@ -111,20 +97,38 @@ jobs:
             exit 1
           }
 
-      # The binaries, stamped with the tag, and the context the Dockerfile
-      # builds from. Their sums go to the publish job, which holds the
-      # archives' binaries to them (scripts/releasetag).
-      - name: build the image context
-        id: context
+      # cosign is the installer's own default, not a `cosign-release:` input:
+      # Dependabot bumps the action and never an input. .goreleaser.yaml's
+      # signing arguments are cosign 3's bundle form.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # goreleaser floats within its major, as in release-check.yml, which says
+      # why.
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # The artifact people download, and a wrong version on it is permanent.
+      - name: Prove the binary reports the tag
         run: |
-          set -euo pipefail
-          make image-context VERSION="${GITHUB_REF_NAME}" IMAGE_CONTEXT="${RUNNER_TEMP}/image"
-          {
-            echo 'binaries<<EOF'
-            (cd "${RUNNER_TEMP}/image" && sha256sum linux/*/crewlet)
-            echo 'EOF'
-          } >> "${GITHUB_OUTPUT}"
-          echo "CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${GITHUB_ENV}"
+          reported="$(dist/crewlet_linux_amd64_v1/crewlet --version | awk '{print $2}')"
+          [ "${reported}" = "${GITHUB_REF_NAME}" ] || {
+            echo "::error::the binary reports ${reported}, not ${GITHUB_REF_NAME}"
+            exit 1
+          }
+
+      # The tag itself, and `latest` unless it is a pre-release.
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/crewlet/crewlet
+          tags: type=semver,pattern=v{{version}}
+          labels: |
+            org.opencontainers.image.title=crewlet
+            org.opencontainers.image.licenses=Elastic-2.0
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -133,27 +137,35 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # By digest alone: no tag names it until the publish job has.
       - id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: ${{ runner.temp }}/image
-          file: Dockerfile
+          context: .
           platforms: linux/amd64,linux/arm64
           outputs: type=image,name=ghcr.io/crewlet/crewlet,push-by-digest=true,name-canonical=true,push=true
-          labels: |
-            org.opencontainers.image.title=crewlet
-            org.opencontainers.image.version=${{ github.ref_name }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.created=${{ env.CREATED }}
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.licenses=Elastic-2.0
+          labels: ${{ steps.meta.outputs.labels }}
 
-  # Each platform's image, pulled by the digest the image job pushed. The
-  # scanner and its database are third-party code fetched at run time, so
-  # this job holds no token that can push, sign or publish.
+      # SLSA BUILD PROVENANCE for every archive, named by checksums.txt.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt
+      - name: Verify the archives' provenance as a user would
+        # The command RELEASING.md and the installation page give.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for archive in dist/*.tar.gz; do
+            gh attestation verify "${archive}" --repo "${GITHUB_REPOSITORY}" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" --source-ref "${GITHUB_REF}"
+          done
+
+  # Each platform's image, pulled by digest. The scanner and its database are
+  # third-party code fetched at run time, so this job holds no token that can
+  # push, sign or publish.
   scan:
     name: scan the release image (${{ matrix.platform }})
-    needs: image
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -162,13 +174,13 @@ jobs:
       matrix:
         platform: [linux/amd64, linux/arm64]
     steps:
-      # The image scan's settings, the same in release-check.yml's snapshot
-      # and in main-image.yml.
+      # The image scan's settings, the same in release-check.yml and
+      # main-image.yml.
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_PLATFORM: ${{ matrix.platform }}
         with:
-          image-ref: ghcr.io/crewlet/crewlet@${{ needs.image.outputs.digest }}
+          image-ref: ghcr.io/crewlet/crewlet@${{ needs.build.outputs.digest }}
           scanners: vuln
           severity: HIGH,CRITICAL
           ignore-unfixed: true
@@ -177,150 +189,57 @@ jobs:
 
   publish:
     name: publish the release
-    # The tag held, its image pushed by digest, and both platforms scanned.
-    needs: [image, scan]
-    # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
+    needs: [build, scan]
     runs-on: ubuntu-24.04
-    # goreleaser's four cold builds are most of it (release-check.yml's
-    # snapshot, which also builds two images, took 15-29 minutes); the image
-    # job's own limit.
-    timeout-minutes: 40
+    timeout-minutes: 10
     permissions:
-      # The GitHub Release and its attached archives.
+      # Publishing the draft Release.
       contents: write
-      # Tagging the image the image job pushed.
       packages: write
-      # The ONLY credential in play beyond the run's own token: an OIDC
-      # identity cosign mints a short-lived certificate from, to sign the
-      # checksums and the image, and the provenance is signed with. There is
-      # no private key, so there is none to leak.
       id-token: write
-      # The build provenance, recorded in this repository's attestations.
       attestations: write
+    env:
+      DIGEST: ${{ needs.build.outputs.digest }}
     steps:
-      # Full history and tags. goreleaser reads the tag it was triggered by
-      # AND the one before it, because GitHub generates the release notes
-      # from the pull requests merged between them. No credential stays in
-      # .git: goreleaser takes its token from the environment and pushes
-      # nothing with git.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      # The Go caches as in release-check.yml's snapshot, for its reasons:
-      # the module cache main saved, read-only, and no build cache.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: locate the module cache
-        run: echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
-      - name: restore the module cache main saved
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.GOMODCACHE }}
-          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-
-      # imagetools, which tags the image without rebuilding it.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      # cosign is the installer's own default (cosign 3 from installer v4),
-      # not a `cosign-release:` input: Dependabot bumps the action and never
-      # an input, so the default is the cosign that moves with the pin. The
-      # signing arguments in .goreleaser.yaml are cosign 3's bundle form, and
-      # a major of cosign that changes them changes them with this pin.
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-
-      # GHCR, with the run's own token. No second account and no stored
-      # credential — which is the property Trusted Publishing gave the
-      # pipeline this replaces.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: "~> v2"
-          args: check
-
-      # Keyless, by the digest the image job pushed and the scan job passed,
-      # before any tag names it, so no tag names an unsigned image. First, so
-      # a signing failure stops the job before the Release is public.
+      # Keyless, by digest, before any tag names it.
       - name: sign the image
-        env:
-          DIGEST: ${{ needs.image.outputs.digest }}
         run: cosign sign --yes "ghcr.io/crewlet/crewlet@${DIGEST}"
 
-      # The archives, checksums, their signature and the Release.
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: "~> v2"
-          args: release --clean
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Prove the published binary reports the tag, and the image runs it
-        # This is the artifact people download, and a wrong version on it is
-        # permanent. The tag goreleaser built must be the ref that triggered
-        # this run, and the stamp that tag exactly, `v` included. It cannot
-        # see HOW the binary came to report it; release-check.yml's snapshot
-        # can. The image's binaries, built by the image job, must be these
-        # byte for byte.
-        env:
-          IMAGE_BINARIES: ${{ needs.image.outputs.binaries }}
-        run: |
-          set -euo pipefail
-          printf '%s\n' "${IMAGE_BINARIES}" > "${RUNNER_TEMP}/image.sha256"
-          go run ./scripts/releasetag verify -tag "${GITHUB_REF_NAME}" -image "${RUNNER_TEMP}/image.sha256" dist
-
-      # Only now, with the digest scanned, signed and running the archives'
-      # binaries, does a tag name it: the tag itself, and `latest` only on a
-      # stable release (a pre-release is the one tag releasetag check lets
-      # carry a `-`). `imagetools create` from one index pushes that index
-      # unchanged; the check holds that.
+      # The tags docker/metadata-action chose in the build job, onto the index
+      # scanned and signed; `imagetools create` from one index pushes it
+      # unchanged.
       - name: tag the image
         env:
-          DIGEST: ${{ needs.image.outputs.digest }}
+          TAGS: ${{ needs.build.outputs.tags }}
         run: |
           set -euo pipefail
-          tags=("${GITHUB_REF_NAME}")
-          case "${GITHUB_REF_NAME}" in *-*) ;; *) tags+=(latest) ;; esac
-          for tag in "${tags[@]}"; do
-            docker buildx imagetools create --tag "ghcr.io/crewlet/crewlet:${tag}" "ghcr.io/crewlet/crewlet@${DIGEST}"
-            tagged="$(docker buildx imagetools inspect "ghcr.io/crewlet/crewlet:${tag}" --format '{{.Manifest.Digest}}')"
-            if [ "${tagged}" != "${DIGEST}" ]; then
-              echo "::error::${tag} names ${tagged}, not the image scanned and signed, ${DIGEST}"
-              exit 1
-            fi
-          done
+          args=()
+          while IFS= read -r tag; do args+=(--tag "${tag}"); done <<<"${TAGS}"
+          docker buildx imagetools create "${args[@]}" "ghcr.io/crewlet/crewlet@${DIGEST}"
 
-      # SLSA BUILD PROVENANCE, signed with the run's OIDC identity like the
-      # cosign signatures: which workflow, commit and run built each archive
-      # and the image. The archives are named by checksums.txt, which verify
-      # just held to every archive; the image by the digest scanned, signed
-      # and tagged above.
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-checksums: dist/checksums.txt
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ghcr.io/crewlet/crewlet
-          subject-digest: ${{ needs.image.outputs.digest }}
+          subject-digest: ${{ needs.build.outputs.digest }}
           push-to-registry: true
-
-      - name: Verify the provenance as a user would
-        # The commands RELEASING.md and the installation page give, so a
-        # release whose provenance a user cannot verify fails here.
+      - name: Verify the image's provenance as a user would
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
-          for archive in dist/*.tar.gz; do
-            gh attestation verify "${archive}" --repo "${GITHUB_REPOSITORY}" \
-              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" --source-ref "${GITHUB_REF}"
-          done
           gh attestation verify "oci://ghcr.io/crewlet/crewlet:${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
             --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" --source-ref "${GITHUB_REF}"
+
+      # Only now is the Release public, its image scanned, signed and tagged.
+      # GitHub marks it Latest unless goreleaser created it as a pre-release.
+      - name: publish the Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false

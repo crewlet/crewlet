@@ -1,10 +1,11 @@
 # The Crewlet engine as a container image.
 #
-# The binary is copied in rather than built here: `make image-context` has
-# already cross-compiled it with the release's settings, and a release holds it
-# to its archives' binary byte for byte (scripts/releasetag). Building again
-# inside the image would produce a SECOND binary for linux, one nobody
-# checksummed.
+# The binary is copied in rather than built here: the build context is the
+# repository after goreleaser has run (`goreleaser build --snapshot` for main's
+# image, `goreleaser release` for a tag's, `make snapshot` locally), and the
+# image takes its binary from dist/. Building again inside the image would
+# produce a SECOND binary for linux, one the archives' checksums do not name.
+# .dockerignore admits only what the COPY lines below read.
 #
 # # Why a userland, and not distroless
 #
@@ -98,11 +99,11 @@ RUN GIT_PIN_TARGET_ARCH="$TARGETARCH" GIT_PIN_PREFIX=/usr/local DESTDIR=/out /sr
 # pod needs no egress for it. The target's own binary fetches and verifies both
 # (`crewlet speech prepare`, pinned in internal/speech): a context holds no other.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS speech
-ARG TARGETPLATFORM
+ARG TARGETARCH
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-COPY ${TARGETPLATFORM}/crewlet /usr/local/bin/crewlet
+COPY dist/crewlet_linux_${TARGETARCH}_*/crewlet /usr/local/bin/crewlet
 RUN crewlet speech prepare -dir /out/usr/local/share/crewlet/speech
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
@@ -179,14 +180,12 @@ RUN --mount=type=bind,source=scripts/git-pin.env,target=/tmp/git-pin.env \
 # `USER` comes after the last RUN, which runs as root.
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin crewlet
 
-# `make image-context` stages each platform's binary under its own
-# TARGETPLATFORM directory in the build context, beside the notices and the git
-# pin and recipe the git stage reads, so ONE Dockerfile serves every
-# architecture and no stage here compiles the engine: the one stage that
-# cross-compiles anything is git's, above. A path changed here is changed
-# there.
-ARG TARGETPLATFORM
-COPY ${TARGETPLATFORM}/crewlet /usr/local/bin/crewlet
+# goreleaser's binary for this platform: dist/<build id>_<os>_<arch>_<level>,
+# the level (amd64's v1, arm64's v8.0) matched by the glob. ONE Dockerfile
+# serves every architecture, and the one stage that compiles anything is
+# git's, above.
+ARG TARGETARCH
+COPY dist/crewlet_linux_${TARGETARCH}_*/crewlet /usr/local/bin/crewlet
 # Beside the binary, where internal/speech looks before downloading anything.
 COPY --from=speech /out/usr/local/share/crewlet/ /usr/local/share/crewlet/
 # The note helper a box runs, both arches whatever this image's: a box's arch
@@ -196,8 +195,8 @@ COPY build/notehelper/notehelper-linux-amd64 build/notehelper/notehelper-linux-a
 
 # The license, its notice and the third-party notices, where Debian keeps a
 # package's: the image redistributes the binary and everything it links, so it
-# owes the same notices the release archives carry. `make image-context`
-# stages these four files from the checkout.
+# owes the same notices the release archives carry: goreleaser's before hooks
+# write build/, as they do for the archives.
 COPY LICENSE NOTICE build/notices/THIRD_PARTY_NOTICES.txt /usr/share/doc/crewlet/
 COPY static/dashboard/THIRD_PARTY_NOTICES.txt /usr/share/doc/crewlet/dashboard/
 
