@@ -1,6 +1,7 @@
 package iamdomain_test
 
 import (
+	"database/sql"
 	"slices"
 	"testing"
 	"time"
@@ -105,5 +106,54 @@ func TestTheSessionsALogoutEndsAreReadAtTheLogsEnd(t *testing.T) {
 	rig.drain()
 	if got := ask("", "issuer-session-a"); len(got) != 0 {
 		t.Errorf("a closed session is still listed: %v", got)
+	}
+}
+
+// A PERSON'S SESSIONS FROM BEFORE A REANCHOR ARE STILL THEIRS TO END: the
+// reanchor restarts the log's sequence, so a start's sequence may exceed the
+// new log's end though it came first. Compared as whole positions, every one
+// is listed. Mutation: compare sequences alone and the person's sessions from
+// before the reanchor escape every logout of their subject.
+func TestALogoutEndsSessionsFromBeforeAReanchor(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	var lineages []string
+	for range 2 {
+		lineage := uuid.Must(uuid.NewV7()).String()
+		if err := rig.draining(func() error {
+			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
+				Lineage: lineage, Person: person,
+				AbsoluteExpiresAt: time.Now().UTC().Add(time.Hour),
+				OpID:              "session:" + lineage,
+			})
+			return err
+		}); err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		rig.drain()
+		lineages = append(lineages, lineage)
+	}
+	// THE REANCHOR, as these rows see it: the next generation, its log one
+	// record long.
+	if err := rig.db.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE statelog_cursor
+			SET generation = generation + 1, seq = 1 WHERE stream = ?`, iamdomain.Domain{}.Stream().Name)
+		return err
+	}); err != nil {
+		t.Fatalf("reanchor the cursor: %v", err)
+	}
+	listed, vouched, err := rig.reader(t).SessionsToSignOut(t.Context(), person, "", time.Now().UTC(), 1)
+	if err != nil || !vouched {
+		t.Fatalf("read after the reanchor: vouched %v, %v", vouched, err)
+	}
+	var got []string
+	for _, s := range listed {
+		got = append(got, s.Lineage)
+	}
+	slices.Sort(got)
+	slices.Sort(lineages)
+	if !slices.Equal(got, lineages) {
+		t.Errorf("after the reanchor listed %v, want the person's sessions from before it, %v", got, lineages)
 	}
 }
