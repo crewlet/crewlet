@@ -919,6 +919,9 @@ var contract = []Entry{
 
 	// links.ts
 	{"PAGE_ADDRESS_PREFIX", ReadScalar, "internal/doclet.TestTheDashboardAddressesAPageTheWayTheBacklinksReadIt"},
+	{"ARTIFACT_LINK_PREFIX", ReadScalar, "internal/api/artifactsapi.TestTheDashboardReadsAnArtifactsLinkAsTheEngineSpellsIt"},
+	{"ARTIFACT_LABEL_LENGTH", ReadScalar, "internal/api/artifactsapi.TestTheDashboardReadsAnArtifactsLinkAsTheEngineSpellsIt"},
+	{"ARTIFACT_LABEL_ALPHABET", ReadScalar, "internal/api/artifactsapi.TestTheDashboardReadsAnArtifactsLinkAsTheEngineSpellsIt"},
 
 	// pages.ts
 	{"PageReadsAnswer", ReadInterface, "internal/api/queries.TestThePageScreenReadsWhatTheseAnswersSend"},

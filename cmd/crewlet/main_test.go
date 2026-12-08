@@ -584,8 +584,7 @@ func TestANodeServesItsOwnHealth(t *testing.T) {
 	// inbound webhook arrives through it), so an engine that ran without it
 	// would hold seats and hear nothing.
 	e := testEngine(t)
-	boot := bootstrapFor(t, 0)
-	boot.API.Port = reservePort(t)
+	boot := bootstrapFor(t, reservePort(t))
 
 	surface, err := serveNode(t, boot, e)
 	if err != nil {
@@ -661,8 +660,7 @@ func TestAMergedNodeSeedsItsDashboardFromItsStore(t *testing.T) {
 		t.Fatalf("append: %v", err)
 	}
 
-	boot := bootstrapFor(t, 0)
-	boot.API.Port = reservePort(t)
+	boot := bootstrapFor(t, reservePort(t))
 	surface, err := serveNode(t, boot, e)
 	if err != nil {
 		t.Fatalf("serveAPI: %v", err)
@@ -703,8 +701,7 @@ func TestANodeNamedByTheEnvironmentAnswersAsItself(t *testing.T) {
 	// so a red run prints it rather than discarding it.
 	keepProcessLog(t)
 	e := testEngine(t)
-	boot := bootstrapFor(t, 0)
-	boot.API.Port = reservePort(t)
+	boot := bootstrapFor(t, reservePort(t))
 	// THE PERMISSION A BACKUP TAKES. The token carried none and took a
 	// backup all the same, because the route asked only whether somebody
 	// resolved; it takes `admin` now.

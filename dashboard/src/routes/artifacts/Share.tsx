@@ -46,7 +46,6 @@ import {
   roleIncludes,
 } from "~/lib/artifacts/words.ts";
 import { plural } from "~/lib/format.ts";
-import { artifactAddress } from "./parts.tsx";
 
 /** How many matches the picker lists: a screenful, never the company. */
 const PICK_LIMIT = 12;
@@ -212,7 +211,7 @@ function ShareSurface({
       companyAccess={companyAccess}
       {...(company.pending ? { companyPending: true } : {})}
       {...(company.refusal ? { companyRefusal: company.refusal } : {})}
-      link={artifactAddress(detail.id)}
+      link={detail.link}
       {...(readOnly ? { readOnly } : {})}
       note={detail.elevated ? "You can manage this because you are an administrator." : undefined}
       labels={{ roles: ROLE_WORDS }}
