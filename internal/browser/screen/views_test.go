@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"math"
 	"strconv"
 	"strings"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/control"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -450,43 +453,30 @@ func TestAReplyCarriesOnlyWhatItsAskerLacks(t *testing.T) {
 	})
 }
 
-// fullState is a state of boot at every bound ParseState holds one to,
-// MaxStateBytes to the byte, in the words encoding/json writes widest:
-// MaxTabs tabs and MaxDialogs dialogs, each id at its widest, each dialog a
-// beforeunload, a file chooser, the widest rev, the browser crashed out, and
-// every flag left out, so false and taking none of its bytes; its words `<`,
-// six bytes encoded, each title, message and default at its bound, and the
-// addresses sharing the room left, the first taking what does not share
-// evenly.
+// fullState is the state of boot whose view encoding/json writes widest,
+// MaxStateBytes to the byte. Its words are `<`, six bytes encoded, so a byte
+// of anything else is worth less: MaxTabs tabs under the shortest ids
+// ParseState takes, rev 1 and the browser running; every word in the
+// addresses, which hold the room between them, the first taking what does not
+// share evenly; and no title, dialog or file chooser, nor any flag set, whose
+// bytes the words would write wider.
 func fullState(t *testing.T, boot string) []byte {
 	t.Helper()
-	tab := func(i int) string { return "t" + strconv.Itoa(999999999-i) }
-	lt := func(n int) string { return strings.Repeat("<", n) }
 	build := func(url, rest int) []byte {
 		var raw bytes.Buffer
-		raw.WriteString(`{"v":1,"boot":"` + boot + `","rev":` + strconv.FormatInt(math.MaxInt64, 10) +
-			`,"running":"` + string(browser.RunStateCrashedOut) + `","tabs":[`)
+		raw.WriteString(`{"v":1,"boot":"` + boot + `","rev":1,"running":"` + string(browser.RunStateRunning) +
+			`","tabs":[`)
 		for i := range browser.MaxTabs {
 			if i > 0 {
 				raw.WriteByte(',')
 			}
-			address := lt(url)
+			address := strings.Repeat("<", url)
 			if i == 0 {
-				address = lt(url + rest)
+				address = strings.Repeat("<", url+rest)
 			}
-			raw.WriteString(`{"id":"` + tab(i) + `","title":"` + lt(browser.MaxTitleChars) + `","url":"` +
-				address + `"}`)
+			raw.WriteString(`{"id":"t` + strconv.Itoa(i) + `","url":"` + address + `"}`)
 		}
-		raw.WriteString(`],"dialogs":[`)
-		for i := range browser.MaxDialogs {
-			if i > 0 {
-				raw.WriteByte(',')
-			}
-			raw.WriteString(`{"id":"d` + strconv.Itoa(999999999-i) + `","tab":"` + tab(i) + `","type":"` +
-				string(browser.DialogBeforeUnload) + `","message":"` + lt(browser.MaxDialogMessageChars) +
-				`","default":"` + lt(browser.MaxTitleChars) + `"}`)
-		}
-		raw.WriteString(`],"file_chooser":{"tab":"` + tab(0) + `"}}`)
+		raw.WriteString(`]}`)
 		return raw.Bytes()
 	}
 	room := browser.MaxStateBytes - len(build(0, 0))
@@ -498,15 +488,25 @@ func fullState(t *testing.T, boot string) []byte {
 	return raw
 }
 
-// fullFrame is a frame of boot at MaxFrameBytes: an 8 by 8 JPEG whose header
-// image/jpeg reads, padded to the bound before its end of image.
-func fullFrame(boot string, seq int64) (string, []byte) {
-	small := shot()
-	body := append(append(bytes.Clone(small[:len(small)-2]), make([]byte, browser.MaxFrameBytes-len(small))...),
-		0xff, 0xd9)
-	meta, err := json.Marshal(browser.FrameMeta{V: 1, Boot: boot, Seq: seq, Tab: "t1",
-		Capture: browser.CaptureScreencast, AtMS: 1, Width: 8, Height: 8, DeviceWidth: 8, DeviceHeight: 8,
-		PageScale: 1, Bytes: len(body)})
+// fullFrame is a frame of boot at MaxFrameBytes, its metadata at its widest:
+// a MaxFrameWidth by MaxFrameHeight JPEG whose header image/jpeg reads,
+// padded to the bound before its end of image; seq and at_ms the widest
+// int64, the widest tab id, the device and its offset at MaxDeviceSize, and
+// the scale just past MinPageScale, 0.10000000000000002, the 17 significant
+// digits a float64's shortest decimal runs to at most, behind `0.`.
+func fullFrame(boot string) (string, []byte) {
+	var small bytes.Buffer
+	if err := jpeg.Encode(&small, image.NewGray(image.Rect(0, 0, browser.MaxFrameWidth, browser.MaxFrameHeight)),
+		nil); err != nil {
+		panic(err)
+	}
+	head := small.Bytes()[:small.Len()-2]
+	body := append(append(bytes.Clone(head), make([]byte, browser.MaxFrameBytes-len(head)-2)...), 0xff, 0xd9)
+	meta, err := json.Marshal(browser.FrameMeta{V: 1, Boot: boot, Seq: math.MaxInt64, Tab: "t999999999",
+		Capture: browser.CaptureScreencast, AtMS: math.MaxInt64, Width: browser.MaxFrameWidth,
+		Height: browser.MaxFrameHeight, DeviceWidth: browser.MaxDeviceSize, DeviceHeight: browser.MaxDeviceSize,
+		OffsetTop: browser.MaxDeviceSize, PageScale: math.Nextafter(browser.MinPageScale, browser.MaxPageScale),
+		Bytes: len(body)})
 	if err != nil {
 		panic(err)
 	}
@@ -516,12 +516,10 @@ func fullFrame(boot string, seq int64) (string, []byte) {
 // A VIEW ANSWER HOLDS ITS WEIGHT OF THE NODE'S BUDGET until its reply is
 // written: a reply carrying a frame the frame's weight, a watch's carrying a
 // view alone the view's, a read's none; each weight at least four times the
-// sealed bytes of the largest reply of its shape (fullState, sixty-four
-// watchers at the longest name of `<` and the most the hub counts past them,
-// a person taking control under the widest seat handle, a check-in, a relay
-// gone silent, every instant to the nanosecond, a frame at its bound). A
-// watch whose weight the budget does not free within its share of the
-// asker's wait is answered busy, its lease renewed.
+// sealed bytes of the largest reply of its shape, every field at its widest
+// (fullState, fullFrame, and the case's own). A watch whose weight the budget
+// does not free within its share of the asker's wait is answered busy, its
+// lease renewed.
 //
 // Mutations, each red: acquire nothing, and no reply holds any of the budget;
 // weigh a view reply at 1.5 MiB, four times its largest reply no longer.
@@ -531,19 +529,49 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 		// The bubble's clock starts on a whole second: a nanosecond short of
 		// the next, every instant the hub stamps is written at its widest.
 		time.Sleep(time.Second - time.Nanosecond)
-		holder := strings.Repeat("h", iam.MaxLogin)
+		holder, nodeID, key := strings.Repeat("h", iam.MaxLogin), strings.Repeat("n", 64), strings.Repeat("k", 64)
 		if !iam.ValidSeatHandle(holder) || iam.ValidSeatHandle(holder+"h") {
 			t.Fatalf("%q is not the widest seat handle", holder)
 		}
+		if !config.ValidNodeID(nodeID) || config.ValidNodeID(nodeID+"n") {
+			t.Fatalf("%q is not the widest node id", nodeID)
+		}
+		// The server answers as its node's widest incarnation, under the
+		// widest key id a keyring takes, each written into every reply.
+		wires, err := NewWires(recordseal.OneKey(key, "the weight case's fleet key material"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewWires(recordseal.OneKey(key+"k", "the weight case's fleet key material")); err == nil {
+			t.Fatalf("%q is not the widest key id", key)
+		}
+		owner := config.NewIncarnation(nodeID)
 		meter := &answerMeter{}
 		budget := queue.NewAnswerBudget(meter)
+		// A person takes control under the widest seat handle and epoch.
 		h := newHubWith(t, &fakeControl{view: &control.View{Phase: control.PhaseTaking, Epoch: math.MaxInt64,
 			Owner: uuid.New(), Holder: holder, Since: time.Now().UTC()}})
-		s := newViewServer(t, &openingsOf{verdict: httprelay.Serve, hub: h}, budget)
+		// The hub has published 10^18 times, the fewest whose count, which
+		// only its int64 bounds, runs to that type's nineteen digits.
+		h.mu.Lock()
+		h.n = 1e18
+		h.mu.Unlock()
+		s, err := buildViewServer(ViewServerOptions{Node: nodeID, Owner: owner, Broker: noServer{}, Wires: wires,
+			Openings: &openingsOf{verdict: httprelay.Serve, hub: h}, Answers: budget})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// ask is a request of mode, naming the server's incarnation.
+		ask := func(mode viewMode) viewRequest {
+			req := viewRequestOf(mode)
+			req.Holder = owner
+			return req
+		}
 		boot := bootOf(9)
 		if err := h.State(t.Context(), readOf(fullState(t, boot))); err != nil {
 			t.Fatal(err)
 		}
+		// The box checks in unconnected, false being the longer word.
 		if err := h.Checkin(t.Context(), readOf(checkinOf(job, false, 0))); err != nil {
 			t.Fatal(err)
 		}
@@ -558,12 +586,13 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 			}
 		}
 		nodes[0] = viewAsker
-		// held answers req under a reply's context, as a backend runs it,
-		// and reports the reply, its sealed bytes and what it held of the
-		// budget until it was written.
-		held := func(req viewRequest) (viewReply, int, int64) {
+		// answered answers req under a reply's context, as a backend runs it,
+		// sealed and opened under the server's wires, and reports the reply,
+		// its sealed bytes and what it held of the budget until it was
+		// written.
+		answered := func(req viewRequest) (viewReply, int, int64) {
 			t.Helper()
-			sealed, err := suiteWires().views.SealRequest(req)
+			sealed, err := wires.views.SealRequest(req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -574,16 +603,22 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 			if err != nil {
 				t.Fatalf("answered with nothing: %v", err)
 			}
-			rep, why, err := suiteWires().views.OpenReply(raw, req.ID)
+			rep, why, err := wires.views.OpenReply(raw, req.ID)
 			if err != nil || why != "" {
 				t.Fatalf("the reply did not open: %v %s", err, why)
 			}
+			return rep, len(raw), holding
+		}
+		// held is answered, its reply holding none of the budget once written.
+		held := func(req viewRequest) (viewReply, int, int64) {
+			t.Helper()
+			rep, sealed, holding := answered(req)
 			if after := meter.holding(); after != 0 {
 				t.Errorf("a reply written still holds %d bytes of the budget", after)
 			}
-			return rep, len(raw), holding
+			return rep, sealed, holding
 		}
-		read := viewRequestOf(modeRead)
+		read := ask(modeRead)
 		if rep, _, holding := held(read); rep.View == nil || holding != 0 {
 			t.Errorf("a read's reply held %d bytes of the budget, want none", holding)
 		}
@@ -601,7 +636,7 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 					}
 				}
 			}
-			req := viewRequestOf(modeWatch)
+			req := ask(modeWatch)
 			req.Watchers, req.More = crowds[0], maxMore
 			return req
 		}
@@ -610,7 +645,7 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 			t.Errorf("a watch's reply with its view alone held %d bytes, want %d", viewHeld, viewReplyWeight)
 		}
 		synctest.Wait()
-		meta, body := fullFrame(boot, 1)
+		meta, body := fullFrame(boot)
 		if err := h.Frame(t.Context(), meta, readOf(body)); err != nil {
 			t.Fatal(err)
 		}
@@ -638,6 +673,9 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 					"want %s, both, %d and %d", c.shape, v.Outcome, v.Control != nil, v.Checkin != nil,
 					len(v.Watchers), v.WatchersMore, OutcomeHelperSilent, MaxViewWatchers, MaxWatchersMore)
 			}
+			if c.rep.N < 1e18 {
+				t.Errorf("the reply carrying %s counts %d publications, short of nineteen digits", c.shape, c.rep.N)
+			}
 			if c.weight < 4*int64(c.bytes) {
 				t.Errorf("a reply carrying %s weighs %d bytes, under four times its %d sealed", c.shape, c.weight,
 					c.bytes)
@@ -655,10 +693,9 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 			}
 		}
 		before := levelOf(t, h)
-		busy := viewRequestOf(modeWatch)
-		if rep, ok := askView(t, s, suiteWires().views, busy); !ok || rep.Answer != answerBusy || rep.View != nil {
-			t.Errorf("a watch past a full budget was answered %v %s with view %v, want busy and nothing",
-				ok, rep.Answer, rep.View != nil)
+		if rep, _, _ := answered(ask(modeWatch)); rep.Answer != answerBusy || rep.View != nil {
+			t.Errorf("a watch past a full budget was answered %s with view %v, want busy and nothing", rep.Answer,
+				rep.View != nil)
 		}
 		if got := levelOf(t, h); got == before {
 			t.Error("a watch answered busy took no lease")
