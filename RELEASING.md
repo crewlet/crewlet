@@ -246,30 +246,7 @@ the pipeline never first runs on the tag that publishes. Beyond `make
 snapshot`, it holds the image context's binaries to goreleaser's (`releasetag
 verify -image`) and both platforms' images to [the image scan](#the-image-scan).
 
-**The tag path has a dry run of its own**, the `tag dry run` job, on the same
-triggers. It tags what `releasetag next minor` prints inside the runner (never
-pushed), holds that tag to `releasetag check`, and runs goreleaser as a
-release, not a snapshot, with `--skip=publish,sign` and stand-in notes
-(GitHub's generated notes need a token that can write releases). Then
-`releasetag verify` checks that goreleaser built that tag, that the binary
-reports it, that `checksums.txt` lists every archive, which is what the
-signature covers and what the provenance names, and that the binaries
-`make image-context` stamps with the tag, as a tag's image job does, are
-goreleaser's byte for byte. It builds no image; the snapshot job builds and
-scans those. To run it locally:
-
-```bash
-tag="$(git tag --list 'v*' | go run ./scripts/releasetag next minor)"
-git tag "$tag"                       # never push it
-make image-context VERSION="$tag" IMAGE_CONTEXT=/tmp/image
-(cd /tmp/image && sha256sum linux/*/crewlet) > /tmp/image.sha256
-echo "dry run" > /tmp/notes.md
-goreleaser release --clean --skip=publish,sign --release-notes /tmp/notes.md
-go run ./scripts/releasetag verify -tag "$tag" -image /tmp/image.sha256 dist   # runs the linux/amd64 binary
-git tag -d "$tag"
-```
-
-Neither release job saves a cache. Both restore, read-only, the module cache
+No release job saves a cache. Each restores, read-only, the module cache
 `ci.yml`'s `build + vet` job saves on `main`, and no build cache: goreleaser
 builds with `-trimpath` and its own `-ldflags`, which share no build action with
 any `ci.yml` job. A release compiles its four targets cold (a few minutes, once
@@ -401,9 +378,6 @@ release pipeline does when it runs:
   version, or one whose major the module path does not carry, and a tag on a
   commit `main` has not merged is refused before anything is built. The rule
   has its own suite in `scripts/releasetag`, which `make test` runs.
-- **The tag dry run builds the tag path** on the same pull requests as the
-  snapshot job, so a change that breaks a tagged build, the tag check, the
-  output check or the image binaries' comparison fails there, not at tag time.
 - **The publish job verifies the provenance it wrote**, with the
   `gh attestation verify` commands [Verifying a download](#verifying-a-download)
   gives, for every archive and the image.
@@ -439,8 +413,8 @@ release pipeline does when it runs:
 - **A release's image runs the binaries its archives carry.** goreleaser
   builds no image, so the image job's binaries come from `make image-context`,
   and `releasetag verify -image` holds them to goreleaser's byte for byte: in
-  the publish job before any tag names the image, and in the snapshot job and
-  the tag dry run on every pull request touching the release surface. A flag,
+  the publish job before any tag names the image, and in the snapshot job on
+  every pull request touching the release surface. A flag,
   stamp or platform changed in only one of `.goreleaser.yaml` and the Makefile
   fails there.
 - **An image tag moves only after every check of that image.**
@@ -491,8 +465,7 @@ doing the thing, or does more), so read the file when you touch it:
 - **`changelog.use: github-native`.** Any other mode builds the body from commit
   subjects, not pull request titles, leaving `.github/release.yml` dead.
 - **`release.header` and `release.footer` render only when the Release is
-  created.** No run before the tag reaches that step (the tag dry run skips
-  publishing), and on the tag it runs after the image is signed and before any
+  created.** No run before the tag reaches that step, and on the tag it runs after the image is signed and before any
   tag names it, so a template error fails the run with nothing public: delete
   the tag, fix the template and re-tag. Keep a template to an `if` on `.Tag`.
 - **Exactly one workflow carries `push: tags: ["v*"]`.** Two race to create one

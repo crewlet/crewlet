@@ -253,8 +253,9 @@ func TestABlockModuleDirectiveIsHeldLikeALine(t *testing.T) {
 	}
 }
 
-// The tag dry run tags what next prints, so on the change that moves go.mod to
-// the next major, next must print that major's first release.
+// A release is tagged with what next prints (RELEASING.md), so on the change
+// that moves go.mod to the next major, next must print that major's first
+// release.
 func TestNextFollowsTheModulePathToItsMajor(t *testing.T) {
 	existing := []string{"v1.0.0", "v1.1.0"}
 	for _, bump := range []string{"minor", "patch"} {
