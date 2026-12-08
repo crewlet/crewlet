@@ -1320,11 +1320,11 @@ func measureTo(out, log io.Writer, plan, dir string) error {
 		return err
 	}
 	var b bytes.Buffer
-	if err := writeMeasurement(&b, next); err != nil {
+	if err = writeMeasurement(&b, next); err != nil {
 		return err
 	}
 	// The reader is the contract: never hand on a file it refuses.
-	if _, err := readWeights(bytes.NewReader(b.Bytes()), "the measurement"); err != nil {
+	if _, err = readWeights(bytes.NewReader(b.Bytes()), "the measurement"); err != nil {
 		return err
 	}
 	fmt.Fprintf(log, "partition measure: %d packages sampled, %d carried as the plan had them; runs timed whole: %s\n",
