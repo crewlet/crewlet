@@ -28,7 +28,7 @@ type NoticeClaims interface {
 
 // noticeSubject is the throttle's subject for an issuer's notice: it names
 // nobody, so the curve is the source's alone, climbed only by a notice that
-// fails to verify ([Service.admitNotice]).
+// is refused, never by one verified or still in flight ([Service.admitNotice]).
 const noticeSubject = "issuer-notice"
 
 // The error codes a push answers a refused Security Event Token with (RFC
@@ -69,7 +69,7 @@ func (s *Service) IssuerEvent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.revokeForIssuer(w, r, disable.Subject, key) {
+	if !s.revokeForIssuer(w, r, disable, key) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -183,8 +183,13 @@ func (s *Service) signOutForIssuer(w http.ResponseWriter, r *http.Request, logou
 
 // admitNotice takes the source's curve and reads the notice, answering a
 // refusal itself.
+//
+// ON REFUSALS ALONE ([credential.Throttle.AdmitRefusals]): the issuer sends
+// notices in bursts from one address, and one in flight counted as a failure
+// held or refused the rest of a burst it had sent in good faith. Checking a
+// notice costs a signature, so a forger is slowed by its own refusals.
 func (s *Service) admitNotice(w http.ResponseWriter, r *http.Request) (string, *credential.Ticket, bool) {
-	ticket, err := s.throttle.Admit(r.Context(),
+	ticket, err := s.throttle.AdmitRefusals(r.Context(),
 		credential.Attempt{Source: s.sourceOf(r), Subject: noticeSubject})
 	switch {
 	case errors.Is(err, credential.ErrThrottled):
@@ -249,12 +254,20 @@ func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, id string,
 	return key, true
 }
 
-// revokeForIssuer moves the epoch of the person who holds subject, if anybody
-// does, answering a failure itself and releasing the claim so the issuer's
-// next delivery is taken. The node writes it: the engine decides to end what
-// the person holds, on the issuer's word that it disabled them.
-func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, subject, key string) bool {
-	blind, err := s.issuerBlind(r.Context(), oidc.Identity{Issuer: s.issuer.Issuer(), Subject: subject})
+// revokeForIssuer moves the epoch of the person who holds the disabled
+// subject, if anybody does, answering a failure itself and releasing the claim
+// so the issuer's next delivery is taken. The node writes it: the engine
+// decides to end what the person holds, on the issuer's word that it disabled
+// them.
+//
+// ONCE PER NOTICE, under an operation derived from it ([noticeOp]): a
+// delivery of it after its claim lapsed collapses onto the first's record in
+// the identity log's ledger, so it never ends what the person opened since.
+func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disable oidc.Disable,
+	key string) bool {
+
+	blind, err := s.issuerBlind(r.Context(), oidc.Identity{Issuer: s.issuer.Issuer(),
+		Subject: disable.Subject})
 	if err != nil {
 		s.releaseNotice(r.Context(), key)
 		abandoned(w, r, err)
@@ -270,7 +283,7 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, subjec
 		log.InfoContext(r.Context(), "api_issuer_disable_nobody")
 		return true
 	}
-	opID := statelog.NewOpID(s.now(), "issuer-disable")
+	opID := s.noticeOp(disable.IssuedAt, "issuer-disable", disable.ID)
 	result, err := s.writer.Revoke(r.Context(), held.ID, opID, "the issuer disabled their account")
 	switch {
 	case removed(err):
@@ -288,6 +301,13 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, subjec
 	s.audit.Emit(r.Context(), types.IAMSessionEnded{Person: held.ID, Reason: types.EndIssuerDisabled})
 	log.InfoContext(r.Context(), "api_issuer_disabled", "person", held.ID)
 	return true
+}
+
+// noticeOp is the operation a notice's effect is written under, the same on
+// every delivery of it: named by verb, at the notice's `iat` less [oidc.Skew]
+// (an `iat` may run that far ahead of this node), over the issuer and `jti`.
+func (s *Service) noticeOp(issuedAt time.Time, verb, id string) string {
+	return statelog.DeriveOpID(issuedAt.Add(-oidc.Skew), verb, s.issuer.Issuer(), id)
 }
 
 // releaseNotice drops a notice's claim once taking it failed, so the issuer's
