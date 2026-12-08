@@ -91,3 +91,45 @@ func TestAnOpenCodeCountPluginThatCannotWriteEndsTheServer(t *testing.T) {
 		t.Errorf("the plugin left no mark beside its counter for the run's script (%v): %q", err, mark)
 	}
 }
+
+// AN OPENCODE SERVER'S INSTANCES KEEP ONE COUNT: a server running several
+// instances sets the plugin up once for each, maybe from the module evaluated
+// again, and each subscription hears its own location's events. Every
+// answered request is counted once in the one counter: one instance's count
+// never overwrites another's, and a second delivery of one event, as two
+// instances of one location both hear it, is dropped by its id. An event
+// without an id is counted by each subscription that hears it: an overcount,
+// which can only end a capped run early.
+//
+// Mutation: keep a count per instance, or drop no copy by its id, and a
+// check goes red.
+func TestAnOpenCodeServersInstancesKeepOneCount(t *testing.T) {
+	t.Parallel()
+	counter := func(n int) string { return fmt.Sprintf(`{"started":true,"requests":%d,"undecided":0}`+"\n", n) }
+	usage := func(id string) string {
+		if id == "" {
+			return `{"type":"session.usage.updated","data":{"sessionID":"ses_a"}}`
+		}
+		return `{"id":"` + id + `","type":"session.usage.updated","data":{"sessionID":"ses_a"}}`
+	}
+	list := func(events ...string) string { return "[" + strings.Join(events, ",") + "]" }
+	options := func() string {
+		raw, _ := json.Marshal(map[string]string{"file": filepath.Join(t.TempDir(), "count.json")})
+		return string(raw)
+	}
+	for _, c := range []struct {
+		name, instances string
+		want            int
+	}{
+		{"two locations, each its own requests",
+			"[" + list(usage("evt_a1"), usage("evt_a2")) + "," + list(usage("evt_b1"), usage("evt_b2"), usage("evt_b3")) + "]", 5},
+		{"one location heard by two instances",
+			"[" + list(usage("evt_1"), usage("evt_2"), usage("evt_3")) + "," + list(usage("evt_1"), usage("evt_2"), usage("evt_3")) + "]", 3},
+		{"events without an id, heard twice",
+			"[" + list(usage(""), usage("")) + "," + list(usage(""), usage("")) + "]", 4},
+	} {
+		if got := probeCount(t, options(), c.instances); got != counter(c.want) {
+			t.Errorf("%s: the counter holds %q, want %d", c.name, got, c.want)
+		}
+	}
+}
