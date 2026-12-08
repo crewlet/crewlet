@@ -184,8 +184,12 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		}
 		return nil
 	})
+	material, err := boot.Secrets.TokenMaterial()
+	if err != nil {
+		return nil, nil, fmt.Errorf("api: the session signer: %w", err)
+	}
 	signer, err := session.New(session.Options{
-		Material: boot.Secrets.TokenMaterial(),
+		Material: material,
 		Limits:   sessionLimits(policy),
 	})
 	if err != nil {

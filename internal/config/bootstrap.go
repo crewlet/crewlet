@@ -2180,9 +2180,12 @@ func (s *Secrets) Enabled() bool { return len(s.Keys) > 0 }
 // material is ALREADY RESOLVED: Tier A expands its document before decoding, so
 // two nodes spelling one key differently (`${K}`, the literal) derive the same
 // signing key.
-func (s *Secrets) TokenMaterial() runtoken.Material {
+func (s *Secrets) TokenMaterial() (runtoken.Material, error) {
 	if s == nil {
-		return runtoken.Material{}
+		return runtoken.Material{}, nil
+	}
+	if s.Vault != nil {
+		return runtoken.Material{}, errNotUnwrapped()
 	}
 	out := runtoken.Material{
 		ActiveID: s.ActiveKeyID,
@@ -2191,7 +2194,7 @@ func (s *Secrets) TokenMaterial() runtoken.Material {
 	for _, key := range s.Keys {
 		out.Keys = append(out.Keys, runtoken.KeyMaterial{ID: key.ID, Material: key.Material})
 	}
-	return out
+	return out, nil
 }
 
 // Cipher builds the sealing cipher this Tier A configures.
@@ -2213,9 +2216,7 @@ func (s *Secrets) Cipher() (secrets.Cipher, error) {
 // never disagree about which key is active.
 func (s *Secrets) Keyring() (secrets.Keyring, error) {
 	if s.Vault != nil {
-		// Fails closed where a command reached for the keyring first.
-		return secrets.Keyring{}, fault(field("secrets.vault"), ErrMissing,
-			"the keyring is wrapped in Vault and was not unwrapped before use")
+		return secrets.Keyring{}, errNotUnwrapped()
 	}
 	if !s.Enabled() {
 		return secrets.Keyring{}, fault(field("secrets.keys"), ErrMissing,
@@ -2237,6 +2238,13 @@ func (s *Secrets) Keyring() (secrets.Keyring, error) {
 		ring.Keys[key.ID] = material
 	}
 	return ring, nil
+}
+
+// errNotUnwrapped is every reader's refusal of a keyring still wrapped in Vault:
+// a caller that skipped [Secrets.OpenFromVault] fails closed rather than run on none.
+func errNotUnwrapped() error {
+	return fault(field("secrets.vault"), ErrMissing,
+		"the keyring is wrapped in Vault and was not unwrapped before use")
 }
 
 // keyMaterialProblem is the ONE sentence unusable key material is refused with,

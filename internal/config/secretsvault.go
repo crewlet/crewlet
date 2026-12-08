@@ -11,18 +11,17 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/vaultkeyring"
 )
 
 // SecretsVault keeps the keyring as HashiCorp Vault transit ciphertext: each
 // entry of `secrets.keys` wrapped under one transit key, read from WrappedDir
-// and unwrapped into memory at start ([Secrets.Unwrap], internal/vaultkeyring),
+// and unwrapped into memory at start ([Secrets.OpenFromVault], internal/vaultkeyring),
 // so no file on the node's host holds key material.
 type SecretsVault struct {
 	// Address is Vault's base URL.
-	Address string `yaml:"address" json:"address" js:"required;maxlen=2048" desc:"Vault's address, such as https://vault.example.com:8200. https, or http on loopback alone: the answers carry the keys."`
+	Address string `yaml:"address" json:"address" js:"required;maxlen=2048" desc:"Vault's address, such as https://vault.example.com:8200. https, or plain http only to a loopback address or localhost: the answers carry the keys."`
 
 	// CAFile verifies Vault's certificate.
 	CAFile string `yaml:"ca_file,omitempty" json:"ca_file,omitempty" desc:"A PEM bundle Vault's certificate is verified against. Empty trusts the system's roots."`
@@ -95,7 +94,8 @@ func (v *SecretsVault) validate(path Path) error {
 }
 
 // vaultAddressProblem says what is wrong with address, or "". Plain http is
-// refused off loopback: Vault's answers carry the keyring in the clear.
+// refused but to a literal loopback address or localhost: Vault's answers
+// carry the keyring in the clear.
 func vaultAddressProblem(address string) string {
 	if address == "" {
 		return "required: Vault's address"
@@ -108,16 +108,17 @@ func vaultAddressProblem(address string) string {
 		return "carries credentials, a query or a fragment: give the base URL alone"
 	case u.Scheme == "https":
 		return ""
-	case u.Scheme == "http" && httpx.LoopbackHost(u.Hostname()):
+	case u.Scheme == "http" && vaultkeyring.PlainHTTPAllowed(u.Hostname()):
 		return ""
 	case u.Scheme == "http":
-		return "is plain http off loopback, and Vault's answers carry the keyring in the clear: use https"
+		return "is plain http to a host that is not a loopback address or localhost, and Vault's answers " +
+			"carry the keyring in the clear: use https"
 	default:
 		return "must be an https URL"
 	}
 }
 
-// Unwrap opens a keyring kept in Vault (secrets.vault): it reads the wrapped
+// OpenFromVault opens a keyring kept in Vault (secrets.vault): it reads the wrapped
 // entries, logs in, decrypts each and puts them in Keys, leaving the keyring in
 // the shape a file-held one has. A keyring held in the file is left alone.
 //
@@ -127,7 +128,7 @@ func vaultAddressProblem(address string) string {
 //
 // It fails closed: a keyring that does not open is a node that does not start,
 // with the error naming the role, mount and entry, never a key or ciphertext.
-func (s *Secrets) Unwrap(ctx context.Context) error {
+func (s *Secrets) OpenFromVault(ctx context.Context) error {
 	if s.Vault == nil {
 		return nil
 	}

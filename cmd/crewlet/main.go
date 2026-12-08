@@ -420,7 +420,7 @@ func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPa
 	// A keyring kept in Vault opens before anything reads the store with it.
 	// Tier A comes back beside the failure, so it reaches the log file.
 	if bootErr == nil {
-		if err := boot.Secrets.Unwrap(ctx); err != nil {
+		if err := boot.Secrets.OpenFromVault(ctx); err != nil {
 			return boot, tierBSeed{}, err
 		}
 	}
@@ -1895,7 +1895,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// fleet's claim registry, so any node finishes a link any node minted.
 	// Built before the setup surface that mints them and the webhook landing
 	// that finishes them.
-	slackInstalls, err := e.SlackInstalls(boot.Secrets.TokenMaterial())
+	material, err := boot.Secrets.TokenMaterial()
+	if err != nil {
+		return nil, err
+	}
+	slackInstalls, err := e.SlackInstalls(material)
 	if err != nil {
 		return nil, err
 	}
@@ -1916,7 +1920,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	}
 	// The engine's own wiring, every registered log included, so a backup
 	// names each and the trim and backup alarm can count it.
-	backups, err := backup.New(e.BackupOptions())
+	backupOpts, err := e.BackupOptions()
+	if err != nil {
+		return nil, err
+	}
+	backups, err := backup.New(backupOpts)
 	if err != nil {
 		return nil, err
 	}

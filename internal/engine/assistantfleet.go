@@ -26,7 +26,11 @@ func AssistantFleet(e *Engine) (*live.Fleet, error) {
 	if e.backends == nil || e.backends.Queue == nil || e.backends.Coord == nil {
 		return nil, nil
 	}
-	wires, err := newAssistantWires(recordKeyring(e.boot))
+	records, err := recordKeyring(e.boot)
+	if err != nil {
+		return nil, err
+	}
+	wires, err := newAssistantWires(records)
 	if err != nil {
 		return nil, err
 	}

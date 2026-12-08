@@ -90,7 +90,7 @@ func TestUnwrapLeavesTheKeyringInTodaysShape(t *testing.T) {
 	b.Secrets = vaultKeyring(t, v, "key-2", map[string][]byte{"key-1": one, "key-2": two})
 	vaultSource := new(*b.Secrets.Vault)
 
-	if err := b.Secrets.Unwrap(t.Context()); err != nil {
+	if err := b.Secrets.OpenFromVault(t.Context()); err != nil {
 		t.Fatalf("unwrap: %v", err)
 	}
 	if b.Secrets.Vault != nil {
@@ -110,7 +110,7 @@ func TestUnwrapLeavesTheKeyringInTodaysShape(t *testing.T) {
 	// before the engine starts: the same keyring, and no second login.
 	again := Secrets{ActiveKeyID: "key-2", Vault: &SecretsVault{}}
 	*again.Vault = *vaultSource
-	if err := again.Unwrap(t.Context()); err != nil {
+	if err := again.OpenFromVault(t.Context()); err != nil {
 		t.Fatalf("a second load: %v", err)
 	}
 	if !slices.Equal(again.Keys, b.Secrets.Keys) {
@@ -143,7 +143,7 @@ func TestUnwrapFailsClosed(t *testing.T) {
 		v := vaultkeyringtest.New(t)
 		s := vaultKeyring(t, v, "key-1", c.keys)
 		c.edit(&s)
-		err := s.Unwrap(t.Context())
+		err := s.OpenFromVault(t.Context())
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: answered %v, want a refusal naming %s", c.name, err, c.want)
 			continue
@@ -153,9 +153,11 @@ func TestUnwrapFailsClosed(t *testing.T) {
 				t.Errorf("%s: the refusal carries key material: %v", c.name, err)
 			}
 		}
-		if _, err := s.Keyring(); err == nil {
-			t.Errorf("%s: a keyring that did not open still decodes", c.name)
+		if len(s.Keys) != 0 || s.Vault == nil {
+			t.Errorf("%s: a failed unwrap left keys %d and the Vault source %v; want none and the source as it was",
+				c.name, len(s.Keys), s.Vault)
 		}
+		refusesEveryRead(t, c.name, &s)
 		if logins, _, _ := v.Calls(); logins != c.logins {
 			t.Errorf("%s: Vault saw %d logins, want %d", c.name, logins, c.logins)
 		}
@@ -169,4 +171,33 @@ func writeFile(t *testing.T, content string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// refusesEveryRead holds each reader of the keyring's material to refusing
+// one still wrapped in Vault.
+func refusesEveryRead(t *testing.T, name string, s *Secrets) {
+	t.Helper()
+	if _, err := s.Keyring(); err == nil {
+		t.Errorf("%s: Keyring decodes a keyring still in Vault", name)
+	}
+	if _, err := s.Cipher(); err == nil {
+		t.Errorf("%s: Cipher builds over a keyring still in Vault", name)
+	}
+	if m, err := s.TokenMaterial(); err == nil {
+		t.Errorf("%s: TokenMaterial answers %d keys of a keyring still in Vault", name, len(m.Keys))
+	}
+}
+
+// A caller that never unwrapped is refused by every reader, naming
+// secrets.vault, rather than handed an empty keyring.
+func TestEveryReaderRefusesAKeyringStillInVault(t *testing.T) {
+	t.Parallel()
+	s := Secrets{ActiveKeyID: "key-1", Vault: &SecretsVault{
+		Address: "https://vault.example.com", AuthMount: "cell-a", Role: "engine",
+		TokenFile: "/token", TransitKey: "company-a", WrappedDir: "/keyring",
+	}}
+	refusesEveryRead(t, "never unwrapped", &s)
+	if _, err := s.TokenMaterial(); err == nil || !strings.Contains(err.Error(), "secrets.vault") {
+		t.Errorf("the refusal does not name secrets.vault: %v", err)
+	}
 }

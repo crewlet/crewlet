@@ -70,7 +70,7 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// The backup's key fingerprints are checked against the keyring itself.
-	if err = boot.Secrets.Unwrap(ctx); err != nil {
+	if err = boot.Secrets.OpenFromVault(ctx); err != nil {
 		return err
 	}
 	progress := func(line string) { fmt.Fprintln(stdout, line) }
