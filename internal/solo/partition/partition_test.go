@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -253,7 +254,7 @@ func TestAWeightsFileIsReadStrictly(t *testing.T) {
 	t.Parallel()
 
 	got, err := readWeights(strings.NewReader("x/a\t12.5\t30\nx/a\tTestOne\t9\nx/a\tExampleTwo\t0.001\n\n"+
-		"x/b\t0\t0\nx/c\t3\t1.5\nx/c\tFuzzThree\t2.5\n"), "w.tsv")
+		"x/b\t0\t0\nx/c\t3\t1.5\nx/c\tFuzzThree\t2.5\n-\t61\t200\n-parallel2\t900\t3000\n"), "w.tsv")
 	if err != nil {
 		t.Fatalf("a well-formed file was refused: %v", err)
 	}
@@ -266,6 +267,9 @@ func TestAWeightsFileIsReadStrictly(t *testing.T) {
 	}
 	if !maps.EqualFunc(got.tests, wantTests, maps.Equal) {
 		t.Errorf("read the tests %v, want %v", got.tests, wantTests)
+	}
+	if want := map[string]weight{"": {61, 200}, "parallel2": {900, 3000}}; !maps.Equal(got.runs, want) {
+		t.Errorf("read the runs %v, want %v", got.runs, want)
 	}
 
 	for name, c := range map[string]struct{ text, says string }{
@@ -288,6 +292,12 @@ func TestAWeightsFileIsReadStrictly(t *testing.T) {
 		"a test twice":           {"x/a\t1\t1\nx/a\tTestA\t1\nx/a\tTestA\t2\n", "x/a TestA is named twice"},
 		"an untimed package": {"x/a\t1\t1\nx/b\tTestB\t2\nx/b\tTestC\t2\n",
 			"w.tsv:2: x/b times tests of a package it does not time"},
+		"a run named twice":  {"-\t1\t1\nx/a\t1\t1\n-\t2\t2\n", `w.tsv:3: the run "" is named twice`},
+		"a run's name":       {"-Parallel\t1\t1\n", "names no run"},
+		"a run's path":       {"-x/a\t1\t1\n", "names no run"},
+		"a run's wall":       {"-\tslow\t1\n", "w.tsv:1"},
+		"a run's CPU":        {"-solo\t1\t-1\n", "non-negative"},
+		"a run's wall alone": {"-\t1\n", "w.tsv:1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -825,59 +835,34 @@ func TestTheShardFlagReadsIOfN(t *testing.T) {
 	}
 }
 
-// MERGE JOINS N RUNNERS' TIMINGS into one file the strict reader accepts: a
-// package one runner timed as read, a package dealt by test as the one binary
-// it was split from, and a test two runners timed refused.
-func TestMergeJoinsTimingsAndRefusesATestTwoRunnersRan(t *testing.T) {
-	t.Parallel()
-
-	got, err := merge([]timings{
-		{"shard-2.tsv", []byte("x/b\t2.000\t4.000\nx/b\tTestZ\t1.000\nx/b\tTestA\t0.500\nx/d\t0.000\t0.000\n" +
-			"x/p\t12.000\t24.000\nx/p\tTestTwo\t8.000\n")},
-		{"shard-1.tsv", []byte("x/a\t1.500\t2.250\nx/a\tTestOnly\t1.400\n\nx/c\t3.250\t1.000\n" +
-			"x/p\t10.000\t20.000\nx/p\tTestOne\t6.000\n")},
-	})
-	if err != nil {
-		t.Fatalf("timings with no test twice were refused: %v", err)
-	}
-	// x/p: 14 s of tests and the pieces' mean setup, 4 s; its tests' CPU, 12
-	// and 16, and the mean of the two setups' 8.
-	want := "x/a\t1.500\t2.250\nx/a\tTestOnly\t1.400\n" +
-		"x/b\t2.000\t4.000\nx/b\tTestA\t0.500\nx/b\tTestZ\t1.000\n" +
-		"x/c\t3.250\t1.000\nx/d\t0.000\t0.000\n" +
-		"x/p\t18.000\t36.000\nx/p\tTestOne\t6.000\nx/p\tTestTwo\t8.000\n"
-	if string(got) != want {
-		t.Errorf("merged\n%q\nwant\n%q", got, want)
-	}
-	if _, err := readWeights(strings.NewReader(string(got)), "merged"); err != nil {
-		t.Errorf("the merged file is not one the reader accepts: %v", err)
-	}
-
-	for name, cc := range map[string]struct {
-		inputs []timings
-		says   string
-	}{
-		"a test two runners timed": {
-			[]timings{{"one.tsv", []byte("x/b\t2\t2\nx/b\tTestB\t1\n")}, {"two.tsv", []byte("x/b\t2\t2\nx/b\tTestB\t1\n")}},
-			"x/b TestB is timed by both one.tsv and two.tsv",
-		},
-		"a test whose package its file does not time": {
-			[]timings{{"one.tsv", []byte("x/b\t2\t2\n")}, {"two.tsv", []byte("x/a\t1\t1\nx/b\tTestB\t2\n")}},
-			"two.tsv:2: x/b times tests of a package it does not time",
-		},
-		"a line the reader refuses": {
-			[]timings{{"one.tsv", []byte("x/a\t1\t1\n")}, {"two.tsv", []byte("x/b 2\n")}},
-			"two.tsv:1",
-		},
-	} {
-		if _, err := merge(cc.inputs); err == nil || !strings.Contains(err.Error(), cc.says) {
-			t.Errorf("%s: merge = %v, want an error saying %q", name, err, cc.says)
+// writeTree writes each file, by its path under dir, making its directories.
+func writeTree(t *testing.T, dir string, files map[string]string) string {
+	t.Helper()
+	for name, text := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
+	return dir
 }
 
-// planned is a two-shard plan of x/a and x/b whole and x/c in two pieces, as
-// the plan job writes it, and the weights it was dealt from.
+// timingsDir is a TIMINGS directory: each shard's file by its leg's name.
+func timingsDir(t *testing.T, legs map[string]string) string {
+	t.Helper()
+	files := map[string]string{}
+	for name, text := range legs {
+		files[filepath.Join("test-timings-"+name, "test-timings.tsv")] = text
+	}
+	return writeTree(t, t.TempDir(), files)
+}
+
+// planned is a plan as the plan job writes it: the parallel half's x/a and
+// x/b whole and x/c in two pieces across two shards, the solo half's x/s in
+// one, and the measurement they were dealt from.
 func planned(t *testing.T) (dir string, half []string, shards [][]unit) {
 	t.Helper()
 	half = []string{"x/a", "x/b", "x/c"}
@@ -886,65 +871,144 @@ func planned(t *testing.T) (dir string, half []string, shards [][]unit) {
 		{{pkg: "x/a"}, {pkg: "x/c", flag: "-run", pattern: anchored(listed)}},
 		{{pkg: "x/b"}, {pkg: "x/c", flag: "-skip", pattern: anchored(listed)}},
 	}
-	dir = t.TempDir()
-	write := func(name, text string) {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	files := map[string]string{
+		"parallel.txt": strings.Join(half, "\n") + "\n",
+		"solo.txt":     "x/s\n",
+		"solo-1.units": "x/s\n# 1 units\n",
+		"test-weights.tsv": "x/a\t4\t8\nx/a\tTestA\t4\nx/c\t12\t14\nx/c\tTestOne\t4\nx/c\tTestTwo\t4\n" +
+			"x/gone\t1\t1\nx/s\t20\t2\nx/s\tTestS\t15\n-dashboard\t50\t60\n-parallel\t100\t300\n",
 	}
-	write("parallel.txt", strings.Join(half, "\n")+"\n")
-	write("test-weights.tsv", "x/c\t10\t10\nx/c\tTestOne\t4\nx/c\tTestTwo\t4\n")
 	for i, s := range shards {
 		var b strings.Builder
 		if err := printUnits(&b, s); err != nil {
 			t.Fatal(err)
 		}
-		write(fmt.Sprintf("parallel-%d.units", i+1), b.String())
+		files[fmt.Sprintf("parallel-%d.units", i+1)] = b.String()
 	}
-	return dir, half, shards
+	return writeTree(t, t.TempDir(), files), half, shards
+}
+
+// MEASURE CARRIES THE MEASUREMENT FORWARD: a package every unit of which was
+// timed moves half the way to its sample (a package dealt in pieces joined
+// as one binary first), a package a red shard did not time keeps the plan's
+// lines, a package in neither half goes, and a run timed whole adds its
+// shards' walls and CPU to its own line.
+func TestMeasureCarriesTheMeasurementForward(t *testing.T) {
+	t.Parallel()
+
+	plan, _, _ := planned(t)
+	legs := map[string]string{
+		"parallel-1-of-2": "x/a\t6\t12\nx/a\tTestA\t6\nx/c\t5\t5\nx/c\tTestOne\t4\n-\t20\t40\n",
+		"parallel-2-of-2": "x/b\t2\t2\nx/b\tTestB\t2\nx/c\t6\t6\nx/c\tTestNew\t1\nx/c\tTestTwo\t4\n-\t30\t60\n",
+		// x/s failed: skipgate times its shard's run, and not x/s.
+		"solo-1-of-1":      "-\t25\t3\n",
+		"dashboard-1-of-2": "-\t40\t50\n",
+		"dashboard-2-of-2": "-\t60\t70\n",
+	}
+	var out, log strings.Builder
+	if err := measureTo(&out, &log, plan, timingsDir(t, legs)); err != nil {
+		t.Fatalf("a run's timings were refused: %v", err)
+	}
+	// x/c joins to 10 s and 10 CPU-seconds (9 of tests, the pieces' mean
+	// setup of 1), half the way from 12 and 14.
+	want := "x/a\t5.000\t10.000\nx/a\tTestA\t5.000\n" +
+		"x/b\t2.000\t2.000\nx/b\tTestB\t2.000\n" +
+		"x/c\t11.000\t12.000\nx/c\tTestNew\t1.000\nx/c\tTestOne\t4.000\nx/c\tTestTwo\t4.000\n" +
+		"x/s\t20.000\t2.000\nx/s\tTestS\t15.000\n" +
+		"-dashboard\t75.000\t90.000\n-parallel\t75.000\t200.000\n"
+	if out.String() != want {
+		t.Errorf("measured\n%s\nwant\n%s", out.String(), want)
+	}
+	if says := "3 packages sampled, 1 carried as the plan had them; runs timed whole: dashboard, parallel"; !strings.Contains(log.String(), says) {
+		t.Errorf("measure said %q, want %q", log.String(), says)
+	}
+
+	// Shard 2 and the second dashboard shard handed nothing on: x/c, half of
+	// whose pieces were timed, keeps the plan's lines, and neither run is whole.
+	delete(legs, "parallel-2-of-2")
+	delete(legs, "dashboard-2-of-2")
+	out.Reset()
+	if err := measureTo(&out, &log, plan, timingsDir(t, legs)); err != nil {
+		t.Fatalf("a run missing a shard was refused: %v", err)
+	}
+	want = "x/a\t5.000\t10.000\nx/a\tTestA\t5.000\n" +
+		"x/c\t12.000\t14.000\nx/c\tTestOne\t4.000\nx/c\tTestTwo\t4.000\n" +
+		"x/s\t20.000\t2.000\nx/s\tTestS\t15.000\n" +
+		"-dashboard\t50.000\t60.000\n-parallel\t100.000\t300.000\n"
+	if out.String() != want {
+		t.Errorf("measured a run missing a shard as\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+// MEASURE REFUSES TIMINGS THAT ARE NOT ONE RUN OF ITS PLAN: a test two
+// shards ran, a package its shard was not dealt, a leg of another deal or
+// run, and a directory that is no leg's.
+func TestMeasureRefusesTimingsThatAreNotOneRunOfItsPlan(t *testing.T) {
+	t.Parallel()
+
+	plan, _, _ := planned(t)
+	shard1 := "x/a\t6\t12\nx/c\t5\t5\nx/c\tTestOne\t4\n"
+	for name, cc := range map[string]struct {
+		legs map[string]string
+		says string
+	}{
+		"a test two shards ran": {map[string]string{"parallel-1-of-2": shard1, "parallel-2-of-2": "x/c\t6\t6\nx/c\tTestOne\t4\n"},
+			"x/c TestOne is timed by both"},
+		"a package not dealt there": {map[string]string{"parallel-1-of-2": shard1, "parallel-2-of-2": "x/a\t1\t1\n"},
+			"times x/a, which the plan did not deal its shard"},
+		"another deal's leg":      {map[string]string{"parallel-1-of-3": shard1}, "which the plan dealt into 2"},
+		"two runs of one suite":   {map[string]string{"dashboard-1-of-2": "-\t1\t1\n", "dashboard-2-of-3": "-\t1\t1\n"}, "two runs' timings"},
+		"a suite timing packages": {map[string]string{"dashboard-1-of-1": "x/a\t1\t1\n"}, "dashboard is no half of the suite"},
+		"a leg naming its run":    {map[string]string{"solo-1-of-1": "-solo\t1\t1\n"}, `names the run "solo"`},
+		"a shard past its count":  {map[string]string{"solo-2-of-1": "-\t1\t1\n"}, "names shard 2 of 1"},
+	} {
+		if err := measureTo(io.Discard, io.Discard, plan, timingsDir(t, cc.legs)); err == nil || !strings.Contains(err.Error(), cc.says) {
+			t.Errorf("%s: measure = %v, want an error saying %q", name, err, cc.says)
+		}
+	}
+	stray := writeTree(t, t.TempDir(), map[string]string{"notes/test-timings.tsv": ""})
+	if err := measureTo(io.Discard, io.Discard, plan, stray); err == nil || !strings.Contains(err.Error(), "no shard's timings directory") {
+		t.Errorf("measure over a stray directory = %v, want a refusal", err)
+	}
 }
 
 // VERIFY HOLDS WHAT THE SHARDS RAN TO WHAT THE PLAN DEALT: every package ran
 // where it was dealt and nowhere else, each test a piece ran is one its
 // pattern admits, and a test the weights did not name is reported, once, in
-// its package's catch-all.
+// its package's catch-all. Another half's legs beside them are not its own.
 func TestVerifyHoldsWhatTheShardsRanToThePlan(t *testing.T) {
 	t.Parallel()
 
 	dir, _, _ := planned(t)
-	write := func(name, text string) string {
-		path := filepath.Join(t.TempDir(), name)
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-	one := write("one.tsv", "x/a\t1\t1\nx/a\tTestA\t1\nx/c\t5\t5\nx/c\tTestOne\t4\n")
-	two := write("two.tsv", "x/b\t1\t1\nx/b\tTestB\t1\nx/c\t6\t6\nx/c\tTestNew\t1\nx/c\tTestTwo\t4\n")
-	summary, err := verifyPlan(dir, "parallel", []string{one, two})
+	one := "x/a\t1\t1\nx/a\tTestA\t1\nx/c\t5\t5\nx/c\tTestOne\t4\n"
+	two := "x/b\t1\t1\nx/b\tTestB\t1\nx/c\t6\t6\nx/c\tTestNew\t1\nx/c\tTestTwo\t4\n"
+	summary, err := verifyPlan(dir, "parallel", timingsDir(t, map[string]string{
+		"parallel-1-of-2": one, "parallel-2-of-2": two, "solo-1-of-1": "x/s\t1\t1\n"}))
 	if err != nil {
 		t.Fatalf("a run as planned was refused: %v", err)
 	}
 	for _, says := range []string{"3 packages ran, 1 of them in 2 pieces", "5 top-level tests, each in exactly one shard",
-		"x/c TestNew (shard 2, -skip)", "x/a TestA (shard 1, whole)"} {
+		"x/c TestNew (shard 2, -skip)", "x/b TestB (shard 2, whole)"} {
 		if !strings.Contains(summary, says) {
 			t.Errorf("the summary does not say %q:\n%s", says, summary)
 		}
 	}
 
 	for name, cc := range map[string]struct {
-		files []string
-		says  string
+		legs map[string]string
+		says string
 	}{
-		"a test its piece does not admit": {[]string{one, write("ran-listed.tsv",
-			"x/b\t1\t1\nx/c\t6\t6\nx/c\tTestOne\t4\nx/c\tTestTwo\t4\n")}, "shard 2 ran x/c TestOne, which its -skip does not admit"},
-		"a package not dealt there": {[]string{one, write("stranger.tsv",
-			"x/a\t1\t1\nx/b\t1\t1\nx/c\t6\t6\n")}, "shard 2 ran x/a, which the plan did not deal it"},
-		"a unit that never ran": {[]string{one, write("short.tsv", "x/b\t1\t1\n")},
+		"a test its piece does not admit": {map[string]string{"parallel-1-of-2": one, "parallel-2-of-2": "x/b\t1\t1\nx/c\t6\t6\nx/c\tTestOne\t4\nx/c\tTestTwo\t4\n"},
+			"shard 2 ran x/c TestOne, which its -skip does not admit"},
+		"a package not dealt there": {map[string]string{"parallel-1-of-2": one, "parallel-2-of-2": "x/a\t1\t1\nx/b\t1\t1\nx/c\t6\t6\n"},
+			"shard 2 ran x/a, which the plan did not deal it"},
+		"a unit that never ran": {map[string]string{"parallel-1-of-2": one, "parallel-2-of-2": "x/b\t1\t1\n"},
 			"shard 2 was dealt x/c (-skip) and timed nothing of it"},
-		"a shard missing": {[]string{one}, "the plan dealt 2 shards and 1 timed what they ran"},
+		"the last shard missing":  {map[string]string{"parallel-1-of-2": one}, "the plan dealt 2 shards and 1 timed what they ran"},
+		"the first shard missing": {map[string]string{"parallel-2-of-2": two}, "shard 1 of the parallel half handed on no timings"},
+		"another deal's leg":      {map[string]string{"parallel-1-of-3": one}, "which the plan dealt into 2"},
 	} {
-		if _, err := verifyPlan(dir, "parallel", cc.files); err == nil || !strings.Contains(err.Error(), cc.says) {
+		if _, err := verifyPlan(dir, "parallel", timingsDir(t, cc.legs)); err == nil || !strings.Contains(err.Error(), cc.says) {
 			t.Errorf("%s: verify = %v, want an error saying %q", name, err, cc.says)
 		}
 	}

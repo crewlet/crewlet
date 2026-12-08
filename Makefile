@@ -213,9 +213,9 @@ SKIPGATE = $(GO) run ./internal/skipgate
 #                     by. It must exist; empty, or unset, deals by package
 #                     count in go list's order.
 #   TEST_TIMINGS=FILE write how long each package that passed took, the CPU it
-#                     used, and each of its top-level tests' share of that
-#                     time; ci.yml merges its shards' files into the next
-#                     run's TEST_WEIGHTS.
+#                     used, each of its top-level tests' share of that time,
+#                     and the run's own wall and CPU; ci.yml carries main's
+#                     measurement forward with its shards' files.
 #   TEST_SHARD=I/N    run the I-th of N shards of the half, dealt by weight,
 #                     a package heavier than a shard dealt by test.
 #

@@ -25,7 +25,7 @@ permissions:
 # cancelling a pending one when another queues — even with cancel-in-progress
 # off — so main's runs would serialise behind each other and the middle of
 # three quick merges would be cancelled outright. A main run is the record of
-# a merge and the run that saves the caches and the test weights below; none
+# a merge and the run that saves the caches and the measurement below; none
 # of them may be dropped. Named after the workflow because a concurrency group
 # is shared by every workflow in the repository.
 concurrency:
@@ -88,8 +88,7 @@ concurrency:
 # built in 19-24 s warm and in 110-167 s with no cache at all (run
 # 42423731626, the first without), beside shards that run ten minutes.
 # Each build cache is pruned to exactly what its job used (THE EPOCH, below),
-# and a push saves the five of them, the linter's and the test weights:
-# 2.11 GB in 7 entries. The entries keyed on what they hold rather than on
+# and a push saves the five of them and the linter's: 2.11 GB in 6 entries. The entries keyed on what they hold rather than on
 # the commit are saved only when that changes: the modules (0.27 GB), the
 # pinned gits (0.06 GB, Linux's and macOS's), the pinned Chromiums (0.36 GB),
 # the floor Node (0.04 GB), the Playwright tree (0.01 GB), npm's cache (0.05
@@ -509,8 +508,24 @@ jobs:
       - *npm-locate
       - *npm-restore
       - *npm-ci
-      - run: npm test -- --shard="${{ matrix.shard }}/${{ strategy.job-total }}"
+      # Timed as a Go shard's run line is (`-`, its wall and CPU-seconds),
+      # so `measure` keeps how long the suite runs and how busy a runner is.
+      - name: this shard of the dashboard's unit suite
         working-directory: dashboard
+        shell: bash
+        run: |
+          TIMEFORMAT='%3R %3U %3S'
+          exec 3>&2
+          { time npm test -- --shard="${{ matrix.shard }}/${{ strategy.job-total }}" 2>&3; } 2> "$RUNNER_TEMP/npm-time"
+          awk '{ printf "-\t%s\t%.3f\n", $1, $2 + $3 }' "$RUNNER_TEMP/npm-time" > "$RUNNER_TEMP/test-timings.tsv"
+      - name: hand on how long this shard ran
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timings-dashboard-${{ matrix.shard }}-of-${{ strategy.job-total }}
+          path: ${{ runner.temp }}/test-timings.tsv
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
   # THE CHECK `main`'s RULESET REQUIRES, by its exact name, as `test (race)`
   # is for the race half: it passes only when the gates and every unit shard
@@ -538,8 +553,7 @@ jobs:
   # ./internal/solo/partition`). GitHub Actions' only fan-out
   # is `strategy.matrix`, so a half is four jobs: `test plan` deals it once,
   # the matrix legs run a shard each, an aggregate job carries the name
-  # `main`'s ruleset requires, and `test weights` keeps the next run's
-  # measurement. One runner per half was right while the parallel half was
+  # `main`'s ruleset requires, and `measure` carries the measurement forward. One runner per half was right while the parallel half was
   # 1,144 package-seconds (37900112073) and wrong at 8,905 (41745668479),
   # where `test (race)` took 44 minutes and set every pull request's wait.
   #
@@ -564,33 +578,36 @@ jobs:
   # of these packages ever share a machine (`go doc ./internal/solo`).
   #
   # THE PLAN DEALS ONCE, for every runner. The partition is a function of the
-  # commit and the weights file, and a weights file restored by each shard
-  # could differ between them: a main run that saves a new one between two
-  # shards' restores would hand them different deals, losing or doubling a
-  # package. So the plan restores it, writes each shard's units (`make
+  # commit and the weights file, and a weights file fetched by each shard
+  # could differ between them: a main run that publishes a new one between
+  # two shards' fetches would hand them different deals, losing or doubling a
+  # package. So the plan fetches it, writes each shard's units (`make
   # test-units`), proves every package of each half whole in one shard or
   # dealt by test across several, and passes that one file to every shard and
   # the units, with the partition built, to the aggregate jobs.
   #
-  # A MEASUREMENT IS KEYED ON THE CODE THAT WROTE IT AND THE CODE THAT READS
-  # IT: a hash of internal/skipgate and internal/solo/partition. The reader is
-  # strict, and a refusal of a file this code wrote fails the plan, as a
-  # defect in the writer or the reader. When this code has no measurement yet
-  # (the pull request that changes either package, and main until its first
-  # passing run after the merge), the plan offers the newest one older code
-  # wrote, and a file the reader refuses is dropped with a warning and the run
-  # deals by package count. So a format change can never wedge CI, and a
-  # change to either package still deals by real durations.
+  # THE MEASUREMENT IS AN ARTIFACT, `test-weights`, which every run's
+  # `measure` publishes and the plan fetches from main's newest run that did.
+  # Not a cache entry: the cache's 10 GB is evicted least recently used, and
+  # once it dropped the measurement every shard dealt by package count, and
+  # `test (race)` took 33-44 minutes until a run on main passed again. An
+  # artifact is kept its 90 days whatever else is stored. The reader is
+  # strict and a measurement it refuses (one an older partition wrote) is
+  # dropped with a warning: the run deals by package count, and main's next
+  # run measures afresh, so a format change can never wedge CI.
   plan:
     name: test plan
     runs-on: *linux
+    # `actions: read` lists main's runs and downloads their artifacts.
+    permissions:
+      contents: read
+      actions: read
     env:
       RACE_SHARDS: 10
       SOLO_SHARDS: 4
     outputs:
       race: ${{ steps.legs.outputs.race }}
       solo: ${{ steps.legs.outputs.solo }}
-      weights-key: ${{ steps.key.outputs.prefix }}
     steps:
       - uses: actions/checkout@v7
       - *setup-go
@@ -598,36 +615,30 @@ jobs:
       - *gomod-restore
       - *gobuild-restore
       - *gobuild-age
-      # Named once, here, for the restore below and for `test weights`' save.
-      - name: name the measurement's cache key
-        id: key
-        run: echo "prefix=test-weights-${{ hashFiles('internal/skipgate/**', 'internal/solo/partition/**') }}-" >> "$GITHUB_OUTPUT"
-      - name: restore the package durations main last measured
-        id: weights
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/test-weights.tsv
-          key: ${{ steps.key.outputs.prefix }}${{ github.sha }}
-          restore-keys: |
-            ${{ steps.key.outputs.prefix }}
-            test-weights-
-      # The weights live in the runner's temp directory, never in the checkout,
-      # which the suite's own gates read as this repository's tree. An empty
-      # file is what a cache miss leaves: a deal by package count. `merge` of
-      # one file is the strict reader alone, with no `go list` to fail instead.
-      - name: hold the measurement to the partition's reader
+      # The newest of main's last 20 runs that published one: a run still
+      # going, or cancelled before `measure`, has none yet. The weights live
+      # in the runner's temp directory, never in the checkout, which the
+      # suite's own gates read as this repository's tree; an empty file deals
+      # by package count.
+      - name: fetch the measurement main last published
         env:
-          CURRENT: ${{ steps.key.outputs.prefix }}
-          MATCHED: ${{ steps.weights.outputs.cache-matched-key }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
+          set -u
           weights="$RUNNER_TEMP/test-weights.tsv"
-          touch "$weights"
-          echo "restored: ${MATCHED:-nothing}"
-          if ! go run ./internal/solo/partition merge "$weights" > /dev/null; then
-            case "$MATCHED" in
-              "$CURRENT"*) echo "::error::this code refuses a measurement this code wrote"; exit 1 ;;
-            esac
-            echo "::warning::$MATCHED was written by other code and this reader refuses it: this run deals by package count"
+          : > "$weights"
+          for run in $(gh run list -R "$REPO" --workflow ci.yml --branch main --event push --limit 20 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run" -R "$REPO" -n test-weights -D "$RUNNER_TEMP/fetched" 2> /dev/null; then
+              mv "$RUNNER_TEMP/fetched/test-weights.tsv" "$weights"
+              echo "the measurement main's run $run published"
+              break
+            fi
+          done
+          if [ ! -s "$weights" ]; then
+            echo "::warning::none of main's last 20 runs published a measurement: this run deals by package count"
+          elif ! go run ./internal/solo/partition check "$weights"; then
+            echo "::warning::this partition refuses the measurement main published: this run deals by package count"
             : > "$weights"
           fi
       # What the shards will run, dealt here first by each shard's own make
@@ -686,6 +697,8 @@ jobs:
     name: test (race) ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: plan
     runs-on: *linux
+    env:
+      HALF: parallel
     strategy:
       fail-fast: false
       matrix:
@@ -997,15 +1010,18 @@ jobs:
           path: ${{ env.CREWLET_SSHDTEST_CACHE }}
           key: sshdtest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/ssh/sshdtest/sshdtest.go', 'internal/imagetest/imagetest.go') }}
       # What this shard ran and how long each package took: the aggregate job
-      # holds it against the plan, and `test weights` merges it. Only a shard
-      # that passed hands one on, as only a run that passed is kept.
+      # holds it against the plan, and `measure` carries it forward. A red
+      # shard hands one on too: skipgate times only the packages that passed,
+      # and `measure` keeps the rest as they were. I-of-N in the name tells a
+      # run whose last shard handed nothing on from a run of fewer shards.
       - &timings-upload
         name: hand on what this shard ran
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: test-timings-${{ github.job }}-${{ matrix.shard }}
+          name: test-timings-${{ env.HALF }}-${{ matrix.shard }}-of-${{ strategy.job-total }}
           path: ${{ runner.temp }}/test-timings.tsv
-          if-no-files-found: error
+          if-no-files-found: warn
           overwrite: true
           retention-days: 30
 
@@ -1027,7 +1043,6 @@ jobs:
     runs-on: *linux
     env:
       HALF: parallel
-      LEGS: test
       PLAN_RESULT: ${{ needs.plan.result }}
       LEGS_RESULT: ${{ needs.test.result }}
     steps:
@@ -1044,7 +1059,7 @@ jobs:
         name: collect what every shard ran
         uses: actions/download-artifact@v8
         with:
-          pattern: test-timings-${{ env.LEGS }}-*
+          pattern: test-timings-${{ env.HALF }}-*
           path: ${{ runner.temp }}/timings
       # skipgate times every package that passed or had no test files, and
       # each top-level test of it that passed or skipped, so on a green run
@@ -1055,51 +1070,43 @@ jobs:
         name: every package and top-level test of the half ran in exactly one shard
         shell: bash
         run: |
-          set -u
-          shards=("$RUNNER_TEMP/plan/$HALF"-*.units)
-          ran=()
-          for i in $(seq 1 "${#shards[@]}"); do ran+=("$RUNNER_TEMP/timings/test-timings-$LEGS-$i/test-timings.tsv"); done
           chmod +x "$RUNNER_TEMP/plan/partition"
-          "$RUNNER_TEMP/plan/partition" verify "$RUNNER_TEMP/plan" "$HALF" "${ran[@]}"
+          "$RUNNER_TEMP/plan/partition" verify "$RUNNER_TEMP/plan" "$HALF" "$RUNNER_TEMP/timings"
 
-  # THE NEXT RUN'S WEIGHTS: every shard's timings, both halves in one file (the
-  # partition weighs a half by its own packages alone), merged by the
-  # partition's own strict reader, which refuses a package two shards timed.
-  # On every run whose shards all passed, so a pull request proves the merge
-  # main relies on; saved on main only, by this one job, so no two jobs race
-  # for the key. The merged file is also an artifact, `test-weights`, the one
-  # copy of CI's measurement a person can download (`gh run download <run> -n
-  # test-weights`).
-  weights:
-    name: test weights
-    needs: [plan, test, gates]
+  # THE NEXT RUN'S MEASUREMENT: the one the plan dealt from, carried forward
+  # with what every shard timed, red shards included (`go doc
+  # ./internal/solo/partition`, measure): a package moves half the way to its
+  # new sample, one no shard timed whole keeps its lines, and each sharded
+  # suite timed whole adds its length and CPU to its own line. On every run
+  # the plan passed, so a pull request proves what main relies on and a red
+  # main still measures what passed; published as `test-weights`, which the
+  # next plan fetches from main and a person downloads with `gh run download
+  # <run> -n test-weights`.
+  measure:
+    name: measure the suite
+    needs: [plan, test, gates, dashboard-unit]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: *linux
     steps:
       # The partition the plan built, so this job needs no toolchain.
       - *plan-download
-      - name: collect every shard's package durations
+      - name: collect every shard's timings
         uses: actions/download-artifact@v8
         with:
           pattern: test-timings-*
           path: ${{ runner.temp }}/timings
-      - name: merge them into one measurement
+      - name: carry the measurement forward
         run: |
+          mkdir -p "$RUNNER_TEMP/timings"
           chmod +x "$RUNNER_TEMP/plan/partition"
-          "$RUNNER_TEMP/plan/partition" merge "$RUNNER_TEMP"/timings/*/test-timings.tsv > "$RUNNER_TEMP/test-weights.tsv"
-          echo "$(awk -F '\t' '$2 ~ /^[0-9]/' "$RUNNER_TEMP/test-weights.tsv" | wc -l) packages and $(awk -F '\t' '$2 !~ /^[0-9]/' "$RUNNER_TEMP/test-weights.tsv" | wc -l) top-level tests timed"
+          "$RUNNER_TEMP/plan/partition" measure "$RUNNER_TEMP/plan" "$RUNNER_TEMP/timings" > "$RUNNER_TEMP/test-weights.tsv"
       - uses: actions/upload-artifact@v7
         with:
           name: test-weights
           path: ${{ runner.temp }}/test-weights.tsv
           if-no-files-found: error
           overwrite: true
-          retention-days: 30
-      - name: save the package durations
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/test-weights.tsv
-          key: ${{ needs.plan.outputs.weights-key }}${{ github.sha }}
+          retention-days: 90
 
   # ONE SHARD OF THE SOLO HALF per leg, as the plan dealt it, with fail-fast
   # off for the reason the race shards give.
@@ -1107,6 +1114,8 @@ jobs:
     name: end-to-end gates ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: plan
     runs-on: *linux
+    env:
+      HALF: solo
     strategy:
       fail-fast: false
       matrix:
@@ -1227,7 +1236,6 @@ jobs:
     runs-on: *linux
     env:
       HALF: solo
-      LEGS: gates
       PLAN_RESULT: ${{ needs.plan.result }}
       LEGS_RESULT: ${{ needs.gates.result }}
     steps:
@@ -1510,7 +1518,7 @@ jobs:
   # nothing, and keeping each kind's newest entry leaves theirs as it was.
   caches:
     name: keep main's newest caches
-    needs: [build, dashboard, plan, test, weights, gates, suitebuild, gitrecipe-macos, capture-macos, lint]
+    needs: [build, dashboard, plan, test, measure, gates, suitebuild, gitrecipe-macos, capture-macos, lint]
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
     permissions:
@@ -1529,7 +1537,7 @@ jobs:
           kept=0 count=0
           while IFS=$'\t' read -r id key size; do
             case "$key" in
-              gobuild-*|gomod-*|git-*|chromium-*|node-*|playwright-tree-*|sshdtest-*|browserbox-*|test-weights-*|golangci-lint-*|npm-*) ;;
+              gobuild-*|gomod-*|git-*|chromium-*|node-*|playwright-tree-*|sshdtest-*|browserbox-*|golangci-lint-*|npm-*) ;;
               *) continue ;;
             esac
             kind="${key%-*}-"
