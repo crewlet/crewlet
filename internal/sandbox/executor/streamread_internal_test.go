@@ -147,15 +147,14 @@ func TestATranscriptOfAStreamStillBeingWrittenKeepsWhatSettled(t *testing.T) {
 	}
 }
 
-// A STAND-IN RESULT COMES ONLY FROM THE ONE CHECKED READ OF THE STREAM (#2215's
-// review): where Claude Code's result file is empty, its stream's last whole
-// line stands in for it, marked as the stream's one read goes and read back
-// from that open; the stream is never opened again by path, which could read
-// the next job's file. A stream cut while read is refused, so no line of it
-// stands in; one still being written, its result line not yet ended, has that
-// line taken for no line; one written over after the read, or its line
-// rewritten and the stream grown past it, stands nothing in: a cut or changed
-// line never collects as a success, nor shows its answer.
+// A STAND-IN RESULT COMES ONLY FROM THE ONE CHECKED READ OF THE STREAM: where
+// Claude Code's result file is empty, its stream's last whole line stands in,
+// marked as the one read goes and read back from that open, never by path,
+// which could read the next job's file. A stream cut while read stands nothing
+// in; one still being written has its unended result line taken for no line;
+// one written over after the read, or its line rewritten and the stream grown
+// past it, stands nothing in: a cut or changed line never collects as a
+// success, nor shows its answer.
 //
 // Mutations, each red: read the stream again by path; keep the last line of a
 // stream refused as changed; take the unended line for a line; skip the change
