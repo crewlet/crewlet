@@ -1,6 +1,6 @@
 # How a Crewlet release is built.
 #
-# A release is still one command — `git tag v1.2.0 && git push origin v1.2.0`
+# A release is still one command — `git tag v0.2.0 && git push origin v0.2.0`
 # — but what a tag produces is now a set of binaries rather than a package on
 # an index. See RELEASING.md for the runbook.
 #
@@ -228,22 +228,6 @@ release:
   # and prose that must survive belongs in release.header/footer, which are
   # regenerated too.
   mode: replace
-
-  # Prose the generated list cannot carry (RELEASING.md, "Release notes").
-  # A paragraph for one release is gated on its tag, so no later tag repeats
-  # it. Each paragraph stays on one line: GitHub keeps a body's line breaks.
-  # This renders only in the publish phase, after the image is signed and
-  # before any tag names it.
-  header: |-
-    {{- if eq .Tag "v1.0.0" -}}
-    **v1.0.0 is the first stable release of Crewlet.** From this release on, the version number is a promise about what an operator depends on: the configuration format and its schema, the `crewlet` CLI, the HTTP API, event types, and the data a release writes. Its Go packages are not covered: the engine is a program, not a library.
-
-    - A **patch** release fixes, and a **minor** release adds without breaking anything a release shipped.
-    - Only a new **major** release breaks something a release shipped, and its notes say what to change before you upgrade.
-    - Two consecutive releases run side by side in one fleet, and each upgrades in place to the next. v1.0.0 is the first release this covers; images of `main` are not releases and carry none of it.
-
-    Pin an exact release and upgrade one release at a time, as [Versions and Upgrades](https://docs.crewlet.com/engine/latest/guides/versions-and-upgrades/) shows.
-    {{ end -}}
 
 changelog:
   use: github-native

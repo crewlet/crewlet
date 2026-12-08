@@ -3,7 +3,7 @@ name: release
 # Publishes the Crewlet archives, checksums and Release with goreleaser, and
 # the container image. See RELEASING.md for the runbook.
 #
-# A release is one command: `git tag v1.2.0 && git push origin v1.2.0`. The
+# A release is one command: `git tag v0.2.0 && git push origin v0.2.0`. The
 # TAG is the version — it is stamped into internal/version at link time, and
 # nothing in the tree records one for it to disagree with.
 #
