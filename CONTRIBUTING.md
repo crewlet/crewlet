@@ -2100,9 +2100,9 @@ renders, calls, copies, runs or links:
   writes: it runs as a non-root user with a read-only root filesystem and only a
   data volume, `/tmp` and the user's home writable, so a new place the engine
   writes is a write the pod refuses.
-- **The engine image and the tag.** The `Dockerfile`, `.goreleaser.yaml`,
-  `make image-context`, `.github/workflows/main-image.yml` and the image job of
-  `.github/workflows/release.yml`: the image's
+- **The engine image and the tag.** The `Dockerfile`, `.dockerignore`,
+  `.goreleaser.yaml`, `make image`, `.github/workflows/main-image.yml` and the
+  build job of `.github/workflows/release.yml`: the image's
   entrypoint, user ID and home directory, platforms, tags and labels (it reads
   the commit from `org.opencontainers.image.revision`) and the workflow's own
   path and name, which its release verifies the keyless signature against. A
@@ -2129,7 +2129,7 @@ When it does:
   image has been rebuilt. Its `CONTRIBUTING.md` ("The engine suite") and
   ADR-0002 say how to run them against another engine: `CREWLET_VERSION` for a
   commit, `CREWLET_IMG` for an image built from a checkout of this repository
-  (`make image-context`). Say what you could not run.
+  (`make image`, tagged `crewlet:dev`). Say what you could not run.
 - **Land the pair back to back, this one first.** Its tests read `main`, so its
   pull request is green only once this change is on `main` and the image
   rebuilt; a change that breaks `crewlet-operator` leaves every run of it that
