@@ -1025,19 +1025,19 @@ type FakeRunner struct {
 	source  OutputSource
 	reads   int
 	waiting int
-	// spent is what the job reports having spent, read by every live
-	// reading. See [FakeRunner.Spend].
-	spent int
+	// behind is how far every live reading says it has to go. See
+	// [FakeRunner.Behind].
+	behind int64
 }
 
 var _ Runner = (*FakeRunner)(nil)
 
-// Spend is the job reporting it has spent n tokens in all, as a live reading
-// of a real job's stream reports.
-func (r *FakeRunner) Spend(n int) {
+// Behind has every live reading say it has n bytes of the stream still to
+// read, as a real reading catching up does.
+func (r *FakeRunner) Behind(n int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.spent = n
+	r.behind = n
 }
 
 // fakePlay is one job a [FakeRunner.Player] plays: the request it was started
@@ -1449,7 +1449,7 @@ func (f *fakeReading) Read(ctx context.Context, _ Sandbox) (LiveRead, error) {
 	}
 	text := r.account[f.at:]
 	f.at = len(r.account)
-	return LiveRead{Origin: origin, Source: source, Text: text, Finished: r.done, Spent: r.spent}, nil
+	return LiveRead{Origin: origin, Source: source, Text: text, Finished: r.done, Behind: r.behind}, nil
 }
 
 // Finish makes the next Poll report done and the next Collect return result.
