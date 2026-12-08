@@ -104,9 +104,16 @@ func patternLongest(t *testing.T, pattern string) int {
 // the case goes red.
 func TestABreaksPrimeHoldsEveryCredentialThatCrossesIt(t *testing.T) {
 	t.Parallel()
+	// A keyed rule's in-run part is its key, what may close it
+	// ([passwordClose]) and the `=`.
+	closing := patternLongest(t, passwordClose)
 	awsKey := 0
 	for _, k := range awsSecretKeys {
-		awsKey = max(awsKey, patternLongest(t, k.key)+1)
+		m := patternLongest(t, k.key)
+		if m < 0 {
+			t.Errorf("the AWS secret key %q bounds no match, so no prime holds it", k.key)
+		}
+		awsKey = max(awsKey, m+1)
 	}
 	named := map[string]bool{}
 	for _, r := range rules() {
@@ -115,9 +122,9 @@ func TestABreaksPrimeHoldsEveryCredentialThatCrossesIt(t *testing.T) {
 		var n int
 		switch {
 		case r.keyed == passwordRule():
-			n = PasswordKeyMaxBytes() + 1
+			n = PasswordKeyMaxBytes() + closing + 1
 		case r.value != nil:
-			n = awsKey + 1
+			n = awsKey + closing + 1
 		default:
 			n = patternLongest(t, r.pattern.String())
 		}
