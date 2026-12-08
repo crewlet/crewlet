@@ -15,7 +15,7 @@ import (
 // (RFC 8935), or a logout token (OpenID Connect Back-Channel Logout 1.0). It
 // is verified as an ID token is (signature, `iss`, `aud`) and then held to its
 // own rules: an explicit `typ`, so an ID token or another kind of notice is
-// never read as this one; an `iat` within its lifetime; a
+// never read as this one (a logout token may omit it, [VerifyLogout]); an `iat` within its lifetime; a
 // `jti`, which the caller takes once; no `nonce`, which only an ID
 // token carries; and exactly the one event it is read as.
 
@@ -121,8 +121,11 @@ type Logout struct {
 }
 
 // VerifyLogout verifies a logout token (Back-Channel Logout 1.0 section
-// 2.6): a notice typed `logout+jwt` that carries an `exp`, the logout event
-// as an object, and a `sub`, a `sid` or both.
+// 2.6): a notice typed `logout+jwt` or untyped, that carries an `exp`, the
+// logout event as an object, and a `sub`, a `sid` or both. UNTYPED IS TAKEN
+// because the specification only recommends the type, and the event and the
+// refused `nonce` already keep an ID token or another notice from reading as
+// one; another type is still refused.
 func (rp *RelyingParty) VerifyLogout(ctx context.Context, raw string) (Logout, error) {
 	c, err := rp.notice(ctx, raw, TypeLogout, LogoutLifetime)
 	if err != nil {
@@ -154,7 +157,7 @@ func (rp *RelyingParty) notice(ctx context.Context, raw, typ string,
 	if err != nil {
 		return noticeClaims{}, err
 	}
-	if !typed(t.typ, typ) {
+	if !typed(t.typ, typ) && (typ != TypeLogout || t.typ != "") {
 		return noticeClaims{}, &Refusal{Reason: ReasonType}
 	}
 	var c noticeClaims

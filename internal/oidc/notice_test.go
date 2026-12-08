@@ -109,10 +109,10 @@ func TestADisableReadsTheSubjectTheEventItselfNames(t *testing.T) {
 	}
 }
 
-// A LOGOUT IS READ ONLY FROM A SIGNED, TYPED, RECENT, UNEXPIRED LOGOUT TOKEN
-// FOR THIS CLIENT, carrying the logout event and a sub or a sid, and no nonce.
-// The control carries both and verifies. Mutation: drop any one check in
-// VerifyLogout or notice and its case passes.
+// A LOGOUT IS READ ONLY FROM A SIGNED, RECENT, UNEXPIRED LOGOUT TOKEN FOR THIS
+// CLIENT, typed as one or untyped, carrying the logout event and a sub or a
+// sid, and no nonce. The control carries both and verifies. Mutation: drop any
+// one check in VerifyLogout or notice and its case passes.
 func TestALogoutIsRefusedForEachReason(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -122,7 +122,8 @@ func TestALogoutIsRefusedForEachReason(t *testing.T) {
 		{"control", func(rig, *oidctest.Token) {}, ""},
 		{"a sub alone", func(_ rig, tok *oidctest.Token) { delete(tok.Claims, "sid") }, ""},
 		{"a sid alone", func(_ rig, tok *oidctest.Token) { delete(tok.Claims, "sub") }, ""},
-		{"untyped", func(_ rig, tok *oidctest.Token) { delete(tok.Header, "typ") }, oidc.ReasonType},
+		{"untyped", func(_ rig, tok *oidctest.Token) { delete(tok.Header, "typ") }, ""},
+		{"an ID token's type", func(_ rig, tok *oidctest.Token) { tok.Header["typ"] = "JWT" }, oidc.ReasonType},
 		{"a security event's type", func(_ rig, tok *oidctest.Token) { tok.Header["typ"] = "secevent+jwt" },
 			oidc.ReasonType},
 		{"unsigned", func(_ rig, tok *oidctest.Token) { tok.Use(oidctest.KeyNone) }, oidc.ReasonAlgorithm},
