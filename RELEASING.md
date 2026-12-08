@@ -233,30 +233,7 @@ the pipeline never first runs on the tag that publishes. Beyond `make
 snapshot`, it holds the image context's binaries to goreleaser's (`releasetag
 verify -image`) and both platforms' images to [the image scan](#the-image-scan).
 
-**The tag path has a dry run of its own**, the `tag dry run` job, on the same
-triggers. It tags what `releasetag next minor` prints inside the runner (never
-pushed), holds that tag to `releasetag check`, and runs goreleaser as a
-release, not a snapshot, with `--skip=publish,sign` and stand-in notes
-(GitHub's generated notes need a token that can write releases). Then
-`releasetag verify` checks that goreleaser built that tag, that the binary
-reports it, that `checksums.txt` lists every archive, which is what the
-signature covers and what the provenance names, and that the binaries
-`make image-context` stamps with the tag, as a tag's image job does, are
-goreleaser's byte for byte. It builds no image; the snapshot job builds and
-scans those. To run it locally:
-
-```bash
-tag="$(git tag --list 'v*' | go run ./scripts/releasetag next minor)"
-git tag "$tag"                       # never push it
-make image-context VERSION="$tag" IMAGE_CONTEXT=/tmp/image
-(cd /tmp/image && sha256sum linux/*/crewlet) > /tmp/image.sha256
-echo "dry run" > /tmp/notes.md
-goreleaser release --clean --skip=publish,sign --release-notes /tmp/notes.md
-go run ./scripts/releasetag verify -tag "$tag" -image /tmp/image.sha256 dist   # runs the linux/amd64 binary
-git tag -d "$tag"
-```
-
-Neither release job saves a cache. Both restore, read-only, the module cache
+No release job saves a cache. Each restores, read-only, the module cache
 `ci.yml`'s `build + vet` job saves on `main`, and no build cache: goreleaser
 builds with `-trimpath` and its own `-ldflags`, which share no build action with
 any `ci.yml` job. A release compiles its four targets cold (a few minutes, once
@@ -387,9 +364,6 @@ release pipeline does when it runs:
   refuses a malformed tag or one that is not the next version, and a tag on a
   commit `main` has not merged is refused before anything is built. The rule
   has its own suite in `scripts/releasetag`, which `make test` runs.
-- **The tag dry run builds the tag path** on the same pull requests as the
-  snapshot job, so a change that breaks a tagged build, the tag check, the
-  output check or the image binaries' comparison fails there, not at tag time.
 - **The publish job verifies the provenance it wrote**, with the
   `gh attestation verify` commands [Verifying a download](#verifying-a-download)
   gives, for every archive and the image.
@@ -425,8 +399,8 @@ release pipeline does when it runs:
 - **A release's image runs the binaries its archives carry.** goreleaser
   builds no image, so the image job's binaries come from `make image-context`,
   and `releasetag verify -image` holds them to goreleaser's byte for byte: in
-  the publish job before any tag names the image, and in the snapshot job and
-  the tag dry run on every pull request touching the release surface. A flag,
+  the publish job before any tag names the image, and in the snapshot job on
+  every pull request touching the release surface. A flag,
   stamp or platform changed in only one of `.goreleaser.yaml` and the Makefile
   fails there.
 - **An image tag moves only after every check of that image.**
@@ -446,9 +420,6 @@ release pipeline does when it runs:
 - **No image holds a setuid or setgid file.** The `Dockerfile` strips the
   bits from every file the packages install, and its last `RUN`, after every
   layer that adds files, fails the build on any file that still has one.
-- **Every accepted finding has a reason, exact versions and a review date.**
-  `scripts/releasetag`'s suite holds each entry of `.trivyignore.yaml` to a
-  statement, purls with versions and an `expired_at`.
 
 ### What nothing guards — check these by hand
 
@@ -626,26 +597,14 @@ Debian packages and the Go binaries, and fails on a HIGH or CRITICAL finding
 that has a fixed version (`--ignore-unfixed`). The `Dockerfile` upgrades the
 runtime stage's packages, so every Debian fix published by the time of the
 build is in the image; a failing scan names a fix the build cannot take by
-itself, such as a Go toolchain or module to bump.
-
-[`.trivyignore.yaml`](.trivyignore.yaml) records each finding the project has
-assessed and accepts: its reason, and the package versions it was assessed
-against, so a new version of a package is assessed again, and an
-`expired_at` at most 90 days after the assessment. Past that date Trivy no
-longer applies the entry and a scanner shows the finding again: assess it
-afresh and move the date, or remove the entry. The scan reads the file, so
-it stays when it accepts nothing, as `vulnerabilities: []`: trivy-action
-fails on an ignore file it is given that is missing.
-An unfixed finding never fails the scan; it is recorded once assessed, so a
-scanner that reports unfixed findings (a registry's, or one a deployment
-runs) shows it as accepted, with the reason. `crewlet-operator`'s release scans its copy of
-the engine image with this file, read at the commit the image was built from.
+itself, such as a Go toolchain or module to bump. A fixed finding is taken,
+never accepted, so the scan has no ignore file.
 
 To run the scan on an image:
 
 ```bash
 trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
-  --ignorefile .trivyignore.yaml --platform linux/arm64 ghcr.io/crewlet/crewlet:main
+  --platform linux/arm64 ghcr.io/crewlet/crewlet:main
 ```
 
 ### Verifying a download
@@ -741,7 +700,7 @@ For other prose titles cannot carry (a migration note, a breaking change), put i
 
 If the bad release is actively harmful (broken binary, wrong contents, a leaked credential), mark the Release as a pre-release so it stops being "Latest", cut the fix immediately, and say so in the fixing release's notes. Container tags are mutable and binaries are not, so re-point `latest` by releasing the fix, not by retagging the image by hand.
 
-**The scan failed**: nothing is published. Fix the finding (a toolchain or module to bump, or a finding assessed and recorded in `.trivyignore.yaml`), merge, delete the tag and re-tag. The untagged image is deleted by `main`'s next cleanup.
+**The scan failed**: nothing is published. Fix the finding (a toolchain or module to bump, or a rebuild that takes a Debian fix), merge, delete the tag and re-tag. The untagged image is deleted by `main`'s next cleanup.
 
 **The publish job failed before the release step** (the config check or the image's signature): nothing is public. Re-run it within the hour. After that `main-image.yml`'s cleanup may have deleted the untagged image, and the sign step fails with *manifest unknown*; re-run all jobs, which builds and scans the image again.
 

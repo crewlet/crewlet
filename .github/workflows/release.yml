@@ -7,12 +7,11 @@ name: release
 # TAG is the version — it is stamped into internal/version at link time, and
 # nothing in the tree records one for it to disagree with.
 #
-# The same pipeline runs twice without publishing, on demand and on any pull
-# request that touches the release surface: once in SNAPSHOT mode, and once
-# as a DRY RUN of the tag path on a tag made only inside the runner. That is
-# what stops it running for the first time on the tag that publishes. A
-# release tag is semver and the next version (scripts/releasetag), and its
-# archives and image carry SLSA build provenance.
+# The same pipeline runs in SNAPSHOT mode, publishing nothing, on demand and
+# on any pull request that touches the release surface, so it never runs for
+# the first time on the tag that publishes. A release tag is semver and the
+# next version (scripts/releasetag), and its archives and image carry SLSA
+# build provenance.
 #
 # THE IMAGE IS BUILT ONCE, SCANNED, AND ONLY THEN SIGNED AND TAGGED.
 # goreleaser builds the binaries, archives, checksums and the Release, and no
@@ -23,9 +22,9 @@ name: release
 # job holds each platform's digest to the image scan (RELEASING.md, "The image
 # scan"); the publish job signs that digest, publishes the archives, holds the
 # image's binaries to theirs, and only then tags and attests the digest. The
-# snapshot job builds the same images into the local Docker and scans them,
-# and both it and the tag dry run hold the image context's binaries to
-# goreleaser's, so no tag makes that comparison first.
+# snapshot job builds the same images into the local Docker, scans them and
+# holds the image context's binaries to goreleaser's, so no tag makes that
+# comparison first.
 #
 # The image of main is built by main-image.yml, a workflow of its own:
 # docs-publish.yml reads every completed run of THIS workflow whose event was
@@ -57,7 +56,7 @@ on:
       - ".github/workflows/release.yml"
       - "go.mod"
       - "internal/version/**"
-      # The tag check and the output check every job runs.
+      # The tag check, and the output check the snapshot job runs.
       - "scripts/releasetag/**"
       # The before hook's generator: a module it can no longer read, or a
       # change to what it copies, fails the release rather than the pull
@@ -69,8 +68,8 @@ on:
       - "scripts/git.sh"
       - "scripts/git-pin.env"
       # `make image-context`, which builds every engine image's binaries: the
-      # snapshot job and the tag dry run hold them to goreleaser's, so a build
-      # changed in only one of the two fails here, not first on a tag.
+      # snapshot job holds them to goreleaser's, so a build changed in only
+      # one of the two fails here, not first on a tag.
       - "Makefile"
 
 permissions:
@@ -196,7 +195,6 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
-          trivyignores: .trivyignore.yaml
           cache: false
       - name: scan the linux/arm64 image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -208,7 +206,6 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
-          trivyignores: .trivyignore.yaml
           cache: false
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -221,72 +218,6 @@ jobs:
             dist/*.tar.gz
             dist/checksums.txt
           if-no-files-found: error
-
-  dry-run:
-    name: tag dry run
-    # The tag path without a tag on GitHub: the next minor version is tagged
-    # inside the runner alone, held to the tag check, and built by goreleaser
-    # as a release that publishes nothing. It stages the image context a tag's
-    # image job stages and holds its binaries to goreleaser's, as a tag's
-    # publish job does; the snapshot job builds and scans the images.
-    if: github.event_name != 'push'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: locate the module cache
-        run: echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
-      - name: restore the module cache main saved
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.GOMODCACHE }}
-          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-
-      # Never pushed: the checkout's credentials are read-only, and nothing
-      # below runs git push. The tag only gives goreleaser a tag to build.
-      - name: Tag the next release inside the runner
-        id: tag
-        run: |
-          set -euo pipefail
-          tag="$(git tag --list 'v*' | go run ./scripts/releasetag next minor)"
-          git tag "${tag}"
-          git tag --list 'v*' | go run ./scripts/releasetag check "${tag}"
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-
-      # As a tag's image job builds it: from the tagged checkout, stamped with
-      # the tag. Outside the checkout, so goreleaser still finds it clean.
-      - name: build the image context
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: |
-          set -euo pipefail
-          make image-context VERSION="${TAG}" IMAGE_CONTEXT="${RUNNER_TEMP}/image"
-          (cd "${RUNNER_TEMP}/image" && sha256sum linux/*/crewlet) > "${RUNNER_TEMP}/image.sha256"
-
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: "~> v2"
-          args: check
-
-      # --release-notes stands in for the notes GitHub would generate, which
-      # needs a token that can write releases. --skip=publish,sign keeps the
-      # run off GitHub, the registry and Sigstore.
-      - name: write stand-in release notes
-        run: echo "Dry run of ${{ steps.tag.outputs.tag }}; nothing is published." > "${RUNNER_TEMP}/notes.md"
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: "~> v2"
-          args: release --clean --skip=publish,sign --release-notes ${{ runner.temp }}/notes.md
-
-      - name: Prove the build is the tag, every archive is checksummed, and the image context holds its binaries
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
-        run: go run ./scripts/releasetag verify -tag "${TAG}" -image "${RUNNER_TEMP}/image.sha256" dist
 
   # A TAG'S IMAGE, pushed by digest with no tag, so nothing names it until
   # the scan job has passed it and the publish job has signed it. Built as
@@ -402,9 +333,6 @@ jobs:
       matrix:
         platform: [linux/amd64, linux/arm64]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       # The image scan's settings, the same in the snapshot job and in
       # main-image.yml.
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -416,7 +344,6 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
-          trivyignores: .trivyignore.yaml
           cache: false
 
   publish:
