@@ -434,9 +434,6 @@ release pipeline does when it runs:
 - **No image holds a setuid or setgid file.** The `Dockerfile` strips the
   bits from every file the packages install, and its last `RUN`, after every
   layer that adds files, fails the build on any file that still has one.
-- **Every accepted finding has a reason, exact versions and a review date.**
-  `scripts/releasetag`'s suite holds each entry of `.trivyignore.yaml` to a
-  statement, purls with versions and an `expired_at`.
 
 ### What nothing guards — check these by hand
 
@@ -618,26 +615,14 @@ Debian packages and the Go binaries, and fails on a HIGH or CRITICAL finding
 that has a fixed version (`--ignore-unfixed`). The `Dockerfile` upgrades the
 runtime stage's packages, so every Debian fix published by the time of the
 build is in the image; a failing scan names a fix the build cannot take by
-itself, such as a Go toolchain or module to bump.
-
-[`.trivyignore.yaml`](.trivyignore.yaml) records each finding the project has
-assessed and accepts: its reason, and the package versions it was assessed
-against, so a new version of a package is assessed again, and an
-`expired_at` at most 90 days after the assessment. Past that date Trivy no
-longer applies the entry and a scanner shows the finding again: assess it
-afresh and move the date, or remove the entry. The scan reads the file, so
-it stays when it accepts nothing, as `vulnerabilities: []`: trivy-action
-fails on an ignore file it is given that is missing.
-An unfixed finding never fails the scan; it is recorded once assessed, so a
-scanner that reports unfixed findings (a registry's, or one a deployment
-runs) shows it as accepted, with the reason. `crewlet-operator`'s release scans its copy of
-the engine image with this file, read at the commit the image was built from.
+itself, such as a Go toolchain or module to bump. A fixed finding is taken,
+never accepted, so the scan has no ignore file.
 
 To run the scan on an image:
 
 ```bash
 trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
-  --ignorefile .trivyignore.yaml --platform linux/arm64 ghcr.io/crewlet/crewlet:main
+  --platform linux/arm64 ghcr.io/crewlet/crewlet:main
 ```
 
 ### Verifying a download
@@ -733,7 +718,7 @@ For other prose titles cannot carry (a migration note, a breaking change), put i
 
 If the bad release is actively harmful (broken binary, wrong contents, a leaked credential), mark the Release as a pre-release so it stops being "Latest", cut the fix immediately, and say so in the fixing release's notes. Container tags are mutable and binaries are not, so re-point `latest` by releasing the fix, not by retagging the image by hand.
 
-**The scan failed**: nothing is published. Fix the finding (a toolchain or module to bump, or a finding assessed and recorded in `.trivyignore.yaml`), merge, delete the tag and re-tag. The untagged image is deleted by `main`'s next cleanup.
+**The scan failed**: nothing is published. Fix the finding (a toolchain or module to bump, or a rebuild that takes a Debian fix), merge, delete the tag and re-tag. The untagged image is deleted by `main`'s next cleanup.
 
 **The publish job failed before the release step** (the config check or the image's signature): nothing is public. Re-run it within the hour. After that `main-image.yml`'s cleanup may have deleted the untagged image, and the sign step fails with *manifest unknown*; re-run all jobs, which builds and scans the image again.
 

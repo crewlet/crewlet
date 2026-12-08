@@ -2111,8 +2111,7 @@ renders, calls, copies, runs or links:
   `.github/workflows/release.yml`: the image's
   entrypoint, user ID and home directory, platforms, tags and labels (it reads
   the commit from `org.opencontainers.image.revision`) and the workflow's own
-  path and name, which its release verifies the keyless signature against, and
-  `.trivyignore.yaml`, which its release scans its copy of the image with. A
+  path and name, which its release verifies the keyless signature against. A
   `v*` tag is one too: its ADR-0002 rests on this engine having released no tag
   that carries Go code, and each of its releases keeps a copy of the engine it
   was tested against.
