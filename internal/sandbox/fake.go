@@ -1516,15 +1516,6 @@ type FakeSession struct {
 // Kept is how many captures of the session recorded their digest in the box.
 func (s *FakeSession) Kept() int { return int(s.kept.Load()) }
 
-// TakeSession hands a capture the runner's [FakeRunner.Session], recording what
-// it was asked ([FakeRunner.Takes]); a runner with none holds no session. A
-// take that names a save ([SessionTake.Save]) is handed that save as
-// [FakeRunner.PackSave] packed it, once, and the save is gone after: nothing
-// where it was already taken or released, and an error where the path names
-// no save packed in the box.
-//
-// A BOX THAT IS PAUSED OR RECLAIMED IS NOT READ, as no real one is: a capture
-// made after the pause or reclaim it must precede is refused here as there.
 // fakePlain is a take's plaintext count where it was asked for one, nil where
 // it was not, as the executor's takes answer.
 func fakePlain(asked bool, count func() int64) func() int64 {
@@ -1534,6 +1525,15 @@ func fakePlain(asked bool, count func() int64) func() int64 {
 	return count
 }
 
+// TakeSession hands a capture the runner's [FakeRunner.Session], recording what
+// it was asked ([FakeRunner.Takes]); a runner with none holds no session. A
+// take that names a save ([SessionTake.Save]) is handed that save as
+// [FakeRunner.PackSave] packed it, once, and the save is gone after: nothing
+// where it was already taken or released, and an error where the path names
+// no save packed in the box.
+//
+// A BOX THAT IS PAUSED OR RECLAIMED IS NOT READ, as no real one is: a capture
+// made after the pause or reclaim it must precede is refused here as there.
 func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionTake) (TakenSession, error) {
 	r.mu.Lock()
 	recorded := take
