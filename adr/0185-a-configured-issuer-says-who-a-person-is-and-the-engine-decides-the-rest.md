@@ -21,7 +21,9 @@
   - `internal/api/authapi.TestAForgedOrMisaddressedDisableMovesNothing`
   - `internal/api/authapi.TestALateDeliveryOfADisableIsTakenOnce`
   - `internal/api/authapi.TestABurstOfTheIssuersNoticesIsTakenWhole`
+  - `internal/api/authapi.TestAReplayedNoticeClearsNoRefusals`
   - `internal/iamdomain.TestADisableEndsSessionsAndTokensTogetherAndNothingRevivesThem`
+  - `internal/iamdomain.TestADisableDeliveredAgainCollapsesOntoTheFirst`
   - `internal/iamdomain.TestARedemptionThroughTheIssuerHoldsItsLink`
   - `internal/iamdomain.TestALinkIsADirectoryValueWithOneHolder`
   - `internal/config.TestAnIssuerBlockThatCannotBeTrustedIsRefused`

@@ -119,6 +119,47 @@ func TestAReplayedDisableIsRefused(t *testing.T) {
 	}
 }
 
+// A REPLAYED NOTICE CLEARS NOTHING: it still verifies, so a success counted
+// before its claim let a forger reset its source's curve by replaying one
+// genuine notice. A replay is counted as a refusal, and only a claimed notice
+// clears the curve. Mutation: succeed the ticket once verified and the forged
+// notice after the replay is admitted without a wait.
+func TestAReplayedNoticeClearsNoRefusals(t *testing.T) {
+	var mu sync.Mutex
+	var slept []time.Duration
+	r := issuerNoticeRig(t, nil, func(o *authapi.Options) {
+		o.Throttle = credential.NewThrottle(credential.ThrottleDeps{
+			Now: func() time.Time { return clock },
+			Sleep: func(_ context.Context, d time.Duration) {
+				mu.Lock()
+				defer mu.Unlock()
+				slept = append(slept, d)
+			},
+		})
+	})
+	r.link(t, dana)
+	token := r.disableFor(t, dana, nil)
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusAccepted {
+		t.Fatalf("the notice answered %d (%s)", rec.Code, rec.Body)
+	}
+	forged := r.disableFor(t, dana, func(tok *oidctest.Token) { tok.Use(oidctest.KeyUnpublished) })
+	for range 2 {
+		r.push(t, issuerSource, auth.PathAuthOIDCEvents, forged)
+	}
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusBadRequest {
+		t.Fatalf("the replay answered %d (%s), want 400", rec.Code, rec.Body)
+	}
+	mu.Lock()
+	before := len(slept)
+	mu.Unlock()
+	rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, forged)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(slept) == before && rec.Code != http.StatusTooManyRequests {
+		t.Error("the forged notice after a replay was admitted at once: the replay cleared its source's refusals")
+	}
+}
+
 // A LATE DELIVERY OF A NOTICE IS TAKEN, AND TAKEN ONCE. A transmitter sends
 // the SET it first signed again until it is taken, same `iat` and `jti`, so a
 // retry hours after a 503 still revokes; and a delivery after its claim
@@ -152,9 +193,18 @@ func TestALateDeliveryOfADisableIsTakenOnce(t *testing.T) {
 			t.Fatalf("the first delivery answered %d (%s)", rec.Code, rec.Body)
 		}
 		r.advance(oidc.ReplayWindow + time.Hour)
+		r.estate.mu.Lock()
+		r.estate.collapsed = map[string]bool{"Revoke": true} // as the ledger answers it
+		r.estate.mu.Unlock()
 		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusAccepted {
 			t.Fatalf("the late delivery answered %d (%s)", rec.Code, rec.Body)
 		}
+		if ended := r.sessionsEnded(); len(ended) != 1 {
+			t.Errorf("announced %+v, want the first delivery's ending alone", ended)
+		}
+		r.estate.mu.Lock()
+		r.estate.collapsed = nil
+		r.estate.mu.Unlock()
 		r.estate.mu.Lock()
 		ops := slices.Clone(r.estate.revokeOps)
 		r.estate.mu.Unlock()
