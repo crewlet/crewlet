@@ -234,14 +234,7 @@ func openConfigStore(ctx context.Context, bootstrapPath, remedy string) (*config
 	if err != nil {
 		return nil, nil, err
 	}
-	return openConfigStoreOf(ctx, boot, bootstrapPath, remedy)
-}
-
-// openConfigStoreOf is [openConfigStore] for a Tier A already loaded, so one
-// process unwraps a keyring kept in Vault once.
-func openConfigStoreOf(ctx context.Context, boot *config.Bootstrap, bootstrapPath, remedy string) (
-	*configStore, func(), error) {
-	if err := refuseScratchStore(boot, "crewlet config",
+	if err = refuseScratchStore(boot, "crewlet config",
 		"Use the API of a node that holds data: PUT /config stores the revision "+
 			"and activates it on every node, this one included."); err != nil {
 		return nil, nil, err
@@ -250,7 +243,7 @@ func openConfigStoreOf(ctx context.Context, boot *config.Bootstrap, bootstrapPat
 	// store's revisions had a plaintext mode for a node with no keyring —
 	// and every node holds one now, so a revision this command writes is
 	// sealed and one it reads must be (see [secrets.Open]).
-	if err := boot.Secrets.Unwrap(ctx); err != nil {
+	if err = boot.Secrets.Unwrap(ctx); err != nil {
 		return nil, nil, err
 	}
 	cipher, err := boot.Secrets.Cipher()
@@ -854,7 +847,7 @@ func importCompany(ctx context.Context, t importTarget, stdout io.Writer) error 
 		return importThroughNode(ctx, boot, t, summary, stdout)
 	}
 
-	cs, closeStore, err := openConfigStoreOf(ctx, boot, t.bootstrapPath, "")
+	cs, closeStore, err := openConfigStore(ctx, t.bootstrapPath, "")
 	if err != nil {
 		if !errors.Is(err, store.ErrLocked) {
 			return err

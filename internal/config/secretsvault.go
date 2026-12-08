@@ -2,12 +2,14 @@ package config
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -119,6 +121,10 @@ func vaultAddressProblem(address string) string {
 // entries, logs in, decrypts each and puts them in Keys, leaving the keyring in
 // the shape a file-held one has. A keyring held in the file is left alone.
 //
+// Once per process: a command that loads Tier A again for the same entries
+// (`crewlet run` reads its store before the engine starts) takes the keys this
+// process already opened, so a start logs in to Vault once.
+//
 // It fails closed: a keyring that does not open is a node that does not start,
 // with the error naming the role, mount and entry, never a key or ciphertext.
 func (s *Secrets) Unwrap(ctx context.Context) error {
@@ -134,6 +140,11 @@ func (s *Secrets) Unwrap(ctx context.Context) error {
 		return fault(field("secrets.active_key_id"), ErrUnknownValue,
 			"%q matches no wrapped entry in %s (it holds %s)", s.ActiveKeyID, v.WrappedDir,
 			strings.Join(slices.Sorted(maps.Keys(wrapped)), ", "))
+	}
+	source := v.sourceDigest(wrapped)
+	if keys, ok := unwrapped.get(source); ok {
+		s.Keys, s.Vault = keys, nil
+		return s.validate(field("secrets"))
 	}
 	plain, err := vaultkeyring.Unwrap(ctx, vaultkeyring.Source{
 		Address: v.Address, CAFile: v.CAFile, AuthMount: v.AuthMount, Role: v.Role, TokenFile: v.TokenFile,
@@ -152,8 +163,47 @@ func (s *Secrets) Unwrap(ctx context.Context) error {
 		}
 		keys = append(keys, SecretKey{ID: id, Material: strings.TrimSpace(plain[id])})
 	}
-	s.Keys, s.Vault = keys, nil
+	unwrapped.put(source, keys)
+	s.Keys, s.Vault = slices.Clone(keys), nil
 	return s.validate(field("secrets"))
+}
+
+// unwrapped is every keyring this process opened from Vault, by
+// [SecretsVault.sourceDigest]: the keys stay in the process's memory either
+// way, for as long as the engine runs.
+var unwrapped = &unwrappedKeyrings{byDigest: map[[sha256.Size]byte][]SecretKey{}}
+
+type unwrappedKeyrings struct {
+	mu       sync.Mutex
+	byDigest map[[sha256.Size]byte][]SecretKey
+}
+
+func (u *unwrappedKeyrings) get(digest [sha256.Size]byte) ([]SecretKey, bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	keys, ok := u.byDigest[digest]
+	return slices.Clone(keys), ok
+}
+
+func (u *unwrappedKeyrings) put(digest [sha256.Size]byte, keys []SecretKey) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.byDigest[digest] = slices.Clone(keys)
+}
+
+// sourceDigest names a keyring by where it opens and what is wrapped: the
+// same entries at the same Vault, key and role are the same keyring.
+func (v *SecretsVault) sourceDigest(wrapped map[string]string) [sha256.Size]byte {
+	h := sha256.New()
+	for _, part := range []string{v.Address, v.CAFile, v.AuthMount, v.Role, v.TransitMountOrDefault(), v.TransitKey} {
+		_, _ = fmt.Fprintf(h, "%d:%s", len(part), part)
+	}
+	for _, id := range slices.Sorted(maps.Keys(wrapped)) {
+		_, _ = fmt.Fprintf(h, "%d:%s%d:%s", len(id), id, len(wrapped[id]), wrapped[id])
+	}
+	var out [sha256.Size]byte
+	h.Sum(out[:0])
+	return out
 }
 
 // TransitMountOrDefault is the transit engine's path, transit when unset.

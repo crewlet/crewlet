@@ -433,7 +433,7 @@ func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPa
 	// the stored form: a newer peer may have written it.
 	var prior config.PriorRevision
 	if bootErr == nil && !boot.Store.Scratch {
-		stored := storeAt(boot, *c.bootstrap)
+		stored := storeAt(*c.bootstrap)
 		prior = func() (*config.Company, error) {
 			state, held, err := stored(ctx)
 			// The claim goes back at once: the engine's boot decision is the
@@ -1167,7 +1167,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 	// it opens the store. It holds the store until the engine has opened it,
 	// so no offline command can replace what the engine is about to boot on;
 	// the claim goes back on every way out ([bootEngine]).
-	e, plan, err := bootEngine(ctx, boot, seed, storeAt(boot, *cfg.bootstrap),
+	e, plan, err := bootEngine(ctx, boot, seed, storeAt(*cfg.bootstrap),
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.Mode, opts.NextStart = recorder, nodeMode, nextStart
 			// When /health turns 200: [engine.Options.Recovered].

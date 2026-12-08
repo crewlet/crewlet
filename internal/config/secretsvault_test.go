@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,6 +88,7 @@ func TestUnwrapLeavesTheKeyringInTodaysShape(t *testing.T) {
 	one, two := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
 	b := serving()
 	b.Secrets = vaultKeyring(t, v, "key-2", map[string][]byte{"key-1": one, "key-2": two})
+	vaultSource := new(*b.Secrets.Vault)
 
 	if err := b.Secrets.Unwrap(t.Context()); err != nil {
 		t.Fatalf("unwrap: %v", err)
@@ -104,8 +106,15 @@ func TestUnwrapLeavesTheKeyringInTodaysShape(t *testing.T) {
 	if err := b.Validate(); err != nil {
 		t.Errorf("the loaded Tier A no longer validates once unwrapped: %v", err)
 	}
-	if err := b.Secrets.Unwrap(t.Context()); err != nil {
-		t.Fatalf("a second unwrap: %v", err)
+	// Tier A loaded again in this process, as `crewlet run` reads its store
+	// before the engine starts: the same keyring, and no second login.
+	again := Secrets{ActiveKeyID: "key-2", Vault: &SecretsVault{}}
+	*again.Vault = *vaultSource
+	if err := again.Unwrap(t.Context()); err != nil {
+		t.Fatalf("a second load: %v", err)
+	}
+	if !slices.Equal(again.Keys, b.Secrets.Keys) {
+		t.Errorf("a second load opened %v, want %v", again.Keys, b.Secrets.Keys)
 	}
 	if logins, decrypts, _ := v.Calls(); logins != 1 || decrypts != 2 {
 		t.Errorf("Vault saw %d logins and %d decrypts, want one login and one decrypt per entry", logins, decrypts)
