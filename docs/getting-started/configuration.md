@@ -86,6 +86,11 @@ access_history:                         # optional: what each agent was told abo
                                         #   and growth step, kept this long
                                         #   (default 400, 90..3650); each agent's newest told
                                         #   record stays while the agent exists.
+public_hosts:                           # optional: the company's own sites on no integrated DNS,
+  - www.acme.example                    #   which a public URL check may read (anonymous https GET).
+                                        #   Its Cloudflare zones and the atlas's public addresses
+                                        #   need no entry. Host names only, at most 64; see
+                                        #   concepts/checks.md.
 atlas:                                  # optional: the atlas, the map of what the company runs on
   retention_days: 400                   #   how long its history is kept: a value somebody replaced,
                                         #   and an entry a person retired that nothing has reported
@@ -473,7 +478,7 @@ providers:
                                         #   with the harness's own sign-in error, which names it, where
                                         #   a missing model has no such tell
       run_in: ""                        # optional — where a seat's executor runs when it launches
-                                        #   on this entry: direct | container; empty takes
+                                        #   on this entry: direct | container | remote | kubernetes; empty takes
                                         #   providers.sandbox.default_run_in. Only the ten harnesses
                                         #   with an in-box runner (claude-code, codex, gemini-cli,
                                         #   qwen-code, opencode, copilot, grok, muse-code, kimi-code,
@@ -583,8 +588,20 @@ providers:
       # runtime_env: {}                 # environment for the docker/podman CLI, never the box
       # chromium_sandbox: required      # or waived: Chromium's own sandbox in a browser seat's
                                         #   container box (code-sandbox.md)
+    # remote:                           # a box service for run_in remote, driven over the
+    #   url: https://boxes.example.com  #   remote box protocol (reference/box-protocol.md)
+    #   token: "${BOX_SERVICE_TOKEN}"
+    # kubernetes:                       # pods the engine starts in its own cluster, for
+    #   namespace: acme-box             #   run_in kubernetes (code-sandbox.md, Kubernetes boxes)
+    #   image: registry.example/box@sha256:<64 hex>   # pinned by digest
+    #   runtime_class: gvisor
+    #   default_size: {cpu_millicores: 500, memory_mib: 1024}
+    #   ceiling: {cpu_millicores: 2000, memory_mib: 4096}
+    #   max_run_seconds: 21600          # each box pod's hard time limit, at least 600
+    #   chromium_sandbox: required      # or waived: Chromium's own sandbox in a browser seat's
+    #                                   #   kubernetes box (code-sandbox.md)
     # fake: true                        # the in-process double, for demonstrations;
-                                        #   never beside local:
+                                        #   never beside local:, remote: or kubernetes:
     default_run_in: direct              # where a run on an entry with no run_in happens. direct
                                         #   runs the harness on this host as the engine's user.
                                         #   Required unless fake: true, or every entry an
@@ -1517,7 +1534,7 @@ store:
                                     #   holds memory for its whole life, so
                                     #   size it to memory
 #   max_checks: 4                   #   the company's checks this node runs at
-                                    #   once in container cells; unset is a
+                                    #   once, a box each; unset is a
                                     #   quarter of its cores, at least one; 0
                                     #   is none
 #   import_allow_private: false     #   let this node's imports and mirrors
@@ -1636,9 +1653,20 @@ api:
                                  #   without accept_insecure
       min_password_length: 12    # 12..256 (default 12): the lowest password
                                  #   floor the company may set
-      max_session_lifetime: 720h # 1h..720h (default 720h)
+      max_session_lifetime: 720h # 1h..720h (default 720h); with oidc,
+                                 #   at most 168h (default 168h)
       max_idle_timeout: 720h     # 15m..720h (default 720h)
       max_step_up: 24h           # 5m..24h (default 24h)
+      issuer_second_factor: none # none (default) | admins | everyone: the
+                                 #   least the company's
+                                 #   sign_in.issuer_second_factor may ask
+    oidc:               # the OpenID Connect issuer this node signs people
+                        #   in through (unset: none). Needs an https
+                        #   external_url. See Identity and access
+      issuer: https://id.example.com   # exactly as its ID tokens name it
+      client_id: ${CREWLET_OIDC_CLIENT_ID}  # a public client, no secret;
+                                       #   redirect URI external_url +
+                                       #   /auth/oidc/callback
     audit:
       changes: 9600h    # 2160h..24000h (default 9600h = 400 days)
       sessions: 2160h   # 168h..9600h   (default 2160h = 90 days), and never
@@ -1647,12 +1675,15 @@ api:
                              #   what lets limits.second_factor: optional
                              #   stand on a routable address
     tokens:             # the DEPLOYMENT's machine credentials. At least one
-                        #   is required once port is set
+                        #   is required once port is set, unless founder
+                        #   seeds the first person
       - id: founder     # acts under the login token:founder — lowercase
                         #   letters, digits and hyphens, optionally joined
                         #   by colons (ci-pipeline, ci:release), at most 58
                         #   characters so the login stays within 64
         token: "${CREWLET_API_TOKEN_FOUNDER}"   # 26+ chars, on the RESOLVED value
+        # token_sha256: <64 lowercase hex>   # instead of token: the node holds
+        #                 only the digest and never the token
         grants: [admin]  # admin, worklet, doclet, artifacts, chatlet, gitlet, atlas:
                         #   what it may do, and the most an invitation or a
                         #   create it makes may confer — the first person's
@@ -1660,6 +1691,14 @@ api:
                         #   whose admin is refuse, listing it is refused. A
                         #   CI token that fetches the company's code needs
                         #   gitlet
+    founder:            # optional: the first person, seeded as an invitation
+                        #   while nobody is enrolled. See Identity and Access
+      email: founder@example.com
+      seat: founder     # a human seat the company declares
+      invitation_id: "${CREWLET_FOUNDER_INVITATION_ID}"         # a UUIDv7
+      invitation_sha256: "${CREWLET_FOUNDER_INVITATION_SHA256}" # of the link's
+                        #   secret (32 random bytes, base64url, 43 characters),
+                        #   which whatever runs the engine mints and delivers
 
 logging:
   level: info       # debug, info (default), warn, error
@@ -1700,7 +1739,36 @@ dictation:                # optional: voice dictation, on with no setup. See
   max_concurrent: 0       # live dictations at once; 0 = 4 per available core
   session_seconds: 300    # the longest dictation, by time and audio (1..3600)
   idle_seconds: 15        # ends one that sends no audio (1..300)
+
+operate:                  # optional: the operate grant, for whatever runs this
+                          #   engine. See the Operate guide
+  credential_sha256: "${CREWLET_OPERATE_CREDENTIAL_SHA256}"
+                          # lowercase hex SHA-256 of the operate credential,
+                          #   never the credential. Set, /operate/ is served
+  allowed_sources: [10.0.0.0/8]
+                          # the address blocks it answers, judged on the
+                          #   client (through trusted_proxies); required
+  backup_dir: /var/lib/crewlet/operate-backups
+                          # absolute; an operate backup is a new directory
+                          #   here. Required with credential_sha256
+  backup_limit: 3         # most backups backup_dir holds at once (0 = 3,
+                          #   at most 100); past it a backup is refused
+
+platform_mail:            # optional: the mail hook an invitation's link is
+                          #   mailed through. See the Platform Mail guide
+  url: http://mail-hook.example.internal/v1/mail
+                          # the hook's mail route, http or https. Unset, the
+                          #   engine sends no mail
+  key_id: 6f1c0a9e2b7d4c3a8e5f1b2c3d4e5f60
+                          # the id the hook knows key by (16..64 of a-z 0-9)
+  key: "${CREWLET_MAIL_HOOK_KEY}"
+                          # 32..64 bytes, standard base64: every request is
+                          #   signed with it (HMAC-SHA256)
 ```
+
+**`platform_mail` has an invitation's link mailed to the person invited** through a hook the operator runs, which renders and sends the mail; the engine sends a template's name and its fields, signed, and holds no mail credential. Set it on every node: the node that issues an invitation queues the mail, and the nodes running `workers` retry it until the hook takes it. It needs `api.external_url` to be `https` on the default port, since the links are built on it. The wire contract, the retries and the log lines are in [Platform Mail](../guides/platform-mail.md).
+
+**`operate` lets whatever runs this engine operate it with one credential and no admin token.** The credential opens the [`/operate/` routes](../guides/operate.md) and nothing else; Tier A holds only its SHA-256, so this file opens nothing. A credential under the `api.auth.tokens` length floor is never admitted, even where its digest is set, and the routes answer only the blocks `allowed_sources` lists. `crewlet validate` refuses a digest that is not 64 lowercase hex characters, a digest of any `api.auth.tokens` value, a digest without `allowed_sources` and `backup_dir` (or either without the digest), a source that is a bare address or every address, a relative `backup_dir`, and a `backup_limit` past 100.
 
 **The sign-in policy is the company's; `api.auth.limits` bounds it on this node.** Second factor, shortest password, session lifetime, idle limit and step-up window are Tier B (`sign_in`, see [Sign-in](#sign-in)), changed from Settings › Sign-in policy without a restart. An administrator reads them, this node's limits and what it enforces through the [`sign_in_policy`](../reference/api-endpoints.md#queries) question. Changing a limit is an edit to this file and a restart.
 
@@ -1717,7 +1785,7 @@ Most deployments never run `validate` (an image, chart or operator renders the d
 
 **`api.auth.admin` says whether this node serves admin**, required once a port is set: `serve`, or `refuse`. A person's [permissions](../concepts/identity-and-access.md#access-admin-and-one-permission-per-app) (`admin`, `worklet`, `doclet`, `artifacts`, `chatlet`, `gitlet`, `atlas`) live in the replicated store, written by an administrator; this is each node's statement, in the tier that holds the keyring and never read from Tier B, of whether `admin` counts here. A `refuse` node clamps admin away from every principal composed on it and keeps every app (admin includes the apps, expanded before admin is removed), so a node published to the company's users cannot be used to administer it, however their row reads. A zero or any other value is refused, naming both values. It applies **per node, per request**: a restart that changes it takes effect on that node's next request, with no apply or migration, so a fleet whose nodes disagree is legal during a rollout. Each node publishes its posture on its presence lease, and the fleet view (`GET /query/fleet`) shows it as `admin` per node.
 
-**At least one `api.auth.tokens` entry is required.** A fresh deployment's identity estate is empty, so a Tier A token puts the first person in it, invited onto or created on the human seat the company declares for them: from that seat's page or panel in **Company › Structure**, or with
+**At least one `api.auth.tokens` entry is required, unless `api.auth.founder` [seeds the first person](../concepts/identity-and-access.md#or-seeded-by-whatever-runs-the-engine).** A fresh deployment's identity estate is empty, so a Tier A token puts the first person in it, invited onto or created on the human seat the company declares for them: from that seat's page or panel in **Company › Structure**, or with
 `crewlet iam invite <address> -seat <handle>` (`crewlet iam create
 -email <address> -seat <handle>` creates them instead and prints their first
 password link). Every person holds a human seat, so a company must declare one before anybody can join. An invitation or create confers only what its issuer holds, so the token must hold `admin` — `grants:
@@ -1729,6 +1797,17 @@ is `[gitlet]`) — and its value must be at least 26 characters,
 checked on what the `${VAR}` resolves to. A value may not start with `cwl_ast_`, the prefix the
 engine reserves for Ask Crewlet's in-process grants: the request
 guard reads that shape as a grant, so such a token could never authenticate.
+
+**An entry may hold `token_sha256` in place of `token`**: the lowercase hex
+SHA-256 of the token (`printf '%s' "$TOKEN" | sha256sum`), minted with `crewlet secrets keygen` so the digest gives nothing away. The node verifies a
+presented bearer by its digest, compared in constant time, and never holds the
+token, so its file, its renders and its backups carry nothing that opens the
+API. A bearer is admitted by a digest only if it would pass as a `token` value:
+at least 26 characters, no whitespace and no `cwl_ast_` prefix. `crewlet
+validate` refuses an entry with both or neither, a digest that is not 64
+lowercase hex characters, two entries that admit the same token in either
+form, a token that is the founder's invitation secret, and a digest equal to
+`operate.credential_sha256`.
 
 **`secrets.keys` is required on every node**, port or not. Every record on every state log is signed and verified under the keyring, the company document a node fetches from peers is authenticated by its seal, and once a port is set it signs every session cookie and derives the key that verifies each per-run token. `crewlet validate` refuses a Tier A file without one; see [Configuration § What Tier A must state on every node](../concepts/configuration.md#what-tier-a-must-state-on-every-node).
 
@@ -2058,7 +2137,7 @@ integrations:
 - **`adsense`**: AdSense, reached through engine tools as the company's consent grant: a person who manages the AdSense account signs in with Google once, as the company's own OAuth client (`oauth.client_id`, at most 2,048 bytes as every Google consent client's is, and `oauth.client_secret`, the secret a `${VAR}`; AdMob may share both). `accounts` (optional, publisher IDs) narrows the accounts agents may be given; `approvers` (optional) routes an agent's held public and admin acts to those people first, though only an administrator answers one. Each seat's access is `roles[].integrations.adsense`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `accounts` (at least one when enabled). See [AdSense](../integrations/adsense.md).
 - **`google_ads`**: Google Ads, reached through engine tools as each agent seat's own Google growth identity, like `google_analytics`; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `customers` (optional) lists the 10-digit accounts agents may be given, each with the `manager` account it is reached through where it is not added directly; `spend.accounts` caps each account's spend (`account`, `currency`, `per_change`, `daily`), and an account without both caps refuses every spend call; `approvers` (optional) routes held acts first. Each seat's access is `roles[].integrations.google_ads`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `customers` (at least one when enabled). See [Google Ads](../integrations/google-ads.md).
 - **`search_console`**: Google Search Console, with Site Verification and the Indexing API, reached through engine tools as each agent seat's own Google growth identity, which the engine makes in the Google Cloud connection's identity project; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `sites` (optional, at most 1,000) narrows the properties agents may be given, each as Search Console writes it: a URL prefix with its scheme and trailing slash (`https://www.example.com/`) or a domain (`sc-domain:example.com`); `approvers` (optional) routes an agent's held admin acts to those people first, though only an administrator answers one. Each seat's access is `roles[].integrations.search_console`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `sites` (at least one when enabled). See [Google Search Console](../integrations/google-search-console.md).
-- **`google_play`**: Google Play, reached through engine tools as each agent seat's own Google growth identity, like `google_analytics`; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `apps` (optional) lists the package names agents may be given; `developer_accounts` (optional) names the developer accounts whose users and permissions may be asked about; `reports_buckets` (optional) names each account's monthly reports bucket, read by the company reader; `approvers` (optional) routes held acts first. Each seat's access is `roles[].integrations.google_play`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `apps` (at least one when enabled). See [Google Play](../integrations/google-play.md).
+- **`google_play`**: Google Play, reached through engine tools as each agent seat's own Google growth identity, like `google_analytics`; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `apps` (optional) lists the package names agents may be given; `developer_accounts` (optional) names the developer accounts whose users and permissions may be asked about; `reports_buckets` (optional) names each account's monthly reports bucket, read by the company reader; `console_apps` (optional) maps each package name to its Play Console `<developer account>/<app>` IDs, so Ask Crewlet can link the app's console pages; `approvers` (optional) routes held acts first. Each seat's access is `roles[].integrations.google_play`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `apps` (at least one when enabled). See [Google Play](../integrations/google-play.md).
 - **`transports`**: outbound delivery transports (e.g. `email`). The Mattermost and GitLab transports are derived from the sections above; this list adds others. Jira and Confluence are inbound-only: an agent's writes go through its own MCP tools under its own credential, never the engine. Slack's transport is per seat, derived from each role's own app credentials, so it is not listed here either.
 
 ## Knowledge
@@ -2131,6 +2210,11 @@ sign_in:
   step_up_seconds: 3600                  # 300..86400 (default 1 hour): how long a
                                          #   proof of identity authorises a sensitive
                                          #   change before it is asked again
+  issuer_second_factor: none             # none (default) | admins | everyone: who
+                                         #   also gives their own second factor after
+                                         #   signing in through the node's issuer.
+                                         #   At least the node's
+                                         #   api.auth.limits.issuer_second_factor
 ```
 
 The company's sign-in policy is the **company's**, the same on every node and changed from Settings › Sign-in policy without a restart. Each node holds it within its operator's [`api.auth.limits`](#tier-a): a write past a limit is refused, and a value set before the operator lowered the limit is enforced at the limit. A change asks for a recent proof, is recorded in the revision history and audit log, and if it weakens the policy is checked with a warning saying what it allows. A lower lifetime or idle limit ends a live session at its next request; a higher one reaches only later sign-ins. A second factor applies at each person's next sign-in, and a higher password floor at the next password they set. See [Identity and access § The company sets its sign-in policy](../concepts/identity-and-access.md#the-company-sets-its-sign-in-policy-within-each-nodes-limits).
@@ -2336,7 +2420,7 @@ The order is checked on what a push is actually held to, defaults included: `max
 
 The 10 000 repositories `code.repos` may list is also what a tool's create of a **project** repository is held to: all project repositories Gitlet holds, declared and tool-made, short of purged; a create at it is refused `repo_limit`. Scratch repositories never count there. Like the rest of the block, `code.scratch` is refused on a company not setting `code.backend: gitlet`.
 
-`code.checks` is how the company runs the [checks](../concepts/gitlet.md#checks) its repositories define in `.crewlet/checks.yaml`: the file names what to run, this block with which secrets and for how long at most. A check runs in a [box](../concepts/code-sandbox.md#check-boxes) with no harness: a container made from `providers.sandbox.local.image` (one holding git 2.40 or newer and what the checks build with) on the Gitlet node that claims it, so a company that sets no image runs no check, each ending `errored` `defs_invalid`. Every field is read off the **current** revision when a box is made, and the block is refused on a company not setting `code.backend: gitlet`:
+`code.checks` is how the company runs the [checks](../concepts/gitlet.md#checks) its repositories define in `.crewlet/checks.yaml`: the file names what to run, this block with which secrets and for how long at most. A check runs in a [box](../concepts/code-sandbox.md#check-boxes) with no harness, made by the Gitlet node that claims it: a pod of `providers.sandbox.kubernetes` where `default_run_in` is `kubernetes`, otherwise a container made from `providers.sandbox.local.image`, otherwise a pod of the `kubernetes:` block; the image holds git 2.40 or newer and what the checks build with. A company that sets neither runs no check, each ending `errored` `defs_invalid`. Every field is read off the **current** revision when a box is made, and the block is refused on a company not setting `code.backend: gitlet`:
 
 - **`env`**: the secrets a check may be given, variable names to values: a check gets exactly the entries its file names in its `env`, since each is a credential the change's own code reads. A key is a variable name (a letter or underscore, then letters, digits and underscores, at most 128 bytes) and none of the names the engine sets in a box (`CREWLET_GIT_*`, `CREWLET_CHECK_*`), refused naming the variable. A value takes `${VAR}`, resolved when the box is made; a config read shows it as `__redacted__` ([Configuration](../concepts/configuration.md)).
 - **`max_timeout_seconds`**: the longest any check runs, whatever its file's `timeout_seconds` says: 60 to 21 600 (six hours); unset is 3 600, an hour: GitLab CI's and Azure Pipelines' default job timeout, so a pipeline moved here keeps its default, and the longest one hung check holds one of its Gitlet node's `gitlet.max_checks` slots. A company whose checks take longer raises it. It is also the round `crewlet validate` prices a merge queue's capacity at, so a value far above what checks take reads as a slower queue than there is.

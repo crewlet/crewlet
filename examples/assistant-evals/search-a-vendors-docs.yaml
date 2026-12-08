@@ -8,7 +8,7 @@
 person:
   apps: [worklet]
 search: true
-question: Are the vendor's API rate limits counted per token or per account?
+question: Search the web for whether the Example API's rate limits are counted per token or per account.
 answers:
   - route: GET /research/search
     body:

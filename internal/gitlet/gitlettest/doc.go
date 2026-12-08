@@ -29,10 +29,14 @@
 // # A case is a person's git, and what every cache then holds
 //
 // Run runs every case one data node can run, each on a fleet of its own, R1
-// first: the cache's own tests run against a fake of the snapshot contract,
-// so the first case through the real reader is the one that rebuilds a cache
-// from rows alone, and a drift between that fake and the reader fails there,
-// named, before any push case muddies it. After every case each Gitlet node's
+// first and alone: the cache's own tests run against a fake of the snapshot
+// contract, so the first case through the real reader is the one that rebuilds
+// a cache from rows alone, and a drift between that fake and the reader fails
+// there, named, before any push case muddies it. The rest then run in
+// parallel, as does each point of a crash matrix, each on a fleet of its own:
+// nothing of one fleet is another's, and run one after another a pass was a
+// chain of waits on git and the log that bounded its package's wall time.
+// After every case each Gitlet node's
 // cache, synced at the log's head, must hold exactly the repository's rows —
 // its refs, its HEAD, its packs — which is the cache's one rule (ADR-0084).
 //

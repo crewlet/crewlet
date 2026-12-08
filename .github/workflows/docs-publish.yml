@@ -1,6 +1,6 @@
 name: Publish docs
 
-# The documentation site (docs.crewlet.ai) renders this repository's docs/ tree
+# The documentation site (docs.crewlet.com) renders this repository's docs/ tree
 # under /engine/: /engine/latest/ is the newest release (until this engine's
 # first release, a redirect to main's pages), /engine/next/ is main, and
 # /engine/vX.Y/ an older release line. The renderer is a separate

@@ -21,6 +21,7 @@ const GOOGLE_CLOUD = {
   enabled: true,
   satisfied: false,
   form_complete: false,
+  agents_waiting: [],
   requirements: [
     {
       field: "provisioner",

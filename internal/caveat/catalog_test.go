@@ -72,6 +72,8 @@ var refusalSamples = map[string]caveat.Refusal{
 	"CommentTooLong":             caveat.CommentTooLong(),
 	"NotAQuestion":               caveat.NotAQuestion(),
 	"QuestionRemoved":            caveat.QuestionRemoved(),
+	"DeferralOutOfRange":         caveat.DeferralOutOfRange(),
+	"DeferredTooOften":           caveat.DeferredTooOften(3),
 	"AskedSomebodyElse":          caveat.AskedSomebodyElse("backend-engineer"),
 	"AnsweredAlready":            caveat.AnsweredAlready("morgan"),
 	"RefusedReplyFirst":          caveat.RefusedReplyFirst("morgan"),

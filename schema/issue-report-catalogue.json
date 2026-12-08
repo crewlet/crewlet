@@ -40,6 +40,8 @@
       "none",
       "direct",
       "container",
+      "remote",
+      "kubernetes",
       "unknown"
     ],
     "topology.stream": [
@@ -68,7 +70,7 @@
     {
       "id": "executor.context_exhausted_loop",
       "title": "Executor runs loop on an exhausted context",
-      "summary": "A conversation's executor runs failed on context exhaustion several times in a row. The engine retires a session that runs out, so each launch should run on another session: with `session_continued` false, none of them fit its model's context, and the brief or the window is the likelier cause; with it true, a session that ran out was continued anyway.",
+      "summary": "A conversation's executor runs failed on context exhaustion several times in a row. The engine retires a session that runs out, so each launch should run on another session: with `session_continued` false, none of them fit its model's context, and the brief or the window is the likelier cause; with it true, a session that ran out was continued anyway. `first_request` is how the engine judges a continued session of the run's harness: by the run's `window`, or in its `box`.",
       "component": "internal/sandbox",
       "site": "internal/sandbox.collectedRecord",
       "facts": [
@@ -95,10 +97,18 @@
         {
           "key": "session_continued",
           "type": "boolean"
+        },
+        {
+          "key": "first_request",
+          "type": "enum",
+          "enum": [
+            "window",
+            "box"
+          ]
         }
       ],
       "identity": [
-        "harness.name",
+        "first_request",
         "session_continued"
       ],
       "threshold": {

@@ -68,6 +68,13 @@ type Bootstrap struct {
 
 	// Dictation is this node's voice dictation (dictation.go).
 	Dictation Dictation `yaml:"dictation,omitempty" json:"dictation,omitzero"`
+
+	// Operate is the operate grant (operate.go).
+	Operate Operate `yaml:"operate,omitempty" json:"operate,omitzero"`
+
+	// PlatformMail is the mail hook the engine's own mail goes to
+	// (platformmail.go). Unset, the engine sends no mail.
+	PlatformMail PlatformMail `yaml:"platform_mail,omitempty" json:"platform_mail,omitzero"`
 }
 
 // Retention is what the operator owns about this deployment's history.
@@ -308,6 +315,9 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.Logging.validate(field("logging")))
 	p.wrap(b.Artifacts.validate(field("artifacts")))
 	p.wrap(b.Dictation.validate(field("dictation")))
+	p.wrap(b.Operate.validate(field("operate")))
+	p.wrap(b.Operate.validateAgainst(field("operate"), b.API.Auth.Tokens, b.API.Auth.Founder))
+	p.wrap(b.PlatformMail.validate(field("platform_mail"), b.API.ExternalURL))
 	p.wrap(b.validateObjectReservation())
 	p.wrap(b.validateTopology())
 	p.wrap(b.ValidateListeners())
@@ -553,7 +563,7 @@ func (b *Bootstrap) validateTopology() error {
 	// WITHOUT data needs it as much: the company document is authenticated by its
 	// seal, a seats node mints per-run tokens, and estate requests are signed
 	// under it (internal/signedask).
-	if len(b.Secrets.Keys) == 0 {
+	if len(b.Secrets.Keys) == 0 && b.Secrets.Vault == nil {
 		p.add(field("secrets.keys"), ErrMissing,
 			"required on every node, and every node in a fleet needs the same "+
 				"keys. Generate one with `crewlet secrets keygen` and point "+
@@ -2082,7 +2092,11 @@ type Secrets struct {
 
 	// Keys is the keyring. Several entries support online rotation: the active
 	// key seals, every key decrypts.
-	Keys []SecretKey `yaml:"keys,omitempty" json:"keys,omitempty" desc:"The keyring; several entries support online rotation. Required on every node; an embedded fleet's broker credentials are derived from it beside everything else it signs."`
+	Keys []SecretKey `yaml:"keys,omitempty" json:"keys,omitempty" desc:"The keyring; several entries support online rotation. Required on every node, here or wrapped in Vault (vault); an embedded fleet's broker credentials are derived from it beside everything else it signs."`
+
+	// Vault keeps Keys wrapped in Vault instead ([SecretsVault]); the two are
+	// one keyring's two sources, so a node names one.
+	Vault *SecretsVault `yaml:"vault,omitempty" json:"vault,omitempty" desc:"Keeps the keyring as Vault transit ciphertext instead of keys: unwrapped into memory at start, so no file on the host holds key material. Set this or keys, not both."`
 }
 
 // SecretKey is one key in the keyring.
@@ -2101,6 +2115,18 @@ type SecretKey struct {
 
 func (s *Secrets) validate(path Path) error {
 	var p problems
+	if s.Vault != nil {
+		if len(s.Keys) > 0 {
+			p.add(at(path, "vault"), ErrConflict,
+				"keys and vault are two sources of one keyring: keep keys, or keep vault and remove keys")
+		}
+		if s.ActiveKeyID == "" {
+			p.add(at(path, "active_key_id"), ErrMissing,
+				"required with vault: one of the wrapped entries has to seal new writes")
+		}
+		p.wrap(s.Vault.validate(at(path, "vault")))
+		return p.err()
+	}
 	ids := make(map[string]struct{}, len(s.Keys))
 	for i, k := range s.Keys {
 		kp := idx(at(path, "keys"), i)
@@ -2154,9 +2180,12 @@ func (s *Secrets) Enabled() bool { return len(s.Keys) > 0 }
 // material is ALREADY RESOLVED: Tier A expands its document before decoding, so
 // two nodes spelling one key differently (`${K}`, the literal) derive the same
 // signing key.
-func (s *Secrets) TokenMaterial() runtoken.Material {
+func (s *Secrets) TokenMaterial() (runtoken.Material, error) {
 	if s == nil {
-		return runtoken.Material{}
+		return runtoken.Material{}, nil
+	}
+	if s.Vault != nil {
+		return runtoken.Material{}, errNotUnwrapped()
 	}
 	out := runtoken.Material{
 		ActiveID: s.ActiveKeyID,
@@ -2165,7 +2194,7 @@ func (s *Secrets) TokenMaterial() runtoken.Material {
 	for _, key := range s.Keys {
 		out.Keys = append(out.Keys, runtoken.KeyMaterial{ID: key.ID, Material: key.Material})
 	}
-	return out
+	return out, nil
 }
 
 // Cipher builds the sealing cipher this Tier A configures.
@@ -2186,6 +2215,9 @@ func (s *Secrets) Cipher() (secrets.Cipher, error) {
 // derives a key from it ([secrets.Keyring.Derive]): one decoding, so the two
 // never disagree about which key is active.
 func (s *Secrets) Keyring() (secrets.Keyring, error) {
+	if s.Vault != nil {
+		return secrets.Keyring{}, errNotUnwrapped()
+	}
 	if !s.Enabled() {
 		return secrets.Keyring{}, fault(field("secrets.keys"), ErrMissing,
 			"this node has no keyring. Generate a key with `crewlet secrets "+
@@ -2206,6 +2238,13 @@ func (s *Secrets) Keyring() (secrets.Keyring, error) {
 		ring.Keys[key.ID] = material
 	}
 	return ring, nil
+}
+
+// errNotUnwrapped is every reader's refusal of a keyring still wrapped in Vault:
+// a caller that skipped [Secrets.OpenFromVault] fails closed rather than run on none.
+func errNotUnwrapped() error {
+	return fault(field("secrets.vault"), ErrMissing,
+		"the keyring is wrapped in Vault and was not unwrapped before use")
 }
 
 // keyMaterialProblem is the ONE sentence unusable key material is refused with,

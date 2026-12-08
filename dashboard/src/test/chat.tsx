@@ -31,6 +31,7 @@ import type { OrgServices } from "~/contract/services.ts";
 import { healthFrame } from "./health.ts";
 import { withDerived } from "./org.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
+import { UNDECIDED_WAIT_MS } from "~/test/settle.ts";
 
 /** Every chat change the dashboard makes, as the engine serves it to a person. */
 const CHAT_ACTS = [
@@ -120,7 +121,10 @@ export function pending(tool: string, receipt: Record<string, unknown> = {}): Ac
   };
 }
 
-/** A tool's own `unknown`: it may have landed and it may not. */
+/**
+ * A tool's own `unknown`: it may have landed and it may not, and the engine
+ * names its wait before the same press is asked again ([UNDECIDED_WAIT_MS]).
+ */
 export function unknown(tool: string): ActReply {
   return {
     status: 503,
@@ -130,6 +134,7 @@ export function unknown(tool: string): ActReply {
       outcome: "unknown",
       detail: `${tool}: whether this landed is unknown`,
     },
+    retryAfter: UNDECIDED_WAIT_MS / 1000,
   };
 }
 

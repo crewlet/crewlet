@@ -2,7 +2,15 @@
 
 - **Status:** accepted
 - **Authority:** `internal/gitlet`
-- **Enforced-by:** `internal/gitlet.TestAPushCheckedBeforeABeginIsRefusedExpunging`; `internal/gitlet/cache.TestOnlyAnExpungeDropsTheCommitGraph`; `internal/gitlet/cache.TestEveryInterleavingOfAnExpungeKeepsWhatARefReaches` (every interleaving of a push, a begin, a rescue and a commit over two copies, each copy held to real `git fsck`); `internal/gitlet/host.TestTheHostPassesTheSuite` (its cases `F48_ExpungeVsAPushCheckedBeforeIt`, `F49_ExpungeUnderAPushEvery100ms` and `F50_ExpungeRetiredPackOutlivesItsLongestRead`), held able to fail by `internal/gitlet/gitlettest.TestTheSuiteCatchesAnExpungeThatDeletesWhatItDrops`; `internal/gitlet.TestAnExpungeBeginKeepsEveryObjectOfItsInputs`; `internal/gitlet.TestAnExpungeCommitNeedsOnlyItsDroppingPacks`; `internal/gitlet/compact.TestAnOpenChangesOldRevisionSurvivesAPurge`; `internal/gitlet/compact.TestAnObjectYoungerThanTheGraceIsKept`
+- **Enforced-by:**
+  - `internal/gitlet.TestAPushCheckedBeforeABeginIsRefusedExpunging`
+  - `internal/gitlet/cache.TestOnlyAnExpungeDropsTheCommitGraph`
+  - `internal/gitlet/cache.TestEveryInterleavingOfAnExpungeKeepsWhatARefReaches` (every interleaving of a push, a begin, a rescue and a commit over two copies, each copy held to real `git fsck`)
+  - `internal/gitlet/host.TestTheHostPassesTheSuite` (its cases `F48_ExpungeVsAPushCheckedBeforeIt`, `F49_ExpungeUnderAPushEvery100ms` and `F50_ExpungeRetiredPackOutlivesItsLongestRead`), held able to fail by `internal/gitlet/gitlettest.TestTheSuiteCatchesAnExpungeThatDeletesWhatItDrops`
+  - `internal/gitlet.TestAnExpungeBeginKeepsEveryObjectOfItsInputs`
+  - `internal/gitlet.TestAnExpungeCommitNeedsOnlyItsDroppingPacks`
+  - `internal/gitlet/compact.TestAnOpenChangesOldRevisionSurvivesAPurge`
+  - `internal/gitlet/compact.TestAnObjectYoungerThanTheGraceIsKept`
 - **Measured:** `BenchmarkApplyACompaction`'s expunge arms, one bounded run on two E-cores (internal/gitlet's doc, # Measured): 75 ms for the widest begin — 1 024 inputs into 32 outputs, a chain of 32 layers dropped against 2 048 live packs, 2 625 rows, the widest record the code domain forms — under the third of `statelog.ApplyTxTimeBudget` a compaction's apply is held to; 13.5 ms for the widest commit, 97 rows
 - **Cost-when-tried:** Gitlet's first build dropped nothing: a force-push or a deletion left its history in the repository's packs for the repository's life, fetchable by its id from every Gitlet node, a leaked secret included, and counted against `code.limits.repo_max_bytes`, which a push is refused `repo_size` on — so a busy repository, a seat's scratch one most of all, walked towards its quota on bytes no ref reached
 - **Tag-status:** unreleased

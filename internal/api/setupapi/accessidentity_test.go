@@ -9,8 +9,13 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/setupapi"
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -59,7 +64,7 @@ func TestAnAgentsIdentityIsWrittenThenChecked(t *testing.T) {
 	s.access.identityOffered = map[seataccess.Lane]bool{seataccess.LaneMetaAds: true}
 	s.seedDocument(t, metaIdentityCompany)
 	res := s.do(t, http.MethodPost, identityPath,
-		`{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake", "file_name": "AuthKey_7KQ4M2ZX9P.p8"}`, nil)
+		`{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake", "file_name": "AuthKey_TESTKEY001.p8"}`, nil)
 	body := decode(t, res)
 	verdict, _ := body["verdict"].(map[string]any)
 	if res.Code != http.StatusOK || verdict["outcome"] != "works" || body["access"] == nil {
@@ -72,7 +77,7 @@ func TestAnAgentsIdentityIsWrittenThenChecked(t *testing.T) {
 		t.Fatalf("the document's identity is %q after a keep, want own", got)
 	}
 	if len(s.access.identities) != 1 || !s.access.identities[0].Keep ||
-		s.access.identities[0].FileName != "AuthKey_7KQ4M2ZX9P.p8" {
+		s.access.identities[0].FileName != "AuthKey_TESTKEY001.p8" {
 		t.Fatalf("the engine was asked %+v", s.access.identities)
 	}
 
@@ -181,7 +186,7 @@ func TestAnAppStoreConnectKeyCarriesItsDetail(t *testing.T) {
 	s.access.identityOffered = map[seataccess.Lane]bool{seataccess.LaneAppStoreConnect: true}
 	s.seedDocument(t, ascIdentityCompany)
 	res := s.do(t, http.MethodPost, ascIdentityPath, `{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake",
-		"file_name": "AuthKey_7KQ4M2ZX9P.p8", "detail": " 85012345 "}`, nil)
+		"file_name": "AuthKey_TESTKEY001.p8", "detail": " 85012345 "}`, nil)
 	if res.Code != http.StatusOK || len(s.access.identities) != 1 || s.access.identities[0].Detail != "85012345" {
 		t.Fatalf("keep = %d %s, asked %+v", res.Code, res.Body, s.access.identities)
 	}
@@ -265,5 +270,43 @@ func TestARefusedCheckNamesTheStepItStoppedAt(t *testing.T) {
 	if v := setupapi.IdentityVerdict(seataccess.IdentityCheck{Status: seataccess.IdentityReady,
 		Reads: []seataccess.IdentityRead{{Label: "Sign in", OK: true}}}, guide); v.FailedAt != "" {
 		t.Fatalf("a check that works names a failed step %q", v.FailedAt)
+	}
+}
+
+// AN AGENT'S KEY IS SAVED ONLY FROM THE PERSON'S OWN SESSION (ADR-0186). The
+// dashboard's plan saves a downloaded key through the identity route as the
+// person, after their choice and their confirmation; Ask Crewlet, even
+// carrying a request the person approved, is refused it and the credential
+// route alike, so no model's call ever reaches a key. Mutation: take the
+// connect verb and the secret write (the key in the body) off the
+// assistant's never list, and the assistant's save goes through.
+func TestAnAgentsKeyIsSavedOnlyFromThePersonsOwnSession(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.access.identityOffered = map[seataccess.Lane]bool{seataccess.LaneMetaAds: true}
+	s.seedDocument(t, metaIdentityCompany)
+	fresh := time.Now().Add(time.Hour)
+	assisted := iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson,
+		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fresh,
+		Via: iam.AssistName(uuid.Must(uuid.NewV7())), AssistScope: iam.AssistScopeExec}
+	key := `{"way": "handed_in", "value": "-----BEGIN PRIVATE KEY-----fake", "file_name": "AuthKey_TESTKEY001.p8"}`
+	for path, body := range map[string]string{
+		identityPath: key,
+		strings.TrimSuffix(identityPath, "/identity") + "/credential": `{"value": "-----BEGIN PRIVATE KEY-----fake"}`,
+	} {
+		res := s.doAs(t, assisted, http.MethodPost, path, body, nil)
+		if got := decode(t, res); res.Code != http.StatusForbidden ||
+			got["reason"] != string(authz.ReasonAssistRefused) {
+			t.Errorf("Ask Crewlet saving a key at %s = %d %v, want 403 %s", path, res.Code, got,
+				authz.ReasonAssistRefused)
+		}
+	}
+	if len(s.access.identities) != 0 {
+		t.Fatalf("a key Ask Crewlet sent reached the engine: %+v", s.access.identities)
+	}
+	person := assisted
+	person.Via, person.AssistScope = "", ""
+	if res := s.doAs(t, person, http.MethodPost, identityPath, key, nil); res.Code != http.StatusOK {
+		t.Errorf("the person saving the key = %d %s, want 200", res.Code, res.Body)
 	}
 }

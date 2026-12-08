@@ -35,15 +35,18 @@ var dutyTTLs = map[string]struct {
 	"retentionDutyTTL":     {retentionDutyTTL, true},
 	"embedDutyTTL":         {embedDutyTTL, true},
 	"collectorDutyTTL":     {collectorDutyTTL, true},
+	"storageCountTTL":      {storageCountTTL, true},
 	"codeRetentionDutyTTL": {codeRetentionDutyTTL, true},
 	"trashReaperDutyTTL":   {trashReaperDutyTTL, true},
 	"chatPruneDutyTTL":     {chatPruneDutyTTL, true},
 	"delegatedSweepTTL":    {delegatedSweepTTL, true},
 	"flowDutyTTL":          {flowDutyTTL, true},
+	"watchDutyTTL":         {watchDutyTTL, true},
 	"integrationDutyTTL":   {integrationDutyTTL, true},
 	"atlasCollectDutyTTL":  {atlasCollectDutyTTL, true},
 	"atlasWakeDutyTTL":     {atlasWakeDutyTTL, true},
 	"learningDutyTTL":      {learningDutyTTL, true},
+	"boxMeterDutyTTL":      {boxMeterDutyTTL, true},
 	// THE IDENTITY DUTIES' one claim site passes the helper's parameter, which
 	// only the roster resolves (identityduties_internal_test.go).
 	"identityDutyTTL(interval)": {longestIdentityDutyTTL(), true},

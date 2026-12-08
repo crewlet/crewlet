@@ -167,10 +167,17 @@ updates.
   contact id or the company-wide trail, which are `admin`'s, nor the company's
   code, which takes `gitlet` through every door — the dashboard, git and the
   code tools — so a person handed no app reads no repository, and an agent
-  works on code in a turn they woke only if they hold it. If the existence of
-  a seat, an agent's current status or the company's spend must not reach
-  somebody, do not give them a credential
-  (`docs/concepts/identity-and-access.md#everybodys-overview`).
+  works on code in a turn they woke only if they hold it. A seat's browser, the
+  state it is in and its screen as its box shows it, goes only to an
+  administrator and the seat's lead (`executors.browser.watch`), a person's
+  alone, never an agent seat or Ask Crewlet: its pages can show a credential,
+  which pixels do not redact. Each watch is recorded as it starts and as it
+  ends, a stream is opened only by a request that names its reader, and it is
+  served inert. The dashboard draws its frames as pictures it types itself, a
+  page's titles and addresses as text, never as links, and never in the page
+  outline Ask Crewlet is sent. If the existence of a seat, an agent's current
+  status or the company's spend must not reach somebody, do not give them a
+  credential (`docs/concepts/identity-and-access.md#everybodys-overview`).
 - **Carrying a credential is not the same as being allowed to use it.** Every
   route and every socket question declares who may ask it (everybody, one of
   the [permissions](docs/concepts/identity-and-access.md#access-admin-and-one-permission-per-app),
@@ -323,20 +330,26 @@ updates.
   the request names, judged by that asker's grants), and a test of an MCP
   server asked of the nodes it runs on (each launches the server's command, or
   dials its address, as the company and with the credentials the server is
-  started with, a draft entry's included). Unsigned, each would let anything
-  the broker admitted write as anybody, change the broker's quorum past every
-  check the operator's route makes, put words in front of a running agent
-  under anybody's name, have a run's box read back and paused, call a running
-  seat's tools as that seat, stop anybody's Ask Crewlet turn, read any
-  repository as anybody, or have a node launch any command, or dial any
-  address, with the company's credentials.
+  started with, a draft entry's included), and a person's watch of a seat's
+  browser, asked of the node holding the seat (that node has the box's
+  browser show its screen to the fleet, and lists the person as watching).
+  Unsigned, each would let anything the broker admitted write as anybody,
+  change the broker's quorum past every check the operator's route makes, put
+  words in front of a running agent under anybody's name, have a run's box
+  read back and paused, call a running seat's tools as that seat, stop
+  anybody's Ask Crewlet turn, read any repository as anybody, have a node
+  launch any command, or dial any address, with the company's credentials, or
+  have any box's browser show its screen, or list anybody as watching it.
   So is the live relay, which only reads but whose answers a data node whose
   own copy is out of service pushes to its dashboards as a sound peer's
   committed chat messages and datastore documents: unsigned, anything the
   broker admitted could show words in a room, or values in a shared table,
   under anybody's name. So are the frames a node broadcasts for its peers to
-  show: who is in a room, and an Ask Crewlet turn as it streams, which is also
-  encrypted under the keyring because it carries the person's conversation.
+  show: who is in a room, an Ask Crewlet turn as it streams, which is also
+  encrypted under the keyring because it carries the person's conversation,
+  and a watched seat's browser screen as its box shows it, which is not: the
+  pages a watched browser shows cross the fleet network in clear, in that
+  broadcast and in a watch's reply.
   Each request is bound to an id and a deadline inside its signature, and a
   node refuses an id it has taken for as long as the request's deadline, with
   the allowance its channel gives two machines' clocks, could still admit it;
@@ -445,9 +458,9 @@ updates.
   typefaces only as files of the version), and the dashboard builds every
   element from the engine's parsed tree with the same allowlists again,
   never parsing a slide's markup or writing it into the page. The dashboard's
-  `img-src` admits `blob:` for the object URLs it makes of a deck's images,
-  which only script already running on that origin can mint. A defect in
-  either list is a security issue; report it as one.
+  `img-src` admits `blob:` for the object URLs it makes of a deck's images and
+  of a seat's browser frames, which only script already running on that origin
+  can mint. A defect in either list is a security issue; report it as one.
 - **A design's canvas runs nothing, and its boards are framed one document
   per ticket.** A `design`'s `canvas.json` is drawn on the dashboard's own
   origin, so it is a closed format read strictly at publish (numbers within

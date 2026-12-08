@@ -83,35 +83,3 @@ func (p Principal) Assisted() (uuid.UUID, bool) {
 	}
 	return grant, true
 }
-
-// Assistable is why p may not use the Dashboard Assistant, or "" when it may.
-//
-// THE ONE PREDICATE every end asks (internal/api/auth when deriving or
-// re-composing a grant, internal/assistant for `/viewer`'s Ask pill), written
-// once in the leaf both import so a person the pill invites is never refused a
-// grant by the guard (decision D04).
-//
-// A PERSON, active, holding the human seat (ADR-0032), acting through a whole
-// browser session: never a machine token, service account, Tier A token or
-// session exchanged from one, and never a request already riding a grant, so
-// the assistant cannot mint itself a fresher one.
-func Assistable(p Principal) string {
-	switch {
-	case p.Kind != KindPerson:
-		return "only a person may use Ask Crewlet"
-	case p.Stage != StageActive:
-		return "the person is not active"
-	case p.Seat == "":
-		// EVERY PERSON HOLDS A HUMAN SEAT (ADR-0032), so a person composed
-		// with none is one the guard refused their seat: resolved for the
-		// credential surface alone, and never for the assistant.
-		return "the person holds no seat this company serves"
-	case !ValidSessionName(p.Via):
-		return "the request acts through no browser session"
-	case strings.HasPrefix(p.Login, TokenLoginPrefix):
-		return "the session was exchanged from a Tier A token"
-	case p.ID == uuid.Nil:
-		return "the person has no id"
-	}
-	return ""
-}

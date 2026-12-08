@@ -592,6 +592,31 @@
         "null"
       ]
     },
+    "BoxSize": {
+      "additionalProperties": false,
+      "properties": {
+        "cpu_millicores": {
+          "description": "CPU, in thousandths of a core.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_mib": {
+          "description": "Memory, in MiB.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Chat": {
       "additionalProperties": false,
       "properties": {
@@ -2751,6 +2776,15 @@
             "null"
           ],
           "x-crewlet-secret": true
+        },
+        "project": {
+          "description": "The Google Cloud project ID the client was made in, such as acme-signin. Lets Ask Crewlet link the client's Credentials and Audience pages and that project's API pages. Optional.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
         }
       },
       "type": [
@@ -2788,6 +2822,21 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "console_apps": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "description": "Each app's Play Console address as the two numbers in it, by package name: com.acme.mobile: <developer account ID>/<app ID>, the digits after /developers/ and /app/. The developer account must be one of developer_accounts. Lets Ask Crewlet link the app's own console pages. Optional.",
+          "type": [
+            "object",
             "null"
           ]
         },
@@ -3339,6 +3388,138 @@
         "null"
       ]
     },
+    "KubernetesSandbox": {
+      "additionalProperties": false,
+      "properties": {
+        "ceiling": {
+          "$ref": "#/$defs/BoxSize",
+          "description": "What every box pod is limited to, at least its default size."
+        },
+        "chromium_sandbox": {
+          "description": "Chromium's own sandbox in a browser seat's kubernetes box: required (default) or waived, which runs Chromium with --no-sandbox.",
+          "enum": [
+            "required",
+            "waived",
+            "",
+            null
+          ]
+        },
+        "default_size": {
+          "$ref": "#/$defs/BoxSize",
+          "description": "The least a box pod requests: a seat's first box asks for this, a later one what the seat's last boxes used, up to the ceiling."
+        },
+        "image": {
+          "description": "Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "max_run_seconds": {
+          "description": "Every box pod's hard time limit, in seconds, paused or not. At least 600.",
+          "minimum": 600,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "namespace": {
+          "description": "The namespace the engine makes its box pods in.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "node_selector": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "description": "Node labels every box pod is placed by.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "runtime_class": {
+          "description": "The RuntimeClass every box pod runs under, such as gvisor.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "tolerations": {
+          "description": "The taints of the box nodes every box pod tolerates.",
+          "items": {
+            "$ref": "#/$defs/KubernetesToleration"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "KubernetesToleration": {
+      "additionalProperties": false,
+      "properties": {
+        "effect": {
+          "description": "The taint's effect; empty tolerates every effect.",
+          "enum": [
+            "NoSchedule",
+            "PreferNoSchedule",
+            "NoExecute",
+            "",
+            null
+          ]
+        },
+        "key": {
+          "description": "The taint's key; empty with operator Exists tolerates every taint.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "operator": {
+          "description": "Equal (the default) or Exists.",
+          "enum": [
+            "Equal",
+            "Exists",
+            "",
+            null
+          ]
+        },
+        "value": {
+          "description": "The taint's value, for operator Equal.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "LLMFleet": {
       "additionalProperties": false,
       "properties": {
@@ -3475,6 +3656,8 @@
           "enum": [
             "direct",
             "container",
+            "remote",
+            "kubernetes",
             "",
             null
           ]
@@ -3569,7 +3752,7 @@
           ]
         },
         "image": {
-          "description": "Container image: with the harness installed for an executor run's box, and git 2.40 or newer and what its checks build with for a check's. Required where an executor run is placed in a container; on a company hosting code (code.backend: gitlet), setting it runs the repositories' checks in containers made from it, and leaving it out runs none.",
+          "description": "Container image: with the harness installed for an executor run's box, and git 2.40 or newer and what its checks build with for a check's. Required where an executor run is placed in a container; on a company hosting code (code.backend: gitlet), setting it runs the repositories' checks in containers made from it, unless default_run_in is kubernetes and the kubernetes block runs them as pods.",
           "type": [
             "string",
             "number",
@@ -4453,6 +4636,34 @@
           "type": [
             "boolean",
             "string",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "RemoteSandbox": {
+      "additionalProperties": false,
+      "properties": {
+        "token": {
+          "description": "The bearer token the box service knows this engine by; ${VAR} supported.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "x-crewlet-secret": true
+        },
+        "url": {
+          "description": "The box service's base URL: https, or http to a loopback IP address or localhost.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
             "null"
           ]
         }
@@ -6182,7 +6393,7 @@
       "additionalProperties": false,
       "properties": {
         "browser": {
-          "description": "Give this seat's executor a browser in its box: a headless Chromium its harness drives through the browser MCP server. Refused unless every run of the seat lands in a container box off the host's network, on a providers.llm entry that keeps its web tools.",
+          "description": "Give this seat's executor a browser in its box: a headless Chromium its harness drives through the browser MCP server. Refused unless every run of the seat lands in a container box off the host's network or a kubernetes box, on a providers.llm entry that keeps its web tools.",
           "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
           "type": [
             "boolean",
@@ -6718,6 +6929,8 @@
           "enum": [
             "direct",
             "container",
+            "remote",
+            "kubernetes",
             "",
             null
           ]
@@ -6739,9 +6952,17 @@
             "null"
           ]
         },
+        "kubernetes": {
+          "$ref": "#/$defs/KubernetesSandbox",
+          "description": "The namespace and pod shape of the boxes for run_in kubernetes, which the engine starts as pods in the cluster it runs in."
+        },
         "local": {
           "$ref": "#/$defs/LocalSandbox",
-          "description": "The engine host's boxes, for run_in direct and container. Required unless fake is true."
+          "description": "The engine host's boxes, for run_in direct and container."
+        },
+        "remote": {
+          "$ref": "#/$defs/RemoteSandbox",
+          "description": "The box service that runs boxes for run_in remote, driven over the remote box protocol."
         },
         "setup": {
           "description": "Provisioning steps applied to every box before per-seat extras.",
@@ -6799,6 +7020,15 @@
           "description": "Env merged into the run; resolved once at launch, not at load.",
           "type": [
             "object",
+            "null"
+          ]
+        },
+        "every_box": {
+          "description": "Run this step in every box rather than once per node into a container box's cached home: for a step that needs a credential the engine cannot see it read.",
+          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+          "type": [
+            "boolean",
+            "string",
             "null"
           ]
         },
@@ -7300,6 +7530,16 @@
           "type": [
             "number",
             "null"
+          ]
+        },
+        "issuer_second_factor": {
+          "description": "Who must also give their own second factor (an authenticator code) when signing in through the node's OpenID Connect issuer: none, admins (people holding admin) or everyone. Empty is none. The issuer's word about its own factors is never read. At least the node's api.auth.limits.issuer_second_factor.",
+          "enum": [
+            "none",
+            "admins",
+            "everyone",
+            "",
+            null
           ]
         },
         "min_password_length": {
@@ -8075,7 +8315,7 @@
       ]
     }
   },
-  "$id": "https://docs.crewlet.ai/engine/latest/schema/company.schema.json",
+  "$id": "https://docs.crewlet.com/engine/latest/schema/company.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
@@ -8194,6 +8434,21 @@
     },
     "providers": {
       "$ref": "#/$defs/Providers"
+    },
+    "public_hosts": {
+      "description": "The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. Its Cloudflare zones and the atlas's public addresses are read without listing them.",
+      "items": {
+        "type": [
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ]
+      },
+      "type": [
+        "array",
+        "null"
+      ]
     },
     "roles": {
       "description": "Seats belonging to no unit.",

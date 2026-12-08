@@ -131,6 +131,8 @@ type fakeNode struct {
 	// node, waited for until the asker's deadline, where a gone node is known
 	// at once to have answered nothing.
 	hang chan struct{}
+	// hangFrom, where set, holds only the requests sent from that node.
+	hangFrom string
 
 	// requests counts every request that reached this node over the broker,
 	// whatever it answered; anyway counts those sent as the last resort
@@ -419,6 +421,11 @@ func (f fakeUsage) ServerToolCalls(_ context.Context, q usage.ServerToolCallsQue
 }
 
 func (f fakeUsage) ToolsElided(context.Context, string, string) (int64, error) { return 7, nil }
+
+func (f fakeUsage) MeterTotals(context.Context) (usage.Totals, error) {
+	return usage.Totals{Meters: usage.Meters{AgentRuns: 11, BusyMS: 12_000, InputTokens: 1_300, OutputTokens: 140,
+		ToolCalls: 15}, At: statelog.Position{Stream: "CREWLET_USAGE_LOG", Generation: 1, Seq: 40}}, nil
+}
 
 // fakeReaders are the readers every node's fake usage half holds of a
 // repository: three, in reader order.
@@ -728,6 +735,9 @@ func (s silencer) Serve(ctx context.Context, subject string, answers int,
 			s.node.anyway++
 		}
 		silent, hang, refusesLagging := s.node.silent, s.node.hang, s.node.refusesLagging
+		if s.node.hangFrom != "" && req.From != s.node.hangFrom {
+			hang = nil
+		}
 		older, undeclared, newer := s.node.olderBuild, s.node.undeclared, s.node.newerBuild
 		s.node.mu.Unlock()
 		if refusesLagging {
@@ -2857,6 +2867,12 @@ func TestAWrongUsageCopyAnswersNoSpendScreen(t *testing.T) {
 	toolsElided, err := u.ToolsElided(ctx, "2026-10-01", "2026-10-02")
 	if err != nil || toolsElided != 7 {
 		t.Fatalf("tools elided = (%d, %v), want 7", toolsElided, err)
+	}
+	totals, err := u.MeterTotals(ctx)
+	if want := (usage.Totals{Meters: usage.Meters{AgentRuns: 11, BusyMS: 12_000, InputTokens: 1_300,
+		OutputTokens: 140, ToolCalls: 15}, At: statelog.Position{Stream: "CREWLET_USAGE_LOG", Generation: 1,
+		Seq: 40}}); err != nil || totals != want || local.askedFor("usage.meter_totals") {
+		t.Fatalf("meter totals = (%+v, %v), want a peer's %+v whole", totals, err, want)
 	}
 	for name, read := range map[string]func() (int, error){
 		"seat turns": func() (int, error) {

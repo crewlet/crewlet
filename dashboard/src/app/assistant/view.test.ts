@@ -17,7 +17,8 @@ import {
   resetPageContextForTest,
   setFramePage,
 } from "./context.ts";
-import { buildPageView, PRIVATE_ATTRIBUTE, withView } from "./view.ts";
+import { PRIVATE_ATTRIBUTE } from "./fields.ts";
+import { buildPageView, withView } from "./view.ts";
 
 /** A main pane drawn from `html`, and the outline of it. */
 function outline(html: string, around = "") {

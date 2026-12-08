@@ -111,6 +111,41 @@ func serviceInstruments() []Instrument {
 				"pressed it.",
 		},
 
+		// ---- platform mail ----------------------------------------------
+		{
+			Name: PlatformMailQueued, Kind: KindGauge, Unit: UnitCount,
+			Shows: "Mail waiting for the operator's mail hook (`platform_mail`), as " +
+				"this node's last sweep of the fleet's queue read it; recorded by the " +
+				"nodes running workers. A number that climbs is a hook that is down, " +
+				"slow or answering 429, and past 1000 an invitation's mail is " +
+				"not queued and its link is its issuer's to send.",
+		},
+		{
+			Name: PlatformMailAttempts, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"outcome", "status"},
+			Shows: "Attempts to hand a mail to the mail hook, by what came of each " +
+				"(`sent`: the hook took it; `refused`: never sent; `retried`: no answer, " +
+				"a cap, an outage or an answer that is not the hook's) and by the hook's " +
+				"status: each one the contract names by its code, any other 5xx as `5xx`, " +
+				"any other status as `other`, no answer as `none`. A `refused` at `401` is " +
+				"a key the hook does not know and fails every mail; a run of `retried` " +
+				"with no `sent` is mail waiting on the hook.",
+		},
+		{
+			Name: PlatformMailExpired, Kind: KindCounter, Unit: UnitCount,
+			Shows: "Mail dropped unsent because its link expired while the hook did " +
+				"not take it: an invitation nobody was told of. Any is worth an alarm; " +
+				"each is a `platform_mail_expired` line.",
+		},
+		{
+			Name: PlatformMailNotQueued, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"reason"},
+			Shows: "Invitations whose mail was never queued, so their issuer was " +
+				"shown the link to send instead: `full` (1000 mails already waiting), " +
+				"`refused` (a field the hook would refuse, such as a name holding a " +
+				"domain) or `unavailable` (the coordination store did not answer).",
+		},
+
 		// ---- the notification service's inbound group ------------------
 		{
 			Name: NotifyInboundDeadLetterExpired, Kind: KindCounter, Unit: UnitCount,
@@ -153,7 +188,8 @@ func serviceInstruments() []Instrument {
 				"decided for each wake reaching the seat, once per wake and job " +
 				"(ADR-0167, ADR-0168, ADR-0169): `joined` when it handed the " +
 				"wake to the run (a lead's steer as their note), `absorbed` when " +
-				"its triage found it noise owing nothing, `refused` when the " +
+				"its triage found it noise owing nothing in the run's own " +
+				"conversation, `refused` when the " +
 				"run's record took no more, and `left_queued` when it waits for " +
 				"a turn of its own; and below the seat's cap, `waited` for each " +
 				"wake set aside until the run it relates to leaves (whatever " +
@@ -347,6 +383,36 @@ func serviceInstruments() []Instrument {
 				"steady rate is long sessions working as designed; one harness " +
 				"rising alone is its sessions growing faster between compactions.",
 		},
+		{
+			Name: ExecutorHomeCuts, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"reason"},
+			Shows: "Builds of a container box's cached home that cached fewer " +
+				"setup steps than they were given, counted once per build, " +
+				"by `reason`: `outside_home`, a step changed the box outside " +
+				"its home (a package installed system-wide), so it and every " +
+				"later step run in each box; `credential`, the build left a " +
+				"value the launch hands the box as a credential, which it " +
+				"was never handed, so nothing of the seat's setup is cached. " +
+				"Each is kept with its key, so a steady rate is new setups or " +
+				"images, not the same one retried. The " +
+				"`local_sandbox_home_cut` and `local_sandbox_home_refused` " +
+				"lines name the seat, the step and the paths.",
+		},
+		{
+			Name: AuxiliaryDeclined, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"pass", "reason"},
+			Shows: "Optional auxiliary passes the token budget's gate declined " +
+				"to start, by `pass` (`reflection`, `episode_compaction`, " +
+				"`skill_clustering`, `skill_promotion`, `advisor`) and " +
+				"`reason`: `no_budget`, a capped window of the seat or the " +
+				"company had no room, which also stamps that window's " +
+				"`refused_at`; `budget_unknown`, the counter could not be " +
+				"read, so the pass did not start rather than spend against a " +
+				"ceiling nobody could read. Each pass runs again at its next " +
+				"cycle. A steady `no_budget` is a ceiling the company's " +
+				"learning keeps meeting; any `budget_unknown` is the " +
+				"coordination store unreachable from this node.",
+		},
 
 		// ---- the node's answer budget ------------------------------------
 		{
@@ -358,8 +424,9 @@ func serviceInstruments() []Instrument {
 				"arrival order), and every collection of a run's box, by " +
 				"`answer` (`box_read`, `history`, `memory`, `replay`, " +
 				"`live_relay`, `bridge`, `tail`, `codesearch`, " +
-				"`search_slice`, `mcp_check`, `estate`) and `outcome`: `admitted`, at " +
-				"once or after waiting; `ended`, its asker's wait or its own " +
+				"`search_slice`, `mcp_check`, `estate`, `browser_view`) and " +
+				"`outcome`: `admitted`, at once or after waiting; `ended`, " +
+				"its asker's wait or its own " +
 				"ran out first, so it answered that the budget was full (or " +
 				"nothing). A p95 climbing beside `held_bytes` near the budget " +
 				"is a node answering more payload at once than its memory " +

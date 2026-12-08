@@ -111,14 +111,18 @@ func runAssistantEval(environ config.Source, args []string, stdout, stderr io.Wr
 	if err := reportEval(stdout, results, opts); err != nil {
 		return err
 	}
-	failed := 0
+	failed, ran := 0, 0
 	for _, r := range results {
+		if r.Skipped {
+			continue
+		}
+		ran++
 		if !r.Passed() {
 			failed++
 		}
 	}
 	if failed > 0 {
-		return fmt.Errorf("crewlet assistant eval: %d of %d cases failed", failed, len(results))
+		return fmt.Errorf("crewlet assistant eval: %d of %d cases failed", failed, ran)
 	}
 	return nil
 }
@@ -171,9 +175,16 @@ func assistantProvider(company *config.Company, resolver *config.Resolver,
 func reportEval(w io.Writer, results []evals.Result, opts evals.Options) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "case\tpass\trounds\ttokens\tp50 round")
-	passed := 0
+	passed, skipped := 0, 0
 	var failures []string
 	for _, r := range results {
+		if r.Skipped {
+			// A SCRIPTED-ONLY CASE plays a call no correct model makes, so a
+			// model's run reports it rather than failing it.
+			skipped++
+			fmt.Fprintf(tw, "%s	scripted only	-	-	-\n", r.Case)
+			continue
+		}
 		if r.Passed() {
 			passed++
 		}
@@ -207,8 +218,13 @@ func reportEval(w io.Writer, results []evals.Result, opts evals.Options) error {
 	if opts.Model != nil {
 		model = fmt.Sprintf("%s (%s)", opts.ModelKey, opts.Model.Model())
 	}
-	_, err := fmt.Fprintf(w, "prompt %s, model %s, pass^%d %d/%d cases\n",
-		assistant.PromptVersion, model, max(opts.Trials, 1), passed, len(results))
+	ran := len(results) - skipped
+	footer := fmt.Sprintf("prompt %s, model %s, pass^%d %d/%d cases", assistant.PromptVersion,
+		model, max(opts.Trials, 1), passed, ran)
+	if skipped > 0 {
+		footer += fmt.Sprintf(", %d scripted only, skipped", skipped)
+	}
+	_, err := fmt.Fprintln(w, footer)
 	return err
 }
 

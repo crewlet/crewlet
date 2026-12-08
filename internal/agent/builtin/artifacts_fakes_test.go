@@ -556,10 +556,8 @@ func (b boxes) Box(context.Context, *turnctx.Turn) (builtin.ArtifactBox, error) 
 func artifactDeps(f *fakeArtifacts, chart artifactChart, req requesters) builtin.ArtifactDeps {
 	return builtin.ArtifactDeps{
 		Reader: f, Writer: f, Publisher: f, Chart: chart, Requesters: req,
-		Limits: func() artifacts.Limits { return artifacts.Limits{CompanyBytes: artifacts.DefaultCompanyBytes} },
-		Link: func(id artifacts.ID) string {
-			return "https://crewlet.example.com/dashboard#/artifacts/" + id.String()
-		},
+		Limits:      func() artifacts.Limits { return artifacts.Limits{CompanyBytes: artifacts.DefaultCompanyBytes} },
+		Link:        func(id artifacts.ID) string { return id.Link("https://crewlet.example.com") },
 		Now:         func() time.Time { return fakeAt },
 		KitVersion:  func() string { return "0.47.0" },
 		FolderTurns: builtin.NewFolderTurns(func() time.Time { return fakeAt }),

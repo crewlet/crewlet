@@ -16,7 +16,7 @@
 
 import type { ReactNode } from "react";
 import { ChoiceCards, Skeleton, Text, type ChoiceCardOption } from "@crewlethq/ui";
-import { PackageGlyph, ServerGlyph } from "@crewlethq/icons/glyphs";
+import { LayersGlyph, NetworkGlyph, PackageGlyph, ServerGlyph } from "@crewlethq/icons/glyphs";
 import type { RunnerCellName } from "~/contract/models.ts";
 import { listed } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -24,7 +24,7 @@ import type { RunnersAnswer } from "~/protocol/models.ts";
 import { RUN_IN } from "../../words.ts";
 import type { Draft, RunIn } from "../draft.ts";
 
-const PLACES: readonly RunnerCellName[] = ["direct", "container"];
+const PLACES: readonly RunnerCellName[] = ["direct", "container", "remote", "kubernetes"];
 
 /** Each place's line and isolation, its glyph drawn at the harness marks' size so both card sets stand alike. */
 const PLACE_WORDS: Record<
@@ -41,16 +41,31 @@ const PLACE_WORDS: Record<
     isolation: "Own filesystem and network",
     media: <PackageGlyph size="xl" />,
   },
+  remote: {
+    description: "A fresh box on your box service for each run.",
+    isolation: "Another machine",
+    media: <NetworkGlyph size="xl" />,
+  },
+  kubernetes: {
+    description: "A fresh pod in your cluster for each run.",
+    isolation: "Own pod, another machine",
+    media: <LayersGlyph size="xl" />,
+  },
 };
 
 /**
- * Why containers cannot run where the company has not set them up, in plain
- * words: what they need, never the configuration's own sentence
- * ("providers.sandbox declares no container cell"), which says the same thing
- * to someone who already knows the schema. This host is never said to be
- * missing: the save sets it up ({@link noPlaceSetUp}).
+ * Why a place cannot run where the company has not set it up, in plain words:
+ * what it needs, never the configuration's own sentence ("providers.sandbox
+ * declares no container cell"), which says the same thing to someone who
+ * already knows the schema. This host is never said to be missing: the save
+ * sets it up ({@link noPlaceSetUp}).
  */
-const NOT_SET_UP = "Containers aren't set up for this company. Set them up in Configuration.";
+const NOT_SET_UP: Record<RunnerCellName, string> = {
+  direct: "This host isn't set up for this company's coding. Set it up in Configuration.",
+  container: "Containers aren't set up for this company. Set them up in Configuration.",
+  remote: "A box service isn't set up for this company. Set it up in Configuration.",
+  kubernetes: "Kubernetes boxes aren't set up for this company. Set them up in Configuration.",
+};
 
 /**
  * A node's reason in a person's words where the engine's names a field: the
@@ -64,7 +79,8 @@ function nodeWords(detail: string, fix: string): string {
 
 /**
  * Whether the company sets up no place at all, so the save sets up this host.
- * One `providers.sandbox` block sets up both places, so neither is set up alone.
+ * `local:` sets up this host and containers together; a box service needs a
+ * `remote:` block of its own.
  */
 export function noPlaceSetUp(answer: RunnersAnswer): boolean {
   return !answer.declared;
@@ -76,9 +92,10 @@ export function noPlaceSetUp(answer: RunnersAnswer): boolean {
  * own sentence and its fix, which name what to repair.
  */
 function unready(answer: RunnersAnswer, place: RunnerCellName): string {
-  if (!answer.declared) return NOT_SET_UP;
+  if (!answer.declared) return NOT_SET_UP[place];
   for (const node of answer.nodes) {
     const cell = node[place];
+    if (cell?.state === "unconfigured") return NOT_SET_UP[place];
     if (cell && cell.state !== "ready") return nodeWords(cell.detail, cell.fix ?? "");
   }
   return "Not ready on any node.";
@@ -101,7 +118,10 @@ export function readiness(
       tone: "warning",
       available: true,
     };
-  if (cell.not_ready_on.length === 0 && answer.declared)
+  // A PLACE THE COMPANY'S BLOCKS DO NOT SERVE is reported unconfigured, never
+  // waiting for a report: a box service needs its own block.
+  const unconfigured = answer.nodes.some((n) => n[place]?.state === "unconfigured");
+  if (cell.not_ready_on.length === 0 && answer.declared && !unconfigured)
     return { value: "Not reported yet", tone: "neutral", available: true };
   return { value: unready(answer, place), tone: "warning", available: false };
 }

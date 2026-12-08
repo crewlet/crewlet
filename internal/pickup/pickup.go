@@ -280,6 +280,7 @@ func Event(seat uuid.UUID, role string, item worklet.ReadyItem, key Key, ready i
 		// A DUE ITEM SAYS ITS WAIT ENDED: the date and the wait's words.
 		waited := item.Start.UTC()
 		payload.Waited, payload.WaitReason, payload.WaitBy = &waited, item.WaitReason, item.WaitBy
+		payload.CheckBack = item.CheckBack
 	}
 	ev := events.New(payload, trace)
 	ev.ID = key.WakeID()

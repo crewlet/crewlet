@@ -114,7 +114,10 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		return wire.TurnAccepted{}, fmt.Errorf("assistant: the writes the person may "+
 			"propose: %w", err)
 	}
-	if err = s.admit(ctx, person); err != nil {
+	// A RESUME CONTINUES A TURN ITS QUESTION ALREADY ADMITTED: it takes a
+	// running slot, never the question rate, so a run of browser steps (each
+	// one resume) is never stranded parked by a decision that already landed.
+	if err = s.admitResume(person); err != nil {
 		return wire.TurnAccepted{}, err
 	}
 	defer s.admissions.Done()
@@ -140,9 +143,15 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	page, fresh := s.resumedPage(ctx, keep, r)
 	t := s.newTurn(person, r.Conversation, r.Turn, "", r.Read, page, acts)
 	t.decidedBy(provider)
+	// THE PLAN'S OWN QUESTION IS NEVER THE PERSON'S (ADR-0186), from the
+	// turn's row alone, whether or not its history reads.
+	t.plansOwn = row.Browser != nil || row.Asked != nil
 	if history, historyErr := s.transcripts.Transcript(ctx, person.ID, r.Conversation); historyErr == nil {
-		t.seePerson(history.Messages, "", page)
-		t.question = questionOf(history.Messages, r.Turn)
+		offered := suggestedIn(history.Cards)
+		t.seePerson(personsOwn(history, offered), "", page)
+		if !t.plansOwn {
+			t.question = offered.ownQuestion(questionOf(history.Messages, r.Turn))
+		}
 	}
 	t.derived = &Derivation{At: row.StartedAt, Name: "assistant_resume",
 		Identity: []string{r.Turn.String(), r.Proposal.String()}}
@@ -154,35 +163,157 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 		return wire.TurnAccepted{}, s.writeFailure(err)
 	}
 	t.steps, t.cards, t.messages = keep.Steps, keep.Cards, keep.Count
+	// A RESUMED SEGMENT follows the change its turn prepared.
+	t.planned, t.prepared = keep.Planned, true
 	// EVERY STEP OF A PARKED SEGMENT HAD ENDED: a loop parks only between
 	// its calls.
 	t.finished = keep.Steps
 	if anchor, err := uuid.Parse(keep.Anchor); err == nil {
-		t.anchor = anchor
+		t.anchor, t.anchored = anchor, provenance.Source(keep.Anchored)
 	}
 	t.used(keep.Apps)
 	// THE TAINT RIDES THE PARK, and what the decision hands the model taints
 	// the turn as a read does: a proposal this segment makes after it names
-	// the outside source its model holds, whichever segment read it (D25).
-	t.taintedBy(provenance.Source(keep.Outside))
+	// the outside source its model holds, whichever segment read it (D25),
+	// and a page either read holds it to the person's subject.
+	t.taintedBy(provenance.Source(keep.Outside), provenance.Source(keep.PageRead))
+	t.toldOf(provenance.Source(keep.Told))
 	t.subjects = keep.Subjects
-	decision, screen := resultOf(r, t.boundary, t.readAnswer), ""
-	if readsScreen(r) {
+	t.workOn(keep.Browser)
+	t.browserCalls = keep.BrowserCalls
+	t.desktopOpen, t.origin, t.declined = keep.DesktopOpen, keep.Origin, keep.Declined
+	t.desktopUseTab, t.desktopTabs, t.tabs = keep.DesktopUseTab, keep.DesktopTabs, keep.Tabs
+	// A PLAN THAT TAKES NO BROWSER NOW (stopped, or Walk me through it chosen
+	// while its step ran) ends the run: this segment is offered no browser.
+	var ended string
+	if t.browser.stepBound() {
+		ended = runOver(transcript.Plans[t.browser.Plan])
+	}
+	var decision, screen, said string
+	// settled is how the call's step ends: the report's state, but failed for
+	// a site the app answered with no scope on it.
+	settled := r.State
+	call, browsing := browserCall(r)
+	switch {
+	case browsing:
+		upload := ""
+		// THE TAB IT ANSWERED FROM, by the run's handle, and a read's address
+		// as the engine's record of what that tab read ([runTabs]).
+		applied := r.State == wire.ProposalApplied && r.Browser != nil
+		var tab, gone string
+		var id uuid.UUID
+		front := t.tabs.Asked == ""
+		if t.desktopTabs {
+			var tabID *uuid.UUID
+			var address string
+			if r.Browser != nil {
+				tabID, address = r.Browser.TabID, r.Browser.URL
+			}
+			tab = t.tabs.answered(keep.PendingCall, call == wire.BrowserRead && applied, tabID, address)
+			if tabID != nil {
+				id = *tabID
+			}
+		}
+		if b := t.browser; b != nil {
+			upload = b.UploadLabel
+			if r.Browser != nil {
+				b.Files += r.Browser.Held()
+			}
+			said = browserSaid(b.Did, r)
+			b.Did = ""
+			// THE NEWEST PAGE NAMES THE CONTROLS the next call cites, and a
+			// read that answered is the look an unconfirmed act waits for,
+			// where it is a read of the tab that act was in ([browserScope.lookedAt]).
+			if call == wire.BrowserRead && applied {
+				b.Names, b.NamesTab, b.Read = outlineNames(r.Browser.Outline), tab, true
+				if b.lookedAt(tab, id, front) {
+					b.clearUnsure()
+				}
+			}
+			if call == wire.BrowserTabs && r.State == wire.ProposalApplied && r.Browser != nil &&
+				b.Unsure && t.tabs.gone(b.UnsureTab, r.Browser.Tabs) {
+				gone = b.UnsureTab
+				b.clearUnsure()
+			}
+			if call == wire.BrowserAct && mayHaveActed(r) {
+				b.markUnsure(tab, id, t.desktopTabs)
+			}
+		}
+		free := !t.browser.stepBound()
+		var over bool
+		decision, over = browserResult(r, t.boundary, upload, free, t.readAnswer,
+			browserIn{tabs: &t.tabs, tab: tab, named: t.desktopTabs, gone: gone})
+		// AN ALLOWED SITE BINDS THE REST OF THE TURN to the app's scope on it,
+		// and only a scope on the very site asked for; a "no" or a closed
+		// question ends asking.
+		if call == wire.BrowserOpen || call == wire.BrowserUseTab {
+			opened := openedScope(r.Browser, keep.Opening)
+			if call == wire.BrowserUseTab {
+				opened = usedTab(r.Browser, func(key string) bool { return s.ownHost(key, keep.Origin) })
+			}
+			switch {
+			case r.State == wire.ProposalApplied && opened != nil:
+				said = browserSaid("Allowed "+clipName(opened.Sites[0]), r)
+				t.workOn(opened)
+				over = false
+			case r.State == wire.ProposalApplied:
+				said, settled = "No site opened", wire.ProposalFailed
+				decision = "The app answered without a scope on the site you asked for, so " +
+					"nothing is open in the browser. Tell the person it was not opened."
+				if call == wire.BrowserUseTab {
+					decision = "The app answered without a scope on a site Ask Crewlet uses, " +
+						"so you work in no page. Tell the person nothing was done there."
+				}
+				over = true
+			case r.Browser != nil && r.Browser.Code == wire.BrowserDenied:
+				said = browserSaid("Not allowed", r)
+				t.declined = true
+			case r.Browser != nil && r.Browser.Code == wire.BrowserCancelled:
+				// A QUESTION CLOSED UNANSWERED is a no for the turn, so page
+				// text cannot keep asking it.
+				said = browserSaid("Not opened", r)
+				t.declined = true
+			default:
+				said = browserSaid("Not opened", r)
+			}
+		}
+		// A PLAN THAT TAKES NO BROWSER NOW records no run's end on its step.
+		if call == wire.BrowserEnd && ended == "" {
+			decision = joinBlocks(decision, s.settleRun(ctx, t, t.browser, r.State))
+		}
+		if over {
+			t.browser = nil
+		}
+	case readsScreen(r):
 		decision = "The screen was read."
 		if r.State != wire.ProposalApplied || !fresh {
 			decision = "The screen could not be read; describe it from the page context you have."
 		}
+	default:
+		decision = resultOf(r, t.boundary, t.readAnswer)
+	}
+	// ENDED WHATEVER THE REPORT DID: a report that itself ended the scope
+	// (unavailable, cancelled, browser_end) ends asking for the turn too.
+	if ended != "" {
+		t.browser, t.declined = nil, true
+		decision = joinBlocks(decision, ended)
 	}
 	if fresh {
 		screen = screenNow(t.boundary, page)
 	}
-	messages := slices.Concat(keep.Messages, []llm.Message{{Role: llm.RoleTool, Name: keep.PendingTool,
-		ToolCallID: keep.PendingCall, Content: joinBlocks(decision, screen),
-		Failed: r.State != wire.ProposalApplied}})
+	// THE NEWEST PAGE OF EACH TAB ONLY: an earlier read of it is spent by this one.
+	messages := spentReads(slices.Concat(keep.Messages, []llm.Message{{Role: llm.RoleTool,
+		Name: keep.PendingTool, ToolCallID: keep.PendingCall, Content: joinBlocks(decision, screen),
+		Failed: settled != wire.ProposalApplied}}), t.tabs.Reads)
 
 	after := s.openStream(t, transcript.Conversation, true, floor)
-	s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), r.State, r.Failure, t.emit)
-	if r.Card.Type != "" && !readsScreen(r) {
+	failure := r.Failure
+	if browsing {
+		failure = rowFailure(r)
+	}
+	s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), settled, failure, said,
+		t.emit)
+	if r.Card.Type != "" && !quietResult(r) {
 		if err := s.showProposal(ctx, t, r.Proposal, r.Card); err != nil {
 			s.log.WarnContext(ctx, "assistant_proposal_card_unshown", "turn", r.Turn,
 				"proposal", r.Proposal, "error", redact.Secrets(err.Error()))
@@ -195,7 +326,8 @@ func (s *Service) Resume(ctx context.Context, r approval.Resumption) (wire.TurnA
 	s.track(t)
 	go t.run(loopRun{ //nolint:contextcheck // the turn's own lifetime (t.ctx, under the service's base), never the request's: a turn outlives the POST that started it
 		messages: messages, provider: provider, key: key, meter: meter,
-		tools: s.offeredTools(person, acts, false), steps: MaxRounds,
+		tools: append(runTools(s.offeredTools(person, acts, false), row.Browser != nil),
+			resumedBrowserTools(t)...), steps: MaxRounds,
 		timeout: TurnTimeout, decision: decision, screen: screen})
 	return wire.TurnAccepted{TurnID: r.Turn, StreamURL: StreamPath(r.Conversation, r.Turn),
 		AfterSeq: after}, nil
@@ -460,7 +592,7 @@ func (s *Service) settledPast(ctx context.Context, person iam.Principal,
 	return s.tell(person, row, s.continuing(ctx, r.Owner, r.Turn, 0), func(t *turn) error {
 		t.derived = &Derivation{At: row.StartedAt, Name: "assistant_settled_past",
 			Identity: []string{r.Turn.String(), r.Proposal.String()}}
-		s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), r.State, r.Failure,
+		s.settleWaiting(ctx, t.write(), waitingSteps(transcript, r.Turn), r.State, r.Failure, "",
 			t.emit)
 		if r.Card.Type != "" {
 			if err := s.showProposal(ctx, t, r.Proposal, r.Card); err != nil {

@@ -335,14 +335,15 @@ func TestAnUnresolvedPublishIsSentAgain(t *testing.T) {
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if log.sent() != 2 {
-		t.Fatalf("an unresolved publish followed by a quiet tick sent %d record(s), "+
-			"want the retry", log.sent())
+	seat := log.sentOf(usage.KindSeat)
+	if len(seat) != 2 || log.sent() != 3 {
+		t.Fatalf("an unresolved publish followed by a quiet tick sent %d record(s) of the seat and %d "+
+			"in all, want the retry and the day's meters once", len(seat), log.sent())
 	}
-	if log.requests[0].OpID != log.requests[1].OpID {
+	if seat[0].OpID != seat[1].OpID {
 		t.Fatalf("the retry carries op id %s and the first attempt %s — the same "+
 			"content must be the same operation, or the broker cannot collapse a "+
-			"copy that did land", log.requests[1].OpID, log.requests[0].OpID)
+			"copy that did land", seat[1].OpID, seat[0].OpID)
 	}
 	rows, err := usage.Spend(t.Context(), own.Replicated(), usage.SpendQuery{From: "2026-09-23", To: "2026-09-23"})
 	if err != nil || len(rows) != 1 {
@@ -461,8 +462,9 @@ func TestARefusalNoRetryChangesIsSaidOnce(t *testing.T) {
 		t.Fatalf("the flush that met the refusal answered %v, want the %s refusal",
 			err, statelog.ReasonRecordTooLarge)
 	}
-	if log.sent() != 1 || lines.count() != 1 {
-		t.Fatalf("the first flush sent %d record(s) and logged %d refusal(s), want 1 and 1",
+	// TWO OBJECTS, the seat's day and the day's meters, each refused and said.
+	if log.sent() != 2 || lines.count() != 2 {
+		t.Fatalf("the first flush sent %d record(s) and logged %d refusal(s), want 2 and 2",
 			log.sent(), lines.count())
 	}
 
@@ -472,18 +474,18 @@ func TestARefusalNoRetryChangesIsSaidOnce(t *testing.T) {
 			t.Fatalf("a flush over an unchanged, refused day answered %v", err)
 		}
 	}
-	if log.sent() != 1 || lines.count() != 1 {
+	if log.sent() != 2 || lines.count() != 2 {
 		t.Fatalf("three quiet ticks after the refusal sent %d record(s) and logged %d "+
-			"refusal(s) in all, want 1 and 1 — a refusal no retry changes was retried",
+			"refusal(s) in all, want 2 and 2: a refusal no retry changes was retried",
 			log.sent(), lines.count())
 	}
 
 	// NEW CONTENT IS A NEW RECORD, and that one is tried.
 	ev.phase(at.Add(-time.Minute), "seat-1", "t2", "execute", "", 20, 2)
 	_ = p.Flush(t.Context())
-	if log.sent() != 2 || lines.count() != 2 {
-		t.Fatalf("a change to the refused object sent %d record(s) and logged %d "+
-			"refusal(s) in all, want 2 and 2", log.sent(), lines.count())
+	if log.sent() != 4 || lines.count() != 4 {
+		t.Fatalf("a change to the refused objects sent %d record(s) and logged %d "+
+			"refusal(s) in all, want 4 and 4", log.sent(), lines.count())
 	}
 }
 
@@ -525,10 +527,10 @@ func TestAFullLogsSkipsReopenOnlyWhenANewSubjectLands(t *testing.T) {
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("a flush whose one change replaced its subject answered %v", err)
 	}
-	if got := log.sent() - sent; got != 1 || lines.count() != 1 {
+	if got := log.sent() - sent; got != 2 || lines.count() != 1 {
 		t.Fatalf("a replacement landing on a full log sent %d record(s) and the "+
 			"refusals logged are %d — it is not proof of room, so the refused seat "+
-			"must not be tried again (want 1 and 1)", got, lines.count())
+			"must not be tried again (want seat-1's and the day's meters, and 1)", got, lines.count())
 	}
 
 	// ROOM AGAIN: a seat new to the log lands, and the next tick derives the

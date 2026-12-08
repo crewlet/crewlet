@@ -661,21 +661,23 @@ export function ItemsView({
 
   // A TURN ENDING ON A TASK THIS LIST DRAWS IS A TASK THAT JUST CHANGED, and
   // nothing pushes the row. So when the turn a working task's seat ran ends
-  // or gives way to another, the list asks again then.
+  // or gives way to another, the list asks again then, as a move of the push
+  // ([QueryReading.moved]): ends that come while its read is out are answered
+  // by one read after it.
   const runningHere = drawn
     .filter((r) => live.has(r.id))
     .map((r) => `${r.id}=${seatTurn(agents, r.assignee)}`)
     .join(",");
   const wasRunning = useRef("");
-  const { refetch } = paged;
+  const { moved } = paged;
   useEffect(() => {
     const pairs = (raw: string) =>
       new Map(raw ? raw.split(",").map((p) => p.split("=") as [string, string]) : []);
     const before = pairs(wasRunning.current);
     const now = pairs(runningHere);
     wasRunning.current = runningHere;
-    if ([...before].some(([id, turn]) => turn && now.has(id) && now.get(id) !== turn)) refetch();
-  }, [runningHere, refetch]);
+    if ([...before].some(([id, turn]) => turn && now.has(id) && now.get(id) !== turn)) moved();
+  }, [runningHere, moved]);
   const shown = useMemo(() => shownRows(rows, groups), [rows, groups]);
   // THE BANDS A LIST DRAWS, which are not the lanes a board draws — see
   // [bandsOf]: the engine mints every lane a closed axis admits, and a band

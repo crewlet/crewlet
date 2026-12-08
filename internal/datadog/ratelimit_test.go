@@ -326,6 +326,10 @@ func TestEveryCallWaitsOutARateLimit(t *testing.T) {
 			_, err := c.Monitors(ctx, pair)
 			return err
 		},
+		"Monitor": func(ctx context.Context, c *datadog.Client) error {
+			_, _, err := c.Monitor(ctx, pair, 456)
+			return err
+		},
 		"ServiceDefinitions": func(ctx context.Context, c *datadog.Client) error {
 			_, err := c.ServiceDefinitions(ctx, pair)
 			return err

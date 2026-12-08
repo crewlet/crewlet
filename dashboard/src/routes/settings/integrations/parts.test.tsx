@@ -38,6 +38,7 @@ test("a choice reads in words and an identifier in monospace", () => {
           enabled: true,
           satisfied: true,
           form_complete: true,
+          agents_waiting: [],
           requirements: [
             req({ field: "org", label: "Organization", kind: "id", value: "acme" }),
             req({
@@ -69,6 +70,7 @@ function appStore(connections: string[]): SetupToolState {
     enabled: true,
     satisfied: false,
     form_complete: false,
+    agents_waiting: [],
     requirements: [
       req({
         field: "enabled",

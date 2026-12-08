@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -36,15 +35,11 @@ func (s *Service) workRoutes(mount mounter) {
 	// refused and an administrator admitted to the wrong record.
 	//
 	// So the route admits on the weakest honest precondition, the verb on the
-	// CALLER's own record, and the verb is decided once the name has resolved,
-	// by the function a tool and the query surface use (builtin's person verbs,
-	// over [iam.OwnerOf]).
+	// CALLER's own record ([authz.CallersOwnRecord]), and the verb is decided
+	// once the name has resolved, by the function a tool and the query surface
+	// use (builtin's person verbs, over [iam.OwnerOf]).
 	person := func(a authz.Action) authz.Policy {
-		return authz.Policy{Action: a, Object: func(r *http.Request) authz.Object {
-			principal, _ := iam.From(r.Context())
-			return authz.Object{Kind: authz.KindPerson,
-				Owner: iam.RecordOwner(principal)}
-		}}
+		return authz.Policy{Action: a, Object: authz.CallersOwnRecord}
 	}
 
 	route("POST /worklet/items", task(authz.ActionWorkCreate).Creating(), (*served).postItem)
@@ -510,14 +505,14 @@ func (s *served) postPurge(w http.ResponseWriter, r *http.Request) {
 	operator.AuditGesture(r.Context(), s.audit, types.TransportWork,
 		string(authz.ActionWorkPurge), key, result.Outcome, result.Position, err)
 	if err != nil {
-		log.Warn("api_purge_failed", "task", detail.Task.ID, "actor", actor.Handle,
+		log.WarnContext(r.Context(), "api_purge_failed", "task", detail.Task.ID, "actor", actor.Handle,
 			"error", err)
 		failErr(w, r, err, key)
 		return
 	}
 	// LOGGED AT INFO WITH THE REASON, because this is the one gesture whose
 	// subject no longer exists to be inspected afterwards.
-	log.Info("task_purged", "task", detail.Task.ID, "key", detail.Task.Key,
+	log.InfoContext(r.Context(), "task_purged", "task", detail.Task.ID, "key", detail.Task.Key,
 		"project", detail.Task.Project, "actor", actor.Handle, "reason", reason,
 		"outcome", result.Outcome)
 	answer(w, key, result.Outcome, result.Unvouched, map[string]any{

@@ -148,6 +148,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/expo"
@@ -332,6 +333,8 @@ type Service struct {
 	ssh     SSHAccess
 	clock   func() time.Time
 	appFlow *AppFlow
+	// stepChecks is the node's budget for one requirement's check.
+	stepChecks *costlimit.Limiter
 
 	// guard decides every route and the credential write one adds. No chart: no
 	// verb here asks a relation.
@@ -401,6 +404,7 @@ func New(opts Options) (*Service, error) {
 		slackApps:      opts.SlackApps,
 		consents:       opts.Consents,
 		clock:          now,
+		stepChecks:     newStepCheckLimiter(now),
 		guard:          authz.ContextGuard(authz.NoChart{}),
 		writer: setup.Writer{
 			Secrets: opts.Secrets,
@@ -433,6 +437,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	}
 	mount("GET /setup/integrations", authz.ActionSetupRead, s.list)
 	mount("GET /setup/integrations/{kind}", authz.ActionSetupRead, s.one)
+	mount("GET /setup/integrations/{kind}/places", authz.ActionSetupRead, s.places)
 	post("POST /setup/integrations/{kind}/inputs", authz.EffectRewrites, s.inputs)
 	mount("DELETE /setup/integrations/{kind}", authz.ActionSetupConnect, s.disconnect)
 	// A typed credential checked at its vendor, nothing stored: the connect
@@ -476,6 +481,15 @@ func (s *Service) Routes(mux authz.Mux) error {
 		http.HandlerFunc(s.draw)); err != nil {
 		failures = append(failures, err)
 	}
+	// Settings that are not credentials, the inputs write held to them (settings.go).
+	if err := router.Handle(SettingsRoute,
+		authz.Policy{Action: authz.ActionSetupSettingsWrite, Effect: authz.EffectRewrites},
+		http.HandlerFunc(s.settings)); err != nil {
+		failures = append(failures, err)
+	}
+	// One requirement's check, as a setup plan's step asks it: a read, budgeted
+	// because it may call the vendor (requirementcheck.go).
+	mount("GET /setup/integrations/{kind}/requirements/{field}/check", authz.ActionSetupRead, s.requirementCheck)
 	// The plan is a read sent as a POST (a draft is a body), so it keeps the
 	// read verb.
 	if err := router.Handle("POST /setup/integrations/{kind}/access/plan",
@@ -620,15 +634,19 @@ type ToolState struct {
 	// answer; it lives in Go so the screen knows nothing about any app.
 	setup.Guide
 
-	// Satisfied reports that nothing required is outstanding. Not a health
-	// claim: a satisfied integration can still refuse every delivery.
+	// Satisfied reports that the connection itself needs nothing more: no
+	// company requirement is outstanding. An agent's own step is
+	// [ToolState.AgentsWaiting]'s, never this. Not a health claim.
 	Satisfied bool `json:"satisfied"`
 
+	// AgentsWaiting are the agents with a step of their own left before they
+	// can act here, by handle in roster order ([agentsWaiting]).
+	AgentsWaiting []string `json:"agents_waiting"`
+
 	// FormComplete is whether every box the dialog draws is answered (the
-	// company block's requirements and every seat's). Separate from Satisfied:
-	// a GitHub agent with no app is unsatisfied yet has nothing to type, since
-	// both acts producing an app happen at GitHub, so a Continue button there
-	// would open a form that could do nothing.
+	// company block's requirements and every seat's). A GitHub agent with no
+	// app has nothing to type, since both acts producing an app happen at
+	// GitHub, so a Continue button there would open a form that could do nothing.
 	FormComplete bool `json:"form_complete"`
 
 	// InboundPath is where this app's deliveries arrive, PublicURL that path on
@@ -641,11 +659,10 @@ type ToolState struct {
 	// app, so the screen offers the button only where something is behind it.
 	CanProvision bool `json:"can_provision"`
 
-	// SeatsRequired is whether a seat without its own credential leaves the app
-	// unfinished. True for Slack alone: an agent with no Slack app cannot post.
+	// SeatsRequired is whether an agent acts here only through its own app,
+	// so one turned on without it is waiting (Slack, GitHub).
 	// Elsewhere a seat credential upgrades a working app (Datadog routes alerts
-	// with no agent accounts), so an empty roster is a choice, and reporting it
-	// as work left put a Continue button on every connected card.
+	// with no agent accounts), so an empty roster is a choice.
 	SeatsRequired bool `json:"seats_required,omitempty"`
 
 	// ManagePath is what a person clicks at the app to delete one agent's app,
@@ -709,12 +726,10 @@ type SeatState struct {
 	// grew a roster.
 	Present bool `json:"present"`
 
-	// Enrolled is a seat this integration is meant to cover, holding anything
-	// or not. Separate from Present: a GitHub seat with a `github` block and no
-	// app has opted in with its first act still to do. Read as a choice it left
-	// the card finished over an agent that could do nothing; reading every
-	// listed seat as enrolled would make a roster into outstanding work for any
-	// company running an integration for some agents.
+	// Enrolled is a seat turned on for this integration, holding anything or
+	// not. Separate from Present: a GitHub seat turned on with no app has its
+	// first act still to do, and one that is off is the company's choice even
+	// where it holds a block or a half-made app.
 	Enrolled bool `json:"enrolled,omitempty"`
 
 	// Detail is the roster's one line under a seat's name: where its credential
@@ -872,6 +887,9 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 		}
 		state.SSH = servers
 	}
+	// THE REVISION IT WAS READ AT, which a change prepared from it is sent
+	// under (If-Match), so it cannot overwrite a value changed since.
+	w.Header().Set("ETag", `"`+fc.revision+`"`)
 	httpjson.Write(w, http.StatusOK, state)
 }
 
@@ -1166,44 +1184,15 @@ func (s *Service) state(company *config.Company, roster *org.Organization,
 			break
 		}
 	}
-	// A tool is satisfied when every seat that has started is. A seat nobody
-	// set up is a company's choice, but only where seats are load-bearing
-	// (SeatsRequired), or an informational roster would leave every connected
-	// card unfinished. Those are the two apps where the roster is the
-	// integration: each Slack agent posts as itself, and a GitHub App is one
-	// bot identity.
+	// The two apps where the roster is the integration: each Slack agent posts
+	// as itself, and a GitHub App is one bot identity.
 	seatsRequired := kind == integration.KindSlack || kind == integration.KindGitHub
-	if seatsRequired {
-		// "No agent can act" differs from any one seat's state: the loop below
-		// only asks about started seats, so a company where nobody has started
-		// would pass vacuously, Connected over "no app of its own yet".
-		working := false
-		for _, seat := range seats {
-			if seat.Satisfied {
-				working = true
-				break
-			}
-		}
-		if len(seats) > 0 && !working {
-			satisfied = false
-		}
-		for _, seat := range seats {
-			// Enrolled or started: two ways of having work outstanding, and
-			// Present catches only the second. A GitHub seat with a `github`
-			// block and no working app is opted in and is the seat the
-			// reconcile reports on; leaving it out split the tag from the
-			// roster.
-			if (seat.Present || seat.Enrolled) && !seat.Satisfied {
-				satisfied = false
-				break
-			}
-		}
-	}
 	state := ToolState{
 		Kind: kind, Configured: configured, Enabled: enabled, Guide: guide,
 		Requirements:  reqs,
 		Seats:         seats,
 		Satisfied:     satisfied,
+		AgentsWaiting: agentsWaiting(seats, seatsRequired, nil),
 		FormComplete:  formComplete,
 		InboundPath:   inboundPath(kind),
 		CanProvision:  s.passes.Serves(kind),
@@ -1332,6 +1321,14 @@ func withLoopFindings(state ToolState, loop loopFound) ToolState {
 	if len(faults) == 0 && loop.unsure == "" {
 		return state
 	}
+	// From the seats as configured: an unconfirmed seat is nobody's step.
+	named := map[string]bool{}
+	for handle, f := range faults {
+		if _, actor := f.Kind.Verdict(); actor != integration.ActorEngine && actor != integration.ActorProvider {
+			named[handle] = true
+		}
+	}
+	state.AgentsWaiting = agentsWaiting(state.Seats, state.SeatsRequired, named)
 	seats := make([]SeatState, 0, len(state.Seats))
 	for _, seat := range state.Seats {
 		if f, named := faults[seat.Handle]; named {
@@ -1349,6 +1346,20 @@ func withLoopFindings(state ToolState, loop loopFound) ToolState {
 	}
 	state.Seats = seats
 	return state
+}
+
+// agentsWaiting are the seats with a step of their own left, in roster order:
+// where agents act only through their own app (seatsRequired), one turned on
+// that cannot act; on any app, one a finding names for a person. A seat that
+// is off is the company's choice, never waiting.
+func agentsWaiting(seats []SeatState, seatsRequired bool, named map[string]bool) []string {
+	out := []string{}
+	for _, seat := range seats {
+		if named[seat.Handle] || (seatsRequired && seat.Enrolled && !seat.Satisfied) {
+			out = append(out, seat.Handle)
+		}
+	}
+	return out
 }
 
 // loopFound is what the loop last recorded about one surface's seats: its
@@ -1808,6 +1819,7 @@ func slackSeats(roster *org.Organization,
 			Handle: handle, Name: role.Name,
 			Requirements: reqs,
 			Present:      len(reqs) > 0 && reqs[0].Present,
+			Enrolled:     !role.Slack.IsZero(),
 			Satisfied:    len(setup.Outstanding(reqs)) == 0,
 			InboundPath:  "/webhooks/slack/" + handle,
 		}
@@ -1899,10 +1911,9 @@ func githubSeats(company *config.Company, roster *org.Organization,
 		app := role.GitHub
 		state := SeatState{
 			Handle: seat.Handle(), Name: role.Name,
-			// A block is the opt-in, as the reconcile reads it: it reports only
-			// seats that have one, so a company running GitHub for three of ten
-			// agents is finished when those three are.
-			Enrolled: app != nil,
+			// Turned on is the opt-in, as the access sync reads it: the seat
+			// access migration writes an off block on every seat.
+			Enrolled: app != nil && app.Enabled,
 			// No requirements, deliberately: the engine writes the app id, slug
 			// and key from GitHub's answer, so a field would be a box nobody
 			// can fill.
@@ -2017,16 +2028,7 @@ func (s *Service) inputs(w http.ResponseWriter, r *http.Request) {
 		httpjson.Refuse(w, err)
 		return
 	}
-	var req struct {
-		IfMatch string            `json:"if_match"`
-		Summary string            `json:"summary"`
-		Seat    string            `json:"seat"`
-		Values  map[string]string `json:"values"`
-		// Generate names the mintable fields the engine should produce.
-		// Separate from Values so a client cannot ask for a mint and supply a
-		// value together, and an empty Values string is never mistaken for one.
-		Generate []string `json:"generate"`
-	}
+	var req inputsRequest
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
 	if err := decode(body, &req); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody, map[string]string{
@@ -2034,7 +2036,26 @@ func (s *Service) inputs(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	s.writeInputs(w, r, fc, state, req)
+}
 
+// inputsRequest is a submission of an integration's inputs.
+type inputsRequest struct {
+	IfMatch string            `json:"if_match"`
+	Summary string            `json:"summary"`
+	Seat    string            `json:"seat"`
+	Values  map[string]string `json:"values"`
+	// Generate names the mintable fields the engine should produce.
+	// Separate from Values so a client cannot ask for a mint and supply a
+	// value together, and an empty Values string is never mistaken for one.
+	Generate []string `json:"generate"`
+}
+
+// writeInputs writes req against state's requirements, the one write both
+// the inputs and the settings routes send.
+func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCompany, state ToolState,
+	req inputsRequest) {
+	kind, company := state.Kind, fc.company
 	// A submission is for a seat or the company, each with its own requirement
 	// list (Slack's credentials live on the seat).
 	against := state.Requirements
@@ -2631,6 +2652,7 @@ func (s *Service) stateFor(
 	if !ok {
 		return state, false
 	}
+	s.fillConsents(ctx, kind, state.Requirements)
 	return withLoopFindings(state, s.loopFindings(ctx, kind)), true
 }
 

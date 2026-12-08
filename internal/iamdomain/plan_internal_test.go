@@ -144,6 +144,7 @@ func directoryReads() map[string]directoryIndexed {
 		login     = "iam_people_login_idx"
 		address   = "iam_people_email_idx"
 		seat      = "iam_people_seat_lookup_idx"
+		issuer    = "iam_people_issuer_idx"
 		invitedAt = "iam_invites_email_idx"
 		invitedTo = "iam_invites_seat_idx"
 		open      = "iam_invites_open_idx"
@@ -168,6 +169,7 @@ func directoryReads() map[string]directoryIndexed {
 		"a person's content written":      seek(person, writePersonStatement, "person", "active", "", "", 1, 1, "{}", "p1", 1),
 		"a person's identity before":      seek(person, identityBeforeStatement, "p1", 1),
 		"a person's identity written":     seek(person, writeIdentityStatement, "jane.doe", "founder", 1, 1, "p1", 1),
+		"a person's issuer link written":  seek(person, writeLinkStatement, "blind", 1, 1, "p1", 1),
 		"a person's stage before":         seek(person, stageBeforeStatement, "p1", 1),
 		"a person's stage written":        seek(person, writeStageStatement, "active", "{}", 1, 1, "p1", 1),
 		"a person removed":                seek(person, removePersonStatement, "p1"),
@@ -196,6 +198,8 @@ func directoryReads() map[string]directoryIndexed {
 		// invitation that holds an address or a seat.
 		"a login's sighting":        seek(login, sightingByLogin.statement, "jane.doe"),
 		"an address's sighting":     seek(address, sightingByBlind.statement, "blind"),
+		"an issuer link's sighting": seek(issuer, sightingByIssuer.statement, "blind"),
+		"an issuer link taken":      seek(issuer, takenStatements[UniqueIssuer], "blind", "p1"),
 		"a login taken":             seek(login, takenStatements[UniqueLogin], "jane.doe", "p1"),
 		"an address taken":          seek(address, takenStatements[UniqueEmail], "blind", "p1"),
 		"a seat taken":              seek(seat, takenStatements[UniqueSeat], "founder", "p1"),
@@ -274,6 +278,7 @@ func directoryCensuses() map[string]directoryPlanned {
 		"the seat claims' invitations": {openSeatInvitationsStatement, []any{1}},
 		"any person":                   {anyPersonStatement, []any{"person"}},
 		"any blind":                    {anyBlindStatement, nil},
+		"the people a limit counts":    {peopleHeldStatement, []any{"person", "", 1}},
 	}
 	// A PAGE OF THE OPEN INVITATIONS reads every open one through the partial
 	// index whose predicate is the page's own, and sorts them: a set bounded

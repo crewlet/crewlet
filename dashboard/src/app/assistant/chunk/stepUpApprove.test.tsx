@@ -21,6 +21,7 @@ import { withDerived } from "~/test/org.ts";
 import { resetPageContextForTest } from "../context.ts";
 import { Drawer } from "./Drawer.tsx";
 import { conversation, resetSessionForTest } from "./session.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
 const GOLDEN = readFileSync(
   join(repoRoot(), "internal/assistant/wire/testdata/frames.sse"),
@@ -107,8 +108,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** An answer as the engine writes one, its mark on it (`test/engineAnswer.ts`). */
 const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+  });
 
 const streamOf = `/assistant/conversations/${CONVERSATION}/stream?turn=${TURN}`;
 

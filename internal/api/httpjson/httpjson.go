@@ -296,7 +296,8 @@ const (
 
 	// CodeCSRFOrigin is a state-changing request a cross-site page could have
 	// caused: an `Origin` this deployment is not reached at, or a
-	// cookie-authenticated request with none.
+	// cookie-authenticated request with none; or a cookie-authenticated stream
+	// that records its reader and names none.
 	//
 	// ITS OWN CODE, not a 403 sharing the authorization one: a missing grant is
 	// asking for more than one holds, while this may be exactly what its holder
@@ -685,6 +686,9 @@ const (
 	// CodeNotRunning is a run or turn that is not running, or not waiting
 	// for what the call supplies.
 	CodeNotRunning Code = "not_running"
+	// CodeNoBrowser is a run with no browser to show: none, withheld by its
+	// launch, or below the live view's floor; 409, its detail saying which.
+	CodeNoBrowser Code = "no_browser"
 	// CodeBudgetExhausted is a call that would spend tokens refused because
 	// a window of the company's budget has no room left; nothing was spent.
 	CodeBudgetExhausted Code = "budget_exhausted"
@@ -713,9 +717,10 @@ const (
 	CodeUnknownTool Code = "unknown_tool"
 	// CodeReadOnlyTool is a proven-read tool sent to a transport that only writes. 400.
 	CodeReadOnlyTool Code = "read_only_tool"
-	// CodeUnsupportedMediaType is an act whose body is not declared
-	// `application/json`, which keeps a cross-site form (no preflight) from
-	// reaching a write. 415.
+	// CodeUnsupportedMediaType is a body not declared the type its route
+	// takes: an act's not `application/json`, which keeps a cross-site form
+	// (no preflight) from reaching a write, and a browser frame's not
+	// `image/jpeg`. 415.
 	CodeUnsupportedMediaType Code = "unsupported_media_type"
 
 	// THE DEPLOYMENT'S OWN CONTROLS: a backup, the retention gestures and the
@@ -734,6 +739,12 @@ const (
 	CodeObjectsUnreachable Code = "objects_unreachable"
 	// CodeBackupRunning is a backup asked for while another runs here. 409.
 	CodeBackupRunning Code = "backup_running"
+	// CodeLimitReached is a write refused at a limit whatever runs the engine
+	// set (the operate surface's limits); `limit` names which. 409.
+	CodeLimitReached Code = "limit_reached"
+	// CodeBackupLimit is an operate backup refused because its directory holds
+	// as many as Tier A's operate.backup_limit allows. 409.
+	CodeBackupLimit Code = "backup_limit"
 	// CodeRecordUnreadable is a backup refused because a log it replays holds a
 	// record a newer build wrote. 409: a node running that build takes the backup.
 	CodeRecordUnreadable Code = "record_unreadable"
@@ -1072,10 +1083,18 @@ const (
 	// one per keystroke is held to a few a second. 429 with a Retry-After; never a
 	// lockout.
 	CodeCheckBudget Code = "check_budget"
+	// CodeStepCheckBudget is a setup step's check (`POST
+	// /setup/integrations/{kind}/requirements/{field}/check`) refused by this
+	// node's budget, each one a call at the vendor. 429 with a Retry-After.
+	CodeStepCheckBudget Code = "step_check_budget"
 	// CodeRateLimited is a comment on an artifact refused by this node's comment
 	// budget, the writer's own on the artifact or the artifact's. 429 with a
 	// Retry-After; never a lockout.
 	CodeRateLimited Code = "rate_limited"
+	// CodeTooFast is a post of a box's browser relay past its job's or its
+	// node's rate (internal/browser/screen). 429 with the refusing limit's own
+	// wait as its Retry-After; never a lockout.
+	CodeTooFast Code = "too_fast"
 
 	// --- the Dashboard Assistant ---
 
@@ -1131,6 +1150,9 @@ const (
 	CodeProposalStale Code = "proposal_stale"
 	// CodeActionAlreadyClaimed is a page action another tab already claimed. 409.
 	CodeActionAlreadyClaimed Code = "action_already_claimed"
+	// CodeActionNotDue is a browser call reported unanswered while a tab may
+	// still claim it. 409; the report is sent again once its window closes.
+	CodeActionNotDue Code = "action_not_due"
 
 	// --- the model routes (internal/api/llmapi) --- //
 
@@ -1334,6 +1356,7 @@ var codes = map[Code]string{
 		"nothing was sent, and sending it again changes nothing. Put the rest on " +
 		"the work item.",
 	CodeNotRunning: "It is not running any more, or not waiting for this.",
+	CodeNoBrowser:  "This run has no browser to show. The detail says why.",
 	CodeBudgetExhausted: "The token budget for this window is spent, so " +
 		"nothing was spent on this. Raise it, or wait for the window to turn " +
 		"over.",
@@ -1352,8 +1375,8 @@ var codes = map[Code]string{
 		"running a different version. Reload the page.",
 	CodeReadOnlyTool: "That is a read, and this route only makes changes. Ask " +
 		"the question through its own route.",
-	CodeUnsupportedMediaType: "Send the change as JSON, declared " +
-		"Content-Type: application/json.",
+	CodeUnsupportedMediaType: "The body is not declared as the type this " +
+		"endpoint takes. Send it again, declared as that type.",
 
 	CodeNoDestination: "Name the directory to write the backup into, as an " +
 		"absolute path on the engine's host.",
@@ -1367,6 +1390,10 @@ var codes = map[Code]string{
 		"the backup again once the store answers.",
 	CodeBackupRunning: "A backup is already running on this node. Take this " +
 		"one once it finishes.",
+	CodeLimitReached: "This would go past a limit set for this company. Make room " +
+		"within it first.",
+	CodeBackupLimit: "The directory operate backups are written under already " +
+		"holds as many as it may. Move one away or remove it, then take this one.",
 	CodeRecordUnreadable: "The backup was refused because a log it replays " +
 		"holds a record a newer build wrote, which this node's build cannot " +
 		"read. Take the backup from a node running that build, or from this " +
@@ -1649,7 +1676,11 @@ var codes = map[Code]string{
 		"moment Retry-After names, then refresh it.",
 	CodeCheckBudget: "Too many checks at once. Wait the moment Retry-After names, " +
 		"then check the page again.",
+	CodeStepCheckBudget: "This step was checked a moment ago. Wait the moment " +
+		"Retry-After names, then check it again.",
 	CodeRateLimited: "Too many comments on this artifact at once. Wait the moment " +
+		"Retry-After names, then send it again.",
+	CodeTooFast: "This is arriving faster than it can be taken. Wait the moment " +
 		"Retry-After names, then send it again.",
 
 	CodeApplying: "This node is applying the configuration the fleet " +
@@ -1691,6 +1722,7 @@ var codes = map[Code]string{
 	CodeProposalStale: "What this change would edit has moved since it was proposed, so " +
 		"nothing was sent. Ask Crewlet to propose it again.",
 	CodeActionAlreadyClaimed: "Another tab is already applying this change.",
+	CodeActionNotDue:         "Another tab may still take this browser step.",
 	CodeCredentialRejected: "This credential did not sign the model in, so nothing was " +
 		"stored.",
 	CodeCredentialUntested: "The vendor did not answer the test, so nothing was stored. " +
@@ -1965,11 +1997,11 @@ const EngineHeaderValue = "1"
 // `READER_HEADER` in dashboard/src/contract/identity.ts.
 const ReaderHeader = "X-Crewlet-Reader"
 
-// RequestIDHeader is the header a write's request id travels in, both ways: the
-// API reads a caller's (or proxy's) and answers one back on every write (the
-// caller's where it is one token, else a minted UUID), so a reported refusal can
-// be found in the engine's log. Here so the API and the CORS policy that lets a
-// browser read it name one header.
+// RequestIDHeader is the header a request's id travels in, both ways: every
+// listener reads a caller's (or proxy's) and answers one back ([RequestIDs]),
+// so a reported answer can be found in the engine's log by its `request_id`.
+// Here so the middleware and the CORS policy that lets a browser read it name
+// one header.
 const RequestIDHeader = "X-Request-Id"
 
 // Marked reports whether an answer's headers carry the engine's mark

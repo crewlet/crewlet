@@ -16,7 +16,7 @@ import { Section } from "@crewlethq/ui";
 import { VendorMark } from "@crewlethq/icons";
 import { QueryState } from "~/components/common.tsx";
 import { href } from "~/app/router.tsx";
-import { useAccess, useOperatorManaged } from "~/routes/settings/integrations/access/api.ts";
+import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "~/routes/settings/integrations/access/AgentsAccess.tsx";
 import {
   AccessDraftParts,

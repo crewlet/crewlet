@@ -111,12 +111,16 @@ test("the By column names who wrote a file, not their handle", async () => {
 
 test("a download fetches the bytes over the session, and a refusal is said on the row", async () => {
   serving({ "": { project: "ENG", files: [file("reports/q3 plan.md")], complete: true } });
-  const blob = vi.spyOn(rest, "blob").mockRejectedValueOnce(
-    new RestError(503, {
-      error: "content_unavailable",
-      detail: "the object store did not answer",
-    }),
-  );
+  const blob = vi
+    .spyOn(rest, "blob")
+    .mockRejectedValueOnce(
+      new RestError(
+        503,
+        { error: "content_unavailable", detail: "the object store did not answer" },
+        null,
+        true,
+      ),
+    );
   mount();
   fireEvent.click(await screen.findByRole("button", { name: /^Download / }));
   await waitFor(() =>
@@ -131,7 +135,12 @@ test("a download fetches the bytes over the session, and a refusal is said on th
 test("a download refused on authority says which grant would admit the reader", async () => {
   serving({ "": { project: "ENG", files: [file("a.md")], complete: true } });
   vi.spyOn(rest, "blob").mockRejectedValueOnce(
-    new RestError(403, { error: "unauthorized", reason: "no_grant", grants: ["worklet"] }),
+    new RestError(
+      403,
+      { error: "unauthorized", reason: "no_grant", grants: ["worklet"] },
+      null,
+      true,
+    ),
   );
   mount();
   fireEvent.click(await screen.findByRole("button", { name: /^Download / }));
@@ -144,18 +153,42 @@ test("a download refused on authority says which grant would admit the reader", 
   );
 });
 
+// ONLY THE ENGINE'S REFUSAL NAMES ACCESS ([RestError.unauthorized]): the same
+// body from something in front of it is no grant the reader lacks, and says
+// who answered. Mutation: name the access a body carries whoever wrote it,
+// and the gateway's 403 asks for Worklet access.
+test("a download a gateway refused names no access, and says who answered", async () => {
+  serving({ "": { project: "ENG", files: [file("a.md")], complete: true } });
+  vi.spyOn(rest, "blob").mockRejectedValueOnce(
+    new RestError(403, { error: "unauthorized", reason: "no_grant", grants: ["worklet"] }),
+  );
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: /^Download / }));
+  await waitFor(() =>
+    expect(
+      screen.getByText("Not downloaded: Something in front of the engine answered 403."),
+    ).toBeTruthy(),
+  );
+  expect(screen.queryByText(/needs Worklet access/)).toBeNull();
+});
+
 // A REFUSAL NO ACCESS CLEARS IS THE ENGINE'S OWN WORDS, whatever it names: a
 // proof gone stale names the access that admitted the reader. Mutation: decide
 // by the grants alone and this names Admin.
 test("a download refused for a stale proof says the engine's words, never a grant", async () => {
   serving({ "": { project: "ENG", files: [file("a.md")], complete: true } });
   vi.spyOn(rest, "blob").mockRejectedValueOnce(
-    new RestError(403, {
-      error: "step_up_required",
-      message: "Confirm it's you to do this, then try again.",
-      reason: "step_up",
-      grants: ["admin"],
-    }),
+    new RestError(
+      403,
+      {
+        error: "step_up_required",
+        message: "Confirm it's you to do this, then try again.",
+        reason: "step_up",
+        grants: ["admin"],
+      },
+      null,
+      true,
+    ),
   );
   mount();
   fireEvent.click(await screen.findByRole("button", { name: /^Download / }));

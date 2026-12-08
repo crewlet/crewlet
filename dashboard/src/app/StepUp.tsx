@@ -81,7 +81,8 @@ function useSignedInLogin(): string {
 }
 
 export function StepUpHost() {
-  const [asking, setAsking] = useState(false);
+  // ASKING, and who asked where it was not the person's own press ("" for them).
+  const [asking, setAsking] = useState<{ requestedBy: string } | null>(null);
   // THE ANSWER THE TRANSPORT IS WAITING ON. A ref rather than state, because
   // settling it is a side effect of closing the dialog, not something to
   // render — and it must be settled whichever way the dialog goes, the host
@@ -90,10 +91,10 @@ export function StepUpHost() {
 
   useEffect(() => {
     const uninstall = setStepUpConfirmer(
-      () =>
+      (requestedBy) =>
         new Promise<boolean>((resolve) => {
           settle.current = resolve;
-          setAsking(true);
+          setAsking({ requestedBy: requestedBy ?? "" });
         }),
     );
     return () => {
@@ -108,13 +109,33 @@ export function StepUpHost() {
   const done = (confirmed: boolean) => {
     settle.current?.(confirmed);
     settle.current = null;
-    setAsking(false);
+    setAsking(null);
   };
 
-  return <StepUpDialog onDone={done} />;
+  return <StepUpDialog requestedBy={asking.requestedBy} onDone={done} />;
 }
 
-function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
+/** The step-up ceremony's state: the person's answers, its wait, and the engine's refusal. */
+interface Ceremony {
+  password: string;
+  setPassword: (v: string) => void;
+  code: string;
+  setCode: (v: string) => void;
+  busy: boolean;
+  refusal: string | null;
+  needsCode: boolean;
+  showCode: boolean;
+  ready: boolean;
+  login: string;
+  confirm: () => Promise<void>;
+}
+
+/**
+ * THE CEREMONY: the person's answers, the engine's refusal and its wait.
+ * `onDone` hears true once the engine accepted the proof, false once there is
+ * nothing left to confirm (the session itself was refused).
+ */
+function useCeremony(onDone: (confirmed: boolean) => void): Ceremony {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -149,7 +170,7 @@ function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
       // on. Said here as the confirmation it was — still one sentence for
       // either, since which of the two was wrong is not the engine's to say.
       setRefusal(
-        err instanceof RestError && err.code === "sign_in_refused"
+        err instanceof RestError && !err.unanswered && err.code === "sign_in_refused"
           ? withCode || needsCode
             ? "Wrong password or code. Try again."
             : "Wrong password. Try again."
@@ -159,38 +180,34 @@ function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
       setBusy(false);
     }
   }
+  return {
+    password,
+    setPassword,
+    code,
+    setCode,
+    busy,
+    refusal,
+    needsCode,
+    showCode,
+    ready,
+    login,
+    confirm,
+  };
+}
 
+/** The ceremony's fields: the account, the password, the code where one is held, and the refusal. */
+function CeremonyFields({ c }: { c: Ceremony }) {
   return (
-    <Modal
-      open
-      title="Confirm it’s you"
-      icon={<ShieldUserGlyph size="md" />}
-      onClose={() => onDone(false)}
-      dismissable={!busy}
-      closeDisabledReason={STILL_WORKING}
-      size="sm"
-      stackBody
-      onSubmit={() => void confirm()}
-      footer={
-        <>
-          <Button variant="ghost" onClick={() => onDone(false)} disabled={busy}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="primary" disabled={busy || !ready}>
-            {busy ? "Confirming" : "Confirm"}
-          </Button>
-        </>
-      }
-    >
+    <>
       {/* THE ACCOUNT THIS PASSWORD BELONGS TO, for a password manager. A
           password form with no username field reads to one as a new login,
           and it offers to save it. Bitwarden's offer is a bar over the top
           right of the page that renders blank here, so it sat invisible over
           the assistant's drawer and took every press there. Named, the
           confirmation matches the login the manager already holds. */}
-      <input hidden readOnly type="text" name="username" autoComplete="username" value={login} />
+      <input hidden readOnly type="text" name="username" autoComplete="username" value={c.login} />
       <Text as="p" variant="body">
-        Enter your password{needsCode ? " and a code from your app" : ""} to continue.
+        Enter your password{c.needsCode ? " and a code from your app" : ""} to continue.
       </Text>
       <FormField label="Password">
         {(field) => (
@@ -201,15 +218,15 @@ function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
             autoComplete="current-password"
             autoFocus
             width="full"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            value={c.password}
+            onChange={(e) => c.setPassword(e.target.value)}
           />
         )}
       </FormField>
-      {showCode && (
+      {c.showCode && (
         <FormField
           label="Code"
-          optional={!needsCode}
+          optional={!c.needsCode}
           helper="The current code from your app, or a recovery code."
         >
           {(field) => (
@@ -219,17 +236,63 @@ function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
               autoComplete="one-time-code"
               spellCheck={false}
               width="full"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
+              value={c.code}
+              onChange={(e) => c.setCode(e.target.value)}
             />
           )}
         </FormField>
       )}
-      {refusal && (
+      {c.refusal && (
         <Callout variant="danger" role="alert">
-          {refusal}
+          {c.refusal}
         </Callout>
       )}
+    </>
+  );
+}
+
+/** The ceremony's two buttons, Cancel and Confirm. */
+function CeremonyButtons({ c, onCancel }: { c: Ceremony; onCancel: () => void }) {
+  return (
+    <>
+      <Button variant="ghost" onClick={onCancel} disabled={c.busy}>
+        Cancel
+      </Button>
+      <Button type="submit" variant="primary" disabled={c.busy || !c.ready}>
+        {c.busy ? "Confirming" : "Confirm"}
+      </Button>
+    </>
+  );
+}
+
+function StepUpDialog({
+  requestedBy,
+  onDone,
+}: {
+  /** Who asked, said in one line; "" for the person's own press. */
+  requestedBy: string;
+  onDone: (confirmed: boolean) => void;
+}) {
+  const c = useCeremony(onDone);
+  return (
+    <Modal
+      open
+      title="Confirm it’s you"
+      icon={<ShieldUserGlyph size="md" />}
+      onClose={() => onDone(false)}
+      dismissable={!c.busy}
+      closeDisabledReason={STILL_WORKING}
+      size="sm"
+      stackBody
+      onSubmit={() => void c.confirm()}
+      footer={<CeremonyButtons c={c} onCancel={() => onDone(false)} />}
+    >
+      {requestedBy ? (
+        <Text as="p" variant="caption" tone="secondary">
+          {requestedBy}
+        </Text>
+      ) : null}
+      <CeremonyFields c={c} />
     </Modal>
   );
 }

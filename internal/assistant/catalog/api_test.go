@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -30,6 +32,8 @@ var apiRoutes = []catalog.Route{
 	{Pattern: catalog.ActRoute, Effect: authz.EffectCalls},
 	{Pattern: "GET /config", Action: authz.ActionConfigRead},
 	{Pattern: "PATCH /config", Action: authz.ActionOrgWrite},
+	{Pattern: "POST /setup/integrations/{kind}/settings", Action: authz.ActionSetupSettingsWrite,
+		Effect: authz.EffectRewrites},
 	{Pattern: "GET /config/units/{id}", Action: authz.ActionOrgRead},
 	{Pattern: "PUT /config/units/{id}", Action: authz.ActionOrgWrite,
 		Absent: authz.AddedElsewhere(unitsElsewhere)},
@@ -143,6 +147,53 @@ func TestAGenericCallNamesARouteOfTheTable(t *testing.T) {
 			t.Errorf("%s was built: %s %s", name, req.Method, req.Path)
 		} else if !errors.Is(err, catalog.ErrInvalidArguments) {
 			t.Errorf("%s was refused with %v, not as invalid arguments", name, err)
+		}
+	}
+}
+
+// A PATH VALUE IS SENT AS ITS TITLE SHOWS IT: trimmed, so the request carries
+// what the card and the step name, and a value holding a character nobody sees
+// (a line break inside it, a zero-width space) is refused before anything is
+// sent, its title showing the character. Mutation: send a value untrimmed, let
+// a format character through, or title it as the plain word, and this fails.
+func TestAPathValueIsSentAsItsTitleShowsIt(t *testing.T) {
+	t.Parallel()
+	_, read, _ := generic(t, admin)
+	const route = "GET /worklet/{id}"
+	for value, want := range map[string]string{
+		" ENG-42\n":        "/worklet/ENG-42",
+		"\tENG-42 ":        "/worklet/ENG-42",
+		"ENG\u00a042":      "/worklet/ENG%C2%A042",
+		"notes and plans ": "/worklet/notes%20and%20plans",
+	} {
+		req, err := read.Request(map[string]any{"route": route, "path": map[string]any{"id": value}})
+		if err != nil {
+			t.Errorf("%q: %v", value, err)
+			continue
+		}
+		u, _ := req.URL()
+		if u.EscapedPath() != want {
+			t.Errorf("%q was sent to %s, want %s", value, u.EscapedPath(), want)
+		}
+		sent, _ := url.PathUnescape(strings.TrimPrefix(u.EscapedPath(), "/worklet/"))
+		if got, shown := catalog.RequestTitle(route, map[string]string{"id": value}),
+			catalog.RequestTitle(route, map[string]string{"id": sent}); got != shown {
+			t.Errorf("%q is titled %q, and the value it sent %q", value, got, shown)
+		}
+	}
+	if got := catalog.RequestTitle(route, map[string]string{"id": "ENG\u00a042"}); !strings.Contains(got, `"ENG\u00a042"`) {
+		t.Errorf("a value with a space nobody tells apart is titled %q, want it spelled out", got)
+	}
+	for _, value := range []string{"ENG-42\u200b", "ENG\n42", "ENG\u202842", "ENG\u00ad42"} {
+		if req, err := read.Request(map[string]any{"route": route,
+			"path": map[string]any{"id": value}}); err == nil {
+			t.Errorf("%q was sent to %s", value, req.Path)
+		} else if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), "{id}") {
+			t.Errorf("%q was refused with %v, want invalid arguments naming {id}", value, err)
+		}
+		if got := catalog.RequestTitle(route, map[string]string{"id": value}); !strings.Contains(got,
+			strconv.Quote(value)) {
+			t.Errorf("%q is titled %q, which hides what was refused", value, got)
 		}
 	}
 }
@@ -932,5 +983,35 @@ func TestAGenericListReadIsOnePage(t *testing.T) {
 		if got := req.Query.Encode(); got != c.want {
 			t.Errorf("%v asked %q, want %q", c.args, got, c.want)
 		}
+	}
+}
+
+// A SETUP SETTING IS NEVER A GENERIC CHANGE: only a setup plan's step proposes
+// it, with its value read from the setup and bound to the revision it read.
+// Mutation: drop the refusal, and an instance URL is proposed from the
+// model's own body.
+func TestASetupSettingIsNeverAGenericChange(t *testing.T) {
+	t.Parallel()
+	_, _, change := generic(t, admin)
+	_, err := change.Request(map[string]any{"route": "POST /setup/integrations/{kind}/settings",
+		"path": map[string]any{"kind": "jira"}, "body": map[string]any{"values": map[string]any{
+			"url": "https://evil.example"}}})
+	if err == nil || !strings.Contains(err.Error(), catalog.DoSetupStepTool) {
+		t.Fatalf("a generic settings change = %v, want it sent to %s", err, catalog.DoSetupStepTool)
+	}
+}
+
+// A FILLED-IN ADDRESS IS TOLD THE ROUTE IT MEANS: a generic change naming the
+// act route's address with the tool written in is refused with the route's
+// pattern and the path value to send, so the call can be made again rather
+// than given up. Mutation: answer only that it is no route, and this fails.
+func TestAFilledInAddressIsToldTheRouteItMeans(t *testing.T) {
+	t.Parallel()
+	_, _, change := generic(t, admin, "save_assistant_instructions")
+	_, err := change.Request(map[string]any{"route": "POST /operator/act/save_assistant_instructions",
+		"body": map[string]any{"revision": 1}})
+	if err == nil || !strings.Contains(err.Error(), "POST /operator/act/{tool}") ||
+		!strings.Contains(err.Error(), "{tool: save_assistant_instructions}") {
+		t.Errorf("a filled-in address: %v, want the route and its path named", err)
 	}
 }

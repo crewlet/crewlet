@@ -42,7 +42,9 @@ func WebSocketUpgrade(r *http.Request) bool {
 
 // namedReader is the reader a request names: its [httpjson.ReaderHeader], or,
 // on a WebSocket upgrade that carries no header, its [ReaderParam]. Empty is a
-// request that names nobody.
+// request that names nobody. READ ONLY TO REFUSE ([readerMoved]): the
+// parameter sits in a URL any page writes, so nothing is admitted on it
+// ([CSRF.RefuseUnnamedReader] reads the header alone).
 func namedReader(r *http.Request) string {
 	if named := r.Header.Get(httpjson.ReaderHeader); named != "" {
 		return named

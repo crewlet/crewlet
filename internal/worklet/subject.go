@@ -393,6 +393,13 @@ const (
 	// duty, and a derived key ([FlowRecord.ID]) that lands each once.
 	KindFlow ObjectKind = "flow"
 
+	// KindWatch is a check the engine runs on an item's behalf: its
+	// definition, each change of its result and its end, on a subject per
+	// item ([WatchSubject]) applied into `tracker_watches`, so a watch never
+	// moves the item's own version. ADDITIVE like a flow: its apply is
+	// idempotent and monotonic ([Applier.applyWatch]).
+	KindWatch ObjectKind = "watch"
+
 	// KindTrimmed is the trim's record that removes the arbitration anchors
 	// below what the log no longer holds ([statelog.TrimmedKind], ADR-0080), on
 	// one subject per floor, which the subject's id names. The framework
@@ -413,7 +420,7 @@ var ObjectKinds = []ObjectKind{
 	KindTask, KindProject, KindCounter, KindTags,
 	KindCatalogue, KindView, KindPerson, KindAlias,
 	KindTurn, KindGeneration, KindEviction, KindRankOrder, KindBarrier,
-	KindFile, KindTrimmed, KindRoster, KindFlow,
+	KindFile, KindTrimmed, KindRoster, KindFlow, KindWatch,
 }
 
 // Valid reports whether a kind off the wire is one this build knows.
@@ -430,7 +437,7 @@ func (k ObjectKind) Valid() bool { return slices.Contains(ObjectKinds, k) }
 // anchor would be the row it exists not to leave.
 func (k ObjectKind) Arbitrated() bool {
 	switch k {
-	case KindTurn, KindFlow, KindBarrier, KindTrimmed:
+	case KindTurn, KindFlow, KindWatch, KindBarrier, KindTrimmed:
 		return false
 	}
 	return k.Valid()
@@ -664,7 +671,7 @@ func ParseSubject(wire string) (Subject, bool) {
 // there is a writer that forgot, not a workspace-homed object.
 func (k ObjectKind) HomedInAProject() bool {
 	switch k {
-	case KindTask, KindTurn, KindFlow, KindView:
+	case KindTask, KindTurn, KindFlow, KindWatch, KindView:
 		return true
 	}
 	return false
@@ -708,7 +715,7 @@ func (k ObjectKind) RecordsHistory() bool {
 
 // RequiresAProject reports a kind that cannot live at the top of the company.
 func (k ObjectKind) RequiresAProject() bool {
-	return k == KindTask || k == KindTurn || k == KindFlow || k == KindFile
+	return k == KindTask || k == KindTurn || k == KindFlow || k == KindWatch || k == KindFile
 }
 
 // GatedByPurge reports a kind whose subject id is a task id, so a purge of
@@ -719,7 +726,7 @@ func (k ObjectKind) RequiresAProject() bool {
 // and [Gates.GatedAt]): a kind added to one alone would drop a record on
 // every node while its writer was told it applied.
 func (k ObjectKind) GatedByPurge() bool {
-	return k == KindTask || k == KindTurn || k == KindFlow
+	return k == KindTask || k == KindTurn || k == KindFlow || k == KindWatch
 }
 
 // NoticesItself reports a kind that writes no history row and tells people

@@ -1,0 +1,340 @@
+// screen.mjs: the screen of the page in view, only while the relay's watch
+// says on, paced to its rate with one frame in flight. While the page
+// changes it takes one capture a slot, sent unless it shows what the capture
+// before it did; once two agree a screencast stands watch over the still
+// page, which costs nothing while nothing changes: its first frame, the page
+// as it is, is sent, and any later frame showing anything else, or a resize,
+// stops it, and the captures take over, the first sent whatever it shows. A capture never runs
+// beside its page's screencast. internal/browser/boxhelper/live's package
+// doc carries the argument.
+
+import { on, send } from "./cdp.mjs"
+import { jpegSize } from "./jpeg.mjs"
+import { describe, guarded } from "./pages.mjs"
+
+// Screen is one box's screen. frames is config.json's frames block; boot()
+// the boot frames are numbered in; emit hands a frame's header and its JPEG
+// to the relay; every timer is clock's.
+export class Screen {
+  constructor({ clock, log, frames, boot, emit }) {
+    this.clock = clock
+    this.log = log
+    this.frames = frames
+    this.boot = boot
+    this.emit = emit
+    this.record = undefined
+    this.watch = undefined
+    this.run = undefined
+    this.inFlight = undefined
+    this.lastSlot = -Infinity
+    this.slotTimer = undefined
+    this.stopping = new WeakMap()
+    this.seq = 0
+    this.seqBoot = undefined
+  }
+
+  // show is the page in view, a registry's record or undefined: told again
+  // once its session opens.
+  show(record) {
+    this.record = record
+    this.update()
+  }
+
+  // watched is the relay's newest watch, {on, fps}, or undefined once the
+  // relay said bye or its connection closed: no frame_ack comes after it.
+  watched(watch) {
+    this.watch = watch
+    if (watch === undefined) {
+      this.inFlight = undefined
+      this.clock.clearTimeout(this.slotTimer)
+      this.slotTimer = undefined
+    }
+    this.update()
+  }
+
+  // acked is the relay's frame_ack: the frame in flight, its post answered.
+  acked(boot, seq) {
+    const f = this.inFlight
+    if (f === undefined || f.boot !== boot || f.seq !== seq) return
+    this.inFlight = undefined
+    this.slot()
+  }
+
+  close() {
+    this.watched(undefined)
+  }
+
+  // update runs the screen where the page in view is watched and its session
+  // open, on that page alone, and stops it anywhere else. A run opens with
+  // its first capture, sent whatever it shows: the page as it is.
+  update() {
+    const record = this.watch?.on === true && this.record?.session !== undefined ? this.record : undefined
+    if (this.run !== undefined && this.run.record === record && this.run.session === record?.session) return
+    if (this.run !== undefined) this.stop(this.run)
+    if (record === undefined) return
+    const run = { record, session: record.session, stops: [], last: undefined, held: undefined, failed: false,
+      capturing: false, casting: false, fresh: false, opened: undefined }
+    this.run = run
+    run.stops.push(on(run.session, "Page.screencastFrame", guarded(this.log, "screen_failed", (f) => this.frame(run, f))))
+    run.stops.push(on(run.session, "Page.frameResized", guarded(this.log, "screen_failed", () => this.resized(run))))
+    this.slot()
+  }
+
+  // stop ends run: its screencast stopped, where one runs, and a frame held
+  // for its slot dropped.
+  stop(run) {
+    if (this.run !== run) return
+    this.run = undefined
+    for (const stop of run.stops) stop()
+    run.held = undefined
+    if (run.casting) this.uncast(run)
+  }
+
+  // slot opens once 1000/fps ms have passed since the last slot taken and no
+  // frame sent awaits its frame_ack: a frame held is sent, or, while no
+  // screencast runs, one capture is taken.
+  slot() {
+    if (this.inFlight !== undefined || this.watch === undefined) return
+    const wait = this.lastSlot + 1000 / this.watch.fps - this.clock.now()
+    if (wait > 0) {
+      this.slotTimer ??= this.clock.setTimeout(
+        guarded(this.log, "screen_failed", () => {
+          this.slotTimer = undefined
+          this.slot()
+        }),
+        wait,
+      )
+      return
+    }
+    const run = this.run
+    if (run?.held !== undefined) {
+      const frame = run.held
+      run.held = undefined
+      return this.forward(frame)
+    }
+    if (run !== undefined && !run.casting && !run.capturing) this.background(this.shoot(run))
+  }
+
+  // shoot takes run's capture for its slot once its page's screencast,
+  // where one was stopped, has said so: held to be sent unless it shows what
+  // the capture before it did, where the page is still and a screencast
+  // takes over. One that sends nothing else takes its slot, as a frame sent
+  // does, so a page whose captures fail or never fit is captured no faster.
+  async shoot(run) {
+    run.capturing = true
+    let shot
+    try {
+      await this.stopping.get(run.session)
+      if (this.run === run) shot = await this.capture(run, this.frames.quality, 1)
+    } finally {
+      run.capturing = false
+    }
+    if (this.run !== run) return
+    if (shot !== undefined && alike(shot, run.last)) return this.background(this.cast(run, shot))
+    run.last = shot
+    if (shot?.meta !== undefined) {
+      return this.hold(run, { capture: "screenshot", record: run.record, jpeg: shot.jpeg, meta: shot.meta })
+    }
+    this.lastSlot = this.clock.now()
+    this.slot()
+  }
+
+  // capture is one capture of run's page, of its visual viewport fitted to
+  // the frame's bound and scaled by scale, at quality, its metadata from the
+  // same layout metrics: {jpeg, meta, page, quality, size}, size the width
+  // and height it was asked for, meta undefined where it is not to be sent,
+  // or undefined where a call failed, logged once until a capture succeeds.
+  // One past the byte bound is taken again at the oversize quality and
+  // scale. It is scaled, by a clip, only where it must be: a scaled capture
+  // runs through device emulation.
+  async capture(run, quality, scale) {
+    let metrics
+    let shot
+    let size
+    try {
+      metrics = await send(run.session, "Page.getLayoutMetrics")
+      if (this.run !== run) return undefined
+      const view = metrics.cssVisualViewport
+      const fit = Math.min(1, this.frames.max_width / view.clientWidth, this.frames.max_height / view.clientHeight)
+      const scaled = fit * scale
+      size = { width: Math.round(view.clientWidth * scaled), height: Math.round(view.clientHeight * scaled) }
+      const params = { format: "jpeg", quality, captureBeyondViewport: false }
+      if (scaled < 1) {
+        params.clip = { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight, scale: scaled }
+      }
+      shot = await send(run.session, "Page.captureScreenshot", params)
+    } catch (err) {
+      if (!run.failed) this.log("screen_failed", { call: "capture", error: describe(err) })
+      run.failed = true
+      return undefined
+    }
+    run.failed = false
+    if (this.run !== run) return undefined
+    const jpeg = Buffer.from(String(shot?.data ?? ""), "base64")
+    const page = {
+      device_width: Math.round(metrics.cssLayoutViewport?.clientWidth),
+      device_height: Math.round(metrics.cssLayoutViewport?.clientHeight),
+      page_scale: metrics.cssVisualViewport?.scale,
+    }
+    if (jpeg.length > this.frames.max_bytes) {
+      this.log("frame_oversize", { bytes: jpeg.length })
+      if (quality !== this.frames.oversize_quality || scale !== this.frames.oversize_scale) {
+        return this.capture(run, this.frames.oversize_quality, this.frames.oversize_scale)
+      }
+      return { jpeg, meta: undefined, page, quality, size }
+    }
+    const meta = this.within(jpeg, { at_ms: this.clock.now(), ...page, offset_top: 0 })
+    return { jpeg, meta, page, quality, size }
+  }
+
+  // cast starts run's screencast over its still page at the quality and
+  // size of the capture that found it still, the size its bound, into which
+  // the screencast fits the page as the capture was fitted, so its first
+  // frame comes as that capture did. It is given every frame and nothing
+  // that holds one back, since any frame after the first is a change, which
+  // stops it. A start that fails ends the run.
+  async cast(run, shot) {
+    run.casting = true
+    run.fresh = true
+    const params = {
+      format: "jpeg",
+      quality: shot.quality,
+      maxWidth: shot.size.width,
+      maxHeight: shot.size.height,
+      everyNthFrame: 1,
+    }
+    try {
+      await send(run.session, "Page.startScreencast", params)
+    } catch (err) {
+      this.log("screen_failed", { call: "start", error: describe(err) })
+      this.stop(run)
+    }
+  }
+
+  // frame is one screencast frame of run, acknowledged to Chromium as it
+  // comes. A start's first is the page as it is, held for its slot once its
+  // bytes are a JPEG the hub takes and its metadata within the wire's
+  // bounds; past the byte bound it is dropped, since its replacement would
+  // be a capture beside the screencast. A later frame is a change unless it
+  // is alike the first: a scaled capture's emulation, undone after it
+  // answers, can draw the still page again once the screencast runs. One
+  // that comes once the screencast is stopping starts nothing.
+  frame(run, f) {
+    this.chromiumAck(run.session, f?.sessionId)
+    if (this.run !== run || !run.casting) return
+    const jpeg = Buffer.from(String(f?.data ?? ""), "base64")
+    const m = f?.metadata
+    if (!run.fresh) return alikeFrame(jpeg, m, run.opened) ? undefined : this.changed(run)
+    run.fresh = false
+    run.opened = { jpeg, metadata: m }
+    if (jpeg.length > this.frames.max_bytes) return this.log("frame_oversize", { bytes: jpeg.length })
+    const at = typeof m?.timestamp === "number" && m.timestamp > 0 ? Math.round(m.timestamp * 1000) : this.clock.now()
+    const meta = this.within(jpeg, {
+      at_ms: at,
+      device_width: Math.round(m?.deviceWidth),
+      device_height: Math.round(m?.deviceHeight),
+      offset_top: Math.round(m?.offsetTop),
+      page_scale: m?.pageScaleFactor,
+    })
+    if (meta !== undefined) this.hold(run, { capture: "screencast", record: run.record, jpeg, meta })
+  }
+
+  // resized is run's page resized: a change while it is cast; every capture
+  // reads the page's size afresh.
+  resized(run) {
+    if (this.run === run && run.casting) this.changed(run)
+  }
+
+  // changed is run's page changed while cast: its screencast is stopped at
+  // once, a first frame not yet sent dropped, and the captures take over at
+  // the next slot, the first sent whatever it shows.
+  changed(run) {
+    run.held = undefined
+    run.last = undefined
+    this.uncast(run)
+    this.slot()
+  }
+
+  // uncast stops run's screencast. The next capture of its page waits for
+  // the answer, and no other page's does: the floor pin answers the stop of
+  // a page whose main thread is busy only once it is free, and a crashed
+  // page's never.
+  uncast(run) {
+    run.casting = false
+    run.fresh = false
+    const stopped = send(run.session, "Page.stopScreencast").catch((err) =>
+      this.log("screen_failed", { call: "stop", error: describe(err) }),
+    )
+    this.stopping.set(run.session, stopped)
+  }
+
+  // within is meta with jpeg's own width and height, or undefined, logged,
+  // where jpeg is no JPEG the hub takes or a field is past its bound.
+  within(jpeg, meta) {
+    const f = this.frames
+    const size = jpegSize(jpeg, f.jpeg_header_bytes)
+    if (size === undefined || size.width < 1 || size.width > f.max_width || size.height < 1 || size.height > f.max_height) {
+      this.log("frame_dropped", { why: "not_jpeg" })
+      return undefined
+    }
+    const device = (n, least) => Number.isInteger(n) && n >= least && n <= f.device_max
+    const scaled = typeof meta.page_scale === "number" && meta.page_scale >= f.scale_min && meta.page_scale <= f.scale_max
+    if (!device(meta.device_width, 1) || !device(meta.device_height, 1) || !device(meta.offset_top, 0) || !scaled) {
+      this.log("frame_dropped", { why: "metadata" })
+      return undefined
+    }
+    return { ...meta, width: size.width, height: size.height }
+  }
+
+  // hold keeps run's frame for the next slot.
+  hold(run, frame) {
+    run.held = frame
+    this.slot()
+  }
+
+  // forward sends frame to the relay, numbered in its boot.
+  forward(frame) {
+    const boot = this.boot()
+    if (boot !== this.seqBoot) {
+      this.seqBoot = boot
+      this.seq = 0
+    }
+    this.seq += 1
+    const { at_ms, width, height, device_width, device_height, offset_top, page_scale } = frame.meta
+    const header = { t: "frame", v: 1, boot, seq: this.seq, tab: frame.record.id, capture: frame.capture, at_ms, width,
+      height, device_width, device_height, offset_top, page_scale }
+    this.inFlight = { boot, seq: this.seq }
+    this.lastSlot = this.clock.now()
+    this.emit(header, frame.jpeg)
+  }
+
+  // background runs promise unawaited, what it rejects with logged: a
+  // rejection nobody handles would reach the model's next answer.
+  background(promise) {
+    promise.catch((err) => this.log("screen_failed", { error: describe(err) }))
+  }
+
+  // chromiumAck acknowledges a screencast frame to Chromium, a failure
+  // logged: the session of a page gone answers none.
+  chromiumAck(session, sessionId) {
+    send(session, "Page.screencastFrameAck", { sessionId }).catch((err) =>
+      this.log("screen_failed", { call: "ack", error: describe(err) }),
+    )
+  }
+}
+
+// alikeFrame is whether a screencast frame shows what the start's first did:
+// the same bytes, of a page of the same size, offset and scale.
+function alikeFrame(jpeg, m, opened) {
+  if (opened === undefined || !jpeg.equals(opened.jpeg)) return false
+  return ["deviceWidth", "deviceHeight", "offsetTop", "pageScaleFactor"].every((k) =>
+    Object.is(m?.[k], opened.metadata?.[k]),
+  )
+}
+
+// alike is whether shot shows what last did: the same bytes, of a page of
+// the same size and scale.
+function alike(shot, last) {
+  if (last === undefined || !shot.jpeg.equals(last.jpeg)) return false
+  return ["device_width", "device_height", "page_scale"].every((k) => Object.is(shot.page[k], last.page[k]))
+}

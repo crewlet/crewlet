@@ -203,20 +203,48 @@ describe("a file the origin will not give", () => {
     for (const host of document.querySelectorAll("crewlet-file-viewer")) host.remove();
   });
 
-  /** A viewer over this suite's own document, told what the origin answers. */
-  function viewing(answer: Probe | Error, url = PAGE.replace("pictures.html", "gone.png")) {
-    const own = new FileViewer({
-      window,
-      probe: () => (answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)),
-    });
+  /**
+   * A viewer over this suite's own document, told what the origin answers: as
+   * the viewer reads it, or the response itself, which its own probe reads.
+   */
+  function viewing(
+    answer: Probe | Response | Error,
+    url = PAGE.replace("pictures.html", "gone.png"),
+  ) {
+    const own =
+      answer instanceof Response
+        ? fetching(answer)
+        : new FileViewer({
+            window,
+            probe: () =>
+              answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer),
+          });
     own.open([{ url, file: "gone.png", label: "A picture this page lost" }], 0, null);
     const shadow = document.querySelector("crewlet-file-viewer")!.shadowRoot!;
     return { own, said: () => shadow.querySelector(".kind")?.textContent };
   }
 
+  /** A viewer whose own probe is answered `answer` by the page's fetch, which it keeps when made. */
+  function fetching(answer: Response): FileViewer {
+    const real = window.fetch;
+    window.fetch = () => Promise.resolve(answer);
+    try {
+      return new FileViewer({ window });
+    } finally {
+      window.fetch = real;
+    }
+  }
+
+  // THE ORIGIN'S OWN 404 AS IT WRITES IT, through the viewer's own probe: an
+  // empty answer under the origin's inert headers, which carry no engine mark,
+  // since the artifact origin serves no route of the API. Mutation: say a 404
+  // is missing only where the engine marked it, and every missing file is
+  // unavailable.
   test("is said to be missing where the origin has none, and the viewer stays open", async () => {
-    const { own, said } = viewing({ ok: false, status: 404 });
-    await eventually(() => expect(said()).toBe("Not found"));
+    const { own, said } = viewing(new Response(null, { status: 404 }));
+    // THE CARD DRAWN, whichever it is: a wrong one fails at once.
+    await eventually(() => expect(said()).toBeTruthy());
+    expect(said()).toBe("Not found");
     expect(own.isOpen).toBe(true);
     own.close();
   });

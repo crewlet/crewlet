@@ -18,6 +18,7 @@ import { TURN_TABS, TurnPeek, TurnScreen } from "./Turn.tsx";
 import { WATCH_TAB, watchHref } from "~/lib/turns.ts";
 import { ABSORBED } from "~/contract/turnbands.ts";
 import { Router } from "~/app/router.tsx";
+import { HOLD_FRAMES } from "~/lib/scroller.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
@@ -47,6 +48,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -946,6 +948,49 @@ test("this turn's reflection sentinel refetches the turn, another turn's does no
   await waitFor(() => expect(asked).toBe(2));
 });
 
+// A RUNNING TURN'S PHASES MOVE ITS ANSWER, and a move never gives up the read
+// out: the phases that land while it is out are answered by one read after it,
+// and its answer lands. Given up on every phase, a turn whose phases landed
+// faster than its read's round trip was not read again while it ran.
+// Mutation: ask the turn again through `refetch`, and every phase gives the
+// read out up for another: five reads where two are out.
+test("phases that land while the turn's read is out cost one read after it, and that read lands", async () => {
+  onTab("timeline");
+  const store = new Store();
+  const socket = new LiveSocket(store);
+  const held: (() => void)[] = [];
+  let hold = false;
+  let truncated = false;
+  let asked = 0;
+  (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what: string) => {
+    if (what !== "turn") return Promise.resolve({});
+    asked++;
+    const answer = {
+      turn_id: TURN,
+      nodes: [],
+      events: [phase("2026-09-13T10:01:30Z", 90_000)],
+      truncated,
+    };
+    return hold
+      ? new Promise((resolve) => held.push(() => resolve(answer)))
+      : Promise.resolve(answer);
+  };
+  frame(store, socket);
+  await waitFor(() => expect(asked).toBe(1));
+  hold = true;
+  truncated = true;
+  for (let second = 10; second < 14; second++) {
+    act(() => store.applyEvent({ ...phase(`2026-09-13T10:02:${second}Z`, 1_000), failed: false }));
+  }
+  await settled(() => asked);
+  expect(asked, "the first phase's read, still out").toBe(2);
+  hold = false;
+  await act(async () => held.shift()?.());
+  await settled(() => asked);
+  expect(screen.getByText(/middle not shown/), "the read out lands").toBeTruthy();
+  expect(asked, "and one read after it, for the phases it was sent before").toBe(3);
+});
+
 // ---------------------------------------------------------------------------
 // Steer
 // ---------------------------------------------------------------------------
@@ -1144,7 +1189,12 @@ test("a watch link lands on the transcript with the running phase open", async (
  * Mount on a watch link over the seat's push and the turn's stored events,
  * answering `executor_tail` with `tail` — the page a reader lands on.
  */
-function mountWatching(seat: Record<string, unknown>, events: EventRecord[], tail?: unknown) {
+function mountWatching(
+  seat: Record<string, unknown>,
+  events: EventRecord[],
+  tail?: unknown,
+  browser?: unknown,
+) {
   location.hash = watchHref(TURN);
   const store = new Store();
   // THE ROSTER FIRST, as the engine sends it — its overlay merged in — since
@@ -1156,7 +1206,9 @@ function mountWatching(seat: Record<string, unknown>, events: EventRecord[], tai
       ? Promise.resolve({ turn_id: TURN, events, truncated: false, nodes: [] })
       : what === "executor_tail" && tail
         ? Promise.resolve(tail)
-        : Promise.resolve({});
+        : what === "executor_browser" && browser
+          ? Promise.resolve(browser)
+          : Promise.resolve({});
   frame(store, socket);
   return store;
 }
@@ -1263,8 +1315,11 @@ function parkedSeat() {
   };
 }
 
-/** The run the executor launched before it parked, as the engine announces it. */
-function launched(at: string, launchId = "L1") {
+/**
+ * The run the executor launched before it parked, as the engine announces it,
+ * with a browser of the state given.
+ */
+function launched(at: string, launchId = "L1", browser?: string) {
   return event({
     type: "executor_launched",
     timestamp: at,
@@ -1273,6 +1328,7 @@ function launched(at: string, launchId = "L1") {
       launch_id: launchId,
       started_at: at,
       harness: "claude-code",
+      ...(browser ? { browser: { state: browser } } : {}),
     },
   });
 }
@@ -1330,6 +1386,63 @@ test("a parked turn on its second iteration opens the executor it parked in", as
   );
   await waitFor(() => expect(cards()).toHaveLength(3));
   expect(cards().map((c) => c.open)).toEqual([true, false, true]);
+});
+
+/** The parked launch's browser, kept with its box: nothing to stream. */
+const KEPT_BROWSER = {
+  v: 1,
+  turn_id: TURN,
+  launch_id: "L1",
+  outcome: "box_paused",
+  status: "",
+  node: "",
+  floor: 153,
+  browser: {
+    state: "ready",
+    reason: "",
+    cause: "",
+    chromium: "158.0.8127.18",
+    chromium_major: 158,
+    build: "expected",
+    sandbox: "required",
+    outdated: false,
+  },
+  running: "",
+  checkin: null,
+  relay_seen: null,
+  watchers: [],
+  watchers_more: 0,
+};
+
+// A PARKED TURN'S LAUNCH WITH A BROWSER is watched in its Executor card, after
+// the live output, the order the run's own page and the trace keep: what the
+// run says, then what its browser shows. A launch with none draws no panel.
+//
+// Mutations: draw the panel before the live output; draw it for a launch whose
+// announcement names no browser.
+test("a parked turn's Executor card draws its launch's browser after the live output", async () => {
+  mountWatching(
+    parkedSeat(),
+    [phase("2026-09-13T10:01:30Z", 90_000), launched("2026-09-13T10:01:20Z", "L1", "ready")],
+    TAIL,
+    KEPT_BROWSER,
+  );
+  expect(await screen.findByText("running go test ./provisioner/...")).toBeTruthy();
+  const card = screen.getByText("Executor").closest(".crewlet-card") as HTMLElement;
+  const output = card.querySelector(".live-output")!;
+  const panel = await waitFor(() => card.querySelector(".browser-panel")!);
+  expect(panel).toBeTruthy();
+  expect(output.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  cleanup();
+
+  mountWatching(
+    parkedSeat(),
+    [phase("2026-09-13T10:01:30Z", 90_000), launched("2026-09-13T10:01:20Z")],
+    TAIL,
+    KEPT_BROWSER,
+  );
+  expect(await screen.findByText("running go test ./provisioner/...")).toBeTruthy();
+  expect(document.querySelector(".browser-panel")).toBeNull();
 });
 
 // A LAUNCH WHOSE ANNOUNCEMENT HAS NOT BEEN READ YET is still said to be out:
@@ -1402,25 +1515,42 @@ function oneRoundIn() {
 }
 
 /**
- * Runs the frames the page has asked for, for a case asserting that one of
- * them moved NOTHING.
+ * Runs, on the case's frame clock, every frame the page has asked for and
+ * every frame those ask for in turn, until the page's work has settled with
+ * none pending: the reveal the answer's render asked for, and the router's
+ * scroll restoration, which asks itself again until the scroll holds.
  *
- * A frame runs its callbacks in the order they were asked (jsdom does, as a
- * browser does), so a frame this asks for after the page's runs after the
- * page's: the first covers the reveal the answer's render asked for, and the
- * second a callback one of those asks for in turn — the router's scroll
- * restoration asks itself again until the scroll holds.
+ * A FRAME THAT MOVED NOTHING is judged once no frame is left, never after a
+ * count of real frames, which a reveal one frame deeper outruns. AN ENDLESS
+ * CHAIN FAILS, naming its frame, rather than hanging the case: one asked
+ * again inside its frame at the faked clock's loop limit, and one an effect
+ * asks again, a round a frame, past the longest chain a screen asks for.
  */
-const frameDone = () =>
-  act(async () => {
-    await new Promise((r) => requestAnimationFrame(() => r(null)));
-    await new Promise((r) => requestAnimationFrame(() => r(null)));
-  });
+async function framesRun(): Promise<void> {
+  const asked = vi.spyOn(globalThis, "requestAnimationFrame");
+  try {
+    for (let rounds = 0; ; rounds++) {
+      await afterMicrotasks();
+      if (vi.getTimerCount() === 0) return;
+      if (rounds > HOLD_FRAMES) {
+        const frame = asked.mock.lastCall?.[0];
+        throw new Error(
+          `the page still asks for a frame after ${rounds} rounds, more than the scroll ` +
+            `hold's ${HOLD_FRAMES} frames: last ${frame?.name || String(frame).split("\n")[0]}`,
+        );
+      }
+      await act(async () => void vi.runAllTimers());
+    }
+  } finally {
+    asked.mockRestore();
+  }
+}
 
 // THE ROUND A READER CAME TO WATCH IS ON SCREEN WHEN THEY ARRIVE. The live
 // ledger tails its newest round at the bottom of a box as tall as the view,
 // and under the header and the cards above it that bottom was below the fold.
 test("a watch link brings the live ledger's newest round into view once, as it lands", async () => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   const el = scroller(0);
   layout({ top: 70, bottom: 900 }, { top: 465, bottom: 1262 });
   const store = mountWatching(oneRoundIn(), [
@@ -1428,7 +1558,8 @@ test("a watch link brings the live ledger's newest round into view once, as it l
   ]);
   await waitFor(() => expect(cards()).toHaveLength(2));
   expect(document.querySelector(".phase-card.live .tail-scroll.tailing")).not.toBeNull();
-  await waitFor(() => expect(el.scrollTop, "the ledger's bottom is at the view's").toBe(362));
+  await framesRun();
+  expect(el.scrollTop, "the ledger's bottom is at the view's").toBe(362);
   // ONCE: back at the top, a later push moves nothing.
   el.scrollTop = 0;
   const next = oneRoundIn();
@@ -1437,7 +1568,7 @@ test("a watch link brings the live ledger's newest round into view once, as it l
       { ...next, live_calls: [{ ...next.live_calls![0]!, updated_at: "2026-09-13T10:01:45Z" }] },
     ] as never),
   );
-  await frameDone();
+  await framesRun();
   expect(el.scrollTop, "a push is not an arrival").toBe(0);
   el.remove();
 });
@@ -1445,6 +1576,7 @@ test("a watch link brings the live ledger's newest round into view once, as it l
 // AND NEVER UNDER A READER WHO HAS ALREADY MOVED: the page moves only when the
 // reader is not reading.
 test("a watch link moves nothing once the reader has scrolled", async () => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
   const el = scroller(0);
   layout({ top: 70, bottom: 900 }, { top: 465, bottom: 1262 });
   mountWatching(oneRoundIn(), [phase("2026-09-13T10:00:20Z", 20_000, { phase: "onboarding" })]);
@@ -1452,7 +1584,7 @@ test("a watch link moves nothing once the reader has scrolled", async () => {
   el.scrollTop = 40;
   await waitFor(() => expect(cards()).toHaveLength(2));
   expect(document.querySelector(".phase-card.live .tail-scroll.tailing")).not.toBeNull();
-  await frameDone();
+  await framesRun();
   expect(el.scrollTop).toBe(40);
   el.remove();
 });

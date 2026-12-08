@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -114,6 +115,48 @@ func (l *ledger) totals(principal string, now time.Time) totals {
 	return t
 }
 
+// reserved is what the live holds reserve at now, and when the last of them
+// lapses.
+func (l *ledger) reserved(now time.Time) (int64, time.Time) {
+	var n int64
+	var until time.Time
+	for _, h := range l.Holds {
+		if h.live(now) {
+			n += h.Bytes
+			until = maxTime(until, h.Until)
+		}
+	}
+	return n, until
+}
+
+// decodeLedger reads a ledger as its record holds it, none from nil.
+func decodeLedger(raw []byte) (ledger, error) {
+	var l ledger
+	if raw == nil {
+		return l, nil
+	}
+	if err := json.Unmarshal(raw, &l); err != nil {
+		return ledger{}, fmt.Errorf("artifactupload: the reservation ledger is not one this build reads: %w", err)
+	}
+	if l.V > ledgerVersion {
+		return ledger{}, fmt.Errorf("artifactupload: the reservation ledger was written by a newer build "+
+			"(format %d)", l.V)
+	}
+	return l, nil
+}
+
+// Reserved is what the reservation ledger raw reserves at now, and when the
+// last of its holds lapses: the bytes on their way to a record, which the
+// company's storage limit counts beside what the rows name (ADR-0199).
+func Reserved(raw []byte, now time.Time) (int64, time.Time, error) {
+	l, err := decodeLedger(raw)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	n, until := l.reserved(now)
+	return n, until, nil
+}
+
 // holdOf is the index of the upload's hold, -1 for none.
 func (l *ledger) holdOf(upload string) int {
 	return slices.IndexFunc(l.Holds, func(h hold) bool { return h.Upload == upload })
@@ -197,15 +240,9 @@ func (s *Service) changeLedger(ctx context.Context, change func(l *ledger, now t
 		if err != nil {
 			return s.decided(ctx, refusal, fmt.Errorf("artifactupload: read the reservation ledger: %w", err))
 		}
-		var l ledger
-		if raw != nil {
-			if err := json.Unmarshal(raw, &l); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
-				return fmt.Errorf("artifactupload: the reservation ledger is not one this build reads: %w", err)
-			}
-			if l.V > ledgerVersion {
-				return fmt.Errorf("artifactupload: the reservation ledger was written by a newer build "+
-					"(format %d)", l.V)
-			}
+		l, err := decodeLedger(raw)
+		if err != nil {
+			return err
 		}
 		now := s.now()
 		s.releaseAbandoned(ctx, &l, now, read, released)
@@ -223,6 +260,10 @@ func (s *Service) changeLedger(ctx context.Context, change func(l *ledger, now t
 		l.Holds = slices.DeleteFunc(l.Holds, func(h hold) bool {
 			return !h.Until.After(now) || h.Bytes <= 0 || drop[h.Upload]
 		})
+		// THE ROOM COUNTS THE LEDGER THIS ROUND READ, so the change's room
+		// check sees every hold another node wrote before it ([roomFor]).
+		held, until := l.reserved(now)
+		s.objects.Reserved(rev, held, until)
 		kept := slices.Clone(l.Holds)
 		refusal = change(&l, now)
 		if refusal != nil {
@@ -249,7 +290,9 @@ func (s *Service) changeLedger(ctx context.Context, change func(l *ledger, now t
 			return s.decided(ctx, refusal, fmt.Errorf("artifactupload: write the reservation ledger: %w", err))
 		}
 		if wrote != 0 {
-			s.gauge(metrics.ArtifactsUploadReservedBytes, float64(l.totals("", now).companyBytes))
+			reserved, until := l.reserved(now)
+			s.objects.Reserved(wrote, reserved, until)
+			s.gauge(metrics.ArtifactsUploadReservedBytes, float64(reserved))
 			return refusal
 		}
 	}
@@ -325,6 +368,11 @@ func (s *Service) deleteStored(ctx context.Context, files []file) bool {
 
 // reserve adds a hold, refused past the budgets.
 func (s *Service) reserve(ctx context.Context, h hold, named int64) error {
+	room, err := s.objects.Hold(ctx)
+	if err != nil {
+		return err
+	}
+	defer room.Release()
 	return s.changeLedger(ctx, func(l *ledger, now time.Time) error {
 		if i := l.holdOf(h.Upload); i >= 0 {
 			// A RETRIED INTENT whose first attempt wrote its hold and no
@@ -338,6 +386,9 @@ func (s *Service) reserve(ctx context.Context, h hold, named int64) error {
 				if err := l.admit(h.Principal, h.Bytes-old.Bytes, false, s.limits(), named, now); err != nil {
 					return err
 				}
+				if err := roomFor(room, h.Bytes-old.Bytes); err != nil {
+					return err
+				}
 			}
 			l.Holds[i] = hold{Upload: old.Upload, Principal: old.Principal, Bytes: max(h.Bytes, old.Bytes),
 				Until: maxTime(h.Until, old.Until), Expires: maxTime(h.Expires, old.Expires),
@@ -347,10 +398,22 @@ func (s *Service) reserve(ctx context.Context, h hold, named int64) error {
 		if err := l.admit(h.Principal, h.Bytes, true, s.limits(), named, now); err != nil {
 			return err
 		}
+		if err := roomFor(room, h.Bytes); err != nil {
+			return err
+		}
 		h.Attempt = newAttempt(0)
 		l.Holds = append(l.Holds, h)
 		return nil
 	})
+}
+
+// roomFor holds n bytes of the company's storage limit on this node for one
+// round of a ledger change, giving back what an earlier round took. Held
+// until the change's write tells the room the hold standing for them
+// ([Service.changeLedger]), so they are counted throughout, and once.
+func roomFor(room objstore.Held, n int64) error {
+	room.Release()
+	return room.Take(n)
 }
 
 // maxTime is the later of a and b.
@@ -364,9 +427,17 @@ func maxTime(a, b time.Time) time.Time {
 // grow adds bytes to an upload's hold, or adds the hold, extending it to
 // until: the reservation for the objects a publish writes itself.
 func (s *Service) grow(ctx context.Context, upload, principal string, bytes int64, until time.Time, named int64) error {
+	room, err := s.objects.Hold(ctx)
+	if err != nil {
+		return err
+	}
+	defer room.Release()
 	return s.changeLedger(ctx, func(l *ledger, now time.Time) error {
 		i := l.holdOf(upload)
 		if err := l.admit(principal, bytes, i < 0, s.limits(), named, now); err != nil {
+			return err
+		}
+		if err := roomFor(room, bytes); err != nil {
 			return err
 		}
 		if i < 0 {
@@ -390,10 +461,11 @@ func (s *Service) grow(ctx context.Context, upload, principal string, bytes int6
 // the record as it stands is the one account two runs sharing a reservation
 // agree on, where a caller's own copy may be missing a file another run added.
 //
-// A release that cannot be written is logged and left to lapse: the bytes it
-// would have released are named or deleted already, so a hold kept too long
-// refuses a little early and never lets a byte through.
-func (s *Service) release(ctx context.Context, id string) {
+// A release that cannot be written is logged and left to lapse: its bytes are
+// named or deleted already, so it refuses a little early and never lets a byte
+// through. named is what the caller's write just named out of the hold, which
+// the storage limit counts as stored before the hold goes (the package doc).
+func (s *Service) release(ctx context.Context, id string, named int64) {
 	ctx = context.WithoutCancel(ctx)
 	var remaining int64
 	r, _, err := s.readRecord(ctx, id)
@@ -401,6 +473,7 @@ func (s *Service) release(ctx context.Context, id string) {
 		remaining = r.heldBytes()
 	}
 	if err == nil {
+		s.objects.Named(named)
 		err = s.changeLedger(ctx, func(l *ledger, _ time.Time) error {
 			if i := l.holdOf(id); i >= 0 && l.Holds[i].Bytes > remaining {
 				l.Holds[i].Bytes = remaining

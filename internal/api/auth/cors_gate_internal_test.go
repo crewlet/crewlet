@@ -98,9 +98,9 @@ var withheldRequest = map[string]string{
 		"a page has no business claiming an address",
 	// SAME-ORIGIN ONLY, because no other origin can reach the one route that
 	// reads it: the Dashboard Assistant's stream answers nothing but a
-	// person's own browser session (iam.Assistable), and no answer here allows
-	// another origin credentials. Offering it would widen every preflight's
-	// answer for a request no permitted page can make.
+	// person's own browser session (iam.SignedInPerson), and no answer here
+	// allows another origin credentials. Offering it would widen every
+	// preflight's answer for a request no permitted page can make.
 	"Last-Event-ID": "same-origin only: the Dashboard Assistant's stream resumes " +
 		"by it, and answers nothing but a browser session",
 	// THE TOOL BRIDGE'S OWN: a box's harness names the MCP session it opened
@@ -116,6 +116,8 @@ var withheldRequest = map[string]string{
 	"Crewlet-Call-Request": "the tool bridge's own: its front marks each POST it " +
 		"serves with it, to see whether the box dropped the request, and drops any " +
 		"a client sent; no page of any origin calls the bridge",
+	"X-Crewlet-Frame": "the tool bridge's browser routes': a box's relay names a " +
+		"frame's metadata by it, and no page of any origin calls the bridge",
 }
 
 // unexposedResponse are the response headers a route sets that a permitted
@@ -126,9 +128,11 @@ var unexposedResponse = map[string]string{
 	"Cache-Control":  "CORS-safelisted: readable without being listed",
 	"Content-Security-Policy": "the browser's to enforce, never a page's " +
 		"script's to read",
-	"X-Frame-Options":           "the browser's to enforce",
-	"X-Content-Type-Options":    "the browser's to enforce",
-	"Referrer-Policy":           "the browser's to enforce",
+	"X-Frame-Options":        "the browser's to enforce",
+	"X-Content-Type-Options": "the browser's to enforce",
+	"Referrer-Policy":        "the browser's to enforce",
+	"Set-Cookie": "a header no script may read in any origin; the issuer's " +
+		"callback carries the cookies its gesture set onto its redirect",
 	"Strict-Transport-Security": "the browser's to enforce",
 	// The artifact origin's own isolation (internal/api/pagepolicy's
 	// artifact policies), on its documents and files alike: each is the
@@ -150,6 +154,8 @@ var unexposedResponse = map[string]string{
 	"Access-Control-Allow-Headers":  "the CORS protocol's own",
 	"Access-Control-Max-Age":        "the CORS protocol's own",
 	"Access-Control-Expose-Headers": "the CORS protocol's own",
+	"X-Crewlet-Hub": "the tool bridge's browser routes': it names the hub that answered a box's " +
+		"relay, and no page of any origin calls the bridge",
 }
 
 // routeHeaders walks internal/api's handlers and answers every request header

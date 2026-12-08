@@ -31,6 +31,7 @@ import { starsKey } from "~/lib/starred.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { currentSessionNeed, LiveSocket, Store, sessionRestored } from "~/protocol/index.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
+import { ENGINE_HEADERS, engineJson } from "~/test/engineAnswer.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -50,7 +51,13 @@ interface Sent {
   status: number;
 }
 
-type Answer = { status: number; body: unknown; headers?: Record<string, string> };
+/** An answer of the engine's, under its mark, unless `unmarked`: something in front of it. */
+type Answer = {
+  status: number;
+  body: unknown;
+  headers?: Record<string, string>;
+  unmarked?: boolean;
+};
 
 /**
  * A fetch that answers each `METHOD /path` from `routes`, recording what was
@@ -96,13 +103,13 @@ function engine(routes: Record<string, Answer | Answer[]>): Sent[] {
             status: cookie.status,
             expires_at: cookie.expires_at,
           }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
+          { status: 200, headers: { "Content-Type": "application/json", ...ENGINE_HEADERS } },
         );
       }
       const queue = queues.get(`${method} ${url.pathname}`);
       const answer = queue && (queue.length > 1 ? queue.shift()! : queue[0]!);
       record.status = answer?.status ?? 404;
-      if (!answer) return new Response(JSON.stringify({ error: "no_route" }), { status: 404 });
+      if (!answer) return engineJson({ error: "no_route" }, 404);
       const body = answer.body as { status?: unknown } | null;
       const signsIn =
         method === "POST" &&
@@ -111,10 +118,15 @@ function engine(routes: Record<string, Answer | Answer[]>): Sent[] {
         answer.status < 300 &&
         typeof body?.status === "string";
       if (signsIn) cookie = body as typeof cookie;
-      return new Response(JSON.stringify(answer.body), {
-        status: answer.status,
-        headers: { "Content-Type": "application/json", ...answer.headers },
-      });
+      // EVERY ANSWER THE ENGINE'S, under its mark (`test/engineAnswer.ts`),
+      // but one a case names something in front of it.
+      if (answer.unmarked) {
+        return new Response(JSON.stringify(answer.body), {
+          status: answer.status,
+          headers: { "Content-Type": "application/json", ...answer.headers },
+        });
+      }
+      return engineJson(answer.body, answer.status, answer.headers);
     }),
   );
   return sent;
@@ -232,6 +244,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // A FAKE CLOCK a case installed goes first, so a failing case's clock is not
+  // every later case's.
+  vi.useRealTimers();
   // READ BEFORE THE SPIES ARE RESTORED, and asserted after everything else is
   // put back, so a case that logged fails alone rather than every case after.
   const logged = consoleLines.flatMap((line) => line.mock.calls);
@@ -303,6 +318,30 @@ describe("signing in with a password", () => {
   // ours is that it is ONE request, and that the resubmission carrying the
   // code is the sign-in. Mutation: post the details again before the code
   // field shows, or send the resubmission twice, and the counts are off.
+  // ONLY THE ENGINE ASKS FOR A CODE: a gateway's 401 naming the code is no
+  // ask of the engine's (`RestError.unanswered`), so no code field is drawn,
+  // and the refusal says who answered.
+  // Mutation: read the code whoever wrote the answer, and the gateway's 401
+  // draws the code field.
+  test("a gateway's 401 naming the code asks for no code", async () => {
+    engine({
+      "GET /health": CLAIMED,
+      "GET /auth/session": NOBODY,
+      "POST /auth/login": {
+        status: 401,
+        body: { error: "second_factor_required" },
+        unmarked: true,
+      },
+    });
+    await mount();
+    type(/login or email/i, "jane.doe");
+    type(/^password$/i, "correct horse battery staple");
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await answered();
+    expect(screen.queryByLabelText(/^code$/i)).toBeNull();
+    expect(alerts()).toEqual(["Something in front of the engine answered 401."]);
+  });
+
   test("the code is asked for only when the engine asks, and sent with the resubmission", async () => {
     const sent = engine({
       "GET /health": CLAIMED,
@@ -368,6 +407,65 @@ describe("signing in with a password", () => {
     expect(
       (screen.getByRole("button", { name: "Try again in 16s" }) as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+
+  /** A sign-in the engine throttles under `retryAfter`, or with none; what the form then says. */
+  async function throttled(retryAfter: string | null): Promise<string> {
+    engine({
+      "GET /health": CLAIMED,
+      "GET /auth/session": NOBODY,
+      "POST /auth/login": {
+        status: 429,
+        body: { error: "throttled", message: "There have been too many failed attempts." },
+        ...(retryAfter === null ? {} : { headers: { "Retry-After": retryAfter } }),
+      },
+    });
+    await mount();
+    type(/login or email/i, "jane.doe");
+    type(/^password$/i, "correct horse battery staple");
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    return refusal();
+  }
+
+  /** The password form's button: Sign in, or the wait it counts down. */
+  const submit = () =>
+    screen.getByRole("button", { name: /^(Sign in|Try again in \d+s)$/ }) as HTMLButtonElement;
+
+  // HELD AS `throttledWaitMs` READS THE WAIT: at most thirty seconds, so a
+  // header past the curve's ceiling, or a month a proxy wrote, no longer
+  // holds the form shut until a reload; and the refusal says the wait the
+  // button holds. Mutation: hold or say the header's own seconds and the two
+  // long rows wait, or say, past thirty.
+  test.each([
+    ["five seconds", 5, "5"],
+    ["thirty-one seconds", 30, "31"],
+    ["a month", 30, String(30 * 24 * 60 * 60)],
+  ])(
+    "a throttle naming %s holds the button %i seconds, and says so",
+    async (_what, held, header) => {
+      vi.useFakeTimers();
+      expect(await throttled(header)).toContain(`Try again in ${held}s.`);
+      expect(submit().textContent).toBe(`Try again in ${held}s`);
+      await act(() => vi.advanceTimersByTimeAsync(held * 1_000 - 1));
+      expect(submit().disabled).toBe(true);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(submit().textContent).toBe("Sign in");
+      expect(submit().disabled).toBe(false);
+    },
+  );
+
+  // A ZERO IS NOW, and a 429 naming no wait names none to hold: the engine's
+  // curve always sends one, so neither is its, and neither holds the button.
+  // Mutation: give a missing header a wait of its own, or a zero a floor, and
+  // its row is held.
+  test.each([
+    ["a zero", "0"],
+    ["no wait", null],
+  ])("a throttle naming %s does not hold the button", async (_what, header) => {
+    vi.useFakeTimers();
+    await throttled(header);
+    expect(submit().textContent).toBe("Sign in");
+    expect(submit().disabled).toBe(false);
   });
 
   test("a session that may only enrol goes on to the enrolment, carrying next", async () => {
@@ -501,8 +599,10 @@ describe("signing in with the deployment's token", () => {
 // whose session is still good is told whose it holds instead. Nor is a tab
 // whose node could not say: a 503 from a node behind on the identity log is
 // the engine declining to tell a browser it was signed out, and a page that
-// read it as "nobody" said exactly that. Mutation: drop the notice, show it
-// whatever the tab was, or show it on any refusal rather than a 401.
+// read it as "nobody" said exactly that; nor one an auth proxy answered 401,
+// a session of its own the engine never ended. Mutation: drop the notice,
+// show it whatever the tab was, or show it on any refusal, or any 401, rather
+// than the engine's.
 describe("a tab whose session ended somewhere else", () => {
   test.each([
     ["a tab somebody read, holding no session now", "p-1", NOBODY, true],
@@ -515,6 +615,12 @@ describe("a tab whose session ended somewhere else", () => {
         body: { error: "unavailable", message: "Try again shortly." },
         headers: { "Retry-After": "2" },
       },
+      false,
+    ],
+    [
+      "a tab somebody read, whose auth proxy answered 401",
+      "p-1",
+      { status: 401, body: { error: "invalid_token" }, unmarked: true },
       false,
     ],
     [

@@ -36,20 +36,76 @@ func TestEveryRefusalAPersonReadsIsTheEnginesSentence(t *testing.T) {
 	for _, code := range codes {
 		for _, status := range statuses {
 			route := wire.Refusal{Code: code, Message: "write_page refused that: `container`",
-				Hint: "PUT /config/units/{id}", Detail: "knowledge.root_space", Grants: []string{"doclet"}}
-			got := cards.PersonRefusal(route, status)
-			switch {
-			case got.Code != code || len(got.Grants) != 1 || got.Grants[0] != "doclet":
-				t.Errorf("%s at %d lost its code or grants: %+v", code, status, got)
-			case got.Message == "" || got.Hint != "" || got.Detail != "":
-				t.Errorf("%s at %d reads %+v, want the engine's sentence alone", code, status, got)
-			case !cards.ForAPerson(got.Message):
-				t.Errorf("%s at %d reads %q, which names the engine's internals", code, status,
-					got.Message)
-			case !strings.HasSuffix(got.Message, "."):
-				t.Errorf("%s at %d reads %q, which is not a sentence", code, status, got.Message)
+				Hint: "PUT /config/units/{id}", Detail: "knowledge.root_space", Grants: []string{"doclet"},
+				Integration: "GitHub"}
+			for _, got := range []wire.Refusal{cards.PersonRefusal(route, status),
+				cards.AskedRefusal(route, status)} {
+				refusedInWords(t, code, status, got)
 			}
 		}
+	}
+}
+
+// refusedInWords fails t unless got, code's refusal at status, keeps its code
+// and grants and says the engine's sentence alone.
+func refusedInWords(t *testing.T, code string, status int, got wire.Refusal) {
+	t.Helper()
+	switch {
+	case got.Code != code || len(got.Grants) != 1 || got.Grants[0] != "doclet":
+		t.Errorf("%s at %d lost its code or grants: %+v", code, status, got)
+	case got.Message == "" || got.Hint != "" || got.Detail != "":
+		t.Errorf("%s at %d reads %+v, want the engine's sentence alone", code, status, got)
+	case !cards.ForAPerson(got.Message):
+		t.Errorf("%s at %d reads %q, which names the engine's internals", code, status,
+			got.Message)
+	case !strings.HasSuffix(got.Message, "."):
+		t.Errorf("%s at %d reads %q, which is not a sentence", code, status, got.Message)
+	}
+}
+
+// A REFUSAL OF WHAT ASK CREWLET'S OWN CALL NAMED SAYS SO: an agent, an
+// integration's access or anything else its call asked for that is not here
+// reads as the call's, naming the integration where the call named one, never
+// as a record gone, and is marked the call's own, as is a call refused before
+// it was sent. An approved change's 404 still reads as what it needs being
+// gone. Mutation: word an own call's 404 as the record missing, drop the mark
+// or the integration's name, and this fails.
+func TestARefusalOfWhatTheCallNamedSaysAskCrewletAskedForIt(t *testing.T) {
+	t.Parallel()
+	notFound := http.StatusNotFound
+	for _, c := range []struct {
+		r      wire.Refusal
+		status int
+		says   string
+		own    bool
+	}{
+		{wire.Refusal{Code: string(httpjson.CodeNoSuchSeat), Integration: "GitHub"}, notFound,
+			"Ask Crewlet asked for an agent that is not set up on GitHub.", true},
+		{wire.Refusal{Code: string(httpjson.CodeNoSuchSeat)}, notFound,
+			"Ask Crewlet asked for an agent that is not set up here.", true},
+		{wire.Refusal{Code: string(httpjson.CodeNoSeatAccess), Integration: "GitHub"}, notFound,
+			"Ask Crewlet asked for access that is not set up on GitHub.", true},
+		{wire.Refusal{Code: string(httpjson.CodeNoSeatAccess)}, notFound,
+			"Ask Crewlet asked for an integration that is not set up here.", true},
+		{wire.Refusal{Code: string(httpjson.CodeNotFound)}, notFound,
+			"Ask Crewlet asked for something that is not here.", true},
+		{wire.Refusal{Code: "http_404"}, notFound, "Ask Crewlet asked for something that is not here.", true},
+		{wire.Refusal{Code: cards.CodeInvalidCall, Message: "{id} holds U+200B"}, 0,
+			"Ask Crewlet asked for it in a form the engine does not accept, so it was not sent.", true},
+		{wire.Refusal{Code: string(httpjson.CodeForbidden)}, http.StatusForbidden,
+			"You do not have the access this needs.", false},
+		{wire.Refusal{Code: string(httpjson.CodeDataGone)}, http.StatusGone,
+			"The record this needs could not be found.", false},
+	} {
+		got := cards.AskedRefusal(c.r, c.status)
+		if got.Message != c.says || got.OwnCall != c.own {
+			t.Errorf("%s at %d reads %q (own call %v), want %q (%v)", c.r.Code, c.status,
+				got.Message, got.OwnCall, c.says, c.own)
+		}
+	}
+	approved := cards.PersonRefusal(wire.Refusal{Code: string(httpjson.CodeNotFound)}, notFound)
+	if approved.Message != "The record this needs could not be found." || approved.OwnCall {
+		t.Errorf("an approved change's 404 reads %+v, want what it needs gone", approved)
 	}
 }
 

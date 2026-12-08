@@ -5,8 +5,9 @@
 // [ExpectedChromiumVersion]) and whether a box's is older ([Outdated]), the
 // closed values of a box's ensure answer ([EnsureReason] and its fellows), the
 // name of a seat's browser server ([ServerName]) and where a seat's browser
-// may run, and that no Go but the artifact render's client speaks DevTools
-// (ADR-0165).
+// may run, the wire a box's relay speaks: its browser's screen ([FrameMeta]
+// and its fellows) and a person's hold on it ([Hold]); and that no Go but the
+// artifact render's client speaks DevTools (ADR-0165).
 //
 // # The floor
 //
@@ -62,16 +63,16 @@
 // A seat whose role.sandbox sets browser gets a headless Chromium in its
 // executor's box, driven by its harness through the box's own MCP server,
 // [ServerName], a name config reserves so that no company server takes it.
-// Where it may run is recorded as ADR-0181.
+// Where it may run is recorded as ADR-0181 and ADR-0196.
 //
-// The rule names the one cell it admits: every run of the seat lands in a
-// container box, off its host's network. A direct box is the engine host
-// itself, where a page would reach an agent running as the engine's user
-// beside the fleet's keys, and a container on the host's network reaches
-// every service listening on the host's loopback, where a page could lead
-// the agent. A cell the rule does not name is refused by the same comparison,
-// with no branch of its own, so a cell added later is refused until a
-// decision admits it. A seat whose entry denies its harness the web
+// The rule names the cells it admits: every run of the seat lands in a
+// container box off its host's network, or in a kubernetes box. A direct box
+// is the engine host itself, where a page would reach an agent running as the
+// engine's user beside the fleet's keys, and a container on the host's network
+// reaches every service listening on the host's loopback, where a page could
+// lead the agent. A cell the rule does not name is refused by the same
+// comparison, with no branch of its own, so a cell added later is refused
+// until a decision admits it. A seat whose entry denies its harness the web
 // (web_tools: denied) is refused too: a browser would open the web that
 // denial closes.
 //
@@ -81,16 +82,26 @@
 // applies, with a warning.
 //
 // So the launch holds the rule again: a revision another build admitted, or a
-// default a reload moved, can still land a run outside a container
-// (cell_not_container) or on an entry that denies the web (web_denied), each
-// withheld before anything runs in the box. Whether the box is off its host's
-// network the launch asks the box itself, before it writes the helper
-// (host_network, internal/browser/hostreach): a kept box keeps the network it
-// was made on whatever a later revision says, and a runtime's own
-// configuration or a virtual machine's design leads a box to the host's
-// loopback by no setting config reads. A browser the box already runs, a kept
-// box's from a launch whose check passed, is stopped there, so its pages run
-// on in no box that may reach the host's loopback.
+// default a reload moved, can still land a run outside both cells
+// (cell_not_container, a kubernetes box being a container too) or on an entry
+// that denies the web (web_denied), each withheld before anything runs in the
+// box. Whether a container box is off its host's network the launch asks the
+// box itself, before it writes the helper (host_network,
+// internal/browser/hostreach): a kept box keeps the network it was made on
+// whatever a later revision says, and a runtime's own configuration or a
+// virtual machine's design leads a box to the host's loopback by no setting
+// config reads. A browser the box already runs, a kept box's from a launch
+// whose check passed, is stopped there, so its pages run on in no box that
+// may reach the host's loopback.
+//
+// A kubernetes box is a pod in a network namespace of its own, which no route
+// to the engine's loopback or its node's crosses, so the launch runs no such
+// check there: the engine runs in another pod, and a sandboxed runtime gives
+// the pod a kernel of its own, which the check's first test would refuse. It
+// reads the pod as the API server held it when the node reached the box, and
+// withholds a pod that shares its node's network namespace (host_network
+// loopback), which the engine never writes and an admission webhook could,
+// and a box whose handle cannot say (unchecked).
 //
 // Nor does a browser go where it would hide the run's own tools. A harness
 // that hides every MCP server's tools behind its own search once a run's
@@ -112,17 +123,23 @@
 // box already runs: the run is handed no server, and only host_network finds
 // that the box may lead a page to its host's loopback.
 //
-// Chromium keeps its own sandbox in the box unless the catalogue waives it
-// (local.chromium_sandbox). A value this build does not know reads as
-// required, the stricter, so this build runs a later build's revision rather
-// than refusing it and splitting the fleet's epoch.
+// Chromium keeps its own sandbox in the box unless the catalogue waives it for
+// the box's cell (local.chromium_sandbox for a container box,
+// kubernetes.chromium_sandbox for a kubernetes box), each block read for its
+// own cell alone, since the two waive different boundaries. A value this
+// build does not know reads as required, the stricter, so this build runs a
+// later build's revision rather than refusing it and splitting the fleet's
+// epoch.
 //
 // Every launch writes the helper and runs ensure, a kept box's too, since the
 // engine's build decides the helper and a kept box's supervisor may be another
 // build's. Ensure runs in the box's home with the run's environment, the one
 // its setup ran with, so the box's npm reaches the mirror, token, proxy and CA
 // the run's own npm would; a kept container box holds no environment of its
-// own, so the launch hands it. The supervisor keeps its allowlist.
+// own, so the launch hands it. The supervisor keeps its allowlist. A
+// kubernetes box is written to and runs ensure over the box protocol, as it
+// runs everything, and its relay reaches the bridge at the fleet's published
+// address, so its browser needs no port of its own.
 //
 // The run is handed the box's browser server only where ensure answered
 // ready: a box that cannot run the browser would hand the model a server that
@@ -136,6 +153,72 @@
 // [Outdated] warns and never withholds: a browser older than the build the
 // pin expects is recorded so, since a floor at the patch level would withhold
 // every image's browser each time the pin moves.
+//
+// # The box's screen on the wire
+//
+// A job's relay in the box, started on one file ([RelayWiring]), posts its
+// browser to the run's bridge: frames, each a JPEG with its metadata
+// ([FrameMeta]), the box's state of its tabs ([State]) and a check-in
+// ([Checkin]); and it holds one poll, whose answer says whether anybody watches
+// ([PollAnswer]). The model holds a shell in the box, so anything there can
+// post. Every post is bounded, refused whole rather than trimmed (an [Invalid]
+// says why), read into closed values and never decoded past a JPEG's frame
+// header ([CheckJPEG]); a key this build does not declare is ignored, since
+// each is a report, and a later version refused. The per-job hub that takes
+// them on the seat's holder, internal/browser/screen, decides nothing from what
+// the box says, and every answer it gives while it serves names it
+// ([HubHeader]): the relay posts what it holds again only to a hub that has
+// not answered it, so a hub of another build that would take what this one
+// refused is still offered it. Its bounds ([MaxFrameBytes] and its fellows)
+// decide both sides: the box's config.json is rendered from them. A ready
+// browser below [MinChromiumMajor] has no live view: the suite proves the box's
+// screen on the two pins, and no further down.
+//
+// The state names too what the box's pages ask a person: each dialog open on a
+// tab it lists ([Dialog]), at most [MaxDialogs], its message within
+// [MaxDialogMessageChars] characters, cut by the box to fit and marked so, and
+// a prompt's default within [MaxTitleChars]; and, while a person holds the
+// browser, the file chooser a page opened ([FileChooser]), on which the box
+// sets nothing. Their words are the page's, as a title is.
+//
+// # A person's hold on the wire
+//
+// A person may take a seat's browser from its agent, under a lease the seat's
+// holder follows (internal/browser/control). Each poll's answer carries the
+// hold the box is to keep the model off under ([Hold]), null while nobody
+// holds it, and restated on every answer: the job, the lease's epoch, how long
+// past the answer the box keeps it unless restated, and the engine's words to
+// the model. It names no person and no instant of its own: the words do, as
+// the seat's holder renders them, so the box formats nothing a person reads. A
+// poll the holder cannot answer yet, not having read who controls the browser,
+// is [ErrHoldUnread], since a null hold would release one the box keeps. The
+// box's state reports its own word on its hold ([StateHold]): the job and
+// epoch it holds under, and whether it waits for the model's running call, at
+// most [ArmLimit], or holds ([HoldPhase]), a claim like the rest of the state.
+// [ArmLimit], [MaxHoldWordsBytes], each sentence's bound, and [ClosingWords]
+// decide both sides, as the screen's bounds do: config.json is rendered from
+// them.
+//
+// Each answer carries too the commands the hub queued for the box ([Command]),
+// numbered from 1 a hub, and a cursor, which the relay's next poll names as
+// its after ([PollQuery]) to pass every command up to it. A hub reads a
+// missing after as 0, and a relay is to name one only to the hub whose answer
+// gave it a cursor, since an older hub refuses a parameter it does not
+// declare. The one kind is ended ([CommandKind]): how a person's control
+// ended, in the engine's words for the model, which [ClosingWords] close once
+// after every end the model is told of.
+//
+// A box's check-in names what its helper plays of a person's control
+// ([Play]): hold, where its supervisor keeps the model off the browser while
+// a person holds it; a part a later build plays is dropped, the rest kept. As
+// a hold ends, the box reports it once through the bridge's outcome verb
+// ([HoldReport]), under an id of its own, so a repeated post is one report:
+// the origins its tabs committed to and the tabs opened and closed, how many
+// calls of the model it refused and whether it cut one off, and how many hubs
+// stated it, which the relay adds. It is the box's word, refused whole past
+// any bound ([MaxOutcomeBytes] and its fellows) and never trimmed, so the box
+// leaves tabs out to fit it, counting them; and the model is told those tabs
+// with the ends, in [TabsWords] and its fellows.
 //
 // # DevTools only through the artifact render's client
 //
@@ -159,7 +242,7 @@
 // not the comments, of every package of another module the module's builds
 // and tests link (go list -deps -test), since a third-party DevTools client
 // names its methods in strings. It fails on any command or event either
-// pinned Chromium's own protocol describes (chromiumtest.Methods): the names
+// pinned Chromium's own protocol describes (chromiumtest.Protocol): the names
 // come from each pin, so the test spells none, and the floor's arm finds the
 // names the newest has dropped. It is a tripwire on Go text, not a proof: a
 // name built at run time — by Sprintf, Join, a constant joined to a literal,

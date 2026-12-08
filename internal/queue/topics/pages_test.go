@@ -79,9 +79,9 @@ func TestThePagesPathRefusesWhatItDidNotBuild(t *testing.T) {
 }
 
 // EVERY DOMAIN'S SUBJECT SPACE IS DISJOINT FROM EVERY OTHER'S, and so are the
-// ephemeral spaces beside them: the presence every kind of room shares,
-// `crewlet.rooms.`, and the Dashboard Assistant's running turns and fleet
-// instructions, which share its log's root `crewlet.assistant.`.
+// ephemeral spaces beside them: rooms' presence, `crewlet.rooms.`, the
+// Dashboard Assistant's running turns and fleet instructions under its log's
+// root `crewlet.assistant.`, and a seat's browser screen, `crewlet.browser.`.
 //
 // The logs are read off [everyLogPrefix], so a log the package gains is
 // weighed here the day its constants are declared; an ephemeral space is
@@ -96,6 +96,7 @@ func TestNoDomainsSubjectSpaceOverlapsAnothers(t *testing.T) {
 		"presence":        topics.PresencePrefix + ".",
 		"assistant turns": topics.AssistantTurnPrefix + ".",
 		"assistant fleet": topics.AssistantFleetPrefix,
+		"browser":         topics.BrowserPrefix,
 	}
 	for _, prefix := range everyLogPrefix() {
 		prefixes[prefix] = prefix + "."

@@ -25,6 +25,7 @@ import { withDerived } from "~/test/org.ts";
 import { afterMicrotasks, settled } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { Repositories } from "./Repositories.tsx";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 afterEach(() => {
   cleanup();
@@ -72,11 +73,8 @@ function repo(name: string, extra: Record<string, unknown> = {}) {
   };
 }
 
-const json = (payload: unknown, status = 200) =>
-  new Response(JSON.stringify(payload), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+/** An answer as the engine writes one, under its mark (`test/engineAnswer.ts`). */
+const json = (payload: unknown, status = 200) => engineJson(payload, status);
 
 /**
  * The engine's REST answers, by path, and every request made. The frame's own

@@ -96,6 +96,11 @@ type Spec struct {
 	// Set by [Coordinator.Launch], never by a caller.
 	TurnID string
 
+	// Seat is the agent id of the seat whose run the box is made for, which a
+	// kubernetes box is sized by (ADR-0194); empty for a check. Set by
+	// [Coordinator.Launch], never by a caller.
+	Seat string
+
 	// Check is the check attempt a box with no harness is made for, as its
 	// caller spells it (internal/gitlet/checkrun): recorded in the box's own
 	// directory as TurnID is, so the node's check runner tells a box whose
@@ -143,6 +148,13 @@ type Spec struct {
 	// copy of the seeded login's account. A file with none is seeded whole and
 	// never written back.
 	CredentialRules map[string]harnessprofile.FileRule
+
+	// Secrets is every value the launch hands the box from a credential
+	// position ([HandedSecrets.Values]). A container box's home cache
+	// ([Local.CreateProvisioned]) caches no step that writes one into a file,
+	// and keeps no home holding one. Set by [Coordinator.Launch], never by a
+	// caller, and never written into a box.
+	Secrets []string
 
 	// Repos are the repositories on Gitlet this run is
 	// given, each resolved at launch ([RunRepo]), at most [MaxRunRepos]. Empty
@@ -1005,6 +1017,18 @@ type boxGone struct{ err error }
 func (g boxGone) Error() string   { return g.err.Error() }
 func (g boxGone) Unwrap() []error { return []error{g.err, ErrBoxGone} }
 
+// ErrBoxOutOfMemory is a box gone ([ErrBoxGone]) because the kernel ended it
+// for holding all the memory it is limited to: its job's loss says so
+// ([LossBoxOutOfMemory]).
+var ErrBoxOutOfMemory = errors.New("sandbox: the box reached its memory limit")
+
+// outOfMemory is a box its backend saw ended for its memory, in the backend's
+// words.
+type outOfMemory struct{ err error }
+
+func (e outOfMemory) Error() string   { return e.err.Error() }
+func (e outOfMemory) Unwrap() []error { return []error{e.err, ErrBoxGone, ErrBoxOutOfMemory} }
+
 // ErrBoxPaused is a [Provider.Attach] that found the box PAUSED where its
 // backend cannot read a paused box without waking it: a paused container,
 // which takes no exec. The box is there; reading it would mean resuming it,
@@ -1017,6 +1041,20 @@ type boxPaused struct{ err error }
 
 func (p boxPaused) Error() string   { return p.err.Error() }
 func (p boxPaused) Unwrap() []error { return []error{p.err, ErrBoxPaused} }
+
+// ErrNoRoom is a [Provider.Create] refused because the cell has no room for
+// another box now: the kubernetes cell's namespace quota full, or closed at a
+// reached ceiling. It waits for a box to end ([WhyProviderUnavailable]), so a
+// caller that can hold its work while it waits, as a check runner does, holds
+// it rather than failing it.
+var ErrNoRoom = errors.New("sandbox: the cell has no room for another box now")
+
+// noRoom is a backend's own sentence saying its cell is full, which is also
+// [ErrNoRoom].
+type noRoom struct{ err error }
+
+func (n noRoom) Error() string   { return n.err.Error() }
+func (n noRoom) Unwrap() []error { return []error{n.err, ErrNoRoom} }
 
 // Provider mints sandboxes. Configured under providers.sandbox and swapped
 // wholesale on an apply, mirroring the LLM providers beside it.
@@ -1237,17 +1275,22 @@ type RunRequest struct {
 	// names the job's own endpoint.
 	SkillLoads SkillWiring
 
+	// Browser is where the run's browser relay posts its screen — see
+	// [BrowserWiring]. Set only for a browser ready at or above the floor;
+	// the zero value starts no relay. NEVER PERSISTED, for the reason Steer
+	// is not.
+	Browser BrowserWiring
+
 	// FreshWiring is how the run's harness reaches the seat's tools where its
 	// script starts a session of its own in place of the one Resume names:
-	// MCPServers, Steer and SkillLoads as they are but under the job's OTHER
-	// bridge token, which the bridge reads as the box having started a session
-	// of its own (internal/api/mcpbridge). The run's script installs exactly
-	// one of the two once its restore settles and removes the other before its
-	// harness starts, so the token the harness dials IS the box's word on which
-	// session it started, one the run's model can neither forge nor take back.
-	// Nil where Resume is empty (a runner refuses a run that sets it) and where
-	// the run has no bridge to tell. NEVER PERSISTED, for the reason Steer is
-	// not.
+	// MCPServers, Steer, SkillLoads and Browser as they are but under the job's
+	// OTHER bridge token, which the bridge reads as the box having started a
+	// session of its own (internal/api/mcpbridge). The run's script installs
+	// exactly one of the two once its restore settles and removes the other
+	// before its harness starts, so the token the harness dials IS the box's
+	// word on which session it started, one the run's model can neither forge
+	// nor take back. Nil where Resume is empty (a runner refuses a run that
+	// sets it) and where the run has no bridge to tell. NEVER PERSISTED.
 	FreshWiring *Wiring
 
 	// Attribution is the credit every commit the run authors as itself
@@ -1380,13 +1423,28 @@ type CommitAttribution struct {
 
 // Wiring is how a run's harness reaches the seat's tools and the engine's: its
 // MCP servers, the tool bridge among them, where it asks for its turn's notes,
-// and where it reports a skill it loaded — the three parts of a run's request
-// that name the job's bridge endpoint ([RunRequest.FreshWiring]).
+// where it reports a skill it loaded, and where its browser's relay posts —
+// the parts of a run's request that name the job's bridge endpoint
+// ([RunRequest.FreshWiring]).
 type Wiring struct {
 	MCPServers map[string]MCPServer
 	Steer      SteerWiring
 	SkillLoads SkillWiring
+	Browser    BrowserWiring
 }
+
+// BrowserWiring is where a run's browser relay posts its browser's screen:
+// the URL of the bridge's browser routes for the job, the endpoint the box
+// already dials with the routes' suffix, and the job's launch, which its
+// check-ins name. The engine fills it from the names its bridge serves, so the
+// box and the bridge cannot disagree about them (internal/api/mcpbridge).
+type BrowserWiring struct {
+	URL string
+	Job string
+}
+
+// Set reports whether the wiring names a route a relay could reach.
+func (w BrowserWiring) Set() bool { return w.URL != "" && w.Job != "" }
 
 // SteerWiring is where a run's harness asks for its turn's notes: one tool of the
 // MCP server the run's tool bridge is ([RunRequest.MCPServers]), which a hook

@@ -28,6 +28,15 @@ func applyConversation(ctx context.Context, tx *sql.Tx, c applyContext, payload 
 				id, c.position, err)
 		}
 		return affected(res), nil
+	case ConversationPlanned:
+		res, err := tx.ExecContext(ctx, `
+			UPDATE assistant_conversations SET plans_sealed = ?, version = ?
+			WHERE id = ? AND version < ?`, p.PlansSealed, c.packed, id, c.packed)
+		if err != nil {
+			return 0, fmt.Errorf("assistantdomain: plan conversation %s at %s: %w",
+				id, c.position, err)
+		}
+		return affected(res), nil
 	case ConversationTitled:
 		// A PERSON'S TITLE STAYS: an engine title applied after it changes
 		// nothing, in whichever order the two were published.
@@ -138,16 +147,23 @@ func applyTurnOpened(ctx context.Context, tx *sql.Tx, c applyContext, id string,
 	if row.openTurn != "" || p.Seq != row.turns+1 {
 		return 0, nil
 	}
+	var browserPlan, browserStep, askedPlan, askedStep, askedAct string
+	if p.Browser != nil {
+		browserPlan, browserStep = p.Browser.PlanID.String(), p.Browser.Step
+	}
+	if p.Asked != nil {
+		askedPlan, askedStep, askedAct = p.Asked.PlanID.String(), p.Asked.Step, string(p.Asked.Act)
+	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO assistant_turns
 			(id, conversation_id, owner_id, seq, state, node, started_at,
 			 prompt_version, model, provider_key, trace_id, page_title_sealed,
-			 page_screen, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 page_screen, browser_plan, browser_step, asked_plan, asked_step, asked_act, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO NOTHING`,
 		p.Turn, id, p.Owner, p.Seq, string(wire.TurnRunning), p.Node, c.at(),
 		p.PromptVersion, p.Model, p.ProviderKey, p.TraceID, p.PageTitleSealed,
-		p.PageScreen, c.packed)
+		p.PageScreen, browserPlan, browserStep, askedPlan, askedStep, askedAct, c.packed)
 	if err != nil {
 		return 0, fmt.Errorf("assistantdomain: open turn %s at %s: %w", p.Turn, c.position, err)
 	}

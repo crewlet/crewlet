@@ -622,13 +622,17 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	// The keyring is required wherever a domain runs, checked here so the
 	// refusal names the configuration. Every record is signed under it: the
 	// broker's admission vouches for a connection, never a record.
-	if _, err = recordseal.NewSigner(registeredDomains()[0].Name(), recordKeyring(boot)); err != nil {
+	ring, err := recordKeyring(boot)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = recordseal.NewSigner(registeredDomains()[0].Name(), ring); err != nil {
 		return nil, err
 	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s := &stateLog{
 		mode:   e.Mode(),
-		ring:   recordKeyring(boot),
+		ring:   ring,
 		nodeID: nodeID, db: e.backends.Store, fleet: e.backends.Fleet,
 		epoch:   e.applyEpoch,
 		metrics: e.metrics,

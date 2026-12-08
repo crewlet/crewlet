@@ -26,7 +26,7 @@
  * have made, and it is saved, like any other, through Review.
  */
 
-import { memo, useContext, useId, useState, type ReactNode } from "react";
+import { memo, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Button,
   ButtonLink,
@@ -64,6 +64,7 @@ import type { AgentAvatar } from "~/lib/avatar.ts";
 import { useAssistantDraft, useDraftState, writeTo } from "~/app/assistant/draft.ts";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { asSentence, fmtDate } from "~/lib/format.ts";
+import { reveal } from "~/lib/scroller.ts";
 import { handleLabel } from "~/lib/seats.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import { Clocked } from "../Clocked.tsx";
@@ -74,7 +75,7 @@ import {
   refusalWords,
   type AccessDraft,
   type PlacedRefusal,
-} from "./api.ts";
+} from "~/lib/seatAccess/api.ts";
 import {
   accessDraft,
   accessDraftPart,
@@ -89,7 +90,16 @@ import {
   ScopeDialog,
 } from "./Dialogs.tsx";
 import { HandoffSheet } from "./HandoffSheet.tsx";
-import { IdentityBox, IdentitySheet, identityRequest, verdictOf } from "./Identity.tsx";
+import { saveIdentity, settleHanded } from "~/lib/seatAccess/identitySave.ts";
+import {
+  fileFilled,
+  heldFile,
+  identitySlot,
+  readFile,
+  type HandedFile,
+} from "~/lib/desktop/handoff.ts";
+import { IdentityBox, IdentitySheet, identityActs, verdictOf } from "./Identity.tsx";
+import type { AgentArrival, SeatLinkAction } from "../address.ts";
 import {
   accessWords,
   availableActions,
@@ -165,6 +175,15 @@ export interface AgentsAccessProps {
   stepFor?: ((handle: string) => ReactNode) | undefined;
   /** Why the vendor's list of scope entries could not be read (names may be missing), and the fix; said once. */
   scopeNote?: string | undefined;
+  /** The agent the address names (`seat=`), and the sheet of its row it asks for (`do=`). */
+  arrive?: AgentArrival | undefined;
+  /**
+   * Takes what the address asked for off it, by a replace: `do=` once the
+   * sheet it opened closes or it cannot be opened, and `seat=` too for an
+   * agent no row holds. So the address names what is on screen, and a link
+   * asking for the same sheet again is a move the page hears.
+   */
+  settle?: ((drop: readonly ("seat" | "do")[]) => void) | undefined;
 }
 
 /** One row of the table: one agent on one product. */
@@ -178,6 +197,20 @@ interface AccessRow {
   /** The agent's first product, where its name is drawn. */
   first: boolean;
   status: Status;
+}
+
+/** A row's sheet a link asks for (`do=`), in the words a refusal says it with. */
+const SHEET_WORDS: Record<SeatLinkAction, string> = {
+  identity: "identity",
+  grant: "new grant",
+  permissions: "permissions",
+  scope: "scope",
+  rotate: "credential rotation",
+};
+
+/** What the tab says of a link naming an agent no row holds. */
+function noAgentWords(handle: string, integration: string): string {
+  return `${integration} has no agent "${handle}", so the link opened nothing.`;
 }
 
 /** What an off agent's Access, scope and grants cells read, as one dash. */
@@ -239,6 +272,8 @@ export const AgentsAccess = memo(function AgentsAccess({
   onReplaceKey,
   stepFor,
   scopeNote,
+  arrive,
+  settle,
 }: AgentsAccessProps) {
   const [draft, setDraft] = useDraftState<AccessDraft>({});
   // WHICH ROWS ARE OPEN, by row key: the grid's expansion is controlled.
@@ -263,7 +298,35 @@ export const AgentsAccess = memo(function AgentsAccess({
     lane: Lane;
     identity: AccessIdentity;
     back: boolean;
+    /** A file a plan step downloaded for this agent's sheet, held until it is saved. */
+    handed: { held: HandedFile; file: File } | null;
   } | null>(null);
+  /**
+   * Open the agent's identity sheet; one its plan step's button opened takes
+   * the file that step holds for it, and a replacement's never does.
+   */
+  const identify = (
+    seat: AccessSeat,
+    lane: Lane,
+    identity: AccessIdentity,
+    back: boolean,
+    takes = false,
+  ) => {
+    const held = takes ? heldFile(kind, identitySlot(seat.handle, lane.key)) : null;
+    setIdentifying({ seat, lane, identity, back, handed: null });
+    if (!held) return;
+    // THE FILE'S TEXT IS THE APP'S (`file.get` after a reload): the sheet takes
+    // it once it answers, as if the person had chosen it.
+    void readFile(held).then((text) => {
+      if (text === null) return;
+      fileFilled(held);
+      setIdentifying((was) =>
+        was?.seat.handle === seat.handle && was.lane.key === lane.key
+          ? { ...was, handed: { held, file: new File([text], held.name) } }
+          : was,
+      );
+    });
+  };
   // EVERY ROW'S RUNNING CHECKS, so one finishing never clears another's.
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
   const [said, setSaid] = useState("");
@@ -410,9 +473,8 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   };
 
-  // AN AGENT'S OWN IDENTITY: a credential the lane seals for the seat (Expo's
-  // robot token) goes to the seat's credential route, every other identity
-  // to its own; both answer the verdict and the tab as it now stands.
+  // AN AGENT'S OWN IDENTITY, saved the one way (`lib/seatAccess/identitySave.ts`), which a
+  // plan's own save of a downloaded key shares: the verdict and the tab as it now stands.
   const checkIdentity = async (
     seat: AccessSeat,
     lane: Lane,
@@ -421,12 +483,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     const key = keyOf(seat, lane);
     setChecking((s) => new Set(s).add(key));
     try {
-      const saved = seat.lanes[lane.key];
-      const body = await identityRequest(brought);
-      const { verdict, access } =
-        saved?.hand_in && body.value !== undefined
-          ? await accessApi.credential(kind, seat.handle, lane.key, body.value)
-          : await accessApi.identity(kind, seat.handle, lane.key, body);
+      const { verdict, access } = await saveIdentity({ kind, seat, lane: lane.key }, brought);
       adopt(access);
       return verdictOf(verdict);
     } catch (err) {
@@ -480,6 +537,170 @@ export const AgentsAccess = memo(function AgentsAccess({
       ];
     }),
   );
+
+  // WHAT A ROW'S OWN CONTROLS OFFER NOW, each decided once: for the control
+  // that draws it, and for an address that asks for it (`do=`).
+  const shut = (seat: AccessSeat) => locked || seat.departed === true;
+  const identityOf = ({ seat, saved }: AccessRow) =>
+    saved.identity && saved.desired.enabled && !seat.departed ? saved.identity : undefined;
+  const identityHeld = (row: AccessRow) =>
+    held ??
+    readOnly ??
+    (data.syncing
+      ? "A sync of this integration is running"
+      : pending[row.key] !== undefined
+        ? "Waiting for the last change"
+        : undefined);
+  const editsPermissions = ({ seat, lane, want }: AccessRow) =>
+    !offRow(seat, want) &&
+    !managedOutside(lane) &&
+    !readOnly &&
+    lane.levels.length === 0 &&
+    Boolean(lane.permissions);
+  const editsScope = ({ seat, lane, want }: AccessRow) =>
+    Boolean(laneWords(lane.key).scope) &&
+    Boolean(lane.scoped) &&
+    !managedOutside(lane) &&
+    !offRow(seat, want) &&
+    scopeApplies(lane, want) &&
+    !readOnly &&
+    !scopeUnavailable(lane, want.scope);
+  const grantsShown = ({ seat, lane, want }: AccessRow) =>
+    lane.grants !== undefined && !offRow(seat, want);
+  // ONE CONTROL FOR ONE ACTION: where the box offers Replace identity, the
+  // details offer no rotate beside it.
+  const detailActions = (row: AccessRow) =>
+    availableActions(row.lane, row.saved, held !== undefined, data.syncing).filter(
+      (a) => !(a === "rotate" && identityOf(row)?.offered),
+    );
+  const offers = (row: AccessRow): ReadonlySet<SeatLinkAction> => {
+    const out = new Set<SeatLinkAction>();
+    const identity = identityOf(row);
+    if (identity?.guide && identityActs(identity) && identityHeld(row) === undefined)
+      out.add("identity");
+    if (!shut(row.seat)) {
+      if (grantsShown(row)) out.add("grant");
+      if (editsPermissions(row)) out.add("permissions");
+      if (editsScope(row)) out.add("scope");
+    }
+    if (detailActions(row).includes("rotate") && pending[row.key] === undefined) out.add("rotate");
+    return out;
+  };
+  // A ROW THAT MAY OFFER A SHEET SOON: a sync or one of its own writes is running.
+  const waitsToOffer = (row: AccessRow) => data.syncing || pending[row.key] !== undefined;
+  /** Why a link's sheet cannot open on `row`, in a sentence the tab says. */
+  const notOfferedWords = (row: AccessRow, action: SeatLinkAction) => {
+    const reason =
+      held ??
+      readOnly ??
+      (row.seat.departed
+        ? `${row.seat.name} has left the company`
+        : action === "identity"
+          ? `There is nothing to set up for it now`
+          : `This agent's row does not offer it now`);
+    return `${row.seat.name}'s ${SHEET_WORDS[action]} could not be opened. ${asSentence(reason)}`;
+  };
+  const onAction = (row: AccessRow, a: SeatAction) => {
+    const identity = identityOf(row);
+    // A NEW CREDENTIAL A PERSON MAKES AT THE VENDOR opens its sheet at the
+    // hand-in; every other lane rotates by itself.
+    if (a === "rotate" && identity?.offered && identity.guide) {
+      identify(row.seat, row.lane, identity, true);
+      return;
+    }
+    const handoff = a === "rotate" ? rotateHandoffOf(row.lane, row.saved) : undefined;
+    if (handoff) setHanding({ seat: row.seat, lane: row.lane, handoff });
+    else if (a === "rotate") setRotating({ seat: row.seat, lane: row.lane });
+    else setRemoving({ seat: row.seat, lane: row.lane });
+  };
+  /** Open the sheet of one of the row's own actions; `linked` is a link's arrival (a plan step's). */
+  const openSheet = (row: AccessRow, action: SeatLinkAction, linked = false) => {
+    const { seat, lane } = row;
+    if (linked) linkedSheet.current = true;
+    const identity = identityOf(row);
+    if (action === "identity" && identity) identify(seat, lane, identity, false, linked);
+    else if (action === "grant") setGranting({ seat, lane });
+    else if (action === "permissions") setEditing({ seat, lane });
+    else if (action === "scope") setScoping({ seat, lane });
+    else if (action === "rotate") onAction(row, "rotate");
+  };
+
+  // THE AGENT THE ADDRESS NAMES: its row opened and marked, then brought into
+  // view and focused, once per agent. THE SHEET IT ASKS FOR (`do=`) opens
+  // once the row offers it: at once, after a sync or a write in flight ends,
+  // or never, which is said and taken off the address. A sheet a link opened
+  // takes `do=` off the address when it closes, so the address names what is
+  // on screen and the next link asking for it is a move this page hears. An
+  // agent no row holds is said, and taken off the address.
+  const box = useRef<HTMLDivElement>(null);
+  const [arrived, setArrived] = useState<{ key: string } | null>(null);
+  const [asking, setAsking] = useState<{ key: string; action: SeatLinkAction } | null>(null);
+  const seatFor = useRef("");
+  const actionFor = useRef("");
+  const focusedFor = useRef<typeof arrived>(null);
+  const linkedSheet = useRef(false);
+  const wantSeat = arrive && !only ? arrive.seat : null;
+  const wantAction = arrive && !only ? arrive.action : null;
+  useEffect(() => {
+    if (wantSeat === null) {
+      seatFor.current = "";
+      actionFor.current = "";
+    } else {
+      const own = rows.filter((r) => r.seat.handle === wantSeat);
+      if (own.length === 0) {
+        if (seatFor.current !== `missing:${wantSeat}`) {
+          seatFor.current = `missing:${wantSeat}`;
+          setSaid(noAgentWords(wantSeat, name));
+          settle?.(["seat", "do"]);
+        }
+        return;
+      }
+      if (seatFor.current !== wantSeat) {
+        seatFor.current = wantSeat;
+        actionFor.current = "";
+        const row = (wantAction && own.find((r) => offers(r).has(wantAction))) || own[0]!;
+        setOpened((was) => new Set(was).add(row.key));
+        setArrived({ key: row.key });
+      }
+      if (wantAction === null) actionFor.current = "";
+      else if (actionFor.current !== wantAction) {
+        const row = own.find((r) => offers(r).has(wantAction));
+        if (row) {
+          actionFor.current = wantAction;
+          setOpened((was) => new Set(was).add(row.key));
+          setArrived((was) => (was?.key === row.key ? was : { key: row.key }));
+          setAsking({ key: row.key, action: wantAction });
+        } else if (!own.some(waitsToOffer)) {
+          actionFor.current = wantAction;
+          setSaid(notOfferedWords(own[0]!, wantAction));
+          settle?.(["do"]);
+        }
+      }
+    }
+    if (arrived && focusedFor.current !== arrived) {
+      const el = box.current?.querySelector<HTMLElement>('[role="row"][aria-current="true"]');
+      if (!el || !rows.some((r) => r.key === arrived.key)) return;
+      focusedFor.current = arrived;
+      reveal(el);
+      // FOCUSED BEFORE THE SHEET OPENS, so closing it hands focus back to the row.
+      el.querySelector<HTMLElement>("button[aria-expanded]")?.focus({ preventScroll: true });
+    }
+    if (asking) {
+      const row = rows.find((r) => r.key === asking.key);
+      setAsking(null);
+      if (row && offers(row).has(asking.action)) openSheet(row, asking.action, true);
+    }
+  });
+  // A SHEET A LINK OPENED takes its `do=` off the address once it closes.
+  const sheetOpen = Boolean(
+    identifying || granting || editing || scoping || rotating || handing || removing,
+  );
+  useEffect(() => {
+    if (sheetOpen || !linkedSheet.current) return;
+    linkedSheet.current = false;
+    settle?.(["do"]);
+  }, [sheetOpen, settle]);
+  const marked = (row: AccessRow) => arrived?.key === row.key && wantSeat === row.seat.handle;
 
   // ONE ORDER OVER WHAT THE CLIENT HOLDS WHOLE: every agent is in the answer,
   // so Agent and Status sort here. Not across two products (Atlassian), whose
@@ -543,13 +764,32 @@ export const AgentsAccess = memo(function AgentsAccess({
       header: "Access",
       floor: "9rem",
       drop: 2,
-      cell: ({ seat, lane, want }) => {
+      cell: (row) => {
+        const { seat, lane, want } = row;
         // AN OFF AGENT HOLDS NO ACCESS, so its row says none rather than the
         // level it would get once on, which read as access it has now.
         if (offRow(seat, want)) return <EmptyValue label={OFF_WORDS} />;
         return (
           <>
-            {managedOutside(lane) ? (
+            {editsPermissions(row) ? (
+              <Inline gap={1}>
+                <span title={permissionWords(lane, want.permissions)}>
+                  {permissionCount(lane, want.permissions)}
+                </span>
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  icon={<PencilGlyph size="sm" />}
+                  label={`Edit ${seat.name}'s ${lane.name} permissions`}
+                  title={permissionWords(lane, want.permissions)}
+                  disabled={shut(seat)}
+                  aria-describedby={
+                    refusalAt(seat, lane, "permissions") ? refusalId(seat, lane) : undefined
+                  }
+                  onClick={() => setEditing({ seat, lane })}
+                />
+              </Inline>
+            ) : managedOutside(lane) ? (
               <span className="agent-access-quiet">{MANAGED_OUTSIDE}</span>
             ) : readOnly ? (
               <span className="agent-access-quiet">
@@ -588,24 +828,6 @@ export const AgentsAccess = memo(function AgentsAccess({
                 disabled={locked || seat.departed}
                 onChange={(v) => change(seat, lane, (d) => withLevel(d, seat, lane, String(v)))}
               />
-            ) : lane.permissions ? (
-              <Inline gap={1}>
-                <span title={permissionWords(lane, want.permissions)}>
-                  {permissionCount(lane, want.permissions)}
-                </span>
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  icon={<PencilGlyph size="sm" />}
-                  label={`Edit ${seat.name}'s ${lane.name} permissions`}
-                  title={permissionWords(lane, want.permissions)}
-                  disabled={locked || seat.departed}
-                  aria-describedby={
-                    refusalAt(seat, lane, "permissions") ? refusalId(seat, lane) : undefined
-                  }
-                  onClick={() => setEditing({ seat, lane })}
-                />
-              </Inline>
             ) : laneWords(lane.key).fixed ? (
               <span className="agent-access-quiet">{laneWords(lane.key).fixed}</span>
             ) : null}
@@ -621,7 +843,8 @@ export const AgentsAccess = memo(function AgentsAccess({
       // THE CONTROL BESIDE THEM, on one line.
       floor: "14rem",
       drop: 1,
-      cell: ({ seat, lane, want }) => {
+      cell: (row) => {
+        const { seat, lane, want } = row;
         const words = laneWords(lane.key).scope;
         if (!words || !lane.scoped || managedOutside(lane)) return null;
         if (offRow(seat, want)) return <EmptyValue label={OFF_WORDS} />;
@@ -662,37 +885,39 @@ export const AgentsAccess = memo(function AgentsAccess({
               )}
             </>
           );
-        if (readOnly) return <Inline gap={1}>{shown}</Inline>;
-        const unavailable = scopeUnavailable(lane, want.scope);
-        if (unavailable)
-          return (
-            <span className="agent-access-quiet">
-              {unavailable.words}
-              {unavailable.link && (
-                <>
-                  {". "}
-                  <Link href={unavailable.link.href} external size="inherit">
-                    {unavailable.link.label}
-                  </Link>
-                </>
-              )}
-            </span>
-          );
         // CHANGED IN A DIALOG, as permissions are: a pencil where entries are
         // chosen, a plus where none is yet.
+        if (editsScope(row))
+          return (
+            <Inline gap={1}>
+              {shown}
+              <IconButton
+                size="sm"
+                variant="ghost"
+                icon={held.length > 0 ? <PencilGlyph size="sm" /> : <PlusGlyph size="sm" />}
+                label={`${held.length > 0 ? "Edit" : "Choose"} ${label}`}
+                disabled={shut(seat)}
+                aria-describedby={
+                  refusalAt(seat, lane, "scope") ? refusalId(seat, lane) : undefined
+                }
+                onClick={() => setScoping({ seat, lane })}
+              />
+            </Inline>
+          );
+        const unavailable = scopeUnavailable(lane, want.scope);
+        if (readOnly || !unavailable) return <Inline gap={1}>{shown}</Inline>;
         return (
-          <Inline gap={1}>
-            {shown}
-            <IconButton
-              size="sm"
-              variant="ghost"
-              icon={held.length > 0 ? <PencilGlyph size="sm" /> : <PlusGlyph size="sm" />}
-              label={`${held.length > 0 ? "Edit" : "Choose"} ${label}`}
-              disabled={locked || seat.departed}
-              aria-describedby={refusalAt(seat, lane, "scope") ? refusalId(seat, lane) : undefined}
-              onClick={() => setScoping({ seat, lane })}
-            />
-          </Inline>
+          <span className="agent-access-quiet">
+            {unavailable.words}
+            {unavailable.link && (
+              <>
+                {". "}
+                <Link href={unavailable.link.href} external size="inherit">
+                  {unavailable.link.label}
+                </Link>
+              </>
+            )}
+          </span>
         );
       },
     },
@@ -702,19 +927,21 @@ export const AgentsAccess = memo(function AgentsAccess({
       label: "Grants beside the level",
       floor: "12rem",
       drop: 2,
-      cell: ({ seat, lane, want }) =>
-        lane.grants === undefined ? null : offRow(seat, want) ? (
+      cell: (row) => {
+        const { seat, lane, want } = row;
+        return lane.grants === undefined ? null : !grantsShown(row) ? (
           <EmptyValue label={OFF_WORDS} />
         ) : (
           <GrantsCell
             seat={seat}
             lane={lane}
             want={want}
-            disabled={locked || seat.departed === true}
+            disabled={shut(seat)}
             onRemove={(i) => change(seat, lane, (d) => withoutGrant(d, seat, lane, i))}
             onAdd={() => setGranting({ seat, lane })}
           />
-        ),
+        );
+      },
     },
     status: {
       key: "status",
@@ -759,7 +986,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   );
 
   return (
-    <div className="agent-access">
+    <div className="agent-access" ref={box}>
       {readOnly && <p className="t-caption">{readOnly}</p>}
       {data.notice && !only && (
         <Callout
@@ -803,6 +1030,7 @@ export const AgentsAccess = memo(function AgentsAccess({
         aria-label={only ? `Access on ${name}` : `Agents on ${name}`}
         columns={order.map((key) => columns[key]!)}
         rowTone={(row) => toneOf(row.status)}
+        isSelected={marked}
         expansion={{
           isExpanded: (row) => opened.has(row.key),
           onToggle: (row) =>
@@ -816,57 +1044,28 @@ export const AgentsAccess = memo(function AgentsAccess({
           // EVERY ROW OPENS: an off agent's own box says what turning it on does.
           canExpand: () => true,
           render: (row) => {
-            const identity = row.saved.identity;
-            const shown = identity && row.saved.desired.enabled && !row.seat.departed;
+            const identity = identityOf(row);
             return (
               <Details
                 lane={row.lane}
                 seat={row.seat}
                 saved={row.saved}
                 identity={
-                  shown ? (
+                  identity ? (
                     <IdentityBox
                       seat={row.seat}
                       vendor={row.lane.name}
                       identity={identity}
                       checking={checking.has(row.key)}
-                      held={
-                        held ??
-                        readOnly ??
-                        (data.syncing
-                          ? "A sync of this integration is running"
-                          : pending[row.key] !== undefined
-                            ? "Waiting for the last change"
-                            : undefined)
-                      }
-                      onSetUp={() =>
-                        setIdentifying({ seat: row.seat, lane: row.lane, identity, back: false })
-                      }
+                      held={identityHeld(row)}
+                      onSetUp={() => openSheet(row, "identity")}
                       onUseCompany={() => void useCompany(row.seat, row.lane)}
                     />
                   ) : undefined
                 }
-                // ONE CONTROL FOR ONE ACTION: where the box offers Replace identity,
-                // the details offer no rotate beside it.
-                actions={availableActions(
-                  row.lane,
-                  row.saved,
-                  held !== undefined,
-                  data.syncing,
-                ).filter((a) => !(a === "rotate" && shown && identity.offered))}
+                actions={detailActions(row)}
                 pending={pending[row.key]}
-                onAction={(a) => {
-                  // A NEW CREDENTIAL A PERSON MAKES AT THE VENDOR opens its sheet
-                  // at the hand-in; every other lane rotates by itself.
-                  if (a === "rotate" && identity?.offered && identity.guide) {
-                    setIdentifying({ seat: row.seat, lane: row.lane, identity, back: true });
-                    return;
-                  }
-                  const handoff = a === "rotate" ? rotateHandoffOf(row.lane, row.saved) : undefined;
-                  if (handoff) setHanding({ seat: row.seat, lane: row.lane, handoff });
-                  else if (a === "rotate") setRotating({ seat: row.seat, lane: row.lane });
-                  else setRemoving({ seat: row.seat, lane: row.lane });
-                }}
+                onAction={(a) => onAction(row, a)}
               />
             );
           },
@@ -1051,8 +1250,18 @@ export const AgentsAccess = memo(function AgentsAccess({
           identity={identifying.identity}
           guide={identifying.identity.guide}
           startAtBack={identifying.back}
+          handed={
+            identifying.handed ? { file: identifying.handed.file, from: "your browser" } : undefined
+          }
           onClose={() => setIdentifying(null)}
-          onCheck={(brought) => checkIdentity(identifying.seat, identifying.lane, brought)}
+          onCheck={async (brought) => {
+            const verdict = await checkIdentity(identifying.seat, identifying.lane, brought);
+            // SAVED AND CHECKED AS HANDED: the app drops its own copy, and keeps
+            // it where the person chose another file.
+            const handed = identifying.handed;
+            if (handed) settleHanded(handed.held, brought.file, handed.file, verdict.ok);
+            return verdict;
+          }}
         />
       )}
       {rotating && (

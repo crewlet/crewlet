@@ -584,8 +584,7 @@ func TestANodeServesItsOwnHealth(t *testing.T) {
 	// inbound webhook arrives through it), so an engine that ran without it
 	// would hold seats and hear nothing.
 	e := testEngine(t)
-	boot := bootstrapFor(t, 0)
-	boot.API.Port = reservePort(t)
+	boot := bootstrapFor(t, reservePort(t))
 
 	surface, err := serveNode(t, boot, e)
 	if err != nil {
@@ -661,8 +660,7 @@ func TestAMergedNodeSeedsItsDashboardFromItsStore(t *testing.T) {
 		t.Fatalf("append: %v", err)
 	}
 
-	boot := bootstrapFor(t, 0)
-	boot.API.Port = reservePort(t)
+	boot := bootstrapFor(t, reservePort(t))
 	surface, err := serveNode(t, boot, e)
 	if err != nil {
 		t.Fatalf("serveAPI: %v", err)
@@ -703,8 +701,7 @@ func TestANodeNamedByTheEnvironmentAnswersAsItself(t *testing.T) {
 	// so a red run prints it rather than discarding it.
 	keepProcessLog(t)
 	e := testEngine(t)
-	boot := bootstrapFor(t, 0)
-	boot.API.Port = reservePort(t)
+	boot := bootstrapFor(t, reservePort(t))
 	// THE PERMISSION A BACKUP TAKES. The token carried none and took a
 	// backup all the same, because the route asked only whether somebody
 	// resolved; it takes `admin` now.
@@ -900,10 +897,12 @@ func testEngineWithBridge(t *testing.T, bridge *mcpbridge.Bridge) *engine.Engine
 }
 
 // testEngineWith is testEngine built from opts, on a bootstrap of its own and
-// the [companyYAML] company where opts names none.
+// the [companyYAML] company where opts names neither.
 func testEngineWith(t *testing.T, opts engine.Options) *engine.Engine {
 	t.Helper()
-	opts.Bootstrap = bootstrapFor(t, 0)
+	if opts.Bootstrap == nil {
+		opts.Bootstrap = bootstrapFor(t, 0)
+	}
 	seedEngineStore(t, opts.Bootstrap)
 	if opts.Company == nil {
 		company, err := config.ParseCompany([]byte(companyYAML))

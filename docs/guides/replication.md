@@ -767,7 +767,7 @@ page's readers, one page), so a page costs its own rows and not the window's.
 | Domain | Stream | One subject per | Written by | Kept for |
 |---|---|---|---|---|
 | **vectors** | `CREWLET_TRACKER_VECTORS` | embedded source | the fleet's one embedding duty | 90 days per message; the rows until the source is forgotten |
-| **usage** | `CREWLET_USAGE_LOG` | (node, company day, seat, schedule or person) | **every data node, for its own days only** | 181 days |
+| **usage** | `CREWLET_USAGE_LOG` | (node, company day, seat, schedule or person), and (node, company day) for the day's meters | **every data node, for its own days only** | 181 days per message and row; a day's meters row for ever |
 
 **`usage` is what makes history fleet-wide.** Each data node derives its own
 day from its own event log every 15 seconds while the day moves, and publishes
@@ -779,7 +779,11 @@ each object's whole cumulative value. A day holds:
 - the calls its seats' turns made to each MCP server's tool and how they ended;
 - the pages its seats read;
 - the schedules it fired, and the fires its seats did not run because a later
-  fire of the schedule ran in their place.
+  fire of the schedule ran in their place;
+- its meters: the day's ended turns, their busy time, its seats' and people's
+  input and output tokens, and its MCP tool calls, which the
+  [usage totals](operate.md#usage-totals) sum and which outlive the 181 days the
+  rest of the day is kept.
 
 A node without `data` keeps no event log of its own: what its seats did is
 handed to the data node that keeps its events, and counted in that node's day.

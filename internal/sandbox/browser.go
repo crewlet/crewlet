@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/browser"
@@ -65,10 +66,10 @@ type BrowserOutcome struct {
 	// reason: for one the launch decided, what to change (the entry's
 	// setting, with the harness and the counts for bridge_deferred, or for
 	// host_network the route by which the box reached the engine's loopback,
-	// or the kernel it runs on, and a browser the box already ran that could
-	// not be stopped); else the error of a write or an exec, or the exit
-	// status of an ensure or a check that printed nothing. Never anything the
-	// box printed or sent, never a prompt's.
+	// the kernel it runs on or its pod's network, and a browser the box
+	// already ran that could not be stopped); else the error of a write or an
+	// exec, or the exit status of an ensure or a check that printed nothing.
+	// Never anything the box printed or sent, never a prompt's.
 	Detail string
 }
 
@@ -78,21 +79,33 @@ type onEngineHost interface {
 	EngineKernel() (hostreach.Kernel, error)
 }
 
+// inPod is a box that is a pod of its own, which says whether that pod shares
+// its node's network namespace, as the API server held its spec when the
+// engine last read it: a kubernetes box, and the double.
+type inPod interface {
+	SharesNodeNetwork() bool
+}
+
+// BrowserCells are the cells a seat's browser may run in (ADR-0181,
+// ADR-0196), named so that a cell added later has none until a decision
+// admits it.
+var BrowserCells = []Placement{Container, Kubernetes}
+
 // EnsureBrowser readies a browser seat's browser in box, once the box is
-// ready and before its harness starts: it holds the container rule again,
-// keeps the bridge's tools in a harness's requests ([hidesBridge]), checks
-// the box's network in the box, stopping a browser the box already runs
-// where it may reach its host's loopback, then writes the helper and runs
-// ensure, whose answer is read into closed values. Its error is only ctx's
-// own; every answer of the box is an outcome, the browser ready or withheld.
-// internal/browser's package doc, "A seat's browser", says why each step is
-// where it is.
+// ready and before its harness starts: it holds the cell rule again, keeps
+// the bridge's tools in a harness's requests ([hidesBridge]), judges the
+// box's network by its cell ([boxNetwork]), stopping a browser the box
+// already runs where it may reach its host's loopback, then writes the helper
+// and runs ensure, whose answer is read into closed values. Its error is only
+// ctx's own; every answer of the box is an outcome, the browser ready or
+// withheld. internal/browser's package doc, "A seat's browser", says why each
+// step is where it is.
 func EnsureBrowser(ctx context.Context, box Sandbox, step BrowserStep) (BrowserOutcome, error) {
 	entry := "providers.llm." + step.ProviderKey
 	switch {
-	case step.Placement != Container:
-		return withheldBrowser(browser.ReasonCellNotContainer, "", fmt.Sprintf(
-			"the run launched on %s, in %s: set that entry's run_in to container", entry, step.Placement)), nil
+	case !slices.Contains(BrowserCells, step.Placement):
+		return withheldBrowser(browser.ReasonCellNotContainer, "", fmt.Sprintf("the run launched on %s, "+
+			"in %s: set that entry's run_in to container or kubernetes", entry, step.Placement)), nil
 	case step.WebDenied:
 		return withheldBrowser(browser.ReasonWebDenied, "", entry+" denies its harness the web "+
 			"(overrides.web_tools: denied): allow the web there, or point the seat at an entry that keeps it"), nil
@@ -103,7 +116,7 @@ func EnsureBrowser(ctx context.Context, box Sandbox, step BrowserStep) (BrowserO
 			"the run's own: point the seat at an entry on another harness, or remove sandbox.browser", entry,
 			step.Harness, step.DeferAt, step.Bridged, step.InBox, len(boxhelper.Tools()))), nil
 	}
-	verdict, err := checkBoxNetwork(ctx, box, step.Env)
+	verdict, err := boxNetwork(ctx, box, step)
 	if err != nil {
 		return BrowserOutcome{}, err
 	}
@@ -179,6 +192,34 @@ func hidesBridge(deferAt, listed int) bool {
 	return listed < deferAt && listed+len(boxhelper.Tools()) >= deferAt
 }
 
+// boxNetwork is the launch's verdict on the box's network, by its cell: a
+// kubernetes box's pod as the API server holds it ([podNetwork]), any other
+// box's check in the box ([checkBoxNetwork]). Its error is only ctx's own.
+func boxNetwork(ctx context.Context, box Sandbox, step BrowserStep) (hostreach.Verdict, error) {
+	if step.Placement == Kubernetes {
+		return podNetwork(box), nil
+	}
+	return checkBoxNetwork(ctx, box, step.Env)
+}
+
+// podNetwork is a kubernetes box's verdict: off its host's network, as a pod
+// in a network namespace of its own, unless its pod shares its node's, which
+// the engine never writes; a box whose handle cannot say is unchecked.
+func podNetwork(box Sandbox) hostreach.Verdict {
+	pod, ok := box.(inPod)
+	switch {
+	case !ok:
+		return hostreach.Verdict{Reason: browser.ReasonHostNetwork, Cause: browser.CauseUnchecked,
+			Detail: "the box's handle cannot say whether its pod shares its node's network"}
+	case pod.SharesNodeNetwork():
+		return hostreach.Verdict{Reason: browser.ReasonHostNetwork, Cause: browser.CauseLoopback,
+			Detail: "the box's pod shares its node's network namespace (hostNetwork: true), which the engine " +
+				"never writes: remove what sets it, such as an admission webhook that changes box pods; the " +
+				"seat's next fresh box has a browser"}
+	}
+	return hostreach.Verdict{Off: true}
+}
+
 // checkBoxNetwork is the launch's check of the box's network
 // (internal/browser/hostreach), run in the box's home with the run's
 // environment, the check's own variables over it, so it finds the node and
@@ -250,6 +291,17 @@ func browserAnswered(answer boxhelper.Ensure, home, launchID string) BrowserOutc
 	command, args := boxhelper.ShimArgs(home, launchID, path.Join(home, WorkspaceSubdir))
 	return BrowserOutcome{Record: record, Supervisor: answer.Supervisor,
 		Server: &MCPServer{Name: browser.ServerName, Transport: TransportStdio, Command: command, Args: args}}
+}
+
+// RelaysScreen reports whether a job's browser, as its record or its launch's
+// ensure has it, relays its screen to its seat's holder: ready, at or above
+// browser.MinChromiumMajor, the floor the suite proves a box's screen on
+// (internal/browser/screen). One predicate for the launch, for a node that
+// opens the job again from its record ([PendingRun.NamedJob]), and for the
+// screen's judge of what a person is shown of the job's browser, so none of
+// the three disagrees on which jobs' boxes run a relay.
+func RelaysScreen(b *types.ExecutorBrowser) bool {
+	return b != nil && b.State == browser.EnsureReady && b.ChromiumMajor >= browser.MinChromiumMajor
 }
 
 // record is the browser as the job's record and announcement carry it, nil
@@ -344,7 +396,7 @@ func browserWithheldWords(reason browser.EnsureReason) string {
 	case browser.ReasonSupervisorFailed:
 		return "the browser's supervisor did not start"
 	case browser.ReasonCellNotContainer:
-		return "a seat's browser runs only in a container box, and this run's box is not one"
+		return "a seat's browser runs only in a container or kubernetes box, and this run's box is neither"
 	case browser.ReasonHostNetwork:
 		return "a seat's browser runs only in a box that cannot reach its host's loopback, and this box may"
 	case browser.ReasonWebDenied:

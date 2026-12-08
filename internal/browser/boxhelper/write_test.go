@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,10 @@ import (
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
+	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
+	"github.com/crewlet/crewlet/internal/browser/boxhelper/live"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/seat"
 )
 
 // recorder is a box that keeps every file written into it, in order, and
@@ -42,18 +47,18 @@ func (r *recorder) WriteFile(_ context.Context, path string, content []byte) err
 	return nil
 }
 
-// THE BOX IS WRITTEN THE EMBEDDED HELPER, THEN A CONFIG NAMING IT: Write puts
-// every module of Files into the box's .crewlet/browser-box in Files' order,
-// then the committed manifest and lock as tree-package.json and
-// tree-package-lock.json, byte for byte, and config.json last, naming the
-// helper's Version, the release, the lock's digest, the installed digest, the
-// floors, the launch's sandbox, and bounds that nest: npm's fetches in the
-// install's, a launch in the supervisor's wait, both in ensure's deadline, and
-// that under EnsureTimeout and a lock's takeover.
+// THE BOX IS WRITTEN THE EMBEDDED HELPER, THEN A CONFIG NAMING IT: Files in
+// order, the committed manifest and lock as tree-package.json and
+// tree-package-lock.json, then config.json: Version, release, digests, floors,
+// sandbox, every block and the engine's words from their constants, and bounds
+// that nest: npm's fetches in the install's, a launch in the supervisor's
+// wait, both in ensure's deadline, under EnsureTimeout and a takeover; a state
+// in a relay.sock header; a smaller oversize capture; a relay's frame given up
+// before a post, a post before a poll, a poll past two seat leases and a post.
 //
-// Mutations, each red: config.json first; the digest over the lock alone; the
-// lock as tree-package.json; npm_floor from MinNodeMajor; a 30 s fetch
-// timeout; an ensure deadline of EnsureTimeout; the sandbox always required.
+// Mutations, each red: config.json first; the digest over the lock alone; a 30
+// s fetch timeout; oversize_quality a literal 70; a poll given up at 60 s; the
+// closing words a copy.
 func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 	t.Parallel()
 	const home = "/home/user"
@@ -143,6 +148,88 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 			"the engine's bound, and a lock is taken over only once a whole ensure is past it", deadline, takeover,
 			engine)
 	}
+
+	frames, _ := config["frames"].(map[string]any)
+	state, _ := config["state"].(map[string]any)
+	relay, _ := config["relay"].(map[string]any)
+	// A person's control's bounds are read where they are declared: the lease
+	// class's TTL and its count of ends from coord, never a copy, so a box
+	// keeps a hold no longer than the seat's holder states one, and as many
+	// ends untold as the hub keeps for it; and the dialogs a state lists from
+	// the bounds the hub reads them to.
+	for block, want := range map[string]map[string]any{
+		"control": {"arm_limit_ms": int(browser.ArmLimit / time.Millisecond),
+			"ttl_max_ms": int(coord.BrowserControlTTL / time.Millisecond), "words_bytes": browser.MaxHoldWordsBytes,
+			"untold": coord.MaxBrowserControlEnds, "report_bytes": browser.MaxOutcomeBytes - len(`,"hubs":`) - 16,
+			"report_origins": browser.MaxReportOrigins, "origin_bytes": browser.MaxOriginBytes,
+			"report_tabs": browser.MaxReportTabs, "dialogs": browser.MaxDialogs,
+			"dialog_chars": browser.MaxDialogMessageChars, "default_chars": browser.MaxTitleChars},
+		"frames": {"quality": browser.FrameQuality, "max_width": browser.MaxFrameWidth,
+			"max_height": browser.MaxFrameHeight, "max_bytes": browser.MaxFrameBytes,
+			"meta_bytes": browser.MaxFrameMetaBytes, "jpeg_header_bytes": browser.JPEGHeaderBytes,
+			"device_max": browser.MaxDeviceSize, "scale_min": browser.MinPageScale, "scale_max": browser.MaxPageScale,
+			"watch_fps": browser.WatchFPS, "oversize_quality": live.OversizeQuality,
+			"oversize_scale": live.OversizeScale},
+		"state": {"max_bytes": browser.MaxStateBytes, "max_tabs": browser.MaxTabs,
+			"title_chars": browser.MaxTitleChars, "url_bytes": browser.MaxURLBytes, "title_ms": live.TitleMS},
+		"relay": {"wiring_v": browser.RelayWiringVersion, "header_bytes": live.MaxHeaderBytes,
+			"retry_base_ms": live.RetryBaseMS, "retry_ceiling_ms": live.RetryCeilingMS, "retry_jitter": live.RetryJitter,
+			"frame_give_up_ms": live.FrameGiveUpMS, "post_give_up_ms": live.PostGiveUpMS,
+			"poll_give_up_ms": live.PollGiveUpMS, "post_gap_ms": 1000 / browser.ReportRate, "term_ms": live.TermMS,
+			"parent_ms": live.ParentMS, "log_bytes": live.LogBytes, "body_bytes": browser.MaxPollAnswerBytes,
+			"checkin_bytes": browser.MaxCheckinBytes, "outcome_bytes": browser.MaxOutcomeBytes,
+			"outcome_give_up_ms": live.OutcomeGiveUpMS},
+	} {
+		got, _ := config[block].(map[string]any)
+		for key, v := range want {
+			if f, ok := got[key].(float64); !ok || f != toFloat(v) {
+				t.Errorf("config.json's %s.%s is %v, want %v, its constant's", block, key, got[key], v)
+			}
+		}
+		if len(got) != len(want) {
+			t.Errorf("config.json's %s holds %d keys, want the %d its constants name", block, len(got), len(want))
+		}
+	}
+	// The engine's words, byte for byte, never a copy: the box holds no
+	// sentence of its own.
+	if words, _ := config["words"].(map[string]any); !reflect.DeepEqual(words, map[string]any{
+		"closing": browser.ClosingWords, "tabs": browser.TabsWords, "opened": browser.OpenedWords,
+		"closed": browser.ClosedWords, "more": browser.MoreWords}) {
+		t.Errorf("config.json's words are %v, want internal/browser's closing words and those it tells tabs in",
+			words)
+	}
+	if header := count(relay, "header_bytes"); header <= count(state, "max_bytes") || header < count(frames, "meta_bytes") {
+		t.Errorf("relay.header_bytes %d holds no state of %d bytes with its record's own fields, or no frame's "+
+			"metadata", header, count(state, "max_bytes"))
+	}
+	if count(frames, "oversize_quality") >= count(frames, "quality") || toFloat(frames["oversize_scale"]) >= 1 {
+		t.Errorf("the oversize capture is at quality %v and scale %v: a frame past its bound is replaced by a "+
+			"smaller one", frames["oversize_quality"], frames["oversize_scale"])
+	}
+	frameGiveUp, post, poll := count(relay, "frame_give_up_ms"), count(relay, "post_give_up_ms"),
+		count(relay, "poll_give_up_ms")
+	leases := int(2 * seat.SeatLeaseTTL / time.Millisecond)
+	if frameGiveUp >= post || post >= poll || poll <= leases+post {
+		t.Errorf("the relay gives up a frame at %d ms, a post at %d and a poll at %d: each past the last, and a poll "+
+			"past two seat leases of holder wait, %d ms, and the hold a post is bounded by", frameGiveUp, post, poll,
+			leases)
+	}
+	if count(relay, "body_bytes") < browser.MaxPollAnswerBytes || count(relay, "retry_ceiling_ms") < count(relay,
+		"retry_base_ms") {
+		t.Errorf("the relay reads %d bytes of an answer, under a poll's answer's bound, or retries from %d ms to %d",
+			count(relay, "body_bytes"), count(relay, "retry_base_ms"), count(relay, "retry_ceiling_ms"))
+	}
+}
+
+// toFloat is a constant as encoding/json decodes it.
+func toFloat(v any) float64 {
+	switch n := v.(type) {
+	case int:
+		return float64(n)
+	case float64:
+		return n
+	}
+	return math.NaN()
 }
 
 // A WRITE THE BOX REFUSES REACHES THE CALLER AS ITSELF: whichever file of
@@ -189,4 +276,85 @@ func TestASandboxNobodyResolvedIsRefusedNeverReadAsEither(t *testing.T) {
 				"nothing written", sandbox, err, box.paths)
 		}
 	}
+}
+
+// A CONFIG OF ANOTHER LIVE SHAPE IS REFUSED WHOLE: readConfig refuses a
+// config.json whose frames, state, relay, control or words block is missing,
+// or holds a key missing, of another type, or past its range, a closing
+// sentence past a sentence's bound among them, naming the key, so a box never
+// runs its live view, a person's hold or the dialogs it lists on a bound it
+// guessed, nor tells the model words of its own; the engine's own is read. On
+// each Node, whose JSON and numbers the helper reads them with.
+//
+// Mutations, each red: read frames without holding it to its shape; read
+// control so; read words so.
+func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
+	cases := []struct {
+		block, key string
+		value      any // nil leaves the key out
+	}{
+		{"frames", "", nil}, {"state", "", nil}, {"relay", "", nil},
+		{"frames", "quality", 0}, {"frames", "quality", 101}, {"frames", "quality", "70"},
+		{"frames", "max_width", 0}, {"frames", "max_height", nil}, {"frames", "max_bytes", 0},
+		{"frames", "meta_bytes", -1}, {"frames", "jpeg_header_bytes", 3}, {"frames", "device_max", 0},
+		{"frames", "scale_min", 0}, {"frames", "scale_max", 0.05}, {"frames", "watch_fps", 0},
+		{"frames", "watch_fps", 61}, {"frames", "oversize_quality", nil}, {"frames", "oversize_scale", 1.5},
+		{"frames", "oversize_scale", 0},
+		{"state", "max_bytes", 0}, {"state", "max_tabs", 1001}, {"state", "title_chars", -1},
+		{"state", "url_bytes", nil}, {"state", "title_ms", 0}, {"relay", "header_bytes", 1},
+		{"relay", "wiring_v", 0}, {"relay", "retry_base_ms", nil}, {"relay", "retry_ceiling_ms", 50},
+		{"relay", "retry_jitter", 1}, {"relay", "retry_jitter", -0.1}, {"relay", "frame_give_up_ms", 0},
+		{"relay", "post_give_up_ms", nil}, {"relay", "poll_give_up_ms", 0}, {"relay", "post_gap_ms", 0},
+		{"relay", "term_ms", nil}, {"relay", "parent_ms", 0}, {"relay", "log_bytes", 0}, {"relay", "body_bytes", nil},
+		{"relay", "checkin_bytes", 0}, {"relay", "outcome_bytes", 0}, {"relay", "outcome_give_up_ms", nil},
+		{"control", "", nil}, {"control", "arm_limit_ms", 0}, {"control", "ttl_max_ms", nil},
+		{"control", "ttl_max_ms", "30000"}, {"control", "words_bytes", 0}, {"control", "untold", 0},
+		{"control", "untold", 65}, {"control", "untold", "4"}, {"control", "untold", nil},
+		{"control", "report_bytes", 0}, {"control", "report_origins", nil}, {"control", "report_origins", 1001},
+		{"control", "origin_bytes", 0}, {"control", "report_tabs", "16"},
+		{"control", "dialogs", 0}, {"control", "dialogs", 1001}, {"control", "dialogs", nil},
+		{"control", "dialog_chars", -1}, {"control", "dialog_chars", "1000"}, {"control", "default_chars", nil},
+		{"control", "default_chars", 1.5},
+		{"words", "", nil}, {"words", "closing", nil}, {"words", "closing", ""}, {"words", "closing", 4},
+		{"words", "closing", strings.Repeat("x", browser.MaxHoldWordsBytes+1)}, {"words", "tabs", nil},
+		{"words", "opened", ""}, {"words", "closed", 4}, {"words", "more", "And more tabs."},
+		{"words", "more", "%d and %d more tabs."},
+	}
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		box := boxhelpertest.Start(t, env, boxhelpertest.Options{})
+		probe := box.Probe(t)
+		type answer struct {
+			OK      bool   `json:"ok"`
+			Refused string `json:"refused"`
+		}
+		var read answer
+		probe.Do(map[string]any{"op": "config_read"}, &read)
+		if !read.OK {
+			t.Fatalf("the engine's own config.json was refused: %s", read.Refused)
+		}
+		engine := box.Config(t)
+		for _, c := range cases {
+			box.SetConfig(t, engine)
+			config := box.Config(t)
+			named := c.block
+			if c.key == "" {
+				delete(config, c.block)
+			} else {
+				named += "." + c.key
+				block := config[c.block].(map[string]any)
+				if c.value == nil {
+					delete(block, c.key)
+				} else {
+					block[c.key] = c.value
+				}
+			}
+			box.SetConfig(t, config)
+			read := answer{}
+			probe.Do(map[string]any{"op": "config_read"}, &read)
+			if read.OK || !strings.Contains(read.Refused, " has "+named+" ") {
+				t.Errorf("config.json with %s %v was answered %+v, want it refused naming %s", named, c.value, read, named)
+			}
+		}
+		box.SetConfig(t, engine)
+	})
 }

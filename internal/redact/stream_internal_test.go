@@ -219,15 +219,18 @@ func staged(text string) string {
 // ([ruleStage.carryToken]), and texts here part.
 func TestALongTextIsRedactedByItsStagesAsWhole(t *testing.T) {
 	t.Parallel()
+	// Each text is its own subtest, run beside the others.
 	check := func(name, text string) {
-		t.Helper()
-		want := Secrets(text)
-		if got := staged(text); got != want {
-			t.Fatalf("%s, %d bytes: the stages wrote another redaction than the passes over it whole %s", name, len(text), parted(got, want))
-		}
-		if got := streamed(text, nil); got != want {
-			t.Fatalf("%s, %d bytes: a stream wrote another redaction than the passes over it whole %s", name, len(text), parted(got, want))
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			want := Secrets(text)
+			if got := staged(text); got != want {
+				t.Fatalf("%s, %d bytes: the stages wrote another redaction than the passes over it whole %s", name, len(text), parted(got, want))
+			}
+			if got := streamed(text, nil); got != want {
+				t.Fatalf("%s, %d bytes: a stream wrote another redaction than the passes over it whole %s", name, len(text), parted(got, want))
+			}
+		})
 	}
 	r := rand.New(rand.NewPCG(1170, 1))
 	for i := range 6 {

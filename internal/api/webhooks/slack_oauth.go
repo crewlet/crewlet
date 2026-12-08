@@ -164,7 +164,7 @@ func (r *Receiver) slackOAuthLanding(w http.ResponseWriter, req *http.Request) {
 			view.Error = slackCancelled
 		}
 		view.Manual = view.Handle == ""
-		log.Warn("slack_oauth_refused", "error", refused)
+		log.WarnContext(req.Context(), "slack_oauth_refused", "error", refused)
 		view.Code, view.Handle = "", ""
 		view.Heading, status = "failed", http.StatusBadRequest
 	case slack.IsInstallState(view.Handle):
@@ -177,13 +177,13 @@ func (r *Receiver) slackOAuthLanding(w http.ResponseWriter, req *http.Request) {
 			"Agents tab, under Company › Integrations"
 	case slackCode(view.Code) == "":
 		if view.Code != "" {
-			log.Warn("slack_oauth_code_malformed", "length", len(view.Code))
+			log.WarnContext(req.Context(), "slack_oauth_code_malformed", "length", len(view.Code))
 		}
 		view.Code = ""
 		status = http.StatusBadRequest
 	default:
 		view.Heading = "approved"
-		log.Info("slack_oauth_manual_install")
+		log.InfoContext(req.Context(), "slack_oauth_manual_install")
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// NOT CACHED: a code that installs an app should not outlive the page
@@ -196,7 +196,7 @@ func (r *Receiver) slackOAuthLanding(w http.ResponseWriter, req *http.Request) {
 	// package's tests render, so the only way this errors is a broken
 	// connection, and there is no second status to write by then.
 	if err := page.Execute(w, view); err != nil {
-		log.Warn("slack_oauth_page_failed", "error", err)
+		log.WarnContext(req.Context(), "slack_oauth_page_failed", "error", err)
 	}
 }
 

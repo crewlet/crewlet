@@ -3,8 +3,8 @@
  *
  * EVERY REQUEST GOES THROUGH `rest.ts`, the stream included (`rest.stream`):
  * the session cookie and nothing else, no browser cache in front of a guarded
- * answer, a refusal read as the engine's JSON, a `401` sending the reader to
- * sign in and a `403 step_up_required` confirmed and replayed. Nothing here
+ * answer, a refusal read as the engine's JSON, the engine's `401` sending the
+ * reader to sign in and a `403 step_up_required` confirmed and replayed. Nothing here
  * holds a credential, and the assistant's own grants never reach the browser:
  * the engine derives them per request from this session (ADR-0050).
  *
@@ -34,13 +34,23 @@
  *    when one is merely answered: a connection answered and closed with
  *    nothing new is the same outage, and redialling it at the first step of
  *    the backoff every time is a loop on the engine;
+ *  - a `503` the engine wrote is dialled again when its `Retry-After` says,
+ *    read by `retryAfterMs` (`retry.ts`): bounded, and a hint of zero, the
+ *    engine saying waiting will not change the answer, stops the stream with
+ *    its refusal. A `503` without the engine's mark is a proxy's, whose
+ *    header is not the engine's word, and keeps the backoff, as a `408`
+ *    does; a `429` waits the `Retry-After` it names, bounded at
+ *    `RETRY_AFTER_MAX_MS`;
  *  - a frame of another protocol version stops the stream for good with
  *    `protocol_mismatch`, which the drawer answers by asking for a reload,
- *    and a refusal (a 4xx) stops it with the refusal;
+ *    and any other 4xx, a gateway's as the engine's, stops it with that
+ *    refusal: no wait repairs a route, an auth wall or a refusal something
+ *    in front of the engine wrote;
  *  - the stream ends when the engine closes it after the turn's `done`, or
  *    answers `204 No Content`: the segment has ended and the caller already
  *    holds all of it (a turn parked on an approval, resumed at its last
- *    frame), so nothing will follow until a decision opens the next one.
+ *    frame), so nothing will follow until a decision opens the next one. The
+ *    caller is told so (`ended`), as it is never told of its own close.
  *
  * The frames' order and their duplicates are the reducer's to judge
  * (`app/assistant/chunk/turn.ts` drops a frame at or below the seq it has).
@@ -50,6 +60,7 @@
 // where the alias does not exist.
 import { ASSISTANT_PROTOCOL_VERSION } from "../contract/assistant.ts";
 import { isAbort, pathSegment, rest, RestError } from "./rest.ts";
+import { retryAfterMs, throttledWaitMs } from "./retry.ts";
 import {
   ASSISTANT_STALL_MS,
   assistantEventId,
@@ -141,10 +152,7 @@ export function isAssistantPath(path: string): boolean {
  */
 export async function exportFile(path: string, signal?: AbortSignal): Promise<Blob> {
   if (!isAssistantPath(path)) {
-    throw new RestError(0, {
-      error: "invalid_body",
-      detail: "the export path is not Ask Crewlet's",
-    });
+    throw new RestError(0, { detail: "the export path is not Ask Crewlet's" });
   }
   return rest.blob(`/assistant/${path.slice(ASSISTANT_PREFIX.length)}`, signal);
 }
@@ -164,7 +172,7 @@ export async function conversationFile(
   signal?: AbortSignal,
 ): Promise<Blob> {
   if (!UUID.test(ref.conversation_id) || !UUID.test(ref.file_id)) {
-    throw new RestError(0, { error: "invalid_body", detail: "the file reference is not one" });
+    throw new RestError(0, { detail: "the file reference is not one" });
   }
   return rest.blob(
     `/assistant/conversations/${pathSegment(ref.conversation_id)}/files/${pathSegment(ref.file_id)}`,
@@ -188,6 +196,12 @@ export interface TurnStreamHandlers {
   state: (state: StreamState, reconnectingSince: number | null) => void;
   /** The stream stopped for good, for a reason no reconnect can change. */
   stop: (reason: StreamStop) => void;
+  /**
+   * The engine ended the stream: it answered `204` (nothing follows the frame
+   * named) or the segment's `done` was read. Never on [TurnStream.close] or a
+   * stop.
+   */
+  ended?: () => void;
 }
 
 export interface TurnStreamOptions {
@@ -228,8 +242,8 @@ export function openTurnStream(
   let stopped = false;
   let outageSince: number | null = null;
   let wait = backoffMs;
-  // THE WAIT THE ENGINE NAMED for the next dial (a `429 assistant_busy`'s or
-  // a `503`'s Retry-After), in ms; 0 where it named none.
+  // THE WAIT THE ENGINE NAMED for the next dial (a `429 assistant_busy`'s
+  // Retry-After, or its own `503`'s hint), in ms; 0 where it named none.
   let told = 0;
 
   const setState = (state: StreamState) => {
@@ -326,9 +340,17 @@ export function openTurnStream(
       }
       // A BUSY ENGINE SAYS WHEN TO COME BACK: the next dial waits for its
       // Retry-After rather than for the backoff, which would ask again
-      // into the same refusal.
-      if (err instanceof RestError && err.retryAfterSeconds !== null) {
-        told = err.retryAfterSeconds * 1000;
+      // into the same refusal. Its own 503 says it through `retryHint`, and a
+      // zero there is no wait at all: the answer, which stops the stream.
+      if (err instanceof RestError && err.retryHint !== null) {
+        const hinted = retryAfterMs(err.retryHint);
+        if (hinted === null) {
+          stop({ code: "refused", error: err });
+          return true;
+        }
+        told = hinted;
+      } else if (err instanceof RestError && err.status === 429) {
+        told = throttledWaitMs(err.retryAfterSeconds) ?? 0;
       }
       return false;
     } finally {
@@ -351,10 +373,13 @@ export function openTurnStream(
         stop({ code: "malformed", detail: String(err) });
         return;
       }
+      if (done && !outer.signal.aborted && !stopped) handlers.ended?.();
       if (done || outer.signal.aborted || stopped) break;
       outageSince ??= now();
       setState("reconnecting");
-      await sleep(Math.max(wait, told));
+      // THE ENGINE'S WAIT WHERE IT NAMED ONE, in place of the backoff, which
+      // a run of drops had grown past it; a 429's zero or none, the backoff.
+      await sleep(told > 0 ? told : wait);
       told = 0;
       wait = Math.min(maxBackoffMs, wait * 2);
       if (outer.signal.aborted) break;

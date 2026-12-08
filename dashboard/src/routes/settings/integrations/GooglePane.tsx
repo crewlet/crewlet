@@ -49,6 +49,7 @@ import {
 import { googlePlace, needsSignIn, type GooglePlace, type GoogleProductRow } from "./google.ts";
 import type { Model } from "./model.ts";
 import { IssueRow, SettingsSummary } from "./parts.tsx";
+import { engineWords, refusalText } from "~/lib/refusal.ts";
 
 const PATH = ["company", "integrations", GOOGLE];
 
@@ -100,7 +101,8 @@ export async function switchProduct(model: Model, kind: string, on: boolean): Pr
     model.watch();
     return "";
   } catch (err) {
-    return err instanceof RestError ? err.detail || err.message : String(err);
+    // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
+    return err instanceof RestError && !err.unanswered ? engineWords(err) : refusalText(err);
   }
 }
 

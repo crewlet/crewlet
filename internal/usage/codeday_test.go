@@ -67,8 +67,8 @@ func TestASeatsCodeDayIsStampedByWhatItCounts(t *testing.T) {
 		t.Errorf("a seat's day counting a wake that joined a running turn is stamped %d (%v), want 9: a "+
 			"build before it has no such disposition and would refuse the record", v, err)
 	}
-	if usage.RecordVersion != 9 {
-		t.Errorf("this build reads version %d, want 9", usage.RecordVersion)
+	if usage.RecordVersion != 10 {
+		t.Errorf("this build reads version %d, want 10", usage.RecordVersion)
 	}
 
 	person := usage.Record{RecordEnvelope: usage.RecordEnvelope{Writer: "node-a",

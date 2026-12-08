@@ -85,7 +85,7 @@ import {
   refusalWords,
   type AccessDraft,
   type PlacedRefusal,
-} from "./api.ts";
+} from "~/lib/seatAccess/api.ts";
 import {
   changeSummary,
   grantWords,

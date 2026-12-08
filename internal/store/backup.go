@@ -275,6 +275,14 @@ func (d *DB) Backup(ctx context.Context, dest string) (BackupInfo, error) {
 	}, nil
 }
 
+// VerifyCopy runs a backup's own check on a copy about to be restored: it
+// opens, passes the integrity check, and records exactly the schema want names.
+// The copy's sidecars are left for [AdoptFile], which removes them.
+func VerifyCopy(ctx context.Context, path string, want []string) error {
+	_, err := verifyBackup(ctx, path, want)
+	return err
+}
+
 // verifyBackup opens the copy, integrity-checks it, and reports the schema it
 // carries.
 //

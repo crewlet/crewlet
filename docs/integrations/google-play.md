@@ -27,6 +27,7 @@ The permissions Play Console gives, each on chosen apps or on all of them: **Adm
 1. Connect [Google Cloud](google-cloud.md) first; no project needs preparing, and the form says whether it is connected. Turn Google Play on: Crewlet turns on the Google Play Android Developer and Developer Reporting APIs in the identity project and makes the company reader itself, with no block to run ([Google's growth products sign in through this identity](google-cloud.md#googles-growth-products-sign-in-through-this-identity)).
 2. Invite the company reader's email, shown on the form, in Play Console, Users and permissions, with **View app information** for all apps (and View financial data for the financial reports). Name each developer account's monthly reports bucket: Download reports, Copy Cloud Storage URI, without `gs://`. Crewlet reads the company's figures and the monthly reports as this identity.
 3. Turn agents on from the Agents tab, each with its apps, and give each its identity ([below](#give-an-agent-its-own-identity)).
+4. Optionally, paste each app's Play Console address under **An app's Play Console address**: its package name, a space, then the address of its dashboard in Play Console. Crewlet keeps the two numbers in it (`console_apps`), the developer account's and the app's, which Play's API never returns, so Ask Crewlet can link the app's own console pages, such as its internal testing track. The developer account must be one `developer_accounts` names.
 
 Building and uploading releases stays with [Expo](expo.md) or your pipeline: Crewlet promotes, rolls out and halts the version codes they upload. It can upload a store image, an APK, a bundle or a mapping file itself, from an artifact, as an approved act.
 
@@ -83,6 +84,8 @@ integrations:
     apps: ["com.example.app"]                    # optional: the apps agents may be given; absent is every one an identity sees
     developer_accounts: ["1234567890123456789"]   # optional: accounts whose users and permissions may be asked about
     reports_buckets: ["pubsite_prod_rev_0123456789"]  # optional: each account's monthly reports bucket
+    console_apps:                                # optional: each app's Play Console developer and app IDs
+      com.example.app: "1234567890123456789/4975123456789012345"
     oauth:                                       # optional: the client a Play Console admin signs in as, for Add it for me
       client_id: "123456789012-abc.apps.googleusercontent.com"
       client_secret: ${GOOGLE_OAUTH_CLIENT_SECRET}

@@ -16,6 +16,8 @@ import { join } from "node:path";
 import { Profiler, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { armFile, identitySlot, resetHandoffForTest, waitingFile } from "~/lib/desktop/handoff.ts";
+import { installDesktop, removeDesktop, routeFile } from "~/test/desktopApp.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import { PencilGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
@@ -69,7 +71,9 @@ import {
   googleAnalyticsAnswer,
   googleAnalyticsIdentityAnswer,
 } from "./fixtures.ts";
-import { laneWords, OPERATOR_MANAGED } from "./words.ts";
+import { laneWords } from "./words.ts";
+import { OPERATOR_MANAGED } from "~/lib/seatAccess/api.ts";
+import { agentArrivalOf, type AgentArrival } from "../address.ts";
 
 const identityFails = { on: false };
 const calls = vi.hoisted(() => ({
@@ -93,8 +97,8 @@ const calls = vi.hoisted(() => ({
   reviews: null as unknown[] | null,
 }));
 
-vi.mock("./api.ts", async (actual) => {
-  const real = await actual<typeof import("./api.ts")>();
+vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
+  const real = await actual<typeof import("~/lib/seatAccess/api.ts")>();
   return {
     ...real,
     accessApi: {
@@ -103,7 +107,7 @@ vi.mock("./api.ts", async (actual) => {
         calls.plan.push({ kind, seats });
         if (calls.planRefusal) {
           const { RestError } = await import("~/protocol/rest.ts");
-          throw new RestError(400, calls.planRefusal);
+          throw new RestError(400, calls.planRefusal, null, true);
         }
         return {
           kind,
@@ -138,7 +142,7 @@ vi.mock("./api.ts", async (actual) => {
         if (calls.stale) {
           calls.stale = false;
           const { RestError } = await import("~/protocol/rest.ts");
-          throw new RestError(409, { error: "revision_advanced" });
+          throw new RestError(409, { error: "revision_advanced" }, null, true);
         }
         return datadogAnswer();
       }),
@@ -168,7 +172,7 @@ vi.mock("./api.ts", async (actual) => {
         return {
           verdict: {
             outcome: "works",
-            summary: "Key 7KQ4M2ZX9P works in the main team at the App Manager role.",
+            summary: "Key TESTKEY001 works in the main team at the App Manager role.",
             facts: [{ label: "Role", value: "App Manager" }],
           },
           access: { ...appStoreConnectIdentityAnswer("ready"), revision: "rev-8" },
@@ -209,6 +213,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 afterEach(resetPageContextForTest);
+afterEach(resetHandoffForTest);
 
 /** The shapes a glyph draws, compared as drawn: the attributes are every glyph's alike. */
 const shapes = (glyph: ReactElement) => {
@@ -230,6 +235,7 @@ function draw(
     only?: string;
     avatarOf?: (handle: string) => AgentAvatar | null;
     scopeNote?: string;
+    arrive?: AgentArrival | null;
   } = {},
 ) {
   const reload = vi.fn();
@@ -253,6 +259,7 @@ function draw(
           only={over.only}
           avatarOf={over.avatarOf ?? (() => null)}
           scopeNote={over.scopeNote}
+          arrive={over.arrive ?? undefined}
         />
       </LayerHost>
     </Router>
@@ -2083,7 +2090,7 @@ test("a Google Cloud project reads by its name, and none set up links to prepari
   expect(screen.getAllByText(/No projects are set up for Crewlet yet/)).toHaveLength(1);
   for (const link of screen.getAllByRole("link", { name: /Prepare a project/ })) {
     expect(link.getAttribute("href")).toBe(
-      "https://docs.crewlet.ai/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet",
+      "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet",
     );
   }
 });
@@ -2522,10 +2529,10 @@ test("setting up an identity walks the engine's guide and posts the key to the i
   expect(within(sheet).queryByRole("link", { name: /Open Team Keys/ })).toBeNull();
   expect(within(sheet).getAllByText("crewlet-growth").length).toBeGreaterThan(0);
   fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
-  const file = new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_7KQ4M2ZX9P.p8");
+  const file = new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_TESTKEY001.p8");
   const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
   fireEvent.change(input, { target: { files: [file] } });
-  await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
+  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
   await waitFor(() => expect(calls.identity).toHaveLength(1));
   expect(calls.identity[0]).toEqual({
@@ -2535,8 +2542,8 @@ test("setting up an identity walks the engine's guide and posts the key to the i
     body: {
       way: "handed_in",
       value: "-----BEGIN PRIVATE KEY-----",
-      file_name: "AuthKey_7KQ4M2ZX9P.p8",
-      id: "7KQ4M2ZX9P",
+      file_name: "AuthKey_TESTKEY001.p8",
+      id: "TESTKEY001",
     },
   });
   expect(await within(sheet).findByText(/works in the main team/)).toBeTruthy();
@@ -2553,15 +2560,15 @@ test("a vendor number typed beside the key goes with it to the identity route", 
   const sheet = await screen.findByRole("dialog");
   fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
   const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
-  fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_7KQ4M2ZX9P.p8")] } });
-  await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
+  fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_TESTKEY001.p8")] } });
+  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
   const vendor = within(sheet).getByLabelText(/Vendor number/);
   expect(vendor.getAttribute("inputmode")).toBe("numeric");
   fireEvent.change(vendor, { target: { value: " 85012345 " } });
   fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
   await waitFor(() => expect(calls.identity).toHaveLength(1));
   expect(calls.identity[0]).toMatchObject({
-    body: { way: "handed_in", id: "7KQ4M2ZX9P", detail: "85012345" },
+    body: { way: "handed_in", id: "TESTKEY001", detail: "85012345" },
   });
 });
 
@@ -2610,8 +2617,8 @@ test("a check the engine never answered reloads the tab and says why", async () 
     const sheet = await screen.findByRole("dialog");
     fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
     const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
-    fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_7KQ4M2ZX9P.p8")] } });
-    await waitFor(() => expect(within(sheet).getByDisplayValue("7KQ4M2ZX9P")).toBeTruthy());
+    fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_TESTKEY001.p8")] } });
+    await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
     fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
     await waitFor(() => expect(reload).toHaveBeenCalled());
   } finally {
@@ -2865,4 +2872,155 @@ test("an identity whose role is not checked reads Role not checked, never In syn
   details("Digital Marketer", "Google Analytics");
   const box = screen.getByRole("region", { name: "Identity at Google Analytics" });
   expect(box.textContent).toContain("Make sure it holds Editor");
+});
+
+// ONE AGENT ON THE TAB IS ADDRESSABLE: `seat=` opens that agent's row, marks it
+// as the one the reader came for and moves focus to its toggle, and opens no
+// sheet. Mutation: drop the arrival, or focus nothing, and this fails.
+test("an address naming an agent opens its row, marks it and focuses it", async () => {
+  draw(datadogAnswer(), { arrive: agentArrivalOf("sre", null) });
+  const toggle = await screen.findByRole("button", { name: "Hide SRE's Datadog details" });
+  await waitFor(() => expect(document.activeElement).toBe(toggle));
+  expect(toggle.closest('[role="row"]')?.getAttribute("aria-current")).toBe("true");
+  expect(document.querySelector('dl[aria-label="SRE on Datadog"]')).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Show QA's Datadog details" })).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+// `do=` OPENS THE SHEET THE ROW'S OWN CONTROL OPENS, for that agent, on every
+// action a link may carry, with the row open behind it. Mutation: open another
+// action's sheet, or skip the row, and a case fails.
+test.each([
+  [
+    "identity",
+    () => appStoreConnectIdentityAnswer("none"),
+    "growth",
+    "Growth",
+    "App Store Connect",
+  ],
+  ["grant", cloudflareGrantsAnswer, "sre", "SRE", "Cloudflare"],
+  ["permissions", githubAnswer, "qa", "QA", "GitHub"],
+  ["scope", githubAnswer, "qa", "QA", "GitHub"],
+  ["rotate", () => datadogAnswer(), "sre", "SRE", "Datadog"],
+] as const)(
+  "do=%s opens that sheet on the agent's row",
+  async (action, answer, handle, name, product) => {
+    draw(answer(), { arrive: agentArrivalOf(handle, action) });
+    expect(
+      await screen.findByRole("button", { name: `Hide ${name}'s ${product} details` }),
+    ).toBeTruthy();
+    const sheet = {
+      identity: () => screen.findByRole("dialog"),
+      grant: () => screen.findByRole("dialog", { name: `Add a grant for ${name}` }),
+      permissions: () => screen.findByRole("dialog", { name: `${name}'s ${product} permissions` }),
+      scope: () => screen.findByRole("dialog", { name: `${name}'s ${product} repositories` }),
+      rotate: () =>
+        screen.findByRole("alertdialog", { name: `Rotate ${name}'s ${product} credential?` }),
+    }[action];
+    const opened = await sheet();
+    if (action === "identity")
+      expect(within(opened).getAllByText("crewlet-growth").length).toBeGreaterThan(0);
+  },
+);
+
+// AN ACTION THE ROW DOES NOT OFFER NOW OPENS THE ROW ALONE: a held tab, a lane
+// with no grants, an agent that is off, an unknown action and a removal (which
+// no address carries) open no sheet, and a handle no row holds, or one outside
+// the seat grammar, lands on the tab as it is. Mutation: open the sheet
+// whatever the row offers, or read `do=remove`, and a case fails.
+test("an action the row does not offer, a removal and an unknown agent open no sheet", async () => {
+  const offQa = datadogAnswer();
+  offQa.seats[1]!.lanes.datadog!.observed.exists = true;
+  for (const [answer, arrive, opened, over] of [
+    [
+      appStoreConnectIdentityAnswer("none"),
+      agentArrivalOf("growth", "identity"),
+      "Growth's App Store Connect",
+      { held: "Saving elsewhere" },
+    ],
+    [datadogAnswer(), agentArrivalOf("sre", "grant"), "SRE's Datadog", {}],
+    [datadogAnswer(), agentArrivalOf("qa", "rotate"), "QA's Datadog", {}],
+    [datadogAnswer(), agentArrivalOf("sre", "delete"), "SRE's Datadog", {}],
+    [offQa, agentArrivalOf("qa", "remove"), "QA's Datadog", {}],
+  ] as const) {
+    draw(answer, { ...over, arrive });
+    expect(await screen.findByRole("button", { name: `Hide ${opened} details` })).toBeTruthy();
+    await afterMicrotasks();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    cleanup();
+  }
+  expect(agentArrivalOf("qa", "remove")).toEqual({ seat: "qa", action: null });
+  expect(agentArrivalOf("SRE!", "identity")).toBeNull();
+  expect(agentArrivalOf("site_reliability", "identity")).toBeNull();
+  expect(agentArrivalOf("a".repeat(65), null)).toBeNull();
+  draw(datadogAnswer(), { arrive: agentArrivalOf("nobody", "rotate") });
+  await afterMicrotasks();
+  expect(screen.queryByRole("button", { name: /^Hide / })).toBeNull();
+  expect(document.querySelector('[aria-current="true"]')).toBeNull();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+// A KEY A PLAN STEP DOWNLOADED IS HANDED TO THE AGENT'S SHEET ITS STEP OPENED,
+// and the app hears it was saved only once the sheet checks and saves that
+// same file; the row's own Set up never takes it. Mutation: hand the file to
+// any open of the sheet, or tell the app on any passing check, and this fails.
+test("a key a plan step offered is handed to the sheet its step opened, and only its own save tells the app", async () => {
+  const app = installDesktop(["file.taken", "file.get"]);
+  routeFile(
+    { kind: "app_store_connect", field: identitySlot("growth", "app_store_connect") },
+    "-----BEGIN PRIVATE KEY-----",
+  );
+  armFile("app_store_connect", identitySlot("growth", "app_store_connect"), "p1", "hand-in");
+  draw(appStoreConnectIdentityAnswer("none"));
+  details("Growth", "App Store Connect");
+  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
+  const own = await screen.findByRole("dialog");
+  expect(within(own).queryByText(/Handed over by your browser/)).toBeNull();
+  cleanup();
+
+  draw(appStoreConnectIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
+  const sheet = await screen.findByRole("dialog");
+  expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
+  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
+  expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
+  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
+  await waitFor(() => expect(calls.identity).toHaveLength(1));
+  await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
+  removeDesktop();
+});
+
+// A FILE THE PERSON CHOSE OVER THE HANDED ONE is theirs: the sheet saves it,
+// the app keeps its own copy of the handed file, and the handed file is let
+// go. Mutation: tell the app on any passing check, and this fails.
+test("a sheet saved with another file than the one handed keeps the app's copy", async () => {
+  const app = installDesktop(["file.taken", "file.get"]);
+  routeFile(
+    { kind: "app_store_connect", field: identitySlot("growth", "app_store_connect") },
+    "-----BEGIN PRIVATE KEY-----",
+  );
+  armFile("app_store_connect", identitySlot("growth", "app_store_connect"), "p1", "hand-in");
+  draw(appStoreConnectIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
+  const sheet = await screen.findByRole("dialog");
+  expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
+  const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
+  fireEvent.change(input, {
+    target: { files: [new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_TESTKEY001.p8")] },
+  });
+  await waitFor(() => expect(within(sheet).queryByText(/Handed over by your browser/)).toBeNull());
+  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
+  await waitFor(() => expect(calls.identity).toHaveLength(1));
+  await waitFor(() =>
+    expect(
+      waitingFile(
+        "app_store_connect",
+        identitySlot("growth", "app_store_connect"),
+        "p1",
+        "hand-in",
+      ),
+    ).toBeNull(),
+  );
+  expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
+  removeDesktop();
 });

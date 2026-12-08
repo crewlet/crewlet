@@ -1580,8 +1580,10 @@ checked merged onto its branch. A data node of an older build refuses
 
 ### Check boxes
 
-A check runs in a **box** of its own, a container on a Gitlet node, with no
-harness in it ([Code Sandbox → Check boxes](code-sandbox.md#check-boxes)). It reaches Gitlet as a [coding
+A check runs in a **box** of its own, made by the Gitlet node that claimed it (a
+container on that node, or a pod in the `kubernetes` cell,
+[ADR-0195](../../adr/0195-gitlet-checks-run-in-kubernetes-boxes-too.md)), with no harness in it
+([Code Sandbox → Check boxes](code-sandbox.md#check-boxes)). It reaches Gitlet as a [coding
 box](#coding-boxes) does, at `/box/git/<name>.git` on a node whose roles name
 `gitlet` (on the public listener where one is set), with a credential of its
 own: git's Basic user name `check` and, as the password, a token naming **one
@@ -1699,13 +1701,14 @@ Gitlet node in the repository's rendezvous order, its [home](#the-home-gitlet-no
 first. The node at rank *r* claims an attempt only once it has waited *r* × 2
 seconds since it was queued. So the home claims first, where the repository's
 warm copy is, and the runner-up two seconds later only if the home did not (its
-container cells full, or none), and so on down the order. Every node computes
+check slots full, or none), and so on down the order. Every node computes
 the same order from the same set of Gitlet nodes; there is no lease and no
 coordinator. A node walks the queue when a check record lands on the code log,
 at most once a second, and every fifteen seconds regardless.
 
 **A node reads only what it can claim.** A node reads the queue only with a
-container slot free: a node with full slots reads none of the backlog. The
+check slot free and no check held for room in its cell (below): a node with
+full slots reads none of the backlog. The
 attempts are taken oldest queued first.
 
 **The claim comes before the box.** A runner claims an attempt (a
@@ -1716,12 +1719,17 @@ before it appends, and a runner whose claim the row does not keep makes
 nothing. A lost race costs a record, never a box. With its box made, the holder
 names the box on the attempt.
 
-**Container cells are bounded by the node's cores.** A `container` check is a
-container on the Gitlet node's own machine, so a node runs at most
-`gitlet.max_checks` of them at once: unset, a quarter of its cores and at least
-one; `0`, none ([Deployment](../guides/deployment.md#running-checks-on-gitlet-nodes)).
-A node with no free container cell claims no container check, and the next node
-of the attempt's order claims it two seconds later.
+**Check slots are bounded by the node's cores.** A check's box is a container
+on the Gitlet node's own machine, or a pod the node makes and drives in the
+`kubernetes` cell, so a node runs at most `gitlet.max_checks` of them at once:
+unset, a quarter of its cores and at least one; `0`, none
+([Deployment](../guides/deployment.md#running-checks-on-gitlet-nodes)). A node
+with no free slot claims no check, and the next node of the attempt's order
+claims it two seconds later. In the `kubernetes` cell the namespace's quota
+bounds them too: a node asks the cell for room before each claim and claims
+nothing while it has none, so the checks wait queued and spend no attempt, and
+it makes one check box at a time there
+([Check boxes](code-sandbox.md#check-boxes)).
 
 **The run.** The box is a [check box](code-sandbox.md#check-boxes): no harness,
 no model's sign-in, none of `providers.sandbox.setup`; only the company's check
@@ -1736,9 +1744,9 @@ runner asks whether it still runs and reads the attempt's row:
 | The command exits 0 | `passed`, its summary and its report's test counts |
 | The command exits non-zero | `failed`, with the failures its reports name, the last 16 KiB of its output, how many lines that output has, its kept log and its report's test counts |
 | The command runs past its timeout (the file's `timeout_seconds`, held to `code.checks.max_timeout_seconds`, from the command's start) | `failed` `timed_out`, with its tail, how many lines its output had then, and its log, its box closed: the timeout is the check's own, so running past it measured the commit |
-| The box could not be made, or stopped answering for four polls in a row | `errored` `box_failed` |
+| The box could not be made, its cell had no room for it within five minutes of the claim, or it stopped answering for four polls in a row | `errored` `box_failed` |
 | A setup step failed (the git floor, the checkout) or a named secret resolved to nothing | `errored` `setup_failed` |
-| The file names a secret the company does not declare, or the company runs no check (it sets no `providers.sandbox.local.image`, which every check's container is made from) | `errored` `defs_invalid`, with no box |
+| The file names a secret the company does not declare, or the company runs no check (it sets neither `providers.sandbox.local.image` nor `providers.sandbox.kubernetes`, which every check's box is made from) | `errored` `defs_invalid`, with no box |
 | The row ended meanwhile: its head moved on, a person stopped it, the home swept it | nothing more: its box is closed |
 
 The box is closed on every path. **A check spends no tokens**: no model runs in
@@ -1753,8 +1761,8 @@ that left the fleet), or whose claim is older than its check's timeout plus the
 ten minutes of setup and two minutes more (the minute to read a run's reports
 and keep its log, the half minute to record the ending; this covers a node that
 restarted mid-run and is in the order again holding nothing), is ended
-`errored` `runner_lost`. The sweep kills nothing: the box is on the runner's own
-node, which no other node reaches, and that node reclaims it (below). The home
+`errored` `runner_lost`. The sweep kills nothing: the box is the runner node's
+own, which no other node's catalogue records, and that node reclaims it (below). The home
 queues such an attempt again, so **a dead runner's check runs at most three
 attempts**. A runner that was only slow and ends its attempt after
 the sweep replaces `runner_lost` with its measurement. A runner that **stops**
@@ -1765,8 +1773,8 @@ queued again at once.
 attempt. A box its runner never closed (the engine crashed or was killed), whose
 container the runtime would not remove when its run ended, or that a failed
 create left without handing it over (the attempt ended `errored` `box_failed`)
-is a container still on its node, holding its disk and memory, and no timer on
-it ends it. So each node's runner, at its start and at every walk, kills each
+is a container still on its node, holding its disk and memory, with no timer on
+it, or a pod holding its namespace's room until its lease or deadline lapses. So each node's runner, at its start and at every walk, kills each
 check box on its node whose attempt it is not running itself and whose row has
 ended, runs in another box or is gone, and logs it once as
 `code_check_box_reclaimed`. A kill the runtime refuses keeps the box and its
@@ -1780,7 +1788,11 @@ seconds.
 its commit from Gitlet at that address, and reads it without a clone at its
 `/box/gitlet` sibling, so the address is the public listener with `/box/git`
 on the end; a loopback one reaches the container under its runtime's name for
-the engine host ([Local sandboxes](code-sandbox.md#local-sandboxes)). Such a
+the engine host ([Local sandboxes](code-sandbox.md#local-sandboxes)). A pod
+dials it as written, so where checks run in the `kubernetes` cell it names an
+address the pods route to: a node whose address names its loopback, or whose
+catalogue lacks the checks' cell, claims no check and says so once, as
+`code_checks_cell_unconfigured`. Such a
 node says so once, as `code_checks_not_run`, and leaves the fleet's checks to
 its other Gitlet nodes; a fleet where none runs them raises
 `code_checks_backlog`.
@@ -1788,8 +1800,8 @@ its other Gitlet nodes; a fleet where none runs them raises
 ### What a check costs
 
 A check spends no tokens, so what it costs is **its box's time**: a container on
-a Gitlet node's own machine, holding one of that node's `gitlet.max_checks`
-slots until it ends or its timeout (the file's `timeout_seconds`, held to
+a Gitlet node's own machine or a pod in the `kubernetes` cell, holding one of
+that node's `gitlet.max_checks` slots until it ends or its timeout (the file's `timeout_seconds`, held to
 `code.checks.max_timeout_seconds`) ends it. How many run at once across the
 fleet is the sum of its Gitlet nodes' slots
 ([configuration](../getting-started/configuration.md#code)).
@@ -2106,7 +2118,7 @@ runs: each pool at its worst, half again for the heap's room under the
 engine's [memory limit](../guides/deployment.md#the-engines-memory-limit), over
 that limit's nine tenths: 107 MiB for the
 [transcript reads](code-sandbox.md#reading-a-seats-sessions) its API answers,
-and on a node running seats too 1 884 MiB at the default `node.max_concurrent`
+and on a node running seats too 1 889 MiB at the default `node.max_concurrent`
 (its collections of runs and reads of its boxes for its peers, 8.5 MiB a
 turn, the sessions it takes from boxes, and its seats' reads). A Gitlet node
 always serves ingress (git is served on the API listener, which only an
@@ -2178,17 +2190,17 @@ At the default lanes, with and without seats beside Gitlet (MiB, rounded):
 | Node | Seats | Executor's pools | Answers in flight | Store's page cache | Read lane | Transfers | Kept for the broker, the engine's own heap and the rest of the store | Background budget |
 |---|---|---|---|---|---|---|---|---|
 | 2 GiB, one core | no | 107 | 284 | 128 | 128 | 2 | 613 | 340 |
-| 2 GiB, one core | yes | 1 884 | 284 | 128 | 128 | 1 | 0 | 0 |
+| 2 GiB, one core | yes | 1 889 | 284 | 128 | 128 | 1 | 0 | 0 |
 | 4 GiB, two cores | no | 107 | 284 | 256 | 256 | 6 | 1 397 | 452 |
-| 4 GiB, two cores | yes | 1 884 | 284 | 256 | 256 | 2 | 619 | 348 |
+| 4 GiB, two cores | yes | 1 889 | 284 | 256 | 256 | 2 | 617 | 345 |
 | 8 GiB, four cores | no | 107 | 284 | 512 | 512 | 13 | 2 965 | 900 |
-| 8 GiB, four cores | yes | 1 884 | 284 | 512 | 512 | 9 | 2 187 | 796 |
+| 8 GiB, four cores | yes | 1 889 | 284 | 512 | 512 | 9 | 2 185 | 793 |
 | 16 GiB, eight cores | no | 107 | 284 | 1 024 | 1 024 | 27 | 6 101 | 1 796 |
-| 16 GiB, eight cores | yes | 1 884 | 284 | 1 024 | 1 024 | 23 | 5 323 | 1 692 |
+| 16 GiB, eight cores | yes | 1 889 | 284 | 1 024 | 1 024 | 23 | 5 321 | 1 689 |
 
 Its pools, page cache and read lane alone outgrow 2 GiB, and a node keeps at
-least one transfer, so 2 GiB running seats beside Gitlet keeps 601 MiB more
-than its memory, and its Go memory limit, 1 411 MiB, sits below the 1 952 MiB
+least one transfer, so 2 GiB running seats beside Gitlet keeps 606 MiB more
+than its memory, and its Go memory limit, 1 411 MiB, sits below the 1 956 MiB
 its pools and answers in flight keep: under concurrent load at the bounds its
 pools exceed the node, so expect GC pressure, then the out-of-memory killer.
 Small and development installs run there, so it still boots and serves, and
@@ -2755,7 +2767,7 @@ full bridge log of 200 calls:
   entry before it 12.14 ms (17.13).
 - The sealed secrets are about 0.7 KiB for a launch handed a model key, two MCP
   servers' tokens and its own telemetry and Gitlet tokens (486 bytes of values,
-  a 779-byte part), at most 64 KiB before sealing; only a capture, the next
+  a 779-byte part), at most 80 KiB before sealing; only a capture, the next
   launch's opening and the poll's record of a token it renews read them.
 - With the log on the record, the record was 516 173 bytes, a read 5.8 ms and a
   raise 11.1 ms (7.9 and 26.0), and every listing of runs and flip of one moved
@@ -3310,7 +3322,7 @@ sequenceDiagram
 ```
 
 - **The table.** The asking node lists the repositories the asker may read at the asker's level and assigns each to the first Gitlet node of its order: its home, and for an indexed repository the first of the two nodes keeping its index ([The home Gitlet node](#the-home-gitlet-node)). Every Gitlet node hears the request and answers only for its assigned repositories.
-- **Signed, because each node searches as the asker.** A node judges the asker's grant from its own chart, through the same reads a seat's tools make. So the request is signed under the fleet's keyring in key domains of the search's own, bound to an id and a deadline: a request the fleet did not sign is answered by nobody, and one signed under a key a node does not hold is answered with the sentence naming the keys it holds. A node refuses an id it has taken for as long as that deadline could still admit the request; a node that restarted inside that window has forgotten the ids and answers a replay again, as the asker the request names and with only what that asker may read.
+- **Signed, because each node searches as the asker.** A node judges the asker's grant from its own chart, through the same reads a seat's tools make. So the request is signed under the fleet's keyring in key domains of the search's own, bound to an id and a deadline, beside how long its asker waits, which each node counts from the request's arrival on its own clock to end its reads a second before: a request the fleet did not sign is answered by nobody, and one signed under a key a node does not hold is answered with the sentence naming the keys it holds. A node refuses an id it has taken for as long as that deadline could still admit the request; a node that restarted inside that window has forgotten the ids and answers a replay again, as the asker the request names and with only what that asker may read.
 - **A runner-up, once.** A repository whose node did not answer it (silent, busy, behind, or building its index) is asked once more of the next node of its order (an indexed repository's second index holder) in a second round. A round waits at most nine seconds (a node's two-second wait for its share of git work, the search's own five, a second each way) and ends as soon as every node it asked has answered.
 - **Never the whole share.** All searches a Gitlet node answers read together at most all but one unit of the node's share of git work for seats' reads ([Server-side reads](#server-side-reads)), one where the share is one unit, so a seat's read of a file, a log or a diff always finds a unit. A repository whose read could not start before its answer fell due is unanswered for that node's share, and its runner-up is asked.
 - **One look at the log's head for the whole search.** A node that would answer a repository with no such ref, or refuse it, from a copy that may be behind looks once more at the log's head first, as every read does ([Server-side reads](#server-side-reads)). For a search, that head is the one the asker's listing of its repositories read (linearizable for a seat and a person), carried in the request as a floor each copy is brought to, so a company-wide search naming a branch most repositories lack costs the one barrier its listing took, not one a repository.

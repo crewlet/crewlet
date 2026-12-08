@@ -15,12 +15,13 @@
 // those majors exactly, with the floor's Chromium, the worst pairing the
 // floors admit. A case that drives no browser runs on each Node alone
 // ([EachNode]), and one whose doc says why the floor adds nothing on the
-// newest pair alone ([Newest]). boxhelper's package doc says why the floor is
-// pinned.
+// newest pair alone ([Newest]). CONTRIBUTING.md says why the floor is pinned
+// ("Which node").
 //
 // Test support (the name ends in `test`), so internal/fixedwait reads it as
 // test code: no wait in it decides a claim, every bound in it only ends a
-// wait, and its one poll, on what a supervisor records, is paced as liveness.
+// wait, and its polls, on what a supervisor records and a relay logs, are
+// paced as liveness.
 //
 // # Where each comes from
 //
@@ -123,7 +124,39 @@
 // `docker exec -i`, with the same client; [Box.Shim] hands a case whose
 // subject is the bytes the shim's stdio itself. A case waits on what the box's
 // supervisor records ([Box.AwaitSupervisor]), never on the time, and reads
-// what still runs on a box's profile ([Box.Browsers]).
+// what still runs on a box's profile ([Box.Browsers]). It reaches the live
+// view as a job's relay does, over relay.sock ([Box.DialRelay]): it writes
+// the relay's records and reads the supervisor's, each kept in the order it
+// came and held to the socket's bounds, and acknowledges each frame as it
+// comes where it plays a relay whose posts are answered at once. A case
+// holds a model's call open ([MCP.Begin]), awaiting or cancelling it, and a
+// call awaiting its page runs until the case lets the page answer
+// ([HeldPage]).
+//
+// # The bridge's side
+//
+// A case of the relay plays its run's bridge with [FakeBridge]: the browser
+// routes under one token, every request recorded with the hub it reached,
+// which a post's answer names (a held poll's answer names the hub serving
+// when it is answered), each poll held until the case answers it
+// ([FakeBridge.Watch], [FakeBridge.NewHub]) or the request ends, never on a
+// timer, and a verb refused, held, answered past what a relay reads or cut
+// off as the case says. It is no hub: the engine's suite proves the real
+// one. [Box.Relay] writes the job's wiring 0600 and starts the relay as the
+// job's script does (boxhelper.RelayScript), under a parent sh that waits for
+// it, its pid and its parent's in hand to TERM the one or kill the other;
+// [Box.StandIn] plays the supervisor's side of relay.sock.
+//
+// # A person's hold
+//
+// A case places a person's hold through the fake bridge and lets it go
+// ([FakeBridge.Place], [FakeBridge.Release]), each answering the held poll and
+// every later one at a level above, as a hub states a hold and its end, with
+// any commands queued beside it in the same answer; [FakeBridge.Command]
+// queues commands alone. Each is numbered from 1 a hub and carried by every
+// answer past its poll's after, with the cursor, as a hub's are. A hub of an
+// older build ([FakeBridge.Older]) refuses a poll naming after and answers
+// with no cursor or commands, as a seat moved to such a node meets.
 //
 // # What a dead test binary leaves
 //

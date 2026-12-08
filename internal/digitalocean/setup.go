@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -92,11 +93,12 @@ func Guide() setup.Guide {
 		Summary: "Each agent acts at DigitalOcean with its own personal access token, so you can cut off " +
 			"one agent without touching the others.",
 		Prepare: []setup.Step{
-			{Text: vendortext.Of(vendortext.W("Find your team's name in the team menu of the "),
+			{ID: "find-your-teams-name-in", Text: vendortext.Of(vendortext.W("Find your team's name in the team menu of the "),
 				vendortext.W("DigitalOcean control panel").At(teamURL), vendortext.W(".")), Yields: "team"},
-			{Text: vendortext.Plain("Connect, then turn agents on from the Agents tab.")},
-			{Text: vendortext.Plain("Create each agent's token there when asked. The first token proves the team.")},
+			{ID: "connect-then-turn-agents-on", Text: vendortext.Plain("Connect, then turn agents on from the Agents tab.")},
+			{ID: "create-each-agents-token-there", Text: vendortext.Plain("Create each agent's token there when asked. The first token proves the team.")},
 			{
+				ID: "optional-to-see-more-in",
 				Text: vendortext.Of(vendortext.W("Optional, to see more in Atlas: create one more "),
 					vendortext.W("personal access token").At(NewTokenURL),
 					vendortext.W(" named "+AtlasTokenName+", for the atlas alone, with "), vendortext.UI("Custom Scopes"),
@@ -108,7 +110,7 @@ func Guide() setup.Guide {
 }
 
 // teamURL is the control panel's team page, whose menu shows the team's name.
-const teamURL = "https://cloud.digitalocean.com/account/team"
+const teamURL = outside.DigitalOceanTeamURL
 
 // probeCallTimeout bounds the whole check inside [setup.VerifyBudget]: about
 // thirty requests, six at a time, each answered in well under a second.

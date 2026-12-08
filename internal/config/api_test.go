@@ -426,8 +426,6 @@ func TestEveryRetiredKeyIsRefused(t *testing.T) {
 			"every request now needs a credential"},
 		{"api.auth.disabled", "api:\n  auth:\n    disabled: true\n",
 			"every request now needs a credential"},
-		{"api.auth.oidc", "api:\n  auth:\n    oidc:\n      issuer: https://idp.example.com\n",
-			"password and two-step verification"},
 		{"api.auth.bootstrap", "api:\n  auth:\n    bootstrap: closed\n",
 			"crewlet iam invite"},
 		{"api.auth.totp", "api:\n  auth:\n    totp: optional\n",

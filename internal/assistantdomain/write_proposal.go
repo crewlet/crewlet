@@ -20,9 +20,10 @@ import (
 )
 
 // ProposalMethods are the methods a proposal's request may carry: the HTTP
-// verbs that write, and PAGE for a page action, which is applied by the page
-// and never sent (internal/assistant/proposal).
-var ProposalMethods = []string{"POST", "PUT", "PATCH", "DELETE", "PAGE"}
+// verbs that write, PAGE for a page action, which is applied by the page and
+// never sent, and BROWSER for a call of the person's desktop browser, which
+// the tab holding its scope makes (internal/assistant/proposal).
+var ProposalMethods = []string{"POST", "PUT", "PATCH", "DELETE", "PAGE", "BROWSER"}
 
 // NewProposal is one proposal a running turn made: the exact request it would
 // send, the preview's card and the digest that binds them (ADR-0051). The

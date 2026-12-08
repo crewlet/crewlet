@@ -245,6 +245,7 @@ func readSessionRow(ctx context.Context, tx *sql.Tx, lineage string,
 	out.Epoch = uint64(epoch)
 	out.ProvedAt = doc.ProvedAt
 	out.EnrolmentOnly = doc.EnrolmentOnly
+	out.IssuerSession = doc.IssuerSession
 	return nil
 }
 
@@ -468,14 +469,21 @@ func (r *Reader) PersonByEmailBlind(ctx context.Context, blind string) (Sighting
 	return r.sighting(ctx, sightingByBlind, blind)
 }
 
-// sightingQuery is one of the two sightings: the holders of one value — LIMIT
-// 2, because two rows are the unknown arm ([sightingIn]) — and what that value
+// PersonByIssuer resolves an issuer link's blind ([Blinder.IssuerSubject]) to
+// the person who holds it, on [Reader.PersonByLogin]'s three answers: a
+// subject nobody holds is the zero [Sighting], and signs nobody in (ADR-0185).
+func (r *Reader) PersonByIssuer(ctx context.Context, blind string) (Sighting, error) {
+	return r.sighting(ctx, sightingByIssuer, blind)
+}
+
+// sightingQuery is one of the three sightings: the holders of one value (LIMIT
+// 2, because two rows are the unknown arm, [sightingIn]) and what that value
 // is called in a refusal a person reads.
 type sightingQuery struct {
 	statement, value string
 }
 
-// The two sightings, each a seek of its value's own plain index.
+// The three sightings, each a seek of its value's own plain index.
 var (
 	sightingByLogin = sightingQuery{value: "login", statement: `
 		SELECT id, stage, login, seat_id, document
@@ -483,6 +491,9 @@ var (
 	sightingByBlind = sightingQuery{value: "address", statement: `
 		SELECT id, stage, login, seat_id, document
 		  FROM iam_people WHERE email_blind = ? LIMIT 2`}
+	sightingByIssuer = sightingQuery{value: "issuer account", statement: `
+		SELECT id, stage, login, seat_id, document
+		  FROM iam_people WHERE issuer_blind = ? LIMIT 2`}
 )
 
 // sighting is the one lookup every spelling shares.
@@ -502,8 +513,8 @@ func (r *Reader) sighting(ctx context.Context, by sightingQuery, token string) (
 
 // sightingIn resolves one person row inside a read already open.
 //
-// THE STATEMENT IS ONE OF THIS PACKAGE'S TWO ([sightingByLogin],
-// [sightingByBlind]), each spelled whole, never a caller's: a passed-in column
+// THE STATEMENT IS ONE OF THIS PACKAGE'S THREE ([sightingByLogin],
+// [sightingByBlind], [sightingByIssuer]), each spelled whole, never a caller's: a passed-in column
 // is one parameter from selecting on what a request named.
 //
 // TWO ROWS HOLDING ONE VALUE ARE THE UNKNOWN ARM. The directory decides each
@@ -758,6 +769,9 @@ type InvitationRow struct {
 	// Vouched is [ResetRow.Vouched], for [Reader.InvitationByID]: false on a
 	// listing, which does not ask.
 	Vouched bool
+
+	// FirstPerson is [Invitation.FirstPerson].
+	FirstPerson bool
 }
 
 // Admits reports whether a secret presented with this invitation's id is the
@@ -772,7 +786,7 @@ func (i InvitationRow) Admits(secret string) bool {
 // invitationAdmits is [InvitationRow.Admits]' comparison and [Writer.Redeem]'s:
 // one function, so the route and the record cannot disagree about a secret.
 func invitationAdmits(verifier, secret string) bool {
-	if verifier == "" || secret == "" {
+	if verifier == "" || !InvitationSecretShaped(secret) {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(InvitationVerifier(secret)),
@@ -1017,6 +1031,7 @@ func scanInvitation(scan func(...any) error) (InvitationRow, error) {
 	out.InvitedBy = doc.InvitedBy
 	out.Grants = doc.Grants
 	out.Verifier = doc.Verifier
+	out.FirstPerson = doc.FirstPerson
 	out.CreatedAt = fromMillis(created)
 	out.ExpiresAt = fromMillis(expires)
 	out.RedeemedAt = fromMillis(redeemed)

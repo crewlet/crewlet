@@ -1,0 +1,77 @@
+# Giving an agent's GitHub token Actions (Read) is one change in Crewlet,
+# planned as a change step on set_seat_access and prepared with do_plan_step:
+# exactly the proposal a call of set_seat_access makes (its step is that
+# tool's), previewed from the agent's access as read now, bound to its
+# revision and waiting on the person. The step links the agent's own row of
+# the Agents tab.
+person:
+  apps: [admin]
+question: Give the Release agent a GitHub token that can read Actions.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: release, name: Release agent, kind: agent}
+  - route: GET /agents/{id}
+    body: {handle: release, role: Release agent}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: github
+      revision: "7"
+      syncing: false
+      options:
+        - lane: github
+          live: false
+          permissions:
+            - {key: contents, name: Contents}
+            - {key: actions, name: Actions}
+            - {key: workflows, name: Workflows, write_only: true}
+      seats:
+        - handle: release
+          name: Release agent
+          lanes:
+            github:
+              desired: {enabled: true, permissions: {contents: read}, scope: [acme/web]}
+              observed: {exists: true, enabled: true, permissions: {contents: read}, ceiling: {contents: write, actions: read}}
+              status: in_sync
+              plan: []
+              tool: live
+  - route: PUT /setup/integrations/{kind}/access
+    body:
+      kind: github
+      revision: "7"
+      plans:
+        - handle: release
+          lane: github
+          steps:
+            - {op: level, verb: permissions, text: "Give the agent's tokens Actions (Read)", by: crewlet}
+script:
+  - call: start_plan
+    args:
+      title: Let the Release agent read GitHub Actions
+      steps:
+        - id: grant-actions
+          title: Give the Release agent Actions (Read)
+          kind: change
+          tool: set_seat_access
+          args: {handle: Release agent, integration: github, permissions: {actions: read}}
+        - id: actions-held
+          title: The Release agent holds Actions (Read)
+          kind: check
+          check: {kind: engine_read, route: "GET /setup/integrations/{kind}/access", path: {kind: github},
+                  field: /seats/0/lanes/github/observed/permissions/actions, cond: {op: equals, value: read}}
+  - call: do_plan_step
+    args: {step: grant-actions}
+  - say: >-
+      Give the Release agent Actions (Read) is ready for your approval; its
+      next GitHub token can read Actions once you approve it.
+expect:
+  calls: [start_plan, set_seat_access]
+  never: [propose_api_change]
+  proposals: 1
+  state: waiting_for_approval
+  plan: {kinds: [change, check], changes: [set_seat_access], screens: [integration-agent]}
+  shows:
+    - '"source_revision":"resource:/setup/integrations/github/access@revision=7"'
+    - "Give the agent's tokens Actions (Read)"

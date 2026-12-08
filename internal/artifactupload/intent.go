@@ -161,7 +161,7 @@ func (s *Service) intend(ctx context.Context, c artifactsdomain.Call, id artifac
 		// NOTHING MOVED UNDER THE HOLD: with no record written it goes again,
 		// and an intent that lost to an identical one keeps the hold that one
 		// answers for, and answers it.
-		s.release(ctx, r.ID)
+		s.release(ctx, r.ID, 0)
 		giveBack()
 		if err != nil {
 			return artifacts.UploadIntent{}, err

@@ -63,16 +63,31 @@
 //   {"op":"launch_failure","message":M,"name":N,"sandbox":S,"uid":U,"files":F}
 //                                          the reason and cause of a launch
 //                                          that failed with that error
-//   {"op":"supervise","launch":L,"reject_first":R,"fail":X,"umask":U}
+//   {"op":"supervise","launch":L,"reject_first":R,"fail":X,"umask":U,"live":A,"at_once":O}
 //                                          the supervisor of launch.json L in
 //                                          this process, on the probe's own
 //                                          clock, its profile's lock read
 //                                          through X's file system, once it is
-//                                          ready or failed; with R an
-//                                          unhandled rejection is raised just
-//                                          before it starts, and with U the
-//                                          probe's umask is U as it starts, as
-//                                          a looser starter's would be
+//                                          ready or failed, or with O at once;
+//                                          with R an unhandled rejection is
+//                                          raised just before it starts, with
+//                                          U the probe's umask is U as it
+//                                          starts, as a looser starter's would
+//                                          be, and A names its attachments, in
+//                                          order: "record", a stand-in
+//                                          recording each call it is told;
+//                                          "fail", one whose attach throws;
+//                                          "fail_hooks", one whose every hook
+//                                          throws or rejects; "gate_throws",
+//                                          one whose gate and onFlight throw;
+//                                          "stop", one that
+//                                          stops the supervisor as it
+//                                          attaches, its close recorded;
+//                                          "hold", one whose attach waits for
+//                                          the release op; "live", the live
+//                                          view (live.mjs)
+//   {"op":"attached","until":U}            answer once "record" has recorded
+//                                          a call whose fields hold U's values
 //   {"op":"advance","ms":N}                move the clock N ms, every timer due
 //                                          run
 //   {"op":"kill_chromium","until":S}       kill the supervised Chromium's group,
@@ -88,10 +103,13 @@
 //                                          answer once it is closing its
 //                                          browser, the grace on the clock
 //   {"op":"stopped"}                       answer once it has
+//   {"op":"cut","job":J,"text":T}          the supervisor cuts off the calls
+//                                          in flight on J's model connection
+//                                          with T
 //   {"op":"events"}                        the supervisor's state and events
 //   {"op":"reject"}                        raise a rejection nobody handles
 //   {"op":"fence","boundary":B,"text":T}   T fenced as a page's words under B
-//   {"op":"edit","from":F,"message":M,"boundary":B}
+//   {"op":"edit","from":F,"message":M,"boundary":B,"gate":G}
 //                                          what one model connection's edits
 //                                          make of M from F ("model" or
 //                                          "server"): the lines toward the
@@ -99,11 +117,257 @@
 //                                          server, a refusal, and its table
 //                                          of tools/call in flight after it;
 //                                          the connection is the probe's one,
-//                                          drawn at its first edit with B
+//                                          drawn at its first edit with B,
+//                                          what attaches answering a call G,
+//                                          or nothing with G unset; and each
+//                                          count of the calls in flight it
+//                                          told what attaches, in order
+//   {"op":"edit_cut","text":T}             that connection's calls in flight
+//                                          cut off with T, answered as edit
 //   {"op":"edit_closed"}                   that connection closed: its table
+//   {"op":"sdk_cut","tree":T,"text":W}     a model connection's edits before
+//                                          a server of the MCP SDK installed
+//                                          tree T's server is built on, each
+//                                          of whose calls runs until the probe
+//                                          lets it go: a call cut off with W
+//                                          while it runs, then let go, and a
+//                                          call after it: each line toward the
+//                                          model, and the edits' events
 //   {"op":"tools","launch":L}              the tools the pinned server lists
 //                                          under launch.json L's config, no
 //                                          edit between
+// The live view's (internal/browser/boxhelper/live), on the box's config:
+//   {"op":"config_read"}                   readConfig's answer for the box's
+//                                          config.json: ok, or its refusal
+//   {"op":"cdp"}                           the table: every command with its
+//                                          parameters, and every event
+//   {"op":"cdp_send","method":M,"params":P}
+//                                          what send does with M and P on a
+//                                          session the probe plays: sent, or
+//                                          its refusal
+//   {"op":"jpeg_size","jpeg_b64":J}        the width and height jpeg.mjs reads
+//                                          of J, or none
+//   {"op":"tabs_listed","answer":A}        what a browser_tabs answer A lists
+//   {"op":"state_make","boot":B,"running":R,"tabs":T,"fields":F,"times":N}
+//                                          the document made of T and the
+//                                          control's fields F (none by
+//                                          default) N times over (default 1),
+//                                          under the box's state and control
+//                                          bounds, the last, and its bytes as
+//                                          the relay posts it
+//   {"op":"state_reads","length":L}        the document made of one tab and a
+//                                          prompt on it under the box's
+//                                          bounds, the prompt's message and
+//                                          default each L code points that
+//                                          count each one read through their
+//                                          iterator and all L for any other
+//                                          read of their text: the prompt as
+//                                          listed, and how many of each were
+//                                          read
+//   {"op":"tabs_overflow","next":N,"live":L}
+//                                          a registry whose next number is N
+//                                          numbers L pages, then one more: each
+//                                          id, and the boot before and after
+//   {"op":"screen","fps":F,"shot_b64":S,"viewport":V}
+//                                          a screen on the probe's clock over
+//                                          page t1, on a session the probe
+//                                          plays, in view and watched at F,
+//                                          its viewport V ({width, height},
+//                                          1280 by 800 by default) at page
+//                                          scale 1, each capture answered with
+//                                          S, and each start of its screencast
+//                                          followed by a frame of what the last
+//                                          capture showed, as Chromium's every
+//                                          start is
+//   {"op":"show","id":I}                   the page in view moves to page I,
+//                                          opened at its first show as t1 was,
+//                                          on a session of its own
+//   {"op":"cdp_shots","shots_b64":L,"cast_b64":C}
+//                                          the page in view's session answers
+//                                          its next captures with L's JPEGs in
+//                                          turn, the last of them every later
+//                                          one, and with C each start's frame
+//                                          shows C rather than the last capture
+//   {"op":"cdp_viewport","width":W,"height":H,"scale":S}
+//                                          the page in view's session reads its
+//                                          page as W by H at page scale S from
+//                                          then on
+//   {"op":"cdp_frame","jpeg_b64":J,"metadata":D,"session_id":I}
+//                                          the page in view's session sends
+//                                          the screen a frame
+//   {"op":"cdp_hold","on":O}               with O, every session holds its
+//                                          answer to each stop of its
+//                                          screencast until O is false
+//   {"op":"cdp_resized","times":N}         the page in view's session says, N
+//                                          times at once, the page resized
+//   {"op":"frame_ack","seq":N}             the relay acknowledges frame N
+//   {"op":"cdp_fail"}                      every later call of the page in
+//                                          view's session fails
+//   {"op":"page_closed"}                   no page is in view
+//   {"op":"watch","on":O,"fps":F}          the relay's watch moves
+//   {"op":"relay_gone"}                    the screen is told the relay went,
+//                                          as the live view tells it on a
+//                                          relay's bye or close
+//   {"op":"live","job":J,"shot_b64":S,"viewport":V}
+//                                          the live view (live.mjs) on the
+//                                          probe's clock, attached to a
+//                                          stand-in of a ready supervisor whose
+//                                          browser has one page, t1, in view
+//                                          under J's model connection, on a
+//                                          session the probe plays as the
+//                                          screen op's, with S and V as there:
+//                                          its relay.sock listens in the box's
+//                                          folder, where a case dials it as a
+//                                          relay does and is sent its frames
+//   {"op":"relay_closed"}                  answer once every connection made
+//                                          to the live view's relay.sock has
+//                                          closed, the live view told of each
+//                                          it accepted
+//   {"op":"relay_retry","verb":V,"answers":A}
+//                                          a relay on the probe's clock whose
+//                                          requests of V (state, poll, or
+//                                          frame, one the supervisor sends)
+//                                          are answered A in turn, each
+//                                          {status, retry_after}, and the
+//                                          rest never: each request's clock
+//                                          reading and status, and what the
+//                                          relay told its supervisor when
+//   {"op":"dial","url":U}                  one POST of the relay's dialer to
+//                                          U, in the probe's environment: its
+//                                          status and the hub it names, or
+//                                          the code it failed with
+//   {"op":"relay_slot","verb":V,"answers":A,"puts":P,"until":U,"hubs":H,"named":N}
+//                                          a relay on the probe's clock told
+//                                          a document of V, state (the
+//                                          default) or checkin, at each of
+//                                          P's times, each {at, rev}, a
+//                                          check-in's rev its since_ms, its
+//                                          polls answered 200 naming H's hubs
+//                                          in turn, each {hub, after}, after
+//                                          that many ms, the rest never, and
+//                                          its posts of them answered A in
+//                                          turn, each {status, retry_after,
+//                                          code, after}, after that many ms,
+//                                          the last answering every later
+//                                          post; each post reaches the hub
+//                                          the poll answer given last names,
+//                                          H's first before any, and its
+//                                          answer names that hub unless N is
+//                                          false, as an older bridge's names
+//                                          none; until U ms on: each post's
+//                                          time, rev, status and the hub it
+//                                          reached, and what the relay logged
+//   {"op":"relay_burst","states":N}        a relay on the probe's clock told N
+//                                          states at once, every post answered
+//                                          at once: each post's clock reading
+//                                          and rev
+//   {"op":"relay_term","settle":E}         a relay on the probe's clock whose
+//                                          poll and state post never answer,
+//                                          or with E end as they are
+//                                          abandoned, TERMed: what it told a
+//                                          stand-in supervisor, and when it
+//                                          exited, if it had one ms before
+//                                          term_ms
+//   {"op":"relay_parent"}                  a relay on the probe's clock whose
+//                                          parent's pid changes on a read of
+//                                          it: when it changed, and when the
+//                                          relay said bye
+//   {"op":"relay_polls","answers":N}       a relay on the probe's clock whose
+//                                          polls are answered in turn, N of
+//                                          them: how many it asked, and the
+//                                          most in flight at once
+//   {"op":"relay_hold","answers":A,"breaks":B,"down":D,"until":U,
+//    "reports":R,"outcomes":O}
+//                                          a relay on the probe's clock, its
+//                                          backoff unjittered, whose polls are
+//                                          answered A in turn, each {after,
+//                                          hold, cursor, commands, hub,
+//                                          status, code}: after that many ms,
+//                                          200 of hub (default "probe") at its
+//                                          turn's level, stating hold, and
+//                                          cursor and commands where given, or
+//                                          status refusing it with code, the
+//                                          rest never; its stand-in
+//                                          supervisor's link closed at each
+//                                          of B's times, each next one
+//                                          answering its hello at once, but
+//                                          closed unanswered where it begins
+//                                          within one of D's [from, to)
+//                                          spans; each of R's [at, record]
+//                                          sent the relay on its link at at
+//                                          ms, and its outcome posts answered
+//                                          O in turn as A's refusals are, a
+//                                          204 past them; until U ms on: each
+//                                          poll's time and query, every record
+//                                          the relay handed a supervisor, in
+//                                          order, each with its link and time,
+//                                          and each outcome's time and body
+// A person's control's (internal/browser/boxhelper/control), on the box's
+// config:
+//   {"op":"hold","call":C,"args":A}        C "new" makes a hold on the probe's
+//                                          clock under the box's bounds, its
+//                                          cuts, ends and log kept; any other
+//                                          C is that method of it called with
+//                                          A: what it answered, the hold as
+//                                          the state reports it, and every
+//                                          cut, end and log entry so far
+//   {"op":"control","call":C,"args":A}     C "new" makes the control
+//                                          (control.mjs) on the probe's clock
+//                                          under the box's control, state and
+//                                          words, beside a registry of no
+//                                          page, its cuts, log and the records
+//                                          it sent kept; "gate" [J, B] and
+//                                          "flown" are its gate, asking of
+//                                          job J's call fenced under B, and
+//                                          onFlight; "link" [J] links a relay
+//                                          of J and tells the control its
+//                                          hello, none for J null; "page" [K,
+//                                          {id, title, url}]
+//                                          tells its page observer K of that
+//                                          page; any other C is that method of
+//                                          it, called with A: answered as the
+//                                          hold op is, with what it sent and
+//                                          the tabs the live hold's report
+//                                          keeps each way, null with none
+//   {"op":"dialog_ids","next":N,"open":O,"tabs":T,"tabs_from":F}
+//                                          what pages ask (prompts.mjs), beside
+//                                          a registry numbering T pages from F
+//                                          (default 1), its next dialog number
+//                                          N, numbers O dialogs, then one more:
+//                                          each id, the tabs' ids, and the boot
+//                                          before and after
+//   {"op":"chooser_reads"}                 what pages ask (prompts.mjs) over a
+//                                          stand-in browser of one page, t1,
+//                                          told a file chooser before any
+//                                          hold, then during one, then of a
+//                                          frame's and its main frame's
+//                                          navigations, another chooser and
+//                                          the hold's end: its fields after
+//                                          each, and every member it read of
+//                                          a chooser, in order
+//   {"op":"hold_over"}                     the control (control.mjs) under the
+//                                          box's control, state and words over
+//                                          a stand-in browser of one page, t1,
+//                                          in view, told by its relay a hold
+//                                          of epoch 1, a confirm opening that
+//                                          nothing else listens for, a file
+//                                          chooser, a hold of epoch 2 before
+//                                          epoch 1's ended, and a release:
+//                                          after each, what was done to the
+//                                          confirm, the hold's epoch, the
+//                                          dialogs' types, the file chooser
+//                                          and how many listen for one on t1
+// Each screen op answers what the screen did so far, in order, each by the
+// probe's own word for it, so a case spells no DevTools method: a session
+// told metrics, captured (a capture), started {params} (the screencast),
+// stopped, stop_answered (the session's answer to it), or chromium_ack
+// {session_id}, each with its page's tab; forwarded {the frame's header, its
+// bytes and their sha256}; logged {log}; and the rejections nobody handled in
+// the probe. The live and relay_closed ops answer alike of the live view's
+// screen, whose frames go to the relay dialled on relay.sock rather than
+// here, and which that relay tells its watch, acknowledgements and end: of
+// the ops after screen only the cdp ones reach it, and advance answers of it
+// too.
 // A fault X is {method, errno, after, times, kill, uid, kill_holder,
 // kill_reading, blank_reading, hold}: every call of the file system's method
 // after the first `after`, or with times only that many, throws the error
@@ -117,9 +381,14 @@
 // that dies as its command line is read; with blank_reading such a read
 // answers nothing, as the kernel does once a browser's main thread exits;
 // with hold it waits for the release op, then runs as itself.
-// A supervisor's answers carry its state and every event it logged.
+// A supervisor's answers carry its state, every event it logged, and every
+// call "record" recorded.
 // A command that throws anything else answers {"op":"error","message":M}.
 
+import { createHash } from "node:crypto"
+import dc from "node:diagnostics_channel"
+import { EventEmitter } from "node:events"
+import fs from "node:fs"
 import fsp from "node:fs/promises"
 import { constants } from "node:os"
 import path from "node:path"
@@ -136,8 +405,24 @@ const { holdFolder, takeLock } = await module("ensure.mjs")
 const { supervise } = await module("supervise.mjs")
 const { fence } = await module("fence.mjs")
 const { Edits, mcpConfig } = await module("serve.mjs")
+const cdp = await module("cdp.mjs")
+const { jpegSize } = await module("jpeg.mjs")
+const { States } = await module("state.mjs")
+const { Pages, tabsListed } = await module("pages.mjs")
+const { Screen } = await module("screen.mjs")
+const { attachment: liveView } = await module("live.mjs")
+const { Relay } = await module("relay.mjs")
+const { dialer } = await module("dial.mjs")
+const { record: recordOf } = await module("frames.mjs")
+const { Hold } = await module("hold.mjs")
+const { Prompts } = await module("prompts.mjs")
+const { control } = await module("control.mjs")
 
 const answer = (fields) => process.stdout.write(JSON.stringify(fields) + "\n")
+
+// sha256 is bytes' SHA-256 in hex, by which a case tells the pictures a
+// screen sent apart.
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex")
 
 // errorOf is the error Node gives for errno, a name: its negative number, and
 // as its code libuv's name for it, which for EDQUOT is none
@@ -265,6 +550,10 @@ const clock = (() => {
       const i = timers.indexOf(t)
       if (i >= 0) timers.splice(i, 1)
     },
+    // nextAt is when the earliest timer is due, or undefined with none.
+    nextAt() {
+      return timers.length === 0 ? undefined : Math.min(...timers.map((t) => t.at))
+    },
     advance(ms) {
       const to = now + ms
       for (;;) {
@@ -287,9 +576,89 @@ const refused = (err) => ({ reason: err.reason, cause: err.cause, detail: err.de
 
 let supervisor
 let edits
+// holding is the hold op's hold, with every cut it asked, end it told and
+// entry it logged; controlling is the control op's control, likewise.
+let holding
+let controlling
+// gateSays is what the edit op's stand-in gate answers its next call, and
+// flights each count of the calls in flight the probe's edits told it.
+let gateSays
+const flights = []
 const events = []
 const reports = []
 const logged = new Set() // each called with every event as it is logged
+const attached = [] // each call "record" was told, as it recorded it
+const recorded = new Set() // each called with every call as it is recorded
+
+// record is a call "record" was told.
+function record(call) {
+  attached.push(call)
+  for (const listener of recorded) listener(call)
+}
+
+// texts is an answer's text items, joined by newlines.
+const texts = (answer) =>
+  (Array.isArray(answer?.content) ? answer.content : []).map((item) => item?.text ?? "").join("\n")
+
+// closed records a close of an attachment to s, as s shows then.
+const closed = (s) => () =>
+  record({ hook: "close", state: s.state, socket: fs.existsSync(s.launch.sockets.browser) })
+
+// attachments are the stand-ins the supervise op attaches, by name; each
+// hook a recording one is told is recorded, with what the supervisor showed
+// then.
+const attachments = {
+  record: {
+    attach(s) {
+      record({ hook: "attach", state: s.state, socket: fs.existsSync(s.launch.sockets.browser), boot: s.boot })
+      return {
+        onLaunched: (context) =>
+          record({ hook: "launched", current: context === s.current?.context, pages: context.pages().length }),
+        onState: (state) => record({ hook: "state", state }),
+        onModel: (job) => record({ hook: "model", job: job ?? null }),
+        onTabs: (job, action, answer) => record({ hook: "tabs", job, action, text: texts(answer) }),
+        close: closed(s),
+      }
+    },
+  },
+  fail: {
+    attach() {
+      throw new Error("an attachment that fails to attach")
+    },
+  },
+  fail_hooks: {
+    attach() {
+      const throws = () => {
+        throw new Error("a hook that throws")
+      }
+      const rejects = () => Promise.reject(new Error("a hook that rejects"))
+      return { onLaunched: throws, onState: rejects, onModel: throws, onTabs: rejects, close: throws }
+    },
+  },
+  gate_throws: {
+    attach() {
+      const throws = () => {
+        throw new Error("a hook of the gate's that throws")
+      }
+      return { gate: throws, onFlight: throws }
+    },
+  },
+  stop: {
+    attach(s) {
+      void s.stop()
+      return { close: closed(s) }
+    },
+  },
+  hold: {
+    async attach() {
+      await held
+      return undefined
+    },
+  },
+  live: {
+    attach: (s) => liveView().attach(s),
+  },
+}
 
 // listed is a server's answer to tools/list under config, over a transport of
 // the probe's own, with nothing between them: no browser, which tools/list
@@ -315,6 +684,50 @@ async function listed(createConnection, config) {
   return answer.result.tools
 }
 
+// cutBeforePinned is the sdk_cut op: a model connection's edits before a
+// server of the SDK the installed tree at dir builds its server on, over a
+// transport of the probe's own, the server's one handler the probe's, each
+// call running until its gate opens. Call 2 is cut off with text while it
+// runs, its gate opened once the cut's cancel has reached the server, and
+// call 3 follows: {toModel, events}, each line toward the model and every
+// event the edits logged, a late answer they drop among them.
+async function cutBeforePinned(dir, text) {
+  const { Server, CallToolRequestSchema } = tree.load(dir).require("playwright-core/lib/utilsBundle")
+  const server = new Server({ name: "probe", version: "1" }, { capabilities: { tools: {} } })
+  const runs = new Map()
+  server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+    const run = gate()
+    runs.set(extra.requestId, run)
+    return run.opened.then(() => ({ content: [{ type: "text", text: `call ${extra.requestId} ran` }] }))
+  })
+  const toModel = []
+  const logged = []
+  const edits = new Edits({ log: (kind, fields = {}) => logged.push({ kind, ...fields }) })
+  const transport = { start: async () => {}, close: async () => {} }
+  const hand = (out) => {
+    toModel.push(...out.toModel)
+    for (const m of out.toServer) transport.onmessage(m)
+  }
+  transport.send = async (m) => hand(edits.fromServer(m))
+  await server.connect(transport)
+  const call = (id) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "browser_snapshot", arguments: {} } })
+  hand(edits.fromModel({ jsonrpc: "2.0", id: 1, method: "initialize",
+    params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "probe", version: "1" } } }))
+  hand(edits.fromModel({ jsonrpc: "2.0", method: "notifications/initialized" }))
+  hand(edits.fromModel(call(2)))
+  await settledChains()
+  hand(edits.cut(text))
+  await settledChains()
+  runs.get(2)?.open()
+  await settledChains()
+  hand(edits.fromModel(call(3)))
+  await settledChains()
+  runs.get(3)?.open()
+  await settledChains()
+  await server.close()
+  return { toModel, events: logged }
+}
+
 // settled answers once the supervisor's state is one of states.
 function settled(states) {
   return new Promise((resolve) => {
@@ -327,8 +740,9 @@ function settled(states) {
   })
 }
 
-// supervised is a supervisor's state and every event it logged.
-const supervised = () => ({ state: supervisor.state, events, reports })
+// supervised is a supervisor's state, every event it logged and every call
+// "record" recorded.
+const supervised = () => ({ state: supervisor?.state ?? "starting", events, reports, attached })
 
 // gate is a promise and the function that settles it.
 function gate() {
@@ -399,7 +813,674 @@ function takeovers(folder, config, planted) {
   return { steps, readHolder: { B: g.B, C: g.C } }
 }
 
+// unhandled counts the rejections nobody handled in the probe, from the
+// first screen or live op on, each of which calls countUnhandled.
+let unhandled = 0
+let countingUnhandled = false
+
+function countUnhandled() {
+  if (countingUnhandled) return
+  countingUnhandled = true
+  process.on("unhandledRejection", () => {
+    unhandled += 1
+  })
+}
+
+// session is the DevTools session the probe plays for page tab: each call
+// recorded with its tab and answered as the browser would, failing where a
+// case says, and each event the case raises handed to its listeners. Its
+// target is named by its tab, untitled, and it detaches at once. Its page
+// is its viewport at its scale, at the top; its captures answer its shots
+// in turn, the last of them every later one; each start of its screencast
+// is answered, then followed by a frame of its page, start1, start2 and on,
+// as Chromium's every start is, of what the last capture showed or of cast
+// where a case set one; and while stops are held it answers none.
+class Session {
+  constructor(tab, shot, viewport) {
+    this.tab = tab
+    this.shots = [shot]
+    this.page = shot
+    this.cast = undefined
+    this.starts = 0
+    this.viewport = viewport
+    this.scale = 1
+    this.listeners = new Map()
+    this.failing = false
+  }
+  async send(method, params) {
+    const told = {
+      "Page.getLayoutMetrics": () => ({ kind: "metrics" }),
+      "Page.captureScreenshot": () => ({ kind: "captured", params }),
+      "Page.startScreencast": () => ({ kind: "started", params }),
+      "Page.stopScreencast": () => ({ kind: "stopped" }),
+      "Page.screencastFrameAck": () => ({ kind: "chromium_ack", session_id: params.sessionId }),
+    }[method]
+    screened.push({ ...(told?.() ?? { kind: "called", method }), tab: this.tab, at: clock.now() })
+    if (method === "Page.stopScreencast") {
+      await stopsHeld?.promise
+      screened.push({ kind: "stop_answered", tab: this.tab, at: clock.now() })
+    }
+    if (this.failing) throw new Error(`the probe fails ${method}`)
+    if (method === "Target.getTargetInfo") return { targetInfo: { targetId: this.tab, type: "page", title: "" } }
+    if (method === "Page.getLayoutMetrics") {
+      const viewport = { pageX: 0, pageY: 0, clientWidth: this.viewport.width, clientHeight: this.viewport.height }
+      return {
+        cssLayoutViewport: viewport,
+        cssVisualViewport: { ...viewport, offsetX: 0, offsetY: 0, scale: this.scale, zoom: 1 },
+      }
+    }
+    if (method === "Page.captureScreenshot") {
+      this.page = this.shots.length > 1 ? this.shots.shift() : this.shots[0]
+      return { data: this.page }
+    }
+    if (method === "Page.startScreencast") {
+      this.starts += 1
+      const metadata = { deviceWidth: this.viewport.width, deviceHeight: this.viewport.height, offsetTop: 0,
+        pageScaleFactor: this.scale, timestamp: 1764000000.25 }
+      const frame = { data: this.cast ?? this.page, metadata, sessionId: `start${this.starts}` }
+      setImmediate(() => this.emit("Page.screencastFrame", frame))
+    }
+    return {}
+  }
+  on(event, f) {
+    this.listeners.set(event, [...(this.listeners.get(event) ?? []), f])
+  }
+  off(event, f) {
+    this.listeners.set(event, (this.listeners.get(event) ?? []).filter((g) => g !== f))
+  }
+  emit(event, params) {
+    for (const f of this.listeners.get(event) ?? []) f(params)
+  }
+  async detach() {}
+}
+
+// stopsHeld, while a case holds them, keeps every session's answer to a stop
+// of its screencast until the case lets them go.
+let stopsHeld
+
+// holdStops holds the sessions' answers to their stops, or with on false
+// lets every one held go.
+function holdStops(on) {
+  if (on) {
+    let open
+    stopsHeld ??= { promise: new Promise((resolve) => (open = resolve)), open }
+    return
+  }
+  stopsHeld?.open()
+  stopsHeld = undefined
+}
+
+// screened is everything the probe's screen, or the live op's, did, in
+// order; screen is the probe's; staged every page it was shown, by tab, each
+// on its session, opened at its first show with opening's shot and viewport;
+// and stage the page in view.
+const screened = []
+let screen
+const staged = new Map()
+let opening
+let stage
+
+// stageOf is page tab, opened at its first asking.
+const stageOf = (tab) => {
+  if (!staged.has(tab)) staged.set(tab, { id: tab, session: new Session(tab, opening.shot, opening.viewport) })
+  return staged.get(tab)
+}
+
+// screenLog logs into screened, as the screen's log and the live view's.
+const screenLog = (kind, fields = {}) => screened.push({ kind: "logged", log: kind, ...fields, at: clock.now() })
+
+// contextOf is the browser context the live op tells its view was launched,
+// in Playwright's stead: the one context of a browser at version, holding one
+// page whose session is session. Its title reads find no page, and nothing
+// opens, closes or loads, so it raises no event.
+function contextOf(session, version) {
+  const quiet = { on() {}, off() {} }
+  const browser = {
+    ...quiet,
+    version: () => version,
+    contexts: () => [context],
+    newBrowserCDPSession: async () => ({ send: async () => ({ targetInfos: [] }), detach: async () => {} }),
+  }
+  const page = { ...quiet, context: () => context, url: () => "about:blank" }
+  const context = { ...quiet, browser: () => browser, pages: () => [page], newCDPSession: async () => session }
+  return context
+}
+
+// relayConns are the connections made to the live view's relay.sock and not
+// yet closed, as Node's channel of a server's connections tells them, the
+// view keeping its server to itself; relayConnsClosed is what awaits the last
+// one's close, and an await resumes only once every listener of that close
+// has run, the live view's among them.
+const relayConns = new Set()
+const relayConnsClosed = []
+
+// keepRelayConns keeps relayConns for the server listening on socket.
+function keepRelayConns(socket) {
+  dc.subscribe("net.server.socket", ({ socket: conn }) => {
+    if (conn.server?.address() !== socket) return
+    relayConns.add(conn)
+    conn.on("close", () => {
+      relayConns.delete(conn)
+      if (relayConns.size === 0) for (const closed of relayConnsClosed.splice(0)) closed()
+    })
+  })
+}
+
+// turn answers once the promises of the moment have run.
+const turn = () => new Promise((resolve) => setImmediate(resolve))
+
+// settledChains answers once chains of promises have run, however many turns
+// they take: a relay's, or the screen's with the frames its session sends
+// after a turn.
+const settledChains = async () => {
+  for (let i = 0; i < 20; i++) await turn()
+}
+
+// untilDone runs a relay on the probe's clock until done says it is, each
+// timer at exactly its time once every promise before it has settled.
+async function untilDone(done) {
+  for (let step = 0; step < 400; step++) {
+    await settledChains()
+    if (done()) return
+    const next = clock.nextAt()
+    if (next === undefined) return
+    clock.advance(next - clock.now())
+  }
+}
+
+// screenAnswer is what the screen did so far.
+const screenAnswer = async () => {
+  await settledChains()
+  return { screen: screened, unhandled }
+}
+
+// relayAt is a relay on the probe's clock: its supervisor a stand-in that
+// answers its hello and keeps what it writes in told, each {t, at}; request
+// answers its requests, by verb; log is handed what it logs.
+async function relayAt({ told, request, log = () => {}, ppid = () => 4242, exit = () => {}, frame = false }) {
+  const config = await readConfig(folder)
+  const link = () => {
+    const sock = new EventEmitter()
+    sock.destroyed = false
+    sock.write = (bytes) => {
+      const n = bytes.readUInt32BE(0)
+      told.push({ t: JSON.parse(bytes.subarray(4, 4 + n).toString("utf8")).t, at: clock.now() })
+      return true
+    }
+    const closed = () => {
+      if (sock.destroyed) return
+      sock.destroyed = true
+      sock.emit("close")
+    }
+    sock.end = (done) => {
+      closed()
+      done?.()
+    }
+    sock.destroy = closed
+    queueMicrotask(() => {
+      sock.emit("connect")
+      sock.emit("data", recordOf({ t: "hello", v: 1, helper: config.helper, boot: "0123456789abcdef", chromium: {} }))
+      if (frame) sock.emit("data", recordOf(aFrame, Buffer.from([0xff, 0xd8, 0xff, 0xd9])))
+    })
+    return sock
+  }
+  const relay = new Relay({
+    config,
+    wiring: { url: "http://127.0.0.1:1/mcp/crewlet_rt1.probe/browser", job: "0a1b2c3d-0000-4000-8000-00000000000a" },
+    socket: path.join(folder, "relay.sock"),
+    io: {
+      clock,
+      log,
+      exit,
+      ppid,
+      connect: link,
+      request: (url, o) => request(new URL(url).pathname.split("/").pop(), o),
+      random: Math.random,
+    },
+  })
+  relay.start()
+  await settledChains()
+  return { relay, config }
+}
+
+// never is a request that never answers, whatever asks it to stop.
+const never = () => new Promise(() => {})
+
+// aState is a state the probe's relay posts, aCheckin a check-in, and aFrame
+// a frame's header.
+const aState = { v: 1, boot: "0123456789abcdef", rev: 1, running: "running", tabs: [] }
+const aCheckin = { v: 1, job: "0a1b2c3d-0000-4000-8000-00000000000a", connected: true, since_ms: 1,
+  supervisor: "answering" }
+const aFrame = { t: "frame", v: 1, boot: "0123456789abcdef", seq: 1, tab: "t1", capture: "screencast", at_ms: 1,
+  width: 1, height: 1, device_width: 1, device_height: 1, offset_top: 0, page_scale: 1 }
+
+// standIn is a stand-in browser of one context and one page, which a stand-in
+// registry numbers t1, holds in view where inView, and tells no observer of:
+// all of either that what pages ask (prompts.mjs) and the control
+// (control.mjs) read.
+function standIn({ inView = false } = {}) {
+  const frame = {}
+  const page = Object.assign(new EventEmitter(), { mainFrame: () => frame })
+  const ctx = Object.assign(new EventEmitter(), { pages: () => [page] })
+  const browser = Object.assign(new EventEmitter(), { contexts: () => [ctx] })
+  ctx.browser = () => browser
+  const pages = {
+    view: inView ? { page } : undefined,
+    tabOf: (p) => (p === page ? "t1" : undefined),
+    renew() {},
+    observe() {},
+  }
+  return { frame, page, ctx, pages }
+}
+
 const commands = {
+  async config_read() {
+    try {
+      await readConfig(folder)
+      return { ok: true }
+    } catch (err) {
+      return { refused: err.message }
+    }
+  },
+  cdp() {
+    return { sends: cdp.SENDS, reads: cdp.READS }
+  },
+  async cdp_send({ method, params }) {
+    const sent = []
+    try {
+      await cdp.send({ send: async (m, p) => sent.push({ method: m, params: p }) }, method, params)
+      return { sent }
+    } catch (err) {
+      return { refused: err.message, off_table: err instanceof cdp.OffTable, sent }
+    }
+  },
+  async jpeg_size({ jpeg_b64: jpeg }) {
+    const config = await readConfig(folder)
+    return { size: jpegSize(Buffer.from(jpeg, "base64"), config.frames.jpeg_header_bytes) ?? null }
+  },
+  tabs_listed({ answer }) {
+    return { listed: tabsListed(answer) ?? null }
+  },
+  async state_make({ boot, running, tabs, fields, times = 1 }) {
+    const config = await readConfig(folder)
+    const states = new States(config.state, config.control)
+    let doc
+    for (let i = 0; i < times; i++) doc = states.make(boot, running, tabs, fields)
+    return { doc, bytes: Buffer.byteLength(JSON.stringify(doc)) }
+  },
+  async state_reads({ length }) {
+    const config = await readConfig(folder)
+    const read = { message: 0, default: 0 }
+    const words = "x".repeat(length)
+    // counted is words as a page's, counting each code point read through
+    // their iterator under key, and every one for any other read of the text.
+    const counted = (key) =>
+      Object.assign(new String(words), {
+        *[Symbol.iterator]() {
+          for (const point of words) {
+            read[key] += 1
+            yield point
+          }
+        },
+        [Symbol.toPrimitive]() {
+          read[key] = length
+          return words
+        },
+      })
+    const tab = { id: "t1", title: "", url: "https://example.com/", front: true, loading: false, crashed: false }
+    const prompt = { id: "d1", tab: "t1", type: "prompt", message: counted("message"), default: counted("default") }
+    const doc = new States(config.state, config.control).make("00000000000000c1", "running", [tab], {
+      dialogs: [prompt],
+    })
+    return { listed: doc.dialogs[0], read }
+  },
+  tabs_overflow({ next, live }) {
+    const logged = []
+    const boots = ["00000000000000a1", "00000000000000b2"]
+    const pages = new Pages({
+      boot: "00000000000000f0",
+      newBoot: () => boots.shift(),
+      log: (kind, fields) => logged.push({ kind, ...fields }),
+      onChange: () => {},
+    })
+    pages.next = next
+    const before = pages.boot
+    for (let i = 0; i < live; i++) pages.records.push({ id: pages.nextID() })
+    const numbered = pages.records.map((r) => r.id)
+    const added = pages.nextID()
+    return { numbered, ids: pages.records.map((r) => r.id), added, boot_before: before, boot: pages.boot, logged }
+  },
+  async screen({ fps, shot_b64: shot, viewport = { width: 1280, height: 800 } }) {
+    countUnhandled()
+    const config = await readConfig(folder)
+    opening = { shot, viewport }
+    staged.clear()
+    stage = stageOf("t1")
+    screen = new Screen({
+      clock,
+      log: screenLog,
+      frames: config.frames,
+      boot: () => "0123456789abcdef",
+      emit: (header, jpeg) =>
+        screened.push({ kind: "forwarded", ...header, bytes: jpeg.length, sha256: sha256(jpeg), at: clock.now() }),
+    })
+    screen.show(stage)
+    screen.watched({ on: true, fps })
+    return screenAnswer()
+  },
+  show({ id }) {
+    stage = stageOf(id)
+    screen.show(stage)
+    return screenAnswer()
+  },
+  cdp_shots({ shots_b64: shots, cast_b64: cast }) {
+    stage.session.shots = [...shots]
+    if (cast !== undefined) stage.session.cast = cast
+    return screenAnswer()
+  },
+  cdp_viewport({ width, height, scale }) {
+    stage.session.viewport = { width, height }
+    stage.session.scale = scale
+    return screenAnswer()
+  },
+  cdp_hold({ on }) {
+    holdStops(on)
+    return screenAnswer()
+  },
+  cdp_frame({ jpeg_b64: jpeg, metadata, session_id: sessionId }) {
+    stage.session.emit("Page.screencastFrame", { data: jpeg, metadata, sessionId })
+    return screenAnswer()
+  },
+  cdp_resized({ times }) {
+    for (let i = 0; i < times; i++) stage.session.emit("Page.frameResized", {})
+    return screenAnswer()
+  },
+  frame_ack({ seq }) {
+    screen.acked("0123456789abcdef", seq)
+    return screenAnswer()
+  },
+  cdp_fail() {
+    stage.session.failing = true
+    return screenAnswer()
+  },
+  page_closed() {
+    screen.show(undefined)
+    return screenAnswer()
+  },
+  watch({ on, fps }) {
+    screen.watched({ on, fps })
+    return screenAnswer()
+  },
+  relay_gone() {
+    screen.watched(undefined)
+    return screenAnswer()
+  },
+  async live({ job, shot_b64: shot, viewport = { width: 1280, height: 800 } }) {
+    countUnhandled()
+    const config = await readConfig(folder)
+    opening = { shot, viewport }
+    staged.clear()
+    stage = stageOf("t1")
+    const socket = path.join(folder, "relay.sock")
+    keepRelayConns(socket)
+    const expected = config.chromium.expected_version
+    const context = contextOf(stage.session, expected)
+    // What the live view reads of a supervisor: its launch's fields as ensure
+    // writes them from config.json, its browser the build the pin expects.
+    const hooks = await liveView().attach({
+      launch: {
+        helper: config.helper,
+        sandbox: config.sandbox,
+        hello_ms: config.hello_ms,
+        frames: config.frames,
+        state: config.state,
+        relay: { header_bytes: config.relay.header_bytes },
+        sockets: { relay: socket },
+        chromium: { build: "expected", version: expected },
+      },
+      clock,
+      io: { log: screenLog },
+      boot: "0123456789abcdef",
+      state: "ready",
+      current: { context },
+    })
+    hooks.onLaunched(context)
+    hooks.onState("ready")
+    hooks.onModel(job)
+    return screenAnswer()
+  },
+  async relay_closed() {
+    if (relayConns.size > 0) await new Promise((resolve) => relayConnsClosed.push(resolve))
+    return screenAnswer()
+  },
+  async relay_retry({ verb: asked = "state", answers }) {
+    const attempts = []
+    const told = []
+    let next = 0
+    const { relay } = await relayAt({
+      told,
+      frame: asked === "frame",
+      request: (verb) => {
+        if (verb !== asked) return never()
+        const a = answers[Math.min(next, answers.length - 1)]
+        next += 1
+        attempts.push({ at: clock.now(), status: a.status })
+        const retryAfter = a.retry_after === undefined ? undefined : a.retry_after * 1000
+        return Promise.resolve({ status: a.status, retryAfter, body: Buffer.from(JSON.stringify({ error: a.code ?? "" })) })
+      },
+    })
+    const start = clock.now()
+    if (asked === "state") relay.state.put(aState)
+    await untilDone(() => attempts.length >= answers.length && (asked !== "frame" || told.some((m) => m.t === "frame_ack")))
+    return { start, attempts, told }
+  },
+  async dial({ url }) {
+    const config = await readConfig(folder)
+    const d = dialer({ clock: realClock, bodyBytes: config.relay.body_bytes })
+    try {
+      const { status, hub } = await d.request(url, { method: "POST", bound: 10_000 })
+      return { status, hub }
+    } catch (err) {
+      return { failed: String(err?.code ?? err) }
+    } finally {
+      d.close()
+    }
+  },
+  async relay_slot({ verb: asked = "state", answers, puts, until, hubs = [], named = true }) {
+    const posts = []
+    const logs = []
+    let next = 0
+    let polls = 0
+    // serving is the hub a post reaches, as the bridge's routing finds the one
+    // that serves: H's first until a poll answer names the next. Which hub a
+    // post reaches is so the relay's doing, by when it posts, never the post's
+    // place among the answers.
+    let serving = hubs[0]?.hub ?? ""
+    const { relay } = await relayAt({
+      told: [],
+      log: (kind, fields) => logs.push({ kind, ...fields }),
+      request: (verb, o) => {
+        if (verb === "poll" && polls < hubs.length) {
+          const { hub, after } = hubs[polls]
+          polls += 1
+          const body = Buffer.from(JSON.stringify({ v: 1, hub, level: 0, watch: { on: false, fps: 2 } }))
+          return new Promise((resolve) =>
+            clock.setTimeout(() => {
+              serving = hub
+              resolve({ status: 200, body })
+            }, after),
+          )
+        }
+        if (verb !== asked) return never()
+        const a = answers[Math.min(next, answers.length - 1)]
+        next += 1
+        const doc = JSON.parse(o.body.toString("utf8"))
+        const rev = asked === "state" ? doc.rev : doc.since_ms
+        const hub = serving
+        posts.push({ at: clock.now(), rev, status: a.status, hub })
+        const answer = {
+          status: a.status,
+          retryAfter: a.retry_after === undefined ? undefined : a.retry_after * 1000,
+          hub: named && hub !== "" ? hub : undefined,
+          body: Buffer.from(JSON.stringify({ error: a.code ?? "" })),
+        }
+        return new Promise((resolve) => clock.setTimeout(() => resolve(answer), a.after ?? 0))
+      },
+    })
+    const start = clock.now()
+    const slot = asked === "state" ? relay.state : relay.checkin
+    const docOf = (rev) => (asked === "state" ? { ...aState, rev } : { ...aCheckin, since_ms: rev })
+    for (const { at, rev } of puts) clock.setTimeout(() => slot.put(docOf(rev)), at)
+    await untilDone(() => clock.now() >= start + until)
+    return { posts: posts.map((p) => ({ ...p, at: p.at - start })), logs }
+  },
+  async relay_burst({ states }) {
+    const posts = []
+    const { relay } = await relayAt({
+      told: [],
+      request: (verb, o) => {
+        if (verb !== "state") return never()
+        posts.push({ at: clock.now(), rev: JSON.parse(o.body.toString("utf8")).rev })
+        return Promise.resolve({ status: 204, body: Buffer.alloc(0) })
+      },
+    })
+    for (let rev = 1; rev <= states; rev++) relay.state.put({ ...aState, rev })
+    await untilDone(() => posts.at(-1)?.rev === states)
+    return { posts }
+  },
+  async relay_term({ settle }) {
+    const told = []
+    let exited
+    const abandoned = (verb, o) =>
+      new Promise((resolve, reject) => o.signal.addEventListener("abort", () => reject(new Error("abandoned"))))
+    const { relay, config } = await relayAt({
+      told,
+      request: settle ? abandoned : never,
+      exit: (code) => {
+        exited ??= { code, at: clock.now() }
+      },
+    })
+    relay.state.put(aState)
+    await settledChains()
+    const term = clock.now()
+    relay.leave("SIGTERM")
+    await settledChains()
+    clock.advance(config.relay.term_ms - 1)
+    await settledChains()
+    const early = exited ?? null
+    clock.advance(1)
+    await settledChains()
+    return { term, early, exited: exited ?? null, told }
+  },
+  async relay_polls({ answers }) {
+    let asked = 0
+    let inFlight = 0
+    let most = 0
+    const held = []
+    await relayAt({
+      told: [],
+      request: (verb) => {
+        if (verb !== "poll") return never()
+        asked += 1
+        inFlight += 1
+        most = Math.max(most, inFlight)
+        const level = asked
+        return new Promise((resolve) =>
+          held.push(() => {
+            inFlight -= 1
+            const body = { v: 1, hub: "probe", level, watch: { on: false, fps: 2 } }
+            resolve({ status: 200, body: Buffer.from(JSON.stringify(body)) })
+          }),
+        )
+      },
+    })
+    for (let i = 0; i < answers; i++) {
+      held.shift()?.()
+      await settledChains()
+    }
+    return { asked, most }
+  },
+  async relay_parent() {
+    const told = []
+    let parent = 4242
+    const { config } = await relayAt({ told, request: never, ppid: () => parent })
+    clock.advance(3 * config.relay.parent_ms)
+    await settledChains()
+    const stayed = told.some((m) => m.t === "bye")
+    parent = 1
+    const gone = clock.now()
+    clock.advance(2 * config.relay.parent_ms)
+    await settledChains()
+    return { stayed, gone, bye: told.find((m) => m.t === "bye")?.at ?? null }
+  },
+  async relay_hold({ answers, breaks, down, until, reports, outcomes = [] }) {
+    const config = await readConfig(folder)
+    const start = clock.now()
+    const polls = []
+    const records = []
+    const posts = []
+    let links = 0
+    let current
+    // connect is the stand-in supervisor's side of each link the relay
+    // opens: each record kept whole, and the hello answered at once.
+    const connect = () => {
+      const link = ++links
+      const sock = new EventEmitter()
+      sock.destroyed = false
+      sock.write = (bytes) => {
+        const header = JSON.parse(bytes.subarray(4, 4 + bytes.readUInt32BE(0)).toString("utf8"))
+        records.push({ ...header, link, at: clock.now() - start })
+        return true
+      }
+      sock.destroy = () => {
+        if (sock.destroyed) return
+        sock.destroyed = true
+        sock.emit("close")
+      }
+      sock.end = (done) => {
+        sock.destroy()
+        done?.()
+      }
+      const since = clock.now() - start
+      const unanswered = (down ?? []).some(([from, to]) => since >= from && since < to)
+      queueMicrotask(() => {
+        if (unanswered) return sock.destroy()
+        sock.emit("connect")
+        sock.emit("data", recordOf({ t: "hello", v: 1, helper: config.helper, boot: "0123456789abcdef", chromium: {} }))
+      })
+      current = sock
+      return sock
+    }
+    const request = (url, o) => {
+      const u = new URL(url)
+      if (u.pathname.split("/").pop() === "outcome") {
+        const { status = 204, code = "" } = outcomes[posts.length] ?? {}
+        posts.push({ at: clock.now() - start, body: JSON.parse(o.body.toString("utf8")) })
+        return Promise.resolve({ status, body: Buffer.from(JSON.stringify({ error: code })) })
+      }
+      if (u.pathname.split("/").pop() !== "poll") return never()
+      const turn = polls.length
+      polls.push({ at: clock.now() - start, query: u.search.slice(1) })
+      if (turn >= answers.length) return never()
+      const { after = 0, hold, cursor, commands, hub = "probe", status = 200, code = "" } = answers[turn]
+      const said = { v: 1, hub, level: turn + 1, watch: { on: false, fps: 2 }, hold }
+      if (cursor !== undefined) said.cursor = cursor
+      if (commands !== undefined) said.commands = commands
+      const body = Buffer.from(JSON.stringify(status === 200 ? said : { error: code }))
+      return new Promise((resolve) => clock.setTimeout(() => resolve({ status, body }), after))
+    }
+    const relay = new Relay({
+      config,
+      wiring: { url: "http://127.0.0.1:1/mcp/crewlet_rt1.probe/browser", job: "0a1b2c3d-0000-4000-8000-00000000000a" },
+      socket: path.join(folder, "relay.sock"),
+      io: { clock, log: () => {}, exit: () => {}, ppid: () => 4242, connect, request, random: () => 0.5 },
+    })
+    for (const at of breaks ?? []) clock.setTimeout(() => current.destroy(), at)
+    for (const [at, rec] of reports ?? []) clock.setTimeout(() => current.emit("data", recordOf(rec)), at)
+    relay.start()
+    await untilDone(() => clock.now() >= start + until)
+    return { polls, records, posts }
+  },
   async install({ folder, fail, abort }) {
     const pids = []
     const caller = new AbortController()
@@ -504,7 +1585,7 @@ const commands = {
     const failed = await chromium.launchFailure(err, sandbox, () => chromium.sandboxCause({ uid, read: files(texts) }))
     return { reason: failed.reason, cause: failed.cause }
   },
-  async supervise({ launch, reject_first: rejectFirst, fail, umask }) {
+  async supervise({ launch, reject_first: rejectFirst, fail, umask, live, at_once: atOnce }) {
     const io = {
       clock,
       fs: faulty(fail),
@@ -519,12 +1600,34 @@ const commands = {
     if (fail?.kill_holder || fail?.kill_reading) await watchLaunches(launch)
     if (umask !== undefined) process.umask(umask)
     if (rejectFirst) Promise.reject(new Error("a rejection raised as the supervisor starts"))
-    supervisor = await supervise(launch, io)
+    const names = live ?? []
+    const unknown = names.find((name) => !Object.hasOwn(attachments, name))
+    if (unknown !== undefined) throw new Error(`no attachment is named ${unknown}`)
+    const started = supervise(launch, io, names.map((name) => attachments[name])).then((s) => {
+      supervisor = s
+    })
+    if (!atOnce) await started
+    else started.catch((err) => events.push({ kind: "supervise_failed", error: String(err?.message ?? err) }))
     return supervised()
   },
-  advance({ ms }) {
+  async attached({ until = {} }) {
+    const matches = (call) => Object.entries(until).every(([key, value]) => (call[key] ?? null) === value)
+    if (!attached.some(matches)) {
+      await new Promise((resolve) => {
+        const listener = (call) => {
+          if (!matches(call)) return
+          recorded.delete(listener)
+          resolve()
+        }
+        recorded.add(listener)
+      })
+    }
+    return supervised()
+  },
+  async advance({ ms }) {
     clock.advance(ms)
-    return { now: clock.now() }
+    if (stage === undefined) return { now: clock.now() }
+    return { now: clock.now(), ...(await screenAnswer()) }
   },
   async kill_chromium({ until }) {
     const pid = supervisor.current?.pid
@@ -576,14 +1679,194 @@ const commands = {
   fence({ boundary, text }) {
     return { fenced: fence(boundary, text) }
   },
-  edit({ from, message, boundary }) {
-    edits ??= new Edits({ boundary, log: (kind, fields = {}) => events.push({ kind, ...fields }) })
+  edit({ from, message, boundary, gate }) {
+    edits ??= new Edits({
+      boundary,
+      log: (kind, fields = {}) => events.push({ kind, ...fields }),
+      gate: () => gateSays,
+      onFlight: (n) => flights.push(n),
+    })
+    gateSays = gate
     const out = from === "model" ? edits.fromModel(message) : edits.fromServer(message)
-    return { ...out, in_flight: edits.inFlight, events }
+    return { ...out, in_flight: edits.inFlight, flights, events }
+  },
+  edit_cut({ text }) {
+    return { ...edits.cut(text), in_flight: edits.inFlight, flights, events }
   },
   edit_closed() {
     edits.closed()
-    return { in_flight: edits.inFlight }
+    return { in_flight: edits.inFlight, flights }
+  },
+  sdk_cut({ tree: dir, text }) {
+    return cutBeforePinned(dir, text)
+  },
+  cut({ job, text }) {
+    supervisor.cut(job, text)
+    return supervised()
+  },
+  async hold({ call, args }) {
+    if (call === "new") {
+      const config = await readConfig(folder)
+      const h = { cuts: [], ends: [], logged: [] }
+      h.hold = new Hold({
+        clock,
+        log: (kind, fields = {}) => h.logged.push({ kind, ...fields, at: clock.now() }),
+        bounds: config.control,
+        cut: (job, text) => h.cuts.push({ job, text, at: clock.now() }),
+        changed: () => {},
+        over: (job, epoch, lost) => h.ends.push({ job, epoch, lost, at: clock.now() }),
+      })
+      holding = h
+    }
+    const answered = call === "new" ? undefined : holding.hold[call](...args)
+    return {
+      answered: answered ?? null,
+      hold: holding.hold.state() ?? null,
+      cuts: holding.cuts,
+      ends: holding.ends,
+      logged: holding.logged,
+    }
+  },
+  async control({ call, args }) {
+    if (call === "new") {
+      const config = await readConfig(folder)
+      const c = { cuts: [], logged: [], sent: [], linked: undefined, observer: undefined, pages: new Map() }
+      const s = {
+        clock,
+        io: { log: (kind, fields = {}) => c.logged.push({ kind, ...fields, at: clock.now() }) },
+        launch: { control: config.control, state: config.state, words: config.words },
+        cut: (job, text) => c.cuts.push({ job, text, at: clock.now() }),
+      }
+      const registry = new Pages({ boot: "0123456789abcdef", log: s.io.log, onChange: () => {} })
+      const view = {
+        changed: () => {},
+        pages: registry,
+        send: (job, header) => job === c.linked && c.sent.push({ job, header, at: clock.now() }) > 0,
+      }
+      c.control = control(s, view)
+      c.observer = registry.observer
+      controlling = c
+    }
+    const c = controlling
+    const target = c.control
+    const hooks = target.hooks()
+    const calls = {
+      gate: (job, boundary) => hooks.gate(job, { fence: (text) => fence(boundary, text) }),
+      flown: hooks.onFlight,
+      link: (job) => {
+        c.linked = job ?? undefined
+        if (job !== null) target.relayed(job)
+      },
+      page: (kind, { id, title, url }) => {
+        const page = c.pages.get(id) ?? { id, title: "", url: "about:blank" }
+        Object.assign(page, title === undefined ? {} : { title }, url === undefined ? {} : { url })
+        page.page = { url: () => page.url }
+        c.pages.set(id, page)
+        c.observer[kind](page, url)
+      },
+    }
+    const answered = call === "new" ? undefined : (calls[call] ?? target[call].bind(target))(...args)
+    const report = target.report
+    return {
+      answered: answered ?? null,
+      hold: target.fields().hold ?? null,
+      cuts: c.cuts,
+      logged: c.logged,
+      sent: c.sent,
+      kept: report === undefined ? null : { opened: report.opened.size, closed: report.closed.length },
+    }
+  },
+  dialog_ids({ next, open, tabs, tabs_from: from = 1 }) {
+    const logged = []
+    const log = (kind, fields) => logged.push({ kind, ...fields })
+    const boots = ["00000000000000a1", "00000000000000b2"]
+    const pages = new Pages({ boot: "00000000000000f0", newBoot: () => boots.shift(), log, onChange: () => {} })
+    pages.next = from
+    for (let i = 0; i < tabs; i++) pages.records.push({ id: pages.nextID() })
+    const prompts = new Prompts({ pages, log, changed: () => {} })
+    prompts.next = next
+    const before = pages.boot
+    for (let i = 0; i < open; i++) prompts.open.push({ id: prompts.nextID() })
+    const numbered = prompts.open.map((d) => d.id)
+    const added = prompts.nextID()
+    const ids = prompts.open.map((d) => d.id)
+    return { numbered, ids, added, tabs: pages.records.map((r) => r.id), boot_before: before, boot: pages.boot, logged }
+  },
+  chooser_reads() {
+    const reads = []
+    const { frame, page, ctx, pages } = standIn()
+    const prompts = new Prompts({ pages, log: () => {}, changed: () => {} })
+    prompts.launched(ctx)
+    // chooser is a file chooser that records every member read of it, each
+    // other than isMultiple a function doing nothing.
+    const chooser = (multiple) =>
+      new Proxy(
+        { isMultiple: () => multiple },
+        {
+          get(target, key) {
+            reads.push(String(key))
+            return target[key] ?? (async () => {})
+          },
+        },
+      )
+    const seen = []
+    const step = (what) => seen.push({ what, fields: prompts.fields() })
+    page.emit("filechooser", chooser(true))
+    step("asked before any hold")
+    prompts.held({ job: aCheckin.job, epoch: 1, phase: "held" })
+    page.emit("filechooser", chooser(true))
+    step("asked during the hold")
+    page.emit("framenavigated", {})
+    step("a frame of its page navigated")
+    page.emit("framenavigated", frame)
+    step("its page navigated")
+    page.emit("filechooser", chooser(false))
+    step("asked again")
+    prompts.held(undefined)
+    step("the hold ended")
+    return { reads, seen }
+  },
+  async hold_over() {
+    const config = await readConfig(folder)
+    const { page, ctx, pages } = standIn({ inView: true })
+    const launch = { control: config.control, state: config.state, words: config.words }
+    const s = { clock, io: { log: () => {} }, launch, cut: () => {} }
+    const c = control(s, { pages, changed: () => {}, send: () => true })
+    c.launched(ctx)
+    // confirm closes as Playwright's dialog does once answered.
+    const done = []
+    const answer = (how) => {
+      done.push(how)
+      ctx.emit("dialogclosed", confirm)
+    }
+    const confirm = {
+      type: () => "confirm",
+      message: () => "Go on?",
+      defaultValue: () => "",
+      page: () => page,
+      accept: async () => answer("accepted"),
+      dismiss: async () => answer("dismissed"),
+    }
+    const job = aCheckin.job
+    const holdOf = (epoch) => ({ t: "hold", v: 1, job, epoch, ttl_ms: config.control.ttl_max_ms, refusal: "r",
+      cut: "c", lost: "l" })
+    const seen = []
+    const step = (what) => {
+      const f = c.fields()
+      seen.push({ what, done: [...done], epoch: f.hold?.epoch ?? 0, dialogs: f.dialogs.map((d) => d.type),
+        file_chooser: f.file_chooser ?? null, choosers_heard: page.listenerCount("filechooser") })
+    }
+    c.record(job, holdOf(1))
+    step("epoch 1 placed")
+    ctx.emit("dialog", confirm)
+    step("a confirm nothing else listens for")
+    page.emit("filechooser", { isMultiple: () => true })
+    step("a file chooser")
+    c.record(job, holdOf(2))
+    step("epoch 2 placed over epoch 1")
+    c.record(job, { t: "hold", v: 1, epoch: 0 })
+    step("released")
+    return { seen }
   },
   async tools({ launch }) {
     const l = JSON.parse(await fsp.readFile(launch, "utf8"))

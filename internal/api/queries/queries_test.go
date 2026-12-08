@@ -269,7 +269,9 @@ func TestEveryQuestionDeclaresAPosture(t *testing.T) {
 		"knowledge": "everybody", "colleague": "everybody",
 		// Hosts alone, so a reader can link a reference; never the repositories.
 		"link_hosts": "everybody",
-		"executors":  "everybody", "company_feed": "everybody",
+		// WHAT WHATEVER RUNS THE ENGINE TELLS EVERY MEMBER.
+		"operator_notices": "everybody",
+		"executors":        "everybody", "company_feed": "everybody",
 		"decisions": "everybody",
 		// A page from a host the company lists, for whoever Ask Crewlet acts for.
 		"research_page":   "everybody",
@@ -330,6 +332,8 @@ func TestEveryQuestionDeclaresAPosture(t *testing.T) {
 		// its run's live output is.
 		"executor_sessions": "decided_by:" + string(authz.ActionSeatTrailRead),
 		"executor_session":  "decided_by:" + string(authz.ActionSeatTrailRead),
+		// A SEAT'S BROWSER'S STATE, decided as a watch of it is.
+		"executor_browser": "decided_by:" + string(authz.ActionBrowserWatch),
 
 		// WHAT DELEGATES DECIDED, read by the people a rule answers to and by
 		// administrators (ADR-0125).

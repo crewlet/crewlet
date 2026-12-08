@@ -691,6 +691,42 @@ func TestAToggleIsWrittenAsABoolean(t *testing.T) {
 	}
 }
 
+// A PASTED PLAY CONSOLE APP WRITES ONE KEY, the package and the two numbers
+// of its address, so a merge patch adds one app and keeps the others; an
+// address that is not one is refused at its field. Mutation: write the paste
+// as it came, or accept any host.
+func TestAPastedConsoleAppWritesOnlyItsTwoNumbers(t *testing.T) {
+	t.Parallel()
+	reqs := []setup.Requirement{{Field: "console_app", Kind: setup.KindText, Shape: setup.ShapePlayConsoleApp,
+		ConfigPath: "integrations.google_play.console_apps"}}
+	rec := &recorder{}
+	if _, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
+		Kind: integration.KindGooglePlay, Values: map[string]string{"console_app": " com.acme.mobile " +
+			"https://play.google.com/console/u/0/developers/5678901234567890123/app/4975123456789012345/app-dashboard?x=1 "},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := `"console_apps":{"com.acme.mobile":"5678901234567890123/4975123456789012345"}`
+	if !strings.Contains(rec.events[0], want) || strings.Contains(rec.events[0], "play.google.com") {
+		t.Fatalf("the patch carries %s, want %s", rec.events[0], want)
+	}
+	for _, pasted := range []string{
+		"https://play.google.com/console/u/0/developers/1/app/2/app-dashboard",
+		"com.acme.mobile https://play.google.com.evil.example/console/developers/1/app/2",
+		"com.acme.mobile http://play.google.com/console/developers/1/app/2",
+		"com.acme.mobile https://play.google.com/console/developers/1/app-list",
+		"Acme https://play.google.com/console/developers/1/app/2",
+	} {
+		rec := &recorder{}
+		_, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
+			Kind: integration.KindGooglePlay, Values: map[string]string{"console_app": pasted}})
+		var value *setup.ValueError
+		if !errors.As(err, &value) || !strings.Contains(value.Problem, "Play Console") || len(rec.events) != 0 {
+			t.Errorf("%q wrote %v (%v), want it refused at its field", pasted, rec.events, err)
+		}
+	}
+}
+
 // A PER-SEAT SUBMISSION WRITES THROUGH THE SEAT, and the path it sets is
 // relative to it. A merge patch replaces an array wholesale, so patching the
 // roster to change one seat would delete every other one.

@@ -93,11 +93,11 @@ func everySurfaceApp(t *testing.T) *api.App {
 // guarded route is in it with the verb it was mounted with, unless the edge
 // refuses a grant its path (the credential surface, the socket, the MCP
 // transports, the webhooks, the assistant's own routes); every route it
-// names is mounted; and once bound, a route whose verb is on the human-only
-// list is offered to no model (catalog.NewRouteTable leaves it out), while
-// every other route is. Mutation: hand the catalogue a route the App does
-// not mount, drop the guarded routes from AssistantRoutes, or keep a never
-// verb in the bound table, and this fails.
+// names is mounted; and once bound, a route mounted on a never verb, or whose
+// answer decides by one, and a question so decided are offered to no model
+// and the table says it kept them (catalog.NewRouteTable), while every other
+// is. Mutation: hand the catalogue a route the App does not mount, drop the
+// guarded routes from AssistantRoutes, or keep a never verb in the table.
 func TestTheAssistantRouteTableIsTheAppsOwn(t *testing.T) {
 	t.Parallel()
 	app := everySurfaceApp(t)
@@ -132,11 +132,22 @@ func TestTheAssistantRouteTableIsTheAppsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the App's assistant routes do not make a table: %v", err)
 	}
+	neverTaken := func(verb authz.Action) bool {
+		class, _ := authz.AssistOf(verb)
+		return verb != "" && class == authz.AssistNever
+	}
 	for pattern, r := range routes {
-		class, _ := authz.AssistOf(r.Action)
+		never := neverTaken(r.Action) || neverTaken(r.Decides)
 		_, bound := table.Lookup(pattern)
-		if never := r.Action != "" && class == authz.AssistNever; bound == never {
-			t.Errorf("%s (%s, %q to the assistant) is bound %v", pattern, r.Action, class, bound)
+		_, kept := table.Kept(pattern)
+		if bound == never || kept != never {
+			t.Errorf("%s (mounted on %q, deciding by %q) is bound %v and kept %v", pattern,
+				r.Action, r.Decides, bound, kept)
+		}
+		for what, q := range r.Questions {
+			if _, kept := table.KeptQuestion(what); kept != neverTaken(q.Decides) {
+				t.Errorf("the question %s (deciding by %q) is kept %v", what, q.Decides, kept)
+			}
 		}
 	}
 }

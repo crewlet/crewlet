@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ACT_ERRORS } from "../contract/errors.ts";
-import { act, CONFIRM_WAITS_MS, newActOpID } from "./act.ts";
+import { act, CONFIRM_ASKS, newActOpID } from "./act.ts";
 import { UNCONFIRMED_SENTENCE } from "./writeOutcome.ts";
 import { SessionFloors } from "./session.ts";
 import { currentSessionNeed, sessionRestored, setStepUpConfirmer } from "./signin.ts";
@@ -139,6 +139,24 @@ describe("the request", () => {
 });
 
 /** What a press came to once its re-ask waits ran out on the faked clock. */
+/**
+ * The engine's `503` for a write it could not decide, naming `after` seconds
+ * to wait (none where null), as `httpjson.UnknownOutcome` writes it.
+ */
+function undecided(after: number | null, extra: Record<string, unknown> = {}): Response {
+  return new Response(
+    JSON.stringify({ error: "unavailable", outcome: "unknown", op_id: "k", ...extra }),
+    {
+      status: 503,
+      headers: {
+        ...ENGINE_HEADERS,
+        "Content-Type": "application/json",
+        ...(after === null ? {} : { "Retry-After": String(after) }),
+      },
+    },
+  );
+}
+
 async function settled<T>(press: Promise<T>): Promise<T> {
   await vi.runAllTimersAsync();
   return press;
@@ -246,28 +264,63 @@ describe("what a change came to", () => {
     expect(result.kind).toBe("unknown");
   });
 
-  // THE REQUEST LEFT AND NOTHING CAME BACK: it may have landed. Never a
-  // refusal; asked again under the SAME key, once per wait, and then unknown.
-  test("a connection lost after the request left is asked again under its key, then unknown", async () => {
-    const calls = stub(() => Promise.reject(new TypeError("Failed to fetch")));
+  // THE ENGINE COULD NOT DECIDE IT, and named when to ask: asked again under
+  // the SAME key after that wait, never sooner, CONFIRM_ASKS times, and then
+  // unknown, the person's to retry.
+  // Mutation: ask again on a wait of the client's own, and the first ask goes
+  // before the engine's two seconds.
+  test("an unknown the engine could not decide is asked again under its key after the wait it named, then left unknown", async () => {
+    const calls = stub(async () => undecided(2));
     const rechecks = vi.fn();
-    const result = await settled(
-      act("set_pins", {}, { floors: new SessionFloors(), onRecheck: rechecks }),
-    );
-    expect(result.kind).toBe("unknown");
-    expect(calls).toHaveLength(1 + CONFIRM_WAITS_MS.length);
+    const press = act("set_pins", {}, { floors: new SessionFloors(), onRecheck: rechecks });
+    await vi.advanceTimersByTimeAsync(0);
+    for (let asked = 1; asked <= CONFIRM_ASKS; asked++) {
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(calls, `before ask ${asked}`).toHaveLength(asked);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls, `ask ${asked}`).toHaveLength(asked + 1);
+    }
+    const result = await settled(press);
+    expect(result).toMatchObject({ kind: "unknown", retryAfterMs: 2_000 });
+    expect(calls).toHaveLength(1 + CONFIRM_ASKS);
     expect(new Set(calls.map(keyOf)).size).toBe(1);
-    expect(rechecks).toHaveBeenCalledTimes(CONFIRM_WAITS_MS.length);
+    expect(rechecks).toHaveBeenCalledTimes(CONFIRM_ASKS);
+  });
+
+  // NO WAIT NAMED, NO TIMER: a lost answer, a gateway's page, an outcome no
+  // node vouched for (which carries no Retry-After: asked again it would poll
+  // the one node that cannot answer) and a wait of zero each leave it unknown
+  // at once, the person's to retry under the same key.
+  // Mutation: ask again on a wait of the client's own where the engine named
+  // none, and each is sent more than once.
+  test("an unknown that named no wait is sent once and left unknown", async () => {
+    for (const [what, answer] of [
+      ["a lost answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+      ["a gateway's page", async () => new Response("bad gateway", { status: 502 })],
+      ["an unvouched outcome", async () => undecided(null, { unvouched: true })],
+      ["a wait of zero", async () => undecided(0)],
+      [
+        "an accepted change it could not confirm",
+        async () => json({ ...APPLIED, outcome: "unknown" }, 200),
+      ],
+    ] as const) {
+      const calls = stub(answer as (call: Call) => Promise<Response>);
+      const rechecks = vi.fn();
+      const result = await settled(
+        act("set_pins", {}, { floors: new SessionFloors(), onRecheck: rechecks }),
+      );
+      expect(result.kind, what).toBe("unknown");
+      expect(result.kind === "unknown" && result.retryAfterMs, what).toBeUndefined();
+      expect(calls, what).toHaveLength(1);
+      expect(rechecks, what).not.toHaveBeenCalled();
+    }
   });
 
   // A WRITE THAT LANDED UNDER A SLOW STORE: its first answer could not confirm
   // it, and the same key asked again finds it applied, at its position.
   // Mutation: answer the first unknown, and this sees no floor.
   test("an unknown answer found landed when asked again is applied", async () => {
-    const answers = [
-      () => json({ ...APPLIED, outcome: "unknown", position: null }, 200),
-      () => json(APPLIED, 200),
-    ];
+    const answers = [() => undecided(2), () => json(APPLIED, 200)];
     const calls = stub(async () => answers[Math.min(calls.length, answers.length) - 1]!());
     const floors = new SessionFloors();
     const result = await settled(act("set_pins", {}, { floors }));
@@ -280,7 +333,7 @@ describe("what a change came to", () => {
   // A WRITE KEYED ON STATE is never asked again on its own: sent after the
   // state moved, it would change it again. Mutation: drop the row's reask.
   test("a write keyed on its object's state is sent once and left unknown", async () => {
-    const calls = stub(async () => new Response("bad gateway", { status: 502 }));
+    const calls = stub(async () => undecided(2));
     const result = await settled(
       act("resume_seat", { handle: "sre" }, { floors: new SessionFloors() }),
     );
@@ -293,7 +346,7 @@ describe("what a change came to", () => {
   // nothing more is sent.
   test("a refusal of the same key asked again leaves it unknown", async () => {
     const answers = [
-      () => new Response("bad gateway", { status: 502 }),
+      () => undecided(2),
       () => json({ error: "exists", tool: "set_pins", detail: "already there" }, 409),
     ];
     const calls = stub(async () => answers[Math.min(calls.length, answers.length) - 1]!());
@@ -304,7 +357,7 @@ describe("what a change came to", () => {
 
   // ABANDONED WHILE IT WAITS to ask again: the caller's abort, never an answer.
   test("an abort while an unknown answer waits to be asked again rejects", async () => {
-    const calls = stub(async () => new Response("bad gateway", { status: 502 }));
+    const calls = stub(async () => undecided(2));
     const controller = new AbortController();
     const pending = act(
       "set_pins",
@@ -321,6 +374,42 @@ describe("what a change came to", () => {
 
   test("a gateway's own 502 is unknown: the engine behind it may have written", async () => {
     stub(async () => new Response("<html>bad gateway</html>", { status: 502 }));
+    expect((await settled(act("set_pins", {}, { floors: new SessionFloors() }))).kind).toBe(
+      "unknown",
+    );
+  });
+
+  // THE ENGINE'S `unreadable_body` REFUSED THE CHANGE: its body did not reach
+  // the engine whole, so nothing was done, and the press is told in the
+  // sentence for that code, never that the answer was lost. A body the
+  // dashboard could not read is unknown, under the engine's mark or not
+  // ([RestError.unread]).
+  // Mutations: read that code as the reader's own state, and the refusal is
+  // unknown; name the reader's state with it, and an answer cut short is a
+  // refusal.
+  test("the engine's own unreadable_body refused the change; a body nobody could read is unknown", async () => {
+    stub(async () =>
+      json(
+        {
+          error: "unreadable_body",
+          tool: "set_pins",
+          message: "The request body did not arrive in full. Send it again.",
+        },
+        400,
+      ),
+    );
+    expect(await settled(act("set_pins", {}, { floors: new SessionFloors() }))).toMatchObject({
+      kind: "refused",
+      code: "unreadable_body",
+      sentence: ACT_ERRORS.unreadable_body,
+    });
+    stub(
+      async () =>
+        new Response('{"error":"unreadable_bo', {
+          status: 400,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+        }),
+    );
     expect((await settled(act("set_pins", {}, { floors: new SessionFloors() }))).kind).toBe(
       "unknown",
     );
@@ -377,8 +466,24 @@ describe("what a change came to", () => {
       kind: "refused",
       code: "unavailable",
       retryable: true,
+      retryAfterMs: 2_000,
       detail: "sealed",
     });
+  });
+
+  // THE WAIT TRAVELS WITH THE REFUSAL, read by `retryAfterMs`, for whatever
+  // sends the press again on its own (a pending chat post, a read cursor).
+  // Mutation: carry the header unbounded and the minute's wait is a minute.
+  test("a refusal for now carries the engine's wait, bounded", async () => {
+    stub(
+      async () =>
+        new Response(JSON.stringify({ error: "draining", detail: "restarting" }), {
+          status: 503,
+          headers: { ...ENGINE_HEADERS, "Content-Type": "application/json", "Retry-After": "60" },
+        }),
+    );
+    const result = await act("set_pins", {}, { floors: new SessionFloors() });
+    expect(result).toMatchObject({ kind: "refused", retryable: true, retryAfterMs: 30_000 });
   });
 
   test("an unavailable the engine says no wait clears is not worth retrying", async () => {
@@ -395,6 +500,7 @@ describe("what a change came to", () => {
     );
     const result = await act("set_pins", {}, { floors: new SessionFloors() });
     expect(result).toMatchObject({ kind: "refused", code: "unavailable", retryable: false });
+    expect(result).not.toHaveProperty("retryAfterMs");
   });
 
   // A FIXED SENTENCE IS SHOWN ONLY WHERE THE ENGINE'S ANSWER CANNOT CONTRADICT

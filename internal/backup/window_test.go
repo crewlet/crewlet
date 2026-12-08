@@ -635,6 +635,8 @@ func TestALogLookupAMemberDropsIsAskedAgain(t *testing.T) {
 // CLIENT'S OWN DEFAULT — asked again inside it, at none, two and four seconds,
 // and never stretched to the lookup ceiling: it was one request the client
 // held for its five seconds, and the backup's own cost was sized against that.
+// The asks decide it: stretched, the lookup is asked every two seconds to the
+// ceiling. The wait for the backup only bounds a hang, past that ceiling.
 func TestALogLookupNobodyAnswersEndsAtTheClientsDefault(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
@@ -666,9 +668,8 @@ func TestALogLookupNobodyAnswersEndsAtTheClientsDefault(t *testing.T) {
 		if took := time.Since(start); took < bound {
 			t.Errorf("the lookup gave up after %v, inside its client's %v", took, bound)
 		}
-	case <-time.After(jsprovision.LookupBudget / 2):
-		t.Fatalf("a log lookup nobody answers was still being asked %v later, past its "+
-			"client's %v default (%d requests)", jsprovision.LookupBudget/2, bound, lookups.Count())
+	case <-time.After(2 * jsprovision.LookupBudget): //fixedwait:liveness
+		t.Fatalf("a backup whose log lookup nobody answers never ended (%d requests)", lookups.Count())
 	}
 	// AT NONE, TWO AND FOUR SECONDS: the third a second inside the bound,
 	// which a timer the load delays may miss, so it is the two the bound must

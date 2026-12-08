@@ -81,9 +81,9 @@ import { LiveDot, LiveRoom, LiveTurnRow } from "~/components/LiveTurnRow.tsx";
 import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { PageActions } from "~/app/frame/PageActions.tsx";
 import { RunStatus, runTitle } from "./Executors.tsx";
-import { mergeRuns } from "~/lib/runs.ts";
+import { useRuns } from "~/lib/runs.ts";
 import { RecentPhases } from "./RecentPhases.tsx";
-import { useAgents, useEngineHealth, useEvents, useOrg, useExecutors } from "~/lib/store-hooks.ts";
+import { useAgents, useEngineHealth, useEvents, useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { ADMIN } from "~/lib/access.ts";
@@ -94,7 +94,7 @@ import { turnIdOf } from "~/lib/turns.ts";
 import { phaseKey, type PhaseRecord } from "~/lib/phases.ts";
 import { plural, relTime } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
-import { cutInto, spanOf, useTimeRange, windowLabel } from "~/lib/range.ts";
+import { cutInto, spanOf, useTimeRange, windowEdges, windowLabel } from "~/lib/range.ts";
 import type { Offer } from "~/lib/range.ts";
 import { rangePickerProps } from "~/lib/rangePicker.ts";
 import type { AgentRow, EventSeries, ExecutorRow, InboxWaiting } from "~/protocol/index.ts";
@@ -141,9 +141,6 @@ export const LATEST_EVENTS = 7;
  * the card says how much of it is not here.
  */
 const IN_BOX_ROWS = 8;
-
-/** How often the executors' durable rows are read again. */
-const RUNS_POLL_MS = 30_000;
 
 /** How often a seat's own latest events are read again, when one is chosen. */
 const SEAT_EVENTS_POLL_MS = 15_000;
@@ -200,7 +197,6 @@ function runningPhase(row: AgentRow): string {
 export function LiveNow() {
   const now = useNow();
   const agents = useAgents();
-  const executors = useExecutors();
   const pushed = useEvents();
   const engine = useEngineHealth();
   const org = useOrg();
@@ -212,8 +208,9 @@ export function LiveNow() {
   const [seat, setSeat] = useParam("seat", "", "filter");
   const [phase, setPhase] = useParam("phase", "", "filter");
   const [failed, setFailed] = useParam("failed", "", "filter");
-  // NOT ALIGNED to a bucket: the strip's newest cell is the minute in progress.
-  const range = useTimeRange(now, STRIP_OFFER, false);
+  // THE WINDOW CHOSEN, for its picker and its words: the strip asks at the
+  // edges of its own cells (`edges` below).
+  const range = useTimeRange(now, STRIP_OFFER);
 
   const seatRow = agents.find((a) => a.handle === seat);
   const agentSeats = useMemo(() => index.seats.filter((s) => s.kind === "agent"), [index.seats]);
@@ -252,14 +249,12 @@ export function LiveNow() {
   );
 
   // --- executors ---------------------------------------------------------
-  // THE DURABLE ROWS AND THE PUSH, folded by the Executors screen's own function:
-  // the push is a reconcile behind a box that came up two seconds ago, the
-  // store a poll behind it, and neither alone is "right now".
-  const runs = useQuery("executors", undefined, { pollMs: RUNS_POLL_MS });
+  // THE DURABLE ROWS AND THE PUSH, folded as every screen that draws a run
+  // folds them (`lib/runs.ts`): neither alone is "right now".
+  const runs = useRuns();
   const inFlight = useMemo(
-    () =>
-      mergeRuns(runs.data?.runs ?? [], executors).filter((r) => !seat || r.agent_handle === seat),
-    [runs.data, executors, seat],
+    () => runs.runs.filter((r) => !seat || r.agent_handle === seat),
+    [runs.runs, seat],
   );
   // NO EMPTY CLAIM BEFORE THE ENGINE HAS ANSWERED: the executors are the
   // query's answer and the live set the snapshot brings, and "nothing is
@@ -270,6 +265,13 @@ export function LiveNow() {
 
   // --- activity ----------------------------------------------------------
   const { cell, cells } = cutInto(spanOf(range.window), STRIP_CELLS);
+  // THE STRIP'S OWN EDGES, snapped OUT to its cell as the Event log snaps its
+  // axis (`Activity.tsx`), so the window is exactly the cells drawn, the one in
+  // progress included, and the question moves once a cell. At the window's
+  // own edges, which carry the clock's millisecond, it was asked once a second
+  // where its poll says every thirty, and an answer slower than a second was
+  // dropped for the next tick's.
+  const edges = windowEdges(range.window, now, cell);
   // THE FEED'S ROWS, on the strip and on a seat's latest events alike: the
   // unselected card is the live ring, which holds no accounting row, so a
   // strip that counted them — or a seat's card listing its spend records,
@@ -280,8 +282,8 @@ export function LiveNow() {
   const series = useQuery(
     "event_series",
     {
-      since: range.since,
-      until: range.until,
+      since: edges.since,
+      until: edges.until,
       bucket: "minute",
       feed_only: "true",
       ...(seat ? { seat } : {}),
@@ -545,10 +547,10 @@ export function LiveNow() {
                   ]}
                   what="this activity"
                 />
+                {/* A COUNT STILL BEING READ IS A SKELETON: drawn from no answer,
+                    every cell at the baseline said nothing had happened. */}
                 <div className="live-strip">
-                  {series.error && !series.data ? (
-                    <QueryState error={series.error} refusal={series.refusal} loading={false} />
-                  ) : (
+                  {series.data ? (
                     <ActivityStrip
                       buckets={strip}
                       label={`Events over the last ${windowLabel(range.window)}`}
@@ -556,6 +558,10 @@ export function LiveNow() {
                         `${plural(total, "event")} over ${buckets} buckets, ${peak} in the busiest.`
                       }
                     />
+                  ) : series.error ? (
+                    <QueryState error={series.error} refusal={series.refusal} loading={false} />
+                  ) : (
+                    <Skeleton variant="text" rows={2} label="Counting the events" />
                   )}
                 </div>
                 {seat && seatEvents.error && !seatEvents.data ? (

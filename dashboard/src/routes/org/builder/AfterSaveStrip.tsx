@@ -35,6 +35,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { href } from "~/app/router.tsx";
 import { plural } from "~/lib/format.ts";
 import { fleetNodeStanding, nodeStanding, type ActivatedRevision } from "~/lib/nodeStanding.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useLastHealth } from "~/lib/useLastHealth.ts";
 import { useViewer } from "~/lib/viewer.ts";
@@ -469,12 +470,15 @@ function YamlDialog({ savedRevision, onClose }: { savedRevision: string; onClose
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
+        // AN ANSWER THE ENGINE DID NOT WRITE says who answered
+        // ([RestError.unanswered]), never "the engine answered".
         setState({
           kind: "failed",
-          detail:
-            err instanceof RestError
-              ? err.detail || err.code || `The engine answered with status ${err.status}.`
-              : "The engine could not be reached.",
+          detail: !(err instanceof RestError)
+            ? "The engine could not be reached."
+            : err.unanswered
+              ? refusalText(err)
+              : err.detail || err.sentence || `The engine answered with status ${err.status}.`,
         });
       });
     return () => controller.abort();

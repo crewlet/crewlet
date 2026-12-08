@@ -139,76 +139,78 @@ func TestALiveStreamWritesWhatTheWholeTextRedactsToHoweverItIsFlushed(t *testing
 	}
 	var mu sync.Mutex
 	refused, plains, differ, early := 0, 0, 0, 0
+	// Judged once every text ends, as a cleanup: a sequential group around the
+	// texts would take a parallel slot again after them, behind every test queued.
+	t.Cleanup(func() {
+		if early == 0 {
+			t.Errorf("no flushed reading of a text in no layout that can refuse decided a window early, so none of them could be refused")
+		}
+		t.Logf("%d texts, %d of %d read as a stream refused; %d flushed live readings refused otherwise than it; %d flushed readings of a text in no layout that can refuse decided a window early", len(texts), refused, plains, differ, early)
+	})
 	// Each text is its own subtest, run beside the others, its cuts drawn
 	// from its own source: a layout's run is read and redacted whole.
-	t.Run("texts", func(t *testing.T) {
-		for i, tx := range texts {
-			t.Run(tx.name, func(t *testing.T) {
-				t.Parallel()
-				r := rand.New(rand.NewPCG(1666, uint64(100+i)))
-				want := sync.OnceValue(func() string { return redact.Secrets(tx.text) })
-				// A long text is read in one schedule, each in turn, and read
-				// as a plain stream only where it is never flushed.
-				long, only := len(tx.text) > 3*redact.WholeBytes, -1
-				switch {
-				case tx.flushedOnly:
-					only = 3
-				case long:
-					only = []int{0, 2, 3}[i%3]
+	for i, tx := range texts {
+		t.Run(tx.name, func(t *testing.T) {
+			t.Parallel()
+			r := rand.New(rand.NewPCG(1666, uint64(100+i)))
+			want := sync.OnceValue(func() string { return redact.Secrets(tx.text) })
+			// A long text is read in one schedule, each in turn, and read
+			// as a plain stream only where it is never flushed.
+			long, only := len(tx.text) > 3*redact.WholeBytes, -1
+			switch {
+			case tx.flushedOnly:
+				only = 3
+			case long:
+				only = []int{0, 2, 3}[i%3]
+			}
+			var plain *liveRun
+			for j, sc := range schedules {
+				if only >= 0 && j != only {
+					continue
 				}
-				var plain *liveRun
-				for j, sc := range schedules {
-					if only >= 0 && j != only {
-						continue
-					}
-					if plain == nil && (!long || sc.odds == 0) {
-						run := readLive(t, tx.text, tx.hold, r, 64<<10, nil)
-						plain = &run
-						mu.Lock()
-						if plains++; run.err != nil {
-							refused++
-						}
-						mu.Unlock()
-					}
-					got := readLive(t, tx.text, tx.hold, r, sc.most, func() bool { return sc.odds > 0 && r.IntN(sc.odds) == 0 })
-					name := tx.name + ", " + sc.name
-					at, plainAt := redact.RefusedAt(got.err), -2
-					if plain != nil {
-						plainAt = redact.RefusedAt(plain.err)
-					}
+				if plain == nil && (!long || sc.odds == 0) {
+					run := readLive(t, tx.text, tx.hold, r, 64<<10, nil)
+					plain = &run
 					mu.Lock()
-					if plain != nil && at != plainAt {
-						differ++
-					}
-					if sc.odds > 0 && !tx.canRefuse && got.early > 0 {
-						early++
+					if plains++; run.err != nil {
+						refused++
 					}
 					mu.Unlock()
-					last := got.flushes[len(got.flushes)-1]
-					switch {
-					case got.err != nil && !tx.canRefuse:
-						t.Errorf("%s: a text in no layout that can refuse was refused: %v", name, got.err)
-					case sc.odds == 0 && (at != plainAt || plain.err == nil && got.out != plain.out):
-						t.Errorf("%s: never flushed, the live stream answered %v and wrote another text, or refused otherwise, than a stream, which answered %v", name, got.err, plain.err)
-					case got.err == nil && got.out != want():
-						t.Errorf("%s: Close answered nil, and the live stream wrote another text than Secrets %s", name, streamParted(got.out, want()))
-					case got.err == nil && last[1] != int64(len(got.out)):
-						t.Errorf("%s: Close answered nil, and a flush after it answered %d of the %d bytes it wrote final", name, last[1], len(got.out))
-					}
-					for _, f := range got.flushes {
-						if f[1] > 0 && (f[1] > f[0] || got.out[:f[1]] != want()[:min(int(f[1]), len(want()))]) {
-							t.Errorf("%s: a flush answered %d of %d bytes final, which are not Secrets' %s", name, f[1], f[0], streamParted(got.out[:min(f[1], int64(len(got.out)))], want()))
-							break
-						}
+				}
+				got := readLive(t, tx.text, tx.hold, r, sc.most, func() bool { return sc.odds > 0 && r.IntN(sc.odds) == 0 })
+				name := tx.name + ", " + sc.name
+				at, plainAt := redact.RefusedAt(got.err), -2
+				if plain != nil {
+					plainAt = redact.RefusedAt(plain.err)
+				}
+				mu.Lock()
+				if plain != nil && at != plainAt {
+					differ++
+				}
+				if sc.odds > 0 && !tx.canRefuse && got.early > 0 {
+					early++
+				}
+				mu.Unlock()
+				last := got.flushes[len(got.flushes)-1]
+				switch {
+				case got.err != nil && !tx.canRefuse:
+					t.Errorf("%s: a text in no layout that can refuse was refused: %v", name, got.err)
+				case sc.odds == 0 && (at != plainAt || plain.err == nil && got.out != plain.out):
+					t.Errorf("%s: never flushed, the live stream answered %v and wrote another text, or refused otherwise, than a stream, which answered %v", name, got.err, plain.err)
+				case got.err == nil && got.out != want():
+					t.Errorf("%s: Close answered nil, and the live stream wrote another text than Secrets %s", name, streamParted(got.out, want()))
+				case got.err == nil && last[1] != int64(len(got.out)):
+					t.Errorf("%s: Close answered nil, and a flush after it answered %d of the %d bytes it wrote final", name, last[1], len(got.out))
+				}
+				for _, f := range got.flushes {
+					if f[1] > 0 && (f[1] > f[0] || got.out[:f[1]] != want()[:min(int(f[1]), len(want()))]) {
+						t.Errorf("%s: a flush answered %d of %d bytes final, which are not Secrets' %s", name, f[1], f[0], streamParted(got.out[:min(f[1], int64(len(got.out)))], want()))
+						break
 					}
 				}
-			})
-		}
-	})
-	if early == 0 {
-		t.Errorf("no flushed reading of a text in no layout that can refuse decided a window early, so none of them could be refused")
+			}
+		})
 	}
-	t.Logf("%d texts, %d of %d read as a stream refused; %d flushed live readings refused otherwise than it; %d flushed readings of a text in no layout that can refuse decided a window early", len(texts), refused, plains, differ, early)
 }
 
 // BenchmarkALiveStream is what a live stream costs against a [redact.Stream]
@@ -258,17 +260,17 @@ func BenchmarkALiveStream(b *testing.B) {
 	}
 }
 
-// A LIVE STREAM SETTLES PAST A LINE OF ANY LENGTH AS THE WHOLE TEXT DOES: a
-// line longer than any window (1.1 MiB, ending in a key that awaits its
-// separator, a key pending, or a quoted key), then a line of 300 KiB of
-// keys whose pairing that line's end decides, then a line that is the last
-// key's value or not, at both parities: written in 64 KiB pieces and flushed
-// at every line end, Close answers nil and the stream wrote [redact.Secrets].
+// A LIVE STREAM WRITES SECRETS PAST A LINE OF ANY LENGTH: a line longer than
+// any window (1.1 MiB, ending in a key that awaits its separator, a key
+// pending, or a quoted key), which it trails past ([redact.Stream.Trailing]),
+// then a line of 300 KiB of keys whose pairing that line's end decides, then
+// a line that is the last key's value or not, at both parities: written in
+// 64 KiB pieces and flushed at every line end, Close answers nil and the
+// stream wrote [redact.Secrets].
 //
-// Mutation: past 1 MiB unsettled, hand the stages the text and settle again
-// from the line's end once four reaches settle there, and the stream writes
-// another text than Secrets.
-func TestALiveStreamSettlesPastALineOfAnyLengthAsTheWholeTextDoes(t *testing.T) {
+// Mutation: settle again from the line's end once four reaches settle there,
+// and the stream writes another text than Secrets.
+func TestALiveStreamWritesSecretsPastALineOfAnyLength(t *testing.T) {
 	t.Parallel()
 	filler := "filler " + strings.Repeat("x", 1100<<10) + " "
 	for _, sh := range [][3]string{

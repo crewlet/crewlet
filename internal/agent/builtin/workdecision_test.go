@@ -610,7 +610,11 @@ func TestAnAgentsRequestThatNamesAPersonIsAnAsk(t *testing.T) {
 func TestADecisionCitingAPublishedArtifactsURLCitesTheArtifact(t *testing.T) {
 	t.Parallel()
 	const id = "0f2a6c3e-6b1d-4e0a-9d6f-2b4c8a1e7f30"
-	link := func(a artifacts.ID) string { return "http://crewlet.test/dashboard#/artifacts/" + a.String() }
+	link := func(a artifacts.ID) string { return a.Link("http://crewlet.test") }
+	art, err := artifacts.ParseID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
 	trk := newFakeTracker()
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, gated(builtin.Deps{
@@ -624,15 +628,17 @@ func TestADecisionCitingAPublishedArtifactsURLCitesTheArtifact(t *testing.T) {
 		return callWork(t, reg, builtin.CommentOnWorkTool, map[string]any{"asks": false,
 			"item": "ENG-1", "body": "Version 8 is up.", "ask": "pm", "decision": d})
 	}
-	if got := ask("http://crewlet.test/dashboard#/artifacts/" + id); got.Failed {
+	if got := ask(art.Link("http://crewlet.test")); got.Failed {
 		t.Fatalf("citing the published artifact's url was refused: %s", got.Output)
 	}
 	cited := trk.patched[0].Comment.Decision.Evidence[0]
 	if cited.Kind != decision.EvidenceArtifact || cited.Ref != id {
 		t.Errorf("the evidence is stored as %+v, want the artifact %s", cited, id)
 	}
-	if got := ask("http://elsewhere.test/dashboard#/artifacts/" + id); !got.Failed ||
-		!strings.Contains(got.Output, "https://") {
-		t.Errorf("another host's address answered %q, want the https refusal", got.Output)
+	for _, foreign := range []string{art.Link("http://elsewhere.test"),
+		art.Link("http://crewlet.test") + "/standalone"} {
+		if got := ask(foreign); !got.Failed || !strings.Contains(got.Output, "https://") {
+			t.Errorf("%s answered %q, want the https refusal", foreign, got.Output)
+		}
 	}
 }

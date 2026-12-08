@@ -43,6 +43,12 @@ func (GeminiCLI) Name() string { return GeminiCLIName }
 // answered whole (measured on 0.70.0).
 func (GeminiCLI) MCPCallCeiling() time.Duration { return 0 }
 
+// ResidentPeak is measured on 0.70.0 (residentpeak.go): MiB at
+// one turn, then resuming 16, 64, 128 and 256 MiB of session.
+func (GeminiCLI) ResidentPeak() ResidentPeak {
+	return measuredPeak("0.70.0", 424, 638, 1101, 1534, 2560)
+}
+
 // resumesOnLaunchRoute: measured on 0.70.0, the one release that continues a
 // carried session ([launchRouted]): created with
 // GOOGLE_GEMINI_BASE_URL at stub A, `--resume` with it at stub B; the resumed
@@ -203,6 +209,10 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 		run = "GEMINI_SYSTEM_MD=" + q(paths.GeminiSystem()) + " " + run
 	}
 	before := q(paths.GeminiUsageBefore())
+	// THE JOB'S BROWSER RELAY BESIDE THE RUN ([relayStep]), ended by an `end`
+	// of the script's own at the grace every runner's script gives what it
+	// stops: Gemini CLI runs in the foreground, with no end protocol to lend it.
+	start, stop := relayStep(paths)
 	return strings.Join(append(append(lines,
 		// THE RUN'S OWN SPEND, NOT THE SESSION'S: the responses the chat file
 		// holds as the run starts are listed first and left out of the sum
@@ -217,8 +227,10 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 		// ITS CHAT FILE, named for the live count once Gemini CLI writes it
 		// ([geminiPointer]).
 		geminiPointer(paths),
+		endFunction(sandbox.JobStopGrace)+relayPrologue()+strings.TrimSuffix(start, "\n"),
 		run,
-		`kill "$gwp" 2> /dev/null`), append(ended,
+		`kill "$gwp" 2> /dev/null`,
+		strings.TrimSuffix(stop, "\n")), append(ended,
 		"node "+q(paths.GeminiHelper())+" usage "+q(paths.GeminiChats())+` "$s" `+before,
 		geminiLocate(paths),
 		strings.TrimSuffix(chatCapture(paths, paths.GeminiSlugDir(), GeminiCLI{}), "\n"),

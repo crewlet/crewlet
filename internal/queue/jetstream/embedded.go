@@ -337,6 +337,30 @@ func (s *Server) LeadsStream(stream string) bool {
 	return s.embedded.ns.GlobalAccount().JetStreamIsStreamLeader(stream)
 }
 
+// StoredThrough is the last sequence this member's OWN copy of stream holds,
+// and zero where it holds none: what a consumer placed on it can deliver.
+//
+// Test-facing, for a case that records what one replica delivers and must
+// first know every replica applied a write. Over the network a stream's state
+// is its leader's answer; in process it is the member's own monitoring.
+func (s *Server) StoredThrough(stream string) (uint64, error) {
+	if s.embedded == nil {
+		return 0, errors.New("jetstream: server is shut down")
+	}
+	jsz, err := s.embedded.ns.Jsz(&server.JSzOptions{Accounts: true, Streams: true})
+	if err != nil {
+		return 0, fmt.Errorf("jetstream: read this member's streams: %w", err)
+	}
+	for _, account := range jsz.AccountDetails {
+		for _, detail := range account.Streams {
+			if detail.Name == stream {
+				return detail.State.LastSeq, nil
+			}
+		}
+	}
+	return 0, nil
+}
+
 // routePeers is shared with [embeddedServer.awaitClusterReady], so a boot gates
 // on the same reading of "who can this member reach" a partition harness
 // asserts.
@@ -377,6 +401,20 @@ func (s *Server) LeafPort() int {
 		return 0
 	}
 	return varz.LeafNode.Port
+}
+
+// LeaseLinkPort is the port of the member leaf listener this leaf's lease link
+// is connected to, and 0 while it has none. The lease link dials members
+// directly, never through the tunnel, so Leafz names its far end.
+func (s *Server) LeaseLinkPort() int {
+	if s.embedded == nil {
+		return 0
+	}
+	leafz, err := s.embedded.ns.Leafz(&server.LeafzOptions{Account: LeaseAccount})
+	if err != nil || len(leafz.Leafs) == 0 {
+		return 0
+	}
+	return leafz.Leafs[0].Port
 }
 
 // ClientListener is this member's client listener, as host:port on loopback,

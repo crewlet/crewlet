@@ -1212,10 +1212,13 @@ function HumanOverview({
   // is: the day is not drawn, rather than drawn withheld.
   const runs = useServicesRun();
   const mayRead = !unheld && runs.tracker && mayReadRecord(viewer, index, seat.handle);
+  // ON THE PUSH FOR THEIR RECORD, as My work reads it, which comes for the
+  // reader's own seat alone: a change that writes them a notice (a reorder of
+  // their queue, work handed to them) moves their day.
   const person = useQuery(
     "work_person",
     { handle: seat.handle },
-    { enabled: mayRead && seat.handle !== "", pollMs: 60_000 },
+    { enabled: mayRead && seat.handle !== "", pollMs: 60_000, refetchOnInboxOf: seat.handle },
   );
   // WHAT IS WAITING ON THEM is the badge's count (`lib/useInboxCounts.ts`) —
   // the sidebar's reading when it is the viewer's own day — never the person
@@ -1227,11 +1230,11 @@ function HumanOverview({
   // record's `priorities` is the list AS STORED — a person's own object, which
   // a read never rewrites — so it still names a task they finished until
   // their next reorder drops it, and a tile counting it said 3 beside a Work
-  // tab listing 2.
+  // tab listing 2. On the same push as the record.
   const mine = useQuery(
     "work_my_work",
     { handle: seat.handle },
-    { enabled: mayRead && seat.handle !== "", pollMs: 60_000 },
+    { enabled: mayRead && seat.handle !== "", pollMs: 60_000, refetchOnInboxOf: seat.handle },
   );
   const priorities = mine.data?.totals.priorities;
   const who = self ? "you" : "them";

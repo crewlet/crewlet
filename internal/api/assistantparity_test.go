@@ -63,8 +63,9 @@ import (
 // Every route is read whether or not describe_api lists it, since the listing
 // is a filter and never authority; a route the person's own request answers is
 // one describe_api lists. A Tier A session and a machine token get no grant.
-// Mutation: widen the assist arm (internal/api/auth), let iam.Assistable admit
-// all, leave chat out of [parityWorldOf], list less in catalog.ListedReads.
+// Mutation: widen the assist arm (internal/api/auth), let iam.SignedInPerson
+// admit all, leave chat out of [parityWorldOf], list less in
+// catalog.ListedReads.
 func TestPermissionParityAcrossFivePrincipals(t *testing.T) {
 	t.Parallel()
 	sources := parityWorld(t)

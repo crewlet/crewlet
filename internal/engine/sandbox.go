@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -74,10 +75,10 @@ import (
 // fails the apply, because the alternative publishes a company whose seats
 // cannot run a single turn.
 //
-// play is what a `providers.sandbox.fake` company's runs do ([fakeRunners]);
-// nil plays every run as the double's own demonstration.
+// play is what a `providers.sandbox.fake` company's runs do ([fakeRunners]), nil the double's demonstration;
+// owner names this node's off-host boxes ([remoteBoxOwner]); uses keeps what kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
-	play fakePlayer) (*sandbox.Manager, error) {
+	play fakePlayer, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
 	if spec == nil || !spec.Enabled() {
 		return nil, nil
@@ -87,7 +88,7 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 	// container backend for a company whose seats all run direct, and failed
 	// the apply demanding an image the validator had just refused as a field
 	// nothing would read.
-	providers, err := buildSandboxProviders(spec, env, c.SandboxPlacements())
+	providers, err := buildSandboxProviders(spec, env, c.SandboxPlacements(), homes, owner, uses)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +175,8 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 }
 
 // buildSandboxProviders turns the catalogue into one backend per placement the
-// company reaches (`local:` and the double each serve both cells).
+// company reaches (`local:` serves direct and container, `remote:` the remote
+// cell, `kubernetes:` the kubernetes cell, and the double every cell).
 //
 // THE CLOSED SET AND THIS FUNCTION ARE THE SAME LIST, asserted by a test: a
 // default naming a backend with no case here validates cleanly and fails at the
@@ -183,7 +185,8 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 // ONE LOCAL BACKEND PER PLACEMENT, not one shared: a single instance would
 // have to be told which cell it serves on every call, a block-wide mode in
 // disguise.
-func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, reached map[config.Placement]string) (map[sandbox.Placement]sandbox.Provider, error) {
+func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, reached map[config.Placement]string,
+	homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (map[sandbox.Placement]sandbox.Provider, error) {
 	built := make(map[sandbox.Placement]sandbox.Provider, len(reached))
 	// WALKED IN THE CLOSED SET'S ORDER, not the map's: a map iterates
 	// randomly, and an error naming whichever backend happened to come
@@ -192,7 +195,7 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 		if _, want := reached[placement]; !want {
 			continue
 		}
-		provider, err := buildSandboxProvider(spec, env, placement)
+		provider, err := buildSandboxProvider(spec, env, placement, homes, owner, uses)
 		if err != nil {
 			return nil, err
 		}
@@ -201,7 +204,8 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 	return built, nil
 }
 
-func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement) (sandbox.Provider, error) {
+func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
+	homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (sandbox.Provider, error) {
 	if spec.Fake {
 		// The in-process double, for a deployment demonstrating the flow
 		// without a real box. Named in config rather than inferred, so
@@ -212,7 +216,31 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 	}
 	switch placement {
 	case config.PlacementDirect, config.PlacementContainer:
-		return sandbox.NewLocal(localOptions(spec, env, placement))
+		return sandbox.NewLocal(localOptions(spec, env, placement, homes))
+	case config.PlacementRemote:
+		if owner == "" {
+			return nil, errors.New("providers.sandbox.remote: this node has no name unique to its fleet " +
+				"to make remote boxes under, since its keyring (secrets.keys) derives none: give the " +
+				"keyring an active key, as every node's must have")
+		}
+		// The token is resolved here, at the edge, as runtime_env is
+		// ([localOptions]): Tier B keeps its reference verbatim.
+		return sandbox.NewBoxService(sandbox.BoxServiceOptions{
+			URL: spec.Remote.URL, Token: env.Value(spec.Remote.Token), Owner: owner, HostGrace: spec.HostGrace(),
+		})
+	case config.PlacementKubernetes:
+		if owner == "" {
+			return nil, errors.New("providers.sandbox.kubernetes: this node has no name unique to its fleet " +
+				"to make boxes under, since its keyring (secrets.keys) derives none: give the keyring an " +
+				"active key, as every node's must have")
+		}
+		api, err := kubeAPI()
+		if err != nil {
+			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
+		}
+		opts := kubeOptions(spec.Kubernetes, owner, spec.HostGrace())
+		opts.API, opts.Uses = api, uses
+		return sandbox.NewKubeBoxes(opts)
 	default:
 		// UNREACHABLE THROUGH A PARSED CONFIG, because the closed set and
 		// this switch are the same list.
@@ -221,6 +249,32 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 		// hand is a caller, not an operator to be crashed at.
 		return nil, fmt.Errorf("providers.sandbox: %q is not one of %s",
 			placement, words.Or(config.Placements))
+	}
+}
+
+// kubeAPI is the client of the cluster the engine runs in, through its pod's
+// own token; a suite stands its own server in.
+var kubeAPI = func() (*kubeapi.Client, error) {
+	in, err := kubeapi.InCluster()
+	if err != nil {
+		return nil, err
+	}
+	return kubeapi.New(in)
+}
+
+// kubeOptions maps the kubernetes block onto the backend's options.
+func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration) sandbox.KubeBoxesOptions {
+	tolerations := make([]kubeapi.Toleration, 0, len(k.Tolerations))
+	for _, t := range k.Tolerations {
+		tolerations = append(tolerations, kubeapi.Toleration{Key: t.Key, Operator: t.Operator, Value: t.Value,
+			Effect: t.Effect})
+	}
+	return sandbox.KubeBoxesOptions{
+		Namespace: k.Namespace, Image: k.Image, RuntimeClass: k.RuntimeClass,
+		NodeSelector: k.NodeSelector, Tolerations: tolerations,
+		DefaultSize:   sandbox.KubeSize{CPUMillicores: k.DefaultSize.CPUMillicores, MemoryMiB: k.DefaultSize.MemoryMiB},
+		Ceiling:       sandbox.KubeSize{CPUMillicores: k.Ceiling.CPUMillicores, MemoryMiB: k.Ceiling.MemoryMiB},
+		MaxRunSeconds: k.MaxRunSeconds, Owner: owner, HostGrace: grace,
 	}
 }
 
@@ -233,7 +287,8 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 // the block's map would put the literal "${SSH_AUTH_SOCK}" into the runtime's
 // environment, and the sandbox package must not be able to read the secret
 // store to do better.
-func localOptions(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement) sandbox.LocalOptions {
+func localOptions(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
+	homes sandbox.HomeMeter) sandbox.LocalOptions {
 	local := spec.Local
 	return sandbox.LocalOptions{
 		Placement:  sandbox.Placement(placement),
@@ -244,6 +299,7 @@ func localOptions(spec *config.SandboxProvider, env *config.Resolver, placement 
 		RunArgs:    local.RunArgs,
 		RuntimeEnv: resolveMap(env, local.RuntimeEnv),
 		HostGrace:  spec.HostGrace(),
+		Homes:      homes,
 	}
 }
 
@@ -277,7 +333,7 @@ func setupSteps(steps []config.SandboxSetupStep) []sandbox.SetupStep {
 		out = append(out, sandbox.SetupStep{
 			Name: s.Name, Files: s.Files, Commands: s.Commands,
 			Env: s.Env, OptionalKeys: s.OptionalKeys, Brief: s.Brief,
-			TimeoutSeconds: s.Timeout(),
+			TimeoutSeconds: s.Timeout(), EveryBox: s.EveryBox,
 		})
 	}
 	return out
@@ -298,7 +354,7 @@ func seatSetupSteps(steps []org.SandboxSetupStep) []sandbox.SetupStep {
 		out = append(out, sandbox.SetupStep{
 			Name: s.Name, Files: s.Files, Commands: s.Commands,
 			Env: s.Env, OptionalKeys: s.OptionalKeys, Brief: s.Brief,
-			TimeoutSeconds: org.SetupTimeout(s.TimeoutSeconds),
+			TimeoutSeconds: org.SetupTimeout(s.TimeoutSeconds), EveryBox: s.EveryBox,
 		})
 	}
 	return out
@@ -557,7 +613,8 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 		out.secrets = append(out.secrets, content)
 	}
 	if supplied != nil {
-		out.setup = append([]sandbox.SetupStep{{Name: integrationFilesStep, Files: supplied}}, out.setup...)
+		out.setup = append([]sandbox.SetupStep{{Name: integrationFilesStep, Files: supplied, Credentials: true}},
+			out.setup...)
 	}
 
 	out.gap = gap.missing(seat.Handle(), "the run")
@@ -2687,15 +2744,19 @@ func (e *Engine) sandboxCoordinator() *sandbox.Coordinator {
 // An apply builds the catalogue itself, earlier, so that a revision whose
 // catalogue cannot be built is refused before anything else moves.
 func (e *Engine) startSandboxFor(ctx context.Context, c *Company) error {
-	manager, err := buildSandbox(c.Config, e.resolver(), e.sandboxOtel, e.fakePlay)
+	manager, err := buildSandbox(c.Config, e.resolver(), e.sandboxOtel, e.fakePlay, homeMeter{metrics: e.metrics},
+		e.boxOwner, e.kubeUses())
 	if err != nil {
 		return err
 	}
 	// Pinned on the epoch it was built for, as an apply pins its own — see
 	// [Company.catalogue].
 	c.catalogue = manager
-	_, err = e.startSandbox(ctx, manager)
-	return err
+	if _, err = e.startSandbox(ctx, manager); err != nil {
+		return err
+	}
+	manager.CollectHomes(homeOwners(c.Config))
+	return nil
 }
 
 // startSandbox brings up this node's code-work machinery for the first company
@@ -2727,6 +2788,7 @@ func (e *Engine) startSandbox(ctx context.Context, manager *sandbox.Manager) (bo
 			return true, err
 		}
 	}
+	e.startBoxMeter(ctx)
 	e.prepareHeldSeats(ctx, rt)
 	return true, nil
 }
@@ -2948,6 +3010,10 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// answer budget, beside its peers' payload answers (answermeter.go).
 		AnswerBudget: e.answerBudget,
 	}
+	// ITS INCARNATION, whatever the lease store: the clock every instant this
+	// process stamps on a run's row names, as the bridge and the call holder
+	// name it (internal/sandbox's rowclock.go).
+	opts.Incarnation = e.incarnation
 	// AND THIS PROCESS'S TAKER LEASE, in the node's lease store beside its seats
 	// and presence, under the ENGINE'S OWN incarnation minted once in [New] (the
 	// node is built after this coordinator on boot), at the seat lease TTL so a
@@ -2959,7 +3025,7 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 	// stop reaches, so through [holdLeases]. With no lease store captures name no
 	// taker and are waited for by age ([sandbox.CoordinatorOptions.Incarnation]).
 	if e.backends.Coord != nil {
-		opts.Incarnation, opts.TakerTTL = e.incarnation, e.leaseTTL
+		opts.TakerTTL = e.leaseTTL
 		opts.Takers = holdLeases{Backend: e.backends.Coord, engine: e}
 	}
 	// AND THE FLEET'S LEDGER OF EACH SEAT'S SAVES, which a save of a running
@@ -3123,6 +3189,7 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 // last ([sandbox.Coordinator.Stop]), through [holdLeases], one step of the
 // allowance every lease give-back shares ([Engine.stopping]).
 func (e *Engine) stopSandbox() {
+	e.stopBoxMeter()
 	if w := e.sandboxWaiter.Load(); w != nil {
 		w.Stop()
 	}

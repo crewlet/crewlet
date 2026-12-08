@@ -1,0 +1,107 @@
+/* ---- A seat's browser, watched -------------------------------------------------
+   The panel's own sheet: imported by `routes/live/browser/BrowserPanel.tsx`, so it
+   arrives with the screens that draw the panel (a run's page, a parked turn's
+   Executor card, an open launch span) rather than in the first paint every
+   reader loads. Every rule selects a class of the panel's own.
+
+   THE FRAME'S BOX IS THE CARD'S WIDTH AT THE FRAME'S RATIO, never the JPEG's
+   pixels: a frame past the stream's bound is replaced by a half-size capture,
+   which would otherwise shrink the picture and move the page. At most 70vh tall,
+   so a whole page and its notice stay in view on a laptop, with the picture
+   contained in it, never stretched. */
+.browser-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+/* Where focus lands when the control that held it goes with nothing in its place. */
+.browser-panel:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.browser-panel-label {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+.browser-panel-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.browser-frame {
+  width: 100%;
+  max-height: 70vh;
+  overflow: hidden;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-inset);
+}
+.browser-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+/* THE LAST PICTURE, DIMMED: plainly not live, and still readable. No
+   transition, since nothing animates on a push. */
+.browser-frame.is-stale {
+  opacity: 0.5;
+}
+.browser-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+.browser-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.browser-tab {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--spacing-2);
+  align-items: baseline;
+  min-width: 0;
+}
+.browser-tab-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+.browser-tab-title,
+.browser-tab-host,
+.browser-tab-rest {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+/* THE HOST FIRST, ELIDED FROM ITS START, so its end, the part a lookalike
+   cannot copy, stays in view; what follows it takes what the host leaves and
+   elides from its end. */
+.browser-tab-address {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  min-width: 0;
+}
+.browser-tab-host {
+  direction: rtl;
+}
+/* A NARROW PAGE, whatever the window: the label wraps under its button, and a
+   tab's address goes under its title. */
+@container page (width < 640px) {
+  .browser-panel-label {
+    flex-wrap: wrap;
+  }
+  .browser-tab {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

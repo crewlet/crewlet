@@ -184,6 +184,17 @@ export const ACTIONS = {
     refreshes: ["work_search"],
     scope: "person",
   },
+  watch_work_item: {
+    // "STOP" on a running watch in a task's rail (`routes/worklet/item/Rail.tsx`):
+    // the watch ends, and the wait it set comes off the task. The task's
+    // assignee's, its project's lead's or an admin's, as the engine decides on
+    // the stored row. Nothing a search ranks changes.
+    args: ["item", "stop"],
+    domain: "tracker",
+    apps: ["worklet"],
+    refreshes: [],
+    scope: "person",
+  },
   merge_work_item: {
     // "MERGE INTO…" on a task's page and peek and each row's menu
     // (`routes/worklet/taskMenu.tsx`): the task folded into the one that
@@ -280,7 +291,9 @@ export const ACTIONS = {
     //
     // AND AN ASK FROM THE TASK PAGE: a question put to one seat (`ask`),
     // optionally with the options it is to choose between (`decision`).
-    args: ["item", "answers", "choice", "body", "reply_to", "ask", "decision"],
+    //
+    // AND "NOT YET" (`later`): the ask closes as put off until a date.
+    args: ["item", "answers", "choice", "body", "reply_to", "ask", "decision", "later"],
     domain: "tracker",
     apps: ["worklet"],
     refreshes: [],

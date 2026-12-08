@@ -342,7 +342,7 @@ AdSense and AdMob sign in as it, and Google Analytics and Google Play use it, op
 1. In a Google Cloud project you control, open **Google Cloud › Credentials** and create an OAuth client ID of type **Web application**, after turning on the APIs the product's page names.
 2. Under **Authorized redirect URIs**, add `<api.public.external_url>/webhooks/mcp-oauth` (`<api.external_url>/webhooks/mcp-oauth` without a public listener), exactly as the form shows it: Google refuses any address not registered exactly. Leave **Authorized JavaScript origins** empty, since the engine exchanges the code itself. When the address changes, as a temporary tunnel's can on restart, add the new URI before the next sign-in: each sign-in records the redirect it came back through, so the [redirect notice](../guides/advisor.md#platform-notices) lists every client still signed in through an earlier address, with the new URI to copy, and the product's form says **Redirect URI out of date**. Sign-ins already made keep working. With no public address the form says so, and a sign-in is refused.
 3. In **Google Auth Platform › Audience**, choose **Internal** if whoever signs in is in the project's Google Cloud organization. Otherwise choose **External** and press **Publish app** (Google's unverified-app warning is fine for the few people who sign in), or keep it in **Testing** and add each person who signs in as a test user: Google ends a test user's sign-in seven days after consent, and a refusal about then says so ([Manage App Audience](https://support.google.com/cloud/answer/15549945)).
-4. Paste the client's ID and secret under **Google sign-in** on the Google page, or write them in `integrations.google_cloud.sign_in_client`, the secret as a `${VAR}`.
+4. Paste the client's ID and secret under **Google sign-in** on the Google page, or write them in `integrations.google_cloud.sign_in_client`, the secret as a `${VAR}`. Optionally, add the project's ID (`project`): the client ID carries only the project's number, and with the ID Ask Crewlet can link that project's Credentials, Audience and API pages.
 
 ## Configuration
 
@@ -358,6 +358,7 @@ integrations:
     sign_in_client:                 # optional: the OAuth client every Google sign-in is made as
       client_id: "123456789012-abc.apps.googleusercontent.com"
       client_secret: ${GOOGLE_SIGN_IN_CLIENT_SECRET}
+      project: example-signin         # optional: the client's project ID, for links to its pages
 roles:
   - handle: sre
     integrations:

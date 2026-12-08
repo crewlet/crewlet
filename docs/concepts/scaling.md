@@ -33,7 +33,7 @@ node:
 | `gitlet` | Serves the company's git repositories where it sets [`code.backend: gitlet`](gitlet.md), from a [cache](gitlet.md#the-cache-on-a-gitlet-node) on its own disk — see [Gitlet nodes](#gitlet-nodes). Requires `ingress`, whose listener git is served on |
 | `ingress` | Serves the HTTP API — every integration's webhooks, the dashboard, the REST and WebSocket read surface, and the tool bridge every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too ([Running a Fleet](../guides/fleet.md#what-a-fleet-needs)) |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns, and answers their executor runs' tool calls: a `container` box is relayed to it from an `ingress` node through the fleet's `CREWLET_MCP_BRIDGE_URL`, and a `direct` box dials its own node's listener on loopback — on a node without `ingress`, `api.port`, served to that host alone |
-| `workers` | The company-wide [singleton duties](seat-ownership.md#singleton-duties): the scheduler tick, the launch-node watch, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the integration reconcile loop, the atlas collect duty, the atlas wake duty, the learning passes (skill clustering, curation, episode compaction, promotion), the state logs' trim, the embedding duty, the identity sweep, the object store's collector, the trash reaper, Chatlet's message horizon, the code-retention duty and the delegated decisions sweep. These read their work list from the **org**, never from the node's own seats: a `workers` node runs no seats at all, so a duty that iterated the local seats would cover nothing. Creating every seat's mailbox is not among them: every node converges those, at start, on each apply and on its own seat sweep; see [What a mailbox costs](#what-a-mailbox-costs) for why running it everywhere is affordable |
+| `workers` | The company-wide [singleton duties](seat-ownership.md#singleton-duties): the scheduler tick, the launch-node watch, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the integration reconcile loop, the atlas collect duty, the atlas wake duty, the learning passes (skill clustering, curation, episode compaction, promotion), the state logs' trim, the embedding duty, the identity sweep, the object store's collector, the storage count, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep. These read their work list from the **org**, never from the node's own seats: a `workers` node runs no seats at all, so a duty that iterated the local seats would cover nothing. Creating every seat's mailbox is not among them: every node converges those, at start, on each apply and on its own seat sweep; see [What a mailbox costs](#what-a-mailbox-costs) for why running it everywhere is affordable |
 
 ```mermaid
 flowchart TB
@@ -381,10 +381,15 @@ flowchart TD
   mode and covers none of the corpus, rendered as "could not be searched" rather
   than "nothing matched".
 
-A read waits up to ten seconds on one data node before the next is asked, a
+A read waits up to fifteen seconds on one data node before the next is asked, a
 write up to a minute (or the caller's own deadline); none is ever longer than
-the caller's deadline. Every request carries the asking node's own writes as a
-floor, so the answering node has applied them or says it is behind; see
+the caller's deadline. The request carries that wait, and the data node counts
+it from the request's arrival on its own clock, so a node whose clock stands
+ahead of the asker's still has all of it; it takes the request only until the
+asker's deadline by its own clock, so one ahead by more than the wait refuses
+it ([Every machine's clock](../guides/deployment.md#every-machines-clock)).
+Every request carries the asking node's own writes as a floor, so the
+answering node has applied them or says it is behind; see
 [Read Consistency](../guides/consistency.md#reading-your-own-write-back). It says
 so **while the asker is still listening**: every wait a data node makes before
 answering (for that floor, for the barrier a `linearizable` read appends and the

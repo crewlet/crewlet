@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import type { McpCatalogueEntry, McpCheckAnswer, McpCheckedTool } from "~/contract/mcp.ts";
 import { Router } from "~/app/router.tsx";
-import { Store } from "~/protocol/index.ts";
+import { RestError, Store } from "~/protocol/index.ts";
 import { TestClient } from "~/test/client.tsx";
 import { afterMicrotasks } from "~/test/settle.ts";
 import { createEntity, dryRunCreate, dryRunEntity, putEntity } from "~/protocol/configWrite.ts";
@@ -260,6 +260,30 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   location.hash = "";
+});
+
+// A CATALOGUE THAT COULD NOT BE READ says why in the engine's words, and who
+// answered where the engine did not ([RestError.unanswered]). Mutation: word
+// it from the body alone, as the step did, and the gateway's detail reads as
+// the engine's.
+test.each([
+  [
+    "a gateway's",
+    new RestError(502, { error: "bad_gateway", detail: "upstream connect error" }),
+    "Something in front of the engine answered 502.",
+  ],
+  [
+    "the engine's",
+    new RestError(503, { error: "unavailable", message: "Can't answer right now." }, null, true),
+    "Can't answer right now.",
+  ],
+])("a catalogue %s answer refused says who refused it", async (_whose, err, said) => {
+  vi.mocked(readCatalogue).mockRejectedValueOnce(err);
+  mount();
+  await settle();
+  expect(screen.getByText("The catalogue could not be read")).toBeDefined();
+  expect(screen.getByText(said)).toBeDefined();
+  expect(screen.queryByText(/upstream connect error/)).toBeNull();
 });
 
 // THE TEST IS THE DRAFT WITH ITS TYPED VALUES, AND THE SAVE IS ENTRY THEN

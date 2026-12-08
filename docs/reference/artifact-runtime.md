@@ -278,7 +278,10 @@ store is `gone`. A write REJECTS only where nothing was decided:
 `rate_limited` (this node's write budget is spent; the message says how long to
 wait, and the same write may be resent), `capability_not_declared` (refused by
 the host) and `unavailable` (the engine could not be reached; nothing was
-written unless a later read shows it).
+written unless a later read shows it). That read is made at once: the host
+reads again the documents an `unavailable` write names, so a subscription
+shows what landed, and the same ops sent again are a new write, which the
+engine applies again if the first landed.
 
 `undo` and `redo` step through the writes this page made on this tab, never a
 collaborator's, and answer like a write: `conflict` when somebody has changed a

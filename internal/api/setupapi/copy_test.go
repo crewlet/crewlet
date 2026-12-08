@@ -173,6 +173,9 @@ func samePage(t *testing.T, label string, text vendortext.Text, pages map[string
 	}
 }
 
+// stepID is a guide step's declared id: kebab-case words, its own in the guide.
+var stepID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
 func emptyGuide(g setup.Guide) bool {
 	return g.Summary == "" && len(g.Prepare) == 0 && g.Caution == nil
 }
@@ -185,6 +188,7 @@ func checkGuide(t *testing.T, tool string, g setup.Guide, fields map[string]setu
 		t.Errorf("%s: the intro runs to %d words, past %d: %q", tool, n, maxIntroWords, g.Summary)
 	}
 	placed := 0
+	ids := map[string]bool{}
 	for i, step := range g.Prepare {
 		label := tool + " step " + string(rune('1'+i))
 		end := "."
@@ -198,6 +202,15 @@ func checkGuide(t *testing.T, tool string, g setup.Guide, fields map[string]setu
 		}
 		if _, ok := fields[step.Yields]; step.Yields != "" && !ok {
 			t.Errorf("%s: yields %q, which is no field of %s", label, step.Yields, tool)
+		}
+		if !stepID.MatchString(step.ID) || ids[step.ID] {
+			t.Errorf("%s: id %q is not its own kebab-case name in the guide", label, step.ID)
+		}
+		ids[step.ID] = true
+		for _, asked := range step.Asks {
+			if _, ok := fields[asked]; !ok {
+				t.Errorf("%s: asks %q, which is no field of %s", label, asked, tool)
+			}
 		}
 		for _, grant := range step.Grants {
 			if grant != strings.TrimSpace(grant) || grant == "" || strings.ContainsAny(grant, "\"\n\u2014") {
