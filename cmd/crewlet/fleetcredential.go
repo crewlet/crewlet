@@ -77,6 +77,9 @@ func fleetBrokerCredential(environ config.Source, args []string, stdout, stderr 
 	case placement.BrokerLeaf:
 		return errors.New(noClientListener)
 	}
+	if err = boot.Secrets.Unwrap(context.Background()); err != nil {
+		return err
+	}
 	seed, _, keyID, err := jetstream.OperatorCredential(boot.Secrets.TokenMaterial())
 	if err != nil {
 		return fmt.Errorf("derive the operator key from secrets.keys: %w", err)

@@ -189,9 +189,9 @@ type storedReader func(ctx context.Context) (storedState, heldStore, error)
 // read answers true when the engine opens the file ([heldStore]); it is taken
 // while the handle still holds the file, so the store is never free in between,
 // and the engine's open shares it ([store.Hold]).
-func storeAt(bootstrapPath string) storedReader {
+func storeAt(boot *config.Bootstrap, bootstrapPath string) storedReader {
 	return func(ctx context.Context) (storedState, heldStore, error) {
-		cs, closeStore, err := openConfigStore(ctx, bootstrapPath,
+		cs, closeStore, err := openConfigStoreOf(ctx, boot, bootstrapPath,
 			"Another `crewlet run` holds this node's store: stop it before "+
 				"starting a second, since one store belongs to one process.")
 		if err != nil {

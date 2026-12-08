@@ -51,6 +51,10 @@ func openFleetStore(ctx context.Context, boot *config.Bootstrap, bootstrapPath s
 	if err := store.Probe(boot.Store.Path); err != nil {
 		return nil, nil, err
 	}
+	// The keyring admits this process to the broker and opens the store.
+	if err := boot.Secrets.Unwrap(ctx); err != nil {
+		return nil, nil, err
+	}
 	fs, err := engine.OpenFleetStore(ctx, boot)
 	if err != nil {
 		return nil, nil, fleetStoreRemedy(err, bootstrapPath)

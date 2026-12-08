@@ -417,6 +417,13 @@ func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPa
 	// See [configFlags.load] for why Tier A resolves environment-only.
 	boot, bootErr := config.LoadBootstrap(*c.bootstrap, config.EnvOnly())
 	bootErr = nameTheNeighbour(*c.bootstrap, bootErr)
+	// A keyring kept in Vault opens before anything reads the store with it.
+	// Tier A comes back beside the failure, so it reaches the log file.
+	if bootErr == nil {
+		if err := boot.Secrets.Unwrap(ctx); err != nil {
+			return boot, tierBSeed{}, err
+		}
+	}
 
 	// A company.yaml copied from `GET /config` carries a mask for every inline
 	// credential, so it is restored against the fleet's revision this node's
@@ -426,7 +433,7 @@ func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPa
 	// the stored form: a newer peer may have written it.
 	var prior config.PriorRevision
 	if bootErr == nil && !boot.Store.Scratch {
-		stored := storeAt(*c.bootstrap)
+		stored := storeAt(boot, *c.bootstrap)
 		prior = func() (*config.Company, error) {
 			state, held, err := stored(ctx)
 			// The claim goes back at once: the engine's boot decision is the
@@ -1003,7 +1010,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 
 	// A background context: the run's own, cancelled by a signal, is made
 	// below once the log file this load names is open. The load reads only
-	// this node's files, bounded by the store's busy timeout.
+	// this node's files, bounded by the store's busy timeout, and a keyring
+	// kept in Vault, each call bounded by its own timeout.
 	boot, seed, loadErr := cfg.loadForRun(context.Background(), fs, *importCompany)
 	if boot == nil {
 		// Tier A itself failed: no document names a log file; stderr is the record.
@@ -1159,7 +1167,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 	// it opens the store. It holds the store until the engine has opened it,
 	// so no offline command can replace what the engine is about to boot on;
 	// the claim goes back on every way out ([bootEngine]).
-	e, plan, err := bootEngine(ctx, boot, seed, storeAt(*cfg.bootstrap),
+	e, plan, err := bootEngine(ctx, boot, seed, storeAt(boot, *cfg.bootstrap),
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.Mode, opts.NextStart = recorder, nodeMode, nextStart
 			// When /health turns 200: [engine.Options.Recovered].

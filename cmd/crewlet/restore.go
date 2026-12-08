@@ -69,6 +69,10 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 	// and its marker keeps the node from starting until one completes.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// The backup's key fingerprints are checked against the keyring itself.
+	if err = boot.Secrets.Unwrap(ctx); err != nil {
+		return err
+	}
 	progress := func(line string) { fmt.Fprintln(stdout, line) }
 	report, err := engine.Restore(ctx, boot, engine.RestoreOptions{
 		From: *from, DryRun: *dryRun, Force: *force, RenameNode: *renameNode, Progress: progress,

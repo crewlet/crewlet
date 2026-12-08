@@ -127,7 +127,7 @@ func decideOn(t *testing.T, boot *config.Bootstrap, seed tierBSeed, cfg string,
 	log *slog.Logger) (seedPlan, error) {
 
 	t.Helper()
-	plan, err := decideSeed(t.Context(), boot, seed, storeAt(cfg), log)
+	plan, err := decideSeed(t.Context(), boot, seed, storeAt(boot, cfg), log)
 	plan.held.release()
 	plan.held = heldStore{}
 	return plan, err

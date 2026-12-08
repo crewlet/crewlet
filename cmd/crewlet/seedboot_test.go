@@ -65,7 +65,7 @@ roles:
 // engine has opened it ([bootEngine]) — and stops it when the case ends.
 func bootDecided(t *testing.T, cfg string, boot *config.Bootstrap, seed tierBSeed) (*engine.Engine, seedPlan) {
 	t.Helper()
-	e, plan, err := bootEngine(t.Context(), boot, seed, storeAt(cfg), engine.New, quiet())
+	e, plan, err := bootEngine(t.Context(), boot, seed, storeAt(boot, cfg), engine.New, quiet())
 	if err != nil {
 		t.Fatalf("boot the engine: %v", err)
 	}
@@ -324,7 +324,7 @@ func TestTheBootHoldsItsStoreUntilTheEngineHasOpenedIt(t *testing.T) {
 		}
 		return engine.New(ctx, opts)
 	}
-	e, plan, err := bootEngine(t.Context(), boot, tierBSeed{}, storeAt(cfg), inTheGap, quiet())
+	e, plan, err := bootEngine(t.Context(), boot, tierBSeed{}, storeAt(boot, cfg), inTheGap, quiet())
 	if err != nil {
 		t.Fatalf("boot the engine: %v", err)
 	}
