@@ -7,6 +7,7 @@
 //	go run ./internal/solo/partition -weights test-weights.tsv parallel
 //	go run ./internal/solo/partition -weights test-weights.tsv -shard 2/4 -p 4 parallel
 //	go run ./internal/solo/partition -weights test-weights.tsv -shard 2/4 -p 4 -units parallel
+//	go run ./internal/solo/partition -weights test-weights.tsv size
 //	go run ./internal/solo/partition check test-weights.tsv
 //	go run ./internal/solo/partition measure PLAN TIMINGS > test-weights.tsv
 //	go run ./internal/solo/partition verify PLAN parallel TIMINGS
@@ -143,6 +144,30 @@
 // with the strict reader before it is written, and `check FILE` is that
 // reader's verdict alone.
 //
+// # Size: how many shards
+//
+// `size` prints how many shards each sharded suite runs on (`SUITE N`, one
+// line each: the parallel half, the solo half, the dashboard's unit suite),
+// so ci.yml's plan sizes its matrix from the measurement, not from a count
+// written into the workflow.
+//
+// A run lasts as long as its longest shard, and no shard can end before its
+// longest unit. That unit is the measurement's floor: a package's wall, or,
+// for one dealt by test, its setup plus its longest test, the most any
+// piece of it can be. So every suite is sized to shards of one LENGTH: the
+// longest floor of either half, and never under [minShardSeconds]. Each suite
+// gets the shards its work needs at that length, so all of them end near the
+// floor, together, on the fewest runners that can:
+//
+//   - the parallel half's work is its CPU over the CPUs a shard keeps busy,
+//     read from its `-parallel` line;
+//   - the solo half's is the sum of its walls, as one unit runs at a time;
+//   - the dashboard's is its `-dashboard` line's wall.
+//
+// A suite the measurement does not time (no package of a half, or no run
+// line) gets [maxShards], the most, as the run cannot know it is small. No
+// half gets more shards than packages, so no shard is empty.
+//
 // # Verify: what the shards ran is what the plan dealt
 //
 // `verify PLAN HALF TIMINGS` holds a sharded half against its plan, PLAN and
@@ -159,6 +184,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -1154,6 +1180,70 @@ func writeMeasurement(w io.Writer, m measurement) error {
 	return err
 }
 
+// suiteNames are the sharded suites [size] counts shards for: the two halves
+// and the dashboard's unit suite, which times only its run line.
+var suiteNames = []string{"parallel", "solo", "dashboard"}
+
+// maxShards bounds a suite's shards. Three suites at the bound are 48 legs,
+// which with a run's dozen other jobs is the 60 Linux jobs an organization on
+// GitHub's Team plan runs at once; a run whose measurement sizes them, about
+// 13, 4 and 2 legs, leaves most of that to the other pull requests' runs.
+const maxShards = 16
+
+// minShardSeconds is the shortest a shard is sized to run its tests: a shard
+// spends one to two minutes on its runner, caches and tools before its first
+// test, and at five minutes of tests that is at most a third of its runner.
+const minShardSeconds = 300.0
+
+// size counts each suite's shards from the measurement; see the package doc.
+// It answers the counts and, for stderr, how each was reached.
+func size(halves map[string][]string, m measurement) (map[string]int, string) {
+	length := minShardSeconds
+	loads := map[string]float64{}
+	var why strings.Builder
+	timed := map[string]bool{}
+	for _, half := range halfNames {
+		profs, unmeasured := profiles(halves[half], m, half)
+		timed[half] = unmeasured < len(halves[half])
+		for _, p := range halves[half] {
+			pr := profs[p]
+			loads[half] += pr.weight
+			floor := pr.wall
+			if len(pr.tests) > 0 {
+				floor = pr.setup + slices.Max(slices.Collect(maps.Values(pr.tests)))
+			}
+			length = max(length, floor)
+		}
+	}
+	counts := map[string]int{}
+	shardsOf := func(suite string, work float64, bound int) {
+		n := maxShards
+		if work > 0 {
+			n = int(math.Ceil(work / length))
+			fmt.Fprintf(&why, "partition size: %s: %.0f s of work over shards of %.0f s: %d\n", suite, work, length, n)
+		} else {
+			fmt.Fprintf(&why, "partition size: %s: the measurement does not time it: %d, the most\n", suite, n)
+		}
+		counts[suite] = min(max(n, 1), maxShards, bound)
+	}
+	busy := 0.0
+	if run := m.runs["parallel"]; run.wall > 0 {
+		busy = run.cpu / run.wall
+	}
+	work := 0.0
+	if timed["parallel"] && busy > 0 {
+		work = loads["parallel"] / busy
+	}
+	shardsOf("parallel", work, len(halves["parallel"]))
+	work = 0
+	if timed["solo"] {
+		work = loads["solo"]
+	}
+	shardsOf("solo", work, len(halves["solo"]))
+	shardsOf("dashboard", m.runs["dashboard"].wall, maxShards)
+	return counts, why.String()
+}
+
 // verify holds what each shard timed against the units it was dealt, and
 // answers a summary naming the tests the weights did not; see the package doc.
 func verify(half []string, shards [][]unit, measured measurement, ran []measurement) (string, error) {
@@ -1262,6 +1352,31 @@ func list(ctx context.Context) ([]pkg, error) {
 	}
 }
 
+// halves lists the module and partitions it, refusing a partition that
+// would report a pass over nothing.
+func halves(ctx context.Context) (parallel, solo []string, err error) {
+	pkgs, err := list(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	parallel, solo = partition(pkgs)
+	// Three guards, and with list's refusal of a failed `go list` above them
+	// each covers a way a partition reports a pass over nothing. The filter
+	// this replaced had only the first of the three.
+	switch {
+	case len(parallel) == 0:
+		return nil, nil, errors.New("the parallel partition is empty: go list returned no ordinary packages")
+	case len(solo) == 0:
+		return nil, nil, fmt.Errorf("the solo partition is empty: no package imports %s", marker)
+	case len(parallel)+len(solo) != len(pkgs):
+		// Unreachable while partition appends each package exactly once, and
+		// asserted anyway: the one thing neither half's caller can notice is a
+		// package that fell out of both.
+		return nil, nil, fmt.Errorf("partition lost a package: %d + %d != %d listed", len(parallel), len(solo), len(pkgs))
+	}
+	return parallel, solo, nil
+}
+
 // loadWeights reads the -weights file, or answers an empty measurement when
 // none was named.
 func loadWeights(path string) (measurement, error) {
@@ -1361,6 +1476,7 @@ func main() {
 	asUnits := fs.Bool("units", false, "print the shard's units, each one go test's trailing arguments, then `# N units`")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "usage: %s [-weights FILE] [-shard I/N] [-p N] [-units] parallel|solo\n", os.Args[0])
+		fmt.Fprintf(fs.Output(), "       %s [-weights FILE] size\n", os.Args[0])
 		fmt.Fprintf(fs.Output(), "       %s check FILE\n", os.Args[0])
 		fmt.Fprintf(fs.Output(), "       %s measure PLAN TIMINGS\n", os.Args[0])
 		fmt.Fprintf(fs.Output(), "       %s verify PLAN parallel|solo TIMINGS\n", os.Args[0])
@@ -1395,7 +1511,9 @@ func main() {
 		fmt.Printf("the %s half: %s", fs.Arg(2), summary)
 		os.Exit(0)
 	}
-	if fs.NArg() != 1 || (fs.Arg(0) != "parallel" && fs.Arg(0) != "solo") || *slots < 1 {
+	sizing := fs.Arg(0) == "size"
+	if fs.NArg() != 1 || (!sizing && !slices.Contains(halfNames, fs.Arg(0))) || *slots < 1 ||
+		(sizing && (*shardFlag != "" || *asUnits)) {
 		fs.Usage()
 		os.Exit(2)
 	}
@@ -1410,32 +1528,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-
-	pkgs, err := list(context.Background())
+	parallel, solo, err := halves(context.Background())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-
-	parallel, solo := partition(pkgs)
-
-	// Three guards, and with list's refusal of a failed `go list` above them
-	// each covers a way a partition reports a pass over nothing. The filter
-	// this replaced had only the first of the three.
-	switch {
-	case len(parallel) == 0:
-		fmt.Fprintln(os.Stderr, "the parallel partition is empty: go list returned no ordinary packages")
-		os.Exit(1)
-	case len(solo) == 0:
-		fmt.Fprintf(os.Stderr, "the solo partition is empty: no package imports %s\n", marker)
-		os.Exit(1)
-	case len(parallel)+len(solo) != len(pkgs):
-		// Unreachable while partition appends each package exactly once, and
-		// asserted anyway: the one thing neither half's caller can notice is a
-		// package that fell out of both.
-		fmt.Fprintf(os.Stderr, "partition lost a package: %d + %d != %d listed\n",
-			len(parallel), len(solo), len(pkgs))
-		os.Exit(1)
+	if sizing {
+		counts, why := size(map[string][]string{"parallel": parallel, "solo": solo}, measured)
+		fmt.Fprint(os.Stderr, why)
+		for _, suite := range suiteNames {
+			fmt.Printf("%s %d\n", suite, counts[suite])
+		}
+		return
 	}
 
 	half := parallel
