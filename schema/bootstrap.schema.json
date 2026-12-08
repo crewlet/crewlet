@@ -1474,6 +1474,24 @@
     "SignInLimits": {
       "additionalProperties": false,
       "properties": {
+        "issuer_second_factor": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "admins",
+                "everyone",
+                "",
+                null
+              ]
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}",
+              "type": "string"
+            }
+          ],
+          "description": "The least the company's sign_in.issuer_second_factor may ask: none (the default), admins or everyone."
+        },
         "max_idle_timeout": {
           "description": "Longest idle limit the company may set (default 720h, 15m..720h).",
           "type": [
