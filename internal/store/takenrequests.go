@@ -58,9 +58,10 @@ type takenCommits struct {
 	inFlight bool
 	waiting  []*takenKeep
 
-	// joined, where a test set it (export_test.go), is told how many Keeps
-	// wait each time one joins the line.
-	joined func(waiting int)
+	// joined, where a test set it (export_test.go), is told by each Keep
+	// that joins the line, once it has let go of mu, its id and how many
+	// Keeps waited as it joined.
+	joined func(id string, waiting int)
 }
 
 // takenKeep is one Keep in the line.
@@ -108,13 +109,20 @@ func (t TakenRequests) usable() error {
 // carrying it has returned. fresh is false, and nothing changed, where the
 // file holds the id already.
 //
-// IT WAITS FOR ITS COMMIT WHATEVER ctx DOES, and the commit runs without
-// ctx's cancellation: other Keeps share it, and a row it may already have
-// written cannot be taken back. The wait is at most the commit in flight and
-// its own, each bounded by the handle's transaction budget ([DB.Tx]).
+// UNTIL ITS ID IS CUT INTO A BATCH, ctx ends the wait: a Keep whose asker has
+// gone leaves the line and writes nothing, as does one whose ctx ended before
+// it joined, since its fsync helps nobody and the guard answers unrecorded
+// either way. Once cut, it waits for that commit, which runs without ctx's
+// cancellation: other Keeps share it, and a row it may have written cannot be
+// taken back. A Keep at position p of the line waits for at most the commit in
+// flight and ceil(p/[maxTakenBatch]) more, each bounded by the handle's
+// transaction budget ([DB.Tx]).
 func (t TakenRequests) Keep(ctx context.Context, channel, id string, until time.Time) (bool, error) {
 	if err := t.usable(); err != nil {
 		return false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return false, fmt.Errorf("store: keep signed request %s of %s: %w", id, channel, err)
 	}
 	k := &takenKeep{channel: channel, id: id, until: until, done: make(chan struct{}),
 		lead: make(chan struct{})}
@@ -123,19 +131,55 @@ func (t TakenRequests) Keep(ctx context.Context, channel, id string, until time.
 	line.waiting = append(line.waiting, k)
 	leads := !line.inFlight
 	line.inFlight = true
-	if line.joined != nil {
-		line.joined(len(line.waiting))
-	}
+	waiting, joined := len(line.waiting), line.joined
 	line.mu.Unlock()
+	if joined != nil {
+		joined(id, waiting)
+	}
 	if !leads {
 		select {
 		case <-k.done:
 			return k.fresh, k.err
 		case <-k.lead:
+		case <-ctx.Done():
+		}
+		// ITS ASKER HAS GONE, whether it woke for that or for a lead handed
+		// to it meanwhile: it leaves, unless a batch holds it already.
+		if err := ctx.Err(); err != nil {
+			if line.leave(k) {
+				return false, fmt.Errorf("store: keep signed request %s of %s: %w", id, channel, err)
+			}
+			<-k.done
+			return k.fresh, k.err
 		}
 	}
 	t.commitHead(context.WithoutCancel(ctx), line)
 	return k.fresh, k.err
+}
+
+// leave takes k out of line where no batch holds it yet, reporting whether it
+// did. A Keep handed the lead passes it to the next in line, or, the line
+// empty, marks no commit in flight, so no Keep behind it is stranded and the
+// next to arrive leads. Passing rather than committing, because its asker has
+// gone: what it would commit is the line's, whose own head commits it.
+func (line *takenCommits) leave(k *takenKeep) bool {
+	line.mu.Lock()
+	defer line.mu.Unlock()
+	at := slices.Index(line.waiting, k)
+	if at < 0 {
+		return false
+	}
+	line.waiting = slices.Delete(line.waiting, at, at+1)
+	select {
+	case <-k.lead:
+		if len(line.waiting) > 0 {
+			close(line.waiting[0].lead)
+		} else {
+			line.inFlight = false
+		}
+	default:
+	}
+	return true
 }
 
 // commitHead commits the batch at the head of line, which holds the leading

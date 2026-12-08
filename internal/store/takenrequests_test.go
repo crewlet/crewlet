@@ -205,12 +205,47 @@ type kept struct {
 // keepAsync keeps id on channel from a goroutine of its own, as a request
 // being admitted does; how it was answered arrives on the channel.
 func keepAsync(file store.TakenRequests, channel, id string) <-chan kept {
+	return keepAsyncIn(context.Background(), file, channel, id)
+}
+
+// keepAsyncIn is [keepAsync] for an asker whose wait ctx ends.
+func keepAsyncIn(ctx context.Context, file store.TakenRequests, channel, id string) <-chan kept {
 	got := make(chan kept, 1)
 	go func() {
-		fresh, err := file.Keep(context.Background(), channel, id, takenAt.Add(time.Hour))
+		fresh, err := file.Keep(ctx, channel, id, takenAt.Add(time.Hour))
 		got <- kept{id: id, fresh: fresh, err: err}
 	}()
 	return got
+}
+
+// deadlineOf ends ten seconds before t's own deadline (go test's -timeout),
+// or a minute from now without one, so a wait the code under test never ends
+// fails its case by name rather than panicking the whole package.
+func deadlineOf(t *testing.T) context.Context {
+	t.Helper()
+	at, ok := t.Deadline()
+	if ok {
+		at = at.Add(-10 * time.Second)
+	} else {
+		at = time.Now().Add(time.Minute)
+	}
+	ctx, cancel := context.WithDeadline(t.Context(), at)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// within is what ch delivers, failing t by name, as what, once its deadline
+// ([deadlineOf]) passes first.
+func within[T any](t *testing.T, what string, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-deadlineOf(t).Done():
+	}
+	t.Fatalf("%s: no answer by the case's deadline", what)
+	var zero T
+	return zero
 }
 
 // gathered waits until n Keeps wait at once in a line (reached), or fails t.
@@ -218,8 +253,8 @@ func gathered(t *testing.T, reached <-chan struct{}, n int) {
 	t.Helper()
 	select {
 	case <-reached:
-	case <-t.Context().Done():
-		t.Fatalf("%d Keeps never waited at once in the node file's line", n)
+	case <-deadlineOf(t).Done():
+		t.Fatalf("%d Keeps never waited at once in the node file's line by the case's deadline", n)
 	}
 }
 
@@ -239,7 +274,7 @@ func heldAtTheFirstCommit(t *testing.T, path, channel string,
 	t.Cleanup(func() { _ = db.Close() })
 	hold.Arm()
 	first := keepAsync(store.NewTakenRequests(db), channel, "w-0")
-	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
+	if err := hold.AwaitHeld(deadlineOf(t), 1); err != nil {
 		t.Fatalf("a lone Keep did not commit at once: %v", err)
 	}
 	return db, hold, first
@@ -277,7 +312,7 @@ func TestKeepsWaitingForACommitShareTheNextOne(t *testing.T) {
 	gathered(t, reached, waiting)
 	hold.Release()
 	for _, answer := range append(answers, first) {
-		if got := <-answer; got.err != nil || !got.fresh {
+		if got := within(t, "a keep", answer); got.err != nil || !got.fresh {
 			t.Errorf("keep %s = (fresh %t, %v), want it kept fresh", got.id, got.fresh, got.err)
 		}
 	}
@@ -321,7 +356,7 @@ func TestABatchIsBoundedByCountAndBytes(t *testing.T) {
 			gathered(t, reached, len(c.ids))
 			hold.Release()
 			for _, answer := range append(answers, first) {
-				if got := <-answer; got.err != nil || !got.fresh {
+				if got := within(t, "a keep", answer); got.err != nil || !got.fresh {
 					t.Errorf("keep of %d bytes = (fresh %t, %v), want it kept fresh", len(got.id), got.fresh, got.err)
 				}
 			}
@@ -341,6 +376,138 @@ func sizedIDs(n, size int) []string {
 	return ids
 }
 
+// A KEEP WHOSE ASKER HAS GONE BEFORE IT JOINS WRITES NOTHING, with no commit
+// in flight to wait behind, so it would lead: it is refused with its asker's
+// end, and the file holds no row of it.
+//
+// Mutation: Keep without its up-front ctx check commits the id, red.
+func TestAKeepWhoseAskerHasGoneBeforeItJoinsWritesNothing(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
+	ctx, leave := context.WithCancel(t.Context())
+	leave()
+	fresh, err := store.NewTakenRequests(db).Keep(ctx, "estate", "gone", takenAt.Add(time.Hour))
+	if fresh || !errors.Is(err, context.Canceled) {
+		t.Errorf("a keep whose asker had gone = (fresh %t, %v), want its asker's end", fresh, err)
+	}
+	if n := rowsOf(t, db, "estate", "gone"); n != 0 {
+		t.Errorf("the keep whose asker had gone has %d rows", n)
+	}
+}
+
+// A WRITE WHOSE ASKER LEFT WHILE IT WAITED IN LINE WRITES NOTHING: queued
+// behind a held commit, its asker gives up, and it is answered unrecorded at
+// once, while that commit is still held; no commit carries its id, the guard
+// holds it no longer, and the next Keep, the line empty, leads.
+//
+// Mutation: a queued Keep ignores its ctx (Keep's select without the
+// ctx.Done arm): it is answered only once the held commit returns, red.
+func TestAWriteWhoseAskerLeftTheLineWritesNothing(t *testing.T) {
+	t.Parallel()
+	db, hold, first := heldAtTheFirstCommit(t, filepath.Join(t.TempDir(), "node.db"), "test.taken", nil)
+	c, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold.Release()
+	if got := within(t, "the lone first keep", first); got.err != nil {
+		t.Fatal(got.err)
+	}
+	file := store.NewTakenRequests(db)
+	g, err := c.KeptGuard(t.Context(), file, takenAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold.Arm()
+	lone := keepAsync(file, "test.taken", "lone")
+	if err := hold.AwaitHeld(deadlineOf(t), 1); err != nil {
+		t.Fatal(err)
+	}
+	admit := func(ctx context.Context, id string) <-chan signedask.Disposition {
+		sealed, err := c.SealRequest(takenAsk{ID: id, Deadline: takenAt.Add(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(chan signedask.Disposition, 1)
+		go func() { got <- c.Admit(ctx, sealed, g, takenAt).Disposition }()
+		return got
+	}
+	reached := store.TakenWaitingReaches(db, 1)
+	ctx, leave := context.WithCancel(t.Context())
+	gone := admit(ctx, "gone")
+	gathered(t, reached, 1)
+	leave()
+	if got := within(t, "the write whose asker left", gone); got != signedask.Unrecorded {
+		t.Errorf("a write whose asker left the line = %s, want unrecorded", got)
+	}
+	if n := hold.Committed(); n != 0 {
+		t.Fatalf("%d commits returned before the write whose asker left was answered, want none", n)
+	}
+	hold.Release()
+	if got := within(t, "the held keep", lone); got.err != nil || !got.fresh {
+		t.Fatalf("the held keep = (fresh %t, %v)", got.fresh, got.err)
+	}
+	if n := hold.Committed(); n != 1 {
+		t.Errorf("%d commits, want the held one alone: the write whose asker left was committed", n)
+	}
+	if n := rowsOf(t, db, "test.taken", "gone"); n != 0 {
+		t.Errorf("the write whose asker left has %d rows", n)
+	}
+	if got := within(t, "gone asked again", admit(t.Context(), "gone")); got != signedask.Admitted {
+		t.Errorf("gone asked again = %s, want admitted: the guard still held it, or the line no lead", got)
+	}
+}
+
+// A KEEP HANDED THE LEAD AFTER ITS ASKER LEFT PASSES IT ON: it is held, once
+// in line, until its asker has gone and the commit ahead of it has handed it
+// the lead, so it wakes to both at once. It leaves, writing nothing; a Keep
+// behind it is then committed, and with none, the next Keep leads.
+//
+// Mutation: a Keep leaving with the lead keeps it (takenCommits.leave neither
+// passes it on nor marks no commit in flight): the Keep behind it, or the
+// next, waits forever, red.
+func TestAKeepHandedTheLeadAfterItsAskerLeftPassesItOn(t *testing.T) {
+	t.Parallel()
+	for _, behind := range []bool{true, false} {
+		t.Run(fmt.Sprintf("a keep behind it %t", behind), func(t *testing.T) {
+			t.Parallel()
+			db, hold, first := heldAtTheFirstCommit(t, filepath.Join(t.TempDir(), "node.db"), "estate", nil)
+			file := store.NewTakenRequests(db)
+			joined, letGo := store.HoldTakenKeep(db, "gone")
+			defer letGo()
+			ctx, leave := context.WithCancel(t.Context())
+			gone := keepAsyncIn(ctx, file, "estate", "gone")
+			within(t, "gone joining the line", joined)
+			var after <-chan kept
+			if behind {
+				reached := store.TakenWaitingReaches(db, 2)
+				after = keepAsync(file, "estate", "behind")
+				gathered(t, reached, 2)
+			}
+			leave()
+			hold.Release()
+			if got := within(t, "the lone first keep", first); got.err != nil {
+				t.Fatal(got.err)
+			}
+			letGo()
+			if got := within(t, "the keep whose asker left", gone); !errors.Is(got.err, context.Canceled) {
+				t.Errorf("the keep whose asker left = (fresh %t, %v), want its asker's end", got.fresh, got.err)
+			}
+			if after != nil {
+				if got := within(t, "the keep behind it", after); got.err != nil || !got.fresh {
+					t.Errorf("the keep behind it = (fresh %t, %v), want it kept", got.fresh, got.err)
+				}
+			}
+			if got := within(t, "the next keep", keepAsync(file, "estate", "next")); got.err != nil || !got.fresh {
+				t.Errorf("the next keep = (fresh %t, %v), want it kept", got.fresh, got.err)
+			}
+			if n := rowsOf(t, db, "estate", "gone"); n != 0 {
+				t.Errorf("the keep whose asker left has %d rows", n)
+			}
+		})
+	}
+}
+
 // A SECOND KEEP OF AN ID IN ONE BATCH IS A REPLAY: two Keeps of one id waiting
 // for the same commit are answered one fresh and one not, and the file holds
 // the id once.
@@ -355,12 +522,12 @@ func TestASecondKeepOfAnIDInOneBatchIsAReplay(t *testing.T) {
 	a, b := keepAsync(file, "estate", "dup"), keepAsync(file, "estate", "dup")
 	gathered(t, reached, 2)
 	hold.Release()
-	if got := <-first; got.err != nil {
+	if got := within(t, "the lone first keep", first); got.err != nil {
 		t.Fatal(got.err)
 	}
 	fresh := 0
 	for _, answer := range []<-chan kept{a, b} {
-		got := <-answer
+		got := within(t, "a keep of dup", answer)
 		if got.err != nil {
 			t.Fatalf("keep dup: %v", got.err)
 		}
@@ -398,7 +565,7 @@ func TestACommitThatFailsAdmitsNoneOfItsBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	hold.Release()
-	if got := <-first; got.err != nil {
+	if got := within(t, "the lone first keep", first); got.err != nil {
 		t.Fatal(got.err)
 	}
 	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt)
@@ -419,7 +586,7 @@ func TestACommitThatFailsAdmitsNoneOfItsBatch(t *testing.T) {
 		return got
 	}
 	lone := admit("lone")
-	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
+	if err := hold.AwaitHeld(deadlineOf(t), 1); err != nil {
 		t.Fatal(err)
 	}
 	const batch = 8
@@ -430,11 +597,11 @@ func TestACommitThatFailsAdmitsNoneOfItsBatch(t *testing.T) {
 	}
 	gathered(t, reached, batch)
 	hold.Release()
-	if got := <-lone; got != signedask.Admitted {
+	if got := within(t, "the lone write", lone); got != signedask.Admitted {
 		t.Fatalf("the lone write = %s, want it admitted", got)
 	}
 	for i, answer := range answers {
-		if got := <-answer; got != signedask.Unrecorded {
+		if got := within(t, "a write of the failed batch", answer); got != signedask.Unrecorded {
 			t.Errorf("b-%d, in the batch whose commit failed = %s, want unrecorded", i, got)
 		}
 	}
@@ -447,7 +614,7 @@ func TestACommitThatFailsAdmitsNoneOfItsBatch(t *testing.T) {
 		if n := rowsOf(t, db, "test.taken", id); n != 0 {
 			t.Errorf("%s, unrecorded, has %d rows", id, n)
 		}
-		if got := <-admit(id); got != signedask.Admitted {
+		if got := within(t, id+" asked again", admit(id)); got != signedask.Admitted {
 			t.Errorf("%s asked again once the file healed = %s, want admitted: its hold was kept", id, got)
 		}
 	}
@@ -480,7 +647,7 @@ func TestNoWriteIsAdmittedWhoseIDIsNotOnTheDisk(t *testing.T) {
 				t.Fatal(err)
 			}
 			hold.Release()
-			if got := <-first; got.err != nil {
+			if got := within(t, "the lone first keep", first); got.err != nil {
 				t.Fatal(got.err)
 			}
 			g, err := ch.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt)
@@ -507,7 +674,7 @@ func TestNoWriteIsAdmittedWhoseIDIsNotOnTheDisk(t *testing.T) {
 				})
 			}
 			admit("lone")
-			if err := hold.AwaitHeld(t.Context(), 1); err != nil {
+			if err := hold.AwaitHeld(deadlineOf(t), 1); err != nil {
 				t.Fatal(err)
 			}
 			const batch = 8
