@@ -1129,7 +1129,9 @@ func TestTheBitmapAlarmSaysWhatLeavesItsBudgetNothing(t *testing.T) {
 			"gitlet.max_transfers is unset and the memory was lowered after the node booted",
 		fmt.Sprintf("first the Go runtime's share for the executor's pools it runs (%s MiB of transcript reads, %s "+
 			"MiB on a node running seats) and the answers in flight (%s MiB), the store's page cache (a "+
-			"sixteenth of its memory) and its read lane (%s a core), then of the memory they leave", alone, seats,
+			"sixteenth of its memory) and its read lane (%s a core), and on a node whose boxes run harnesses "+
+			"on its host the line it keeps for them, at least one run, which takes what Gitlet's cores leave "+
+			"(docs/guides/deployment.md, The boxes' line), then of the memory they leave", alone, seats,
 			mib(nodebudget.AnswersLine), amount(t, gitproc.ReadMemory)),
 		fmt.Sprintf("A node whose boot logged `code_cache_memory_short` keeps more than its memory, so its "+
 			"budget is zero: give it the `memory_needed` that line names, %s or more in all where it runs seats "+
