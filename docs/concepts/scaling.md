@@ -26,6 +26,8 @@ node:
   roles: [data, gitlet, ingress, seats, workers]   # the default; omit the key
   labels: {zone: eu}                 # optional, matched by role.placement
   max_concurrent: 32                 # turn segments this process runs at once; a run in its box holds none
+  max_box_runs: 0                    # harness runs its host boxes' memory line holds; 0 keeps what the memory
+                                     #   leaves (Deployment, "The boxes' line")
 ```
 | Role | What it does |
 |---|---|

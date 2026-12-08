@@ -509,12 +509,12 @@ providers:
                                         #   on a harness with no such setting or a level it does not
                                         #   take. See LLM Backends, "Reasoning effort"
       max_concurrent: 4                 # optional — live harness processes on this host at once
-                                        #   (default 4). Each is a 200-400 MB runtime that holds
+                                        #   (default 4). Each is a 120-630 MiB runtime that holds
                                         #   its slot for its whole run, and subscription plans
                                         #   throttle concurrency hard; a model call made inside one
                                         #   of a run's tool calls on the same entry borrows the
-                                        #   run's slot. Executor runs are not counted: each seat
-                                        #   runs one at a time
+                                        #   run's slot. Executor runs are not counted:
+                                        #   node.max_box_runs sizes their memory
       env: {}                           # optional — extra child env, ${ENV_VAR}-resolved. The
                                         #   child gets an ALLOWLISTED environment, never the
                                         #   engine's, so declare anything else the harness needs here —

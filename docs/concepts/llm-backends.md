@@ -342,7 +342,7 @@ providers:
       timeout_seconds: 600           # one stretch of a harness run on this host, wall clock (default 600);
                                      #   an executor run is not on this clock
       max_concurrent: 4              # live harness processes on this host (default 4); executor
-                                     #   runs are not counted: each seat runs at most one
+                                     #   runs are not counted: node.max_box_runs sizes them
 
       env:                           # extra child environment, ${VAR}-resolved
         OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"

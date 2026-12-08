@@ -3627,7 +3627,7 @@
           ]
         },
         "max_concurrent": {
-          "description": "Concurrent harness processes on this host; each costs 200-400 MB. Executor runs are not counted: each seat runs at most one.",
+          "description": "Concurrent harness processes on this host; each holds 120 to 630 MiB on one turn. Executor runs are not counted: node.max_box_runs sizes their memory.",
           "minimum": 0,
           "type": [
             "integer",
