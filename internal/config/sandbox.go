@@ -3,15 +3,17 @@ package config
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/hostbox"
-	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -51,8 +53,8 @@ const (
 
 	// PlacementKubernetes runs each box as a pod the engine itself starts, in
 	// a namespace of the cluster it runs in that it is given
-	// ([KubernetesSandbox], ADR-0192), and drives over the remote box protocol
-	// served by a helper in the box: off the engine host, as a remote box is.
+	// ([KubernetesSandbox], ADR-0192), and drives through the API server's
+	// pods/exec: off the engine host, as a remote box is.
 	PlacementKubernetes Placement = "kubernetes"
 )
 
@@ -463,18 +465,18 @@ func (r *RemoteSandbox) validate(path Path) error {
 // KubernetesSandbox is the `kubernetes:` block: the namespace the engine
 // starts its boxes in, as pods of the cluster it runs in, and the shape of
 // every box pod (ADR-0192). The engine's pod reaches the API server with the
-// token its kubelet projects; whoever runs the engine grants that token pods
-// and Secrets in Namespace alone, and bounds the namespace with a quota and a
-// limit range the engine cannot change.
+// token its kubelet projects; whoever runs the engine grants that token pods,
+// their exec and Secrets in Namespace alone, and bounds the namespace with a
+// quota and a limit range the engine cannot change.
 type KubernetesSandbox struct {
 	// Namespace is where every box pod and its per-run Secret is made.
 	Namespace string `yaml:"namespace" json:"namespace" desc:"The namespace the engine makes its box pods in."`
 
-	// Image is every box pod's image, pinned by digest: it holds crewlet on
-	// its PATH, sh and the harnesses the seats run, and where the company's
-	// checks run in this cell ([Company.ChecksCell]) git and what they build
-	// with.
-	Image string `yaml:"image" json:"image" desc:"Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with."`
+	// Image is every box pod's image, pinned by digest: it holds a POSIX sh
+	// with the tools the engine drives a box with (docs/concepts/code-sandbox.md)
+	// and the harnesses the seats run, and where the company's checks run in
+	// this cell ([Company.ChecksCell]) git and what they build with.
+	Image string `yaml:"image" json:"image" desc:"Every box pod's image, pinned by digest (name@sha256:...). It holds a POSIX sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with."`
 
 	// RuntimeClass is the RuntimeClass every box runs under: a sandboxed
 	// runtime, since a box runs code the company's people and agents supply.
@@ -518,6 +520,33 @@ type BoxSize struct {
 // a git checkout do not fit in less.
 const MinBoxMemoryMiB = 512
 
+// kubeName is why s cannot be what as the API server judges it (check, one
+// of apimachinery's validators, so the block is held to the rules the API
+// server applies to what it creates), or nil.
+func kubeName(what string, check func(string) []string, s string) error {
+	if why := check(s); len(why) > 0 {
+		return fmt.Errorf("%q is not %s: %s", s, what, strings.Join(why, "; "))
+	}
+	return nil
+}
+
+// digestPinning is an image reference's sha256 digest, at its end.
+var digestPinning = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
+
+// imageByDigest is why image is not an image reference pinned by its sha256
+// digest, or nil. A tag can be moved to other bytes after the document is
+// applied; a digest names exactly the image that was reviewed.
+func imageByDigest(image string) error {
+	switch {
+	case strings.TrimSpace(image) != image || image == "" || strings.ContainsAny(image, " \t\n"):
+		return fmt.Errorf("%q is not an image reference", image)
+	case !digestPinning.MatchString(image):
+		return fmt.Errorf("%q is not pinned by digest: write it as name@sha256:<64 hex digits>, "+
+			"so every box runs exactly the image that was reviewed", image)
+	}
+	return nil
+}
+
 // KubernetesToleration is one taint a box pod tolerates, as Kubernetes spells
 // it.
 type KubernetesToleration struct {
@@ -529,21 +558,21 @@ type KubernetesToleration struct {
 
 func (k *KubernetesSandbox) validate(path Path) error {
 	var p problems
-	if err := kubeapi.DNSLabel(k.Namespace); err != nil {
+	if err := kubeName("a namespace (a DNS label)", validation.IsDNS1123Label, k.Namespace); err != nil {
 		p.add(at(path, "namespace"), ErrShape, "%v", err)
 	}
-	if err := kubeapi.ImageByDigest(k.Image); err != nil {
+	if err := imageByDigest(k.Image); err != nil {
 		p.add(at(path, "image"), ErrShape, "%v", err)
 	}
-	if err := kubeapi.DNSSubdomain(k.RuntimeClass); err != nil {
+	if err := kubeName("a RuntimeClass", validation.IsDNS1123Subdomain, k.RuntimeClass); err != nil {
 		p.add(at(path, "runtime_class"), ErrShape,
 			"%v. Every box runs code the company's people and agents supply, so it names a sandboxed runtime", err)
 	}
 	for _, key := range slices.Sorted(maps.Keys(k.NodeSelector)) {
-		if err := kubeapi.LabelKey(key); err != nil {
-			p.add(at(at(path, "node_selector"), key), ErrShape, "%v", err)
-		} else if err := kubeapi.LabelValue(k.NodeSelector[key]); err != nil {
-			p.add(at(at(path, "node_selector"), key), ErrShape, "%v", err)
+		if err := kubeName("a label key", validation.IsQualifiedName, key); err != nil {
+			p.add(entry(at(path, "node_selector"), key), ErrShape, "%v", err)
+		} else if err := kubeName("a label value", validation.IsValidLabelValue, k.NodeSelector[key]); err != nil {
+			p.add(entry(at(path, "node_selector"), key), ErrShape, "%v", err)
 		}
 	}
 	for i, t := range k.Tolerations {
@@ -591,11 +620,11 @@ func (t KubernetesToleration) validate(path Path) error {
 		p.add(at(path, "operator"), ErrUnknownValue, "%q (want Equal or Exists)", t.Operator)
 	}
 	if t.Key != "" {
-		if err := kubeapi.LabelKey(t.Key); err != nil {
+		if err := kubeName("a label key", validation.IsQualifiedName, t.Key); err != nil {
 			p.add(at(path, "key"), ErrShape, "%v", err)
 		}
 	}
-	if err := kubeapi.LabelValue(t.Value); err != nil {
+	if err := kubeName("a label value", validation.IsValidLabelValue, t.Value); err != nil {
 		p.add(at(path, "value"), ErrShape, "%v", err)
 	}
 	switch t.Effect {

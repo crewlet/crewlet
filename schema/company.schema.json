@@ -3409,7 +3409,7 @@
           "description": "The least a box pod requests: a seat's first box asks for this, a later one what the seat's last boxes used, up to the ceiling."
         },
         "image": {
-          "description": "Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with.",
+          "description": "Every box pod's image, pinned by digest (name@sha256:...). It holds a POSIX sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with.",
           "type": [
             "string",
             "number",
