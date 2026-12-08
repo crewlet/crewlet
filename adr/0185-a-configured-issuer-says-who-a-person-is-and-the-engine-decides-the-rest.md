@@ -7,6 +7,7 @@
   - `internal/oidc.TestTheAuthorizationRequestCarriesTheS256ChallengeOfTheFlightsVerifier`
   - `internal/oidc.TestAPlainChallengeIsRefusedAtTheTokenEndpoint`
   - `internal/oidc.TestDiscoveryRefusesAnIssuerThisEngineCannotSignInWith`
+  - `internal/oidc.TestADisableIsRefusedForEachReason`
   - `internal/api/authapi.TestEveryReturnThatIsNotTheFlightsSignsNobodyIn`
   - `internal/api/authapi.TestASignInThroughTheIssuerOpensThePasswordsSession`
   - `internal/api/authapi.TestASubjectNoPersonHoldsSignsNobodyIn`
@@ -15,6 +16,10 @@
   - `internal/api/authapi.TestAStepUpAfterAnIssuersSignInAsksTheEnginesOwnFactor`
   - `internal/api/authapi.TestAnIssuersSessionCannotEnrolOrReplaceASecondFactor`
   - `internal/api/authapi.TestAPersonLinksTheirOwnAccountThroughTheSessionThatAsked`
+  - `internal/api/authapi.TestAnIssuersDisableEndsWhatItsPersonHolds`
+  - `internal/api/authapi.TestAReplayedDisableIsRefused`
+  - `internal/api/authapi.TestAForgedOrMisaddressedDisableMovesNothing`
+  - `internal/iamdomain.TestADisableEndsSessionsAndTokensTogetherAndNothingRevivesThem`
   - `internal/iamdomain.TestARedemptionThroughTheIssuerHoldsItsLink`
   - `internal/iamdomain.TestALinkIsADirectoryValueWithOneHolder`
   - `internal/config.TestAnIssuerBlockThatCannotBeTrustedIsRefused`

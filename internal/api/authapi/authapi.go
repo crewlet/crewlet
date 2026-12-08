@@ -32,7 +32,11 @@
 // password's with NO DATABLE PROOF, since the issuer's word is no step-up, its
 // bearer marked ([session.Bearer.Issuer]): its step-up asks the engine's own
 // factor alone, and it never enrols or replaces one. A redemption through the
-// issuer, proved by the invitation, opens a session that may only enrol.
+// issuer, proved by the invitation, opens a session that may only enrol. The
+// issuer's own notices arrive on public routes whose token is the credential:
+// an account-disabled event moves the revocation epoch of the person holding
+// its subject ([Service.IssuerEvent]); each `jti` is claimed fleet-wide once,
+// failing closed, and a notice that fails to verify climbs its source's curve.
 //
 // # The rule that shapes every refusal on this surface
 //
@@ -718,6 +722,10 @@ type Options struct {
 	// route of the issuer's answering 404 and every other route as it was.
 	Issuer RelyingParty
 
+	// Claims is the fleet's memory a notice from the issuer is claimed in
+	// once ([NoticeClaims]). REQUIRED with an Issuer.
+	Claims NoticeClaims
+
 	// Now is the clock.
 	Now func() time.Time
 }
@@ -744,6 +752,7 @@ type Service struct {
 	// a sign-in through it rides in ([flight]).
 	issuer  RelyingParty
 	flights *flights
+	claims  NoticeClaims
 
 	// rehashes are the password rewrites this surface runs after a
 	// sign-in has answered — see [Service.rehashPassword] — and what
@@ -786,6 +795,7 @@ func New(opts Options) (*Service, error) {
 		{"Sealer", opts.Sealer == nil},
 		{"Clients", opts.Clients == nil},
 		{"Audit", opts.Audit == nil},
+		{"Claims", opts.Issuer != nil && opts.Claims == nil},
 	} {
 		if field.absent {
 			missing = append(missing, "Options."+field.name)
@@ -807,7 +817,7 @@ func New(opts Options) (*Service, error) {
 		sessions: auth.SessionSubjects(opts.Bootstrap, opts.Sessions),
 		sealer:   opts.Sealer,
 		clients:  opts.Clients, audit: opts.Audit, now: opts.Now,
-		seats: opts.Seats, issuer: opts.Issuer,
+		seats: opts.Seats, issuer: opts.Issuer, claims: opts.Claims,
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }

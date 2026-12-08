@@ -129,9 +129,9 @@ var log = logging.Get("api.auth")
 // issuer's start (throttle or origin check judge them), the invite and reset
 // links and the issuer's callback (each its own credential), and the SIGN-OUT
 // OF THIS SESSION, which clears the cookie where the identity estate is
-// unreadable. Every other sign-out stays guarded. NOT A /auth/ PREFIX, which
-// would put the credential surface behind no credential; /health and /ready
-// are exact, or a future /health-admin would be exempt.
+// unreadable; and the issuer's notices, public ([publicExact]). Every other
+// sign-out stays guarded. NOT A /auth/ PREFIX, which would put the credential
+// surface behind no credential; exact /health, or /health-admin is exempt.
 var unguardedExact = map[string]struct{}{
 	"/": {}, PathDashboard: {}, PathDashboardSlash: {}, "/favicon.ico": {}, "/health": {}, "/ready": {},
 	PathAuthConfig: {}, PathAuthLogin: {}, PathAuthLogout: {},
@@ -169,6 +169,12 @@ const OperatePrefix = "/operate/"
 // without the exemptions, with nothing failing.
 var publicPrefixes = []string{WebhookPrefix, OTLPPrefix, mcpbridge.PathPrefix, BoxGitPrefix, BoxGitletPrefix}
 
+// publicExact are the exact routes outside parties call, beside
+// [publicPrefixes] and deciding the same three things: what the issuer a
+// node configures sends it server to server (ADR-0185). Exact, so nothing
+// else under /auth/ is public.
+var publicExact = []string{PathAuthOIDCEvents}
+
 // PublicPrefixes is a copy of the prefixes of the routes outside parties call.
 // See [publicPrefixes].
 func PublicPrefixes() []string { return slices.Clone(publicPrefixes) }
@@ -176,6 +182,9 @@ func PublicPrefixes() []string { return slices.Clone(publicPrefixes) }
 // Public reports whether a path is one of the routes outside parties call. See
 // [publicPrefixes].
 func Public(path string) bool {
+	if slices.Contains(publicExact, path) {
+		return true
+	}
 	for _, prefix := range publicPrefixes {
 		if strings.HasPrefix(path, prefix) {
 			return true
@@ -215,6 +224,11 @@ const (
 	// redirect URI a company's client holds. The flight cookie and the ID
 	// token are its credential.
 	PathAuthOIDCCallback = config.OIDCCallbackPath
+
+	// PathAuthOIDCEvents is where the issuer pushes a security event (RFC
+	// 8935): PUBLIC, called server to server, its signed token the
+	// credential ([publicExact]).
+	PathAuthOIDCEvents = "/auth/oidc/events"
 
 	// AuthInvitePrefix is the invitation pair, and a PREFIX because the
 	// id is a path segment. Holding the link is the credential — its
@@ -330,7 +344,7 @@ func BindIsLoopback(host string) bool {
 // exemptions already end in a slash, so nothing here can widen what is exempt
 // beyond the trailing-slash spelling of a path that was exempt already.
 func Unguarded(path string) bool {
-	if _, ok := unguardedExact[path]; ok {
+	if _, ok := unguardedExact[path]; ok || slices.Contains(publicExact, path) {
 		return true
 	}
 	for _, prefix := range unguardedPrefixes {

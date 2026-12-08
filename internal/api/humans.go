@@ -244,6 +244,8 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		Audit: e.AuthEvents(),
 		// THE ISSUER `api.auth.oidc` NAMES, or none (ADR-0185).
 		Issuer: issuer,
+		// THE FLEET'S CLAIMS, where a notice from the issuer is taken once.
+		Claims: e.Backends().Fleet,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("api: the sign-in surface: %w", err)

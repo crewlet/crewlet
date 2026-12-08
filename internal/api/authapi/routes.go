@@ -63,6 +63,9 @@ func (s *Service) Routes(mux auth.Mux) {
 	// the ID token authenticate ([Service.IssuerCallback]).
 	mux.HandleFunc("POST "+auth.PathAuthOIDCStart, s.StartIssuer)
 	mux.HandleFunc("GET "+auth.PathAuthOIDCCallback, s.IssuerCallback)
+	// AND WHAT THE ISSUER SENDS ITSELF, server to server: a public route
+	// whose signed token is its credential ([Service.IssuerEvent]).
+	mux.HandleFunc("POST "+auth.PathAuthOIDCEvents, s.IssuerEvent)
 
 	// GUARDED: the shared middleware's resolution is read, never validated a
 	// second time, since two readings of one request eventually disagree.
