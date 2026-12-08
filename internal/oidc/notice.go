@@ -1,0 +1,182 @@
+package oidc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+)
+
+// An issuer's NOTICE is a token it sends this engine outside any sign-in, to
+// say that something happened to one of its accounts: a Security Event Token
+// (RFC 8417) of the OpenID RISC `account-disabled` type, pushed to the engine
+// (RFC 8935). It is verified as an ID token is (signature, `iss`, `aud`)
+// and then held to its own rules: an explicit `typ`, so an ID token or another
+// kind of notice is never read as this one; a recent `iat`; a `jti`, which the
+// caller refuses a second time for [ReplayWindow]; no `nonce`, which only an ID
+// token carries; and exactly the one event it is read as.
+
+const (
+	// TypeSecurityEvent is the `typ` a Security Event Token carries (RFC 8417
+	// section 2.3), compared without case and with `application/` optional.
+	TypeSecurityEvent = "secevent+jwt"
+
+	// EventAccountDisabled is the RISC event saying the issuer disabled an
+	// account (OpenID RISC Profile 1.0 section 2.3).
+	EventAccountDisabled = "https://schemas.openid.net/secevent/risc/event-type/account-disabled"
+)
+
+// NoticeLifetime is how old a notice's `iat` may be, beside [Skew]: an issuer
+// signs a notice for each delivery attempt and sends it at once, so minutes
+// cover a slow delivery and nothing a captured notice could wait out.
+const NoticeLifetime = 5 * time.Minute
+
+// ReplayWindow is how long the caller must remember a notice's `jti`: the
+// longest a notice passes the `iat` check after it first arrives, an `iat`
+// [Skew] ahead of this node's clock that is accepted until [NoticeLifetime]
+// and another [Skew] past it. A `jti` forgotten sooner is replayable.
+const ReplayWindow = NoticeLifetime + 2*Skew
+
+// MaxNoticeBytes bounds a notice as an ID token is bounded.
+const MaxNoticeBytes = maxIDToken
+
+// noticeClaims are what this engine reads of a notice.
+type noticeClaims struct {
+	Issuer    string                     `json:"iss"`
+	Subject   string                     `json:"sub"`
+	Audience  audience                   `json:"aud"`
+	IssuedAt  *numericDate               `json:"iat"`
+	Expires   *numericDate               `json:"exp"`
+	ID        string                     `json:"jti"`
+	Nonce     json.RawMessage            `json:"nonce"`
+	Events    map[string]json.RawMessage `json:"events"`
+	SubjectID json.RawMessage            `json:"sub_id"`
+}
+
+// Disable is a verified `account-disabled` notice: the issuer disabled the
+// account Subject names.
+type Disable struct {
+	// Subject is the account's `sub`, at the configured issuer.
+	Subject string
+	// ID is the notice's `jti`, which the caller refuses a second time.
+	ID string
+}
+
+// VerifyDisable verifies a pushed Security Event Token and reads the one
+// `account-disabled` event it must carry.
+func (rp *RelyingParty) VerifyDisable(ctx context.Context, raw string) (Disable, error) {
+	c, err := rp.notice(ctx, raw, TypeSecurityEvent)
+	if err != nil {
+		return Disable{}, err
+	}
+	event, ok := c.Events[EventAccountDisabled]
+	if len(c.Events) != 1 || !ok || !isObject(event) {
+		return Disable{}, &Refusal{Reason: ReasonEvent}
+	}
+	var payload struct {
+		Subject json.RawMessage `json:"subject"`
+	}
+	if json.Unmarshal(event, &payload) != nil {
+		return Disable{}, &Refusal{Reason: ReasonEvent}
+	}
+	subject, reason := rp.eventSubject(c, payload.Subject)
+	if reason != "" {
+		return Disable{}, &Refusal{Reason: reason}
+	}
+	return Disable{Subject: subject, ID: c.ID}, nil
+}
+
+// notice verifies a notice of the type typ and holds its claims to the rules
+// every notice shares (this file's head).
+func (rp *RelyingParty) notice(ctx context.Context, raw, typ string) (noticeClaims, error) {
+	doc, err := rp.discovered(ctx)
+	if err != nil {
+		return noticeClaims{}, err
+	}
+	t, err := rp.signed(ctx, doc, raw)
+	if err != nil {
+		return noticeClaims{}, err
+	}
+	if !typed(t.typ, typ) {
+		return noticeClaims{}, &Refusal{Reason: ReasonType}
+	}
+	var c noticeClaims
+	if json.Unmarshal(t.payload, &c) != nil {
+		return noticeClaims{}, &Refusal{Reason: ReasonMalformed}
+	}
+	now := rp.now()
+	switch {
+	case c.Issuer != rp.issuer:
+		return c, &Refusal{Reason: ReasonIssuer}
+	case !slices.Contains(c.Audience, rp.clientID):
+		return c, &Refusal{Reason: ReasonAudience}
+	case c.IssuedAt == nil || c.IssuedAt.time().After(now.Add(Skew)) ||
+		c.IssuedAt.time().Before(now.Add(-NoticeLifetime-Skew)):
+		return c, &Refusal{Reason: ReasonIssuedAt}
+	case c.Expires != nil && c.Expires.time().Add(Skew).Before(now):
+		return c, &Refusal{Reason: ReasonExpired}
+	case !printable(c.ID, maxSubject):
+		return c, &Refusal{Reason: ReasonNoticeID}
+	case len(c.Nonce) > 0:
+		// A NONCE, EVEN null, marks an ID token: a notice never carries one.
+		return c, &Refusal{Reason: ReasonNonce}
+	}
+	return c, nil
+}
+
+// eventSubject is the account a security event names, at this issuer: RFC
+// 9493's `sub_id`, the RISC event's own `subject`, or the token's `sub`, each
+// as an issuer and subject pair. Every one present must name the same
+// subject; an address or another format is never read, since the engine
+// keys an account on (`iss`, `sub`) alone (ADR-0185).
+func (rp *RelyingParty) eventSubject(c noticeClaims, inEvent json.RawMessage) (string, Reason) {
+	var named []string
+	for _, raw := range []json.RawMessage{c.SubjectID, inEvent} {
+		if len(raw) == 0 {
+			continue
+		}
+		var id struct {
+			Format      string `json:"format"`
+			SubjectType string `json:"subject_type"`
+			Issuer      string `json:"iss"`
+			Subject     string `json:"sub"`
+		}
+		if json.Unmarshal(raw, &id) != nil {
+			return "", ReasonSubject
+		}
+		format := id.Format
+		if format == "" {
+			// The RISC profile's own spelling of the same pair.
+			format = strings.ReplaceAll(id.SubjectType, "-", "_")
+		}
+		if format != "iss_sub" || id.Issuer != rp.issuer {
+			return "", ReasonSubject
+		}
+		named = append(named, id.Subject)
+	}
+	if c.Subject != "" {
+		named = append(named, c.Subject)
+	}
+	if len(named) == 0 {
+		return "", ReasonSubject
+	}
+	for _, sub := range named {
+		if sub != named[0] || !printable(sub, maxSubject) {
+			return "", ReasonSubject
+		}
+	}
+	return named[0], ""
+}
+
+// typed reports whether a header's `typ` is want, compared without case and
+// with the `application/` prefix RFC 7515 section 4.1.9 lets a sender drop.
+func typed(typ, want string) bool {
+	return strings.EqualFold(strings.TrimPrefix(strings.ToLower(typ), "application/"), want)
+}
+
+// isObject reports whether raw is a JSON object.
+func isObject(raw json.RawMessage) bool {
+	return bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{"))
+}

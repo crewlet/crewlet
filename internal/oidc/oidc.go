@@ -45,6 +45,13 @@
 // invitation is redeemed only by the address it was issued to. Every instant is
 // held to [Skew] and nothing wider.
 //
+// # An issuer's notice
+//
+// The issuer also sends tokens outside any sign-in ([RelyingParty.VerifyDisable],
+// notice.go): verified as an ID token is, then held to an explicit `typ`, a
+// recent `iat` ([NoticeLifetime]), a `jti` the caller refuses a second time
+// for [ReplayWindow], no `nonce`, and exactly the one event it is read as.
+//
 // # Read from the issuer, once and bounded
 //
 // The discovery document is read on first use, never at start, so a node whose
