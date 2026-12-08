@@ -217,11 +217,12 @@ func testAReadTellsAFileCutSinceItsOpen(t *testing.T, box sandbox.Sandbox, edit 
 // A RANGE IS READ AGAIN FROM THE FILE ITS OPEN OPENED ([sandbox.ReadAgain]), on
 // every open: its bytes from an offset within the range, never past the
 // range's end at the open, a file grown since included. A file replaced at its
-// path since is still the one read; one edited in place is read as it stands.
+// path since is still the one read; one edited in place, cut or rewritten, is
+// read as it stands.
 //
 // Mutations, each red: read the path again; read past the range's end, or a
 // whole open's past the size it found; count the offset from the file's start
-// rather than the range's.
+// rather than the range's; answer the bytes the open read.
 func testARangeIsReadAgainFromTheFileItsOpenOpened(t *testing.T, box sandbox.Sandbox, edit InPlace) {
 	path := pathIn(box, "again.log")
 	want := pattern(1000)
@@ -273,6 +274,14 @@ func testARangeIsReadAgainFromTheFileItsOpenOpened(t *testing.T, box sandbox.San
 	case err != nil || !bytes.Equal(got, want[110:160]):
 		t.Errorf("a range read again once its file was replaced at its path gave %q (%v), want the opened "+
 			"file's bytes", got, err)
+	}
+	write(t, box, path, want)
+	rewritten := opened()
+	edit.Truncate(t, path, 100)
+	edit.Append(t, path, bytes.Repeat([]byte("y"), 900))
+	if got, err := again(rewritten, 10, 50); err != nil || !bytes.Equal(got, bytes.Repeat([]byte("y"), 50)) {
+		t.Errorf("a range read again once its bytes were rewritten in place gave %q (%v), want them as they "+
+			"stand: a reader holding what it read checks them against that, never the box", got, err)
 	}
 	edited := opened()
 	edit.Truncate(t, path, 300)
