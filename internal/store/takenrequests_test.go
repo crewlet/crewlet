@@ -306,8 +306,8 @@ func TestABatchIsBoundedByCountAndBytes(t *testing.T) {
 		ids     []string
 		commits int
 	}{
-		{name: "count", ids: idsOf(store.MaxTakenBatch+1, 4), commits: 2},
-		{name: "bytes", ids: idsOf(3, store.MaxTakenBatchBytes*2/3), commits: 3},
+		{name: "count", ids: sizedIDs(store.MaxTakenBatch+1, 4), commits: 2},
+		{name: "bytes", ids: sizedIDs(3, store.MaxTakenBatchBytes*2/3), commits: 3},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -332,8 +332,8 @@ func TestABatchIsBoundedByCountAndBytes(t *testing.T) {
 	}
 }
 
-// idsOf is n distinct ids of size bytes each.
-func idsOf(n, size int) []string {
+// sizedIDs is n distinct ids of size bytes each.
+func sizedIDs(n, size int) []string {
 	ids := make([]string, n)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("%0*d", size, i)
