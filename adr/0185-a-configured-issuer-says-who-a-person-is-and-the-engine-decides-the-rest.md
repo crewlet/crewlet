@@ -30,6 +30,11 @@
   - `internal/iamdomain.TestALinkIsADirectoryValueWithOneHolder`
   - `internal/config.TestAnIssuerBlockThatCannotBeTrustedIsRefused`
   - `internal/config.TestAnIssuerHoldsEverySessionToAWeek`
+  - `internal/config.TestTheIssuerSecondFactorAsksWhomItsValueNames`
+  - `internal/config.TestTheIssuerSecondFactorIsHeldToTheNodesFloor`
+  - `internal/api/authapi.TestAnIssuersSignInAsksTheEnginesOwnFactorWhereTheCompanySays`
+  - `internal/api/authapi.TestAnIssuersSignInWithNoFactorToAskIsRefusedAndSaysWhy`
+  - `internal/api/authapi.TestAnIssuersFactorOpensNothingWithoutTheRightCodeAndItsFlight`
 - **Cost-when-tried:** the provider sign-in this engine carried until September 2026 trusted the provider for more than identity (a group claim mapped to grants, the provider's `acr` and `auth_time` taken as a step-up, a deactivation probe and refresh-token custody per person), and its removal deleted about 14,700 lines across `internal/oidc`, `internal/api/authapi`, `internal/iamdomain` and `internal/config`
 - **Tag-status:** unreleased
 

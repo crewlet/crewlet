@@ -135,7 +135,7 @@ var log = logging.Get("api.auth")
 var unguardedExact = map[string]struct{}{
 	"/": {}, PathDashboard: {}, PathDashboardSlash: {}, "/favicon.ico": {}, "/health": {}, "/ready": {},
 	PathAuthConfig: {}, PathAuthLogin: {}, PathAuthLogout: {},
-	PathAuthOIDCStart: {}, PathAuthOIDCCallback: {},
+	PathAuthOIDCStart: {}, PathAuthOIDCCallback: {}, PathAuthOIDCFactor: {},
 }
 
 // unguardedPrefixes is DERIVED from [publicPrefixes] rather than listed beside
@@ -224,6 +224,11 @@ const (
 	// redirect URI a company's client holds. The flight cookie and the ID
 	// token are its credential.
 	PathAuthOIDCCallback = config.OIDCCallbackPath
+
+	// PathAuthOIDCFactor completes an issuer's sign-in with the engine's own
+	// second factor where the company asks it; the sealed factor flight is
+	// its credential.
+	PathAuthOIDCFactor = "/auth/oidc/factor"
 
 	// PathAuthOIDCEvents is where the issuer pushes a security event (RFC
 	// 8935): PUBLIC, called server to server, its signed token the

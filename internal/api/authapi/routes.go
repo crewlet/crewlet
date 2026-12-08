@@ -63,6 +63,9 @@ func (s *Service) Routes(mux auth.Mux) {
 	// the ID token authenticate ([Service.IssuerCallback]).
 	mux.HandleFunc("POST "+auth.PathAuthOIDCStart, s.StartIssuer)
 	mux.HandleFunc("GET "+auth.PathAuthOIDCCallback, s.IssuerCallback)
+	// AND THE CODE a company's policy asks after the issuer's sign-in, whose
+	// sealed factor flight is its credential ([Service.IssuerFactor]).
+	mux.HandleFunc("POST "+auth.PathAuthOIDCFactor, s.IssuerFactor)
 	// AND WHAT THE ISSUER SENDS ITSELF, server to server: a public route
 	// whose signed token is its credential ([Service.IssuerEvent]).
 	mux.HandleFunc("POST "+auth.PathAuthOIDCEvents, s.IssuerEvent)
