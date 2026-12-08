@@ -108,9 +108,9 @@ func TestAnImageTagMovesOnlyAfterEveryCheckOfThatImage(t *testing.T) {
 }
 
 // EVERY CHECK OF GORELEASER'S OUTPUT ALSO HOLDS THE IMAGE'S BINARIES TO IT:
-// the snapshot job and the tag dry run make the comparison on a pull request,
-// so a build changed in only one of .goreleaser.yaml and the Makefile fails
-// there, and a tag's publish job is never the first to make it.
+// the snapshot job makes the comparison on a pull request, so a build changed
+// in only one of .goreleaser.yaml and the Makefile fails there, and a tag's
+// publish job is never the first to make it.
 // Mutation, red: drop -image from any job's releasetag verify.
 func TestEveryReleaseCheckHoldsTheImageToTheArchives(t *testing.T) {
 	t.Parallel()
@@ -127,7 +127,7 @@ func TestEveryReleaseCheckHoldsTheImageToTheArchives(t *testing.T) {
 			}
 		}
 	}
-	if checks < 3 {
-		t.Errorf("release.yml runs releasetag verify in %d steps, want the snapshot job's, the tag dry run's and the publish job's", checks)
+	if checks < 2 {
+		t.Errorf("release.yml runs releasetag verify in %d steps, want the snapshot job's and the publish job's", checks)
 	}
 }

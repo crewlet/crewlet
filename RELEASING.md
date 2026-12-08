@@ -17,8 +17,8 @@ so it lives beside [CONTRIBUTING.md](CONTRIBUTING.md) rather than in `docs/`.
 
 ```mermaid
 flowchart TD
-    T["<b>git push origin v1.1.0</b>"] --> N
-    N["<b>hold the tag</b><br/>semver, the next version, go.mod's major, on main<br/>scripts/releasetag"] --> I
+    T["<b>git push origin v0.2.0</b>"] --> N
+    N["<b>hold the tag</b><br/>semver, the next version, on main<br/>scripts/releasetag"] --> I
     I["<b>image</b><br/>make image-context, linux/amd64 + linux/arm64<br/>pushed to GHCR by digest, no tag"] --> Q
     Q["<b>scan</b><br/>each platform's digest held to the image scan"] --> C
     C["<b>goreleaser check</b><br/>the config, before anything is published"] --> G
@@ -41,7 +41,7 @@ signature.
 **The tag is the version.** Nothing in the tree records one, so there is no
 version bump. goreleaser stamps the tag, `v` included, into
 `internal/version.value` at link time, so `crewlet version` from the release,
-`go install …@v1.1.0`, the image tag `v1.1.0` and the Go module version read
+`go install …@v0.2.0`, the image tag `v0.2.0` and the Go module version read
 the same string. A binary built any other way (`go install`, a local
 `go build`) reports its module build info instead.
 
@@ -86,14 +86,12 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
 ## Cutting a release
 
 1. **Pick the version.** [Semantic versioning](https://semver.org/): the
-   **patch** number moves for fixes, the **minor** number for features and
-   any other change that breaks nothing a tag shipped, and the **major**
-   number for a break in a surface a tag shipped. A pre-release
-   (`v1.2.0-rc.1`) is released the same way and takes neither "Latest" on
-   GitHub nor the `latest` image tag, so an operator who pinned nothing never
-   receives one. `v1.0.0` declared the engine's surfaces stable: the
-   configuration format and its schema, the CLI, the HTTP API, event types and
-   the data a release writes. Its Go packages are not among them.
+   **minor** number moves for features, the **patch** number for fixes. A
+   pre-release (`v0.3.0-rc.1`) is released the same way and takes neither
+   "Latest" on GitHub nor the `latest` image tag, so an operator who pinned
+   nothing never receives one. Releases are numbered `v0.x` for now: the
+   major number stays `0` until the project decides the engine's surfaces are
+   stable, which is its own decision and its own release.
 
    **The tag must be the next version.** The image job, the release's first,
    runs `git tag --list 'v*' | go run ./scripts/releasetag check <tag>` before
@@ -101,38 +99,27 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
    refuses a tag that is not `v` plus a SemVer version without build metadata
    (the tag is also the image tag, which cannot hold `+`), whose
    `MAJOR.MINOR.PATCH` is not the next patch, minor or major after the newest
-   stable release, that does not sort above an earlier pre-release of its
-   own version, or whose major `go.mod`'s module path does not carry (below).
-   So `v1.10.0` typed for `v1.1.0` is refused, and a patch of the
+   stable release, or that does not sort above an earlier pre-release of its
+   own version. So `v0.20.0` typed for `v0.2.0` is refused, and a patch of the
    stable line stays open while the next minor is in release candidates.
    `git tag --list 'v*' | go run ./scripts/releasetag next minor` (or `patch`)
-   prints the next one. Both read `go.mod` in the working directory (`-gomod`
-   names another).
+   prints the next one.
 
-   A **break in a surface an earlier tag shipped** takes the next major and
-   a paragraph in `release.header` (see [Release notes](#release-notes)),
-   since a title cannot tell an operator what to change. From `v2` on, a Go
-   module's major is part of its module path, so before `v2.0.0` is tagged
-   `go.mod` names `github.com/crewlet/crewlet/v2`, and every import of the
-   module's packages and the `-X` stamp in `.goreleaser.yaml` and the
-   Makefile's `image-context` follow it; `go install` then names
-   `github.com/crewlet/crewlet/v2/cmd/crewlet`. A later major moves the suffix
-   the same way. `releasetag check` refuses a tag whose major the module path
-   does not carry (`v2.0.0` without `/v2`, `v1.3.0` with it), and once `go.mod`
-   names the next major, `releasetag next` prints that major's first release.
-   A change to a surface **no tag has shipped** is not a break
+   While the major number is `0`, a **break in a surface an earlier tag
+   shipped** moves the minor too, and merits a paragraph in `release.header`
+   (see [Release notes](#release-notes)), since a title cannot tell an operator
+   what to change. A change to a surface **no tag has shipped** is not a break
    and needs no paragraph, no `!` and no `BREAKING CHANGE:` footer. Settle which
    it is by whether the previous tag carried the path:
    `git log <previous tag>..HEAD -- <path>`.
    [CONTRIBUTING.md](CONTRIBUTING.md#nothing-is-released-until-a-tag-ships-it)
    has the contributors' rule.
 
-   `v1.0.0`, the first tag that carries Go code, is also the first that owes an
-   **upgrade in place**. Before it nothing an older unreleased build wrote is
-   read or migrated, and none of its peers joins a fleet beside a newer one.
-   From that tag on, the next release must read what the tag wrote and run
-   beside it in one fleet; a change breaking either is a break in a shipped
-   surface. The
+   The first tag that carries Go code is also the first that owes an **upgrade
+   in place**. Until then nothing an older unreleased build wrote is read or
+   migrated, and none of its peers joins a fleet beside a newer one. From that
+   tag on, the next release must read what the tag wrote and run beside it in
+   one fleet; a change breaking either is a break in a shipped surface. The
    forward mechanisms that allow it are listed in
    [CONTRIBUTING.md](CONTRIBUTING.md#nothing-is-released-until-a-tag-ships-it).
    One is the operator's to plan for: a data node of the older build refuses a
@@ -198,12 +185,12 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
    nothing:
 
    ```bash
-   git tag v1.1.0
-   git push origin v1.1.0
+   git tag v0.2.0
+   git push origin v0.2.0
    ```
 
 7. **Watch the run.** When green, the archives, checksums and signature are on
-   the Release, `ghcr.io/crewlet/crewlet:v1.1.0` is pullable, and both carry
+   the Release, `ghcr.io/crewlet/crewlet:v0.2.0` is pullable, and both carry
    build provenance the run has already verified; nothing is published by
    hand.
 
@@ -230,7 +217,7 @@ stamps the two linux binaries with the snapshot's version and stages the
 context, and the `Dockerfile` builds one image per platform into the local
 Docker, `crewlet:snapshot-amd64` and `crewlet:snapshot-arm64`. goreleaser
 builds no image ([The image scan](#the-image-scan) says why). The snapshot's
-version is `v1.1.0-SNAPSHOT-<commit>` after a `v1.1.0` tag (a shallow clone
+version is `v0.2.0-SNAPSHOT-<commit>` after a `v0.2.0` tag (a shallow clone
 has no tag and builds `v0.0.0-SNAPSHOT-…`). It needs `jq`.
 
 Building the `linux/arm64` image on an amd64 machine needs binfmt registered
@@ -246,30 +233,7 @@ the pipeline never first runs on the tag that publishes. Beyond `make
 snapshot`, it holds the image context's binaries to goreleaser's (`releasetag
 verify -image`) and both platforms' images to [the image scan](#the-image-scan).
 
-**The tag path has a dry run of its own**, the `tag dry run` job, on the same
-triggers. It tags what `releasetag next minor` prints inside the runner (never
-pushed), holds that tag to `releasetag check`, and runs goreleaser as a
-release, not a snapshot, with `--skip=publish,sign` and stand-in notes
-(GitHub's generated notes need a token that can write releases). Then
-`releasetag verify` checks that goreleaser built that tag, that the binary
-reports it, that `checksums.txt` lists every archive, which is what the
-signature covers and what the provenance names, and that the binaries
-`make image-context` stamps with the tag, as a tag's image job does, are
-goreleaser's byte for byte. It builds no image; the snapshot job builds and
-scans those. To run it locally:
-
-```bash
-tag="$(git tag --list 'v*' | go run ./scripts/releasetag next minor)"
-git tag "$tag"                       # never push it
-make image-context VERSION="$tag" IMAGE_CONTEXT=/tmp/image
-(cd /tmp/image && sha256sum linux/*/crewlet) > /tmp/image.sha256
-echo "dry run" > /tmp/notes.md
-goreleaser release --clean --skip=publish,sign --release-notes /tmp/notes.md
-go run ./scripts/releasetag verify -tag "$tag" -image /tmp/image.sha256 dist   # runs the linux/amd64 binary
-git tag -d "$tag"
-```
-
-Neither release job saves a cache. Both restore, read-only, the module cache
+No release job saves a cache. Each restores, read-only, the module cache
 `ci.yml`'s `build + vet` job saves on `main`, and no build cache: goreleaser
 builds with `-trimpath` and its own `-ldflags`, which share no build action with
 any `ci.yml` job. A release compiles its four targets cold (a few minutes, once
@@ -396,14 +360,10 @@ release pipeline does when it runs:
   unknown field in `.goreleaser.yaml` is a config error.
 - **The image job holds a tag to its frozen issue report catalogue**: it
   refuses a tag whose export differs from `schema/issue-report-history/<schema>.json`.
-- **The image job holds a tag to semver, to `go.mod` and to `main`**:
-  `releasetag check` refuses a malformed tag, one that is not the next
-  version, or one whose major the module path does not carry, and a tag on a
+- **The image job holds a tag to semver and to `main`**: `releasetag check`
+  refuses a malformed tag or one that is not the next version, and a tag on a
   commit `main` has not merged is refused before anything is built. The rule
   has its own suite in `scripts/releasetag`, which `make test` runs.
-- **The tag dry run builds the tag path** on the same pull requests as the
-  snapshot job, so a change that breaks a tagged build, the tag check, the
-  output check or the image binaries' comparison fails there, not at tag time.
 - **The publish job verifies the provenance it wrote**, with the
   `gh attestation verify` commands [Verifying a download](#verifying-a-download)
   gives, for every archive and the image.
@@ -439,8 +399,8 @@ release pipeline does when it runs:
 - **A release's image runs the binaries its archives carry.** goreleaser
   builds no image, so the image job's binaries come from `make image-context`,
   and `releasetag verify -image` holds them to goreleaser's byte for byte: in
-  the publish job before any tag names the image, and in the snapshot job and
-  the tag dry run on every pull request touching the release surface. A flag,
+  the publish job before any tag names the image, and in the snapshot job on
+  every pull request touching the release surface. A flag,
   stamp or platform changed in only one of `.goreleaser.yaml` and the Makefile
   fails there.
 - **An image tag moves only after every check of that image.**
@@ -460,9 +420,6 @@ release pipeline does when it runs:
 - **No image holds a setuid or setgid file.** The `Dockerfile` strips the
   bits from every file the packages install, and its last `RUN`, after every
   layer that adds files, fails the build on any file that still has one.
-- **Every accepted finding has a reason, exact versions and a review date.**
-  `scripts/releasetag`'s suite holds each entry of `.trivyignore.yaml` to a
-  statement, purls with versions and an `expired_at`.
 
 ### What nothing guards — check these by hand
 
@@ -490,11 +447,6 @@ doing the thing, or does more), so read the file when you touch it:
   commands here and in `docs/getting-started/installation.md`.
 - **`changelog.use: github-native`.** Any other mode builds the body from commit
   subjects, not pull request titles, leaving `.github/release.yml` dead.
-- **`release.header` and `release.footer` render only when the Release is
-  created.** No run before the tag reaches that step (the tag dry run skips
-  publishing), and on the tag it runs after the image is signed and before any
-  tag names it, so a template error fails the run with nothing public: delete
-  the tag, fix the template and re-tag. Keep a template to an `if` on `.Tag`.
 - **Exactly one workflow carries `push: tags: ["v*"]`.** Two race to create one
   Release and the loser fails after building; a trigger
   somewhere Actions ignores publishes nothing. Both `.yml` and `.yaml` count.
@@ -645,26 +597,14 @@ Debian packages and the Go binaries, and fails on a HIGH or CRITICAL finding
 that has a fixed version (`--ignore-unfixed`). The `Dockerfile` upgrades the
 runtime stage's packages, so every Debian fix published by the time of the
 build is in the image; a failing scan names a fix the build cannot take by
-itself, such as a Go toolchain or module to bump.
-
-[`.trivyignore.yaml`](.trivyignore.yaml) records each finding the project has
-assessed and accepts: its reason, and the package versions it was assessed
-against, so a new version of a package is assessed again, and an
-`expired_at` at most 90 days after the assessment. Past that date Trivy no
-longer applies the entry and a scanner shows the finding again: assess it
-afresh and move the date, or remove the entry. The scan reads the file, so
-it stays when it accepts nothing, as `vulnerabilities: []`: trivy-action
-fails on an ignore file it is given that is missing.
-An unfixed finding never fails the scan; it is recorded once assessed, so a
-scanner that reports unfixed findings (a registry's, or one a deployment
-runs) shows it as accepted, with the reason. `crewlet-operator`'s release scans its copy of
-the engine image with this file, read at the commit the image was built from.
+itself, such as a Go toolchain or module to bump. A fixed finding is taken,
+never accepted, so the scan has no ignore file.
 
 To run the scan on an image:
 
 ```bash
 trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
-  --ignorefile .trivyignore.yaml --platform linux/arm64 ghcr.io/crewlet/crewlet:main
+  --platform linux/arm64 ghcr.io/crewlet/crewlet:main
 ```
 
 ### Verifying a download
@@ -672,7 +612,7 @@ trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
 ```bash
 cosign verify-blob checksums.txt \
   --bundle checksums.txt.sigstore.json \
-  --certificate-identity 'https://github.com/crewlet/crewlet/.github/workflows/release.yml@refs/tags/v1.1.0' \
+  --certificate-identity 'https://github.com/crewlet/crewlet/.github/workflows/release.yml@refs/tags/v0.2.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 sha256sum -c checksums.txt --ignore-missing
@@ -681,8 +621,8 @@ sha256sum -c checksums.txt --ignore-missing
 Or verify an archive's build provenance, which names the workflow, the tag and the commit it was built from ([GitHub CLI](https://cli.github.com/) 2.49 or newer):
 
 ```bash
-gh attestation verify crewlet_1.1.0_linux_amd64.tar.gz --repo crewlet/crewlet \
-  --signer-workflow crewlet/crewlet/.github/workflows/release.yml --source-ref refs/tags/v1.1.0
+gh attestation verify crewlet_0.2.0_linux_amd64.tar.gz --repo crewlet/crewlet \
+  --signer-workflow crewlet/crewlet/.github/workflows/release.yml --source-ref refs/tags/v0.2.0
 ```
 
 One signature covers every artifact: verify the checksums file, then the checksum of what you downloaded. The identity flags are required: without them `verify-blob` accepts a signature from *any* identity. The identity names the release workflow at the one tag you downloaded, exactly, not the repository (any workflow here granted an OIDC token can sign) and not a `refs/tags/v` prefix (that accepts any release's run for this one). The bundle is cosign 3's format; an older cosign reads it only with `--new-bundle-format`.
@@ -690,19 +630,19 @@ One signature covers every artifact: verify the checksums file, then the checksu
 ### Verifying an image
 
 ```bash
-cosign verify ghcr.io/crewlet/crewlet:v1.1.0 \
-  --certificate-identity 'https://github.com/crewlet/crewlet/.github/workflows/release.yml@refs/tags/v1.1.0' \
+cosign verify ghcr.io/crewlet/crewlet:v0.2.0 \
+  --certificate-identity 'https://github.com/crewlet/crewlet/.github/workflows/release.yml@refs/tags/v0.2.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 Its provenance verifies the same way, by digest:
 
 ```bash
-gh attestation verify oci://ghcr.io/crewlet/crewlet:v1.1.0 --repo crewlet/crewlet \
-  --signer-workflow crewlet/crewlet/.github/workflows/release.yml --source-ref refs/tags/v1.1.0
+gh attestation verify oci://ghcr.io/crewlet/crewlet:v0.2.0 --repo crewlet/crewlet \
+  --signer-workflow crewlet/crewlet/.github/workflows/release.yml --source-ref refs/tags/v0.2.0
 ```
 
-The publish job signs the image by **digest**, the one the scan passed, before any tag names it, so the signature covers the bytes, not the tag: `cosign verify` resolves the tag to its digest and checks that, and a deployment pinning the digest it verified gets those bytes for good. The identity is the release workflow at that exact tag, so an image signed by another workflow or another release carries a different one, and a `v1.1.0` tag moved onto another release's image fails rather than passing a `refs/tags/v` prefix.
+The publish job signs the image by **digest**, the one the scan passed, before any tag names it, so the signature covers the bytes, not the tag: `cosign verify` resolves the tag to its digest and checks that, and a deployment pinning the digest it verified gets those bytes for good. The identity is the release workflow at that exact tag, so an image signed by another workflow or another release carries a different one, and a `v0.2.0` tag moved onto another release's image fails rather than passing a `refs/tags/v` prefix.
 
 The signature is written by cosign 3 (`sigstore/cosign-installer` v4's default) in the Sigstore bundle format (`cosign sign` stores it so). Verify with cosign 3, or cosign 2 with `--new-bundle-format`; cosign 2 without it looks for the older layout and finds nothing.
 
@@ -713,9 +653,9 @@ The signature is written by cosign 3 (`sigstore/cosign-installer` v4's default) 
 **A deployment may run two consecutive releases at once, N and N-1, and upgrades
 from N-1 to N in place.** That is what a rolling upgrade of a fleet is, and what
 an operator running several companies does while moving them one at a time. It is
-owed from `v1.0.0`, the first tag that carries the engine (see step 1 of
-[Cutting a release](#cutting-a-release)), so the first pair it covers is
-`v1.0.0` and the release after it:
+owed from the first tag that carries the engine (see step 1 of [Cutting a
+release](#cutting-a-release)), so the first pair it covers is that release and
+the one after it:
 
 - **N runs beside N-1** in one fleet: the forward mechanisms in
   [CONTRIBUTING.md](CONTRIBUTING.md#nothing-is-released-until-a-tag-ships-it)
@@ -731,8 +671,8 @@ owed from `v1.0.0`, the first tag that carries the engine (see step 1 of
   and anything about `main`, which is not a release.
 
 A change that would break any of these is a break in a shipped surface, with
-the `!`, the footer, the release-notes paragraph and the next major that
-brings. The operator's side of it, pinning a version and upgrading, is
+the `!`, the footer and the release-notes paragraph that brings. The operator's
+side of it, pinning a version and upgrading, is
 [Versions and Upgrades](docs/guides/versions-and-upgrades.md).
 
 ---
@@ -748,19 +688,19 @@ GitHub](https://docs.github.com/en/repositories/releasing-projects-on-github/aut
 
 **A release that changes what the fleet keyring signs needs a paragraph**, the one operator consequence a title cannot reliably carry. The keyring signs every state-log record, the two per-run sandbox tokens and every session cookie, and the rotation runbook's last step, dropping the old key, now also ends every session still signed under it. An operator reading only titles would do that step at the old cadence and sign the whole company out.
 
-For other prose titles cannot carry (a migration note, a breaking change), put it in `release.header` or `release.footer` in `.goreleaser.yaml`, which wrap the generated list. Both apply to every tag, so gate a paragraph written for one release on its tag, as `v1.0.0`'s is (`{{ if eq .Tag "v1.0.0" }}`), and no later release repeats it. Editing the body on GitHub afterwards works but is lost if the tag is re-run: `release.mode` is `replace`, so a re-run regenerates the body rather than duplicating it.
+For other prose titles cannot carry (a migration note, a breaking change), put it in `release.header` or `release.footer` in `.goreleaser.yaml`, which wrap the generated list. Editing the body on GitHub afterwards works but is lost if the tag is re-run: `release.mode` is `replace`, so a re-run regenerates the body rather than duplicating it.
 
 ---
 
 ## If a release goes wrong
 
-**Before the workflow reached the release step**: delete the tag (`git push --delete origin v1.1.0 && git tag -d v1.1.0`), fix the problem, re-tag. Nothing is published yet.
+**Before the workflow reached the release step**: delete the tag (`git push --delete origin v0.2.0 && git tag -d v0.2.0`), fix the problem, re-tag. Nothing is published yet.
 
 **After the Release exists**: the artifacts and image tag are public, so treat the version as spent and fix forward with a new patch release. Deleting a Release and re-pushing the tag is the wrong instinct: anyone who pulled the image by digest or scripted the download URL is left with something that no longer matches what the tag means.
 
 If the bad release is actively harmful (broken binary, wrong contents, a leaked credential), mark the Release as a pre-release so it stops being "Latest", cut the fix immediately, and say so in the fixing release's notes. Container tags are mutable and binaries are not, so re-point `latest` by releasing the fix, not by retagging the image by hand.
 
-**The scan failed**: nothing is published. Fix the finding (a toolchain or module to bump, or a finding assessed and recorded in `.trivyignore.yaml`), merge, delete the tag and re-tag. The untagged image is deleted by `main`'s next cleanup.
+**The scan failed**: nothing is published. Fix the finding (a toolchain or module to bump, or a rebuild that takes a Debian fix), merge, delete the tag and re-tag. The untagged image is deleted by `main`'s next cleanup.
 
 **The publish job failed before the release step** (the config check or the image's signature): nothing is public. Re-run it within the hour. After that `main-image.yml`'s cleanup may have deleted the untagged image, and the sign step fails with *manifest unknown*; re-run all jobs, which builds and scans the image again.
 
