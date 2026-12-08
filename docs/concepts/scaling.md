@@ -376,9 +376,10 @@ flowchart TD
   would write (an estate write, a broker removal, an Ask Crewlet stop) in its
   own file until then, committed before the request runs, so a replay after a
   restart is refused too, and a write whose id the file refuses runs nothing
-  there. A read's id is kept in memory. A note and a
-  relayed tool call need no file: each is taken only by the process it names
-  (the turn's desk, the holder's incarnation), and a restarted one runs neither.
+  there. A read's id is kept in memory. A note, a relayed tool call and a watch
+  of a seat's browser need no file: each is taken only by the process it names
+  (the turn's desk, the holder's incarnation), and a restarted one runs none of
+  them.
 - **Nobody answering is an answer that says so**, with what each data node said,
   never an empty list, which would say the company has none of what was asked
   for. A write that went **unanswered** is different: a node may have run it, so
