@@ -255,29 +255,21 @@ func TestANewEngineFindsItsBoxesAgainAndAnEndedPodIsGone(t *testing.T) {
 	}
 }
 
-// A FULL QUOTA HOLDS THE RUN, AND A REACHED CEILING SAYS WHICH: both wait,
-// since the quota reopens as a box ends or the ceiling moves, both say the
-// cell has no room (ErrNoRoom, which a check runner holds its check on), and
-// neither leaves a pod behind.
+// A QUOTA WITH NO ROOM HOLDS THE RUN, whether it is full or closed by the
+// cluster's operator: the run waits, since the quota reopens as a box ends or
+// is raised, the refusal says the cell has no room (ErrNoRoom, which a check
+// runner holds its check on), and no pod is left behind.
 //
-// Mutation: class the quota's refusal as configuration, drop the ceiling's
-// name, or leave either refusal unmarked as no room, and this fails.
-func TestAFullQuotaHoldsTheRunAndAReachedCeilingSaysWhich(t *testing.T) {
+// Mutation: class the quota's refusal as configuration, or leave it unmarked
+// as no room, and this fails.
+func TestAQuotaWithNoRoomHoldsTheRun(t *testing.T) {
 	t.Parallel()
 	f := newKube(t)
 	f.api.Quota = 0
-	ctx := t.Context()
-	_, err := f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-3"})
+	_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-3"})
 	if why, _ := sandbox.WhyOf(err); why != sandbox.WhyProviderUnavailable || !strings.Contains(err.Error(), "no room") ||
 		!errors.Is(err, sandbox.ErrNoRoom) {
 		t.Fatalf("Create past the quota = %v (%s), want a wait for room", err, why)
-	}
-	f.api.SetConfigMap(sandbox.KubeLimitsConfigMap, map[string]string{"limits.json": `{"closed":true,` +
-		`"ceilings":[{"name":"box-hours","limit":"100","spent":"98","committed":"3","reached":true}]}`})
-	_, err = f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-3"})
-	if why, _ := sandbox.WhyOf(err); why != sandbox.WhyProviderUnavailable ||
-		!strings.Contains(err.Error(), "box-hours: 98 spent and 3 committed of 100") || !errors.Is(err, sandbox.ErrNoRoom) {
-		t.Fatalf("Create past a reached ceiling = %v (%s), want the ceiling named", err, why)
 	}
 	if pods := f.api.Pods(); len(pods) != 0 {
 		t.Errorf("a refused create left pods %v", pods)
@@ -286,8 +278,8 @@ func TestAFullQuotaHoldsTheRunAndAReachedCeilingSaysWhich(t *testing.T) {
 
 // A KUBERNETES CELL IS ASKED FOR ROOM WITHOUT A POD BEING MADE: the manager
 // reads it as a cell that can run out of room, and its answer is a dry-run
-// create's, so a full quota or a reached ceiling is ErrNoRoom as Create's
-// refusal is, and no pod or Secret is left. A container cell cannot run out.
+// create's, so a quota with no room is ErrNoRoom as Create's refusal is, and
+// no pod or Secret is left. A container cell cannot run out.
 //
 // Mutation: make a real pod to ask, or answer a full quota as room, and this
 // fails.
@@ -314,14 +306,8 @@ func TestAKubernetesCellIsAskedForRoomWithoutAPodBeingMade(t *testing.T) {
 	if _, err := m.Room(ctx, sandbox.Kubernetes); !errors.Is(err, sandbox.ErrNoRoom) {
 		t.Errorf("Room past the quota = %v, want ErrNoRoom", err)
 	}
-	f.api.SetConfigMap(sandbox.KubeLimitsConfigMap, map[string]string{"limits.json": `{"closed":true,` +
-		`"ceilings":[{"name":"box-hours","limit":"100","spent":"98","committed":"3","reached":true}]}`})
-	if _, err := m.Room(ctx, sandbox.Kubernetes); !errors.Is(err, sandbox.ErrNoRoom) ||
-		!strings.Contains(err.Error(), "box-hours") {
-		t.Errorf("Room past a reached ceiling = %v, want ErrNoRoom naming it", err)
-	}
-	if pods := f.api.Pods(); len(pods) != 0 || f.api.Refused() != 0 || f.api.DryRunsRefused() != 2 {
-		t.Errorf("asking left pods %v and refused %d creates and %d dry runs, want no pod and two dry runs",
+	if pods := f.api.Pods(); len(pods) != 0 || f.api.Refused() != 0 || f.api.DryRunsRefused() != 1 {
+		t.Errorf("asking left pods %v and refused %d creates and %d dry runs, want no pod and one dry run",
 			pods, f.api.Refused(), f.api.DryRunsRefused())
 	}
 }

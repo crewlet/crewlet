@@ -71,13 +71,6 @@ const (
 	kubeAnnotateSeat   = "crewlet.ai/box-seat"
 )
 
-// KubeLimitsConfigMap is the ConfigMap the operator writes the boxes
-// namespace's ceilings into, and kubeLimitsKey its key.
-const (
-	KubeLimitsConfigMap = "crewlet-box-limits"
-	kubeLimitsKey       = "limits.json"
-)
-
 // kubeStartBudget bounds how long a box's pod may take to be ready: a node
 // the cluster adds for it, and its image's pull.
 const kubeStartBudget = 10 * time.Minute
@@ -203,7 +196,10 @@ func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {
 // up is removed. A learned size the cluster does not grant is asked for once
 // more at the default size, so a seat whose uses outgrew the namespace or its
 // nodes still gets a box, and the seat's boxes start at the default for
-// [kubeUngrantedFor].
+// [kubeUngrantedFor]. A quota's refusal is noted only once the default box
+// was granted: a quota with no room at any size, full or closed by the
+// cluster's operator, says nothing of the seat's size, and asking for that
+// size again costs one refused call.
 func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 	if spec.Placement != Kubernetes {
 		return nil, fmt.Errorf("sandbox: the kubernetes backend makes boxes in the %q cell, not %q",
@@ -222,11 +218,17 @@ func (k *KubeBoxes) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 	log.WarnContext(ctx, "kubernetes_box_size_not_granted", "seat", seat.String(),
 		"cpu_millicores", size.CPUMillicores, "memory_mib", size.MemoryMiB, "error", err.Error(),
 		"detail", "the box is asked for once more at the default size, and the seat's boxes start at it for an hour")
-	k.noteUngranted(seat)
+	quota := errors.Is(err, ErrNoRoom)
+	if !quota {
+		k.noteUngranted(seat)
+	}
 	box, err = k.start(ctx, spec, seat, k.opts.DefaultSize)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: the cluster did not grant the box at its seat's learned size of %dm CPU "+
 			"and %d MiB (%v), and at the default size: %w", size.CPUMillicores, size.MemoryMiB, refused.err, err)
+	}
+	if quota {
+		k.noteUngranted(seat)
 	}
 	return box, nil
 }
@@ -665,18 +667,16 @@ func (e notGranted) Error() string { return e.err.Error() }
 func (e notGranted) Unwrap() error { return e.err }
 
 // createRefusal classes a refused pod create. A quota with no room holds the
-// run until a box ends; a reached ceiling holds it too, naming the ceiling,
-// since the operator opens the quota again once the ceiling moves.
+// run until a box ends or the quota is raised, whether it is full or closed by
+// the cluster's operator, which tells the company why through a notice on its
+// limits record (ADR-0198), never through the engine.
 func (k *KubeBoxes) createRefusal(ctx context.Context, err error) error {
 	if !kubeapi.QuotaExceeded(err) {
 		return kubeRefusal(ctx, "create the box's pod", err)
 	}
-	if reached := k.ceilingsReached(ctx); reached != "" {
-		return Because(WhyProviderUnavailable, noRoom{fmt.Errorf("sandbox: the company's box ceiling is reached "+
-			"(%s): no box starts until it moves", reached)})
-	}
 	return notGranted{Because(WhyProviderUnavailable, noRoom{fmt.Errorf("sandbox: the boxes namespace %s has no "+
-		"room for another box now: the run waits for a box to end", k.opts.Namespace)})}
+		"room for another box now: the run waits until a box ends or the namespace's quota is raised",
+		k.opts.Namespace)})}
 }
 
 // Room asks whether the boxes namespace has room for another box now without
@@ -694,42 +694,6 @@ func (k *KubeBoxes) Room(ctx context.Context) error {
 		return k.createRefusal(ctx, err)
 	}
 	return nil
-}
-
-// kubeLimits is the operator's ConfigMap of the namespace's ceilings.
-type kubeLimits struct {
-	Closed   bool `json:"closed"`
-	Ceilings []struct {
-		Name      string `json:"name"`
-		Limit     string `json:"limit"`
-		Spent     string `json:"spent"`
-		Committed string `json:"committed"`
-		Reached   bool   `json:"reached"`
-	} `json:"ceilings"`
-}
-
-// ceilingsReached names the reached ceilings, or "" where none is or the
-// ConfigMap cannot be read: the quota's own refusal then stands.
-func (k *KubeBoxes) ceilingsReached(ctx context.Context) string {
-	cm, err := k.api.GetConfigMap(ctx, k.opts.Namespace, KubeLimitsConfigMap)
-	if err != nil {
-		return ""
-	}
-	var limits kubeLimits
-	if json.Unmarshal([]byte(cm.Data[kubeLimitsKey]), &limits) != nil || !limits.Closed {
-		return ""
-	}
-	var said []string
-	for _, c := range limits.Ceilings {
-		if c.Reached {
-			said = append(said, fmt.Sprintf("%s: %s spent and %s committed of %s",
-				kubeWord(c.Name), kubeWord(c.Spent), kubeWord(c.Committed), kubeWord(c.Limit)))
-		}
-	}
-	if len(said) == 0 {
-		return "the operator closed the quota"
-	}
-	return strings.Join(said, "; ")
 }
 
 // kubeWord is s clipped to a short run of printable ASCII.

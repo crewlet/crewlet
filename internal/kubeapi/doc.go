@@ -2,7 +2,7 @@
 // `kubernetes` cell alone (ADR-0192): plain HTTPS calls to the API server of
 // the cluster the engine runs in, authenticated by the token the kubelet
 // projects into the engine's pod, and the few object shapes the cell reads
-// and writes (pods, their Secrets and one ConfigMap).
+// and writes (pods and their Secrets).
 //
 // # Why not client-go
 //

@@ -288,13 +288,6 @@ func (c *Client) GetSecret(ctx context.Context, ns, name string) (*Secret, error
 	return &out, c.call(ctx, http.MethodGet, secretsPath(ns)+"/"+url.PathEscape(name), nil, nil, &out)
 }
 
-// GetConfigMap reads one ConfigMap.
-func (c *Client) GetConfigMap(ctx context.Context, ns, name string) (*ConfigMap, error) {
-	var out ConfigMap
-	return &out, c.call(ctx, http.MethodGet,
-		"/api/v1/namespaces/"+url.PathEscape(ns)+"/configmaps/"+url.PathEscape(name), nil, nil, &out)
-}
-
 func listAll[T any](ctx context.Context, c *Client, path, selector string) ([]T, time.Time, error) {
 	var (
 		out   []T

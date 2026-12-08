@@ -1476,6 +1476,11 @@ type FakeSession struct {
 	// read to its end.
 	RunLines int64
 
+	// Plain is the plaintext the take counts its archive at
+	// ([TakenSession.Plain]), answered once the take was read to its end and
+	// only to a take asked to count it ([SessionTake.CountPlain]).
+	Plain int64
+
 	// ResumeRead is what the take says of the archive's release
 	// ([TakenSession.ResumeRead]).
 	ResumeRead bool
@@ -1510,6 +1515,15 @@ type FakeSession struct {
 
 // Kept is how many captures of the session recorded their digest in the box.
 func (s *FakeSession) Kept() int { return int(s.kept.Load()) }
+
+// fakePlain is a take's plaintext count where it was asked for one, nil where
+// it was not, as the executor's takes answer.
+func fakePlain(asked bool, count func() int64) func() int64 {
+	if !asked {
+		return nil
+	}
+	return count
+}
 
 // TakeSession hands a capture the runner's [FakeRunner.Session], recording what
 // it was asked ([FakeRunner.Takes]); a runner with none holds no session. A
@@ -1609,6 +1623,12 @@ func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionT
 			}
 			return session.RunLines
 		},
+		Plain: fakePlain(take.CountPlain, func() int64 {
+			if !body.ended.Load() {
+				return 0
+			}
+			return session.Plain
+		}),
 		Keep: func(ctx context.Context) error {
 			if session.Keeping != nil {
 				session.Keeping(ctx)
