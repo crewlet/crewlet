@@ -49,7 +49,7 @@ const geminiCountGraceTries = 50
 // and leaves the child making requests (both measured), so the guard takes the
 // children before it signals and SIGKILLs them with the parent.
 const geminiCountKids = `{ pgrep -P "$p" 2> /dev/null || for s in /proc/[0-9]*/status; do ` +
-	`[ "$(sed -n 's/^PPid:[[:space:]]*//p' "$s" 2> /dev/null)" = "$p" ] && { d=${s%/status}; echo "${d#/proc/}"; }; done; }`
+	`[ "$(sed -n 's/^PPid:[[:space:]]*//p' "$s" 2> /dev/null)" = "$p" ] && { d=${s%/status}; echo "${d##*/}"; }; done; }`
 
 // geminiCountStart starts the receiver as cr, waits for it to listen, exports
 // its address for Gemini CLI, and starts the guard as cg: once the receiver is
