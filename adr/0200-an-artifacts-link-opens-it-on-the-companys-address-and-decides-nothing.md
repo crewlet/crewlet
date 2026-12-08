@@ -13,6 +13,7 @@
   - `internal/agent/builtin.TestAnArtifactIsNamedByEverySpellingTheEnginePrints`
   - `internal/api/queries.TestALinkIsPreviewedAsTheRecordItOpens`
   - `internal/api/queries.TestAnArtifactIsAnsweredWithItsLink`
+  - `internal/api/artifactsapi.TestTheDashboardReadsAnArtifactsLinkAsTheEngineSpellsIt`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -28,7 +29,9 @@ and a tool reads it as the artifact it names. The route also takes the id.
 
 **It is the link the dashboard copies.** Every artifact the API answers
 carries it as `link`, and the dashboard's Copy link copies that, never an
-address of its own.
+address of its own. A link pasted into a message is drawn as the artifact by
+the dashboard's contract spelling of the prefix and the label, held to the
+engine's.
 
 **The route decides nothing.** `GET /artifact/{ref}` on `api.port` answers
 `302` to the artifact's standalone page in the dashboard under
