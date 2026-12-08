@@ -339,7 +339,7 @@ func TestAnErrorStreamIsReadOnlyWhereItIsShown(t *testing.T) {
 		if path != p.Err() {
 			return r
 		}
-		return readCount{r, &read}
+		return atomicReadCount{r, &read}
 	}
 	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
 	if err != nil {
@@ -354,13 +354,13 @@ func TestAnErrorStreamIsReadOnlyWhereItIsShown(t *testing.T) {
 	}
 }
 
-// readCount counts what is read through it.
-type readCount struct {
+// atomicReadCount counts what is read through it, safe to load while it is read.
+type atomicReadCount struct {
 	r io.Reader
 	n *atomic.Int64
 }
 
-func (c readCount) Read(p []byte) (int, error) {
+func (c atomicReadCount) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n.Add(int64(n))
 	return n, err
