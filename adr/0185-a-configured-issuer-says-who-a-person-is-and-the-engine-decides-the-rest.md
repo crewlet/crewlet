@@ -8,6 +8,7 @@
   - `internal/oidc.TestAPlainChallengeIsRefusedAtTheTokenEndpoint`
   - `internal/oidc.TestDiscoveryRefusesAnIssuerThisEngineCannotSignInWith`
   - `internal/oidc.TestADisableIsRefusedForEachReason`
+  - `internal/oidc.TestALogoutIsRefusedForEachReason`
   - `internal/api/authapi.TestEveryReturnThatIsNotTheFlightsSignsNobodyIn`
   - `internal/api/authapi.TestASignInThroughTheIssuerOpensThePasswordsSession`
   - `internal/api/authapi.TestASubjectNoPersonHoldsSignsNobodyIn`
@@ -19,7 +20,12 @@
   - `internal/api/authapi.TestAnIssuersDisableEndsWhatItsPersonHolds`
   - `internal/api/authapi.TestAReplayedDisableIsRefused`
   - `internal/api/authapi.TestAForgedOrMisaddressedDisableMovesNothing`
+  - `internal/api/authapi.TestABackChannelLogoutEndsTheSessionsItsSidNames`
+  - `internal/api/authapi.TestABackChannelLogoutOfASubjectEndsEverySessionAndNoToken`
+  - `internal/api/authapi.TestABackChannelLogoutIsRefusedWhenReplayedForgedOrMisaddressed`
+  - `internal/api/authapi.TestABackChannelLogoutOnANodeBehindIsDeliveredAgain`
   - `internal/iamdomain.TestADisableEndsSessionsAndTokensTogetherAndNothingRevivesThem`
+  - `internal/iamdomain.TestTheSessionsALogoutEndsAreReadAtTheLogsEnd`
   - `internal/iamdomain.TestARedemptionThroughTheIssuerHoldsItsLink`
   - `internal/iamdomain.TestALinkIsADirectoryValueWithOneHolder`
   - `internal/config.TestAnIssuerBlockThatCannotBeTrustedIsRefused`

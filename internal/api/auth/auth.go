@@ -173,7 +173,7 @@ var publicPrefixes = []string{WebhookPrefix, OTLPPrefix, mcpbridge.PathPrefix, B
 // [publicPrefixes] and deciding the same three things: what the issuer a
 // node configures sends it server to server (ADR-0185). Exact, so nothing
 // else under /auth/ is public.
-var publicExact = []string{PathAuthOIDCEvents}
+var publicExact = []string{PathAuthOIDCEvents, PathAuthOIDCLogout}
 
 // PublicPrefixes is a copy of the prefixes of the routes outside parties call.
 // See [publicPrefixes].
@@ -229,6 +229,10 @@ const (
 	// 8935): PUBLIC, called server to server, its signed token the
 	// credential ([publicExact]).
 	PathAuthOIDCEvents = "/auth/oidc/events"
+
+	// PathAuthOIDCLogout is where the issuer posts a back-channel logout
+	// token: public as [PathAuthOIDCEvents] is.
+	PathAuthOIDCLogout = "/auth/oidc/logout"
 
 	// AuthInvitePrefix is the invitation pair, and a PREFIX because the
 	// id is a path segment. Holding the link is the credential — its

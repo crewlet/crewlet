@@ -35,7 +35,9 @@
 // issuer, proved by the invitation, opens a session that may only enrol. The
 // issuer's own notices arrive on public routes whose token is the credential:
 // an account-disabled event moves the revocation epoch of the person holding
-// its subject ([Service.IssuerEvent]); each `jti` is claimed fleet-wide once,
+// its subject ([Service.IssuerEvent]), and a back-channel logout closes the
+// sessions opened under the issuer's session it names, or every session of
+// its subject ([Service.IssuerLogout]), read at the identity log's end; each `jti` is claimed fleet-wide once,
 // failing closed, and a notice that fails to verify climbs its source's curve.
 //
 // # The rule that shapes every refusal on this surface
@@ -319,6 +321,12 @@ type Directory interface {
 	// PersonByIssuer resolves an issuer link's blind, on the same three
 	// answers ([iamdomain.Reader.PersonByIssuer]).
 	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, error)
+
+	// SessionsToSignOut is the live sessions the issuer's back-channel
+	// logout ends, and whether this node vouches for the list at the
+	// identity log's end ([iamdomain.Reader.SessionsToSignOut]).
+	SessionsToSignOut(ctx context.Context, person, under string, now time.Time) (
+		[]iamdomain.SessionRecord, bool, error)
 
 	// InvitationByID resolves one invitation, on the same three answers:
 	// the zero value for one nobody issued, and an error for a node that

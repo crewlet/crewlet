@@ -679,9 +679,14 @@ func TestTwoCompaniesUnderOneIssuerNeverResolveEachOthersSubject(t *testing.T) {
 func (r *issuerRig) issuerSession(t *testing.T, issuer, restricted bool, proved time.Time) string {
 	t.Helper()
 	lineage := uuid.Must(uuid.NewV7())
+	var under string
+	if issuer {
+		under = "issuer-session-" + lineage.String()
+	}
 	r.estate.mu.Lock()
 	r.estate.starts = append(r.estate.starts, iamdomain.SessionStart{Lineage: lineage.String(),
-		Person: r.estate.person.ID, ProvedAt: proved, EnrolmentOnly: restricted})
+		Person: r.estate.person.ID, ProvedAt: proved, EnrolmentOnly: restricted,
+		IssuerSession: under})
 	r.estate.mu.Unlock()
 	cookie, err := fixtureSigner(t).Mint(session.Mint{
 		Lineage: lineage, Person: r.estate.person.ID, StartPosition: 1,
@@ -712,6 +717,14 @@ func TestAStepUpAfterAnIssuersSignInAsksTheEnginesOwnFactor(t *testing.T) {
 	}
 	if !bearerOf(t, r, rec).Issuer {
 		t.Error("the step-up's replacement lost the issuer's mark")
+	}
+	r.estate.mu.Lock()
+	replaced, replacement := r.estate.starts[0], r.estate.starts[len(r.estate.starts)-1]
+	r.estate.mu.Unlock()
+	if replacement.IssuerSession == "" || replacement.IssuerSession != replaced.IssuerSession {
+		t.Errorf("the replacement is under the issuer's session %q, want the replaced one's %q: "+
+			"a logout naming it would leave the replacement running",
+			replacement.IssuerSession, replaced.IssuerSession)
 	}
 	again := r.issuerSession(t, true, false, clock.Add(-2*time.Hour))
 	if rec := r.post(t, "/auth/step-up", `{"password":"`+password+`"}`, again); rec.Code != http.StatusUnauthorized ||

@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -60,10 +62,10 @@ func (s *Service) IssuerEvent(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ticket.Release()
 	disable, err := s.issuer.VerifyDisable(r.Context(), raw)
-	if !s.noticeVerified(w, r, ticket, err) {
+	if !s.noticeVerified(w, r, ticket, err, refuseEvent) {
 		return
 	}
-	key, ok := s.claimNotice(w, r, disable.ID)
+	key, ok := s.claimNotice(w, r, disable.ID, refuseEvent)
 	if !ok {
 		return
 	}
@@ -71,6 +73,112 @@ func (s *Service) IssuerEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// IssuerLogout receives the issuer's back-channel logout token (OpenID Connect
+// Back-Channel Logout 1.0), a form's `logout_token`: it ends the sessions
+// opened under the issuer's session its `sid` names (the subject's alone,
+// where it also names one), or else every session of its subject here, and
+// closes their live sockets. Machine tokens are not sessions and keep working.
+//
+// PUBLIC and throttled as [Service.IssuerEvent] is, and answered as the
+// specification asks: 200 once ended, a subject nobody holds included; 400
+// for a token refused or replayed.
+func (s *Service) IssuerLogout(w http.ResponseWriter, r *http.Request) {
+	if s.issuer == nil {
+		noIssuer(w)
+		return
+	}
+	body, ticket, ok := s.admitNotice(w, r)
+	if !ok {
+		return
+	}
+	defer ticket.Release()
+	form, err := url.ParseQuery(body)
+	if err != nil || len(form["logout_token"]) != 1 {
+		ticket.Fail()
+		s.audit.Failed(r.Context(), s.noticeFailure(r))
+		refuseLogout(w, "", "the body is not a form carrying one logout_token")
+		return
+	}
+	logout, err := s.issuer.VerifyLogout(r.Context(), form.Get("logout_token"))
+	if !s.noticeVerified(w, r, ticket, err, refuseLogout) {
+		return
+	}
+	key, ok := s.claimNotice(w, r, logout.ID, refuseLogout)
+	if !ok {
+		return
+	}
+	if !s.signOutForIssuer(w, r, logout, key) {
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// signOutForIssuer closes every session a verified logout names, answering a
+// failure itself and releasing the claim so the issuer's next delivery is
+// taken. The node writes each close, on the issuer's word.
+func (s *Service) signOutForIssuer(w http.ResponseWriter, r *http.Request, logout oidc.Logout,
+	key string) bool {
+
+	var person, under string
+	if logout.Subject != "" {
+		blind, err := s.issuerBlind(r.Context(), oidc.Identity{Issuer: s.issuer.Issuer(),
+			Subject: logout.Subject})
+		var held iamdomain.Sighting
+		if err == nil {
+			held, err = s.directory.PersonByIssuer(r.Context(), blind)
+		}
+		switch {
+		case err != nil:
+			s.releaseNotice(r.Context(), key)
+			abandoned(w, r, err)
+			return false
+		case held.ID == "":
+			log.InfoContext(r.Context(), "api_issuer_logout_nobody")
+			return true
+		}
+		person = held.ID
+	}
+	under, err := s.issuerSessionBlind(r.Context(), logout.SessionID)
+	if err != nil {
+		s.releaseNotice(r.Context(), key)
+		abandoned(w, r, err)
+		return false
+	}
+	ending, vouched, err := s.directory.SessionsToSignOut(r.Context(), person, under, s.now())
+	switch {
+	case err != nil:
+		s.releaseNotice(r.Context(), key)
+		abandoned(w, r, err)
+		return false
+	case !vouched:
+		// A SESSION WHOSE START THIS NODE HAS NOT APPLIED would outlive the
+		// logout: the issuer delivers again once it has.
+		s.releaseNotice(r.Context(), key)
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
+			httpjson.Detail{"detail": "This node is catching up on sign-ins. Send the logout again."})
+		return false
+	}
+	for _, ended := range ending {
+		opID := statelog.NewOpID(s.now(), "issuer-logout")
+		result, err := s.writer.CloseSession(r.Context(), ended.Lineage, ended.PersonID,
+			"signed out at the issuer", opID)
+		switch {
+		case err != nil:
+			s.releaseNotice(r.Context(), key)
+			writeFailed(w, r, "api_issuer_logout_failed", opID, err)
+			return false
+		case !landed(result):
+			s.releaseNotice(r.Context(), key)
+			unresolved(w, r, "api_issuer_logout_unresolved", result)
+			return false
+		}
+		s.audit.Emit(r.Context(), types.IAMSessionEnded{Person: ended.PersonID,
+			Lineage: ended.Lineage, Reason: types.EndIssuerLogout})
+	}
+	log.InfoContext(r.Context(), "api_issuer_logout", "sessions", len(ending))
+	return true
 }
 
 // admitNotice takes the source's curve and reads the notice, answering a
@@ -86,7 +194,8 @@ func (s *Service) admitNotice(w http.ResponseWriter, r *http.Request) (string, *
 		abandoned(w, r, err)
 		return "", nil, false
 	}
-	body, err := httpjson.ReadBody(w, r, oidc.MaxNoticeBytes)
+	// THE FORM'S NAME AND ESCAPES beside a token at its bound.
+	body, err := httpjson.ReadBody(w, r, oidc.MaxNoticeBytes+maxNoticeEnvelope)
 	if err != nil {
 		ticket.Release()
 		httpjson.Refuse(w, err)
@@ -98,7 +207,7 @@ func (s *Service) admitNotice(w http.ResponseWriter, r *http.Request) (string, *
 // noticeVerified answers a notice the relying party refused or could not
 // check, and reports whether it verified.
 func (s *Service) noticeVerified(w http.ResponseWriter, r *http.Request, ticket *credential.Ticket,
-	err error) bool {
+	err error, refuse noticeRefusal) bool {
 
 	var refused *oidc.Refusal
 	switch {
@@ -109,7 +218,7 @@ func (s *Service) noticeVerified(w http.ResponseWriter, r *http.Request, ticket 
 		ticket.Fail()
 		s.audit.Failed(r.Context(), s.noticeFailure(r))
 		log.WarnContext(r.Context(), "api_issuer_notice_refused", "reason", string(refused.Reason))
-		refuseNotice(w, setCodeOf(refused.Reason), refused.Error())
+		refuse(w, refused.Reason, refused.Error())
 	default:
 		issuerUnavailable(w, r, err)
 	}
@@ -120,7 +229,8 @@ func (s *Service) noticeVerified(w http.ResponseWriter, r *http.Request, ticket 
 // or a store it cannot reach itself: FAILS CLOSED, unlike a webhook's claim,
 // since a notice taken twice is a replay the issuer's signature cannot tell
 // from the first. The issuer delivers again on a 503.
-func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, id string) (string, bool) {
+func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, id string,
+	refuse noticeRefusal) (string, bool) {
 	sum := sha256.Sum256([]byte(s.issuer.Issuer() + "\x00" + id))
 	key := "oidc-notice|" + hex.EncodeToString(sum[:])
 	won, err := s.claims.Claim(r.Context(), key, oidc.ReplayWindow, s.now())
@@ -133,7 +243,7 @@ func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, id string)
 	case !won:
 		s.audit.Failed(r.Context(), s.noticeFailure(r))
 		log.WarnContext(r.Context(), "api_issuer_notice_refused", "reason", "replayed")
-		refuseNotice(w, setInvalidRequest, "oidc: the notice's jti was already received")
+		refuse(w, "", "oidc: the notice's jti was already received")
 		return "", false
 	}
 	return key, true
@@ -194,7 +304,30 @@ func (s *Service) noticeFailure(r *http.Request) authevents.Failure {
 	return authevents.Failure{Source: s.sourceOf(r), Method: types.FailIssuer}
 }
 
-// setCodeOf is the push error code a refusal's reason answers.
+// maxNoticeEnvelope bounds what a body carries beside the token: a form's
+// field name, and the few escapes a base64url token never needs.
+const maxNoticeEnvelope = 1 << 10
+
+// noticeRefusal answers a refused notice in its route's own shape, naming the
+// relying party's reason where there is one.
+type noticeRefusal func(w http.ResponseWriter, reason oidc.Reason, description string)
+
+// refuseEvent answers a refused push in RFC 8935's shape: the code its reason
+// maps to and a description naming the reason, never a value the token held.
+func refuseEvent(w http.ResponseWriter, reason oidc.Reason, description string) {
+	httpjson.Write(w, http.StatusBadRequest, map[string]string{
+		"err": setCodeOf(reason), "description": description})
+}
+
+// refuseLogout answers a refused logout as Back-Channel Logout 1.0 section
+// 2.8 does, with OAuth's error shape.
+func refuseLogout(w http.ResponseWriter, _ oidc.Reason, description string) {
+	httpjson.Write(w, http.StatusBadRequest, map[string]string{
+		"error": "invalid_request", "error_description": description})
+}
+
+// setCodeOf is the push error code a refusal's reason answers: the empty
+// reason, a replay or a body that is no token, is a request refused.
 func setCodeOf(reason oidc.Reason) string {
 	switch reason {
 	case oidc.ReasonAlgorithm, oidc.ReasonUnknownKey, oidc.ReasonKeyType, oidc.ReasonSignature:
@@ -205,10 +338,4 @@ func setCodeOf(reason oidc.Reason) string {
 		return setInvalidAudience
 	}
 	return setInvalidRequest
-}
-
-// refuseNotice answers a refused push in RFC 8935's shape: the code and a
-// description naming the reason, never a value the token held.
-func refuseNotice(w http.ResponseWriter, code, description string) {
-	httpjson.Write(w, http.StatusBadRequest, map[string]string{"err": code, "description": description})
 }

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/oidc/oidctest"
 )
@@ -270,4 +273,199 @@ func errorOf(rec *httptest.ResponseRecorder) string {
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
 	return body.Err
+}
+
+// SessionsToSignOut answers the sessions this estate opened and has not
+// closed, of person and under the issuer's session blind where each is named,
+// vouched unless the case says this node is behind.
+func (e *estate) SessionsToSignOut(_ context.Context, person, under string, _ time.Time) (
+	[]iamdomain.SessionRecord, bool, error) {
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.behind {
+		return nil, false, nil
+	}
+	var out []iamdomain.SessionRecord
+	for _, start := range e.starts {
+		closed := slices.ContainsFunc(e.closes, func(c closedSession) bool { return c.lineage == start.Lineage })
+		if closed || (person != "" && start.Person != person) ||
+			(under != "" && start.IssuerSession != under) {
+			continue
+		}
+		out = append(out, iamdomain.SessionRecord{Lineage: start.Lineage, PersonID: start.Person})
+	}
+	return out, true, nil
+}
+
+// logoutFor is the issuer's logout token for p's subject and the issuer's
+// session sid (each left out where empty), signed and posted as its form.
+func (r *issuerRig) logoutFor(t *testing.T, p oidctest.Person, sid string, shape func(*oidctest.Token)) string {
+	t.Helper()
+	tok := r.issuer.Notice(oidc.TypeLogout, r.issuer.LogoutClaims(issuerClient, p.Key, sid))
+	if shape != nil {
+		shape(tok)
+	}
+	return url.Values{"logout_token": {r.issuer.Sign(t, tok)}}.Encode()
+}
+
+// issuerSignIns signs dana in through the issuer n times, answering each
+// sign-in's lineage and the issuer's sid it was opened under.
+func (r *issuerRig) issuerSignIns(t *testing.T, n int) (lineages, sids []string) {
+	t.Helper()
+	r.link(t, dana)
+	for range n {
+		if screen, _ := landedOn(t, r.signIn(t, dana)); screen != "/dashboard#/" {
+			t.Fatalf("a sign-in landed on %q", screen)
+		}
+		r.estate.mu.Lock()
+		lineages = append(lineages, r.estate.starts[len(r.estate.starts)-1].Lineage)
+		r.estate.mu.Unlock()
+		sids = append(sids, r.issuer.LastSessionID())
+	}
+	return lineages, sids
+}
+
+func (r *issuerRig) closedLineages() []string {
+	r.estate.mu.Lock()
+	defer r.estate.mu.Unlock()
+	var out []string
+	for _, c := range r.estate.closes {
+		out = append(out, c.lineage)
+	}
+	return out
+}
+
+// A SESSION REMEMBERS THE ISSUER'S SESSION IT WAS OPENED UNDER, as a blind and
+// never the sid, and a logout naming that sid ends it alone, with or without
+// the subject beside it; the subject's other session stays. Mutation: open
+// the session without the blind, or end every session of the subject, and a
+// case goes red.
+func TestABackChannelLogoutEndsTheSessionsItsSidNames(t *testing.T) {
+	for _, withSubject := range []bool{true, false} {
+		r := issuerNoticeRig(t, nil, nil)
+		lineages, sids := r.issuerSignIns(t, 2)
+		r.estate.mu.Lock()
+		under := r.estate.starts[0].IssuerSession
+		r.estate.mu.Unlock()
+		if under == "" || under == sids[0] {
+			t.Fatalf("the session holds %q under the issuer's sid %q, want its blind", under, sids[0])
+		}
+		person := dana
+		if !withSubject {
+			person = oidctest.Person{}
+		}
+		rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, r.logoutFor(t, person, sids[0], nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("subject %v: the logout answered %d (%s), want 200", withSubject, rec.Code, rec.Body)
+		}
+		if got := r.closedLineages(); !slices.Equal(got, lineages[:1]) {
+			t.Errorf("subject %v: closed %v, want the first session alone (%s)", withSubject, got, lineages[0])
+		}
+		ended := r.sessionsEnded()
+		if len(ended) != 1 || ended[0].Lineage != lineages[0] || ended[0].Reason != types.EndIssuerLogout {
+			t.Errorf("subject %v: announced %+v, want the one session ended by the issuer's logout",
+				withSubject, ended)
+		}
+	}
+}
+
+// A LOGOUT NAMING ONLY THE SUBJECT ENDS EVERY SESSION ITS PERSON HOLDS HERE,
+// and moves no epoch: machine tokens are not sessions and keep working.
+// Mutation: revoke instead of closing, and the tokens end too.
+func TestABackChannelLogoutOfASubjectEndsEverySessionAndNoToken(t *testing.T) {
+	r := issuerNoticeRig(t, nil, nil)
+	lineages, _ := r.issuerSignIns(t, 2)
+	rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, "", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the logout answered %d (%s), want 200", rec.Code, rec.Body)
+	}
+	got := r.closedLineages()
+	slices.Sort(got)
+	slices.Sort(lineages)
+	if !slices.Equal(got, lineages) || len(r.revoked()) != 0 {
+		t.Errorf("closed %v and revoked %v, want both sessions closed and no epoch moved", got, r.revoked())
+	}
+}
+
+// A LOGOUT IS TAKEN ONCE, refused when forged or misaddressed, and answered
+// 200 for a subject nobody holds. Mutation: skip the claim, or close before
+// verifying, and a case closes a session.
+func TestABackChannelLogoutIsRefusedWhenReplayedForgedOrMisaddressed(t *testing.T) {
+	t.Run("replayed", func(t *testing.T) {
+		r := issuerNoticeRig(t, nil, nil)
+		_, sids := r.issuerSignIns(t, 1)
+		token := r.logoutFor(t, dana, sids[0], nil)
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, token); rec.Code != http.StatusOK {
+			t.Fatalf("the first delivery answered %d (%s)", rec.Code, rec.Body)
+		}
+		r.issuerSignIns(t, 1)
+		rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, token)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"invalid_request"`) {
+			t.Errorf("the replay answered %d (%s), want 400 invalid_request", rec.Code, rec.Body)
+		}
+		if got := r.closedLineages(); len(got) != 1 {
+			t.Errorf("closed %v, want the first delivery's one session", got)
+		}
+	})
+	for _, c := range []struct {
+		name  string
+		shape func(*oidctest.Token)
+	}{
+		{"unsigned", func(tok *oidctest.Token) { tok.Use(oidctest.KeyNone) }},
+		{"forged", func(tok *oidctest.Token) { tok.Use(oidctest.KeyUnpublished) }},
+		{"for another company", func(tok *oidctest.Token) { tok.Claims["aud"] = "another-company" }},
+		{"an account-disabled event", func(tok *oidctest.Token) { tok.Header["typ"] = "secevent+jwt" }},
+		{"carrying a nonce", func(tok *oidctest.Token) { tok.Claims["nonce"] = "n" }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := issuerNoticeRig(t, nil, nil)
+			_, sids := r.issuerSignIns(t, 1)
+			rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, sids[0], c.shape))
+			if rec.Code != http.StatusBadRequest || len(r.closedLineages()) != 0 {
+				t.Errorf("answered %d (%s) and closed %v, want 400 and nothing", rec.Code, rec.Body,
+					r.closedLineages())
+			}
+		})
+	}
+	t.Run("not a form", func(t *testing.T) {
+		r := issuerNoticeRig(t, nil, nil)
+		r.issuerSignIns(t, 1)
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, "x.y.z"); rec.Code != http.StatusBadRequest {
+			t.Errorf("answered %d (%s), want 400", rec.Code, rec.Body)
+		}
+	})
+	t.Run("nobody here", func(t *testing.T) {
+		r := issuerNoticeRig(t, nil, nil)
+		rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, "", nil))
+		if rec.Code != http.StatusOK || len(r.closedLineages()) != 0 {
+			t.Errorf("answered %d and closed %v, want 200 and nothing", rec.Code, r.closedLineages())
+		}
+	})
+}
+
+// A NODE BEHIND THE IDENTITY LOG ENDS NOTHING IT CANNOT SEE: a session whose
+// start it has not applied would outlive the logout, so it answers 503 and
+// keeps no claim, and the issuer's next delivery, once it has caught up, ends
+// the session. Mutation: list the sessions without the vouch and the logout
+// answers 200 having ended nothing.
+func TestABackChannelLogoutOnANodeBehindIsDeliveredAgain(t *testing.T) {
+	r := issuerNoticeRig(t, nil, nil)
+	lineages, sids := r.issuerSignIns(t, 1)
+	token := r.logoutFor(t, dana, sids[0], nil)
+	r.estate.mu.Lock()
+	r.estate.behind = true
+	r.estate.mu.Unlock()
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, token); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("answered %d (%s), want 503", rec.Code, rec.Body)
+	}
+	r.estate.mu.Lock()
+	r.estate.behind = false
+	r.estate.mu.Unlock()
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, token); rec.Code != http.StatusOK {
+		t.Fatalf("the next delivery answered %d (%s), want 200", rec.Code, rec.Body)
+	}
+	if got := r.closedLineages(); !slices.Equal(got, lineages) {
+		t.Errorf("closed %v, want %v", got, lineages)
+	}
 }

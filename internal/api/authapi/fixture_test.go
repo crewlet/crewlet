@@ -137,6 +137,11 @@ func fixtureSigner(t *testing.T) *session.Signer {
 
 type stubDirectory struct{}
 
+func (stubDirectory) SessionsToSignOut(context.Context, string, string, time.Time) (
+	[]iamdomain.SessionRecord, bool, error) {
+	return nil, true, nil
+}
+
 func (stubDirectory) PersonByLogin(context.Context, string) (iamdomain.Sighting, error) {
 	return iamdomain.Sighting{}, nil
 }

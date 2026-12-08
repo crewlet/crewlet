@@ -63,6 +63,7 @@ func (e *estate) Resolve(_ context.Context, lineage, person string) (
 		}
 		identity.Session = session.LineageRow{Found: true, Epoch: e.counters.Epoch,
 			ProvedAt: start.ProvedAt, EnrolmentOnly: start.EnrolmentOnly,
+			IssuerSession: start.IssuerSession,
 			Ended: slices.ContainsFunc(e.closes, func(c closedSession) bool {
 				return c.lineage == lineage
 			})}

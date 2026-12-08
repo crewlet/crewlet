@@ -118,12 +118,17 @@ const (
 	// EndIssuerDisabled is the OpenID Connect issuer saying it disabled the
 	// person's account: their revocation epoch moved (ADR-0185).
 	EndIssuerDisabled SessionEndReason = "issuer_disabled"
+
+	// EndIssuerLogout is the issuer's back-channel logout ending the
+	// session: the person signed out at the issuer (ADR-0185).
+	EndIssuerLogout SessionEndReason = "issuer_logout"
 )
 
 // Valid reports whether r is a reason this build names.
 func (r SessionEndReason) Valid() bool {
 	switch r {
-	case EndLogout, EndLogoutAll, EndRevoked, EndPersonRemoved, EndIssuerDisabled:
+	case EndLogout, EndLogoutAll, EndRevoked, EndPersonRemoved, EndIssuerDisabled,
+		EndIssuerLogout:
 		return true
 	}
 	return false

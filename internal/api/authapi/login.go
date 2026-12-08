@@ -793,6 +793,11 @@ type signIn struct {
 	// of one, in its bearer ([session.Bearer.Issuer]).
 	issuer bool
 
+	// issuerSession is the blind of the issuer's session an issuer's sign-in
+	// opens this under, or the replaced session was opened under, which its
+	// back-channel logout ends it by ([iamdomain.Session.IssuerSession]).
+	issuerSession string
+
 	// enrol opens a session that may only enrol a second factor whatever the
 	// policy: an invitation redeemed through the issuer, whose person enrols
 	// the engine's own factor before anything else (ADR-0185).
@@ -978,7 +983,8 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// THE BROWSER AND WHERE IT SIGNED IN FROM, so the person's list of
 		// sessions can tell this one from the rest ([iamdomain.Session.UserAgent]).
 		UserAgent: r.UserAgent(), Remote: s.sourceOf(r),
-		OpID: sessionOpID(lineage),
+		IssuerSession: how.issuerSession,
+		OpID:          sessionOpID(lineage),
 		// A SIGN-IN IS THE ONE WRITE IN THIS ESTATE THAT DOES NOT WAIT,
 		// because nothing in this answer reads the row: the bearer carries
 		// the position and every node validates against its own applier.
