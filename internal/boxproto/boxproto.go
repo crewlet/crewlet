@@ -188,6 +188,23 @@ const OutputBytes = 256 << 10
 // it was opened: 0 for a missing file, whose body is empty.
 const HeaderFileSize = "Box-File-Size"
 
+// HeaderFileIdentity answers every [RouteReadFile] with the open it read, as
+// sandbox.FileIdentity's text names it: the file's device, inode, size,
+// modification and change times in nanoseconds and link count, dot-separated,
+// or `absent` for a missing file. The engine reads a file again, and asks
+// what became of it, by a later read of the same path whose identity names
+// the same file, so an answer without one is refused: a service older than
+// this protocol cannot say whether what it served was one version of a file.
+const HeaderFileIdentity = "Box-File-Identity"
+
+// HeaderFileChange is every [RouteReadFile]'s trailer, declared in its
+// `Trailer` header and sent after the body: what became of the file the read
+// opened by the end of the read, `unchanged`, `appended` (grown past the size
+// it was opened at) or `changed` (cut, or written within that size). The
+// engine takes a body ending without it as `changed`: a read cut short, or a
+// path that lost the trailer, stands for no version of the file.
+const HeaderFileChange = "Box-File-Change"
+
 // Service is [RouteService]'s answer: the protocol versions the service speaks.
 type Service struct {
 	Versions []string `json:"versions"`

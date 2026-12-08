@@ -50,20 +50,20 @@ func (h hostFile) change() (FileChange, error) {
 	if err != nil {
 		return "", err
 	}
-	switch {
-	case now.Size < h.opened.Size:
-		return FileChanged, nil
-	case now.Size > h.opened.Size:
-		return FileAppended, nil
-	case now.Mtim != h.opened.Mtim:
-		return FileChanged, nil
-	case now.Ctim != h.opened.Ctim && now.Nlink >= h.opened.Nlink:
-		// The change time, which no user sets, tells a write whose
-		// modification time was put back; but an unlink moves it too, and
-		// the clear before each job unlinks the last job's streams under a
-		// read of them, so a FALLEN link count leaves it unread. A raised one
-		// (an `ln` in the box) does not: it would turn the check off.
-		return FileChanged, nil
+	return h.identity().Change(identityOf(now)), nil
+}
+
+// identity is the file as its open found it ([FileIdentity]).
+func (h hostFile) identity() FileIdentity { return identityOf(h.opened) }
+
+// identityOf is st as a [FileIdentity].
+func identityOf(st unix.Stat_t) FileIdentity {
+	return FileIdentity{
+		Dev:   uint64(st.Dev), //nolint:unconvert // Dev is an int32 on darwin
+		Ino:   st.Ino,
+		Size:  st.Size,
+		Mtime: st.Mtim.Nano(),
+		Ctime: st.Ctim.Nano(),
+		Nlink: uint64(st.Nlink), //nolint:unconvert // a link count's type differs by platform
 	}
-	return FileUnchanged, nil
 }

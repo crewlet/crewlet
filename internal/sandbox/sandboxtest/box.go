@@ -70,9 +70,14 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 
 // InPlace edits a box's file where it is, the same file, as a writer holding
 // it open does: Append adds to its end, Truncate cuts it to n bytes.
+// AgainByPath is a box that reads a range again by its path, checked to name
+// the file its open opened (a remote box, whose reads are separate requests):
+// a file replaced at its path since is [sandbox.ErrCannotReadAgain], never
+// another file's bytes.
 type InPlace struct {
-	Append   func(t *testing.T, path string, more []byte)
-	Truncate func(t *testing.T, path string, n int64)
+	Append      func(t *testing.T, path string, more []byte)
+	Truncate    func(t *testing.T, path string, n int64)
+	AgainByPath bool
 }
 
 // opens is every open a read's body tells through ([sandbox.ChangeOf]), each
@@ -259,7 +264,13 @@ func testARangeIsReadAgainFromTheFileItsOpenOpened(t *testing.T, box sandbox.San
 		t.Errorf("a range of 500 read again at 480 gave %q (%v), want its last 20 bytes and the end", got, err)
 	}
 	write(t, box, path, bytes.Repeat([]byte("x"), 1000))
-	if got, err := again(r, 10, 50); err != nil || !bytes.Equal(got, want[110:160]) {
+	switch got, err := again(r, 10, 50); {
+	case edit.AgainByPath:
+		if !errors.Is(err, sandbox.ErrCannotReadAgain) {
+			t.Errorf("a range read again by its path once its file was replaced there gave %q (%v), want "+
+				"ErrCannotReadAgain: the path names another file", got, err)
+		}
+	case err != nil || !bytes.Equal(got, want[110:160]):
 		t.Errorf("a range read again once its file was replaced at its path gave %q (%v), want the opened "+
 			"file's bytes", got, err)
 	}

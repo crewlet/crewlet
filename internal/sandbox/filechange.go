@@ -2,9 +2,13 @@ package sandbox
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 )
 
 // FileChange is what became of a box file between the open a read was made
@@ -57,8 +61,103 @@ func ChangeOf(body io.Reader) (FileChange, error) {
 	return FileChanged, nil
 }
 
+// FileIdentity is the open a read was made from, as a box that reads by path
+// across requests names it (a remote box: internal/boxproto's
+// Box-File-Identity): the file's device and inode, which tell whether a later
+// open is of the same file, and its size, modification and change times and
+// link count, which tell what became of that file since ([FileIdentity.Change]).
+// Absent is a file not there at the open.
+type FileIdentity struct {
+	Absent       bool
+	Dev, Ino     uint64
+	Size         int64
+	Mtime, Ctime int64
+	Nlink        uint64
+}
+
+// absentIdentity is [FileIdentity]'s text for a file not there at its open.
+const absentIdentity = "absent"
+
+// String is i's text form, which [ParseFileIdentity] reads.
+func (i FileIdentity) String() string {
+	if i.Absent {
+		return absentIdentity
+	}
+	return fmt.Sprintf("%d.%d.%d.%d.%d.%d", i.Dev, i.Ino, i.Size, i.Mtime, i.Ctime, i.Nlink)
+}
+
+// ParseFileIdentity reads [FileIdentity.String]'s form.
+func ParseFileIdentity(s string) (FileIdentity, error) {
+	if s == absentIdentity {
+		return FileIdentity{Absent: true}, nil
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) != 6 {
+		return FileIdentity{}, fmt.Errorf("sandbox: a file identity %q is not six numbers", s)
+	}
+	var i FileIdentity
+	var err error
+	unsigned := func(p string) uint64 {
+		n, perr := strconv.ParseUint(p, 10, 64)
+		err = cmp.Or(err, perr)
+		return n
+	}
+	signed := func(p string) int64 {
+		n, perr := strconv.ParseInt(p, 10, 64)
+		err = cmp.Or(err, perr)
+		return n
+	}
+	i.Dev, i.Ino, i.Size = unsigned(parts[0]), unsigned(parts[1]), signed(parts[2])
+	i.Mtime, i.Ctime, i.Nlink = signed(parts[3]), signed(parts[4]), unsigned(parts[5])
+	if err != nil || i.Size < 0 {
+		return FileIdentity{}, fmt.Errorf("sandbox: a file identity %q is not six numbers", s)
+	}
+	return i, nil
+}
+
+// SameFile reports whether i and now are opens of one file.
+func (i FileIdentity) SameFile(now FileIdentity) bool {
+	return !i.Absent && !now.Absent && i.Dev == now.Dev && i.Ino == now.Ino
+}
+
+// Change is what became of the file i opened, by now, a later look at the
+// same file ([FileIdentity.SameFile]), as a local box tells it ([ChangeOf]):
+// the change time, which no user sets, tells a write whose modification time
+// was put back; but an unlink moves it too, and the clear before each job
+// unlinks the last job's streams under a read of them, so a FALLEN link count
+// leaves it unread. A raised one (an `ln` in the box) does not: it would turn
+// the check off.
+func (i FileIdentity) Change(now FileIdentity) FileChange {
+	switch {
+	case now.Size < i.Size:
+		return FileChanged
+	case now.Size > i.Size:
+		return FileAppended
+	case now.Mtime != i.Mtime, now.Ctime != i.Ctime && now.Nlink >= i.Nlink:
+		return FileChanged
+	}
+	return FileUnchanged
+}
+
+// identified is a body that names the open it reads ([IdentityOf]).
+type identified interface {
+	Identity() FileIdentity
+}
+
+// IdentityOf is the open body reads, where it can name it: a box service
+// answers it with each read, so its engine can tell a later open of the same
+// file and what became of it since.
+func IdentityOf(body io.Reader) (FileIdentity, bool) {
+	if b, ok := body.(identified); ok {
+		return b.Identity(), true
+	}
+	return FileIdentity{}, false
+}
+
 // ErrCannotReadAgain is [ReadAgain] of a body that cannot read its range
-// again: a reader that needs those bytes again fails closed.
+// again, or, where it reads again by its path (a remote box's), whose path no
+// longer names the file its open opened: a reader that needs those bytes again
+// fails closed.
 var ErrCannotReadAgain = errors.New("sandbox: this read cannot read its file again")
 
 // againReader is a body that reads its range again.
@@ -100,6 +199,9 @@ func hostRange(h hostFile, off, n int64) hostSection {
 // Change implements [ChangeOf].
 func (h hostSection) Change() (FileChange, error) { return h.host.change() }
 
+// Identity implements [IdentityOf].
+func (h hostSection) Identity() FileIdentity { return h.host.identity() }
+
 // ReadAgain implements [ReadAgain].
 func (h hostSection) ReadAgain(p []byte, off int64) (int, error) { return h.section.ReadAt(p, off) }
 
@@ -112,6 +214,9 @@ type hostWhole struct {
 
 // Change implements [ChangeOf].
 func (h hostWhole) Change() (FileChange, error) { return h.host.change() }
+
+// Identity implements [IdentityOf].
+func (h hostWhole) Identity() FileIdentity { return h.host.identity() }
 
 // ReadAgain implements [ReadAgain], to the size the open found.
 func (h hostWhole) ReadAgain(p []byte, off int64) (int, error) {
@@ -126,6 +231,9 @@ func (absentBody) Close() error { return nil }
 
 // Change implements [ChangeOf].
 func (absentBody) Change() (FileChange, error) { return FileUnchanged, nil }
+
+// Identity implements [IdentityOf].
+func (absentBody) Identity() FileIdentity { return FileIdentity{Absent: true} }
 
 // ReadAgain implements [ReadAgain]: nothing, as the open read.
 func (absentBody) ReadAgain(p []byte, _ int64) (int, error) {
