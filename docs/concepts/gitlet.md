@@ -2132,8 +2132,12 @@ core). The engine's memory limit is nine tenths of what git's transfers, the
 background budget, the page cache and the read lane leave, so it holds the
 same lines. The lanes' and the budget's figures in this section, but the table
 below, are of the memory the pools, the answers, the page cache and the read lane leave. The pools are the executor's in-process pools alone: a node running
-seats also holds its harness calls and boxes
-([Replica count](../guides/deployment.md#replica-count)).
+seats also holds its harness calls
+([Replica count](../guides/deployment.md#replica-count)), and its boxes' harness
+runs on its own host keep a line of their own, sized after one run and Gitlet's
+shape ([The boxes' line](../guides/deployment.md#the-boxes-line)): with Claude
+Code's 216 MiB runs, a seats node of 8 GiB on four cores keeps Gitlet 4 GiB, two
+cores' shape, and its boxes 897 MiB.
 The rest is the budget of its background work. Every step (the bitmap, the
 index without one, a cold cache's included, the commit-graph, the tip, a
 connectivity check, a compaction's build, a publication's) is held to the budget

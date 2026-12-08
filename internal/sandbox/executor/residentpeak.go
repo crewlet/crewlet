@@ -132,3 +132,14 @@ func (r *Runner) ResidentPeak() ResidentPeak {
 	}
 	return p
 }
+
+// ResidentPeakOf is the declared peak of the runner whose harness is named
+// name, a stand-in's resolved ([Runner.ResidentPeak]); false for a name no
+// runner has.
+func ResidentPeakOf(name string) (ResidentPeak, bool) {
+	h := harnessNamed(name)
+	if h == nil {
+		return ResidentPeak{}, false
+	}
+	return New(h).ResidentPeak(), true
+}
