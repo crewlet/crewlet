@@ -463,7 +463,8 @@ type Admission[Q Request] struct {
 // admitted — and taken whether or not the caller then runs it, because every
 // asker mints a fresh id for every ask: a second arrival of one id is a replay
 // whatever the first was answered. A write is admitted only once its id is
-// committed to the node's file; ctx bounds that write.
+// committed to the node's file; ctx ends its wait for that commit only until
+// the file has taken it into one, answering [Unrecorded] with nothing kept.
 func (c *Channel[Q, R]) Admit(ctx context.Context, sealed []byte, seen *Guard, now time.Time) Admission[Q] {
 	return c.AdmitTo(ctx, sealed, seen, now, nil)
 }
