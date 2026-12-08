@@ -25,7 +25,11 @@ func takeTestBackup(t *testing.T, root string) (string, backup.Manifest, *config
 	t.Helper()
 	boot := bootstrapFor(t, 0)
 	e := testEngineWith(t, engine.Options{Bootstrap: boot})
-	svc, err := backup.New(e.BackupOptions())
+	opts, err := e.BackupOptions()
+	if err != nil {
+		t.Fatalf("e.BackupOptions: %v", err)
+	}
+	svc, err := backup.New(opts)
 	if err != nil {
 		t.Fatalf("backup.New: %v", err)
 	}

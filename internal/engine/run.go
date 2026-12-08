@@ -1500,44 +1500,48 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// a note to a running turn, which the running node offers as the person
 	// who sent it (internal/signedask). The steer desk is built below, once
 	// the node is named, since its answer to an unverifiable note names it.
-	wire, err := newBrokerWire(recordKeyring(opts.Bootstrap))
+	records, err := recordKeyring(opts.Bootstrap)
+	if err != nil {
+		return nil, fmt.Errorf("engine: secrets keyring: %w", err)
+	}
+	wire, err := newBrokerWire(records)
 	if err != nil {
 		return nil, err
 	}
 	// A note waiting on an executor's record, which any node files and reads:
 	// sealed in domains of its own, like the scatter's (runsteer.go).
-	steerSeals, err := newSteerSeals(recordKeyring(opts.Bootstrap))
+	steerSeals, err := newSteerSeals(records)
 	if err != nil {
 		return nil, err
 	}
 	// A code search, which every Gitlet node carries out as the asker it
 	// names (codesearch.go).
-	codeSearchWire, err := newCodeSearchWire(recordKeyring(opts.Bootstrap))
+	codeSearchWire, err := newCodeSearchWire(records)
 	if err != nil {
 		return nil, err
 	}
 	// The presence channel: no instruction, sealed all the same because a
 	// frame names a person (presence.go).
-	presenceWire, err := newPresenceWire(recordKeyring(opts.Bootstrap))
+	presenceWire, err := newPresenceWire(records)
 	if err != nil {
 		return nil, err
 	}
 	// The live relay's: no instruction either, signed because its answers are
 	// pushed to a peer's sockets as this node's appliers' work (liverelay.go).
-	relayWire, err := newRelayWire(recordKeyring(opts.Bootstrap))
+	relayWire, err := newRelayWire(records)
 	if err != nil {
 		return nil, err
 	}
 	// A seat's browser screen's: sealed because what it carries is shown to a
 	// person as the box's browser (browserscreen.go).
-	screenWires, err := screen.NewWires(recordKeyring(opts.Bootstrap))
+	screenWires, err := screen.NewWires(records)
 	if err != nil {
 		return nil, err
 	}
 	// A person's answer to a parked run waits on the run's row in the
 	// coordination store and reaches the resumed run as their words: sealed
 	// like every instruction (internal/sandbox, answerseal.go).
-	answers, err := sandbox.NewAnswerSeal(recordKeyring(opts.Bootstrap))
+	answers, err := sandbox.NewAnswerSeal(records)
 	if err != nil {
 		return nil, err
 	}
@@ -1546,7 +1550,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// again. An answer's words are among it, told as that person's, so it is
 	// sealed like the answer, in a domain of its own (internal/sandbox,
 	// leadseal.go).
-	leads, err := sandbox.NewLeadSeal(recordKeyring(opts.Bootstrap))
+	leads, err := sandbox.NewLeadSeal(records)
 	if err != nil {
 		return nil, err
 	}
@@ -1583,9 +1587,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// The bridge: a fleet mints on one node and may verify on another, so every
 	// node derives its key from the fleet's keyring. Its base is the bridge URL
 	// [ReadBoxURLs] read.
+	material, err := tokenMaterial(opts.Bootstrap)
+	if err != nil {
+		return nil, fmt.Errorf("engine: secrets keyring: %w", err)
+	}
 	bridge := opts.Bridge
 	if bridge == nil {
-		if bridge, err = mcpbridge.Build(boxURLs.Bridge.URL, tokenMaterial(opts.Bootstrap),
+		if bridge, err = mcpbridge.Build(boxURLs.Bridge.URL, material,
 			opts.BoxHostURL); err != nil {
 			return nil, fmt.Errorf("engine: tool bridge: %w", err)
 		}
@@ -1594,7 +1602,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	otel := opts.OtelReceiver
 	if otel == nil {
 		otel, err = sandbox.BuildOtelReceiver(getenv(environ),
-			tokenMaterial(opts.Bootstrap), opts.BoxHostURL)
+			material, opts.BoxHostURL)
 		if err != nil {
 			return nil, fmt.Errorf("engine: sandbox telemetry: %w", err)
 		}
@@ -1603,14 +1611,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// receiver's and the bridge's, in a domain of its own and built here for
 	// their reason: the launching node mints it and whichever Gitlet node its
 	// box dials verifies it. Built on every node whatever its roles.
-	boxTokens, err := host.NewBoxTokens(tokenMaterial(opts.Bootstrap), nil)
+	boxTokens, err := host.NewBoxTokens(material, nil)
 	if err != nil {
 		return nil, fmt.Errorf("engine: box tokens: %w", err)
 	}
 	// A check's box's, likewise. EVERY node verifies it, Gitlet built or not:
 	// a box route on a node serving none of it tells a box why only once its
 	// token verifies (api.CodeSurface.VerifyBox).
-	checkTokens, err := host.NewCheckTokens(tokenMaterial(opts.Bootstrap), nil)
+	checkTokens, err := host.NewCheckTokens(material, nil)
 	if err != nil {
 		return nil, fmt.Errorf("engine: check tokens: %w", err)
 	}
@@ -1630,7 +1638,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		return nil, err
 	}
 	incarnation := config.NewIncarnation(nodeID)
-	steers, err := newSteerDesk(nodeID, recordKeyring(opts.Bootstrap))
+	steers, err := newSteerDesk(nodeID, records)
 	if err != nil {
 		return nil, err
 	}
@@ -1872,7 +1880,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// channel (sandboxhost.go). None without a broker: that node is the whole
 	// fleet and every box is its own.
 	if backends.Queue != nil {
-		if e.boxReads, err = newBoxReads(recordKeyring(opts.Bootstrap), nodeID, backends.Queue,
+		if e.boxReads, err = newBoxReads(records, nodeID, backends.Queue,
 			e.sandboxCoordinator); err != nil {
 			if ownsBackends {
 				backends.Close(ctx)
@@ -1881,7 +1889,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		}
 		// A test of an MCP server where it runs starts a process or dials as the
 		// company, so it is signed too (mcpcheck.go).
-		if e.mcpChecks, err = newMCPChecks(recordKeyring(opts.Bootstrap)); err != nil {
+		if e.mcpChecks, err = newMCPChecks(records); err != nil {
 			if ownsBackends {
 				backends.Close(ctx)
 			}
@@ -3981,9 +3989,9 @@ func (e *Engine) CheckTokens() *host.CheckTokens { return e.checkTokens }
 
 // tokenMaterial is the Tier A keyring the per-run token issuers derive from,
 // nil-safe for an engine built without one.
-func tokenMaterial(boot *config.Bootstrap) runtoken.Material {
+func tokenMaterial(boot *config.Bootstrap) (runtoken.Material, error) {
 	if boot == nil {
-		return runtoken.Material{}
+		return runtoken.Material{}, nil
 	}
 	return boot.Secrets.TokenMaterial()
 }

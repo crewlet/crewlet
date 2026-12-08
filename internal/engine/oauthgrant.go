@@ -190,8 +190,13 @@ func signInAAD(f coord.GrantFamily, id uuid.UUID) string {
 // oauthSigner is the fleet keyring's signer for sign-in states.
 func (e *Engine) oauthSigner() (*runtoken.Signer, error) {
 	e.oauth.signerOnce.Do(func() {
+		material, err := tokenMaterial(e.boot)
+		if err != nil {
+			e.oauth.signerErr = err
+			return
+		}
 		e.oauth.signer, e.oauth.signerErr = runtoken.New(runtoken.Options{
-			Domain: oauthDomain, Material: tokenMaterial(e.boot), Now: e.now})
+			Domain: oauthDomain, Material: material, Now: e.now})
 	})
 	return e.oauth.signer, e.oauth.signerErr
 }

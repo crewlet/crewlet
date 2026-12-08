@@ -417,6 +417,13 @@ func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPa
 	// See [configFlags.load] for why Tier A resolves environment-only.
 	boot, bootErr := config.LoadBootstrap(*c.bootstrap, config.EnvOnly())
 	bootErr = nameTheNeighbour(*c.bootstrap, bootErr)
+	// A keyring kept in Vault opens before anything reads the store with it.
+	// Tier A comes back beside the failure, so it reaches the log file.
+	if bootErr == nil {
+		if err := boot.Secrets.OpenFromVault(ctx); err != nil {
+			return boot, tierBSeed{}, err
+		}
+	}
 
 	// A company.yaml copied from `GET /config` carries a mask for every inline
 	// credential, so it is restored against the fleet's revision this node's
@@ -1003,7 +1010,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 
 	// A background context: the run's own, cancelled by a signal, is made
 	// below once the log file this load names is open. The load reads only
-	// this node's files, bounded by the store's busy timeout.
+	// this node's files, bounded by the store's busy timeout, and a keyring
+	// kept in Vault, each call bounded by its own timeout.
 	boot, seed, loadErr := cfg.loadForRun(context.Background(), fs, *importCompany)
 	if boot == nil {
 		// Tier A itself failed: no document names a log file; stderr is the record.
@@ -1887,7 +1895,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// fleet's claim registry, so any node finishes a link any node minted.
 	// Built before the setup surface that mints them and the webhook landing
 	// that finishes them.
-	slackInstalls, err := e.SlackInstalls(boot.Secrets.TokenMaterial())
+	material, err := boot.Secrets.TokenMaterial()
+	if err != nil {
+		return nil, err
+	}
+	slackInstalls, err := e.SlackInstalls(material)
 	if err != nil {
 		return nil, err
 	}
@@ -1908,7 +1920,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	}
 	// The engine's own wiring, every registered log included, so a backup
 	// names each and the trim and backup alarm can count it.
-	backups, err := backup.New(e.BackupOptions())
+	backupOpts, err := e.BackupOptions()
+	if err != nil {
+		return nil, err
+	}
+	backups, err := backup.New(backupOpts)
 	if err != nil {
 		return nil, err
 	}

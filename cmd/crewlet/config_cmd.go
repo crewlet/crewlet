@@ -243,6 +243,9 @@ func openConfigStore(ctx context.Context, bootstrapPath, remedy string) (*config
 	// store's revisions had a plaintext mode for a node with no keyring —
 	// and every node holds one now, so a revision this command writes is
 	// sealed and one it reads must be (see [secrets.Open]).
+	if err = boot.Secrets.OpenFromVault(ctx); err != nil {
+		return nil, nil, err
+	}
 	cipher, err := boot.Secrets.Cipher()
 	if err != nil {
 		return nil, nil, fmt.Errorf("secrets keyring: %w", err)

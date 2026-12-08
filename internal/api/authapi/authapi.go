@@ -846,7 +846,11 @@ func New(opts Options) (*Service, error) {
 		s.now = func() time.Time { return time.Now().UTC() }
 	}
 	if s.issuer != nil {
-		sealer, err := newFlights(opts.Bootstrap.Secrets.TokenMaterial())
+		material, err := opts.Bootstrap.Secrets.TokenMaterial()
+		if err != nil {
+			return nil, err
+		}
+		sealer, err := newFlights(material)
 		if err != nil {
 			return nil, err
 		}

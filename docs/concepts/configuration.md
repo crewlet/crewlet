@@ -759,6 +759,8 @@ secrets:
       material: "${CREWLET_SECRET_KEY_2026_01}"   # base64(32 bytes); crewlet secrets keygen
 ```
 
+The keys can instead be held only as Vault transit ciphertext and unwrapped into memory at start (`secrets.vault`, [Keeping the keyring in Vault](secret-store.md#keeping-the-keyring-in-vault)).
+
 The document is stored as `{"__encrypted__": "enc:v1:<key_id>:<base64>"}`: nothing about the company's structure (org chart, policies, model choices, integrations, secrets) is visible in the database.
 
 - **Encrypt on write.** Every write path (`PUT /config`, per-entity `PUT`, `crewlet config import`, `crewlet run -company` / `-import-company`) encrypts the whole document before it reaches the DB.
