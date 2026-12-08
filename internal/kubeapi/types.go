@@ -237,12 +237,6 @@ type Secret struct {
 	Data       map[string][]byte `json:"data,omitempty"`
 }
 
-// ConfigMap is a ConfigMap.
-type ConfigMap struct {
-	Metadata ObjectMeta        `json:"metadata"`
-	Data     map[string]string `json:"data,omitempty"`
-}
-
 // list is one page of a list answer.
 type list[T any] struct {
 	Metadata struct {
