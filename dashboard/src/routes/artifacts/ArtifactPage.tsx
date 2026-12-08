@@ -133,7 +133,7 @@ import {
   type LogRefusal,
   type QueryRefusal,
 } from "~/protocol/index.ts";
-import { Denied, copyAddress, deniedReason, openInNewTab } from "./parts.tsx";
+import { Denied, copyArtifactLink, deniedReason, openInNewTab } from "./parts.tsx";
 import { ArtifactShare } from "./Share.tsx";
 import { ViewTab } from "./ViewTab.tsx";
 import { HistoryTab } from "./HistoryTab.tsx";
@@ -800,7 +800,7 @@ function Loaded({
       key: "copy",
       label: "Copy link",
       icon: <CopyGlyph size="sm" />,
-      onSelect: () => void copyAddress(detail.id, toast),
+      onSelect: () => void copyArtifactLink(detail, toast),
     },
     {
       key: "pin",

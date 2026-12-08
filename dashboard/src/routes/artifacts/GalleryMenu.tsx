@@ -31,7 +31,7 @@ import { useKeyedGesture } from "~/lib/keyedWrite.ts";
 import { patchArtifact, untrashArtifact } from "~/lib/artifacts/api.ts";
 import { useArtifactAccess } from "~/lib/artifacts/access.ts";
 import { usePinToggle } from "~/lib/artifacts/pinToggle.ts";
-import { copyAddress, openInNewTab } from "./parts.tsx";
+import { copyArtifactLink, openInNewTab } from "./parts.tsx";
 import { TrashDialog } from "./SettingsTab.tsx";
 import { RenameDialog } from "./RenameDialog.tsx";
 import { MoveDialog } from "./MoveDialog.tsx";
@@ -57,7 +57,7 @@ export function ArtifactMenu({
     key: "copy",
     label: "Copy link",
     icon: <CopyGlyph size="sm" />,
-    onSelect: () => void copyAddress(item.id, toast),
+    onSelect: () => void copyArtifactLink(item, toast),
   };
   const items: MenuEntry[] = trashed
     ? [

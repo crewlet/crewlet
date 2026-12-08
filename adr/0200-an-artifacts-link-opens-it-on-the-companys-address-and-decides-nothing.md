@@ -12,6 +12,7 @@
   - `internal/engine.TestAnArtifactsLinkIsOnTheCompanysAddress`
   - `internal/agent/builtin.TestAnArtifactIsNamedByEverySpellingTheEnginePrints`
   - `internal/api/queries.TestALinkIsPreviewedAsTheRecordItOpens`
+  - `internal/api/queries.TestAnArtifactIsAnsweredWithItsLink`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -24,6 +25,10 @@ spelling its frame host already uses. `artifacts.ID.Link` builds it and
 artifact tools hand it out as their `url`, a decision citing it cites the
 artifact (ADR-0160), a chat message carrying it is previewed as the artifact,
 and a tool reads it as the artifact it names. The route also takes the id.
+
+**It is the link the dashboard copies.** Every artifact the API answers
+carries it as `link`, and the dashboard's Copy link copies that, never an
+address of its own.
 
 **The route decides nothing.** `GET /artifact/{ref}` on `api.port` answers
 `302` to the artifact's standalone page in the dashboard under
@@ -46,13 +51,14 @@ way back. And an exempt route that acted on the session it found would be
 the one place a session the guard refuses (an enrolment-only one, or one whose
 seat is gone) is still decided on.
 
-**The dashboard's own address as the link** (`/dashboard#/artifacts/<id>`).
-A fragment never reaches the server, so
+**The dashboard's own address as the link** (`/dashboard#/artifacts/<id>`),
+for its Copy link or anywhere else. A fragment never reaches the server, so
 no route can answer for the address, and it ties every link ever shared to how
 the dashboard routes its screens.
 
 ## What this does not decide
 
-Who may open an artifact (ADR-0034, `internal/authz`), how its frame is minted
-and served (ADR-0035), or what the dashboard's own Copy link copies. The
-address a browser lands on after an issuer's sign-in is `internal/api/authapi`'s.
+Who may open an artifact (ADR-0034, `internal/authz`), or how its frame is
+minted and served (ADR-0035). A folder has no link: its Copy link copies its
+page's address. The address a browser lands on after an issuer's sign-in is
+`internal/api/authapi`'s.

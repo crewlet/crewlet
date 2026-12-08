@@ -7496,6 +7496,8 @@ export interface ArtifactRow extends ArtifactHead {
   share_count: number;
   /** Only the admin path admitted this read, and the engine recorded it. */
   elevated?: boolean;
+  /** Its link on the company's address (`<api.external_url>/artifact/<label>`, ADR-0200): what Copy link copies. */
+  link: string;
 }
 
 /** `artifact{id}`: one artifact as its page reads it (`artifactsapi.Detail`). */
