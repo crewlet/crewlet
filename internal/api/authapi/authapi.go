@@ -323,10 +323,14 @@ type Directory interface {
 	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, error)
 
 	// SessionsToSignOut is the live sessions the issuer's back-channel
-	// logout ends, and whether this node vouches for the list at the
-	// identity log's end ([iamdomain.Reader.SessionsToSignOut]).
-	SessionsToSignOut(ctx context.Context, person, under string, now time.Time) (
-		[]iamdomain.SessionRecord, bool, error)
+	// logout ends, and whether this node vouches for the list at end, the
+	// identity log's end when it arrived ([iamdomain.Reader.SessionsToSignOut]).
+	SessionsToSignOut(ctx context.Context, person, under string, now time.Time,
+		end uint64) ([]iamdomain.SessionRecord, bool, error)
+
+	// IdentityLogEnd is the identity log's last sequence, as the broker holds
+	// it now.
+	IdentityLogEnd(ctx context.Context) (uint64, error)
 
 	// InvitationByID resolves one invitation, on the same three answers:
 	// the zero value for one nobody issued, and an error for a node that
@@ -834,6 +838,7 @@ func New(opts Options) (*Service, error) {
 		clients:  opts.Clients, audit: opts.Audit, now: opts.Now,
 		seats: opts.Seats, issuer: opts.Issuer, claims: opts.Claims,
 	}
+	s.logouts.limit = maxLogoutFollowUps
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }
 	}

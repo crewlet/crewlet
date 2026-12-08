@@ -446,25 +446,37 @@ func errorOf(rec *httptest.ResponseRecorder) string {
 
 // SessionsToSignOut answers the sessions this estate opened and has not
 // closed, of person and under the issuer's session blind where each is named,
-// vouched unless the case says this node is behind.
-func (e *estate) SessionsToSignOut(_ context.Context, person, under string, _ time.Time) (
-	[]iamdomain.SessionRecord, bool, error) {
+// vouched unless the case says this node is behind. Each start is one record
+// of the log ([estate.IdentityLogEnd]), so a person's sessions are those
+// started by end.
+func (e *estate) SessionsToSignOut(_ context.Context, person, under string, _ time.Time,
+	end uint64) ([]iamdomain.SessionRecord, bool, error) {
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.behind {
+	switch {
+	case e.unlisted:
+		return nil, false, errors.New("the identity log's end is unreadable")
+	case e.behind:
 		return nil, false, nil
 	}
 	var out []iamdomain.SessionRecord
-	for _, start := range e.starts {
+	for i, start := range e.starts {
 		closed := slices.ContainsFunc(e.closes, func(c closedSession) bool { return c.lineage == start.Lineage })
 		if closed || (person != "" && start.Person != person) ||
-			(under != "" && start.IssuerSession != under) {
+			(under != "" && start.IssuerSession != under) || (under == "" && uint64(i) >= end) {
 			continue
 		}
 		out = append(out, iamdomain.SessionRecord{Lineage: start.Lineage, PersonID: start.Person})
 	}
 	return out, true, nil
+}
+
+// IdentityLogEnd is how many sessions this estate has opened.
+func (e *estate) IdentityLogEnd(context.Context) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return uint64(len(e.starts)), nil
 }
 
 // logoutFor is the issuer's logout token for p's subject and the issuer's
@@ -634,8 +646,7 @@ func TestABackChannelLogoutOnANodeBehindIsFinishedOnceItCatchesUp(t *testing.T) 
 	r.estate.mu.Lock()
 	r.estate.behind = false
 	r.estate.mu.Unlock()
-	// STOP WAITS FOR THE FOLLOW-UP, which ends once the rows vouch.
-	r.svc.Stop(t.Context())
+	r.awaitFollowUps(t)
 	if got := r.closedLineages(); !slices.Equal(got, lineages) {
 		t.Errorf("closed %v once caught up, want %v", got, lineages)
 	}
@@ -645,5 +656,73 @@ func TestABackChannelLogoutOnANodeBehindIsFinishedOnceItCatchesUp(t *testing.T) 
 	}
 	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, token); rec.Code != http.StatusBadRequest {
 		t.Errorf("a replay answered %d (%s), want 400: the claim was kept", rec.Code, rec.Body)
+	}
+}
+
+// awaitFollowUps stops the surface, which waits for its logout follow-ups:
+// within a deadline, past which Stop cancels them and the case's own
+// assertions fail rather than hang.
+func (r *issuerRig) awaitFollowUps(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	r.svc.Stop(ctx)
+}
+
+// A LOGOUT THE NODE CANNOT FINISH IN THE REQUEST IS FINISHED AFTER ITS 200,
+// whatever stopped it: the sessions it names unreadable, or a close failing
+// partway through. The issuer never delivers a logout again, so a 503 lost
+// it. Mutation: answer 503 on either failure and the session is never closed.
+func TestABackChannelLogoutThatFailsInTheRequestIsFinishedAfter(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		fail, mend func(e *estate)
+	}{
+		{"the sessions unreadable", func(e *estate) { e.unlisted = true }, func(e *estate) { e.unlisted = false }},
+		{"a close failing", func(e *estate) { e.closeErr = errors.New("the broker is unreachable") },
+			func(e *estate) { e.closeErr = nil }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := issuerNoticeRig(t, nil, nil)
+			lineages, sids := r.issuerSignIns(t, 1)
+			r.estate.mu.Lock()
+			c.fail(r.estate)
+			r.estate.mu.Unlock()
+			if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, sids[0], nil)); rec.Code != http.StatusOK {
+				t.Fatalf("answered %d (%s), want 200", rec.Code, rec.Body)
+			}
+			r.estate.mu.Lock()
+			c.mend(r.estate)
+			r.estate.mu.Unlock()
+			r.awaitFollowUps(t)
+			if got := r.closedLineages(); !slices.Equal(got, lineages) {
+				t.Errorf("closed %v once mended, want %v", got, lineages)
+			}
+		})
+	}
+}
+
+// A SUBJECT'S LOGOUT ENDS WHAT THEY HELD WHEN IT ARRIVED, NOT A SIGN-IN SINCE:
+// a node behind takes it, the person signs straight back in, and once the
+// node catches up it ends the first session alone. Mutation: read the log's
+// end again on the retry and the fresh session ends too.
+func TestABackChannelLogoutOfASubjectSparesASignInSince(t *testing.T) {
+	r := issuerNoticeRig(t, nil, nil)
+	before, _ := r.issuerSignIns(t, 1)
+	r.estate.mu.Lock()
+	r.estate.behind = true
+	r.estate.mu.Unlock()
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, "", nil)); rec.Code != http.StatusOK {
+		t.Fatalf("answered %d (%s), want 200", rec.Code, rec.Body)
+	}
+	if screen, _ := landedOn(t, r.signIn(t, dana)); screen != "/dashboard#/" {
+		t.Fatalf("the sign-in since landed on %q", screen)
+	}
+	r.estate.mu.Lock()
+	r.estate.behind = false
+	r.estate.mu.Unlock()
+	r.awaitFollowUps(t)
+	if got := r.closedLineages(); !slices.Equal(got, before) {
+		t.Errorf("closed %v, want the session held when the logout arrived alone, %v", got, before)
 	}
 }
