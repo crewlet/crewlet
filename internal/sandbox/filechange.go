@@ -280,6 +280,14 @@ func (f fakeBody) Change() (FileChange, error) {
 	return FileChanged, nil
 }
 
+// Identity implements [IdentityOf], told as [fakeBody.Change] tells: its
+// inode names the file, and its count of edits in place stands for both
+// times, so an edit since is a change by the size it leaves.
+func (f fakeBody) Identity() FileIdentity {
+	edits := int64(f.edits)
+	return FileIdentity{Ino: f.inode, Size: int64(len(f.opened)), Mtime: edits, Ctime: edits, Nlink: 1}
+}
+
 // ReadAgain implements [ReadAgain]: the file as it stands now while the open's
 // inode is still at the path, else as the open found it, as a host's inode
 // written over at its path is left as it was.
