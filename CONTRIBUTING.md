@@ -1336,7 +1336,7 @@ request and decides whether it lands. Twelve things to know:
   week](#the-chromium-pin-is-checked-every-week) and [The floor Node is checked
   every week](#the-floor-node-is-checked-every-week).
 - **goreleaser itself floats within its major.** Every goreleaser step in
-  `.github/workflows/release.yml` asks for `version: "~> v2"`, because Dependabot
+  `.github/workflows/release.yml` and `release-check.yml` ask for `version: "~> v2"`, because Dependabot
   never bumps a `with:` input, so an exact version would age unwatched. The major
   is held because `.goreleaser.yaml` is a `version: 2` config: v3 is a hand
   migration of that file in the same change, rehearsed with `make snapshot`.
@@ -1700,7 +1700,7 @@ every week](#the-floor-node-is-checked-every-week)).
    to <b>` for the node pin, `build(deps): bump git's node floor from <a> to
    <b>` or `… client floor …` for a floor.
 
-The pull request runs the snapshot job (builds the image's git from the new pin
+The pull request runs `release-check.yml`'s snapshot (builds the image's git from the new pin
 on both platforms and holds it to the pin), and the suite builds the three gits
 on CI (about four minutes) until `main` saves them. A diff to the pin, to
 [`scripts/git.sh`](scripts/git.sh) or to the key changes the git every Gitlet

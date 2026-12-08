@@ -1,6 +1,6 @@
 // Command releasetag holds a release tag to semantic versioning and checks
-// what goreleaser built for it. release.yml runs it in every job; RELEASING.md
-// is the runbook.
+// what goreleaser built for it. release.yml and release-check.yml run it;
+// RELEASING.md is the runbook.
 //
 //	git tag --list 'v*' | releasetag check <tag>            refuse a tag that is not the next release
 //	git tag --list 'v*' | releasetag next minor|patch       print the tag the next release takes

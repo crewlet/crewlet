@@ -53,8 +53,8 @@
 # would ship, signed under this repository's identity, with no change anybody
 # reviewed — the git stage's included, since the git it compiles is copied
 # into the image. The digest is what Dependabot's `docker` entry moves, so a
-# new base arrives as a `build(deps)` pull request, which release.yml's
-# snapshot job builds.
+# new base arrives as a `build(deps)` pull request, which
+# release-check.yml's snapshot builds.
 
 # THE GIT A GITLET NODE RUNS, built here rather than installed: Debian trixie
 # ships 2.47, and the git every pool runs is the one scripts/git-pin.env pins —
