@@ -179,7 +179,7 @@ func TestOnlyTheReleaseWorkflowRunsForAVersionTag(t *testing.T) {
 		_, branchesIgnore := push["branches-ignore"]
 		_, tags := push["tags"]
 		_, tagsIgnore := push["tags-ignore"]
-		if tags || tagsIgnore || !(branches || branchesIgnore) {
+		if tags || tagsIgnore || (!branches && !branchesIgnore) {
 			t.Errorf("%s runs for a pushed tag (push filters %v): only release.yml may", e.Name(), push)
 		}
 	}
