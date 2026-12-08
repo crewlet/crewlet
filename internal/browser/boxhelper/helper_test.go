@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/browser/boxhelper/control"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/live"
 )
 
@@ -68,15 +69,16 @@ func TestTheHelperVersionMovesWithEveryByteAndNameItShips(t *testing.T) {
 
 // EVERY EMBEDDED MODULE IS WRITTEN AFTER WHAT IT IMPORTS: js/ embeds exactly
 // the helper's own modules and its entry, so none is shipped unwritten or
-// listed unshipped (live's are held so in its own case); Files writes the
-// helper's, then live's, then the entry, no name twice, since they share one
-// folder; and each relative import names a module written before it, so the
-// order Files keeps is the one its doc states.
+// listed unshipped (live's and the control's are held so in their own
+// cases); Files writes the helper's, then live's, then the control's, then
+// the entry, no name twice, since they share one folder; and each relative
+// import names a module written before it, so the order Files keeps is the
+// one its doc states.
 //
 // Mutations, each red: list tree.mjs before common.mjs; tree.mjs importing a
 // module listed after it (./chromium.mjs, say); embed a module the list
 // leaves out; write live's modules after the entry; a live module named as
-// one of the helper's.
+// one of the helper's; write the control's modules after the entry.
 func TestEveryEmbeddedModuleIsWrittenAfterWhatItImports(t *testing.T) {
 	t.Parallel()
 	entries, err := fs.ReadDir(js, "js")
@@ -96,8 +98,9 @@ func TestEveryEmbeddedModuleIsWrittenAfterWhatItImports(t *testing.T) {
 	for _, f := range Files() {
 		names = append(names, f.Name)
 	}
-	if want := slices.Concat(modules, live.Modules(), []string{entry}); !slices.Equal(names, want) {
-		t.Fatalf("Files writes %q, want the helper's modules, then live's, then the entry: %q", names, want)
+	if want := slices.Concat(modules, live.Modules(), control.Modules(), []string{entry}); !slices.Equal(names, want) {
+		t.Fatalf("Files writes %q, want the helper's modules, then live's, then the control's, then the entry: %q",
+			names, want)
 	}
 	if sorted := slices.Sorted(slices.Values(names)); len(slices.Compact(sorted)) != len(names) {
 		t.Fatalf("Files writes %q, a name twice, and they share one folder", names)

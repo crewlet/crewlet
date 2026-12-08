@@ -2,8 +2,10 @@ package setup
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -83,6 +85,10 @@ const (
 	// ShapeAppleAdsID is an Apple Ads API user's client or team ID:
 	// SEARCHADS. and an identifier.
 	ShapeAppleAdsID Shape = "apple_ads_id"
+
+	// ShapePlayConsoleApp is an app's package name, then its Play Console
+	// address; only the address's two numbers are kept ([Shape.Value]).
+	ShapePlayConsoleApp Shape = "play_console_app"
 )
 
 // The patterns the identifier shapes hold a value to.
@@ -96,6 +102,7 @@ var (
 	scalewayAccessKeyShape = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^SCW[A-Z0-9]{17}$`)
 	})
+	consoleNumber  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]{1,25}$`) })
 	metaTokenShape = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^EAA[A-Za-z0-9]{30,}$`) })
 )
 
@@ -128,6 +135,45 @@ func (s Shape) Canonical(value string) string {
 	default:
 		return value
 	}
+}
+
+// Value is what a submitted value writes at its field's config path: the
+// value as it came, except a Play Console app, which writes one key of a map
+// so a merge patch adds that app and keeps the rest.
+func (s Shape) Value(value string) any {
+	if s == ShapePlayConsoleApp {
+		if pkg, ids, ok := playConsoleApp(value); ok {
+			return map[string]any{pkg: ids}
+		}
+	}
+	return value
+}
+
+// playConsoleApp is a pasted "<package> <Play Console app address>" as the
+// package and "<developer account>/<app id>".
+func playConsoleApp(value string) (pkg, ids string, ok bool) {
+	parts := strings.Fields(value)
+	if len(parts) != 2 || !config.GooglePlayPackage(parts[0]) {
+		return "", "", false
+	}
+	u, err := url.Parse(parts[1])
+	if err != nil || u.Scheme != "https" || u.Host != "play.google.com" || u.User != nil {
+		return "", "", false
+	}
+	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+	var dev, app string
+	for i := 0; i+1 < len(segs); i++ {
+		switch {
+		case segs[i] == "developers" && dev == "":
+			dev = segs[i+1]
+		case segs[i] == "app" && dev != "" && app == "":
+			app = segs[i+1]
+		}
+	}
+	if !consoleNumber().MatchString(dev) || !consoleNumber().MatchString(app) {
+		return "", "", false
+	}
+	return parts[0], dev + "/" + app, true
 }
 
 // Problem is the sentence for a pasted value this shape refuses, "" for one it
@@ -169,6 +215,13 @@ func (s Shape) Problem(noun, value string) string {
 		}
 		return fmt.Sprintf("This %s is not an Apple Ads ID: it is SEARCHADS. followed by an identifier, as "+
 			"Account Settings, API shows it.", noun)
+	case ShapePlayConsoleApp:
+		if _, _, ok := playConsoleApp(value); ok {
+			return ""
+		}
+		return fmt.Sprintf("This %s is not an app's package name and its Play Console address: paste the "+
+			"package, a space, then the address of the app's page in Play Console, which holds "+
+			"/developers/<number>/app/<number>/.", noun)
 	case ShapeUUID:
 		if uuidShape().MatchString(value) {
 			return ""

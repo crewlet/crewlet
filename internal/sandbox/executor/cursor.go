@@ -594,6 +594,12 @@ func (CursorAgent) Pins(_ context.Context, _ sandbox.RunRequest, paths Paths) []
 // before it ([Harness.MCPCallCeiling]).
 func (CursorAgent) MCPCallCeiling() time.Duration { return cursorMCPCallCeiling }
 
+// ResidentPeak is a stand-in, the heaviest measured curve (residentpeak.go):
+// Cursor Agent answers only from Cursor's own service.
+func (CursorAgent) ResidentPeak() ResidentPeak {
+	return ResidentPeak{StandIn: "Cursor Agent runs its model on Cursor's service alone, which no stand-in model answers, and no account measured it"}
+}
+
 // cursorMCPCallCeiling is [CursorAgent.MCPCallCeiling]'s.
 const cursorMCPCallCeiling = 60 * time.Second
 
@@ -741,6 +747,5 @@ const cursorChargeBytes sandbox.Charge = 1
 // that never under-counts its next request, as Pi's ([Pi.sessionTraits]):
 // Cursor reports no window, and compacts where its service decides.
 func (CursorAgent) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
-		Charge: cursorChargeBytes}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: cursorChargeBytes}
 }

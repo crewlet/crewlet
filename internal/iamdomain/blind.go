@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -122,6 +123,32 @@ func (b *Blinder) Email(address string) (string, error) {
 			ErrNotFindable)
 	}
 	return b.derive("email", folded)
+}
+
+// IssuerSubject is the blind a person's issuer link is held and found by
+// (ADR-0185): the pair (`iss`, `sub`) an ID token names them by, never an
+// address. Keyed, so the estate holds no subject an issuer could be asked
+// about; the pair, so a subject from another issuer links nobody.
+func (b *Blinder) IssuerSubject(issuer, subject string) (string, error) {
+	if issuer == "" || subject == "" || strings.ContainsRune(issuer, 0) ||
+		strings.ContainsRune(subject, 0) {
+		return "", fmt.Errorf("%w: an issuer link needs the issuer and the "+
+			"subject it names", ErrInvalid)
+	}
+	return b.derive("issuer", issuer+"\x00"+subject)
+}
+
+// IssuerSession is the blind of one session the issuer names by `sid`, which
+// a session its sign-in opened holds and its back-channel logout ends by: in
+// its own MAC domain, so no subject's blind is a session's, and keyed, so the
+// estate never holds an issuer's session id a backup could join on.
+func (b *Blinder) IssuerSession(issuer, sid string) (string, error) {
+	if issuer == "" || sid == "" || strings.ContainsRune(issuer, 0) ||
+		strings.ContainsRune(sid, 0) {
+		return "", fmt.Errorf("%w: an issuer's session needs the issuer and "+
+			"the sid it names", ErrInvalid)
+	}
+	return b.derive("issuer-session", issuer+"\x00"+sid)
 }
 
 // InvitationID is the invitation an issue names, derived from the operation
@@ -244,6 +271,19 @@ func (b *Blinder) mac(domain, value string) []byte {
 	_, _ = mac.Write([]byte{0})
 	_, _ = mac.Write([]byte(value))
 	return mac.Sum(nil)
+}
+
+// InvitationSecretChars is an invitation link secret's length: 32 bytes as
+// base64url without padding, as [Blinder.InvitationSecret] derives one and an
+// outside issuer must mint one (from a CSPRNG).
+const InvitationSecretChars = 43
+
+// InvitationSecretShaped reports whether a presented secret has the one shape
+// an invitation's secret takes, so a short secret an outside issuer minted is
+// never admitted however its digest was stored.
+func InvitationSecretShaped(secret string) bool {
+	raw, err := base64.RawURLEncoding.DecodeString(secret)
+	return err == nil && len(secret) == InvitationSecretChars && len(raw) == 32
 }
 
 // InvitationVerifier is what the estate keeps of an invitation's link secret:

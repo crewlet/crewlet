@@ -67,8 +67,8 @@ knowledge:
   backend: doclet      # the default
 ```
 
-That is the whole setup. Items and pages live in the fleet's store, the dashboard has a board and a page browser, seats get twenty-four tools for
-them (nineteen over the tracker and five over the pages), and your own AI assistant reaches them over
+That is the whole setup. Items and pages live in the fleet's store, the dashboard has a board and a page browser, seats get twenty-five tools for
+them (twenty over the tracker and five over the pages), and your own AI assistant reaches them over
 [`/operator/mcp`](../reference/api-endpoints.md#operatormcp--your-own-assistant). No provisioning, per-seat accounts or webhook.
 
 ### Which to choose
@@ -258,7 +258,7 @@ Every seat's executor is its harness's own run (Claude Code, Codex, Gemini CLI, 
 | Option | How | Notes |
 |---|---|---|
 | **None** | omit `providers.sandbox` | Only for a company with no agent seat, or no `providers.llm` entry yet; any other is refused at `providers.sandbox`. |
-| **Local — container** (recommended on one host) | `local: {image: …}` + an entry's `run_in: container` (or `default_run_in`) + `CREWLET_MCP_BRIDGE_URL` | Docker/Podman on the engine host. Real host isolation. You [bring the image](../concepts/code-sandbox.md#bring-your-own-image), with the harness in it, or a stock one plus a setup step that installs it. A loopback `CREWLET_MCP_BRIDGE_URL` or `CREWLET_BOX_GIT_URL` reaches the box under the runtime's name for the engine host, and on Linux `api.host` must not be loopback. Can use a [plan's login](../concepts/llm-backends.md#authentication) instead of an API key. |
+| **Local — container** (recommended on one host) | `local: {image: …}` + an entry's `run_in: container` (or `default_run_in`) + `CREWLET_MCP_BRIDGE_URL` | Docker/Podman on the engine host. Real host isolation. You [bring the image](../concepts/code-sandbox.md#bring-your-own-image), with the harness in it, or a stock one plus a setup step that installs it. A loopback `CREWLET_MCP_BRIDGE_URL` or `CREWLET_BOX_GIT_URL` reaches the box under the runtime's name for the engine host, and under Docker Engine or Podman on Linux they name the address the boxes' network reaches the host at, where the box routes are served apart from the rest of the API ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)). Can use a [plan's login](../concepts/llm-backends.md#authentication) instead of an API key. |
 | **Local — direct** | `local: {}` + an entry's `run_in: direct` (or `default_run_in`) | A process tree on the engine host, using the harness (and login) already installed there. Fastest to stand up and the natural pair for an entry signed in on a plan — but the harness runs fully permissioned as the engine user, so it isolates *state*, not the host: it can read whatever your account can. Only on a dedicated host you are willing to hand to an autonomous agent, for the entry that needs the host itself, or for a first run on your own machine while its seats take work from you alone. |
 
 For any other instance, a workstation included, and before a seat takes work from anyone else, put code work in a container:
@@ -273,7 +273,7 @@ providers:
 ```
 
 
-`providers.sandbox` is a **catalogue**: `local:` serves both cells, and each `providers.llm` entry may name its own `run_in`. The entry whose harness needs the host's own reach runs `direct`; the rest run in `container`. An entry naming none goes to `default_run_in`, required when some seat's executor entry would fall to it (`local:` offers two cells, and neither is chosen for you). A company whose every such entry names its own needs none, as long as *something* names a cell: a backend is built only for a cell that is reached.
+`providers.sandbox` is a **catalogue**: `local:` serves the `direct` and `container` cells on this host, `remote:` serves the `remote` cell on a box service ([Remote sandboxes](../concepts/code-sandbox.md#remote-sandboxes)), and each `providers.llm` entry may name its own `run_in`. The entry whose harness needs the host's own reach runs `direct`; the rest run in `container`. An entry naming none goes to `default_run_in`, required when some seat's executor entry would fall to it (`local:` offers two cells, and neither is chosen for you). A company whose every such entry names its own needs none, as long as *something* names a cell: a backend is built only for a cell that is reached.
 
 Harness choice: the executor's harness **is** the harness of the entry its seat launches on (the first member of the `llm` chain that can run one), with that entry's model, `env` and sign-in, so it needs no extra secret. **Claude Code** runs a `claude-code` entry, **Codex** (0.171.0 or later, in the box) a `codex` entry, **Gemini CLI** a `gemini-cli` entry, **Qwen Code** a `qwen-code` entry, **OpenCode** (version 2, the `@opencode/cli` package, in the box) an `opencode` entry and so any model OpenCode reaches, **GitHub Copilot CLI** a `copilot` entry, **Grok Build** a `grok` entry, **Muse Code** a `muse-code` entry, **Kimi Code** a `kimi-code` entry, and **Pi** a `pi` entry. A seat whose `llm` chain holds none of the ten is [refused](../concepts/code-sandbox.md#failure-modes); a harness with no harness runner (Cursor Agent, the rest) serves the seat's reviewer, workers and side passes instead.
 

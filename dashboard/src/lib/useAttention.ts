@@ -17,7 +17,7 @@ import { useQuery } from "./useQuery.ts";
 import { useNow } from "./clock.ts";
 import { useAgents, useConnection, useEngineHealth, useOrg, useOrgBudget } from "./store-hooks.ts";
 import { indexOrg, nameOfIn } from "./seats.ts";
-import { RUNS_POLL_MS } from "./runs.ts";
+import { useRunsBoard } from "./runs.ts";
 import { MCP_STATUS_POLL_MS } from "./mcpStatusPoll.ts";
 import { useViewer } from "./viewer.ts";
 import { ATLAS, holds } from "./access.ts";
@@ -119,9 +119,9 @@ function useAttentionQueue(): Attention[] {
   // THE EXECUTORS' DURABLE ROWS, because a parked one is the longest-lived item
   // this queue has by construction — it is waiting for a person — and what the
   // row says about it is how long its box is still held, which is the pause
-  // window only the durable record carries. On the Executors board's own poll, so
-  // the queue and the board cannot disagree about a run — see RUNS_POLL_MS.
-  const { data: runs } = useQuery("executors", undefined, { pollMs: RUNS_POLL_MS });
+  // window only the durable record carries. The frame's one read of them
+  // (`lib/runs.ts`), so the queue and the board cannot disagree about a run.
+  const { data: runs } = useRunsBoard();
   // THE MCP ALARMS ON THE MCP PAGE'S OWN POLL, asked only of a reader that
   // page opens for, so the Inbox and the page cannot disagree about a server.
   const readsMcp = useReadsMcpAlarms();

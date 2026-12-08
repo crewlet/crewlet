@@ -38,7 +38,7 @@ const (
 // WorkTools are Worklet's whole catalogue.
 func WorkTools() []string { return worklet.Tools() }
 
-// WorkWrites are the five that count as a DELIVERY to the delivery gate. Get
+// WorkWrites are the six that count as a DELIVERY to the delivery gate. Get
 // and list are absent: a turn that only read is the one the gate catches.
 func WorkWrites() []string { return worklet.WriteTools() }
 
@@ -148,6 +148,10 @@ type WorkDeps struct {
 
 	// Moves resolves the cross-project move for one actor; nil omits the tool.
 	Moves func(actor Actor) WorkMover
+
+	// Watches resolves the watch side for one actor (watch.go); nil omits
+	// watch_work_item.
+	Watches func(actor Actor) WorkWatcher
 
 	// Search ranks work items by text (worksearch.go says why it is its own
 	// verb). A value: one corpus for everybody.

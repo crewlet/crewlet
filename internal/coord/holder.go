@@ -25,6 +25,20 @@ func Holder(ctx context.Context, leases LeaseGetter, resource string) (string, e
 	return lease.Owner, nil
 }
 
+// HolderRetryBase, HolderRetryCeiling and HolderRetryJitter are the pace a
+// caller waiting for a seat's next holder reads the seat's lease again at
+// ([Holder]): pauses doubling from the base to the ceiling, each spread a
+// fifth either way (internal/backoff) so the callers one takeover keeps
+// waiting do not read it in step. A takeover is measured in a lease's
+// lifetime, so the ceiling only has to keep a caller from waking far more
+// often than the lease can change; the base answers the common case — a
+// holder a moment from finishing taking the seat — within a round trip or two.
+const (
+	HolderRetryBase    = 100 * time.Millisecond
+	HolderRetryCeiling = 2 * time.Second
+	HolderRetryJitter  = 0.2
+)
+
 // StoreClock reads the store's clock: the half of [Backend] a reader that says
 // how long a lease has left needs.
 type StoreClock interface {

@@ -9,7 +9,7 @@
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 
 import { Router } from "~/app/router.tsx";
@@ -783,6 +783,67 @@ test("the strip sums the engine's minute bars into its cells", () => {
   // the clock is in, and holds none.
   expect(cells.at(-2)).toEqual({ t: Date.UTC(2026, 8, 28, 11, 54), v: 9 });
   expect(cells.at(-1)).toEqual({ t: Date.UTC(2026, 8, 28, 12, 0), v: 0 });
+});
+
+// THE STRIP ASKS FOR ITS CELLS, AND ONCE A CELL. Asked at the window's own
+// edges, which carry the clock's millisecond, the count was a new question at
+// every tick: asked once a second where its poll says every thirty, with an
+// answer slower than a second dropped for the next tick's. Its edges are its
+// cells' own, the one in progress included, and move only as a cell turns.
+//
+// Mutation: ask at the window's unaligned edges, and every tick asks again.
+test("the strip asks for its cells' edges, again only as a cell turns", async () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 10, 30, 12, 0, 10) });
+  try {
+    const { asked } = mount();
+    const edges = () =>
+      asked.filter((q) => q.kind === "event_series").map((q) => [q.params.since, q.params.until]);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const hour = ["2026-11-30T11:01:00.000Z", "2026-11-30T12:01:00.000Z"];
+    expect(edges()).toEqual([hour]);
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(edges(), "asked again as the clock ticked").toEqual([hour]);
+    await act(() => vi.advanceTimersByTimeAsync(40_000));
+    expect(edges().at(-1)).toEqual(["2026-11-30T11:02:00.000Z", "2026-11-30T12:02:00.000Z"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// THE STRIP IS A SKELETON UNTIL ITS COUNT IS READ. Drawn from no answer, every
+// cell at the baseline said nothing had happened in the window, a claim nobody
+// had made; the count that lands draws it.
+//
+// Mutation: draw the strip whenever no refusal stands, and it is drawn empty
+// while the count is still being read.
+test("the strip is a skeleton, never an empty strip, until its count is read", async () => {
+  let count: (series: unknown) => void = () => {};
+  mount({
+    answers: {
+      event_series: () =>
+        new Promise((resolve) => {
+          count = resolve;
+        }),
+    },
+  });
+  const card = await waitFor(() => {
+    const at = cardOf("Activity");
+    expect(at.textContent).toContain("Counting the events");
+    return at;
+  });
+  expect(within(card).queryByRole("img", { name: /buckets/ })).toBeNull();
+  await act(async () => {
+    count({
+      bucket: "minute",
+      since: ago(3_600_000),
+      until: ago(0),
+      bars: [],
+      total: 0,
+      by_category: {},
+    });
+  });
+  expect(within(card).getByRole("img", { name: /buckets/ })).toBeTruthy();
+  expect(card.textContent).not.toContain("Counting the events");
 });
 
 // A TURN ON NO ITEM SAYS WHAT WOKE IT. The row read "Search Engineer

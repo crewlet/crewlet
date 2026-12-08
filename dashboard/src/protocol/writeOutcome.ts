@@ -132,6 +132,11 @@ export type WriteFailed =
       reason: string;
       /** Whether sending it again may succeed: the engine said waiting can change it. */
       retryable: boolean;
+      /**
+       * The wait the engine named before sending it again may succeed, in ms
+       * (`retryAfterMs`, bounded); present exactly where [retryable] is.
+       */
+      retryAfterMs?: number;
       /** Where the limit that caused it is changed, for a refusal a limit caused (a spent budget, a model at its usage limit). */
       remedy: Remedy | null;
       /**
@@ -234,7 +239,8 @@ export function writeFailed(err: RestError): WriteFailed {
   // record this node cannot decode), read through the one interpreter of
   // that hint, so a press offered "Try again" is one the engine said could
   // land.
-  const retryable = err.retryHint !== null && retryAfterMs(err.retryHint) !== null;
+  const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+  const retryable = wait !== null;
   const detail = code !== "" && WORDED_FOR_A_PERSON.has(code) ? err.detail : "";
   return {
     kind: "refused",
@@ -250,6 +256,7 @@ export function writeFailed(err: RestError): WriteFailed {
     grants: err.grants,
     reason: err.reason,
     retryable,
+    ...(wait === null ? {} : { retryAfterMs: wait }),
     remedy: err.remedy,
     lookAgain: LOOK_AGAIN.has(code),
   };

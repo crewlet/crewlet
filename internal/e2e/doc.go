@@ -14,10 +14,13 @@
 // a real backend launching a real process — this test binary, re-executed,
 // driving its own loop as Claude Code does, calling the seat's tools over the
 // real relay and session and asking the script for each model response — and
-// every seat's executor is a real run in a real `direct` box, launched by the
-// real Claude Code runner, whose `claude` is this binary again, calling the
-// seat's tools over the node's real bridge and asking the same script
-// (codingcli_test.go). A stub anywhere else is a stub of the thing under test.
+// every seat's executor is a real run in a real box, launched by the real
+// Claude Code runner, whose `claude` is this binary again, calling the seat's
+// tools over the node's real bridge and asking the same script
+// (codingcli_test.go): a `direct` box, or a browser seat's container box, whose
+// stand-in is the same harness built static as a small program of its own,
+// driving the box's own browser (go doc ./internal/e2e/standintest). A stub
+// anywhere else is a stub of the thing under test.
 //
 // The package has no exported surface. It exists as a package rather than as
 // more files under internal/api because its subject is the composition, and a

@@ -260,11 +260,11 @@ func scanReading(ctx context.Context, r *threadReader) []string {
 // reads. The lines are read as one member up to each line that ends a
 // reading, the lines after it as the next member of the same reader
 // ([threadReader.Reset]); and the last member's end is torn exactly where a
-// piece with no break ends it.
-func checkScanReadsAsDecode(t testing.TB, text []byte, chunk int) {
+// piece with no break ends it. text is read once as [scanText], for every
+// chunk it is checked at.
+func checkScanReadsAsDecode(t testing.TB, text scanText, chunk int) {
 	t.Helper()
-	pieces := bytes.Split(text, []byte("\n"))
-	lines, rest := pieces[:len(pieces)-1], pieces[len(pieces)-1]
+	lines, rest := text.lines, text.rest
 	r := newThreadReaderSize(bytes.NewReader(nil), 0, chunk)
 	r.valueMax, r.meterMax = math.MaxInt, math.MaxInt
 	for from := 0; ; {
@@ -278,7 +278,7 @@ func checkScanReadsAsDecode(t testing.TB, text []byte, chunk int) {
 		to := from
 		for ; to < len(lines) && end == ""; to++ {
 			member = append(append(member, lines[to]...), '\n')
-			want, ends := scanWant(to-from+1, lines[to])
+			want, ends := text.wants[to].want, text.wants[to].ends
 			if ends != nil {
 				end = fmt.Sprintf("ended by %v, then %v, torn false\n", ends, ends)
 				continue
@@ -313,6 +313,35 @@ func checkScanReadsAsDecode(t testing.TB, text []byte, chunk int) {
 		}
 		from = to
 	}
+}
+
+// scanText is a text [checkScanReadsAsDecode] reads: its lines, what follows
+// the last break, and what the whole decode reads of each line, its number
+// counted within its member, which a line ending a reading ends.
+type scanText struct {
+	lines [][]byte
+	rest  []byte
+	wants []scanWanted
+}
+
+// scanWanted is [scanWant]'s answer of a line.
+type scanWanted struct {
+	want string
+	ends error
+}
+
+func scanTextOf(text []byte) scanText {
+	pieces := bytes.Split(text, []byte("\n"))
+	st := scanText{lines: pieces[:len(pieces)-1], rest: pieces[len(pieces)-1]}
+	st.wants = make([]scanWanted, len(st.lines))
+	from := 0
+	for i, line := range st.lines {
+		st.wants[i].want, st.wants[i].ends = scanWant(i-from+1, line)
+		if st.wants[i].ends != nil {
+			from = i + 1
+		}
+	}
+	return st
 }
 
 // scanWant is what a reading in one pass answers of raw, line n of its
@@ -388,9 +417,14 @@ func scanPassedOver(raw []byte, frame string, types ...string) bool {
 func TestTheScanReadsEveryLineAsTheDecodeReadsIt(t *testing.T) {
 	t.Parallel()
 	lines := scanCorpus(t)
-	text := append(bytes.Join(lines, []byte("\n")), '\n')
+	text := scanTextOf(append(bytes.Join(lines, []byte("\n")), '\n'))
+	// Each piecing is its own subtest, run beside the other, over one whole
+	// decode of the corpus.
 	for _, chunk := range []int{lineChunkBytes, 17} {
-		checkScanReadsAsDecode(t, text, chunk)
+		t.Run(fmt.Sprint("in pieces of ", chunk), func(t *testing.T) {
+			t.Parallel()
+			checkScanReadsAsDecode(t, text, chunk)
+		})
 	}
 }
 
@@ -416,8 +450,9 @@ func FuzzTheScanReadsEveryLineAsTheDecodeReadsIt(f *testing.F) {
 		f.Add([]byte(seed+"\n"), uint16(i))
 	}
 	f.Fuzz(func(t *testing.T, text []byte, chunk uint16) {
-		checkScanReadsAsDecode(t, text, lineChunkBytes)
-		checkScanReadsAsDecode(t, text, 16+int(chunk%512))
+		st := scanTextOf(text)
+		checkScanReadsAsDecode(t, st, lineChunkBytes)
+		checkScanReadsAsDecode(t, st, 16+int(chunk%512))
 	})
 }
 

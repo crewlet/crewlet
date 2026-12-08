@@ -46,6 +46,7 @@ function listing(key: string, over: Partial<SetupToolState> = {}): SetupToolStat
     enabled: true,
     satisfied: true,
     form_complete: true,
+    agents_waiting: [],
     requirements: [],
     ...over,
   };

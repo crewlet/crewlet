@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -33,9 +34,9 @@ import (
 // the fleet keyring's AEAD (internal/secrets' cipher) under associated data
 // naming the turn ([FrameAAD], [ReplayAAD]), so a frame replayed on another
 // turn's channel does not open. The ciphertext travels inside internal/
-// signedask's signed one-way frame, in its own key domain ([FrameChannel])
-// whose expiry bounds how long a captured copy is believed. A frame the fleet
-// did not seal, or that does not open under its turn, is dropped.
+// signedask's signed one-way frame, in its own key domain ([FrameChannel]);
+// its expiry and [FrameClockAllowance] bound how long a copy is believed, and
+// one the fleet did not seal, or that does not open under its turn, is dropped.
 
 // # Lossy broadcast, exact stream
 //
@@ -69,12 +70,22 @@ const (
 	// asker refuses to act on.
 	FleetWireVersion = 1
 
-	// FrameValidity is how long a sealed frame is believed after it was
-	// sealed: thirty seconds, twice the keepalive, so a frame delayed in a
-	// busy broker still lands, while a captured copy replayed later is
-	// refused (and one replayed inside it is a seq the follower already
-	// wrote, so it shows nothing twice).
+	// FrameValidity is how long after it was sealed a frame expires, by the
+	// running node's clock: thirty seconds, twice the keepalive, so a frame
+	// delayed in a busy broker still lands. A follower believes it until
+	// this and [FrameClockAllowance] have passed by its own clock.
 	FrameValidity = 30 * time.Second
+
+	// FrameClockAllowance is how far the frame channel lets the running
+	// node's clock and a follower's stand apart (internal/signedask's
+	// ClockAllowance, which the engine builds [FrameChannel] with): the most
+	// two machines stand apart before `clock_skew` is raised, twice
+	// objstore.AssumedClockSkew. A copy replayed inside it shows nothing
+	// twice or out of order: a follower writes a frame only as the seq after
+	// the last it wrote, which is the frame the running node numbered there,
+	// and a copy further on makes it ask for what it missed, as a lost frame
+	// does (ADR-0031).
+	FrameClockAllowance = 2 * objstore.AssumedClockSkew
 
 	// DefaultAskBudget is how long a node waits for the running node to
 	// answer a replay or a Stop: the fleet's read budget, the bound every
@@ -126,11 +137,11 @@ func ReplayAAD(turn uuid.UUID, request string) string {
 
 // Sealed is one broadcast frame as it crosses the broker: whose it is in the
 // clear (the node, the turn), the frame itself encrypted, and the instant it
-// stops being believed, all under the seal.
+// expires ([FrameValidity]), all under the seal.
 //
 // EXPORTED ONLY SO THE ENGINE CAN BUILD THE ONE-WAY CHANNEL it travels in
-// (`signedask.NewOneWay[live.Sealed](live.FrameChannel, ring)`); nothing but
-// this package builds or reads one.
+// (`signedask.NewOneWay[live.Sealed]`, in [FrameChannel] with
+// [FrameClockAllowance]); nothing but this package builds or reads one.
 type Sealed struct {
 	V     int       `json:"v"`
 	Node  string    `json:"node"`
@@ -227,8 +238,8 @@ type FleetOptions struct {
 	// Cipher encrypts every frame and replayed page (internal/secrets).
 	Cipher Cipher
 	// Frames, Replays and Stops are the three channels, built by the
-	// engine over the fleet keyring in [FrameChannel], [ReplayChannel] and
-	// [StopChannel].
+	// engine over the fleet keyring in [FrameChannel] (with
+	// [FrameClockAllowance]), [ReplayChannel] and [StopChannel].
 	Frames  *signedask.OneWay[Sealed]
 	Replays *signedask.Channel[ReplayRequest, ReplayReply]
 	Stops   *signedask.Channel[StopRequest, StopReply]
@@ -419,8 +430,9 @@ func (f *Fleet) sealFrame(fr wire.Frame) ([]byte, error) {
 
 // openFrame verifies, decrypts and checks one broadcast frame heard for turn,
 // reporting false for one that must not be shown: not sealed by this fleet,
-// expired, about another turn, or not opening under this turn's associated
-// data. Each refusal is logged; nothing about a refused frame is believed.
+// past its expiry and allowance, about another turn, or not opening under this
+// turn's associated data. Each refusal is logged; nothing about a refused
+// frame is believed.
 func (f *Fleet) openFrame(ctx context.Context, payload []byte, turn uuid.UUID) (wire.Frame, bool) {
 	s, disposition, err := f.frames.Open(payload, f.now())
 	if err != nil {

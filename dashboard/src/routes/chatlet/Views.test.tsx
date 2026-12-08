@@ -14,6 +14,8 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { ADA, actEngine, applied, type Pressed } from "~/test/chat.tsx";
+import { LIVE_REFETCH_MS } from "~/lib/chatLive.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
 import { MAX_DIRECT_PARTICIPANTS } from "~/contract/chat.ts";
 import { CHAT_ORG, SERVED, WRITE_READERS, heldWith } from "~/test/chatAccess.ts";
 
@@ -44,7 +46,7 @@ const view = (id: string, author: string, extra: Record<string, unknown> = {}) =
   position: SERVED.position,
 });
 
-const RAIL = { ...SERVED, read_state: true, channels: [] };
+const RAIL = { ...SERVED, read_state: true, waiting: [], waiting_capped: false, channels: [] };
 
 let presses: Pressed[];
 
@@ -139,6 +141,31 @@ describe("Activity", () => {
     expect(presses[0]).toMatchObject({ tool: "mark_chat_read", args: { cursors: { [ROOM]: 41 } } });
   });
 
+  // A REPLY IS READ IN ITS THREAD: its own place moves, never the room's, which
+  // would read every other thread's replies below it too. Mutation: send the
+  // room's cursor for every row and the press names the room.
+  test("opening an unread reply marks it read through its thread's place alone", async () => {
+    const reply = {
+      ...item,
+      key: "reply:r-2",
+      kind: "reply",
+      message_id: "r-2",
+      thread_root: "m-1",
+      excerpt: "merged",
+    };
+    mount(<ActivityView />, "#/chatlet/activity", {
+      chat_activity: { ...FEED, items: [reply], unread: { mention: 0, reply: 1 } },
+      chat_message: { ...MESSAGE, view: view("r-2", "bo", { thread_root: "m-1" }) },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Reply in #launch/ }));
+    await waitFor(() => expect(presses).toHaveLength(1));
+    expect(presses[0]).toMatchObject({
+      tool: "mark_chat_read",
+      args: { thread_cursors: { "m-1": 41 } },
+    });
+    expect(presses[0]!.args).not.toHaveProperty("cursors");
+  });
+
   test("an address with an item opens it, as a reload does", async () => {
     mount(<ActivityView />, "#/chatlet/activity?item=mention%3Am-2", {
       chat_activity: FEED,
@@ -196,7 +223,6 @@ describe("Activity", () => {
       channel: { v: 1, id, kind, created_at: "2026-10-01T00:00:00Z" },
       participants,
       unread: 0,
-      mentions: 0,
     });
     const row = (key: string, kind: string, channel: string, channelKind: string) => ({
       ...item,
@@ -238,6 +264,69 @@ describe("Activity", () => {
       "Reply in Bo Chen, Ops Agent",
       "Reply in #launch",
     ]);
+  });
+
+  // A FRAME ANYWHERE MOVES THE FEED, and a move never gives up the read out:
+  // the frames that come while its first page is out are answered by one read
+  // after it, and that read lands. Given up at every window, a company that
+  // kept talking faster than one read's round trip left the feed as it was.
+  // The clock is faked, so every window is the case's own.
+  // Mutation: re-read the first page through the pager's refresh, which asks
+  // it through `refetch`, and every window gives the read out up for another.
+  test("a burst of frames while the first page is out costs one read after it, and the page lands", async () => {
+    const held: (() => void)[] = [];
+    let hold = false;
+    let feed = { ...FEED, items: [] as (typeof item)[] };
+    const { socket, store } = mount(<ActivityView />, "#/chatlet/activity", {
+      chat_activity: feed,
+    });
+    const reads = () =>
+      socket.query.mock.calls.filter(
+        ([what, params]) => what === "chat_activity" && (params as { limit?: number }).limit !== 1,
+      ).length;
+    socket.query.mockImplementation(async (what: string, params?: Record<string, unknown>) => {
+      if (what === "viewer") return structuredClone(ADA);
+      if (what === "chat_channels") return RAIL;
+      if (what !== "chat_activity" || params?.limit === 1 || !hold) return feed;
+      const answer = feed;
+      return new Promise((resolve) => held.push(() => resolve(answer)));
+    });
+    await screen.findByText(EMPTY_ACTIVITY.all.title);
+    const before = reads();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      hold = true;
+      feed = FEED;
+      const frame = (seq: number) =>
+        act(() =>
+          store.applyChatChange({
+            channel_id: ROOM,
+            op: "post",
+            op_id: `op-${seq}`,
+            message_id: `m-${seq}`,
+            channel_seq: seq,
+            at: "2026-10-30T09:00:00Z",
+            position: { stream: "CREWLET_CHAT_LOG", generation: 1, seq },
+          } as never),
+        );
+      frame(1);
+      for (let seq = 2; seq <= 6; seq++) {
+        await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS - 50));
+        frame(seq);
+      }
+      await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS));
+      expect(reads() - before, "the first frame's read, still out through the burst").toBe(1);
+      hold = false;
+      await act(async () => held.shift()?.());
+      await afterMicrotasks();
+      expect(
+        screen.getByRole("button", { name: /Mention in #launch/ }),
+        "the read out lands",
+      ).toBeTruthy();
+      expect(reads() - before, "and one read after it, for the frames it was sent before").toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("the Unread filter asks the engine for the unread rows", async () => {
@@ -284,6 +373,25 @@ describe("Threads", () => {
       },
     ],
   };
+
+  // THE SIDEBAR'S COUNT FOR EACH THREAD, off the frame's one reading: a thread
+  // with replies waiting says how many, one with none says nothing.
+  test("each thread says how many of its replies wait on the reader", async () => {
+    mount(<ThreadsView />, "#/chatlet/threads", {
+      chat_threads: THREADS,
+      chat_channels: {
+        ...RAIL,
+        waiting: [{ channel_id: ROOM, root_id: "m-1", count: 2, capped: false }],
+      },
+    });
+    expect(await screen.findByText("2 waiting on you")).toBeTruthy();
+  });
+
+  test("a thread with nothing waiting carries no count", async () => {
+    mount(<ThreadsView />, "#/chatlet/threads", { chat_threads: THREADS });
+    await screen.findByRole("button", { name: /^unfollow$/i });
+    expect(screen.queryByText(/waiting on you/)).toBeNull();
+  });
 
   test("Unfollow writes the reader's own mark", async () => {
     mount(<ThreadsView />, "#/chatlet/threads", { chat_threads: THREADS });
@@ -417,7 +525,6 @@ describe("Drafts and sent", () => {
             channel: { v: 1, id: "dm-1", kind: "dm", created_at: "2026-10-01T00:00:00Z" },
             participants: ["ada", "bo"],
             unread: 0,
-            mentions: 0,
           },
         ],
       },

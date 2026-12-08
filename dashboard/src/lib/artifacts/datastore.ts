@@ -25,10 +25,39 @@
  * touches, marked pending in the sheet's [SheetPendingEdits] until the engine
  * confirms it. Confirmed, the mark goes and the overlay stays only until the
  * document's own version reaches the write's position, when the canonical body
- * replaces it. Refused, the overlay goes, the cell reverts, and the reason is
- * said on the cell. A write whose outcome nobody could establish is kept, with
- * its operation key, for a Retry that sends exactly it again, which the engine
- * applies once.
+ * replaces it. In a collection the store holds none of (a page writing rows it
+ * never subscribed to), which no push it applies reaches, the read of the
+ * document that follows settles it instead: one at or past the write's
+ * position, or one finding no document this reader may hold (deleted, or in a
+ * collection they may write and not read). It records no version there: the
+ * entry a version is kept on is a collection the store holds, read whole on
+ * every join, which a page that only writes it never asked for. Refused, the
+ * overlay goes, the cell reverts, and the reason is said on the cell. Each
+ * write draws entries of its own, so settling one never touches what a later
+ * write of the same cell drew.
+ *
+ * # A write nobody could confirm is never reverted
+ *
+ * A write whose outcome nobody could establish (an unknown answer, a verdict
+ * the history never showed) may have landed, so what it drew stays, its cells
+ * marked as not confirmed and its documents pending to a page, until a Retry
+ * settles it or the engine's body for those documents is next read (a push
+ * carrying one, or a read this store makes), which then takes its place. It
+ * is kept, with its operation key, for a Retry that draws it again and sends
+ * exactly it again, which the engine applies once, where the store's holder
+ * offers one ([DataStoreOptions.offersRetry]: the sheet and the Data panel
+ * do). A page's bridge offers none, as it mints a key for every call a page
+ * makes, so nothing is kept there: the store reads the write's documents at
+ * once, and the page is told that sending it again makes a new write.
+ *
+ * A refusal of a Retry settles nothing either, as the design reference's
+ * retry rule holds of every refusal of a key sent again: the engine checks
+ * access and takes the write budget before it looks the key up, so such a
+ * refusal says nothing of an earlier sending. A spent budget keeps the write
+ * for Retry, which can be answered once the budget refills; any other refusal
+ * (access, a trashed or deleted artifact, the applier's verdict) lets it go,
+ * since sending it again cannot change that answer, and the store reads its
+ * documents at once.
  *
  * # A new row is not written until the engine can take it
  *
@@ -50,12 +79,18 @@ import type {
   LiveSocket,
   LogPosition,
 } from "~/protocol/index.ts";
-import { QueryError, RestError } from "~/protocol/index.ts";
+import {
+  QueryError,
+  queryErrorCode,
+  RestError,
+  throttledWaitMs,
+  unavailableRetryMs,
+} from "~/protocol/index.ts";
 import { DATA_BATCH_MAX_OPS, DATA_QUERY_MAX_ROWS } from "~/contract/artifactsworkspace.ts";
 import { keyedWrite, type KeyedAnswer, type KeyedRequest } from "../keyedWrite.ts";
 import { undoData, writeData, type DataVia } from "./api.ts";
 import { requiredColumns } from "./sheet.ts";
-import { dataRefusalText } from "./words.ts";
+import { dataRefusalReason, dataRefusalText } from "./words.ts";
 
 /** The packed form of a state-log position (`statelog.Position.Packed`): `(generation << 40) | seq`. */
 export function packedPosition(p: LogPosition | undefined): number {
@@ -90,25 +125,65 @@ export type WriteResult =
       reason: string;
       conflict?: DataDoc[];
     }
-  /** Nothing was decided: this node's write budget is spent, and the same write may be sent again after the wait. */
+  /**
+   * Nothing was decided: this node's write budget is spent, and the same write
+   * may be sent again after the wait its `Retry-After` names, read by
+   * `throttledWaitMs`; `retryAfterMs` is absent where it named none.
+   */
   | { verdict: "rate_limited"; reason: string; retryAfterMs?: number }
-  /** Nobody could establish whether it landed; Retry sends exactly it again. */
-  | { verdict: "unknown"; reason: string };
+  /**
+   * Nobody could establish whether it landed. A Retry sends exactly it again
+   * where the store's holder offers one; where it offers none, the store reads
+   * its documents at once and `reason` says that sent again it is a new write.
+   * `retryAfterMs` is the wait the engine named before it may be sent again
+   * (the unknown answer's), absent where it named none, when nothing may send
+   * it again on a timer.
+   */
+  | { verdict: "unknown"; reason: string; retryAfterMs?: number };
 
-/** One cell a write sets, with the value drawn there until the engine answers. */
-interface Cell {
+/** A document a write names. */
+interface DocRef {
   collection: string;
   doc: string;
+}
+
+/** One cell a write sets, with the value drawn there until the engine answers. */
+interface Cell extends DocRef {
   field: string;
   value: unknown;
 }
 
-/** A write this tab has made whose outcome is not known, kept for its Retry. */
-interface Unsettled {
+/** What a write draws over the engine's documents: a cell's value, or a row it adds. */
+interface Drawn {
+  /**
+   * The write's position once the engine applied it, drawn until the
+   * document's version reaches it; 0 while the write is out or unconfirmed.
+   */
+  until: number;
+  /** Nobody could confirm the write: the next read of the document takes its place. */
+  unconfirmed: boolean;
+}
+
+type DrawnCell = Drawn & { value: unknown };
+
+/**
+ * Whether the engine's document has caught up with what a confirmed write drew
+ * there: its version has reached the write's position. Nothing catches up with
+ * a write still out or unconfirmed.
+ */
+const caughtUp = (entry: Drawn, version: number): boolean =>
+  entry.until > 0 && version >= entry.until;
+
+/** One write this tab made: its request, what it draws and the documents it names. */
+interface Write {
   request: KeyedRequest;
   cells: Cell[];
   /** Rows the write adds, drawn until the engine hands them back. */
-  rows: { collection: string; doc: string }[];
+  rows: DocRef[];
+  /** Rows the write deletes, drawn as they are until the engine has the delete. */
+  deleted: DocRef[];
+  /** The entries it drew last, by cell key and by row key: all its answer settles. */
+  drawn: { cells: Map<string, DrawnCell>; rows: Map<string, Drawn> };
 }
 
 /** A new row the reader is filling in: nothing of it has gone to the engine. */
@@ -154,10 +229,23 @@ export interface DataStoreOptions {
   write?: (req: KeyedRequest) => Promise<KeyedAnswer>;
   /** Mints an operation key for a new write. */
   newKey: () => string;
+  /**
+   * Whether the screens the store is held for offer the reader a Retry of a
+   * write nobody could confirm, sending it again under its own key (the
+   * sheet's and the Data panel's strips do). Where none is offered (a page's
+   * bridge, which mints a key for every call), no write is kept for one: its
+   * documents are read at once instead. Nor is a mark kept on a cell of a
+   * write that failed, which only those strips draw and dismiss: a page hears
+   * a write's end from its answer, and a mark nothing reads would stand per
+   * failed cell for as long as the store does.
+   */
+  offersRetry: boolean;
 }
 
 const cellKey = (collection: string, doc: string, field: string) =>
   `${collection}\u0000${doc}\u0000${field}`;
+
+const docKey = (collection: string, doc: string) => `${collection}\u0000${doc}`;
 
 /**
  * What one push moved: the collections it named, or every collection (a
@@ -178,6 +266,7 @@ export class ArtifactDataStore {
   private readonly clientID: string;
   private readonly send: (req: KeyedRequest) => Promise<KeyedAnswer>;
   private readonly newKey: () => string;
+  private readonly offersRetry: boolean;
 
   private schemaAnswer: DataSchemaAnswer | null = null;
   private schemaError: QueryError | null = null;
@@ -193,18 +282,26 @@ export class ArtifactDataStore {
     }
   >();
   /** The reader's own values, drawn over the documents until the engine's catch up. */
-  private readonly overlay = new Map<string, { value: unknown; until: number }>();
-  /**
-   * Rows the reader added, by `collection\u0000doc`, drawn until the engine's
-   * own document arrives: zero while the write is out, the write's position
-   * once it is confirmed.
-   */
-  private readonly adding = new Map<string, number>();
+  private readonly overlay = new Map<string, DrawnCell>();
+  /** Rows the reader added, by `collection\u0000doc`, drawn until the engine's own document arrives. */
+  private readonly adding = new Map<string, Drawn>();
   /** New rows waiting on a required value, by `collection\u0000doc`. */
   private readonly drafts = new Map<string, DraftRow>();
-  /** Why the engine refused a new row that has no cell to say it on. */
-  private addRefusalReason: string | null = null;
-  private readonly unsettled: Unsettled[] = [];
+  /**
+   * What became of a new row that has no cell to say it on: why the engine
+   * refused it, or that nobody could confirm it.
+   */
+  private addNoticeText: string | null = null;
+  /** Writes nobody could confirm, kept for a Retry: none where the holder offers none. */
+  private readonly unsettled: Write[] = [];
+  /**
+   * Cells marked as changes nobody could confirm and no Retry will send, by
+   * `doc\u0000field` as the marks are keyed, with the words on each.
+   */
+  private readonly unconfirmedMarks = new Map<
+    string,
+    { doc: string; field: string; message: string }
+  >();
   /** The reader's own applied writes, newest last: what Mod+Z undoes. */
   private readonly undoable: number[] = [];
   /** The undos of those, newest last: what Mod+Shift+Z undoes again. */
@@ -221,7 +318,14 @@ export class ArtifactDataStore {
     this.clientID = options.clientID;
     this.send = options.write ?? keyedWrite;
     this.newKey = options.newKey;
-    this.pending.subscribe(() => this.emit());
+    this.offersRetry = options.offersRetry;
+    this.pending.subscribe(() => {
+      // A MARK DISMISSED, OR CLEARED BY AN EDIT OF ITS CELL, is no longer counted.
+      for (const [key, mark] of this.unconfirmedMarks)
+        if (this.pending.refusal(mark.doc, mark.field) !== mark.message)
+          this.unconfirmedMarks.delete(key);
+      this.emit();
+    });
   }
 
   // ---- reading -----------------------------------------------------------
@@ -287,7 +391,8 @@ export class ArtifactDataStore {
         if (coll !== collection || id !== doc.id) continue;
         if (entry.value === null) delete fields[field];
         else fields[field] = entry.value;
-        if (this.pending.isPending(id, field)) pending = true;
+        // A VALUE NOBODY COULD CONFIRM is no more decided than one still out.
+        if (entry.unconfirmed || this.pending.isPending(id, field)) pending = true;
       }
       out.push({ doc, fields, pending });
     }
@@ -334,14 +439,17 @@ export class ArtifactDataStore {
     if (this.drafts.delete(`${collection}\u0000${id}`)) this.emit();
   }
 
-  /** Why the engine refused a new row, until the reader dismisses it. */
-  get addRefusal(): string | null {
-    return this.addRefusalReason;
+  /**
+   * What became of a new row that has no cell to say it on, until the reader
+   * dismisses it: why the engine refused it, or that nobody could confirm it.
+   */
+  get addNotice(): string | null {
+    return this.addNoticeText;
   }
 
-  dismissAddRefusal(): void {
-    if (this.addRefusalReason === null) return;
-    this.addRefusalReason = null;
+  dismissAddNotice(): void {
+    if (this.addNoticeText === null) return;
+    this.addNoticeText = null;
     this.emit();
   }
 
@@ -417,6 +525,8 @@ export class ArtifactDataStore {
     c.through = through;
     c.status = "loaded";
     c.error = null;
+    // EVERY DOCUMENT OF IT WAS READ, a row the engine holds none of too.
+    this.gaveWay(collection);
     this.settleOverlay();
     this.emit();
   }
@@ -447,6 +557,8 @@ export class ArtifactDataStore {
       // ADOPTED ONLY ONCE THE LAST PAGE IS IN: a catch-up that fails part
       // way asks again from where it started, never past rows it never read.
       c.through = Math.max(c.through, through);
+      // WHAT IT DID NOT CARRY IS UNCHANGED, so every document of it was read.
+      this.gaveWay(collection);
     } catch (err) {
       if (this.stopped) return;
       c.error = err instanceof QueryError ? err : new QueryError("query_failed");
@@ -455,7 +567,7 @@ export class ArtifactDataStore {
     this.emit();
   }
 
-  /** One document read again, for a write whose push did not arrive. */
+  /** One document read again, for a write whose push did not arrive or nobody could confirm. */
   async refreshDoc(collection: string, id: string): Promise<void> {
     try {
       const doc = await this.socket.query("artifact_data_doc", {
@@ -467,10 +579,14 @@ export class ArtifactDataStore {
       this.applyDoc(collection, doc);
     } catch (err) {
       if (this.stopped) return;
-      // A DOCUMENT NOTHING HOLDS any more was deleted: forget it.
+      // A DOCUMENT NOTHING HOLDS any more was deleted, or never written: forget it.
       if (err instanceof QueryError && err.message === "not_found") {
         const c = this.collections.get(collection);
         c?.docs.delete(id);
+        this.gaveWay(collection, id);
+        // AND IN A COLLECTION THE STORE HOLDS NONE OF, what a confirmed write
+        // drew on it: no read of it will bring a version there.
+        if (!c) this.settledByRead(collection, id, null);
       }
     }
     this.settleOverlay();
@@ -535,8 +651,16 @@ export class ArtifactDataStore {
   }
 
   private applyDoc(collection: string, doc: DataDoc): void {
+    // READ, NEWER OR NOT: what the store holds of it is the engine's body,
+    // and in a collection it holds none of (a page that writes rows it never
+    // subscribed to) what the write drew is drawn by nobody: a confirmed
+    // write's is settled by the version read, since no other comes there.
+    this.gaveWay(collection, doc.id);
     const c = this.collections.get(collection);
-    if (!c) return;
+    if (!c) {
+      this.settledByRead(collection, doc.id, doc.version);
+      return;
+    }
     if ((c.versions.get(doc.id) ?? -1) >= doc.version) return;
     c.versions.set(doc.id, doc.version);
     if (doc.deleted) c.docs.delete(doc.id);
@@ -545,17 +669,42 @@ export class ArtifactDataStore {
 
   /** Drops each overlay value, and each added row, the engine's own document has caught up with. */
   private settleOverlay(): void {
-    const versionOf = (collection: string, id: string) =>
-      this.collections.get(collection)?.versions.get(id) ?? 0;
-    for (const [key, entry] of this.overlay) {
-      if (entry.until <= 0) continue;
-      const [collection, id] = key.split("\u0000") as [string, string];
-      if (versionOf(collection, id) >= entry.until) this.overlay.delete(key);
+    for (const drawn of [this.overlay, this.adding]) {
+      for (const [key, entry] of drawn) {
+        const [collection, id] = key.split("\u0000") as [string, string];
+        const version = this.collections.get(collection)?.versions.get(id) ?? 0;
+        if (caughtUp(entry, version)) drawn.delete(key);
+      }
     }
-    for (const [key, until] of this.adding) {
-      if (until <= 0) continue;
-      const [collection, id] = key.split("\u0000") as [string, string];
-      if (versionOf(collection, id) >= until) this.adding.delete(key);
+  }
+
+  /**
+   * Settles what confirmed writes drew on one document of a collection the
+   * store holds none of, by a read of it, under [settleOverlay]'s rule
+   * ([caughtUp]) with the version read in place of one kept; `null` is a read
+   * that found no document this reader may hold, which settles every one.
+   */
+  private settledByRead(collection: string, id: string, version: number | null): void {
+    for (const drawn of [this.overlay, this.adding]) {
+      for (const [key, entry] of drawn) {
+        const [c, doc] = key.split("\u0000") as [string, string];
+        if (c !== collection || doc !== id) continue;
+        if (version === null ? entry.until > 0 : caughtUp(entry, version)) drawn.delete(key);
+      }
+    }
+  }
+
+  /**
+   * The engine's body for one document was just read, or for every document
+   * of a collection: what a write nobody could confirm drew there gives way.
+   */
+  private gaveWay(collection: string, doc?: string): void {
+    for (const drawn of [this.overlay, this.adding]) {
+      for (const [key, entry] of drawn) {
+        if (!entry.unconfirmed) continue;
+        const [c, id] = key.split("\u0000") as [string, string];
+        if (c === collection && (doc === undefined || id === doc)) drawn.delete(key);
+      }
     }
   }
 
@@ -643,7 +792,7 @@ export class ArtifactDataStore {
     if (isRefused(result)) {
       // BACK TO BEING A DRAFT: the refusal stands on its cells, over what they typed.
       this.drafts.set(key, draft);
-      this.addRefusalReason = null;
+      this.addNoticeText = null;
       this.emit();
     }
   }
@@ -660,7 +809,7 @@ export class ArtifactDataStore {
   ): Promise<WriteResult> {
     const result = await this.write([{ op: "set", collection, doc: id, fields }]);
     if (isRefused(result)) {
-      this.addRefusalReason = result.reason;
+      this.addNoticeText = result.reason;
       this.emit();
     }
     return result;
@@ -681,37 +830,25 @@ export class ArtifactDataStore {
    * how it ended; it rejects only for a write nobody sent.
    */
   async write(ops: DataOp[]): Promise<WriteResult> {
-    const cells = cellsOf(ops);
-    const rows = ops
-      .filter((op) => op.op === "set" && !this.collections.get(op.collection)?.versions.has(op.doc))
-      .map((op) => ({ collection: op.collection, doc: op.doc }));
-    const deleted = ops.filter((op) => op.op === "delete");
-    for (const cell of cells) {
-      this.overlay.set(cellKey(cell.collection, cell.doc, cell.field), {
-        value: cell.value,
-        until: 0,
-      });
-    }
-    for (const row of rows) this.adding.set(`${row.collection}\u0000${row.doc}`, 0);
-    const request: KeyedRequest = {
-      ...writeData(this.artifact, ops, this.clientID, this.via),
-      key: this.newKey(),
-    };
-    const result = await this.send_(request, cells, rows, true);
-    // A DELETE IS DRAWN when the engine has it: a row that vanished on the
-    // press and came back on a refusal reads as a glitch, and the confirmed
-    // delete is the push that follows.
-    if (result.verdict === "applied" && deleted.length > 0) {
-      for (const op of deleted) void this.refreshDoc(op.collection, op.doc);
-    }
-    return result;
+    const refs = (kind: DataOp["op"]) =>
+      ops.filter((op) => op.op === kind).map((op) => ({ collection: op.collection, doc: op.doc }));
+    return this.send_(
+      {
+        request: { ...writeData(this.artifact, ops, this.clientID, this.via), key: this.newKey() },
+        cells: cellsOf(ops),
+        rows: refs("set").filter((r) => !this.collections.get(r.collection)?.versions.has(r.doc)),
+        deleted: refs("delete"),
+        drawn: { cells: new Map(), rows: new Map() },
+      },
+      false,
+    );
   }
 
-  /** Every write whose outcome nobody could establish, sent again exactly, under its own key. */
+  /** Every write kept for a Retry, drawn again and sent again exactly, under its own key. */
   async retry(): Promise<void> {
     const again = this.unsettled.splice(0);
     this.emit();
-    for (const u of again) await this.send_(u.request, u.cells, u.rows, false);
+    for (const write of again) await this.send_(write, true);
   }
 
   /** Writes waiting on a Retry. */
@@ -719,85 +856,178 @@ export class ArtifactDataStore {
     return this.unsettled.length;
   }
 
-  /** Sends one write and settles everything it drew. `record` puts an applied write on the undo stack. */
-  private async send_(
-    request: KeyedRequest,
-    cells: Cell[],
-    rows: { collection: string; doc: string }[],
-    record: boolean,
-  ): Promise<WriteResult> {
-    const settles = cells.map((c) => this.pending.begin(c.doc, c.field));
+  /**
+   * Cells whose change nobody could confirm and no Retry will send, while
+   * their mark stands: what a sheet's strip says are not confirmed, never not
+   * saved.
+   */
+  get unconfirmedCount(): number {
+    return this.unconfirmedMarks.size;
+  }
+
+  /**
+   * Draws one write, sends it and settles what it drew by the answer. `again`
+   * is a Retry, whose key went before: applied, it goes on no undo stack, and
+   * refused, it is not reverted (the module doc says why).
+   */
+  private async send_(write: Write, again: boolean): Promise<WriteResult> {
+    this.draw(write);
+    const settles = write.cells.map((c) => this.pending.begin(c.doc, c.field));
     this.emit();
-    const answer = await this.send(request);
-    if (this.stopped) return resultOf(answer);
+    const answer = await this.send(write.request);
     const result = resultOf(answer);
+    if (this.stopped) return result;
+    let said = result;
     switch (result.verdict) {
       case "applied":
-        this.confirmed(cells, rows, result.position);
+        this.confirmed(write, result.position);
         for (const settle of settles) settle({ ok: true });
-        if (record) {
+        if (!again) {
           this.undoable.push(result.seq);
           this.redoable.length = 0;
         }
         this.settleOverlay();
-        this.confirmLater(cells, rows, result.position);
+        this.confirmLater(write, result.position);
+        // A DELETE IS DRAWN when the engine has it: a row that vanished on the
+        // press and came back on a refusal reads as a glitch, and the confirmed
+        // delete is the push that follows, or this read where none comes.
+        for (const row of write.deleted) void this.refreshDoc(row.collection, row.doc);
         break;
       case "pending":
         // DURABLE, AND THE VERDICT IS ON ITS POSITION: the cells stay pending
         // until the store's history says what the applier decided.
-        void this.verdictAt(request, cells, rows, settles, result.position, record);
+        void this.verdictAt(write, settles, result.position, !again);
         break;
       case "unknown":
         // KEPT, VALUES AND ALL, for a Retry under the same key, which the
-        // engine applies once whether or not the first attempt landed.
-        this.unsettled.push({ request, cells, rows });
-        for (const settle of settles) settle({ ok: false, message: result.reason });
+        // engine applies once whether or not the first attempt landed. Where
+        // none is offered, the answer's own "Try again" would promise that
+        // Retry, and sent again the write would be a new one.
+        said = this.offersRetry ? result : { ...result, reason: NEW_IF_SENT_AGAIN };
+        this.unconfirmed(write, settles, said.reason);
+        this.keepForRetry(write);
         break;
       default:
-        this.reverted(cells, rows);
-        for (const settle of settles) settle({ ok: false, message: result.reason });
+        if (!again) {
+          this.reverted(write);
+          this.failed(write, settles, result.reason);
+          break;
+        }
+        // THE KEY SENT AGAIN WAS REFUSED, which says nothing of an earlier
+        // sending: kept for a Retry only past a spent budget, whose wait can
+        // change the answer.
+        this.unconfirmed(write, settles, retryRefused("This change", result));
+        if (result.verdict === "rate_limited") this.keepForRetry(write);
+        else this.letGo(write, retryRefused("A new row", result));
     }
     this.emit();
-    return result;
+    return said;
   }
 
-  /** A write the engine applied: its overlay stays until the documents reach its position. */
-  private confirmed(
-    cells: Cell[],
-    rows: { collection: string; doc: string }[],
-    position: number,
+  /** Draws a write as out: its cells' values and the rows it adds, each an entry of its own. */
+  private draw(write: Write): void {
+    write.drawn = { cells: new Map(), rows: new Map() };
+    for (const cell of write.cells) {
+      const entry = { value: cell.value, until: 0, unconfirmed: false };
+      const key = cellKey(cell.collection, cell.doc, cell.field);
+      this.overlay.set(key, entry);
+      write.drawn.cells.set(key, entry);
+    }
+    for (const row of write.rows) {
+      const entry = { until: 0, unconfirmed: false };
+      const key = docKey(row.collection, row.doc);
+      this.adding.set(key, entry);
+      write.drawn.rows.set(key, entry);
+    }
+  }
+
+  /** A write the engine applied: what it drew stays until the documents reach its position. */
+  private confirmed(write: Write, position: number): void {
+    for (const entry of [...write.drawn.cells.values(), ...write.drawn.rows.values()])
+      entry.until = position;
+  }
+
+  /** A write the engine refused: what it drew goes, and the cells show what the engine holds. */
+  private reverted(write: Write): void {
+    for (const [key, entry] of write.drawn.cells)
+      if (this.overlay.get(key) === entry) this.overlay.delete(key);
+    for (const [key, entry] of write.drawn.rows)
+      if (this.adding.get(key) === entry) this.adding.delete(key);
+  }
+
+  /**
+   * A write nobody could confirm, which may have landed: never reverted, what
+   * it drew gives way to the next read of its documents, and its cells say
+   * `message`.
+   */
+  private unconfirmed(
+    write: Write,
+    settles: ((outcome: SheetSettle) => void)[],
+    message: string,
   ): void {
-    for (const cell of cells) {
-      const entry = this.overlay.get(cellKey(cell.collection, cell.doc, cell.field));
-      if (entry) entry.until = position;
-    }
-    for (const row of rows) {
-      const key = `${row.collection}\u0000${row.doc}`;
-      if (this.adding.has(key)) this.adding.set(key, position);
-    }
+    for (const entry of [...write.drawn.cells.values(), ...write.drawn.rows.values()])
+      entry.unconfirmed = true;
+    this.failed(write, settles, message);
   }
 
-  /** A write the engine refused: everything it drew goes, and the cells show what the engine holds. */
-  private reverted(cells: Cell[], rows: { collection: string; doc: string }[]): void {
-    for (const cell of cells) this.overlay.delete(cellKey(cell.collection, cell.doc, cell.field));
-    for (const row of rows) this.adding.delete(`${row.collection}\u0000${row.doc}`);
+  /**
+   * A write's cells settled as not saved, or not confirmed, each marked with
+   * `message` where the holder draws marks ([DataStoreOptions.offersRetry]),
+   * and left unmarked where it draws none.
+   */
+  private failed(write: Write, settles: ((outcome: SheetSettle) => void)[], message: string): void {
+    for (const settle of settles) settle({ ok: false, message });
+    if (!this.offersRetry)
+      for (const { doc, field } of write.cells) this.pending.dismiss(doc, field);
+  }
+
+  /**
+   * An unconfirmed write whose Retry the engine refused for good: its cells
+   * count on the strip that offered the Retry as not confirmed while their
+   * marks stand, a new row with no cell is said there as `rowNotice`, and its
+   * documents are read now, so the engine's body takes the place of what it
+   * drew.
+   */
+  private letGo(write: Write, rowNotice: string): void {
+    for (const { doc, field } of write.cells) {
+      const message = this.pending.refusal(doc, field);
+      if (message !== undefined)
+        this.unconfirmedMarks.set(`${doc}\u0000${field}`, { doc, field, message });
+    }
+    const said = (row: DocRef) =>
+      write.cells.some((c) => c.collection === row.collection && c.doc === row.doc);
+    if (!write.rows.every(said)) this.addNoticeText = rowNotice;
+    this.readBack(write);
+  }
+
+  /**
+   * An unconfirmed write a Retry could settle: kept for one where the holder
+   * offers it, else read back at once, since nothing will send it again under
+   * its key and only the engine's body can settle what it drew. A holder with
+   * no Retry draws no strip either, so nothing is counted for one.
+   */
+  private keepForRetry(write: Write): void {
+    if (this.offersRetry) this.unsettled.push(write);
+    else this.readBack(write);
+  }
+
+  /** Reads each document a write names, so the engine's body takes the place of what it drew. */
+  private readBack(write: Write): void {
+    for (const { collection, doc } of eachDoc([...write.cells, ...write.rows, ...write.deleted]))
+      void this.refreshDoc(collection, doc);
   }
 
   /**
    * A confirmed write whose push has not come in a few seconds (a socket that
    * dropped as it was answered) reads the documents it wrote, so its overlay
-   * gives way to the engine's body rather than standing in for it.
+   * gives way to the engine's body rather than standing in for it. In a
+   * collection the store holds none of, which no push reaches, this read is
+   * what settles it ([settledByRead]).
    */
-  private confirmLater(
-    cells: { collection: string; doc: string }[],
-    rows: { collection: string; doc: string }[],
-    position: number,
-  ): void {
+  private confirmLater(write: Write, position: number): void {
     setTimeout(() => {
       if (this.stopped) return;
-      const docs = new Set([...cells, ...rows].map((c) => `${c.collection}\u0000${c.doc}`));
-      for (const key of docs) {
-        const [collection, doc] = key.split("\u0000") as [string, string];
+      for (const { collection, doc } of eachDoc([...write.cells, ...write.rows])) {
         const version = this.collections.get(collection)?.versions.get(doc) ?? 0;
         if (version < position) void this.refreshDoc(collection, doc);
       }
@@ -806,17 +1036,17 @@ export class ArtifactDataStore {
 
   /** The applier's verdict on a write accepted and not yet applied where it was answered. */
   private async verdictAt(
-    request: KeyedRequest,
-    cells: Cell[],
-    rows: { collection: string; doc: string }[],
+    write: Write,
     settles: ((outcome: SheetSettle) => void)[],
     position: number,
     record: boolean,
   ): Promise<void> {
-    const opID = request.key ?? "";
-    const first = cells[0] ?? rows[0];
+    const opID = write.request.key ?? "";
+    const first = write.cells[0] ?? write.rows[0];
+    let wait = CONFIRM_WAIT_MS;
     for (let attempt = 0; attempt < VERDICT_ATTEMPTS && !this.stopped; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, CONFIRM_WAIT_MS));
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      wait = CONFIRM_WAIT_MS;
       if (this.stopped) return;
       let entry: DataHistoryEntry | undefined;
       try {
@@ -826,39 +1056,42 @@ export class ArtifactDataStore {
           limit: 50,
         });
         entry = page.entries.find((e) => e.op_id === opID);
-      } catch {
-        // THE HISTORY COULD NOT BE READ THIS TIME: the next attempt asks
-        // again, and after the last the write is offered for a Retry.
+      } catch (err) {
+        // THE HISTORY COULD NOT BE READ THIS TIME, and when it is asked again
+        // is the engine's ([historyAgainAfter]); one no wait clears ends the
+        // looking now, as the last attempt does.
+        const again = historyAgainAfter(err);
+        if (again === null) break;
+        wait = again;
         continue;
       }
       if (!entry) continue;
       if (entry.verdict === "applied") {
-        this.confirmed(cells, rows, position);
+        this.confirmed(write, position);
         for (const settle of settles) settle({ ok: true });
         if (record) {
           this.undoable.push(entry.seq);
           this.redoable.length = 0;
         }
-        for (const doc of new Set(
-          [...cells, ...rows].map((c) => `${c.collection}\u0000${c.doc}`),
-        )) {
-          const [collection, id] = doc.split("\u0000") as [string, string];
-          void this.refreshDoc(collection, id);
-        }
+        for (const { collection, doc } of eachDoc([...write.cells, ...write.rows]))
+          void this.refreshDoc(collection, doc);
       } else {
-        this.reverted(cells, rows);
-        for (const settle of settles)
-          settle({ ok: false, message: dataRefusalText(entry.verdict) });
+        this.reverted(write);
+        this.failed(write, settles, dataRefusalText(entry.verdict));
       }
       this.emit();
       return;
     }
     if (this.stopped) return;
     // NO VERDICT CAME BACK in the time this tab waits: the write is kept for
-    // a Retry, which the engine collapses onto the first if it landed.
-    this.unsettled.push({ request, cells, rows });
-    for (const settle of settles)
-      settle({ ok: false, message: "This change could not be confirmed. Retry it." });
+    // a Retry where one is offered, which the engine collapses onto the first
+    // if it landed, and read back where none is.
+    this.unconfirmed(
+      write,
+      settles,
+      this.offersRetry ? "This change could not be confirmed. Retry it." : NEW_IF_SENT_AGAIN,
+    );
+    this.keepForRetry(write);
     this.emit();
   }
 
@@ -949,8 +1182,29 @@ function undecided(result: WriteResult): boolean {
 /** How long a confirmed write waits for its push before reading what it wrote. */
 const CONFIRM_WAIT_MS = 3_000;
 
-/** How many times a pending write's verdict is looked for in the history before Retry is offered. */
+/** How many times a pending write's verdict is looked for in the history before it is unconfirmed. */
 const VERDICT_ATTEMPTS = 5;
+
+/**
+ * What a write nobody could confirm says where no Retry is offered: the same
+ * ops sent again are a new write, which the engine applies again if the first
+ * landed, never the Retry under the same key that it applies once.
+ */
+const NEW_IF_SENT_AGAIN = "This change could not be confirmed. Sending it again makes a new one.";
+
+/**
+ * How soon a history read that failed is asked again, or null for not at all.
+ * One nobody answered, or an answer this tab could not read, keeps the
+ * attempts' cadence; an `unavailable` waits what its frame named
+ * (`unavailableRetryMs`, null for a zero); any other refusal is the engine's
+ * decision, which asking again only repeats.
+ */
+function historyAgainAfter(err: unknown): number | null {
+  if (!(err instanceof QueryError)) return CONFIRM_WAIT_MS;
+  const code = queryErrorCode(err.message);
+  if (code === "unavailable") return unavailableRetryMs(err.refusal);
+  return code === "timeout" || code === "closed" ? CONFIRM_WAIT_MS : null;
+}
 
 /** The cells a batch of ops writes, with the value each draws until the engine answers. */
 function cellsOf(ops: readonly DataOp[]): Cell[] {
@@ -963,6 +1217,30 @@ function cellsOf(ops: readonly DataOp[]): Cell[] {
     }
   }
   return out;
+}
+
+/** Each document `refs` name, once. */
+function eachDoc(refs: readonly DocRef[]): DocRef[] {
+  const out = new Map<string, DocRef>();
+  for (const { collection, doc } of refs) out.set(docKey(collection, doc), { collection, doc });
+  return [...out.values()];
+}
+
+/**
+ * What `what` ("This change") says once the engine refused its Retry: that
+ * it could not be confirmed and why, never "Not saved", since an earlier
+ * sending may have landed, so the applier's verdict is said without that tag.
+ */
+function retryRefused(
+  what: string,
+  result: Exclude<WriteResult, { verdict: "applied" | "pending" | "unknown" }>,
+): string {
+  if (result.verdict === "rate_limited") return `${what} could not be confirmed. ${result.reason}`;
+  const why =
+    result.reason === dataRefusalText(result.verdict)
+      ? dataRefusalReason(result.verdict)
+      : result.reason;
+  return `${what} could not be confirmed, and sending it again was refused. ${why}`;
 }
 
 /** A new row's id: random, and within the document grammar. */
@@ -979,14 +1257,18 @@ export function resultOf(answer: KeyedAnswer): WriteResult {
     if (answer.pending || body.verdict === "pending") return { verdict: "pending", position };
     return { verdict: "applied", seq: body.seq ?? 0, position };
   }
-  if (answer.kind === "unknown") return { verdict: "unknown", reason: answer.text };
+  if (answer.kind === "unknown") {
+    const { text: reason, retryAfterMs } = answer;
+    return { verdict: "unknown", reason, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) };
+  }
   const err = answer.error;
   if (!err) return { verdict: "invalid", reason: answer.text };
   if (err.status === 429) {
+    const wait = throttledWaitMs(err.retryAfterSeconds);
     return {
       verdict: "rate_limited",
       reason: refusedReason(err, answer.text),
-      ...(err.retryAfterSeconds !== null ? { retryAfterMs: err.retryAfterSeconds * 1000 } : {}),
+      ...(wait !== null ? { retryAfterMs: wait } : {}),
     };
   }
   // THE APPLIER'S VERDICT IN THE READER'S WORDS. Its own detail names the

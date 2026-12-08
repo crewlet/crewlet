@@ -773,7 +773,7 @@ func TestAClosedHandleTakesNothingTheNextReaderNeeds(t *testing.T) {
 		t.Fatalf("the next reader's pull: %v", err)
 	}
 	next.mu.Lock()
-	err = next.request(1, 0, 20*time.Second)
+	_, err = next.request(1, 0, 20*time.Second)
 	next.mu.Unlock()
 	if err != nil {
 		t.Fatalf("the next reader's request: %v", err)
@@ -841,7 +841,7 @@ func TestARecordDeliveredToARequestTheClientGaveUpOnIsTakenByTheNext(t *testing.
 		t.Fatalf("the standing pull: %v", err)
 	}
 	p.mu.Lock()
-	if err := p.request(1, 0, 20*time.Second); err != nil {
+	if _, err := p.request(1, 0, 20*time.Second); err != nil {
 		p.mu.Unlock()
 		t.Fatalf("a long request: %v", err)
 	}
@@ -915,13 +915,13 @@ func TestAStatusEndsOnlyTheRequestItNames(t *testing.T) {
 	p.mu.Lock()
 	// A request the server ends at once with a `404`, counted out here
 	// before that status arrives...
-	if err := p.request(1, 0, 0); err != nil {
+	if _, err := p.request(1, 0, 0); err != nil {
 		p.mu.Unlock()
 		t.Fatalf("a no-wait request: %v", err)
 	}
 	p.requests = p.requests[:len(p.requests)-1]
 	// ...and the request that follows it, standing when the status lands.
-	if err := p.request(1, 0, 20*time.Second); err != nil {
+	if _, err := p.request(1, 0, 20*time.Second); err != nil {
 		p.mu.Unlock()
 		t.Fatalf("the next request: %v", err)
 	}
@@ -949,7 +949,7 @@ func TestAStatusEndsOnlyTheRequestItNames(t *testing.T) {
 		time.Sleep(time.Millisecond) //fixedwait:liveness
 	}
 	// THE FENCE, behind the first's `404` at the inbox.
-	if err := p.request(1, 0, 0); err != nil {
+	if _, err := p.request(1, 0, 0); err != nil {
 		p.mu.Unlock()
 		t.Fatalf("the fence: %v", err)
 	}
@@ -1081,7 +1081,7 @@ func standLong(t *testing.T, cons *DomainConsumer) *puller {
 		t.Fatalf("the standing pull: %v", err)
 	}
 	p.mu.Lock()
-	err = p.request(1, 0, 20*time.Second)
+	_, err = p.request(1, 0, 20*time.Second)
 	p.mu.Unlock()
 	if err != nil {
 		t.Fatalf("a long request: %v", err)

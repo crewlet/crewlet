@@ -149,7 +149,7 @@ import {
   useSeatSetup,
   type Seat,
 } from "~/lib/seats.ts";
-import { useAgents, useExecutors, useOrg } from "~/lib/store-hooks.ts";
+import { useAgents, useOrg } from "~/lib/store-hooks.ts";
 import { useRuns } from "~/lib/runs.ts";
 import { runStanding } from "~/lib/runStanding.ts";
 import { useViewer } from "~/lib/viewer.ts";
@@ -273,8 +273,15 @@ export function SeatScreen({ handle }: { handle: string }) {
       sort: "-priority,updated",
       limit: WORK_PAGE,
     },
-    // WORKLET'S QUESTION, asked only of a reader holding it.
-    { enabled: !!seat?.handle && viewer.worklet && ask.tracker, pollMs: 30_000 },
+    // WORKLET'S QUESTION, asked only of a reader holding it. ON THE PUSH for
+    // the seat's record, which comes for the reader's own seat alone: work
+    // handed to them or taken off them writes them a notice
+    // (`lib/useQueueCount.ts`).
+    {
+      enabled: !!seat?.handle && viewer.worklet && ask.tracker,
+      pollMs: 30_000,
+      refetchOnInboxOf: seat?.handle ?? "",
+    },
   );
   // WHAT THE SEAT SAID is its lead's and an admin's to read — see the file's
   // doc.
@@ -804,12 +811,10 @@ function Notices({
   nameOf: (key: string) => string;
 }) {
   // THE SEAT'S RUN AS EVERY SCREEN FOLDS IT (`lib/runs.ts`): the durable row
-  // first, with what the engine states about it for this reader.
-  // THE DURABLE ROW IS ASKED FOR ONCE THE PUSH SHOWS THE SEAT'S RUN PARKED:
-  // it is what says whether the question waits on this reader and whether
-  // they may answer it, and it wins over a push that has not caught up.
-  const pushed = seatRun(useExecutors(), seat);
-  const shared = seatRun(useRuns(pushed !== null && awaitingPerson(pushed.status)).runs, seat);
+  // first, with what the engine states about it for this reader, which says
+  // whether the question waits on this reader and whether they may answer it,
+  // and wins over a push that has not caught up.
+  const shared = seatRun(useRuns().runs, seat);
   if (seat.kind === "human" || !agent) return null;
   const state = shownStateOf(agent);
   const paused = agent.paused ?? null;

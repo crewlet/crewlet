@@ -45,6 +45,18 @@ func NotAQuestion() Refusal {
 		"nothing to answer."}
 }
 
+// DeferralOutOfRange is a "not yet" whose date is under an hour or over 90
+// days ahead.
+func DeferralOutOfRange() Refusal {
+	return Refusal{person: "Pick a time to check back between an hour and 90 days from now."}
+}
+
+// DeferredTooOften is a "not yet" to a question after n in a row.
+func DeferredTooOften(n int) Refusal {
+	return Refusal{person: fmt.Sprintf("This was put off %d times in a row. Answer it, "+
+		"or move the item.", n)}
+}
+
 // QuestionRemoved is an answer to a question that was removed.
 func QuestionRemoved() Refusal {
 	return Refusal{person: "That question was removed, so it can no longer " +

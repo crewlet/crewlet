@@ -88,12 +88,13 @@ func Guide() setup.Guide {
 			"is stored on a server or in an agent's box.",
 		Prepare: []setup.Step{
 			{
+				ID: "press-connect",
 				Text: vendortext.Of(vendortext.W("Press "), vendortext.UI("Connect"),
 					vendortext.W(" to create Crewlet's certificate authority.")),
 				Yields: "certificate_authority",
 			},
-			{Text: vendortext.Plain("Add each server, compare its host key with the server's console, and run its setup as root.")},
-			{Text: vendortext.Plain("Press Test connection on each server, then turn agents on from the Agents tab.")},
+			{ID: "add-each-server-compare-its", Text: vendortext.Plain("Add each server, compare its host key with the server's console, and run its setup as root.")},
+			{ID: "press-test-connection-on-each", Text: vendortext.Plain("Press Test connection on each server, then turn agents on from the Agents tab.")},
 		},
 	}
 }

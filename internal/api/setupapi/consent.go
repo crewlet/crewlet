@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // AN INTEGRATION'S CONSENT GRANT, for a product that refuses service accounts
@@ -36,6 +37,26 @@ type ConsentSignIns interface {
 	// SignInCallback is where the vendor sends the person back, the redirect
 	// URI a consent product's client registers; "" with no public address.
 	SignInCallback() string
+	// ConsentHeld reports whether kind's grant is held and its vendor has not
+	// refused it for good.
+	ConsentHeld(ctx context.Context, kind integration.Kind) (bool, error)
+}
+
+// fillConsents gives each consent requirement in reqs whether kind's grant is
+// held now: the grant is the engine's, never the document's. A grant that
+// cannot be read leaves it unanswered (Resolved null).
+func (s *Service) fillConsents(ctx context.Context, kind integration.Kind, reqs []setup.Requirement) {
+	for i := range reqs {
+		if reqs[i].Kind != setup.KindConsent || s.consents == nil {
+			continue
+		}
+		held, err := s.consents.ConsentHeld(ctx, kind)
+		if err != nil {
+			log.WarnContext(ctx, "setup_consent_unread", "kind", kind, "error", err.Error())
+			continue
+		}
+		reqs[i].Present, reqs[i].Resolved = held, &held
+	}
 }
 
 // ConsentSignIn is a sign-in as the routes answer it: never its sealed half.

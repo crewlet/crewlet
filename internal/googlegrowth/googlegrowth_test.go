@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/googlegrowth"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/setup"
 )
 
 var patch = growth.Operation{ID: "x.items.patch", Method: "PATCH", Resource: "items", Class: growth.ClassOperate,
@@ -967,4 +968,22 @@ func TestARequestShapedByItsTargetIsMadeFromTheStateItBinds(t *testing.T) {
 	if got != "allowed,applied,allowed,void" || writes != 1 {
 		t.Errorf("recorded %s after %d writes, want the second approval void and unsent", got, writes)
 	}
+}
+
+// THE SIGN-IN CLIENT'S PROJECT IS ASKED BESIDE ITS ID, optional, held to a
+// project ID's shape. Mutation: drop it, or write it beside the wrong client.
+func TestTheSignInClientsProjectIsAskedBesideItsID(t *testing.T) {
+	t.Parallel()
+	gc := &config.GoogleCloud{SignInClient: &config.GoogleOAuthClient{Project: "acme-signin"}}
+	for _, r := range googlegrowth.SignInClient(gc, func(string) (string, bool) { return "", false }) {
+		if r.Field != "sign_in_client_project" {
+			continue
+		}
+		if r.Required || r.Group != setup.GroupSignIn || r.Shape != setup.ShapeGoogleProject || !r.Present ||
+			r.ConfigPath != "integrations.google_cloud.sign_in_client.project" {
+			t.Errorf("sign_in_client_project = %+v", r)
+		}
+		return
+	}
+	t.Fatal("the sign-in client asks for no project")
 }

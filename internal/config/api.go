@@ -1,6 +1,9 @@
 package config
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"net"
 	"net/netip"
 	"net/url"
@@ -10,6 +13,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -273,11 +278,14 @@ func (a *API) validate(path Path, serving, ingress bool) error {
 	}
 	p.wrap(a.validateExternalURL(path, serving))
 	for i, block := range a.TrustedProxies {
-		p.wrap(checkTrustedProxy(idx(at(path, "trusted_proxies"), i), block))
+		p.wrap(checkBlock(idx(at(path, "trusted_proxies"), i), block,
+			"trusts every caller, so anyone could fake their address. List your "+
+				"proxies' address block instead, e.g. 10.0.0.0/8"))
 	}
 	p.wrap(a.Public.validate(at(path, "public"), ingress))
 	p.wrap(a.Artifacts.validate(at(path, "artifacts"), a, ingress))
 	p.wrap(a.Auth.validate(at(path, "auth"), *a, serving))
+	p.wrap(a.Auth.OIDC.validate(at(path, "auth.oidc"), path, *a))
 	return p.err()
 }
 
@@ -363,7 +371,8 @@ func checkExternalURL(path Path, raw, why, reachedBy string) error {
 	return p.err()
 }
 
-// checkTrustedProxy refuses an entry that cannot mean what it says.
+// checkBlock refuses an address block that cannot mean what it says;
+// everyone is why a zero-length prefix is refused where it is listed.
 //
 // # Why a bare address is refused rather than widened to a /32
 //
@@ -373,7 +382,7 @@ func checkExternalURL(path Path, raw, why, reachedBy string) error {
 // subnet; guessing the block is a catastrophe in the other direction. So
 // neither is guessed: the message names the /32 spelling and the operator
 // writes what they meant.
-func checkTrustedProxy(path Path, block string) error {
+func checkBlock(path Path, block, everyone string) error {
 	var p problems
 	entry := strings.TrimSpace(block)
 	switch {
@@ -403,19 +412,13 @@ func checkTrustedProxy(path Path, block string) error {
 					"prefix length, e.g. 10.0.0.0/8", entry, err)
 			break
 		}
-		// EVERYTHING IS NOT A PROXY. A zero-length prefix says every
-		// peer's forwarded header is believed, which is the same as
-		// having no client address at all: anyone may state their own,
-		// so the throttle bucket, the audit row and every per-source
-		// rule are chosen by the caller. It is refused rather than
-		// warned about because there is no deployment it is right for
-		// — a proxy in front of everything is still a finite set of
-		// addresses.
+		// A ZERO-LENGTH PREFIX IS EVERY ADDRESS: as trusted proxies, anyone
+		// may state their own client address (and so choose their throttle
+		// bucket and audit row); as operate's allowed sources, anyone may
+		// call. Refused, never warned about: the hosts in front of a node
+		// are always a finite set.
 		if prefix.Bits() == 0 {
-			p.add(path, ErrShape,
-				"%q trusts every caller, so anyone could fake their address. "+
-					"List your proxies' address block instead, e.g. 10.0.0.0/8",
-				entry)
+			p.add(path, ErrShape, "%q %s", entry, everyone)
 		}
 		if prefix.Addr() != prefix.Masked().Addr() {
 			p.add(path, ErrShape,
@@ -429,7 +432,7 @@ func checkTrustedProxy(path Path, block string) error {
 // APIAuth is how anyone (a person, a machine, this deployment's own operator)
 // proves who they are to the HTTP surface.
 //
-// There is no `allow_anonymous_read`, `disabled`, `oidc`, `backend`/`local` or
+// There is no `allow_anonymous_read`, `disabled`, `backend`/`local` or
 // `bootstrap` key; each is refused as unknown, so a file carrying one fails
 // rather than running a posture it no longer describes. Reads need a
 // credential (they carry transcripts, diary entries and the event stream); a
@@ -437,7 +440,7 @@ func checkTrustedProxy(path Path, block string) error {
 // principal is the `crewlet run -dev-principal` flag, not a field (a field is
 // copied into an image), refused unless `api.host` BINDS loopback: the bind,
 // not the external URL, because it is about who can open a socket here.
-// The first person is invited under the Tier A token below.
+// The first person is invited under a Tier A token below, or seeded ([FounderSeed]).
 type APIAuth struct {
 	// Admin is whether THIS NODE grants admin to those who hold it (`serve`),
 	// or clamps admin away and keeps every app (`refuse`). REQUIRED once the
@@ -454,8 +457,12 @@ type APIAuth struct {
 	Admin iam.AdminPosture `yaml:"admin,omitempty" json:"admin,omitempty" js:"enum=serve|refuse" desc:"Whether this node grants admin to those who hold it (serve), or clamps admin away and keeps every app (refuse). Required once the API is served."`
 
 	// Limits bound the company's sign-in policy on this node (ADR-0152).
-	// See [SignInLimits].
+	// Read through [APIAuth.SignInLimits], which an issuer narrows.
 	Limits SignInLimits `yaml:"limits,omitempty" json:"limits,omitzero"`
+
+	// OIDC is the OpenID Connect issuer this node signs people in through
+	// (ADR-0185), or zero for none. See [APIOIDC].
+	OIDC APIOIDC `yaml:"oidc,omitempty" json:"oidc,omitzero"`
 
 	// Audit is how long the identity estate keeps what happened.
 	Audit APIAudit `yaml:"audit,omitempty" json:"audit,omitzero"`
@@ -475,8 +482,15 @@ type APIAuth struct {
 
 	// Tokens are this deployment's own machine credentials: break-glass,
 	// the operator CLI, a CI pipeline. At least one is REQUIRED once the
-	// API is served — see [APIAuth.validate].
-	Tokens []APIToken `yaml:"tokens,omitempty" json:"tokens,omitempty" desc:"The deployment's machine credentials. At least one is required once the API is served."`
+	// API is served, unless Founder seeds the first person: see
+	// [APIAuth.validate].
+	Tokens []APIToken `yaml:"tokens,omitempty" json:"tokens,omitempty" desc:"The deployment's machine credentials. At least one is required once the API is served, unless founder seeds the first person."`
+
+	// Founder seeds the company's first person ([FounderSeed]), the one other
+	// way they arrive, so a deployment may hold no Tier A token: nothing then
+	// signs in past the company's own people, whose administrators are its
+	// only way back in.
+	Founder FounderSeed `yaml:"founder,omitempty" json:"founder,omitzero"`
 
 	// AllowedOrigins are the browser origins CORS permits. Empty means
 	// SAME-ORIGIN ONLY: the dashboard is served by this process, so it
@@ -497,6 +511,43 @@ type APIAuth struct {
 	// revision records as author and credential. Entries follow
 	// [iam.ValidTokenID]; [APIAuth.MayWriteCompany] reads it (ADR-0030).
 	CompanyWriters []string `yaml:"company_writers,omitempty" json:"company_writers,omitempty" desc:"Ids of the Tier A tokens that alone may change the company document. Empty = whoever the authority table admits."`
+}
+
+// Admits reports whether a presented bearer is this token: its value, or for
+// a token held as its digest a bearer of that digest past the token floor
+// (as [Operate.Admits]). Both are compared in constant time.
+func (t APIToken) Admits(presented string) bool {
+	if t.TokenSHA256 != "" {
+		return digestAdmits(t.TokenSHA256, presented)
+	}
+	return presented != "" && subtle.ConstantTimeCompare([]byte(presented), []byte(t.Token)) == 1
+}
+
+// UnmarshalYAML decodes the entry strictly and notes whether token_sha256 was
+// written, so a refusal of an empty one names the field the operator wrote.
+func (t *APIToken) UnmarshalYAML(node *yaml.Node) error {
+	type fields APIToken
+	if err := decodeKnown(node, (*fields)(t)); err != nil {
+		return err
+	}
+	for node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == "token_sha256" {
+			t.digestWritten = true
+		}
+	}
+	return nil
+}
+
+// Digest is the token's lowercase hex SHA-256, from its value or as given.
+func (t APIToken) Digest() string {
+	if t.TokenSHA256 != "" {
+		return t.TokenSHA256
+	}
+	sum := sha256.Sum256([]byte(t.Token))
+	return hex.EncodeToString(sum[:])
 }
 
 // CompanyManaged reports whether the company document is managed: some Tier A
@@ -633,8 +684,17 @@ type APIToken struct {
 	ID string `yaml:"id" json:"id" js:"required;pattern=^[a-z0-9]+(-[a-z0-9]+)*(:[a-z0-9]+(-[a-z0-9]+)*)*$;maxlen=58" desc:"Short label; the token acts under the login token:<id>, which is recorded as the author of its writes. Lowercase letters, digits and hyphens, optionally joined by colons, at most 58 characters so the login stays within 64."`
 
 	// Token is the value, or a ${VAR} reference to it. Resolved once at
-	// startup and never stored.
-	Token string `secret:"true" yaml:"token" json:"token" js:"required" desc:"Token value or ${VAR} reference."`
+	// startup and never stored. Exactly one of Token and TokenSHA256 is set.
+	Token string `secret:"true" yaml:"token,omitempty" json:"token,omitempty" desc:"Token value or ${VAR} reference. Exactly one of token and token_sha256."`
+
+	// TokenSHA256 is the lowercase hex SHA-256 of the token, for a node that
+	// must verify a token it should not hold: its file, its renders and its
+	// backups then carry a value that opens nothing. A presented bearer is
+	// admitted when its digest matches and it passes the token floor.
+	TokenSHA256 string `yaml:"token_sha256,omitempty" json:"token_sha256,omitempty" js:"pattern=^[0-9a-f]{64}$" desc:"Lowercase hex SHA-256 of the token, in place of token: the node verifies a presented bearer against it and never holds the token. Exactly one of token and token_sha256."`
+
+	// digestWritten is whether the file wrote token_sha256, empty or not.
+	digestWritten bool
 
 	// Grants is what this credential may do: `admin`, `worklet`, `doclet`,
 	// `artifacts`, `chatlet`, `gitlet`, `atlas`. REQUIRED and non-empty: a
@@ -659,6 +719,7 @@ func (a *APIAuth) validate(path Path, api API, serving bool) error {
 	p.wrap(a.Audit.validate(at(path, "audit")))
 	p.wrap(a.validateSecondFactor(path, api, serving))
 	p.wrap(a.validateTokens(path, serving))
+	p.wrap(a.Founder.validate(at(path, "founder")))
 	p.wrap(a.validateWriters(path))
 
 	for i, origin := range a.AllowedOrigins {
@@ -719,6 +780,7 @@ func (a *APIAuth) validateAdmin(path Path, serving bool) error {
 func (a *APIAuth) validateTokens(path Path, serving bool) error {
 	var p problems
 	seen := make(map[string]struct{}, len(a.Tokens))
+	digests := make(map[string]int, len(a.Tokens))
 	for i, t := range a.Tokens {
 		tp := idx(at(path, "tokens"), i)
 		if t.ID == "" {
@@ -749,6 +811,22 @@ func (a *APIAuth) validateTokens(path Path, serving bool) error {
 		}
 		seen[t.ID] = struct{}{}
 
+		// ONE CREDENTIAL, ONE ENTRY: two entries admitting the same bearer,
+		// in either form, would leave which id it acts as to chance, and a
+		// token that is the founder's link secret is opened by the link.
+		if t.Token != "" || t.TokenSHA256 != "" {
+			digest := t.Digest()
+			if j, dup := digests[digest]; dup {
+				p.add(tp, ErrConflict, "admits the same token as api.auth.tokens[%d]. "+
+					"Give each entry a token of its own", j)
+			}
+			digests[digest] = i
+			if digest == a.Founder.InvitationSHA256 {
+				p.add(tp, ErrConflict, "is the founder's invitation secret "+
+					"(api.auth.founder.invitation_sha256). Give the token a value of its own")
+			}
+		}
+
 		// THE FLOOR IS CHECKED ON THE RESOLVED VALUE, which is the only
 		// value there is: Tier A expands its ${VAR} references before
 		// decoding, so a reference to an unset variable arrives here as
@@ -757,10 +835,23 @@ func (a *APIAuth) validateTokens(path Path, serving bool) error {
 		// being the way around this rule — which is exactly how a
 		// 16-byte webhook key once got in.
 		switch {
+		case t.Token != "" && t.TokenSHA256 != "":
+			p.add(at(tp, "token_sha256"), ErrConflict,
+				"set either token or token_sha256, not both")
+		case t.TokenSHA256 != "" && !isSHA256Hex(t.TokenSHA256):
+			// THE VALUE NEVER REACHES THE MESSAGE, as for a token.
+			p.add(at(tp, "token_sha256"), ErrShape,
+				"this isn't a SHA-256 digest. Write the 64 lowercase hex "+
+					"characters `printf '%%s' \"$TOKEN\" | sha256sum` prints")
+		case t.TokenSHA256 != "":
+		case t.Token == "" && t.digestWritten:
+			p.add(at(tp, "token_sha256"), ErrMissing,
+				"token_sha256 is empty. If it's a ${VAR}, that variable isn't set in "+
+					"this node's environment")
 		case t.Token == "":
 			p.add(at(tp, "token"), ErrMissing,
 				"token is empty. If it's a ${VAR}, that variable isn't set in "+
-					"this node's environment")
+					"this node's environment, or give token_sha256 instead")
 		default:
 			if err := secrets.CheckOperatorToken(t.Token); err != nil {
 				// THE VALUE NEVER REACHES THE MESSAGE. This
@@ -792,17 +883,18 @@ func (a *APIAuth) validateTokens(path Path, serving bool) error {
 	// than a warning because each way it bites is a permanent lock-out of
 	// your own company:
 	//
-	//   - a fresh deployment's identity estate is EMPTY: somebody has to
-	//     create the company and put its first person on their human seat,
-	//     and the token is the only credential that exists to do it with;
+	//   - a fresh deployment's identity estate is EMPTY: somebody has to put
+	//     its first person on their human seat, and with no founder seed
+	//     the token is the only credential that exists to do it with;
 	//   - on a running one, an administrator who is throttled, who lost
 	//     their second factor, or whose password is refused has nothing
 	//     else to present.
-	if serving && len(a.Tokens) == 0 {
+	if serving && len(a.Tokens) == 0 && a.Founder.IsZero() {
 		p.add(at(path, "tokens"), ErrMissing,
 			"at least one token is required when this node serves the API. "+
-				"You need it to invite the first person. Generate one with "+
-				"`crewlet secrets keygen` and point `token:` at a ${VAR}")
+				"You need it to invite the first person, unless `founder` seeds "+
+				"them. Generate one with `crewlet secrets keygen` and point "+
+				"`token:` at a ${VAR}")
 	}
 	return p.err()
 }
@@ -989,6 +1081,14 @@ func (a API) warnings(serving bool) []Warning {
 	// time: by `crewlet validate`, and by every start of a node serving
 	// the API, which logs this advisory as `config_advisory`. A line that
 	// fired only the first time would be a decision nobody can see.
+	// A SEEDED NODE WITH NO TOKEN THAT REFUSES ADMIN can be administered by
+	// nobody here: its founder's admin is clamped away, and no token is the
+	// way back in.
+	if !auth.Founder.IsZero() && len(auth.Tokens) == 0 && auth.Admin == iam.AdminRefuse {
+		out = append(out, advisory(field("api.auth.admin"),
+			"this node refuses admin and holds no token, so nobody can administer "+
+				"the company through it. Serve admin on at least one node"))
+	}
 	if auth.AcceptInsecure {
 		out = append(out, advisory(field("api.auth.accept_insecure"),
 			"insecure sign-in settings are allowed at "+a.ExternalBase()+

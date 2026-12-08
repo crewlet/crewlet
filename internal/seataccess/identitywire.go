@@ -305,7 +305,7 @@ func identityOwn(out *IdentityAnswer, is IdentitySpec, rec *IdentityRecord, agen
 		}
 	}
 	switch {
-	case status.works():
+	case status.Works():
 		// A STANDING IDENTITY IS THE SEAT'S FOR GOOD: nothing replaces it.
 		out.Holds, out.Replace = HoldsOwn, !is.Standing
 		out.Said = vendor + " sees " + agent + "'s own " + noun
@@ -517,7 +517,7 @@ func identityRowStatus(la LaneAnswer) LaneStatus {
 		return StatusPreparing
 	case id.Status == IdentityUnchecked:
 		return StatusRoleUnchecked
-	case !id.Status.works():
+	case !id.Status.Works():
 		return StatusNeedsYou
 	}
 	return ""

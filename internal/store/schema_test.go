@@ -185,19 +185,19 @@ func TestTheIamOpsLedgerCarriesTheFrameworksFiveColumns(t *testing.T) {
 // and the bucket every sweep seeks on), so it must ship in the migration that
 // creates the table.
 //
-// ONE COLUMN ARRIVES IN A MIGRATION OF ITS OWN: an invitation's `seat_id`
-// (replicated migration 0042) is added defaulted and is DERIVED, recomputed by
-// the identity applier's Rederive when a checkpoint's rule set differs, in Go,
-// never by an UPDATE in a migration. Asserted so a later file cannot drop it.
+// THREE ARRIVE IN MIGRATIONS OF THEIR OWN, defaulted: an invitation's `seat_id`
+// (0042), recomputed by the identity applier's Rederive, never an UPDATE; a
+// person's `issuer_blind` (0219) and a session's `issuer_session` (0223), whose
+// default is every row's before a record could set one. Asserted so none goes.
 func TestTheIamTablesShipTheColumnsAMigrationCannotAddLater(t *testing.T) {
 	t.Parallel()
 
 	db := migratedEstate(t)
 	for table, columns := range map[string][]string{
-		"iam_people":             {"login", "email_blind", "seat_id", "bucket"},
+		"iam_people":             {"login", "email_blind", "seat_id", "issuer_blind", "bucket"},
 		"iam_credentials":        {"bucket"},
 		"iam_invites":            {"bucket", "seat_id"},
-		"iam_sessions":           {"bucket"},
+		"iam_sessions":           {"bucket", "issuer_session"},
 		"iam_revocation_epochs":  {"bucket"},
 		"iam_session_generation": {"generation"},
 		"iam_history":            {"class", "bucket"},
@@ -237,6 +237,7 @@ func TestTheDirectoryIndexesAreDeclared(t *testing.T) {
 		"iam_people_seat_claim_idx":  {"iam_people", "(seat_id, id)", true},
 		"iam_people_stage_idx":       {"iam_people", "(stage, id)", false},
 		"iam_people_kind_idx":        {"iam_people", "(kind)", false},
+		"iam_people_issuer_idx":      {"iam_people", "(issuer_blind)", false},
 		"iam_invites_email_idx":      {"iam_invites", "(email_blind, created_at DESC)", false},
 		"iam_invites_seat_idx":       {"iam_invites", "(seat_id, created_at DESC)", false},
 		"iam_invites_open_idx":       {"iam_invites", "(bucket, expires_at)", true},

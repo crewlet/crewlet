@@ -76,12 +76,6 @@ func buildService(t *testing.T, opts stream.Options) *stream.Service {
 		// the directory it means.
 		opts.Holders = blindDirectory{}
 	}
-	if opts.SeatOf == nil {
-		// A PUBLISHED COMPANY HOLDING EVERY SEAT as a human seat.
-		opts.SeatOf = func(string) (stream.SeatState, bool) {
-			return stream.SeatState{Human: true}, true
-		}
-	}
 	if opts.Placement == nil {
 		// NO LEASE READ YET, which claims no seat is unplaced.
 		opts.Placement = func() (map[string]bool, error) { return map[string]bool{}, nil }
@@ -111,7 +105,7 @@ func TestNewServiceRefusesEveryMissingFunctionByName(t *testing.T) {
 	}
 	for _, field := range []string{
 		"Health", "Posture", "Seats", "Roster", "Org", "Tools", "Schedules", "Placement",
-		"Chart", "Holders", "SeatOf",
+		"Chart", "Holders",
 	} {
 		if !strings.Contains(err.Error(), "Options."+field) {
 			t.Errorf("the refusal does not name Options.%s: %v", field, err)

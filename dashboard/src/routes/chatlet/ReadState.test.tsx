@@ -115,7 +115,8 @@ function answering(c: (typeof CASES)[number], fails: number) {
     }
     if (what === "chat_channel") return room;
     if (what === "chat_messages") return { ...served, channel_id: "room-1", messages: [] };
-    if (what === "chat_channels") return { ...served, read_state: true, channels: [] };
+    if (what === "chat_channels")
+      return { ...served, read_state: true, waiting: [], waiting_capped: false, channels: [] };
     throw new QueryError("unknown_query");
   };
   return { asked, answer };
@@ -148,15 +149,26 @@ test("a room that could not be read keeps its message box where it is", async ()
 
 test("a room whose standing is not read yet draws no empty join bar", async () => {
   // THE ROOM'S DETAIL NEVER ANSWERS: membership is unknown, not "outside".
+  // What the room is comes from the room list, asked once the viewer answers
+  // and the room claims it, which can land after the transcript; until then
+  // the bar says the room is being read. So the case waits for the name the
+  // list gives the room before it looks.
   // Mutation: draw the bar whenever membership is not known to be true.
   const { view } = loneRoom(async (what) => {
     if (what === "chat_channel") return new Promise(() => undefined);
     if (what === "chat_messages") return { ...served, channel_id: "room-1", messages: [said] };
     if (what === "chat_channels")
-      return { ...served, read_state: true, channels: [{ channel, revision: 1, unread: 0 }] };
+      return {
+        ...served,
+        read_state: true,
+        waiting: [],
+        waiting_capped: false,
+        channels: [{ channel, revision: 1, unread: 0 }],
+      };
     throw new QueryError("unknown_query");
   });
   await screen.findByText("the date moved to Thursday");
+  await screen.findByLabelText("Messages in #general");
   expect(view.container.querySelector(".chat-join-bar")).toBeNull();
 });
 
@@ -166,7 +178,8 @@ test("a search still out claims no count of messages", async () => {
     hash: "#/chatlet/search?q=thursday",
     answer: async (what) => {
       if (what === "chat_search") return new Promise(() => undefined);
-      if (what === "chat_channels") return { ...served, read_state: true, channels: [] };
+      if (what === "chat_channels")
+        return { ...served, read_state: true, waiting: [], waiting_capped: false, channels: [] };
       throw new QueryError("unknown_query");
     },
   });

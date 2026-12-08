@@ -35,8 +35,8 @@ import { AppAnnouncer } from "~/app/announcer.tsx";
 import { Router } from "~/app/router.tsx";
 import { usePageCoverage, usePageMenu, useSectionCounts } from "~/app/Shell.tsx";
 import type { MeSection } from "~/app/routes.ts";
-import { useClient, useConnection, useOrg } from "~/lib/store-hooks.ts";
-import { Store, type QueryName, type WorkSummary } from "~/protocol/index.ts";
+import { ClientContext, useClient, useConnection, useOrg } from "~/lib/store-hooks.ts";
+import { LiveSocket, Store, type QueryName, type WorkSummary } from "~/protocol/index.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { QueueCountProvider, queueCountParams } from "~/lib/useQueueCount.ts";
 import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
@@ -397,6 +397,56 @@ test("the reader's own day is asked again when their inbox moves", async () => {
   await waitFor(() => expect(asked("work_my_work")).toBeGreaterThan(before.day));
   await waitFor(() => expect(asked("work_person")).toBeGreaterThan(before.person));
   await waitFor(() => expect(asked("work_items")).toBeGreaterThan(before.count));
+});
+
+// AND THE QUEUE'S FIGURE WITH IT: on the reader's own day it is the frame's
+// count (`lib/useQueueCount.ts`), the sidebar's My work figure, and work
+// handed to them writes them a notice, so a figure left to its poll named the
+// queue's old size beside the list the push had moved. No timer runs here, so
+// a poll cannot stand in for the push. Mutation: ask the count on the poll
+// alone, and the figure stays at 0.
+test("the Queue's figure on the reader's own day moves on the push", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const store = new Store();
+    let queued = 0;
+    const answers: Partial<Record<QueryName, unknown>> = {
+      viewer: ada,
+      work_my_work: emptyDay,
+      work_items: noWork,
+      work_person: { handle: "ada", version: 1, held: true, complete: true },
+    };
+    const query = vi.fn(async (what: string, params?: Record<string, unknown>) =>
+      what === "work_items" && params?.limit === 1 && params.assignee === "ada"
+        ? { ...noWork, total_hint: queued }
+        : (answers[what as QueryName] ?? {}),
+    );
+    vi.mocked(useClient).mockReturnValue({ store, socket: { query } } as never);
+    vi.mocked(useConnection).mockReturnValue({ connected: true, accessRefused: null } as never);
+    vi.mocked(useOrg).mockReturnValue(flatOrg as never);
+    const published = () =>
+      vi
+        .mocked(useSectionCounts)
+        .mock.calls.map((c) => c[0])
+        .filter((m) => Object.keys(m).length > 0)
+        .at(-1);
+    mount();
+    await settled(() => query.mock.calls.length);
+    expect(published()?.queue).toBe("0");
+    queued = 2;
+    act(() => {
+      store.applyInboxChanged({
+        handle: "ada",
+        unread_delta: 1,
+        subject: "t-1",
+        reason: "assignee",
+      });
+    });
+    await settled(() => query.mock.calls.length);
+    expect(published()?.queue).toBe("2");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 // NO ROW REPEATS WHOSE DAY THIS IS. The picker names the person and every
@@ -1794,6 +1844,67 @@ test("Reviews lists the changes waiting on their review and their fix, and asks 
   expect(await screen.findByText("No review waiting")).toBeTruthy();
   const tracker = query.mock.calls.map((c) => c[0]).filter((w) => w.startsWith("work_"));
   expect(tracker).toEqual([]);
+});
+
+// THEIR REVIEWS FOLLOW THE PUSH FOR THEIR RECORD: a review asked of the reader
+// and changes asked of theirs each write them a code notice, so the frame for
+// their seat asks both listings again, and a frame for another seat asks
+// nothing. No timer runs here, so a poll cannot stand in for the push.
+// Mutation: drop either list's `refetchOnInboxOf`, and the frame asks it
+// nothing.
+test("the reader's reviews and fixes are asked again on the push for their record", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  try {
+    const asked: URL[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), "http://localhost");
+        asked.push(url);
+        return new Response(
+          JSON.stringify({
+            position: { stream: "CREWLET_CODE_LOG", generation: 1, seq: 1 },
+            level: "session",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+    serving(
+      { viewer: { ...ada, grants: [] } },
+      {
+        ...flatOrg,
+        services: { tracker: "worklet", knowledge: "doclet", chat: "chatlet", code: "gitlet" },
+      },
+    );
+    const store = new Store();
+    render(
+      <ClientContext.Provider value={{ store, socket: new LiveSocket(store) }}>
+        <ViewerProvider>
+          <QueueCountProvider>
+            <Router>
+              <MyWork section="reviews" />
+            </Router>
+          </QueueCountProvider>
+        </ViewerProvider>
+      </ClientContext.Provider>,
+    );
+    const listed = (needs: string) =>
+      asked.filter(
+        (u) => u.pathname === "/query/code_changes" && u.searchParams.get("needs") === needs,
+      ).length;
+    const lists = () => listed("review") + listed("fix");
+    await settled(lists);
+    expect([listed("review"), listed("fix")]).toEqual([1, 1]);
+    act(() => store.applyInboxChanged({ handle: "bob" }));
+    await settled(lists);
+    expect([listed("review"), listed("fix")], "a frame for another seat").toEqual([1, 1]);
+    act(() => store.applyInboxChanged({ handle: "ada", reason: "review_requested" }));
+    await settled(lists);
+    expect([listed("review"), listed("fix")], "a frame for theirs").toEqual([2, 2]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 // REVIEWS PUBLISHES ONE PEEK ORDER across its two lists: ] from the reviews' last row lands on

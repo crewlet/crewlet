@@ -5,6 +5,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -14,7 +15,7 @@ import (
 const defaultConnection = "main"
 
 // apiSettings is where an API user's public key is uploaded and its IDs shown.
-const apiSettings = "https://ads.apple.com"
+const apiSettings = outside.AppleAdsURL
 
 // Requirements says what this company still needs for Apple Ads, per
 // connection it names (or the first one): the API user's client, team and key

@@ -308,6 +308,33 @@ describe("the charter's route", () => {
     });
   });
 
+  // A GATEWAY'S 404 OR 412 IS NO CHARTER MISSING OR MOVED: its JSON is not the
+  // engine's ([RestError.unanswered]), so a read and a write are the unsettled
+  // answers they are.
+  // Mutation: read the status and the body whoever wrote the answer, and the
+  // gateway's 404 says no company, its 412 hands over a charter of its own.
+  test("a gateway's 404 or 412 is no charter missing or moved", async () => {
+    stub(() => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }));
+    expect(await readCharter(signal)).toMatchObject({
+      kind: "refused",
+      refusal: { kind: "unsettled", answered: false },
+    });
+    expect(await writeCharter(CHARTER, '"charter-1"', "x", signal)).toMatchObject({
+      kind: "refused",
+      refusal: { kind: "unsettled", answered: false },
+    });
+    stub(
+      () =>
+        new Response(JSON.stringify({ error: "version_moved", current: CHARTER, etag: '"x"' }), {
+          status: 412,
+        }),
+    );
+    expect(await writeCharter(CHARTER, '"charter-1"', "x", signal)).toMatchObject({
+      kind: "refused",
+      refusal: { kind: "unsettled", answered: false },
+    });
+  });
+
   test("a write on a managed document is that refusal", async () => {
     stub(() => json({ error: "config_managed", managed_by: ["deploy"] }, 403));
     expect(await writeCharter(CHARTER, '"charter-1"', "x", signal)).toEqual({

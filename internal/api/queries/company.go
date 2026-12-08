@@ -505,7 +505,8 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		// company names, and its catalog's permissions with what each allows.
 		add("google_play", in.GooglePlay.Enabled, nil, map[string]any{
 			"apps": nonNil(in.GooglePlay.Apps), "developer_accounts": nonNil(in.GooglePlay.DeveloperAccounts),
-			"reports_buckets": nonNil(in.GooglePlay.ReportsBuckets), "roles": growthRoles("google_play")})
+			"reports_buckets": nonNil(in.GooglePlay.ReportsBuckets), "console_apps": consoleApps(in.GooglePlay),
+			"roles": growthRoles("google_play")})
 	}
 	if in.Atlassian != nil {
 		// THE ORGANIZATION, not a third product: where the account itself is
@@ -1255,4 +1256,12 @@ func growthRoles(kind string) []growth.RoleOffer {
 		return nil
 	}
 	return c.RoleOffers()
+}
+
+// consoleApps are the block's console apps, an empty map for none.
+func consoleApps(b *config.GooglePlay) map[string]string {
+	if b.ConsoleApps == nil {
+		return map[string]string{}
+	}
+	return b.ConsoleApps
 }

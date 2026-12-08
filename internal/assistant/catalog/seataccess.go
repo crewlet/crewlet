@@ -68,7 +68,7 @@ func seatAccessWrite() Tool {
 			"Viewers), its GitHub permissions, and its scope (the repositories, " +
 			"projects, spaces or channels it is narrowed to). Give only what changes; " +
 			"everything else stays as it is. Read the agent's access there first, with " +
-			"read_api on " + accessSeatRoute + ". The person sees what the engine will do at the " +
+			"read_api on " + AccessSeatRoute + ". The person sees what the engine will do at the " +
 			"vendor and approves it before anything is saved. The engine names and " +
 			"seals the agent's credential itself, so never name a variable, a key or a " +
 			"token. Use this for any change to an agent's access at an integration, " +
@@ -163,8 +163,8 @@ func seatAccessPreview(ctx context.Context, read proposal.Read, _ time.Time,
 		return proposal.Preview{}, err
 	}
 	if after.Enabled == before.Enabled && after.SameAccess(before) {
-		return proposal.Preview{}, fmt.Errorf("%w: that is already %s's %s access",
-			ErrInvalidArguments, seat.Name, title)
+		return proposal.Preview{}, fmt.Errorf("%w: %w: that is already %s's %s access",
+			ErrInvalidArguments, proposal.ErrNoChange, seat.Name, title)
 	}
 
 	req, err := at(accessWriteRoute, path, nil)
@@ -392,5 +392,5 @@ func scopeWords(scope []string) string {
 	return strings.Join(scope, ", ")
 }
 
-// accessSeatRoute is one agent's lane at one integration, in words.
-const accessSeatRoute = "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}"
+// AccessSeatRoute is one agent's lane at one integration, in words.
+const AccessSeatRoute = "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}"

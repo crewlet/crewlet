@@ -89,7 +89,7 @@ func typeFor(ext string) (string, bool) {
 // lower coord.MaxUploadRecordBytes below the widest, and this is red.
 func TestTheWidestUploadRecordFitsItsBound(t *testing.T) {
 	t.Parallel()
-	s := &Service{res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
+	s := &Service{objects: bareObjects(t), res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
 	for _, path := range []string{`"`, "\u2028", "<"} {
 		r := widestRecord(t, path)
 		staged := *r
@@ -150,7 +150,7 @@ func TestTheWidestOutcomeFitsWhatARecordKeepsForIt(t *testing.T) {
 func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	s := &Service{res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
+	s := &Service{objects: bareObjects(t), res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
 	rec := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposeStage, Created: widestInstant,
 		Expires: widestInstant, State: stateFinalizing, FinalizeKey: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes),
 		Claimed: widestInstant}
@@ -260,7 +260,7 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 func TestAnUploadRecordPastItsBoundIsRefusedByItsWriter(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
-	s := &Service{res: fleet, now: func() time.Time { return widestInstant }}
+	s := &Service{objects: bareObjects(t), res: fleet, now: func() time.Time { return widestInstant }}
 	r := widestRecord(t, `"`)
 	r.Files = append(r.Files, r.Files...)
 	_, err := s.writeRecord(t.Context(), r, 0)

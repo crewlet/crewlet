@@ -14,6 +14,14 @@ import (
 // TTL; the frame log's bounds are internal/assistant/live's. What is left is
 // the turn's own.
 const (
+	// BrowserCallsPerTurn is the most browser calls one turn makes across its
+	// segments (ADR-0186): sixty. Each call resumes the turn with fresh rounds,
+	// and reads and ordinary steps need nobody's press, so without it a model
+	// could page through a site for ever. A team key at App Store Connect is
+	// six guided steps, about twenty calls with a read after each; sixty is
+	// three times that, room for a sign-in and a wrong turn.
+	BrowserCallsPerTurn = 60
+
 	// MaxRounds is the most model rounds one turn takes before its answer,
 	// each calling any number of tools: forty, enough to find a route, read
 	// what it touches, correct a refused call and propose. Every result stays
@@ -25,10 +33,15 @@ const (
 	// ([exec.ReadLifetime]), which no turn may outlive. Stop ends one sooner.
 	TurnTimeout = exec.ReadLifetime
 
+	// TLDRMaxWords is the most words a TL;DR or short answer runs to, the
+	// number the standing rules state: about four lines of the drawer, read
+	// without scrolling.
+	TLDRMaxWords = 60
+
 	// PromptVersion names the system prompt's text, stamped on every turn
 	// row and audit record, so a change in behaviour can be read against a
 	// change in the prompt. A reworded section is a new version.
-	PromptVersion = "assistant.prompt.v13"
+	PromptVersion = "assistant.prompt.v28"
 
 	// ModelResultBytes is the most of one tool result the model reads:
 	// sixteen kibibytes, a quarter of what a call reads at most
@@ -42,6 +55,13 @@ const (
 	// ("now only engineering", "save that") at a few thousand tokens.
 	// Older turns are named by count only.
 	HistoryMessages = 12
+
+	// HistoryRunMessages is how many messages of plan steps' browser runs
+	// ride along inside that window without counting against it: six, the
+	// newest run's question and closing words with room for the two before
+	// it, so a follow-up reads what a run just said while a plan of many
+	// browser steps never crowds the person's exchanges out.
+	HistoryRunMessages = 6
 
 	// RunningTurnsPerPerson is how many turns one person may have running
 	// at once across their conversations: two, so one person never holds
@@ -91,6 +111,33 @@ const (
 	// conversation: it is best effort and runs after the answer, so a slow
 	// model costs a title, never the turn.
 	TitleTimeout = 30 * time.Second
+
+	// LedgerEvents and LedgerBytes bound the ledger a turn is told
+	// ([ledger.told]): forty records in six kibibytes, about 1,500 tokens.
+	// A goal plan of ten steps records about twenty-five (its card and two
+	// revisions, a change's proposal per change step, each browser run's end
+	// and each check), so forty hold such a plan whole with the changes
+	// around it; a record is one line of about 150 bytes, which the bytes
+	// bound holds forty of.
+	LedgerEvents = 40
+	LedgerBytes  = 6 << 10
+
+	// LedgerStandingLines bounds the undated lines saying where the person
+	// took each plan, newest plan first. A line runs to about 250 bytes, so
+	// eight take at most a third of [LedgerBytes] and the newest dated
+	// records always keep room; a conversation rarely works more plans.
+	LedgerStandingLines = 8
+
+	// RecallPageMessages, RecallPageBytes and RecallMessageBytes bound one
+	// page of read_conversation: twenty messages, each cut at four
+	// kibibytes (about a thousand tokens, room for a long answer), in eleven
+	// kibibytes of words. Each message's fence and heading add up to about
+	// 250 bytes, so a whole page stays inside the [ModelResultBytes] a tool
+	// result is cut to, and its closing line saying where to read on is
+	// never the part cut.
+	RecallPageMessages = 20
+	RecallPageBytes    = 11 << 10
+	RecallMessageBytes = 4 << 10
 
 	// SummaryBatch is how many messages past the history window a conversation
 	// gathers before they are folded into its summary: a call every few turns.

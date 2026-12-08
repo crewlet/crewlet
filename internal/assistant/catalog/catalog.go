@@ -207,6 +207,13 @@ const (
 	KindPageAction Kind = "page_action"
 	// KindNavigate builds an open in app card and sends nothing.
 	KindNavigate Kind = "navigate"
+	// KindOutside builds an open outside card ([OpenOutsideTool]): a place
+	// that takes a value of the company's reads the places route as the
+	// person, and the vendor's home sends nothing.
+	KindOutside Kind = "outside"
+	// KindPlan builds a setup plan card from the setup's own answer, read
+	// as the person ([StartSetupPlanTool]); it sends nothing.
+	KindPlan Kind = "plan"
 	// KindDocs answers from the engine's own API reference and the route
 	// table the API bound, and sends nothing ([DescribeAPITool]).
 	KindDocs Kind = "docs"
@@ -214,10 +221,18 @@ const (
 	// resolves every record it cites as the person, and draws it as a brief
 	// card. It sends nothing of its own and writes nothing.
 	KindBrief Kind = "brief"
+	// KindBrowser is a call into the person's desktop browser ([BrowserTools]),
+	// made by the tab holding the turn's scope and reported back; it writes
+	// nothing to the company (ADR-0186).
+	KindBrowser Kind = "browser"
+	// KindRecall answers from the turn's own conversation, read as its owner
+	// through the engine's own record, and sends nothing ([RecallTool]).
+	KindRecall Kind = "recall"
 )
 
-// Kinds are the six, in declaration order.
-var Kinds = []Kind{KindRead, KindWrite, KindPageAction, KindNavigate, KindDocs, KindBrief}
+// Kinds are the ten, in declaration order.
+var Kinds = []Kind{KindRead, KindWrite, KindPageAction, KindNavigate, KindOutside, KindPlan, KindDocs,
+	KindBrief, KindBrowser, KindRecall}
 
 // Valid reports whether k is a kind this build knows.
 func (k Kind) Valid() bool { return slices.Contains(Kinds, k) }
@@ -344,6 +359,11 @@ type Tool struct {
 	// Docs answers a [KindDocs] call from the reference and the route table.
 	Docs func(args Args) (string, error)
 
+	// Composes marks a plan tool that sends nothing itself: each step it
+	// binds is read by the tool of its own kind, as the person, and a change
+	// is prepared through its own write tool.
+	Composes bool
+
 	// StepUp reports a call whose effect asks the approver to confirm who
 	// they are on top of whatever the verb's own row asks: a share to the
 	// whole company (D09). Nil asks nothing more. The approval asks the
@@ -380,6 +400,10 @@ func (t Tool) StepLabel(args map[string]any, o cards.Options) string {
 		return "Preparing a change to this screen"
 	case KindNavigate:
 		return "Finding where to open it"
+	case KindOutside:
+		return "Finding the vendor's page"
+	case KindPlan:
+		return "Reading the setup's steps"
 	}
 	if t.Phrase == "" {
 		return t.Name
@@ -441,6 +465,13 @@ func (t Tool) Request(args map[string]any) (exec.Request, error) {
 	req, err := t.Build(args)
 	if err != nil {
 		return exec.Request{}, fmt.Errorf("%w: %w", ErrInvalidArguments, err)
+	}
+	if t.Kind == KindBrowser {
+		if req.Method != wire.BrowserMethod || !strings.HasPrefix(req.Path, wire.BrowserActionPath) {
+			return exec.Request{}, fmt.Errorf("catalog: %s built %s %s, which is not a browser "+
+				"call", t.Name, req.Method, req.Path)
+		}
+		return req, nil
 	}
 	if t.Kind == KindPageAction {
 		if req.Method != PageMethod || !strings.HasPrefix(req.Path, PageActionPrefix) {

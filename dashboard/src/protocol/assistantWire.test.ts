@@ -90,10 +90,29 @@ describe("the engine's golden stream", () => {
       "error",
       "notice",
       "open_in_app",
+      "open_outside",
       "oversize",
+      "plan",
       "proposal",
       "table",
     ]);
+  });
+
+  // THE PLAN CARD DRAWS BOTH SOURCES, and a goal plan's later revision says
+  // what it changed. Mutation: drop either card from the golden and this fails.
+  test("carries a setup plan and a goal plan's revision", () => {
+    const plans = parse(GOLDEN, GOLDEN.length).frames.flatMap((f) =>
+      f.kind === "card" && f.card.card.plan ? [f.card.card.plan] : [],
+    );
+    expect(plans.map((p) => p.source).sort()).toEqual(["goal", "setup"]);
+    const goal = plans.find((p) => p.source === "goal")!;
+    expect(goal.revision).toBeGreaterThan(1);
+    expect(goal.revised?.reason).toBeTruthy();
+    expect(goal.steps.some((s) => s.kind === "change" && s.change?.screen)).toBe(true);
+    const setup = plans.find((p) => p.source === "setup")!;
+    expect(setup.steps.some((s) => s.kind === "change" && s.change?.tool === "do_setup_step")).toBe(
+      true,
+    );
   });
 
   test("narrows each frame to the payload its kind names", () => {

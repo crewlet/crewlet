@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,35 +34,35 @@ func (atlasSource) Kind() integration.Kind { return integration.KindCloudflare }
 // record and every certificate pack, and reports them as claims in the
 // integration's voice. It writes nothing at Cloudflare.
 func (atlasSource) Collect(ctx context.Context, in collect.Input) (collect.Read, error) {
-	client, err := atlasClient(in)
+	client, err := companyClient(in.Config, in.Env, in.HTTP)
 	if err != nil {
 		return collect.Read{}, err
 	}
 	return readAtlas(ctx, client, in.Now)
 }
 
-// atlasClient is the client the read makes, from the company's block, or
-// [integration.ErrNotConfigured] where the company does not connect
-// Cloudflare or its credential does not resolve.
-func atlasClient(in collect.Input) (*Client, error) {
-	if in.Config == nil {
+// companyClient is the client the atlas and the probes read with, from the
+// company's block, or [integration.ErrNotConfigured] where the company does
+// not connect Cloudflare or its credential does not resolve.
+func companyClient(company *config.Company, env *config.Resolver, hc *http.Client) (*Client, error) {
+	if company == nil {
 		return nil, fmt.Errorf("cloudflare: %w: no company document", integration.ErrNotConfigured)
 	}
-	cfg := in.Config.Integrations.Cloudflare
+	cfg := company.Integrations.Cloudflare
 	if cfg == nil || !cfg.Enabled || cfg.Provisioning == nil {
 		return nil, fmt.Errorf("cloudflare: %w: integrations.cloudflare is off or has no provisioning block",
 			integration.ErrNotConfigured)
 	}
 	var account, token string
-	if in.Env != nil {
-		account = strings.TrimSpace(in.Env.Value(cfg.Provisioning.AccountID))
-		token = strings.TrimSpace(in.Env.Value(cfg.Provisioning.APIToken))
+	if env != nil {
+		account = strings.TrimSpace(env.Value(cfg.Provisioning.AccountID))
+		token = strings.TrimSpace(env.Value(cfg.Provisioning.APIToken))
 	}
 	if account == "" || token == "" {
 		return nil, fmt.Errorf("cloudflare: %w: the account ID and the provisioner token did not both resolve",
 			integration.ErrNotConfigured)
 	}
-	client, err := NewClient(ClientOptions{AccountID: account, Token: token, HTTP: in.HTTP})
+	client, err := NewClient(ClientOptions{AccountID: account, Token: token, HTTP: hc})
 	if err != nil {
 		return nil, fmt.Errorf("cloudflare: integrations.cloudflare.provisioning.account_id: %w", err)
 	}

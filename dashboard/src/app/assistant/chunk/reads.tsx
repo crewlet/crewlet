@@ -262,15 +262,17 @@ function EntityBody({ entity, on }: { entity: AssistantEntityCard; on: CardHandl
               ...(item.fact === undefined ? {} : { fact: item.fact }),
               ...(item.open && to
                 ? {
+                    // THE ITEM IS NAMED ON ITS ROW, so its way there says the verb alone.
                     action: (
                       <ButtonLink
                         size="small"
                         variant="ghost"
                         href={to.href}
                         onClick={to.onClick}
+                        aria-label={`Open ${item.open.label}`}
                         trailingIcon={<ArrowUpRightGlyph size="sm" />}
                       >
-                        {item.open.label}
+                        Open
                       </ButtonLink>
                     ),
                   }

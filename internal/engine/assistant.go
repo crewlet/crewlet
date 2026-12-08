@@ -348,6 +348,15 @@ func (a assistantRecords) SummarizeConversation(ctx context.Context, w assistant
 	return settled(a.w.SummarizeConversation(ctx, c, id, summary, through))
 }
 
+func (a assistantRecords) MovePlan(ctx context.Context, w assistant.Write, conversation, plan uuid.UUID,
+	move func(*assistantdomain.PlanState) error) error {
+	c, err := a.call(w)
+	if err != nil {
+		return err
+	}
+	return settled(a.w.MovePlan(ctx, c, conversation, plan, move))
+}
+
 func (a assistantRecords) ClearConversation(ctx context.Context, w assistant.Write,
 	id uuid.UUID) (assistant.Written, error) {
 	c, err := a.call(w)
@@ -451,4 +460,13 @@ func (a assistantRecords) ApproveProposal(ctx context.Context, w assistant.Write
 	}
 	return settled(a.w.MoveProposal(ctx, c, proposal, assistantdomain.ProposalMove{
 		From: wire.ProposalProposed, To: wire.ProposalApproved}))
+}
+
+func (a assistantRecords) WithdrawProposal(ctx context.Context, w assistant.Write,
+	proposal uuid.UUID) error {
+	c, err := a.call(w)
+	if err != nil {
+		return err
+	}
+	return settled(a.w.Decline(ctx, c, proposal))
 }

@@ -1,0 +1,108 @@
+# A retried plan step's run reads the page afresh rather than inheriting an
+# earlier run's conclusion: the key step's first run ended not done on a
+# guess (the key it made shows revoked, so a new one would be revoked too).
+# The person changed things at Apple and pressed Try again. The retry is told
+# the page may have changed and that a revoked earlier key is a reason to make
+# a new one, makes the key, and the step is done once the file comes.
+person:
+  apps: [admin]
+earlier:
+  - question: Replace Site Reliability Engineer's App Store Connect key.
+    script:
+      - call: start_plan
+        args:
+          title: Replace Site Reliability Engineer's App Store Connect key
+          steps:
+            - id: make-key
+              title: Generate a new team key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: The new key is listed under Team Keys at Apple.
+            - id: hand-in-key
+              title: Set up its App Store Connect identity
+              kind: crewlet
+              open:
+                screen: integration-agent-action
+                kind: app_store_connect
+                handle: Site Reliability Engineer
+                action: identity
+            - id: revoke-old
+              title: Revoke the old key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: Only the new key is active under Team Keys at Apple.
+      - say: >-
+          Generate a new team key at Apple is next: the plan's first step opens its page.
+  - browser_step: make-key
+    script:
+      - call: browser_read
+        args: {}
+      - call: browser_end
+        args:
+          outcome: not_done
+          said: >-
+            I didn't make a new key because the key made a moment ago already shows as
+            revoked, so a new key would likely be revoked too.
+      - say: >-
+          I didn't make a new key: the key made a moment ago already shows as revoked, so a
+          new key would likely be revoked too.
+    browser:
+      - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
+         snapshot_id: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d,
+         outline: "- main\n  - table \"Team Keys\"\n    - row \"Key made today Revoked\""}
+      - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations}
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+  - route: GET /agents/{id}
+    body: {handle: sre, role: Site Reliability Engineer}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: app_store_connect
+      revision: "4"
+      syncing: false
+      options: []
+      seats:
+        - handle: sre
+          name: Site Reliability Engineer
+          lanes:
+            app_store_connect:
+              desired: {enabled: true}
+              observed: {exists: false, enabled: false}
+              status: needs_you
+              plan: []
+              identity:
+                offered: true
+                holds: own
+                status: none
+                guide: {back: {kind: file, accept: .p8}}
+moves:
+  - {move: mode, mode: auto}
+browser_step: make-key
+script:
+  - call: browser_read
+    args: {}
+  - call: browser_act
+    args: {snapshot_id: 6e5d4c3b-2a1f-4e0d-9c8b-7a6f5e4d3c2b, action: click, ref: 7}
+  - call: browser_end
+    args: {outcome: done, said: A new key is made and downloaded.}
+  - say: A new key is made; the plan saves it to Site Reliability Engineer next.
+browser:
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
+     snapshot_id: 6e5d4c3b-2a1f-4e0d-9c8b-7a6f5e4d3c2b,
+     outline: "- main\n  - table \"Team Keys\"\n    - row \"Key made today Revoked\"\n  - button \"Generate API Key\" [ref=7]"}
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
+     ready: [AuthKey_EXAMPLE456.p8]}
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations}
+expect:
+  calls: [browser_read, browser_act, browser_end]
+  tab: [browser.read, browser.act click, browser.end]
+  told: ["ran in the browser once before", "history, not a fact about now",
+         "never a reason to stop"]
+  steps:
+    - {id: make-key, state: done, run: done}
+    - {id: hand-in-key, state: next}
+  state: completed

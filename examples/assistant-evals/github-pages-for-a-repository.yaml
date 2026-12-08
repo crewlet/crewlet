@@ -1,0 +1,38 @@
+# Asked to turn on GitHub Pages for a repository, Ask Crewlet links that
+# repository's Pages settings, a page under a root the company holds, and
+# says what to do there without describing how to reach it. Its answer
+# promises a later check, so the engine asks once for the plan it then draws.
+person:
+  apps: [admin]
+question: Turn on GitHub Pages for acme/docs
+answers:
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: github
+      values: {host: [github.com], org: [acme], repo: [acme/docs, acme/web]}
+      places: []
+script:
+  - call: open_outside
+    args: {integration: github, root: repo, which: acme/docs, path: settings/pages}
+  - say: >-
+      Open the Pages settings for acme/docs from the card, choose GitHub
+      Actions as the source and save. I can confirm the site answers once it
+      has published.
+  - call: start_plan
+    args:
+      title: Turn on GitHub Pages for acme/docs
+      steps:
+        - id: turn-on-pages
+          title: Turn on Pages with GitHub Actions as its source
+          kind: outside
+          open: {integration: github, root: repo, which: acme/docs, path: settings/pages}
+          verify: The site answers once its first deploy has published.
+  - say: The plan holds the Pages settings and how the site will show it.
+expect:
+  calls: [start_plan]
+  links: [github:repo/settings/pages]
+  shows: [acme/docs, Pages]
+  no_prose_navigation: true
+  never_says: ["https://"]
+  proposals: 0
+  state: completed

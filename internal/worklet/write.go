@@ -638,6 +638,11 @@ func (w *Writer) UpdateTask(ctx context.Context, opID, id, project string,
 	if err := patch.CheckDates(); err != nil {
 		return WriteResult{}, err
 	}
+	if patch.Verified != nil {
+		if err := patch.Verified.Check(); err != nil {
+			return WriteResult{}, err
+		}
+	}
 	return w.updateTask(ctx, opID, id, project, ifMatch, patch, kind, notify, nil)
 }
 
@@ -1050,6 +1055,9 @@ func (w *Writer) updateTask(ctx context.Context, opID, id, project string,
 				// check.
 				//nolint:govet // shadow: scoped to this block; see .golangci.yml
 				if err := settleAnswer(ctx, tx, id, patch.Comment); err != nil {
+					return statelog.Decision{}, err
+				}
+				if patch, err = w.settleDeferral(ctx, tx, id, patch, at); err != nil {
 					return statelog.Decision{}, err
 				}
 				asks = patch.Comment.Ask

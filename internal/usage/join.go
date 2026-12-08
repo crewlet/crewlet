@@ -209,6 +209,12 @@ func Applied(ctx context.Context, estate Estate, s Subject) (Record, bool, error
 			var err error
 			rec.RepoReads, err = appliedRepoReads(ctx, tx, s)
 			return err
+		case KindMeters:
+			m, found, err := appliedMeters(ctx, tx, s)
+			if found {
+				rec.Meters, held = &m, true
+			}
+			return err
 		}
 		return fmt.Errorf("%s is a kind this build holds no rows of", s)
 	})
@@ -457,6 +463,11 @@ func Join(derived, applied Record) Record {
 		out.RepoName = cmp.Or(derived.RepoName, applied.RepoName)
 		out.RepoReads, out.RepoReadersElided = joinRepoReads(derived.RepoReads,
 			derived.RepoReadersElided, applied.RepoReads, applied.RepoReadersElided)
+	case KindMeters:
+		if derived.Meters != nil && applied.Meters != nil {
+			joined := derived.Meters.Join(*applied.Meters)
+			out.Meters = &joined
+		}
 	}
 	return out
 }

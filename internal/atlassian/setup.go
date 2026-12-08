@@ -3,6 +3,7 @@ package atlassian
 import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -108,8 +109,8 @@ func Requirements(in *config.Atlassian, resolve func(string) (string, bool)) []s
 // The organization's admin console, and its API keys page, whose `{org_id}`
 // the form fills from the organization ID field.
 const (
-	adminConsoleURL = "https://admin.atlassian.com"
-	apiKeysURL      = "https://admin.atlassian.com/o/{org_id}/api-keys"
+	adminConsoleURL = outside.AtlassianAdminURL
+	apiKeysURL      = outside.AtlassianAPIKeysURL
 )
 
 // Guide is the connect form's words for the declared deployment, Cloud (through
@@ -121,10 +122,11 @@ func Guide(in *config.Atlassian) setup.Guide {
 			Summary: "Crewlet reaches your Jira and Confluence Data Center sites with a personal access " +
 				"token and registers their webhooks.",
 			Prepare: []setup.Step{
-				{Text: vendortext.Plain("Enter each site's address, as people open it in a browser."), Yields: "url"},
-				{Text: vendortext.Plain("Create a personal access token for the account Crewlet reaches the sites as."),
+				{ID: "enter-each-sites-address-as", Text: vendortext.Plain("Enter each site's address, as people open it in a browser."), Yields: "url",
+					Asks: []string{"url"}},
+				{ID: "create-a-personal-access-token", Text: vendortext.Plain("Create a personal access token for the account Crewlet reaches the sites as."),
 					Yields: "token"},
-				{Text: vendortext.Plain("Paste it here and test it.")},
+				{ID: "paste-it-here-and-test", Text: vendortext.Plain("Paste it here and test it.")},
 			},
 		}
 	}
@@ -132,12 +134,12 @@ func Guide(in *config.Atlassian) setup.Guide {
 		Summary: "Crewlet gives each agent its own Atlassian account and registers webhooks on your Jira " +
 			"and Confluence sites.",
 		Prepare: []setup.Step{
-			{Text: vendortext.Of(vendortext.W("Copy your organization ID from the "),
+			{ID: "copy-your-organization-id-from", Text: vendortext.Of(vendortext.W("Copy your organization ID from the "),
 				vendortext.W("admin console").At(adminConsoleURL), vendortext.W(" address, after /o/.")), Yields: "org_id"},
-			{Text: vendortext.Of(vendortext.W("Create an organization API key without scopes on your "),
+			{ID: "create-an-organization-api-key", Text: vendortext.Of(vendortext.W("Create an organization API key without scopes on your "),
 				vendortext.W("API keys page").At(apiKeysURL), vendortext.W(".")), Yields: "api_key"},
-			{Text: vendortext.Plain("Create a user API token for the account the sites are reached as."), Yields: "token"},
-			{Text: vendortext.Plain("Paste them here and test them.")},
+			{ID: "create-a-user-api-token", Text: vendortext.Plain("Create a user API token for the account the sites are reached as."), Yields: "token"},
+			{ID: "paste-them-here-and-test", Text: vendortext.Plain("Paste them here and test them.")},
 		},
 		// A SCOPED KEY FAILS SILENTLY: it authenticates everywhere except the
 		// one call that creates an agent's account.

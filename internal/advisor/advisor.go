@@ -345,6 +345,7 @@ const (
 	UnreadSkips        = "schedule_skips"
 	UnreadStaffing     = "staffing"
 	UnreadCapacity     = "capacity"
+	UnreadUnlinked     = "assistant_answers"
 )
 
 // Inputs is what one answer is read from.

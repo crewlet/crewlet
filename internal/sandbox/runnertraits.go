@@ -1,6 +1,10 @@
 package sandbox
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+)
 
 // What the layer asks a runner instead of its harness's name: each fact an
 // optional capability of the [Runner] the manager holds for the harness
@@ -41,30 +45,6 @@ func ThreadTraitsOf(runner Runner) ThreadTraits {
 	return ThreadTraits{}
 }
 
-// FirstRequest is how a harness treats a continued session's first request,
-// as a relaunch judges it: whether it may compact the session before it
-// reads the brief, and who can say.
-type FirstRequest string
-
-const (
-	// FirstRequestNone is a harness that continues no session, so no first
-	// request of a continued one is judged; read of one that does, it holds the
-	// session whatever its brief, which no harness this build drives states.
-	FirstRequestNone FirstRequest = ""
-	// FirstRequestWindow means the harness compacts by the run's window
-	// ([ExecutorWindow.SendsWhole]), judged before the launch.
-	FirstRequestWindow FirstRequest = "window"
-	// FirstRequestBox means the harness compacts at a point only the box the
-	// launch gets can say ([BoxPoint.SendsWhole]).
-	FirstRequestBox FirstRequest = "box"
-)
-
-// FirstRequests is every [FirstRequest] this build knows.
-var FirstRequests = []FirstRequest{FirstRequestNone, FirstRequestWindow, FirstRequestBox}
-
-// Valid reports whether this build knows f.
-func (f FirstRequest) Valid() bool { return slices.Contains(FirstRequests, f) }
-
 // CallKeying is the key a reading of a harness's session names a bridged call
 // by ([HoldingsAsk]).
 type CallKeying string
@@ -104,7 +84,9 @@ func (c Charge) Tokens(n int64) int64 {
 // it continues, set by the engine from that harness's runner
 // (internal/sandbox/executor's SessionTraits).
 type SessionTraits struct {
-	FirstRequest FirstRequest
+	// FirstRequest is the harness's built-in profile's, which the issue
+	// report reads too ([harnessprofile.Executor]).
+	FirstRequest harnessprofile.FirstRequest
 	CallKeying   CallKeying
 	// Charge is what a brief counts for in the harness's own estimate, for
 	// the relaunch's account of a first request it judged.

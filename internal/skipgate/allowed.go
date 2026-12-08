@@ -218,8 +218,9 @@ var allowed = []Allowance{
 	// Environment: a container runtime. These do NOT skip in CI, whose
 	// runners are Linux with docker — the run's own log carries zero SKIP
 	// lines and `--- PASS: TestTheContainerModeRunsTheSameProtocol` — so each
-	// entry covers a workstation without docker or podman. If one ever starts
-	// skipping in CI, this gate is what says so.
+	// entry covers a workstation without docker or podman, or, where its Why
+	// says so, one whose containers cannot reach it at their network's gateway.
+	// If one ever starts skipping in CI, this gate is what says so.
 	// -----------------------------------------------------------------
 	{
 		Package: "internal/e2e",
@@ -254,6 +255,16 @@ var allowed = []Allowance{
 			"check in real container boxes: on the bridge, on the host's network and through a relayed host " +
 			"alias; hostreach's own suite proves the protocol on the host and the box's half against " +
 			"fixtures.",
+	},
+	{
+		Package: "internal/e2e",
+		Test:    "TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer",
+		When:    Environment,
+		Why: "Needs a usable docker or podman on a Linux host, the runtime's default network's gateway an " +
+			"address of the host (a rootless runtime's or a virtual machine's is not), and the host's firewall " +
+			"letting a container on that network connect to it (Ubuntu's ufw drops it until allowed). The one " +
+			"case that runs a browser seat's job in a container box end to end; the parts are proven apart in " +
+			"screen, mcpbridge, sandbox/executor and browserapi.",
 	},
 
 	// -----------------------------------------------------------------

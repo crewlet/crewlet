@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -39,7 +40,7 @@ func Requirements(in *config.Expo, resolve func(string) (string, bool)) []setup.
 			Connect:    true,
 			Format:     "the name in expo.dev/accounts/<name>",
 			Hint: vendortext.Of(vendortext.W("The account or organization your projects belong to, on your "),
-				vendortext.W("Expo dashboard").At("https://expo.dev/"), vendortext.W(".")),
+				vendortext.W("Expo dashboard").At(outside.ExpoDashboardURL), vendortext.W(".")),
 			More: vendortext.Plain("As named in `expo.dev/accounts/<name>`. Each agent gets its own robot there when you " +
 				"turn it on."),
 			Blocks: integration.FindingCredentialMissing,
@@ -85,7 +86,7 @@ func Requirements(in *config.Expo, resolve func(string) (string, bool)) []setup.
 
 // atlasTokensURL is the account's access tokens page; the form fills in the
 // account's name from its field.
-const atlasTokensURL = "https://expo.dev/accounts/{account_name}/settings/access-tokens"
+const atlasTokensURL = outside.ExpoAccessTokensURL
 
 // Guide is what the connect form says around its one field: the account to
 // name, then each agent's robot, made at Expo when the agent is turned on.
@@ -95,13 +96,15 @@ func Guide() setup.Guide {
 			"attributable to it.",
 		Prepare: []setup.Step{
 			{
+				ID: "find-the-account-or-organization",
 				Text: vendortext.Of(vendortext.W("Find the account or organization name on your "),
-					vendortext.W("Expo dashboard").At("https://expo.dev/"), vendortext.W(".")),
+					vendortext.W("Expo dashboard").At(outside.ExpoDashboardURL), vendortext.W(".")),
 				Yields: "account_name",
 			},
-			{Text: vendortext.Plain("Connect, then turn agents on from the Agents tab.")},
-			{Text: vendortext.Plain("Create each agent's robot at Expo when asked. The first robot's token proves the account.")},
+			{ID: "connect-then-turn-agents-on", Text: vendortext.Plain("Connect, then turn agents on from the Agents tab.")},
+			{ID: "create-each-agents-robot-at", Text: vendortext.Plain("Create each agent's robot at Expo when asked. The first robot's token proves the account.")},
 			{
+				ID: "optional-to-see-more-in",
 				Text: vendortext.Of(vendortext.W("Optional, to see more in Atlas: on the "),
 					vendortext.W("access tokens page").At(atlasTokensURL),
 					vendortext.W(", add one more robot named `"+AtlasRobotName+"`, for the atlas alone, with the role:")),

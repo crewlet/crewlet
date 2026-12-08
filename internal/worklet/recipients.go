@@ -199,7 +199,12 @@ func Candidates(n *Notify) []routing.Candidate[Reason] {
 		add(n.Snapshot.Assignee, ReasonBlocking, false)
 	}
 	add(n.Snapshot.CommentAsk, ReasonAsked, true)
-	add(n.Snapshot.AnsweredAuthor, ReasonAnswered, false)
+	if n.Snapshot.AnswerDeferred {
+		// TOLD, NEVER WOKEN: the start a "not yet" set hands the item back (ADR-0122).
+		b.InboxOnly(n.Snapshot.AnsweredAuthor, ReasonAnswered)
+	} else {
+		add(n.Snapshot.AnsweredAuthor, ReasonAnswered, false)
+	}
 	if task {
 		add(n.Snapshot.Assignee, ReasonAssignee, n.assigneeAddressed(handedOff, finishedEdge))
 	}

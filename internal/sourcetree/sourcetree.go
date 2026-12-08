@@ -118,8 +118,8 @@
 // A gate whose subject is a value's TYPE rather than its spelling — a set a
 // format prints, a time.Time's Sub — type-checks the module through
 // [TypeCheck], its one loader of its own types: the standard library's
-// go/types over the export data `go list -export -deps` answers, with no
-// golang.org/x/tools. It hands each package over after everything of the
+// go/types over the export data `go list -export -deps` answers for what the
+// checked packages import, and nothing more, with no golang.org/x/tools. It hands each package over after everything of the
 // module it imports, run by the toolchain that built the test (CREWLET_GO, or
 // GOROOT's) with its -race and -tags, and with Tests each as its test binary compiles it —
 // with its in-package test files, and its external test package against the

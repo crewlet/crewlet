@@ -31,6 +31,12 @@ import (
 // into the bucket (docs/guides/backup.md).
 const objectsDirName = "objects"
 
+// ObjectIndexName is the digest list of every object a backup carries in its
+// objects directory, one `<sha256>  files/<key>` line each in sha256sum's
+// format, so `sha256sum -c` checks it and a restore verifies each object
+// against it before a byte reaches a bucket.
+const ObjectIndexName = "SHA256SUMS"
+
 // Objects is how a backup reaches the company's files' bytes.
 //
 // The collector deletes a removed file's object once it is over a day old, so a
@@ -91,6 +97,10 @@ type ObjectArtifact struct {
 	// artefact, never a reference into the other one.
 	Reused     int    `json:"reused,omitempty"`
 	ReusedFrom string `json:"reused_from,omitempty"`
+
+	// IndexSHA256 is the digest of the directory's [ObjectIndexName], which
+	// lists Objects lines; empty when the objects ride a stream.
+	IndexSHA256 string `json:"index_sha256,omitempty"`
 
 	// Lost is every object the restored rows name that the object store does
 	// not hold, or holds as other bytes than the row records, each with the file
@@ -202,6 +212,11 @@ type objectPass struct {
 	// removed the file.
 	removed int
 
+	// index is the open [ObjectIndexName] (`s3`), opened with the first
+	// object carried, and indexSum the digest of what has been written to it.
+	index    *os.File
+	indexSum hash.Hash
+
 	// retried is how many objects the store failed to answer for at least
 	// once and then answered ([objectPass.retrying]) — logged when the pass
 	// ends, so a store that is answering a backup only on its second try is
@@ -306,6 +321,9 @@ func (p *objectPass) place(ctx context.Context, ref reference, replayed bool) er
 	art := p.artifact()
 	switch {
 	case err == nil:
+		if ierr := p.indexLocked(ref.Object); ierr != nil {
+			return ierr
+		}
 		art.Objects++
 		art.Bytes += ref.Object.Size
 		if reused {
@@ -402,8 +420,78 @@ func (p *objectPass) finish(ctx context.Context) (*ObjectArtifact, error) {
 	}
 	if p.art != nil {
 		sortLost(p.art.Lost)
+		if !p.inStream() {
+			if err := p.sealIndex(); err != nil {
+				return nil, err
+			}
+			p.art.IndexSHA256 = hex.EncodeToString(p.indexSum.Sum(nil))
+		}
 	}
 	return p.art, nil
+}
+
+// indexLocked appends one carried object to [ObjectIndexName], opening it on
+// the first. The caller holds mu.
+func (p *objectPass) indexLocked(o objstore.Object) error {
+	if err := p.openIndexLocked(); err != nil {
+		return err
+	}
+	line := fmt.Sprintf("%s  %s\n", o.Hash, o.Key.Name())
+	if _, err := p.index.WriteString(line); err != nil {
+		return fmt.Errorf("%w: write %s: %w", errDestination, p.index.Name(), err)
+	}
+	p.indexSum.Write([]byte(line))
+	return nil
+}
+
+// openIndexLocked creates [ObjectIndexName] once. The caller holds mu, or is
+// the only goroutine left.
+func (p *objectPass) openIndexLocked() error {
+	if p.index != nil {
+		return nil
+	}
+	if err := os.MkdirAll(p.root, 0o700); err != nil {
+		return fmt.Errorf("%w: create %s: %w", errDestination, p.root, err)
+	}
+	f, err := os.OpenFile(filepath.Join(p.root, ObjectIndexName), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("%w: create the object index: %w", errDestination, err)
+	}
+	p.index, p.indexSum = f, sha256.New()
+	return nil
+}
+
+// sealIndex syncs and closes [ObjectIndexName], creating it empty where no
+// object was carried, so every objects directory has one.
+func (p *objectPass) sealIndex() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.openIndexLocked(); err != nil {
+		return err
+	}
+	f := p.index
+	p.index = nil
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("%w: sync the object index: %w", errDestination, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("%w: close the object index: %w", errDestination, err)
+	}
+	return nil
+}
+
+// dropIndex closes an index a failed pass left open. Safe on nil and twice.
+func (p *objectPass) dropIndex() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.index != nil {
+		_ = p.index.Close()
+		p.index = nil
+	}
 }
 
 // askCopied asks the store whether it holds one object the copy names, on a

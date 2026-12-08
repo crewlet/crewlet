@@ -139,16 +139,20 @@ func geminiPersonVariants() []string {
 func TestAPersonsReadOfAGeminiSessionIsItsWholeLineRead(t *testing.T) {
 	t.Parallel()
 	reads := boundedReads()
+	// Each archive is its own subtest, run beside the others.
 	check := func(name string, archive []byte) {
-		for _, r := range reads {
-			want := personReadOf(t, wholeGemini{}, archive, r)
-			if got := personReadOf(t, GeminiCLI{}, archive, r); got != want {
-				t.Errorf("%s read %+v:\n%s", name, r, firstApart(got, want))
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, r := range reads {
+				want := personReadOf(t, wholeGemini{}, archive, r)
+				if got := personReadOf(t, GeminiCLI{}, archive, r); got != want {
+					t.Errorf("%s read %+v:\n%s", name, r, firstApart(got, want))
+				}
+				if got := personReadOf(t, piecesGemini{n: 17}, archive, r); got != want {
+					t.Errorf("%s read %+v in pieces:\n%s", name, r, firstApart(got, want))
+				}
 			}
-			if got := personReadOf(t, piecesGemini{n: 17}, archive, r); got != want {
-				t.Errorf("%s read %+v in pieces:\n%s", name, r, firstApart(got, want))
-			}
-		}
+		})
 	}
 	brief := geminiSessionLine("user", "u0", `[{"text":"the brief"}]`, "")
 	call := geminiSessionLine("gemini", "m0", `"calling"`,

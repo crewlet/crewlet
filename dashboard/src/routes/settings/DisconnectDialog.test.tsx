@@ -8,10 +8,15 @@
  * omitting the field and letting a default on the far side decide.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { DisconnectDialog } from "./DisconnectDialog.tsx";
-import { eventually } from "~/test/settle.ts";
+import { RETRY_AFTER_MAX_MS } from "~/contract/retry.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
+import { eventually, settled } from "~/test/settle.ts";
+
+/** How long the dialog sits a refusal out in all: three reconcile intervals. */
+const WAIT_WINDOW_MS = 45_000;
 
 type Sent = { method: string; path: string; body: unknown };
 
@@ -384,11 +389,50 @@ test("a disconnect that leaves nothing behind closes", async () => {
 });
 
 /**
+ * The engine's `surface_busy`: its mark, and the `Retry-After` it names in
+ * whole seconds, or none.
+ */
+function busy(retryAfter: number | null): Response {
+  return engineJson(
+    { error: "surface_busy", detail: "try again in a moment" },
+    503,
+    retryAfter === null ? {} : { "Retry-After": String(retryAfter) },
+  );
+}
+
+/**
+ * Answers each DELETE by the surface it names: `script(kind, nth)` for the
+ * nth ask of that surface (0 for the first), or a queued disconnect.
+ */
+function stubSurfaces(sent: Sent[], script: (kind: string, nth: number) => Response | null) {
+  const asks = new Map<string, number>();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://engine.test").pathname;
+      sent.push({
+        method: init?.method ?? "GET",
+        path,
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      const kind = path.split("/").pop() ?? "";
+      const nth = asks.get(kind) ?? 0;
+      asks.set(kind, nth + 1);
+      return script(kind, nth) ?? engineJson({ key: kind, disconnecting: true }, 202);
+    }),
+  );
+}
+
+/** The DELETEs sent so far, by the surface each named. */
+const deletes = (sent: Sent[]) =>
+  sent.filter((s) => s.method === "DELETE").map((s) => s.path.split("/").pop());
+
+/**
  * A BUSY SURFACE IS WAITED OUT, AND THE REST OF THE CARD STILL GOES.
  *
  * A reconcile tick or an operator's own pass holds a surface while it runs,
- * and the engine answers `surface_busy` — the one refusal here that clears on
- * its own. This dialog stopped at the first refusal of any kind, so a
+ * and the engine answers `surface_busy`, naming when it clears. This dialog
+ * stopped at the first refusal of any kind, so a
  * collision on the second of Atlassian's three surfaces left the tool half
  * disconnected with nothing retrying: measured on a live disconnect, where
  * the same gesture minutes later completed cleanly.
@@ -400,26 +444,7 @@ test("a disconnect that leaves nothing behind closes", async () => {
 test("a surface that is busy is retried rather than abandoning the rest", async () => {
   vi.useFakeTimers();
   const sent: Sent[] = [];
-  let refusals = 2;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), "http://engine.test").pathname;
-      sent.push({
-        method: init?.method ?? "GET",
-        path,
-        body: init?.body ? JSON.parse(String(init.body)) : null,
-      });
-      if (path.endsWith("/jira") && refusals > 0) {
-        refusals--;
-        return new Response(
-          JSON.stringify({ error: "surface_busy", detail: "try again in a moment" }),
-          { status: 503 },
-        );
-      }
-      return new Response(JSON.stringify({ key: "x", disconnecting: true }), { status: 202 });
-    }),
-  );
+  stubSurfaces(sent, (kind, nth) => (kind === "jira" && nth < 2 ? busy(3) : null));
 
   const done = vi.fn();
   render(
@@ -440,13 +465,369 @@ test("a surface that is busy is retried rather than abandoning the rest", async 
   await vi.advanceTimersByTimeAsync(10_000);
 
   await eventually(() => expect(done).toHaveBeenCalled());
-  const asked = sent.filter((s) => s.method === "DELETE").map((s) => s.path);
-  for (const kind of ["jira", "confluence", "atlassian"]) {
-    expect(asked.some((p) => p.endsWith(`/${kind}`))).toBe(true);
-  }
+  const asked = deletes(sent);
+  for (const kind of ["jira", "confluence", "atlassian"]) expect(asked).toContain(kind);
   // AND THE ORDER HELD: the organization is last, after the product that had
   // to wait.
-  expect(asked[asked.length - 1]).toMatch(/atlassian$/);
+  expect(asked[asked.length - 1]).toBe("atlassian");
+});
+
+/**
+ * THE WAIT IS THE ENGINE'S. `surface_busy` names when the surface is worth
+ * asking again (`setupapi.RetryBusy`, read off its `Retry-After` by
+ * `retryAfterMs`); the dialog kept a copy of three seconds and ignored the
+ * header. Mutation: a constant in place of the header turns the seven
+ * seconds' ask early.
+ */
+test("a busy surface is asked again when the engine says, and not before", async () => {
+  vi.useFakeTimers();
+  const sent: Sent[] = [];
+  stubSurfaces(sent, (_kind, nth) => (nth === 0 ? busy(7) : null));
+  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await settled(() => sent.length);
+  expect(deletes(sent)).toEqual(["jira"]);
+
+  await act(() => vi.advanceTimersByTimeAsync(6_999));
+  await settled(() => sent.length);
+  expect(deletes(sent)).toEqual(["jira"]);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await settled(() => sent.length);
+  expect(deletes(sent)).toEqual(["jira", "jira"]);
+});
+
+// BOUNDED BY `retryAfterMs`: a minute named is asked again at thirty seconds
+// (`RETRY_AFTER_MAX_MS`). Mutation: drop the bound and it waits the minute.
+test("a busy surface naming a minute is asked again at thirty seconds", async () => {
+  vi.useFakeTimers();
+  const sent: Sent[] = [];
+  stubSurfaces(sent, (_kind, nth) => (nth === 0 ? busy(60) : null));
+  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await settled(() => sent.length);
+
+  await act(() => vi.advanceTimersByTimeAsync(RETRY_AFTER_MAX_MS - 1));
+  await settled(() => sent.length);
+  expect(deletes(sent)).toEqual(["jira"]);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await settled(() => sent.length);
+  expect(deletes(sent)).toEqual(["jira", "jira"]);
+});
+
+// NO WAIT NAMED IS NO WAIT TO SIT OUT: a `surface_busy` the engine sent with
+// no `Retry-After`, or one something in front of it wrote, is said at once and
+// asked again only when the operator presses, the proxy's as who answered.
+// Mutation: give a missing header a wait of its own, or read a proxy's, and
+// these send a second DELETE.
+test.each([
+  ["the engine naming no wait", busy(null), "Try again in a moment."],
+  [
+    "a proxy's answer",
+    new Response(JSON.stringify({ error: "surface_busy", detail: "try again in a moment" }), {
+      status: 503,
+      headers: { "Retry-After": "3" },
+    }),
+    "Something in front of the engine answered 503.",
+  ],
+])("a busy surface from %s is not waited out", async (_what, answer, said) => {
+  vi.useFakeTimers();
+  const sent: Sent[] = [];
+  stubSurfaces(sent, (_kind, nth) => (nth === 0 ? answer : null));
+  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await settled(() => sent.length);
+  expect(screen.getByRole("alert").textContent).toContain(said);
+
+  await act(() => vi.advanceTimersByTimeAsync(WAIT_WINDOW_MS));
+  await settled(() => sent.length);
+  expect(deletes(sent)).toEqual(["jira"]);
+  expect(screen.queryByText(/to finish provisioning/)).toBeNull();
+});
+
+// THE WINDOW: three of the reconcile loop's intervals. A surface still held
+// past it is a long pass, said with the engine's words, and nothing after it
+// in the card's order is taken. Mutation: drop the window and the dialog asks
+// for as long as the surface stays busy.
+test("a surface still busy past the window is said, and the rest are not taken", async () => {
+  vi.useFakeTimers();
+  const sent: Sent[] = [];
+  stubSurfaces(sent, (kind) => (kind === "jira" ? busy(3) : null));
+  render(
+    <DisconnectDialog
+      name="Atlassian"
+      kinds={["jira", "atlassian"]}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await settled(() => sent.length);
+  await act(() => vi.advanceTimersByTimeAsync(WAIT_WINDOW_MS + 3_000));
+  await settled(() => sent.length);
+
+  expect(screen.getByRole("alert").textContent).toContain("Try again in a moment.");
+  const asked = deletes(sent);
+  expect(asked.every((kind) => kind === "jira")).toBe(true);
+  // Every ask the engine's three seconds apart, and none after the window.
+  expect(asked).toHaveLength(WAIT_WINDOW_MS / 3_000 + 1);
+});
+
+/**
+ * A condition of the node, as the engine answers one it could not record the
+ * disconnect for: its mark, its sentence, and the `Retry-After` it names where
+ * a wait clears the condition, or none where nothing but somebody acting does.
+ */
+function condition(retryAfter: number | null, sentence: string): Response {
+  return engineJson(
+    { error: "unavailable", detail: sentence },
+    503,
+    retryAfter === null ? {} : { "Retry-After": String(retryAfter) },
+  );
+}
+
+const BLINK = "This node couldn’t reach the rest of the fleet. Try again in a moment.";
+const BUILDS =
+  "This node and the company’s other nodes run different versions of Crewlet, so this " +
+  "couldn’t be done. An administrator needs to finish upgrading them.";
+
+/**
+ * A CONDITION A WAIT CLEARS IS SAT OUT LIKE A BUSY SURFACE, NOT FORCED PAST.
+ *
+ * The engine answers a disconnect it could not record for a condition of its
+ * own (`setupapi.refuseDisconnect`) with a 503 in the condition's words, under
+ * a `Retry-After` where waiting clears it: nothing was recorded, and the same
+ * request then works. The dialog sat out `surface_busy` alone, so a fleet that
+ * blinked stopped the card and offered Disconnect anyway, which drops the
+ * block and leaves the app holding what the teardown would have removed.
+ * Mutation: retry `surface_busy` alone and the condition is said at once,
+ * forced past, and never asked again.
+ */
+test("a condition a wait clears is asked again on its wait, in the engine's words", async () => {
+  vi.useFakeTimers();
+  const sent: Sent[] = [];
+  stubSurfaces(sent, (kind, nth) => (kind === "jira" && nth === 0 ? condition(4, BLINK) : null));
+  const done = vi.fn();
+  render(
+    <DisconnectDialog
+      name="Atlassian"
+      kinds={["jira", "atlassian"]}
+      onClose={() => {}}
+      onDone={done}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await settled(() => sent.length);
+
+  // THE ENGINE'S WORDS FOR WHAT HOLDS IT, as a wait rather than a failure:
+  // nothing provisioning is claimed, and no force is offered.
+  expect(screen.getByText(BLINK)).toBeTruthy();
+  expect(screen.queryByText(/to finish provisioning/)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: /anyway/i })).toBeNull();
+
+  await act(() => vi.advanceTimersByTimeAsync(3_999));
+  await settled(() => sent.length);
+  expect(deletes(sent)).toEqual(["jira"]);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await settled(() => sent.length);
+  expect(deletes(sent)).toEqual(["jira", "jira", "atlassian"]);
+  expect(done).toHaveBeenCalled();
+});
+
+// A CONDITION NO WAIT CLEARS CARRIES NO `Retry-After`, and its sentence says
+// who acts: it is said at once with the way out, and nothing asks it again.
+// Mutation: give a 503 naming no wait a wait of its own and a second DELETE
+// goes.
+test("a condition no wait clears is said at once and not asked again", async () => {
+  vi.useFakeTimers();
+  const sent: Sent[] = [];
+  stubSurfaces(sent, (_kind, nth) => (nth === 0 ? condition(null, BUILDS) : null));
+  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await settled(() => sent.length);
+  expect(screen.getByRole("alert").textContent).toContain(BUILDS);
+  expect(screen.getByRole("button", { name: /anyway/i })).toBeTruthy();
+
+  await act(() => vi.advanceTimersByTimeAsync(WAIT_WINDOW_MS));
+  await settled(() => sent.length);
+  expect(deletes(sent)).toEqual(["jira"]);
+});
+
+// THE WINDOW IS THE WHOLE WAIT, a hint's included: a wait that would end past
+// it is not begun, so a condition naming thirty seconds is asked again once
+// and said at thirty, not held to sixty. Mutation: test the window only after
+// each refusal and the dialog sleeps past it and asks a third time.
+test("a wait that would end past the window is not begun", async () => {
+  vi.useFakeTimers();
+  const sent: Sent[] = [];
+  stubSurfaces(sent, () => condition(30, BLINK));
+  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await settled(() => sent.length);
+
+  await act(() => vi.advanceTimersByTimeAsync(RETRY_AFTER_MAX_MS));
+  await settled(() => sent.length);
+  expect(deletes(sent)).toEqual(["jira", "jira"]);
+  expect(screen.getByRole("alert").textContent).toContain(BLINK);
+
+  await act(() => vi.advanceTimersByTimeAsync(RETRY_AFTER_MAX_MS));
+  await settled(() => sent.length);
+  expect(deletes(sent)).toEqual(["jira", "jira"]);
+});
+
+/**
+ * The engine's answer to a forced disconnect whose revision it stored and
+ * whose activation the coordination store did not answer
+ * (`configapi.RefuseActivationUnknown`): its code's own sentence, which asks
+ * for a wait, a hint written for a client, the revision and its node, and the
+ * undecided write's `Retry-After`.
+ */
+const STORED_UNANSWERED = () =>
+  engineJson(
+    {
+      error: "unavailable",
+      message: "Can't answer right now. Try again in a moment, or ask another node.",
+      outcome: "unknown",
+      stored_revision_id: "r-9",
+      node: "n-2",
+      hint: "revision r-9 was stored on node n-2 … send GET /config/revisions/r-9/diff",
+    },
+    503,
+    { "Retry-After": "2" },
+  );
+
+/** A stuck Jira's dialog, forced once and waited out past the window. */
+async function forceOnce(sent: Sent[], answer: () => Response) {
+  vi.useFakeTimers();
+  stubSurfaces(sent, (_kind, nth) => (nth === 0 ? answer() : null));
+  render(
+    <DisconnectDialog
+      name="Jira"
+      kinds={["jira"]}
+      stuck="the teardown keeps failing"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect anyway" }));
+  await settled(() => sent.length);
+  await act(() => vi.advanceTimersByTimeAsync(WAIT_WINDOW_MS));
+  await settled(() => sent.length);
+}
+
+/**
+ * A FORCED DISCONNECT WHOSE OUTCOME IS UNKNOWN IS NOT SENT AGAIN, though its
+ * 503 names a wait: the revision that drops the block was stored and the
+ * coordination store did not answer its activation, so it may already be the
+ * company, and sending it again makes another. Mutation: sit out every 503
+ * naming a wait, an unknown outcome included, and a second forced DELETE goes.
+ */
+test("a forced disconnect whose outcome is unknown is not sent again", async () => {
+  const sent: Sent[] = [];
+  await forceOnce(sent, STORED_UNANSWERED);
+  expect(sent.map((s) => s.body)).toEqual([{ remove_seats: false, force: true }]);
+  expect(screen.queryByText(/to finish provisioning/)).toBeNull();
+});
+
+/**
+ * AND IT IS SAID UNCONFIRMED, never failed: in the words every config write
+ * says a stored, unconfirmed revision in, naming it, its node and the active
+ * revision as where to look, with Configuration a link away. Never its code,
+ * its sentence (which asks for a wait) or its client's hint, and no second
+ * force, which stores another revision. Mutation: say it as `err.message`
+ * beside Disconnect anyway, as the dialog did, and every line goes red.
+ */
+test("a forced disconnect whose outcome is unknown says how to look and offers no force", async () => {
+  await forceOnce([], STORED_UNANSWERED);
+  const said = screen.getByRole("alert");
+  expect(within(said).getByText("Couldn’t confirm the disconnect")).toBeTruthy();
+  expect(said.textContent).toContain(
+    "The change was stored as revision r-9 on node n-2, and the fleet did not confirm it, so it " +
+      "may or may not be running. Don't send it again. Open Configuration: if the active " +
+      "revision is not r-9, revert to r-9 from the history, on node n-2.",
+  );
+  expect(said.textContent).not.toMatch(/unavailable|Try again in a moment|GET \/config/);
+  expect(within(said).getByRole("link", { name: "Open Configuration" }).getAttribute("href")).toBe(
+    "#/settings/config",
+  );
+  expect(screen.queryByRole("button", { name: /anyway/i })).toBeNull();
+  // THE ORDINARY ASK STAYS: it stores no revision, and every step is idempotent.
+  expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
+});
+
+/**
+ * A FORCE SOMETHING IN FRONT OF THE ENGINE ANSWERED is unknown too: a gateway
+ * that gave up says nothing of a revision the engine may have stored, so it
+ * is said as who answered and how to look, and not forced again, whether the
+ * gateway answered a page or JSON of its own, whose words are not the
+ * engine's. Mutations: read only the engine's `outcome: unknown` and the force
+ * comes back over the gateway's page; say a gateway's JSON as `refusalText`
+ * reads a refusal and its message is said as the answer.
+ */
+test.each([
+  [
+    "a page",
+    () => new Response("<html>504 Gateway Time-out</html>", { status: 504 }),
+    "A 504 came back without the engine's JSON, so something in front of it answered.",
+  ],
+  [
+    "JSON of its own",
+    () =>
+      new Response(JSON.stringify({ error: "bad_gateway", message: "Upstream failed." }), {
+        status: 502,
+        headers: { "Content-Type": "application/json" },
+      }),
+    "Something in front of the engine answered 502.",
+  ],
+])(
+  "a forced disconnect a gateway answered with %s is said unconfirmed and offers no force",
+  async (_what, answer, who) => {
+    const sent: Sent[] = [];
+    await forceOnce(sent, answer);
+    expect(screen.getByRole("alert").textContent).toContain(
+      `${who} The change may or may not have landed. Open Configuration before trying again.`,
+    );
+    expect(screen.queryByText(/Upstream failed/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /anyway/i })).toBeNull();
+    expect(sent).toHaveLength(1);
+  },
+);
+
+/**
+ * THE BANNER IS IN A PERSON'S WORDS, never a code: the engine's sentence where
+ * its refusal named nothing more (a lost race answers no detail), and who
+ * answered where the engine did not, whose `validation_error` is no refusal
+ * of the company's settings. Mutation: say `err.message` as the banner did,
+ * or read the settings' refusal by its code alone, and the code, the
+ * gateway's words or its settings banner come back.
+ */
+test.each([
+  [
+    "the engine's sentence for a refusal naming nothing more",
+    () =>
+      engineJson(
+        { error: "revision_advanced", message: "Somebody changed the configuration first." },
+        409,
+      ),
+    "Somebody changed the configuration first.",
+  ],
+  [
+    "who answered, for a gateway's settings refusal",
+    () =>
+      new Response(
+        JSON.stringify({ error: "validation_error", detail: "roles[0].enabled: blocked" }),
+        { status: 400 },
+      ),
+    "Something in front of the engine answered 400.",
+  ],
+])("a refused disconnect says %s", async (_what, answer, said) => {
+  const sent: Sent[] = [];
+  stubSurfaces(sent, () => answer());
+  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await settled(() => sent.length);
+  expect(screen.getByRole("alert").textContent).toContain(said);
+  expect(screen.queryByText(/revision_advanced|roles\[0\]|settings refused it/)).toBeNull();
 });
 
 /**
@@ -465,12 +846,9 @@ test("a refusal that is not a race stops and offers the force", async () => {
         path: new URL(String(input), "http://engine.test").pathname,
         body: init?.body ? JSON.parse(String(init.body)) : null,
       });
-      return new Response(
-        JSON.stringify({
-          error: "internal_error",
-          detail: "the fleet status row could not be written",
-        }),
-        { status: 503 },
+      return engineJson(
+        { error: "internal_error", detail: "the fleet status row could not be written" },
+        503,
       );
     }),
   );

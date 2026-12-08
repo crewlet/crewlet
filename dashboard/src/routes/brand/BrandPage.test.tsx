@@ -358,6 +358,57 @@ test("an administrator edits one card at a time, and a colour that would be refu
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });
 
+// A SAVE WHOSE FILES COULD NOT BE READ IS SAID BY WHO ANSWERED: an edit of the
+// published brand reads its files into the version it publishes, and a
+// gateway's words are not the engine's, so the dialog says who answered,
+// never the gateway's detail (`refusalText`).
+// Mutation: say the read's `message`, and the gateway's detail is drawn.
+test("a save whose files a gateway would not hand over says who answered", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) =>
+      /\/brand\/files\//.test(String(input instanceof Request ? input.url : input))
+        ? new Response(JSON.stringify({ error: "bad_gateway", detail: "Upstream failed" }), {
+            status: 502,
+            headers: { "Content-Type": "application/json" },
+          })
+        : new Response("{}", { status: 404 }),
+    ),
+  );
+  mount(["admin"], ADOPTED);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Colours" }));
+  fireEvent.change(screen.getByRole("textbox", { name: /^Text/ }), {
+    target: { value: "000000" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save and publish" }));
+  expect(
+    (await screen.findAllByText("Something in front of the engine answered 502.")).length,
+  ).toBeGreaterThan(0);
+  expect(screen.queryByText(/Upstream failed/)).toBeNull();
+});
+
+// A SAVE WHOSE DOCUMENT NAMES A FILE NOTHING HOLDS says which, in its own
+// sentence, and publishes nothing ([MissingFile]): the page's word for a
+// fault of its own is for a failure that carries no sentence.
+// Mutation: say every failure of the save's files as `refusalText` says one,
+// and it reads "This could not be done."
+test("a save naming a file nothing holds says which, and publishes nothing", async () => {
+  const writes = serveVersions({});
+  mount(["admin"], { ...ADOPTED, files: ADOPTED.files.filter((f) => f.slot !== "logo.primary") });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Colours" }));
+  fireEvent.change(screen.getByRole("textbox", { name: /^Text/ }), {
+    target: { value: "000000" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save and publish" }));
+  expect(
+    (await screen.findAllByText("The brand names logos/primary.svg, and no file for it is here."))
+      .length,
+  ).toBeGreaterThan(0);
+  expect(writes).toEqual([]);
+});
+
 // A NEWER VERSION OF THE PUBLISHED KIT is a draft too, said the same way,
 // with no discard: it is a version of the published kit, not a kit of its own.
 test("a newer version is offered to an administrator to publish, and named to a reader who sees it", async () => {

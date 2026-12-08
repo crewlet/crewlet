@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -585,5 +587,146 @@ func restoresWhole(t *testing.T, dir string, held []stored) {
 		if err != nil || !bytes.Equal(got, o.data) {
 			t.Fatalf("object %s from %s = %q, %v", o.object.Key, dir, got, err)
 		}
+	}
+}
+
+// A RESTORE WRITES THE BACKUP'S OBJECTS INTO A STORE, CHECKED AGAINST THEIR
+// INDEX: each object the directory carries lands under its own name, one the
+// store already holds is left, and a file damaged since the backup (same size,
+// so only its digest tells) fails its put and leaves the store nothing of it.
+func TestARestoreWritesTheObjectsItsIndexListsAndRefusesADamagedOne(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := openStore(t)
+	files, _ := filesStore(t)
+	held := upload(t, files, "one file", "another file")
+	filesNaming(t, db, held...)
+	fleet := memory.NewFleet()
+	svc := build(t, backup.Options{
+		Store: db, Estate: backup.HoldsReplicated, NodeID: "n", Holds: fleet, Backups: fleet,
+		Now:     func() time.Time { return clock },
+		Objects: &backup.Objects{Open: files.Open},
+	})
+	dir := filepath.Join(t.TempDir(), "with-files")
+	manifest, err := svc.Take(ctx, dir)
+	if err != nil {
+		t.Fatalf("Take: %v", err)
+	}
+	index, err := os.ReadFile(filepath.Join(dir, manifest.Objects.Dir, backup.ObjectIndexName))
+	if err != nil {
+		t.Fatalf("the backup wrote no object index: %v", err)
+	}
+	for _, o := range held {
+		if line := string(o.object.Hash) + "  " + o.object.Key.Name() + "\n"; !strings.Contains(string(index), line) {
+			t.Fatalf("the object index lacks %q:\n%s", line, index)
+		}
+	}
+
+	target := memobj.New()
+	if err := target.Put(ctx, held[0].object.Key.Name(), bytes.NewReader(held[0].data), objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := backup.Unverified(dir, manifest).RestoreObjects(ctx, target, nil)
+	if err != nil || got.Put != 1 || got.Held != 1 {
+		t.Fatalf("restore the objects = %+v, %v; want one written and one already held", got, err)
+	}
+	for _, o := range held {
+		info, err := target.Stat(ctx, o.object.Key.Name())
+		if err != nil || info.Size != o.object.Size {
+			t.Fatalf("the store holds %s as %+v, %v", o.object.Key, info, err)
+		}
+	}
+
+	path := filepath.Join(dir, manifest.Objects.Dir, filepath.FromSlash(held[1].object.Key.Name()))
+	damaged := append([]byte(nil), held[1].data...)
+	damaged[0] ^= 0xff
+	if err := os.WriteFile(path, damaged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := memobj.New()
+	if _, err := backup.Unverified(dir, manifest).RestoreObjects(ctx, empty, nil); !errors.Is(err, backup.ErrUnverified) {
+		t.Fatalf("restore of a damaged object = %v, want ErrUnverified", err)
+	}
+	if _, err := empty.Stat(ctx, held[1].object.Key.Name()); !errors.Is(err, objstore.ErrNotFound) {
+		t.Fatalf("the store kept the damaged object: %v", err)
+	}
+}
+
+// VERIFY REFUSES A BACKUP WHOSE OBJECTS ARE NOT THE ONES IT CARRIED: an index
+// edited since (its digest is in the manifest), an object damaged in place at
+// its size (its digest is in the index), and a manifest counting other objects
+// than the index lists. The untouched backup verifies.
+func TestVerifyRefusesObjectsThatAreNotTheOnesTheBackupCarried(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := openStore(t)
+	files, _ := filesStore(t)
+	held := upload(t, files, "one file", "another file")
+	filesNaming(t, db, held...)
+	fleet := memory.NewFleet()
+	svc := build(t, backup.Options{
+		Store: db, Estate: backup.HoldsReplicated, NodeID: "n", Holds: fleet, Backups: fleet,
+		Now:     func() time.Time { return clock },
+		Objects: &backup.Objects{Open: files.Open},
+	})
+	dir := filepath.Join(t.TempDir(), "with-files")
+	manifest, err := svc.Take(ctx, dir)
+	if err != nil {
+		t.Fatalf("Take: %v", err)
+	}
+	logs := slices.Collect(maps.Keys(manifest.Domains))
+	if _, err := backup.Verify(ctx, dir, logs, nil); err != nil {
+		t.Fatalf("the untouched backup does not verify: %v", err)
+	}
+
+	cases := map[string]func(t *testing.T, dir string){
+		"an edited index": func(t *testing.T, dir string) {
+			path := filepath.Join(dir, manifest.Objects.Dir, backup.ObjectIndexName)
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.WriteString(string(held[0].object.Hash) + "  " + held[0].object.Key.Name() + "\n")
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a damaged object": func(t *testing.T, dir string) {
+			path := filepath.Join(dir, manifest.Objects.Dir, filepath.FromSlash(held[1].object.Key.Name()))
+			damaged := append([]byte(nil), held[1].data...)
+			damaged[0] ^= 0xff
+			if err := os.WriteFile(path, damaged, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a manifest counting another number": func(t *testing.T, dir string) {
+			m := manifest
+			o := *m.Objects
+			o.Objects++
+			m.Objects = &o
+			body, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, backup.ManifestName), body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, damage := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			copied := filepath.Join(t.TempDir(), "backup")
+			if err := os.CopyFS(copied, os.DirFS(dir)); err != nil {
+				t.Fatal(err)
+			}
+			damage(t, copied)
+			if _, err := backup.Verify(ctx, copied, logs, nil); !errors.Is(err, backup.ErrUnverified) {
+				t.Fatalf("Verify of a backup with %s = %v, want ErrUnverified", name, err)
+			}
+		})
 	}
 }

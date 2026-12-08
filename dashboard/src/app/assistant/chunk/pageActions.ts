@@ -9,12 +9,13 @@
  * (`PUT /assistant/actions/{id}` with `applying`), and the engine answers
  * `409 action_already_claimed` to every claim after the first. Each request
  * is sent under ONE operation key, minted for it and sent again unchanged on
- * a retry, so a claim whose answer was lost is asked again as the same claim
- * rather than read as another tab's. A claim nobody ever answered is not a
- * claim: nothing is applied, because the one thing worse than a change that
- * did not happen is a change that happened twice. Inside one tab, an action
- * is taken once however often its frame is read (a resumed stream, a second
- * listener).
+ * a retry, so a claim the engine could not decide is asked again as the same
+ * claim, after the wait it named, rather than read as another tab's. A claim
+ * nobody answered is not a claim: nothing is applied, because the one thing
+ * worse than a change that did not happen is a change that happened twice,
+ * and nothing asks it again on a wait the engine did not name. Inside one
+ * tab, an action is taken once however often its frame is read (a resumed
+ * stream, a second listener).
  *
  * # Which tab claims
  *
@@ -30,8 +31,9 @@
  * over the bus (`../bus.ts`, answered by `../context.ts`), with a fresh look
  * at the page's revision at that moment. The outcome goes back on the same
  * claim, so the model hears it as the action's result and the turn goes on;
- * a report nobody answered is sent again a few times, since the engine keys
- * it on the action and a second copy changes nothing.
+ * a report the engine could not decide is sent again after each wait it
+ * names, since the engine keys it on the action and a second copy changes
+ * nothing.
  */
 
 import {
@@ -45,6 +47,7 @@ import { clipUtf8 } from "~/lib/clip.ts";
 import { call, versioned } from "~/protocol/assistant.ts";
 import { newActOpID } from "~/protocol/act.ts";
 import { RestError } from "~/protocol/rest.ts";
+import { retryAfterMs } from "~/protocol/retry.ts";
 import { emit, on, type AssistantBusEvents } from "../bus.ts";
 import { actionRevision, settledPageContext } from "../context.ts";
 import { withView } from "../view.ts";
@@ -94,13 +97,16 @@ export interface ActionDeps {
 /** The action ids this tab has taken, so a frame read twice is taken once. */
 const taken = new Set<string>();
 
-/** How many times a claim or a report nobody answered is sent. */
+/**
+ * How many times a claim or a report is sent under its one key: once, and
+ * again after each wait the engine names on an answer it could not give.
+ * THREE, two waits: the engine's are the scale of one request (an undecided
+ * write's two seconds, `authz.RetryUndecidedSeconds`), so one still unanswered
+ * after two of them faces an outage, and the action is left unconfirmed.
+ */
 const REPORT_ATTEMPTS = 3;
 
-/** How long to wait before sending an unanswered request again, doubled each time. */
-const REPORT_BACKOFF_MS = 1_000;
-
-function sendReport(
+export function sendReport(
   actionId: string,
   body: AssistantActionReport,
   opKey: string,
@@ -121,9 +127,50 @@ function reportLine(text: string): string {
   return clipUtf8(text, ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES);
 }
 
-/** Whether a report's failure is one a second copy may get past: no answer, or the engine unavailable. */
-function retryable(err: unknown): boolean {
-  return !(err instanceof RestError) || err.unanswered || err.status >= 500;
+/**
+ * The wait before a claim or a report is sent again, or null where it is not:
+ * only the engine's, a `503` it wrote naming one. No answer at all names none,
+ * and nothing sends it again on a timer of its own.
+ */
+function engineWait(err: unknown): number | null {
+  return err instanceof RestError && err.retryHint !== null ? retryAfterMs(err.retryHint) : null;
+}
+
+/**
+ * Whether the engine refused a claim or a report, so it recorded nothing of
+ * it: an answer it wrote, naming a code ([RestError.unanswered]), other than
+ * a `503` naming an `outcome`, its word that it cannot tell whether the write
+ * landed. Anything else, a gateway's answer whatever code it names among
+ * them, may have landed.
+ */
+export function tookNothing(err: unknown): boolean {
+  return (
+    err instanceof RestError &&
+    !err.unanswered &&
+    !(err.status === 503 && typeof err.body.outcome === "string")
+  );
+}
+
+/**
+ * The engine's undecided answer to a claim or a report, as [sendOnce] throws
+ * it in place of the engine's refusal of its retry under the same key: what
+ * the write came to is still undecided, while [retryRefusal] is the engine's
+ * word on the retry itself (a window it still sees open, `action_not_due`).
+ */
+export class Undecided extends RestError {
+  constructor(
+    answer: RestError,
+    readonly retryRefusal: RestError,
+  ) {
+    super(
+      answer.status,
+      answer.body,
+      answer.retryAfterSeconds,
+      answer.marked,
+      answer.unread,
+      answer.fault,
+    );
+  }
 }
 
 /** The screen's own answer, over the bus. */
@@ -173,24 +220,36 @@ export function changedNothing(state: ActionLocalState): boolean {
 }
 
 /**
- * Send a claim or a report under one operation key, sending it again while
- * nobody answers; a refusal the engine wrote is thrown at once, and the last
- * unanswered attempt's error once the attempts are spent.
+ * Send a claim or a report under one operation key, sending it again after
+ * each wait the engine names; any other failure is thrown at once, and the
+ * last attempt's once the attempts are spent.
+ *
+ * A REFUSAL SETTLES NOTHING AN EARLIER ATTEMPT LEFT UNDECIDED: the same key
+ * refused may be that attempt's own effect, or be refused before the engine
+ * looks the key up, so the undecided answer is thrown in its place, the
+ * refusal kept beside it ([Undecided]).
  */
-async function sendOnce(
+export async function sendOnce(
   actionId: string,
   body: AssistantActionReport,
   report: NonNullable<ActionDeps["report"]>,
   wait: (ms: number) => Promise<void>,
 ): Promise<void> {
   const opKey = newActOpID();
+  let undecided: RestError | null = null;
   for (let attempt = 0; ; attempt++) {
     try {
       await report(actionId, body, opKey);
       return;
     } catch (err) {
-      if (!retryable(err) || attempt === REPORT_ATTEMPTS - 1) throw err;
-      await wait(REPORT_BACKOFF_MS * 2 ** attempt);
+      const after = engineWait(err);
+      if (after === null || attempt === REPORT_ATTEMPTS - 1) {
+        throw undecided !== null && err instanceof RestError && tookNothing(err)
+          ? new Undecided(undecided, err)
+          : err;
+      }
+      if (undecided === null && err instanceof RestError && !tookNothing(err)) undecided = err;
+      await wait(after);
     }
   }
 }
@@ -226,7 +285,7 @@ export async function takeAction(
       wait,
     );
   } catch (err) {
-    if (err instanceof RestError && err.code === "action_already_claimed") {
+    if (err instanceof RestError && !err.unanswered && err.code === "action_already_claimed") {
       deps.settle({
         state: "elsewhere",
         words: "Applied in another tab of Crewlet.",

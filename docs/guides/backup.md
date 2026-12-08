@@ -56,10 +56,11 @@ One directory, and the **manifest is the claim**: a directory holding `manifest.
 ├── store.db                               the node estate, self-contained
 ├── store-replicated.db                    the replicated estate, self-contained
 ├── objects/                               s3 only: every object a live row of that
-│   └── files/                               copy names, and every object a record a
-│       └── 0199a3c2-…                       restore replays from it names — one file
-│                                            per object, under its key: the bucket's
-│                                            layout under its prefix
+│   ├── SHA256SUMS                           copy names, and every object a record a
+│   └── files/                               restore replays from it names: one file
+│       └── 0199a3c2-…                       per object, under its key: the bucket's
+│                                            layout under its prefix; SHA256SUMS
+│                                            lists each object's digest
 └── streams/
     ├── CREWLET_AGENT.snapshot             a mailbox stream
     ├── KV_crewlet_secrets.snapshot        a coordination bucket
@@ -87,6 +88,7 @@ One directory, and the **manifest is the claim**: a directory holding `manifest.
   - One the store still does not answer for may be intact there, so it **fails the backup** (`POST /backup` answers 503 `objects_unreachable`), naming it: take it again once the store answers. The **first** such object stops the backup with nothing left in flight, so a store that has stopped answering is not sent the rest of the company's files.
   - The manifest's `objects` records `dir` or `stream`, `objects`, `bytes`, `replayed`, `reused`, `reused_from` and `lost`; a backup owing no file has none.
 - **One backup at a time per node.** A backup asked for while another runs on the node is refused (`POST /backup` answers `409 backup_running`) and writes nothing, its directory included: the trim hold is keyed on the node, so two at once would share one pin and the first to finish would release the pin the other's replay needs. Schedule them so one finishes before the next starts.
+- **Every stream snapshot's SHA-256 is recorded** as the broker sends it, and on `s3` every object's in `objects/SHA256SUMS` as it lands, with that file's own digest in the manifest, so a restore checks every byte it reads against what was written.
 - **Streams are enumerated, not listed.** A namespace stream is created on first publish and a coordination bucket's name depends on a configurable prefix, so what is captured is what is there.
 - **A stream is copied with its consumers, and one that ends mid-copy costs a retake, not the backup.** The broker copies a stream's consumers (every seat's delivery position) before its messages and abandons the snapshot when one has ended by the time it reads it. A working engine ends consumers constantly (every listing of a coordination bucket is one). When the broker names a consumer it no longer holds, that stream is snapshotted again (`backup_stream_retaken`), five attempts in all; losing all five means something churns that stream's consumers far faster than the engine does, and the backup fails naming the consumer. Every other abandoned snapshot fails the backup at once.
 - **Every estate or none.** A failure anywhere leaves the directory without a manifest. A backup missing an estate is unrestorable: the store alone loses every lease, ledger and credential; the streams alone lose this node's audit log, scheduled-run history and config revision history, everything the store holds that the memory changelog does not carry.
@@ -234,9 +236,131 @@ keeps nothing; the engine refuses to boot without one.
 
 ## Restoring
 
-Restore is an operator procedure against a **stopped** fleet, not a command:
-the hazards are ordering and identity, which one verb would hide. These steps
-move what `crewlet backup` produces.
+**`crewlet restore` puts a backup back onto a node whose engine is stopped**: a
+fresh node, or with `-force` one whose company it replaces. It reads the node's
+Tier A like `crewlet migrate` and runs on the node's host, beside its files.
+
+```bash
+crewlet restore -from /var/backups/crewlet/2026-08-30T18-00 -dry-run
+crewlet restore -from /var/backups/crewlet/2026-08-30T18-00
+```
+
+**It verifies the whole backup before it writes anything**, and refuses one
+that does not verify:
+
+- **Integrity.** The manifest must be there (a directory without one is an
+  unfinished run), and every file it names must be the one the backup wrote:
+  each store copy's and stream snapshot's size and SHA-256, and on `s3` every
+  object against `objects/SHA256SUMS`, whose own digest the manifest records
+  (`sha256sum -c` reads the same file). Every file is read inside the backup
+  directory: a path or a link leading out of it, or anything but a regular
+  file, is refused. Each store copy is checked again as it is copied into
+  place, then opened and integrity-checked; each stream snapshot is hashed as
+  it is sent, and its restore is not completed unless it matches. The digests
+  catch corruption and truncation, not tampering: whoever can write the backup
+  directory can rewrite the manifest too, so keep it as you keep the secret
+  store.
+- **Version.** A manifest field, a store schema version or a state log this
+  build does not know is a newer build's: the restore is refused naming the
+  engine version that took the backup. Restore it with that build or a newer
+  one. An older backup restores, and the engine migrates its copies forward
+  when it starts.
+- **Fit.** The node's id (`node.id`, else `CREWLET_NODE_ID`) must be the
+  backed-up node's (the manifest's `node_id`), and its `secrets.keys` must hold
+  every key the backed-up node held, with the same material: the manifest's
+  `keys` lists each id with a fingerprint (an HMAC of a fixed label under the
+  key, which opens nothing), and the node's key under that id must give the
+  same fingerprint, or its sealed values and signed records would not open.
+  Both are checked from the manifest before a byte of the backup is hashed.
+  The backup's files must also be on the kind of object store the node is
+  configured with (`store.objects.backend`).
+
+**Restoring under another node id** takes `-rename-node`. On a node whose broker
+is its own and solo, nothing in the streams is placed by the server's name, so
+the restored node runs under its new id. The fleet's records still name the old
+id (its positions and backup point in the register), so the trim counts it as a
+node that stopped: evict it ([`crewlet retention evict`](retention.md#eviction))
+once the restored node runs. A member of a clustered broker is placed by name
+and is restored by hand under its own id.
+
+**It refuses a node that already holds a company**, naming what it holds: a
+store file at `store.path` or the replicated path, a stream it would replace,
+or the marker of an unfinished restore. `-force` replaces them. Which streams a
+forced restore replaces depends on whose broker it is:
+
+- **The node's own broker** (`stream.store_dir`) holds nothing but the
+  replaced company, so every stream on it goes, named by the backup or not:
+  nothing of the replaced timeline survives the restore.
+- **An external broker** (`stream.url`) may carry other things. A forced
+  restore replaces the streams the backup names and the streams named as this
+  engine names its own (`CREWLET_…`, `KV_crewlet_…`, `OBJ_crewlet_…`), and
+  never any other.
+
+The refusal and the dry run list every stream the broker holds that the backup
+does not name, saying which `-force` deletes and which it leaves untouched.
+
+**On an external broker** the streams are shared by every node that dials it:
+stop every one of them before restoring. The restore is refused while any node
+holds a presence lease there, naming it, and the refusal and the progress say
+so. A backup without streams (taken on such a broker) is refused until the
+cluster holds every state log the manifest places, restored there first.
+
+**`-dry-run`** verifies the whole backup (every byte is read and hashed) and
+that it fits the node, reports what the restore would replace and the streams
+the backup does not name, and fails where the restore would. It writes
+nothing, opens no bucket and restores no stream; to see what the broker holds
+it starts the node's own broker when its store directory holds anything, or
+dials the external one.
+
+It also refuses while the node's engine runs (the store's and the broker's
+locks), on a node without the `data` role, and on a member of a clustered
+broker, which started alone never reaches its quorum: restore a cluster
+[by hand](#restoring-by-hand).
+
+It restores, a line of progress for each step:
+
+1. **The marker** `<store.path>.restore-incomplete` is written once the
+   object store and the broker have been reached, before the first write, so a
+   wrong credential or an unreachable broker refuses with the node untouched.
+   While it exists the node is partly restored and `crewlet run` refuses to
+   start it, naming `crewlet restore -force`. Any failure from here on says the
+   node is partly restored; run the restore again with `-force`. An interrupt
+   (`Ctrl+C`, `SIGTERM`) stops it at its next read or write, the same way.
+2. **The objects**, on `s3`: every object in `objects/` is written into the
+   configured bucket under its prefix, checked against its digest as it goes,
+   and one the bucket already holds at that size is left (a key never names
+   other bytes). On `nats` they ride the `OBJ_crewlet_files` snapshot.
+3. **The streams**: with `-force`, the streams named above are deleted first;
+   then every snapshot goes into the node's broker (its own on
+   `stream.store_dir`, or the external cluster `stream.url` dials), each with
+   the configuration it recorded, so every log keeps its identity, and each
+   checked to end where its snapshot ended.
+4. **The object store's record**: a backup restored into another bucket than
+   it was taken from carries the old one's record in `KV_crewlet_objects`, and
+   every node would refuse to boot against the new one. The restore points the
+   record at the configured store and says so, whether the record came back
+   with the backup's streams or with the cluster's own restore.
+5. **The usage totals' epoch**: the restored [usage totals](operate.md#usage-totals)
+   are the backup's, older than any reported since, so the restore mints them
+   a new epoch in the coordination store and says so. Their source stays.
+6. **The store files**: each copied beside its destination, checked, opened,
+   then renamed into place with no stale `-wal` beside it. Then the marker is
+   removed.
+
+A backup taken on a node of an external NATS cluster holds no streams: restore
+those at the cluster from the same moment (`nats account restore`) first, then
+run `crewlet restore` on a node whose `stream.url` dials it, which restores the
+store files and objects and points the record.
+
+Then start the node and, before anybody is told the restore is finished, run
+[`crewlet iam invalidate-all`](#the-last-step-is-crewlet-iam-invalidate-all).
+
+### Restoring by hand
+
+A clustered broker's members are restored by hand, against a **stopped**
+fleet: the hazards are ordering and identity. These steps move what
+`crewlet backup` produces, and the facts below hold for a restore by command
+too.
 
 **Store half:** put `store.db` at the node's `store.path` and
 `store-replicated.db` at its `store.replicated_path` (default
@@ -294,6 +418,21 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   restored under a running fleet hands out epochs live leaseholders outrank.
   With every node down, restore store files and stream estate from the *same*
   backup set, then start everything.
+- **Renew the usage totals' epoch** before any node starts, since the restored
+  [usage totals](operate.md#usage-totals) are the backup's:
+  `nats kv purge crewlet_statelog_positions usage_totals.epoch`. The first read
+  of the totals mints a new one; their source stays. The purge is required:
+  the coordination store comes back from the same backup set, the epoch's
+  largest answered totals with it, so nothing detects a purge skipped. The
+  engine detects only totals that went back under an epoch whose largest
+  answered totals survived, such as a usage log restored on its own beside a
+  coordination store that was not: the first node whose usage copy has applied
+  that log on the same generation as far as those totals were read at, yet
+  holds less, mints a new epoch and logs `operate_usage_totals_went_back`.
+  After a [re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) of
+  the usage log the copies are on a new generation and nothing is detected:
+  the answers hold at the old largest totals, meter by meter, until the usage
+  since passes them.
 - **Keep node identity.** An embedded member's replicas are placed by server
   name, the node's resolved id (`node.id`, else `CREWLET_NODE_ID`). A node
   restored under a fresh name is a new peer, its old replicas are orphaned, and
@@ -376,9 +515,10 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
 
 ### Restoring into a new bucket
 
-A restore whose `store.objects.s3` names another store than the backed-up
-fleet (another endpoint, bucket or prefix) restores every stream
-**except** `KV_crewlet_objects` (`streams/KV_crewlet_objects.snapshot`). That
+`crewlet restore` does this itself (step 4 above). By hand, a restore whose
+`store.objects.s3` names another store than the backed-up fleet (another
+endpoint, bucket or prefix) restores every stream **except**
+`KV_crewlet_objects` (`streams/KV_crewlet_objects.snapshot`). That
 coordination bucket records which store holds the files; restored, it names
 the old one, and every node refuses to boot against the new one, naming both
 (see [One store per fleet](../concepts/object-store.md#one-store-per-fleet)).
@@ -491,7 +631,7 @@ removal reaches](../concepts/identity-and-access.md#removing-somebody-erases-wha
   is the supported way to copy a running node: it asks the engine to copy its
   own database.
 - **Do not treat a directory without a `manifest.json` as a backup.** It is an
-  unfinished attempt.
+  unfinished attempt, and `crewlet restore` refuses it.
 - **Do not point `sqlite3`, Litestream, or any other SQLite tooling at the
   live file.** The format is SQLite's but the live coordination is not, and the
   engine does not support mixed-tool multi-process access. Reading a *cold

@@ -119,18 +119,19 @@
 // gets the same probe, unmetered, and is moved off a member that answers
 // nothing, which still answers its pings.
 //
-// # A pull allocates for what it receives, never for what it may
+// # A pull is answered on an inbox that outlives it
 //
-// The client library sizes a fetch's delivery channel by the BATCH a pull may
-// receive, and its byte-bounded fetch fixes that batch at a million: 32 MiB per
-// call even on an empty log, an OOM kill for an applier pulling twice a second. The count-only fetch cannot bound bytes.
-// [DomainConsumer.Fetch] therefore makes the server's pull request itself, count
-// and byte bound together, and every request of a consumer is answered on ONE
-// standing inbox, so a delivery to a request the client stopped counting reaches
-// the next fetch rather than waiting out the ack window. pullrequest.go says why
-// not the library's Messages iterator. The live feed's and a watch's pulls are
-// the library's standing Consume; a domain group's ([DomainLog.Group]) is a
-// Messages iterator.
+// A member counts a pull's expiry from when it reads it, so one that stalls
+// serves pulls the client gave up, still holding their inbox's interest across
+// a leaf, which drops the delivery unseen: spent until the ack window. So no
+// pull here is the library's Fetch, whose inbox ends a second after it.
+// [DomainConsumer.Fetch] pulls by hand, bounding bytes without Fetch's
+// million-record buffer, on ONE standing inbox, drained at close, which its
+// in-process member orders. An attachment pulls on inboxes its queue lends it
+// ([puller.ask], mailbox.go); one given back stays subscribed until a stop, the
+// consumer's deletion here, or an ack window past its last request, when a
+// handout to it is redelivered anyway. A domain group, a feed and a watch read
+// the library's iterators.
 //
 // # A linger window ends on a clock the conformance suite can move
 //

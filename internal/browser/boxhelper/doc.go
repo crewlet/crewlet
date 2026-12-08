@@ -17,8 +17,9 @@
 // alone, embedded ([Files]) as the OpenCode plugins are, so a box runs the
 // helper this build's suite ran: helper.mjs, the entry, whose subcommands are
 // ensure and stop (ensure.mjs), supervise (supervise.mjs; serve.mjs, its
-// socket; fence.mjs; and the live view it attaches, the modules of
-// internal/browser/boxhelper/live, written between the helper's and the
+// socket; fence.mjs; and the live view it attaches with a person's control
+// beside it, the modules of internal/browser/boxhelper/live and then of
+// internal/browser/boxhelper/control, written between the helper's and the
 // entry), mcp (shim.mjs) and relay (live's, a job's relay, [RelayScript]),
 // beside chromium.mjs, tree.mjs and common.mjs.
 // No build step stands between them and the binary: [Write] puts each into
@@ -29,10 +30,11 @@
 // and a launch's [Settings]: the helper's [Version], over every module's name,
 // length and bytes; the hello's protocol; the pin and both digests; the
 // floors; the Chromium to look for; the cell's sandbox; the switches; the
-// supervisor's environment by name; and every bound, which a case about a
-// bound shortens in its own config. config.json goes last, so it
-// never names a file not yet beside it, and the next launch's write repairs a
-// box whose files disagree with it. Modes are the box's.
+// supervisor's environment by name; the engine's words for the model; and
+// every bound, which a case about a bound shortens in its own config.
+// config.json goes last, so it never names a file not yet beside it, and the
+// next launch's write repairs a box whose files disagree with it. Modes are
+// the box's.
 //
 // # Ensure
 //
@@ -148,8 +150,9 @@
 //
 // Attachments, its caller's, add what else it serves: each is attached once
 // browser.sock listens and before ready; told each browser launched, each
-// state, the model connection's job, and each browser_tabs new, select or
-// close answered without error; and closed first on a stop, waited for by
+// state, the model connection's job, its calls in flight, and each
+// browser_tabs new, select or close answered without error; asked of each
+// call (Serving the browser); and closed first on a stop, waited for by
 // nothing. One that fails is logged and the supervisor serves on.
 // supervisor.json's boot, drawn once, outlives every relaunch.
 //
@@ -222,9 +225,12 @@
 // error naming its size. A call loses arguments._meta, the Playwright CLI
 // daemon's channel into a call, whose cwd would re-base the files a model
 // names. A line that is no JSON-RPC message or runs past the bound, or an id
-// reused in flight, ends the connection. A table of the calls in flight and the
-// one place a call is answered in the server's place are the hooks a person's
-// hold builds on.
+// reused in flight, ends the connection. A call of an allowed tool is first put
+// to what attaches, with the connection's fence for any page's words, and may
+// be answered in the server's place, the engine speaking; what attaches is
+// told how many calls are in flight and may cut them off, each answered as an
+// error saying so, cancelled toward the server and its late answer dropped:
+// the hooks a person's hold builds on.
 //
 // # The fence
 //

@@ -416,6 +416,7 @@ var floorless = map[string]string{
 	"usage.server_tool_calls": "reads the usage domain, as usage.spend does",
 	"usage.tools_elided":      "reads the usage domain, as usage.spend does",
 	"usage.turn_ledger":       "reads the usage domain, as usage.spend does",
+	"usage.meter_totals":      "reads the usage domain, as usage.spend does",
 	"usage.repo_reads":        "reads the usage domain, as usage.spend does",
 	"usage.repo_reads_elided": "reads the usage domain, as usage.spend does",
 }

@@ -54,26 +54,65 @@ func TestTheTokenComparisonIsConstantTime(t *testing.T) {
 	// A plain == returns the same answer and leaks the token through how
 	// long it takes to say it: string comparison stops at the first byte
 	// that differs, so an attacker can find a token one byte at a time.
+	//
+	// THE COMPARE LIVES IN CONFIG, beside the operate grant's, so this
+	// follows it: Guard.entry must ask each entry's Admits, and Admits and
+	// the digest compare it shares with Operate.Admits must each call
+	// subtle.ConstantTimeCompare.
+	if !calls(comparisonBody(t), "", "Admits") {
+		t.Error("Guard.entry does not compare through config.APIToken.Admits")
+	}
+	for file, fn := range map[string]string{"api.go": "Admits", "operate.go": "digestAdmits"} {
+		body := funcIn(t, "../../config/"+file, fn)
+		if !calls(body, "subtle", "ConstantTimeCompare") {
+			t.Errorf("config's %s does not use subtle.ConstantTimeCompare: "+
+				"the token is compared in a way that leaks it a byte at a time", fn)
+		}
+	}
+	if body := funcIn(t, "../../config/api.go", "Admits"); !calls(body, "", "digestAdmits") {
+		t.Error("APIToken.Admits does not compare a digest through digestAdmits")
+	}
+}
+
+// funcIn returns the AST of the function or method named in the file at path.
+func funcIn(t *testing.T, path, name string) *ast.FuncDecl {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == name {
+			return fn
+		}
+	}
+	t.Fatalf("%s not found in %s: this guard is asserting about nothing", name, path)
+	return nil
+}
+
+// calls reports whether body calls pkg.name, or with pkg empty a function or
+// method named name.
+func calls(body *ast.FuncDecl, pkg, name string) bool {
 	found := false
-	ast.Inspect(comparisonBody(t), func(n ast.Node) bool {
+	ast.Inspect(body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		pkg, ok := sel.X.(*ast.Ident)
-		if ok && pkg.Name == "subtle" && sel.Sel.Name == "ConstantTimeCompare" {
-			found = true
+		switch fun := call.Fun.(type) {
+		case *ast.SelectorExpr:
+			x, isIdent := fun.X.(*ast.Ident)
+			if fun.Sel.Name == name && (pkg == "" || (isIdent && x.Name == pkg)) {
+				found = true
+			}
+		case *ast.Ident:
+			if pkg == "" && fun.Name == name {
+				found = true
+			}
 		}
 		return true
 	})
-	if !found {
-		t.Error("Guard.entry does not use subtle.ConstantTimeCompare: " +
-			"the token is compared in a way that leaks it a byte at a time")
-	}
+	return found
 }
 
 func TestTheTokenLoopDoesNotStopAtTheFirstMatch(t *testing.T) {

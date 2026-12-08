@@ -177,8 +177,15 @@ function Thread({
   const thread = usePaged(first, asked, page, repliesOn, replyID, nextOf);
 
   // THE ROOM'S FRAMES drive this too (a reply is a message in the room), but
-  // only the pages they name are asked again.
-  useChatFrames(room, (frames) => thread.refresh(threadPagesTouched(rootID, frames)));
+  // only the pages they name are asked again: the first as a move of its
+  // question (`moved`), never giving up a read of it that is out, and those
+  // after it by the pager.
+  useChatFrames(room, (frames) => {
+    const touched = threadPagesTouched(rootID, frames);
+    const drawn = thread.answers;
+    if (drawn[0] && touched(drawn[0], { first: true, last: drawn.length === 1 })) first.moved();
+    thread.refresh((answer, place) => !place.first && touched(answer, place));
+  });
 
   // THE FIRST PAGE AS DRAWN carries the root; the LAST carries who has spoken
   // here: every page carries the whole set, and the last is the one a new

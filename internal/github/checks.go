@@ -148,6 +148,12 @@ var ErrListTooLong = errors.New(
 	"github: GitHub lists more here than this engine reads, and part of the list " +
 		"is not an answer about all of it")
 
+// getter reads one GitHub path: a [Client] with its credential, or an
+// installation under a token minted for the read ([installationReader]).
+type getter interface {
+	get(ctx context.Context, path string, params url.Values, out any) error
+}
+
 // walk reads a paginated list until a page comes back short, as
 // [Client.listWebhooks] does, decoding each page as P and taking its rows.
 //
@@ -156,7 +162,7 @@ var ErrListTooLong = errors.New(
 // full pages from a longer one, for the reason [hookWalkCeiling] compares
 // with >: refusing the first would say "more than" of a list that is not.
 func walk[P, R any](
-	ctx context.Context, c *Client, path string, params url.Values, rows func(P) []R,
+	ctx context.Context, c getter, path string, params url.Values, rows func(P) []R,
 ) ([]R, error) {
 	out := []R{}
 	for page := 1; ; page++ {
@@ -452,8 +458,7 @@ func (c *Client) CommitChecks(
 	}
 	commit := repoPath(owner, repo) + "/commits/" + url.PathEscape(sha)
 
-	runs, runsErr := walk(ctx, c, commit+"/check-runs", url.Values{"filter": {"latest"}},
-		func(page checkRunsWire) []checkRunWire { return page.CheckRuns })
+	runs, runsErr := checkRuns(ctx, c, owner, repo, sha, untrusted)
 	runsRead := true
 	switch {
 	case forbidden(runsErr):
@@ -461,10 +466,6 @@ func (c *Client) CommitChecks(
 	case runsErr != nil:
 		return nil, fmt.Errorf("github: read the check runs on %s/%s@%s: %w", owner, repo, sha, runsErr)
 	}
-	// A RUN OF ANOTHER COMMIT says nothing of this one, whatever list it came in.
-	runs = slices.DeleteFunc(runs, func(r checkRunWire) bool {
-		return untrusted.app(r.appID()) || !strings.EqualFold(r.HeadSHA, sha)
-	})
 
 	// STATUSES ONLY WHERE ONE CAN COUNT. A status names no app the API
 	// reports, so an app-bound requirement is never met by one here. That is
@@ -507,6 +508,22 @@ func (c *Client) CommitChecks(
 		out = append(out, judge(req, runs, runsRead, statuses, statusesRead))
 	}
 	return out, nil
+}
+
+// checkRuns is the newest run of each check on ref (a commit id, a branch or a
+// tag), leaving out every run untrusted reported and, where ref is a full
+// commit id, every run of another commit.
+func checkRuns(ctx context.Context, c getter, owner, repo, ref string, untrusted Reporters) ([]checkRunWire, error) {
+	runs, err := walk(ctx, c, repoPath(owner, repo)+"/commits/"+refPath(ref)+"/check-runs",
+		url.Values{"filter": {"latest"}}, func(page checkRunsWire) []checkRunWire { return page.CheckRuns })
+	if err != nil {
+		return nil, err
+	}
+	// A RUN OF ANOTHER COMMIT says nothing of this one, whatever list it came in.
+	sha := fullSHA(ref)
+	return slices.DeleteFunc(runs, func(r checkRunWire) bool {
+		return untrusted.app(r.appID()) || (sha && !strings.EqualFold(r.HeadSHA, ref))
+	}), nil
 }
 
 // judgeDeclared is one declared check against the commit's check runs alone:

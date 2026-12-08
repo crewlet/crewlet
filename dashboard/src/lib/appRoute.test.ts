@@ -17,6 +17,19 @@ describe("a page of this dashboard's own", () => {
     expect(appRoute(whole)?.canonical).toBe("#/inbox");
   });
 
+  // AN ARTIFACT'S LINK ON THIS ORIGIN IS ITS PAGE (ADR-0200): what an
+  // artifact's Copy link writes, so a pasted one draws and opens as the
+  // artifact. Mutation: read only this page's own path and the link is not one.
+  test("is an artifact's page when it is that artifact's link on this origin", () => {
+    const id = "0b9d2a52-6d1c-4f0e-9a51-2a7f3c1d9e32";
+    const link = `${location.origin}/artifact/1eejmmkd3h7gx6jh59zkr7cy68`;
+    expect(appRoute(link)?.canonical).toBe(`#/artifacts/${id}`);
+    expect(appRoute(link)?.path).toEqual(["artifacts", id]);
+    expect(appRoute(`${link}?panel=details`)).toBeNull();
+    expect(appRoute(`${link}#/inbox`)).toBeNull();
+    expect(appRoute("https://elsewhere.example/artifact/1eejmmkd3h7gx6jh59zkr7cy68")).toBeNull();
+  });
+
   test("is never another origin, a query before the fragment, or a sign-in screen", () => {
     expect(appRoute("https://elsewhere.example/#/inbox")).toBeNull();
     expect(appRoute(`${location.origin}${location.pathname}?x=1#/inbox`)).toBeNull();

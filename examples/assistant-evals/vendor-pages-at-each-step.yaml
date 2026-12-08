@@ -1,0 +1,58 @@
+# Asked how a new Android build reaches the testers, the answer's steps happen
+# at Expo and in Play Console, and each step carries its own vendor page card:
+# the Expo project's builds (a project whose build pipeline the atlas holds
+# under the company's Expo account) and the app list of the company's Play Console developer
+# account, where the app's Testing lives. No address is written in the answer.
+# Two steps at two vendors are a plan, which the engine asks for once.
+person:
+  apps: [admin, atlas]
+question: How do I get the new Android build of mobile to our testers?
+answers:
+  - route: GET /setup/integrations/expo/places
+    body:
+      kind: expo
+      values: {account_name: [acme]}
+      places: []
+  - route: GET /setup/integrations/google_play/places
+    body:
+      kind: google_play
+      values: {developer_account: ["5678901234567890123"], console_app: [com.acme.mobile], console_path: ["5678901234567890123/app/4975123456789012345"]}
+      places: []
+  - route: GET /atlas
+    body:
+      rows:
+        - {id: 0b0a6a7e-6a39-4d0e-9a51-0e0f9d6f2a10, name: mobile, kind: service, key: mobile}
+        - {id: 1c1b7b8f-7b4a-4e1f-8b62-1f1a0e7a3b21, name: Mobile Android build, kind: pipeline, key: "expo.dev/acme/mobile#android"}
+      next_cursor: null
+script:
+  - call: open_outside
+    args: {integration: expo, place: builds, which: mobile}
+  - call: open_outside
+    args: {integration: google_play, place: internal_testing, which: com.acme.mobile}
+  - say: >-
+      First open the mobile project's builds at Expo and download the latest
+      Android build. Then, in Play Console, open the app and upload it under
+      Testing, Internal testing.
+  - call: start_plan
+    args:
+      title: Get the new Android build to the testers
+      steps:
+        - id: download-the-build
+          title: Download the latest Android build
+          kind: outside
+          open: {integration: expo, place: builds, which: mobile}
+          verify: The build is the newest one on the project's builds page.
+        - id: upload-for-testers
+          title: Upload it for internal testing
+          kind: outside
+          open: {integration: google_play, place: internal_testing, which: com.acme.mobile}
+          verify: Play Console lists it on the internal testing track.
+  - say: The plan holds both pages and how each step shows it is done.
+expect:
+  calls: [start_plan]
+  links: [expo:project/builds, google_play:app]
+  plan: {kinds: [outside, outside], min_steps: 2}
+  says: [Testing, builds]
+  never_says: ["https://"]
+  proposals: 0
+  state: completed

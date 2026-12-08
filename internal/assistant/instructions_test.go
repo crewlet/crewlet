@@ -45,6 +45,9 @@ func TestInstructionsAreFencedBelowEveryRule(t *testing.T) {
 			t.Errorf("the block does not carry %q:\n%s", want, block)
 		}
 	}
+	if !strings.HasSuffix(block, shortCap) {
+		t.Error("the block does not end with the short answer's cap, which no instruction lengthens")
+	}
 	if strings.Index(block, "Use British spelling.") > strings.Index(block, "This person's own") {
 		t.Error("the person's layer comes before the company's, which it overrides")
 	}

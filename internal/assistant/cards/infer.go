@@ -590,6 +590,23 @@ func uuidLike(s string) bool {
 	return true
 }
 
+// LabelField is the field a card names record by: the first it is known by
+// ([knownBy]), else its first instant or text value (a point of a series by
+// its date); "" for none.
+func LabelField(record map[string]any) string {
+	for _, k := range knownBy {
+		if text(record[k]) != "" && plain(record[k]) {
+			return k
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(record)) {
+		if v := record[k]; plain(v) && !isNumberValue(v) && text(v) != "" && !Bookkeeping(k, []any{v}, false) {
+			return k
+		}
+	}
+	return ""
+}
+
 // valueFields are a record's first instant or text value, as an entry's
 // label, and its first number beside it as "<field>: <value>": what a point
 // of a series is read by.

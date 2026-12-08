@@ -190,7 +190,7 @@ Pick several with their boxes to decide them together: **Accept as shown** confi
 - "Where does our code live?" lists the repositories.
 - "What depends on the database?" finds the database and traces up from it, hop by hop. Where two entries could be meant, it asks which, naming both.
 
-Name an entry as you would here, by name or key ("orders-db", "the web-1 server"); it is looked up through your own search of the atlas. An entry the answer names is a chip: open it for its facts, and **Show on the map** opens this page with that entry open beside it, lit along the trace where the answer was one. A person without the Atlas permission is told so, as the sidebar tells them, and is never handed an entry. Every link comes from the engine's own route table, never from a fact's value: an address in the atlas is a fact to read, not a place Ask Crewlet sends you.
+Name an entry as you would here, by name or key ("orders-db", "the web-1 server"); it is looked up through your own search of the atlas. An entry the answer names is a chip: open it for its facts, and its link to the map (**orders-db on the map**) opens this page with that entry open beside it, lit along the trace where the answer was one. A person without the Atlas permission is told so, as the sidebar tells them, and is never handed an entry. Every link comes from the engine's own route table, never from a fact's value: an address in the atlas is a fact to read, not a place Ask Crewlet sends you.
 
 ## What the screens never do
 

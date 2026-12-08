@@ -66,6 +66,13 @@ type Result struct {
 	// Notes carries anything the run found worth saying.
 	Notes []string
 
+	// Woken is every hook of this deployment's that GitLab had stopped
+	// calling, and whether a test delivery switched it back on.
+	Woken []WokenHook
+	// Checked is every hook of this deployment's whose alert status the
+	// pass read, woken or not.
+	Checked []HookRef
+
 	// Recorded counts the values this run wrote to the sink: a minted or
 	// rotated signing secret. A count rather than names, because the names
 	// hold live credentials; zero means a re-run that changed nothing.
@@ -236,11 +243,13 @@ func Reconcile(ctx context.Context, opts Options) (*Result, error) {
 			res.Recorded++
 		}
 		opts.SigningSecret = secret
-		hooked, notes, err := ensureHooks(ctx, opts, group, projects, target)
+		woken := &wakes{c: opts.Client}
+		hooked, notes, err := ensureHooks(ctx, opts, group, projects, target, woken)
 		if err != nil {
 			return nil, rollback(ctx, opts, err)
 		}
 		res.Hooked, res.HookedOn = target, hooked
+		res.Woken, res.Checked = woken.out, woken.seen
 		res.Notes = append(res.Notes, notes...)
 	} else {
 		// REPORTED, not just noted: a pass with no findings classifies
@@ -498,7 +507,7 @@ func MintSigningSecret() (string, error) { return whsec.Mint() }
 // provisioning.group_webhook: auto (default) tries the group and falls back,
 // true demands it, false goes to the projects. A [Hook.Converged] one is left.
 func ensureHooks(ctx context.Context, opts Options, group Group, projects []string,
-	target string,
+	target string, w *wakes,
 ) ([]string, []string, error) {
 	mode := config.ContainerWebhookAuto
 	if pv := opts.Config.Provisioning; pv != nil && pv.GroupWebhook != "" {
@@ -529,7 +538,7 @@ func ensureHooks(ctx context.Context, opts Options, group Group, projects []stri
 	}
 	if mode == config.ContainerWebhookAuto && tier == TierFree {
 		//nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
-		hooked, err := ensureProjectHooks(ctx, opts.Client, projects, name, target, secret)
+		hooked, err := ensureProjectHooks(ctx, opts.Client, projects, name, target, secret, w)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -549,7 +558,7 @@ func ensureHooks(ctx context.Context, opts Options, group Group, projects []stri
 		// error, and a fresh `err :=` here would be a second variable the
 		// switch below reads instead of the one this line wrote — the
 		// exact shape govet's shadow check earns its place on.
-		err = ensureGroupHook(ctx, opts.Client, group.ID, name, target, secret)
+		err = ensureGroupHook(ctx, opts.Client, group.ID, name, target, secret, w)
 		switch {
 		case err == nil:
 			return []string{"group"}, nil, sweepProjectHooks(ctx, opts.Client, projects, name)
@@ -567,7 +576,7 @@ func ensureHooks(ctx context.Context, opts Options, group Group, projects []stri
 		// project hooks should learn it here rather than from the
 		// instance's settings pages.
 		//nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
-		hooked, err := ensureProjectHooks(ctx, opts.Client, projects, name, target, secret)
+		hooked, err := ensureProjectHooks(ctx, opts.Client, projects, name, target, secret, w)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -579,7 +588,7 @@ func ensureHooks(ctx context.Context, opts Options, group Group, projects []stri
 		}, nil
 	}
 
-	hooked, err := ensureProjectHooks(ctx, opts.Client, projects, name, target, secret)
+	hooked, err := ensureProjectHooks(ctx, opts.Client, projects, name, target, secret, w)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -728,7 +737,7 @@ func mine(hooks []Hook, name string) []Hook {
 // first match and stopping still leaves every hook a previous address
 // created: this engine's own registrations, live, two of them delivering
 // somewhere that no longer answers. What "converged" has to mean is one.
-func ensureGroupHook(ctx context.Context, c *Client, groupID int, name, target, secret string) error {
+func ensureGroupHook(ctx context.Context, c *Client, groupID int, name, target, secret string, w *wakes) error {
 	hooks, err := c.GroupHooks(ctx, groupID)
 	if err != nil {
 		return fmt.Errorf("gitlab: list group hooks: %w", err)
@@ -743,7 +752,9 @@ func ensureGroupHook(ctx context.Context, c *Client, groupID int, name, target, 
 	}
 	if len(held) > 0 {
 		hook := held[0]
+		ref := HookRef{Group: groupID, ID: hook.ID}
 		if hook.Converged(name, target, HookDigest(secret)) {
+			w.check(ctx, ref, hook)
 			// NOTHING TO WRITE, and the listing above is also the
 			// confirmation. A rotated secret is caught by the digest in
 			// the description, so an unconditional PUT would only re-send
@@ -758,9 +769,15 @@ func ensureGroupHook(ctx context.Context, c *Client, groupID int, name, target, 
 		if err := c.UpdateGroupHook(ctx, groupID, hook.ID, name, target, secret); err != nil {
 			return fmt.Errorf("gitlab: update group hook: %w", err)
 		}
-		return confirmHook("group hook", func() ([]Hook, error) {
+		if err := confirmHook("group hook", func() ([]Hook, error) {
 			return c.GroupHooks(ctx, groupID)
-		}, name, target)
+		}, name, target); err != nil {
+			return err
+		}
+		// AFTER THE WRITE, so the test delivery is signed with the key the
+		// engine verifies against.
+		w.check(ctx, ref, hook)
+		return nil
 	}
 	created, createErr := c.CreateGroupHook(ctx, groupID, name, target, secret)
 	if createErr != nil {
@@ -847,7 +864,7 @@ func removeIfUnnamed(ctx context.Context, confirmed error, remove func(context.C
 // integration that delivers to nobody, which is the exact failure the
 // skipped-rather-than-guessed rule above exists to prevent.
 func ensureProjectHooks(ctx context.Context, c *Client, projects []string,
-	name, target, secret string,
+	name, target, secret string, w *wakes,
 ) ([]string, error) {
 	if len(projects) == 0 {
 		return nil, errors.New(
@@ -857,7 +874,7 @@ func ensureProjectHooks(ctx context.Context, c *Client, projects []string,
 	}
 	hooked := make([]string, 0, len(projects))
 	for _, project := range projects {
-		if err := ensureProjectHook(ctx, c, project, name, target, secret); err != nil {
+		if err := ensureProjectHook(ctx, c, project, name, target, secret, w); err != nil {
 			return nil, err
 		}
 		hooked = append(hooked, project)
@@ -865,7 +882,7 @@ func ensureProjectHooks(ctx context.Context, c *Client, projects []string,
 	return hooked, nil
 }
 
-func ensureProjectHook(ctx context.Context, c *Client, project, name, target, secret string) error {
+func ensureProjectHook(ctx context.Context, c *Client, project, name, target, secret string, w *wakes) error {
 	hooks, err := c.ProjectHooks(ctx, project)
 	if err != nil {
 		return fmt.Errorf("gitlab: list hooks on %s: %w", project, err)
@@ -880,19 +897,25 @@ func ensureProjectHook(ctx context.Context, c *Client, project, name, target, se
 	}
 	if len(held) > 0 {
 		hook := held[0]
+		ref := HookRef{Project: project, ID: hook.ID}
 		// THE SAME SKIP THE GROUP PATH TAKES, and it has to be here too:
 		// this branch runs once per declared project, so an unconditional
 		// re-write cost one write per project per pass rather than one.
 		// See [ensureGroupHook] for the whole reasoning.
 		if hook.Converged(name, target, HookDigest(secret)) {
+			w.check(ctx, ref, hook)
 			return nil
 		}
 		if err := c.UpdateProjectHook(ctx, project, hook.ID, name, target, secret); err != nil {
 			return fmt.Errorf("gitlab: update hook on %s: %w", project, err)
 		}
-		return confirmHook("hook on "+project, func() ([]Hook, error) {
+		if err := confirmHook("hook on "+project, func() ([]Hook, error) {
 			return c.ProjectHooks(ctx, project)
-		}, name, target)
+		}, name, target); err != nil {
+			return err
+		}
+		w.check(ctx, ref, hook)
+		return nil
 	}
 	created, createErr := c.CreateProjectHook(ctx, project, name, target, secret)
 	if createErr != nil {

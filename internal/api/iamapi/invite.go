@@ -1,8 +1,10 @@
 package iamapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/platformmail"
 )
 
 // inviteBody is what issuing an invitation accepts.
@@ -32,7 +35,7 @@ type inviteBody struct {
 	Reason string `json:"reason"`
 }
 
-// PostInvite is `POST /iam/invitations`.
+// PostInvite is `POST /iam/invitations`; [Service.mailInvitation] mails its link.
 //
 // The URL is returned by the issuing operation and nothing else: the estate
 // holds only a VERIFIER of the secret, so a lost invitation is re-issued. A
@@ -111,12 +114,49 @@ func (s *Service) PostInvite(w http.ResponseWriter, r *http.Request) {
 	log.InfoContext(r.Context(), "iam_invitation_issued",
 		"invitation", id, "address_digest", hex.EncodeToString(digest[:8]),
 		"position", invited.Position.String())
-	s.answer(w, r, opID, invited, nil, http.StatusCreated, map[string]any{
-		"id": id, "url": s.inviteURL(id, issued.Secret),
-		"expires_at": issued.ExpiresAt, "seat": seat,
+	link := s.inviteURL(id, issued.Secret)
+	body := map[string]any{
+		"id": id, "url": link, "expires_at": issued.ExpiresAt, "seat": seat,
 		"detail": "This link is shown only once. Send it to the person " +
 			"yourself (Crewlet doesn't send email).",
-	})
+	}
+	s.mailInvitation(r.Context(), body, platformmail.Invitation{ID: id, To: address, Link: link,
+		ExpiresAt: issued.ExpiresAt})
+	s.answer(w, r, opID, invited, nil, http.StatusCreated, body)
+}
+
+// mailInvitation hands an issued invitation to the platform mail hook where
+// this node sets one (ADR-0189), and says so on the answer: `mail` is
+// `queued`, or `not_queued` with `mail_detail` saying why. The link is
+// answered either way, so a mail that cannot go is a link its issuer sends,
+// exactly as with platform mail off; and a retry of the same issue is the
+// same mail, keyed on the invitation.
+func (s *Service) mailInvitation(ctx context.Context, body map[string]any, inv platformmail.Invitation) {
+	if s.mail == nil {
+		return
+	}
+	inviter, _ := iam.From(ctx)
+	err := s.mail.MailInvitation(ctx, inv, inviter)
+	if err == nil {
+		body["mail"] = "queued"
+		body["detail"] = "Crewlet is sending this link to the invited address. It is also " +
+			"shown here only once, should the mail not arrive."
+		return
+	}
+	var why string
+	switch {
+	case errors.Is(err, platformmail.ErrFull):
+		why = "Too many mails are waiting to be sent."
+	case errors.Is(err, platformmail.ErrRefused):
+		why = "The mail hook would refuse it (" +
+			strings.TrimPrefix(err.Error(), platformmail.ErrRefused.Error()+": ") + ")."
+	default:
+		why = "The mail queue could not be reached."
+	}
+	log.WarnContext(ctx, "iam_invitation_unmailed", "invitation", inv.ID, "error", err.Error())
+	body["mail"], body["mail_detail"] = "not_queued", why
+	body["detail"] = "Crewlet could not send this link by mail. It is shown only once: " +
+		"send it to the person yourself."
 }
 
 // linksPoint reports whether this node can build a link a person follows —

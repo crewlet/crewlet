@@ -82,7 +82,7 @@ func TestEveryNATSServerATestBuildsDeclaresItsSize(t *testing.T) {
 // seen: a store made in another file, returned by a function or copied from
 // another Options; a configuration's directory; a non-test os.MkdirTemp (the
 // embedded scratch member). Mutation: give externaltest's server or
-// backuptest's restored broker a t.TempDir store.
+// the backup package's restored broker a t.TempDir store.
 func TestEveryNATSServerATestBuildsKeepsItsStoreInATempDir(t *testing.T) {
 	t.Parallel()
 	found, err := moduleServers()

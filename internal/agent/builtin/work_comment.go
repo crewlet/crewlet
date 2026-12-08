@@ -94,6 +94,7 @@ func (t *commentOnWorkItem) Parameters() map[string]any {
 					"`body` is optional: why, which follows it. Leave it out " +
 					"to answer in prose when none of the options is right.",
 			},
+			"later": laterSchema(),
 			"reply_to": map[string]any{
 				"type": "string",
 				"description": "The id of the comment you are replying to. " +
@@ -130,13 +131,16 @@ func (t *commentOnWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	choice := strings.TrimSpace(argString(args, "choice"))
 	rawDecision, decided := args["decision"]
 	agent := actor.Kind == worklet.AuthorAgent
+	deferral, deferred, refusedLater := readLater(args, actor, t.deps.now(), t.deps.zone())
 	asks, refused := asksOf(CommentOnWorkTool, args, agent)
 	switch {
+	case refusedLater != "":
+		return failed(refusedLater), nil
 	case refused != nil:
 		return *refused, nil
 	case ref == "":
 		return failed(worklet.CommentOnWorkTool + " needs an `item` — a key like ENG-42, or an id."), nil
-	case body == "" && choice == "":
+	case body == "" && choice == "" && deferral == nil:
 		// A choice is an answer on its own; a reason is not owed.
 		return failed(worklet.CommentOnWorkTool + " needs a `body`. Say the substantive " +
 			"thing, once — or, answering a decision, a `choice`."), nil
@@ -193,6 +197,9 @@ func (t *commentOnWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		Body:       body,
 		Choice:     choice,
 		CreatedAt:  now,
+	}
+	if deferral != nil {
+		comment.Body, comment.Deferral = deferred, deferral
 	}
 	if decided {
 		decision, refusal := t.deps.readDecision(ctx, CommentOnWorkTool,
@@ -258,6 +265,11 @@ func (t *commentOnWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	comment.Ask = thread.Asked
 	if thread.Answers != "" {
 		comment.Answers = &thread.Answers
+	}
+	if comment.Deferral != nil && comment.Answers == nil {
+		return failed(fmt.Sprintf(worklet.CommentOnWorkTool+": `later` answers a question, "+
+			"and no open question on %s is addressed to you. Name it with `answers` (its "+
+			"comment id).", before.Named())), nil
 	}
 	if comment.Choice != "" && comment.Answers == nil {
 		// No `answers` was named and no open question is addressed to this
@@ -356,6 +368,9 @@ func (t *commentOnWorkItem) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	if comment.Choice != "" {
 		answer["choice"] = comment.Choice
+	}
+	if comment.Deferral != nil {
+		answer["check_back"] = comment.Deferral.Until
 	}
 	if comment.Decision != nil {
 		// As stored: a task named by key in the evidence comes back as its id.

@@ -231,6 +231,9 @@ func (s *Session) Retire() {
 	s.sessions = nil
 	s.mu.Unlock()
 
+	// A client's listen is answered only when its context ends, and the SDK's
+	// close waits for it, so every listen is ended first, even one sent now.
+	s.server.endListens()
 	_ = s.ln.Close()
 	for _, ss := range sessions {
 		_ = ss.Close()

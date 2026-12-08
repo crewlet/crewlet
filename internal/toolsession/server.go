@@ -185,7 +185,15 @@ type Server struct {
 	// answerEvery is how often a running call's answer is kept going
 	// ([Server.KeepAnswersGoing]); zero keeps nothing going.
 	answerEvery time.Duration
+
+	// retiring is closed once the session ends its listens ([Server.endListens]).
+	retiring   chan struct{}
+	retireOnce sync.Once
 }
+
+// listenMethod is the MCP request a client holds open to hear that a list
+// changed; it is answered only once its context ends.
+const listenMethod = "subscriptions/listen"
 
 // relistWait bounds how long a call that changed the tool list holds its
 // answer for the client's re-list: a harness that re-reads its list when told it
@@ -202,7 +210,7 @@ const relistWait = 2 * time.Second
 // channel a server says what it is for on, where a prompt would be the
 // engine's guess at where a harness reads it.
 func NewServer(name, title, instructions string, d Dispatcher) *Server {
-	s := &Server{d: d, listed: make(chan struct{}), relisted: make(chan struct{})}
+	s := &Server{d: d, listed: make(chan struct{}), relisted: make(chan struct{}), retiring: make(chan struct{})}
 	var opts *mcp.ServerOptions
 	if instructions != "" {
 		opts = &mcp.ServerOptions{Instructions: instructions}
@@ -210,6 +218,9 @@ func NewServer(name, title, instructions string, d Dispatcher) *Server {
 	s.srv = mcp.NewServer(&mcp.Implementation{Name: name, Title: title, Version: "1"}, opts)
 	s.srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == listenMethod {
+				return s.listen(ctx, next, method, req)
+			}
 			if method != "tools/list" {
 				return next(ctx, method, req)
 			}
@@ -228,6 +239,28 @@ func NewServer(name, title, instructions string, d Dispatcher) *Server {
 	s.Sync()
 	return s
 }
+
+// listen serves a client's listen until its own context ends or the session
+// ends its listens, whichever is first: the SDK's close waits for every request
+// in flight, and cancels only the listens it had registered when it began.
+func (s *Server) listen(ctx context.Context, next mcp.MethodHandler, method string,
+	req mcp.Request) (mcp.Result, error) {
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-s.retiring:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return next(ctx, method, req)
+}
+
+// endListens ends every listen held open on the server, and every one a client
+// sends from now on, before its connections are closed ([Session.Retire]).
+func (s *Server) endListens() { s.retireOnce.Do(func() { close(s.retiring) }) }
 
 // MCP is the SDK server, for a transport to connect.
 func (s *Server) MCP() *mcp.Server { return s.srv }

@@ -136,10 +136,9 @@ type Cluster interface {
 	ConverseThrough(ctx context.Context, node string, w gitlet.ConversationWrite) (gitlet.ConversationResult, error)
 }
 
-// RunFleet runs every case only a fleet of data nodes can make (or, with
-// [StoreFleetCases], those whose claim the object store's backend can change)
-// IN ORDER ON ONE CLUSTER, since a cluster per case and crash point would cost
-// minutes of starts. Each case declares its own repositories and brings back
+// RunFleet runs one half of the cases only a fleet of data nodes can make
+// ([FleetCases]) IN ORDER ON ONE CLUSTER, since a cluster per case and crash
+// point would cost minutes of starts. Each case declares its own repositories and brings back
 // any member it kills or pauses. Between cases every member is running and
 // level and every cache holds every repository's rows, so a case that broke
 // the fleet fails there naming itself and the rest are not run on it. A
@@ -151,7 +150,7 @@ type Cluster interface {
 func RunFleet(t *testing.T, cases FleetCases, newCluster func(t *testing.T) Cluster) {
 	t.Helper()
 	if !cases.Valid() {
-		t.Fatalf("gitlettest: RunFleet was asked for %q cases; want EveryFleetCase or StoreFleetCases", cases)
+		t.Fatalf("gitlettest: RunFleet was asked for %q cases; want MemberFleetCases or StoreFleetCases", cases)
 	}
 	c := newCluster(t)
 	if err := quorum(c); err != nil {
@@ -159,7 +158,7 @@ func RunFleet(t *testing.T, cases FleetCases, newCluster func(t *testing.T) Clus
 	}
 	dueThroughout(t, c)
 	for _, fc := range fleetCases() {
-		if cases == StoreFleetCases && !fc.store {
+		if fc.store != (cases == StoreFleetCases) {
 			continue
 		}
 		broken := false
@@ -235,23 +234,26 @@ type fleetCase struct {
 	store bool
 }
 
-// FleetCases names which of [RunFleet]'s cases a run makes.
+// FleetCases names which half of [RunFleet]'s cases a run makes. A fleet is
+// held to both halves on its first backend, each on a cluster of its own, so
+// neither half's wait bounds the other's; a second backend runs the store
+// half alone.
 type FleetCases string
 
 const (
-	// EveryFleetCase is the whole suite: the run on the backend a fleet is
-	// held to first.
-	EveryFleetCase FleetCases = "every"
+	// MemberFleetCases is the cases whose claim no backend can change: the
+	// routing, the committer, the ledger and a member's death, decided
+	// before or after the bytes. F1, F31, F39 and F41 each wait out a dead
+	// member's write attempt to prove it.
+	MemberFleetCases FleetCases = "member"
 	// StoreFleetCases is the cases whose claim a backend can change
-	// (fleetCase.store), for the run on a second backend. The rest prove what
-	// the backend has no part in, and F1, F31, F39 and F41 each wait out a
-	// dead member's write attempt to do it: run again they cost minutes and
-	// show nothing new.
+	// (fleetCase.store): run again on a second backend, the member half
+	// would cost minutes and show nothing new.
 	StoreFleetCases FleetCases = "store"
 )
 
 // Valid reports whether c is one of the runs [RunFleet] makes.
-func (c FleetCases) Valid() bool { return c == EveryFleetCase || c == StoreFleetCases }
+func (c FleetCases) Valid() bool { return c == MemberFleetCases || c == StoreFleetCases }
 
 // fleetCases is RunFleet's cases, in the order they run.
 func fleetCases() []fleetCase {

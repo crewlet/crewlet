@@ -32,8 +32,7 @@ import { SHORTEN_FIRST } from "./Composer.tsx";
 import { EDIT_IN_FLIGHT, NOTHING_CHANGED } from "./Editor.tsx";
 import { MAX_BODY_BYTES, PENDING_REASK_MS } from "~/contract/chat.ts";
 import { plural } from "~/lib/format.ts";
-import { WAIT_BOUND_MS } from "~/test/bounds.ts";
-import { afterMicrotasks, runOutConfirmWaits, SENDS_UNCONFIRMED } from "~/test/settle.ts";
+import { afterMicrotasks, runOutConfirmWaits, SENDS_UNCONFIRMED, settled } from "~/test/settle.ts";
 import { Store, type ChatPresencePush, type RoomMember, type QueryName } from "~/protocol/index.ts";
 import { MAX_CHAT_LIVE } from "~/protocol/store.ts";
 import { LoneRoom } from "./testkit.tsx";
@@ -237,6 +236,8 @@ describe("the room's intro", () => {
     answers.chat_channels = {
       ...served,
       read_state: true,
+      waiting: [],
+      waiting_capped: false,
       channels: [{ channel: solo, revision: 3, unread: 0, participants: ["ada"] }],
     };
     mount();
@@ -357,6 +358,18 @@ function frame(store: Store, seq: number, over: Record<string, unknown> = {}) {
   } as never);
 }
 
+/**
+ * [say] on a frozen clock, where testing-library's waits never look again: the
+ * room's reads are settled first, so Send is open when the case presses it.
+ */
+function sayNow(text: string) {
+  const box = screen.getByLabelText("Message #general") as HTMLTextAreaElement;
+  fireEvent.change(box, { target: { value: text } });
+  const send = screen.getByRole("button", { name: /^send$/i });
+  expect(send.getAttribute("aria-disabled"), "Send is open").not.toBe("true");
+  fireEvent.keyDown(box, { key: "Enter" });
+}
+
 async function say(text: string) {
   const box = (await screen.findByLabelText("Message #general")) as HTMLTextAreaElement;
   fireEvent.change(box, { target: { value: text } });
@@ -410,6 +423,51 @@ test("a message this tab has said is pending until the room hands it back", asyn
   expect(screen.getAllByText("shipping it")).toHaveLength(1);
 });
 
+// A BUSY ROOM MOVES ITS NEWEST PAGE, and a move never gives up the read out:
+// the frames that come while it is out are answered by one read after it, and
+// its answer lands. Given up at every window, a room whose company kept
+// talking faster than one read's round trip drew nothing new until the talk
+// stopped. The clock is faked, so every window is the case's own.
+// Mutation: re-read the newest page through `refetch`, and every window gives
+// the read out up for another, whose answer is the only one drawn.
+test("a burst of frames while the newest page is out costs one read after it, and the page lands", async () => {
+  const held: (() => void)[] = [];
+  let hold = false;
+  const cursors = new ReadCursors({ flush: async () => undefined });
+  const { socket, store } = mountChat(
+    <LoneRoom channelID="room-1" viewer="ada" nameOf={(handle) => handle} cursors={cursors} />,
+    {
+      viewer: ADA,
+      answer: (what) =>
+        what === "chat_messages" && hold
+          ? new Promise((resolve) => held.push(() => resolve(answers.chat_messages)))
+          : Promise.resolve(answers[what as QueryName] ?? {}),
+    },
+  );
+  await screen.findByText("line 2");
+  const newest = () => socket.query.mock.calls.filter(([what]) => what === "chat_messages").length;
+  const before = newest();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  hold = true;
+  answers.chat_messages = {
+    ...served,
+    channel_id: "room-1",
+    messages: [message(3), message(2), message(1)],
+  };
+  act(() => frame(store, 3));
+  for (let seq = 4; seq <= 8; seq++) {
+    await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS - 50));
+    act(() => frame(store, seq));
+  }
+  await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS));
+  expect(newest() - before, "the first frame's read, still out through the burst").toBe(1);
+  hold = false;
+  await act(async () => held.shift()?.());
+  await afterMicrotasks();
+  expect(screen.getByText("line 3"), "the read out lands").toBeTruthy();
+  expect(newest() - before, "and one read after it, for the frames it was sent before").toBe(2);
+});
+
 test("a message the room hands back before the press is answered is drawn once", async () => {
   // THE FRAME BEATS THE ANSWER on a slow network: the room re-reads and holds
   // the message while the press is still in flight, so the row has no id to
@@ -437,20 +495,25 @@ test("a message the room hands back before the press is answered is drawn once",
 
   // AND THE ANSWER SETTLES IT: nothing comes back on screen.
   answer(applied("post_message", { channel: "room-1", message_id: "m-3" }));
-  await new Promise((r) => setTimeout(r, 20));
+  await afterMicrotasks();
   expect(screen.getAllByText("shipping it")).toHaveLength(1);
   expect(document.querySelector("article.is-sending, article.is-failed")).toBeNull();
 });
 
 test("a write nobody can vouch for is never drawn as sent", async () => {
   // An outcome of `unknown`: the record may be on the log and may never be.
-  // The only honest rendering says so and offers the retry.
+  // The only honest rendering says so and offers the retry, once the press's
+  // re-asks have each waited the engine's wait out, on the case's clock.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   reply = (tool) => unknown(tool);
-  mount();
-  await screen.findByText("line 2");
+  const { socket } = mount();
+  await settled(() => socket.query.mock.calls.length);
+  expect(screen.getByText("line 2")).toBeTruthy();
 
-  await say("did that land?");
-  await waitFor(() => expect(screen.getByText(/couldn’t confirm this was sent/i)).toBeTruthy());
+  sayNow("did that land?");
+  await runOutConfirmWaits(() => pressesOf("post_message").length, SENDS_UNCONFIRMED);
+  await afterMicrotasks();
+  expect(screen.getByText(/couldn’t confirm this was sent/i)).toBeTruthy();
   expect(document.querySelector("article.is-failed")).toBeTruthy();
   expect(screen.queryByText(/^Sending/)).toBeNull();
 });
@@ -554,14 +617,20 @@ test("a post answered pending is asked again under its own key, and its refusal 
       ? pending(tool, { message_id: "m-said" })
       : refused(tool, "conflict", "This room was archived before the message reached it.", 409);
   };
-  mount();
-  await screen.findByText("line 2");
-  await say("anyone there?");
-  await screen.findByText(/Waiting for this node to catch up/);
-  // The re-ask comes PENDING_REASK_MS after the pending answer, well inside
-  // the suite's one wait bound (test/bounds.ts), which the find is held to.
-  expect(PENDING_REASK_MS * 3).toBeLessThan(WAIT_BOUND_MS);
-  await screen.findByText(/This room was archived before the message reached it/);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const { socket } = mount();
+  await settled(() => socket.query.mock.calls.length);
+  sayNow("anyone there?");
+  await settled(() => presses.length);
+  expect(screen.getByText(/Waiting for this node to catch up/)).toBeTruthy();
+  // THE RE-ASK COMES PENDING_REASK_MS AFTER THE PENDING ANSWER, and no
+  // sooner, on the case's clock.
+  await act(() => vi.advanceTimersByTimeAsync(PENDING_REASK_MS - 1));
+  await settled(() => presses.length);
+  expect(pressesOf("post_message"), "not asked again inside the node's wait").toHaveLength(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await settled(() => presses.length);
+  expect(screen.getByText(/This room was archived before the message reached it/)).toBeTruthy();
   const sent = pressesOf("post_message");
   expect(sent).toHaveLength(2);
   expect(sent[1]!.opId).toBe(sent[0]!.opId);
@@ -600,7 +669,7 @@ test("offline, nothing can be said, and Send says why", async () => {
   await waitFor(() => expect(reason()).toBe(WRITE_REASONS.offline));
   expect(box.disabled).toBe(false);
   fireEvent.keyDown(box, { key: "Enter" });
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => presses.length);
   expect(presses).toHaveLength(0);
   expect(box.value).toBe("later");
 });
@@ -736,13 +805,16 @@ describe("a message's links", () => {
 });
 
 /** Apply one frame and wait until the room has re-read for it — the same
- *  run of the live signal every view of the room answers on. */
+ *  run of the live signal every view of the room answers on — and let the
+ *  room's window pass on the case's faked clock (`setTimeout` and `Date`), so
+ *  the next frame is not coalesced into this one. */
 async function handled(store: Store, roomReads: () => number, seq: number, over = {}) {
   const before = roomReads();
   act(() => frame(store, seq, over));
-  await waitFor(() => expect(roomReads()).toBeGreaterThan(before));
-  // THE NEXT FRAME IS NOT COALESCED INTO THIS ONE.
-  await new Promise((r) => setTimeout(r, LIVE_REFETCH_MS + 20));
+  await settled(roomReads);
+  expect(roomReads(), "the frame's re-read").toBeGreaterThan(before);
+  await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS));
+  await settled(roomReads);
 }
 
 test("an archived room says why it takes no messages rather than greying a box", async () => {
@@ -1011,9 +1083,10 @@ test("the engine's line stored under the reader's own name is never the reader's
       }),
     ],
   };
-  mount();
+  const { socket } = mount();
   await screen.findByText("The run did not continue its session.");
-  await new Promise((r) => setTimeout(r, 20));
+  // WHO IS READING IS ANSWERED FIRST, or no line is anybody's yet.
+  await settled(() => socket.query.mock.calls.length);
   expect(itemsNamed(/^edit message/i)[0] ?? null).toBeNull();
   expect(itemsNamed(/^delete message/i)[0] ?? null).toBeNull();
   const line = document.querySelector<HTMLElement>('[data-message-id="m-5"]')!;
@@ -1026,10 +1099,11 @@ test("the author is offered the edit and the delete, an admin the delete, and no
   // A DELETE IS THE AUTHOR'S OR AN ADMIN'S, which is the engine's own rule
   // for `delete_message` — the tombstone records who took it down — so a
   // reader who is neither is offered no control the engine would refuse.
-  // The fixtures are authored by `bo` and the reader is `ada`.
-  mount();
+  // The fixtures are authored by `bo` and the reader is `ada`, whose answer
+  // is waited for: before it nobody is offered anything.
+  const { socket } = mount();
   await screen.findByText("line 2");
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => socket.query.mock.calls.length);
   expect(itemsNamed(/^delete message/i)[0] ?? null).toBeNull();
   expect(itemsNamed(/^edit message/i)[0] ?? null).toBeNull();
 
@@ -1159,7 +1233,7 @@ test("an empty rewrite is held rather than sent", async () => {
   expect(save.getAttribute("aria-disabled")).toBe("true");
   expect(save.getAttribute("title")).toMatch(/^Write the message first/);
   fireEvent.keyDown(box, { key: "Enter" });
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => presses.length);
   expect(pressesOf("edit_message")).toHaveLength(0);
 });
 
@@ -1201,7 +1275,7 @@ test("a rewrite past the cap is held with why, and sends nothing", async () => {
   expect(holdOf(save)).toBe(SHORTEN_FIRST);
   expect(screen.getByText(/Nothing is cut to fit/)).toBeTruthy();
   fireEvent.keyDown(box, { key: "Enter" });
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => presses.length);
   expect(pressesOf("edit_message")).toHaveLength(0);
 
   // AT THE CAP, with whitespace the engine never receives, it is a rewrite.
@@ -1233,37 +1307,71 @@ function detailOf(over: Record<string, unknown>, member = true) {
   };
 }
 
-test("a reply the reader has read in this tab is not new on the thread line", async () => {
-  // WHAT THIS TAB HAS READ COUNTS AT ONCE: the engine's state learns of it only
-  // at the cursor writer's next flush, so the reader's own reply read "1 new"
-  // under the root until then. Mutation: count against the engine's state
-  // alone and the last expectation goes red.
-  const last = { stream: "CREWLET_CHAT_LOG", generation: 1, seq: 30 };
+/** A room post with a thread of `replies`, its newest at `seq`. */
+function threaded(seq: number, replies: number, last: number) {
+  return {
+    ...message(seq, { id: `m-${seq}` }),
+    thread: {
+      replies,
+      last_reply_at: "2026-01-01T00:02:00Z",
+      last_reply_position: { stream: "CREWLET_CHAT_LOG", generation: 1, seq: last },
+      repliers: ["bo"],
+      replier_count: 1,
+    },
+  };
+}
+
+test("a thread's line counts the replies waiting on the reader there, and no others", async () => {
+  // THE SIDEBAR'S COUNT FOR THE THREAD (`waiting`): m-5 is a thread the reader
+  // follows with two replies waiting; m-6 has newer replies nobody addressed
+  // to them. Mutation: draw any reply above the thread's place as new and
+  // m-6 says "1 new".
+  answers.chat_channels = {
+    ...served,
+    read_state: true,
+    waiting: [{ channel_id: "room-1", root_id: "m-5", count: 2, capped: false }],
+    waiting_capped: false,
+    channels: [],
+  };
   answers.chat_messages = {
     ...served,
     channel_id: "room-1",
-    messages: [
-      {
-        ...message(5, { id: "m-5" }),
-        thread: {
-          replies: 2,
-          last_reply_at: "2026-01-01T00:02:00Z",
-          last_reply_position: last,
-          repliers: ["ada"],
-          replier_count: 1,
-        },
-      },
-    ],
+    messages: [threaded(6, 3, 31), threaded(5, 4, 30)],
   };
+  mount();
+  await screen.findByText("4 replies");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: /^4 replies, 2 new/ })).toBeTruthy(),
+  );
+  expect(screen.getByRole("button", { name: /^3 replies/ }).getAttribute("aria-label")).not.toMatch(
+    /new/,
+  );
+});
+
+test("a reply the reader has read in this tab is not new on the thread line", async () => {
+  // WHAT THIS TAB HAS READ COUNTS AT ONCE: the engine's state learns of it only
+  // at the cursor writer's next flush, so the reader's own reply read "2 new"
+  // under the root until then. Mutation: count against the engine's state
+  // alone and the last expectation goes red.
+  answers.chat_channels = {
+    ...served,
+    read_state: true,
+    waiting: [{ channel_id: "room-1", root_id: "m-5", count: 2, capped: false }],
+    waiting_capped: false,
+    channels: [],
+  };
+  answers.chat_messages = { ...served, channel_id: "room-1", messages: [threaded(5, 2, 30)] };
   const cursors = new ReadCursors({ flush: async () => undefined });
   mountChat(
     <LoneRoom channelID="room-1" viewer="ada" nameOf={(handle) => handle} cursors={cursors} />,
     { answers, viewer: ADA },
   );
   await screen.findByText("2 replies");
-  expect(screen.getByText(/1 new/)).toBeTruthy();
-  act(() => cursors.seeThread("m-5", packPosition(last)));
-  await waitFor(() => expect(screen.queryByText(/1 new/)).toBeNull());
+  await waitFor(() => expect(screen.getByText(/2 new/)).toBeTruthy());
+  act(() =>
+    cursors.seeThread("m-5", packPosition({ stream: "CREWLET_CHAT_LOG", generation: 1, seq: 30 })),
+  );
+  await waitFor(() => expect(screen.queryByText(/2 new/)).toBeNull());
 });
 
 test("a reaction is sent as its shortcode and drawn as its glyph", async () => {
@@ -1313,7 +1421,7 @@ test("a private room the reader is outside holds a reaction and still offers mod
   expect(holdOf(itemsNamed(/^delete message/i)[0]!)).toBeNull();
   expect(holdOf(itemsNamed(/^edit message/i)[0]!)).toBeNull();
   fireEvent.click(chip);
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => presses.length);
   expect(pressesOf("react_to_message")).toHaveLength(0);
 });
 
@@ -1330,7 +1438,7 @@ test("a room this build cannot classify draws every change to a message, held wi
   expect(holdOf(edit)).toMatch(/newer version of Crewlet/);
   expect(holdOf(remove)).toMatch(/newer version of Crewlet/);
   fireEvent.click(chip);
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => presses.length);
   expect(presses).toHaveLength(0);
 });
 
@@ -1399,7 +1507,7 @@ test("an edit submitted twice while the first is out is one press", async () => 
   await waitFor(() => expect(pressesOf("edit_message")).toHaveLength(1));
   fireEvent.keyDown(box, { key: "Enter" });
   fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => presses.length);
   expect(pressesOf("edit_message")).toHaveLength(1);
   act(() => release());
   await waitFor(() => expect(screen.queryByLabelText("Edit your message")).toBeNull());
@@ -1448,7 +1556,7 @@ test("a second rewrite while the first is out is held with why, not dropped", as
   fireEvent.change(boxIn("m-5"), { target: { value: "mine, fixed" } });
   await waitFor(() => expect(holdOf(buttonIn("m-5", /^save$/i))).toBe(EDIT_IN_FLIGHT));
   fireEvent.keyDown(boxIn("m-5"), { key: "Enter" });
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => presses.length);
   expect(pressesOf("edit_message")).toHaveLength(1);
 
   act(() => release());
@@ -1468,7 +1576,7 @@ test("a rewrite that changes nothing is held rather than sent", async () => {
   fireEvent.change(box, { target: { value: "  mine  " } });
   expect(holdOf(screen.getByRole("button", { name: /^save$/i }))).toBe(NOTHING_CHANGED);
   fireEvent.keyDown(box, { key: "Enter" });
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => presses.length);
   expect(pressesOf("edit_message")).toHaveLength(0);
 });
 
@@ -1612,7 +1720,7 @@ test("an older page is read ahead of a reader scrolling up, once per cursor", as
   // Far from the top: nothing is asked.
   log.scrollTop = 3600;
   fireEvent.scroll(log);
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => older);
   expect(older).toBe(0);
   // Within the read-ahead: the page is asked for, and this one fails.
   log.scrollTop = 400 * READ_AHEAD_VIEWS - 10;
@@ -1622,7 +1730,7 @@ test("an older page is read ahead of a reader scrolling up, once per cursor", as
   // Scrolling on does not ask again for the cursor that failed.
   log.scrollTop = 0;
   fireEvent.scroll(log);
-  await new Promise((r) => setTimeout(r, 20));
+  await settled(() => older);
   expect(older).toBe(1);
   // The head's button does.
   fireEvent.click(screen.getByRole("button", { name: /older messages/i }));
@@ -1686,6 +1794,7 @@ test("a message taken down on a page the reader paged back to is drawn as a tomb
   // ends at it. Kept as first read, a message somebody took down went on
   // showing its words for as long as the room was open.
   const { store, room, asked, roomReads } = await pagedToTheStart();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const before = asked().length;
   room.rows = room.rows.map((row) =>
     row.channel_seq === 5
@@ -1693,7 +1802,7 @@ test("a message taken down on a page the reader paged back to is drawn as a tomb
       : row,
   );
   await handled(store, roomReads, 30, { op: "delete", message_id: "m-5", channel_seq: 5 });
-  await waitFor(() => expect(screen.getByText(/This message was deleted/)).toBeTruthy());
+  expect(screen.getByText(/This message was deleted/)).toBeTruthy();
   expect(screen.queryByText("line 5")).toBeNull();
   // THE NEWEST PAGE, AND THE ONE RANGE THAT HOLDS IT — never the room whole.
   expect(asked().slice(before)).toEqual(["", "6"]);
@@ -1703,6 +1812,7 @@ test("an erase takes its messages off a page the reader paged back to", async ()
   // AN ERASE NAMES NO MESSAGE, so every held row below the newest page is
   // read again — which here is one range, the page below it.
   const { store, room, asked, roomReads } = await pagedToTheStart();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const before = asked().length;
   room.rows = room.rows.filter((row) => row.channel_seq !== 3 && row.channel_seq !== 4);
   await handled(store, roomReads, 31, {
@@ -1710,7 +1820,7 @@ test("an erase takes its messages off a page the reader paged back to", async ()
     message_id: undefined,
     channel_seq: undefined,
   });
-  await waitFor(() => expect(screen.queryByText("line 3")).toBeNull());
+  expect(screen.queryByText("line 3")).toBeNull();
   expect(screen.queryByText("line 4")).toBeNull();
   expect(screen.getByText("line 2")).toBeTruthy();
   expect(asked().slice(before)).toEqual(["", String(PAGE + 1)]);
@@ -1720,6 +1830,7 @@ test("a range that could not be read again is asked for with the next newest pag
   // NEVER DROPPED ON ONE FAILURE: the row it was asked for is still the one
   // a frame changed, and the next newest page is the next chance to say so.
   const { store, room, asked, roomReads } = await pagedToTheStart();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const before = asked().length;
   room.rows = room.rows.map((row) =>
     row.channel_seq === 5
@@ -1728,10 +1839,10 @@ test("a range that could not be read again is asked for with the next newest pag
   );
   room.failing = "6";
   await handled(store, roomReads, 30, { op: "delete", message_id: "m-5", channel_seq: 5 });
-  await waitFor(() => expect(asked().slice(before)).toEqual(["", "6"]));
+  expect(asked().slice(before)).toEqual(["", "6"]);
   expect(screen.getByText("line 5")).toBeTruthy();
   await handled(store, roomReads, 31, { op: "react", message_id: `m-${2 * PAGE}` });
-  await waitFor(() => expect(screen.getByText(/This message was deleted/)).toBeTruthy());
+  expect(screen.getByText(/This message was deleted/)).toBeTruthy();
   expect(asked().slice(before)).toEqual(["", "6", "", "6"]);
 });
 
@@ -1740,6 +1851,7 @@ test("a range is read again only once a newest page has caught up with the frame
   // before the frame says nothing about what it moved, so the rows it does
   // not reach wait for one that is — rather than being judged against it.
   const { store, room, at, asked, roomReads } = await pagedToTheStart();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const before = asked().length;
   room.rows = room.rows.map((row) =>
     row.channel_seq === 5
@@ -1753,7 +1865,7 @@ test("a range is read again only once a newest page has caught up with the frame
   // The next frame's newest page is derived through it.
   at.seq = 60;
   await handled(store, roomReads, 60, { op: "react", message_id: `m-${2 * PAGE}` });
-  await waitFor(() => expect(screen.getByText(/This message was deleted/)).toBeTruthy());
+  expect(screen.getByText(/This message was deleted/)).toBeTruthy();
   expect(asked().slice(before)).toEqual(["", "", "6"]);
 });
 
@@ -1805,14 +1917,20 @@ test("a frame past the bound on what a tab holds still makes the room re-read", 
   const { store, socket } = mount();
   await screen.findByText("line 2");
   const reads = () => socket.query.mock.calls.filter(([what]) => what === "chat_messages").length;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 
   act(() => {
     for (let seq = 3; seq < 3 + MAX_CHAT_LIVE; seq++) frame(store, seq);
   });
   expect(store.state.chat.rooms["room-1"]?.changes).toHaveLength(MAX_CHAT_LIVE);
-  // The burst's trailing read has run once the count is quiet.
-  await waitFor(() => expect(reads()).toBeGreaterThan(1));
-  await new Promise((r) => setTimeout(r, LIVE_REFETCH_MS + 50));
+  // THE BURST'S READS have run once its window, and the one after any
+  // trailing read, have passed on the case's clock.
+  await settled(reads);
+  expect(reads()).toBeGreaterThan(1);
+  for (let window = 0; window < 2; window++) {
+    await act(() => vi.advanceTimersByTimeAsync(LIVE_REFETCH_MS));
+    await settled(reads);
+  }
   const before = reads();
 
   answers.chat_messages = {
@@ -1821,8 +1939,9 @@ test("a frame past the bound on what a tab holds still makes the room re-read", 
     messages: [message(3 + MAX_CHAT_LIVE, { body: "past the bound" }), message(2), message(1)],
   };
   act(() => frame(store, 3 + MAX_CHAT_LIVE));
-  await waitFor(() => expect(screen.getByText("past the bound")).toBeTruthy());
+  await settled(reads);
   expect(reads()).toBe(before + 1);
+  expect(screen.getByText("past the bound")).toBeTruthy();
 });
 
 // ---------------------------------------------------------------------------
