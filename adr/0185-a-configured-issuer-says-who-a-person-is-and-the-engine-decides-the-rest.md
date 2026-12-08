@@ -7,6 +7,7 @@
   - `internal/oidc.TestTheAuthorizationRequestCarriesTheS256ChallengeOfTheFlightsVerifier`
   - `internal/oidc.TestAPlainChallengeIsRefusedAtTheTokenEndpoint`
   - `internal/oidc.TestDiscoveryRefusesAnIssuerThisEngineCannotSignInWith`
+  - `internal/oidc.TestADisableIsRefusedForEachReason`
   - `internal/api/authapi.TestEveryReturnThatIsNotTheFlightsSignsNobodyIn`
   - `internal/api/authapi.TestASignInThroughTheIssuerOpensThePasswordsSession`
   - `internal/api/authapi.TestASubjectNoPersonHoldsSignsNobodyIn`
@@ -15,6 +16,14 @@
   - `internal/api/authapi.TestAStepUpAfterAnIssuersSignInAsksTheEnginesOwnFactor`
   - `internal/api/authapi.TestAnIssuersSessionCannotEnrolOrReplaceASecondFactor`
   - `internal/api/authapi.TestAPersonLinksTheirOwnAccountThroughTheSessionThatAsked`
+  - `internal/api/authapi.TestAnIssuersDisableEndsWhatItsPersonHolds`
+  - `internal/api/authapi.TestAReplayedDisableIsRefused`
+  - `internal/api/authapi.TestAForgedOrMisaddressedDisableMovesNothing`
+  - `internal/api/authapi.TestALateDeliveryOfADisableIsTakenOnce`
+  - `internal/api/authapi.TestABurstOfTheIssuersNoticesIsTakenWhole`
+  - `internal/api/authapi.TestAReplayedNoticeClearsNoRefusals`
+  - `internal/iamdomain.TestADisableEndsSessionsAndTokensTogetherAndNothingRevivesThem`
+  - `internal/iamdomain.TestADisableDeliveredAgainCollapsesOntoTheFirst`
   - `internal/iamdomain.TestARedemptionThroughTheIssuerHoldsItsLink`
   - `internal/iamdomain.TestALinkIsADirectoryValueWithOneHolder`
   - `internal/config.TestAnIssuerBlockThatCannotBeTrustedIsRefused`
@@ -95,9 +104,16 @@ returning to the issuer.
 - **A disable** is a Security Event Token (RFC 8417) of the OpenID RISC
   `account-disabled` type, pushed (RFC 8935) to `/auth/oidc/events` and
   verified the same way. It moves the person's revocation epoch, which ends
-  every session and every machine token they hold here together, and tells the
-  company's administrators. Re-enabling them at the issuer revives nothing: they
-  sign in again and mint new tokens.
+  every session and every machine token they hold here together. Re-enabling
+  them at the issuer revives nothing: they sign in again and mint new tokens.
+  The engine accepts a SET whose `iat` is up to a day old, since a transmitter
+  retries the SET it first signed, and writes the revocation under an operation
+  derived from its `jti`, so a late delivery is taken once. Telling the
+  company's administrators is a follow-up: the engine has no notice to
+  administrators for identity events yet, and this one should arrive with the
+  one a password sign-in sends under `admins` rather than build its own. Until
+  then the disable is in the audit trail as a session ending with the issuer's
+  reason.
 - **The hourly re-check** is the net under both: each issuer session's refresh
   token, sealed in the estate and renewed by one holder as an MCP server's grant
   is (ADR-0075), is exchanged at least once an hour. `invalid_grant` ends the
@@ -174,8 +190,8 @@ network, no third-party account):
 - an issuer session cannot enrol or replace a second factor;
 - a back-channel logout ends every session of its subject and closes their
   sockets, and is refused when replayed, mis-addressed or unsigned;
-- a disable ends sessions and machine tokens together and notifies the
-  administrators;
+- a disable ends sessions and machine tokens together, and a delivery of it
+  hours late is taken once (notifying the administrators is a follow-up);
 - an unreachable issuer ends issuer sessions only after the grace, and machine
   tokens keep working throughout;
 - the session cookie is `__Host-` and host-only, and a lifetime limit above 7

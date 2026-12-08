@@ -114,12 +114,16 @@ const (
 	// EndPersonRemoved is the person being removed, which ends every
 	// session they hold along with everything else about them.
 	EndPersonRemoved SessionEndReason = "person_removed"
+
+	// EndIssuerDisabled is the OpenID Connect issuer saying it disabled the
+	// person's account: their revocation epoch moved (ADR-0185).
+	EndIssuerDisabled SessionEndReason = "issuer_disabled"
 )
 
 // Valid reports whether r is a reason this build names.
 func (r SessionEndReason) Valid() bool {
 	switch r {
-	case EndLogout, EndLogoutAll, EndRevoked, EndPersonRemoved:
+	case EndLogout, EndLogoutAll, EndRevoked, EndPersonRemoved, EndIssuerDisabled:
 		return true
 	}
 	return false

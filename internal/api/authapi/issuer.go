@@ -34,6 +34,9 @@ type RelyingParty interface {
 	// Redeem exchanges the code the issuer returned for f and verifies the
 	// ID token, answering who the issuer says is at the keyboard.
 	Redeem(ctx context.Context, f oidc.Flight, code string) (oidc.Identity, error)
+
+	// VerifyDisable verifies the issuer's pushed account-disabled event.
+	VerifyDisable(ctx context.Context, raw string) (oidc.Disable, error)
 }
 
 // PathAuthOIDCLink begins linking the signed-in person's own account at the

@@ -1,0 +1,442 @@
+package authapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/authapi"
+	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/oidc"
+	"github.com/crewlet/crewlet/internal/oidc/oidctest"
+)
+
+// THE ISSUER'S PUSHED account-disabled EVENT (ADR-0185), over HTTP through the
+// request guard with no credential but the token.
+
+// issuerNoticeRig is an issuer rig whose notices are claimed in a memory
+// twin of the fleet's claims, or in claims a case replaces.
+func issuerNoticeRig(t *testing.T, claims authapi.NoticeClaims,
+	replace func(*authapi.Options)) *issuerRig {
+
+	t.Helper()
+	return newIssuerRig(t, func(o *authapi.Options) {
+		if claims != nil {
+			o.Claims = claims
+		}
+		if replace != nil {
+			replace(o)
+		}
+	})
+}
+
+// disableFor is the issuer's account-disabled event for p, signed.
+func (r *issuerRig) disableFor(t *testing.T, p oidctest.Person, shape func(*oidctest.Token)) string {
+	t.Helper()
+	tok := r.issuer.Notice(oidc.TypeSecurityEvent, r.issuer.DisableClaims(issuerClient, p.Key))
+	if shape != nil {
+		shape(tok)
+	}
+	return r.issuer.Sign(t, tok)
+}
+
+// push delivers a notice from source to path as the issuer does: no cookie,
+// no Origin.
+func (r *issuerRig) push(t *testing.T, source, path, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec, _ := sendFrom(t, r.handler, source, http.MethodPost, path, token, "")
+	return rec
+}
+
+// sessionsEnded is the IAMSessionEnded events the surface emitted.
+func (r *issuerRig) sessionsEnded() []types.IAMSessionEnded {
+	emitted, _ := r.audit.snapshot()
+	var out []types.IAMSessionEnded
+	for _, e := range emitted {
+		if ended, ok := e.(types.IAMSessionEnded); ok {
+			out = append(out, ended)
+		}
+	}
+	return out
+}
+
+func (r *issuerRig) revoked() []string {
+	r.estate.mu.Lock()
+	defer r.estate.mu.Unlock()
+	return slices.Clone(r.estate.revokes)
+}
+
+const issuerSource = "198.51.100.7"
+
+// A DISABLE MOVES THE EPOCH OF THE PERSON WHO HOLDS THE SUBJECT, which ends
+// every session and machine token they hold (iamdomain's
+// TestARevocationEndsEverySessionAndTokenAndAReactivationRevivesNone), and is
+// announced as the issuer's doing. Taken through the guard with no credential
+// but the token. Mutation: answer 202 before the Revoke, or revoke nobody,
+// and the revocation is missing.
+func TestAnIssuersDisableEndsWhatItsPersonHolds(t *testing.T) {
+	r := issuerNoticeRig(t, nil, nil)
+	r.link(t, dana)
+	rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, r.disableFor(t, dana, nil))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("the disable answered %d (%s), want 202", rec.Code, rec.Body)
+	}
+	if got := r.revoked(); !slices.Equal(got, []string{r.estate.person.ID}) {
+		t.Errorf("revoked %v, want the linked person's epoch moved once", got)
+	}
+	ended := r.sessionsEnded()
+	if len(ended) != 1 || ended[0].Person != r.estate.person.ID || ended[0].Reason != types.EndIssuerDisabled {
+		t.Errorf("announced %+v, want one session ending of the person, the issuer's disable", ended)
+	}
+}
+
+// A NOTICE IS TAKEN ONCE: the same token again, while it would still verify,
+// is refused and moves nothing, whichever node it reaches (the claims are
+// the fleet's). Mutation: skip the claim and the replay revokes again.
+func TestAReplayedDisableIsRefused(t *testing.T) {
+	r := issuerNoticeRig(t, nil, nil)
+	r.link(t, dana)
+	token := r.disableFor(t, dana, nil)
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusAccepted {
+		t.Fatalf("the first delivery answered %d (%s)", rec.Code, rec.Body)
+	}
+	r.advance(oidc.ReplayWindow - oidc.Skew)
+	rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token)
+	if rec.Code != http.StatusBadRequest || errorOf(rec) != "invalid_request" {
+		t.Errorf("the replay answered %d (%s), want 400 invalid_request", rec.Code, rec.Body)
+	}
+	if got := r.revoked(); len(got) != 1 {
+		t.Errorf("revoked %v, want the first delivery's one revocation", got)
+	}
+}
+
+// A REPLAYED NOTICE CLEARS NOTHING: it still verifies, so a success counted
+// before its claim let a forger reset its source's curve by replaying one
+// genuine notice. A replay is counted as a refusal, and only a claimed notice
+// clears the curve. Mutation: succeed the ticket once verified and the forged
+// notice after the replay is admitted without a wait.
+func TestAReplayedNoticeClearsNoRefusals(t *testing.T) {
+	var mu sync.Mutex
+	var slept []time.Duration
+	r := issuerNoticeRig(t, nil, func(o *authapi.Options) {
+		o.Throttle = credential.NewThrottle(credential.ThrottleDeps{
+			Now: func() time.Time { return clock },
+			Sleep: func(_ context.Context, d time.Duration) {
+				mu.Lock()
+				defer mu.Unlock()
+				slept = append(slept, d)
+			},
+		})
+	})
+	r.link(t, dana)
+	token := r.disableFor(t, dana, nil)
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusAccepted {
+		t.Fatalf("the notice answered %d (%s)", rec.Code, rec.Body)
+	}
+	forged := r.disableFor(t, dana, func(tok *oidctest.Token) { tok.Use(oidctest.KeyUnpublished) })
+	for range 2 {
+		r.push(t, issuerSource, auth.PathAuthOIDCEvents, forged)
+	}
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusBadRequest {
+		t.Fatalf("the replay answered %d (%s), want 400", rec.Code, rec.Body)
+	}
+	mu.Lock()
+	before := len(slept)
+	mu.Unlock()
+	rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, forged)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(slept) == before && rec.Code != http.StatusTooManyRequests {
+		t.Error("the forged notice after a replay was admitted at once: the replay cleared its source's refusals")
+	}
+}
+
+// A LATE DELIVERY OF A NOTICE IS TAKEN, AND TAKEN ONCE. A transmitter sends
+// the SET it first signed again until it is taken, same `iat` and `jti`, so a
+// retry hours after a 503 still revokes; and a delivery after its claim
+// lapsed is written under the first's operation, which the identity log's
+// ledger collapses onto it. Mutation: hold the `iat` to minutes and the late
+// retry is refused; mint the operation afresh and the two differ.
+func TestALateDeliveryOfADisableIsTakenOnce(t *testing.T) {
+	t.Run("a retry hours after a 503", func(t *testing.T) {
+		r := issuerNoticeRig(t, nil, nil)
+		r.link(t, dana)
+		r.estate.mu.Lock()
+		r.estate.unresolved = map[string]bool{"Revoke": true}
+		r.estate.mu.Unlock()
+		token := r.disableFor(t, dana, nil)
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("answered %d (%s), want 503", rec.Code, rec.Body)
+		}
+		r.estate.mu.Lock()
+		r.estate.unresolved = nil
+		r.estate.mu.Unlock()
+		r.advance(6 * time.Hour)
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusAccepted {
+			t.Errorf("the retry six hours later answered %d (%s), want 202", rec.Code, rec.Body)
+		}
+	})
+	t.Run("a delivery after its claim lapsed", func(t *testing.T) {
+		r := issuerNoticeRig(t, nil, nil)
+		r.link(t, dana)
+		token := r.disableFor(t, dana, nil)
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusAccepted {
+			t.Fatalf("the first delivery answered %d (%s)", rec.Code, rec.Body)
+		}
+		r.advance(oidc.ReplayWindow + time.Hour)
+		r.estate.mu.Lock()
+		r.estate.collapsed = map[string]bool{"Revoke": true} // as the ledger answers it
+		r.estate.mu.Unlock()
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusAccepted {
+			t.Fatalf("the late delivery answered %d (%s)", rec.Code, rec.Body)
+		}
+		if ended := r.sessionsEnded(); len(ended) != 1 {
+			t.Errorf("announced %+v, want the first delivery's ending alone", ended)
+		}
+		r.estate.mu.Lock()
+		r.estate.collapsed = nil
+		r.estate.mu.Unlock()
+		r.estate.mu.Lock()
+		ops := slices.Clone(r.estate.revokeOps)
+		r.estate.mu.Unlock()
+		if len(ops) != 2 || ops[0] != ops[1] {
+			t.Errorf("revoked under %v, want both deliveries under one operation", ops)
+		}
+		other := r.disableFor(t, dana, nil)
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, other); rec.Code != http.StatusAccepted {
+			t.Fatalf("another notice answered %d (%s)", rec.Code, rec.Body)
+		}
+		r.estate.mu.Lock()
+		defer r.estate.mu.Unlock()
+		if got := r.estate.revokeOps; len(got) != 3 || got[2] == got[0] {
+			t.Errorf("revoked under %v, want another notice under an operation of its own", got)
+		}
+	})
+}
+
+// gatheringClaims holds every claim until want notices have arrived or been
+// answered without one, so those that claim are all in flight together.
+type gatheringClaims struct {
+	*memory.Fleet
+	want    int
+	mu      sync.Mutex
+	arrived int
+	all     chan struct{}
+}
+
+// arrive counts one notice in, releasing every claim held once all are.
+func (c *gatheringClaims) arrive() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.arrived++
+	if c.arrived == c.want {
+		close(c.all)
+	}
+}
+
+func (c *gatheringClaims) Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+	c.arrive()
+	<-c.all
+	return c.Fleet.Claim(ctx, key, ttl, now)
+}
+
+// A BURST OF THE ISSUER'S NOTICES IS TAKEN WHOLE. Notices in flight together
+// from the issuer's address count nothing against it; only a refused one
+// climbs its curve. Mutation: count a notice in flight as a failure and the
+// fourth of the burst is answered 429.
+func TestABurstOfTheIssuersNoticesIsTakenWhole(t *testing.T) {
+	const burst = 6
+	claims := &gatheringClaims{Fleet: memory.NewFleet(), want: burst, all: make(chan struct{})}
+	r := issuerNoticeRig(t, claims, func(o *authapi.Options) {
+		o.Throttle = credential.NewThrottle(credential.ThrottleDeps{
+			Now: func() time.Time { return clock }, Sleep: func(context.Context, time.Duration) {},
+		})
+	})
+	r.link(t, dana)
+	tokens := make([]string, burst)
+	for i := range tokens {
+		tokens[i] = r.disableFor(t, dana, nil)
+	}
+	codes := make([]int, burst)
+	var wg sync.WaitGroup
+	for i, token := range tokens {
+		wg.Go(func() {
+			codes[i] = r.push(t, issuerSource, auth.PathAuthOIDCEvents, token).Code
+			if codes[i] != http.StatusAccepted {
+				claims.arrive() // answered before its claim
+			}
+		})
+	}
+	wg.Wait()
+	for i, code := range codes {
+		if code != http.StatusAccepted {
+			t.Errorf("notice %d of a burst answered %d, want 202", i, code)
+		}
+	}
+	if got := r.revoked(); len(got) != burst {
+		t.Errorf("revoked %d times, want each of the burst's %d taken", len(got), burst)
+	}
+}
+
+// A FORGED OR MISADDRESSED NOTICE moves nothing, is counted as a failed
+// attempt from its source, and is answered in RFC 8935's terms. Mutation:
+// revoke before verifying and every case revokes.
+func TestAForgedOrMisaddressedDisableMovesNothing(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		shape func(*oidctest.Token)
+		want  string
+	}{
+		{"unsigned", func(tok *oidctest.Token) { tok.Use(oidctest.KeyNone) }, "invalid_key"},
+		{"signed by a key the issuer does not publish", func(tok *oidctest.Token) {
+			tok.Use(oidctest.KeyUnpublished)
+		}, "invalid_key"},
+		{"for another company", func(tok *oidctest.Token) { tok.Claims["aud"] = "another-company" },
+			"invalid_audience"},
+		{"from another issuer", func(tok *oidctest.Token) { tok.Claims["iss"] = "https://other.example.com" },
+			"invalid_issuer"},
+		{"an ID token", func(tok *oidctest.Token) { tok.Header["typ"] = "JWT" }, "invalid_request"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := issuerNoticeRig(t, nil, nil)
+			r.link(t, dana)
+			rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, r.disableFor(t, dana, c.shape))
+			if rec.Code != http.StatusBadRequest || errorOf(rec) != c.want {
+				t.Errorf("answered %d (%s), want 400 %s", rec.Code, rec.Body, c.want)
+			}
+			if got := r.revoked(); len(got) != 0 {
+				t.Errorf("revoked %v on a notice that did not verify", got)
+			}
+			if _, failures := r.audit.snapshot(); len(failures) != 1 ||
+				failures[0].Method != types.FailIssuer || failures[0].Source != issuerSource {
+				t.Errorf("counted %+v, want one failed attempt from its source", failures)
+			}
+		})
+	}
+}
+
+// A SUBJECT NOBODY HERE HOLDS is accepted like a member's, so the answer is
+// no roster, and moves nothing. Mutation: answer 404 for nobody and the
+// status differs.
+func TestADisableOfNobodyHereIsAcceptedAndMovesNothing(t *testing.T) {
+	r := issuerNoticeRig(t, nil, nil)
+	rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, r.disableFor(t, dana, nil))
+	if rec.Code != http.StatusAccepted || len(r.revoked()) != 0 {
+		t.Errorf("answered %d and revoked %v, want 202 and nothing", rec.Code, r.revoked())
+	}
+}
+
+// failingClaims is a claims store that cannot be reached, or that lets a case
+// count releases.
+type failingClaims struct {
+	*memory.Fleet
+	down     bool
+	released []string
+}
+
+func (c *failingClaims) Claim(ctx context.Context, key string, ttl time.Duration, now time.Time) (bool, error) {
+	if c.down {
+		return false, errors.New("the claims bucket is unreachable")
+	}
+	return c.Fleet.Claim(ctx, key, ttl, now)
+}
+
+func (c *failingClaims) Release(ctx context.Context, key string) error {
+	c.released = append(c.released, key)
+	return c.Fleet.Release(ctx, key)
+}
+
+// THE REPLAY CHECK FAILS CLOSED: a claims store this node cannot reach is a
+// 503 the issuer delivers again on, never a notice taken unremembered. And a
+// revocation that does not land releases the claim, so the issuer's next
+// delivery of the same token is taken. Mutation: proceed on a claim error, or
+// keep the claim on a failed write, and a case goes red.
+func TestADisableThisNodeCannotRecordIsDeliveredAgain(t *testing.T) {
+	t.Run("claims unreachable", func(t *testing.T) {
+		claims := &failingClaims{Fleet: memory.NewFleet(), down: true}
+		r := issuerNoticeRig(t, claims, nil)
+		r.link(t, dana)
+		rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, r.disableFor(t, dana, nil))
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" ||
+			len(r.revoked()) != 0 {
+			t.Errorf("answered %d, revoked %v; want a 503 with a Retry-After and nothing moved",
+				rec.Code, r.revoked())
+		}
+	})
+	t.Run("revocation unresolved", func(t *testing.T) {
+		claims := &failingClaims{Fleet: memory.NewFleet()}
+		r := issuerNoticeRig(t, claims, nil)
+		r.link(t, dana)
+		r.estate.mu.Lock()
+		r.estate.unresolved = map[string]bool{"Revoke": true}
+		r.estate.mu.Unlock()
+		token := r.disableFor(t, dana, nil)
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("answered %d (%s), want 503", rec.Code, rec.Body)
+		}
+		if len(claims.released) != 1 {
+			t.Fatalf("released %v, want the notice's claim released", claims.released)
+		}
+		r.estate.mu.Lock()
+		r.estate.unresolved = nil
+		r.estate.mu.Unlock()
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, token); rec.Code != http.StatusAccepted {
+			t.Errorf("the issuer's next delivery answered %d (%s), want 202", rec.Code, rec.Body)
+		}
+	})
+}
+
+// FORGERIES SLOW THEIR OWN SOURCE, NOT THE ISSUER'S: a stream of notices that
+// fail to verify climbs its source's curve to a 429, while the issuer's own
+// notice from its address is taken. Mutation: key the curve on nothing but
+// the subject and the issuer's notice is refused too.
+func TestForgedNoticesSlowTheirSourceAndNotTheIssuers(t *testing.T) {
+	r := issuerNoticeRig(t, nil, func(o *authapi.Options) {
+		o.Throttle = credential.NewThrottle(credential.ThrottleDeps{
+			Now: func() time.Time { return clock }, Sleep: func(context.Context, time.Duration) {},
+		})
+	})
+	r.link(t, dana)
+	forged := r.disableFor(t, dana, func(tok *oidctest.Token) { tok.Use(oidctest.KeyUnpublished) })
+	throttled := false
+	for range 20 {
+		if rec := r.push(t, "203.0.113.66", auth.PathAuthOIDCEvents, forged); rec.Code == http.StatusTooManyRequests {
+			throttled = true
+			break
+		}
+	}
+	if !throttled {
+		t.Fatal("twenty forged notices from one source were never slowed to a 429")
+	}
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCEvents, r.disableFor(t, dana, nil)); rec.Code != http.StatusAccepted {
+		t.Errorf("the issuer's notice answered %d (%s), want 202", rec.Code, rec.Body)
+	}
+}
+
+// A NODE WITH NO ISSUER serves no notice route. Mutation: drop the nil check
+// and the handler panics on the nil relying party.
+func TestANodeWithNoIssuerTakesNoNotice(t *testing.T) {
+	r := newSignInRig(t)
+	rec, _ := send(t, guarded(t, r), http.MethodPost, auth.PathAuthOIDCEvents, "x.y.z", "")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("answered %d (%s), want 404", rec.Code, rec.Body)
+	}
+}
+
+// errorOf is the `err` an RFC 8935 refusal carries.
+func errorOf(rec *httptest.ResponseRecorder) string {
+	var body struct {
+		Err string `json:"err"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	return body.Err
+}

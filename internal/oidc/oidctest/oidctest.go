@@ -580,3 +580,37 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
+
+// Notice is an issuer's notice before it is signed: a [Token] typed typ,
+// carrying claims, under the RSA key. A test reshapes it before [Issuer.Sign].
+func (i *Issuer) Notice(typ string, claims map[string]any) *Token {
+	t := &Token{Header: map[string]any{"typ": typ}, Claims: claims}
+	t.Use(KeyRSA)
+	return t
+}
+
+// DisableClaims are the claims of a RISC account-disabled Security Event
+// Token for the subject clientID sees for person, issued now.
+func (i *Issuer) DisableClaims(clientID, person string) map[string]any {
+	now := i.now().UTC()
+	return map[string]any{
+		"iss": i.URL, "aud": clientID, "iat": now.Unix(), "jti": rand.Text(),
+		"sub_id": map[string]any{"format": "iss_sub", "iss": i.URL, "sub": i.Subject(clientID, person)},
+		"events": map[string]any{
+			"https://schemas.openid.net/secevent/risc/event-type/account-disabled": map[string]any{},
+		},
+	}
+}
+
+// Sign signs t as the issuer would, failing tb on an error.
+func (i *Issuer) Sign(tb testing.TB, t *Token) string {
+	tb.Helper()
+	signed, err := sign(t)
+	if err != nil {
+		tb.Fatalf("oidctest: sign: %v", err)
+	}
+	if t.Mangle != nil {
+		signed = t.Mangle(signed)
+	}
+	return signed
+}

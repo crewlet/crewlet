@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -135,7 +136,7 @@ func newIssuerRigFor(t *testing.T, issuer *oidctest.Issuer, client string,
 		o.Bootstrap.Secrets = config.Secrets{ActiveKeyID: "k1", Keys: []config.SecretKey{{
 			ID: "k1", Material: base64.StdEncoding.EncodeToString(make([]byte, 32))}}}
 		o.Bootstrap.API.Auth.OIDC = config.APIOIDC{Issuer: issuer.URL, ClientID: client}
-		o.Issuer, o.Now = rp, r.clock
+		o.Issuer, o.Now, o.Claims = rp, r.clock, memory.NewFleet()
 		o.Sessions = o.Directory.(*estate)
 		if replace != nil {
 			replace(o)

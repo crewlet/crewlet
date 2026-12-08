@@ -76,7 +76,7 @@ func (rp *RelyingParty) exchange(ctx context.Context, doc *document, f Flight, c
 // jws is a compact JWS split and decoded, its header read for what this
 // package decides on.
 type jws struct {
-	alg, kid        string
+	alg, kid, typ   string
 	critical        bool
 	signed, payload []byte
 	signature       []byte
@@ -110,6 +110,9 @@ func parseJWS(raw string) (jws, error) {
 	if kid, named := h["kid"]; named && json.Unmarshal(kid, &t.kid) != nil {
 		return jws{}, malformed
 	}
+	if typ, named := h["typ"]; named && json.Unmarshal(typ, &t.typ) != nil {
+		return jws{}, malformed
+	}
 	_, t.critical = h["crit"]
 	return t, nil
 }
@@ -133,17 +136,8 @@ type claims struct {
 // verify checks an ID token's signature and then its claims, in that order:
 // nothing a token says is read before its signature is.
 func (rp *RelyingParty) verify(ctx context.Context, doc *document, raw string, f Flight) (Identity, error) {
-	t, err := parseJWS(raw)
+	t, err := rp.signed(ctx, doc, raw)
 	if err != nil {
-		return Identity{}, err
-	}
-	if !slices.Contains(doc.algorithms, t.alg) {
-		return Identity{}, &Refusal{Reason: ReasonAlgorithm}
-	}
-	if t.critical {
-		return Identity{}, &Refusal{Reason: ReasonCritical}
-	}
-	if err := rp.checkSignature(ctx, doc, t); err != nil {
 		return Identity{}, err
 	}
 	var c claims
@@ -154,6 +148,26 @@ func (rp *RelyingParty) verify(ctx context.Context, doc *document, raw string, f
 		return Identity{}, &Refusal{Reason: reason}
 	}
 	return Identity{Issuer: rp.issuer, Subject: c.Subject, Email: c.Email, SessionID: c.SessionID}, nil
+}
+
+// signed parses a compact JWS and verifies its header and signature, the
+// steps an ID token and an issuer's notice share: nothing a token says is read
+// before its signature is.
+func (rp *RelyingParty) signed(ctx context.Context, doc *document, raw string) (jws, error) {
+	t, err := parseJWS(raw)
+	if err != nil {
+		return jws{}, err
+	}
+	if !slices.Contains(doc.algorithms, t.alg) {
+		return jws{}, &Refusal{Reason: ReasonAlgorithm}
+	}
+	if t.critical {
+		return jws{}, &Refusal{Reason: ReasonCritical}
+	}
+	if err := rp.checkSignature(ctx, doc, t); err != nil {
+		return jws{}, err
+	}
+	return t, nil
 }
 
 // checkSignature finds the key a token names, reading the set again once for
