@@ -246,9 +246,9 @@ TIMED_SKIPGATE  = $(SKIPGATE)$(if $(TEST_TIMINGS), -timings $(TEST_TIMINGS))
 # The release targets, cross-compiled. Nothing else builds for anything but
 # the machine you are on, so a build tag or a platform-gated file that only
 # breaks darwin reaches the tag — and a broken tag is a release to re-cut.
-# ci.yml runs these as a matrix and the pairs are .goreleaser.yaml's. All
-# three lists have to agree and nothing checks that they do, so a target
-# added or dropped here belongs in the other two in the same commit.
+# ci.yml's cross matrix is this list (`make cross-targets`), and the pairs are
+# .goreleaser.yaml's. The two have to agree and nothing checks that they do,
+# so a target added or dropped here belongs there in the same commit.
 CROSS_TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
 # The Go files gofmt is handed: this tree's, by internal/sourcetree's rule,
@@ -273,7 +273,7 @@ COMPANY ?=
 
 .PHONY: help build crewlet install fmt tidy image-context schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
-        check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross test-solo test-units test-solo-units test-prebuild \
+        check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
         mattermost-up mattermost-down \
         gitlab-up gitlab-down \
@@ -456,7 +456,7 @@ notehelper: ## build the note helper for every box arch beside ./crewlet
 # Gitlet node runs rather than whichever one the machine has: every target that
 # runs the suite — `test`, `test-solo`, `test-norace`, `test-gitproc` and
 # `bench` — depends on `git` and runs under GIT_ENV, and so do CI's two test
-# jobs and its `git recipe (macOS)` job, which call those targets.
+# jobs and its `macOS` job, which call those targets.
 #
 # EVERY PIN IS BUILT, the floors' as well as the node's, so a pin whose version
 # or digest is wrong fails here — at the download its SHA-256 refuses — rather
@@ -493,11 +493,11 @@ GIT_ENV = node_git="$$(scripts/git.sh node)" || exit 1; \
 # gitproc's floor judgement, a real pool and the floors' own gits. On Linux
 # `make test` runs these packages with the rest, so `check` does not depend on
 # it.
-test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (ci: git recipe (macOS))
+test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (ci: macOS)
 	$(REQUIRED) $(GIT_ENV) $(SKIPGATE) -- $(GOTEST) -json ./internal/gitlet/gitproc/...
 
 # THE HARNESS'S OUTPUT CAPTURE ON THE PLATFORM NO OTHER JOB RUNS: what ci.yml's
-# `harness capture (macOS)` job runs. Every child the engine host starts for a
+# `macOS` job runs. Every child the engine host starts for a
 # harness writes into files of its own (internal/providers/llm/harness's
 # capture.go), and on darwin those rest on calls no Linux job makes: flock's
 # per-description pin, F_PREALLOCATE for the room, F_PUNCHHOLE (a call
@@ -514,7 +514,7 @@ test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (
 # Linux `make test` runs them with the rest, so `check` does not depend on it.
 CAPTURE_CASES := ^(TestAPinIsHeldWhileAChildHoldsItsDescription|TestAProbeLeavesNoLockBehind|TestAPinRefusedByAnotherDescriptionIsAnError|TestNothingWrittenAfterTheEndIsRead|TestAPinLastsWhileAnyHolderHoldsTheDescription|TestAFileThatShrankUnderTheReaderIsRefused|TestACaptureOnAFilesystemWithoutPerDescriptionLocksIsRefused|TestAHeldCaptureIsEmptiedAtTheEnd|TestAnEscapedWriterCannotGrowItsCaptureAfterTheEnd|TestACapturePathReplacedBeforeItsReopenIsNamedAsSuch|TestACredentialCaptureIsInMemory|TestWhatWasReadPastTheBoundIsGivenBackAndRoomKeptAhead|TestARecordPastTheBoundIsReadWholeAndGivenBack|TestTheEndWaitsForTheHarnesssGroup)$$
 
-test-capture: ## run flock's pin cases, the harness capture's cases and the socket counts' (ci: harness capture (macOS))
+test-capture: ## run flock's pin cases, the harness capture's cases and the socket counts' (ci: macOS)
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/sockcount/
 
@@ -1020,6 +1020,13 @@ test-cross: ## cross-compile every release target (ci: cross-compile the release
 	    $(GO) build ./... || status=1; \
 	done; \
 	exit $$status
+
+cross-targets: ## print CROSS_TARGETS as ci.yml's cross matrix, a JSON list of {goos, goarch}
+	@sep=; printf '['; \
+	for target in $(CROSS_TARGETS); do \
+	  printf '%s{"goos":"%s","goarch":"%s"}' "$$sep" "$${target%/*}" "$${target#*/}"; sep=,; \
+	done; \
+	printf ']\n'
 
 # Every dashboard target builds or tests the dashboard with npm, and the
 # targets that run the whole suite install the box helper's Playwright tree

@@ -1032,3 +1032,53 @@ func TestVerifyRefusesATestTwoShardsRan(t *testing.T) {
 		t.Errorf("verify = %v, want it to name the test two shards ran", err)
 	}
 }
+
+// SIZE GIVES EVERY SUITE SHARDS OF ONE LENGTH, its measurement's longest
+// floor: a parallel package's setup plus its longest test here, 400 s. The
+// parallel half's 8,000 CPU-seconds at 3.2 busy CPUs is 2,500 s of shards,
+// 7 of them; the solo half's 900 s of walls would be 3, and is 2, its
+// packages; the dashboard's 500 s, 2. A suite the measurement does not time
+// gets the most shards, a half no more than it has packages.
+func TestSizeGivesEverySuiteShardsOfOneLength(t *testing.T) {
+	t.Parallel()
+
+	halves := map[string][]string{"parallel": {"x/a", "x/b"}, "solo": {"x/s", "x/t"}}
+	packages := map[string]weight{"x/a": {wall: 500, cpu: 6000}, "x/b": {wall: 100, cpu: 2000},
+		"x/s": {wall: 600, cpu: 60}, "x/t": {wall: 300, cpu: 30}}
+	for i := range 8 {
+		p := fmt.Sprintf("x/empty%d", i)
+		halves["parallel"] = append(halves["parallel"], p)
+		packages[p] = weight{}
+	}
+	m := measurement{
+		packages: packages,
+		tests: map[string]map[string]float64{"x/a": {"TestLong": 380, "TestShort": 100},
+			"x/s": {"TestOne": 300, "TestTwo": 290}},
+		runs: map[string]weight{"parallel": {wall: 1000, cpu: 3200}, "dashboard": {wall: 500, cpu: 900}},
+	}
+	got, why := size(halves, m)
+	if want := map[string]int{"parallel": 7, "solo": 2, "dashboard": 2}; !maps.Equal(got, want) {
+		t.Errorf("size = %v, want %v\n%s", got, want, why)
+	}
+
+	// x/s's floor (its 10 s of setup and its 300 s test) is under x/a's
+	// 400 s, so the length is x/a's; the solo half's 900 s of walls is 3
+	// shards of it, bounded by its 2 packages.
+	if !strings.Contains(why, "solo: 900 s of work over shards of 400 s: 3") {
+		t.Errorf("size did not size the solo half by its walls at the longest floor:\n%s", why)
+	}
+
+	// A shorter floor than minShardSeconds is raised to it.
+	short := measurement{packages: map[string]weight{"x/a": {wall: 50, cpu: 400}, "x/b": {wall: 50, cpu: 400}},
+		runs: map[string]weight{"parallel": {wall: 100, cpu: 400}}}
+	two := map[string][]string{"parallel": {"x/a", "x/b"}, "solo": {"x/s", "x/t"}}
+	if got, _ := size(two, short); got["parallel"] != 1 {
+		t.Errorf("800 CPU-seconds at 4 busy CPUs over shards of %.0f s gave %d shards, want 1", minShardSeconds, got["parallel"])
+	}
+
+	// Nothing timed: the most, a half no more than its packages.
+	got, _ = size(halves, measurement{})
+	if want := map[string]int{"parallel": 10, "solo": 2, "dashboard": maxShards}; !maps.Equal(got, want) {
+		t.Errorf("size of an empty measurement = %v, want %v", got, want)
+	}
+}

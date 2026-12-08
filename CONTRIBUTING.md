@@ -82,12 +82,12 @@ variables to run them by hand, with `CREWLET_REQUIRE_PREREQUISITES=1` to make a
 missing one fail. A git named there must be an absolute path to a build of its
 floor's own series (2.55.x, 2.40.x); a newer git is refused naming the variable.
 
-ci.yml's `git recipe (macOS)` job runs `make test-gitproc` (gitproc's own suite
+ci.yml's `macOS` job runs `make test-gitproc` (gitproc's own suite
 on the three pins) on macOS for every pull request, so the recipe's macOS branch
 is built where a Mac contributor builds it; on Linux `make test` runs the same
-packages. Its `harness capture (macOS)` job runs `make test-capture` the same
-way: internal/flock's pin cases, a harness's output capture cases and
-internal/sockcount's suite, which rest on darwin calls no Linux job makes.
+packages. It then runs `make test-capture`: internal/flock's pin cases, a
+harness's output capture cases and internal/sockcount's suite, which rest on
+darwin calls no Linux job makes.
 
 **What fetching Chromium takes**: `curl`, `unzip` and the same SHA-256 tool;
 `zip` for `make chromium-test` (the recipe's own suite, in `make check`); and on
@@ -354,8 +354,11 @@ four binaries at a time, on any machine, compiled first the same way. Four, not 
 one per core, keeps every machine at the per-core load of CI's four-vCPU runners,
 where the suite's timing bounds are measured.
 
-**In CI each half runs on several runners at once.** A `test plan` job deals each
-half into shards by measured weight (the race half by each package's CPU, since
+**In CI each half runs on several runners at once.** A `test plan` job sizes
+each half, and the dashboard's unit suite, from the measurement: every suite
+gets the shards it needs to end near the longest unit the measurement names,
+which no shard can end before (`go run ./internal/solo/partition size`). It
+deals each half into its shards by measured weight (the race half by each package's CPU, since
 its runners are CPU-bound, and the solo half by wall time): every package whole
 in one shard or, when heavier or longer than a shard, dealt by top-level test
 across several, every test in exactly one piece. Each `test (race) I/N` leg runs
