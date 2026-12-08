@@ -697,7 +697,9 @@ func (p *payloadScrub) Write(b []byte) (int, error) {
 	}
 	at := p.read
 	p.read += int64(n)
-	p.hold(b)
+	if err := p.hold(b); err != nil {
+		return 0, err
+	}
 	if !p.class.candidate() {
 		p.classing = false
 		// A RUN THAT REACHED ITS MEBIBYTE BEFORE ITS BREAK IN THIS PIECE is
@@ -744,14 +746,22 @@ func breakIn(before mediaRun, b []byte) int64 {
 }
 
 // hold appends b to the text held, growing the room by doubling up to
-// [payloadHeldBytes], so the room it hands back stays within that figure.
-func (p *payloadScrub) hold(b []byte) {
+// [payloadHeldBytes], so the room it hands back stays within that figure. A
+// piece that would carry the hold past it is refused, never held: the figure
+// is what the node's memory pools count ([scrubHeldBytes]), and a caller that
+// hands a piece past [textWholeBytes] has broken it.
+func (p *payloadScrub) hold(b []byte) error {
+	if len(p.held) > payloadHeldBytes || len(b) > payloadHeldBytes-len(p.held) {
+		return fmt.Errorf("sandbox: a string's scrub was handed %d bytes beside the %d it holds, past "+
+			"the %d a payload's class may hold", len(b), len(p.held), payloadHeldBytes)
+	}
 	if need := len(p.held) + len(b); need > cap(p.held) {
 		grown := make([]byte, len(p.held), max(need, min(2*cap(p.held), payloadHeldBytes)))
 		copy(grown, p.held)
 		p.held = grown
 	}
 	p.held = append(p.held, b...)
+	return nil
 }
 
 // release hands back what is held, and the room to the rewrite.

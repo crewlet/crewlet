@@ -975,6 +975,42 @@ func TestEveryRunThePayloadClassTakesIsWellFormed(t *testing.T) {
 
 var _ = holdsScrubTerm("payloads", "TestAPayloadsHoldIsWithinItsFigure")
 
+// A PIECE THAT WOULD CARRY THE HOLD PAST ITS FIGURE IS REFUSED, never held:
+// the figure is what the node's memory pools count, so a caller handing a
+// piece past [textWholeBytes] fails the scrub rather than outgrowing it.
+func TestAPieceThatWouldCarryTheHoldPastItsFigureIsRefused(t *testing.T) {
+	t.Parallel()
+	var out rewriteOut
+	var str jsonStringWriter
+	var span payloadSpan
+	if err := str.begin(&out, 0); err != nil {
+		t.Fatal(err)
+	}
+	str.finding(&span)
+	var held []byte
+	p := newScrubber(nil).finding(&mediaPlan{}).payloadText(&str, &span, &held)
+	run := []byte(mediaPayload(56, 2*mediaMinBytes))
+	start := mediaMinBytes - 4
+	if _, err := p.Write(run[:start]); err != nil {
+		t.Fatal(err)
+	}
+	if !p.classing || len(p.held) != start {
+		t.Fatalf("the premise: %d bytes of a run short of its mebibyte are held and still classed", start)
+	}
+	past := run[start : start+payloadHeldBytes-start+1]
+	if n, err := p.Write(past); err == nil || n != 0 {
+		t.Fatalf("a piece of %d bytes beside %d held was taken (%d, %v), past the hold's %d", len(past),
+			start, n, err, payloadHeldBytes)
+	}
+	if len(p.held) != start || cap(p.held) > payloadHeldBytes {
+		t.Errorf("the refused piece left %d bytes held in %d of room, want %d within %d", len(p.held),
+			cap(p.held), start, payloadHeldBytes)
+	}
+	if _, err := p.Write(run[start : start+payloadHeldBytes-start]); err != nil {
+		t.Errorf("a piece that fills the hold to its figure exactly was refused: %v", err)
+	}
+}
+
 // A PAYLOAD'S HOLD IS WITHIN ITS FIGURE: a string read for a payload is held
 // in room the rewrite reuses, grown only as far as its text needs and never
 // past [payloadHeldBytes], however its pieces fall. The "payloads" term counts
