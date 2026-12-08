@@ -207,9 +207,8 @@ func TestABoxTheKernelEndedForItsMemorySaysItReachedItsCeiling(t *testing.T) {
 // The seat's next box on that node starts at the default with no attempt at
 // the learned size, though the cluster would now grant it, while another node
 // asks for it. Where the default is not granted either, the run's words name
-// both, and a box that asked for the default is not asked for again; where a
-// quota had room for neither, the size was not what it refused, so the seat's
-// next box asks for its learned size again.
+// both, a box at the default is not asked for again, and a quota that had
+// room for neither leaves the seat's next box at its learned size.
 //
 // Mutation: hold the run on the learned size, ask again for a box already at
 // the default, keep the ungranted pod, note no refusal, or note a quota's
