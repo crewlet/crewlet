@@ -1253,8 +1253,8 @@ names in `with:`, which Dependabot never bumps, each for the reason at its line
 
 The configuration is [`.github/dependabot.yml`](.github/dependabot.yml): one
 entry per surface on a weekly schedule, with the commit prefix its bumps carry,
-plus three grouping rules on the dashboard's npm entry. CI runs on each pull
-request and decides whether it lands. Twelve things to know:
+plus three grouping rules on the dashboard's npm entry and one on Go's. CI runs
+on each pull request and decides whether it lands. Thirteen things to know:
 
 - **The React family is grouped.** `react`, `react-dom`, `@types/react` and
   `@types/react-dom` arrive in one pull request, because **react-dom checks at
@@ -1286,6 +1286,10 @@ request and decides whether it lands. Twelve things to know:
   is the scope's convention, so a package `ui` comes to pin is grouped with no
   edit. It also takes `@crewlethq/artifact-kit`, which nothing pins, so a
   design-system release arrives as one pull request.
+- **The Kubernetes client's modules are grouped.** `k8s.io/api`,
+  `k8s.io/apimachinery`, `k8s.io/client-go`, `k8s.io/metrics` and
+  `k8s.io/streaming` are tagged together, each release requiring the others at
+  its own version, so a bump of one alone does not build.
 - **Nothing else is grouped; that is the rule.** The only other *required* edges
   a bump could split are `@testing-library/react`'s (react and react-dom at
   `^18.0.0 || ^19.0.0`, which ride a minor, and `@testing-library/dom`, a
