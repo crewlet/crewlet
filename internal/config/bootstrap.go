@@ -563,7 +563,7 @@ func (b *Bootstrap) validateTopology() error {
 	// WITHOUT data needs it as much: the company document is authenticated by its
 	// seal, a seats node mints per-run tokens, and estate requests are signed
 	// under it (internal/signedask).
-	if len(b.Secrets.Keys) == 0 {
+	if len(b.Secrets.Keys) == 0 && b.Secrets.Vault == nil {
 		p.add(field("secrets.keys"), ErrMissing,
 			"required on every node, and every node in a fleet needs the same "+
 				"keys. Generate one with `crewlet secrets keygen` and point "+
@@ -2092,7 +2092,11 @@ type Secrets struct {
 
 	// Keys is the keyring. Several entries support online rotation: the active
 	// key seals, every key decrypts.
-	Keys []SecretKey `yaml:"keys,omitempty" json:"keys,omitempty" desc:"The keyring; several entries support online rotation. Required on every node; an embedded fleet's broker credentials are derived from it beside everything else it signs."`
+	Keys []SecretKey `yaml:"keys,omitempty" json:"keys,omitempty" desc:"The keyring; several entries support online rotation. Required on every node, here or wrapped in Vault (vault); an embedded fleet's broker credentials are derived from it beside everything else it signs."`
+
+	// Vault keeps Keys wrapped in Vault instead ([SecretsVault]); the two are
+	// one keyring's two sources, so a node names one.
+	Vault *SecretsVault `yaml:"vault,omitempty" json:"vault,omitempty" desc:"Keeps the keyring as Vault transit ciphertext instead of keys: unwrapped into memory at start, so no file on the host holds key material. Set this or keys, not both."`
 }
 
 // SecretKey is one key in the keyring.
@@ -2111,6 +2115,18 @@ type SecretKey struct {
 
 func (s *Secrets) validate(path Path) error {
 	var p problems
+	if s.Vault != nil {
+		if len(s.Keys) > 0 {
+			p.add(at(path, "vault"), ErrConflict,
+				"keys and vault are two sources of one keyring: keep keys, or keep vault and remove keys")
+		}
+		if s.ActiveKeyID == "" {
+			p.add(at(path, "active_key_id"), ErrMissing,
+				"required with vault: one of the wrapped entries has to seal new writes")
+		}
+		p.wrap(s.Vault.validate(at(path, "vault")))
+		return p.err()
+	}
 	ids := make(map[string]struct{}, len(s.Keys))
 	for i, k := range s.Keys {
 		kp := idx(at(path, "keys"), i)
@@ -2196,6 +2212,11 @@ func (s *Secrets) Cipher() (secrets.Cipher, error) {
 // derives a key from it ([secrets.Keyring.Derive]): one decoding, so the two
 // never disagree about which key is active.
 func (s *Secrets) Keyring() (secrets.Keyring, error) {
+	if s.Vault != nil {
+		// Fails closed where a command reached for the keyring first.
+		return secrets.Keyring{}, fault(field("secrets.vault"), ErrMissing,
+			"the keyring is wrapped in Vault and was not unwrapped before use")
+	}
 	if !s.Enabled() {
 		return secrets.Keyring{}, fault(field("secrets.keys"), ErrMissing,
 			"this node has no keyring. Generate a key with `crewlet secrets "+

@@ -123,6 +123,30 @@ secrets:
 
 A key's `id` is letters, digits, `.`, `_` and `-`, at most 255 of them (a sealed stream names its key in a one-byte length); `crewlet validate` refuses a longer one.
 
+### Keeping the keyring in Vault
+
+`secrets.vault` replaces `secrets.keys` when the keyring should never rest in the clear on the node's host: each entry is stored only as HashiCorp Vault transit ciphertext, wrapped under a Vault transit key, and only the engine's memory holds the keys.
+
+```yaml
+# crewlet.yaml (Tier A): set vault or keys, not both
+secrets:
+  active_key_id: key-1
+  vault:
+    address: https://vault.example.com:8200
+    ca_file: /etc/crewlet/vault/ca.crt        # optional; else the system's roots
+    auth_mount: kubernetes                    # JWT or Kubernetes auth, without auth/
+    role: crewlet-engine
+    token_file: /var/run/secrets/vault/token  # a service account token, audience vault
+    transit_key: crewlet                      # transit_mount defaults to transit
+    wrapped_dir: /etc/crewlet/keyring         # one file per key id: vault:v1:...
+```
+
+- **At start, once.** The engine reads every file in `wrapped_dir` (its name the key id, its content the ciphertext; a mounted Kubernetes Secret has this shape), logs in at `auth/<auth_mount>/login` with `role` and the token in `token_file`, and decrypts each entry at `<transit_mount>/decrypt/<transit_key>`. It keeps the keyring in memory, drops the Vault token and never calls Vault again. A command that opens the store with the engine stopped (`crewlet config`, `crewlet secrets`, `crewlet restore`) does the same; `crewlet validate` reaches nothing.
+- **An entry is a 256-bit data key**, as `transit/datakey/wrapped/<key>` with `bits=256` returns it: whoever creates the keyring never sees a key. `active_key_id` must name one of the entries.
+- **Fails closed.** A keyring that does not open is a node that does not start, as one without a keyring is refused: no token, a refused login, an entry Vault cannot decrypt or one that is not 32 bytes ends the start with an error naming the role, mount and entry, never a token, ciphertext or key. A supervisor's restart backoff retries.
+- **https only**, or plain http on loopback: Vault's answers carry the keys. A redirect is refused rather than followed, since it would carry the token elsewhere.
+- **The role needs `update` on `<transit_mount>/decrypt/<transit_key>` and nothing else.** Rotation works as it does for `keys` ([Rotating the keyring](#rotating-the-keyring-with-nothing-in-flight-lost)): add a wrapped entry, restart, flip `active_key_id`, restart, re-seal. Rotating the transit key itself is Vault's (`transit/rewrap`), and changes no key of the keyring.
+
 ### The engine's own keys share the bucket, and never the namespace
 
 The bucket also holds key material the **engine** keeps for itself, since every node must derive under the same key. It is **not your secret**:
@@ -409,7 +433,7 @@ Most `${VAR}` resolution funnels through one function, so the store covers it. A
 | A `providers.llm` entry's conventional credentials — its harness's token variable (`CLAUDE_CODE_OAUTH_TOKEN`), under `auth.mode: api-key` its key variable (`ANTHROPIC_API_KEY` for Claude Code, `CODEX_API_KEY` for Codex; never a shared one such as Qwen Code's `OPENAI_API_KEY`), its bundle's `CREWLET_LLM_CLI_<KEY>_CREDENTIALS` — and the embeddings key fallback (`OPENAI_API_KEY`) | **Store, then env** | Otherwise `crewlet secrets set ANTHROPIC_API_KEY` would work through a config reference but not the fallback, and the token `crewlet llm login -capture-token` writes into this store would sign nothing in |
 | Everything a provisioning command reads out of the company document (`integrations.*.url`, `.workspace`, `.token`, `.signing_secret`), and everything `crewlet llm` reads | **Store, then env** | The engine's own chain. Env alone reads empty for every rotated value, and for the GitLab signing secret empty means *mint*, replacing a working webhook secret. Each command takes `-config` for this. Beside a running engine it lists the node's names through the API, then reveals the variables it reads that the node holds, at most 64 to a request. With the engine stopped it reads them from the fleet's store itself, through the node's own broker or the external one, and no node logs those reads |
 | Sandbox launch credential check | **Store, then env** | A seat whose token lives only in the store must not read as unresolved |
-| Tier A bootstrap (`secrets.keys[].material`, an external broker's `stream.token`) | **Env/file only** | Root of trust: this is what reaches and decrypts the store |
+| Tier A bootstrap (`secrets.keys[].material`, an external broker's `stream.token`) | **Env/file only**, or the keyring from Vault ([Keeping the keyring in Vault](#keeping-the-keyring-in-vault)) | Root of trust: this is what reaches and decrypts the store |
 | Operator provisioning credentials (`GITLAB_ADMIN_TOKEN`, `MATTERMOST_ADMIN_TOKEN`) | **Env only** | Human operator credentials, never persisted by Crewlet **and never read back from the store**: a GitLab admin PAT carries `api` scope over the whole group, and every node holding the keyring reads the store. Reading one from it would imply it may be kept there |
 | OTLP endpoint / protocol / headers, `CREWLET_SANDBOX_OTEL_RECEIVER_URL` | **Env only** | Deployment-environment settings that belong to the host, not the company; several are read before the store loads |
 | `CREWLET_TOOL_SKILLS_SPACE` | **Env only** | Not a secret: a flag default for the import/resync commands |

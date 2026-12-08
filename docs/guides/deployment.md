@@ -34,7 +34,9 @@ differently refuses every peer's records, and a browser signed in against one
 is signed out on the next request that reaches another. See
 [Secret store](../concepts/secret-store.md) for what else it does and for the
 zero-downtime rotation runbook: adding a key and flipping `active_key_id`
-logs nobody out, and **dropping a key early is what ends live sessions**.
+logs nobody out, and **dropping a key early is what ends live sessions**. To
+keep no key material on the host, hold the keyring as Vault transit ciphertext
+instead ([Keeping the keyring in Vault](../concepts/secret-store.md#keeping-the-keyring-in-vault)).
 
 ```yaml
 # crewlet.yaml (Tier A)
