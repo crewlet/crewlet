@@ -337,13 +337,15 @@ type scrubTerm struct {
 // scrubTerms are the parts [scrubHeldBytes] adds up: two text scrubs, each a
 // redaction's stream, its stage's chunk, a [valueStream] (fewer bytes than the
 // longest value held, and beside them a copy of those joined to twice it read
-// of the next piece) and a string's encoder
-// (a rune's bytes and the most of a text the cut reads); two JSON rewrites; the
-// archive's readers and writers; the spool's ([spoolHeldBytes]); and the plan,
-// a sixteenth of the plaintext ([tarPlan]), beside its blocks.
+// of the next piece) and a string's encoder (a rune's bytes and the most of a
+// text the cut reads); a string value held while the JSON way reads it for a
+// payload ([payloadHeldBytes]); two JSON rewrites; the archive's readers and
+// writers; the spool's ([spoolHeldBytes]); and the plan, a sixteenth of the
+// plaintext ([tarPlan]), beside its blocks.
 var scrubTerms = []scrubTerm{
 	{"streams", func(int64, int) int64 { return 2 * streamHeldBytes }},
 	{"pieces", func(int64, int) int64 { return 2 * pieceHeldBytes }},
+	{"payloads", func(int64, int) int64 { return int64(payloadHeldBytes) }},
 	{"values", func(_ int64, longest int) int64 { return 2 * 4 * int64(longest) }},
 	{"encoders", func(int64, int) int64 { return 2 * (utf8.UTFMax + providerToolNameMax + 1) }},
 	{"rewrites", func(int64, int) int64 { return 2 * rewriteHeldBytes }},
@@ -374,7 +376,8 @@ type scrubber struct {
 	// ([scrubber.tallying]).
 	tally bool
 	// media is the first reading's plan of the payloads it keeps apart,
-	// which each string value's rewrite tells ([mediaRun]); nil finds none.
+	// which each string value's rewrite tells ([payloadScrub]); nil finds
+	// none.
 	media *mediaPlan
 }
 
@@ -465,6 +468,27 @@ type valueStream struct {
 	joined []byte
 	// err is the first error of w, which ends the stream.
 	err error
+	// in is where in the text the next byte it writes of comes from, and
+	// split, where set, where its writes part ([valueSplit]).
+	in    int64
+	split *valueSplit
+}
+
+// valueSplit parts what a [valueStream] writes: what it decides of the text
+// before at goes to its writer, and from at on to after, a value taken out
+// going where it begins ([payloadScrub]'s break).
+type valueSplit struct {
+	at    int64
+	after io.Writer
+}
+
+// to is where the stream writes what it decides of the text from where it
+// stands.
+func (v *valueStream) to() io.Writer {
+	if v.split != nil && v.in >= v.split.at {
+		return v.split.after
+	}
+	return v.w
 }
 
 // valueTable is the values a [scrubber] takes out, as a [valueStream] reads
@@ -559,21 +583,31 @@ func (v *valueStream) step(text []byte, stop int, ended bool) (int, error) {
 		if err := v.literal(text[last:at]); err != nil {
 			return at, err
 		}
-		if _, err := io.WriteString(v.w, scrubMarker); err != nil {
+		if _, err := io.WriteString(v.to(), scrubMarker); err != nil {
 			return at, err
 		}
 		at += matched
+		v.in += int64(matched)
 		last = at
 	}
 	return at, v.literal(text[last:at])
 }
 
-// literal writes text as it is, and nothing where it is empty.
+// literal writes text as it is, and nothing where it is empty, parted where
+// the stream's split falls inside it.
 func (v *valueStream) literal(text []byte) error {
+	if sp := v.split; sp != nil && v.in < sp.at && sp.at < v.in+int64(len(text)) {
+		k := sp.at - v.in
+		if err := v.literal(text[:k]); err != nil {
+			return err
+		}
+		text = text[k:]
+	}
 	if len(text) == 0 {
 		return nil
 	}
-	_, err := v.w.Write(text)
+	_, err := v.to().Write(text)
+	v.in += int64(len(text))
 	return err
 }
 

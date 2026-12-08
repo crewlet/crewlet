@@ -164,6 +164,14 @@
 // Whether a text is refused never turns on how it is cut, and an ordinary text
 // decides no window early.
 //
+// # A text whose pieces say what they stand for
+//
+// [NewPieceStream] is a Stream whose writer is told, of each piece of the
+// redaction, the written bytes it copies or the stretch a marker replaced, so
+// a reader can keep part of a text from the rules it reads past. A plain
+// stream builds none of it. ADR-0073's amendment "a payload-like run is kept
+// from the shape rules" has why and how.
+//
 // # A key's block beside a password
 //
 // The keys' blocks are read beside what the rules claim in the text as written
@@ -3323,6 +3331,14 @@ const MaxKeyBlockBytes = 64 << 10
 // key blocks read that far either side of every armour, so a reader holding the
 // key blocks' reach holds every rule's, and every format is far inside it.
 const MaxReach = MaxKeyBlockBytes
+
+// MaxCredentialBytes is the longest real credential of any rule's shape: 16
+// KiB, past the 8 KiB HTTP header a bearer token travels in and an OpenSSH
+// certificate at the largest key OpenSSH takes. A stream started afresh on
+// text already written (the executor's payload break) first reads MaxReach and
+// this much of it, so a credential whose head that text holds is read whole.
+// TestABreaksPrimeHoldsEveryCredentialThatCrossesIt holds every rule to it.
+const MaxCredentialBytes = 16 << 10
 
 // minKeyLine is the shortest base64 run read as a FULL line of a key's body.
 // A key's body is wrapped at 64 characters (PEM as OpenSSL and Go write it,
