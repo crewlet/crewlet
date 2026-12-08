@@ -1512,7 +1512,7 @@ func main() {
 		os.Exit(0)
 	}
 	sizing := fs.Arg(0) == "size"
-	if fs.NArg() != 1 || !(sizing || slices.Contains(halfNames, fs.Arg(0))) || *slots < 1 ||
+	if fs.NArg() != 1 || (!sizing && !slices.Contains(halfNames, fs.Arg(0))) || *slots < 1 ||
 		(sizing && (*shardFlag != "" || *asUnits)) {
 		fs.Usage()
 		os.Exit(2)
