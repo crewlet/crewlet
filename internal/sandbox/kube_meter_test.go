@@ -9,35 +9,35 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// meterStart is the stand-in API server's clock as each meter test begins.
+// meterStart is the stand-in cluster's clock as each meter test begins.
 var meterStart = time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 
-// newMeter is a fixture whose API server's clock is meterStart.
+// newMeter is a fixture whose cluster's clock is meterStart.
 func newMeter(t *testing.T) *kubeFixture {
 	t.Helper()
 	f := newKube(t)
-	f.api.SetNow(meterStart)
+	f.cluster.SetNow(meterStart)
 	return f
 }
 
-// boxPod makes a box pod named name, as any node's engine makes one, and
-// starts it now.
+// boxPod makes a box pod named name, as the engine of the node named owner
+// ("<fleet>/<node>") makes one, and starts it now.
 func (f *kubeFixture) boxPod(t *testing.T, name, owner string) {
 	t.Helper()
-	_, err := f.api.Client(t).CreatePod(t.Context(), kubeNamespace, &kubeapi.Pod{Metadata: kubeapi.ObjectMeta{
-		Name: name, Labels: map[string]string{"app.kubernetes.io/managed-by": "crewlet",
+	f.cluster.Add(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: name, Namespace: kubeNamespace, Labels: map[string]string{"app.kubernetes.io/managed-by": "crewlet",
 			"app.kubernetes.io/component": "box", "crewlet.ai/box-owner": owner, "crewlet.ai/box-for": "run"},
+		Annotations: map[string]string{"crewlet.ai/box-owner": owner},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.api.Ready(name, "10.0.0.9")
+	f.cluster.Ready(name)
 }
 
 // totals is every box's figures the fixture's store holds.
@@ -52,7 +52,7 @@ func (f *kubeFixture) totals(t *testing.T) coord.BoxMeterFigures {
 
 func meter(t *testing.T, boxes *sandbox.KubeBoxes) {
 	t.Helper()
-	if err := boxes.Meter(t.Context()); err != nil {
+	if err := boxes.Meter(t.Context(), nil); err != nil {
 		t.Fatalf("Meter: %v", err)
 	}
 }
@@ -67,15 +67,15 @@ func TestBoxTimeIsReadOffThePodsRecordOnce(t *testing.T) {
 	t.Parallel()
 	f := newMeter(t)
 	f.boxPod(t, "box-00000000000a", "node-a")
-	f.api.Advance(time.Minute)
+	f.cluster.Advance(time.Minute)
 	meter(t, f.boxes)
 	meter(t, f.boxes)
 	if got := f.totals(t).BoxMS; got != 60_000 {
 		t.Fatalf("after a minute, twice metered, box time = %d ms; want 60000", got)
 	}
-	f.api.Advance(40 * time.Second)
-	f.api.End("box-00000000000a", kubeapi.PodSucceeded)
-	f.api.Advance(30 * time.Minute)
+	f.cluster.Advance(40 * time.Second)
+	f.cluster.End("box-00000000000a", corev1.PodSucceeded, "Completed")
+	f.cluster.Advance(30 * time.Minute)
 	meter(t, f.boxes)
 	if got := f.totals(t).BoxMS; got != 100_000 {
 		t.Fatalf("an ended box read half an hour late counts %d ms; want its 100000", got)
@@ -88,9 +88,9 @@ func TestABoxThatRanWhileNoMeterDidIsCountedInFull(t *testing.T) {
 	t.Parallel()
 	f := newMeter(t)
 	f.boxPod(t, "box-00000000000b", "node-a")
-	f.api.Advance(40 * time.Minute)
-	f.api.End("box-00000000000b", kubeapi.PodFailed)
-	f.api.Advance(10 * time.Minute)
+	f.cluster.Advance(40 * time.Minute)
+	f.cluster.End("box-00000000000b", corev1.PodFailed, "Error")
+	f.cluster.Advance(10 * time.Minute)
 	meter(t, f.engine(t))
 	if got := f.totals(t).BoxMS; got != 40*60_000 {
 		t.Fatalf("box time = %d ms; want the 40 minutes its record states", got)
@@ -106,17 +106,17 @@ func TestCPUAndMemoryAreChargedAboveTheDefaultOncePerSample(t *testing.T) {
 	t.Parallel()
 	f := newMeter(t)
 	f.boxPod(t, "box-00000000000c", "node-a")
-	f.api.Advance(time.Minute)
+	f.cluster.Advance(time.Minute)
 	// The default size is 500m and 1024Mi, the ceiling 2000m and 4096Mi.
-	f.api.SetMetrics("box-00000000000c", "1500m", "2048Mi", 15*time.Second)
+	f.cluster.SetMetrics("box-00000000000c", "1500m", "2048Mi", 15*time.Second)
 	meter(t, f.boxes)
 	meter(t, f.boxes)
 	want := coord.BoxMeterFigures{BoxMS: 60_000, CPUMilliMS: 1000 * 15_000, MemoryMiBMS: 1024 * 15_000}
 	if got := f.totals(t); got != want {
 		t.Fatalf("after one sample metered twice = %+v; want %+v", got, want)
 	}
-	f.api.Advance(15 * time.Second)
-	f.api.SetMetrics("box-00000000000c", "5", "300Mi", 15*time.Second)
+	f.cluster.Advance(15 * time.Second)
+	f.cluster.SetMetrics("box-00000000000c", "5", "300Mi", 15*time.Second)
 	meter(t, f.boxes)
 	want.BoxMS, want.CPUMilliMS = 75_000, want.CPUMilliMS+1500*15_000
 	if got := f.totals(t); got != want {
@@ -134,22 +134,22 @@ func TestAMissedReadingIsNotCharged(t *testing.T) {
 	t.Parallel()
 	f := newMeter(t)
 	f.boxPod(t, "box-00000000000d", "node-a")
-	f.api.Advance(30 * time.Second)
-	f.api.SetMetrics("box-00000000000d", "1500m", "1024Mi", 15*time.Second)
+	f.cluster.Advance(30 * time.Second)
+	f.cluster.SetMetrics("box-00000000000d", "1500m", "1024Mi", 15*time.Second)
 	meter(t, f.boxes)
 	charged := f.totals(t).CPUMilliMS
 	if charged != 1000*15_000 {
 		t.Fatalf("the first sample charged %d; want 15000000", charged)
 	}
-	f.api.RefuseMetrics(http.StatusNotFound)
-	f.api.Advance(5 * time.Minute)
+	f.cluster.RefuseMetrics(http.StatusNotFound)
+	f.cluster.Advance(5 * time.Minute)
 	meter(t, f.boxes)
 	got := f.totals(t)
 	if got.CPUMilliMS != charged || got.BoxMS != 330_000 {
 		t.Fatalf("with no metrics served = %+v; want CPU still at %d and box time at 330000", got, charged)
 	}
-	f.api.RefuseMetrics(0)
-	f.api.SetMetrics("box-00000000000d", "1500m", "1024Mi", 15*time.Second)
+	f.cluster.RefuseMetrics(0)
+	f.cluster.SetMetrics("box-00000000000d", "1500m", "1024Mi", 15*time.Second)
 	meter(t, f.boxes)
 	if got := f.totals(t).CPUMilliMS; got != 2*charged {
 		t.Fatalf("a sample after a five-minute gap charged %d in all; want %d (its own window only)", got, 2*charged)
@@ -167,8 +167,8 @@ func TestEveryBoxIsCountedOnceAcrossARestartAndANodeChange(t *testing.T) {
 	f := newMeter(t)
 	f.boxPod(t, "box-0000000000e1", "node-a")
 	f.boxPod(t, "box-0000000000e2", "node-b")
-	f.api.Advance(30 * time.Second)
-	f.api.SetMetrics("box-0000000000e1", "1500m", "1024Mi", 15*time.Second)
+	f.cluster.Advance(30 * time.Second)
+	f.cluster.SetMetrics("box-0000000000e1", "1500m", "1024Mi", 15*time.Second)
 	meter(t, f.engineOf(t, "f1eet/node-a", f.uses))
 	first := f.totals(t)
 
@@ -177,8 +177,8 @@ func TestEveryBoxIsCountedOnceAcrossARestartAndANodeChange(t *testing.T) {
 	if got := f.totals(t); got != first {
 		t.Fatalf("a restarted node's pass at the same instant = %+v; want %+v", got, first)
 	}
-	f.api.Advance(15 * time.Second)
-	f.api.SetMetrics("box-0000000000e1", "1500m", "1024Mi", 15*time.Second)
+	f.cluster.Advance(15 * time.Second)
+	f.cluster.SetMetrics("box-0000000000e1", "1500m", "1024Mi", 15*time.Second)
 	moved := f.engineOf(t, "f1eet/node-b", f.uses)
 	meter(t, moved)
 	meter(t, restarted) // the old holder's last pass, as the duty moves
@@ -198,18 +198,18 @@ func TestAnEndedBoxIsCountedBeforeItsPodGoes(t *testing.T) {
 	t.Parallel()
 	f := newMeter(t)
 	f.boxPod(t, "box-0000000000f1", "node-a")
-	f.api.Advance(20 * time.Second)
+	f.cluster.Advance(20 * time.Second)
 	if err := f.boxes.Kill(t.Context(), "box-0000000000f1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, held := f.api.Pod("box-0000000000f1"); held {
+	if _, held := f.cluster.Pod("box-0000000000f1"); held {
 		t.Fatal("the killed box's pod is still held")
 	}
 	if got := f.totals(t).BoxMS; got != 20_000 {
 		t.Fatalf("a killed box counts %d ms; want 20000", got)
 	}
 	meter(t, f.boxes)
-	f.api.Advance(coord.BoxMeterRetention)
+	f.cluster.Advance(coord.BoxMeterRetention)
 	meter(t, f.boxes)
 	if got := f.totals(t).BoxMS; got != 20_000 {
 		t.Fatalf("once folded the gone box counts %d ms; want 20000", got)
@@ -221,19 +221,19 @@ func TestAnEndedBoxIsCountedBeforeItsPodGoes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	f.api.Advance(time.Minute)
-	f.api.End(box.ID(), kubeapi.PodSucceeded)
+	f.cluster.Advance(time.Minute)
+	f.cluster.End(box.ID(), corev1.PodSucceeded, "Completed")
 	if _, err := own.Attach(t.Context(), box.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
 		t.Fatalf("Attach of an ended pod = %v; want gone", err)
 	}
-	if _, held := f.api.Pod(box.ID()); !held {
+	if _, held := f.cluster.Pod(box.ID()); !held {
 		t.Fatal("an ended pod whose end could not be counted was deleted")
 	}
 	refusing.ok = true
 	if _, err := own.Attach(t.Context(), box.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
 		t.Fatalf("Attach of an ended pod = %v; want gone", err)
 	}
-	if _, held := f.api.Pod(box.ID()); held {
+	if _, held := f.cluster.Pod(box.ID()); held {
 		t.Fatal("an ended pod counted in full was kept")
 	}
 	if got := f.totals(t).BoxMS; got != 20_000+60_000 {
@@ -276,7 +276,7 @@ func (f *kubeFixture) stalledPass(t *testing.T) (finish func()) {
 	g := &gatedMeters{Fleet: f.uses, entered: make(chan struct{}), release: make(chan struct{})}
 	stale := f.engineOf(t, "f1eet/node-b", g)
 	done := make(chan error, 1)
-	go func() { done <- stale.Meter(context.Background()) }()
+	go func() { done <- stale.Meter(context.Background(), nil) }()
 	<-g.entered
 	return func() {
 		t.Helper()
@@ -287,8 +287,8 @@ func (f *kubeFixture) stalledPass(t *testing.T) (finish func()) {
 	}
 }
 
-// namesInShard is n box pod names whose UIDs, as the stand-in API server
-// gives them, file in shard.
+// namesInShard is n box pod names whose UIDs, as the stand-in cluster gives
+// them, file in shard.
 func namesInShard(shard, n int) []string {
 	var out []string
 	for i := 0; len(out) < n; i++ {
@@ -308,14 +308,14 @@ func TestAStalePassFilesNoFoldedBox(t *testing.T) {
 	t.Parallel()
 	f := newMeter(t)
 	f.boxPod(t, "box-0000000000a1", "node-a")
-	f.api.Advance(10 * time.Minute)
+	f.cluster.Advance(10 * time.Minute)
 	meter(t, f.boxes)
 	finish := f.stalledPass(t)
 
-	f.api.Delete("box-0000000000a1")
-	f.api.Advance(15 * time.Second)
+	f.cluster.Delete("box-0000000000a1")
+	f.cluster.Advance(15 * time.Second)
 	meter(t, f.boxes)
-	f.api.Advance(coord.BoxMeterRetention)
+	f.cluster.Advance(coord.BoxMeterRetention)
 	meter(t, f.boxes)
 	folded := f.totals(t).BoxMS
 	finish()
@@ -337,7 +337,7 @@ func TestAFullShardFoldsNoBoxEarly(t *testing.T) {
 	for _, n := range names[:coord.MaxBoxMeterBoxes] {
 		f.boxPod(t, n, "node-a")
 	}
-	f.api.Advance(10 * time.Minute)
+	f.cluster.Advance(10 * time.Minute)
 	meter(t, f.boxes)
 	finish := f.stalledPass(t)
 
@@ -347,9 +347,9 @@ func TestAFullShardFoldsNoBoxEarly(t *testing.T) {
 		}
 	}
 	f.boxPod(t, names[coord.MaxBoxMeterBoxes], "node-a")
-	f.api.Advance(15 * time.Second)
+	f.cluster.Advance(15 * time.Second)
 	meter(t, f.boxes)
-	f.api.Advance(15 * time.Second)
+	f.cluster.Advance(15 * time.Second)
 	meter(t, f.boxes)
 	settled := f.totals(t).BoxMS
 	finish()
@@ -363,7 +363,7 @@ func TestAFullShardFoldsNoBoxEarly(t *testing.T) {
 	if settled != want {
 		t.Fatalf("box time = %d ms; want %d, the new box uncounted", settled, want)
 	}
-	f.api.Advance(coord.BoxMeterRetention)
+	f.cluster.Advance(coord.BoxMeterRetention)
 	meter(t, f.boxes)
 	if got := f.totals(t).BoxMS; got != want+running*coord.BoxMeterRetention.Milliseconds()+330_000 {
 		t.Fatalf("once the killed boxes folded, box time = %d ms; want the new box's 330000 ms counted", got)
@@ -379,19 +379,19 @@ func TestTheMeterRemovesAnEndedPodItsNodeLeft(t *testing.T) {
 	t.Parallel()
 	f := newMeter(t)
 	f.boxPod(t, "box-0000000000b1", "node-gone")
-	f.api.Advance(time.Minute)
-	f.api.End("box-0000000000b1", kubeapi.PodSucceeded)
-	f.api.Advance(sandbox.KubeEndedGrace - time.Second)
+	f.cluster.Advance(time.Minute)
+	f.cluster.End("box-0000000000b1", corev1.PodSucceeded, "Completed")
+	f.cluster.Advance(sandbox.KubeEndedGrace - time.Second)
 	meter(t, f.boxes)
-	if _, held := f.api.Pod("box-0000000000b1"); !held {
+	if _, held := f.cluster.Pod("box-0000000000b1"); !held {
 		t.Fatal("an ended pod was removed within its grace")
 	}
-	f.api.Advance(2 * time.Second)
+	f.cluster.Advance(2 * time.Second)
 	meter(t, f.boxes)
-	if _, held := f.api.Pod("box-0000000000b1"); held {
+	if _, held := f.cluster.Pod("box-0000000000b1"); held {
 		t.Fatal("an ended pod past its grace, counted, is still held")
 	}
-	if uid, _ := f.api.DeletedBy("box-0000000000b1"); uid != "uid-box-0000000000b1" {
+	if uid, _ := f.cluster.DeletedBy("box-0000000000b1"); uid != "uid-box-0000000000b1" {
 		t.Fatalf("the ended pod was deleted with UID precondition %q; want its own", uid)
 	}
 	if got := f.totals(t).BoxMS; got != 60_000 {
@@ -402,15 +402,15 @@ func TestTheMeterRemovesAnEndedPodItsNodeLeft(t *testing.T) {
 	for _, n := range names[:coord.MaxBoxMeterBoxes] {
 		f.boxPod(t, n, "node-a")
 	}
-	f.api.Advance(time.Second)
+	f.cluster.Advance(time.Second)
 	meter(t, f.boxes)
 	unfiled := names[coord.MaxBoxMeterBoxes]
 	f.boxPod(t, unfiled, "node-gone")
-	f.api.Advance(time.Minute)
-	f.api.End(unfiled, kubeapi.PodFailed)
-	f.api.Advance(sandbox.KubeEndedGrace + time.Minute)
+	f.cluster.Advance(time.Minute)
+	f.cluster.End(unfiled, corev1.PodFailed, "Error")
+	f.cluster.Advance(sandbox.KubeEndedGrace + time.Minute)
 	meter(t, f.boxes)
-	if _, held := f.api.Pod(unfiled); !held {
+	if _, held := f.cluster.Pod(unfiled); !held {
 		t.Fatal("an ended pod a full shard could not file was removed uncounted")
 	}
 }
@@ -425,20 +425,20 @@ func TestAnEndedPodsEndIsWhatItsRecordSays(t *testing.T) {
 	f := newMeter(t)
 	f.boxPod(t, "box-0000000000c1", "node-a")
 	f.boxPod(t, "box-0000000000c2", "node-a")
-	f.api.Advance(time.Minute)
+	f.cluster.Advance(time.Minute)
 	meter(t, f.boxes)
-	deletedAt := f.api.Now()
-	f.api.SetPod("box-0000000000c1", func(p *kubeapi.Pod) {
-		p.Metadata.Finalizers = []string{"example.com/hold"}
-		p.Metadata.DeletionTimestamp = &deletedAt
+	deletedAt := metav1.NewTime(f.cluster.Now())
+	f.cluster.SetPod("box-0000000000c1", func(p *corev1.Pod) {
+		p.Finalizers = []string{"example.com/hold"}
+		p.DeletionTimestamp = &deletedAt
 	})
-	f.api.Advance(30 * time.Second)
-	f.api.End("box-0000000000c1", kubeapi.PodSucceeded)
-	f.api.SetPod("box-0000000000c2", func(p *kubeapi.Pod) {
-		p.Status.Phase = kubeapi.PodFailed
-		p.Status.Conditions, p.Status.Containers = nil, nil
+	f.cluster.Advance(30 * time.Second)
+	f.cluster.End("box-0000000000c1", corev1.PodSucceeded, "Completed")
+	f.cluster.SetPod("box-0000000000c2", func(p *corev1.Pod) {
+		p.Status.Phase = corev1.PodFailed
+		p.Status.Conditions, p.Status.ContainerStatuses = nil, nil
 	})
-	f.api.Advance(time.Minute)
+	f.cluster.Advance(time.Minute)
 	meter(t, f.boxes)
 	if got := f.totals(t).BoxMS; got != 2*60_000 {
 		t.Fatalf("box time = %d ms; want each box's 60000: one to its deletion, one as counted", got)

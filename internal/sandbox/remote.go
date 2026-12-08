@@ -237,30 +237,20 @@ func (r *BoxService) Connect(ctx context.Context, sandboxID string) (_ Sandbox, 
 
 // Attach reaches a box by id without resuming it: a paused one is
 // [ErrBoxPaused], since the protocol promises no read of a paused box.
-func (r *BoxService) Attach(ctx context.Context, sandboxID string) (Sandbox, error) {
-	box, _, err := r.attach(ctx, sandboxID)
+func (r *BoxService) Attach(ctx context.Context, sandboxID string) (_ Sandbox, err error) {
+	defer r.boundTo(&err)
+	answer, err := r.read(ctx, sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	if answer.State == boxproto.StatePaused {
+		return nil, boxPaused{errors.New("sandbox: the remote box is paused")}
+	}
+	box, err := r.box(answer, boxproto.StateRunning)
 	if err != nil {
 		return nil, err
 	}
 	return box, nil
-}
-
-// attach is [BoxService.Attach] with what the service says the box has used,
-// nil where it says nothing.
-func (r *BoxService) attach(ctx context.Context, sandboxID string) (_ *remoteBox, _ *boxproto.Usage, err error) {
-	defer r.boundTo(&err)
-	answer, err := r.read(ctx, sandboxID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if answer.State == boxproto.StatePaused {
-		return nil, nil, boxPaused{errors.New("sandbox: the remote box is paused")}
-	}
-	box, err := r.box(answer, boxproto.StateRunning)
-	if err != nil {
-		return nil, nil, err
-	}
-	return box, answer.Usage, nil
 }
 
 // read is the service's answer for a box, without waking or touching it.

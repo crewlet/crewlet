@@ -1,17 +1,13 @@
 // Package boxserve serves the remote box protocol (internal/boxproto,
 // ADR-0188) over a sandbox backend: the routes of one box (its state, pause
 // and resume, its lease, commands, jobs and files) and the refusals they
-// answer. Two servers are built on it, each adding the routes that make and
-// list boxes: the reference service (internal/sandbox/remotetest), which holds
-// many, and the helper inside a kubernetes box ([One], ADR-0192), which holds
-// the one box its pod was made for.
+// answer. The reference service (internal/sandbox/remotetest) is built on it,
+// adding the routes that make and list boxes.
 //
 // # The protocol's home is the box's own
 //
 // Every path a route names is absolute under [boxproto.Home]. A backend that
-// keeps its box's home elsewhere has each path mapped onto it; the helper's
-// backend keeps the home at exactly [boxproto.Home], so a command naming it
-// reaches the same files a route does.
+// keeps its box's home elsewhere has each path mapped onto it.
 //
 // # What a refusal says
 //
@@ -20,15 +16,6 @@
 // [boxproto.CodeUnavailable]; the engine's client repeats only the route, the
 // status and the code (ADR-0188), so nothing a box writes reaches the engine's
 // words.
-//
-// # What a box used
-//
-// The helper alone answers its box's route with what the box has used, read
-// from the cgroup files its container sees, v2's or else v1's ([CgroupUsage],
-// ADR-0194): its highest working set (all it held, where the cgroup does not
-// account for its page cache) and its busiest minute of CPU. The
-// engine sizes the seat's next box from it, so a value the box's own code
-// changes moves only that seat's request, within the cell's bounds.
 package boxserve
 
 import (

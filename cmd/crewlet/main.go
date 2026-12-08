@@ -246,8 +246,6 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return mcprelay.Run(rest, os.Stdin, stdout, stderr)
 	case "speech":
 		return runSpeech(rest, stdout, stderr)
-	case "box-serve":
-		return runBoxServe(rest, stderr)
 	case "speech-worker":
 		// The literal is speech.WorkerCommand, held together as mcp-relay's.
 		return speech.RunWorker(rest, os.Stdin, stdout, stderr)
@@ -322,8 +320,6 @@ Usage:
                               DIR, for dictation.recognizer_dir or an image
   crewlet speech-worker       Not for people: the dictation recognizer the engine
                               runs as a child process
-  crewlet box-serve           Not for people: the helper inside a kubernetes box,
-                              serving the box protocol for its one box
   crewlet gitlab <cmd>        Register a GitLab group's webhook and its signing secret
   crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects

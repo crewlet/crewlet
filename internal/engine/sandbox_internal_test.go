@@ -30,8 +30,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/kubeapi"
-	"github.com/crewlet/crewlet/internal/kubeapi/kubeapitest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
@@ -42,6 +40,7 @@ import (
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/version"
@@ -457,9 +456,9 @@ func TestEveryConfiguredPlacementCanBeBuilt(t *testing.T) {
 			Ceiling: config.BoxSize{CPUMillicores: 1000, MemoryMiB: 2048}, MaxRunSeconds: 3600,
 		},
 	}
-	api := kubeapitest.New(t)
+	cluster := kubetest.New(t)
 	inCluster := kubeAPI
-	kubeAPI = func() (*kubeapi.Client, error) { return api.Client(t), nil }
+	kubeAPI = func() (*sandbox.KubeAPI, error) { return cluster.API(), nil }
 	t.Cleanup(func() { kubeAPI = inCluster })
 	if !spec.Enabled() {
 		t.Fatal("a catalogue with local: configures no box")
