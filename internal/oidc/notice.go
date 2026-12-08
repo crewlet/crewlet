@@ -12,7 +12,7 @@ import (
 // An issuer's NOTICE is a token it sends this engine outside any sign-in, to
 // say that something happened to one of its accounts: a Security Event Token
 // (RFC 8417) of the OpenID RISC `account-disabled` type, pushed to the engine
-// (RFC 8935). It is verified as an ID token is (signature, `iss`, `aud`)
+// (RFC 8935), or a logout token (OpenID Connect Back-Channel Logout 1.0). It is verified as an ID token is (signature, `iss`, `aud`)
 // and then held to its own rules: an explicit `typ`, so an ID token or another
 // kind of notice is never read as this one; a recent `iat`; a `jti`, which the
 // caller refuses a second time for [ReplayWindow]; no `nonce`, which only an ID
@@ -22,6 +22,13 @@ const (
 	// TypeSecurityEvent is the `typ` a Security Event Token carries (RFC 8417
 	// section 2.3), compared without case and with `application/` optional.
 	TypeSecurityEvent = "secevent+jwt"
+
+	// TypeLogout is the `typ` a logout token carries (Back-Channel Logout
+	// 1.0 section 2.4), compared as [TypeSecurityEvent] is.
+	TypeLogout = "logout+jwt"
+
+	// EventLogout is the event a logout token carries.
+	EventLogout = "http://schemas.openid.net/event/backchannel-logout"
 
 	// EventAccountDisabled is the RISC event saying the issuer disabled an
 	// account (OpenID RISC Profile 1.0 section 2.3).
@@ -50,6 +57,7 @@ type noticeClaims struct {
 	IssuedAt  *numericDate               `json:"iat"`
 	Expires   *numericDate               `json:"exp"`
 	ID        string                     `json:"jti"`
+	SessionID string                     `json:"sid"`
 	Nonce     json.RawMessage            `json:"nonce"`
 	Events    map[string]json.RawMessage `json:"events"`
 	SubjectID json.RawMessage            `json:"sub_id"`
@@ -86,6 +94,40 @@ func (rp *RelyingParty) VerifyDisable(ctx context.Context, raw string) (Disable,
 		return Disable{}, &Refusal{Reason: reason}
 	}
 	return Disable{Subject: subject, ID: c.ID}, nil
+}
+
+// Logout is a verified logout token: the issuer ended the session SessionID
+// names, or every session of Subject where it names no session. At least one
+// is set.
+type Logout struct {
+	// Subject is the account's `sub` at the configured issuer, or empty.
+	Subject string
+	// SessionID is the issuer's session, `sid`, or empty.
+	SessionID string
+	// ID is the token's `jti`, which the caller refuses a second time.
+	ID string
+}
+
+// VerifyLogout verifies a logout token (Back-Channel Logout 1.0 section
+// 2.6): a notice typed `logout+jwt` that carries an `exp`, the logout event
+// as an object, and a `sub`, a `sid` or both.
+func (rp *RelyingParty) VerifyLogout(ctx context.Context, raw string) (Logout, error) {
+	c, err := rp.notice(ctx, raw, TypeLogout)
+	if err != nil {
+		return Logout{}, err
+	}
+	event, ok := c.Events[EventLogout]
+	switch {
+	case c.Expires == nil:
+		return Logout{}, &Refusal{Reason: ReasonExpired}
+	case !ok || !isObject(event):
+		return Logout{}, &Refusal{Reason: ReasonEvent}
+	case c.Subject == "" && c.SessionID == "",
+		c.Subject != "" && !printable(c.Subject, maxSubject),
+		c.SessionID != "" && !printable(c.SessionID, maxSubject):
+		return Logout{}, &Refusal{Reason: ReasonSubject}
+	}
+	return Logout{Subject: c.Subject, SessionID: c.SessionID, ID: c.ID}, nil
 }
 
 // notice verifies a notice of the type typ and holds its claims to the rules

@@ -108,3 +108,62 @@ func TestADisableReadsTheSubjectTheEventItselfNames(t *testing.T) {
 		}
 	}
 }
+
+// A LOGOUT IS READ ONLY FROM A SIGNED, TYPED, RECENT, UNEXPIRED LOGOUT TOKEN
+// FOR THIS CLIENT, carrying the logout event and a sub or a sid, and no nonce.
+// The control carries both and verifies. Mutation: drop any one check in
+// VerifyLogout or notice and its case passes.
+func TestALogoutIsRefusedForEachReason(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		shape func(r rig, tok *oidctest.Token)
+		want  oidc.Reason
+	}{
+		{"control", func(rig, *oidctest.Token) {}, ""},
+		{"a sub alone", func(_ rig, tok *oidctest.Token) { delete(tok.Claims, "sid") }, ""},
+		{"a sid alone", func(_ rig, tok *oidctest.Token) { delete(tok.Claims, "sub") }, ""},
+		{"untyped", func(_ rig, tok *oidctest.Token) { delete(tok.Header, "typ") }, oidc.ReasonType},
+		{"a security event's type", func(_ rig, tok *oidctest.Token) { tok.Header["typ"] = "secevent+jwt" },
+			oidc.ReasonType},
+		{"unsigned", func(_ rig, tok *oidctest.Token) { tok.Use(oidctest.KeyNone) }, oidc.ReasonAlgorithm},
+		{"a forged signature", func(_ rig, tok *oidctest.Token) {
+			tok.Mangle = func(s string) string { return s[:len(s)-4] + "AAAA" }
+		}, oidc.ReasonSignature},
+		{"another issuer", func(_ rig, tok *oidctest.Token) { tok.Claims["iss"] = "https://other.example.com" },
+			oidc.ReasonIssuer},
+		{"another client", func(_ rig, tok *oidctest.Token) { tok.Claims["aud"] = "another-company" },
+			oidc.ReasonAudience},
+		{"stale", func(r rig, tok *oidctest.Token) {
+			tok.Claims["iat"] = r.clock.now().Add(-oidc.NoticeLifetime - oidc.Skew - time.Second).Unix()
+		}, oidc.ReasonIssuedAt},
+		{"no exp", func(_ rig, tok *oidctest.Token) { delete(tok.Claims, "exp") }, oidc.ReasonExpired},
+		{"expired", func(r rig, tok *oidctest.Token) {
+			tok.Claims["exp"] = r.clock.now().Add(-oidc.Skew - time.Second).Unix()
+		}, oidc.ReasonExpired},
+		{"no jti", func(_ rig, tok *oidctest.Token) { delete(tok.Claims, "jti") }, oidc.ReasonNoticeID},
+		{"a nonce", func(_ rig, tok *oidctest.Token) { tok.Claims["nonce"] = "n" }, oidc.ReasonNonce},
+		{"no logout event", func(_ rig, tok *oidctest.Token) {
+			tok.Claims["events"] = map[string]any{oidc.EventAccountDisabled: map[string]any{}}
+		}, oidc.ReasonEvent},
+		{"a logout event that is not an object", func(_ rig, tok *oidctest.Token) {
+			tok.Claims["events"] = map[string]any{oidc.EventLogout: true}
+		}, oidc.ReasonEvent},
+		{"neither sub nor sid", func(_ rig, tok *oidctest.Token) {
+			delete(tok.Claims, "sub")
+			delete(tok.Claims, "sid")
+		}, oidc.ReasonSubject},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			tok := r.issuer.Notice(oidc.TypeLogout, r.issuer.LogoutClaims(clientID, "jane", "sid-7"))
+			c.shape(r, tok)
+			got, err := r.rp.VerifyLogout(context.Background(), r.issuer.Sign(t, tok))
+			if reason := reasonOf(err); reason != c.want || (c.want == "" && err != nil) {
+				t.Fatalf("answered %v (reason %q), want reason %q", err, reason, c.want)
+			}
+			if c.want == "" && got.ID == "" {
+				t.Errorf("a verified logout names no jti: %+v", got)
+			}
+		})
+	}
+}

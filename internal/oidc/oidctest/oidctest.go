@@ -183,6 +183,7 @@ type Issuer struct {
 	refuseCode    string
 	served        map[string]int
 	lastIDToken   string
+	lastSID       string
 	lastForm      url.Values
 	lastAuthorize string
 	sessions      int
@@ -476,11 +477,12 @@ func (i *Issuer) serveToken(w http.ResponseWriter, r *http.Request) {
 func (i *Issuer) mint(g *grant) (string, error) {
 	now := i.now().UTC()
 	i.sessions++
+	i.lastSID = fmt.Sprintf("sid-%d", i.sessions)
 	subject := i.subjectLocked(g.clientID, g.person.Key)
 	t := &Token{Header: map[string]any{"typ": "JWT"}, Claims: map[string]any{
 		"iss": i.URL, "sub": subject, "aud": g.clientID, "nonce": g.nonce,
 		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
-		"email": g.person.Email, "email_verified": true, "sid": fmt.Sprintf("sid-%d", i.sessions),
+		"email": g.person.Email, "email_verified": true, "sid": i.lastSID,
 		// What an engine must never read: a proof of age, a method and a level.
 		"auth_time": now.Unix(), "amr": []string{"pwd", "mfa"}, "acr": "urn:example:loa:high",
 	}}
@@ -613,4 +615,31 @@ func (i *Issuer) Sign(tb testing.TB, t *Token) string {
 		signed = t.Mangle(signed)
 	}
 	return signed
+}
+
+// LastSessionID is the `sid` of the last ID token the issuer minted: the
+// issuer's session a sign-in opened, which a logout token names.
+func (i *Issuer) LastSessionID() string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.lastSID
+}
+
+// LogoutClaims are the claims of a logout token for the subject clientID sees
+// for person and the issuer's session sid, issued now; an empty person or
+// sid leaves its claim out.
+func (i *Issuer) LogoutClaims(clientID, person, sid string) map[string]any {
+	now := i.now().UTC()
+	claims := map[string]any{
+		"iss": i.URL, "aud": clientID, "iat": now.Unix(), "exp": now.Add(2 * time.Minute).Unix(),
+		"jti":    rand.Text(),
+		"events": map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}},
+	}
+	if person != "" {
+		claims["sub"] = i.Subject(clientID, person)
+	}
+	if sid != "" {
+		claims["sid"] = sid
+	}
+	return claims
 }
