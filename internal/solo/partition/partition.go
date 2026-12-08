@@ -312,21 +312,16 @@ func topLevelTest(name string) bool {
 // another suite CI shards (`dashboard`).
 var runName = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
 
-// readWeights parses a weights file: one `importpath<TAB>seconds<TAB>cpu` line
-// per package (wall time, share of the run's CPU; finite, non-negative), one
-// `importpath<TAB>Test<TAB>seconds` line per top-level test under it, and at
-// most one `-NAME<TAB>seconds<TAB>cpu` line per run, NAME empty in a shard's
-// timings and the sharded run's ([runName]) in a measurement.
+// readWeights parses a weights file: `importpath<TAB>seconds<TAB>cpu` per
+// package (finite, non-negative), `importpath<TAB>Test<TAB>seconds` per
+// top-level test under it, and at most one `-NAME<TAB>seconds<TAB>cpu` per
+// run, NAME empty in a shard's timings and [runName] in a measurement.
 //
-// STRICT: the only producers are internal/skipgate's -timings and [measure],
-// so any other line is an upstream bug. Blank lines are skipped; a malformed
-// line (a subtest is never written, see [topLevelTest]), a package, test or
-// run named twice (two runs spliced together), or a test whose package has no
-// line is refused naming it. The rule may change freely: ci.yml drops, with a
-// warning, a measurement this reader refuses, and main's next run measures
-// afresh.
-//
-// Pure over a reader so the refusals can be stated directly.
+// STRICT, since skipgate's -timings and [measure] are the only producers:
+// blank lines are skipped, and a malformed line (never a subtest, see
+// [topLevelTest]), a package, test or run named twice, or a test whose package
+// has no line is refused naming it. The rule may change freely: ci.yml drops a
+// measurement this reader refuses, with a warning, and main measures afresh.
 func readWeights(r io.Reader, name string) (measurement, error) {
 	m := measurement{packages: map[string]weight{}, tests: map[string]map[string]float64{}, runs: map[string]weight{}}
 	firstTestLine := map[string]int{}
