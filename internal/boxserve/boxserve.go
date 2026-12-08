@@ -406,8 +406,8 @@ func readFile(w http.ResponseWriter, r *http.Request, b *Box) error {
 		return err
 	}
 	defer func() { _ = body.Close() }()
-	id, ok := sandbox.IdentityOf(body)
-	if !ok {
+	id, named := sandbox.IdentityOf(body)
+	if !named {
 		return errors.New("boxserve: the box's read cannot name the file it opened")
 	}
 	h := w.Header()
