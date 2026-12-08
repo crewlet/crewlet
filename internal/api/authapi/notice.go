@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -65,7 +66,7 @@ func (s *Service) IssuerEvent(w http.ResponseWriter, r *http.Request) {
 	if !s.noticeVerified(w, r, ticket, err, refuseEvent) {
 		return
 	}
-	key, ok := s.claimNotice(w, r, disable.ID, refuseEvent)
+	key, ok := s.claimNotice(w, r, ticket, disable.ID, refuseEvent)
 	if !ok {
 		return
 	}
@@ -105,7 +106,7 @@ func (s *Service) IssuerLogout(w http.ResponseWriter, r *http.Request) {
 	if !s.noticeVerified(w, r, ticket, err, refuseLogout) {
 		return
 	}
-	key, ok := s.claimNotice(w, r, logout.ID, refuseLogout)
+	key, ok := s.claimNotice(w, r, ticket, logout.ID, refuseLogout)
 	if !ok {
 		return
 	}
@@ -115,61 +116,134 @@ func (s *Service) IssuerLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// signOutForIssuer closes every session a verified logout names, answering a
-// failure itself and releasing the claim so the issuer's next delivery is
-// taken. The node writes each close, on the issuer's word.
+// signOutForIssuer ends every session a verified, claimed logout names, and
+// reports whether it was taken. A logout this request cannot finish (a node
+// behind the identity log, a store or write that failed) is finished by
+// [Service.followLogout] after the 200: an issuer never delivers a logout
+// again, so a 503 lost it. Only a surface that cannot follow it up answers 503,
+// releasing the claim.
 func (s *Service) signOutForIssuer(w http.ResponseWriter, r *http.Request, logout oidc.Logout,
 	key string) bool {
 
-	var person, under string
-	if logout.Subject != "" {
-		blind, err := s.issuerBlind(r.Context(), oidc.Identity{Issuer: s.issuer.Issuer(),
-			Subject: logout.Subject})
-		var held iamdomain.Sighting
-		if err == nil {
-			held, err = s.directory.PersonByIssuer(r.Context(), blind)
+	p := &pendingLogout{key: key, subject: logout.Subject, sid: logout.SessionID,
+		closed: map[string]bool{}}
+	// THE END AT RECEIPT bounds whose sessions it ends: read again later, a
+	// person's sign-in since would be ended too.
+	if end, err := s.directory.IdentityLogEnd(r.Context()); err == nil {
+		p.end, p.atEnd = end, true
+	}
+	err := s.advanceLogout(r.Context(), p)
+	if err == nil {
+		return true
+	}
+	if !s.followLogout(r, p, err) {
+		s.releaseNotice(r.Context(), key)
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
+			httpjson.Detail{"detail": "This node can't take the logout now. Send it again."})
+		return false
+	}
+	return true
+}
+
+// pendingLogout is a taken logout's progress, which [Service.advanceLogout]
+// moves on until every session it names is closed.
+type pendingLogout struct {
+	key, subject, sid string
+
+	// person and under are who and which issuer session it names, once
+	// resolved; nobody holds the subject where resolved and both are empty.
+	resolved      bool
+	person, under string
+
+	// end is the identity log's end when the logout arrived, or the first
+	// read after it where that one failed.
+	atEnd bool
+	end   uint64
+
+	// closed are the sessions closed so far, and pending those listed and
+	// not yet closed.
+	closed  map[string]bool
+	pending []string
+}
+
+// errBehind is a node whose rows do not hold the log's end at receipt yet.
+var errBehind = errors.New("authapi: this node has not applied every sign-in the logout may name")
+
+// advanceLogout takes a logout as far as it can and reports nil once every
+// session it names is closed. Safe to call again where it failed.
+func (s *Service) advanceLogout(ctx context.Context, p *pendingLogout) error {
+	if !p.resolved {
+		if err := s.resolveLogout(ctx, p); err != nil {
+			return err
 		}
+	}
+	if p.person == "" && p.under == "" {
+		log.InfoContext(ctx, "api_issuer_logout_nobody")
+		return nil
+	}
+	if !p.atEnd {
+		end, err := s.directory.IdentityLogEnd(ctx)
+		if err != nil {
+			return err
+		}
+		p.end, p.atEnd = end, true
+	}
+	ending, vouched, err := s.directory.SessionsToSignOut(ctx, p.person, p.under, s.now(), p.end)
+	switch {
+	case err != nil:
+		return err
+	case !vouched:
+		return errBehind
+	}
+	p.pending = p.pending[:0]
+	var failed error
+	for _, ended := range ending {
+		if p.closed[ended.Lineage] {
+			continue
+		}
+		opID, result, err := s.closeForIssuer(ctx, ended)
 		switch {
 		case err != nil:
-			s.releaseNotice(r.Context(), key)
-			abandoned(w, r, err)
-			return false
-		case held.ID == "":
-			log.InfoContext(r.Context(), "api_issuer_logout_nobody")
-			return true
+			failed = fmt.Errorf("close %s under %s: %w", ended.Lineage, opID, err)
+		case !landed(result):
+			failed = fmt.Errorf("close %s under %s: outcome %s", ended.Lineage, opID, result.Outcome)
+		default:
+			p.closed[ended.Lineage] = true
+			continue
+		}
+		p.pending = append(p.pending, ended.Lineage)
+	}
+	if failed != nil {
+		return failed
+	}
+	log.InfoContext(ctx, "api_issuer_logout", "person", p.person, "sessions", len(p.closed))
+	return nil
+}
+
+// resolveLogout finds the person and the issuer session a logout names.
+func (s *Service) resolveLogout(ctx context.Context, p *pendingLogout) error {
+	var person string
+	if p.subject != "" {
+		blind, err := s.issuerBlind(ctx, oidc.Identity{Issuer: s.issuer.Issuer(), Subject: p.subject})
+		if err != nil {
+			return err
+		}
+		held, err := s.directory.PersonByIssuer(ctx, blind)
+		if err != nil {
+			return err
+		}
+		if held.ID == "" {
+			p.resolved = true
+			return nil
 		}
 		person = held.ID
 	}
-	under, err := s.issuerSessionBlind(r.Context(), logout.SessionID)
+	under, err := s.issuerSessionBlind(ctx, p.sid)
 	if err != nil {
-		s.releaseNotice(r.Context(), key)
-		abandoned(w, r, err)
-		return false
+		return err
 	}
-	ending, vouched, err := s.directory.SessionsToSignOut(r.Context(), person, under, s.now())
-	switch {
-	case err != nil:
-		s.releaseNotice(r.Context(), key)
-		abandoned(w, r, err)
-		return false
-	case !vouched:
-		return s.followLogout(w, r, key, person, under)
-	}
-	for _, ended := range ending {
-		opID, result, err := s.closeForIssuer(r.Context(), ended)
-		switch {
-		case err != nil:
-			s.releaseNotice(r.Context(), key)
-			writeFailed(w, r, "api_issuer_logout_failed", opID, err)
-			return false
-		case !landed(result):
-			s.releaseNotice(r.Context(), key)
-			unresolved(w, r, "api_issuer_logout_unresolved", result)
-			return false
-		}
-	}
-	log.InfoContext(r.Context(), "api_issuer_logout", "sessions", len(ending))
-	return true
+	p.person, p.under, p.resolved = person, under, true
+	return nil
 }
 
 // closeForIssuer closes one session a logout ends and announces it once the
@@ -187,63 +261,52 @@ func (s *Service) closeForIssuer(ctx context.Context, ended iamdomain.SessionRec
 	return opID, result, err
 }
 
-// Bounds on finishing a logout this node took while behind the identity log.
-// The hour is the issuer re-check's period (ADR-0185), the net under a logout;
-// the retries start fast, since a node is usually behind by a moment.
+// Bounds on finishing a logout after its 200. The hour is the issuer
+// re-check's period (ADR-0185), the net under a dropped logout; retries start
+// fast, since a node is usually behind by a moment; and a burst past the cap
+// is answered 503, each follow-up being a goroutine held for up to the hour.
 const (
 	logoutFollowUp     = time.Hour
 	logoutRetryFloor   = 250 * time.Millisecond
 	logoutRetryCeiling = 5 * time.Second
+	maxLogoutFollowUps = 256
 )
 
-// followLogout takes a verified logout this node cannot finish yet, since a
-// session whose start it has not applied would outlive it, and finishes it in
-// the background once the rows vouch for the log's end: a Back-Channel Logout
-// issuer does not deliver again, so a 503 lost it. Owned by the surface
-// ([Service.Stop]); a surface stopping answers 503 and keeps no claim.
-func (s *Service) followLogout(w http.ResponseWriter, r *http.Request, key, person, under string) bool {
+// followLogout finishes a taken logout in the background, owned by the
+// surface ([Service.Stop]), reporting false where it cannot: the surface is
+// stopping or already holds [maxLogoutFollowUps].
+func (s *Service) followLogout(r *http.Request, p *pendingLogout, cause error) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), logoutFollowUp)
-	if !s.logouts.start(key, cancel) {
+	if !s.logouts.start(p.key, cancel) {
 		cancel()
-		s.releaseNotice(r.Context(), key)
-		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
-			httpjson.Detail{"detail": "This node is stopping. Send the logout again."})
+		log.WarnContext(r.Context(), "api_issuer_logout_not_followed", "person", p.person, "error", cause)
 		return false
 	}
-	log.InfoContext(ctx, "api_issuer_logout_following", "reason", "this node is behind the identity log")
+	log.InfoContext(ctx, "api_issuer_logout_following", "person", p.person, "error", cause)
 	go func() {
-		defer s.logouts.finish(key)
-		s.finishLogout(ctx, person, under)
+		defer s.logouts.finish(p.key)
+		s.finishLogout(ctx, p)
 	}()
 	return true
 }
 
-// finishLogout closes what a logout names once this node's rows vouch for the
-// identity log's end, retrying until they do or ctx ends.
-func (s *Service) finishLogout(ctx context.Context, person, under string) {
+// finishLogout retries a logout until it is finished or ctx ends. A logout
+// dropped (the hour, or the surface stopping) is logged as an error naming
+// what it left open; the issuer re-check ends those sessions (ADR-0185).
+func (s *Service) finishLogout(ctx context.Context, p *pendingLogout) {
 	for wait := logoutRetryFloor; ; wait = min(2*wait, logoutRetryCeiling) {
 		select {
 		case <-ctx.Done():
-			log.WarnContext(ctx, "api_issuer_logout_unfinished", "error", ctx.Err())
+			log.ErrorContext(ctx, "api_issuer_logout_dropped", "person", p.person,
+				"sessions_open", p.pending, "resolved", p.resolved, "error", ctx.Err())
 			return
 		case <-time.After(wait):
 		}
-		ending, vouched, err := s.directory.SessionsToSignOut(ctx, person, under, s.now())
-		if err != nil || !vouched {
-			continue
-		}
-		done := true
-		for _, ended := range ending {
-			opID, result, err := s.closeForIssuer(ctx, ended)
-			if err != nil || !landed(result) {
-				log.WarnContext(ctx, "api_issuer_logout_retrying", "op", opID, "error", err)
-				done = false
-			}
-		}
-		if done {
-			log.InfoContext(ctx, "api_issuer_logout", "sessions", len(ending))
+		err := s.advanceLogout(ctx, p)
+		if err == nil {
 			return
 		}
+		log.WarnContext(ctx, "api_issuer_logout_retrying", "person", p.person, "error", err)
 	}
 }
 
@@ -283,7 +346,8 @@ func (s *Service) noticeVerified(w http.ResponseWriter, r *http.Request, ticket 
 	var refused *oidc.Refusal
 	switch {
 	case err == nil:
-		ticket.Succeed()
+		// SUCCEEDED ONLY ONCE CLAIMED ([Service.claimNotice]): a replayed
+		// notice still verifies, and must not clear its source's curve.
 		return true
 	case errors.As(err, &refused):
 		ticket.Fail()
@@ -300,8 +364,9 @@ func (s *Service) noticeVerified(w http.ResponseWriter, r *http.Request, ticket 
 // or a store it cannot reach itself: FAILS CLOSED, unlike a webhook's claim,
 // since a notice taken twice is a replay the issuer's signature cannot tell
 // from the first. The issuer delivers again on a 503.
-func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, id string,
-	refuse noticeRefusal) (string, bool) {
+func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, ticket *credential.Ticket,
+	id string, refuse noticeRefusal) (string, bool) {
+
 	sum := sha256.Sum256([]byte(s.issuer.Issuer() + "\x00" + id))
 	key := "oidc-notice|" + hex.EncodeToString(sum[:])
 	won, err := s.claims.Claim(r.Context(), key, oidc.ReplayWindow, s.now())
@@ -312,11 +377,13 @@ func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, id string,
 			httpjson.Detail{"detail": "This node can't record the notice now. Send it again."})
 		return "", false
 	case !won:
+		ticket.Fail()
 		s.audit.Failed(r.Context(), s.noticeFailure(r))
 		log.WarnContext(r.Context(), "api_issuer_notice_refused", "reason", "replayed")
 		refuse(w, "", "oidc: the notice's jti was already received")
 		return "", false
 	}
+	ticket.Succeed()
 	return key, true
 }
 
@@ -363,6 +430,11 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disabl
 		s.releaseNotice(r.Context(), key)
 		unresolved(w, r, "api_issuer_disable_unresolved", result)
 		return false
+	}
+	if !built(result) {
+		// A LATE DELIVERY, collapsed onto the first's record: announced once.
+		log.InfoContext(r.Context(), "api_issuer_disable_taken_before", "person", held.ID)
+		return true
 	}
 	s.audit.Emit(r.Context(), types.IAMSessionEnded{Person: held.ID, Reason: types.EndIssuerDisabled})
 	log.InfoContext(r.Context(), "api_issuer_disabled", "person", held.ID)

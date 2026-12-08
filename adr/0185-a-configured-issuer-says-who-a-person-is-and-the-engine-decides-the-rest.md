@@ -22,11 +22,15 @@
   - `internal/api/authapi.TestAForgedOrMisaddressedDisableMovesNothing`
   - `internal/api/authapi.TestALateDeliveryOfADisableIsTakenOnce`
   - `internal/api/authapi.TestABurstOfTheIssuersNoticesIsTakenWhole`
+  - `internal/api/authapi.TestAReplayedNoticeClearsNoRefusals`
   - `internal/api/authapi.TestABackChannelLogoutEndsTheSessionsItsSidNames`
   - `internal/api/authapi.TestABackChannelLogoutOfASubjectEndsEverySessionAndNoToken`
   - `internal/api/authapi.TestABackChannelLogoutIsRefusedWhenReplayedForgedOrMisaddressed`
   - `internal/api/authapi.TestABackChannelLogoutOnANodeBehindIsFinishedOnceItCatchesUp`
+  - `internal/api/authapi.TestABackChannelLogoutThatFailsInTheRequestIsFinishedAfter`
+  - `internal/api/authapi.TestABackChannelLogoutOfASubjectSparesASignInSince`
   - `internal/iamdomain.TestADisableEndsSessionsAndTokensTogetherAndNothingRevivesThem`
+  - `internal/iamdomain.TestADisableDeliveredAgainCollapsesOntoTheFirst`
   - `internal/iamdomain.TestTheSessionsALogoutEndsAreReadAtTheLogsEnd`
   - `internal/iamdomain.TestARedemptionThroughTheIssuerHoldsItsLink`
   - `internal/iamdomain.TestALinkIsADirectoryValueWithOneHolder`
@@ -110,6 +114,13 @@ returning to the issuer.
   their live sockets. The token is the credential, so the route joins the
   guard's exemption list, and a deployment with a private path to its issuer
   may route it there; the engine decides nothing by where a request came from.
+  An issuer never delivers a logout again, so once its `jti` is claimed the
+  engine answers `200` and finishes what it could not in the request (a node
+  behind the identity log, a store or a close that failed) in the background
+  for up to an hour, ending a subject's sessions started by the log's end at
+  receipt and never a sign-in since. One dropped by a restart, a stop or the
+  hour is logged as an error naming its person and the sessions it left open,
+  and the hourly re-check below ends those sessions.
 - **A disable** is a Security Event Token (RFC 8417) of the OpenID RISC
   `account-disabled` type, pushed (RFC 8935) to `/auth/oidc/events` and
   verified the same way. It moves the person's revocation epoch, which ends

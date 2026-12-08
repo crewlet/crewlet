@@ -2,11 +2,13 @@ package iamdomain_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A DISABLE ENDS EVERY SESSION AND MACHINE TOKEN ITS PERSON HOLDS, TOGETHER,
@@ -60,5 +62,31 @@ func TestADisableEndsSessionsAndTokensTogetherAndNothingRevivesThem(t *testing.T
 				t.Errorf("after the disable the session is live: %v, the token: %v; want neither", s, k)
 			}
 		})
+	}
+}
+
+// A DISABLE DELIVERED AGAIN COLLAPSES ONTO THE FIRST ON THE LEDGER: written
+// under the one operation derived from the notice (internal/api/authapi's
+// revokeForIssuer), the second revocation is answered Collapsed, so the
+// surface announces nothing more, and a session opened between the two lives.
+// Mutation: mint the second under a fresh operation and the session ends.
+func TestADisableDeliveredAgainCollapsesOntoTheFirst(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := tokenOwner(t, rig, "jane.doe")
+	op := statelog.DeriveOpID(time.Now().Add(-time.Minute), "issuer-disable", "https://issuer.example.com", "jti-1")
+	first, err := rig.writer.Revoke(t.Context(), person, op, "the issuer disabled their account")
+	if err != nil || first.Collapsed {
+		t.Fatalf("the first revocation answered %+v, %v; want one built", first, err)
+	}
+	rig.drain()
+	signer, cookie := openSession(t, rig, person)
+	again, err := rig.writer.Revoke(t.Context(), person, op, "the issuer disabled their account")
+	if err != nil || !again.Collapsed {
+		t.Fatalf("the second delivery answered %+v, %v; want it collapsed onto the first", again, err)
+	}
+	rig.drain()
+	if v := signer.Validate(t.Context(), rig.reader(t), cookie); v.Row != session.RowValid {
+		t.Errorf("the session opened after the disable answers %v after its redelivery, want valid", v.Row)
 	}
 }

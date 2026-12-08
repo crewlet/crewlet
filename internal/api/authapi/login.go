@@ -341,6 +341,9 @@ func (s *Service) rewriteVerifier(ctx context.Context, person string,
 // cancelled — because a goroutine nobody can stop would go on writing to a
 // broker the engine is tearing down.
 type rehashes struct {
+	// limit caps how many run at once, where it is set.
+	limit int
+
 	mu       sync.Mutex
 	stopped  bool
 	inFlight map[string]context.CancelFunc
@@ -356,6 +359,9 @@ func (h *rehashes) start(person string, cancel context.CancelFunc) bool {
 		return false
 	}
 	if _, running := h.inFlight[person]; running {
+		return false
+	}
+	if h.limit > 0 && len(h.inFlight) >= h.limit {
 		return false
 	}
 	if h.inFlight == nil {

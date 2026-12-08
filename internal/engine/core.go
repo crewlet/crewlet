@@ -446,19 +446,16 @@ func (e *Engine) SessionStanding(ctx context.Context, lineage string,
 }
 
 // SessionsToSignOut is the sessions a back-channel logout ends, proved at the
-// identity log's end, read first ([iamdomain.Reader.SessionsToSignOut]), for
-// [Engine.SessionStanding]'s reason: a session whose start this node has not
-// applied must not outlive the issuer's logout.
+// identity log's end read when the logout arrived ([Engine.IdentityLogEnd],
+// [iamdomain.Reader.SessionsToSignOut]), for [Engine.SessionStanding]'s
+// reason: a session whose start this node has not applied must not outlive
+// the issuer's logout.
 func (e *Engine) SessionsToSignOut(ctx context.Context, person, under string,
-	now time.Time) ([]iamdomain.SessionRecord, bool, error) {
+	now time.Time, end uint64) ([]iamdomain.SessionRecord, bool, error) {
 
 	c := e.core.Load()
 	if c == nil {
 		return nil, false, errNoCoreRuntime
-	}
-	end, err := e.IdentityLogEnd(ctx)
-	if err != nil {
-		return nil, false, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
 	}
 	return c.iamReader.SessionsToSignOut(ctx, person, under, now, end)
 }

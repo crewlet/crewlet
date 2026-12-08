@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -316,9 +317,17 @@ func (d signInDirectory) SessionStanding(ctx context.Context, lineage string,
 }
 
 func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,
-	now time.Time) ([]iamdomain.SessionRecord, bool, error) {
+	now time.Time, end uint64) ([]iamdomain.SessionRecord, bool, error) {
 
-	return d.engine.SessionsToSignOut(ctx, person, under, now)
+	return d.engine.SessionsToSignOut(ctx, person, under, now, end)
+}
+
+func (d signInDirectory) IdentityLogEnd(ctx context.Context) (uint64, error) {
+	end, err := d.engine.IdentityLogEnd(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
+	}
+	return end, nil
 }
 
 func (d signInDirectory) ResetByID(ctx context.Context, id string) (
