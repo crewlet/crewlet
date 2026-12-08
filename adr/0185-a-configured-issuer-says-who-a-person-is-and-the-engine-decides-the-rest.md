@@ -29,9 +29,11 @@
   - `internal/api/authapi.TestABackChannelLogoutOnANodeBehindIsFinishedOnceItCatchesUp`
   - `internal/api/authapi.TestABackChannelLogoutThatFailsInTheRequestIsFinishedAfter`
   - `internal/api/authapi.TestABackChannelLogoutOfASubjectSparesASignInSince`
+  - `internal/api/authapi.TestLogoutFollowUpsAreCapped`
   - `internal/iamdomain.TestADisableEndsSessionsAndTokensTogetherAndNothingRevivesThem`
   - `internal/iamdomain.TestADisableDeliveredAgainCollapsesOntoTheFirst`
   - `internal/iamdomain.TestTheSessionsALogoutEndsAreReadAtTheLogsEnd`
+  - `internal/iamdomain.TestALogoutEndsSessionsFromBeforeAReanchor`
   - `internal/iamdomain.TestARedemptionThroughTheIssuerHoldsItsLink`
   - `internal/iamdomain.TestALinkIsADirectoryValueWithOneHolder`
   - `internal/config.TestAnIssuerBlockThatCannotBeTrustedIsRefused`

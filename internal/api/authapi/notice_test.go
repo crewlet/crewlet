@@ -1,12 +1,15 @@
 package authapi_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/oidc/oidctest"
 )
@@ -724,5 +728,63 @@ func TestABackChannelLogoutOfASubjectSparesASignInSince(t *testing.T) {
 	r.awaitFollowUps(t)
 	if got := r.closedLineages(); !slices.Equal(got, before) {
 		t.Errorf("closed %v, want the session held when the logout arrived alone, %v", got, before)
+	}
+}
+
+// lockedBuffer is a log destination a case reads while the surface writes.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// FOLLOW-UPS ARE CAPPED: past the cap a logout is answered 503, its claim
+// released, and logged as an error, since the issuer will not deliver it
+// again; the ones within the cap are still finished. Not parallel: it installs
+// the process's log destination. Mutation: drop the cap and the logout past it
+// is answered 200.
+func TestLogoutFollowUpsAreCapped(t *testing.T) {
+	logs := &lockedBuffer{}
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+
+	r := issuerNoticeRig(t, nil, nil)
+	_, sids := r.issuerSignIns(t, 1)
+	r.estate.mu.Lock()
+	r.estate.behind = true
+	r.estate.mu.Unlock()
+	for i := range authapi.MaxLogoutFollowUps {
+		if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, sids[0], nil)); rec.Code != http.StatusOK {
+			t.Fatalf("logout %d within the cap answered %d (%s), want 200", i, rec.Code, rec.Body)
+		}
+	}
+	past := r.logoutFor(t, dana, sids[0], nil)
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, past); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("the logout past the cap answered %d (%s), want 503", rec.Code, rec.Body)
+	}
+	if !strings.Contains(logs.String(), `"level":"ERROR"`) ||
+		!strings.Contains(logs.String(), `"msg":"api_issuer_logout_not_followed"`) {
+		t.Error("the logout past the cap was not logged as an error")
+	}
+	r.estate.mu.Lock()
+	r.estate.behind = false
+	r.estate.mu.Unlock()
+	r.awaitFollowUps(t)
+	if got := r.closedLineages(); len(got) != 1 {
+		t.Errorf("closed %v once caught up, want the one session the logouts name", got)
+	}
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, past); rec.Code != http.StatusOK {
+		t.Errorf("the logout past the cap delivered again answered %d (%s), want 200: its claim was kept", rec.Code, rec.Body)
 	}
 }
