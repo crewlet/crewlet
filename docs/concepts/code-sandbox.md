@@ -1659,12 +1659,12 @@ A run's harness is a whole runtime. On a `direct` cell, or a `container` cell wh
 | [Muse Code](#muse-code) | 1.4.25 | 318 | 572 | 1,207 | 2,042 | 3,713 |
 | [Kimi Code](#kimi-code) | 2.7.2 | 378 | 667 | 915 | 1,317 | 1,581 |
 | [Pi](#pi) | 1.6.0 | 121 | 231 | 507 | 909 | 1,511 |
-| [Hermes Agent](#hermes-agent) | stand-in | 626 | 688 | 1,207 | 2,042 | 3,713 |
+| [Hermes Agent](#hermes-agent) | 0.23.3 | 409 | 454 | 860 | 1,447 | 2,301 |
 | [Cursor Agent](#cursor-agent) | stand-in | 626 | 688 | 1,207 | 2,042 | 3,713 |
 
-Every point is measured; none is extrapolated. Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, Grok Build and Pi put the whole session in the resumed request. Kimi Code and GitHub Copilot CLI sent a few KB of each padded message, and Muse Code none of the earlier turns, so theirs is the cost of loading the session. The stand-in model has no context window, so a harness that sends the whole session also holds that request. Against a real model's window it compacts before sending that much, so for those harnesses the figures are upper bounds.
+Every point is measured; none is extrapolated. Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, Grok Build, Pi and Hermes Agent put the whole session in the resumed request. Hermes Agent resumes no session past 8 MiB of history, the most its client takes from its gateway in one answer: past it the gateway loads the session and the run fails, so its larger sizes are what such a launch holds before it does. Kimi Code and GitHub Copilot CLI sent a few KB of each padded message, and Muse Code none of the earlier turns, so theirs is the cost of loading the session. The stand-in model has no context window, so a harness that sends the whole session also holds that request. Against a real model's window it compacts before sending that much, so for those harnesses the figures are upper bounds.
 
-A stand-in takes the heaviest measured figure at each size. Cursor Agent's model answers only from Cursor's own service, which no stand-in model answers. Hermes Agent could not be installed where the others were measured. What a run starts, such as a build or a browser, is not in these figures.
+A stand-in takes the heaviest measured figure at each size. Cursor Agent's model answers only from Cursor's own service, which no stand-in model answers. What a run starts, such as a build or a browser, is not in these figures.
 
 ## Each launch's session, kept
 
