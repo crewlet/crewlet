@@ -216,10 +216,23 @@ func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) 
 		t.Fatalf("after traces, metrics and a gzipped export of 2 the counter holds %q, want 1505", got)
 	}
 
-	// A BODY FAR PAST ANY BUFFER, 512 MiB, streamed: the receiver's memory is
-	// read while the body's last bytes are still being sent, and is under half
-	// the body, which a receiver holding it could not be.
+	// A BODY FAR PAST ANY BUFFER, streamed: the receiver's memory is read
+	// before it and again while the body's last bytes are still being sent, and
+	// grows by under half the body, which a receiver holding it could not do.
+	// One holding none grows about 35 MiB whatever it reads (node's own heap,
+	// measured), so the body is 128 MiB: about 3 s across CI's race-built runner,
+	// inside the receiver's 10 s request bound, as a real export's few KiB are.
 	ps := prereqtest.OnPath(t, "ps", "the receiver's memory is read off ps", "install procps")
+	rssOf := func() int {
+		out, err := exec.CommandContext(t.Context(), ps, "-o", "rss=", "-p", strconv.Itoa(r.pid)).Output()
+		rss, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+		if err != nil || rss == 0 {
+			t.Fatalf("the receiver's memory could not be read (%v): %q", err, out)
+		}
+		return rss
+	}
+	const bodyMiB = 128
+	before := rssOf()
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
 	go func() {
@@ -234,15 +247,13 @@ func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) 
 	head, tail, _ := strings.Cut(export, `"logRecords":[`)
 	_, _ = io.WriteString(pw, head+`"logRecords":[{"body":{"stringValue":"`)
 	chunk := bytes.Repeat([]byte("x"), 1<<20)
-	for range 512 {
+	for range bodyMiB {
 		if _, err := pw.Write(chunk); err != nil {
 			t.Fatalf("streaming the body: %v", err)
 		}
 	}
-	out, err := exec.CommandContext(t.Context(), ps, "-o", "rss=", "-p", strconv.Itoa(r.pid)).Output()
-	rss, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil || rss == 0 || rss > 256<<10 {
-		t.Errorf("the receiver held %d KiB (%v) with 512 MiB of one body sent, want it to hold none of the body", rss, err)
+	if grew := rssOf() - before; grew > bodyMiB<<10/2 {
+		t.Errorf("the receiver grew by %d KiB with %d MiB of one body sent, want it to hold none of the body", grew, bodyMiB)
 	}
 	_, _ = io.WriteString(pw, `"}},`+tail)
 	_ = pw.Close()
@@ -250,7 +261,7 @@ func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) 
 		t.Fatalf("the long export was answered %d", status)
 	}
 	if got, _ := r.counted(t); got != countIs(1507, 0) {
-		t.Fatalf("after a 512 MiB export of 2 responses the counter holds %q, want 1507", got)
+		t.Fatalf("after a %d MiB export of 2 responses the counter holds %q, want 1507", bodyMiB, got)
 	}
 	entries, _ := os.ReadDir(dir)
 	var names []string
