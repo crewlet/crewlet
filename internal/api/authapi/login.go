@@ -341,6 +341,9 @@ func (s *Service) rewriteVerifier(ctx context.Context, person string,
 // cancelled — because a goroutine nobody can stop would go on writing to a
 // broker the engine is tearing down.
 type rehashes struct {
+	// limit caps how many run at once, where it is set.
+	limit int
+
 	mu       sync.Mutex
 	stopped  bool
 	inFlight map[string]context.CancelFunc
@@ -356,6 +359,9 @@ func (h *rehashes) start(person string, cancel context.CancelFunc) bool {
 		return false
 	}
 	if _, running := h.inFlight[person]; running {
+		return false
+	}
+	if h.limit > 0 && len(h.inFlight) >= h.limit {
 		return false
 	}
 	if h.inFlight == nil {
@@ -793,6 +799,11 @@ type signIn struct {
 	// of one, in its bearer ([session.Bearer.Issuer]).
 	issuer bool
 
+	// issuerSession is the blind of the issuer's session an issuer's sign-in
+	// opens this under, or the replaced session was opened under, which its
+	// back-channel logout ends it by ([iamdomain.Session.IssuerSession]).
+	issuerSession string
+
 	// enrol opens a session that may only enrol a second factor whatever the
 	// policy: an invitation redeemed through the issuer, whose person enrols
 	// the engine's own factor before anything else (ADR-0185).
@@ -978,7 +989,8 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// THE BROWSER AND WHERE IT SIGNED IN FROM, so the person's list of
 		// sessions can tell this one from the rest ([iamdomain.Session.UserAgent]).
 		UserAgent: r.UserAgent(), Remote: s.sourceOf(r),
-		OpID: sessionOpID(lineage),
+		IssuerSession: how.issuerSession,
+		OpID:          sessionOpID(lineage),
 		// A SIGN-IN IS THE ONE WRITE IN THIS ESTATE THAT DOES NOT WAIT,
 		// because nothing in this answer reads the row: the bearer carries
 		// the position and every node validates against its own applier.

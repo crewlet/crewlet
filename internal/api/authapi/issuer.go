@@ -37,6 +37,9 @@ type RelyingParty interface {
 
 	// VerifyDisable verifies the issuer's pushed account-disabled event.
 	VerifyDisable(ctx context.Context, raw string) (oidc.Disable, error)
+
+	// VerifyLogout verifies the issuer's back-channel logout token.
+	VerifyLogout(ctx context.Context, raw string) (oidc.Logout, error)
 }
 
 // PathAuthOIDCLink begins linking the signed-in person's own account at the
@@ -285,6 +288,10 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	blind, err := s.issuerBlind(r.Context(), identity)
+	var under string
+	if err == nil {
+		under, err = s.issuerSessionBlind(r.Context(), identity.SessionID)
+	}
 	if err != nil {
 		log.WarnContext(r.Context(), "api_issuer_blind_failed", "error", err)
 		land(w, r, landing, outcomeUnavailable)
@@ -293,10 +300,10 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 	nav := newNavigation()
 	switch f.Purpose {
 	case purposeSignIn:
-		s.signInThroughIssuer(nav, r, blind)
+		s.signInThroughIssuer(nav, r, blind, under)
 		nav.arrive(w, r, s.at(landSignedIn), landing)
 	case purposeInvite:
-		s.redeemThroughIssuer(nav, r, f, identity, blind)
+		s.redeemThroughIssuer(nav, r, f, identity, blind, under)
 		nav.arrive(w, r, s.at(landSignedIn), landing)
 	case purposeLink:
 		s.linkThroughIssuer(nav, r, f, blind)
@@ -350,6 +357,19 @@ func (s *Service) issuerBlind(ctx context.Context, identity oidc.Identity) (stri
 	return blinder.IssuerSubject(identity.Issuer, identity.Subject)
 }
 
+// issuerSessionBlind is the blind of the issuer's session sid names, which the
+// session a sign-in opens holds; empty for an issuer that sent no `sid`.
+func (s *Service) issuerSessionBlind(ctx context.Context, sid string) (string, error) {
+	if sid == "" {
+		return "", nil
+	}
+	blinder, err := s.blinder.Blinder(ctx)
+	if err != nil {
+		return "", err
+	}
+	return blinder.IssuerSession(s.issuer.Issuer(), sid)
+}
+
 // signInThroughIssuer opens the session of the person the subject is linked
 // to: the session a password opens, under the same deadlines and epoch. A
 // subject nobody holds signs nobody in and creates nobody (ADR-0185).
@@ -357,7 +377,7 @@ func (s *Service) issuerBlind(ctx context.Context, identity oidc.Identity) (stri
 // THE SESSION CARRIES NO DATABLE PROOF: the issuer said who is at the
 // keyboard, which is no step-up, so every gesture asking one goes through the
 // engine's own factor ([Service.stepUpWithFactor]).
-func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind string) {
+func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, under string) {
 
 	held, err := s.directory.PersonByIssuer(r.Context(), blind)
 	switch {
@@ -377,7 +397,7 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind st
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true,
-		provedAt: &time.Time{}}); ok {
+		issuerSession: under, provedAt: &time.Time{}}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
 }
@@ -387,7 +407,7 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind st
 // forwarded link is no way in. The person enrols the engine's own second
 // factor next, in the session that may only do that (ADR-0185).
 func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight,
-	identity oidc.Identity, blind string) {
+	identity oidc.Identity, blind, under string) {
 
 	held, ok := s.presentedInvitation(nav, r, s.uncounted(r), f.Invitation, f.Secret)
 	if !ok {
@@ -424,7 +444,7 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
-		issuer: true, enrol: true}); ok {
+		issuer: true, issuerSession: under, enrol: true}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
 }

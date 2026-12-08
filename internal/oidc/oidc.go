@@ -48,8 +48,9 @@
 // # An issuer's notice
 //
 // The issuer also sends tokens outside any sign-in ([RelyingParty.VerifyDisable],
-// notice.go): verified as an ID token is, then held to an explicit `typ`, a
-// `iat` within its lifetime ([EventLifetime]), a `jti` the caller takes once
+// [RelyingParty.VerifyLogout], notice.go): verified as an ID token is, then
+// held to an explicit `typ`, an `iat` within its kind's lifetime
+// ([EventLifetime], [LogoutLifetime]), a `jti` the caller takes once
 // ([ReplayWindow]), no `nonce`, and exactly the one event it is read as.
 //
 // # Read from the issuer, once and bounded

@@ -35,7 +35,9 @@
 // issuer, proved by the invitation, opens a session that may only enrol. The
 // issuer's own notices arrive on public routes whose token is the credential:
 // an account-disabled event moves the revocation epoch of the person holding
-// its subject ([Service.IssuerEvent]); each `jti` is claimed fleet-wide once,
+// its subject ([Service.IssuerEvent]), and a back-channel logout closes the
+// sessions opened under the issuer's session it names, or every session of
+// its subject ([Service.IssuerLogout]), read at the identity log's end; each `jti` is claimed fleet-wide once,
 // failing closed, and a notice that fails to verify climbs its source's curve.
 //
 // # The rule that shapes every refusal on this surface
@@ -319,6 +321,16 @@ type Directory interface {
 	// PersonByIssuer resolves an issuer link's blind, on the same three
 	// answers ([iamdomain.Reader.PersonByIssuer]).
 	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, error)
+
+	// SessionsToSignOut is the live sessions the issuer's back-channel
+	// logout ends, and whether this node vouches for the list at end, the
+	// identity log's end when it arrived ([iamdomain.Reader.SessionsToSignOut]).
+	SessionsToSignOut(ctx context.Context, person, under string, now time.Time,
+		end uint64) ([]iamdomain.SessionRecord, bool, error)
+
+	// IdentityLogEnd is the identity log's last sequence, as the broker holds
+	// it now.
+	IdentityLogEnd(ctx context.Context) (uint64, error)
 
 	// InvitationByID resolves one invitation, on the same three answers:
 	// the zero value for one nobody issued, and an error for a node that
@@ -758,16 +770,23 @@ type Service struct {
 	// sign-in has answered — see [Service.rehashPassword] — and what
 	// [Service.Stop] ends.
 	rehashes rehashes
+
+	// logouts are the issuer's logouts this surface finishes once its rows
+	// catch up ([Service.followLogout]), by claim key: owned as rehashes are.
+	logouts rehashes
 }
 
 // Stop ends the work this surface runs after its answers: no password rewrite
-// starts from now on, and those in flight are waited for until ctx ends and
+// or logout follow-up starts from now on, and those in flight are waited for until ctx ends and
 // then cancelled — returning only once every one has.
 //
 // CALLED ONCE THE LISTENER HAS STOPPED, so no request can start another, and
 // before the engine the writes go to is torn down. Safe to call more than
 // once.
-func (s *Service) Stop(ctx context.Context) { s.rehashes.stop(ctx) }
+func (s *Service) Stop(ctx context.Context) {
+	s.rehashes.stop(ctx)
+	s.logouts.stop(ctx)
+}
 
 // New builds the surface, or refuses a missing dependency by name.
 //
@@ -819,6 +838,7 @@ func New(opts Options) (*Service, error) {
 		clients:  opts.Clients, audit: opts.Audit, now: opts.Now,
 		seats: opts.Seats, issuer: opts.Issuer, claims: opts.Claims,
 	}
+	s.logouts.limit = maxLogoutFollowUps
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }
 	}

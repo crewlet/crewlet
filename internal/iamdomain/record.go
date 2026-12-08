@@ -18,8 +18,9 @@ import (
 // IT IS THE CEILING THIS BUILD READS, NOT WHAT IT WRITES: [Encode] stamps every
 // record with the lowest version that reads it, over [versionedFields], because
 // a peer defers a record it cannot read. It moves only with that table, exactly
-// to its highest version. Version 2 adds the issuer link (ADR-0185).
-const RecordVersion = 2
+// to its highest version. Version 2 adds the issuer link, version 3 a
+// session's issuer session (ADR-0185).
+const RecordVersion = 3
 
 // BaseRecordVersion is version 1, the base format every build reads and the
 // stamp of a record carrying no versioned field. A gate, the read index's
@@ -57,6 +58,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "RecordEnvelope.Op link", Since: 2, Path: []string{"op"}, Equals: string(OpLink)},
 	{Name: "Identifiers.Issuer", Since: 2, Op: string(OpEnrol),
 		Path: []string{"mutation", "holds", "issuer"}},
+	{Name: "Session.IssuerSession", Since: 3, Op: string(OpOpen),
+		Path: []string{"mutation", "issuer_session"}},
 }
 
 // VersionedFields is the table, for the conformance suite and for an operator

@@ -12,9 +12,10 @@ import (
 // An issuer's NOTICE is a token it sends this engine outside any sign-in, to
 // say that something happened to one of its accounts: a Security Event Token
 // (RFC 8417) of the OpenID RISC `account-disabled` type, pushed to the engine
-// (RFC 8935). It is verified as an ID token is (signature, `iss`, `aud`)
-// and then held to its own rules: an explicit `typ`, so an ID token or another
-// kind of notice is never read as this one; an `iat` within its lifetime; a
+// (RFC 8935), or a logout token (OpenID Connect Back-Channel Logout 1.0). It
+// is verified as an ID token is (signature, `iss`, `aud`) and then held to its
+// own rules: an explicit `typ`, so an ID token or another kind of notice is
+// never read as this one (a logout token may omit it, [VerifyLogout]); an `iat` within its lifetime; a
 // `jti`, which the caller takes once; no `nonce`, which only an ID
 // token carries; and exactly the one event it is read as.
 
@@ -22,6 +23,13 @@ const (
 	// TypeSecurityEvent is the `typ` a Security Event Token carries (RFC 8417
 	// section 2.3), compared without case and with `application/` optional.
 	TypeSecurityEvent = "secevent+jwt"
+
+	// TypeLogout is the `typ` a logout token carries (Back-Channel Logout
+	// 1.0 section 2.4), compared as [TypeSecurityEvent] is.
+	TypeLogout = "logout+jwt"
+
+	// EventLogout is the event a logout token carries.
+	EventLogout = "http://schemas.openid.net/event/backchannel-logout"
 
 	// EventAccountDisabled is the RISC event saying the issuer disabled an
 	// account (OpenID RISC Profile 1.0 section 2.3).
@@ -35,12 +43,18 @@ const (
 // outage here, and a captured notice gains nothing it could not do at once.
 const EventLifetime = 24 * time.Hour
 
-// ReplayWindow is how long the caller claims a notice's `jti` fleet-wide,
-// which stops a burst of deliveries and a prompt retry taking it twice: under
-// the fleet's longest claim. A SET verifying past it is held to once by the
-// operation its effect is written under, derived from its `jti`, which the
-// identity log remembers for far longer than [EventLifetime].
-const ReplayWindow = 5*time.Minute + 2*Skew
+// LogoutLifetime is how old a logout token's `iat` may be, beside [Skew]: an
+// issuer sends one once, at the logout, so minutes cover a slow delivery and
+// [ReplayWindow] covers it whole.
+const LogoutLifetime = 5 * time.Minute
+
+// ReplayWindow is how long the caller claims a notice's `jti` fleet-wide: a
+// logout token's whole lifetime, an `iat` [Skew] ahead accepted until
+// [LogoutLifetime] and another [Skew] past it, and under the fleet's longest
+// claim. A SET verifying past it is held to once by the operation its effect
+// is written under, derived from its `jti`, which the identity log remembers
+// for far longer than [EventLifetime].
+const ReplayWindow = LogoutLifetime + 2*Skew
 
 // MaxNoticeBytes bounds a notice as an ID token is bounded.
 const MaxNoticeBytes = maxIDToken
@@ -53,6 +67,7 @@ type noticeClaims struct {
 	IssuedAt  *numericDate               `json:"iat"`
 	Expires   *numericDate               `json:"exp"`
 	ID        string                     `json:"jti"`
+	SessionID string                     `json:"sid"`
 	Nonce     json.RawMessage            `json:"nonce"`
 	Events    map[string]json.RawMessage `json:"events"`
 	SubjectID json.RawMessage            `json:"sub_id"`
@@ -93,6 +108,43 @@ func (rp *RelyingParty) VerifyDisable(ctx context.Context, raw string) (Disable,
 	return Disable{Subject: subject, ID: c.ID, IssuedAt: c.IssuedAt.time()}, nil
 }
 
+// Logout is a verified logout token: the issuer ended the session SessionID
+// names, or every session of Subject where it names no session. At least one
+// is set.
+type Logout struct {
+	// Subject is the account's `sub` at the configured issuer, or empty.
+	Subject string
+	// SessionID is the issuer's session, `sid`, or empty.
+	SessionID string
+	// ID is the token's `jti`, which the caller refuses a second time.
+	ID string
+}
+
+// VerifyLogout verifies a logout token (Back-Channel Logout 1.0 section
+// 2.6): a notice typed `logout+jwt` or untyped, that carries an `exp`, the
+// logout event as an object, and a `sub`, a `sid` or both. UNTYPED IS TAKEN
+// because the specification only recommends the type, and the event and the
+// refused `nonce` already keep an ID token or another notice from reading as
+// one; another type is still refused.
+func (rp *RelyingParty) VerifyLogout(ctx context.Context, raw string) (Logout, error) {
+	c, err := rp.notice(ctx, raw, TypeLogout, LogoutLifetime)
+	if err != nil {
+		return Logout{}, err
+	}
+	event, ok := c.Events[EventLogout]
+	switch {
+	case c.Expires == nil:
+		return Logout{}, &Refusal{Reason: ReasonExpired}
+	case !ok || !isObject(event):
+		return Logout{}, &Refusal{Reason: ReasonEvent}
+	case c.Subject == "" && c.SessionID == "",
+		c.Subject != "" && !printable(c.Subject, maxSubject),
+		c.SessionID != "" && !printable(c.SessionID, maxSubject):
+		return Logout{}, &Refusal{Reason: ReasonSubject}
+	}
+	return Logout{Subject: c.Subject, SessionID: c.SessionID, ID: c.ID}, nil
+}
+
 // notice verifies a notice of the type typ, issued within lifetime, and holds
 // its claims to the rules every notice shares (this file's head).
 func (rp *RelyingParty) notice(ctx context.Context, raw, typ string,
@@ -105,7 +157,7 @@ func (rp *RelyingParty) notice(ctx context.Context, raw, typ string,
 	if err != nil {
 		return noticeClaims{}, err
 	}
-	if !typed(t.typ, typ) {
+	if !typed(t.typ, typ) && (typ != TypeLogout || t.typ != "") {
 		return noticeClaims{}, &Refusal{Reason: ReasonType}
 	}
 	var c noticeClaims

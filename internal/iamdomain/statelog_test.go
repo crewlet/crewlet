@@ -212,7 +212,13 @@ func encodeSuiteRecord(kind, id, opID string, version int) ([]byte, error) {
 func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	const id = "018f3a9c-0000-7000-8000-0000000ca44e"
 	op, person, payload, scope := suitePayload(iamdomain.KindDirectory, id)
+	subject := iamdomain.DirectorySubject()
 	switch field.Name {
+	case "Session.IssuerSession":
+		op, person, payload, scope = suitePayload(iamdomain.KindSession, id)
+		opened := payload.(iamdomain.Session)
+		opened.IssuerSession = "issuer-session-blind-" + id
+		payload, subject = opened, iamdomain.SessionSubject(id)
 	case "RecordEnvelope.Op link":
 		op, payload = iamdomain.OpLink, iamdomain.IssuerLink{
 			V: iamdomain.DocumentVersion, Issuer: "issuer-blind-" + id}
@@ -229,7 +235,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 	}
 	return iamdomain.Encode(iamdomain.MutationRecord{
 		RecordEnvelope: iamdomain.RecordEnvelope{
-			OpID: "carrying-" + field.Name, Subject: iamdomain.DirectorySubject(),
+			OpID: "carrying-" + field.Name, Subject: subject,
 			Op: op, CreatedAt: time.Unix(1_700_000_000, 0).UTC(), Gen: 1,
 			Writer: "suite-node", Scope: scope,
 		},

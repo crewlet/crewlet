@@ -71,6 +71,11 @@ type estate struct {
 	// starts are the sessions this estate was asked to open, in order.
 	starts []iamdomain.SessionStart
 
+	// behind is a node whose rows cannot vouch for the identity log's end,
+	// and unlisted one that cannot read its sessions to sign out at all.
+	behind   bool
+	unlisted bool
+
 	// closes records every session ended, and closeErr is what ending
 	// one answers.
 	closes   []closedSession
