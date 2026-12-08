@@ -11,7 +11,7 @@
  * The newest release's copy of the docs (`/engine/latest/`; main is
  * `/engine/next/`, an older line `/engine/vX.Y/`). See `docs/index.md`.
  */
-const DOCS_BASE = "https://docs.crewlet.ai/engine/latest/";
+const DOCS_BASE = "https://docs.crewlet.com/engine/latest/";
 
 /** A section of an integration's page: the page's slug and a heading's anchor. */
 export interface DocSection {

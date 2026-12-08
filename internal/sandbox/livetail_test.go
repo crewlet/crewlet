@@ -437,7 +437,7 @@ func TestATailAnswererNeedsAConditionRule(t *testing.T) {
 func tailRequestTo(t *testing.T, rig *tailRig, node string) []byte {
 	t.Helper()
 	raw, err := json.Marshal(tailRequest{Version: tailWireVersion, TurnID: "t1",
-		LaunchID: rig.launch, Node: node})
+		LaunchID: rig.launch, Node: node, BudgetMS: TailReadBudget.Milliseconds()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +579,7 @@ func TestAStoppedLaunchsReadingIsLetGo(t *testing.T) {
 	// peer is told only by its own read; ask it the way an asker that read
 	// the record a moment earlier would.
 	raw, err := json.Marshal(tailRequest{Version: tailWireVersion, TurnID: "t1",
-		LaunchID: rig.launch, Node: boxHost})
+		LaunchID: rig.launch, Node: boxHost, BudgetMS: TailReadBudget.Milliseconds()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1025,8 +1025,8 @@ func TestAnAbandonedRequestFreesItsAnswerSlot(t *testing.T) {
 			close(gate)
 			t.Fatal("the host's answer waited on a box that never answered; want its share of the budget")
 		}
-		if waited := time.Since(began); waited != ask.answerBudget() {
-			t.Errorf("the host answered after %v on a 400 ms budget; want its share, %v", waited, ask.answerBudget())
+		if share, _ := ShareLeft(ask.BudgetMS, 0); time.Since(began) != share {
+			t.Errorf("the host answered after %v on a 400 ms budget; want its share, %v", time.Since(began), share)
 		}
 		var rep tailReply
 		if err := json.Unmarshal(raw, &rep); err != nil {
@@ -1092,21 +1092,118 @@ func TestARequestItsCallerCancelledIsNoClass(t *testing.T) {
 	})
 }
 
-// THE HOST ANSWERS INSIDE THE BUDGET ITS ASKER SENT, and inside the fleet read
-// budget for a request that names none — the zero value's meaning.
-func TestTheHostAnswersInsideTheAskersBudget(t *testing.T) {
+// THE HOST ANSWERS INSIDE ITS SHARE OF ITS ASKER'S WAIT, COUNTED FROM THE
+// REQUEST'S ARRIVAL as the queue stamped it before any wait for a slot
+// (queue.Arrived), never from its handler's start: a request carrying 400 ms
+// that waited 200 ms for a slot is answered 100 ms later, its share's three
+// quarters less what it waited; and a request carrying no wait, which no
+// asker of this build sends, is answered nothing and reads nothing. In a
+// bubble, the box's read held on the gate.
+//
+// Mutations, each red: count the share from the handler's start, and the
+// answer waits 300 ms; read a request carrying no wait for the fleet budget.
+func TestTheHostAnswersInsideItsShareCountedFromTheRequestsArrival(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]struct {
-		budgetMS int64
-		want     time.Duration
-	}{
-		"an asker's own": {budgetMS: 1000, want: 750 * time.Millisecond},
-		"none named":     {budgetMS: 0, want: time.Duration(float64(TailReadBudget) * answerShare)},
-	} {
-		if got := (tailRequest{BudgetMS: c.budgetMS}).answerBudget(); got != c.want {
-			t.Errorf("%s: answer budget = %v; want %v", name, got, c.want)
+	inBubble(t, func(t *testing.T) {
+		rig := newTailRig(t)
+		rig.runner.Say(SourceTranscript, "slow\n")
+		gate := make(chan struct{})
+		rig.runner.LiveGate = gate
+		host := &capturingServer{TailServer: rig.client(t)}
+		rig.serveWith(t, boxHost, host, rig.feeds(t))
+		request := func(budgetMS int64) []byte {
+			raw, err := json.Marshal(tailRequest{Version: tailWireVersion, TurnID: "t1", LaunchID: rig.launch,
+				Node: boxHost, BudgetMS: budgetMS})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return raw
 		}
-	}
+		began := time.Now()
+		raw, err := host.handler(queue.Arriving(t.Context(), began.Add(-200*time.Millisecond)), request(400))
+		if err != nil {
+			t.Fatalf("the host's handler: %v", err)
+		}
+		if took := time.Since(began); took != 100*time.Millisecond {
+			t.Errorf("a request carrying 400 ms that waited 200 ms for a slot was answered %v later; want "+
+				"100 ms, what was left of its share", took)
+		}
+		var rep tailReply
+		if err := json.Unmarshal(raw, &rep); err != nil || rep.Failed != TailFailure(WhyProviderUnavailable) {
+			t.Errorf("the host's answer on a slow box = %+v, %v; want the box not answering yet", rep, err)
+		}
+		reads := rig.runner.Reads()
+		if reply, err := host.handler(t.Context(), request(0)); !errors.Is(err, errTailNoWait) || reply != nil {
+			t.Errorf("a request carrying no wait was answered %q, %v; want nothing", reply, err)
+		}
+		close(gate)
+		eventually(t, func() bool { return rig.runner.Reads() == reads+1 }, "the read did not go on")
+		if got := rig.runner.Reads(); got != reads+1 {
+			t.Errorf("a request carrying no wait read the box (%d reads, want %d)", got, reads+1)
+		}
+	})
+}
+
+// THE ASKER CARRIES THE WAIT IT WAITS: a reader whose budget is thirty seconds,
+// asked by a caller whose context ends in a second and a half, tells the host
+// it waits a second and a half, so the host's share ends while somebody still
+// reads it; and a caller whose deadline has passed asks nothing.
+//
+// Mutation: carry the reader's budget, and the host reads for a share of
+// thirty seconds an asker that had gone.
+func TestTheAskerCarriesTheWaitItWaits(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig := newTailRig(t)
+		rig.runner.Say(SourceTranscript, "said\n")
+		rig.serve(t, boxHost)
+		var carried []int64
+		var mu sync.Mutex
+		reader := rig.reader(t)
+		reader.Queue = askingWith(func(raw []byte) {
+			var req tailRequest
+			if json.Unmarshal(raw, &req) == nil {
+				mu.Lock()
+				carried = append(carried, req.BudgetMS)
+				mu.Unlock()
+			}
+		}, reader.Queue)
+		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+		defer cancel()
+		if _, err := reader.Tail(ctx, TailQuery{TurnID: "t1", LaunchID: rig.launch}); err != nil {
+			t.Fatalf("Tail: %v", err)
+		}
+		mu.Lock()
+		got := slices.Clone(carried)
+		mu.Unlock()
+		if len(got) != 1 || got[0] != 1500 {
+			t.Errorf("a reader of a 30 s budget, asked with 1.5 s left, carried %v ms; want 1500", got)
+		}
+		gone, end := context.WithDeadline(t.Context(), time.Now().Add(-time.Millisecond))
+		defer end()
+		if _, err := reader.Tail(gone, TailQuery{TurnID: "t1", LaunchID: rig.launch}); err == nil {
+			t.Error("a caller whose deadline had passed was answered; want it asked nothing")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(carried) != 1 {
+			t.Errorf("a caller whose deadline had passed asked the host (%d asks)", len(carried))
+		}
+	})
+}
+
+// askingWith is a's asks, each request handed to saw before it is asked.
+func askingWith(saw func(raw []byte), a TailAsker) TailAsker { return sawAsks{saw: saw, TailAsker: a} }
+
+// sawAsks hands each request to saw before asking it.
+type sawAsks struct {
+	saw func(raw []byte)
+	TailAsker
+}
+
+func (s sawAsks) Ask(ctx context.Context, subject string, request []byte, want int) ([][]byte, error) {
+	s.saw(request)
+	return s.TailAsker.Ask(ctx, subject, request, want)
 }
 
 // EVERY OUTCOME IS ONE THIS BUILD NAMES, and the launching one is among them.

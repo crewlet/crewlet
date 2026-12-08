@@ -141,13 +141,19 @@ func TestTheStateNamesEachTabOnceAndFitsItsBound(t *testing.T) {
 		t.Fatalf("the fitted state is %d bytes, rev %d, %d tabs: want at most %d, rev 3, every tab", made.Bytes,
 			made.Doc.Rev, len(made.Doc.Tabs), browser.MaxStateBytes)
 	}
-	var user struct {
-		Doc browser.State `json:"doc"`
-	}
-	w.box.Probe(t).Do(map[string]any{"op": "state_make", "boot": w.boot, "running": "running", "tabs": []any{
-		map[string]any{"id": "t1", "front": true, "title": "", "url": "https://u:p@example.com/x?y#z"}}}, &user)
-	if len(user.Doc.Tabs) != 1 || user.Doc.Tabs[0].URL != "https://example.com/x?y#z" || user.Doc.Tabs[0].URLCut {
-		t.Errorf("an address with a user name and password reads %+v, want https://example.com/x?y#z", user.Doc.Tabs)
+	for address, want := range map[string]string{
+		"https://u:p@example.com/x?y#z":             "https://example.com/x?y#z",
+		"view-source:https://u:p@example.com/x?y#z": "view-source:https://example.com/x?y#z",
+	} {
+		var user struct {
+			Doc browser.State `json:"doc"`
+		}
+		w.box.Probe(t).Do(map[string]any{"op": "state_make", "boot": w.boot, "running": "running", "tabs": []any{
+			map[string]any{"id": "t1", "front": true, "title": "", "url": address}}}, &user)
+		if len(user.Doc.Tabs) != 1 || user.Doc.Tabs[0].URL != want || user.Doc.Tabs[0].URLCut {
+			t.Errorf("an address with a user name and password, %s, reads %+v, want %s", address, user.Doc.Tabs,
+				want)
+		}
 	}
 	cut := 0
 	for i, tab := range made.Doc.Tabs {
@@ -168,14 +174,15 @@ func TestTheStateNamesEachTabOnceAndFitsItsBound(t *testing.T) {
 // THE BOX READS A USER IN AN ADDRESS AS THE HUB DOES: over addresses the two
 // readers could part on (an escape net/url refuses, %zz, a%2 or one in the
 // host; an empty user; an upper-case scheme; an @ in a path, a query or a
-// fragment; an opaque address; one no URL parser reads), the box keeps an
-// address as it is exactly where internal/browser's ParseState takes it, and
-// the hub takes every state the box makes, the addresses it changed among
-// them. So no state is refused for a user the box's reader missed. On the
-// probe, on each Node.
+// fragment; an opaque address; one no URL parser reads; one a scheme wraps,
+// view-source: or blob:), the box keeps an address as it is exactly where
+// internal/browser's ParseState takes it, and the hub takes every state the
+// box makes, the addresses it changed among them. So no state is refused for
+// a user the box's reader missed. On the probe, on each Node.
 //
 // Mutations, each red: the hub reads a user through net/url; the box reads
-// one through the URL parser's username and password.
+// one through the URL parser's username and password; either reads only the
+// scheme in front.
 func TestTheBoxReadsAUserInAnAddressAsTheHubDoes(t *testing.T) {
 	const boot = "00000000000000b1"
 	addresses := []string{
@@ -184,6 +191,9 @@ func TestTheBoxReadsAUserInAnAddressAsTheHubDoes(t *testing.T) {
 		"https://user:secret@exa%41mple.com/", "https://u:p@[::1/", "ftp://u:p@example.com/f",
 		"https://example.com/", "https://example.com/%zz", "https://example.com/?to=a@example.com",
 		"https://example.com/a@b#c@d", "mailto:a@example.com", "data:,a@b", "about:blank",
+		"view-source:https://u:p@example.com/", "VIEW-SOURCE:HTTPS://U@EXAMPLE.COM/",
+		"view-source:view-source:https://u:p@example.com/", "blob:https://u:p@example.com/1b4c",
+		"view-source:https://u:p@[::1/", "view-source:https://example.com/a@b", "view-source:mailto:a@example.com",
 	}
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
@@ -212,6 +222,172 @@ func TestTheBoxReadsAUserInAnAddressAsTheHubDoes(t *testing.T) {
 			if _, err := browser.ParseState(body); err != nil {
 				t.Errorf("%s: the hub refuses the state the box made of it, its address %q: %v", address, kept, err)
 			}
+		}
+	})
+}
+
+// tabsOf is n tabs as the registry hands them to a state, t1 in front, each
+// titled title at address url.
+func tabsOf(n int, title, url string) []map[string]any {
+	tabs := make([]map[string]any, n)
+	for i := range tabs {
+		tabs[i] = map[string]any{"id": fmt.Sprintf("t%d", i+1), "front": i == 0, "loading": false, "crashed": false,
+			"title": title, "url": url}
+	}
+	return tabs
+}
+
+// dialogOf is a dialog as the control hands it to a state.
+func dialogOf(id, tab string, kind browser.DialogType, message, def string) map[string]any {
+	return map[string]any{"id": id, "tab": tab, "type": kind, "message": message, "default": def}
+}
+
+// THE STATE FITS DIALOGS THEN TABS: of what pages ask, the box lists at most
+// control.dialogs dialogs, those on the tabs it lists in the order the
+// control gives them, each message its first control.dialog_chars characters,
+// its lines kept and its other controls stripped, cut where more followed,
+// each default its first control.default_chars less its controls; and a file
+// chooser only on a tab it lists. A state past its bound has its dialogs'
+// messages cut, from the last dialog, before any tab's address, and every
+// message emptied before an address goes. The hub takes every state the box
+// makes. On the probe, on each Node.
+//
+// Mutations, each red: fit the tabs before the dialogs; count a message's
+// bytes; list a dialog of a tab the state leaves out; strip controls first.
+func TestTheStateFitsDialogsThenTabs(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		made := func(what string, tabs []map[string]any, fields map[string]any) browser.State {
+			t.Helper()
+			var got struct {
+				Doc   json.RawMessage `json:"doc"`
+				Bytes int             `json:"bytes"`
+			}
+			probe.Do(map[string]any{"op": "state_make", "boot": "00000000000000c1", "running": "running",
+				"tabs": tabs, "fields": fields}, &got)
+			s, err := browser.ParseState(got.Doc)
+			if err != nil || got.Bytes > browser.MaxStateBytes {
+				t.Fatalf("%s: the hub answers %v for the box's state of %d bytes", what, err, got.Bytes)
+			}
+			return s
+		}
+
+		lines := "a\nb\u0007\u009b" + strings.Repeat("é", browser.MaxDialogMessageChars-5) + "past"
+		bounded := made("past each bound", tabsOf(browser.MaxTabs+1, "", "https://example.com/"), map[string]any{
+			"dialogs": []any{
+				dialogOf("d1", fmt.Sprintf("t%d", browser.MaxTabs+1), browser.DialogAlert, "on a tab left out", ""),
+				dialogOf("d2", "t1", browser.DialogAlert, lines, ""),
+				dialogOf("d3", "t2", browser.DialogPrompt, strings.Repeat("嗨", browser.MaxDialogMessageChars+1),
+					"\u0007"+strings.Repeat("é", browser.MaxTitleChars)),
+				dialogOf("d4", "t3", browser.DialogConfirm, "<b>&</b>", ""),
+				dialogOf("d5", "t4", browser.DialogBeforeUnload, "", ""),
+				dialogOf("d6", "t5", browser.DialogAlert, "a fifth on a listed tab", ""),
+			},
+			"file_chooser": map[string]any{"tab": "t6", "multiple": true},
+		})
+		want := []browser.Dialog{
+			{ID: "d2", Tab: "t1", Type: browser.DialogAlert, Message: "a\nb" + strings.Repeat("é",
+				browser.MaxDialogMessageChars-5), Cut: true},
+			{ID: "d3", Tab: "t2", Type: browser.DialogPrompt, Message: strings.Repeat("嗨",
+				browser.MaxDialogMessageChars), Cut: true, Default: strings.Repeat("é", browser.MaxTitleChars-1)},
+			{ID: "d4", Tab: "t3", Type: browser.DialogConfirm, Message: "<b>&</b>"},
+			{ID: "d5", Tab: "t4", Type: browser.DialogBeforeUnload},
+		}
+		if !slices.Equal(bounded.Dialogs, want) {
+			t.Errorf("past each bound the state lists %+v, want %+v", bounded.Dialogs, want)
+		}
+		if c := bounded.FileChooser; c == nil || *c != (browser.FileChooser{Tab: "t6", Multiple: true}) {
+			t.Errorf("the file chooser on a listed tab is listed as %+v", c)
+		}
+		unlisted := made("a file chooser on a tab left out", tabsOf(browser.MaxTabs+1, "", "https://example.com/"),
+			map[string]any{"dialogs": []any{}, "file_chooser": map[string]any{"tab": fmt.Sprintf("t%d",
+				browser.MaxTabs+1), "multiple": false}})
+		if unlisted.FileChooser != nil || unlisted.Dialogs == nil {
+			t.Errorf("with its tab left out, the state lists the file chooser %+v and dialogs %v, want none and []",
+				unlisted.FileChooser, unlisted.Dialogs)
+		}
+
+		long := func() []any {
+			var dialogs []any
+			for i := range browser.MaxDialogs {
+				dialogs = append(dialogs, dialogOf(fmt.Sprintf("d%d", i+1), fmt.Sprintf("t%d", i+1),
+					browser.DialogAlert, strings.Repeat("😀", browser.MaxDialogMessageChars), ""))
+			}
+			return dialogs
+		}
+		near := made("past the bound by less than the messages", tabsOf(browser.MaxTabs, "",
+			"https://example.com/"+strings.Repeat("a", 1593)), map[string]any{"dialogs": long()})
+		cut := -1
+		for i, d := range near.Dialogs {
+			whole := d.Message == strings.Repeat("😀", browser.MaxDialogMessageChars)
+			switch {
+			case cut < 0 && whole && !d.Cut:
+			case cut < 0 && d.Cut:
+				cut = i
+			case cut >= 0 && d.Cut && d.Message == "":
+			default:
+				t.Errorf("dialog %d of a state past its bound is %d characters, cut %v: messages are cut from the "+
+					"last dialog", i, len([]rune(d.Message)), d.Cut)
+			}
+		}
+		if cut < 0 || len(near.Dialogs) != browser.MaxDialogs {
+			t.Errorf("a state past its bound lists %d dialogs, the first cut %d: want every dialog, the last cut",
+				len(near.Dialogs), cut)
+		}
+		for i, tab := range near.Tabs {
+			if tab.URLCut || tab.TitleCut {
+				t.Errorf("tab %d of a state past its bound by less than its messages is %+v: messages go first", i, tab)
+			}
+		}
+		full := made("past the bound by more than the messages", tabsOf(browser.MaxTabs,
+			strings.Repeat("é", browser.MaxTitleChars),
+			"https://example.com/"+strings.Repeat("a", browser.MaxURLBytes-len("https://example.com/"))),
+			map[string]any{"dialogs": long()})
+		for i, d := range full.Dialogs {
+			if d.Message != "" || !d.Cut {
+				t.Errorf("dialog %d of a state past its bound by more than its messages keeps %d characters", i,
+					len([]rune(d.Message)))
+			}
+		}
+		if last := full.Tabs[len(full.Tabs)-1]; !last.URLCut || last.TitleCut {
+			t.Errorf("the last tab of a state past its bound by more than its messages is %+v: its address goes "+
+				"next, and no title", last)
+		}
+	})
+}
+
+// THE BOX READS A DIALOG'S WORDS NO FURTHER THAN THEIR BOUNDS: a page writes
+// a prompt's default as long as it likes, which no Chromium bounds, so of a
+// message and a default a million characters each a state reads at most one
+// past control.dialog_chars and control.default_chars, which tells it more
+// followed, and lists their first characters, the message marked cut: a
+// dialog costs each state the box posts its bounds, never the page's length.
+// On the probe, over words that count what is read of them, on each Node.
+//
+// Mutation: read a dialog's words whole before taking their first characters.
+func TestTheBoxReadsADialogsWordsNoFurtherThanTheirBounds(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		const length = 1_000_000
+		var got struct {
+			Listed browser.Dialog `json:"listed"`
+			Read   struct {
+				Message int `json:"message"`
+				Default int `json:"default"`
+			} `json:"read"`
+		}
+		boxhelpertest.Start(t, env, boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t).Do(
+			map[string]any{"op": "state_reads", "length": length}, &got)
+		want := browser.Dialog{ID: "d1", Tab: "t1", Type: browser.DialogPrompt,
+			Message: strings.Repeat("x", browser.MaxDialogMessageChars), Cut: true,
+			Default: strings.Repeat("x", browser.MaxTitleChars)}
+		if got.Listed != want {
+			t.Errorf("the state lists the prompt with %d characters of its message, cut %v, and %d of its default, "+
+				"want %d, cut, and %d", len(got.Listed.Message), got.Listed.Cut, len(got.Listed.Default),
+				browser.MaxDialogMessageChars, browser.MaxTitleChars)
+		}
+		if got.Read.Message > browser.MaxDialogMessageChars+1 || got.Read.Default > browser.MaxTitleChars+1 {
+			t.Errorf("of a message and a default of %d characters each the state read %d and %d, past %d and %d",
+				length, got.Read.Message, got.Read.Default, browser.MaxDialogMessageChars+1, browser.MaxTitleChars+1)
 		}
 	})
 }

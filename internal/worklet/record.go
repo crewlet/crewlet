@@ -429,6 +429,10 @@ type Task struct {
 	// wait; a start set without one clears it.
 	WaitReason string `json:"wait_reason,omitempty" untrusted:"name"`
 
+	// Verified is the assignee's typed answer to the check the item asks it
+	// to make (an agent check), nil until it answers.
+	Verified *Verification `json:"verified,omitempty"`
+
 	// Changes are the changes (pull requests) the task waits on that their
 	// host reported merged or closed, by canonical URL.
 	Changes map[string]ChangeSettlement `json:"changes,omitempty"`
@@ -549,6 +553,10 @@ type Comment struct {
 	// Withdrawal is why its asker withdrew this question and what covers it
 	// now, set by the resolve that withdrew it; nil otherwise.
 	Withdrawal *Withdrawal `json:"withdrawal,omitempty"`
+
+	// Deferral is a person's "not yet" on the ANSWER that closes an ask
+	// (askdefer.go); nil on every other comment.
+	Deferral *Deferral `json:"deferral,omitempty"`
 
 	// Removed blanks the body and KEEPS the row, so replies still resolve
 	// against something.
@@ -723,6 +731,8 @@ type TaskPatch struct {
 	ClearDue   bool       `json:"clear_due,omitempty"`
 	DueAllDay  *bool      `json:"due_all_day,omitempty"`
 	WaitReason *string    `json:"wait_reason,omitempty"`
+	// Verified is a seat's answer to its item's check ([Task.Verified]).
+	Verified *Verification `json:"verified,omitempty"`
 
 	// ChangeSettled is a change the task waits on merging or closing.
 	ChangeSettled *ChangeSettlement `json:"change_settled,omitempty"`

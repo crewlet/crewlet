@@ -232,6 +232,7 @@ type UsageReader interface {
 	ServerToolCalls(ctx context.Context, q usage.ServerToolCallsQuery) ([]usage.ServerToolCallsRow, error)
 	ToolsElided(ctx context.Context, from, to string) (int64, error)
 	TurnLedger(ctx context.Context, q usage.SpendQuery) ([]usage.TurnLedgerRow, error)
+	MeterTotals(ctx context.Context) (usage.Totals, error)
 	RepoReadsPage(ctx context.Context, q usage.RepoReadsQuery, after usage.Group, budget int) (usage.Page[usage.RepoReader], error)
 	RepoReadsElided(ctx context.Context, q usage.RepoReadsQuery) (int64, error)
 }
@@ -336,6 +337,10 @@ type ChatWriter interface {
 		emoji string) (chatlet.Written, error)
 	Unreact(ctx context.Context, actor chatlet.Actor, channelID, messageID,
 		emoji string) (chatlet.Written, error)
+	// TakeReceipt is the engine's record on a seat's receipt for a message
+	// that its running turn took it ([chatlet.Store.TakeReceipt]).
+	TakeReceipt(ctx context.Context, actor chatlet.Actor, channelID, messageID, handle string,
+		as chatlet.Taken) (chatlet.Written, error)
 
 	// The admin's writes, which no seat is handed; the erase and the prune
 	// take the operation id the caller derived, as a purge does.

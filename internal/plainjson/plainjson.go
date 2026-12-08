@@ -36,7 +36,11 @@
 //   - a TIER SCHEMA ([github.com/crewlet/crewlet/internal/config.Schema], the
 //     committed and published `schema/*.schema.json`) is read by an editor
 //     showing a field's description on hover, by a person reading the file
-//     and by a model authoring a document against it.
+//     and by a model authoring a document against it;
+//   - a SEAT'S BROWSER STREAM'S HEADS
+//     ([github.com/crewlet/crewlet/internal/api/browserapi]) carry the titles
+//     and addresses a person watching is shown as text, and are bounded at
+//     three bytes for each byte the box sent, where an escaped `<` is six.
 //
 // # The text ends where its value does
 //

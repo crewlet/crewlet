@@ -22,7 +22,7 @@ import {
 } from "~/app/assistant/draft.ts";
 import type { AccessAnswer, AccessSeat } from "~/contract/access.ts";
 import { pageContextFits } from "~/protocol/assistantWire.ts";
-import type { AccessDraft } from "./api.ts";
+import type { AccessDraft } from "~/lib/seatAccess/api.ts";
 import { accessDraft, accessDraftPart, accessDraftsOf } from "./assistantDraft.ts";
 import {
   appStoreConnectAnswer,

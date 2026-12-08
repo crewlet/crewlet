@@ -267,16 +267,18 @@ func TestAStreamWritesWhatSecretsDoesAfterAKeyOnALineEndingInAnArmoursEnd(t *tes
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1170, 62))
 	filler := strings.Repeat("the build passed ok\n", stageStep/20+1)
-	exact := func(name, text string, got reading) {
+	exact := func(t *testing.T, name string, of redaction, got reading) {
 		t.Helper()
 		if got.err != nil {
 			t.Errorf("%s at the stream's own hold: Close answered %v", name, got.err)
 			return
 		}
-		if want := Secrets(text); got.out != want {
+		if want := of.secrets(); got.out != want {
 			t.Errorf("%s at the stream's own hold: the stream wrote another text than Secrets %s", name, parted(got.out, want))
 		}
 	}
+	// Each text is its own subtest, run beside the others, its cuts drawn
+	// before it runs, and its whole redaction read once for both readings.
 	for i, c := range armourEndFamily() {
 		if i >= 3 && i%80 != 0 {
 			// The probe's three, and every eightieth of the rest.
@@ -286,8 +288,13 @@ func TestAStreamWritesWhatSecretsDoesAfterAKeyOnALineEndingInAnArmoursEnd(t *tes
 		run.after = " sk-ant-" + testRun(r, testB64url, stageStep+r.IntN(stageStep)) + " tail |"
 		for _, c := range []armourEnd{c, run} {
 			text := filler + c.text() + "done\n"
-			exact(c.name(), text, readHolding(text, holdBytes(), r, 96<<10))
-			checkReading(t, c.name()+" at a hold of 64 KiB", text, readHolding(text, 64<<10, r, 96<<10))
+			own, low := cuts(r, len(text), 96<<10), cuts(r, len(text), 96<<10)
+			t.Run(c.name(), func(t *testing.T) {
+				t.Parallel()
+				of := redactionOf(text)
+				exact(t, c.name(), of, readCut(text, holdBytes(), own))
+				checkReadingOf(t, c.name()+" at a hold of 64 KiB", of, readCut(text, 64<<10, low))
+			})
 		}
 	}
 	// The probe's shape after a run, and a run past the hold a step and a
@@ -298,7 +305,12 @@ func TestAStreamWritesWhatSecretsDoesAfterAKeyOnALineEndingInAnArmoursEnd(t *tes
 	before := "x sk-" + testRun(r, testB64url, 300<<10) + " |\n" + armourEndDefault.text()
 	past := "sk-ant-" + testRun(r, testB64url, holdBytes()+2*stageStep) + "\n" + filler
 	text := before + strings.Repeat("the build passed ok\n", (stageStep+streamWindow)/20) + past
-	exact("the probe's shape after a run, a run past the hold a step on", text, readHolding(text, holdBytes(), r, 256<<10))
+	const probe = "the probe's shape after a run, a run past the hold a step on"
+	cut := cuts(r, len(text), 256<<10)
+	t.Run(probe, func(t *testing.T) {
+		t.Parallel()
+		exact(t, probe, redactionOf(text), readCut(text, holdBytes(), cut))
+	})
 }
 
 // A STREAM CLAIMS A VALUE IT READS OPEN APART FROM ITS KEY, as [claimed]

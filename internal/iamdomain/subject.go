@@ -21,10 +21,11 @@
 // through. So there is no uniqueness constraint anywhere in this estate, and
 // there is nothing to add one to.
 //
-// What keeps an address, a login and a seat binding to one holder instead is
-// that EVERY WRITE THAT SETS OR FREES ONE IS A RECORD ON ONE SUBJECT — the
-// directory ([KindDirectory]): an administrator's create, a redemption, an
-// invitation and its cancellation, an identity change and a removal. An OPEN
+// What keeps an address, a login, a seat binding and an issuer link (ADR-0185)
+// to one holder instead is that EVERY WRITE THAT SETS OR FREES ONE IS A RECORD
+// ON ONE SUBJECT, the directory ([KindDirectory]): an administrator's create, a
+// redemption, an invitation and its cancellation, an identity change, a link
+// ([OpLink]) and a removal. An OPEN
 // INVITATION holds an address AND a seat as surely as a person does, from its
 // issue until it is redeemed, cancelled or ages out. Its decide reads the
 // whole directory in its own snapshot, refuses a value somebody else holds —
@@ -45,7 +46,7 @@
 //
 // # Two subjects meet on one row, and never on one column
 //
-// The directory CREATES a person's row, sets its three unique columns, and
+// The directory CREATES a person's row, sets its unique columns, and
 // DELETES it; the person's own subject owns the document and the
 // columns derived from it. A directory record after the enrolment never
 // touches the document, and a person record never touches a unique column and

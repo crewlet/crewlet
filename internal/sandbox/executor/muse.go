@@ -62,6 +62,10 @@ func (Muse) Name() string { return MuseName }
 // 1050-second bound was answered whole (measured on 1.4.25).
 func (Muse) MCPCallCeiling() time.Duration { return 0 }
 
+// ResidentPeak is measured on 1.4.25 (residentpeak.go): MiB at
+// one turn, then resuming 16, 64, 128 and 256 MiB of session.
+func (Muse) ResidentPeak() ResidentPeak { return measuredPeak("1.4.25", 318, 572, 1207, 2042, 3713) }
+
 // Resumes says Muse Code continues a session it ran: `muse exec --session-id`
 // on an id its data directory holds resumes it (measured on 1.4.25).
 func (Muse) Resumes() bool { return true }
@@ -1332,11 +1336,10 @@ const museChargeBytes sandbox.Charge = 1
 // one that never under-counts its next request, since Muse compacts at its
 // catalogue's window for the model (api.meta.ai's, behind a sign-in), which
 // the session's record does not hold (measured on 1.4.25):
-//   - FirstRequestBox, with no point its box can say: the relaunch always
-//     hands the summarized telling;
+//   - in its box (its profile's first_request), with no point its box can
+//     say: the relaunch always hands the summarized telling;
 //   - CallKeyingNone: no reading of the session thins a telling;
 //   - [museChargeBytes].
 func (Muse) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
-		Charge: museChargeBytes}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: museChargeBytes}
 }

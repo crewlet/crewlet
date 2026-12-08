@@ -205,9 +205,10 @@ const (
 	// (ADR-0151), written by whoever runs that site.
 	SourceWebPage Source = "web_page"
 
-	// SourceBrowserPage is a page a seat's own browser shows it — its text,
-	// its title and address, what it logged — as its box's browser server
-	// hands it over, written by whoever runs that site, so it is read at
+	// SourceBrowserPage is a page a browser shows: a seat's own, as its box's
+	// browser server hands it over (its text, title and address, what it
+	// logged), or the person's desktop browser Ask Crewlet works a plan step
+	// in (ADR-0186). Written by whoever runs that site, so it is read at
 	// [TrustExternal] naming no writer.
 	SourceBrowserPage Source = "browser_page"
 )

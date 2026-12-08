@@ -117,17 +117,42 @@ test("an unavailable answer comes back sooner than a slow poll would", async () 
   expect(asked).toHaveBeenCalledTimes(2);
 });
 
-// A ZERO HINT IS THE ENGINE SAYING WAITING WILL NOT CHANGE IT — a full log, a
-// record this node cannot decode — so nothing re-asks on a timer; a reconnect
-// or the reader does.
-test("a zero hint is not asked again on its own", async () => {
-  const { asked } = mount([refuse("unavailable", 0), answer]);
+// NOR SOONER THAN THE ENGINE SAID BY A FAST ONE: a node that said twelve
+// seconds is not asked at three, six and nine. Mutation: take the sooner of
+// the poll and the hint and the second ask lands at three seconds.
+test("an unavailable answer is not asked again sooner by a fast poll", async () => {
+  const { asked } = mount([refuse("unavailable", 12), answer], 3_000);
   await afterMicrotasks();
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(120_000);
+    await vi.advanceTimersByTimeAsync(11_999);
   });
   expect(asked).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(asked).toHaveBeenCalledTimes(2);
+  // ANSWERED, the poll keeps its own cadence again.
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3_000);
+  });
+  expect(asked).toHaveBeenCalledTimes(3);
 });
+
+// A ZERO HINT IS THE ENGINE SAYING WAITING WILL NOT CHANGE IT — a full log, a
+// record this node cannot decode — so nothing re-asks on a timer, the poll
+// included; a reconnect or the reader does. Mutation: fall back to the poll
+// on a zero and the poll asks every five seconds.
+test.each([undefined, 5_000])(
+  "a zero hint is not asked again on its own (poll %s)",
+  async (poll) => {
+    const { asked } = mount([refuse("unavailable", 0), answer], poll);
+    await afterMicrotasks();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    expect(asked).toHaveBeenCalledTimes(1);
+  },
+);
 
 // AN UNAVAILABLE FRAME THAT NAMED NO WAIT is a peer that said nothing better,
 // and waits what the engine says when it has nothing better.
@@ -140,6 +165,18 @@ test("an unavailable answer that named no wait is asked again after the default"
   expect(asked).toHaveBeenCalledTimes(1);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(asked).toHaveBeenCalledTimes(2);
+});
+
+// A REFUSAL NAMING NO WAIT keeps the poll's cadence: it is a fact about the
+// request or the reader, which a poll asks about again as it would have.
+// Mutation: stop the poll on every refusal and the second ask never goes.
+test("a refusal that names no wait keeps the poll's cadence", async () => {
+  const { asked } = mount([refuse("unauthorized"), answer], 5_000);
+  await afterMicrotasks();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5_000);
   });
   expect(asked).toHaveBeenCalledTimes(2);
 });

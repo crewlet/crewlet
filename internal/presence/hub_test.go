@@ -158,9 +158,10 @@ func TestAStoppingNodeTakesItsMembersWithIt(t *testing.T) {
 
 // A PRESENCE FRAME THE FLEET DID NOT SEAL SHOWS NOBODY: not a frame at all,
 // one sealed under another fleet's key, one sealed in another key domain, one
-// past its expiry and one whose member is malformed each leave the room as it
-// was, while the same frame sealed by the fleet shows its member (which is
-// what proves the case could fail).
+// past its expiry and the wire's allowance for two clocks, and one whose
+// member is malformed each leave the room as it was, while the same frame
+// sealed by the fleet shows its member (which is what proves the case could
+// fail).
 func TestAPresenceFrameTheFleetDidNotSealShowsNobody(t *testing.T) {
 	t.Parallel()
 	broker, c := memory.NewBroker(), newClock()
@@ -185,7 +186,7 @@ func TestAPresenceFrameTheFleetDidNotSealShowsNobody(t *testing.T) {
 		t.Fatal(err)
 	}
 	expired := forged
-	expired.Until = c.Now().Add(-time.Second)
+	expired.Until = c.Now().Add(-FrameClockAllowance - time.Second)
 	malformed := forged
 	malformed.Upsert = []Member{{Session: "m", Seat: "mallory",
 		Kind: iam.ActorHuman, Activity: "dancing"}}
@@ -199,11 +200,11 @@ func TestAPresenceFrameTheFleetDidNotSealShowsNobody(t *testing.T) {
 	}
 	defer func() { _ = sender.Stop(context.Background()) }()
 	for name, payload := range map[string][]byte{
-		"not sealed at all":          unsealed,
-		"another fleet's key":        sealedFrom(t, recordseal.OneKey("k1", "not this fleet's"), forged),
-		"another channel's domain":   otherDomain,
-		"past its expiry":            sealedFrom(t, fleetRing, expired),
-		"a member no build can show": sealedFrom(t, fleetRing, malformed),
+		"not sealed at all":                 unsealed,
+		"another fleet's key":               sealedFrom(t, recordseal.OneKey("k1", "not this fleet's"), forged),
+		"another channel's domain":          otherDomain,
+		"past its expiry and the allowance": sealedFrom(t, fleetRing, expired),
+		"a member no build can show":        sealedFrom(t, fleetRing, malformed),
 	} {
 		if err := sender.Broadcast(t.Context(), subject(room1), payload); err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -260,6 +261,56 @@ func TestPresenceExpiresAfterThreeMissedHeartbeats(t *testing.T) {
 
 	// THREE MISSED: forty-five seconds since it was last heard.
 	c.Advance(time.Second)
+	b.hub.tick(t.Context(), c.Now())
+	b.seen.waitFor(t, "node-b", room1, "erin:viewing")
+}
+
+// A REPLAYED UPSERT LASTS ONLY UNTIL THE NODE'S NEXT REBROADCAST. The wire
+// believes a frame until its validity and the allowance for two clocks have
+// passed ([FrameClockAllowance]), so a copy of node-a's frame naming ida,
+// sealed an hour ago and sent again now, opens, and node-b, which never heard
+// her leave, shows her. Node-a's next rebroadcast names every member it holds,
+// and not ida, so it takes her out; the copy sent again once node-a is gone
+// shows her until [Expiry].
+//
+// Mutation: a full frame that keeps a member of its node it does not name,
+// and ida stays after node-a's rebroadcast.
+func TestAReplayedUpsertLastsOnlyUntilTheNodesNextRebroadcast(t *testing.T) {
+	t.Parallel()
+	broker, c := memory.NewBroker(), newClock()
+	b := startNode(t, broker, "node-b", c)
+	if _, _, err := joined(b.hub, room1, erin); err != nil {
+		t.Fatal(err)
+	}
+	waitListening(t, b.hub, room1)
+	send := func(f Frame) {
+		t.Helper()
+		if err := b.queue.Broadcast(t.Context(), subject(room1), sealedFrom(t, fleetRing, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sealed := c.Now().Add(-time.Hour)
+	copied := Frame{V: frameVersion, Kind: FrameState, Node: "node-a", Room: room1,
+		Upsert: []Member{{Session: "ida-session", Seat: "ida", Kind: iam.ActorHuman,
+			Activity: Viewing, At: sealed}},
+		Until: sealed.Add(FrameValidity)}
+	send(copied)
+	b.seen.waitFor(t, "node-b", room1, "erin:viewing", "ida:viewing")
+
+	// NODE-A'S NEXT REBROADCAST: every member it holds, and ida is not one.
+	send(Frame{V: frameVersion, Kind: FrameState, Node: "node-a", Room: room1,
+		Upsert: []Member{{Session: "jo-session", Seat: "jo", Kind: iam.ActorHuman,
+			Activity: Viewing, At: c.Now()}},
+		Full: true, Until: c.Now().Add(FrameValidity)})
+	b.seen.waitFor(t, "node-b", room1, "erin:viewing", "jo:viewing")
+
+	// NODE-A GONE: nothing replaces what the copy says, so ida lasts until
+	// nothing has been heard of her for [Expiry], as any member does.
+	c.Advance(Rebroadcast)
+	send(copied)
+	b.seen.waitFor(t, "node-b", room1, "erin:viewing", "ida:viewing", "jo:viewing")
+	c.Advance(Expiry)
 	b.hub.tick(t.Context(), c.Now())
 	b.seen.waitFor(t, "node-b", room1, "erin:viewing")
 }

@@ -55,6 +55,10 @@ type personView struct {
 	// (ADR-0013).
 	Seat string `json:"seat,omitempty"`
 
+	// IssuerLinked is whether they can sign in through the issuer the node
+	// configures (ADR-0185). The link itself never leaves the estate.
+	IssuerLinked bool `json:"issuer_linked"`
+
 	Grants []iam.Grant `json:"grants,omitempty"`
 
 	Epoch uint64 `json:"revocation_epoch"`
@@ -68,7 +72,7 @@ type personView struct {
 func (s *Service) viewOf(ctx context.Context, row iamdomain.PersonRow) personView {
 	out := personView{
 		ID: row.ID, Kind: row.Kind, Stage: row.Stage, Login: row.Login,
-		Seat: row.Seat, Grants: row.Grants,
+		Seat: row.Seat, IssuerLinked: row.IssuerLinked, Grants: row.Grants,
 		Epoch:     row.Epoch,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		Version: row.Version,
@@ -707,6 +711,53 @@ func (s *Service) PostMFAReset(w http.ResponseWriter, r *http.Request) {
 			map[string]any{
 				"id": id,
 				"detail": "Two-step verification was reset, but their " +
+					"sessions may still be open. Retry with the same " +
+					opkey.Header + ", or end them with DELETE " +
+					"/iam/people/" + id + "/sessions.",
+			})
+		return
+	}
+	s.answerWrite(w, r, opID, sequence(opID, cleared, revoked), nil,
+		map[string]any{"id": id})
+}
+
+// DeleteIssuerLink is `DELETE /iam/people/{id}/issuer-link`: an administrator
+// removes the link a person signs in through the issuer with (ADR-0185), and
+// ends their sessions, as a second factor's reset does, since what proved
+// them is gone. Nobody makes a link for somebody else, so no route here does.
+func (s *Service) DeleteIssuerLink(w http.ResponseWriter, r *http.Request) {
+	writer, ok := s.writerFor(r.Context())
+	if !ok {
+		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
+		return
+	}
+	id := r.PathValue("id")
+	op, ok := s.opIDFor(w, r, "issuer-unlink", nil)
+	if !ok {
+		return
+	}
+	opID := op.key
+	const reason = "their single sign-on link was removed"
+	cleared, err := writer.SetIssuerLink(r.Context(), iamdomain.IssuerLinkEdit{
+		PersonID: id, OpID: op.id, Reason: reason,
+	})
+	if errors.Is(err, iamdomain.ErrNotLinked) {
+		// NOTHING TO REMOVE, and so no session ended over it.
+		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNotFound,
+			map[string]string{"detail": "They don't sign in with single sign-on."})
+		return
+	}
+	if err != nil || !landed(cleared) {
+		s.answerWrite(w, r, opID, cleared, err, map[string]any{"id": id})
+		return
+	}
+	revoked, err := writer.Revoke(r.Context(), id, statelog.StepOpID(op.id, "revoke"),
+		reason)
+	if err != nil || !landed(revoked) {
+		s.answerWrite(w, r, opID, sequence(opID, cleared, revoked), err,
+			map[string]any{
+				"id": id,
+				"detail": "The single sign-on link was removed, but their " +
 					"sessions may still be open. Retry with the same " +
 					opkey.Header + ", or end them with DELETE " +
 					"/iam/people/" + id + "/sessions.",

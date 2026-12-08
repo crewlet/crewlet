@@ -46,7 +46,9 @@ type Options struct {
 
 	// Admit is what this process can do for a request addressed to it,
 	// asked before its handler runs: [Serve] runs it, and the other two
-	// are answered to the entry as they are.
+	// are answered to the entry as they are. It is asked once an exchange:
+	// every later copy of its OPEN, one arriving while the first is still
+	// being admitted included, is answered with the first's verdict.
 	Admit func(r *http.Request) Verdict
 
 	// Handler answers an admitted request, exactly as it would one handed
@@ -78,12 +80,16 @@ type Relay struct {
 	taken  *signedask.Guard
 
 	mu sync.Mutex
-	// served is every exchange this process is answering, by id; ended is
-	// every exchange it answered and has finished with, until an OPEN
-	// repeated for it can no longer arrive — so a repeat is answered and
-	// never run twice.
-	served map[string]*exchange
-	ended  map[string]time.Time
+	// admitting is every exchange whose first OPEN is being admitted, by
+	// id; served is every exchange this process is answering; ended is
+	// every exchange it has finished with (answered, closed before it
+	// started, or turned away at admission), each for an idle bound at
+	// least, past the last moment an OPEN repeated for it can arrive
+	// ([Relay.endLocked]). So every copy of an OPEN is answered as the
+	// first was, and no exchange is admitted or run twice.
+	admitting map[string]*admission
+	served    map[string]*exchange
+	ended     map[string]finished
 	// serving is the context every exchange runs under, cancelled when the
 	// relay stops serving. Nil until [Relay.Serve].
 	serving context.Context
@@ -113,8 +119,28 @@ func New(opts Options) (*Relay, error) {
 		fabric: opts.Fabric, name: opts.Name, node: opts.Node, owner: opts.Owner,
 		admit: opts.Admit, handler: opts.Handler, answers: opts.Answers, time: wallTime{}, clock: defaultClocks,
 		opens: opens, frames: frames, taken: signedask.NewGuard(),
-		served: map[string]*exchange{}, ended: map[string]time.Time{},
+		admitting: map[string]*admission{}, served: map[string]*exchange{}, ended: map[string]finished{},
 	}, nil
+}
+
+// finished is an exchange a holder has finished with: when, and the verdict an
+// OPEN repeated for it is answered with, empty where the first copy was
+// answered nothing.
+type finished struct {
+	at      time.Time
+	verdict Verdict
+}
+
+// admission is the deciding of one exchange's OPEN, which its first copy makes
+// ([Relay.decide]) and every copy arriving meanwhile waits for: verdict is set
+// before done is closed.
+type admission struct {
+	done    chan struct{}
+	verdict Verdict
+	// closed says a CLOSE overtook the OPEN while it was being admitted, so
+	// the exchange is not started whatever its verdict. Guarded by the
+	// relay's mu.
+	closed bool
 }
 
 // Owner is the incarnation this relay answers for.
@@ -153,6 +179,12 @@ func (rl *Relay) Serve(ctx context.Context) (queue.Unsubscribe, error) {
 
 // answer is the holder's side of the node subject.
 func (rl *Relay) answer(ctx context.Context, raw []byte) ([]byte, error) {
+	// DUE at [openWait] from now, on this node's clock: its entry reads the
+	// reply for openWait from sending it, before this answer began, so a wait
+	// that ends at due never ends while the entry still reads. Never the
+	// signed deadline, the entry's instant, which only admits the request
+	// (signedask's package doc).
+	due := rl.time.Now().Add(rl.clock.openWait)
 	release, err := rl.hold(ctx, raw, rl.clock.openWait)
 	if err != nil {
 		return nil, err
@@ -194,41 +226,120 @@ func (rl *Relay) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	if q.Request == nil || q.Exchange == "" {
 		return nil, errors.New("httprelay: an open carrying no request or no exchange")
 	}
-	if rl.known(q.Exchange) {
-		// A REPEATED OPEN — the first one's reply was lost — is answered
-		// as the first was, and the exchange is not started twice.
-		return reply(Serve, "")
-	}
-	// THE EXCHANGE OUTLIVES THIS ANSWER: the OPEN is answered as soon as
-	// the exchange starts, and its request runs on, under the relay's own
-	// lifetime, for as long as the response does.
-	req, cancel, err := rl.rebuild(q.Request) //nolint:contextcheck // the request's context is the exchange's, not this answer's
+	v, err := rl.verdictOf(ctx, q.Exchange, q.Request, due)
 	if err != nil {
 		return nil, err
 	}
-	if v := rl.admit(req); v != Serve {
-		cancel()
-		if !v.Valid() {
-			v = Elsewhere
-		}
-		return reply(v, "")
-	}
-	if !rl.start(q.Exchange, req, cancel) {
-		// STARTED BY A REPEAT that raced this one, or CLOSED while it was
-		// admitted: its entry gave it up, and its request never runs.
-		cancel()
-	}
-	return reply(Serve, "")
+	return reply(v, "")
 }
 
-// known reports whether an exchange is being answered or was answered lately.
-func (rl *Relay) known(id string) bool {
+// verdictOf is the verdict an OPEN for an exchange is answered with: its first
+// copy's, which that copy alone admits ([Relay.decide]).
+//
+// A REPEATED OPEN — no reply reached its entry in time, lost or still to come —
+// is answered as the first was, and the exchange is neither admitted nor
+// started twice. A copy arriving while the first is still being admitted waits
+// for the first's verdict until its answer ends or is due, its entry reading
+// the reply no longer, and is then answered nothing, rather than holding its
+// answer slot and its weight of the node's budget for nobody.
+func (rl *Relay) verdictOf(ctx context.Context, id string, in *Request, due time.Time) (Verdict, error) {
+	v, ad, first := rl.arrive(id)
+	switch {
+	case first:
+		return rl.decide(id, in, ad) //nolint:contextcheck // the request's context is the exchange's, not this answer's
+	case ad != nil:
+		wait, stop := rl.time.WithTimeout(ctx, due.Sub(rl.time.Now()))
+		defer stop()
+		select {
+		case <-ad.done:
+			v = ad.verdict
+		case <-wait.Done():
+			return "", fmt.Errorf("httprelay: an open repeated while its first copy is admitted: %w", wait.Err())
+		}
+	}
+	if v == "" {
+		return "", errors.New("httprelay: an open repeated after its first copy was answered nothing")
+	}
+	return v, nil
+}
+
+// arrive is what a copy of an exchange's OPEN finds: the verdict the exchange
+// was settled with, where it is being answered or was finished with lately;
+// else its admission, under way by an earlier copy, or made now by this one,
+// the first.
+func (rl *Relay) arrive(id string) (v Verdict, ad *admission, first bool) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
+	if _, live := rl.served[id]; live {
+		return Serve, nil, false
+	}
+	if done, ok := rl.ended[id]; ok {
+		return done.verdict, nil, false
+	}
+	if underway, ok := rl.admitting[id]; ok {
+		return "", underway, false
+	}
+	ad = &admission{done: make(chan struct{})}
+	rl.admitting[id] = ad
+	return "", ad, true
+}
+
+// decide admits an exchange for the first copy of its OPEN, and settles the
+// admission with the verdict every copy is answered with ([Relay.settle]),
+// starting the exchange where it is settled served.
+func (rl *Relay) decide(id string, in *Request, ad *admission) (v Verdict, err error) {
+	// THE EXCHANGE OUTLIVES THIS ANSWER: the OPEN is answered as soon as
+	// the exchange starts, and its request runs on, under the relay's own
+	// lifetime, for as long as the response does.
+	req, cancel, err := rl.rebuild(in)
+	if err != nil {
+		rl.settle(id, ad, "", nil)
+		return "", err
+	}
+	ex := &exchange{id: id, w: newWriter(req.Context()), cancel: cancel}
+	// SETTLED HOWEVER ADMIT ENDS, a panic included, so no copy waits on an
+	// admission nobody will finish: one that reached no verdict is answered
+	// nothing, as every copy of it is, and its request is let go.
+	defer func() {
+		if rl.settle(id, ad, v, ex) {
+			rl.start(ex, req)
+			return
+		}
+		cancel()
+	}()
+	if v = rl.admit(req); !v.Valid() {
+		v = Elsewhere
+	}
+	return v, nil
+}
+
+// settle ends an exchange's admission with v, the verdict every copy of its
+// OPEN is answered with, empty where the first was answered nothing. It reports
+// whether ex is to start, now served: v is [Serve] and no CLOSE overtook the
+// OPEN. Any other exchange is ended, so a later copy is answered v too.
+func (rl *Relay) settle(id string, ad *admission, v Verdict, ex *exchange) bool {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	delete(rl.admitting, id)
+	ad.verdict = v
+	close(ad.done)
+	if v == Serve && !ad.closed {
+		rl.served[id] = ex
+		return true
+	}
+	rl.endLocked(id, v)
+	return false
+}
+
+// endLocked remembers that the holder has finished with an exchange, with v,
+// the verdict an OPEN repeated for it is answered with, after forgetting what
+// no repeat can still name ([Relay.forgetLocked]). FORGOTTEN WHERE THE MEMORY
+// GROWS, so it never holds more than the exchanges finished within an idle
+// bound of the latest, however each was finished with: forgotten only at an
+// OPEN, it would keep every exchange ended since the last OPEN, however old.
+func (rl *Relay) endLocked(id string, v Verdict) {
 	rl.forgetLocked()
-	_, live := rl.served[id]
-	_, done := rl.ended[id]
-	return live || done
+	rl.ended[id] = finished{at: rl.time.Now(), verdict: v}
 }
 
 // forgetLocked drops the finished exchanges no repeated OPEN can still name:
@@ -236,8 +347,8 @@ func (rl *Relay) known(id string) bool {
 // finished exchange is remembered for [Idle], far past that.
 func (rl *Relay) forgetLocked() {
 	cutoff := rl.time.Now().Add(-rl.clock.idle)
-	for id, at := range rl.ended {
-		if at.Before(cutoff) {
+	for id, done := range rl.ended {
+		if done.at.Before(cutoff) {
 			delete(rl.ended, id)
 		}
 	}
@@ -272,16 +383,17 @@ func (rl *Relay) rebuild(in *Request) (*http.Request, context.CancelFunc, error)
 //
 // ONE NOT STARTED YET IS ENDED TOO: a CLOSE can overtake its OPEN, which is
 // still being admitted when the client hangs up and the entry gives up on it.
-// The id is remembered as ended, so the OPEN finds it [Relay.known] or
-// [Relay.start] refuses it, and a request whose client has gone never runs.
+// An admission under way is marked closed, so [Relay.settle] starts nothing,
+// whatever it decides; an id not opened yet is remembered as ended, so its
+// OPEN finds it [Relay.arrive]. Either way a request whose client has gone
+// never runs, and the CLOSE waits for nothing.
 func (rl *Relay) cancel(id string) {
 	rl.mu.Lock()
 	ex := rl.served[id]
-	if ex == nil {
-		rl.forgetLocked()
-		if _, done := rl.ended[id]; !done {
-			rl.ended[id] = rl.time.Now()
-		}
+	if ad := rl.admitting[id]; ad != nil {
+		ad.closed = true
+	} else if _, done := rl.ended[id]; ex == nil && !done {
+		rl.endLocked(id, Serve)
 	}
 	rl.mu.Unlock()
 	if ex != nil {
@@ -298,21 +410,9 @@ type exchange struct {
 	cancel context.CancelFunc
 }
 
-// start runs one admitted request and pushes its response. It reports false
-// when the exchange was already started, or has ended: answered, or closed
-// by its entry before it started ([Relay.cancel]).
-func (rl *Relay) start(id string, req *http.Request, cancel context.CancelFunc) bool {
-	ex := &exchange{id: id, w: newWriter(req.Context()), cancel: cancel}
-	rl.mu.Lock()
-	_, dup := rl.served[id]
-	_, done := rl.ended[id]
-	if dup || done {
-		rl.mu.Unlock()
-		return false
-	}
-	rl.served[id] = ex
-	rl.mu.Unlock()
-
+// start runs the request of an exchange [Relay.settle] made served, and pushes
+// its response.
+func (rl *Relay) start(ex *exchange, req *http.Request) {
 	go func() { //nolint:contextcheck // the handler runs under the exchange's own context, which outlives the OPEN that started it
 		defer ex.w.finish()
 		defer func() {
@@ -327,13 +427,12 @@ func (rl *Relay) start(id string, req *http.Request, cancel context.CancelFunc) 
 			}
 			panics.Recovered(panics.ScopeRelay, r)
 			log.ErrorContext(req.Context(), "relay_handler_panicked", "relay", rl.name,
-				"exchange", id, "panic", r)
+				"exchange", ex.id, "panic", r)
 			ex.w.failed()
 		}()
 		rl.handler.ServeHTTP(ex.w, req)
 	}()
 	go rl.push(req.Context(), ex)
-	return true
 }
 
 // push sends one exchange's response to its entry, frame by frame, each
@@ -383,21 +482,32 @@ func (rl *Relay) push(ctx context.Context, ex *exchange) {
 }
 
 // pushOnce pushes one frame and waits up to [pushWait] for its
-// acknowledgement.
+// acknowledgement. One acknowledged returns at once; one not returns only once
+// that round trip has passed, however the ask ended — the broker refused it,
+// or it came back at once with nothing — so a frame is pushed at most once a
+// round trip (the package doc's "Both sides know when the other has gone"),
+// unless its exchange ends first (ctx), which ends the ask and the wait alike.
 func (rl *Relay) pushOnce(ctx context.Context, subject string, f frameRequest) (frameReply, bool) {
+	askCtx, done := rl.time.WithTimeout(ctx, rl.clock.pushWait)
+	defer done()
+	if ack, ok := rl.askFrame(askCtx, subject, f); ok {
+		return ack, true
+	}
+	<-askCtx.Done()
+	return frameReply{}, false
+}
+
+// askFrame pushes one frame under ctx, and answers the acknowledgement that came
+// back for it, if one did.
+func (rl *Relay) askFrame(ctx context.Context, subject string, f frameRequest) (frameReply, bool) {
 	f.ID, f.Deadline = signedask.NewID(), rl.time.Now().Add(rl.clock.pushWait)
 	sealed, err := rl.frames.SealRequest(f)
 	if err != nil {
 		log.ErrorContext(ctx, "relay_frame_unsealed", "relay", rl.name, "error", err.Error())
 		return frameReply{}, false
 	}
-	askCtx, done := rl.time.WithTimeout(ctx, rl.clock.pushWait)
-	defer done()
-	replies, err := rl.fabric.Ask(askCtx, subject, sealed, 1)
+	replies, err := rl.fabric.Ask(ctx, subject, sealed, 1)
 	if err != nil {
-		// THE BROKER, not the entry: waited out here so a broker that is
-		// down costs this exchange its idle bound rather than a spin.
-		<-askCtx.Done()
 		return frameReply{}, false
 	}
 	for _, raw := range replies {
@@ -415,7 +525,7 @@ func (rl *Relay) finish(ex *exchange) {
 	ex.cancel()
 	rl.mu.Lock()
 	delete(rl.served, ex.id)
-	rl.ended[ex.id] = rl.time.Now()
+	rl.endLocked(ex.id, Serve)
 	rl.mu.Unlock()
 }
 
@@ -427,9 +537,10 @@ func (rl *Relay) finish(ex *exchange) {
 func bridgeWeight(raw []byte) int64 { return 3 * max(int64(len(raw)), 1) }
 
 // hold takes raw's weight of the node's answer budget, waiting no longer than
-// wait, the round trip its sender allows before it sends it again.
+// wait on the relay's clock, the round trip its sender allows before it sends
+// it again.
 func (rl *Relay) hold(ctx context.Context, raw []byte, wait time.Duration) (func(), error) {
-	waitCtx, cancel := context.WithTimeout(ctx, wait)
+	waitCtx, cancel := rl.time.WithTimeout(ctx, wait)
 	defer cancel()
 	release, err := rl.answers.Acquire(waitCtx, queue.AnswerBridge, bridgeWeight(raw))
 	if err != nil {

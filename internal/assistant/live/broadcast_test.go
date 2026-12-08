@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -152,7 +153,8 @@ func (s *server) StopHere(_ context.Context, who, turn uuid.UUID) (wire.TurnStat
 	return wire.TurnStopped, nil
 }
 
-// node is one fleet member on a shared in-memory broker.
+// node is one fleet member on a shared in-memory broker, its frame channel
+// built as the engine builds it, with [FrameClockAllowance].
 func node(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Server) (*Fleet, *spy) {
 	t.Helper()
 	return nodeOver(t, b, id, keys, s, signedasktest.NewLedger())
@@ -176,7 +178,8 @@ func nodeLogged(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Ser
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = q.Stop(context.Background()) })
-	frames, err := signedask.NewOneWay[Sealed](FrameChannel, keys.ring)
+	frames, err := signedask.NewOneWay[Sealed](FrameChannel, keys.ring,
+		signedask.ClockAllowance(FrameClockAllowance))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,6 +417,64 @@ func TestAFrameReplayedOntoAnotherTurnIsDropped(t *testing.T) {
 	})
 	if len(drawn) != 2 || drawn[1].TurnID != turnB || drawn[1].Done.State != wire.TurnCompleted {
 		t.Fatalf("drew %+v, want turn B's own frames only", drawn)
+	}
+}
+
+// A COPY OF A FRAME SHOWS NOTHING TWICE OR OUT OF ORDER (ADR-0031): the frame
+// channel believes a frame until its expiry and [FrameClockAllowance] have
+// passed, so a copy of one the running node sealed an hour ago still opens. A
+// follower writes a frame only as the seq after the last it wrote, so a copy
+// of seq 1, which it wrote, is dropped, and a copy of seq 3 makes it ask the
+// running node for what it missed, written in order.
+//
+// Mutation: write a frame at or below the last seq written (drop Follow's
+// skip) and seq 1 is drawn twice; write a frame further on as it is heard
+// (drop Follow's ask on a gap) and seq 3 is drawn without seq 2.
+func TestACopyOfAFrameShowsNothingTwiceOrOutOfOrder(t *testing.T) {
+	t.Parallel()
+	b := memory.NewBroker()
+	fleet := keysOf(t, "fleet-material", 1)
+	first, second, third := frameOf(turnB, 1, wire.EventDelta), frameOf(turnB, 2, wire.EventDelta),
+		frameOf(turnB, 3, wire.EventDone)
+	srv := &server{frames: map[uuid.UUID][]wire.Frame{turnB: {first}}}
+	node(t, b, "node-a", fleet, srv)
+	follower, _ := node(t, b, "node-b", fleet, &server{})
+
+	// SEALED AS THE RUNNING NODE SEALED THEM AN HOUR AGO, by its own clock.
+	anHourAgo := &Fleet{node: "node-a", cipher: fleet.cipher, frames: mustOneWay(t, fleet.ring),
+		now: func() time.Time { return time.Now().UTC().Add(-time.Hour) }}
+	var copies [][]byte
+	for _, f := range []wire.Frame{first, third} {
+		sealed, err := anHourAgo.sealFrame(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copies = append(copies, sealed)
+	}
+	q := b.Client()
+	if err := q.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	drawn := follow(t, follower, turnB, func() {
+		// THE RUNNING NODE HAS NUMBERED 2 AND 3 meanwhile, and the follower
+		// heard neither.
+		srv.mu.Lock()
+		srv.frames[turnB] = append(srv.frames[turnB], second, third)
+		srv.ended = map[uuid.UUID]bool{turnB: true}
+		srv.mu.Unlock()
+		for _, p := range copies {
+			if err := q.Broadcast(t.Context(), topics.AssistantTurnSubject(turnB), p); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	var seqs []uint64
+	for _, f := range drawn {
+		seqs = append(seqs, f.Seq)
+	}
+	if want := []uint64{1, 2, 3}; !slices.Equal(seqs, want) {
+		t.Fatalf("drew seqs %v, want %v: a copy of a frame inside the allowance writes "+
+			"nothing twice, and one further on is filled in order from the running node", seqs, want)
 	}
 }
 

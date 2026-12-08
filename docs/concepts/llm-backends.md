@@ -320,7 +320,7 @@ providers:
                                      #   levels; absent = the harness's default. See
                                      #   "Reasoning effort"
       run_in: ""                     # where a seat's executor runs on this entry (a harness
-                                     #   with a runner only): direct | container. Empty
+                                     #   with a runner only): direct | container | remote. Empty
                                      #   = providers.sandbox.default_run_in — see "Where the
                                      #   harness runs"
 
@@ -396,10 +396,11 @@ own detached run in a box, never stopped on a clock, its rounds capped only wher
 the seat or company sets a turn cap (`role.sandbox.max_turns`, else
 `providers.sandbox.default_max_turns`).
 
-**`max_concurrent: 4`** bounds the entry's **live harness processes** and keeps
-peak memory near 1.5 GB: each harness is a full Node or Rust runtime at roughly
-200–400 MB resident, and seats starting turns together could exhaust a small
-host. A process holds its slot for its whole run, and a model call made from
+**`max_concurrent: 4`** bounds the entry's **live harness processes** and so
+their peak memory: each harness is a full Node or Rust runtime, measured at 120
+to 630 MiB resident on one turn ([Each runner's
+memory](code-sandbox.md#each-runners-memory)), so four can hold about 2.5 GB,
+and seats starting turns together could exhaust a small host. A process holds its slot for its whole run, and a model call made from
 *inside* one of its tool calls on the same entry (a delegated worker, a condensing
 pass) borrows the run's slot when no free one comes first, since the run is idle
 until the call answers and waiting on a slot only its caller can free would wait
@@ -985,7 +986,7 @@ providers:
   llm:
     executor:
       model: sonnet
-      run_in: direct                 # direct | container; empty = providers.sandbox.default_run_in
+      run_in: direct                 # direct | container | remote; empty = providers.sandbox.default_run_in
 ```
 
 `run_in` names a cell of [`providers.sandbox`](code-sandbox.md). It sits on the
@@ -1229,11 +1230,14 @@ ended it. Where the box dials depends on its cell and the node:
 - With `api.public.port` set the bridge is served on that public listener and
   nowhere else, so a direct box dials it there and the variable names it.
 - A loopback `CREWLET_MCP_BRIDGE_URL` serves a `container` box on the engine host
-  too: the box is handed the runtime's name for the engine host in its place
-  ([Local sandboxes](code-sandbox.md#local-sandboxes)), which on Linux needs the
-  API to listen beyond loopback. Docker Desktop and Podman's machine on macOS and
-  Windows deliver that name on the host's loopback, where a loopback bind hears
-  it.
+  where its runtime delivers the box's calls on the host's loopback, as Docker
+  Desktop and Podman's machine on macOS and Windows do: the box is handed the
+  runtime's name for the engine host in its place. Docker Engine and Podman on
+  Linux deliver them from the boxes' own network instead, so there the variable
+  names the address that network reaches the host at, where `api.public` serves
+  the box routes and `api.host` stays on loopback ([Local
+  sandboxes](code-sandbox.md#local-sandboxes) gives the address for each
+  runtime).
 - Whatever name a call arrives under (a proxy's or tunnel's included), the bridge
   admits it on the token in its path.
 
@@ -3419,10 +3423,10 @@ skips all three and says so on each line.
   [provider key](#6-a-provider-key-in-env-opencode-hermes-pi)) and what signs the harness in: a
   headless token (`crewlet llm login <key> -capture-token`, and Claude Code in the box bills your
   plan), an `api-key` entry's key, what `inherit-env` forwards, or the login itself (credential
-  files, or OpenCode's exported login). A box in either cell is
+  files, or OpenCode's exported login). A box in either cell on this host is
   [seeded with the login](code-sandbox.md#local-sandboxes) and, when it closes, writes back one its
   run refreshed, only while the shared login still holds what the box was seeded with, by the same
-  compare-and-swap a seat's refresh takes. A seat's `llm` points at a `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`
+  compare-and-swap a seat's refresh takes. A box on a box service is never handed the login, so an entry run there signs in with a key ([Remote sandboxes](code-sandbox.md#remote-sandboxes)). A seat's `llm` points at a `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`
   entry; any other harness (`cursor-agent`) serves its reviewer,
   workers and side passes; see [Code Sandbox](code-sandbox.md#failure-modes).
 - **No per-call sampling, effort or output cap.** Each is the harness's own configuration of its

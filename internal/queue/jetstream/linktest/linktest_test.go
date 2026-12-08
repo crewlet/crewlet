@@ -254,6 +254,37 @@ func TestAFIFOLinkHoldsAWriteBehindTheOthersQueuedBytes(t *testing.T) {
 	})
 }
 
+// A SHARED LINK WOKEN LATE MAKES THE TIME UP: every piece of a bulk is
+// carried half a quantum after its crossing time is up, as a loaded runtime
+// wakes the pacer, and the bulk still crosses at the link's rate, the last
+// piece's lateness alone added. One read's worth, so every piece is whole.
+//
+// Mutant: each piece's crossing timed from the last one's late carry, and
+// each lateness is added: the bulk crosses in 48 quanta.
+func TestASharedLinkWokenLateMakesTheTimeUp(t *testing.T) {
+	const bulk = 32 * ethernetSegment
+	for _, fifo := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fifo=%v", fifo), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				toward, back := sharedEachWay(floorRate)
+				if fifo {
+					toward, back = sharedFIFO(floorRate, 64*ethernetSegment)
+				}
+				toward.shared.woke = func() { time.Sleep(quantum / 2) }
+				l, far := bubbleLink(t, toward, back)
+				node, broker := far.connect(t, l)
+				start := time.Now()
+				done := whenRead(broker, bulk)
+				write(node, bulk)
+				if got, want := (<-done).Sub(start), 32*quantum+quantum/2; got != want {
+					t.Errorf("%d bytes crossed in %v on a pacer woken late, want %v: the link's rate, "+
+						"and the last piece's lateness", bulk, got, want)
+				}
+			})
+		})
+	}
+}
+
 // A FIRST-IN, FIRST-OUT LINK QUEUES NO MORE THAN ITS INFLIGHT OF ONE
 // CONNECTION: a sender of 64 quanta through an inflight of 8 has its last
 // byte taken only once all but 8 quanta have crossed, so its write blocks as

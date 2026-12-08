@@ -19,10 +19,10 @@ var assistantMethods = []string{http.MethodGet, http.MethodHead, http.MethodPost
 	http.MethodPut, http.MethodPatch, http.MethodDelete}
 
 // AssistantRoutes are the routes the Dashboard Assistant's generic API tools
-// may name (internal/assistant/catalog's API.Bind): every guarded route with
-// the verb it is mounted with, and the reads and the act route that decide
-// inside their handlers (the named reads, the question route, the overview
-// reads and `POST /operator/act/{tool}`), as this App mounted them.
+// may name (internal/assistant/catalog's API.Bind) as this App mounted them:
+// each guarded route with its verb, and the reads and the act route that
+// decide inside their handlers (named reads, the question route, overview
+// reads, `POST /operator/act/{tool}`), with the verb each question decides by.
 //
 // FROM THE ONE ROUTE TABLE, never a list beside it: a route a surface adds is
 // one the assistant can name the moment it is mounted, decided by its own row,
@@ -56,11 +56,14 @@ func (a *App) AssistantRoutes() []catalog.Route {
 		} else if decidedInside[pattern] {
 			// THE ACT ROUTE'S EFFECT is the route table's to state
 			// (catalog.NewRouteTable), as every table builds it.
-			route := catalog.Route{Pattern: pattern, Apps: a.questionApps(named[pattern])}
+			what := named[pattern]
+			route := catalog.Route{Pattern: pattern, Apps: a.questionApps(what),
+				Decides: a.queries.PostureOf(what).Verb()}
 			if pattern == catalog.QuestionRoute {
-				route.QuestionApps = map[string][]iam.Grant{}
+				route.Questions = map[string]catalog.Question{}
 				for _, what := range a.queries.Names() {
-					route.QuestionApps[what] = a.questionApps(what)
+					route.Questions[what] = catalog.Question{Apps: a.questionApps(what),
+						Decides: a.queries.PostureOf(what).Verb()}
 				}
 			}
 			out = append(out, route)

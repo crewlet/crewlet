@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -297,6 +298,50 @@ func TestAWriterChargesTheTimeInsideFlush(t *testing.T) {
 	if !errors.Is(err, os.ErrDeadlineExceeded) || !strings.Contains(err.Error(), "30s") {
 		t.Fatalf("a flush taking 31s answered %v; want it cut at its deadline, "+
 			"naming the 30s pace", err)
+	}
+}
+
+// gone is a client that went away: each write fails as its connection does.
+type gone struct{ *client }
+
+func (g gone) Write([]byte) (int, error) {
+	return 0, fmt.Errorf("write tcp 127.0.0.1:443: %w", syscall.EPIPE)
+}
+
+// A READER CUT FOR ITS PACE IS TOLD APART FROM ONE THAT LEFT.
+//
+// A write the connection cut at the deadline this package set, and one refused
+// because its mebibyte's budget is spent, are both ErrTooSlow naming the pace,
+// the cut kept beside it; a connection's own failure, a client that went away,
+// is not. A surface that records how a stream ended reads which it was.
+// Mutation: wrap the pace's error as text, and the cut reads as a closed reader.
+func TestAReaderCutForItsPaceIsToldApartFromOneThatLeft(t *testing.T) {
+	t.Parallel()
+	clock := newStepClock()
+	cut := &client{clock: clock, takes: []time.Duration{31 * time.Second}}
+	_, err := NewWriter(cut, clock.now).Write(make([]byte, objstore.MiB))
+	if !errors.Is(err, ErrTooSlow) || !errors.Is(err, os.ErrDeadlineExceeded) ||
+		!strings.Contains(err.Error(), "30s") {
+		t.Errorf("a mebibyte taking 31s was answered %v; want ErrTooSlow naming the 30s pace, "+
+			"the deadline's cut beside it", err)
+	}
+
+	clock = newStepClock()
+	spent := &client{clock: clock, takes: []time.Duration{30 * time.Second}}
+	w := NewWriter(spent, clock.now)
+	if _, err := w.Write(make([]byte, 1<<10)); err != nil {
+		t.Fatalf("a kibibyte taken in the whole pace was refused: %v", err)
+	}
+	if n, err := w.Write(make([]byte, 1<<10)); n != 0 || !errors.Is(err, ErrTooSlow) {
+		t.Errorf("a write after the budget was spent wrote %d with %v; want ErrTooSlow and "+
+			"nothing written", n, err)
+	}
+
+	clock = newStepClock()
+	_, err = NewWriter(gone{&client{clock: clock}}, clock.now).Write([]byte("x"))
+	if errors.Is(err, ErrTooSlow) || !errors.Is(err, syscall.EPIPE) {
+		t.Errorf("a client that went away was answered %v; want its connection's own error, "+
+			"never ErrTooSlow", err)
 	}
 }
 

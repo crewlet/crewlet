@@ -23,6 +23,7 @@ import {
 } from "~/protocol/index.ts";
 import { scan } from "~/test/qr.ts";
 import { groupedKey } from "./SecondFactor.tsx";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -58,11 +59,9 @@ function engine(routes: Record<string, Answer | Answer[]>): Sent[] {
       });
       const queue = queues.get(`${method} ${url.pathname}`);
       const answer = queue && (queue.length > 1 ? queue.shift()! : queue[0]!);
-      if (!answer) return new Response(JSON.stringify({ error: "no_route" }), { status: 404 });
-      return new Response(JSON.stringify(answer.body), {
-        status: answer.status,
-        headers: { "Content-Type": "application/json" },
-      });
+      // EVERY ANSWER THE ENGINE'S, under its mark (`test/engineAnswer.ts`).
+      if (!answer) return engineJson({ error: "no_route" }, 404);
+      return engineJson(answer.body, answer.status);
     }),
   );
   return sent;

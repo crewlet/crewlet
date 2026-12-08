@@ -746,12 +746,12 @@ func (m *scriptedModel) script(s *chatScript) {
 // is the CALLER's, outside this endpoint's lock: every other request it
 // serves, and every case reading what it saw, takes that lock too.
 //
-// The refusal is looked for IN A TOOL RESULT ([modelRequest.toolResults]),
+// The refusal is looked for IN A TOOL RESULT ([requestToolResults]),
 // which is where the engine puts it: it is the submit tool's own answer,
 // handed back inside the run that made the claim or in the transcript a later
 // run starts from.
 func (m *scriptedModel) chatAnswer(req modelRequest) (modelReply, <-chan struct{}, bool) {
-	refused := slices.ContainsFunc(req.toolResults(), func(result string) bool {
+	refused := slices.ContainsFunc(requestToolResults(req), func(result string) bool {
 		return strings.Contains(result, chatRefusal)
 	})
 	m.mu.Lock()
@@ -823,7 +823,7 @@ func (m *scriptedModel) chatSubmitted() bool {
 // to be observed here arrives as a TOOL RESULT rather than in the system
 // prompt: a refused submission rides the conversation back to the model,
 // inside the run that made it as well as in a later run's transcript
-// ([modelRequest.toolResults]), which is exactly where a reader of the
+// ([requestToolResults]), which is exactly where a reader of the
 // prompts alone would miss it.
 func (m *scriptedModel) sawText(want string) bool {
 	m.mu.Lock()

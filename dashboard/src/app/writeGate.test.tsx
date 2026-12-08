@@ -502,6 +502,11 @@ const WRITES: Readonly<Record<keyof typeof writes, Fixture>> = {
     tool: "update_work_item",
   },
   RestoreButton: { props: { item: "ENG-1" }, name: /^Restore ENG-1$/, tool: "restore_work_item" },
+  StopWatchButton: {
+    props: { item: "ENG-1", watch: "w-1", label: "watching github workflow run of acme/web" },
+    name: /^Stop watching github workflow run of acme\/web$/,
+    tool: "watch_work_item",
+  },
   MoveWorkConfirm: {
     props: { label: "Confirm", onConfirm: () => {} },
     name: /^Confirm$/,

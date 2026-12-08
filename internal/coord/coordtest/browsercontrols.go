@@ -71,18 +71,19 @@ func (l aLaunch) take(p aPerson) coord.BrowserControlTake {
 	return coord.BrowserControlTake{Launch: l.launch, Turn: l.turn, Seat: l.seat, Owner: p.owner, Holder: p.holder}
 }
 
-// aPerson is one person taking a browser: who owns the take, and how they are
-// shown to everybody watching.
+// aPerson is one person taking a browser: who owns the take, and the seat
+// everybody watching sees them by.
 type aPerson struct {
 	owner  coord.BrowserControlOwner
 	holder coord.BrowserControlHolder
 }
 
-func newPerson(name string) aPerson {
+// newPerson is a person of their own, who acts as seat.
+func newPerson(seat string) aPerson {
 	return aPerson{
 		owner: coord.BrowserControlOwner{Person: uuid.New(), Credential: iam.SessionName(uuid.NewString()),
 			Take: uuid.New()},
-		holder: coord.BrowserControlHolder{Seat: uuid.New(), Name: name},
+		holder: coord.BrowserControlHolder{Seat: seat},
 	}
 }
 
@@ -244,7 +245,7 @@ func (h *controlHarness) race(handles int) {
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := range racers {
-		answers[i].p = newPerson(fmt.Sprintf("Racer %d", i))
+		answers[i].p = newPerson(fmt.Sprintf("racer-%d", i))
 		b := h.handle(i % handles)
 		wg.Go(func() {
 			<-start
@@ -309,10 +310,10 @@ func (h *controlHarness) requireControlWrite(writes <-chan coord.BrowserControlW
 	}
 }
 
-// nameOf is a holder's name of n characters: ASCII, a letter of two bytes and
-// U+2028, which encoding/json writes as a six-byte escape.
-func nameOf(n int) string {
-	return string([]rune(strings.Repeat("Ada é ", n))[:n])
+// handleOf is a seat handle of n bytes, of the three kinds of byte a handle
+// holds: a letter, a digit and a hyphen.
+func handleOf(n int) string {
+	return strings.Repeat("ada-1815-", n)[:n]
 }
 
 // wrongOwners are the owners and epochs a renewal or an end of p's tenure at
@@ -328,7 +329,7 @@ func wrongOwners(p aPerson, epoch int64) []struct {
 		owner coord.BrowserControlOwner
 		epoch int64
 	}{
-		{"another person", newPerson("Grace Hopper").owner, epoch},
+		{"another person", newPerson("grace").owner, epoch},
 		{"the owner in another session", p.elsewhere().owner, epoch},
 		{"the owner under another take", p.retake().owner, epoch},
 		{"the owner at another epoch", p.owner, epoch + 1},
@@ -346,7 +347,7 @@ var browserControlCases = []controlCase{
 	{"a_retried_take_by_its_owner_is_the_same_tenure", func(h *controlHarness) {
 		// A retried PUT is one take: the panel's retry after a lost answer
 		// keeps the epoch its first attempt began, and its start.
-		l, ada := newLaunch(), newPerson("Ada Lovelace")
+		l, ada := newLaunch(), newPerson("ada")
 		first := h.taken(l.take(ada), LongTTL)
 		control, taken := h.takeOn(h.handle(0), l.take(ada), LongTTL)
 		again, _ := control.Held()
@@ -364,7 +365,7 @@ var browserControlCases = []controlCase{
 		// TWO TABS ARE TWO OWNERS: one cookie, two takes. Answered kept, the
 		// second tab would hold the first's epoch and its input be answered
 		// from the record of the first's.
-		l, ada := newLaunch(), newPerson("Ada Lovelace")
+		l, ada := newLaunch(), newPerson("ada")
 		first := h.taken(l.take(ada), LongTTL)
 		for what, other := range map[string]aPerson{
 			"another take in the same session": ada.retake(),
@@ -379,7 +380,7 @@ var browserControlCases = []controlCase{
 	}},
 
 	{"a_lapsed_control_is_taken_over_at_a_higher_epoch_and_reads_lapsed", func(h *controlHarness) {
-		l, ada, grace := newLaunch(), newPerson("Ada Lovelace"), newPerson("Grace Hopper")
+		l, ada, grace := newLaunch(), newPerson("ada"), newPerson("grace")
 		first := h.taken(l.take(ada), ShortTTL)
 		h.lapse()
 		second := h.taken(l.take(grace), LongTTL)
@@ -393,7 +394,7 @@ var browserControlCases = []controlCase{
 	}},
 
 	{"only_the_owner_renews_and_only_at_its_epoch", func(h *controlHarness) {
-		l, ada := newLaunch(), newPerson("Ada Lovelace")
+		l, ada := newLaunch(), newPerson("ada")
 		resource := coord.BrowserControlResource(l.launch)
 		first := h.taken(l.take(ada), WindowTTL)
 		before := h.mustHold(resource, ada.owner.Key())
@@ -418,7 +419,7 @@ var browserControlCases = []controlCase{
 	{"a_lapsed_tenure_cannot_be_renewed_and_says_it_lapsed", func(h *controlHarness) {
 		// A renewal across a lapse would re-cover a gap nothing held: only a
 		// take, at a new epoch, comes back from one.
-		l, ada := newLaunch(), newPerson("Ada Lovelace")
+		l, ada := newLaunch(), newPerson("ada")
 		first := h.taken(l.take(ada), ShortTTL)
 		h.lapse()
 		control, renewed := h.renewOn(h.handle(0), l.launch, ada.owner, first.Epoch, LongTTL)
@@ -431,7 +432,7 @@ var browserControlCases = []controlCase{
 
 	{"only_the_owner_ends_its_tenure_and_the_end_keeps_its_cause", func(h *controlHarness) {
 		// A hand-back, since a tombstone that names no cause reads as released.
-		l, ada := newLaunch(), newPerson("Ada Lovelace")
+		l, ada := newLaunch(), newPerson("ada")
 		resource := coord.BrowserControlResource(l.launch)
 		first := h.taken(l.take(ada), LongTTL)
 		before := h.mustHold(resource, ada.owner.Key())
@@ -466,14 +467,14 @@ var browserControlCases = []controlCase{
 			if !by.Written() {
 				continue
 			}
-			l, ada := newLaunch(), newPerson("Ada Lovelace")
+			l, ada := newLaunch(), newPerson("ada")
 			first := h.taken(l.take(ada), LongTTL)
 			h.ended(l, ada, first.Epoch, by)
 			h.requireEnded("an end written as "+string(by), h.read(h.handle(0), l.launch), first.Epoch, by)
 		}
 		// A LAPSE IS THE STORE'S TO READ: written by a node, it would say a
 		// tenure ran out that the store still holds.
-		l, ada := newLaunch(), newPerson("Ada Lovelace")
+		l, ada := newLaunch(), newPerson("ada")
 		first := h.taken(l.take(ada), LongTTL)
 		for _, by := range []coord.BrowserControlEnd{coord.ControlLapsed, "expired", ""} {
 			_, ended, err := h.handle(0).EndBrowserControl(h.ctx, l.launch, ada.owner, first.Epoch, by)
@@ -498,20 +499,20 @@ var browserControlCases = []controlCase{
 			h.ended(l, p, t.Epoch, by)
 			ends = append(ends, end{p, t.Epoch, by})
 		}
-		endAs("One", coord.ControlReleased, LongTTL)
-		endAs("Two", coord.ControlHandedBack, LongTTL)
-		three := newPerson("Three")
+		endAs("one", coord.ControlReleased, LongTTL)
+		endAs("two", coord.ControlHandedBack, LongTTL)
+		three := newPerson("three")
 		lapsed := h.taken(l.take(three), ShortTTL)
 		h.lapse()
 		ends = append(ends, end{three, lapsed.Epoch, coord.ControlLapsed})
-		endAs("Four", coord.ControlIdle, LongTTL)
-		endAs("Five", coord.ControlRevoked, WindowTTL)
+		endAs("four", coord.ControlIdle, LongTTL)
+		endAs("five", coord.ControlRevoked, WindowTTL)
 		// AFTER A TTL the newest end is still the record's own.
 		h.lapsePast(WindowTTL)
 		h.requireEnded("the newest end, a TTL later", h.read(h.handle(0), l.launch), ends[4].epoch,
 			coord.ControlRevoked)
 
-		six := newPerson("Six")
+		six := newPerson("six")
 		live := h.taken(l.take(six), LongTTL)
 		control := h.read(h.handle(0), l.launch)
 		h.requireHeldBy("the sixth take", control, six, live.Epoch)
@@ -538,12 +539,12 @@ var browserControlCases = []controlCase{
 		first, second := newLaunch(), newLaunch()
 		var highest int64
 		for i := range 3 {
-			p := newPerson(fmt.Sprintf("Person %d", i))
+			p := newPerson(fmt.Sprintf("person-%d", i))
 			t := h.taken(first.take(p), LongTTL)
 			h.ended(first, p, t.Epoch, coord.ControlReleased)
 			highest = max(highest, t.Epoch)
 		}
-		next := h.taken(second.take(newPerson("Grace Hopper")), LongTTL)
+		next := h.taken(second.take(newPerson("grace")), LongTTL)
 		if next.Epoch <= highest {
 			h.t.Fatalf("a second launch's first take holds epoch %d, not past the first launch's %d", next.Epoch,
 				highest)
@@ -553,7 +554,7 @@ var browserControlCases = []controlCase{
 	{"a_write_to_a_control_wakes_the_watch_with_its_launch", func(h *controlHarness) {
 		writes := h.watchControls(h.handle(0))
 		h.claim(coord.SeatResource(seatID("ceo")), coord.AcquireOptions{Owner: "node-a/1", TTL: LongTTL})
-		l, ada := newLaunch(), newPerson("Ada Lovelace")
+		l, ada := newLaunch(), newPerson("ada")
 		first := h.taken(l.take(ada), LongTTL)
 		write := coord.BrowserControlWrite{Launch: l.launch, Epoch: first.Epoch}
 		h.requireControlWrite(writes, "the take", write)
@@ -567,7 +568,7 @@ var browserControlCases = []controlCase{
 
 	{"a_control_keeps_its_launch_turn_seat_owner_and_holder_whole", func(h *controlHarness) {
 		l := newLaunch()
-		ada := newPerson(nameOf(coord.MaxBrowserControlHolderName))
+		ada := newPerson(handleOf(iam.MaxLogin))
 		first := h.taken(l.take(ada), LongTTL)
 		control := h.read(h.handle(0), l.launch)
 		if control.Turn != l.turn || control.Seat != l.seat {
@@ -576,7 +577,7 @@ var browserControlCases = []controlCase{
 		}
 		h.requireHeldBy("the live tenure, read back", control, ada, first.Epoch)
 		h.ended(l, ada, first.Epoch, coord.ControlHandedBack)
-		h.taken(l.take(newPerson("Grace Hopper")), LongTTL)
+		h.taken(l.take(newPerson("grace")), LongTTL)
 		carried, ok := h.read(h.handle(0), l.launch).Of(first.Epoch)
 		if !ok || carried.Owner != ada.owner || carried.Holder != ada.holder {
 			h.t.Fatalf("the carried end reads as %+v, want Ada's whole", carried)
@@ -584,7 +585,7 @@ var browserControlCases = []controlCase{
 	}},
 
 	{"a_take_that_breaks_the_records_rules_writes_nothing", func(h *controlHarness) {
-		l, ada := newLaunch(), newPerson("Ada Lovelace")
+		l, ada := newLaunch(), newPerson("ada")
 		for _, bad := range []struct {
 			what string
 			edit func(*coord.BrowserControlTake)
@@ -599,17 +600,16 @@ var browserControlCases = []controlCase{
 				t.Owner.Credential = iam.MachineTokenName(uuid.NewString())
 			}, LongTTL},
 			{"no credential", func(t *coord.BrowserControlTake) { t.Owner.Credential = "" }, LongTTL},
-			{"a nil holder seat", func(t *coord.BrowserControlTake) { t.Holder.Seat = uuid.Nil }, LongTTL},
-			{"no name", func(t *coord.BrowserControlTake) { t.Holder.Name = "" }, LongTTL},
-			{"a name of 201 characters", func(t *coord.BrowserControlTake) {
-				t.Holder.Name = nameOf(coord.MaxBrowserControlHolderName + 1)
+			{"no holder seat", func(t *coord.BrowserControlTake) { t.Holder.Seat = "" }, LongTTL},
+			{"a holder seat a byte past iam.MaxLogin", func(t *coord.BrowserControlTake) {
+				t.Holder.Seat = handleOf(iam.MaxLogin + 1)
 			}, LongTTL},
-			{"a name holding a C0 control", func(t *coord.BrowserControlTake) { t.Holder.Name = "Ada\aLovelace" },
+			{"a person's login for a holder seat", func(t *coord.BrowserControlTake) { t.Holder.Seat = "ada.lovelace" },
 				LongTTL},
-			{"a name holding a C1 control", func(t *coord.BrowserControlTake) {
-				t.Holder.Name = "Ada\u0085Lovelace"
-			}, LongTTL},
-			{"a name that is not UTF-8", func(t *coord.BrowserControlTake) { t.Holder.Name = "Ada \xff" }, LongTTL},
+			{"a machine's handle for a holder seat", func(t *coord.BrowserControlTake) { t.Holder.Seat = "ci:release" },
+				LongTTL},
+			{"a display name for a holder seat", func(t *coord.BrowserControlTake) { t.Holder.Seat = "Ada Lovelace" },
+				LongTTL},
 			{"a TTL of zero", nil, 0},
 			{"a TTL past coord.MaxDutyTTL", nil, coord.MaxDutyTTL + time.Second},
 		} {
@@ -638,7 +638,7 @@ var browserControlCases = []controlCase{
 		// on, a renewal at epoch 0 or by a machine token finds no such tenure
 		// and is answered a definite false, which its caller reads as control
 		// lost rather than as its own bug.
-		l, ada := newLaunch(), newPerson("Ada Lovelace")
+		l, ada := newLaunch(), newPerson("ada")
 		resource := coord.BrowserControlResource(l.launch)
 		first := h.taken(l.take(ada), LongTTL)
 		before := h.mustHold(resource, ada.owner.Key())
@@ -688,7 +688,7 @@ var browserControlCases = []controlCase{
 	}},
 
 	{"a_control_is_a_lease_the_lease_surface_agrees_with", func(h *controlHarness) {
-		l, ada := newLaunch(), newPerson("Ada Lovelace")
+		l, ada := newLaunch(), newPerson("ada")
 		resource := coord.BrowserControlResource(l.launch)
 		first := h.taken(l.take(ada), LongTTL)
 		lease := h.mustHold(resource, ada.owner.Key())
@@ -716,7 +716,7 @@ var browserControlCases = []controlCase{
 	{"a_take_on_one_handle_is_held_on_another_and_its_end_reads_whole_there", func(h *controlHarness) {
 		// SHARED: each verb through another handle, which on a replicated
 		// store is another member.
-		l, ada, grace := newLaunch(), newPerson("Ada Lovelace"), newPerson("Grace Hopper")
+		l, ada, grace := newLaunch(), newPerson("ada"), newPerson("grace")
 		control, taken := h.takeOn(h.handle(0), l.take(ada), LongTTL)
 		first, _ := control.Held()
 		if taken != coord.ControlTaken {
@@ -746,7 +746,7 @@ var browserControlCases = []controlCase{
 		// A context that has ended stands in for a store the call could not
 		// reach. No verb may answer definitely: false, nothing found and no
 		// write are facts about who holds a browser, which it does not know.
-		l, ada := newLaunch(), newPerson("Ada Lovelace")
+		l, ada := newLaunch(), newPerson("ada")
 		first := h.taken(l.take(ada), LongTTL)
 		ctx, cancel := context.WithCancel(h.ctx)
 		cancel()

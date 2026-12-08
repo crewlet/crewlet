@@ -1,6 +1,7 @@
 package datadog_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,6 +54,8 @@ type inventory struct {
 	tests      []map[string]any
 	refuse     map[string]int
 	limitFirst string
+	// limitReset is the reset the 429 says, "7" where it is empty.
+	limitReset string
 
 	mu    sync.Mutex
 	calls []string
@@ -68,7 +71,7 @@ func (f *inventory) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	if limited {
-		w.Header().Set("X-RateLimit-Reset", "7")
+		w.Header().Set("X-RateLimit-Reset", cmp.Or(f.limitReset, "7"))
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = w.Write([]byte(`{"errors":["Rate limit reached"]}`))
 		return
@@ -110,8 +113,14 @@ func (f *inventory) serve(w http.ResponseWriter, r *http.Request) {
 	case syntheticsPath:
 		body = map[string]any{"tests": page(f.tests, num("page_number")*num("page_size"), num("page_size"))}
 	default:
-		w.WriteHeader(http.StatusNotFound)
-		return
+		id, ok := strings.CutPrefix(r.URL.Path, monitorsPath+"/")
+		i := slices.IndexFunc(f.monitors, func(m map[string]any) bool { return ok && fmt.Sprint(m["id"]) == id })
+		if i < 0 {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"errors":["Monitor not found"]}`))
+			return
+		}
+		body = f.monitors[i]
 	}
 	_ = json.NewEncoder(w).Encode(body)
 }

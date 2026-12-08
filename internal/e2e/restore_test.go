@@ -3,13 +3,10 @@ package e2e
 import (
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"io"
-	"io/fs"
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -17,25 +14,21 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/backup"
-	"github.com/crewlet/crewlet/internal/backup/backuptest"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
-	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
-	"github.com/crewlet/crewlet/internal/store"
 )
 
-// A NODE RESTORED FROM A BACKUP, by the documented runbook (docs/guides/
-// backup.md, "Restoring" and "Restoring into a new bucket"): its two store
-// files put back, its stream snapshots restored into a broker started for the
-// purpose, and the backup's `objects/` copied into a NEW, EMPTY bucket under
-// the configured prefix. ONE node, because restore is an operator procedure on
-// a stopped fleet and one data node holds the company's whole state; what the
+// A NODE RESTORED FROM A BACKUP by `crewlet restore` (docs/guides/backup.md,
+// "Restoring"): its two store files put back, its stream snapshots restored
+// into its own broker, and the backup's objects written into a NEW, EMPTY
+// bucket under the configured prefix. ONE node, because a restore runs on a
+// stopped node and one data node holds the company's whole state; what a
 // three-member restore would add is the cold start of a quorum, which the
 // fleet cases already make.
 
@@ -45,17 +38,12 @@ import (
 const restoreNodeID = "restore-node"
 
 // restoreBucket and restorePrefix are where the restored company keeps its
-// files. A PREFIX, so the copy into the new bucket is the runbook's "under the
-// configured prefix" rather than the bucket's root by luck.
+// files. A PREFIX, so the objects land "under the configured prefix" rather
+// than at the bucket's root by luck.
 const (
 	restoreBucket = "code"
 	restorePrefix = "nimbus/"
 )
-
-// objectStoreRecord is the coordination bucket that records which object store
-// the fleet's files are in — the stream a restore into a new bucket leaves
-// out, by the name the runbook gives it.
-const objectStoreRecord = "KV_crewlet_objects"
 
 // s3Objects is the store.objects block for an s3fake at endpoint: the s3
 // backend, path-style as MinIO and most gateways need, with placeholder keys —
@@ -120,113 +108,13 @@ func takeBackup(t *testing.T, n *node, dir string) backup.Manifest {
 	return m
 }
 
-// restoreInto restores the backup in dir as the runbook does, into fresh paths
-// under a new directory it answers — the store copies at the node's
-// store.path and replicated path, with no -wal beside either, and every stream
-// snapshot opts does not leave out restored into a BARE broker on the node's
-// stream.store_dir, which is then stopped so the node's own broker starts on
-// it. Bare, because a node's boot provisions its own streams and a restore
-// over an existing stream is refused.
-func restoreInto(t *testing.T, dir string, m backup.Manifest, opts ...backuptest.Option) string {
-	t.Helper()
-	into := brokertest.TempDir(t)
-	nodePath := filepath.Join(into, "crewlet.db")
-	for _, copied := range m.Stores {
-		var to string
-		switch copied.Estate {
-		case store.EstateNode:
-			to = nodePath
-		case store.EstateReplicated:
-			to = store.ReplicatedPath(nodePath, "")
-		default:
-			t.Fatalf("the manifest names a store copy of estate %q", copied.Estate)
-		}
-		copyFile(t, filepath.Join(dir, copied.File), to)
-	}
-
-	broker, err := jetstream.StartServer(t.Context(), jetstream.Config{
-		StoreDir: filepath.Join(into, "stream"), StoreMaxBytes: brokertest.StoreMaxBytes,
-		ServerName: restoreNodeID, Replicas: 1,
-	})
-	if err != nil {
-		t.Fatalf("start the broker to restore into: %v", err)
-	}
-	defer broker.Shutdown()
-	conn, err := broker.Conn()
-	if err != nil {
-		t.Fatalf("connect to the broker to restore into: %v", err)
-	}
-	defer conn.Close()
-	if err := backuptest.RestoreStreams(t.Context(), conn, jetstream.Config{}.API(), dir, m,
-		opts...); err != nil {
-		t.Fatalf("restore the streams: %v", err)
-	}
-	return into
-}
-
-// copyFile copies one file, whole, to a path that does not exist yet.
-func copyFile(t *testing.T, from, to string) {
-	t.Helper()
-	src, err := os.Open(from)
-	if err != nil {
-		t.Fatalf("open %s: %v", from, err)
-	}
-	defer src.Close()
-	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		t.Fatalf("create %s: %v", to, err)
-	}
-	if _, err := io.Copy(dst, src); err != nil {
-		_ = dst.Close()
-		t.Fatalf("copy %s to %s: %v", from, to, err)
-	}
-	if err := dst.Close(); err != nil {
-		t.Fatalf("close %s: %v", to, err)
-	}
-}
-
-// copyObjects copies the backup's objects into bucket under the configured
-// prefix, each at its relative name — the `aws s3 sync objects/ s3://…/<prefix>`
-// of the runbook — and answers how many it put.
-func copyObjects(t *testing.T, bucket *s3fake.Server, dir string, m backup.Manifest) int {
-	t.Helper()
-	if m.Objects == nil || m.Objects.Dir == "" {
-		t.Fatalf("the manifest carries no objects directory: %+v", m.Objects)
-	}
-	root := filepath.Join(dir, m.Objects.Dir)
-	put := 0
-	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		bucket.Put(restorePrefix+filepath.ToSlash(rel), data)
-		put++
-		return nil
-	}); err != nil {
-		t.Fatalf("copy the backup's objects: %v", err)
-	}
-	return put
-}
-
 // A RESTORED NODE SERVES EVERY REF WHOLE.
 //
-// A node restored from `crewlet backup` (its store files, stream snapshots and
-// the objects copied into a new, empty bucket) answers a clone with every
-// branch and the tag as before, a 2 MiB blob in its own pack included. Its
-// cache starts empty, so a backup that lost a pack's row or object, or a
-// restore whose code log no longer matched its rows, fails here.
-//
-// THE CONTROL: restored WITH the old store's record, a node pointed at the new
-// bucket is refused by the object store agreement, which names the old store.
-// That is what the runbook's "into a new bucket" step prevents.
+// A node restored from `crewlet backup` by `crewlet restore` (its store files,
+// stream snapshots and the objects written into a new, empty bucket) answers a
+// clone with every branch and the tag as before, a 2 MiB blob in its own pack
+// included. Its cache starts empty, so a backup that lost a pack's row or
+// object, or a restore whose code log no longer matched its rows, fails here.
 func TestARestoredNodeServesEveryRefWhole(t *testing.T) {
 	t.Parallel()
 	// Every node this case boots hosts code: its git, held to the node floor.
@@ -294,12 +182,27 @@ func TestARestoredNodeServesEveryRefWhole(t *testing.T) {
 	a.stop()
 	oldBucket := fakeA.Requests()
 
-	restored := restoreInto(t, backupDir, manifest, backuptest.Skip(objectStoreRecord))
+	restored := brokertest.TempDir(t)
 	fakeB := s3fake.Start(t, restoreBucket)
-	if put := copyObjects(t, fakeB, backupDir, manifest); put != manifest.Objects.Objects {
-		t.Fatalf("the backup's objects directory holds %d objects and its manifest says %d",
-			put, manifest.Objects.Objects)
+	target := config.DefaultBootstrap()
+	restoreBoot(fakeB.URL, restored, ring)(&target)
+	report, err := engine.Restore(t.Context(), &target, engine.RestoreOptions{From: backupDir})
+	if err != nil {
+		t.Fatalf("crewlet restore: %v", err)
 	}
+	if report.Objects.Put != manifest.Objects.Objects || report.Objects.Held != 0 {
+		t.Fatalf("the restore wrote %d objects into the empty bucket and found %d there, "+
+			"want the backup's %d written", report.Objects.Put, report.Objects.Held,
+			manifest.Objects.Objects)
+	}
+	// THE OLD STORE'S RECORD CAME BACK WITH THE STREAMS, and the restore
+	// pointed it at the new bucket: kept, every node would refuse to boot
+	// against the new one, naming the old.
+	if old := s3Objects(fakeA.URL).Identity(); report.MovedObjectStore != old {
+		t.Fatalf("the restore moved the object store record from %q, want the backed-up "+
+			"node's %q", report.MovedObjectStore, old)
+	}
+	restoreGets, restoreHeads := fakeB.RequestsOf("GetObject"), fakeB.RequestsOf("HeadObject")
 	b := startNode(t, nodeSpec{company: withCode(repo), boot: restoreBoot(fakeB.URL, restored, ring)})
 
 	for _, v := range []int{0, 2} {
@@ -322,52 +225,15 @@ func TestARestoredNodeServesEveryRefWhole(t *testing.T) {
 	// was asked nothing after its node stopped. EXACT, because a cold sync
 	// is bound by its GETs at S3's first byte: one that asked twice a bundle
 	// would serve the same clone at half the rate with nothing else failing.
-	if gets := fakeB.RequestsOf("GetObject"); gets != manifest.Objects.Objects {
+	if gets := fakeB.RequestsOf("GetObject") - restoreGets; gets != manifest.Objects.Objects {
 		t.Errorf("the restored node sent its bucket %d GETs serving %d packs from an empty "+
 			"cache, want one a bundle", gets, manifest.Objects.Objects)
 	}
-	if heads := fakeB.RequestsOf("HeadObject"); heads != 0 {
+	if heads := fakeB.RequestsOf("HeadObject") - restoreHeads; heads != 0 {
 		t.Errorf("the restored node sent its bucket %d HEADs serving its packs, want none: "+
 			"a pack's row already says what its one GET holds", heads)
 	}
 	if asked := fakeA.Requests() - oldBucket; asked != 0 {
 		t.Errorf("the old bucket was sent %d requests after its node stopped", asked)
 	}
-
-	t.Run("ARestoreThatKeepsTheOldStoresRecordIsRefused", func(t *testing.T) {
-		kept := restoreInto(t, backupDir, manifest)
-		fakeC := s3fake.Start(t, restoreBucket)
-		copyObjects(t, fakeC, backupDir, manifest)
-		doc := withCode(repo)(goldenCompany(b.model))
-		cfg, err := config.ParseCompany([]byte(doc))
-		if err != nil {
-			t.Fatalf("company config: %v", err)
-		}
-		boot := config.DefaultBootstrap()
-		restoreBoot(fakeC.URL, kept, ring)(&boot)
-		e, err := engine.New(t.Context(), engine.Options{
-			Bootstrap: &boot, Company: cfg, ActivatedAt: harnessActivation,
-			Environment: nodeEnvironment(nil), GitHook: gitlettest.HookCommand(t),
-		})
-		if err == nil {
-			e.Stop(t.Context())
-			t.Fatal("a node restored with the old store's record booted against a new bucket — " +
-				"the company's files would be split between the two stores")
-		}
-		// THE AGREEMENT'S OWN REFUSAL, naming the OLD store as the fleet's:
-		// the setting fails in other ways that name store.objects too — the
-		// record unreadable, the new bucket unreachable — and a control that
-		// passed on one of those would pass with the old record never put
-		// back.
-		var mismatch *engine.ObjectStoreMismatchError
-		if !errors.As(err, &mismatch) {
-			t.Fatalf("the restored node was refused, but not by the object store agreement: %v", err)
-		}
-		old, now := s3Objects(fakeA.URL).Identity(), s3Objects(fakeC.URL).Identity()
-		if mismatch.Fleet != old || mismatch.Configured != now {
-			t.Errorf("the refusal names %q as the fleet's store and %q as this node's, want the "+
-				"backed-up node's %q and the new bucket's %q", mismatch.Fleet,
-				mismatch.Configured, old, now)
-		}
-	})
 }

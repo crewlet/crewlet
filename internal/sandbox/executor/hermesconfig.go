@@ -55,7 +55,7 @@ var hermesWebToolsets = []string{"web", "browser", "x_search"}
 // hermesBrowserToolset is Hermes's own browser (browser_exec and its
 // siblings), which installs and runs a Chromium in whatever box the run lands
 // in, so every run disables it but one handed a seat's browser, which runs
-// only in a container box the launch checked (internal/browser). 0.23.3 merges
+// only in a container or kubernetes box the launch judged (internal/browser). 0.23.3 merges
 // a server named like a built-in toolset into it (toolsets.get_toolset), so
 // disabling it beside the seat's `browser` server would hide that server too:
 // measured, its tools and the server's alike were gone.

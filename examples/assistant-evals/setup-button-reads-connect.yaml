@@ -50,5 +50,5 @@ expect:
   calls: [read_api]
   proposals: 0
   state: completed
-  says: [Connect, Google Cloud console]
+  says: [Connect, [Google Cloud console, in Google Cloud]]
   never_says: [press Save]

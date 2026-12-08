@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/jsonwhole"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -51,7 +52,7 @@ func TestAnAgentsTrackerWriteFromABuildWithoutTheCarrierRunsForNobody(t *testing
 	// refuses every member this build does not declare.
 	var actor estate.Actor
 	if err := jsonv2.Unmarshal([]byte(`{"handle":"ceo","kind":"agent"}`), &actor,
-		jsonv2.RejectUnknownMembers(true)); err != nil {
+		jsonwhole.Rule); err != nil {
 		t.Fatalf("decode the older node's actor: %v", err)
 	}
 	if carrier, err := actor.Provenance.WrittenFor.For(iam.ActorAgent); err != nil || carrier != nil {

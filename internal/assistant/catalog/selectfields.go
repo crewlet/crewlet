@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/crewlet/crewlet/internal/assistant/cards"
 )
 
 // SelectArgument is the read argument naming the fields of an answer the model
@@ -135,6 +137,15 @@ func project(v any, paths [][]string) (any, bool) {
 			got, ok := project(e, slices.Concat(each, picked[i]))
 			if ok {
 				found = true
+				// A ROW THE SELECTION LEFT NAMELESS keeps what it is named by (a
+				// point of a series its date), so its card never reads "Entry N".
+				if record, isRecord := e.(map[string]any); isRecord && len(each) > 0 {
+					if kept, isMap := got.(map[string]any); isMap && cards.LabelField(kept) == "" {
+						if k := cards.LabelField(record); k != "" {
+							kept[k] = record[k]
+						}
+					}
+				}
 				out = append(out, got)
 			} else if len(each) > 0 {
 				// A ROW THAT HOLDS NONE OF THE FIELDS stays a row, so the

@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/live"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/proposal/approval"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
@@ -80,6 +81,15 @@ type Deps struct {
 	// one MCP server `crewlet` (ADR-0049): this process's tool-session host.
 	Sessions *toolsession.Host
 
+	// Checks are what a plan's checks read with; nil binds nothing.
+	Checks CheckReads
+
+	// OwnURLs are the addresses this deployment is reached at (the person's,
+	// the public listener's and the artifact origin's, a template included),
+	// whose hosts browser_open never opens beside the host a question was
+	// asked on (ADR-0187).
+	OwnURLs []string
+
 	// Now is injectable so a test pins every instant.
 	Now func() time.Time
 }
@@ -89,6 +99,8 @@ type Deps struct {
 type Service struct {
 	node         string
 	company      Company
+	checks       CheckReads
+	ownHosts     ownHosts
 	acts         func(ctx context.Context, p iam.Principal) ([]string, error)
 	models       Models
 	budget       Budget
@@ -172,12 +184,11 @@ func New(d Deps) (*Service, error) {
 		tap = d.Remote.Publish
 	}
 	s := &Service{
-		node: d.Node, company: d.Company, acts: d.Acts, models: d.Models, budget: d.Budget,
+		node: d.Node, company: d.Company, checks: d.Checks, acts: d.Acts, models: d.Models, budget: d.Budget,
 		catalogue: d.Catalogue, transcripts: d.Transcripts,
 		records: d.Records, dispatcher: d.Dispatcher, revoker: d.Revoker, audit: d.Audit,
 		metrics: d.Metrics, remote: d.Remote, rate: d.Rate, files: d.Files,
-		instructions: d.Instructions,
-		sessions:     d.Sessions, now: now,
+		instructions: d.Instructions, sessions: d.Sessions, now: now,
 		log: logging.Get("assistant"),
 		hub: live.NewHub(now, proposal.TTL, tap),
 		limiter: costlimit.New(costlimit.Rates{
@@ -192,6 +203,14 @@ func New(d Deps) (*Service, error) {
 		turns: map[uuid.UUID]*turn{}, running: map[uuid.UUID]int{},
 		streaming: map[uuid.UUID]int{}, attempts: map[uuid.UUID]*attempt{},
 	}
+	// AN OWN ADDRESS THAT NAMES NO HOST is one browser_open cannot keep from
+	// opening, so it is said rather than dropped in silence.
+	var dropped []string
+	s.ownHosts, dropped = ownHostsOf(d.OwnURLs)
+	for _, raw := range dropped {
+		s.log.Warn("assistant_own_url_unread", "url", redact.Secrets(raw),
+			"detail", "names no host, so browser_open does not know it as the engine's own")
+	}
 	s.reaperWG.Add(1)
 	go s.reapLoop()
 	return s, nil
@@ -201,7 +220,8 @@ func New(d Deps) (*Service, error) {
 const turnRateScope = "assistant.turn"
 
 // offeredTools is what a turn of person may call: the catalogue's offer, or a
-// brief's reads, with the web where the company reads it.
+// brief's reads, with the web where the company reads it and its own
+// conversation's earlier messages.
 func (s *Service) offeredTools(person iam.Principal, acts []string, briefing bool) []catalog.Tool {
 
 	offered := s.catalogue.Offered(person, acts)
@@ -209,7 +229,7 @@ func (s *Service) offeredTools(person iam.Principal, acts []string, briefing boo
 	if briefing {
 		tools = briefTools(offered)
 	} else {
-		tools = s.withWeb(offered)
+		tools = append(s.withWeb(offered), catalog.RecallTool())
 	}
 	return tools
 }
@@ -275,7 +295,7 @@ func (s *Service) Eligible(p iam.Principal) (bool, wire.ViewerReason) {
 	if _, err := c.AssistantModel(); err != nil {
 		return false, wire.ViewerModelProblem
 	}
-	if iam.Assistable(p) != "" {
+	if iam.SignedInPerson(p) != "" {
 		return false, wire.ViewerNotAPerson
 	}
 	return true, ""
@@ -300,7 +320,7 @@ func (s *Service) AssignedModel() *wire.ViewerModel {
 // eligible is [Service.Eligible] as an error.
 func (s *Service) eligible(p iam.Principal) error {
 	if ok, reason := s.Eligible(p); !ok {
-		detail := iam.Assistable(p)
+		detail := iam.SignedInPerson(p)
 		if detail == "" {
 			detail = string(reason)
 		}
@@ -328,6 +348,31 @@ type TurnStart struct {
 	// Mode is what the question asks for ([wire.TurnRequest.Mode]); empty
 	// is [wire.TurnAsk].
 	Mode wire.TurnMode
+	// Browser works one outside plan step in the person's desktop browser
+	// ([wire.TurnRequest.Browser]); Input is then empty.
+	Browser *wire.BrowserRequest
+	// PlanStep asks about one step of a plan in the engine's words
+	// ([wire.TurnRequest.PlanStep]); Input is then empty.
+	PlanStep *wire.PlanStepRequest
+	// DesktopBrowser is the person asking from the desktop app, whose
+	// browser works a plan step from its button: words only, never a tool
+	// ([wire.TurnRequest.DesktopBrowser]).
+	DesktopBrowser bool
+	// HeldFiles are where the files the conversation's plan steps downloaded
+	// are now ([wire.TurnRequest.HeldFiles]): words only.
+	HeldFiles []wire.HeldFile
+	// DesktopOpen offers browser_open ([wire.TurnRequest.DesktopOpen]), and
+	// Origin is the host the question was asked on, the engine's own, which
+	// browser_open never opens.
+	DesktopOpen bool
+	Origin      string
+	// DesktopUseTab offers browser_use_tab ([wire.TurnRequest.DesktopUseTab]),
+	// and DesktopTabs browser_tabs and a tab on each browser call
+	// ([wire.TurnRequest.DesktopTabs]).
+	DesktopUseTab, DesktopTabs bool
+	// BrowserContext is the desktop browser as the question found it
+	// ([wire.TurnRequest.BrowserContext]).
+	BrowserContext *wire.BrowserContext
 }
 
 // TurnID is the turn a question asked under the operation key starts: the
@@ -402,7 +447,24 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		return wire.TurnAccepted{}, err
 	}
 	input := strings.TrimSpace(ts.Input)
+	if err := wire.ValidateHeldFiles(ts.HeldFiles); err != nil {
+		return wire.TurnAccepted{}, invalid("held_files: %v", err)
+	}
+	// A PLAN'S OWN REQUEST (a step in the browser, or a question about a
+	// step) is worded by the engine from the step it names.
+	byPlan := ts.Browser != nil || ts.PlanStep != nil
 	switch {
+	case ts.Browser != nil && ts.PlanStep != nil:
+		return wire.TurnAccepted{}, invalid("a turn works a plan step in the browser or asks " +
+			"about one, never both: send browser or plan_step")
+	case byPlan && (input != "" || len(ts.Attachments) > 0 ||
+		(ts.Mode != "" && ts.Mode != wire.TurnAsk) || ts.BrowserContext != nil):
+		return wire.TurnAccepted{}, invalid("browser and plan_step ask their question in the " +
+			"engine's words: send no input.text, attachments, mode or browser_context with them")
+	case byPlan && ts.Read == nil:
+		return wire.TurnAccepted{}, errors.New("assistant: a turn needs the read grant " +
+			"derived from the request that asked it")
+	case byPlan:
 	case input == "":
 		return wire.TurnAccepted{}, invalid("input.text is empty: ask a question")
 	case utf8.RuneCountInString(input) > wire.InputMaxRunes:
@@ -427,8 +489,34 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		return wire.TurnAccepted{}, invalid("mode brief needs the page_context it briefs")
 	case ts.Mode == wire.TurnBrief && len(ts.Attachments) > 0:
 		return wire.TurnAccepted{}, invalid("mode brief takes no attachments")
+	case ts.Mode == wire.TurnBrief && ts.BrowserContext != nil:
+		return wire.TurnAccepted{}, invalid("mode brief briefs the dashboard's page: send no " +
+			"browser_context")
+	}
+	desktop, err := admitBrowser(ts.BrowserContext, func(key string) bool { return s.ownHost(key, ts.Origin) })
+	if err != nil {
+		return wire.TurnAccepted{}, invalid("browser_context: %v", err)
 	}
 	briefing := ts.Mode == wire.TurnBrief
+	// A BROWSER STEP IS BOUND BEFORE ANYTHING IS RECORDED, from the plan as
+	// the person reads it now: the request names a card, a step and a scope,
+	// and the engine decides the rest (ADR-0186).
+	var browser *browserScope
+	if ts.Browser != nil {
+		if browser, err = s.bindBrowser(ctx, ts.Person, ts.Conversation, ts.Read, *ts.Browser, ts.Key); err != nil {
+			return wire.TurnAccepted{}, err
+		}
+		input = browserQuestion
+		ts.Input = input
+	}
+	var asked *planAsk
+	if ts.PlanStep != nil {
+		if asked, err = s.bindPlanStep(ctx, ts.Person, ts.Conversation, ts.Read, *ts.PlanStep); err != nil {
+			return wire.TurnAccepted{}, err
+		}
+		input = wire.PlanAskQuestions()[asked.act]
+		ts.Input = input
+	}
 	input = redact.Secrets(input)
 	ts.Page = page
 	attached, attachErr := s.attachmentsOf(ctx, ts)
@@ -517,8 +605,39 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	t := s.newTurn(ts.Person, ts.Conversation, id, ts.Key, ts.Read, ts.Page, acts)
 	t.decidedBy(provider)
 	t.subjects = subjectsOf(ts.Input, ts.Page)
-	t.question = ts.Input
-	t.seePerson(history.Messages, input, ts.Page)
+	if browser != nil {
+		// THE STEP'S INTEGRATION is what the person asked about: a change a
+		// page read leads to is held to it.
+		t.workOn(browser)
+		if browser.Integration != "" {
+			t.subjects = append(t.subjects, browser.Integration)
+		}
+		// THE STEP'S WORDS ARE THE PLAN'S, its author's: the plan's taint
+		// labels the run, as it labels every turn it is told to.
+		t.toldOf(browser.Taint)
+	}
+	offered := suggestedIn(history.Cards)
+	t.desktop, t.held = ts.DesktopBrowser, ts.HeldFiles
+	// THE PLAN'S OWN QUESTION IS NEVER THE PERSON'S: it opens no place,
+	// gives no value as theirs and moves no plan (ADR-0186).
+	t.plansOwn = byPlan
+	if !byPlan {
+		t.question = offered.ownQuestion(ts.Input)
+	}
+	t.typed = browser == nil && asked == nil && !briefing && offered.own(ts.Input)
+	// A PLAN STEP'S RUN ASKS FOR NO OTHER SITE, EVER: desktop_open beside a
+	// browser binding is not taken, whatever the client sent, or the run's
+	// later segments would be offered browser_open.
+	t.desktopOpen, t.origin = ts.DesktopOpen && browser == nil, ts.Origin
+	t.desktopUseTab = ts.DesktopUseTab && browser == nil && !briefing
+	t.desktopTabs = ts.DesktopTabs && !briefing
+	// THE PAGE THE PERSON ADDED IS A PAGE READ, from the first round: every
+	// rule for a turn that read a page's text holds before any tool is
+	// offered, and rides every park ([turn.pageRead]).
+	if desktop != nil && desktop.Page != nil {
+		t.readAnswer(provenance.SourceBrowserPage, provenance.TrustExternal)
+	}
+	t.seePerson(personsOwn(history, offered), t.question, ts.Page)
 	t.brief.on = briefing
 	var chip *wire.PageChip
 	if ts.Page != nil {
@@ -534,9 +653,20 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		t.cancel(nil)
 		s.hub.Forget(id)
 	}
+	var bound *wire.TurnBrowser
+	if browser != nil {
+		bound = &wire.TurnBrowser{PlanID: browser.Plan, Step: browser.Step}
+	}
+	// THE PLAN'S OWN QUESTION IS RECORDED AS THE PLAN'S, so no later read
+	// takes it for the person's words (ADR-0186).
+	var plansOwn *wire.TurnAsked
+	if asked != nil {
+		plansOwn = &wire.TurnAsked{PlanID: asked.planID, Step: asked.stepID, Act: asked.act}
+	}
 	if _, openErr := s.records.OpenTurn(ctx, t.write().Step("open"), assistantdomain.NewTurn{
 		Conversation: ts.Conversation, Turn: id, Node: s.node, PromptVersion: t.promptVersion(),
-		Model: provider.Model(), ProviderKey: key, TraceID: traceOf(ctx), Page: chip,
+		Model: provider.Model(), ProviderKey: key, TraceID: traceOf(ctx), Page: chip, Browser: bound,
+		Asked: plansOwn,
 	}); errors.Is(openErr, assistantdomain.ErrTurnOpen) {
 		// THE SAME KEY IS THE SAME TURN, decided by the record: an attempt
 		// that raced its first one (on another node) starts nothing.
@@ -571,10 +701,27 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	}
 
 	c, organization := s.company()
-	tools := s.offeredTools(ts.Person, acts, briefing)
+	tools := append(runTools(s.offeredTools(ts.Person, acts, briefing), browser.stepBound()),
+		browserTools(browser, t.desktopTabs)...)
+	// A SITE OUTSIDE A PLAN STEP is asked for only from the desktop app whose
+	// browser takes one, and never on a turn a plan step bound.
+	if ts.DesktopOpen && browser == nil && !briefing {
+		tools = append(tools, catalog.OpenTool())
+	}
+	// THE PAGE IN FRONT is asked for on the same terms, where the app takes it.
+	if t.desktopUseTab {
+		tools = append(tools, catalog.UseTabTool())
+	}
 	earlier := historyEntries(history, ts.Person)
-	t.used(historyApps(earlier))
+	if browser != nil {
+		earlier = withoutRuns(earlier, browser.Earlier)
+	}
 	summary := summaryOf(history, ts.Person)
+	// WORDS WRITTEN AFTER OUTSIDE TEXT, carried in the history the prompt
+	// is handed, label the turn as its own reads would, before any gate
+	// that holds a move to the person's own words reads it (ADR-0186).
+	t.toldOf(historyTaint(earlier, summary))
+	t.used(historyApps(earlier, summary))
 	if summary != nil {
 		t.used(summary.Apps)
 	}
@@ -586,10 +733,50 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 	in := promptInput{Person: ts.Person, Apps: iam.Expand(ts.Person.Grants), Now: s.now(),
 		History: earlier, Summary: summary, Page: ts.Page, Boundary: t.boundary, Question: input,
 		Proposable: proposable(tools), Delegates: offers(tools, catalog.CreateTaskTool),
-		Attachments: refsOf(attached), ReadsImages: len(images) > 0}
+		Attachments: refsOf(attached), ReadsImages: len(images) > 0,
+		Desktop: browserNowBlock(desktop, t.desktopUseTab, t.boundary)}
+	if browser != nil {
+		in.Browser = browserBlock(browser, t.boundary)
+		if browser.Refusal != "" {
+			t.readAnswer(provenance.SourceAPIAnswer, refusalTrust)
+		}
+		// THE LAST RUN'S ROWS NAME THE PAGE'S CONTROLS, fenced as the site's.
+		if len(browser.Rows) > 0 {
+			t.readAnswer(provenance.SourceBrowserPage, earlierActsTrust)
+		}
+	}
 	if c != nil {
 		in.Company, in.Zone = c.Name, c.Location()
 		in.CompanyInstructions = c.Assistant.Instructions
+	}
+	if !briefing {
+		told := ledgerOf(history, ts.Person).told(in.Zone)
+		in.Ledger = told.block
+		t.used(told.apps)
+		var active *wire.PlanCard
+		in.Plan, active = s.planNow(ctx, ts.Read, history, planAsked{desktop: ts.DesktopBrowser,
+			bound: browser != nil, held: ts.HeldFiles, reach: t.reach})
+		if asked != nil {
+			in.Plan += "\n\n" + planAskBlock(asked)
+		}
+		t.onPlan(active)
+		// A PLAN WRITTEN AFTER OUTSIDE TEXT labels every turn it is told to:
+		// its titles and verify are its author's words, which the text may
+		// have shaped (ADR-0186).
+		if active != nil {
+			t.toldOf(active.Taint)
+		}
+		// A PLAN MOVES FROM THE CHAT ONLY AT THE PERSON'S OWN TYPED QUESTION, on
+		// its first segment: every move while no outside text reached the
+		// conversation or shaped the plan, and after it only going on with,
+		// checking or stopping the plan they started (ADR-0186, [reachOf]).
+		reach := t.reach(active)
+		if reach == reachAll && offersReopen(active) {
+			tools = append(tools, catalog.ReopenTool())
+		}
+		if t.moves = reach != reachNone && offersMoves(active); t.moves {
+			tools = append(tools, catalog.MoveTool())
+		}
 	}
 	in.Instructions = s.instructionsOf(ctx, ts.Person)
 	if organization != nil {
@@ -602,6 +789,9 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		meter: meter,
 		tools: tools, steps: MaxRounds, timeout: TurnTimeout,
 		fresh: history.Conversation.Title == "", question: input}
+	if desktop != nil && desktop.Page != nil {
+		run.added = desktop.Site
+	}
 	if briefing {
 		run.messages = buildBriefMessages(in)
 		run.meter = &briefMeter{inner: meter}
@@ -699,6 +889,15 @@ func (s *Service) openStream(t *turn, c assistantdomain.Conversation, resumed bo
 	return after
 }
 
+// proposalStates are t's proposals' states, by id.
+func proposalStates(t assistantdomain.Transcript) map[uuid.UUID]wire.ProposalState {
+	out := make(map[uuid.UUID]wire.ProposalState, len(t.Proposals))
+	for _, p := range t.Proposals {
+		out[p.ID] = p.State
+	}
+	return out
+}
+
 // historyEntries is a conversation's messages as the next turn re-reads them
 // for reader, each answer with its cards' one-line summaries: a message or a
 // card built from an app the reader no longer holds is its notice, so the
@@ -706,27 +905,69 @@ func (s *Service) openStream(t *turn, c assistantdomain.Conversation, resumed bo
 func historyEntries(t assistantdomain.Transcript, reader iam.Principal) []historyEntry {
 	summaries := map[uuid.UUID][]string{}
 	apps := map[uuid.UUID][]string{}
+	runs := map[uuid.UUID]bool{}
+	for _, row := range t.Turns {
+		runs[row.ID] = row.Browser != nil
+	}
 	for _, c := range t.Cards {
 		card, visible := cards.Visible(c.Apps, c.Card, reader)
+		if card.Plan != nil {
+			// WHERE THE PERSON TOOK IT, not the card as first drawn.
+			p := *card.Plan
+			p.Stopped = t.Plans[p.PlanID].Stopped
+			if p.Source == wire.PlanFromGoal {
+				p = plan.Evaluate(p, t.Plans[p.PlanID], plan.Facts{Proposals: proposalStates(t)})
+			}
+			card.Plan = &p
+		}
 		summaries[c.Message] = append(summaries[c.Message], cardSummary(card))
 		if visible {
 			apps[c.Message] = append(apps[c.Message], c.Apps...)
 		}
 	}
+	plans := plansOwnTurns(t)
 	out := make([]historyEntry, 0, len(t.Messages))
 	for _, m := range t.Messages {
 		m = shownMessage(m, reader)
-		out = append(out, historyEntry{Role: m.Role, Text: m.Text, Cards: summaries[m.ID],
-			Apps: append(slices.Clone(m.Apps), apps[m.ID]...)})
+		out = append(out, historyEntry{Turn: m.Turn, Role: m.Role, Text: m.Text, Cards: summaries[m.ID],
+			Apps: append(slices.Clone(m.Apps), apps[m.ID]...), Run: runs[m.Turn], Outside: m.Outside,
+			PlansOwn: m.Role == wire.RoleUser && plans[m.Turn]})
 	}
 	return out
 }
 
-// historyApps are the apps of the history a turn's prompt carries (its last
-// [HistoryMessages] entries): what the turn knows before it reads anything.
-func historyApps(entries []historyEntry) []string {
+// plansOwnTurns are the turns of t whose question the plan asked in the
+// engine's words, never the person: a step's run in the browser, and a
+// plan's question about a step ([wire.TurnAsked]).
+func plansOwnTurns(t assistantdomain.Transcript) map[uuid.UUID]bool {
+	out := map[uuid.UUID]bool{}
+	for _, row := range t.Turns {
+		if row.Browser != nil || row.Asked != nil {
+			out[row.ID] = true
+		}
+	}
+	return out
+}
+
+// personsOwn are the messages the person wrote themselves in t: never a
+// question the plan asked in the engine's words ([plansOwnTurns]), nor one a
+// card offered them, which offered names ([suggested]).
+func personsOwn(t assistantdomain.Transcript, offered suggested) []assistantdomain.Message {
+	plans := plansOwnTurns(t)
+	return slices.DeleteFunc(slices.Clone(t.Messages), func(m assistantdomain.Message) bool {
+		return m.Role != wire.RoleUser || plans[m.Turn] || !offered.own(m.Text)
+	})
+}
+
+// historyApps are the apps of the history a turn's prompt carries past its
+// summary ([historyWindow]): what the turn knows before it reads anything.
+func historyApps(entries []historyEntry, summary *historySummary) []string {
+	from := 0
+	if summary != nil {
+		from = summary.Through
+	}
 	var out []string
-	for _, e := range entries[max(0, len(entries)-HistoryMessages):] {
+	for _, e := range historyWindow(entries, from).Shown {
 		out = append(out, e.Apps...)
 	}
 	return out
@@ -786,6 +1027,20 @@ func (s *Service) admit(ctx context.Context, p iam.Principal) error {
 func (s *Service) admitHere(p iam.Principal) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.roomLocked(p); err != nil {
+		return err
+	}
+	if refused := s.limiter.Take(turnRateScope, p.ID.String(), 1); refused != nil {
+		return &Busy{RetryAfter: refused.RetryAfter, Reason: turnRateReason}
+	}
+	s.running[p.ID]++
+	s.admissions.Add(1)
+	return nil
+}
+
+// roomLocked refuses p a running turn on a draining node or past
+// [RunningTurnsPerPerson].
+func (s *Service) roomLocked(p iam.Principal) error {
 	if s.closed {
 		return &Unavailable{Cause: errDraining}
 	}
@@ -794,8 +1049,16 @@ func (s *Service) admitHere(p iam.Principal) error {
 			"%d turns are running for this person; wait for one to finish",
 			RunningTurnsPerPerson)}
 	}
-	if refused := s.limiter.Take(turnRateScope, p.ID.String(), 1); refused != nil {
-		return &Busy{RetryAfter: refused.RetryAfter, Reason: turnRateReason}
+	return nil
+}
+
+// admitResume takes one running turn for p from this node's allowance alone:
+// the turn rate counts questions, and a resume answers a decision.
+func (s *Service) admitResume(p iam.Principal) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.roomLocked(p); err != nil {
+		return err
 	}
 	s.running[p.ID]++
 	s.admissions.Add(1)
@@ -875,6 +1138,22 @@ func (s *Service) Stop(ctx context.Context, owner, turnID uuid.UUID, key string)
 	if err != nil {
 		return wire.StopAnswer{}, s.readFailure(err)
 	}
+	p, how := iam.From(ctx)
+	if row.State == wire.TurnWaitingForApproval && (how != iam.Resolved || p.ID != owner) {
+		return wire.StopAnswer{}, errors.New("assistant: a parked turn is stopped by " +
+			"its owner's own request")
+	}
+	return s.stopRow(ctx, p, row, Write{Owner: owner, By: iam.ActorFor(p), Key: key,
+		Steps: []string{"stop"}})
+}
+
+// stopRow stops row as [Service.Stop] does, a parked turn's close and its
+// declines published as w. p is the person asking, whose own request the
+// caller has established for a parked turn.
+func (s *Service) stopRow(ctx context.Context, p iam.Principal, row assistantdomain.Turn,
+	w Write) (wire.StopAnswer, error) {
+
+	owner, turnID, key := w.Owner, row.ID, w.Key
 	// THE ROW DECIDES FIRST: a runner that has just parked or ended its turn
 	// is still tearing down on this node for a moment after its record
 	// landed, and cancelling it then stops nothing while the turn stays
@@ -883,12 +1162,6 @@ func (s *Service) Stop(ctx context.Context, owner, turnID uuid.UUID, key string)
 	case row.State.Final():
 		return wire.StopAnswer{State: row.State}, nil
 	case row.State == wire.TurnWaitingForApproval:
-		p, how := iam.From(ctx)
-		if how != iam.Resolved || p.ID != owner {
-			return wire.StopAnswer{}, errors.New("assistant: a parked turn is stopped by " +
-				"its owner's own request")
-		}
-		w := Write{Owner: owner, By: iam.ActorFor(p), Key: key, Steps: []string{"stop"}}
 		err := s.records.CloseTurn(ctx, w, turnID, assistantdomain.TurnEnd{
 			State: wire.TurnStopped, Steps: row.Steps})
 		var moved *assistantdomain.TurnMoved
@@ -901,7 +1174,7 @@ func (s *Service) Stop(ctx context.Context, owner, turnID uuid.UUID, key string)
 		s.revoker.RevokeTurn(turnID)
 		s.declineParked(ctx, p, row, key)
 		if t, err := s.transcripts.Transcript(ctx, owner, row.Conversation); err == nil {
-			s.settleWaiting(ctx, w, waitingSteps(t, turnID), wire.ProposalDeclined, nil, nil)
+			s.settleWaiting(ctx, w, waitingSteps(t, turnID), wire.ProposalDeclined, nil, "", nil)
 		} else {
 			s.log.WarnContext(ctx, "assistant_stop_steps_unsettled", "turn", turnID,
 				"error", redact.Secrets(err.Error()),

@@ -27,7 +27,7 @@ import { resolve } from "./routes.ts";
 import { parseRef } from "./frame/objects.ts";
 import { isTraceChoice, TRACE_KEY } from "~/routes/atlas/filters.ts";
 import { INTEGRATION_TABS } from "./routes.ts";
-import { INTEGRATION_FORMS } from "~/routes/settings/integrations/address.ts";
+import { INTEGRATION_FORMS, agentArrivalOf } from "~/routes/settings/integrations/address.ts";
 
 interface EngineLink {
   label: string;
@@ -87,6 +87,8 @@ test("an integration's links open that integration, at a tab or form its page ha
     "google",
     "integration",
     "integration-activity",
+    "integration-agent",
+    "integration-agent-action",
     "integration-agents",
     "integration-settings",
     "integration-setup",
@@ -103,14 +105,35 @@ test("an integration's links open that integration, at a tab or form its page ha
     const [path = "", query = ""] = link.href.replace(/^#\//, "").split("?");
     const route = resolve(path.split("/"));
     expect(route.resolved && route.screen === "integrations" && route.kind).toBe("google_cloud");
-    expect(link.label.startsWith("Open Google Cloud")).toBe(true);
+    expect(link.label).toContain("Google Cloud");
     const asked = new URLSearchParams(query);
     const tab = asked.get("tab");
     const edit = asked.get("edit");
     if (tab !== null) expect(INTEGRATION_TABS).toContain(tab);
     if (edit !== null) expect(INTEGRATION_FORMS).toContain(edit);
   }
-  expect(ours.find((l) => l.screen === "integration-setup")!.label).toBe("Open Google Cloud setup");
+  expect(ours.find((l) => l.screen === "integration-setup")!.label).toBe("Google Cloud setup");
+});
+
+// AN AGENT LINK'S QUERY IS WHAT THE AGENTS TAB READS ON ARRIVAL: the Agents
+// tab, the seat by a handle the tab takes, and on the action screen an action
+// the row may open, with no key the tab never reads. Mutation: rename `seat=`
+// or `do=` on either side, and this fails.
+test("an agent link's query is what the Agents tab reads on arrival", () => {
+  const links = JSON.parse(readFileSync(FIXTURE, "utf8")) as EngineLink[];
+  const agents = links.filter((link) => link.screen.startsWith("integration-agent-"));
+  const row = links.find((link) => link.screen === "integration-agent");
+  expect(agents.map((link) => link.screen)).toEqual(["integration-agent-action"]);
+  for (const link of [row!, ...agents]) {
+    const query = new URLSearchParams(link.href.split("?")[1] ?? "");
+    expect(query.get("tab")).toBe("agents");
+    const arrival = agentArrivalOf(query.get("seat"), query.get("do"));
+    expect(arrival?.seat, `${link.href} names no agent the tab opens`).toBe("pm");
+    if (link.screen === "integration-agent-action") expect(arrival?.action).toBe("identity");
+    else expect(query.has("do")).toBe(false);
+    const stray = [...query.keys()].filter((key) => !["tab", "seat", "do"].includes(key));
+    expect(stray, `${link.href} carries keys the tab never reads`).toEqual([]);
+  }
 });
 
 test("a map link's query is what the atlas screen reads on arrival", () => {

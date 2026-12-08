@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { noteReader } from "~/lib/reader.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
-import { setRailShape, toggleRailShape, useRailShape } from "./railShape.ts";
+import { foldForBrowser, setRailShape, toggleRailShape, useRailShape } from "./railShape.ts";
 
 const kept = (reader: string) => localStorage.getItem(`${STORAGE_KEYS.railShape}${reader}`);
 
@@ -21,6 +21,7 @@ beforeEach(() => {
 
 afterEach(() => {
   // The store is the tab's: hand the next case the shape every reader starts from.
+  foldForBrowser(false);
   setRailShape("full");
   localStorage.clear();
   sessionStorage.clear();
@@ -57,5 +58,43 @@ describe("the sidebar's shape", () => {
       expect(result.current, raw).toBe("full");
       unmount();
     }
+  });
+
+  test("folds while the desktop browser is open without writing the reader's choice, and gives it back", () => {
+    noteReader("p-1");
+    const { result } = renderHook(() => useRailShape());
+    act(() => setRailShape("full"));
+    act(() => foldForBrowser(true));
+    expect(result.current).toBe("compact");
+    expect(kept("p-1")).toBe(JSON.stringify("full"));
+    act(() => foldForBrowser(false));
+    expect(result.current).toBe("full");
+    expect(kept("p-1")).toBe(JSON.stringify("full"));
+  });
+
+  test("is the reader's again the moment they fold or unfold it while the browser is open", () => {
+    noteReader("p-1");
+    const { result } = renderHook(() => useRailShape());
+    act(() => setRailShape("full"));
+    act(() => foldForBrowser(true));
+    act(() => toggleRailShape());
+    expect(result.current).toBe("full");
+    expect(kept("p-1")).toBe(JSON.stringify("full"));
+    act(() => foldForBrowser(false));
+    expect(result.current).toBe("full");
+  });
+
+  test("keeps the reader's unfold through a resize while the browser is open, and folds again when it next opens", () => {
+    noteReader("p-1");
+    const { result } = renderHook(() => useRailShape());
+    act(() => setRailShape("full"));
+    act(() => foldForBrowser(true));
+    act(() => setRailShape("full"));
+    act(() => foldForBrowser(true));
+    expect(result.current).toBe("full");
+    act(() => foldForBrowser(false));
+    expect(result.current).toBe("full");
+    act(() => foldForBrowser(true));
+    expect(result.current).toBe("compact");
   });
 });

@@ -22,6 +22,7 @@ import { PAGE_ACTIONS_SLOT } from "~/app/frame/PageActions.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { InboxCountsProvider } from "~/lib/useInboxCounts.ts";
+import { RunsBoardProvider } from "~/lib/runs.ts";
 import { OWN_SEAT_DIRECT, WRITE_REASONS } from "~/lib/useWriteAccess.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type {
@@ -438,7 +439,9 @@ function mount(
           <Shell>{screenEl}</Shell>
         ) : (
           <ViewerProvider>
-            <InboxCountsProvider>{screenEl}</InboxCountsProvider>
+            <RunsBoardProvider>
+              <InboxCountsProvider>{screenEl}</InboxCountsProvider>
+            </RunsBoardProvider>
           </ViewerProvider>
         )}
       </Router>

@@ -22,6 +22,7 @@ import { withDerived } from "~/test/org.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { ChangeStateTag, checksSentence, preconditionTone } from "./ChangeRow.tsx";
 import { Changes, changeOrder, changesParams, footWords } from "./Changes.tsx";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 beforeAll(() => {
   // jsdom implements no scrolling, and a step scrolls its row into view.
@@ -134,11 +135,8 @@ const WEB_42 = change("web", 42, {
   },
 });
 
-const json = (payload: unknown, status = 200) =>
-  new Response(JSON.stringify(payload), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+/** An answer as the engine writes one, under its mark (`test/engineAnswer.ts`). */
+const json = (payload: unknown, status = 200) => engineJson(payload, status);
 const page = (changes: unknown[], extra: Record<string, unknown> = {}) =>
   json({ changes, position: POSITION, level: "session", ...extra });
 const COUNTS = { changes: { live: 5, draft: 1, open: 4, closed: 3, merged: 54 } };

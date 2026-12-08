@@ -32,6 +32,7 @@ import type {
   McpValueRefusal,
   McpValueState,
 } from "~/contract/mcp.ts";
+import { codeWords } from "~/lib/refusal.ts";
 import { CLIENT_SECRET, storeValue } from "../api.ts";
 import { TestResult } from "./TestDialog.tsx";
 
@@ -40,14 +41,20 @@ type Outcome =
   | { kind: "idle" }
   | { kind: "refused"; message: string; check: McpValueRefusal["check"] | null }
   /** No node answered the test: the value may be stored untested. */
-  | { kind: "unanswered"; message: string };
+  | { kind: "unanswered"; message: string }
+  /**
+   * Nothing the engine wrote came back (no answer, or something in front of
+   * it answered): whether the value was stored is not known, and sending the
+   * same value again settles it.
+   */
+  | { kind: "unconfirmed"; message: string };
 
 /** What the toast says of a stored value, by whether its revision is active. */
 function storedWords(answer: McpValueAnswer): { variant: "success" | "warning"; message: string } {
   if (answer.reload?.error) {
     return {
       variant: "warning",
-      message: `It is sealed as ${answer.variable}, and the revision that reads it is not active yet: ${answer.reload.detail ?? answer.reload.error}`,
+      message: `It is sealed as ${answer.variable}, and the revision that reads it is not active yet: ${answer.reload.detail || codeWords(answer.reload.error)}`,
     };
   }
   return {
@@ -104,6 +111,11 @@ export function ValueDialog({
     if (answer.code === "value_test_failed") {
       const body = answer.body as Partial<McpValueRefusal>;
       setOutcome({ kind: "refused", message: answer.sentence, check: body.check ?? null });
+    } else if (answer.code === "" || answer.status === 0) {
+      // NO ANSWER OF THE ENGINE'S (`settle` names no code for one it did not
+      // write): a gateway's 503 is no test nobody answered, and nothing says
+      // whether the value was stored.
+      setOutcome({ kind: "unconfirmed", message: answer.sentence });
     } else if (answer.status === 503) {
       setOutcome({ kind: "unanswered", message: answer.sentence });
     } else if (answer.body.stored === true) {
@@ -189,6 +201,11 @@ export function ValueDialog({
         {outcome.kind === "unanswered" ? (
           <Callout variant="warning" title="No node answered the test">
             {outcome.message} Nothing was stored. Save it untested to store it anyway.
+          </Callout>
+        ) : null}
+        {outcome.kind === "unconfirmed" ? (
+          <Callout variant="warning" title="Couldn’t confirm the value was stored">
+            {outcome.message} Save it again to be sure: the same value is stored.
           </Callout>
         ) : null}
       </div>

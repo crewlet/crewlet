@@ -19,18 +19,29 @@ import (
 // Not t.Parallel(): two three-member clusters at once on one runner is the
 // contention internal/solo exists to remove.
 
-// TestGitletPassesTheFleetSuiteOnTheBroker runs every multi-node case
-// with the broker's own object store: one bucket, reached by each member
-// through its own broker client, as a fleet's data nodes reach it.
+// TestGitletPassesTheFleetSuiteOnTheBroker runs the multi-node cases no
+// object store can change (gitlettest.MemberFleetCases) with the broker's own
+// store: one bucket, reached by each member through its own broker client, as
+// a fleet's data nodes reach it. The store half runs on a cluster of its own
+// (TestTheCodeHostPassesTheStoreCasesOnTheBroker), so the two halves are two
+// tests a runner may be dealt apart rather than one chain of waits.
 func TestGitletPassesTheFleetSuiteOnTheBroker(t *testing.T) {
-	gitlettest.RunFleet(t, gitlettest.EveryFleetCase,
+	gitlettest.RunFleet(t, gitlettest.MemberFleetCases,
 		func(t *testing.T) gitlettest.Cluster { return startCluster(t, "nats") })
 }
 
-// TestTheCodeHostPassesTheFleetSuiteOnS3 runs every multi-node case whose
-// claim the object store can change on an in-process S3 bucket, the
-// production store, whose puts go in parts and reads in ranges. The rest are
-// the broker run's alone (gitlettest.StoreFleetCases says which and why).
+// TestTheCodeHostPassesTheStoreCasesOnTheBroker runs the multi-node cases
+// whose claim the object store can change (gitlettest.StoreFleetCases) with
+// the broker's own store.
+func TestTheCodeHostPassesTheStoreCasesOnTheBroker(t *testing.T) {
+	gitlettest.RunFleet(t, gitlettest.StoreFleetCases,
+		func(t *testing.T) gitlettest.Cluster { return startCluster(t, "nats") })
+}
+
+// TestTheCodeHostPassesTheFleetSuiteOnS3 runs the same store cases on an
+// in-process S3 bucket, the production store, whose puts go in parts and
+// reads in ranges. The member cases are the broker run's alone
+// (gitlettest.FleetCases says why).
 func TestTheCodeHostPassesTheFleetSuiteOnS3(t *testing.T) {
 	gitlettest.RunFleet(t, gitlettest.StoreFleetCases,
 		func(t *testing.T) gitlettest.Cluster { return startCluster(t, "s3") })

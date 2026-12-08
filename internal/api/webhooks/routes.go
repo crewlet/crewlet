@@ -59,9 +59,10 @@ func (r *Receiver) github(w http.ResponseWriter, req *http.Request) {
 		// GitHub sends a stable per-delivery uuid, and it is the same on
 		// every retry and on a redelivery an operator triggers from the
 		// provider UI. Without it every one of those woke the seat again.
-		key:     req.Header.Get("X-GitHub-Delivery"),
-		handle:  handle,
-		headers: safeHeaders(req.Header),
+		key:      req.Header.Get("X-GitHub-Delivery"),
+		remember: true,
+		handle:   handle,
+		headers:  safeHeaders(req.Header),
 	}, statusOK)
 }
 
@@ -164,7 +165,7 @@ func (r *Receiver) gitlab(w http.ResponseWriter, req *http.Request) {
 	// as an attack. Answered as the 503 case: what is missing is on this side.
 	secret := r.secrets().GitLab
 	if _, usable := gitlabKey(secret); secret != "" && !usable {
-		log.Error("gitlab_signing_secret_malformed", "source", "gitlab",
+		log.ErrorContext(req.Context(), "gitlab_signing_secret_malformed", "source", "gitlab",
 			"detail", "integrations.gitlab.signing_secret is not a "+
 				"whsec_<standard base64> value, so it cannot be the HMAC key "+
 				"GitLab signs with and no delivery can ever verify. Re-run "+
@@ -181,18 +182,19 @@ func (r *Receiver) gitlab(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	// GitLab 19.1+ sends webhook-id; older deliveries carry
-	// X-Gitlab-Event-UUID. Either is a stable per-delivery identity, and a
-	// deployment mid-upgrade sends both across its instances.
-	key := headerOr(req, "X-Gitlab-Event-UUID", req.Header.Get("webhook-id"))
+	// THE SIGNED webhook-id, which verifyGitLab refuses empty: the same on
+	// every resend (it is GitLab's Idempotency-Key). X-Gitlab-Event-UUID is
+	// unsigned and names the REQUEST behind an event, so two events of one
+	// request share it while a resend of one event does not (ADR-0193).
 	r.accept(w, req, v, delivery{
-		source:  "gitlab",
-		label:   "webhook:" + event,
-		summary: gitlabSummary(event, body),
-		body:    body,
-		raw:     raw,
-		key:     key,
-		headers: safeHeaders(req.Header),
+		source:   "gitlab",
+		label:    "webhook:" + event,
+		summary:  gitlabSummary(event, body),
+		body:     body,
+		raw:      raw,
+		key:      req.Header.Get("webhook-id"),
+		remember: true,
+		headers:  safeHeaders(req.Header),
 	}, statusOK)
 }
 
@@ -331,7 +333,7 @@ func (r *Receiver) slack(w http.ResponseWriter, req *http.Request) {
 		// either) and its answer DISCARDED: no delivery to a seat with no
 		// app is accepted. The log tells an operator which check failed.
 		_ = signature != "" && check.verify(raw, slackDecoy(), signature)
-		log.Warn("slack_webhook_unknown_handle", "handle", handle,
+		log.WarnContext(req.Context(), "slack_webhook_unknown_handle", "handle", handle,
 			"detail", "no seat by this handle has a Slack signing secret here; "+
 				"refused as an invalid signature so the answer does not say which "+
 				"handles have an app")

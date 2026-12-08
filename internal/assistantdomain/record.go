@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -20,9 +21,11 @@ import (
 //
 // # What each version added
 //
-//   - 1: every shape this domain has.
-//   - 2: conversation_summarized, a conversation's summary of its earlier messages.
-const RecordVersion = 2
+//   - 1: every shape; 2: conversation_summarized; 3: conversation_planned.
+//   - 4: proposal_created of a browser call (ADR-0186), a scope older builds skip.
+//   - 5: turn_opened naming the plan step a browser turn works.
+//   - 6: message_recorded's outside text, and turn_opened's plan question.
+const RecordVersion = 6
 
 // baseRecordVersion is version 1, the base format. A reanchor's generation and
 // every gate are pinned at it for ever: an older node retains what it cannot
@@ -40,6 +43,14 @@ const GateRecordVersion = 1
 var versionedFields = statelog.RecordFields{
 	{Name: "RecordEnvelope.Op conversation_summarized", Since: 2, Path: []string{"op"},
 		Equals: string(OpConversationSummarized)},
+	{Name: "RecordEnvelope.Op conversation_planned", Since: 3, Path: []string{"op"},
+		Equals: string(OpConversationPlanned)},
+	{Name: "ProposalCreated.Scope browser", Since: 4, Path: []string{"mutation", "scope"},
+		Equals: string(wire.ScopeBrowser)},
+	{Name: "TurnOpened.Browser", Since: 5, Op: string(OpTurnOpened), Path: []string{"mutation", "browser"}},
+	{Name: "MessageRecorded.Outside", Since: 6, Op: string(OpMessageRecorded),
+		Path: []string{"mutation", "outside"}},
+	{Name: "TurnOpened.Asked", Since: 6, Op: string(OpTurnOpened), Path: []string{"mutation", "asked"}},
 }
 
 // VersionedFields is the table, for the conformance suite.
@@ -59,6 +70,10 @@ const (
 
 	// OpConversationSummarized sets a conversation's summary of its earlier messages.
 	OpConversationSummarized OpKind = "conversation_summarized"
+
+	// OpConversationPlanned sets where the person took the conversation's
+	// setup plans.
+	OpConversationPlanned OpKind = "conversation_planned"
 
 	// OpConversationPurged removes a conversation and everything in it for
 	// good, and INSTALLS A GATE by its op: its subject is an ordinary
@@ -133,7 +148,8 @@ const (
 
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
-	OpConversationCreated, OpConversationTitled, OpConversationSummarized, OpConversationPurged,
+	OpConversationCreated, OpConversationTitled, OpConversationSummarized, OpConversationPlanned,
+	OpConversationPurged,
 	OpConversationAuditRead, OpFileStored, OpTurnOpened, OpTurnParked, OpTurnResumed, OpTurnClosed,
 	OpMessageRecorded, OpStepRecorded, OpCardRecorded, OpProposalCreated,
 	OpProposalApproved, OpProposalExecuting, OpProposalDeclined, OpProposalExpired,

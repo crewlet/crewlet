@@ -751,6 +751,32 @@ export function applyPageAction(
   });
 }
 
+/**
+ * Fill the open screen's draft with `values` (by the draft's own paths)
+ * through its `draft.set`, as a setup plan shows a field filled before the
+ * person approves saving it: parsed and gated by the screen as any change is,
+ * and saving nothing. Answers the fill's undo, which puts the draft back while
+ * it still holds the fill, or why it could not fill.
+ */
+export function fillDraft(
+  values: Readonly<Record<string, string>>,
+): { undo: () => boolean } | { refused: string } {
+  const spec = registration?.actions?.["draft.set"];
+  if (!spec) return { refused: "This page has no form open." };
+  const parsed = spec.parse({ values });
+  if (!parsed.ok) return { refused: parsed.reason };
+  const blocked = spec.blocked(parsed.value);
+  if (blocked !== null) return { refused: blocked };
+  const undo = spec.undo?.(parsed.value) ?? (() => false);
+  spec.apply(parsed.value);
+  return { undo };
+}
+
+/** The open draft's paths, for a caller that names a field by its own key. */
+export function draftPaths(): readonly string[] {
+  return registration?.draft?.fields.map((f) => f.path) ?? [];
+}
+
 /** What a screen says about a page action it was proposed, for the card the person approves. */
 export interface PageActionPreview {
   /** Each field it changes, in the screen's own words. */

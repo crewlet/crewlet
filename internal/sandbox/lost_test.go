@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -97,6 +98,41 @@ func TestABoxGoneFromWhereItRanIsALoss(t *testing.T) {
 	}
 	if got := rig.get("t1"); got.Lost == nil || got.Lost.Cause != LossBoxGone {
 		t.Fatalf("the row records %+v; want the box's loss", got.Lost)
+	}
+}
+
+// A BOX THE KERNEL ENDED FOR ITS MEMORY IS LOST TO ITS MEMORY, though only the
+// first reach saw why: its backend deletes the ended box at that sight, and
+// every later reach finds it merely gone. The run that carries its round on is
+// told its box reached its memory ceiling.
+//
+// Mutation: judge the loss by the last reach alone, and the row says only that
+// the box was lost.
+func TestABoxTheKernelEndedForItsMemoryIsLostToItsMemory(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	run := rig.launch("t1")
+	var seen atomic.Bool
+	rig.provider.AttachFunc = func(context.Context, string) error {
+		if !seen.Swap(true) {
+			return outOfMemory{errors.New("sandbox: the box's pod ended at its memory ceiling")}
+		}
+		return boxGone{errors.New("sandbox: the box's pod is gone")}
+	}
+
+	for range MinConnectFailures {
+		rig.tick()
+	}
+	rig.now = rig.now.Add(ConnectGiveUp)
+	if fired := rig.tick(); fired != 1 {
+		t.Fatalf("announced %d once the window passed, want 1", fired)
+	}
+	got := rig.get("t1")
+	if got.Lost == nil || got.Lost.Cause != LossBoxOutOfMemory {
+		t.Fatalf("the row records %+v; want the box lost to its memory", got.Lost)
+	}
+	if !strings.Contains(got.Lost.Cause.Why(), "memory ceiling") || run.LaunchID != got.LaunchID {
+		t.Errorf("the loss says %q, want its memory ceiling named", got.Lost.Cause.Why())
 	}
 }
 
@@ -322,16 +358,16 @@ func TestALossCauseThisBuildDoesNotKnowIsCarriedOnInGeneralTerms(t *testing.T) {
 	t.Parallel()
 	general := LossCause("").Why()
 	for _, cause := range []LossCause{LossEngineRestarted, LossBoxGone, LossLaunchNodeGone,
-		LossLaunchNodeStoreSilent} {
+		LossLaunchNodeStoreSilent, LossBoxOutOfMemory} {
 		if !cause.Valid() || cause.Why() == general {
 			t.Errorf("cause %q: Valid %v, why %q; want a cause this build knows, said in words of its own",
 				cause, cause.Valid(), cause.Why())
 		}
 	}
 	unknown := LossCause("a_cause_of_a_newer_build")
-	if unknown.Valid() || unknown.Why() != general || unknown.leavesBox() {
+	if unknown.Valid() || unknown.Why() != general || unknown.LeavesBox() {
 		t.Fatalf("an unknown cause: Valid %v, why %q, leaves its box %v; want it unknown, said in general "+
-			"terms, leaving no box to read", unknown.Valid(), unknown.Why(), unknown.leavesBox())
+			"terms, leaving no box to read", unknown.Valid(), unknown.Why(), unknown.LeavesBox())
 	}
 
 	rig := newCoordRig(t)

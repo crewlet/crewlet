@@ -2,8 +2,10 @@ package redact
 
 import (
 	"bytes"
+	"fmt"
 	"math/rand/v2"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -69,29 +71,37 @@ func boundTexts() []boundText {
 func TestALiveStreamHoldsAndRereadsNoMoreThanItsBound(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1666, 50))
+	// Each text in each mode is its own subtest, run beside the others, its
+	// pieces drawn from its own source, the text's redaction read once.
 	for _, tx := range boundTexts() {
+		want := sync.OnceValue(func() string { return Secrets(tx.text) })
 		for _, whole := range []bool{false, true} {
-			a := newAsking()
-			for at := 0; at < len(tx.text); {
-				n := min(len(tx.text)-at, 1+r.IntN(64<<10))
-				if whole {
-					n = len(tx.text)
+			seed := r.Uint64()
+			t.Run(fmt.Sprintf("%s, whole %v", tx.name, whole), func(t *testing.T) {
+				t.Parallel()
+				r := rand.New(rand.NewPCG(1666, seed))
+				a := newAsking()
+				for at := 0; at < len(tx.text); {
+					n := min(len(tx.text)-at, 1+r.IntN(64<<10))
+					if whole {
+						n = len(tx.text)
+					}
+					before := a.read
+					_, _ = a.s.Write([]byte(tx.text[at : at+n]))
+					at += n
+					switch {
+					case len(a.s.live.raw.text) > liveHeldBytes:
+						t.Fatalf("%s (whole %v): after %d bytes the stream holds %d unsettled, past %d", tx.name, whole, at, len(a.s.live.raw.text), liveHeldBytes)
+					case a.longest > 2*liveHeldBytes:
+						t.Fatalf("%s (whole %v): after %d bytes the stream asked Settled of %d bytes, past twice %d", tx.name, whole, at, a.longest, liveHeldBytes)
+					case a.read-before > 12*(n+liveHeldBytes):
+						t.Fatalf("%s (whole %v): a write of %d bytes had Settled's readers read %d, past twelve times it and %d", tx.name, whole, n, a.read-before, liveHeldBytes)
+					}
 				}
-				before := a.read
-				_, _ = a.s.Write([]byte(tx.text[at : at+n]))
-				at += n
-				switch {
-				case len(a.s.live.raw.text) > liveHeldBytes:
-					t.Fatalf("%s (whole %v): after %d bytes the stream holds %d unsettled, past %d", tx.name, whole, at, len(a.s.live.raw.text), liveHeldBytes)
-				case a.longest > 2*liveHeldBytes:
-					t.Fatalf("%s (whole %v): after %d bytes the stream asked Settled of %d bytes, past twice %d", tx.name, whole, at, a.longest, liveHeldBytes)
-				case a.read-before > 12*(n+liveHeldBytes):
-					t.Fatalf("%s (whole %v): a write of %d bytes had Settled's readers read %d, past twelve times it and %d", tx.name, whole, n, a.read-before, liveHeldBytes)
+				if err := a.s.Close(); err != nil || a.out.String() != want() {
+					t.Errorf("%s (whole %v): Close answered %v, and the stream wrote another text than Secrets %s", tx.name, whole, err, parted(a.out.String(), want()))
 				}
-			}
-			if err := a.s.Close(); err != nil || a.out.String() != Secrets(tx.text) {
-				t.Errorf("%s (whole %v): Close answered %v, and the stream wrote another text than Secrets %s", tx.name, whole, err, parted(a.out.String(), Secrets(tx.text)))
-			}
+			})
 		}
 	}
 }
@@ -110,48 +120,56 @@ func TestALiveStreamHoldsAndRereadsNoMoreThanItsBound(t *testing.T) {
 func TestALiveStreamPastItsBoundTrailsSaysSoAndWritesSecrets(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1666, 51))
+	// Each text at each odds is its own subtest, run beside the others, its
+	// pieces and flushes drawn from its own source, the text's redaction
+	// read once.
 	for _, tx := range boundTexts() {
-		want := Secrets(tx.text)
+		want := sync.OnceValue(func() string { return Secrets(tx.text) })
 		for _, odds := range []int{1, 0} {
-			var out bytes.Buffer
-			s := NewLiveStream(&out)
-			var final int64
-			trailed, saidHeld := false, false
-			for at := 0; at < len(tx.text); {
-				n := min(len(tx.text)-at, 1+r.IntN(64<<10))
-				_, _ = s.Write([]byte(tx.text[at : at+n]))
-				at += n
-				if trailed && !s.Trailing() {
-					t.Fatalf("%s (odds %d): after %d bytes the stream no longer trails", tx.name, odds, at)
+			seed := r.Uint64()
+			t.Run(fmt.Sprintf("%s, odds %d", tx.name, odds), func(t *testing.T) {
+				t.Parallel()
+				r, want := rand.New(rand.NewPCG(1666, seed)), want()
+				var out bytes.Buffer
+				s := NewLiveStream(&out)
+				var final int64
+				trailed, saidHeld := false, false
+				for at := 0; at < len(tx.text); {
+					n := min(len(tx.text)-at, 1+r.IntN(64<<10))
+					_, _ = s.Write([]byte(tx.text[at : at+n]))
+					at += n
+					if trailed && !s.Trailing() {
+						t.Fatalf("%s (odds %d): after %d bytes the stream no longer trails", tx.name, odds, at)
+					}
+					if odds == 0 || r.IntN(odds) != 0 {
+						trailed = s.Trailing()
+						continue
+					}
+					f, held, err := s.Flush()
+					switch {
+					case err != nil:
+						t.Fatalf("%s (odds %d): a flush at %d answered %v", tx.name, odds, at, err)
+					case f < final || f > int64(out.Len()) || out.String()[:f] != want[:min(int(f), len(want))]:
+						t.Fatalf("%s (odds %d): a flush at %d answered %d final after %d, of %d written, not Secrets' prefix", tx.name, odds, at, f, final, out.Len())
+					case !s.Trailing() && held > liveHeldBytes:
+						t.Fatalf("%s (odds %d): a flush at %d answered %d held without trailing, past %d", tx.name, odds, at, held, liveHeldBytes)
+					case s.Trailing() && !saidHeld && held == 0:
+						t.Fatalf("%s (odds %d): the first flush at %d after the stream trailed answered nothing held", tx.name, odds, at)
+					}
+					saidHeld = saidHeld || s.Trailing()
+					final, trailed = f, s.Trailing()
 				}
-				if odds == 0 || r.IntN(odds) != 0 {
-					trailed = s.Trailing()
-					continue
-				}
-				f, held, err := s.Flush()
+				err := s.Close()
+				f, held, _ := s.Flush()
 				switch {
-				case err != nil:
-					t.Fatalf("%s (odds %d): a flush at %d answered %v", tx.name, odds, at, err)
-				case f < final || f > int64(out.Len()) || out.String()[:f] != want[:min(int(f), len(want))]:
-					t.Fatalf("%s (odds %d): a flush at %d answered %d final after %d, of %d written, not Secrets' prefix", tx.name, odds, at, f, final, out.Len())
-				case !s.Trailing() && held > liveHeldBytes:
-					t.Fatalf("%s (odds %d): a flush at %d answered %d held without trailing, past %d", tx.name, odds, at, held, liveHeldBytes)
-				case s.Trailing() && !saidHeld && held == 0:
-					t.Fatalf("%s (odds %d): the first flush at %d after the stream trailed answered nothing held", tx.name, odds, at)
+				case s.Trailing() != tx.trails:
+					t.Errorf("%s (odds %d): the stream trailed %v, where its held stretch passes the bound %v", tx.name, odds, s.Trailing(), tx.trails)
+				case err != nil || out.String() != want:
+					t.Errorf("%s (odds %d): Close answered %v, and the stream wrote another text than Secrets %s", tx.name, odds, err, parted(out.String(), want))
+				case f != int64(out.Len()) || held != 0:
+					t.Errorf("%s (odds %d): a flush after Close answered %d final and %d held, of %d written", tx.name, odds, f, held, out.Len())
 				}
-				saidHeld = saidHeld || s.Trailing()
-				final, trailed = f, s.Trailing()
-			}
-			err := s.Close()
-			f, held, _ := s.Flush()
-			switch {
-			case s.Trailing() != tx.trails:
-				t.Errorf("%s (odds %d): the stream trailed %v, where its held stretch passes the bound %v", tx.name, odds, s.Trailing(), tx.trails)
-			case err != nil || out.String() != want:
-				t.Errorf("%s (odds %d): Close answered %v, and the stream wrote another text than Secrets %s", tx.name, odds, err, parted(out.String(), want))
-			case f != int64(out.Len()) || held != 0:
-				t.Errorf("%s (odds %d): a flush after Close answered %d final and %d held, of %d written", tx.name, odds, f, held, out.Len())
-			}
+			})
 		}
 	}
 }

@@ -95,6 +95,7 @@ import { artifactPath } from "~/app/routes.ts";
 import { FactLine, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { PageActions } from "~/app/frame/PageActions.tsx";
 import { useViewer } from "~/lib/viewer.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { fmtDate } from "~/lib/format.ts";
 import { useKeyedGesture } from "~/lib/keyedWrite.ts";
 import { trashArtifact } from "~/lib/artifacts/api.ts";
@@ -102,7 +103,7 @@ import { useArtifactPeople } from "~/lib/artifacts/people.ts";
 import { actorName, purgeSentence, roleIncludes } from "~/lib/artifacts/words.ts";
 import { clearBrand } from "~/lib/brand/api.ts";
 import { mayAdoptBrand, serializeBrandDocument, type Adoption } from "~/lib/brand/brand.ts";
-import { draftSource, saveFiles, type BrandEdit } from "~/lib/brand/draft.ts";
+import { draftSource, MissingFile, saveFiles, type BrandEdit } from "~/lib/brand/draft.ts";
 import {
   adoptionSource,
   logoDigests,
@@ -727,7 +728,10 @@ function SaveDialog({
     try {
       files = await saveFiles(base, editing.edit);
     } catch (err) {
-      setFailed(err instanceof Error ? err.message : String(err));
+      // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]), never a read's
+      // `message`: a gateway's detail or the engine's bare code. A file the
+      // document names that nothing holds is said in its own sentence.
+      setFailed(err instanceof MissingFile ? err.message : refusalText(err));
       return;
     }
     const answer = await save.run({

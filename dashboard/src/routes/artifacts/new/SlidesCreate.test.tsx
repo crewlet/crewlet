@@ -12,7 +12,7 @@ import { FrameReadings } from "~/app/Shell.tsx";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { reloadForTest } from "~/lib/prefs.ts";
-import { LiveSocket, Store, rest, type WorkProjectRow } from "~/protocol/index.ts";
+import { LiveSocket, RestError, Store, rest, type WorkProjectRow } from "~/protocol/index.ts";
 import { healthFrame } from "~/test/health.ts";
 import { withDerived } from "~/test/org.ts";
 import { readSlidesStarters } from "~/lib/artifacts/api.ts";
@@ -261,7 +261,9 @@ test("a page wide enough keeps the strip in its own column beside the stage", as
 });
 
 test("themes that did not load say so and offer to ask again", async () => {
-  vi.mocked(readSlidesStarters).mockRejectedValueOnce(new Error("down"));
+  vi.mocked(readSlidesStarters).mockRejectedValueOnce(
+    new RestError(0, { detail: "the engine could not be reached" }),
+  );
   mount();
   expect(
     await screen.findByRole("heading", { name: "The themes and layouts did not load" }),

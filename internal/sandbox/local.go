@@ -127,6 +127,9 @@ func DefaultBoxRoot() string {
 type boxLayout struct {
 	id   string
 	root string
+	// fixedHome is the box's home where its backend keeps it at a fixed path
+	// ([LocalOptions.Home]), else empty and the home is under root.
+	fixedHome string
 	// credentialSteps observes this box's teardown login write-back
 	// ([hostbox.CredentialSteps]): its backend's ([Local.credentialSteps]), nil
 	// in production. On the layout because the layout is the one value every
@@ -135,7 +138,12 @@ type boxLayout struct {
 }
 
 // home is the box's own side: its HOME, and its mount in container mode.
-func (l boxLayout) home() string { return filepath.Join(l.root, "home") }
+func (l boxLayout) home() string {
+	if l.fixedHome != "" {
+		return l.fixedHome
+	}
+	return filepath.Join(l.root, "home")
+}
 
 // records is the engine's side, out of the box's reach in container mode.
 func (l boxLayout) records() string { return filepath.Join(l.root, "records") }
@@ -882,13 +890,13 @@ func containerJobGroup(l boxLayout, pid int) (int, bool) {
 // reading: the group may end between two of them, and its pid is then free to
 // be reissued to a stranger before the next.
 func killJobGroup(ctx context.Context, l boxLayout) {
-	if signalJob(l, "continue", procgroup.Continue) {
-		signalJob(l, "terminate", procgroup.Terminate)
+	if signalLogged(l, "continue", procgroup.Continue) {
+		signalLogged(l, "terminate", procgroup.Terminate)
 		awaitJobExit(ctx, l)
 		// Whether or not it went: SIGKILL reaches nothing on a group that
 		// is already gone, and the alternative is a tree left running
 		// because the grace expired.
-		if signalJob(l, "kill", procgroup.Kill) {
+		if signalLogged(l, "kill", procgroup.Kill) {
 			// Waited for again: a teardown's removal of the box races the
 			// dying wrapper's last writes exactly as Kill's does, and a read
 			// after a kill reads what the wrapper last wrote.
@@ -947,21 +955,67 @@ func readJobRecord(l boxLayout) (procgroup.Leader, bool, error) {
 //
 // Every signal a box sends goes through here, so none of them can reach a
 // recycled pid. Reports whether the group was current, which is what tells a
-// teardown whether there is anything to wait for.
-func signalJob(l boxLayout, what string, send func(pid int) error) bool {
+// teardown whether there is anything to wait for, and a [signalError] for a
+// signal that did not reach it. No job left to signal is no error.
+func signalJob(l boxLayout, what string, send func(pid int) error) (bool, error) {
 	leader, current, err := jobGroup(l)
 	if err != nil {
-		localLog.Warn("local_sandbox_signal_withheld", "sandbox_id", l.id, "signal", what,
-			"pgid", leader.PID, "error", err.Error(),
-			"detail", "the kernel's record of the job's process group could not be read, so "+
-				"the signal is not sent: it may no longer be this box's job")
-		return false
+		return false, &signalError{box: l.id, signal: what, pgid: leader.PID, withheld: true, err: err}
 	}
 	if !current {
-		return false
+		return false, nil
 	}
-	logSignal(what, leader.PID, send(leader.PID))
-	return true
+	if err := send(leader.PID); err != nil {
+		return true, &signalError{box: l.id, signal: what, pgid: leader.PID, err: err}
+	}
+	return true, nil
+}
+
+// signalLogged is [signalJob] for a caller with nothing to return a signal's
+// failure to (a teardown, a kill, a resume), which logs it ([signalError.log]).
+// A pause answers its own ([directBox.Pause]).
+func signalLogged(l boxLayout, what string, send func(pid int) error) bool {
+	current, err := signalJob(l, what, send)
+	var failed *signalError
+	if errors.As(err, &failed) {
+		failed.log()
+	}
+	return current
+}
+
+// signalError is a signal [signalJob] did not deliver to a box's job group.
+type signalError struct {
+	box, signal string
+	pgid        int
+	// withheld is a signal not sent, since whether the group is still the
+	// job could not be read ([jobGroup]): it may be a stranger's by now.
+	// Otherwise the kernel refused it.
+	withheld bool
+	err      error
+}
+
+func (e *signalError) Error() string {
+	if e.withheld {
+		return fmt.Sprintf("sandbox: the %s signal to box %s's job was not sent, since whether its "+
+			"process group is still the job could not be read: %v", e.signal, e.box, e.err)
+	}
+	return fmt.Sprintf("sandbox: the %s signal to box %s's job group %d failed: %v",
+		e.signal, e.box, e.pgid, e.err)
+}
+
+func (e *signalError) Unwrap() error { return e.err }
+
+// log writes the line a signal that did not reach its group leaves:
+// local_sandbox_signal_withheld, or [logSignal]'s for one the kernel refused.
+func (e *signalError) log() {
+	if !e.withheld {
+		logSignal(e.signal, e.pgid, e.err)
+		return
+	}
+	localLog.Warn("local_sandbox_signal_withheld", "sandbox_id", e.box, "signal", e.signal,
+		"pgid", e.pgid, "error", e.err.Error(),
+		"detail", "whether the job's process group is still the job could not be read, so "+
+			"the signal is not sent: it may no longer be this box's job")
 }
 
 // ---------------------------------------------------------------------
@@ -1008,6 +1062,12 @@ type LocalOptions struct {
 	// Homes is told each cached home's build that cached less than it was
 	// given ([Local.CreateProvisioned]). Nil records nothing.
 	Homes HomeMeter
+
+	// Home, where set, is the one box's home at exactly this absolute path:
+	// the helper inside a kubernetes box (ADR-0192), whose pod gives it the
+	// protocol's home empty, so a command naming that path reaches the files
+	// a route does. Direct alone; the backend then makes one box.
+	Home string
 }
 
 // Local mints sandboxes on the engine host, directly or in a container.
@@ -1040,6 +1100,11 @@ func NewLocal(opts LocalOptions) (*Local, error) {
 	if opts.Placement != Direct && opts.Placement != Container {
 		return nil, localErrorf("the local backend runs %q or %q, not %q",
 			Direct, Container, opts.Placement)
+	}
+	if opts.Home != "" && (opts.Placement != Direct || !filepath.IsAbs(opts.Home) ||
+		filepath.Clean(opts.Home) != opts.Home) {
+		return nil, localErrorf("the local backend keeps a box's home at a fixed path only in the %q "+
+			"cell, and only at a clean absolute path, not %q", Direct, opts.Home)
 	}
 	root := BoxRoot(opts.StateDir)
 	abs, err := filepath.Abs(root)
@@ -1081,7 +1146,8 @@ func (l *Local) layout(id string) (boxLayout, error) {
 		// comparison on a path that is about to be deleted from.
 		return boxLayout{}, localErrorf("local sandbox: %q is not a usable box id", id)
 	}
-	return boxLayout{id: id, root: filepath.Join(l.root, "boxes", id), credentialSteps: l.credentialSteps}, nil
+	return boxLayout{id: id, root: filepath.Join(l.root, "boxes", id), fixedHome: l.opts.Home,
+		credentialSteps: l.credentialSteps}, nil
 }
 
 func (l *Local) containerName(id string) string { return ContainerPrefix + id }
@@ -1115,6 +1181,13 @@ type createOptions struct {
 }
 
 func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sandbox, error) {
+	if l.opts.Home != "" {
+		// ONE HOME, ONE BOX: a second box would share the first one's files.
+		if held, err := os.ReadDir(filepath.Join(l.root, "boxes")); err == nil && len(held) > 0 {
+			return nil, localErrorf("local sandbox: this backend keeps its box's home at %s and "+
+				"already holds a box there", l.opts.Home)
+		}
+	}
 	id := uuid.NewString()
 	id = strings.ReplaceAll(id, "-", "")[:16]
 	layout, err := l.layout(id)
@@ -1125,6 +1198,9 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 	// THE BOX'S OWN DIRECTORIES BY PATH — its root, its home and its
 	// records are the roots every later access is made through — and what
 	// is IN the home through the home ([boxLayout.mkdirHome]).
+	if err = os.MkdirAll(layout.root, hostbox.DirMode); err != nil {
+		return nil, localErrorf("could not create local sandbox %s at %s: %v", id, layout.root, err)
+	}
 	if err = os.MkdirAll(layout.home(), hostbox.DirMode); err != nil {
 		return nil, localErrorf("could not create local sandbox %s at %s: %v", id, layout.root, err)
 	}
@@ -1363,7 +1439,7 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 		if err := box.remove(ctx); err != nil {
 			return err
 		}
-	} else if signalJob(layout, "kill", procgroup.Kill) {
+	} else if signalLogged(layout, "kill", procgroup.Kill) {
 		// SIGKILL alone, with NO SIGCONT first: SIGKILL takes a stopped process
 		// directly, and waking the group would let a paused run execute again on
 		// its way out, which this method exists to prevent.
@@ -1512,7 +1588,7 @@ type CheckBox struct {
 // record was lost — is not listed: nothing can say whose it is, and the
 // orphan reaper is what bounds it ([Local.reapOrphans]). A box whose record
 // cannot be read is said and not listed, for the same reason.
-func (l *Local) RunBoxes() ([]HostBox, error) {
+func (l *Local) RunBoxes(context.Context) ([]HostBox, error) {
 	records, err := l.recordedBoxes(func(layout boxLayout, err error) {
 		localLog.Warn("local_sandbox_run_unreadable", "sandbox_id", layout.id,
 			"path", layout.runFile(), "error", err.Error(),
@@ -1532,7 +1608,7 @@ func (l *Local) RunBoxes() ([]HostBox, error) {
 // attempt they were made for ([boxRun]), each with the cell its record names,
 // as [Local.RunBoxes] lists a run's. A box whose record cannot be used is not
 // listed, and not said again: RunBoxes says it, and it is the orphan reaper's.
-func (l *Local) CheckBoxes() ([]CheckBox, error) {
+func (l *Local) CheckBoxes(context.Context) ([]CheckBox, error) {
 	records, err := l.recordedBoxes(nil)
 	var out []CheckBox
 	for _, r := range records {
@@ -1610,7 +1686,8 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 			continue
 		}
 		layout := boxLayout{
-			id: entry.Name(), root: filepath.Join(boxes, entry.Name()), credentialSteps: l.credentialSteps,
+			id: entry.Name(), root: filepath.Join(boxes, entry.Name()), fixedHome: l.opts.Home,
+			credentialSteps: l.credentialSteps,
 		}
 		if !lastSeen(layout).Before(cutoff) {
 			continue
@@ -1714,7 +1791,7 @@ func (l *Local) liveContainers(ctx context.Context) (map[string]bool, error) {
 
 // logSignal reports a signal that did not reach its process group.
 //
-// Every caller is on a teardown or a pause path, where there is nothing to
+// Every caller is on a teardown, kill or resume path, where there is nothing to
 // return the failure to and nothing useful to do about it — but a kill that
 // silently did not land leaves a harness running on the engine host,
 // which is the one outcome an operator has to be able to find. An empty group

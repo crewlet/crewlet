@@ -1,25 +1,40 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -30,6 +45,36 @@ import (
 // one set of limits, serving only once the job's ensure answered ready at or
 // above the floor, or at once for a job opened again from a record that says
 // so.
+
+// testScreenWires are the wires the screens of an engine a case builds by hand
+// broadcast with: one fleet keyring for every such engine, as a fleet shares
+// one.
+var testScreenWires = sync.OnceValue(func() *screen.Wires {
+	wires, err := screen.NewWires(recordseal.OneKey("screens", "the engine cases' fleet key material"))
+	if err != nil {
+		panic(err)
+	}
+	return wires
+})
+
+// screenPublisherOn is a publisher broadcasting on q, as New builds a node's,
+// closed as t ends.
+func screenPublisherOn(t *testing.T, q screen.Broadcaster) *screen.Publisher {
+	t.Helper()
+	p, err := screen.NewPublisher(screen.PublisherOptions{Broker: q, Wires: testScreenWires()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Close(context.WithoutCancel(t.Context())) })
+	return p
+}
+
+// The launches the cases below open a job's bridge session for, each a UUID as
+// every launch the store mints is.
+const (
+	screenJob      = "5a8e0c42-7f13-4d96-b2a1-0c3e5d7f9b24"
+	otherScreenJob = "9d4b6f18-2e7a-4c35-8f90-1b2d3e4f5a67"
+)
 
 // ensureReady is ensure's ready line for a Chromium of version, on build.
 func ensureReady(version, build string) string {
@@ -59,12 +104,14 @@ func postScreenState(t *testing.T, client *http.Client, endpoint string) (int, s
 }
 
 // screenedLaunch is a job launched in a container box whose bridge a listener
-// serves: the endpoint its box was handed, the run's request and its launch.
+// serves: the endpoint its box was handed, the run's request and its launch,
+// and the engine that launched it.
 type screenedLaunch struct {
 	endpoint string
 	run      sandbox.RunRequest
 	launch   string
 	client   *http.Client
+	engine   *Engine
 }
 
 // launchScreened launches a seat's job, a browser seat's where browserSeat,
@@ -110,7 +157,7 @@ func launchScreened(t *testing.T, browserSeat bool, ensure string) screenedLaunc
 		t.Fatalf("the launch's row: found %v, %v", found, err)
 	}
 	return screenedLaunch{endpoint: started[0].MCPServers[config.ToolServerName].URL, run: started[0],
-		launch: row.LaunchID, client: server.Client()}
+		launch: row.LaunchID, client: server.Client(), engine: e}
 }
 
 // A JOB'S SCREEN IS BUILT WHERE ITS BRIDGE OPENS, AND SERVES ONLY ONCE READY.
@@ -200,25 +247,26 @@ func TestAHubWhoseOpeningIsRefusedIsClosed(t *testing.T) {
 	t.Parallel()
 	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
 	refused := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key")}),
-		screenLimits: screen.NewLimits(nil)}
+		screenLimits: screen.NewLimits(nil), screenPublisher: screenPublisherOn(t, memory.New())}
 	session := screenSession(seat)
 	if _, err := refused.openBridge(t.Context(), session, newBridgeLedger(nil, nil), nil,
-		sandbox.OpenedJob{LaunchID: "job-1", Browser: sandbox.JobBrowserAsked}); err == nil {
+		sandbox.OpenedJob{LaunchID: screenJob, Browser: sandbox.JobBrowserAsked}); err == nil {
 		t.Fatal("a bridge nothing reaches opened the job's session")
 	}
 	if session.Browser == nil {
 		t.Fatal("the refused job's session holds no screen to look at")
 	}
-	if _, err := session.Browser.Answer(); !errors.Is(err, browser.ErrScreenClosed) {
+	if _, err := session.Browser.Answer(browser.PollQuery{}); !errors.Is(err, browser.ErrScreenClosed) {
 		t.Errorf("the refused opening's screen answers %v, want %v", err, browser.ErrScreenClosed)
 	}
 
 	served := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
-		BaseURL: "https://engine.example.com"}), screenLimits: screen.NewLimits(nil)}
+		BaseURL: "https://engine.example.com"}), screenLimits: screen.NewLimits(nil),
+		screenPublisher: screenPublisherOn(t, memory.New())}
 	_ = served.bridge.Handler()
 	bare := screenSession(seat)
 	opening, err := served.openBridge(t.Context(), bare, newBridgeLedger(nil, nil), nil,
-		sandbox.OpenedJob{LaunchID: "job-1"})
+		sandbox.OpenedJob{LaunchID: screenJob})
 	if err != nil {
 		t.Fatalf("openBridge: %v", err)
 	}
@@ -229,23 +277,195 @@ func TestAHubWhoseOpeningIsRefusedIsClosed(t *testing.T) {
 	}
 }
 
+// A NODE FOLLOWS ITS SEATS' BROWSERS' CONTROL ONLY WHERE ITS STORE OFFERS THE
+// CLASS: armed over a store that offers it, a browser job's hub states the
+// person's take its job's control read; over one that does not, as a wrapper
+// offering the coordination store alone, the node follows nothing and the
+// job's hub answers at once with no hold, a live take included, never holding
+// a poll for a read no control would make.
+//
+// Mutations, each red: build the hub no control where the store offers the
+// class; follow nothing anywhere; refuse a job's hub where nothing is followed.
+func TestANodeFollowsItsSeatsBrowsersControlOnlyWhereItsStoreOffersTheClass(t *testing.T) {
+	t.Parallel()
+	for name, offers := range map[string]bool{"a store offering the class": true, "a store offering none": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			leases := coordmemory.New()
+			var store coord.Backend = leases
+			if !offers {
+				store = struct{ coord.Backend }{leases}
+			}
+			q := memory.New()
+			if err := q.Start(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+			e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
+				BaseURL: "https://engine.example.com"}), screenLimits: screen.NewLimits(nil),
+				screenPublisher: screenPublisherOn(t, q), screenWires: testScreenWires(),
+				answerBudget: queue.NewAnswerBudget(nil), id: "node-a", incarnation: "node-a:" + uuid.NewString(),
+				backends: &Backends{Queue: q, Coord: store}}
+			_ = e.bridge.Handler()
+			if err := e.armBrowserScreens(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				e.stopBrowserScreens(context.WithoutCancel(t.Context()))
+				e.stopBrowserControls(context.WithoutCancel(t.Context()))
+			})
+			if (e.browserControls != nil) != offers {
+				t.Fatalf("over %s the node follows its seats' browsers' control: %v", name, e.browserControls != nil)
+			}
+			epoch := takeScreenJobsBrowser(t, leases)
+			session := screenSession(&org.Role{Name: "Engineer", DeclaredHandle: "swe"})
+			if _, err := e.openBridge(t.Context(), session, newBridgeLedger(nil, nil), nil,
+				sandbox.OpenedJob{LaunchID: screenJob, Browser: sandbox.JobBrowserReady}); err != nil {
+				t.Fatalf("openBridge: %v", err)
+			}
+			t.Cleanup(func() { e.bridge.Close(session.RunID) })
+			if !offers {
+				if answer, err := session.Browser.Answer(browser.PollQuery{}); err != nil || answer.Hold != nil {
+					t.Errorf("a hub on a node following no control answers %+v, %v; want no hold at once", answer,
+						err)
+				}
+				return
+			}
+			if hold := heldOnceRead(t, session.Browser); hold.Epoch != epoch {
+				t.Errorf("the job's hub states %+v, want the take's epoch %d", hold, epoch)
+			}
+		})
+	}
+}
+
+// takeScreenJobsBrowser has a person take screenJob's browser on leases,
+// answering the tenure's epoch.
+func takeScreenJobsBrowser(t *testing.T, leases *coordmemory.Backend) int64 {
+	t.Helper()
+	record, _, err := leases.TakeBrowserControl(t.Context(), coord.BrowserControlTake{
+		Launch: uuid.MustParse(screenJob), Turn: uuid.New(), Seat: uuid.New(),
+		Owner: coord.BrowserControlOwner{Person: uuid.New(), Credential: iam.SessionName(uuid.NewString()),
+			Take: uuid.New()},
+		Holder: coord.BrowserControlHolder{Seat: "jane"}}, coord.BrowserControlTTL)
+	if err != nil || record.Current == nil {
+		t.Fatalf("take the job's browser: %v", err)
+	}
+	return record.Current.Epoch
+}
+
+// A JOB'S CONTROL OPENED FOR A HUB THAT IS REFUSED IS CLOSED: browserHub opens
+// the job's control before its hub, and a hub NewHub refuses leaves nothing on
+// the node following the job's lease, so a take of its launch is read by none.
+//
+// Mutation: leave the refused hub's control open, and the take is read.
+func TestAJobsControlOpenedForARefusedHubIsClosed(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		leases := &readCounted{Backend: coordmemory.New()}
+		controls, err := control.NewControls(t.Context(), leases, untracedHolds{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { controls.Close(context.WithoutCancel(t.Context())) })
+		e := &Engine{browserControls: controls, screenLimits: screen.NewLimits(nil)}
+		session := screenSession(&org.Role{Name: "Engineer", DeclaredHandle: "swe"})
+		hub, err := e.browserHub(session, sandbox.OpenedJob{LaunchID: screenJob, Browser: sandbox.JobBrowserReady})
+		if !errors.Is(err, screen.ErrNoPublisher) || hub != nil {
+			t.Fatalf("a hub with no publisher was answered %v, %v; want it refused", hub, err)
+		}
+		synctest.Wait()
+		before := leases.reads()
+		takeScreenJobsBrowser(t, leases.Backend)
+		synctest.Wait()
+		if got := leases.reads(); got != before {
+			t.Errorf("a take of the refused hub's launch was read %d times; its job's control was left open",
+				got-before)
+		}
+	})
+}
+
+// untracedHolds is a node's hold book that keeps nothing, for a case that
+// traces no hold.
+type untracedHolds struct{}
+
+func (untracedHolds) Published(context.Context, control.Held) error { return nil }
+
+// readCounted is a coordination store whose reads of a browser's control are
+// counted.
+type readCounted struct {
+	*coordmemory.Backend
+	mu    sync.Mutex
+	count int
+}
+
+func (r *readCounted) BrowserControl(ctx context.Context, launch uuid.UUID) (coord.BrowserControl, bool, error) {
+	r.mu.Lock()
+	r.count++
+	r.mu.Unlock()
+	return r.Backend.BrowserControl(ctx, launch)
+}
+
+// reads is how many reads of a browser's control r was asked.
+func (r *readCounted) reads() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.count
+}
+
+// heldOnceRead is the hold screen states of a take made before it opened,
+// once its job's control has read the lease, waiting on the poll it holds
+// until that read within viewedWithin.
+func heldOnceRead(t *testing.T, s mcpbridge.Browser) browser.Hold {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), viewedWithin)
+	defer cancel()
+	for {
+		answer, err := s.Answer(browser.PollQuery{})
+		switch {
+		case err == nil && answer.Hold != nil:
+			return *answer.Hold
+		case err == nil:
+			t.Fatalf("the job's hub states no hold of a take made before it opened: %+v", answer)
+		case !errors.Is(err, browser.ErrHoldUnread):
+			t.Fatalf("the job's hub answers %v", err)
+		}
+		_, moved, err := s.Poll(ctx, browser.PollQuery{})
+		if err != nil {
+			t.Fatalf("poll the job's hub: %v", err)
+		}
+		if moved == nil {
+			continue
+		}
+		select {
+		case <-moved:
+		case <-ctx.Done():
+			t.Fatalf("the job's hub stated no hold within %s of a live take", viewedWithin)
+		}
+	}
+}
+
 // EVERY JOB'S SCREEN ON A NODE SHARES THE NODE'S LIMITS: built on the
 // engine's one set, two jobs' hubs pay into one node bucket, so one job's
-// post can spend what another's then waits for.
+// post can spend what another's then waits for. The limits' clock stands
+// still, so the bucket refills nothing however long the second job's bridge
+// takes to open.
 //
 // Mutation: build each hub on limits of its own, and the second job's post
 // is taken.
 func TestEveryJobsScreenOnANodeSharesItsLimits(t *testing.T) {
 	t.Parallel()
 	one := costlimit.Rates{PrincipalRate: 100, PrincipalBurst: 100, ScopeRate: 1, ScopeBurst: 1}
+	at := time.Now()
+	still := func() time.Time { return at }
 	e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
 		BaseURL: "https://engine.example.com"}),
-		screenLimits: screen.Limits{Frames: costlimit.New(one, nil), States: costlimit.New(one, nil),
-			Checkins: costlimit.New(one, nil)}}
+		screenLimits: screen.Limits{Frames: costlimit.New(one, still), States: costlimit.New(one, still),
+			Checkins: costlimit.New(one, still), Outcomes: costlimit.New(one, still)},
+		screenPublisher: screenPublisherOn(t, memory.New())}
 	_ = e.bridge.Handler()
 	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
 	var answers []error
-	for _, job := range []string{"job-1", "job-2"} {
+	for _, job := range []string{screenJob, otherScreenJob} {
 		session := screenSession(seat)
 		session.RunID = "run-" + job
 		if _, err := e.openBridge(t.Context(), session, newBridgeLedger(nil, nil), nil,
@@ -273,4 +493,167 @@ func screenSession(seat *org.Role) *mcpbridge.Session {
 		Roles: []*org.Role{seat}}}
 	return &mcpbridge.Session{RunID: "run-1", Handle: "swe", Role: seat.Name,
 		Surface: tools.NewSurface("execute", tools.NewRegistry().Snapshot(), nil).ForTurn(turn)}
+}
+
+// postScreenFrame posts the first frame of screenState's boot to the browser
+// routes of endpoint, answering the status.
+func postScreenFrame(t *testing.T, client *http.Client, endpoint string) int {
+	t.Helper()
+	var jpegBytes bytes.Buffer
+	if err := jpeg.Encode(&jpegBytes, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := json.Marshal(browser.FrameMeta{V: 1, Boot: "00000000000000b2", Seq: 1, Tab: "t1",
+		Capture: browser.CaptureScreencast, AtMS: 1, Width: 8, Height: 8, DeviceWidth: 8, DeviceHeight: 8,
+		PageScale: 1, Bytes: jpegBytes.Len()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, mcpbridge.BrowserURL(endpoint)+"/frame",
+		bytes.NewReader(jpegBytes.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", browser.FrameType)
+	req.Header.Set(browser.FrameHeader, string(meta))
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("post a frame: %v", err)
+	}
+	defer res.Body.Close()
+	return res.StatusCode
+}
+
+// viewedWithin bounds a wait on what another node's follower is shown of a
+// job this node holds, every step of it in memory: a minute is a hang.
+const viewedWithin = time.Minute
+
+// nextRecord is the next record s hands its reader that holds, waiting for it
+// within viewedWithin.
+func nextRecord(t *testing.T, what string, s *screen.Stream, holds func(screen.Record) bool) screen.Record {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), viewedWithin)
+	defer cancel()
+	for {
+		for {
+			r, ok, err := s.Take()
+			if err != nil {
+				t.Fatalf("the stream ended %v before it was handed %s", err, what)
+			}
+			if !ok {
+				break
+			}
+			if holds(r) {
+				return r
+			}
+		}
+		select {
+		case <-s.Ready():
+		case <-ctx.Done():
+			t.Fatalf("the stream was not handed %s within %s", what, viewedWithin)
+		}
+	}
+}
+
+// A VIEWER ON ANOTHER NODE IS SHOWN THE SCREEN OF A JOB THIS NODE HOLDS: the
+// node holding a browser seat answers its view subject from its bridge's
+// openings, so another node's follower of the job, on the same broker, is
+// shown the state the box posted through the job's routes, then a frame once
+// its watch took the hub's lease; and the stream's close leaves the hub
+// unwatched within a second, its node's pace for asking a launch's holder.
+//
+// Mutations, each red: have heldScreens find no hub; register no view server.
+func TestAViewerOnAnotherNodeIsShownTheScreenOfAJobThisNodeHolds(t *testing.T) {
+	t.Parallel()
+	job := launchScreened(t, true, ensureReady(browser.ExpectedChromiumVersion, "expected"))
+	e := job.engine
+	// THE TURN PARKED ON ITS EXECUTOR, as a launched turn parks its loop: from
+	// here its record says the launch runs, the one a watch asks the holder of.
+	pending := e.sandbox.Load().pending
+	if parked, err := pending.MarkSuspended(t.Context(), "t1",
+		sandbox.Suspension{State: json.RawMessage(`{}`), Iteration: 1}); err != nil || !parked {
+		t.Fatalf("park the turn on its executor: %v, %v", parked, err)
+	}
+	row, found, err := pending.Get(t.Context(), "t1")
+	if err != nil || !found || row.Status != sandbox.StatusRunning {
+		t.Fatalf("the launch's row: %q, found %v, %v; want it running", row.Status, found, err)
+	}
+	seat := uuid.MustParse(row.AgentID)
+	leases := coordmemory.New()
+	e.backends.Coord, e.id, e.incarnation = leases, "node-b", "node-b:"+uuid.NewString()
+	e.screenWires, e.answerBudget = testScreenWires(), queue.NewAnswerBudget(nil)
+	// THE NODE'S QUEUE, started as a node's is before New arms its answerers:
+	// the rig leaves it unstarted, and a view server serves on a live queue.
+	if err := e.backends.Queue.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.backends.Queue.Stop(context.WithoutCancel(t.Context())) })
+	if lease, _, err := leases.TryAcquire(t.Context(), coord.SeatResource(seat),
+		coord.AcquireOptions{Owner: e.incarnation, TTL: time.Minute}); err != nil || lease == nil {
+		t.Fatalf("hold the seat for %s: %v", e.incarnation, err)
+	}
+	e.bridge.SeatReady(seat)
+	if err := e.armBrowserScreens(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		e.stopBrowserScreens(context.WithoutCancel(t.Context()))
+		e.stopBrowserControls(context.WithoutCancel(t.Context()))
+	})
+	if status, code := postScreenState(t, job.client, job.endpoint); status != http.StatusNoContent {
+		t.Fatalf("the relay's state was answered %d %q", status, code)
+	}
+	viewer := e.backends.Queue.(*memory.Queue).Broker().Client()
+	if err := viewer.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	followers, err := screen.NewFollowers(t.Context(), screen.FleetOptions{Node: "node-a", Broker: viewer,
+		Leases: leases, Wires: testScreenWires(), Records: pending})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { followers.Close(context.WithoutCancel(t.Context())) })
+	admitted, err := followers.Admit(screen.WatchSpec{Run: row, Found: true,
+		LaunchID: uuid.MustParse(job.launch), Session: uuid.New(), Person: uuid.New(), Name: "jane"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := followers.Watch(t.Context(), admitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextRecord(t, "a view of the state the box posted", s, func(r screen.Record) bool {
+		return r.View != nil && r.View.Outcome == screen.OutcomeReady && len(r.View.Tabs) == 1 &&
+			r.View.Tabs[0].Title == "a page"
+	})
+	if status := postScreenFrame(t, job.client, job.endpoint); status != http.StatusNoContent {
+		t.Fatalf("the relay's frame was answered %d", status)
+	}
+	nextRecord(t, "the frame the box posted once watched", s, func(r screen.Record) bool {
+		return r.Frame != nil && r.Frame.Seq == 1
+	})
+	browserOf, _ := e.bridge.ScreenOf(seat, "t1", job.launch)
+	hub, _ := browserOf.(*screen.Hub)
+	if hub == nil {
+		t.Fatal("the job's opening holds no hub")
+	}
+	answer, err := hub.Answer(browser.PollQuery{})
+	if err != nil || !answer.Watch.On {
+		t.Fatalf("the hub answers %+v (%v), want it watched", answer, err)
+	}
+	_, moved, err := hub.Poll(t.Context(), browser.PollQuery{Hub: hub.ID(), Level: answer.Level})
+	if err != nil || moved == nil {
+		t.Fatalf("a poll at the hub's level was not held: %v", err)
+	}
+	s.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), viewedWithin)
+	defer cancel()
+	select {
+	case <-moved:
+	case <-ctx.Done():
+		t.Fatalf("the hub's level did not move within %s of its last stream's close", viewedWithin)
+	}
+	if answer, err := hub.Answer(browser.PollQuery{}); err != nil || answer.Watch.On {
+		t.Errorf("once its last stream closed the hub answers %+v (%v), want nobody watching", answer, err)
+	}
 }

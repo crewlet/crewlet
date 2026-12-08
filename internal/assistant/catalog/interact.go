@@ -41,6 +41,9 @@ func draft(id, scope string) PageAction {
 		Scope: scope + " Nothing is saved until you save it."}
 }
 
+// OpenInAppTool offers a link to a screen of the link table ([cards.Link]).
+const OpenInAppTool = "open_in_app"
+
 // ReadScreen is the page action every screen answers with itself as it is
 // now ([ReadScreenTool]): it changes nothing and needs no approval.
 const ReadScreen = "page.read"
@@ -217,12 +220,15 @@ func interactionTools() []Tool {
 	}
 	params["kind"] = text("The integration's key, for an integration's page: "+
 		"google_cloud, github, slack and so on.", nameBytes)
-	params["handle"] = text("The seat's handle or name, for a seat's screen.", nameBytes)
+	params["handle"] = text("The seat's handle or name, for a seat's screen and for one agent on an "+
+		"integration's Agents tab.", nameBytes)
+	params["action"] = oneOf("For integration-agent-action, the agent's sheet to open on its row.",
+		cards.SeatActions()...)
 	params["unit"] = text("The unit's key or name, for a unit's screen.", nameBytes)
 	params["direction"] = oneOf("For the atlas map lit along a trace, which way it walks.",
 		wordsOf(atlas.Directions)...)
 	open := Tool{
-		Name: "open_in_app", Kind: KindNavigate, Tier: TierRead, Phrase: "open this in the app",
+		Name: OpenInAppTool, Kind: KindNavigate, Tier: TierRead, Phrase: "open this in the app",
 		Description: "Offer the person a link to a screen or a record, which the engine builds " +
 			"and checks they may open. Never write a link yourself.",
 		schema: object([]string{"screen"}, params),
@@ -256,6 +262,9 @@ var probes = map[string]struct {
 	"artifact": {"GET /artifacts/{id}", "id", "id"},
 	"chatlet":  {"GET /chatlet/channels/{channel_id}", "channel_id", "id"},
 	"seat":     {"GET /agents/{id}", "id", "handle"},
+	// ONE AGENT ON AN INTEGRATION'S AGENTS TAB is a seat the company has.
+	"integration-agent":        {"GET /agents/{id}", "id", "handle"},
+	"integration-agent-action": {"GET /agents/{id}", "id", "handle"},
 	// AN ATLAS ENTRY'S OWN READ decides its page and the map opened on it.
 	"atlas-entry":        {atlasEntryRoute, "id", "id"},
 	"atlas-entry-on-map": {atlasEntryRoute, "id", "id"},

@@ -49,7 +49,7 @@ func TestAnAmbiguousCatalogueNeedsADefaultOnlyWhereAnEntryWouldReadIt(t *testing
 	if !errors.Is(err, ErrMissing) {
 		t.Fatalf("want ErrMissing, got %v", err)
 	}
-	if places := `either of two cells ("direct" and "container")`; !strings.Contains(err.Error(), places) {
+	if places := `any of its cells ("direct" and "container")`; !strings.Contains(err.Error(), places) {
 		t.Errorf("the refusal does not name the cells as %s:\n%v", places, err)
 	}
 	if problems := Problems(err); len(problems) != 1 {
@@ -95,7 +95,7 @@ func TestACatalogueNothingReachesIsRefused(t *testing.T) {
 	if !errors.Is(err, ErrMissing) {
 		t.Fatalf("want ErrMissing, got %v", err)
 	}
-	if places := `either of two cells ("direct" and "container") and nothing names one`; !strings.Contains(err.Error(), places) {
+	if places := `any of its cells ("direct" and "container") and nothing names one`; !strings.Contains(err.Error(), places) {
 		t.Errorf("the refusal does not name the cells as %s:\n%v", places, err)
 	}
 	// The two ways to reach a cell both satisfy it, or the rule would be

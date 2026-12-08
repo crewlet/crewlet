@@ -1012,11 +1012,10 @@ func (GeminiCLI) meter(ctx context.Context, r io.Reader, _, release string, larg
 }
 
 // sessionTraits is how a relaunch judges a Gemini CLI session: in the box the
-// launch gets, since a box's settings can move its point ([geminiPoint]);
-// calls keyed by their place in the log, since its reading reads by content
-// (geminiholdings.go); a brief at a byte a token, above the 0.75 a byte
-// Gemini CLI's estimate reaches at most.
+// launch gets (its profile's first_request), since a box's settings can move
+// its point ([geminiPoint]); calls keyed by their place in the log, since its
+// reading reads by content (geminiholdings.go); a brief at a byte a token,
+// above the 0.75 a byte Gemini CLI's estimate reaches at most.
 func (GeminiCLI) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestBox, CallKeying: sandbox.CallKeyingByLogPlace,
-		Charge: 1}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingByLogPlace, Charge: 1}
 }

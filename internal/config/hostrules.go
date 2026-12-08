@@ -29,8 +29,10 @@ func (c *Company) ValidateHost(euid int) error {
 		harness := entry.HarnessName()
 		cell := c.EntryCell(key)
 		// An entry whose cell is unset or names no cell is refused by its own
-		// rule, and the double runs no harness at all.
-		if !slices.Contains(Placements, cell) || (c.Providers.Sandbox != nil && c.Providers.Sandbox.Fake) {
+		// rule, the double runs no harness at all, and a box off the host runs
+		// as its own user, not the engine's.
+		if !slices.Contains(Placements, cell) || cell.OffHost() ||
+			(c.Providers.Sandbox != nil && c.Providers.Sandbox.Fake) {
 			continue
 		}
 		if problem := RootProblem(harness, key, cell); problem != "" {

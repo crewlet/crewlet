@@ -76,6 +76,21 @@ func TestANameResolvesToItsKeyOrIsRefusedWithTheChoices(t *testing.T) {
 	}
 }
 
+// A KEY A READ SENDS AS WRITTEN IS SENT TRIMMED, as a resolved name is, so a
+// space around a handle never sends a request for a seat that is not there.
+// Mutation: send the value untrimmed and this fails.
+func TestAReadSendsAKeyTrimmed(t *testing.T) {
+	t.Parallel()
+	open, _ := catalog.Lookup("open_in_app")
+	r := catalog.NewResolver(reader(namedWorld()))
+	for _, value := range []string{" qa", "qa ", "\tqa\n"} {
+		got, err := r.Resolve(t.Context(), open, map[string]any{"screen": "agent", "handle": value})
+		if err != nil || got["handle"] != "qa" {
+			t.Errorf("%q resolved to %v (%v), want qa", value, got["handle"], err)
+		}
+	}
+}
+
 // A DIRECTORY THE PERSON MAY NOT READ RESOLVES NOTHING, and is asked once: the
 // value is sent as written and the route decides it in its own words, so a
 // name never reaches past the person's own reads and resolution is never a

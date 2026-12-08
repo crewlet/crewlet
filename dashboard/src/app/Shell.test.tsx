@@ -32,7 +32,7 @@ import { recentsKey } from "~/lib/recents.ts";
 import { CHUNKS, loadChunk } from "./lazyScreen.ts";
 import { Router, buildHash } from "./router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
-import { LiveSocket, Store, type FleetAnswer } from "~/protocol/index.ts";
+import { LiveSocket, Store, setTabReader, type FleetAnswer } from "~/protocol/index.ts";
 import type { CoverageFacts } from "~/components/work.tsx";
 import { setDensity } from "~/lib/prefs.ts";
 import { Home } from "~/routes/home/Home.tsx";
@@ -44,6 +44,9 @@ import type { Act } from "~/lib/useAct.ts";
 import { Project } from "~/routes/worklet/Project.tsx";
 import { ReadCursors, packPosition } from "~/routes/chatlet/cursor.ts";
 import { LoneRoom } from "~/routes/chatlet/testkit.tsx";
+import { ExecutorScreen } from "~/routes/live/Executors.tsx";
+import { browserView, fedBody, streamAnswer } from "~/test/browserStream.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import { healthFrame } from "~/test/health.ts";
 import { emptyDay } from "~/test/myWork.ts";
 import { withDerived } from "~/test/org.ts";
@@ -2227,7 +2230,7 @@ describe("what a chat room in the frame counts as read", () => {
       // AND FOR THE TRANSCRIPT TO REPORT IT, which React does in a task of its
       // own once the row is drawn: a case that read the cursor before that
       // task ran would pass whether or not the room counted the row.
-      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+      await settled(() => see.mock.calls.length);
     };
     const read = (seq: number) =>
       see.mock.calls.some(
@@ -2332,6 +2335,87 @@ describe("what a chat room in the frame counts as read", () => {
       });
       await waitFor(() => expect(read(2)).toBe(true));
     } finally {
+      win.restore();
+    }
+  });
+});
+
+// A SEAT'S BROWSER IS WATCHED ONLY WHILE ITS PANEL IS IN VIEW: every stream is
+// a watch the engine records, and one open behind a dialog is a watch of
+// nobody. The frame says what stands over the page, as it does for a room.
+describe("a seat's browser in the frame", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // Mutation: watch while the panel intersects the viewport alone, and the
+  // stream stays open behind the palette.
+  test("a dialog over the executor page ends its browser stream, and closing it opens one again", async () => {
+    const win = installWindow(1440);
+    const uninstall = setTabReader({
+      current: () => "018f3a9c-0000-7000-8000-0000000000aa",
+      moved: () => {},
+    });
+    const bodies: ReturnType<typeof fedBody>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (!String(url).includes("/browser/frames")) {
+          return engineJson({ error: "not_found", message: "Not found." }, 404);
+        }
+        const body = fedBody();
+        bodies.push(body);
+        return streamAnswer(body.stream);
+      }),
+    );
+    try {
+      location.hash = "#/live/executors/turn-1";
+      const { tabs: _tabs, boot: _boot, rev: _rev, ...ready } = browserView("turn-1", "job-1");
+      const { store, socket } = answering({
+        executors: {
+          runs: [
+            {
+              turn_id: "turn-1",
+              agent_handle: "bo",
+              role: "SWE",
+              status: "running",
+              harness: "claude",
+              placement: "container",
+              task_description: "Ship it",
+              question: "",
+              question_context: "",
+              audience: "",
+              audience_handles: [],
+              audience_fallback: false,
+              branch: "",
+              trace_id: "",
+              owner: "node-0",
+              box_exists: true,
+              paused_at: "",
+              pause_ttl_seconds: 0,
+              started_at: "2026-06-15T12:00:00Z",
+              updated_at: "2026-06-15T12:05:00Z",
+              answerable_in_chat: false,
+              launch_id: "job-1",
+              browser: "ready",
+            },
+          ],
+        },
+        turn: { turn_id: "turn-1", events: [] },
+        executor_browser: ready,
+      });
+      mountShell(store, socket, <ExecutorScreen turnId="turn-1" />);
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }));
+      });
+      const palette = await screen.findByRole("dialog", { name: "Search" });
+      await waitFor(() => expect(bodies[0]!.cancelled).toBe(true));
+      fireEvent.keyDown(palette.querySelector("input")!, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Search" })).toBeNull());
+      await waitFor(() => expect(bodies).toHaveLength(2));
+    } finally {
+      uninstall();
       win.restore();
     }
   });

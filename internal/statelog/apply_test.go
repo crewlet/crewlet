@@ -244,14 +244,37 @@ func (f *probeFetch) offer(seq uint64, env statelog.Envelope) {
 // offerStored is [probeFetch.offer] with the broker instant named: one stored at
 // another instant than the record first offered at seq is ANOTHER record.
 func (f *probeFetch) offerStored(seq uint64, storedAt time.Time, env statelog.Envelope) {
+	m := f.record(seq, storedAt, env)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queue = append(f.queue, m)
+	f.log[seq] = m
+}
+
+// offerTogether queues a record at each sequence from first on as ONE arrival:
+// a fetch hands over all of them or none, so they share a batch.
+func (f *probeFetch) offerTogether(first uint64, envs ...statelog.Envelope) {
+	arrived := make([]statelog.Message, len(envs))
+	for i, env := range envs {
+		seq := first + uint64(i)
+		arrived[i] = f.record(seq, probeStoredAt(seq), env)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, m := range arrived {
+		f.queue = append(f.queue, m)
+		f.log[m.Seq] = m
+	}
+}
+
+// record is the delivery of env at seq, signed, stored at storedAt.
+func (f *probeFetch) record(seq uint64, storedAt time.Time, env statelog.Envelope) statelog.Message {
 	body, err := json.Marshal(env)
 	if err != nil {
 		panic(err)
 	}
 	body = probeSeal(body)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	m := statelog.Message{
+	return statelog.Message{
 		Seq:      seq,
 		StoredAt: storedAt,
 		Payload:  body,
@@ -279,8 +302,6 @@ func (f *probeFetch) offerStored(seq uint64, storedAt time.Time, env statelog.En
 			return nil
 		},
 	}
-	f.queue = append(f.queue, m)
-	f.log[seq] = m
 }
 
 // rewrite replaces what the log holds at seq WITHOUT delivering it: the log a

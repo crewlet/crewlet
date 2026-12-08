@@ -223,7 +223,11 @@ func TestAGitletNodeVerifiesABoxsTokenWithOrWithoutItsHost(t *testing.T) {
 			if _, hosts := e.GitletHost(); hosts != tc.hosts {
 				t.Fatalf("GitletHost() = %t, want %t", hosts, tc.hosts)
 			}
-			peer, err := host.NewBoxTokens(b.Secrets.TokenMaterial(), nil)
+			material, err := b.Secrets.TokenMaterial()
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer, err := host.NewBoxTokens(material, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -249,7 +253,7 @@ func TestAGitletNodeVerifiesABoxsTokenWithOrWithoutItsHost(t *testing.T) {
 			if checks == nil {
 				t.Fatal("the node holds no check tokens")
 			}
-			peerChecks, err := host.NewCheckTokens(b.Secrets.TokenMaterial(), nil)
+			peerChecks, err := host.NewCheckTokens(material, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

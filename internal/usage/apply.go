@@ -13,17 +13,16 @@ import (
 )
 
 // Applier is the usage domain's deterministic state machine: the ONLY writer of
-// `usage_turns`, `usage_tokens`, `usage_reads`, `usage_tool_calls`,
-// `usage_schedule_runs`, `usage_schedule_superseded`, `usage_person_tokens`,
-// `usage_repo_read_days` and `usage_repo_reads`, on every data node.
+// every table [Domain.Tables] declares, on every data node.
 //
 // An apply REPLACES: a record is its object's whole current value, so it deletes
 // the object's rows and writes the record's (inserting would count a day's
 // morning again). The guard is the POSITION, as for the vector domain, so a
 // replay is a no-op: a seat's head row in `usage_turns`, a unit repository's day
-// row in `usage_repo_read_days`, else the newest version among a schedule's or
-// person's rows. Rows older than the record's day minus [History] go too, a pure
-// function of the record, so no local sweep writes this estate.
+// row in `usage_repo_read_days`, a node-day's in `usage_meter_days`, else the
+// newest version among a schedule's or person's rows. Rows older than the
+// record's day minus [History] go too, a pure function of the record, so no
+// local sweep writes this estate; a node-day's meters never go ([MeterTotals]).
 type Applier struct{}
 
 // NewApplier builds the usage applier. It takes nothing, for the vector
@@ -83,6 +82,8 @@ const (
 		 WHERE day = ? AND node = ? AND repo_id = ?`
 	applyClearRepoReadsSQL = `
 		DELETE FROM usage_repo_reads WHERE day = ? AND node = ? AND repo_id = ?`
+	applyMetersHeadSQL = `
+		SELECT version FROM usage_meter_days WHERE day = ? AND node = ?`
 )
 
 // HorizonDays is [History] in whole days, which is what the apply subtracts
@@ -113,6 +114,8 @@ func (a Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record, opt
 		wrote, err = a.person(ctx, tx, r, rec.Position, opts.MaxVariables)
 	case KindRepoRead:
 		wrote, err = a.repoRead(ctx, tx, r, rec.Position, opts.MaxVariables)
+	case KindMeters:
+		wrote, err = a.meters(ctx, tx, r, rec.Position)
 	default:
 		// UNREACHABLE past Decode, which refuses an unknown kind — kept so
 		// a kind added to the enum without an apply is a failure here
@@ -123,7 +126,8 @@ func (a Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record, opt
 	return expired + wrote, err
 }
 
-// expire deletes every row older than the record's day minus the history.
+// expire deletes every row older than the record's day minus the history, but
+// a node-day's meters, which the usage totals sum for ever.
 func (a Applier) expire(ctx context.Context, tx *sql.Tx, day string) (int, error) {
 	w, err := period.Parse(period.Day, day, nil)
 	if err != nil {
@@ -438,6 +442,38 @@ func (a Applier) repoRead(ctx context.Context, tx *sql.Tx, r Record, at statelog
 		return 0, fmt.Errorf("usage: write the readers of %s: %w", s, err)
 	}
 	return 1 + n, nil
+}
+
+// meters replaces one node-day's meters under the head row's version, so a
+// redelivery or an older record replayed after a newer writes nothing.
+func (a Applier) meters(ctx context.Context, tx *sql.Tx, r Record, at statelog.Position) (int, error) {
+	s := r.Subject
+	version := at.Packed()
+	var held int64
+	switch err := tx.QueryRowContext(ctx, applyMetersHeadSQL, s.Day, s.Node).Scan(&held); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return 0, fmt.Errorf("usage: read the head of %s: %w", s, err)
+	case held >= version:
+		return 0, nil
+	}
+	m := r.Meters
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO usage_meter_days
+			(day, node, agent_runs, busy_ms, input_tokens, output_tokens, tool_calls, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (day, node) DO UPDATE SET
+			agent_runs    = excluded.agent_runs,
+			busy_ms       = excluded.busy_ms,
+			input_tokens  = excluded.input_tokens,
+			output_tokens = excluded.output_tokens,
+			tool_calls    = excluded.tool_calls,
+			version       = excluded.version`,
+		s.Day, s.Node, m.AgentRuns, m.BusyMS, m.InputTokens, m.OutputTokens, m.ToolCalls,
+		version); err != nil {
+		return 0, fmt.Errorf("usage: write the meters of %s: %w", s, err)
+	}
+	return 1, nil
 }
 
 // Gated reports whether this record must produce no rows. NOTHING GATES A

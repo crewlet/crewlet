@@ -87,6 +87,14 @@ export function TakeBackupDialog({
       onTaken();
       if (open.current) {
         setError(refusal);
+      } else if (refusal.unsure) {
+        // NOBODY CAN SAY IT WAS NOT WRITTEN: the copy may still finish.
+        toast.show({
+          variant: "warning",
+          title: `Couldn’t confirm a backup to ${target}`,
+          message: refusal.message,
+          duration: 0,
+        });
       } else {
         toast.failed(refusal.message, { title: `No backup was written to ${target}` });
       }

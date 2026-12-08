@@ -3,7 +3,6 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/jsonwhole"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -295,20 +295,30 @@ func (r BoxReadRequest) Binding() (string, time.Time) { return r.ID, r.Deadline 
 func (r BoxReadRequest) Writes() bool { return false }
 
 // AnswerBudget is how long the host may read for a request that reached it
-// waited ago, both on the host's clock: what is left of [BoxReadAnswerShare] of
-// the carried wait, counted from arrival, so the read ends by arrival plus that
-// share whatever it waited for, and the last quarter stays whole for the
-// crossings. A share of what the asker still waits would end later the longer
-// the read waited: at the waiting bound's end it would leave a sixteenth of the
-// wait for the crossings, under the nine minutes [BoxReadAnswerShare] counts,
-// and the host would take a session out of the box for an asker that had gone.
-// Zero once the share is spent. Not ok for a request carrying no wait, or one
-// too long to be a duration, which a host refuses as another build's.
+// waited ago, both on the host's clock: what is left of its share of the
+// carried wait ([ShareLeft]). At the waiting bound's end a share of what the
+// asker still waits would leave a sixteenth of the wait for the crossings,
+// under the nine minutes [BoxReadAnswerShare] counts, and the host would take a
+// session out of the box for an asker that had gone.
 func (r BoxReadRequest) AnswerBudget(waited time.Duration) (time.Duration, bool) {
-	if r.BudgetMS <= 0 || r.BudgetMS > int64(math.MaxInt64/time.Millisecond) {
+	return ShareLeft(r.BudgetMS, waited)
+}
+
+// ShareLeft is how long an answer may still take for a request carrying its
+// asker's wait of waitMS (whole milliseconds, as signedask.WaitMS carries one)
+// that reached its answerer waited ago, both on the answerer's clock: what is
+// left of [BoxReadAnswerShare] of the wait, counted from the request's arrival
+// (internal/queue's Arrived), so the answer ends by arrival plus that share
+// whatever it waited for, and the last quarter stays whole for the crossings.
+// A share of what the asker still waits would end later the longer the answer
+// waited. Zero once spent. Not ok for a request carrying no wait, or one too
+// long to be a duration, which an answerer refuses as another build's. The one
+// rule a box read, a tail and a watch of a seat's browser are answered by.
+func ShareLeft(waitMS int64, waited time.Duration) (time.Duration, bool) {
+	if waitMS <= 0 || waitMS > int64(math.MaxInt64/time.Millisecond) {
 		return 0, false
 	}
-	share := time.Duration(float64(time.Duration(r.BudgetMS)*time.Millisecond) * BoxReadAnswerShare)
+	share := time.Duration(float64(time.Duration(waitMS)*time.Millisecond) * BoxReadAnswerShare)
 	return max(0, share-waited), true
 }
 
@@ -323,9 +333,10 @@ func (r BoxReadRequest) Unread() []string { return r.unread }
 // and turn it names and the host can log what it refused and for which run; the
 // host refuses it (internal/engine's box reads), as a data node refuses an
 // estate request with an undeclared key (internal/estate's wire rule). WHICH
-// members are declared is the decoder's own answer, asked one member at a time,
-// never a list of names kept beside the fields. The request has no nested
-// object, so its top-level members are all there is.
+// members are declared is the decoder's own answer ([jsonwhole.FirstUndeclared]
+// of a probe holding the member alone), never a list of names kept beside the
+// fields. The request has no nested object, so its top-level members are all
+// there is.
 func (r *BoxReadRequest) UnmarshalJSON(data []byte) error {
 	type declared BoxReadRequest // the fields alone, without this method
 	if err := json.Unmarshal(data, (*declared)(r)); err != nil {
@@ -341,18 +352,13 @@ func (r *BoxReadRequest) UnmarshalJSON(data []byte) error {
 		if err != nil {
 			return fmt.Errorf("sandbox: name the box read's member %q: %w", name, err)
 		}
-		if errors.Is(jsonv2.Unmarshal(probe, new(declared), boxReadMemberRule), jsonv2.ErrUnknownName) {
+		if jsonwhole.FirstUndeclared[declared](probe) != "" {
 			r.unread = append(r.unread, name)
 		}
 	}
 	slices.Sort(r.unread)
 	return nil
 }
-
-// boxReadMemberRule is json.Unmarshal's own decoding, refusing a member no
-// field declares and reporting it as the typed error that says so.
-var boxReadMemberRule = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsonv2.RejectUnknownMembers(true),
-	json.ReportErrorsWithLegacySemantics(false))
 
 // BoxReadReply is a host's answer to one box read: the run's account read off
 // its box ([Coordinator.ReadHostedBox]), or why there is none.

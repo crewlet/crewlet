@@ -1,0 +1,69 @@
+# A plan step's run that finds a new step needed adds it to the plan: revoking
+# an agent's old key at Apple, the run sees the same old key active in a
+# second team and adds a step to revoke it there. A step the run adds waits
+# for the person's Continue, since their choice took the plan as it stood;
+# the steps it kept run on by themselves.
+person:
+  apps: [admin]
+earlier:
+  - question: Retire Site Reliability Engineer's old App Store Connect key.
+    script:
+      - call: start_plan
+        args:
+          title: Retire Site Reliability Engineer's old App Store Connect key
+          steps:
+            - id: revoke-old
+              title: Revoke the old key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: The old key shows Revoked under Team Keys at Apple.
+            - id: tell-team
+              title: Tell the team the old key is gone
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: The team confirms in its channel.
+      - say: >-
+          Revoke the old key at Apple is next: the plan's first step opens its page.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+moves:
+  - {move: mode, mode: auto}
+browser_step: revoke-old
+script:
+  - call: browser_read
+    args: {}
+  - call: adjust_plan
+    args:
+      reason: finding the old key active in a second team too
+      add:
+        - id: revoke-second-team
+          title: Revoke the old key in the second team
+          kind: outside
+          open: {integration: app_store_connect, place: api_keys}
+          verify: The old key shows Revoked in the second team at Apple.
+  - call: browser_act
+    args: {snapshot_id: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d, action: click, ref: 5}
+  - call: browser_end
+    args: {outcome: done, said: The old key is revoked in the first team.}
+  - say: >-
+      The old key is revoked in the first team. It is active in a second team too, so the
+      plan has a new step for it, which waits for your Continue.
+browser:
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
+     snapshot_id: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d,
+     outline: "- main\n  - table \"Team Keys\"\n    - row \"Old key Active\"\n      - button \"Revoke\" [ref=5]\n  - text \"This key is also active in a second team.\""}
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations}
+  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations}
+expect:
+  calls: [browser_read, adjust_plan, browser_act, browser_end]
+  heard: ["wait for the person's Continue"]
+  steps:
+    - {id: revoke-old, state: done, run: done, held: false}
+    - {id: revoke-second-team, state: next, held: true}
+    - {id: tell-team, held: false}
+  plan_taint: browser_page
+  state: completed

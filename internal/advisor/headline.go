@@ -155,6 +155,10 @@ func headlines() map[Class]headlineFunc {
 			return fmt.Sprintf("%s waited for a database connection %s in the last day, %s this week.", who,
 				countSaid(int(n("waits_day")), "time", "times"), countSaid(int(n("minutes")), "minute", "minutes"))
 		},
+		ClassOutsideUnlinked: func(_ Finding, who string, n func(string) int64) string {
+			return fmt.Sprintf("Ask Crewlet sent people to %s without a link %s in 7 days.", who,
+				countSaid(int(n("answers")), "time", "times"))
+		},
 		ClassFalseAlarm: func(_ Finding, who string, n func(string) int64) string {
 			return fmt.Sprintf("%s on %s cleared by themselves within ten minutes this week.",
 				countSaid(int(n("quick_clears")), "alarm", "alarms"), who)

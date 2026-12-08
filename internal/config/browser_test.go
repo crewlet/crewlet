@@ -32,11 +32,27 @@ func entryIn(key string, cell config.Placement) string {
 	return out
 }
 
-// notContainer is every cell but container: a refusal case walks them, so the
-// rule is held against every other cell without a case naming one.
+// notContainer is every cell but container and kubernetes, the cells a
+// browser runs in: a refusal case walks them, so the rule is held against
+// every other cell without a case naming one.
 func notContainer() []config.Placement {
 	return slices.DeleteFunc(slices.Clone(config.Placements),
-		func(p config.Placement) bool { return p == config.PlacementContainer })
+		func(p config.Placement) bool { return slices.Contains(config.BrowserCells, p) })
+}
+
+// kubeCatalogue is a kubernetes block, indented for providers.sandbox, with
+// extra, its own further lines, after it.
+func kubeCatalogue(extra string) string {
+	return "    kubernetes:\n      namespace: acme-box\n      image: registry.example/box@sha256:" +
+		strings.Repeat("a", 64) + "\n      runtime_class: gvisor\n" +
+		"      default_size: {cpu_millicores: 500, memory_mib: 1024}\n" +
+		"      ceiling: {cpu_millicores: 2000, memory_mib: 4096}\n      max_run_seconds: 3600\n" + extra
+}
+
+// keyedEntry is [entryIn] signed in with a key, as a kubernetes box's harness
+// must be.
+func keyedEntry(key string, cell config.Placement) string {
+	return entryIn(key, cell) + "      auth: {mode: api-key, api_key: \"${ANTHROPIC_API_KEY}\"}\n"
 }
 
 // problemsAt is every problem at path.
@@ -81,14 +97,14 @@ func appliesAndWarns(t *testing.T, doc, path string) {
 }
 
 // A SEAT'S BROWSER RUNS ONLY WHERE EVERY RUN OF THE SEAT LANDS IN A CONTAINER
-// BOX OFF ITS HOST'S NETWORK. The seat is refused at its own sandbox.browser,
-// in its person's words, once per cause and naming the first entry that
-// reaches the cell, worded by what placed the run there: the entry's run_in,
-// the default_run_in written, or the catalogue resolving alone. Every cell but
-// container is refused by walking config.Placements under the double, which
-// configures each. Mutation: check only the chain's head; refuse at the entry;
-// write the rule as == PlacementDirect; word the catalogue-alone refusal as
-// the default_run_in one.
+// BOX OFF ITS HOST'S NETWORK OR A KUBERNETES BOX. The seat is refused at its
+// own sandbox.browser, in its person's words, once per cause and naming the
+// first entry that reaches the cell, worded by what placed the run there: the
+// entry's run_in, the default_run_in written, or the catalogue resolving
+// alone. Every other cell is refused by walking config.Placements under the
+// double, which configures each. Mutation: check only the chain's head; refuse
+// at the entry; write the rule as == PlacementDirect; word the catalogue-alone
+// refusal as the default_run_in one; refuse a kubernetes box.
 func TestABrowserSeatIsRefusedWhereAnyRunOfItLandsOutsideAContainer(t *testing.T) {
 	t.Parallel()
 	const at = "roles[0].sandbox.browser"
@@ -183,6 +199,11 @@ func TestABrowserSeatIsRefusedWhereAnyRunOfItLandsOutsideAContainer(t *testing.T
 		{"a container on a named network",
 			browserDoc("    local: {image: img, run_args: [--network, crewlet-boxes]}\n"+
 				"    default_run_in: container\n", entryIn("main", ""), "")},
+		{"every run in a kubernetes box",
+			browserDoc(kubeCatalogue("    default_run_in: kubernetes\n"), keyedEntry("main", ""), "")},
+		{"a container member and a kubernetes member",
+			browserDoc("    local: {image: img}\n"+kubeCatalogue(""), entryIn("first", config.PlacementContainer)+
+				keyedEntry("second", config.PlacementKubernetes), "[first, second]")},
 	} {
 		if _, err := config.ParseCompany([]byte(ok.doc)); err != nil {
 			t.Errorf("%s: refused: %v", ok.name, err)
@@ -341,32 +362,84 @@ func TestAChromiumSandboxOutsideItsListIsRefusedOnTheWriteAndRunAsRequired(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := stored.Providers.Sandbox.ChromiumSandbox(); got != browser.SandboxRequired {
+	if got := stored.Providers.Sandbox.ChromiumSandbox(config.PlacementContainer); got != browser.SandboxRequired {
 		t.Errorf("a stored revision's unknown value reads %q, want required", got)
 	}
 }
 
-// CHROMIUM'S OWN SANDBOX IS REQUIRED UNLESS THE CONTAINER CELL WAIVES IT in
+// CHROMIUM'S OWN SANDBOX IS REQUIRED UNLESS THE BOX'S CELL WAIVES IT in
 // exactly those words: unset, any other value and no catalogue at all read as
-// required, the stricter. Mutation: default to waived.
+// required, the stricter, and each cell reads its own block alone, so local's
+// waiver never reaches a kubernetes box nor kubernetes' a container box.
+// Mutation: default to waived; read one block for both cells.
 func TestTheChromiumSandboxIsRequiredUnlessTheContainerCellWaivesIt(t *testing.T) {
 	t.Parallel()
 	var none *config.SandboxProvider
-	if got := none.ChromiumSandbox(); got != browser.SandboxRequired {
-		t.Errorf("no catalogue reads %q, want required", got)
-	}
-	if got := (&config.SandboxProvider{Fake: true}).ChromiumSandbox(); got != browser.SandboxRequired {
-		t.Errorf("a catalogue with no local block reads %q, want required", got)
+	for _, cell := range config.Placements {
+		if got := none.ChromiumSandbox(cell); got != browser.SandboxRequired {
+			t.Errorf("no catalogue reads %q in %s, want required", got, cell)
+		}
+		if got := (&config.SandboxProvider{Fake: true}).ChromiumSandbox(cell); got != browser.SandboxRequired {
+			t.Errorf("a catalogue with no real block reads %q in %s, want required", got, cell)
+		}
 	}
 	for value, want := range map[browser.ChromiumSandbox]browser.ChromiumSandbox{
 		"":       browser.SandboxRequired,
 		"waived": browser.SandboxWaived, "required": browser.SandboxRequired,
 		"Waived": browser.SandboxRequired, "off": browser.SandboxRequired,
 	} {
-		catalogue := &config.SandboxProvider{Local: &config.LocalSandbox{ChromiumSandbox: value}}
-		if got := catalogue.ChromiumSandbox(); got != want {
-			t.Errorf("chromium_sandbox %q reads %q, want %q", value, got, want)
+		for cell, catalogue := range map[config.Placement]*config.SandboxProvider{
+			config.PlacementContainer:  {Local: &config.LocalSandbox{ChromiumSandbox: value}},
+			config.PlacementKubernetes: {Kubernetes: &config.KubernetesSandbox{ChromiumSandbox: value}},
+		} {
+			for _, reader := range config.Placements {
+				expect := browser.SandboxRequired
+				if reader == cell {
+					expect = want
+				}
+				if got := catalogue.ChromiumSandbox(reader); got != expect {
+					t.Errorf("%s's chromium_sandbox %q reads %q in %s, want %q", cell, value, got, reader, expect)
+				}
+			}
 		}
+	}
+}
+
+// A KUBERNETES chromium_sandbox IS HELD AS A CONTAINER'S IS, to its own cell:
+// refused at the field off its list, and where no browser seat launches in
+// kubernetes, even beside a browser seat's container box and another seat's
+// kubernetes box, each still applied from a stored revision; and accepted
+// where a browser seat launches there.
+// Mutation: hold it to a browser seat in any cell; check only local's list.
+func TestAKubernetesChromiumSandboxIsHeldToItsOwnCell(t *testing.T) {
+	t.Parallel()
+	const at = "providers.sandbox.kubernetes.chromium_sandbox"
+	unread := "name: Acme\nproviders:\n  sandbox:\n    local: {image: img}\n" +
+		kubeCatalogue("      chromium_sandbox: waived\n") + "  llm:\n" +
+		entryIn("boxed", config.PlacementContainer) + keyedEntry("pod", config.PlacementKubernetes) +
+		"roles:\n  - name: SWE\n    llm: boxed\n    sandbox:\n      browser: true\n  - name: Ops\n    llm: pod\n"
+	offList := browserDoc(kubeCatalogue("      chromium_sandbox: \"off\"\n    default_run_in: kubernetes\n"),
+		keyedEntry("main", ""), "")
+	for _, tc := range []struct{ name, doc, kind, says string }{
+		{"no browser seat in kubernetes", unread, "conflict", "only a browser seat's kubernetes box reads this"},
+		{"a value off its list", offList, "unknown_value", `"off" (want "required" or "waived")`},
+	} {
+		_, err := config.ParseCompany([]byte(tc.doc))
+		p, ok := problemAt(err, at)
+		if !ok || p.Kind != tc.kind || !strings.Contains(p.Message, tc.says) {
+			t.Errorf("%s: %v, want %s at %s saying %q", tc.name, err, tc.kind, at, tc.says)
+			continue
+		}
+		appliesAndWarns(t, tc.doc, at)
+	}
+	read := browserDoc(kubeCatalogue("      chromium_sandbox: waived\n    default_run_in: kubernetes\n"),
+		keyedEntry("main", ""), "")
+	c, err := config.ParseCompany([]byte(read))
+	if err != nil {
+		t.Fatalf("a browser seat's kubernetes box reads it, yet: %v", err)
+	}
+	if got := c.Providers.Sandbox.ChromiumSandbox(config.PlacementKubernetes); got != browser.SandboxWaived {
+		t.Errorf("the kubernetes box's Chromium sandbox reads %q, want waived", got)
 	}
 }
 

@@ -408,6 +408,9 @@ func (f *fakeGoogle) serve(w http.ResponseWriter, r *http.Request) {
 		f.services(w, strings.TrimSuffix(strings.TrimPrefix(path, "/v1/projects/"), "/services"))
 	case strings.HasSuffix(path, "/services:batchEnable") && r.Method == http.MethodPost:
 		f.enable(w, r, strings.TrimSuffix(strings.TrimPrefix(path, "/v1/projects/"), "/services:batchEnable"))
+	case strings.HasPrefix(path, "/v1/projects/") && strings.Contains(path, "/services/") && r.Method == http.MethodGet:
+		project, name, _ := strings.Cut(strings.TrimPrefix(path, "/v1/projects/"), "/services/")
+		f.service(w, project, name)
 	case strings.HasPrefix(path, "/v1/projects/") && strings.Contains(path, ":"):
 		project, method, _ := strings.Cut(strings.TrimPrefix(path, "/v1/projects/"), ":")
 		f.projectRoute(w, r, project, method)
@@ -792,6 +795,40 @@ func (f *fakeGoogle) services(w http.ResponseWriter, project string) {
 	f.answer(w, map[string]any{"services": out})
 }
 
+// service answers one API's state where the provisioner views the project's
+// services, with its title and documentation beside it as Google does.
+func (f *fakeGoogle) service(w http.ResponseWriter, project, name string) {
+	p, ok := f.projects[project]
+	if !ok || !f.viewsServices(project) {
+		f.fail(w, http.StatusForbidden, "PERMISSION_DENIED", "Permission denied to get service ["+name+"]")
+		return
+	}
+	state := "DISABLED"
+	if p.Services[name] {
+		state = "ENABLED"
+	}
+	row := map[string]any{"name": "projects/123/services/" + name, "parent": "projects/123", "state": state,
+		"config": map[string]any{"name": name, "title": f.unmapped["title"],
+			"documentation": map[string]any{"summary": f.unmapped["title"]}}}
+	for k, v := range f.unmapped {
+		row[k] = v
+	}
+	f.answer(w, row)
+}
+
+// viewsServices reports whether the provisioner holds Service Usage Viewer on
+// project: the identity project's block grants it, as a project's does.
+func (f *fakeGoogle) viewsServices(project string) bool {
+	if project == identity {
+		return true
+	}
+	p, ok := f.projects[project]
+	return ok && slices.ContainsFunc(p.Policy.Bindings, func(b googlecloud.Binding) bool {
+		return b.Role == "roles/serviceusage.serviceUsageViewer" && b.Condition == nil &&
+			slices.Contains(b.Members, "serviceAccount:"+provisioner)
+	})
+}
+
 // enable turns services on in the identity project, as the provisioner may
 // only where the block granted it crewletApiEnabler.
 func (f *fakeGoogle) enable(w http.ResponseWriter, r *http.Request, project string) {
@@ -836,7 +873,8 @@ func (f *fakeGoogle) projectRoute(w http.ResponseWriter, r *http.Request, projec
 		var held []string
 		for _, perm := range body.Permissions {
 			if (strings.HasPrefix(perm, "iam.serviceAccounts.") ||
-				perm == googlecloud.EnablerPermission && !f.oldBlock) && project == identity {
+				perm == googlecloud.EnablerPermission && !f.oldBlock) && project == identity ||
+				perm == "serviceusage.services.get" && f.viewsServices(project) {
 				held = append(held, perm)
 			}
 		}

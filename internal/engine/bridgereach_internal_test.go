@@ -86,10 +86,12 @@ func TestALaunchDialsTheBridgeWhereItsCellReachesIt(t *testing.T) {
 // a container box on this host under the runtime's name for the host only where
 // the bridge hears that name. On Docker Desktop and Podman's machine it arrives
 // on the host's loopback, which the bridge admits; on Linux it arrives from the
-// bridge network, which a loopback bind never hears, so without the condition a
-// Linux operator sets a value that leaves every executor without its tools.
+// boxes' own network, which a loopback bind never hears, so the fix names that
+// network's address, served by the public listener while api.host keeps
+// loopback. Without it a Linux operator sets a value that leaves every executor
+// without its tools, or opens api.port to every box.
 //
-// Mutation: drop the Linux clause from the fix and the bind goes unnamed.
+// Mutation: drop the Linux clause from the fix and the address goes unnamed.
 func TestAContainerCellsFixSaysWhatALoopbackAddressNeeds(t *testing.T) {
 	t.Parallel()
 	cfg, err := config.ParseCompany([]byte(`name: Acme
@@ -112,7 +114,8 @@ roles:
 		t.Fatalf("gaps = %+v, want the container cell alone", gaps)
 	}
 	for _, want := range []string{mcpbridge.BaseURLVar, "runtime's name for the host",
-		"on Linux", "beyond loopback", "api.host", "api.public.host"} {
+		"on a Linux host", "the address the boxes' network reaches it at", "api.public.host",
+		"api.host keeps loopback"} {
 		if !strings.Contains(gaps[0].fix, want) {
 			t.Errorf("the container cell's fix does not say %q: %s", want, gaps[0].fix)
 		}

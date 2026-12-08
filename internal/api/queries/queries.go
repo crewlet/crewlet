@@ -713,11 +713,11 @@ func (r *Registry) AnswerWith(ctx context.Context, what string, p Params) (any, 
 	case !principal.Stage.MayAct():
 		return nil, NewRefusal(what, authz.Decision{Reason: authz.ReasonStage})
 	// A PRINCIPAL ACTING THROUGH THE ASSISTANT asks exactly what its
-	// person may ask, at every posture (ADR-0052's parity): a question is
-	// a read, and no question answers a credential or a secret in clear,
-	// which is all the authority table's human-only list keeps from the
-	// assistant among reads. A [DecidedBy] question decides each record
-	// through the authority table, whose assistant column then applies.
+	// person may ask, at every posture (ADR-0052's parity), but for a
+	// question decided by a verb on the authority table's human-only list:
+	// a [DecidedBy] question decides each record through the authority
+	// table, whose assistant column refuses such a verb, and
+	// internal/assistant/catalog offers no model such a question by name.
 	case e.posture.kind == postureRequires && !principal.Can(e.posture.grant):
 		return nil, NewRefusal(what, authz.Decision{Reason: authz.ReasonNoGrant,
 			Grants: []iam.Grant{e.posture.grant}})

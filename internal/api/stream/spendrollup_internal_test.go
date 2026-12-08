@@ -40,9 +40,7 @@ func TestTheSpendPushNamesEntriesToAnAdminAlone(t *testing.T) {
 		}
 	}
 
-	svc := newServiceOver(t, authz.NoChart{}, func(string) (SeatState, bool) {
-		return SeatState{}, false
-	})
+	svc := newDecidingService(t, authz.NoChart{})
 	got, _ := svc.Snapshot(NewAudience(overviewPrincipal, nil))["tokens"].(tokens.Rollup)
 	if !got.EntriesWithheld {
 		t.Errorf("an overview snapshot's spend = %+v, want its entries withheld", got)

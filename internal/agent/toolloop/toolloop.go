@@ -117,6 +117,10 @@ import (
 // that emits a call clears the count.
 const MaxFinishingCorrectives = 2
 
+// ReviewRounds are the rounds a review's note is answered in: one to call a
+// tool, one to say what it showed.
+const ReviewRounds = 2
+
 // maxEmptyAnswerRetries bounds the corrective re-prompts issued when a round
 // produced NEITHER prose NOR a tool call (a model that spent its output on
 // hidden reasoning) in a loop that does NOT finish by a call; one that does
@@ -1163,6 +1167,11 @@ type Config struct {
 	// continue a run of declines.
 	CorrectivesSpent int
 
+	// Review reads a run that ended in prose, once per invocation: a
+	// non-empty note is said to the model as a user message, and
+	// [ReviewRounds] past MaxRounds answer it. Nil reviews nothing.
+	Review func(answer string) string
+
 	// AllowSuspend permits a tool to suspend this loop — see
 	// [ToolResult.Suspend]. Only the Dashboard Assistant's turn sets it: no
 	// phase of a seat's turn persists a partial conversation, since the
@@ -1304,6 +1313,8 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 	terminated, exhausted := false, false
 	withheld := ""
 	lastNoted := false
+	// maxRounds is the budget, grown by the rounds a review grants.
+	maxRounds, reviewed := cfg.MaxRounds, false
 
 	// state is the loop's record as it stands, the one shape every exit and
 	// every publish is built from — so a field added to the Result cannot
@@ -1321,7 +1332,7 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 			Rounds:       append([]Round(nil), rounds...),
 			Invocations:  append([]Invocation(nil), invocations...),
 			RoundsUsed:   d.roundsUsed(),
-			MaxRounds:    cfg.MaxRounds,
+			MaxRounds:    maxRounds,
 			Model:        model,
 			ProviderKey:  providerKey,
 			Messages:     append([]llm.Message(nil), msgs...),
@@ -1389,7 +1400,7 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 		// filled exactly is a phase that ran out of rounds, not one the
 		// budget refused, and asking [Refusal] would record the refusal of
 		// a run nobody was going to start.
-		if d.roundsUsed() >= cfg.MaxRounds {
+		if d.roundsUsed() >= maxRounds {
 			exhausted = lastAskedForTools(msgs)
 			break
 		}
@@ -1410,7 +1421,7 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 			}
 			rec.Unlock()
 		}
-		if cfg.LastRoundNote != "" && !lastNoted && d.roundsUsed() == cfg.MaxRounds-1 {
+		if cfg.LastRoundNote != "" && !lastNoted && d.roundsUsed() == maxRounds-1 {
 			lastNoted = true
 			rec.Lock()
 			msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: cfg.LastRoundNote})
@@ -1546,7 +1557,7 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 			}
 			rec.Unlock()
 		}
-		lastRound := d.roundsUsed() >= cfg.MaxRounds
+		lastRound := d.roundsUsed() >= maxRounds
 
 		var corrective string
 		var allowance *int
@@ -1563,6 +1574,19 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 			// its output on hidden reasoning and stopped.
 			corrective = emptyAnswerCorrective
 			allowance, bound = &emptyRetries, maxEmptyAnswerRetries
+		}
+		if corrective == "" && !answeredNothing && !reviewed && cfg.Review != nil {
+			// ONE REVIEW of the answer, its rounds outside the budget: an
+			// answer is reviewed once its rounds are spent too.
+			reviewed = true
+			if note := cfg.Review(last); note != "" {
+				maxRounds += ReviewRounds
+				d.grantRounds(ReviewRounds)
+				rec.Lock()
+				msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: note})
+				rec.Unlock()
+				continue
+			}
 		}
 		if corrective == "" || *allowance >= bound {
 			break
@@ -1585,7 +1609,7 @@ func Run(ctx context.Context, cfg Config) (_ *Result, err error) {
 	defer rec.Unlock()
 	out := state(false)
 	out.ExhaustedRounds = !terminated && (exhausted ||
-		(d.roundsUsed() >= cfg.MaxRounds && lastAskedForTools(msgs)))
+		(d.roundsUsed() >= maxRounds && lastAskedForTools(msgs)))
 	out.EmptyAnswers = emptyAnswers
 	out.Withheld = withheld
 	out.CorrectivesSpent = finishingRetries

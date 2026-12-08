@@ -1,0 +1,744 @@
+package screen
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/httprelay"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/signedask"
+)
+
+// The holder's half of a watch: the view server answering only for the
+// incarnation the seat's lease names, from the hub the bridge's verdict finds,
+// with only what its asker lacks, each reply holding its weight of the node's
+// answer budget.
+
+// The holder the cases' requests name, the node asking, and the seat.
+const (
+	viewOwner = "node-b:1d5c7e9a-0000-4000-8000-0000000000b1"
+	viewAsker = "node-a"
+)
+
+var viewSeat = uuid.MustParse("7c1e3a5d-9b2f-4e60-8a14-3d5f7b9e1c20")
+
+// openingsOf is a stand-in for the bridge's openings: one verdict and one hub
+// for every job, counting what it was asked.
+type openingsOf struct {
+	mu      sync.Mutex
+	verdict httprelay.Verdict
+	hub     *Hub
+	asked   int
+}
+
+func (o *openingsOf) Opening(uuid.UUID, string, string) (*Hub, httprelay.Verdict) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.asked++
+	return o.hub, o.verdict
+}
+
+// answerMeter is a budget's meter, keeping the bytes it last held and every
+// kind it waited for.
+type answerMeter struct {
+	mu    sync.Mutex
+	held  int64
+	kinds []queue.AnswerKind
+}
+
+func (m *answerMeter) AnswerWaited(kind queue.AnswerKind, _ queue.AnswerOutcome, _ time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.kinds = append(m.kinds, kind)
+}
+
+func (m *answerMeter) AnswerHeld(bytes int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.held = bytes
+}
+
+func (m *answerMeter) holding() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.held
+}
+
+// newViewServer is a view server of viewOwner's over openings, on budget.
+func newViewServer(t *testing.T, openings Openings, budget *queue.AnswerBudget) *viewServer {
+	t.Helper()
+	s, err := buildViewServer(ViewServerOptions{Node: "node-b", Owner: viewOwner, Broker: noServer{},
+		Wires: suiteWires(), Openings: openings, Answers: budget})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// noServer is a broker the cases never register on: they hand the server its
+// requests themselves.
+type noServer struct{}
+
+func (noServer) Serve(context.Context, string, int, queue.AnswerFunc) (queue.Unsubscribe, error) {
+	return nil, errors.New("no broker")
+}
+
+// viewRequestOf is a request of mode for the cases' job, as a viewer's node
+// asks it: a watch or an unwatch under the next number its node draws.
+func viewRequestOf(mode viewMode) viewRequest {
+	req := viewRequest{V: FleetWireVersion, ID: signedask.NewID(), Deadline: time.Now().Add(2 * time.Second),
+		BudgetMS: 2000, Holder: viewOwner, Node: viewAsker, Seat: viewSeat, TurnID: "turn-1",
+		LaunchID: uuid.MustParse(job), Mode: mode}
+	if mode != modeRead {
+		req.Order = nextOrder()
+	}
+	return req
+}
+
+// askView has s answer req as sealed by ch, and opens the reply: false for a
+// request answered with nothing.
+func askView[Q signedask.Request](t *testing.T, s *viewServer, ch *signedask.Channel[Q, viewReply], req Q) (viewReply,
+	bool) {
+	t.Helper()
+	sealed, err := ch.SealRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return answerSealed(t, s, sealed, req)
+}
+
+// answerSealed has s answer the sealed request req, and opens the reply.
+func answerSealed[Q signedask.Request](t *testing.T, s *viewServer, sealed []byte, req Q) (viewReply, bool) {
+	t.Helper()
+	raw, err := s.answer(t.Context(), sealed)
+	if err != nil || raw == nil {
+		return viewReply{}, false
+	}
+	id, _ := req.Binding()
+	rep, why, err := suiteWires().views.OpenReply(raw, id)
+	if err != nil || why != "" {
+		t.Fatalf("the reply did not open: %v %s", err, why)
+	}
+	return rep, true
+}
+
+// watched is whether h's answer to its relay says somebody watches.
+func watched(t *testing.T, h *Hub) bool {
+	t.Helper()
+	a, err := h.Answer(browser.PollQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.Watch.On
+}
+
+// levelOf is h's poll level: it moves only as the screen turns on or off.
+func levelOf(t *testing.T, h *Hub) int {
+	t.Helper()
+	answer, err := h.Answer(browser.PollQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return answer.Level
+}
+
+// ONLY THE INCARNATION THE SEAT'S LEASE NAMES ANSWERS A VIEW, and only from the
+// hub the bridge's verdict finds: a request naming another process of this
+// node is answered moved; a seat this node has not finished taking, or has
+// released, moved; one it holds with no opening of the job, not_running; an
+// opening serving no browser, no_screen; and a serving hub its own word with
+// its id.
+//
+// Mutation: answer from the hub whatever the verdict, and the seat held
+// elsewhere is answered ready.
+func TestOnlyTheIncarnationTheSeatsLeaseNamesAnswersAView(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		serving := newHub(t, job, NewLimits(nil))
+		waiting, err := NewHub(HubOptions{Launch: uuid.MustParse(job), Limits: NewLimits(nil),
+			Publisher: newPublisher(t, nowhere{})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { waiting.Close(false) })
+		for _, c := range []struct {
+			name    string
+			holder  string
+			verdict httprelay.Verdict
+			hub     *Hub
+			want    holderAnswer
+		}{
+			{"another process of this node", "node-b:another", httprelay.Serve, serving, answerMoved},
+			{"a seat held elsewhere", viewOwner, httprelay.Elsewhere, serving, answerMoved},
+			{"a seat held with no opening of the job", viewOwner, httprelay.Refuse, nil, answerNotRunning},
+			{"an opening with no browser", viewOwner, httprelay.Serve, nil, answerNoScreen},
+			{"an opening whose browser does not serve yet", viewOwner, httprelay.Serve, waiting, answerNoScreen},
+			{"a serving hub", viewOwner, httprelay.Serve, serving, answerReady},
+		} {
+			s := newViewServer(t, &openingsOf{verdict: c.verdict, hub: c.hub}, queue.NewAnswerBudget(nil))
+			req := viewRequestOf(modeRead)
+			req.Holder = c.holder
+			rep, ok := askView(t, s, suiteWires().views, req)
+			switch {
+			case !ok:
+				t.Errorf("%s: answered nothing, want %s", c.name, c.want)
+			case rep.Answer != c.want || rep.Holder != viewOwner || rep.Request != req.ID:
+				t.Errorf("%s: answered %s by %s to %s, want %s by %s to %s", c.name, rep.Answer, rep.Holder,
+					rep.Request, c.want, viewOwner, req.ID)
+			case c.want == answerReady && rep.Hub != serving.ID():
+				t.Errorf("%s: answered for hub %q, want %q", c.name, rep.Hub, serving.ID())
+			case c.want != answerReady && (rep.Hub != "" || rep.View != nil):
+				t.Errorf("%s: answered %s naming hub %q with view %v, want neither", c.name, rep.Answer, rep.Hub,
+					rep.View)
+			}
+		}
+	})
+}
+
+// rawRequest is a request sent as written, for a case that sets what this
+// build does not declare.
+type rawRequest struct {
+	id       string
+	deadline time.Time
+	body     map[string]any
+}
+
+func (r rawRequest) Binding() (string, time.Time) { return r.id, r.deadline }
+func (r rawRequest) Writes() bool                 { return viewRequest{}.Writes() }
+func (r rawRequest) MarshalJSON() ([]byte, error) { return json.Marshal(r.body) }
+
+// rawOf is req as a request sent as written, with edit's changes to its body.
+func rawOf(t *testing.T, req viewRequest, edit func(body map[string]any)) rawRequest {
+	t.Helper()
+	encoded, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(encoded, &body); err != nil {
+		t.Fatal(err)
+	}
+	edit(body)
+	return rawRequest{id: req.ID, deadline: req.Deadline, body: body}
+}
+
+// A VIEW REQUEST NAMING A MEMBER THIS BUILD DOES NOT DECLARE RUNS NOTHING: one
+// carrying an unknown member, at its top or inside `after`, is answered
+// undeclared, naming it, and takes no lease; sixty-five watchers, a negative
+// count or one past its bound, a watcher with no person, a name past its
+// bound, a watch drawn under no number and a read drawn under one are invalid
+// and take none either. A name of iam.MaxLogin bytes, the longest
+// iam.ActorFor gives, is taken.
+//
+// Mutations, each red: decode the request leniently, and the unknown members
+// take the lease; bound a name at 32 bytes, and the longest login is refused;
+// bound the count below alone, and the count past its bound takes the lease.
+func TestAViewRequestNamingAMemberThisBuildDoesNotDeclareRunsNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newHub(t, job, NewLimits(nil))
+		s := newViewServer(t, &openingsOf{verdict: httprelay.Serve, hub: h}, queue.NewAnswerBudget(nil))
+		raw, err := signedask.New[rawRequest, viewReply](ViewChannel, fleetRing,
+			signedask.ClockAllowance(ClockAllowance))
+		if err != nil {
+			t.Fatal(err)
+		}
+		person := func(name string) Watcher { return Watcher{Person: uuid.New(), Name: name} }
+		crowd := make([]Watcher, MaxNodeWatchers+1)
+		for i := range crowd {
+			crowd[i] = person(fmt.Sprintf("p%d", i))
+		}
+		for _, c := range []struct {
+			name string
+			edit func(body map[string]any)
+			want holderAnswer
+			why  string
+		}{
+			{"a member at the top", func(b map[string]any) { b["control"] = true }, answerUndeclared, "/control"},
+			{"a member inside after", func(b map[string]any) {
+				b["after"].(map[string]any)["extra"] = 1
+			}, answerUndeclared, "/after/extra"},
+			{"a later version", func(b map[string]any) { b["v"] = 2 }, answerUndeclared, "v is 2"},
+			{"sixty-five watchers", func(b map[string]any) { b["watchers"] = crowd }, answerInvalid, "past 64"},
+			{"a negative count", func(b map[string]any) { b["more"] = -1 }, answerInvalid, "more"},
+			{"a count past its bound", func(b map[string]any) { b["more"] = maxMore + 1 }, answerInvalid, "more"},
+			{"a watcher naming no person", func(b map[string]any) {
+				b["watchers"] = []Watcher{{Name: "nobody"}}
+			}, answerInvalid, "no person"},
+			{"a name a byte past the longest login", func(b map[string]any) {
+				b["watchers"] = []Watcher{person(strings.Repeat("a", iam.MaxLogin+1))}
+			}, answerInvalid, "past"},
+			{"a watch under no number", func(b map[string]any) { b["order"] = 0 }, answerInvalid, "order"},
+			{"a read under a number", func(b map[string]any) { b["mode"] = string(modeRead) }, answerInvalid,
+				"order"},
+		} {
+			before := levelOf(t, h)
+			rep, ok := askView(t, s, raw, rawOf(t, viewRequestOf(modeWatch), c.edit))
+			if !ok || rep.Answer != c.want || !strings.Contains(rep.Why, c.why) {
+				t.Errorf("%s: answered %v %s %q, want %s naming %q", c.name, ok, rep.Answer, rep.Why, c.want, c.why)
+			}
+			if got := levelOf(t, h); got != before {
+				t.Errorf("%s: the hub's level moved from %d to %d: the request took a lease", c.name, before, got)
+			}
+		}
+		longest := viewRequestOf(modeWatch)
+		longest.Watchers = []Watcher{person(strings.Repeat("a", iam.MaxLogin))}
+		if rep, ok := askView(t, s, suiteWires().views, longest); !ok || rep.Answer != answerReady {
+			t.Errorf("a watch naming a login of %d bytes was answered %s %q, want ready", iam.MaxLogin, rep.Answer,
+				rep.Why)
+		}
+		if MaxWatcherNameBytes != iam.MaxLogin {
+			t.Errorf("a watcher's name is bounded at %d bytes and a login at %d: every name iam.ActorFor gives "+
+				"must fit", MaxWatcherNameBytes, iam.MaxLogin)
+		}
+	})
+}
+
+// A VIEW THE FLEET DID NOT SIGN IS ANSWERED WITH NOTHING: a request whose seal
+// was changed, one sealed under a key this node does not hold, and a replay of
+// a request already taken each get no reply, and none takes a lease.
+//
+// Mutations, each red: take a request under an unheld key as admitted, and it
+// takes the lease; build the guard afresh for every request, and the replay
+// is answered.
+func TestAViewTheFleetDidNotSignIsAnsweredWithNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newHub(t, job, NewLimits(nil))
+		s := newViewServer(t, &openingsOf{verdict: httprelay.Serve, hub: h}, queue.NewAnswerBudget(nil))
+		elsewhere, err := signedask.New[viewRequest, viewReply](ViewChannel,
+			recordseal.OneKey("k9", "another fleet's key material"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tampered := viewRequestOf(modeWatch)
+		sealed, err := suiteWires().views.SealRequest(tampered)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed[len(sealed)-1] ^= 0xff
+		if rep, ok := answerSealed(t, s, sealed, tampered); ok {
+			t.Errorf("a request whose seal was changed was answered %s", rep.Answer)
+		}
+		if rep, ok := askView(t, s, elsewhere, viewRequestOf(modeWatch)); ok {
+			t.Errorf("a request under a key this node does not hold was answered %s", rep.Answer)
+		}
+		if got := levelOf(t, h); got != 0 {
+			t.Errorf("an unsigned request took a lease: the hub's level is %d", got)
+		}
+		read := viewRequestOf(modeRead)
+		once, err := suiteWires().views.SealRequest(read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := answerSealed(t, s, once, read); !ok {
+			t.Fatal("a signed read was answered with nothing")
+		}
+		if rep, ok := answerSealed(t, s, bytes.Clone(once), read); ok {
+			t.Errorf("a replay of a request already taken was answered %s", rep.Answer)
+		}
+	})
+}
+
+// A REPLY CARRIES ONLY WHAT ITS ASKER LACKS: the view where the asker names
+// another hub, holds a view of an earlier publication, or the view changed
+// since it was last sent; the frame on the same rule, to a watch alone; and a
+// read's view has no tabs, boot or rev, so the page's words cross the fleet
+// only for a watch.
+//
+// Mutations, each red: always carry the frame, and an asker holding the
+// newest is sent it again; pass the tabs in a read's view; carry only what
+// the numbers say, and a view or frame the sender has not yet sent is missed.
+func TestAReplyCarriesOnlyWhatItsAskerLacks(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newHub(t, job, NewLimits(nil))
+		s := newViewServer(t, &openingsOf{verdict: httprelay.Serve, hub: h}, queue.NewAnswerBudget(nil))
+		ask := func(mode viewMode, last after) viewReply {
+			t.Helper()
+			req := viewRequestOf(mode)
+			req.After = last
+			rep, ok := askView(t, s, suiteWires().views, req)
+			if !ok {
+				t.Fatalf("a %s after %+v was answered with nothing", mode, last)
+			}
+			return rep
+		}
+		numbers := func(of *Hub) after {
+			of.mu.Lock()
+			defer of.mu.Unlock()
+			return after{Hub: of.id, ViewN: of.viewN, FrameN: of.frameN}
+		}
+		boot := bootOf(8)
+		if err := h.State(t.Context(), readOf(stateOf(boot, 1))); err != nil {
+			t.Fatal(err)
+		}
+		read := ask(modeRead, after{})
+		switch {
+		case read.View == nil:
+			t.Fatal("a first read was answered with no view")
+		case read.Frame != nil || read.View.Tabs != nil || read.View.Boot != "" || read.View.Rev != 0:
+			t.Errorf("a read was answered with frame %v, tabs %v, boot %q, rev %d: the page's words for no watch",
+				read.Frame != nil, read.View.Tabs, read.View.Boot, read.View.Rev)
+		}
+		if first := ask(modeWatch, after{}); first.View == nil || first.View.Rev != 1 || len(first.View.Tabs) != 1 {
+			t.Fatalf("a first watch was answered with view %+v, want the view with its tabs", first.View)
+		}
+		synctest.Wait()
+		if err := post(t, h, boot, 1); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		sent := numbers(h)
+		lacked := ask(modeWatch, after{Hub: sent.Hub, ViewN: sent.ViewN})
+		switch {
+		case lacked.Frame == nil || lacked.Frame.Meta.Seq != 1:
+			t.Errorf("a watch holding no frame was answered with frame %v, want frame 1", lacked.Frame)
+		case lacked.View != nil:
+			t.Errorf("a watch holding the newest view was sent it again at #%d", lacked.N)
+		}
+		if holding := ask(modeWatch, sent); holding.Frame != nil || holding.View != nil {
+			t.Errorf("a watch holding the newest of both was answered with frame %v, view %v, want neither",
+				holding.Frame != nil, holding.View != nil)
+		}
+		if other := ask(modeWatch, after{Hub: "another hub", ViewN: sent.ViewN, FrameN: sent.FrameN}); other.Frame ==
+			nil || other.View == nil {
+			t.Errorf("a watch holding another hub's was answered with frame %v, view %v, want both",
+				other.Frame != nil, other.View != nil)
+		}
+
+		// A SENDER HELD BY A BROKER THAT LAGS has sent neither the newer state
+		// nor the frame: the numbers say the asker holds the newest, and the
+		// reply carries both all the same.
+		lag := shut(nowhere{})
+		held := newHubOn(t, otherJob, NewLimits(nil), newPublisher(t, lag))
+		t.Cleanup(lag.open)
+		slow := newViewServer(t, &openingsOf{verdict: httprelay.Serve, hub: held}, queue.NewAnswerBudget(nil))
+		if err := held.Watch(viewAsker, nextOrder(), nil, 0); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if err := held.State(t.Context(), readOf(stateOf(boot, 2))); err != nil {
+			t.Fatal(err)
+		}
+		if err := post(t, held, boot, 2); err != nil {
+			t.Fatal(err)
+		}
+		req := viewRequestOf(modeWatch)
+		req.LaunchID, req.After = uuid.MustParse(otherJob), numbers(held)
+		if unsent, ok := askView(t, slow, suiteWires().views, req); !ok || unsent.View == nil ||
+			unsent.View.Rev != 2 || unsent.Frame == nil {
+			t.Errorf("a watch whose numbers name the newest the sender sent was answered %v with view %v and "+
+				"frame %v, want the state and frame it has not sent", ok, unsent.View, unsent.Frame != nil)
+		}
+	})
+}
+
+// fullState is the largest state a box can send whose words grow most when
+// encoded: MaxStateBytes to the byte, its dialogs at their bounds and its
+// tabs' titles and addresses made of `<`, which encoding/json writes in six
+// bytes, beside a file chooser, the last tab taking what room is left, its
+// address first.
+func fullState(t *testing.T, boot string, rev int64) []byte {
+	t.Helper()
+	s := browser.State{V: 1, Boot: boot, Rev: rev, Running: browser.RunStateRunning,
+		FileChooser: &browser.FileChooser{Tab: "t1", Multiple: true}}
+	for i := 1; i <= browser.MaxDialogs; i++ {
+		s.Dialogs = append(s.Dialogs, browser.Dialog{ID: fmt.Sprintf("d%d", i), Tab: fmt.Sprintf("t%d", i),
+			Type: browser.DialogPrompt, Message: strings.Repeat("<", browser.MaxDialogMessageChars), Cut: true,
+			Default: strings.Repeat("<", browser.MaxTitleChars)})
+	}
+	encoded := func() []byte {
+		raw, err := jsonPlain(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	for i := 1; i <= browser.MaxTabs; i++ {
+		s.Tabs = append(s.Tabs, browser.Tab{ID: fmt.Sprintf("t%d", i), Title: strings.Repeat("<", browser.MaxTitleChars),
+			URL: strings.Repeat("<", browser.MaxURLBytes)})
+		over := len(encoded()) - browser.MaxStateBytes
+		if over <= 0 {
+			continue
+		}
+		last := &s.Tabs[len(s.Tabs)-1]
+		cut := min(over, len(last.URL))
+		last.URL, over = last.URL[cut:], over-cut
+		if over >= len(last.Title) {
+			s.Tabs = s.Tabs[:len(s.Tabs)-1]
+		} else {
+			last.Title = last.Title[over:]
+		}
+		break
+	}
+	raw := encoded()
+	if _, err := browser.ParseState(raw); err != nil {
+		t.Fatalf("the fullest state is refused: %v", err)
+	}
+	return raw
+}
+
+// jsonPlain is v as JSON with no HTML escaping: as a box writes its state.
+func jsonPlain(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
+// fullFrame is a frame of boot at MaxFrameBytes: an 8 by 8 JPEG whose header
+// image/jpeg reads, padded to the bound before its end of image.
+func fullFrame(boot string, seq int64) (string, []byte) {
+	small := shot()
+	body := append(append(bytes.Clone(small[:len(small)-2]), make([]byte, browser.MaxFrameBytes-len(small))...),
+		0xff, 0xd9)
+	meta, err := json.Marshal(browser.FrameMeta{V: 1, Boot: boot, Seq: seq, Tab: "t1",
+		Capture: browser.CaptureScreencast, AtMS: 1, Width: 8, Height: 8, DeviceWidth: 8, DeviceHeight: 8,
+		PageScale: 1, Bytes: len(body)})
+	if err != nil {
+		panic(err)
+	}
+	return string(meta), body
+}
+
+// A VIEW ANSWER HOLDS ITS WEIGHT OF THE NODE'S BUDGET until its reply is
+// written: a reply carrying a frame the frame's weight, a watch's carrying a
+// view alone the view's, a read's none; each weight at least four times the
+// sealed bytes of the largest reply of its shape (a state of `<` to its bound,
+// four dialogs at theirs among it, sixty-four watchers at the longest name of
+// `<`, a frame at its bound). A watch whose weight the budget does not free
+// within its share of the asker's wait is answered busy, its lease renewed.
+//
+// Mutations, each red: acquire nothing, and no reply holds any of the budget;
+// weigh a view reply at 1.5 MiB, four times its largest reply no longer.
+func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		meter := &answerMeter{}
+		budget := queue.NewAnswerBudget(meter)
+		h := newHub(t, job, NewLimits(nil))
+		s := newViewServer(t, &openingsOf{verdict: httprelay.Serve, hub: h}, budget)
+		boot := bootOf(9)
+		if err := h.State(t.Context(), readOf(fullState(t, boot, 1))); err != nil {
+			t.Fatal(err)
+		}
+		crowd := make([]Watcher, MaxNodeWatchers)
+		for i := range crowd {
+			crowd[i] = Watcher{Person: uuid.New(), Name: strings.Repeat("<", MaxWatcherNameBytes)}
+		}
+		// held answers req under a reply's context, as a backend runs it,
+		// and reports the reply, its sealed bytes and what it held of the
+		// budget until it was written.
+		held := func(req viewRequest) (viewReply, int, int64) {
+			t.Helper()
+			sealed, err := suiteWires().views.SealRequest(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, done := queue.Replying(t.Context())
+			raw, err := s.answer(ctx, sealed)
+			holding := meter.holding()
+			done()
+			if err != nil {
+				t.Fatalf("answered with nothing: %v", err)
+			}
+			rep, why, err := suiteWires().views.OpenReply(raw, req.ID)
+			if err != nil || why != "" {
+				t.Fatalf("the reply did not open: %v %s", err, why)
+			}
+			if after := meter.holding(); after != 0 {
+				t.Errorf("a reply written still holds %d bytes of the budget", after)
+			}
+			return rep, len(raw), holding
+		}
+		read := viewRequestOf(modeRead)
+		if rep, _, holding := held(read); rep.View == nil || holding != 0 {
+			t.Errorf("a read's reply held %d bytes of the budget, want none", holding)
+		}
+		watch := viewRequestOf(modeWatch)
+		watch.Watchers = crowd
+		viewRep, viewBytes, viewHeld := held(watch)
+		if viewRep.View == nil || viewRep.Frame != nil || viewHeld != viewReplyWeight {
+			t.Errorf("a watch's reply with its view alone held %d bytes, want %d", viewHeld, viewReplyWeight)
+		}
+		synctest.Wait()
+		meta, body := fullFrame(boot, 1)
+		if err := h.Frame(t.Context(), meta, readOf(body)); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		again := viewRequestOf(modeWatch)
+		again.Watchers = crowd
+		frameRep, frameBytes, frameHeld := held(again)
+		if frameRep.Frame == nil || frameRep.View == nil || frameHeld != frameReplyWeight {
+			t.Errorf("a watch's reply with a frame and a view held %d bytes, want %d", frameHeld, frameReplyWeight)
+		}
+		for _, c := range []struct {
+			shape  string
+			weight int64
+			bytes  int
+		}{
+			{"a view alone", viewReplyWeight, viewBytes},
+			{"a frame and a view", frameReplyWeight, frameBytes},
+		} {
+			if c.weight < 4*int64(c.bytes) {
+				t.Errorf("a reply carrying %s weighs %d bytes, under four times its %d sealed", c.shape, c.weight,
+					c.bytes)
+			}
+		}
+
+		release, err := budget.Acquire(t.Context(), queue.AnswerBoxRead, queue.AnswerBudgetBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if err := h.Unwatch(viewAsker, nextOrder()); err != nil {
+			t.Fatal(err)
+		}
+		before := levelOf(t, h)
+		busy := viewRequestOf(modeWatch)
+		if rep, ok := askView(t, s, suiteWires().views, busy); !ok || rep.Answer != answerBusy || rep.View != nil {
+			t.Errorf("a watch past a full budget was answered %v %s with view %v, want busy and nothing",
+				ok, rep.Answer, rep.View != nil)
+		}
+		if got := levelOf(t, h); got == before {
+			t.Error("a watch answered busy took no lease")
+		}
+	})
+}
+
+// A NODE'S WATCH OLDER THAN ITS NEWEST THE HUB APPLIED IS ANSWERED OVERTAKEN:
+// a watch, then the node's unwatch drawn after it, then a watch drawn between
+// the two, landing last, as a renewal its viewer gave up on does: the last is
+// answered overtaken and takes no lease, and a watch drawn after the unwatch
+// takes one.
+//
+// Mutation: answer an overtaken watch as the hub's view, and the asker reads
+// a lease it does not hold.
+func TestANodesOlderWatchIsAnsweredOvertaken(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newHub(t, job, NewLimits(nil))
+		s := newViewServer(t, &openingsOf{verdict: httprelay.Serve, hub: h}, queue.NewAnswerBudget(nil))
+		ask := func(mode viewMode, order int64) viewReply {
+			t.Helper()
+			req := viewRequestOf(mode)
+			req.Order = order
+			rep, ok := askView(t, s, suiteWires().views, req)
+			if !ok {
+				t.Fatalf("a %s under %d was answered with nothing", mode, order)
+			}
+			return rep
+		}
+		first, gaveUp, unwatch, next := nextOrder(), nextOrder(), nextOrder(), nextOrder()
+		if rep := ask(modeWatch, first); rep.Answer != answerReady || !watched(t, h) {
+			t.Fatalf("a watch was answered %s, watched %v", rep.Answer, watched(t, h))
+		}
+		if rep := ask(modeUnwatch, unwatch); rep.Answer != answerReady || watched(t, h) {
+			t.Fatalf("the node's unwatch was answered %s, watched %v", rep.Answer, watched(t, h))
+		}
+		if rep := ask(modeWatch, gaveUp); rep.Answer != answerOvertaken || rep.View != nil || watched(t, h) {
+			t.Errorf("a watch drawn before the node's unwatch, landing after it, was answered %s with view "+
+				"%v, watched %v; want overtaken, nothing, and no lease", rep.Answer, rep.View != nil, watched(t, h))
+		}
+		if rep := ask(modeWatch, next); rep.Answer != answerReady || !watched(t, h) {
+			t.Errorf("a watch drawn after the node's unwatch was answered %s, watched %v", rep.Answer,
+				watched(t, h))
+		}
+	})
+}
+
+// A REQUEST WHOSE ASKER'S WAIT WAS SPENT BEFORE IT COULD BE ANSWERED CHANGES
+// NOTHING: a watch that waited its whole wait for a slot, counted from its
+// arrival (signedask.Due), is answered busy at once and takes no lease,
+// though the budget is free, since nobody waits for its answer.
+//
+// Mutation: judge no wait before acting, and the watch takes the lease for an
+// asker that has gone.
+func TestARequestWhoseWaitWasSpentChangesNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newHub(t, job, NewLimits(nil))
+		s := newViewServer(t, &openingsOf{verdict: httprelay.Serve, hub: h}, queue.NewAnswerBudget(nil))
+		req := viewRequestOf(modeWatch)
+		sealed, err := suiteWires().views.SealRequest(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spent := time.Duration(req.BudgetMS) * time.Millisecond
+		raw, err := s.answer(queue.Arriving(t.Context(), time.Now().Add(-spent)), sealed)
+		if err != nil {
+			t.Fatalf("a watch whose wait was spent was answered with nothing: %v", err)
+		}
+		rep, why, err := suiteWires().views.OpenReply(raw, req.ID)
+		if err != nil || why != "" {
+			t.Fatalf("the reply did not open: %v %s", err, why)
+		}
+		if rep.Answer != answerBusy || rep.View != nil || levelOf(t, h) != 0 {
+			t.Errorf("a watch whose wait was spent was answered %s with view %v, the hub at level %d; want busy, "+
+				"nothing, and no lease", rep.Answer, rep.View != nil, levelOf(t, h))
+		}
+	})
+}
+
+// A VIEW'S SHARE OF ITS ASKER'S WAIT IS COUNTED FROM ITS ARRIVAL, as the broker
+// stamped it before any wait for a slot (queue.Arrived), never from when its
+// answer started: a watch that waited a second for a slot waits for a full
+// budget only what is left of its share, and one whose share was spent waiting
+// is answered busy at once.
+//
+// Mutation: count the share from the answer's start, and each waits its whole
+// share.
+func TestAViewsShareOfItsAskersWaitIsCountedFromItsArrival(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		budget := queue.NewAnswerBudget(nil)
+		h := newHub(t, job, NewLimits(nil))
+		s := newViewServer(t, &openingsOf{verdict: httprelay.Serve, hub: h}, budget)
+		release, err := budget.Acquire(t.Context(), queue.AnswerBoxRead, queue.AnswerBudgetBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		for _, waited := range []time.Duration{time.Second, 2 * time.Second} {
+			req := viewRequestOf(modeWatch)
+			sealed, err := suiteWires().views.SealRequest(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			left, _ := sandbox.ShareLeft(req.BudgetMS, waited)
+			start := time.Now()
+			raw, err := s.answer(queue.Arriving(t.Context(), start.Add(-waited)), sealed)
+			took := time.Since(start)
+			if err != nil {
+				t.Fatalf("a watch that waited %v for a slot was answered with nothing: %v", waited, err)
+			}
+			rep, why, err := suiteWires().views.OpenReply(raw, req.ID)
+			if err != nil || why != "" {
+				t.Fatalf("the reply did not open: %v %s", err, why)
+			}
+			if rep.Answer != answerBusy || took != left {
+				t.Errorf("a watch that waited %v for a slot, past a full budget, was answered %s after %v; "+
+					"want busy after %v, what was left of its share", waited, rep.Answer, took, left)
+			}
+		}
+	})
+}

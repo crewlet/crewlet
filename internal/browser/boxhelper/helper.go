@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/crewlet/crewlet/internal/browser/boxhelper/control"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/live"
 )
 
@@ -20,8 +21,8 @@ var js embed.FS
 
 // modules is every module of the helper but its entry, and entry the entry
 // itself: [Files] writes them, and [Version] reads them, as modules, then
-// the live view's (live.Modules), then entry, each after every module it
-// imports.
+// the live view's (live.Modules), then a person's control's
+// (control.Modules), then entry, each after every module it imports.
 var modules = []string{
 	"common.mjs", "tree.mjs", "chromium.mjs", "fence.mjs", "serve.mjs", "ensure.mjs", "supervise.mjs", "shim.mjs",
 }
@@ -48,12 +49,15 @@ var files = sync.OnceValue(func() []File {
 		}
 		return File{Name: name, Body: body}
 	}
-	out := make([]File, 0, len(modules)+len(live.Modules())+1)
+	out := make([]File, 0, len(modules)+len(live.Modules())+len(control.Modules())+1)
 	for _, name := range modules {
 		out = append(out, own(name))
 	}
 	for _, name := range live.Modules() {
 		out = append(out, File{Name: name, Body: live.Module(name)})
+	}
+	for _, name := range control.Modules() {
+		out = append(out, File{Name: name, Body: control.Module(name)})
 	}
 	return append(out, own(entry))
 })

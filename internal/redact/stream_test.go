@@ -101,23 +101,33 @@ func TestAStreamWritesWhatSecretsDoesHoweverTheTextIsCut(t *testing.T) {
 	for i := range 3 {
 		texts[fmt.Sprintf("shapes %d", i)] = redact.StreamText(r, 3*redact.MaxReach+r.IntN(8*redact.MaxReach))
 	}
+	// Each text is its own subtest, run beside the others, its cuts drawn
+	// from its own source.
 	for name, text := range texts {
-		want := redact.Secrets(text)
-		for _, most := range []int{4 << 10, 64 << 10, len(text)} {
-			if got := cut(r, text, most); got != want {
-				t.Fatalf("%s (%d bytes), written in pieces of at most %d bytes: %s", name, len(text), most, streamParted(got, want))
+		seed := r.Uint64()
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := rand.New(rand.NewPCG(1170, seed))
+			want := redact.Secrets(text)
+			for _, most := range []int{4 << 10, 64 << 10, len(text)} {
+				if got := cut(r, text, most); got != want {
+					t.Fatalf("%s (%d bytes), written in pieces of at most %d bytes: %s", name, len(text), most, streamParted(got, want))
+				}
 			}
-		}
+		})
 	}
 	// A byte at a time, around the length below which a text is redacted
 	// whole: a stream that holds it until it passes that length writes
 	// what one that never does writes.
 	text := redact.StreamText(r, 4*redact.MaxReach)
 	for _, n := range []int{3*redact.MaxReach + 1536, 3*redact.MaxReach + 1537} {
-		piece := text[:min(len(text), n)]
-		if got, want := cut(r, piece, 1), redact.Secrets(piece); got != want {
-			t.Fatalf("%d bytes written a byte at a time: %s", len(piece), streamParted(got, want))
-		}
+		piece, seed := text[:min(len(text), n)], r.Uint64()
+		t.Run(fmt.Sprintf("%d bytes a byte at a time", len(piece)), func(t *testing.T) {
+			t.Parallel()
+			if got, want := cut(rand.New(rand.NewPCG(1170, seed)), piece, 1), redact.Secrets(piece); got != want {
+				t.Fatalf("%d bytes written a byte at a time: %s", len(piece), streamParted(got, want))
+			}
+		})
 	}
 }
 
@@ -150,21 +160,27 @@ func TestAWindowLivesOnlyForTheStepThatReadsIt(t *testing.T) {
 		}
 	}
 	// The stages take the same pieces however the text is cut, so one cut
-	// of each text is all of them.
+	// of each text is all of them, drawn from its own source: each text is
+	// its own subtest, run beside the others.
 	for name, text := range texts {
-		var out bytes.Buffer
-		s := redact.NewPoisonedStream(&out)
-		for at := 0; at < len(text); {
-			n := 1 + r.IntN(64<<10)
-			_, _ = s.Write([]byte(text[at:min(len(text), at+n)]))
-			at += n
-		}
-		if err := s.Close(); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if got, want := out.String(), redact.Secrets(text); got != want {
-			t.Fatalf("%s (%d bytes): %s", name, len(text), streamParted(got, want))
-		}
+		seed := r.Uint64()
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := rand.New(rand.NewPCG(1170, seed))
+			var out bytes.Buffer
+			s := redact.NewPoisonedStream(&out)
+			for at := 0; at < len(text); {
+				n := 1 + r.IntN(64<<10)
+				_, _ = s.Write([]byte(text[at:min(len(text), at+n)]))
+				at += n
+			}
+			if err := s.Close(); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if got, want := out.String(), redact.Secrets(text); got != want {
+				t.Fatalf("%s (%d bytes): %s", name, len(text), streamParted(got, want))
+			}
+		})
 	}
 }
 
@@ -511,10 +527,14 @@ func TestAnOrdinaryTextNeverDecidesEarly(t *testing.T) {
 		}
 		texts[name] = text
 	}
+	// Each text is its own subtest, run beside the others.
 	for name, text := range texts {
-		if n, err := redact.EarlyWindows(text); n > 0 || err != nil {
-			t.Errorf("%s (%d KiB): %d windows decided early, Close answered %v", name, len(text)>>10, n, err)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if n, err := redact.EarlyWindows(text); n > 0 || err != nil {
+				t.Errorf("%s (%d KiB): %d windows decided early, Close answered %v", name, len(text)>>10, n, err)
+			}
+		})
 	}
 }
 

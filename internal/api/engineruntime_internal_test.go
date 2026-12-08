@@ -2,14 +2,80 @@ package api
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
+
+// THE NODE'S RUNTIME ANSWERS THE ENGINE'S EXECUTOR READERS. Both composition
+// roots, `crewlet run` and the end-to-end suite's copy, build the API over the
+// runtime NewEngineRuntime makes, and api.New registers executor_tail and
+// executor_browser, and mounts the frames route, only where that runtime
+// answers their reader or followers: over a real data node's engine they are
+// the engine's own, a launch no record names is answered not_running, the
+// launch echoed, and a watch of it is refused not_running.
+//
+// Mutations: answer nil from engineRuntime.ExecutorTails, ExecutorBrowsers or
+// BrowserWatches, or leave the engine's browser reader or followers unbuilt,
+// and a node registers or mounts none of them; the API's own cases read a
+// stand-in runtime and stay green.
+func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
+	t.Parallel()
+	e := nodeEngine(t, "")
+	backends := e.Backends()
+	reconciler, err := e.NewReconciler(t.Context(), engine.ReconcilerOptions{Store: backends.Store,
+		Fleet: backends.Fleet, Queue: backends.Queue, NodeID: e.Node().ID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := NewEngineRuntime(e, reconciler)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tails := runtime.ExecutorTails()
+	if tails == nil || e.ExecutorTails() == nil {
+		t.Fatalf("a data node's runtime answers tail reader %v over the engine's %v: the node registers "+
+			"no executor_tail", tails, e.ExecutorTails())
+	}
+	launch := uuid.New()
+	answer, err := tails.Tail(t.Context(), sandbox.TailQuery{TurnID: "turn-nobody-ran", LaunchID: launch.String()})
+	if err != nil || answer.Outcome != sandbox.TailNotRunning || answer.LaunchID != launch.String() {
+		t.Errorf("the runtime's reader answered a launch no record names %+v, %v; want not_running", answer,
+			err)
+	}
+	browsers := runtime.ExecutorBrowsers()
+	if browsers == nil || e.BrowserReader() == nil {
+		t.Fatalf("a data node's runtime answers browser reader %v over the engine's %v: the node registers "+
+			"no executor_browser", browsers, e.BrowserReader())
+	}
+	status, err := browsers.View(t.Context(), screen.ViewQuery{TurnID: "turn-nobody-ran", LaunchID: launch})
+	if err != nil || status.Outcome != screen.OutcomeNotRunning || status.LaunchID != launch {
+		t.Errorf("the runtime's browser reader answered a launch no record names %+v, %v; want not_running",
+			status, err)
+	}
+	watches := runtime.BrowserWatches()
+	if watches == nil || e.BrowserFollowers() == nil {
+		t.Fatalf("a data node's runtime answers followers %v over the engine's %v: the node mounts no frames "+
+			"route", watches, e.BrowserFollowers())
+	}
+	_, err = watches.Admit(screen.WatchSpec{LaunchID: launch, Session: uuid.New(), Person: uuid.New(),
+		Name: "jane"})
+	var unwatchable *screen.Unwatchable
+	if !errors.As(err, &unwatchable) || unwatchable.Outcome != screen.OutcomeNotRunning {
+		t.Errorf("the runtime's followers admitted a watch of a launch no record names with %v; want it "+
+			"refused not_running", err)
+	}
+}
 
 // offeredTool is a builtin by its name alone, which is all an offer reads of
 // one.

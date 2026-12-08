@@ -43,9 +43,10 @@ import { ConfirmModal } from "~/components/Modal.tsx";
 import { SwatchBookGlyph } from "@crewlethq/icons/glyphs";
 import { useLeaveGuard, useNavigator } from "~/app/router.tsx";
 import { useKeyedGesture } from "~/lib/keyedWrite.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { adoptBrand, type BrandSaveFile } from "~/lib/brand/api.ts";
 import { serializeBrandDocument, type BrandLogoSlot } from "~/lib/brand/brand.ts";
-import { draftSource, saveFiles, type BrandEdit } from "~/lib/brand/draft.ts";
+import { draftSource, MissingFile, saveFiles, type BrandEdit } from "~/lib/brand/draft.ts";
 import {
   SETUP_STEPS,
   nextStep,
@@ -211,7 +212,10 @@ function SetupFlow({ target, admin }: { target: SetupTarget; admin: boolean }) {
         saved: saved.files,
       });
     } catch (err) {
-      setSaid(err instanceof Error ? err.message : String(err));
+      // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]), never a read's
+      // `message`: a gateway's detail or the engine's bare code. A file the
+      // document names that nothing holds is said in its own sentence.
+      setSaid(err instanceof MissingFile ? err.message : refusalText(err));
       return null;
     }
     const answer = await draftSave.run({

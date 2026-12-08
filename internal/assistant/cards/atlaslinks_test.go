@@ -18,7 +18,7 @@ const atlasEntryID = "0b6e1a52-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
 // A MAP LINK CARRIES ITS QUERY, AND THE QUERY IS THE TABLE'S: the map opened on
 // an entry carries the frame's peek key with the entry's id, the map lit along
 // a trace carries the trace's direction as well, each value held to its
-// grammar, and the link reads "Show on the map" however opaque the id. Read
+// grammar, and the link names the entry on the map however opaque the id. Read
 // back, each address names the screen that wrote it and no other: a map
 // address with a peek alone is not the trace screen's, and one with a key the
 // table never writes is nobody's. Mutation: drop the query from Link, or match
@@ -44,7 +44,7 @@ func TestAMapLinkCarriesTheQueryTheTableWrites(t *testing.T) {
 		if link.Href != tc.href || link.Screen != tc.screen {
 			t.Errorf("%s links %q as %s, want %q", tc.screen, link.Href, link.Screen, tc.href)
 		}
-		if strings.Contains(tc.screen, "on-map") && link.Label != "Show on the map" {
+		if strings.Contains(tc.screen, "on-map") && link.Label != "the entry on the map" {
 			t.Errorf("%s reads %q, want the map's own words", tc.screen, link.Label)
 		}
 		if len(tc.params) == 0 {

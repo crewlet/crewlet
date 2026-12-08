@@ -18,6 +18,10 @@ type askedConsents struct{ asked int }
 
 func (a *askedConsents) SignInCallback() string { return "" }
 
+func (a *askedConsents) ConsentHeld(context.Context, integration.Kind) (bool, error) {
+	return false, nil
+}
+
 func (a *askedConsents) StartConsent(context.Context, integration.Kind, iam.Actor) (ConsentSignIn, error) {
 	a.asked++
 	return ConsentSignIn{}, nil

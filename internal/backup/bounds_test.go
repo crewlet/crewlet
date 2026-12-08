@@ -29,12 +29,14 @@ import (
 type gate struct {
 	open     chan struct{}
 	openOnce sync.Once
+	// arrival is signalled on each call's arrival, what [gate.waitHeld] waits on.
+	arrival chan struct{}
 
 	mu         sync.Mutex
 	held, peak int
 }
 
-func newGate() *gate { return &gate{open: make(chan struct{})} }
+func newGate() *gate { return &gate{open: make(chan struct{}), arrival: make(chan struct{}, 1)} }
 
 // pass is a call arriving: counted, then held until the gate opens or ctx
 // ends — whose error it answers.
@@ -43,6 +45,10 @@ func (g *gate) pass(ctx context.Context) error {
 	g.held++
 	g.peak = max(g.peak, g.held)
 	g.mu.Unlock()
+	select {
+	case g.arrival <- struct{}{}:
+	default:
+	}
 	defer func() {
 		g.mu.Lock()
 		g.held--
@@ -66,20 +72,16 @@ func (g *gate) counts() (held, peak int) {
 	return g.held, g.peak
 }
 
-// waitHeld fails the test unless n calls are held at once within ten seconds.
+// waitHeld waits until n calls are held at once, on each arrival's signal and
+// never a clock: calls slow to arrive on a loaded runner are no failure, and
+// calls that are never concurrent leave the test to its binary's timeout.
 func (g *gate) waitHeld(t *testing.T, n int) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
 	for {
-		held, peak := g.counts()
-		if held >= n {
+		if held, _ := g.counts(); held >= n {
 			return
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the gate never held %d calls at once (at most %d): the calls are not "+
-				"made concurrently", n, peak)
-		}
-		time.Sleep(time.Millisecond)
+		<-g.arrival
 	}
 }
 

@@ -142,11 +142,11 @@ func (a *App) serveRetentionAck(w http.ResponseWriter, r *http.Request) {
 		Verified: true,
 	}
 	if err := a.retention.PutBackupPoint(r.Context(), point); err != nil {
-		log.Warn("api_retention_ack_failed", "stream", stream, "error", err)
+		log.WarnContext(r.Context(), "api_retention_ack_failed", "stream", stream, "error", err)
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeAckFailed)
 		return
 	}
-	log.Info("retention_acknowledged", "by", by.Name, "operator", by.OperatorID,
+	log.InfoContext(r.Context(), "retention_acknowledged", "by", by.Name, "operator", by.OperatorID,
 		"stream", stream, "position", position, "generation", generation, "taken_at", takenAt)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"stream": stream, "position": position, "generation": generation, "taken_at": takenAt,
@@ -304,7 +304,7 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 			// past the judgement the gesture answers per log rather than
 			// failing, so what reaches here stopped the judgement and
 			// nothing was written. Its words are the log's.
-			log.Warn("api_retention_gate_failed", "node", node,
+			log.WarnContext(r.Context(), "api_retention_gate_failed", "node", node,
 				"evict", evict, "op_id", opID, "error", err)
 			httpjson.FailWithFields(w, http.StatusInternalServerError, httpjson.CodeGateFailed,
 				httpjson.Detail{"detail": fmt.Sprintf("couldn't judge the %s of %s, so "+
@@ -314,7 +314,7 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 			return
 		}
 		answer := RenderGate(evict, result)
-		log.Info("retention_gate", "by", by.Name, "operator", by.OperatorID,
+		log.InfoContext(r.Context(), "retention_gate", "by", by.Name, "operator", by.OperatorID,
 			"node", node, "evict", evict, "force", req.Force, "op_id", answer.OpID,
 			"complete", answer.Complete)
 		writeJSON(w, http.StatusOK, answer)
@@ -429,7 +429,7 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 		// broker and the fleet's registers coming back — a store blip, not
 		// an outage — and a longer hint leaves an operator waiting on a
 		// status that could already answer.
-		log.Warn("api_reanchor_status_unreadable", "stream", stream, "error", err)
+		log.WarnContext(r.Context(), "api_reanchor_status_unreadable", "stream", stream, "error", err)
 		httpjson.UnavailableWith(w, httpjson.CodeStreamUnreadable,
 			authz.RetryUndecidedSeconds, httpjson.Detail{"detail": fmt.Sprintf(
 				"couldn't read %s just now, so nothing was decided. Ask again in "+
@@ -473,7 +473,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		Discard: r.URL.Query().Get("discard") == "true",
 	})
 	if err != nil {
-		log.Warn("api_reanchor_refused", "stream", stream, "by", by.Name,
+		log.WarnContext(r.Context(), "api_reanchor_refused", "stream", stream, "by", by.Name,
 			"operator", by.OperatorID, "error", err)
 		said, told := statelog.Tell(err)
 		switch {
@@ -491,7 +491,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	log.Warn("reanchored", "by", by.Name, "operator", by.OperatorID,
+	log.WarnContext(r.Context(), "reanchored", "by", by.Name, "operator", by.OperatorID,
 		"stream", stream, "generation", plan.Generation, "case", string(plan.Case),
 		"cursor", plan.Cursor, "discarded", plan.Discarded != nil)
 	answer := map[string]any{
@@ -541,12 +541,12 @@ func (a *App) serveSetCapacity(w http.ResponseWriter, r *http.Request) {
 		// a caller told only that something failed cannot tell an
 		// operation that never opened from one that is open and stuck,
 		// and those have opposite next steps.
-		log.Warn("api_set_capacity_refused", "stream", stream, "by", by.Name,
+		log.WarnContext(r.Context(), "api_set_capacity_refused", "stream", stream, "by", by.Name,
 			"operator", by.OperatorID, "error", err)
 		a.capacityRefused(w, r, stream, "the capacity change", err, op)
 		return
 	}
-	log.Info("capacity_requested", "by", by.Name, "operator", by.OperatorID,
+	log.InfoContext(r.Context(), "capacity_requested", "by", by.Name, "operator", by.OperatorID,
 		"stream", stream,
 		"target", target, "phase", op.Phase)
 	body := map[string]any{"operation": a.operationOrNil(r.Context(), op),
@@ -575,7 +575,7 @@ func (a *App) serveMaintenanceStatus(w http.ResponseWriter, r *http.Request) {
 		// client the node itself faulted, under a sentence telling a person to
 		// try again. THIS ERROR IS THE WINDOW'S OWN READ: a part read after it
 		// that failed is answered below beside the window it read.
-		log.Warn("api_maintenance_unreadable", "stream", stream, "error", err)
+		log.WarnContext(r.Context(), "api_maintenance_unreadable", "stream", stream, "error", err)
 		httpjson.UnavailableWith(w, httpjson.CodeMaintenanceUnreadable,
 			authz.RetryUndecidedSeconds, httpjson.Detail{"detail": fmt.Sprintf(
 				"couldn't read whether a capacity window is open on %s just now. "+
@@ -595,21 +595,21 @@ func (a *App) serveMaintenanceStatus(w http.ResponseWriter, r *http.Request) {
 	// the retired, so each is left out with it.
 	judged := state.RetiredErr == nil
 	if !judged {
-		log.Warn("api_maintenance_part_unreadable", "stream", stream,
+		log.WarnContext(r.Context(), "api_maintenance_part_unreadable", "stream", stream,
 			"part", "retirements", "error", state.RetiredErr)
 		body["retired_unread"] = true
 	}
 	if acksRead {
 		body["acks"] = state.Acks
 	} else {
-		log.Warn("api_maintenance_part_unreadable", "stream", stream,
+		log.WarnContext(r.Context(), "api_maintenance_part_unreadable", "stream", stream,
 			"part", "acknowledgements", "error", state.AcksErr)
 		body["acks_unread"] = true
 	}
 	if admissionsRead {
 		body["admissions"] = state.Admissions
 	} else {
-		log.Warn("api_maintenance_part_unreadable", "stream", stream,
+		log.WarnContext(r.Context(), "api_maintenance_part_unreadable", "stream", stream,
 			"part", "admissions", "error", state.AdmissionsErr)
 		body["admissions_unread"] = true
 	}
@@ -714,7 +714,7 @@ func (a *App) serveRetire(w http.ResponseWriter, r *http.Request) {
 	by := iam.ActorFor(caller)
 	retired, err := a.capacity.RetireNode(r.Context(), node, by)
 	if err != nil {
-		log.Warn("api_node_retire_refused", "node", node, "by", by.Name, "operator", by.OperatorID,
+		log.WarnContext(r.Context(), "api_node_retire_refused", "node", node, "by", by.Name, "operator", by.OperatorID,
 			"error", err)
 		if said, told := statelog.Tell(err); told {
 			httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeCapacityRefused,
@@ -727,7 +727,7 @@ func (a *App) serveRetire(w http.ResponseWriter, r *http.Request) {
 				"succeeds", node)})
 		return
 	}
-	log.Info("node_retire", "node", node, "by", by.Name, "operator", by.OperatorID)
+	log.InfoContext(r.Context(), "node_retire", "node", node, "by", by.Name, "operator", by.OperatorID)
 	writeJSON(w, http.StatusOK, map[string]any{"retired": retired})
 }
 
@@ -766,13 +766,13 @@ func (a *App) capacityGesture(w http.ResponseWriter, r *http.Request, gesture, w
 		return
 	}
 	if err != nil {
-		log.Warn("api_capacity_gesture_refused", "gesture", gesture,
+		log.WarnContext(r.Context(), "api_capacity_gesture_refused", "gesture", gesture,
 			"stream", stream, "by", by.Name, "operator", by.OperatorID,
 			"error", err)
 		a.capacityRefused(w, r, stream, what, err, op)
 		return
 	}
-	log.Info("capacity_gesture", "by", by.Name, "operator", by.OperatorID,
+	log.InfoContext(r.Context(), "capacity_gesture", "by", by.Name, "operator", by.OperatorID,
 		"gesture", gesture, "stream", stream)
 	body := map[string]any{"operation": a.operationOrNil(r.Context(), op)}
 	a.windowsLeft(r.Context(), body)

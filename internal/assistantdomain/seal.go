@@ -41,6 +41,7 @@ const (
 const (
 	ColumnTitle     = "title"
 	ColumnSummary   = "summary"
+	ColumnPlans     = "plans"
 	ColumnText      = "text"
 	ColumnPageTitle = "page_title"
 	ColumnBody      = "body"

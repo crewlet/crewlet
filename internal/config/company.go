@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -86,6 +87,11 @@ type Company struct {
 
 	// Atlas is the company's policy over its atlas. See [Atlas].
 	Atlas Atlas `yaml:"atlas,omitempty" json:"atlas,omitzero"`
+
+	// PublicHosts are the company's own sites on no integrated DNS, which a
+	// public URL check may read besides its Cloudflare zones and the atlas's
+	// addresses. See [Company.validatePublicHosts].
+	PublicHosts []string `yaml:"public_hosts,omitempty" json:"public_hosts,omitempty" desc:"The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. Its Cloudflare zones and the atlas's public addresses are read without listing them."`
 
 	// Diagnostics is what this engine may say about its own defects outside
 	// the company. See [Diagnostics].
@@ -337,7 +343,7 @@ func (c *Company) validateAdmission(o *org.Organization) error {
 		c.validateFileRules(), c.validateMCPNames(), c.validateAssistant(), c.validateAdvisor(), c.validateSeatAccess(),
 		c.validateMCPRegistry(), c.validateMCPAccess(o), c.validateMCPRequiredKeys(o), c.validateBoxToolLevels(),
 		c.validateMCPLimits(o), c.Code.validateAdmission(field("code")), c.validateSSHApprovers(),
-		c.validateDelegatedDecisions(o), c.validateGrowth())
+		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts())
 }
 
 // validateUnitIDs requires an id on every authored unit, at any depth. See
@@ -1299,13 +1305,13 @@ func (c *Company) EachRole() iter.Seq2[*Role, Path] {
 // for what is reached.
 //
 // The DEFAULT IS ALWAYS REACHED when the catalogue is enabled: a run on an
-// entry naming no cell goes there. So is `container`, on a company whose
-// checks run ([Company.checksAt]).
+// entry naming no cell goes there. So is the cell a company's checks run in
+// ([Company.ChecksCell]).
 func (c *Company) SandboxPlacements() map[Placement]string {
 	reached := c.SeatPlacements()
-	if at := c.checksAt(); at != "" {
-		if _, seen := reached[PlacementContainer]; !seen {
-			reached[PlacementContainer] = at
+	if cell, at := c.checksCell(); cell != "" {
+		if _, seen := reached[cell]; !seen {
+			reached[cell] = at
 		}
 	}
 	return reached
@@ -1313,8 +1319,8 @@ func (c *Company) SandboxPlacements() map[Placement]string {
 
 // SeatPlacements is [Company.SandboxPlacements] of the seats alone: the
 // catalogue's default and every cell a seat's box is placed in, each mapped to
-// the path of the first thing that named it. A check's container is not one:
-// it starts on a Gitlet node, never on a node for running seats.
+// the path of the first thing that named it. A check's box is not one: a
+// Gitlet node makes it, never a node for running seats.
 func (c *Company) SeatPlacements() map[Placement]string {
 	reached := make(map[Placement]string)
 	catalogue := c.Providers.Sandbox
@@ -1348,9 +1354,9 @@ func (c *Company) SeatPlacements() map[Placement]string {
 	return reached
 }
 
-// ChecksRefusal is "" where this company's checks run, each in a container
-// made from providers.sandbox.local.image on the Gitlet node that claims it
-// (or by the double), else why none runs: no code hosted, or no image.
+// ChecksRefusal is "" where this company's checks run, each in a box of
+// [Company.ChecksCell] that the Gitlet node claiming it makes (or the double's),
+// else why none runs: no code hosted, or no cell for a check.
 //
 // THE ONE RESOLUTION of whether a check runs, read by the cells a backend is
 // built for ([Company.SandboxPlacements]) and by the check runner
@@ -1363,32 +1369,54 @@ func (c *Company) ChecksRefusal() string {
 	switch {
 	case c == nil || c.CodeBackendFor() != CodeGitlet:
 		return "this company hosts no code (code.backend is not gitlet), so none of its checks runs"
-	case c.checksAt() == "":
-		return "a check runs in a container made from providers.sandbox.local.image, which this company " +
-			"does not set, so none of its checks runs"
+	case c.ChecksCell() == "":
+		return "a check runs in a container made from providers.sandbox.local.image or in a pod of " +
+			"providers.sandbox.kubernetes, and this company sets neither, so none of its checks runs"
 	}
 	return ""
 }
 
-// checksAt is the path of what makes this company's checks run — its
-// providers.sandbox.local.image, or the double — or "" where none runs.
-// Opting in through the image rather than a switch of its own: a check needs
-// that image either way, and a switch beside it could only repeat it or
-// contradict it.
-func (c *Company) checksAt() string {
-	if c == nil || c.CodeBackendFor() != CodeGitlet {
-		return ""
+// ChecksCell is the cell this company's checks run in, "" where none runs
+// (ADR-0195): the cell default_run_in names where it is `container` or
+// `kubernetes` and the catalogue serves it there, otherwise a container made
+// from providers.sandbox.local.image, otherwise a pod of
+// providers.sandbox.kubernetes. A company opts in through the cell's own block
+// rather than a switch: a check needs that block either way, and a switch
+// beside it could only repeat it or contradict it.
+func (c *Company) ChecksCell() Placement {
+	cell, _ := c.checksCell()
+	return cell
+}
+
+// checksCell is [Company.ChecksCell] and the path of what makes the checks run
+// there, ("", "") where none runs.
+func (c *Company) checksCell() (Placement, string) {
+	if c == nil || c.CodeBackendFor() != CodeGitlet || c.Providers.Sandbox == nil {
+		return "", ""
 	}
 	catalogue := c.Providers.Sandbox
 	switch {
-	case catalogue == nil:
-		return ""
+	case catalogue.Fake && catalogue.RunIn() == PlacementKubernetes:
+		return PlacementKubernetes, "providers.sandbox.fake"
 	case catalogue.Fake:
-		return "providers.sandbox.fake"
-	case catalogue.Local != nil && strings.TrimSpace(catalogue.Local.Image) != "":
-		return "providers.sandbox.local.image"
+		return PlacementContainer, "providers.sandbox.fake"
+	case catalogue.Local != nil && strings.TrimSpace(catalogue.Local.Image) != "" && c.imageRunsChecks():
+		return PlacementContainer, "providers.sandbox.local.image"
+	case catalogue.Kubernetes != nil:
+		return PlacementKubernetes, "providers.sandbox.kubernetes"
 	}
-	return ""
+	return "", ""
+}
+
+// imageRunsChecks reports whether providers.sandbox.local.image, once set, is
+// what this company's checks run in: a company hosting code whose kubernetes
+// cell does not take them first, as default_run_in naming it does.
+func (c *Company) imageRunsChecks() bool {
+	if c == nil || c.CodeBackendFor() != CodeGitlet || c.Providers.Sandbox == nil {
+		return false
+	}
+	catalogue := c.Providers.Sandbox
+	return catalogue.Kubernetes == nil || catalogue.RunIn() != PlacementKubernetes
 }
 
 // executorSeat is one agent seat with an executor to run, and the chain that
@@ -1708,10 +1736,10 @@ func (c *Company) validateSandboxPlacement() error {
 	for _, key := range keys {
 		if c.Providers.LLM[key].RunIn == "" && catalogue.RunIn() == "" {
 			p.add(at(entryPath(key), "run_in"), ErrMissing,
-				"a seat's executor launches on this entry, in a box, and `local:` "+
-					"runs one in either of two cells (%s), so this entry has to name "+
+				"a seat's executor launches on this entry, in a box, and providers.sandbox "+
+					"runs one in any of its cells (%s), so this entry has to name "+
 					"one: or providers.sandbox.default_run_in has to",
-				words.And(Placements))
+				words.And(catalogue.Cells()))
 		}
 	}
 
@@ -1730,21 +1758,24 @@ func (c *Company) validateSandboxPlacement() error {
 		// above, with this same default as one of its remedies — a second
 		// refusal here would say the one mistake twice.
 		p.add(at(field("providers.sandbox"), "default_run_in"), ErrMissing,
-			"`local:` runs an executor in either of two cells (%s) and nothing "+
+			"providers.sandbox runs an executor in any of its cells (%s) and nothing "+
 				"names one, so no backend is built and a seat added later has nowhere "+
 				"to run. Name the default, or remove the block while no agent seat "+
 				"runs on a model",
-			words.And(Placements))
+			words.And(catalogue.Cells()))
 	}
+	p.wrap(c.validateSandboxBackends(reached))
+	p.wrap(c.validateRemoteSignIns())
+	p.wrap(c.validateChecksPodLife())
 	if local := catalogue.localBlock(); local != nil {
 		// THE IMAGE IS ONLY NEEDED WHERE A SEAT'S CONTAINER IS ACTUALLY RUN,
 		// and only the walk above knows that. Required unconditionally it
 		// would refuse a perfectly good direct-only company; unchecked, a
 		// seat's first launch fails at container create, minutes into a turn.
 		// A check reaches the container only through the image, so only a
-		// seat ever asks for one; on a company hosting code, it holds what
-		// the checks run too.
-		hosting := c.CodeBackendFor() == CodeGitlet
+		// seat ever asks for one; where the image is what a company's checks
+		// run in ([Company.imageRunsChecks]), it holds what they build with too.
+		hosting := c.imageRunsChecks()
 		if named, wanted := reached[PlacementContainer]; wanted && strings.TrimSpace(local.Image) == "" {
 			holding := "with the harness installed"
 			if hosting {
@@ -1770,6 +1801,109 @@ func (c *Company) validateSandboxPlacement() error {
 					"only a container box reads this, and no executor or check runs in one. %s", remedy)
 			}
 		}
+	}
+	return p.err()
+}
+
+// validateSandboxBackends refuses a reached cell no block serves, and a
+// `remote:` or `kubernetes:` block no cell reaches: each reads as
+// configuration and either fails every launch there or configures nothing. The
+// double serves every cell.
+func (c *Company) validateSandboxBackends(reached map[Placement]string) error {
+	var p problems
+	catalogue := c.Providers.Sandbox
+	if catalogue.Fake {
+		return nil
+	}
+	for _, cell := range Placements {
+		named, wanted := reached[cell]
+		switch {
+		case !wanted || catalogue.serves(cell):
+		case cell == PlacementRemote:
+			p.add(field(servingBlock(cell)), ErrMissing,
+				"%s runs in the remote cell, so providers.sandbox needs `remote:` naming the box service", named)
+		case cell == PlacementKubernetes:
+			p.add(field(servingBlock(cell)), ErrMissing,
+				"%s runs in the kubernetes cell, so providers.sandbox needs `kubernetes:` naming the "+
+					"namespace and the box pods' image", named)
+		default:
+			p.add(field(servingBlock(cell)), ErrMissing,
+				"%s runs in the %s cell, on this host, so providers.sandbox needs `local:`", named, cell)
+		}
+	}
+	for _, cell := range []Placement{PlacementRemote, PlacementKubernetes} {
+		if _, wanted := reached[cell]; catalogue.serves(cell) && !wanted {
+			// Only a company hosting code runs checks, and only the kubernetes
+			// cell takes them; its default naming the cell sends them there.
+			nothing, checks := "no executor", ""
+			if cell == PlacementKubernetes && c.CodeBackendFor() == CodeGitlet {
+				nothing, checks = "no executor or check", ", which runs this company's checks there too"
+			}
+			p.add(field(servingBlock(cell)), ErrConflict,
+				"%s runs in the %s cell, so the block is never asked for a box. "+
+					"Give an entry a seat runs on `run_in: %s` (or make it providers.sandbox.default_run_in%s), "+
+					"or remove the block", nothing, cell, cell, checks)
+		}
+	}
+	return p.err()
+}
+
+// CheckEndSlackSeconds is how much longer than a check's box grace and its
+// timeout its pod must be let live: two minutes, for its runner to see the
+// timeout at its next poll and read the check's ending before the pod's
+// deadline ends it (internal/gitlet/checkrun's suite holds it to the runner's
+// poll and ending budget).
+const CheckEndSlackSeconds = 120
+
+// validateChecksPodLife refuses a kubernetes cell whose box pods end before a
+// check its company lets run could: a check's box may take MinBoxRunSeconds to
+// be made (gitlet.CheckBoxGrace, held equal by internal/gitlet/checkrun's
+// suite), then runs up to code.checks.max_timeout_seconds, and its ending is
+// read within CheckEndSlackSeconds. A pod its deadline ends reads as a box
+// that failed, never as a check that timed out.
+func (c *Company) validateChecksPodLife() error {
+	var p problems
+	k := c.Providers.Sandbox.Kubernetes
+	if c.ChecksCell() != PlacementKubernetes || k == nil || c.Providers.Sandbox.Fake {
+		return nil
+	}
+	timeout := int(c.Code.Checks.MaxTimeout() / time.Second)
+	if need := timeout + MinBoxRunSeconds + CheckEndSlackSeconds; k.MaxRunSeconds < need {
+		p.add(field("providers.sandbox.kubernetes.max_run_seconds"), ErrConflict,
+			"this company's checks run in the kubernetes cell, each for up to code.checks.max_timeout_seconds "+
+				"(%d) once its box is made, which may take %d seconds, and its ending is read within %d more, so "+
+				"every box pod must be let live at least %d seconds: raise this, or lower "+
+				"code.checks.max_timeout_seconds", timeout, MinBoxRunSeconds, CheckEndSlackSeconds, need)
+	}
+	return p.err()
+}
+
+// validateRemoteSignIns refuses an entry placed in a cell off the engine host
+// that signs its harness in with a login this host keeps: a login file never
+// leaves the engine host (ADR-0188, ADR-0192), so every launch there would be
+// refused.
+func (c *Company) validateRemoteSignIns() error {
+	var p problems
+	if c.Providers.Sandbox.Fake {
+		return nil
+	}
+	for _, key := range c.executorKeys() {
+		cell := c.EntryCell(key)
+		if !cell.OffHost() {
+			continue
+		}
+		entry := c.Providers.LLM[key]
+		if entry.ResolvedAuthMode() != AuthSubscription {
+			continue
+		}
+		profile, err := harnessprofile.Load(entry.HarnessName(), entry.Overrides)
+		if err != nil || !profile.KeepsLogin() {
+			continue
+		}
+		p.add(at(entryPath(key), "auth.mode"), ErrConflict,
+			"this entry runs in the %s cell and signs %s in with the login this host keeps, "+
+				"which never leaves this host: sign it in with a key (auth.mode: api-key "+
+				"with auth.api_key, or env), or run the entry in a cell on this host", cell, entry.HarnessName())
 	}
 	return p.err()
 }

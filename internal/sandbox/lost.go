@@ -66,10 +66,16 @@ const (
 	// A build that does not know it reads it as a cause it does not know,
 	// which leaves no box to read and is said in general terms.
 	LossLaunchNodeStoreSilent LossCause = "launch_node_store_silent"
+	// LossBoxOutOfMemory is a running job whose box the kernel ended for
+	// holding all the memory it is limited to ([ErrBoxOutOfMemory]): a
+	// kubernetes box at its ceiling. A build that does not know it reads it in
+	// general terms.
+	LossBoxOutOfMemory LossCause = "box_out_of_memory"
 )
 
-// LossCauses are the four.
-var LossCauses = []LossCause{LossEngineRestarted, LossBoxGone, LossLaunchNodeGone, LossLaunchNodeStoreSilent}
+// LossCauses are the five.
+var LossCauses = []LossCause{LossEngineRestarted, LossBoxGone, LossLaunchNodeGone, LossLaunchNodeStoreSilent,
+	LossBoxOutOfMemory}
 
 // Valid reports whether this build knows c.
 func (c LossCause) Valid() bool { return slices.Contains(LossCauses, c) }
@@ -88,15 +94,17 @@ func (c LossCause) Why() string {
 	case LossLaunchNodeStoreSilent:
 		return "the node it ran on could not reach the coordination store for the host grace, " +
 			"which left its box unreadable"
+	case LossBoxOutOfMemory:
+		return "its box reached its memory ceiling (providers.sandbox.kubernetes.ceiling), and the kernel ended it"
 	}
 	return "it was lost with the host it ran on"
 }
 
-// leavesBox reports whether a job lost to c left its box where it was, so what
+// LeavesBox reports whether a job lost to c left its box where it was, so what
 // it did up to then can still be read off it. A box only a node cut off from
 // the coordination store can read ([LossLaunchNodeStoreSilent]) is still where
 // it was, but nothing reads it.
-func (c LossCause) leavesBox() bool { return c == LossEngineRestarted }
+func (c LossCause) LeavesBox() bool { return c == LossEngineRestarted }
 
 // JobLoss is the verdict that a running job was lost with its host — see
 // [PendingRun.Lost].
@@ -141,7 +149,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		result Result
 		read   bool
 	)
-	if loss.Cause.leavesBox() {
+	if loss.Cause.LeavesBox() {
 		boxed, _, err := c.boxResult(ctx, run, BoxReadCollect)
 		// ONE VERDICT ON A READ THAT FAILED, at one reading of the clock, and
 		// the hand-back below acts on that verdict rather than judging the
@@ -215,7 +223,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 	outcome.Engine = run.Launch.Bridged.Plus(EngineSpend{Aux: result.Condensed})
 	outcome.Lost = &LostRun{
 		Cause: loss.Cause, Why: loss.Cause.Why(),
-		BoxKept: loss.Cause.leavesBox() && run.SandboxID != "",
+		BoxKept: loss.Cause.LeavesBox() && run.SandboxID != "",
 		Losses:  run.RoundLosses + 1, Limit: MaxRoundLosses,
 	}
 	line := []any{"turn_id", run.TurnID,
@@ -303,11 +311,12 @@ func (v collectVerdict) lostWithHost() bool { return v.givenUp && v.unsettled }
 // collectGivenUp is the verdict on a collection that failed with cause, at now
 // ([collectVerdict]): past asking again where its box is gone, or after
 // [MinConnectFailures] attempts spanning [ConnectGiveUp] since the last read of
-// the box. Never for a read that did not start ([errReadUnstarted]) or a step
-// the store did not answer ([ErrStoreSilent]), which say nothing of the box;
-// but a host whose store alone is silent for the host grace is given up as a
-// silent host is, its job lost with it ([collectVerdict.lostWithHost]). See
-// [Coordinator.collectFailed] and the package doc, "Lost jobs".
+// the box, timed on the row (rowclock.go). Never for a read that did not start
+// ([errReadUnstarted]) or a step the store did not answer ([ErrStoreSilent]),
+// which say nothing of the box; but a host whose store alone is silent for the
+// host grace is given up as a silent host is, its job lost with it
+// ([collectVerdict.lostWithHost]). See [Coordinator.collectFailed] and the
+// package doc, "Lost jobs".
 func (c *Coordinator) collectGivenUp(run PendingRun, cause error, now time.Time) collectVerdict {
 	verdict := collectVerdict{at: now}
 	switch {
@@ -322,11 +331,8 @@ func (c *Coordinator) collectGivenUp(run PendingRun, cause error, now time.Time)
 	case errors.Is(cause, errReadUnstarted):
 		return verdict
 	}
-	since := run.Launch.CollectFailingSince
-	if since.IsZero() {
-		since = now
-	}
-	verdict.givenUp = run.Launch.CollectFailures+1 >= MinConnectFailures && now.Sub(since) >= ConnectGiveUp
+	verdict.givenUp = run.Launch.CollectFailures+1 >= MinConnectFailures &&
+		run.Launch.collectWait().lasted(c.incarnation, now, ConnectGiveUp)
 	return verdict
 }
 

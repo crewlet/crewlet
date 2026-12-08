@@ -34,9 +34,11 @@ import {
 } from "./Audit.tsx";
 import { Router } from "~/app/router.tsx";
 import { ACT_ERRORS } from "~/contract/errors.ts";
-import { useClient, useConnection, useEngineHealth, useOrg } from "~/lib/store-hooks.ts";
+import { useAgents, useClient, useConnection, useEngineHealth, useOrg } from "~/lib/store-hooks.ts";
 import { QueryError, type QueryName } from "~/protocol/index.ts";
 import { withDerived } from "~/test/org.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
+import { settled } from "~/test/settle.ts";
 
 vi.mock("~/lib/store-hooks.ts", async () => {
   const actual =
@@ -47,14 +49,12 @@ vi.mock("~/lib/store-hooks.ts", async () => {
     useConnection: vi.fn(),
     useOrg: vi.fn(),
     useEngineHealth: vi.fn(() => null),
+    useAgents: vi.fn(() => []),
   };
 });
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+/** An answer as the engine writes one, under its mark (`test/engineAnswer.ts`). */
+const json = (body: unknown, status = 200) => engineJson(body, status);
 
 /**
  * The engine's two REST reads this screen makes — the credential listing and
@@ -98,16 +98,25 @@ afterEach(() => {
 });
 
 /**
- * A clock the test moves, started half way through a minute — so a few
+ * A clock only the test moves, started half way through a minute — so a few
  * seconds passing cross no minute, and a poll a minute on comes after one —
- * in a tab that is VISIBLE, which jsdom's is not and the shared clock ticks
- * only in.
+ * in a tab that is VISIBLE, which the shared clock ticks only in. Nothing
+ * moves it but the case, so what a case waits for after it is a signal
+ * ([settledScreen]), never testing-library's waits, which never look again
+ * on a frozen clock.
  */
 function clockMidMinute() {
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers();
   vi.setSystemTime(Math.ceil(Date.now() / 60_000) * 60_000 + 30_000);
 }
+
+/** Every read the screen asked has answered and been drawn: its questions and its REST reads. */
+const settledScreen = (query: { mock: { calls: unknown[] } }) =>
+  settled(
+    () => query.mock.calls.length,
+    () => restReads.length,
+  );
 
 /** An instant inside every window this screen offers. */
 const RECENTLY = new Date(Date.now() - 60_000).toISOString();
@@ -615,6 +624,52 @@ test("runtime calls are merged in, drawn as their author, and narrowed by Where"
   expect(screen.queryByText("Refused (conflict).")).toBeNull();
 });
 
+// A WATCH OF AN AGENT'S BROWSER IS A LIVE ROW NAMING THE AGENT: its start and
+// its end each a "browser watch", the agent named from the record's `agent_id`
+// through the agents push and the chart's name for it, linked to Live's
+// executors, and the two told apart by their detail. Nothing the box showed is
+// in either.
+//
+// Mutation: map the watch to another Where in runtimeWhere, and the row is not
+// Live's.
+test("a watch of an agent's browser is a Live row naming the agent", async () => {
+  vi.mocked(useAgents).mockReturnValue([{ agent_id: "id-ada", handle: "ada" }] as never);
+  const watch = (id: string, summary: string) =>
+    runtimeEvent({
+      id,
+      type: "executor_browser_watched",
+      failed: false,
+      summary,
+      tags: {
+        node: "node-a",
+        actor_kind: "human",
+        operator_id: "session:0192f00e",
+        agent_id: "id-ada",
+      },
+    });
+  serving({
+    events: {
+      events: [
+        watch("ev-start", "jane started watching ada's browser"),
+        watch("ev-end", "jane stopped watching ada's browser after 4m12s: they closed it"),
+      ],
+      next: null,
+      exhausted: true,
+    },
+  });
+  mount();
+  await waitFor(() => expect(screen.getByText("Started watching ada's browser.")).toBeTruthy());
+  const ended = screen
+    .getByText("Stopped watching ada's browser after 4m12s: they closed it.")
+    .closest(".crewlet-data-grid__row") as HTMLElement;
+  expect(within(ended).getByText("browser watch")).toBeTruthy();
+  expect(within(ended).getByText("Live")).toBeTruthy();
+  const agent = within(ended).getByRole("link", { name: "Ada Okonkwo" });
+  expect(agent.getAttribute("href")).toBe("#/live/executors");
+  expect(screen.getAllByText("browser watch").length).toBe(2);
+  expect(runtimeWhere({ type: "executor_browser_watched", tags: {} })).toBe("live");
+});
+
 // A CALL MADE IN CHATLET OR GITLET SAYS SO, and the filter offers both: every
 // call was "Runtime", and the filter had no Chatlet or Gitlet to pick.
 // EXPORT FOLDS INTO "MORE" ON A PHONE: beside the window's five choices, the
@@ -1070,7 +1125,8 @@ test("a source refused after it answered takes its rows off the grid", async () 
     ];
   });
   mount();
-  await waitFor(() => expect(screen.getByText("seeded from company.yaml")).toBeTruthy());
+  await settledScreen(query);
+  expect(screen.getByText("seeded from company.yaml")).toBeTruthy();
   for (let second = 0; second < 61; second++) {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
@@ -1090,7 +1146,8 @@ test("a second passing asks the windowed sources nothing again", async () => {
   const query = serving({ work_activity: { records: [], complete: true } });
   mount();
   const asks = (what: QueryName) => query.mock.calls.filter(([name]) => name === what).length;
-  await waitFor(() => expect(asks("events")).toBeGreaterThan(0));
+  await settledScreen(query);
+  expect(asks("events")).toBeGreaterThan(0);
   const before = { work: asks("work_activity"), events: asks("events") };
   await act(async () => {
     await vi.advanceTimersByTimeAsync(3_000);
@@ -1125,9 +1182,10 @@ test("the identity trail stays on screen while its poll asks from the moved star
     answered++ === 0
       ? json({ events: [identityEntry()], next: 0, position: "CREWLET_IAM_LOG@1:41" })
       : new Promise<Response>(() => {});
-  serving({ work_activity: { records: [], complete: true } });
+  const query = serving({ work_activity: { records: [], complete: true } });
   mount();
-  await waitFor(() => expect(screen.getByText("invited sam.okafor")).toBeTruthy());
+  await settledScreen(query);
+  expect(screen.getByText("invited sam.okafor")).toBeTruthy();
 
   // A SECOND AT A TIME, as the clock ticks: one jump of a minute would be
   // sixty ticks rendered inside one update.
@@ -1174,9 +1232,10 @@ test("a busy window draws one page, sorted over the whole window, with more to l
 // redrew every row and every control each second while nothing changed.
 test("seconds passing redraw nothing on a quiet screen", async () => {
   clockMidMinute();
-  serving({ work_activity: { records: [commit()], complete: true } });
+  const query = serving({ work_activity: { records: [commit()], complete: true } });
   const view = mount();
-  await waitFor(() => expect(screen.getByText("took it off the board")).toBeTruthy());
+  await settledScreen(query);
+  expect(screen.getByText("took it off the board")).toBeTruthy();
   const seen: MutationRecord[] = [];
   const watch = new MutationObserver((records) => seen.push(...records));
   watch.observe(view.container, { subtree: true, attributes: true, childList: true });

@@ -132,8 +132,11 @@ func planNode(t *testing.T, fleet coord.Fleet, weekPercent int) (*Engine, *Compa
 	t.Helper()
 	c, _ := chainCompany(t, chainMember{key: "plan", agent: "claude-code", model: "opus", subscription: true})
 	script := filepath.Join(t.TempDir(), "claude")
+	// THE WEEK RESETS DAYS FROM NOW, past any session window, whatever day the
+	// suite runs: a fixed "Mon 9am" is an hour away on a Monday morning.
+	week := time.Now().UTC().AddDate(0, 0, 3).Format("Mon")
 	screen := fmt.Sprintf(`{"num_turns":0,"result":"Current session: 4%% used · resets 6:30am (UTC)\n`+
-		`Current week (all models): %d%% used · resets Mon 9am (UTC)"}`, weekPercent)
+		`Current week (all models): %d%% used · resets %s 9am (UTC)"}`, weekPercent, week)
 	body := "#!/bin/sh\ncase \"$*\" in *usage*) [ \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:9\" ] || exit 3; " +
 		"printf '%s' '" + screen + "';; *) exit 1;; esac\n"
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
@@ -193,7 +196,7 @@ func TestCheckNowReadsThePlanInsteadOfCallingTheModel(t *testing.T) {
 }
 
 // A WEEKLY LIMIT SITS THE ENTRY OUT TO ITS RESET ON THE NODE'S OWN ROW, days
-// away, from the vendor's own sentence ("resets Nov 30 at 7am"), so the alarm
+// away, from the vendor's own sentence ("resets Dec 5 at 7am"), so the alarm
 // and the Models page read one window and no hourly end.
 //
 // Mutation: cap the bench again, or read "at" as no instant, and the row's
@@ -201,14 +204,16 @@ func TestCheckNowReadsThePlanInsteadOfCallingTheModel(t *testing.T) {
 func TestAWeeklyLimitSitsOutToItsResetOnTheRow(t *testing.T) {
 	t.Parallel()
 	_, c := retryNode(t, coordmemory.NewFleet())
-	at := time.Date(2026, time.November, 24, 18, 31, 0, 0, time.UTC)
+	// DATED FROM THE CLOCK: a report whose window is over sits nothing out, so a
+	// fixed date stops holding the premise once it passes.
+	at := time.Now().UTC().Truncate(time.Minute).Add(-2 * time.Hour)
+	reset := time.Date(at.Year(), at.Month(), at.Day()+5, 7, 0, 0, 0, time.UTC)
 	event := `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,` +
-		`"result":"You've hit your weekly limit · resets Nov 30 at 7am (UTC)"}`
+		`"result":"You've hit your weekly limit · resets ` + reset.Format("Jan 2") + ` at 7am (UTC)"}`
 	if !planOf(t, c).RunEnded(t.Context(), harness.RunEnd{Event: event, Failed: true, At: at}) {
 		t.Fatal("the premise: the entry sits out")
 	}
 	state := planOf(t, c).Plan().State(at.Add(2 * time.Hour))
-	reset := time.Date(2026, time.November, 30, 7, 0, 0, 0, time.UTC)
 	if len(state.SittingOut) != 1 || !state.SittingOut[0].Until.Equal(reset) ||
 		!state.SittingOut[0].Since.Equal(at) {
 		t.Errorf("two hours on, the entry sits out %+v; want one window from %v to %v", state.SittingOut, at, reset)

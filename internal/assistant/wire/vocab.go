@@ -232,6 +232,11 @@ const (
 	CardProposal CardKind = "proposal"
 	// CardOpenInApp is a link to a screen the person may open.
 	CardOpenInApp CardKind = "open_in_app"
+	// CardOpenOutside is a page at an integration's vendor, at an address
+	// the engine built from the company's own values ([OpenOutsideCard]).
+	CardOpenOutside CardKind = "open_outside"
+	// CardPlan is a plan's steps, each with its state ([PlanCard]).
+	CardPlan CardKind = "plan"
 	// CardError is a refusal or a failure, in the engine's own words.
 	CardError CardKind = "error"
 	// CardNotice is a line the engine adds: a shortened table, a withheld
@@ -248,10 +253,10 @@ const (
 	CardBrief CardKind = "brief"
 )
 
-// CardKinds are the eight, in declaration order.
+// CardKinds are the ten, in declaration order.
 var CardKinds = []CardKind{
-	CardTable, CardEntity, CardProposal, CardOpenInApp, CardError, CardNotice, CardOversize,
-	CardBrief,
+	CardTable, CardEntity, CardProposal, CardOpenInApp, CardOpenOutside, CardPlan, CardError,
+	CardNotice, CardOversize, CardBrief,
 }
 
 // Valid reports whether k is a kind this build knows.
@@ -319,10 +324,14 @@ const (
 	// ScopePage is a change to the screen the person has open, applied by
 	// the page itself; nothing is saved.
 	ScopePage ProposalScope = "page"
+	// ScopeBrowser is a call into the person's desktop browser, run by the
+	// tab holding its scope through the desktop bridge (ADR-0186); nothing
+	// is saved, and the desktop app asks before any risky step.
+	ScopeBrowser ProposalScope = "browser"
 )
 
-// ProposalScopes are the two, in declaration order.
-var ProposalScopes = []ProposalScope{ScopeServer, ScopePage}
+// ProposalScopes are the three, in declaration order.
+var ProposalScopes = []ProposalScope{ScopeServer, ScopePage, ScopeBrowser}
 
 // Valid reports whether s is a scope this build knows.
 func (s ProposalScope) Valid() bool { return slices.Contains(ProposalScopes, s) }
@@ -707,8 +716,9 @@ const (
 	// (internal/config's HelperModelProblem).
 	ViewerModelProblem ViewerReason = "model_problem"
 	// ViewerNotAPerson is a caller that is not a person signed in through
-	// a session: a machine token, a Tier A token's session, a service
-	// account (D04).
+	// their own browser session (iam.SignedInPerson): a machine token, a
+	// service account, a Tier A token or a session exchanged from one
+	// (D04).
 	ViewerNotAPerson ViewerReason = "not_a_person"
 	// ViewerNoPermission is a person the authority table refuses the
 	// assistant.
@@ -768,12 +778,15 @@ const (
 	ActionInvalid ActionState = "invalid"
 	// ActionNoHandler reached a page that no longer offers the action.
 	ActionNoHandler ActionState = "no_handler"
+	// ActionUnanswered is a tab that cannot run a browser action saying so
+	// once its claim window has passed with no tab claiming it.
+	ActionUnanswered ActionState = "unanswered"
 )
 
-// ActionStates are the six, in declaration order.
+// ActionStates are the seven, in declaration order.
 var ActionStates = []ActionState{
 	ActionApplying, ActionApplied, ActionStale, ActionBlocked, ActionInvalid,
-	ActionNoHandler,
+	ActionNoHandler, ActionUnanswered,
 }
 
 // Valid reports whether s is a state this build knows.

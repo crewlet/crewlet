@@ -4,6 +4,9 @@
 # the last refusal had not named. The engine refuses the first naming
 # every fault, and a retry that fixes them all is drawn: one retry is enough
 # when the refusal names everything at once.
+# Scripted only: it plays a first answer past every cap, which a model within
+# its caps does not write, to hold the engine's one refusal naming them all.
+scripted_only: true
 person:
   apps: [worklet]
 page:

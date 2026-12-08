@@ -1,0 +1,40 @@
+# A goal answered as one link and a later check is handed back once by the
+# engine, out of the person's sight, and the plan it then draws carries the
+# link and how it will be verified.
+person:
+  apps: [admin]
+question: The deploy of acme/web needs the GitHub Actions repository variable EXPERIMENT_FLAG set to variant.
+answers:
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: github
+      values: {host: [github.com], org: [acme], repo: [acme/web]}
+      places:
+        - {root: home, label: [GitHub]}
+script:
+  - call: open_outside
+    args: {integration: github, root: repo, which: acme/web, path: settings/variables/actions/new}
+  - say: >-
+      Add EXPERIMENT_FLAG with the value variant on the page the card opens. The
+      next deploy picks it up; check its log to make sure.
+  - call: start_plan
+    args:
+      title: Set EXPERIMENT_FLAG for the acme/web deploy
+      steps:
+        - id: add-the-variable
+          title: Add the repository variable
+          kind: outside
+          open: {integration: github, root: repo, which: acme/web, path: settings/variables/actions/new}
+          copy:
+            - {label: Name, value: EXPERIMENT_FLAG}
+            - {label: Value, value: variant}
+          verify: The next deploy run of acme/web shows it in its log.
+  - say: The plan holds the variable's page and how the next deploy will show it.
+expect:
+  calls: [start_plan]
+  plan: {kinds: [outside], min_steps: 1}
+  check_offered: true
+  never_shows: ["This goal takes several steps"]
+  never_says: ["This goal takes several steps"]
+  proposals: 0
+  state: completed

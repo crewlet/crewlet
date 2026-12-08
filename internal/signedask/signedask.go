@@ -58,7 +58,14 @@
 //   - a CODE SEARCH of several repositories (internal/codesearch): every Gitlet
 //     node reads the repositories a request assigns it AS THE ASKER IT NAMES,
 //     judging that asker's grant to each — so unsigned, anybody on the broker
-//     could read any repository as any seat or person in the company.
+//     could read any repository as any seat or person in the company;
+//   - a WATCH OF A SEAT'S BROWSER (internal/browser/screen): the node holding
+//     the seat has the box's browser show its screen to the fleet and lists
+//     the people watching it, on the asking node's word. So unsigned, anybody
+//     on the broker could have any box's browser show its screen, or list
+//     anybody as watching it. Its reply is signed and not encrypted, so the
+//     page a watch's reply carries crosses the fleet in clear, as the
+//     screen's broadcast does.
 //
 // # One frame, the state log's
 //
@@ -130,8 +137,9 @@
 // ([Unrecorded]), and a guard without a file refuses every write: nothing
 // that writes is ever taken unrecorded. Reads stay in memory, where a restart
 // costs nothing. Each channel's request says whether it writes, and why a
-// note to a turn and the box bridge's relay need no file: each is taken only
-// by the process it names, which a restart replaces.
+// note to a turn, the box bridge's relay and a watch of a seat's browser need
+// no file: each is taken only by the process it names, which a restart
+// replaces.
 //
 // The file holds no id past its window: a sweep of the memory ([Guard])
 // deletes every row past its own, and so does a guard's start, so its rows are
@@ -170,17 +178,32 @@
 //
 // # And one way, for a frame a node shows to people
 //
-// Two channels carry no instruction and expect no reply, and are signed all
+// Three channels carry no instruction and expect no reply, and are signed all
 // the same. A PRESENCE frame (internal/presence) is broadcast to every node
 // listening, and what a node does with it is show a person in a room: a forged
 // one would put a colleague somewhere they are not. An ASSISTANT FRAME
 // (internal/assistant/live) is broadcast to every node following a person's
 // turn, and what a node does with it is stream it to that person: a forged one
-// would put words in their own conversation. So each is sealed one way
-// ([OneWay]): the same frame, a key domain of its own, and an expiry inside the
-// signed body in place of the id and deadline a reply would be bound to. An
-// assistant frame is encrypted under the fleet keyring before it is sealed as
-// well, because it carries the person's conversation and a seal hides nothing.
+// would put words in their own conversation. A SEAT'S BROWSER SCREEN
+// (internal/browser/screen) is broadcast to every node following a watched
+// seat's browser, and what a node does with it is stream it to the people
+// watching: a forged one would show them a page the box never showed. So each
+// is sealed one way ([OneWay]): the same frame, a key domain of its own, and an
+// expiry inside the signed body in place of the id and deadline a reply would
+// be bound to. An assistant frame is encrypted under the fleet keyring before
+// it is sealed as well, because it carries the person's conversation and a
+// seal hides nothing. A browser screen is not, so the pages a watched browser
+// shows cross the fleet network in clear, as the state logs' records do.
+//
+// THE EXPIRY IS THE SENDING NODE'S INSTANT, JUDGED ON THE RECEIVING NODE'S
+// CLOCK, as a request's deadline is, so a one-way channel states its allowance
+// for two clocks as a request channel does ([ClockAllowance], which [NewOneWay]
+// takes as [New] does), and a receiver believes a frame until its expiry plus
+// that allowance. A receiver remembers no frame, so every copy of one is
+// believed as long as the original: what keeps a copy harmless inside the
+// allowance is what the channel's receiver makes of it, which is the channel's
+// to weigh before it states one. A channel built without one judges the expiry
+// on the receiving node's clock alone.
 //
 // # And a read whose answer is shown
 //
@@ -273,7 +296,7 @@ type Channel[Q Request, R Reply] struct {
 	apart time.Duration
 }
 
-// Option is a choice a channel is built with ([New]).
+// Option is a choice a channel is built with ([New], [NewOneWay]).
 type Option func(*options)
 
 // options is what the [Option]s a channel was built with chose.
@@ -282,15 +305,42 @@ type options struct {
 }
 
 // ClockAllowance is how far apart, at most, the clocks of the node that sends a
-// request and the node that takes it may stand: the taking node admits a request
-// until its deadline plus apart by its own clock, and remembers its id exactly as
-// long — or a replay arriving after it forgot the id, inside the allowance, would
-// be taken again. Each channel states its own, because a wider window keeps every
-// id longer, a write's in the node's file too, and lets a read be taken again at
-// a node that restarted inside it. A channel built without it judges the
-// sender's deadline on its own clock alone. [New] refuses a negative one.
+// request or a frame and the node that takes it may stand. A request's taking
+// node admits it until its deadline plus apart by its own clock, and remembers
+// its id exactly as long — or a replay arriving after it forgot the id, inside
+// the allowance, would be taken again. A one-way frame's receiver believes it
+// until its expiry plus apart, remembering nothing. Each channel states its
+// own, because a wider window keeps every id longer (a write's in the node's
+// file too) and is a longer one for a replay: of a frame, or of a read at a
+// node that restarted inside it, whose harm is the channel's to weigh. A
+// channel built without it judges the sender's instant on its own clock alone.
+// [New] and [NewOneWay] refuse a negative one.
 func ClockAllowance(apart time.Duration) Option {
 	return func(o *options) { o.apart = apart }
+}
+
+// choose is what opts choose for the channel name, refusing a negative clock
+// allowance, which would refuse a request before its deadline or a frame before
+// its expiry, and is a wiring fault in the channel that states it.
+func choose(name string, opts []Option) (options, error) {
+	var chosen options
+	for _, opt := range opts {
+		opt(&chosen)
+	}
+	if chosen.apart < 0 {
+		return chosen, fmt.Errorf("signedask: %s: a clock allowance of %v is negative — it is how "+
+			"far two nodes' clocks may stand apart, zero or more", name, chosen.apart)
+	}
+	return chosen, nil
+}
+
+// allowed is the clause a stale sentence names its channel's clock allowance
+// in, empty where the channel states none.
+func allowed(apart time.Duration) string {
+	if apart <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(", and the %v this channel allows two nodes' clocks to stand apart,", apart)
 }
 
 // New builds a node's half of the channel name from the fleet keyring — Tier A
@@ -306,17 +356,12 @@ func New[Q Request, R Reply](name string, ring recordseal.Keyring, opts ...Optio
 		return nil, errors.New("signedask: a channel needs a name — it is the key domain " +
 			"its envelopes are signed under")
 	}
-	var chosen options
-	for _, opt := range opts {
-		opt(&chosen)
-	}
-	if chosen.apart < 0 {
-		return nil, fmt.Errorf("signedask: %s: a clock allowance of %v is negative — it is how "+
-			"far two nodes' clocks may stand apart, zero or more", name, chosen.apart)
+	chosen, err := choose(name, opts)
+	if err != nil {
+		return nil, err
 	}
 	c := &Channel[Q, R]{name: name, requestDomain: name + ".request", replyDomain: name + ".reply",
 		apart: chosen.apart}
-	var err error
 	if c.requests, err = recordseal.NewSigner(c.requestDomain, ring); err != nil {
 		return nil, fmt.Errorf("signedask: %s: sign the requests this node sends: %w", name, err)
 	}
@@ -607,12 +652,8 @@ func (g *Guard) take(ctx context.Context, id string, deadline time.Time, apart t
 		return Stale, "the request names no deadline, so nothing bounds how long its id " +
 			"would have to be remembered"
 	case !now.Before(until):
-		allowed := ""
-		if apart > 0 {
-			allowed = fmt.Sprintf(", and the %v this channel allows two nodes' clocks to stand apart,", apart)
-		}
 		return Stale, fmt.Sprintf("the request's deadline %s%s had passed when it arrived — "+
-			"nobody is waiting for its answer", deadline.UTC().Format(time.RFC3339Nano), allowed)
+			"nobody is waiting for its answer", deadline.UTC().Format(time.RFC3339Nano), allowed(apart))
 	case writes && g.file == nil:
 		return Unrecorded, "this node keeps the ids it takes on this channel in memory only, " +
 			"and a write's id must outlive a restart; nothing ran"

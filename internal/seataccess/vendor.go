@@ -540,10 +540,20 @@ func WithReach(o Options, v Vendor, c *config.Company, roster *org.Organization)
 	}
 	r := doc.Reach(c, roster, o.Lane)
 	if !r.Open {
+		o.ScopeListed, o.ScopeDocument = o.Scope, true
 		o.Scope = slices.Clone(r.Scope)
 	}
 	o.ScopeOpen, o.ScopeLive = r.Open, true
 	return o
+}
+
+// Listing is what the vendor's session itself listed for the lane, whatever
+// the company document's list made of Scope: what a company reader reaches.
+func (o Options) Listing() []string {
+	if o.ScopeDocument {
+		return o.ScopeListed
+	}
+	return o.Scope
 }
 
 // BoxSet is what a vendor supplies to one seat's box.
@@ -632,6 +642,12 @@ type Options struct {
 	// scope is open or unread is still a scoped lane.
 	Scoped bool `json:"scoped,omitempty"`
 
+	// ScopeDocument is a Scope the company document's list replaced
+	// ([WithReach]), and ScopeListed then what the vendor's session listed
+	// itself; with ScopeDocument false, Scope is that listing ([Options.Listing]).
+	ScopeDocument bool     `json:"scope_document,omitempty"` //wiregate:absent-is-false Scope is the listing unless the document replaced it
+	ScopeListed   []string `json:"scope_listed,omitempty"`
+
 	// ScopeNames is each Scope entry's name where the vendor names one apart
 	// from its id, for the pickers; nil where the entry is its own name.
 	ScopeNames map[string]string `json:"scope_names,omitempty"`
@@ -652,8 +668,12 @@ type Options struct {
 	ScopeTyped string `json:"scope_typed,omitempty"`
 
 	// ScopeUnlisted is why the entries a seat may be given could not be
-	// listed, in a person's words; "" where they were.
-	ScopeUnlisted string `json:"scope_unlisted,omitempty"`
+	// listed, in a person's words; "" where they were. ScopeUnanswered marks
+	// a vendor that did not answer the listing just now, which says nothing
+	// of the company's reach (Crewlet asks again shortly), apart from one
+	// that refused it or a connection not set up yet.
+	ScopeUnlisted   string `json:"scope_unlisted,omitempty"`
+	ScopeUnanswered bool   `json:"scope_unanswered,omitempty"` //wiregate:absent-is-false the vendor answered, or nothing was asked
 
 	// ScopeLive is whether Scope and ScopeOpen were answered by the vendor's
 	// session just now; false where it could not be read, so an empty Scope

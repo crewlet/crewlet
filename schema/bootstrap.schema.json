@@ -224,16 +224,65 @@
             "null"
           ]
         },
+        "founder": {
+          "$ref": "#/$defs/FounderSeed"
+        },
         "limits": {
           "$ref": "#/$defs/SignInLimits"
         },
+        "oidc": {
+          "$ref": "#/$defs/APIOIDC"
+        },
         "tokens": {
-          "description": "The deployment's machine credentials. At least one is required once the API is served.",
+          "description": "The deployment's machine credentials. At least one is required once the API is served, unless founder seeds the first person.",
           "items": {
             "$ref": "#/$defs/APIToken"
           },
           "type": [
             "array",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "APIOIDC": {
+      "additionalProperties": false,
+      "properties": {
+        "client_id": {
+          "anyOf": [
+            {
+              "maxLength": 255
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "This company's client id at the issuer: a public client with no secret, whose one redirect URI is api.external_url followed by /auth/oidc/callback. At most 255 characters.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "issuer": {
+          "anyOf": [
+            {
+              "maxLength": 2048
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The OpenID Connect issuer people sign in through, exactly as its ID tokens name it, e.g. https://id.example.com. An https URL in printable ASCII with no query or fragment (an internationalized host in its ASCII form). Needs an https api.external_url.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
             "null"
           ]
         }
@@ -297,6 +346,9 @@
     },
     "APIToken": {
       "additionalProperties": false,
+      "if": {
+        "type": "object"
+      },
       "properties": {
         "grants": {
           "description": "What this credential may do: admin, worklet, doclet, artifacts, chatlet, gitlet, atlas. Required and non-empty.",
@@ -335,7 +387,7 @@
           ]
         },
         "token": {
-          "description": "Token value or ${VAR} reference.",
+          "description": "Token value or ${VAR} reference. Exactly one of token and token_sha256.",
           "type": [
             "string",
             "number",
@@ -343,12 +395,55 @@
             "null"
           ],
           "x-crewlet-secret": true
+        },
+        "token_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Lowercase hex SHA-256 of the token, in place of token: the node verifies a presented bearer against it and never holds the token. Exactly one of token and token_sha256.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
-        "id",
-        "token"
+        "id"
       ],
+      "then": {
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "token_sha256"
+              ]
+            },
+            "required": [
+              "token"
+            ]
+          },
+          {
+            "not": {
+              "required": [
+                "token"
+              ]
+            },
+            "required": [
+              "token_sha256"
+            ]
+          }
+        ]
+      },
       "type": [
         "object",
         "null"
@@ -616,6 +711,70 @@
         "null"
       ]
     },
+    "FounderSeed": {
+      "additionalProperties": false,
+      "properties": {
+        "email": {
+          "anyOf": [
+            {
+              "maxLength": 320
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The first person's email address. Their invitation is issued while nobody is enrolled in the company, and never once somebody is.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "invitation_id": {
+          "description": "The invitation's id, a UUIDv7: the <id> of the link <api.external_url>/dashboard#/invite/<id>.<secret>.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "invitation_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Lowercase hex SHA-256 of the invitation link's secret, which whatever runs the engine mints (32 bytes from a cryptographic random source, base64url without padding, 43 characters) and delivers. The secret is never written here.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "seat": {
+          "description": "Handle of the human seat in the company document the first person holds.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Gitlet": {
       "additionalProperties": false,
       "properties": {
@@ -676,7 +835,7 @@
               "type": "string"
             }
           ],
-          "description": "Checks this node runs at once, each a container on this machine running a repository's build or tests; unset is a quarter of the node's cores (GOMAXPROCS), at least one; 0 is none, leaving the company's checks to its other Gitlet nodes."
+          "description": "Checks this node runs at once, each a container on this machine running a repository's build or tests, or a pod it makes in the kubernetes cell; unset is a quarter of the node's cores (GOMAXPROCS), at least one; 0 is none, leaving the company's checks to its other Gitlet nodes."
         },
         "max_processes": {
           "anyOf": [
@@ -1088,6 +1247,140 @@
         "null"
       ]
     },
+    "Operate": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_sources": {
+          "description": "CIDR blocks the operate routes answer, judged on the client address (through api.trusted_proxies). Every other caller is answered as if they were not served. Required with credential_sha256.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "backup_dir": {
+          "anyOf": [
+            {
+              "maxLength": 4096
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Absolute directory on this node an operate backup is written under, one new directory per backup. Required with credential_sha256.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "backup_limit": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "description": "Most operate backups backup_dir holds at once; past it a backup is refused until one is moved away or removed. 0 = 3. At most 100."
+        },
+        "credential_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Lowercase hex SHA-256 of the operate credential, the one bearer the /operate/ routes accept and no other route does. Empty serves no operate route. The credential itself is never written here.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "PlatformMail": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "description": "The key every request is signed with (HMAC-SHA256): 32 to 64 bytes, standard base64, or a ${VAR} reference to it. Required with url.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "x-crewlet-secret": true
+        },
+        "key_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9]{16,64}$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The id the hook knows key by: 16 to 64 lowercase letters and digits. Required with url.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "url": {
+          "anyOf": [
+            {
+              "maxLength": 2048
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The mail hook's mail route, an http or https URL (http://mail-hook.example.internal/v1/mail). Each request carries a link that signs a person in, so plain http belongs only on a network nobody else can read. Unset turns platform mail off.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Retention": {
       "additionalProperties": false,
       "properties": {
@@ -1163,7 +1456,7 @@
           ]
         },
         "keys": {
-          "description": "The keyring; several entries support online rotation. Required on every node; an embedded fleet's broker credentials are derived from it beside everything else it signs.",
+          "description": "The keyring; several entries support online rotation. Required on every node, here or wrapped in Vault (vault); an embedded fleet's broker credentials are derived from it beside everything else it signs.",
           "items": {
             "$ref": "#/$defs/SecretKey"
           },
@@ -1171,8 +1464,153 @@
             "array",
             "null"
           ]
+        },
+        "vault": {
+          "$ref": "#/$defs/SecretsVault",
+          "description": "Keeps the keyring as Vault transit ciphertext instead of keys: unwrapped into memory at start, so no file on the host holds key material. Set this or keys, not both."
         }
       },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "SecretsVault": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "anyOf": [
+            {
+              "maxLength": 2048
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Vault's address, such as https://vault.example.com:8200. https, or plain http only to a loopback address or localhost: the answers carry the keys.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "auth_mount": {
+          "anyOf": [
+            {
+              "maxLength": 255,
+              "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The JWT or Kubernetes auth mount the engine logs in at, without auth/ (kubernetes logs in at auth/kubernetes/login).",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "ca_file": {
+          "description": "A PEM bundle Vault's certificate is verified against. Empty trusts the system's roots.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "role": {
+          "anyOf": [
+            {
+              "maxLength": 255
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The auth role the engine logs in as. Its policy needs update on <transit_mount>/decrypt/<transit_key> and nothing else.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "token_file": {
+          "description": "A file holding the service account token the engine logs in with, such as a projected token with audience vault. Read once, at start.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "transit_key": {
+          "anyOf": [
+            {
+              "maxLength": 255,
+              "pattern": "^[A-Za-z0-9._-]+$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The transit key every keyring entry is wrapped under.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "transit_mount": {
+          "anyOf": [
+            {
+              "maxLength": 255,
+              "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The transit secrets engine's mount path. Empty is transit.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "wrapped_dir": {
+          "description": "A directory holding one file per keyring entry, named by its key id and holding its transit ciphertext (vault:v1:...), as a mounted Kubernetes Secret lays it out.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "address",
+        "auth_mount",
+        "role",
+        "token_file",
+        "transit_key",
+        "wrapped_dir"
+      ],
       "type": [
         "object",
         "null"
@@ -1181,6 +1619,24 @@
     "SignInLimits": {
       "additionalProperties": false,
       "properties": {
+        "issuer_second_factor": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "admins",
+                "everyone",
+                "",
+                null
+              ]
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}",
+              "type": "string"
+            }
+          ],
+          "description": "The least the company's sign_in.issuer_second_factor may ask: none (the default), admins or everyone."
+        },
         "max_idle_timeout": {
           "description": "Longest idle limit the company may set (default 720h, 15m..720h).",
           "type": [
@@ -1951,7 +2407,7 @@
       ]
     }
   },
-  "$id": "https://docs.crewlet.ai/engine/latest/schema/bootstrap.schema.json",
+  "$id": "https://docs.crewlet.com/engine/latest/schema/bootstrap.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "allOf": [
@@ -2188,8 +2644,8 @@
       }
     },
     {
-      "$comment": "every node needs secrets.keys: every state-log record is signed under it.",
-      "allOf": [
+      "$comment": "every node needs secrets.keys, or secrets.vault holding them wrapped: every state-log record is signed under it.",
+      "anyOf": [
         {
           "properties": {
             "secrets": {
@@ -2200,6 +2656,25 @@
               },
               "required": [
                 "keys"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "secrets"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "secrets": {
+              "properties": {
+                "vault": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "vault"
               ],
               "type": "object"
             }
@@ -2233,6 +2708,12 @@
     },
     "node": {
       "$ref": "#/$defs/Node"
+    },
+    "operate": {
+      "$ref": "#/$defs/Operate"
+    },
+    "platform_mail": {
+      "$ref": "#/$defs/PlatformMail"
     },
     "retention": {
       "$ref": "#/$defs/Retention"

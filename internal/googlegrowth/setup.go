@@ -4,6 +4,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -46,8 +47,8 @@ func ReaderEmail(c *config.Company) string {
 
 // The Google pages a person makes and sets up the company's OAuth client on.
 const (
-	credentialsURL = "https://console.cloud.google.com/apis/credentials"
-	audienceURL    = "https://console.cloud.google.com/auth/audience"
+	credentialsURL = outside.GoogleCloudCredentialURL
+	audienceURL    = outside.GoogleCloudAudienceURL
 	audienceDocURL = "https://support.google.com/cloud/answer/15549945"
 )
 
@@ -60,11 +61,13 @@ func CloudSteps(name, apis string) []setup.Step {
 	w, ui := vendortext.W, vendortext.UI
 	return []setup.Step{
 		{
+			ID:    "connect-google-cloud-first",
 			Title: "Connect Google Cloud first", Where: setup.Here, Needs: integration.KindGoogleCloud,
 			Text: vendortext.Plain("Connect Google Cloud first; no project needs preparing for " + name + "."),
 		},
 		{
-			Title: "Turn " + name + " on", Where: setup.Here,
+			ID:    "turn-on",
+			Title: "Turn " + name + " on", Where: setup.Here, Asks: []string{"enabled"},
 			Text: vendortext.Of(w("Press "), ui("Connect"), w(" here. Crewlet turns on "+apis+" in the "+
 				"identity project and makes the company reader.")),
 		},
@@ -76,6 +79,7 @@ func CloudSteps(name, apis string) []setup.Step {
 func AgentsOn(name, scope string) setup.Step {
 	w, ui := vendortext.W, vendortext.UI
 	return setup.Step{
+		ID:    "turn-agents-on",
 		Title: "Turn agents on", Where: setup.Here,
 		Text: vendortext.Of(w("On the "), ui("Agents"), w(" tab, turn "), ui("On"), w(" each agent that should "+
 			"use "+name+", choose its "), ui("Access"), w(" level and "), ui(scope), w(", then press "),
@@ -97,7 +101,7 @@ func LateAccount(said string) setup.Trouble {
 // ClientStep is the step turning on api where a consent product's sign-in
 // client lives; the client itself is made once, on the Google page.
 func ClientStep(api string) setup.Step {
-	return setup.Step{Text: vendortext.Of(vendortext.W("Turn on the "+api+" in the Google Cloud project of your "+
+	return setup.Step{ID: "turn-on-the-api", Text: vendortext.Of(vendortext.W("Turn on the "+api+" in the Google Cloud project of your "+
 		"Google sign-in client, which is set once on the Google page's Settings tab ("),
 		vendortext.UI("Google Cloud", "Credentials").At(credentialsURL), vendortext.W(" shows its project)."))}
 }
@@ -171,5 +175,11 @@ func SignInClient(gc *config.GoogleCloud, resolve func(string) (string, bool)) [
 			vendortext.UI("Google Cloud", "Credentials").At(credentialsURL), vendortext.W(".")),
 		CheckNote: "The client is proven by the Google sign-in, once saved."}
 	secret.Present, secret.Resolved, secret.Stored = setup.Held(held.ClientSecret, resolve)
-	return []setup.Requirement{redirect, id, secret}
+	project := setup.Requirement{Field: "sign_in_client_project", Label: "Project ID", Kind: setup.KindID,
+		ConfigPath: base + ".project", Group: setup.GroupSignIn, Shape: setup.ShapeGoogleProject,
+		Hint: vendortext.Plain("The ID of the project the client was made in."),
+		More: vendortext.Plain("Optional. With it, Ask Crewlet links that project's Credentials, Audience and " +
+			"API pages.")}
+	project.Present, project.Resolved, project.Stored = setup.Held(held.Project, resolve)
+	return []setup.Requirement{redirect, id, project, secret}
 }

@@ -88,7 +88,7 @@ func (s *Service) transfer(ctx context.Context, c artifactsdomain.Call, upload, 
 	// file's own pace for a transfer begun at its end.
 	putCtx, cancel := context.WithDeadline(ctx, expires.Add(objstore.PaceFor(claimed.Size)))
 	defer cancel()
-	stored, err := s.objects.PutMinted(putCtx, claimed.Key, body, claimed.Size,
+	stored, err := s.held.PutMinted(putCtx, claimed.Key, body, claimed.Size,
 		objstore.PutMeta{ContentType: claimed.ContentType})
 	next := fileStored
 	var full *objstore.Full

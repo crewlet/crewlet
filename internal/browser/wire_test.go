@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -339,7 +340,7 @@ func TestAStateIsRefusedWholeNeverTrimmed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	withKey := strings.Replace(string(body), "{", `{"dialogs":[{"id":"d1"}],`, 1)
+	withKey := strings.Replace(string(body), "{", `{"later":{"of":"a later build"},`, 1)
 	if got, err := browser.ParseState([]byte(withKey)); err != nil || !equalStates(got, state(tab("t1", true))) {
 		t.Errorf("a state with a key this build does not declare was read as %+v (%v)", got, err)
 	}
@@ -348,20 +349,170 @@ func TestAStateIsRefusedWholeNeverTrimmed(t *testing.T) {
 	refusedAs(t, "a state past 64 KiB", err, browser.WhyState)
 }
 
-// equalStates reports whether a and b say the same, no tab and none listed
-// alike.
+// equalStates reports whether a and b say the same, no tab or dialog and none
+// listed alike.
 func equalStates(a, b browser.State) bool {
-	return a.V == b.V && a.Boot == b.Boot && a.Rev == b.Rev && a.Running == b.Running && slices.Equal(a.Tabs, b.Tabs)
+	return a.V == b.V && a.Boot == b.Boot && a.Rev == b.Rev && a.Running == b.Running &&
+		slices.Equal(a.Tabs, b.Tabs) && slices.Equal(a.Dialogs, b.Dialogs) &&
+		(a.FileChooser == nil) == (b.FileChooser == nil) && (a.FileChooser == nil || *a.FileChooser == *b.FileChooser) &&
+		(a.Hold == nil) == (b.Hold == nil) && (a.Hold == nil || *a.Hold == *b.Hold)
+}
+
+// A STATE'S DIALOGS AND FILE CHOOSER ARE HELD TO THEIR BOUNDS: what a page
+// asks a person is taken as sent within them, a dialog of each type, four at
+// once, a message of 1,000 characters whatever its bytes, its other controls
+// aside, a default of 200, and a file chooser on a tab the state lists; and
+// the whole state is refused for a fifth dialog, an id named twice or of
+// another form, a tab the state does not list, a type no page opens, a message
+// of 1,001 characters or of 1,000 and a line feed, a default of 201, or a file
+// chooser on a tab the state does not list. Nothing names none alike, null or
+// left out.
+//
+// Mutations, each red: drop the tab check; count the message's bytes.
+func TestAStatesDialogsAndFileChooserAreHeldToTheirBounds(t *testing.T) {
+	t.Parallel()
+	dialog := func(id, tab string, kind browser.DialogType) browser.Dialog {
+		return browser.Dialog{ID: id, Tab: tab, Type: kind, Message: "Leave this page?"}
+	}
+	asking := func(dialogs []browser.Dialog, chooser *browser.FileChooser) browser.State {
+		s := state(tab("t1", true), tab("t2", false), tab("t3", false), tab("t4", false), tab("t5", false))
+		s.Dialogs, s.FileChooser = dialogs, chooser
+		return s
+	}
+	with := func(d browser.Dialog, change func(*browser.Dialog)) []browser.Dialog {
+		change(&d)
+		return []browser.Dialog{d}
+	}
+	four := []browser.Dialog{dialog("d1", "t1", browser.DialogAlert), dialog("d2", "t2", browser.DialogConfirm),
+		dialog("d3", "t3", browser.DialogPrompt), dialog("d4", "t4", browser.DialogBeforeUnload)}
+	alert := dialog("d1", "t1", browser.DialogAlert)
+	for _, tc := range []struct {
+		name string
+		s    browser.State
+		want browser.Why
+	}{
+		{"no dialog and no file chooser", asking(nil, nil), ""},
+		{"a dialog of each type", asking(four, nil), ""},
+		{"a message of 1,000 characters of two bytes each", asking(with(alert, func(d *browser.Dialog) {
+			d.Message, d.Cut = strings.Repeat("é", browser.MaxDialogMessageChars), true
+		}), nil), ""},
+		{"a message of 1,000 characters on lines, holding other controls", asking(with(alert, func(d *browser.Dialog) {
+			d.Message = strings.Repeat("a\n", browser.MaxDialogMessageChars/2) + "\u0007\u009b\r\u007f"
+		}), nil), ""},
+		{"a prompt's default of 200 characters", asking(with(alert, func(d *browser.Dialog) {
+			d.Type, d.Default = browser.DialogPrompt, strings.Repeat("é", browser.MaxTitleChars)
+		}), nil), ""},
+		{"a file chooser on a tab the state lists", asking(nil, &browser.FileChooser{Tab: "t5", Multiple: true}), ""},
+		{"a fifth dialog", asking(append(slices.Clone(four), dialog("d5", "t5", browser.DialogAlert)), nil),
+			browser.WhyState},
+		{"a dialog id named twice", asking([]browser.Dialog{alert, dialog("d1", "t2", browser.DialogAlert)}, nil),
+			browser.WhyState},
+		{"a dialog id of another form", asking(with(alert, func(d *browser.Dialog) { d.ID = "t1" }), nil),
+			browser.WhyState},
+		{"a dialog id of ten digits", asking(with(alert, func(d *browser.Dialog) { d.ID = "d1234567890" }), nil),
+			browser.WhyState},
+		{"a dialog on a tab the state does not list", asking(with(alert, func(d *browser.Dialog) { d.Tab = "t6" }),
+			nil), browser.WhyState},
+		{"a type no page opens", asking(with(alert, func(d *browser.Dialog) { d.Type = "print" }), nil),
+			browser.WhyState},
+		{"no type", asking(with(alert, func(d *browser.Dialog) { d.Type = "" }), nil), browser.WhyState},
+		{"a message of 1,001 characters", asking(with(alert, func(d *browser.Dialog) {
+			d.Message = strings.Repeat("a", browser.MaxDialogMessageChars+1)
+		}), nil), browser.WhyState},
+		{"a message of 1,000 characters and a line feed", asking(with(alert, func(d *browser.Dialog) {
+			d.Message = strings.Repeat("a", browser.MaxDialogMessageChars) + "\n"
+		}), nil), browser.WhyState},
+		{"a default of 201 characters", asking(with(alert, func(d *browser.Dialog) {
+			d.Type, d.Default = browser.DialogPrompt, strings.Repeat("a", browser.MaxTitleChars+1)
+		}), nil), browser.WhyState},
+		{"a file chooser on a tab the state does not list", asking(nil, &browser.FileChooser{Tab: "t6"}),
+			browser.WhyState},
+	} {
+		got, err := parsed(t, tc.s)
+		refusedAs(t, tc.name, err, tc.want)
+		if err == nil && !equalStates(got, tc.s) {
+			t.Errorf("%s was read as %+v, want it as sent", tc.name, got)
+		}
+	}
+	body, err := json.Marshal(asking(nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsaid := strings.Replace(strings.Replace(string(body), `"dialogs":null,`, "", 1), `"file_chooser":null,`, "", 1)
+	got, err := browser.ParseState([]byte(unsaid))
+	if err != nil || got.Dialogs != nil || got.FileChooser != nil || len(unsaid) == len(body) {
+		t.Errorf("a state saying nothing of dialogs or a file chooser was read as %+v %+v (%v), want neither",
+			got.Dialogs, got.FileChooser, err)
+	}
+	for _, kind := range browser.DialogTypes() {
+		if !kind.Valid() {
+			t.Errorf("the dialog type %q is listed and not valid", kind)
+		}
+	}
+}
+
+// A STATE'S HOLD IS READ INTO CLOSED VALUES: the box's word on the hold it
+// keeps is taken whole, arming or held, for a job its lower-case UUID names
+// at an epoch of at least 1, and none is none whether it says null or nothing;
+// a phase this build does not know, an epoch of 0 or below, and a job that is
+// no lower-case UUID each refuse the whole state, since the seat's holder
+// counts idle from it.
+//
+// Mutations, each red: take an unknown phase; take epoch 0; take any job.
+func TestAStatesHoldIsReadIntoClosedValues(t *testing.T) {
+	t.Parallel()
+	const job = "0b7c9c2e-4a51-4a8e-9a43-3c1d2f5e6a7b"
+	held := func(h browser.StateHold) browser.State { s := state(tab("t1", true)); s.Hold = &h; return s }
+	for _, tc := range []struct {
+		name string
+		s    browser.State
+		want browser.Why
+	}{
+		{"no hold", state(tab("t1", true)), ""},
+		{"a hold arming", held(browser.StateHold{Job: job, Epoch: 1, Phase: browser.HoldArming}), ""},
+		{"a hold held", held(browser.StateHold{Job: job, Epoch: 1 << 62, Phase: browser.HoldHeld}), ""},
+		{"an unknown phase", held(browser.StateHold{Job: job, Epoch: 1, Phase: "paused"}), browser.WhyState},
+		{"no phase", held(browser.StateHold{Job: job, Epoch: 1}), browser.WhyState},
+		{"epoch 0", held(browser.StateHold{Job: job, Epoch: 0, Phase: browser.HoldHeld}), browser.WhyState},
+		{"a negative epoch", held(browser.StateHold{Job: job, Epoch: -1, Phase: browser.HoldHeld}), browser.WhyState},
+		{"no job", held(browser.StateHold{Epoch: 1, Phase: browser.HoldHeld}), browser.WhyState},
+		{"a job in capitals", held(browser.StateHold{Job: strings.ToUpper(job), Epoch: 1, Phase: browser.HoldHeld}),
+			browser.WhyState},
+		{"a job with no hyphens", held(browser.StateHold{Job: strings.ReplaceAll(job, "-", "") + "0000",
+			Epoch: 1, Phase: browser.HoldHeld}), browser.WhyState},
+		{"a job a digit short", held(browser.StateHold{Job: job[1:], Epoch: 1, Phase: browser.HoldHeld}),
+			browser.WhyState},
+	} {
+		got, err := parsed(t, tc.s)
+		refusedAs(t, tc.name, err, tc.want)
+		if err == nil && !equalStates(got, tc.s) {
+			t.Errorf("%s was read as %+v, want it as sent", tc.name, got)
+		}
+	}
+	body, err := json.Marshal(state(tab("t1", true)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsaid := strings.Replace(string(body), `,"hold":null`, "", 1)
+	if got, err := browser.ParseState([]byte(unsaid)); err != nil || got.Hold != nil || unsaid == string(body) {
+		t.Errorf("a state saying nothing of a hold was read as %+v (%v), want no hold", got.Hold, err)
+	}
+	for _, p := range browser.HoldPhases() {
+		if !p.Valid() {
+			t.Errorf("the phase %q is listed and not valid", p)
+		}
+	}
 }
 
 // AN ADDRESS CARRYING A USER IS REFUSED: a tab whose address names a user,
 // with a password or without, refuses its state, since every watcher would
 // read it, whether or not the rest of the address parses (Chromium keeps an
-// escape net/url refuses, %zz, as it is); an address without one, an opaque
-// one, and one with an @ outside its authority are taken.
+// escape net/url refuses, %zz, as it is) and whatever scheme wraps it
+// (view-source:, blob:); an address without one, an opaque one, and one with
+// an @ outside its authority are taken.
 //
 // Mutations, each red: drop the user check; read the address through
-// net/url.
+// net/url; read only the scheme in front.
 func TestAnAddressCarryingAUserIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -376,7 +527,14 @@ func TestAnAddressCarryingAUserIsRefused(t *testing.T) {
 		{"https://user:secret@example.com/a%2", browser.WhyState},
 		{"https://user:secret@exa%41mple.com/", browser.WhyState},
 		{"https://user:secret@example.com", browser.WhyState},
+		{"view-source:https://u:p@example.com/", browser.WhyState},
+		{"VIEW-SOURCE:HTTPS://U@EXAMPLE.COM/", browser.WhyState},
+		{"view-source:view-source:https://u:p@example.com/", browser.WhyState},
+		{"blob:https://u:p@example.com/1b4c", browser.WhyState},
 		{"https://example.com/", ""},
+		{"view-source:https://example.com/a@b", ""},
+		{"blob:https://example.com/1b4c", ""},
+		{"view-source:mailto:a@example.com", ""},
 		{"https://example.com/%zz", ""},
 		{"https://example.com/?to=a@example.com", ""},
 		{"https://example.com/a@b#c@d", ""},
@@ -428,6 +586,146 @@ func TestACheckinNamesItsJobAndWhetherItsSupervisorAnswers(t *testing.T) {
 	}
 }
 
+// A CHECK-IN NAMES WHAT ITS BOX PLAYS: plays is read as this build knows it,
+// a part a later build plays dropped and the rest kept, each once, and a
+// check-in naming none, the relay's own among them, reads as nothing played,
+// never refused: a check-in is a report.
+//
+// Mutations, each red: refuse a check-in naming an unknown play; keep an
+// unknown play.
+func TestACheckinNamesWhatItsBoxPlays(t *testing.T) {
+	t.Parallel()
+	const job = "0b7c9c2e-4a51-4a8e-9a43-3c1d2f5e6a7b"
+	for _, tc := range []struct {
+		plays string
+		want  []browser.Play
+	}{
+		{`,"plays":["hold"]`, []browser.Play{browser.PlayHold}},
+		{`,"plays":["batch","hold","hold"]`, []browser.Play{browser.PlayHold}},
+		{`,"plays":["batch"]`, nil},
+		{`,"plays":[]`, nil},
+		{``, nil},
+	} {
+		body := `{"v":1,"job":"` + job + `","connected":true,"since_ms":12,"supervisor":"answering"` + tc.plays + `}`
+		got, err := browser.ParseCheckin([]byte(body), job)
+		if err != nil || !slices.Equal(got.Plays, tc.want) {
+			t.Errorf("a check-in naming %q was read as playing %q (%v), want %q", tc.plays, got.Plays, err, tc.want)
+		}
+	}
+}
+
+// reportOf is a hold's report of epoch 3 within every bound, as JSON with
+// edit made to it.
+func reportOf(t *testing.T, edit func(r map[string]any)) []byte {
+	t.Helper()
+	tab := func(id string) map[string]any {
+		return map[string]any{"id": id, "title": "Bücher", "origin": "https://bücher.example"}
+	}
+	r := map[string]any{"v": 1, "t": "hold_report", "epoch": 3, "id": "0123456789abcdef",
+		"origins": []string{"https://example.com"}, "tabs_opened": []any{tab("t4")}, "tabs_closed": []any{tab("t2")},
+		"more": 0, "model_refused": 2, "cut": true, "hubs": 1}
+	edit(r)
+	body, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// A HOLD REPORT IS READ WHOLE OR REFUSED NAMING WHY: one at every bound is
+// read field for field, a key it does not declare ignored, as is one naming
+// the longest origin a page commits to by name; one past any bound (its bytes,
+// the origins, an origin's bytes in its list or a tab's, the tabs each way, a
+// tab's id or title) is refused whole, why report, as is one of another t, a
+// later version, an epoch below 1, an id that is not 16 lower-case hex digits,
+// a tab's id of another form, an origin carrying a user, or any count below
+// zero.
+//
+// Mutations, each red: trim the origins rather than refuse them; take an
+// outcome of another t; bound the tabs opened alone; let more or hubs fall
+// below zero; hold a tab's origin to no bytes.
+func TestAHoldReportIsReadWholeOrRefusedNamingWhy(t *testing.T) {
+	t.Parallel()
+	tabs := func(n int) []any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = map[string]any{"id": fmt.Sprintf("t%d", i+1), "title": strings.Repeat("é", browser.MaxTitleChars),
+				"origin": "https://" + strings.Repeat("a", browser.MaxOriginBytes-len("https://"))}
+		}
+		return out
+	}
+	origins := func(n, bytes int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = "https://" + strings.Repeat("o", bytes-len("https://"))
+		}
+		return out
+	}
+	// longest is an https origin naming a host at DNS's 253 bytes, its labels
+	// at their 63, with the root's dot and a five-digit port.
+	label := strings.Repeat("a", 63)
+	longest := "https://" + strings.Join([]string{label, label, label, strings.Repeat("b", 61)}, ".") + ".:65535"
+	set := func(key string, v any) func(map[string]any) { return func(r map[string]any) { r[key] = v } }
+	tab := func(key string, v any) func(map[string]any) {
+		return func(r map[string]any) {
+			m := map[string]any{"id": "t9", "title": "x", "origin": "https://example.com"}
+			m[key] = v
+			r["tabs_closed"] = []any{m}
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(map[string]any)
+		want browser.Why
+	}{
+		{"one within its bounds", func(map[string]any) {}, ""},
+		{"one at every bound", func(r map[string]any) {
+			r["origins"] = origins(browser.MaxReportOrigins, browser.MaxOriginBytes)
+			r["tabs_opened"], r["tabs_closed"] = tabs(browser.MaxReportTabs), tabs(browser.MaxReportTabs)
+		}, ""},
+		{"one with a key it does not declare", set("applied", 4), ""},
+		{"one naming the longest origin a page commits to by name", set("origins", []string{longest}), ""},
+		{"one past its bytes", set("pad", strings.Repeat("x", browser.MaxOutcomeBytes)), browser.WhyReport},
+		{"one naming an origin too many", set("origins", origins(browser.MaxReportOrigins+1, 20)), browser.WhyReport},
+		{"one of an origin past its bytes", set("origins", origins(1, browser.MaxOriginBytes+1)), browser.WhyReport},
+		{"one of an origin carrying a user", set("origins", []string{"https://jane:pw@example.com"}),
+			browser.WhyReport},
+		{"one naming a tab opened too many", set("tabs_opened", tabs(browser.MaxReportTabs+1)), browser.WhyReport},
+		{"one naming a tab closed too many", set("tabs_closed", tabs(browser.MaxReportTabs+1)), browser.WhyReport},
+		{"one of a title past its bound", tab("title", strings.Repeat("é", browser.MaxTitleChars+1)),
+			browser.WhyReport},
+		{"one of a tab's origin past its bytes", tab("origin", origins(1, browser.MaxOriginBytes+1)[0]),
+			browser.WhyReport},
+		{"one of a tab's origin carrying a user", tab("origin", "https://jane@example.com"), browser.WhyReport},
+		{"one of a tab's id of another form", tab("id", "d1"), browser.WhyReport},
+		{"one of a tab's id past nine digits", tab("id", "t1234567890"), browser.WhyReport},
+		{"another t's", set("t", "outcome"), browser.WhyReport},
+		{"a later version", set("v", 2), browser.WhyReport},
+		{"epoch 0's", set("epoch", 0), browser.WhyReport},
+		{"one naming no id", set("id", ""), browser.WhyReport},
+		{"one of an id of another form", set("id", "0123456789ABCDEF"), browser.WhyReport},
+		{"one counting refused calls below zero", set("model_refused", -1), browser.WhyReport},
+		{"one counting more tabs below zero", set("more", -1), browser.WhyReport},
+		{"one counting hubs below zero", set("hubs", -1), browser.WhyReport},
+		{"one of no JSON object of its fields", set("origins", "https://example.com"), browser.WhyReport},
+	} {
+		body := reportOf(t, tc.edit)
+		got, err := browser.ParseHoldReport(body)
+		refusedAs(t, tc.name, err, tc.want)
+		if tc.want != "" || err != nil {
+			continue
+		}
+		var want browser.HoldReport
+		if err := json.Unmarshal(body, &want); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) || got.T != browser.OutcomeHoldReport || got.Epoch != 3 ||
+			got.ID != "0123456789abcdef" {
+			t.Errorf("%s was read as %+v, want %+v", tc.name, got, want)
+		}
+	}
+}
+
 // A POLL QUERY CARRIES ONLY WHAT THIS BUILD DECLARES: hub, empty or 32
 // lower-case hex digits, and level, a whole number, each once, are taken; a
 // parameter this build does not declare, either named twice or missing, a
@@ -445,7 +743,7 @@ func TestAPollQueryCarriesOnlyWhatThisBuildDeclares(t *testing.T) {
 	}{
 		{"hub=&level=0", "", browser.PollQuery{}},
 		{"hub=" + hub + "&level=7", "", browser.PollQuery{Hub: hub, Level: 7}},
-		{"hub=&level=0&after=3", browser.WhyQuery, browser.PollQuery{}},
+		{"hub=&level=0&cursor=3", browser.WhyQuery, browser.PollQuery{}},
 		{"hub=&hub=" + hub + "&level=0", browser.WhyQuery, browser.PollQuery{}},
 		{"hub=&level=0&level=1", browser.WhyQuery, browser.PollQuery{}},
 		{"level=0", browser.WhyQuery, browser.PollQuery{}},
@@ -469,20 +767,120 @@ func TestAPollQueryCarriesOnlyWhatThisBuildDeclares(t *testing.T) {
 	}
 }
 
-// THE WIRE'S ANSWERS SAY EVERY FIELD: a poll's answer names its version, hub,
-// level and watch, and the watch whether it is on and its rate, false and 0
-// included, since a relay reads a missing field as nothing said; and a relay's
-// wiring is the v, url and job it is started on.
+// A POLL IS READ WITH OR WITHOUT ITS AFTER: after, named once as a whole
+// number, is the cursor whose commands it passes, 0 and the largest a cursor
+// takes among them, and the poll is read as naming one; a poll naming none, as
+// a relay's first poll to a hub names none and a relay that reads no commands
+// names none ever, is read as after 0, the hub's word for nothing passed, and
+// as naming none; one named twice, signed, of a fraction or past what a cursor
+// holds is refused.
 //
-// Mutation: omit a watch that is off.
+// Mutations, each red: require after; read a signed after; read after=0 as
+// naming none.
+func TestAPollIsReadWithOrWithoutItsAfter(t *testing.T) {
+	t.Parallel()
+	const hub = "0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct {
+		query string
+		want  browser.Why
+		read  browser.PollQuery
+	}{
+		{"hub=" + hub + "&level=4", "", browser.PollQuery{Hub: hub, Level: 4}},
+		{"hub=" + hub + "&level=4&after=0", "", browser.PollQuery{Hub: hub, Level: 4, NamesAfter: true}},
+		{"hub=" + hub + "&level=4&after=18", "", browser.PollQuery{Hub: hub, Level: 4, After: 18, NamesAfter: true}},
+		{"hub=&level=0&after=9223372036854775807", "", browser.PollQuery{After: 9223372036854775807,
+			NamesAfter: true}},
+		{"hub=&level=0&after=3&after=4", browser.WhyQuery, browser.PollQuery{}},
+		{"hub=&level=0&after=-1", browser.WhyQuery, browser.PollQuery{}},
+		{"hub=&level=0&after=%2B1", browser.WhyQuery, browser.PollQuery{}},
+		{"hub=&level=0&after=1.5", browser.WhyQuery, browser.PollQuery{}},
+		{"hub=&level=0&after=", browser.WhyQuery, browser.PollQuery{}},
+		{"hub=&level=0&after=9223372036854775808", browser.WhyQuery, browser.PollQuery{}},
+	} {
+		q, err := url.ParseQuery(tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := browser.ParsePollQuery(q)
+		refusedAs(t, "?"+tc.query, err, tc.want)
+		if err == nil && got != tc.read {
+			t.Errorf("?%s was read as %+v, want %+v", tc.query, got, tc.read)
+		}
+	}
+}
+
+// THE CLOSING WORDS ARE THE SNAPSHOT AND NOT-RUN SENTENCES: what closes the
+// words a model is told of the ends is the two sentences, the fresh snapshot's
+// and the call not run, in that order and spelled once each, every one a whole
+// sentence true of any end whoever held the browser.
+//
+// Mutations, each red: spell the closing words apart from the two sentences;
+// leave a name to fill in the snapshot's sentence.
+func TestTheClosingWordsAreTheSnapshotAndNotRunSentences(t *testing.T) {
+	t.Parallel()
+	if want := browser.SnapshotWords + " " + browser.NotRunWords; browser.ClosingWords != want {
+		t.Errorf("the closing words are %q, want the snapshot's sentence and the call not run's, %q",
+			browser.ClosingWords, want)
+	}
+	for name, sentence := range map[string]string{"snapshot": browser.SnapshotWords,
+		"not run": browser.NotRunWords} {
+		if strings.Count(sentence, ".") != 1 || !strings.HasSuffix(sentence, ".") ||
+			strings.ContainsAny(sentence, "\n%{}") {
+			t.Errorf("the %s words %q are not one whole sentence of the engine's", name, sentence)
+		}
+	}
+	if !strings.Contains(browser.SnapshotWords, "snapshot") || !strings.Contains(browser.SnapshotWords, "they") ||
+		!strings.Contains(browser.NotRunWords, "not run") {
+		t.Errorf("the closing words %q do not tell the model to read the page afresh and that its call was not run",
+			browser.ClosingWords)
+	}
+}
+
+// ENDED IS THE ONE KIND OF COMMAND THIS BUILD QUEUES: CommandKinds names ended
+// alone, and only it is valid, so a kind a later build adds, told among them,
+// and none at all, read off the wire, are values this build knows it does not
+// queue.
+//
+// Mutations, each red: list told among the kinds; take any kind as valid.
+func TestEndedIsTheOneKindOfCommandThisBuildQueues(t *testing.T) {
+	t.Parallel()
+	if got := browser.CommandKinds(); !slices.Equal(got, []browser.CommandKind{browser.CommandEnded}) {
+		t.Errorf("the kinds of command this build queues are %q, want ended alone", got)
+	}
+	for kind, valid := range map[browser.CommandKind]bool{browser.CommandEnded: true, "told": false, "": false} {
+		if kind.Valid() != valid {
+			t.Errorf("the kind %q is valid %v, want %v", kind, kind.Valid(), valid)
+		}
+	}
+}
+
+// THE WIRE'S ANSWERS SAY EVERY FIELD: a poll's answer names its version, hub,
+// level, watch, hold, cursor and commands, the watch whether it is on and its
+// rate, a hold its job, epoch, lifetime and words, and a command its seq,
+// kind, epoch and words, false, 0, "", a null hold and an empty list of
+// commands included, since a relay reads a missing field as nothing said;
+// and a relay's wiring is the v, url and job it is started on.
+//
+// Mutations, each red: omit a watch that is off; omit a null hold; omit a
+// cursor of 0.
 func TestTheWiresAnswersSayEveryField(t *testing.T) {
 	t.Parallel()
-	answer, err := json.Marshal(browser.PollAnswer{})
+	answer, err := json.Marshal(browser.PollAnswer{Commands: []browser.Command{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"v":0,"hub":"","level":0,"watch":{"on":false,"fps":0}}`; string(answer) != want {
+	want := `{"v":0,"hub":"","level":0,"watch":{"on":false,"fps":0},"hold":null,"cursor":0,"commands":[]}`
+	if string(answer) != want {
 		t.Errorf("an answer of zeros is %s, want %s", answer, want)
+	}
+	held, err := json.Marshal(browser.PollAnswer{Hold: &browser.Hold{}, Commands: []browser.Command{{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = `{"v":0,"hub":"","level":0,"watch":{"on":false,"fps":0},"hold":{"job":"","epoch":0,"ttl_ms":0,` +
+		`"refusal":"","cut":"","lost":""},"cursor":0,"commands":[{"seq":0,"kind":"","epoch":0,"words":""}]}`
+	if string(held) != want {
+		t.Errorf("a hold and a command of zeros are %s, want %s", held, want)
 	}
 	const route, job = "http://host.example:8000/mcp/x/browser", "0b7c9c2e-4a51-4a8e-9a43-3c1d2f5e6a7b"
 	wiring, err := json.Marshal(browser.RelayWiring{V: browser.RelayWiringVersion, URL: route, Job: job})

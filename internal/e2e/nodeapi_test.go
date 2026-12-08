@@ -149,7 +149,7 @@ func wireAPI(
 		Grants:         e,
 		Holders:        configapi.DirectoryHolders(e.IAM()),
 		CompanyWriters: boot.API.Auth.CompanyWriters,
-		SignInLimits:   boot.API.Auth.Limits,
+		SignInLimits:   boot.API.Auth.SignInLimits(),
 		Node:           nodeID,
 	})
 	if err != nil {
@@ -171,7 +171,11 @@ func wireAPI(
 	}
 	// THE SETUP SURFACE AS cmd/crewlet BUILDS IT, through the one
 	// constructor both call, so a seam it requires cannot be missed here.
-	installs, err := e.SlackInstalls(boot.Secrets.TokenMaterial())
+	material, err := boot.Secrets.TokenMaterial()
+	if err != nil {
+		return fail("the fleet keyring", err)
+	}
+	installs, err := e.SlackInstalls(material)
 	if err != nil {
 		return fail("slack installs", err)
 	}
@@ -181,7 +185,11 @@ func wireAPI(
 	}
 	// AS cmd/crewlet WIRES IT: the engine's own options, every registered log
 	// and the object stream included.
-	copier, err := backup.New(e.BackupOptions())
+	backupOpts, err := e.BackupOptions()
+	if err != nil {
+		return fail("backup", err)
+	}
+	copier, err := backup.New(backupOpts)
 	if err != nil {
 		return fail("backup", err)
 	}

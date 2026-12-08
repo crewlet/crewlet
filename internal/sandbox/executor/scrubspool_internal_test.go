@@ -155,7 +155,6 @@ func TestTheSecondReadingCopiesTheSpoolNeverTheBox(t *testing.T) {
 // keep a text way that was let go, and a case keeps other bytes.
 func TestAUnitWhoseTextWasLetGoIsReadAgainAsTextAlone(t *testing.T) {
 	t.Parallel()
-	s := newScrubber([]string{longValue})
 	// PAST WHAT THE TEXT'S REDACTION HOLDS BACK, so its text way writes past
 	// its room while its JSON still holds.
 	long := randomBase64(22, 8<<20)
@@ -166,22 +165,27 @@ func TestAUnitWhoseTextWasLetGoIsReadAgainAsTextAlone(t *testing.T) {
 		"a long line that is JSON":            {`{"text":"` + longValue + ` ` + long + `"}`, 2},
 		"a long line that is no JSON at last": {`{"text":"` + longValue + ` ` + long, 3},
 	} {
-		transcript := "no JSON\n" + tc.line + "\n"
-		archive := tarOf(t, map[string]string{"projects/p/s.jsonl": transcript})
-		kept, readings, err := scrubTake(archiveTar, archive, s, nil)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		want := keptText(s, "no JSON") + "\n"
-		if strings.HasSuffix(tc.line, `"}`) {
-			want += rewriteLine(t, tc.line, s) + "\n"
-		} else {
-			want += keptText(s, tc.line) + "\n"
-		}
-		if got := untarOf(t, kept)["projects/p/s.jsonl"]; got != want || readings != tc.readings {
-			t.Errorf("%s: kept as %.120q… in %d readings, want %.120q… in %d", name, got, readings, want,
-				tc.readings)
-		}
+		// Each line is its own subtest, run beside the other.
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newScrubber([]string{longValue})
+			transcript := "no JSON\n" + tc.line + "\n"
+			archive := tarOf(t, map[string]string{"projects/p/s.jsonl": transcript})
+			kept, readings, err := scrubTake(archiveTar, archive, s, nil)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			want := keptText(s, "no JSON") + "\n"
+			if strings.HasSuffix(tc.line, `"}`) {
+				want += rewriteLine(t, tc.line, s) + "\n"
+			} else {
+				want += keptText(s, tc.line) + "\n"
+			}
+			if got := untarOf(t, kept)["projects/p/s.jsonl"]; got != want || readings != tc.readings {
+				t.Errorf("%s: kept as %.120q… in %d readings, want %.120q… in %d", name, got, readings, want,
+					tc.readings)
+			}
+		})
 	}
 }
 

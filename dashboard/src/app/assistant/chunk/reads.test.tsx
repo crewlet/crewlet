@@ -180,7 +180,7 @@ test("a chat room's chip is its name, and its peek says it is a room and opens i
       key: "#launch",
       title: "#launch",
       subtitle: "Friday's release",
-      open: { label: "Open room", screen: "chatlet", href: `#/chatlet/${id}` },
+      open: { label: "the room", screen: "chatlet", href: `#/chatlet/${id}` },
     },
   });
   draw("#launch is waiting on the launch copy.", [launch]);

@@ -227,12 +227,15 @@ func Guide() setup.Guide {
 		Summary: "Each agent gets its own GitHub App, so it reads, reviews and comments as itself. " +
 			"Crewlet registers the webhook for you.",
 		Prepare: []setup.Step{
-			{Text: vendortext.Plain("Name the organization your repositories live in."), Yields: "provisioning.org"},
+			{ID: "name-the-organization-your-repositories", Text: vendortext.Plain("Name the organization your repositories live in."), Yields: "provisioning.org",
+				Asks: []string{"provisioning.org"}},
 			{
+				ID:     "only-for-organization-wide-events",
 				Text:   vendortext.Plain("Only for organization-wide events, create a user token with:"),
 				Grants: []string{orgHookScope}, Yields: "token",
 			},
-			{Text: vendortext.Plain("Connect, then create each agent's app from the Agents tab.")},
+			{ID: "connect-then-create-each-agents", Text: vendortext.Plain("Connect, then create each agent's app from the Agents tab."),
+				PerAgent: true},
 		},
 	}
 }

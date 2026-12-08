@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/jpeg"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,8 +32,12 @@ const (
 	MaxFrameWidth  = 1280
 	MaxFrameHeight = 800
 	FrameQuality   = 70
-	// WatchFPS is the frames a second a watched box sends: enough to follow
-	// what a model does to a page, at the cost of two encodes a second.
+	// WatchFPS is the most frames a second a watched box sends: enough to
+	// follow what a model does to a page, at the cost of one capture a slot
+	// while it changes, two where the first passes MaxFrameBytes and is
+	// taken again smaller, and none while it is still. A slot opens
+	// 1000/WatchFPS ms after the last frame sent, and its capture's own time
+	// comes on top.
 	WatchFPS = 2
 	// MaxFrameMetaBytes bounds FrameHeader: its thirteen fields take under
 	// 300 bytes.
@@ -65,6 +70,75 @@ const (
 	RelayWiringVersion = 1
 )
 
+// HubHeader names, on every answer a job's serving hub gives its relay, that
+// hub's id, as a poll's answer does ([PollAnswer]): so the relay knows which
+// hub took a post or refused it for good, and posts it again only to a hub
+// that has not answered it.
+const HubHeader = "X-Crewlet-Hub"
+
+// The bounds of a person's hold on a box's browser (the package doc's "A
+// person's hold on the wire").
+const (
+	// ArmLimit is how long a take waits for the model's running call before
+	// the box stops it: the longest call the pinned browser server bounds, a
+	// navigation's 60 seconds and its load's 5, with 25 seconds to spare.
+	// Not every call is bounded (a script awaiting the page's own promise is
+	// not), so without it one call could keep a take waiting indefinitely.
+	ArmLimit = 90 * time.Second
+	// IdleLimit is how long past the box first saying it holds the browser
+	// the seat's holder ends a person's control as idle: the maintainer's
+	// five minutes without input, so a browser held from a forgotten tab
+	// comes back to its agent.
+	IdleLimit = 5 * time.Minute
+	// MaxHoldWordsBytes bounds each of a hold's sentences, in UTF-8 bytes:
+	// eight times the 512 the engine's longest stays under (a stopped call's,
+	// naming the holder twice, at a seat handle's width). A hold whose three
+	// run to it, escaped at their worst at six bytes a byte, takes 73,848 of
+	// relay.sock's 81,920 header bytes, so its record crosses whole.
+	MaxHoldWordsBytes = 4 << 10
+)
+
+// The bounds of a hold's report (the package doc's "A person's hold on the
+// wire"), which config.json renders for the box, so it fits its report where
+// the hub reads it.
+const (
+	// MaxOutcomeBytes bounds an outcome's body, a hold's report: a state's
+	// bound, the most of one box post the hub reads whole. A report at every
+	// bound below, each title at four bytes a character, takes about 53 KB,
+	// so it fits with a fifth to spare; the box fits its report to it all the
+	// same, tabs left out first, should a bound below ever grow past it.
+	MaxOutcomeBytes = 64 << 10
+	// MaxReportOrigins bounds the origins a report names, the first: room for
+	// the sites a person goes to by hand, one at a time, so a report that
+	// reaches it is of a page redirecting through many, the rest noise; at
+	// every bound the report still fits MaxOutcomeBytes.
+	MaxReportOrigins = 64
+	// MaxOriginBytes bounds one origin: the longest a page commits to by name,
+	// https, a host at DNS's 253 bytes and the root's dot, and a five-digit
+	// port; the box says a longer one, which no DNS name resolves to, by its
+	// scheme alone.
+	MaxOriginBytes = len("https://") + 254 + len(":65535")
+	// MaxReportTabs bounds the tabs a report names each way, opened and
+	// closed, the rest counted: more than a person opens in a hold, and the
+	// most of each the model is told of, so it reads lines, not a list.
+	MaxReportTabs = 16
+)
+
+// The bounds of the dialogs a box's state names (the package doc's "The box's
+// screen on the wire"). A prompt's default is bounded as a title is
+// ([MaxTitleChars]).
+const (
+	// MaxDialogs is how many open dialogs a state names: the page in view's,
+	// whose page a person acts in, and the newest others'. Four at their
+	// bounds take under 20 KiB of [MaxStateBytes] at four bytes a character,
+	// so the tabs keep the rest.
+	MaxDialogs = 4
+	// MaxDialogMessageChars bounds a dialog's message, in characters, its
+	// lines kept: five titles' worth, past the line or two a question a
+	// person answers runs to, so a longer message shows its start, cut.
+	MaxDialogMessageChars = 1000
+)
+
 // JPEGHeaderBytes is how far into a frame image/jpeg reads its header, here
 // and in the box, which drops a frame whose header lies further: the most one
 // marker segment takes, so an encoder's tables and one segment of metadata
@@ -87,12 +161,13 @@ const (
 	WhyState      Why = "state"
 	WhyCheckin    Why = "checkin"
 	WhyQuery      Why = "query"
+	WhyReport     Why = "report"
 )
 
 // Valid reports whether w is a reason the wire refuses with.
 func (w Why) Valid() bool {
 	switch w {
-	case WhyNotJPEG, WhyDimensions, WhyMetadata, WhyState, WhyCheckin, WhyQuery:
+	case WhyNotJPEG, WhyDimensions, WhyMetadata, WhyState, WhyCheckin, WhyQuery, WhyReport:
 		return true
 	}
 	return false
@@ -126,6 +201,12 @@ func (e *TooFast) Error() string { return "browser: posted faster than it is tak
 // ErrScreenClosed is what a job's screen answers once the opening it served
 // has ended: the relay is to ask again, and reach the opening that serves now.
 var ErrScreenClosed = errors.New("browser: the job's screen is closed")
+
+// ErrHoldUnread is a poll a job's screen cannot answer yet, since the seat's
+// holder has not read who controls the job's browser: an answer stating no
+// hold would release one the box may keep. The bridge answers it as a 503 to
+// ask again.
+var ErrHoldUnread = errors.New("browser: who controls the job's browser is not read yet")
 
 // FrameCapture is how a frame was taken: by the screencast, or by one capture
 // of the page.
@@ -178,7 +259,7 @@ func ParseFrameMeta(header string, body int) (FrameMeta, error) {
 		return FrameMeta{}, refuse(WhyMetadata, "boot is not 16 lower-case hex digits")
 	case m.Seq < 1:
 		return FrameMeta{}, refuse(WhyMetadata, "seq is %d, below 1", m.Seq)
-	case !tabID(m.Tab):
+	case !numbered(m.Tab, 't'):
 		return FrameMeta{}, refuse(WhyMetadata, "tab is not t and 1 to 9 digits")
 	case !m.Capture.Valid():
 		return FrameMeta{}, refuse(WhyMetadata, "capture is neither %s nor %s", CaptureScreencast, CaptureScreenshot)
@@ -236,20 +317,97 @@ const (
 	RunStateCrashedOut RunState = "crashed_out"
 )
 
-// Valid reports whether s is a state a box's browser is in.
-func (s RunState) Valid() bool {
-	return s == RunStateRunning || s == RunStateRestarting || s == RunStateCrashedOut
+// RunStates is every state a box's browser is in.
+func RunStates() []RunState {
+	return []RunState{RunStateRunning, RunStateRestarting, RunStateCrashedOut}
 }
 
+// Valid reports whether s is a state a box's browser is in.
+func (s RunState) Valid() bool { return slices.Contains(RunStates(), s) }
+
 // State is the box's state of its browser: the boot it numbers under, its
-// rev, what the browser is doing, and its tabs. A report: keys it does not
-// declare are ignored.
+// rev, what the browser is doing, its tabs, the dialogs its pages have open,
+// the file chooser a page opened while a person holds the browser, nil for
+// none, and the hold it keeps for a person, nil for none. A report: keys it
+// does not declare are ignored.
 type State struct {
-	V       int      `json:"v"`
-	Boot    string   `json:"boot"`
-	Rev     int64    `json:"rev"`
-	Running RunState `json:"running"`
-	Tabs    []Tab    `json:"tabs"`
+	V           int          `json:"v"`
+	Boot        string       `json:"boot"`
+	Rev         int64        `json:"rev"`
+	Running     RunState     `json:"running"`
+	Tabs        []Tab        `json:"tabs"`
+	Dialogs     []Dialog     `json:"dialogs"`
+	FileChooser *FileChooser `json:"file_chooser"`
+	Hold        *StateHold   `json:"hold"`
+}
+
+// DialogType is what a dialog a page opened asks: an alert acknowledged, a
+// confirm accepted or dismissed, a prompt's line of text, or whether to leave
+// the page (beforeunload).
+type DialogType string
+
+// The types of dialog a page opens.
+const (
+	DialogAlert        DialogType = "alert"
+	DialogConfirm      DialogType = "confirm"
+	DialogPrompt       DialogType = "prompt"
+	DialogBeforeUnload DialogType = "beforeunload"
+)
+
+// DialogTypes is every type of dialog a page opens.
+func DialogTypes() []DialogType {
+	return []DialogType{DialogAlert, DialogConfirm, DialogPrompt, DialogBeforeUnload}
+}
+
+// Valid reports whether t is a type of dialog a page opens.
+func (t DialogType) Valid() bool { return slices.Contains(DialogTypes(), t) }
+
+// Dialog is a dialog open on one of the state's tabs: its id in the state's
+// boot, the tab, its type, its message, Cut where the box cut it to fit, and
+// a prompt's default answer, empty for every other type. The message and the
+// default are the page's words.
+type Dialog struct {
+	ID      string     `json:"id"`
+	Tab     string     `json:"tab"`
+	Type    DialogType `json:"type"`
+	Message string     `json:"message" untrusted:"fence"`
+	Cut     bool       `json:"cut"`
+	Default string     `json:"default" untrusted:"name"`
+}
+
+// FileChooser is the file chooser a page opened on one of the state's tabs
+// while a person held the browser, and whether it takes several files. The
+// box sets nothing on it, so nothing reaches the box from the person.
+type FileChooser struct {
+	Tab      string `json:"tab"`
+	Multiple bool   `json:"multiple"`
+}
+
+// HoldPhase is how far a box's hold for a person has come: arming while the
+// model's running call finishes, at most [ArmLimit], then held, every call of
+// the model's refused.
+type HoldPhase string
+
+// The phases of a box's hold.
+const (
+	HoldArming HoldPhase = "arming"
+	HoldHeld   HoldPhase = "held"
+)
+
+// HoldPhases is every phase a box's hold is in.
+func HoldPhases() []HoldPhase { return []HoldPhase{HoldArming, HoldHeld} }
+
+// Valid reports whether p is a phase a box's hold is in.
+func (p HoldPhase) Valid() bool { return slices.Contains(HoldPhases(), p) }
+
+// StateHold is the box's own word on the hold it keeps: the job and the epoch
+// of the person's control it holds under, and its phase. A claim like the rest
+// of the state, which the seat's holder takes for its own job's live epoch
+// alone.
+type StateHold struct {
+	Job   string    `json:"job"`
+	Epoch int64     `json:"epoch"`
+	Phase HoldPhase `json:"phase"`
 }
 
 // Tab is one tab of a box's browser: Front is the page in view, at most one.
@@ -271,7 +429,13 @@ type Tab struct {
 // a state the browser is in; at most MaxTabs tabs, none named twice and at
 // most one in front (none when no page is in view); each title at most
 // MaxTitleChars characters, its controls aside; each address at most
-// MaxURLBytes, with no user name or password.
+// MaxURLBytes, with no user name or password; at most MaxDialogs dialogs, none
+// named twice, each of a type a page opens on a tab the state lists, its
+// message at most MaxDialogMessageChars characters, its lines counted and its
+// other controls aside, and its default at most MaxTitleChars, as a title;
+// a file chooser, where it names one, on a tab the state lists; and a hold,
+// where it names one, of a job named by its lower-case UUID, at an epoch of
+// at least 1, in a phase a hold is in.
 func ParseState(body []byte) (State, error) {
 	if len(body) > MaxStateBytes {
 		return State{}, refuse(WhyState, "the state is %d bytes, past %d", len(body), MaxStateBytes)
@@ -292,6 +456,14 @@ func ParseState(body []byte) (State, error) {
 			RunStateCrashedOut)
 	case len(s.Tabs) > MaxTabs:
 		return State{}, refuse(WhyState, "the state names %d tabs, past %d", len(s.Tabs), MaxTabs)
+	case len(s.Dialogs) > MaxDialogs:
+		return State{}, refuse(WhyState, "the state names %d dialogs, past %d", len(s.Dialogs), MaxDialogs)
+	case s.Hold != nil && !uuidText(s.Hold.Job):
+		return State{}, refuse(WhyState, "the hold's job is no lower-case UUID")
+	case s.Hold != nil && s.Hold.Epoch < 1:
+		return State{}, refuse(WhyState, "the hold's epoch is %d, below 1", s.Hold.Epoch)
+	case s.Hold != nil && !s.Hold.Phase.Valid():
+		return State{}, refuse(WhyState, "the hold's phase is neither %s nor %s", HoldArming, HoldHeld)
 	}
 	front := 0
 	for i, tab := range s.Tabs {
@@ -305,14 +477,53 @@ func ParseState(body []byte) (State, error) {
 	if front > 1 {
 		return State{}, refuse(WhyState, "%d tabs are in front, and at most one page is in view", front)
 	}
+	for i, d := range s.Dialogs {
+		if err := checkDialog(i, d, s.Dialogs[:i], s.Tabs); err != nil {
+			return State{}, err
+		}
+	}
+	if s.FileChooser != nil && !listsTab(s.Tabs, s.FileChooser.Tab) {
+		return State{}, refuse(WhyState, "the file chooser names a tab the state does not list")
+	}
 	return s, nil
+}
+
+// checkDialog holds the i-th dialog to its bounds and to a tab of tabs, and
+// to an id none of before names.
+func checkDialog(i int, d Dialog, before []Dialog, tabs []Tab) error {
+	switch {
+	case !numbered(d.ID, 'd'):
+		return refuse(WhyState, "dialog %d's id is not d and 1 to 9 digits", i)
+	case !listsTab(tabs, d.Tab):
+		return refuse(WhyState, "dialog %d names a tab the state does not list", i)
+	case !d.Type.Valid():
+		return refuse(WhyState, "dialog %d's type is none of %s, %s, %s and %s", i, DialogAlert, DialogConfirm,
+			DialogPrompt, DialogBeforeUnload)
+	case messageChars(d.Message) > MaxDialogMessageChars:
+		return refuse(WhyState, "dialog %d's message is %d characters, past %d", i, messageChars(d.Message),
+			MaxDialogMessageChars)
+	case titleChars(d.Default) > MaxTitleChars:
+		return refuse(WhyState, "dialog %d's default is %d characters, past %d", i, titleChars(d.Default),
+			MaxTitleChars)
+	}
+	for j, other := range before {
+		if other.ID == d.ID {
+			return refuse(WhyState, "dialogs %d and %d have one id", j, i)
+		}
+	}
+	return nil
+}
+
+// listsTab reports whether one of tabs is the tab id names.
+func listsTab(tabs []Tab, id string) bool {
+	return slices.ContainsFunc(tabs, func(tab Tab) bool { return tab.ID == id })
 }
 
 // checkTab holds the i-th tab to its bounds, and to an id none of before
 // names.
 func checkTab(i int, tab Tab, before []Tab) error {
 	switch {
-	case !tabID(tab.ID):
+	case !numbered(tab.ID, 't'):
 		return refuse(WhyState, "tab %d's id is not t and 1 to 9 digits", i)
 	case titleChars(tab.Title) > MaxTitleChars:
 		return refuse(WhyState, "tab %d's title is %d characters, past %d", i, titleChars(tab.Title), MaxTitleChars)
@@ -341,20 +552,41 @@ func titleChars(title string) int {
 	return n
 }
 
+// messageChars is how many characters a dialog's message is: its code points,
+// its line feeds and tabs counted and its other controls aside, which the box
+// strips, keeping its lines.
+func messageChars(message string) int {
+	n := 0
+	for _, r := range message {
+		if r == '\n' || r == '\t' || !unicode.IsControl(r) {
+			n++
+		}
+	}
+	return n
+}
+
 // carriesUser reports whether address names a user, with a password or
 // without: an @ in its authority, from its scheme's // up to a path, a query
-// or a fragment. It reads bytes, as the box does before it sends a state
-// (live's state.mjs), never through net/url, which refuses an escape Chromium
-// keeps (%zz) and so would take such an address with its user whole.
+// or a fragment, whatever scheme wraps it (view-source:, blob:), each read as
+// the address it wraps. It reads bytes, as the box does before it sends a
+// state (live's state.mjs), never through net/url, which refuses an escape
+// Chromium keeps (%zz) and so would take such an address with its user whole.
 func carriesUser(address string) bool {
-	scheme, rest, ok := strings.Cut(address, "://")
-	if !ok || !isScheme(scheme) {
-		return false
+	for {
+		scheme, rest, ok := strings.Cut(address, ":")
+		if !ok || !isScheme(scheme) {
+			return false
+		}
+		authority, hierarchical := strings.CutPrefix(rest, "//")
+		if !hierarchical {
+			address = rest
+			continue
+		}
+		if end := strings.IndexAny(authority, "/?#"); end >= 0 {
+			authority = authority[:end]
+		}
+		return strings.Contains(authority, "@")
 	}
-	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
-		rest = rest[:end]
-	}
-	return strings.Contains(rest, "@")
 }
 
 // isScheme reports whether s is a URL's scheme: a letter, then letters,
@@ -383,23 +615,47 @@ const (
 	SupervisorAbsent    SupervisorPresence = "absent"
 )
 
+// SupervisorPresences is every presence a check-in says of a box's supervisor.
+func SupervisorPresences() []SupervisorPresence {
+	return []SupervisorPresence{SupervisorAnswering, SupervisorAbsent}
+}
+
 // Valid reports whether p says whether a supervisor answers.
-func (p SupervisorPresence) Valid() bool { return p == SupervisorAnswering || p == SupervisorAbsent }
+func (p SupervisorPresence) Valid() bool { return slices.Contains(SupervisorPresences(), p) }
+
+// Play is a part of a person's control a box's helper plays, which its
+// check-in names: hold, a supervisor keeping the model off the browser while
+// a person holds it.
+type Play string
+
+// PlayHold is a box that holds the model off while a person holds its browser.
+const PlayHold Play = "hold"
+
+// Plays is every part this build reads a box naming.
+func Plays() []Play { return []Play{PlayHold} }
+
+// Valid reports whether p is a part this build reads.
+func (p Play) Valid() bool { return slices.Contains(Plays(), p) }
 
 // Checkin is whether a job's model connection holds its box's browser, and
 // since when by the box's clock, as the relay reports it; Supervisor says
-// whether the supervisor that would know answers the relay at all.
+// whether the supervisor that would know answers the relay at all, and Plays
+// what of a person's control its helper plays, as that supervisor says, none
+// on the relay's own check-in.
 type Checkin struct {
 	V          int                `json:"v"`
 	Job        string             `json:"job"`
 	Connected  bool               `json:"connected"`
 	SinceMS    int64              `json:"since_ms"`
 	Supervisor SupervisorPresence `json:"supervisor"`
+	Plays      []Play             `json:"plays"`
 }
 
 // ParseCheckin reads a check-in for job, the hub's launch, refusing it whole,
 // why checkin, past MaxCheckinBytes, of another job, or saying neither that
-// a supervisor answers nor that none does.
+// a supervisor answers nor that none does. Its plays are read as this build
+// knows them, each once: a part a later build plays is dropped, as a report's
+// key this build does not declare is, and the rest kept.
 func ParseCheckin(body []byte, job string) (Checkin, error) {
 	if len(body) > MaxCheckinBytes {
 		return Checkin{}, refuse(WhyCheckin, "the check-in is %d bytes, past %d", len(body), MaxCheckinBytes)
@@ -418,23 +674,37 @@ func ParseCheckin(body []byte, job string) (Checkin, error) {
 	case !c.Supervisor.Valid():
 		return Checkin{}, refuse(WhyCheckin, "supervisor is neither %s nor %s", SupervisorAnswering, SupervisorAbsent)
 	}
+	var known []Play
+	for _, p := range c.Plays {
+		if p.Valid() && !slices.Contains(known, p) {
+			known = append(known, p)
+		}
+	}
+	c.Plays = known
 	return c, nil
 }
 
 // PollQuery is what a relay's poll names: the hub it last heard from, empty
-// at first, and the level of the answer it last read.
+// at first, the level of the answer it last read, and After, the cursor that
+// hub last gave it, which passes every command up to it. NamesAfter is
+// whether it named one: a relay names none to a hub that has given it no
+// cursor, and one of a build that reads no commands names none at all, After
+// then 0.
 type PollQuery struct {
-	Hub   string
-	Level int
+	Hub        string
+	Level      int
+	After      int64
+	NamesAfter bool
 }
 
 // ParsePollQuery reads a poll's query: hub, empty or 32 lower-case hex digits,
-// and level, a whole number, each exactly once, and no other parameter, since
-// a parameter this build does not declare asks for what it cannot answer.
+// and level, a whole number, each exactly once; after, a whole number, at most
+// once, its absence read as 0; and no other parameter, since a parameter this
+// build does not declare asks for what it cannot answer.
 func ParsePollQuery(q url.Values) (PollQuery, error) {
 	for key, values := range q {
-		if key != "hub" && key != "level" {
-			return PollQuery{}, refuse(WhyQuery, "a poll takes hub and level alone")
+		if key != "hub" && key != "level" && key != "after" {
+			return PollQuery{}, refuse(WhyQuery, "a poll takes hub, level and after alone")
 		}
 		if len(values) != 1 {
 			return PollQuery{}, refuse(WhyQuery, "%s is named %d times", key, len(values))
@@ -451,24 +721,208 @@ func ParsePollQuery(q url.Values) (PollQuery, error) {
 	if !digits(level) || err != nil {
 		return PollQuery{}, refuse(WhyQuery, "level is not a whole number")
 	}
-	return PollQuery{Hub: hub, Level: n}, nil
+	var after int64
+	if q.Has("after") {
+		a := q.Get("after")
+		if after, err = strconv.ParseInt(a, 10, 64); !digits(a) || err != nil {
+			return PollQuery{}, refuse(WhyQuery, "after is not a whole number")
+		}
+	}
+	return PollQuery{Hub: hub, Level: n, After: after, NamesAfter: q.Has("after")}, nil
 }
 
-// Watch is whether anybody watches a job's browser, and at how many frames
-// a second the box is to send while they do.
+// Watch is whether anybody watches a job's browser, and the most frames a
+// second the box is to send while they do.
 type Watch struct {
 	On  bool `json:"on"`
 	FPS int  `json:"fps"`
 }
 
 // PollAnswer is a poll's answer: the hub that answers and its level, which
-// the relay names in its next poll, and the watch. Every field is sent, false
-// and 0 among them.
+// the relay names in its next poll, the watch, a person's hold on the
+// browser, null while nobody holds it, and the commands the hub queued for
+// the box past the poll's after, in their order, with the Cursor that passes
+// them: the last one's seq, or where it carries none the newest seq the hub
+// numbered. Every field is sent, false, 0 and an empty list among them.
 type PollAnswer struct {
-	V     int    `json:"v"`
-	Hub   string `json:"hub"`
-	Level int    `json:"level"`
-	Watch Watch  `json:"watch"`
+	V        int       `json:"v"`
+	Hub      string    `json:"hub"`
+	Level    int       `json:"level"`
+	Watch    Watch     `json:"watch"`
+	Hold     *Hold     `json:"hold"`
+	Cursor   int64     `json:"cursor"`
+	Commands []Command `json:"commands"`
+}
+
+// CommandKind is what a command tells a box.
+type CommandKind string
+
+// CommandEnded is how a person's hold ended, in the engine's words, which the
+// box tells the model once.
+const CommandEnded CommandKind = "ended"
+
+// CommandKinds is every kind of command this build queues.
+func CommandKinds() []CommandKind { return []CommandKind{CommandEnded} }
+
+// Valid reports whether k is a kind of command this build queues.
+func (k CommandKind) Valid() bool { return slices.Contains(CommandKinds(), k) }
+
+// Command is one command a hub queues for its box, numbered from 1 a hub
+// (Seq), which waits until a poll's after passes it: its kind, the epoch of
+// the person's control it is about, and for ended the engine's words for how
+// that control ended. Every field is sent.
+type Command struct {
+	Seq   int64       `json:"seq"`
+	Kind  CommandKind `json:"kind"`
+	Epoch int64       `json:"epoch"`
+	Words string      `json:"words"`
+}
+
+// The words a box closes what it tells the model of the ends with, once
+// after them all (the package doc's "A person's hold on the wire"): true of
+// every end, whoever held the browser and however it ended.
+const (
+	// SnapshotWords tells the model the page it last read may be gone.
+	SnapshotWords = "Take a fresh snapshot before you act: the page may have changed while they had it."
+	// NotRunWords tells it the call the box answered in the server's place
+	// was never made.
+	NotRunWords = "This browser call was not run; make it again if you still need it."
+	// ClosingWords are both, in that order.
+	ClosingWords = SnapshotWords + " " + NotRunWords
+)
+
+// The words a box tells the model the tabs in that were opened and closed
+// while the holds it tells of lived, after the ends' own: a line of
+// TabsWords, then a line a tab, OpenedWords or ClosedWords and the tab's
+// title and origin in a page's fence, and MoreWords counting the rest, its one
+// %d the count. The engine's, as the closing words are.
+const (
+	TabsWords   = "Tabs opened or closed while a person had your browser:"
+	OpenedWords = "Opened"
+	ClosedWords = "Closed"
+	MoreWords   = "And %d more tabs."
+)
+
+// OutcomeKind is what an outcome a box posts reports.
+type OutcomeKind string
+
+// OutcomeHoldReport is a hold's report ([HoldReport]).
+const OutcomeHoldReport OutcomeKind = "hold_report"
+
+// Valid reports whether k is an outcome this build reads.
+func (k OutcomeKind) Valid() bool { return k == OutcomeHoldReport }
+
+// HoldReport is a box's report of one hold of a person's, posted once as the
+// hold ends: the epoch it held under, and its own ID, which the box draws as
+// it makes it, so a post repeated after its answer was lost is taken once and
+// an epoch's hold placed again after it lapsed is a second report; where the
+// person took the browser, the origins any tab's main frame committed to and
+// the tabs opened and closed, each list at most [MaxReportTabs], More counting
+// those left out; how many calls of the model it refused, and whether it cut
+// one off at [ArmLimit]; and Hubs, how many hubs' answers stated it, which the
+// relay adds. A report, the box's word: keys it does not declare are ignored.
+type HoldReport struct {
+	V            int           `json:"v"`
+	T            OutcomeKind   `json:"t"`
+	Epoch        int64         `json:"epoch"`
+	ID           string        `json:"id"`
+	Origins      []string      `json:"origins" untrusted:"name"`
+	TabsOpened   []ReportedTab `json:"tabs_opened"`
+	TabsClosed   []ReportedTab `json:"tabs_closed"`
+	More         int64         `json:"more"`
+	ModelRefused int64         `json:"model_refused"`
+	Cut          bool          `json:"cut"`
+	Hubs         int64         `json:"hubs"`
+}
+
+// ReportedTab is a tab a hold's report names: its id, and its title and
+// origin, an opened tab's as the hold ended and a closed one's as it closed.
+type ReportedTab struct {
+	ID     string `json:"id"`
+	Title  string `json:"title" untrusted:"name"`
+	Origin string `json:"origin" untrusted:"name"`
+}
+
+// ParseHoldReport reads an outcome's body as a hold's report, refusing it
+// whole, why report, past any bound: MaxOutcomeBytes; t a hold's report; an
+// epoch of at least 1 and an id of 16 lower-case hex digits; at most
+// MaxReportOrigins origins and MaxReportTabs tabs each way, each origin at
+// most MaxOriginBytes and carrying no user name or password, each tab's id a
+// tab's, its title within MaxTitleChars and its origin an origin's bound; and
+// counts of zero or more. Never trimmed: the box fits its report to these
+// before it sends it.
+func ParseHoldReport(body []byte) (HoldReport, error) {
+	if len(body) > MaxOutcomeBytes {
+		return HoldReport{}, refuse(WhyReport, "the report is %d bytes, past %d", len(body), MaxOutcomeBytes)
+	}
+	var r HoldReport
+	if err := json.Unmarshal(body, &r); err != nil {
+		return HoldReport{}, refuse(WhyReport, "the report is no JSON object of its fields")
+	}
+	switch {
+	case r.V < 1 || r.V > WireVersion:
+		return HoldReport{}, refuse(WhyReport, "v is %d, and this build reads %d", r.V, WireVersion)
+	case r.T != OutcomeHoldReport:
+		return HoldReport{}, refuse(WhyReport, "t is %q, and this build reads %s alone", r.T, OutcomeHoldReport)
+	case r.Epoch < 1:
+		return HoldReport{}, refuse(WhyReport, "epoch is %d, below 1", r.Epoch)
+	case !lowerHex(r.ID, 16):
+		return HoldReport{}, refuse(WhyReport, "id is not 16 lower-case hex digits")
+	case len(r.Origins) > MaxReportOrigins:
+		return HoldReport{}, refuse(WhyReport, "the report names %d origins, past %d", len(r.Origins),
+			MaxReportOrigins)
+	case len(r.TabsOpened) > MaxReportTabs || len(r.TabsClosed) > MaxReportTabs:
+		return HoldReport{}, refuse(WhyReport, "the report names %d tabs opened and %d closed, past %d each",
+			len(r.TabsOpened), len(r.TabsClosed), MaxReportTabs)
+	case r.More < 0 || r.ModelRefused < 0 || r.Hubs < 0:
+		return HoldReport{}, refuse(WhyReport, "more, model_refused and hubs are %d, %d and %d, one below 0",
+			r.More, r.ModelRefused, r.Hubs)
+	}
+	for i, origin := range r.Origins {
+		if why := originRule(origin); why != "" {
+			return HoldReport{}, refuse(WhyReport, "origin %d %s", i, why)
+		}
+	}
+	for i, tab := range slices.Concat(r.TabsOpened, r.TabsClosed) {
+		switch why := originRule(tab.Origin); {
+		case !numbered(tab.ID, 't'):
+			return HoldReport{}, refuse(WhyReport, "tab %d's id is not t and 1 to 9 digits", i)
+		case titleChars(tab.Title) > MaxTitleChars:
+			return HoldReport{}, refuse(WhyReport, "tab %d's title is %d characters, past %d", i,
+				titleChars(tab.Title), MaxTitleChars)
+		case why != "":
+			return HoldReport{}, refuse(WhyReport, "tab %d's origin %s", i, why)
+		}
+	}
+	return r, nil
+}
+
+// originRule is the bound a report's origin breaks, as the words that follow
+// naming it, or "" for one within them: at most MaxOriginBytes, and no user
+// name or password, which a state's address never carries either.
+func originRule(origin string) string {
+	switch {
+	case len(origin) > MaxOriginBytes:
+		return fmt.Sprintf("is %d bytes, past %d", len(origin), MaxOriginBytes)
+	case carriesUser(origin):
+		return "carries a user name or password"
+	}
+	return ""
+}
+
+// Hold is a person's hold on a box's browser, as each poll's answer restates
+// it: the job, the epoch of their control, how long past this answer the box
+// keeps it unless restated (TTLMS), and the engine's words to the model for a
+// call refused while held, for one stopped at [ArmLimit], and for an end the
+// box never heard. It names no holder and no start: the words carry both, as
+// the engine renders them. Every field is sent.
+type Hold struct {
+	Job     string `json:"job"`
+	Epoch   int64  `json:"epoch"`
+	TTLMS   int64  `json:"ttl_ms"`
+	Refusal string `json:"refusal"`
+	Cut     string `json:"cut"`
+	Lost    string `json:"lost"`
 }
 
 // RelayWiring is the one file a job's relay is started on: the version of its
@@ -493,9 +947,30 @@ func lowerHex(s string, n int) bool {
 	return true
 }
 
-// tabID reports whether s is a tab's id: t and 1 to 9 decimal digits.
-func tabID(s string) bool {
-	return len(s) >= 2 && len(s) <= 10 && s[0] == 't' && digits(s[1:])
+// uuidText reports whether s is a UUID as the engine writes one: 32 lower-case
+// hex digits in groups of 8, 4, 4, 4 and 12, joined by hyphens.
+func uuidText(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := range len(s) {
+		switch c := s[i]; {
+		case i == 8 || i == 13 || i == 18 || i == 23:
+			if c != '-' {
+				return false
+			}
+		case (c < '0' || c > '9') && (c < 'a' || c > 'f'):
+			return false
+		}
+	}
+	return true
+}
+
+// numbered reports whether s is an id the box numbers within one boot, a tab's
+// (t) or a dialog's (d): prefix and 1 to 9 decimal digits, since the box draws
+// a new boot rather than a tenth digit.
+func numbered(s string, prefix byte) bool {
+	return len(s) >= 2 && len(s) <= 10 && s[0] == prefix && digits(s[1:])
 }
 
 // digits reports whether s is one or more decimal digits.

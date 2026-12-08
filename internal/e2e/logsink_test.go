@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcprelay"
@@ -43,7 +44,7 @@ func TestMain(m *testing.M) {
 	//   - the relay to a seat's tools ([mcprelay.DispatchIfRelay]), on ARGV and
 	//     BEFORE the scripted harness's variable, which it inherits;
 	//   - the scripted model's harness ([scriptedHarnessEnv]);
-	//   - the executor's harness in its box ([harnessEnv]).
+	//   - the executor's harness in its `direct` box ([standintest.HarnessEnv]).
 	mcprelay.DispatchIfRelay()
 	if os.Getenv(heldToolServerEnv) != "" {
 		os.Exit(runHeldToolServer())
@@ -51,8 +52,8 @@ func TestMain(m *testing.M) {
 	if endpoint := os.Getenv(scriptedHarnessEnv); endpoint != "" {
 		os.Exit(runScriptedHarness(endpoint))
 	}
-	if endpoint := os.Getenv(harnessEnv); endpoint != "" {
-		os.Exit(runHarness(endpoint))
+	if endpoint := os.Getenv(standintest.HarnessEnv); endpoint != "" {
+		os.Exit(standintest.Run(endpoint))
 	}
 	binary, err := os.Executable()
 	if err != nil {
@@ -68,8 +69,13 @@ func TestMain(m *testing.M) {
 	}
 	logging.Configure(slog.LevelDebug, logging.FormatJSON, logs)
 	// Every launch writes the note helper, which this binary finds only where
-	// helperbuild names it (go doc ./internal/notehelper/helperbuild).
-	os.Exit(helperbuild.WithHelpers(func() int { return solo.Run(m) }))
+	// helperbuild names it (go doc ./internal/notehelper/helperbuild); a
+	// container box's stand-in is built once a case asks for it, and removed
+	// here ([boxStandIns]).
+	os.Exit(helperbuild.WithHelpers(func() int {
+		defer removeBoxStandIns()
+		return solo.Run(m)
+	}))
 }
 
 // logs indexes what a test can assert on, and passes on what a PERSON needs.

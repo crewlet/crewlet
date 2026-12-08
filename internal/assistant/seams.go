@@ -86,9 +86,12 @@ type Transcripts interface {
 	Parked(ctx context.Context, owner, turn uuid.UUID) ([]byte, error)
 	Card(ctx context.Context, owner, id uuid.UUID) (assistantdomain.Card, error)
 	// ParkedPast nominates parked turns, of any owner, none of whose
-	// proposals expires after now: the expiry backstop's one question
-	// across owners, which only nominates ([Service.ReapLapsed] decides).
-	ParkedPast(ctx context.Context, now time.Time, limit int) ([]assistantdomain.TurnRef, error)
+	// proposals holds them at now (proposal.Lapsed's rule: a settled
+	// proposal never holds, a browser call only through its claim or report
+	// window, as browser says): the expiry backstop's one question across
+	// owners, which only nominates ([Service.ReapLapsed] decides).
+	ParkedPast(ctx context.Context, now time.Time, browser assistantdomain.BrowserCutoffs,
+		limit int) ([]assistantdomain.TurnRef, error)
 }
 
 // Records is the write side of the assistant's own domain, one method per
@@ -118,6 +121,16 @@ type Records interface {
 	// is applied at once with an Undo receipt rather than asked of the
 	// person, and is recorded as a proposal all the same.
 	ApproveProposal(ctx context.Context, w Write, proposal uuid.UUID) error
+	// WithdrawProposal declines a proposal still waiting on the person
+	// because the plan step it was prepared for no longer carries its change
+	// (a revision replaced the step), so no card applies it; one already
+	// decided answers [assistantdomain.AlreadyDecided].
+	WithdrawProposal(ctx context.Context, w Write, proposal uuid.UUID) error
+	// MovePlan records move made to plan in the conversation, read and
+	// written in one decision; a move that refuses records nothing, and its
+	// refusal is the answer.
+	MovePlan(ctx context.Context, w Write, conversation, plan uuid.UUID,
+		move func(*assistantdomain.PlanState) error) error
 }
 
 // Write is one record's caller: whose conversation, who acts, and the

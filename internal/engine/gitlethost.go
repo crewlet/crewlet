@@ -372,8 +372,11 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	if e.compactorEstate != nil {
 		compactions = e.compactorEstate(compactions)
 	}
+	// ITS PUTS ARE NOT HELD TO THE STORAGE LIMIT: each rewrites what the rows
+	// already name, or builds a derived layer no count names (ADR-0199), so
+	// a company over its limit can still compact and expunge what it deletes.
 	compactor, err := gitletcompact.New(gitletcompact.Options{
-		Cache: c, Objects: objects, Estate: compactions, Maintainers: e.router, NodeID: nodeID,
+		Cache: c, Objects: objects.Unlimited(), Estate: compactions, Maintainers: e.router, NodeID: nodeID,
 		Limits: e.codeLimits, Events: e.codeEvents(), Metrics: e.metrics,
 	})
 	if err != nil {

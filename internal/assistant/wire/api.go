@@ -28,6 +28,36 @@ type TurnRequest struct {
 	// Attachments are files the person uploaded to the conversation for
 	// this question, at most [AttachmentsPerTurn].
 	Attachments []uuid.UUID `json:"attachments,omitempty"`
+	// Browser works one outside plan step in the person's desktop browser,
+	// under the scope their click started; its input is empty, because the
+	// engine words the question from the step.
+	Browser *BrowserRequest `json:"browser,omitempty"`
+	// PlanStep asks about one step of a plan the person let Ask Crewlet do,
+	// in the engine's words; its input is empty, as Browser's is.
+	PlanStep *PlanStepRequest `json:"plan_step,omitempty"`
+	// DesktopBrowser says the person asks from the Crewlet desktop app,
+	// whose browser can work a plan's outside step from that step's own
+	// button. It changes the words the model is given, never its tools: a
+	// browser tool is offered only on a turn bound by [Browser].
+	DesktopBrowser bool `json:"desktop_browser,omitempty"`
+	// HeldFiles are where the files the conversation's plan steps downloaded
+	// are now, as the desktop app says it, so the model can tell the person.
+	HeldFiles []HeldFile `json:"held_files,omitempty"`
+	// DesktopOpen says the desktop app's browser takes a site Ask Crewlet asks
+	// to use outside a plan step (`browser.request`, ADR-0187): browser_open
+	// is offered.
+	DesktopOpen bool `json:"desktop_open,omitempty"`
+	// DesktopUseTab says the desktop app's browser lets Ask Crewlet ask to
+	// work in the page the person has in front (`browser.useTab`):
+	// browser_use_tab is offered beside browser_open.
+	DesktopUseTab bool `json:"desktop_use_tab,omitempty"`
+	// DesktopTabs says the app lists its tabs (`browser.tabs`) and takes a
+	// tab on each call, so a turn working in the browser is offered
+	// browser_tabs and may name a tab.
+	DesktopTabs bool `json:"desktop_tabs,omitempty"`
+	// BrowserContext is the app's browser as the question found it: the site
+	// in front by default, its page only behind the person's browser chip.
+	BrowserContext *BrowserContext `json:"browser_context,omitempty"`
 }
 
 // TurnInput is the person's question.
@@ -94,6 +124,9 @@ type ActionReport struct {
 	// PageContext is the screen as it is after the action, on the report
 	// that settles it ([ProposalDecision.PageContext]).
 	PageContext *PageContext `json:"page_context,omitempty"`
+	// Browser is what the desktop browser answered a browser action, on the
+	// report that settles one.
+	Browser *BrowserReport `json:"browser,omitempty"`
 }
 
 // ActionAnswer is the action's state after a report.
@@ -164,6 +197,13 @@ type ConversationSummary struct {
 	LastTurnState *TurnState `json:"last_turn_state"`
 	// OpenTurnID is the turn still running or parked, null for none.
 	OpenTurnID *uuid.UUID `json:"open_turn_id"`
+	// LastTurnBrowsing is whether the newest turn is a plan step's browser
+	// run under way waiting on no change of its own (ADR-0186): one state
+	// for a listing, whichever of its browser calls it is parked on.
+	LastTurnBrowsing bool `json:"last_turn_browsing"`
+	// LastTurnNeedsInput is whether that browser run waits on the person: a
+	// page handed to them, or the desktop app asking them to allow a site.
+	LastTurnNeedsInput bool `json:"last_turn_needs_input"`
 }
 
 // Transcript is a conversation as its owner reads it after a reload, and as
@@ -197,6 +237,13 @@ type TurnOutcome struct {
 	// Error is the turn-level failure it ended with, in its code's sentence
 	// ([ErrorCode.Sentence]); absent for a turn that did not fail.
 	Error *ErrorEvent `json:"error,omitempty"`
+	// Browser is the plan step the turn worked in the person's desktop
+	// browser, absent for any other turn: the drawer draws it in that step.
+	Browser *TurnBrowser `json:"browser,omitempty"`
+	// Asked is the plan step the turn's question asked about in the engine's
+	// words, absent for a question the person wrote: the drawer draws that
+	// question as the plan's, never as the person's.
+	Asked *TurnAsked `json:"asked,omitempty"`
 }
 
 // Message is one message in a transcript.

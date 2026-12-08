@@ -13,14 +13,15 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/opkey"
+	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A CUT-OFF SESSION'S RELAUNCH, TOLD BY A READING OF WHAT IT HOLDS, END TO END.
 //
-// The seat's job runs in [codingModeCutAsk]: it makes [codingCutCalls] calls
-// over its bridge, files only the first [codingCutKept] in its session as a
+// The seat's job runs in [standintest.ModeCutAsk]: it makes [standintest.CutCalls] calls
+// over its bridge, files only the first [standintest.CutKept] in its session as a
 // harness killed mid-stream does, asks a person, and exits failing. Its
 // collection parks it on the question and keeps its session marked cut off;
 // the person's answer relaunches the turn, which continues that kept session
@@ -63,18 +64,18 @@ type cutOffRelaunch struct {
 	lines  []map[string]any
 }
 
-// relaunchCutOff runs one cut-off job ([codingModeCutAsk]) on a fresh node,
+// relaunchCutOff runs one cut-off job ([standintest.ModeCutAsk]) on a fresh node,
 // every box answering [exactJobRelease] until the job parks and relaunch
 // after it, answers its question, and waits for the turn to settle.
 func relaunchCutOff(t *testing.T, relaunch string) cutOffRelaunch {
 	t.Helper()
 	stateDir := t.TempDir()
 	argv := filepath.Join(stateDir, "argv.txt")
-	env := map[string]string{codingModeEnv: codingModeCutAsk, codingArgvEnv: argv}
+	env := map[string]string{standintest.ModeEnv: standintest.ModeCutAsk, standintest.ArgvEnv: argv}
 	model := newScriptedModel(t)
 	setRelease := func(release string) {
 		t.Helper()
-		if err := recordWhole(codingVersionFile(model.shim), []byte(release+" (Claude Code)\n")); err != nil {
+		if err := standintest.RecordWhole(codingVersionFile(model.shim), []byte(release+" (Claude Code)\n")); err != nil {
 			t.Fatalf("writing the release the boxes answer: %v", err)
 		}
 	}
@@ -202,20 +203,20 @@ func TestACutOffSessionsRelaunchIsToldOnlyTheCallsItsSessionLacks(t *testing.T) 
 	if !strings.Contains(calls, exactReadHeaderSays) {
 		t.Errorf("the relaunch's calls are not told under the header a reading's list takes:\n%s", calls)
 	}
-	for i := codingCutKept + 1; i <= codingCutCalls; i++ {
-		if !strings.Contains(calls, codingCutQuery(i)) {
+	for i := standintest.CutKept + 1; i <= standintest.CutCalls; i++ {
+		if !strings.Contains(calls, standintest.CutQuery(i)) {
 			t.Errorf("the relaunch is not told call %d, which its session lacks:\n%s", i, calls)
 		}
 	}
 	if !strings.Contains(calls, "- "+builtin.AskAndWaitTool+"(") {
 		t.Errorf("the relaunch is not told its question's call, which its session lacks:\n%s", calls)
 	}
-	for i := 1; i <= codingCutKept; i++ {
-		if strings.Contains(r.brief, codingCutQuery(i)) {
+	for i := 1; i <= standintest.CutKept; i++ {
+		if strings.Contains(r.brief, standintest.CutQuery(i)) {
 			t.Errorf("the relaunch is told call %d, which its session holds:\n%s", i, r.brief)
 		}
 	}
-	countsAre(t, r.read(t), codingCutCalls+1, codingCutKept, codingCutCalls+1-codingCutKept)
+	countsAre(t, r.read(t), standintest.CutCalls+1, standintest.CutKept, standintest.CutCalls+1-standintest.CutKept)
 	if unused := r.logged("executor_session_holdings_unused"); len(unused) != 0 {
 		t.Errorf("the brief told by the reading went unused: %v", unused)
 	}
@@ -241,15 +242,15 @@ func TestARelaunchInABoxOfAnotherReleaseIsToldEveryCallAfterTheSavePoint(t *test
 		t.Errorf("the relaunch's calls are not told under the header saying they are every call "+
 			"since the save point:\n%s", calls)
 	}
-	for i := 1; i <= codingCutCalls; i++ {
-		if !strings.Contains(calls, codingCutQuery(i)) {
+	for i := 1; i <= standintest.CutCalls; i++ {
+		if !strings.Contains(calls, standintest.CutQuery(i)) {
 			t.Errorf("the relaunch is not told call %d:\n%s", i, calls)
 		}
 	}
 	if !strings.Contains(calls, "- "+builtin.AskAndWaitTool+"(") {
 		t.Errorf("the relaunch is not told its question's call:\n%s", calls)
 	}
-	countsAre(t, r.read(t), codingCutCalls+1, codingCutKept, codingCutCalls+1-codingCutKept)
+	countsAre(t, r.read(t), standintest.CutCalls+1, standintest.CutKept, standintest.CutCalls+1-standintest.CutKept)
 	unused := r.logged("executor_session_holdings_unused")
 	if len(unused) != 1 {
 		t.Fatalf("the turn logged %d executor_session_holdings_unused lines, want one: %v", len(unused), unused)
