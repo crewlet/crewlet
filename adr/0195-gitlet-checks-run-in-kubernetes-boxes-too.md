@@ -16,7 +16,7 @@
   - `internal/config.TestAChecksCellIsKubernetesWhereItsDefaultOrItsCatalogueSaysSo`
   - `internal/config.TestTheChecksBlockIsHeldToItsRules`
   - `internal/config.TestAChecksContainerIsReachedExactlyWhereTheImageIs`
-  - `internal/sandbox.TestAFullQuotaHoldsTheRunAndAReachedCeilingSaysWhich`
+  - `internal/sandbox.TestAQuotaWithNoRoomHoldsTheRun`
   - `internal/sandbox.TestAKubernetesCellIsAskedForRoomWithoutAPodBeingMade`
   - `internal/kubeapi.TestADryRunCreateStoresNothingAndMeetsTheQuota`
   - `internal/sandbox.TestAHomeRelativePathIsTheHomesInARemoteBox`

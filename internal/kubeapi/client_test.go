@@ -31,7 +31,7 @@ func TestTheTokenIsReadForEveryCallAndNeverFollowsARedirect(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"metadata":{"name":"cm"},"data":{}}`))
+		_, _ = w.Write([]byte(`{"metadata":{"name":"box"},"data":{}}`))
 	}))
 	t.Cleanup(srv.Close)
 	file := filepath.Join(t.TempDir(), "token")
@@ -45,15 +45,15 @@ func TestTheTokenIsReadForEveryCallAndNeverFollowsARedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.GetConfigMap(t.Context(), "ns", "cm"); err != nil {
+	if _, err := c.GetSecret(t.Context(), "ns", "box"); err != nil {
 		t.Fatal(err)
 	}
 	write("second\n")
-	if _, err := c.GetConfigMap(t.Context(), "ns", "cm"); err != nil {
+	if _, err := c.GetSecret(t.Context(), "ns", "box"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.GetConfigMap(t.Context(), "ns", "elsewhere"); err == nil {
-		t.Error("a redirect was answered as the ConfigMap")
+	if _, err := c.GetSecret(t.Context(), "ns", "elsewhere"); err == nil {
+		t.Error("a redirect was answered as the Secret")
 	}
 	mu.Lock()
 	defer mu.Unlock()

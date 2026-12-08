@@ -5,7 +5,7 @@
 - **Enforced-by:**
   - `internal/sandbox.TestAKubernetesBoxIsAPodTheEngineDrivesOverTheProtocol`
   - `internal/sandbox.TestANewEngineFindsItsBoxesAgainAndAnEndedPodIsGone`
-  - `internal/sandbox.TestAFullQuotaHoldsTheRunAndAReachedCeilingSaysWhich`
+  - `internal/sandbox.TestAQuotaWithNoRoomHoldsTheRun`
   - `internal/sandbox.TestAPodThatCannotStartIsRefusedAndRemoved`
   - `internal/sandbox.TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod`
   - `internal/sandbox.TestAnotherNodesPodAndAnotherPodsCertificateAreRefused`
@@ -28,7 +28,7 @@ runs in a Kubernetes cluster may serve the `kubernetes` cell
 namespace the block names, through the API server of the cluster it runs in,
 with plain HTTPS calls (`internal/kubeapi`) authenticated by the token the
 kubelet projects into the engine's pod. The engine creates, reads, watches and
-deletes pods, creates and reads their Secrets, and reads one ConfigMap; it never
+deletes pods and creates and reads their Secrets; it never
 execs into a pod and never patches or updates one. Every other place a box runs keeps the open box
 protocol of [ADR-0188](0188-a-remote-box-is-driven-over-an-open-protocol-by-the-node-that-launched-it.md)
 as it is.
@@ -63,10 +63,11 @@ inside its pod, which keeps its room.
 **A box is limited to the block's ceiling and asks for at least its default
 size;**
 [ADR-0194](0194-a-kubernetes-box-asks-for-what-its-seats-last-boxes-used.md)
-decides how much more. A full quota holds the run as a provider that did not
-answer, since a box ending frees room. Where the namespace's quota is closed
-because a ceiling is reached, the run is held the same way and its words name
-the ceiling and its totals, read from the ConfigMap `crewlet-box-limits` that the cluster's operator writes.
+decides how much more. A quota with no room holds the run as a provider that
+did not answer, whether it is full, which a box ending clears, or closed by the
+cluster's operator, which tells the company why with a notice on its limits
+record ([ADR-0198](0198-a-deployments-notice-to-the-members-is-written-on-the-limits-record.md)):
+the engine reads nothing of the operator's but the quota's refusal.
 
 **A kubernetes box takes no login file of the engine host,** as a remote box
 takes none: its harness signs in with a credential its entry names.
