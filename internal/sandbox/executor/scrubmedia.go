@@ -695,23 +695,41 @@ func (p *payloadScrub) Write(b []byte) (int, error) {
 		p.read += int64(n)
 		return p.text.Write(b)
 	}
+	at := p.read
 	p.read += int64(n)
 	p.hold(b)
 	if !p.class.candidate() {
 		p.classing = false
+		// A RUN THAT REACHED ITS MEBIBYTE BEFORE ITS BREAK IN THIS PIECE is
+		// kept, what follows the break shaped, as where the break falls in a
+		// later piece: where a text is cut changes nothing.
+		cut := breakIn(before, b)
+		ran := before
+		ran.feed(b[:cut])
+		if head, ok := ran.reached(); ok && !headShaped(head) {
+			p.beginPayload()
+			p.values.split = &valueSplit{at: at + cut, after: p.run.breakTo(p.out)}
+			return n, p.payloadWrite(p.release())
+		}
 		return n, p.toText()
 	}
 	if head, ok := p.class.reached(); ok {
-		// A HEAD THE SHAPE RULES WOULD CHANGE leaves no payload: written
-		// unshaped, it would stand in the text unread by them.
-		if len(head) > 0 && redact.Secrets(string(head)) != string(head) {
+		if headShaped(head) {
 			p.classing = false
 			return n, p.toText()
 		}
 		p.span.measure(int64(len(head)))
-		return n, p.toPayload()
+		p.beginPayload()
+		return n, p.payloadWrite(p.release())
 	}
 	return n, nil
+}
+
+// headShaped reports whether the shape rules would change a data URI's head,
+// which leaves no payload: written unshaped, it would stand in the text unread
+// by them.
+func headShaped(head []byte) bool {
+	return len(head) > 0 && redact.Secrets(string(head)) != string(head)
 }
 
 // breakIn is where in b the run class was reading, as before, breaks: the
@@ -752,15 +770,15 @@ func (p *payloadScrub) toText() error {
 	return err
 }
 
-// toPayload begins the payload's own scrub with the text held so far.
-func (p *payloadScrub) toPayload() error {
+// beginPayload begins the payload's own scrub, which the text held so far is
+// written to first.
+func (p *payloadScrub) beginPayload() {
 	p.out = &textOut{w: p.str}
 	if p.s.tally {
 		p.out.own = newOwnCharge()
 	}
 	p.run = &payloadRun{out: p.out}
 	p.values = p.s.stream(p.run)
-	return p.payloadWrite(p.release())
 }
 
 // payloadWrite hands b to the payload's by-value pass.

@@ -1030,6 +1030,63 @@ func TestAPayloadsHoldIsWithinItsFigure(t *testing.T) {
 	}
 }
 
+// WHERE A TEXT IS CUT CHANGES NOTHING, its mebibyte and its break in one
+// piece included: a data URI's run that reaches its mebibyte and breaks
+// within the piece that crosses it is kept as one whose break falls in a later
+// piece is, and the key in what follows taken out from the break on. A data
+// URI's head moves its mebibyte off the boundaries the rewrite reads at, and
+// its run spells a token's shape, which shaping the whole text would take out.
+//
+// Mutation: shape the whole text where its run breaks in the piece that
+// reached its mebibyte, and the cases that read it in one piece go red.
+func TestWhereAPayloadLikeRunIsCutChangesNothing(t *testing.T) {
+	t.Parallel()
+	run := "data:image/png;base64," + shapedPayload(55, mediaMinBytes+8<<10, false,
+		payloadShapes["a Google refresh token's"].shape)
+	text := []byte(run + " and then the key sk-ant-api03-" + "REALKEY0123456789abcdef" + "ABCDEF here")
+	if strings.Contains(redact.Secrets(string(text)), run) {
+		t.Fatal("the premise: the shape rules change the run read whole")
+	}
+	scrub := func(piece int) string {
+		t.Helper()
+		var b bytes.Buffer
+		out := rewriteOut{w: &b}
+		var str jsonStringWriter
+		var span payloadSpan
+		if err := str.begin(&out, 0); err != nil {
+			t.Fatal(err)
+		}
+		str.finding(&span)
+		var held []byte
+		p := newScrubber(nil).finding(&mediaPlan{}).payloadText(&str, &span, &held)
+		for at := 0; at < len(text); at += piece {
+			if _, err := p.Write(text[at:min(at+piece, len(text))]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := p.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := str.end(); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, ok := span.payload(); ok {
+			t.Fatalf("read %d bytes at a time, a text that breaks is measured as a payload", piece)
+		}
+		return b.String()
+	}
+	want := scrub(1 << 10)
+	if !strings.Contains(want, run) || strings.Contains(want, "REALKEY") {
+		t.Fatal("the premise: read a KiB at a time, the run is kept and the key after it taken out")
+	}
+	for _, piece := range []int{len(text), len(text) - 7, textWholeBytes, 4 << 10, 7} {
+		if got := scrub(piece); got != want {
+			t.Errorf("read %d bytes at a time, the text is written otherwise than read a KiB at a time "+
+				"(%d bytes against %d; run kept: %v)", piece, len(got), len(want), strings.Contains(got, run))
+		}
+	}
+}
+
 // A CREDENTIAL'S VALUE IS ITS MARKER, PAYLOAD OR NOT: with a take keeping its
 // media apart, a value of whole base64 past the mebibyte under a credential's
 // or a password's key is written as the credential's marker, nothing kept

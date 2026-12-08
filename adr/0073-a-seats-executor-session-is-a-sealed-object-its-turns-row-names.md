@@ -1177,6 +1177,7 @@
   - `internal/sandbox/executor.TestACutBackSpansFiles`
   - `internal/sandbox/executor.TestTheMediaKeptApartFitTheKeepsPace`
   - `internal/engine.TestATakeKeepsTheKeptBoundOnlyOnceEveryStampReaderSaysIt`
+  - `internal/sandbox/executor.TestWhereAPayloadLikeRunIsCutChangesNothing`
 - **Measured:** a harness's session of a day's work compresses to one or two mebibytes, and one that read a whole 20 MiB PDF, Claude Code's limit, to 40.1 MiB as kept; bounded here at 48 MiB of text and 94 MiB in all, so a session holding more than that is not kept (crewlet/crewlet#1626); at the reference company's 3 000 turns a day the log that names the sessions grows about 32 MB a day, about a kibibyte of it each turn's first read of its conversation (its `begin`), while the sessions themselves would be gigabytes; crewlet-operator's smallest data volumes leave 448 MiB (12Gi with the objects in S3, and 16Gi beside the nats bucket) above the other logs at their floors, and this log, scaled to its 64 MiB floor there, still fits both — the minimum classes do not move, but the least a fresh node boots in rises by 64 MiB of logs (12348030975 bytes of broker on nats, up 85.3 MiB with the bucket's quarter beside it, and 64 MiB on S3), which is what the operator's own floors follow. At that floor the log holds about two days at the reference company's rate, under the seven-day `min_age` a healthy trim keeps, so a company above about thirty seats on those volumes sets `stream.executor_log_max_bytes` or a larger volume, and `log_ceiling_short` says so; a continued session's first request: Claude Code 2.1.310 and 2.1.322 compact before it at 167,000 tokens under a 200,000-token window (a count of 165,922 sent whole, one of 167,834 compacted, the harness's own count of it replicated to the token on both), and a resume adds at most 2,597 bytes of records beside its brief and its turn's attachments at most 2,232; the count's rule matched the harness's recorded count to 73 tokens at 186 real compactions, each just before its boundary, and the bound read at or above that replica at 376,937 cut points of real sessions; the take's meter walks a 118 MiB thread in 1.61 to 1.75 s beside its scrub's 10.7 to 10.8 s, and the collection's read of a main thread at its 256 MiB bound of ordinary lines takes 1.96 to 2.00 s (`BenchmarkTheMeterAtItsBounds`, `BenchmarkTheMainThreadReadAtItsBound`, on two dedicated cores), within the 15 s wait at twice its figure; a continued Claude Code session hands its model what a reading of its kept archive counts on, as probe T measured 2.1.310 and 2.1.322 continue one: 14 continuations a release, 25 whole-line results after the last restart among them and 4 of those off the chain parallel calls leave, every one carried once with its call, and a result the harness wrote itself only for a call its file held none of; five continuations each carrying a seat server's call and its result whatever its server's state; a task notification carried verbatim; every path behind a flag Anthropic's servers set read in both releases' shipped code, not run; the chain a resume hands its model, its leaf and what it recovers off it read in both releases' shipped code, and the rule the reading builds on it reading every one of the 402 of the probes' 432 main sessions that hold a call (no reading for none) and leaving not whole three of the 80 subagent threads it reads there: P2(d)'s torn thread in its two copies, whose line 25 is no record, and its box's copy cut back whole, a record of its own on a branch its own load does not hand (the strict rule); and a reading holds what its readers read of a line, never the line: a whole PDF's Read, 55,924,056 bytes on one line, is read in 26 to 35 ms holding 146.5 to 151.5 KiB (`BenchmarkAReaderAtALineOfAnyLength`), 255 MiB of ordinary lines, the plaintext's bound, in 3.1 to 3.2 s, four prompts of about 64 MiB to it in 1.09 to 1.11 s, the slowest archive measured, a subagent's lines of blocks to the plaintext's and the lines' bounds (2^20 lines, past which a reading fails closed), in 21.4 to 22.6 s, inside the reading's 30 s wait, a thread at both bounds of the model of the resume in 2.3 to 2.5 s, holding 43 MiB, a reading's worst, and an ordinary session in 72 to 88 ms (`BenchmarkAReadingAtItsBounds`, on a dedicated two-core build slot); a seat's saves of its running sessions hold at most its session budget again in the object store while they wait for the collector; a Codex 0.171.0 rollout cut to its first line and everything from its newest `compacted` line (17 lines, 36,975 bytes of 514,791) resumed from a fresh `CODEX_HOME` with the same request as the whole one, 8 input items and 38,769 bytes each with the same instructions and tools, only the new message's minted id differing; a Hermes Agent 0.23.3 dump cut to all but its inactive messages below its newest compaction summary, each settled admission's stored result slimmed (125,568 bytes of 900,353), resumed in a fresh home with the same requests as the whole one, over 13 request pairs in three cases, one that compacted again included, only a UTC time Hermes writes into a file's name differing; a Claude Code transcript gzips 10.4 to one, past the 5.33 of the plaintext and archive bounds, so text meets the plaintext bound first
 - **Tag-status:** unreleased
 
@@ -6956,30 +6957,34 @@ changed the run, read the whole session again with every payload shaped. That
 re-read cost a first reading again: 313.1 s on the bench against 150.2 s, past
 D928's 183 s figure, for one such string at the plaintext bound.
 
-**The run is kept, what follows is shaped.** No reading is repeated. The run,
-1 MiB or more, stays as written, kept from the content-shape rules whatever
+**The run is kept, what follows is shaped.** No reading is repeated. The run, 1
+MiB or more, stays as written, kept from the content-shape rules whatever
 follows it, as a payload's text is; configured values are still taken out
 there, and keyed and credential rules still apply. From the break, the by-value
 pass writes into a fresh shape pass (`executor.payloadBreak`) that first reads
 the run's last `redact.MaxReach` + `redact.MaxCredentialBytes`, 80 KiB
 (`executor.payloadPrimeBytes`). Of what that pass writes, nothing that stands
-for the run is written again, and everything from the break on is. A marker for a match that begins in the run
-and crosses the break is written where the break is. So a key in the run names
-a value after the break, and `<run>/password=v` loses its value after the `=`,
-which a pad reads, so the run breaks at the value's first byte. A token
-straddling the break keeps its part in the run, and is redacted from the
-break on: its marker follows the run. The prime is every rule's reach back
-from where it decides, plus the longest stretch of a real credential that a
-run can hold before a break crosses it. The bounded rules give their longest
-match. A keyed rule's in-run part is its key and the `=`, since any other
-separator breaks the run first. The unbounded token shapes are each cited:
-8 KiB for a bearer token in an HTTP header, and Google's documented 2,048-byte
-access tokens and 512-byte refresh tokens. An OpenSSH certificate's size is
-derived from its format, not a documented limit: 6,453 bytes at OpenSSH's
-largest RSA key with ssh-keygen's default extensions, so the 12 KiB cited holds
-2,763 bytes of key id and principals beside it. `redact.MaxCredentialBytes`,
-16 KiB, is past every one, and the test fails on a rule or a citation past it
-(`redact.TestABreaksPrimeHoldsEveryCredentialThatCrossesIt`).
+for the run is written again, and everything from the break on is. A marker for
+a match that begins in the run and crosses the break is written where the break
+is. So what follows the break is redacted as `redact.Secrets` redacts the whole
+text: a key in the run names a value after the break, and `<run>/password=v`
+loses its value after the `=`, which a pad reads, so the run breaks at the
+value's first byte. A token straddling the break keeps its part in the run, and
+is redacted from the break on: its marker follows the run. The prime is every
+rule's reach back from where it decides, plus the longest stretch of a real
+credential that a run can hold before a break crosses it. The bounded rules
+give their longest match. A keyed rule's in-run part is its key and the `=`,
+since any other separator breaks the run first. The unbounded token shapes are
+each cited: 8 KiB for a bearer token in an HTTP header, and Google's documented
+2,048-byte access tokens and 512-byte refresh tokens. An OpenSSH certificate's
+size is derived from its format, not a documented limit: 6,453 bytes at
+OpenSSH's largest RSA key with ssh-keygen's default extensions, so the 12 KiB
+cited holds 2,763 bytes of key id and principals beside it.
+`redact.MaxCredentialBytes`, 16 KiB, is past every one, and the test fails on a
+rule or a citation past it
+(`redact.TestABreaksPrimeHoldsEveryCredentialThatCrossesIt`). A match whose
+head lies further back than the prime, longer than any real credential, is read
+from the break as though the text began there, so its tail may be kept.
 
 **Only redact says where a piece of its output stands.** The break's pass
 must tell, of its output, what stands for the primed run. Its output alone
