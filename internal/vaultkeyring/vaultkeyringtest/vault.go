@@ -23,13 +23,18 @@ type Vault struct {
 	URL, CAFile              string
 	Mount, Role, JWT         string
 	TransitMount, TransitKey string
-	// Echo makes every refusal repeat the request body, as a careless
-	// proxy might, so a test can hold errors to never carrying it.
+	// Echo makes every refusal repeat what it was sent (the body and the
+	// X-Vault-Token header) and every plaintext it has answered, as a careless
+	// server or proxy might, so a test can hold errors to never carrying them.
 	Echo bool
+	// Decrypt, set, answers every authorised decrypt in place of the transit
+	// engine: a test's 5xx, empty, oversized, truncated or hanging answer.
+	Decrypt http.HandlerFunc
 
 	mu        sync.Mutex
 	plain     map[string]string
 	tokens    map[string]bool
+	answered  []string
 	logins    int
 	decrypts  int
 	unhandled []string
@@ -87,46 +92,79 @@ func (v *Vault) Calls() (logins, decrypts int, unhandled []string) {
 func (v *Vault) serve(w http.ResponseWriter, r *http.Request) {
 	var body map[string]string
 	_ = json.NewDecoder(r.Body).Decode(&body)
+	token := r.Header.Get("X-Vault-Token")
+	if v.override(r, token) {
+		v.Decrypt(w, r)
+		return
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/auth/"+v.Mount+"/login":
 		v.logins++
 		if body["role"] != v.Role || body["jwt"] != v.JWT {
-			v.refuse(w, http.StatusForbidden, "permission denied", body)
+			v.refuse(w, http.StatusForbidden, "permission denied", body, token)
 			return
 		}
-		token := "hvb." + base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("t", 24)+r.RemoteAddr))
-		v.tokens[token] = true
+		issued := "hvb." + base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("t", 24)+r.RemoteAddr))
+		v.tokens[issued] = true
 		answer(w, http.StatusOK, map[string]any{"auth": map[string]any{
-			"client_token": token, "policies": []string{v.Role}, "lease_duration": 300, "renewable": false,
+			"client_token": issued, "policies": []string{v.Role}, "lease_duration": 300, "renewable": false,
 		}})
-	case r.Method == http.MethodPost && r.URL.Path == "/v1/"+v.TransitMount+"/decrypt/"+v.TransitKey:
+	case r.Method == http.MethodPost && r.URL.Path == v.decryptPath():
 		v.decrypts++
-		if !v.tokens[r.Header.Get("X-Vault-Token")] {
-			v.refuse(w, http.StatusForbidden, "permission denied", body)
+		if !v.tokens[token] {
+			v.refuse(w, http.StatusForbidden, "permission denied", body, token)
 			return
 		}
 		plain, ok := v.plain[body["ciphertext"]]
 		if !ok {
-			v.refuse(w, http.StatusBadRequest, "cipher: message authentication failed", body)
+			v.refuse(w, http.StatusBadRequest, "cipher: message authentication failed", body, token)
 			return
 		}
+		v.answered = append(v.answered, plain)
 		answer(w, http.StatusOK, map[string]any{"data": map[string]string{"plaintext": plain}})
 	default:
 		v.unhandled = append(v.unhandled, r.Method+" "+r.URL.Path)
-		v.refuse(w, http.StatusNotFound, "unsupported path", body)
+		v.refuse(w, http.StatusNotFound, "unsupported path", body, token)
 	}
 }
 
-func (v *Vault) refuse(w http.ResponseWriter, status int, said string, body map[string]string) {
+// override reports whether Decrypt answers r, counting it: an authorised
+// decrypt while Decrypt is set.
+func (v *Vault) override(r *http.Request, token string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.Decrypt == nil || r.URL.Path != v.decryptPath() || !v.tokens[token] {
+		return false
+	}
+	v.decrypts++
+	return true
+}
+
+func (v *Vault) decryptPath() string { return "/v1/" + v.TransitMount + "/decrypt/" + v.TransitKey }
+
+func (v *Vault) refuse(w http.ResponseWriter, status int, said string, body map[string]string, token string) {
 	errs := []string{said}
 	if v.Echo {
 		for k, val := range body {
 			errs = append(errs, k+"="+val)
 		}
+		errs = append(errs, "X-Vault-Token: "+token)
+		errs = append(errs, v.answered...)
 	}
 	answer(w, status, map[string]any{"errors": errs})
+}
+
+// Tokens are the Vault tokens this fake has issued.
+func (v *Vault) Tokens() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	out := make([]string, 0, len(v.tokens))
+	for t := range v.tokens {
+		out = append(out, t)
+	}
+	return out
 }
 
 func answer(w http.ResponseWriter, status int, body any) {

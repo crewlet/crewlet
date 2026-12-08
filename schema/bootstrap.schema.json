@@ -1487,7 +1487,7 @@
               "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
             }
           ],
-          "description": "Vault's address, such as https://vault.example.com:8200. https, or http on loopback alone: the answers carry the keys.",
+          "description": "Vault's address, such as https://vault.example.com:8200. https, or plain http only to a loopback address or localhost: the answers carry the keys.",
           "type": [
             "string",
             "number",

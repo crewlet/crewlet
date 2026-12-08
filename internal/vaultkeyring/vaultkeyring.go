@@ -22,14 +22,31 @@
 //
 // # What it never says
 //
-// No error, log line or panic carries the token, a ciphertext or a key:
-// Vault's own error text is passed on only with each of them removed
-// ([scrub]), and each failure names the role, mount, key and entry id.
+// No error, log line or panic carries the service account token, the Vault
+// token, a ciphertext or a key already decrypted: Vault's own error text, and
+// a transport's, is passed on only with each of them removed ([scrub]), and
+// each failure names the role, mount, key and entry id.
+//
+// # Its own transport
+//
+// Calls go over a transport of their own: no proxy from the environment, TLS
+// verified against the configured bundle, no redirect followed (it would carry
+// the token elsewhere), and plain http only to a literal loopback address or
+// `localhost` ([PlainHTTPAllowed]), since the answers carry keys.
+//
+// # What the engine's user can read
+//
+// For the pod's life the token file and the wrapped entries stay readable by
+// the user the engine runs as, so anything running as that user can log in as
+// the engine's role and decrypt them. That is no regression: a keyring held in
+// the file is readable by the same user in the clear. A token handed over once
+// at start and then removed (an init container's short-lived token) would
+// close it, and is not built.
 //
 // # Why a leaf
 //
-// It imports nothing of the engine but [internal/httpx]'s transport, so the
-// configuration that names its inputs can call it without a cycle.
+// It imports nothing of the engine, so the configuration that names its
+// inputs can call it without a cycle.
 package vaultkeyring
 
 import (
@@ -42,6 +59,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -49,8 +67,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // Source is where a wrapped keyring is opened: Vault's address, how the engine
@@ -88,6 +104,17 @@ const (
 
 // ErrUnwrap is every failure to open a wrapped keyring.
 var ErrUnwrap = errors.New("the keyring could not be unwrapped from Vault")
+
+// PlainHTTPAllowed reports whether a Vault address on host may be plain http:
+// a literal loopback address or `localhost`, never a name that resolves
+// elsewhere (a `*.localhost` name is resolved like any other).
+func PlainHTTPAllowed(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
 
 // ReadWrapped reads the wrapped entries in dir: each regular file is one entry,
 // its name the key id and its content the transit ciphertext. Names starting
@@ -178,6 +205,8 @@ func Unwrap(ctx context.Context, src Source, wrapped map[string]string) (map[str
 		if out.Data.Plaintext == "" {
 			return nil, fmt.Errorf("%w: decrypting entry %q with %s: Vault returned no plaintext", ErrUnwrap, id, decrypt)
 		}
+		// A later entry's failure must not repeat an earlier entry's key.
+		c.secrets = append(c.secrets, out.Data.Plaintext)
 		plain[id] = out.Data.Plaintext
 	}
 	return plain, nil
@@ -196,6 +225,11 @@ func newClient(src Source) (*client, error) {
 	if err != nil || base.Host == "" {
 		return nil, fmt.Errorf("%w: the address %q is not a URL", ErrUnwrap, src.Address)
 	}
+	// Checked again here, not only where the address is configured: the
+	// answers carry keys, so no caller reaches Vault over plain http elsewhere.
+	if base.Scheme != "https" && (base.Scheme != "http" || !PlainHTTPAllowed(base.Hostname())) {
+		return nil, fmt.Errorf("%w: the address %q is not https, or plain http on a loopback address", ErrUnwrap, src.Address)
+	}
 	var pool *x509.CertPool
 	if src.CAFile != "" {
 		pem, err := readLimited(src.CAFile, maxResponseBytes)
@@ -207,12 +241,23 @@ func newClient(src Source) (*client, error) {
 			return nil, fmt.Errorf("%w: the CA bundle %s holds no PEM certificate", ErrUnwrap, src.CAFile)
 		}
 	}
-	hc := httpx.Customized(requestTimeout, func(t *http.Transport) {
-		t.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
-	})
-	// A redirect would carry the token to wherever it points: Vault's
-	// standbys forward rather than redirect, so one is refused as an answer.
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	dialer := &net.Dialer{Timeout: requestTimeout, KeepAlive: requestTimeout}
+	hc := &http.Client{
+		Timeout: requestTimeout,
+		// Its own transport, so no proxy from the environment sees a token
+		// and no other client's settings apply.
+		Transport: &http.Transport{
+			Proxy:               nil,
+			DialContext:         dialer.DialContext,
+			TLSClientConfig:     &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+			TLSHandshakeTimeout: requestTimeout,
+			ForceAttemptHTTP2:   true,
+			MaxIdleConns:        1,
+		},
+		// Vault's standbys forward rather than redirect, and a redirect would
+		// carry the token wherever it points: one is an answer, not followed.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	return &client{base: base, http: hc}, nil
 }
 
@@ -235,9 +280,12 @@ func (c *client) post(ctx context.Context, path, token string, body any, out any
 		return errors.New(c.scrub(err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return fmt.Errorf("reading the answer: %w", err)
+		return errors.New(c.scrub("reading the answer: " + err.Error()))
+	}
+	if len(answer) > maxResponseBytes {
+		return fmt.Errorf("status %d: the answer is larger than %d bytes", resp.StatusCode, maxResponseBytes)
 	}
 	if resp.StatusCode/100 != 2 {
 		var failure struct {
@@ -251,7 +299,7 @@ func (c *client) post(ctx context.Context, path, token string, body any, out any
 		return fmt.Errorf("status %d: %s", resp.StatusCode, c.scrub(said))
 	}
 	if err := json.Unmarshal(answer, out); err != nil {
-		return fmt.Errorf("the answer is not JSON: %w", err)
+		return errors.New(c.scrub("the answer is not JSON: " + err.Error()))
 	}
 	return nil
 }
