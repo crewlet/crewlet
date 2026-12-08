@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -194,10 +195,353 @@ func TestAScratchNodeFileStartsNoGuard(t *testing.T) {
 	}
 }
 
+// kept is how one Keep was answered.
+type kept struct {
+	id    string
+	fresh bool
+	err   error
+}
+
+// keepAsync keeps id on channel from a goroutine of its own, as a request
+// being admitted does; how it was answered arrives on the channel.
+func keepAsync(file store.TakenRequests, channel, id string) <-chan kept {
+	got := make(chan kept, 1)
+	go func() {
+		fresh, err := file.Keep(context.Background(), channel, id, takenAt.Add(time.Hour))
+		got <- kept{id: id, fresh: fresh, err: err}
+	}()
+	return got
+}
+
+// gathered waits until n Keeps wait at once in a line (reached), or fails t.
+func gathered(t *testing.T, reached <-chan struct{}, n int) {
+	t.Helper()
+	select {
+	case <-reached:
+	case <-t.Context().Done():
+		t.Fatalf("%d Keeps never waited at once in the node file's line", n)
+	}
+}
+
+// heldAtTheFirstCommit opens a node file whose write commits hold while
+// armed, wrapping each through more (a commit fault, where set), and has a lone
+// Keep of w-0 on channel reach its held commit, so the Keeps a case starts next
+// wait for it.
+func heldAtTheFirstCommit(t *testing.T, path, channel string,
+	more func(driver.Driver) driver.Driver) (*store.DB, *storetest.CommitHold, <-chan kept) {
+	t.Helper()
+	hold := storetest.HoldCommits(t)
+	wrap := hold.Wrap
+	if more != nil {
+		wrap = func(d driver.Driver) driver.Driver { return hold.Wrap(more(d)) }
+	}
+	db := storetest.OpenNode(t, path, store.Options{WrapDriver: wrap})
+	t.Cleanup(func() { _ = db.Close() })
+	hold.Arm()
+	first := keepAsync(store.NewTakenRequests(db), channel, "w-0")
+	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
+		t.Fatalf("a lone Keep did not commit at once: %v", err)
+	}
+	return db, hold, first
+}
+
+// rowsOf is how many rows db holds for channel's id.
+func rowsOf(t *testing.T, db *store.DB, channel, id string) int {
+	t.Helper()
+	var n int
+	if err := db.Read(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT count(*) FROM signed_request_taken
+			WHERE channel = ? AND id = ?`, channel, id).Scan(&n)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// KEEPS THAT ARRIVE WHILE A COMMIT IS IN FLIGHT SHARE THE NEXT ONE: a lone Keep
+// commits at once, alone, and the eight that arrive while its commit is held
+// are kept, every one, by one more commit, not eight.
+//
+// Mutation: a batch carries one id (maxTakenBatch 1), so every Keep commits
+// its own transaction: nine commits, red.
+func TestKeepsWaitingForACommitShareTheNextOne(t *testing.T) {
+	t.Parallel()
+	db, hold, first := heldAtTheFirstCommit(t, filepath.Join(t.TempDir(), "node.db"), "estate", nil)
+	file := store.NewTakenRequests(db)
+	const waiting = 8
+	reached := store.TakenWaitingReaches(db, waiting)
+	var answers []<-chan kept
+	for i := range waiting {
+		answers = append(answers, keepAsync(file, "estate", fmt.Sprintf("w-%d", i+1)))
+	}
+	gathered(t, reached, waiting)
+	hold.Release()
+	for _, answer := range append(answers, first) {
+		if got := <-answer; got.err != nil || !got.fresh {
+			t.Errorf("keep %s = (fresh %t, %v), want it kept fresh", got.id, got.fresh, got.err)
+		}
+	}
+	if n := hold.Committed(); n != 2 {
+		t.Errorf("%d Keeps made %d commits, want 2: the lone first, and one for the %d that waited for it",
+			waiting+1, n, waiting)
+	}
+	for i := range waiting + 1 {
+		if n := rowsOf(t, db, "estate", fmt.Sprintf("w-%d", i)); n != 1 {
+			t.Errorf("w-%d has %d rows, want 1", i, n)
+		}
+	}
+}
+
+// A BATCH IS BOUNDED BY COUNT AND BY BYTES: the Keeps waiting for a held
+// commit are carried MaxTakenBatch at a time, and ids that together pass
+// MaxTakenBatchBytes are carried apart, each batch taking its first id
+// whatever its size; every one is kept.
+//
+// Mutation: a batch takes the whole line (commitHead skips its bound): one
+// commit carries them all, red.
+func TestABatchIsBoundedByCountAndBytes(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		ids     []string
+		commits int
+	}{
+		{name: "count", ids: idsOf(store.MaxTakenBatch+1, 4), commits: 2},
+		{name: "bytes", ids: idsOf(3, store.MaxTakenBatchBytes*2/3), commits: 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db, hold, first := heldAtTheFirstCommit(t, filepath.Join(t.TempDir(), "node.db"), "estate", nil)
+			file := store.NewTakenRequests(db)
+			reached := store.TakenWaitingReaches(db, len(c.ids))
+			var answers []<-chan kept
+			for _, id := range c.ids {
+				answers = append(answers, keepAsync(file, "estate", id))
+			}
+			gathered(t, reached, len(c.ids))
+			hold.Release()
+			for _, answer := range append(answers, first) {
+				if got := <-answer; got.err != nil || !got.fresh {
+					t.Errorf("keep of %d bytes = (fresh %t, %v), want it kept fresh", len(got.id), got.fresh, got.err)
+				}
+			}
+			if n := hold.Committed(); n != 1+c.commits {
+				t.Errorf("%d Keeps waiting made %d commits after the first, want %d", len(c.ids), n-1, c.commits)
+			}
+		})
+	}
+}
+
+// idsOf is n distinct ids of size bytes each.
+func idsOf(n, size int) []string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("%0*d", size, i)
+	}
+	return ids
+}
+
+// A SECOND KEEP OF AN ID IN ONE BATCH IS A REPLAY: two Keeps of one id waiting
+// for the same commit are answered one fresh and one not, and the file holds
+// the id once.
+//
+// Mutation: a batch answers fresh for every row it inserted without error
+// (the commit ignores RowsAffected): both are fresh, red.
+func TestASecondKeepOfAnIDInOneBatchIsAReplay(t *testing.T) {
+	t.Parallel()
+	db, hold, first := heldAtTheFirstCommit(t, filepath.Join(t.TempDir(), "node.db"), "estate", nil)
+	file := store.NewTakenRequests(db)
+	reached := store.TakenWaitingReaches(db, 2)
+	a, b := keepAsync(file, "estate", "dup"), keepAsync(file, "estate", "dup")
+	gathered(t, reached, 2)
+	hold.Release()
+	if got := <-first; got.err != nil {
+		t.Fatal(got.err)
+	}
+	fresh := 0
+	for _, answer := range []<-chan kept{a, b} {
+		got := <-answer
+		if got.err != nil {
+			t.Fatalf("keep dup: %v", got.err)
+		}
+		if got.fresh {
+			fresh++
+		}
+	}
+	if fresh != 1 {
+		t.Errorf("two Keeps of one id in one batch: %d fresh, want exactly one", fresh)
+	}
+	if n := hold.Committed(); n != 2 {
+		t.Errorf("%d commits, want 2: the two Keeps of dup shared one", n)
+	}
+	if n := rowsOf(t, db, "estate", "dup"); n != 1 {
+		t.Errorf("dup has %d rows, want 1", n)
+	}
+}
+
+// A COMMIT THAT FAILS ADMITS NONE OF ITS BATCH: eight writes wait for a lone
+// first's commit, and the commit carrying them fails. Each is answered
+// unrecorded, none is in the file, and none is held in memory either, so each
+// is admitted when it is asked again once the file heals.
+//
+// Mutations: a failed batch answers its Keeps as the commit's rows said
+// (commitHead leaves fresh and err as the transaction set them): the eight
+// are admitted, red. Guard.take keeps a refused id held: the second ask is
+// refused, red.
+func TestACommitThatFailsAdmitsNoneOfItsBatch(t *testing.T) {
+	t.Parallel()
+	disk := errors.New("injected: the disk refused the commit")
+	fault := storetest.FailCommitAfter(1, disk)
+	db, hold, first := heldAtTheFirstCommit(t, filepath.Join(t.TempDir(), "node.db"), "test.taken", fault.Wrap)
+	c, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold.Release()
+	if got := <-first; got.err != nil {
+		t.Fatal(got.err)
+	}
+	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// THE GUARD'S START COMMITTED ITS SWEEP: the fault lets the lone write's
+	// commit through and fails the batch's.
+	hold.Arm()
+	fault.Arm()
+	admit := func(id string) <-chan signedask.Disposition {
+		sealed, err := c.SealRequest(takenAsk{ID: id, Deadline: takenAt.Add(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(chan signedask.Disposition, 1)
+		go func() { got <- c.Admit(context.Background(), sealed, g, takenAt).Disposition }()
+		return got
+	}
+	lone := admit("lone")
+	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	const batch = 8
+	reached := store.TakenWaitingReaches(db, batch)
+	var answers []<-chan signedask.Disposition
+	for i := range batch {
+		answers = append(answers, admit(fmt.Sprintf("b-%d", i)))
+	}
+	gathered(t, reached, batch)
+	hold.Release()
+	if got := <-lone; got != signedask.Admitted {
+		t.Fatalf("the lone write = %s, want it admitted", got)
+	}
+	for i, answer := range answers {
+		if got := <-answer; got != signedask.Unrecorded {
+			t.Errorf("b-%d, in the batch whose commit failed = %s, want unrecorded", i, got)
+		}
+	}
+	if !fault.Fired() {
+		t.Fatal("the commit fault never fired")
+	}
+	fault.Disarm()
+	for i := range batch {
+		id := fmt.Sprintf("b-%d", i)
+		if n := rowsOf(t, db, "test.taken", id); n != 0 {
+			t.Errorf("%s, unrecorded, has %d rows", id, n)
+		}
+		if got := <-admit(id); got != signedask.Admitted {
+			t.Errorf("%s asked again once the file healed = %s, want admitted: its hold was kept", id, got)
+		}
+	}
+}
+
+// NO WRITE IS ADMITTED WHOSE ID IS NOT ON THE DISK, whether the process dies as
+// the batch's commit fails or just after it lands: eight writes wait for a
+// lone first's commit, the batch's commit fails, or lands and its answer is
+// lost; the file is closed and reopened, as a restart would, and every write
+// admitted is in it.
+//
+// Mutation: a failed batch is answered as its transaction's rows said
+// (commitHead keeps fresh and drops the error): at the commit, the batch is
+// admitted and the reopened file holds none of it, red.
+func TestNoWriteIsAdmittedWhoseIDIsNotOnTheDisk(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		fault *storetest.CommitFault
+	}{
+		{name: "at the commit", fault: storetest.FailCommitAfter(1, errors.New("injected: the commit failed"))},
+		{name: "just after the commit", fault: storetest.LoseCommitAck(1)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "node.db")
+			db, hold, first := heldAtTheFirstCommit(t, path, "test.taken", c.fault.Wrap)
+			ch, err := signedask.New[takenAsk, takenAnswer]("test.taken", ringForTaken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hold.Release()
+			if got := <-first; got.err != nil {
+				t.Fatal(got.err)
+			}
+			g, err := ch.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hold.Arm()
+			c.fault.Arm()
+			var mu sync.Mutex
+			var admitted []string
+			var wg sync.WaitGroup
+			admit := func(id string) {
+				sealed, err := ch.SealRequest(takenAsk{ID: id, Deadline: takenAt.Add(time.Minute)})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				wg.Go(func() {
+					if ch.Admit(context.Background(), sealed, g, takenAt).Disposition == signedask.Admitted {
+						mu.Lock()
+						admitted = append(admitted, id)
+						mu.Unlock()
+					}
+				})
+			}
+			admit("lone")
+			if err := hold.AwaitHeld(t.Context(), 1); err != nil {
+				t.Fatal(err)
+			}
+			const batch = 8
+			reached := store.TakenWaitingReaches(db, batch)
+			for i := range batch {
+				admit(fmt.Sprintf("b-%d", i))
+			}
+			gathered(t, reached, batch)
+			hold.Release()
+			wg.Wait()
+			if !c.fault.Fired() {
+				t.Fatal("the commit fault never fired")
+			}
+			if !slices.Contains(admitted, "lone") {
+				t.Fatalf("the lone write was not admitted: %v", admitted)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened := storetest.OpenNode(t, path, store.Options{})
+			t.Cleanup(func() { _ = reopened.Close() })
+			for _, id := range admitted {
+				if n := rowsOf(t, reopened, "test.taken", id); n != 1 {
+					t.Errorf("%s was admitted and the reopened file holds %d rows of it", id, n)
+				}
+			}
+		})
+	}
+}
+
 // BenchmarkKeepingATakenRequest is one Keep, a committed and fsynced INSERT
 // into the node file, as a write's admission pays it: writers=1 serially, and
-// writers=16 at once (sixteen requests admitted together queue on the file's
-// one write lock). Each arm reports the p50 and p99 of one Keep, for the cost
+// writers=16 at once (sixteen requests admitted together, which share
+// commits). Each arm reports the p50 and p99 of one Keep, for the cost
 // beside an estate write's (internal/statelog's BenchmarkArbitratedWrite,
 // members=1, sync=always, is that write's floor).
 func BenchmarkKeepingATakenRequest(b *testing.B) {
