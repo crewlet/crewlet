@@ -234,15 +234,7 @@ func (e *endRing) Write(p []byte) (int, error) {
 	if room := e.keep - len(e.buf); room > 0 {
 		take := min(room, len(q))
 		if len(e.buf)+take > cap(e.buf) {
-			// Grown by hand, never past keep: append's doubling would hold
-			// up to twice the bound the collection weighs it at. Doubled only
-			// below half of keep, so the size never overflows.
-			size := e.keep
-			if held := cap(e.buf); held <= e.keep/2 {
-				size = max(2*held, len(e.buf)+take)
-			}
-			grown := make([]byte, len(e.buf), size)
-			e.buf = grown[:copy(grown, e.buf)]
+			e.grow(len(e.buf) + take)
 		}
 		e.buf = append(e.buf, q[:take]...)
 		q = q[take:]
@@ -252,6 +244,22 @@ func (e *endRing) Write(p []byte) (int, error) {
 		q, e.at = q[k:], (e.at+k)%e.keep
 	}
 	return len(p), nil
+}
+
+// grow makes the ring's buffer hold at least need bytes, need at most keep:
+// the next of a sixty-fourth, a sixteenth, a quarter and the whole of keep,
+// so a short stream holds little and none holds past the bound the collection
+// weighs it at, as append's doubling would.
+func (e *endRing) grow(need int) {
+	size := e.keep
+	for _, part := range [...]int{64, 16, 4} {
+		if e.keep/part >= need {
+			size = e.keep / part
+			break
+		}
+	}
+	grown := make([]byte, len(e.buf), size)
+	e.buf = grown[:copy(grown, e.buf)]
 }
 
 // String is what the ring holds, oldest first.
