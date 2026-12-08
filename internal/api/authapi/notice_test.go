@@ -584,10 +584,8 @@ func TestABackChannelLogoutOnANodeBehindIsFinishedOnceItCatchesUp(t *testing.T) 
 	r.estate.mu.Lock()
 	r.estate.behind = false
 	r.estate.mu.Unlock()
-	deadline := time.Now().Add(10 * time.Second)
-	for len(r.closedLineages()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
+	// STOP WAITS FOR THE FOLLOW-UP, which ends once the rows vouch.
+	r.svc.Stop(t.Context())
 	if got := r.closedLineages(); !slices.Equal(got, lineages) {
 		t.Errorf("closed %v once caught up, want %v", got, lineages)
 	}
