@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,23 +14,39 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
+
+// landedAt answers every landed read with its version found.
+type landedAt struct {
+	Reads
+	version artifactsdomain.Version
+}
+
+func (l landedAt) Landed(context.Context, artifacts.ID, string, statelog.Freshness) (artifactsdomain.Landed, error) {
+	return artifactsdomain.Landed{Found: true, Version: l.version}, nil
+}
 
 // A RUN WHOSE CLAIM A RETRY TOOK WRITES NOTHING ON THE RECORD: the retry of
 // its operation took the record up (its lease lapsed, or the store lost it),
-// and every write the first run still makes, its files' reservation, their
-// bytes stored, the undo of a refusal and the close of a version it landed,
-// finds the record no longer its claim inside the compare-and-set and leaves
-// it, and the object it stored, as the retry has them. Each that answers
-// answers an outcome the run cannot establish, the retry's to answer.
+// and every write the first run still makes (its files' reservation, their
+// bytes stored, the undo of a refusal, a give-back the log's refusal binds,
+// the close of a version it landed or one a landed read found) finds the
+// record no longer its claim inside the compare-and-set and leaves it, and
+// the object it stored, as the retry has them, answering an outcome it cannot
+// establish. The undo of an outcome nobody established writes nothing at all.
 //
-// Mutation: drop the claim check from recordFresh, markStored, fail or close,
+// Mutation: drop the claim check from recordFresh, markStored, undo or close,
 // and the record is written past the retry's claim.
 func TestARunWhoseClaimARetryTookWritesNothing(t *testing.T) {
 	t.Parallel()
 	refusal := fmt.Errorf("%w: the head moved", ErrInvalid)
+	unknown := fmt.Errorf("%w: no data node serves the read", coord.ErrUnavailable)
+	answers := map[string]error{"the close of its version": nil, "the close a landed read answers": nil,
+		"the undo of an outcome nobody established": unknown}
 	for name, step := range map[string]func(ctx context.Context, first *run, stored file) error{
 		"its files' reservation": func(ctx context.Context, first *run, stored file) error {
 			more := stored
@@ -41,6 +58,27 @@ func TestARunWhoseClaimARetryTookWritesNothing(t *testing.T) {
 		},
 		"the undo of its refusal": func(ctx context.Context, first *run, _ file) error {
 			return first.fail(ctx, refusal)
+		},
+		"the give-back of a refusal binding every attempt": func(ctx context.Context, first *run, _ file) error {
+			return first.undo(ctx, refusal, true, true)
+		},
+		"the undo of an outcome nobody established": func(ctx context.Context, first *run, _ file) error {
+			return first.undo(ctx, unknown, false, false)
+		},
+		"the close a landed read answers": func(ctx context.Context, first *run, stored file) error {
+			e, err := manifest.NewEntry(stored.Path, stored.ContentType, stored.object(), false)
+			if err != nil {
+				return err
+			}
+			first.s.reads = landedAt{version: artifactsdomain.Version{Number: 2, VersionID: uuid.New(),
+				Manifest: artifacts.Manifest{Files: []artifacts.Entry{e}}}}
+			c := artifactsdomain.Call{OpKey: statelog.NewOpID(first.s.now(), "publish")}
+			_, landed, err := first.s.landed(ctx, c, first, artifacts.IDFor("an artifact"),
+				strings.Repeat("ab", 32))
+			if err == nil && !landed {
+				return errors.New("premise: the landed read found nothing")
+			}
+			return err
 		},
 		"the close of its version": func(ctx context.Context, first *run, stored file) error {
 			e, err := manifest.NewEntry(stored.Path, stored.ContentType, stored.object(), false)
@@ -84,8 +122,11 @@ func TestARunWhoseClaimARetryTookWritesNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := step(ctx, first, stored); err != nil && !errors.Is(err, ErrFinalizeLapsed) ||
-				err == nil && name != "the close of its version" {
+			want, told := answers[name]
+			switch err := step(ctx, first, stored); {
+			case told && !errors.Is(err, want):
+				t.Errorf("the run whose claim was taken answered %v, want %v", err, want)
+			case !told && !errors.Is(err, ErrFinalizeLapsed):
 				t.Errorf("the run whose claim was taken answered %v, want an outcome it cannot establish", err)
 			}
 			after, revAfter, err := s.res.UploadRecord(ctx, rec.ID)
