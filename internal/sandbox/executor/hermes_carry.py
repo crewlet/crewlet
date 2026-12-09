@@ -395,9 +395,9 @@ ROW_KEYS_ALLOWANCE = 256
 def live(db_path, title, limit):
     """Whether the history a resume of the session titled title answers with fits in limit bytes: `ok N`, else
     `over N`, N its bytes as the frame carries them (JSON, UTF-8). Counted by Hermes's own local_history functions
-    over its store opened as `hermes sessions` opens it to read ([answered]); where that cannot be opened, from
-    the store's columns ([stored]). Either way never less than the answer: a session counted over the limit may
-    yet have fitted, but none counted under it is past it."""
+    over its store opened as `hermes sessions` opens it to read ([answered]), the answer's own bytes (measured on
+    0.23.3, #2396, escapes and multi-byte text included); where that cannot be opened, from the store's columns
+    ([stored]), which errs high. Either way never less than the answer: none counted under the limit is past it."""
     db = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
     ids = lineage(db, title)
     if not ids:
