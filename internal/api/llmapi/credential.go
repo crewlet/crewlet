@@ -564,10 +564,10 @@ func (s *Service) sittingOutHere(ctx context.Context, keys []string) ([]string, 
 var harnessProducts = map[config.Harness]string{
 	config.HarnessClaudeCode: "Claude Code", config.HarnessCodex: "Codex",
 	config.HarnessGeminiCLI: "Gemini CLI", config.HarnessQwenCode: "Qwen Code",
-	config.HarnessOpenCode: "OpenCode", config.HarnessCursorAgent: "Cursor",
-	config.HarnessCopilot: "GitHub Copilot", config.HarnessGrok: "Grok",
-	config.HarnessMuseCode: "Muse Code", config.HarnessKimiCode: "Kimi Code",
-	config.HarnessHermes: "Hermes", config.HarnessPi: "Pi",
+	config.HarnessOpenCode: "OpenCode", config.HarnessCopilot: "GitHub Copilot",
+	config.HarnessGrok: "Grok", config.HarnessMuseCode: "Muse Code",
+	config.HarnessKimiCode: "Kimi Code", config.HarnessHermes: "Hermes",
+	config.HarnessPi: "Pi",
 }
 
 // agentName is an entry's harness in a sentence.

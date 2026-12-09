@@ -94,7 +94,6 @@ Pick the harness by whose models you want, then the sign-in by how you pay:
 | Google's (Gemini) | `gemini-cli` | a Google account login (an individual's free Code Assist tier, Google AI Pro or Ultra, or an organization's Code Assist licence), a Gemini API key (`GEMINI_API_KEY`), or Vertex AI | yes; a person's notes, late calls and wakes reach its run only as it is about to finish ([Gemini CLI](code-sandbox.md#gemini-cli)) |
 | Alibaba's (Qwen) | `qwen-code` | an OpenAI-compatible key (`OPENAI_API_KEY`), or a Qwen subscription login (not measured against Qwen's service) | yes; a note reaches its run between tool batches, never after the last ([Qwen Code's notes](code-sandbox.md#qwen-codes-notes)) |
 | Open models: OpenRouter, a hosted provider, a local server | `opencode` | the model provider's key in `env`, under that provider's own variable, or a login of OpenCode's own | yes |
-| Cursor's | `cursor-agent` | a Cursor login, or a Cursor API key in `CURSOR_API_KEY` (`auth.mode: api-key`) | yes, on Cursor Agent 2026.11.22-e9042b2 ([its runner](code-sandbox.md#cursor-agent)) |
 | GitHub's (Copilot) | `copilot` | a fine-grained PAT with Copilot Requests in `COPILOT_GITHUB_TOKEN` (`auth.mode: api-key`), or a login of Copilot's own | yes |
 | xAI's (Grok) | `grok` | an xAI API key (`XAI_API_KEY`, `auth.mode: api-key`), or a Grok login | yes — Grok Build 2.0.15 ([its runner](code-sandbox.md#grok-build)) |
 | Meta's (Muse) | `muse-code` | a Muse Code login, or a metered `META_API_KEY` (`auth.mode: api-key`) | yes — Muse Code 1.4.25 ([its runner](code-sandbox.md#muse-code)) |
@@ -102,9 +101,11 @@ Pick the harness by whose models you want, then the sign-in by how you pay:
 | Nous Portal or any provider's, through Hermes | `hermes` | the provider's key in `env`, under that provider's own variable, or a login of Hermes's own | yes, on Hermes Agent 0.23.3 ([its runner](code-sandbox.md#hermes-agent)) |
 | Any provider's, through Pi | `pi` | the provider's key in `env`, under that provider's own variable, or a login of pi's own | yes, on Pi 1.6.0 ([its runner](code-sandbox.md#pi)) |
 
+Ran Cursor Agent? Use `grok`: Grok Build 2.0 runs Cursor's agent harness.
+
 Every agent seat's executor is its harness's own run in a [sandbox](code-sandbox.md),
 doing the seat's work and code work alike; this build has a harness runner for
-`claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` only, each listed by its built-in profile's
+`claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` only, each listed by its built-in profile's
 `executor` block, which no `overrides` can set. Any other harness serves a seat's reviewer,
 workers and side passes (`llm_review`, `llm_subagent`, `llm_auxiliary`,
 `llm_judge`, `llm_triage`) — its own loop on this host, shell and editor denied, the seat's tools
@@ -250,10 +251,9 @@ through a plugin the engine hands the run's server; measured on OpenCode 2.3.2
 
 ### The other harnesses
 
-Gemini CLI, Qwen Code, Cursor Agent, Copilot, Grok Build, Muse Code, Kimi Code,
-Hermes Agent and Pi each run a seat's executor too ([Gemini
-CLI](code-sandbox.md#gemini-cli), [Qwen Code](code-sandbox.md#qwen-code), [Cursor
-Agent](code-sandbox.md#cursor-agent), [Copilot](code-sandbox.md#github-copilot-cli),
+Gemini CLI, Qwen Code, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent
+and Pi each run a seat's executor too ([Gemini CLI](code-sandbox.md#gemini-cli),
+[Qwen Code](code-sandbox.md#qwen-code), [Copilot](code-sandbox.md#github-copilot-cli),
 [Grok Build](code-sandbox.md#grok-build), [Muse Code](code-sandbox.md#muse-code),
 [Kimi Code](code-sandbox.md#kimi-code), [Hermes Agent](code-sandbox.md#hermes-agent),
 [Pi](code-sandbox.md#pi)) and serve the phases on this host through the same
@@ -309,8 +309,8 @@ providers:
   llm:
     default:
       harness: claude-code             # optional: claude-code (default) | codex | opencode
-                                     #   | gemini-cli | qwen-code | cursor-agent | copilot
-                                     #   | grok | muse-code | kimi-code | hermes | pi | custom
+                                     #   | gemini-cli | qwen-code | copilot | grok
+                                     #   | muse-code | kimi-code | hermes | pi | custom
       model: sonnet                  # REQUIRED — passed to the harness's model flag in its own
                                      #   grammar (opencode: <provider>/<model>). A ${VAR}
                                      #   works; one that resolves to nothing is refused
@@ -540,7 +540,6 @@ being applied is warned about.
 | `kimi-code` | `low` `medium` `high` `xhigh` `max` | `KIMI_MODEL_THINKING_EFFORT` | Sent as given on Kimi's own provider type, unchecked by the harness (whether Moonshot's service refuses a level its model lacks is not measured); an OpenAI-shaped provider is sent none. |
 | `gemini-cli` | none | | Read only from its settings file, per model family. |
 | `qwen-code` | none | | Read only from its settings file. |
-| `cursor-agent` | none | | Part of the model id: name a variant `cursor-agent --list-models` prints, such as `gpt-5.5-high`, or, on a model Cursor lists with parameters, its bracket form, such as `claude-opus-4-8[effort=high]` (`cursor-agent --help`, 2026.11.22-e9042b2; which levels a model takes is Cursor's service's to say). |
 | `custom` | none | | Declare `overrides.effort`. |
 
 The levels are the profile's `effort` field (see [Profile fields](#profile-fields)),
@@ -629,7 +628,7 @@ roles:
 Changing an entry's `harness` is an ordinary revision, applied live on every node: the key keeps its `state_dir`, the new harness opens its own login directory, signed out until you sign it in (`crewlet llm login
 <key>`, or the harness's own sign-in adopted with `-from-host`), and moving back finds the old harness's login where it was left.
 
-**A credential bundle does not move with it.** A bundle belongs to the harness it was exported from and names it, but is keyed by the entry (`CREWLET_LLM_CLI_<KEY>_CREDENTIALS`, or the secret `auth.credential_bundle` references), so after the move it still holds the old harness's login. A restore reads that name, not the files' names, which cannot tell harnesses apart: Codex, Cursor Agent, Grok, Hermes, Muse Code and Pi each keep a login in an `auth.json`. Wherever the new harness's credential directory is empty (every node you have not signed it in on, every container on a fresh volume), each boot and apply refuses the bundle and writes nothing, logged as `harness_bundle_restore_failed` with the harness the bundle names. `crewlet
+**A credential bundle does not move with it.** A bundle belongs to the harness it was exported from and names it, but is keyed by the entry (`CREWLET_LLM_CLI_<KEY>_CREDENTIALS`, or the secret `auth.credential_bundle` references), so after the move it still holds the old harness's login. A restore reads that name, not the files' names, which cannot tell harnesses apart: Codex, Grok, Hermes, Muse Code and Pi each keep a login in an `auth.json`. Wherever the new harness's credential directory is empty (every node you have not signed it in on, every container on a fresh volume), each boot and apply refuses the bundle and writes nothing, logged as `harness_bundle_restore_failed` with the harness the bundle names. `crewlet
 llm list`, `status`, `export` and `doctor` say so too, as `crewlet llm import`
 does for another harness's bundle, until it is replaced: sign the new harness in, then export its bundle in the old one's place (`crewlet llm export <key>
 -secret-store`, or pipe `crewlet llm export <key>` into the secret `auth.credential_bundle` references). A deployment relying on the bundle runs the entry signed out until then.
@@ -760,7 +759,7 @@ Both recognitions are `limit_markers` / `auth_markers` on the profile: a literal
 - In a run the harness **reported failed** (a non-zero exit, or its own failure flag, `error_paths`), a sentinel counts anywhere in it: the harness has said this was no answer, so what it printed is its account of why.
 - In a run it did **not**, a sentinel counts only where it **opens** what was said: the first non-empty line begins with it. That is the vendor's report standing where the answer should be (Claude Code's `Usage limit reached · resets …`); an answer that merely mentions a limit, or a tool call carrying one in its arguments, is the answer it is.
 
-Stderr is matched anywhere: the answer does not reach it. The anchoring is what makes the built-in profiles' generic sentinels safe to ship: Copilot's `rate limit` and `usage limit`, Cursor's `usage limit` and `quota` are not measured vendor sentences, and on a clean run count only as the opening of a report. Under `marker_scope: events` a sentinel is instead the failure *class*, compared whole with the harness's own failure event and nothing else (see [harness flags drift](#harness-flags-drift--and-thats-a-config-edit-not-a-release)). Every sit-out logs `harness_limit_reported` with where its sentinel matched (`report`, `failed-run`, `stderr` or `event`) and the line it matched, so a doubtful one can be traced to what the vendor said.
+Stderr is matched anywhere: the answer does not reach it. The anchoring is what makes the built-in profiles' generic sentinels safe to ship: Copilot's `rate limit` and `usage limit` are not measured vendor sentences, and on a clean run count only as the opening of a report. Under `marker_scope: events` a sentinel is instead the failure *class*, compared whole with the harness's own failure event and nothing else (see [harness flags drift](#harness-flags-drift--and-thats-a-config-edit-not-a-release)). Every sit-out logs `harness_limit_reported` with where its sentinel matched (`report`, `failed-run`, `stderr` or `event`) and the line it matched, so a doubtful one can be traced to what the vendor said.
 
 A sentinel has to be the vendor's *wording*: `crewlet validate` refuses a profile with one that contains no letters. A shipped profile once carried `sentinel: "429"`; a bare number matched as a substring is not a rate limit: it is a model quoting an HTTP status, a stack trace's line number, a token count or any ten-digit epoch, and would take a working subscription out of service.
 
@@ -811,8 +810,7 @@ under `auth.mode: api-key`, and one under `inherit-env` whose engine
 environment holds the profile's `api_key_env` — runs in the seat's
 `key-seats/` home of its own per seat and entry, never seeded with the login, nothing carried back to
 `credentials/`. Reason: a harness may keep what a key signed it in to in its
-login file (`cursor-agent` writes the `CURSOR_API_KEY` session and the key into
-`auth.json` and prefers it to the variable), which in a login's home would be
+login file and prefer it to the variable, which in a login's home would be
 carried back as the login of record and sign every subscription seat in with
 the key. A key home's credential files are removed as each generation opens and
 closes, and while one of its calls runs, the next call into the same home would
@@ -896,7 +894,6 @@ other MCP server — the home's, a project's or a plugin's — starts beside it
 | `gemini-cli` | `web_fetch`, `google_web_search` | A policy file in the seat's home denies every tool and allows the two web tools above the denial (a machine-wide policy under `/etc/gemini-cli/policies`, administrator-writable, outranks it). The first `.gemini/.env` or `.env` found walking up to `/` is loaded and the `.git` file does not stop it, so the call's directory holds one of each, only a comment. `GEMINI_CLI_TRUST_WORKSPACE=true` trusts the call's directory, which a headless run requires (untrusted, every call exited 55); usage statistics off. `--allowed-mcp-server-names crewlet` on every call, so no MCP server but the engine's starts, a home extension's included |
 | `qwen-code` | `web_fetch` (`web_search` only where a DashScope search backend is configured) | `tools.core` allows the web tools and `permissions.deny` names every other tool 0.28.4 registers; memory extraction, chat recording, usage statistics, skills, hooks and the harness's retry rounds off. `--allowed-mcp-server-names crewlet` on every call, so no MCP server but the engine's starts, a home extension's included. The `.git` file does not stop its `.env` walk, so the call's directory holds its own `.qwen/.env` |
 | `opencode` | `webfetch`, `websearch` | `OPENCODE_CONFIG_PROJECT_DISABLE` (`isolation_env`) switches off the project configuration walk, and `OPENCODE_CONFIG_DIR` points into the call's directory, where the policy is seeded — see [Tool calls on this host](#tool-calls-on-this-host). The managed configuration (`/etc/opencode` on Linux), administrator-writable, still applies |
-| `cursor-agent` | `WebFetch` (a `.cursor/cli.json` in the call's directory denies shell, write and read) | `--trust`, without which print mode refuses the new directory ("Workspace Trust Required"), and `--exclude-workspace-context`. With the `.git` file no hook, `cli.json` or `mcp.json` above the call is read. **Its rule loader walks to `/`**, and nothing stops it: on 2026.11.22-e9042b2 every `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.cursor/rules` file above the call reached the local-loop build's request, flag or not, with a `.git` file or directory, a repository or a home above, a `.cursorignore` or `--disable-project-configs` (measured). So a call with one above its directory is refused, naming the file (`ancestor_files`); `crewlet llm doctor` reports the same on its smoke line, and a node warns it (`harness_ancestor_files`) at boot and on every apply rather than refuse to start, as for an entry with no sign-in: put `state_dir` where none is above it |
 | `copilot` | `web_fetch` (`--available-tools`, its URLs allowed by `--allow-all-urls`; the 1.0.114 bundle lists a `web_search` among its GitHub server's tools on a GitHub sign-in, not measured) | The `.git` file ends the walk for instruction files, hooks and repository settings. Custom-agent discovery walks past it to the enclosing repository's root; none reaches a request, since the task tool that lists them is unavailable. `--disable-client-telemetry`, and `COPILOT_AUTO_UPDATE=false` |
 | `grok` | `WebSearch` (`--tools`; every other tool 2.0.15 offers denied by the name it offers it under, but the five `--disallowed-tools` refuses as names, which the allowlist alone hides; 2.0.15 ships no fetch) | No `--trust` on a text call, so it loads no project file. A call starts with nothing from its home that the profile does not write, but the login: the daemon's state and sessions, the runtime it unpacks, the bundled skills, the instruction files, rules, skills, commands, agents, workflows, hooks and `hooks-paths` under `.grok`, `.agents`, `.claude` and `.cursor`, the home's bash start files and `.grok/models_cache.json` are pruned every generation, and the home's `config.toml` turns the other vendors' sources off, each cell `sessions` included. Background workflows, the turn-summary request and cross-session memory off |
 | `muse-code` | `web_search`, `web_fetch` (`run.toolset` in the seeded settings) | The run trusts its workspace (`--trust-workspace`, without which 1.4.25 starts no MCP server), and the workspace is the call's own directory: the `.git` file ends the harness's walk for project rules, skills, hooks and servers there. `--no-foreign-personal-context` keeps other harnesses' personal rules and skills (a `CLAUDE.md` under the home's `.claude`) out; `--disable-reminders` turns off the reminder requests that each re-sent the prompt |
@@ -965,7 +962,7 @@ Where the loop runs, what else it may touch and how long it lives are the
 | How it reaches the seat's tools | over HTTP, the [MCP bridge](#the-tool-bridge) | a stdio relay into a unix socket this process serves for the run alone ([below](#the-seats-tools-as-one-mcp-server)); no listener |
 | Who decides each call | the bridge: grant, skill guard, fence, order and the run's end, per call; the rounds are the harness's alone | the phase's tool loop: grant, skill guard, fence, budget, round cap, terminator, a person's note ([every gate](#every-call-passes-the-phases-gates)) |
 | Lifetime | **detached** — outlives the turn, resumes it later | the turn's own: the phase starts a run, ends it when needed, and starts the next |
-| Needs | a sign-in *plus* a harness runner for the harness (`claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`), `providers.sandbox` and a bridge the box can reach | a sign-in on this host, and a tool route in the harness's profile (`mcp`) |
+| Needs | a sign-in *plus* a harness runner for the harness (`claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`), `providers.sandbox` and a bridge the box can reach | a sign-in on this host, and a tool route in the harness's profile (`mcp`) |
 
 **The executor is the vendor's whole harness**: a real shell, editor and
 checkout. **Every other phase is the turn's own**: every call passes the phase's
@@ -977,7 +974,7 @@ So one entry serves both: a seat whose `llm` names a `claude-code` entry runs
 its executor as Claude Code in a box and its reviewer, workers and side passes
 as Claude Code on this host. A harness with no harness runner serves the second
 column alone — a launch passes over it — and a seat whose executor chain holds
-no `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi` entry is refused on the write.
+no `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi` entry is refused on the write.
 
 ### The executor's run in a box
 
@@ -1410,7 +1407,6 @@ from a file a *variable* names, a channel `--help` never shows.
 | `gemini-cli` | 0.70.0 | variable, file: `GEMINI_SYSTEM_MD` | — none | none |
 | `qwen-code` | 0.28.4 | variable, file: `QWEN_SYSTEM_MD` | variable, file: `QWEN_SYSTEM_IDENTITY_MD` — the engine's text in place of the vendor's opening identity sentence, the rest kept byte for byte | none |
 | `opencode` | 2.3.2 | discovered file, selected: `.crewlet-config/agents/crewlet-seat.md`, run with `--agent crewlet-seat` | discovered file, read always: `.crewlet-config/AGENTS.md` | replace: none; append: an `Instructions from: <path>` line naming a file in the call's directory |
-| `cursor-agent` | 2026.11.22-e9042b2 | — | — (Cursor's service assembles the system prompt, and the run request carries none). An executor run's are an always-applied rule in its working directory, in every request's first user message; a resumed chat would keep them as its session started, so a continued run hands its conversation back ([its runner](code-sandbox.md#cursor-agent)) | — |
 | `copilot` | 1.0.114 | — none in prompt mode | discovered file, read always: `AGENTS.md` in the call's directory | its environment block, naming the call's directory |
 | `grok` | 2.0.15 | flag, text on argv: `--system-prompt-override` | flag, text on argv: `--rules`, at the very end of the vendor's prompt | none |
 | `muse-code` | 1.4.25 | — none per call | variable, file: `TBH_EVAL_APPEND_SYSTEM_PROMPT_FILE`, undocumented | none |
@@ -1420,8 +1416,7 @@ from a file a *variable* names, a channel `--help` never shows.
 
 Where a harness has one channel, both kinds of call take it: `gemini-cli`
 replaces its prompt for a seat too, `copilot` and `muse-code` keep theirs for a
-side pass too, and `cursor-agent` and `hermes` carry the text in the transcript
-for both.
+side pass too, and `hermes` carries the text in the transcript for both.
 
 **What a row says, where it is not obvious:**
 
@@ -1722,7 +1717,7 @@ a model: `-p` takes the prompt as its value on both, and in `complete_args` it
 read the model flag as the prompt.
 
 **`-p` does not mean the same thing on every harness.** It is print mode on
-`claude-code`, `cursor-agent` and `pi`, the prompt's value on `copilot` and `grok`
+`claude-code` and `pi`, the prompt's value on `copilot` and `grok`
 (neither profile passes it), and on `hermes` it selects a **profile**, a different
 Hermes instance entirely. Borrowing the reflex across profiles is how a seat ends
 up running against a profile named after its own transcript.
@@ -1785,7 +1780,7 @@ Every harness has its own tools (file edits, shell, web fetch). Crewlet does **n
 So every profile **denies the harness's shell and file tools** wherever the vendor offers a way to:
 
 - a command-line flag: Claude Code's `--tools` and `--disallowedTools`, Copilot's `--available-tools` and `--deny-tool`, grok's `--tools` and `--disallowed-tools`, Hermes's `--toolsets`, Pi's `--no-tools`, Codex's feature switches and read-only sandbox;
-- a settings file the engine writes into the seat's home or the per-call working directory before every call: Gemini CLI's policy file, Qwen Code's `settings.json`, OpenCode's `opencode.json`, Cursor's `.cursor/cli.json`, Muse Code's `run.toolset`;
+- a settings file the engine writes into the seat's home or the per-call working directory before every call: Gemini CLI's policy file, Qwen Code's `settings.json`, OpenCode's `opencode.json`, Muse Code's `run.toolset`;
 - Kimi Code's agent file.
 
 The shell is the one that matters: the seat's home and environment are isolated, the filesystem is not, and a harness with a shell reads whatever the engine user can read. Every built-in profile ends with the web tools and nothing else ([which ones, per harness](#isolation-the-part-that-actually-matters)). A vendor with no such switch is declared `local_tools: vendor-default` with a note naming the missing switch, and `crewlet llm doctor` **measures** the stance rather than trusting it (see [Operating it](#operating-it)).
@@ -1927,7 +1922,7 @@ A failed run says why from its stderr and the harness's own failure events (`mcp
 
 ### What each harness does with the seat's tools
 
-Measured per harness against the installed binary, through the engine's own code path, in a network namespace whose only peer was a stand-in for the vendor's API (each profile's comments record version and run); Cursor Agent is the exception, below.
+Measured per harness against the installed binary, through the engine's own code path, in a network namespace whose only peer was a stand-in for the vendor's API (each profile's comments record version and run).
 
 | `harness` | Handed the server by | Record of its requests | Call joined by | A response's calls | Re-reads the list | Tool timeout | Own turn cap |
 |---|---|---|---|---|---|---|---|
@@ -1936,7 +1931,6 @@ Measured per harness against the installed binary, through the engine's own code
 | `gemini-cli` | the call's own `.gemini/settings.json`; `--allowed-mcp-server-names crewlet`, on every call; a home policy allowing it | its chat file in the seat's home, by session id; a response's calls from its second writing (0.70.0 writes its prose, then its calls scheduled, then run), so a request is read once the record moves past it | name and arguments | at once | yes | 600 s | `model.maxSessionTurns`, where set: exit 53 |
 | `qwen-code` | a file named by `--mcp-config`; `--allowed-mcp-server-names crewlet`, on every call; `--allowed-tools mcp__crewlet` | its `stream-json` output | name and arguments | at once only when every one is to a read-only tool | no | 600 s | `--max-session-turns`, where added: exit 53 |
 | `opencode` | `opencode serve` started first, the server in the call's own `opencode.jsonc` (`codemode: false`, `crewlet_*` allowed), polled until connected; the run is `run --server` | its JSON output, a step per request; calls only once they have run; the last step's counts from the server's session | name and arguments | at once | yes | 600 s (`timeout.execution`) | none it reports: its step limit exits 0 |
-| `cursor-agent` | the call's own `.cursor/mcp.json` (the call's directory is its project root); `--approve-mcps`; `cli.json` allows `Mcp(crewlet:*)` | its `stream-json` output, **read from its bundle, not measured** | name and arguments | declared at once, **not measured** | declared no, **not measured** | 60 s, the SDK's, with no knob in print mode | none |
 | `copilot` | `--additional-mcp-config` naming a file in the call's directory; `--available-tools crewlet`, `--allow-tool crewlet`; the home's own server list seeded empty | its session's events file in the seat's home, by the working directory it names | `com.github.copilot/toolCallId` | at once | yes | 600 s | none |
 | `grok` | the call's directory's `.grok/config.toml` declaring the server, read under `--trust`; `--allow MCPTool(*)`; the home's `config.toml` names no server and turns the other vendors' sources off; the model reaches the tools through `GetMcpTools` and `CallMcpTool` | its `streaming-json` output | name and arguments | at once | no | 6,000 s, set (`tool_timeout_sec`) | `max_turns_reached`: exit 1 |
 | `muse-code` | `-c mcpServers.crewlet=…` in a run that trusts its own directory, and `run.toolset` naming `mcp__crewlet__*` beside the web tools | its JSON output; counts only for the whole run, so each request is estimated as read and the total settles it | `idempotencyKey` | one at a time | no | 300 s, its own, with no knob | none: the round cap stops it |
@@ -1952,11 +1946,9 @@ Measured per harness against the installed binary, through the engine's own code
   - Muse Code instead answers the call with a result asking its model for it again, never calling it (a run repeating it ends after 17 requests with no answer, measured on 1.4.25); Hermes asks five times before it exits 2.
 - **A name a harness rewrites.** Hermes runs a close listed tool in place of a name its list does not hold. The engine refuses such a call, because Hermes's record (the file its hook writes) carries the name the model asked for. Grok refuses an unqualified name itself.
 - **No cap of its own.** Hermes has none a headless run can set, and Muse Code's (`--max-model-steps`) fails a run that reaches it, discarding its answer, so the profile passes none (measured against a stand-in: 1,137 requests in 95 seconds on Muse Code 1.4.25, 948 in two minutes on Hermes), so the phase's round cap ends a run that will not stop; OpenCode's step limit ends a run like an answer.
-- **A short tool timeout.** Cursor Agent's sixty seconds is near enough a slow tool's time that the engine answers "still running" ahead of it more often than on any other harness; the next run is handed the result.
-- **Cursor Agent is measured on its local-loop build.** Its model runs on Cursor's own service, which no stand-in answers, so 2026.11.22-e9042b2 was measured through Cursor's own build of the same client with its agent loop run locally: what it loads (the call's own server, run with no approval asked, and no server or hook above the call), the record's calls and counts, and a shell call refused by the call's permissions. The rules above the call's directory reached that build's model request whatever `--exclude-workspace-context` said; what the service leaves out, how it runs a response's calls and whether it re-reads the list are left to `crewlet llm doctor`'s smoke test on a real sign-in, which fails when the record never shows the call the harness made. **On a Cursor team account** the service hands the harness its team's required plugins, which may bring MCP servers and hooks, and `--approve-mcps` approves every server: a seat signed in to a team runs what that team configures, its text functions included, and no profile setting keeps it out. Sign the entry in to an account whose team configures nothing you would not hand a seat.
 ### Finding the answer in the harness's output
 
-On a run that offers tools the answer comes from the harness's [record](#rounds-runs-and-the-harnesss-record): each request's prose, and the last request's is the run's answer. `mcp.output` names the format such a run prints where it differs from a text function's (Grok's `streaming-json`, Cursor Agent's `stream-json`). A text function (a side pass, a probe) reads `output` plus `text_paths` on the profile: `text` takes the whole of stdout, `json` reads one document and `jsonl` concatenates every event that carries a text path, in stream order. `text_paths` is a **list** so a vendor that moved the field between releases needs no override: the first path that resolves to a non-empty string wins, and an empty one falls through to the next.
+On a run that offers tools the answer comes from the harness's [record](#rounds-runs-and-the-harnesss-record): each request's prose, and the last request's is the run's answer. `mcp.output` names the format such a run prints where it differs from a text function's (Grok's `streaming-json`). A text function (a side pass, a probe) reads `output` plus `text_paths` on the profile: `text` takes the whole of stdout, `json` reads one document and `jsonl` concatenates every event that carries a text path, in stream order. `text_paths` is a **list** so a vendor that moved the field between releases needs no override: the first path that resolves to a non-empty string wins, and an empty one falls through to the next.
 
 **What streams.** A caller that watches an answer being written (the dashboard's live view of a round) gets text as the harness writes it. On a run with tools every record streams each request's prose: in fragments where a `delta` path reads them (Claude Code's `text_delta` events, Muse Code's `run.output.delta`), a piece at a time otherwise. A text function streams only from a harness that prints JSON lines: Claude Code, Codex, OpenCode, Qwen Code, Kimi Code and Muse Code. A `json` or `text` profile is read from the whole output, so its answer arrives at the end in one piece.
 
@@ -2037,7 +2029,7 @@ The log lines: `harness_output_bounded` (an answer past its bound), `harness_out
 
 **A run with tools is charged request by request**, as its [record](#rounds-runs-and-the-harnesss-record) shows each one's counts (the `requests` block's `usage` paths, read by the rules below), so a phase is gated on its budget while its harness works. When the run ends, on every outcome (failure, timeout and engine-stopped runs included), whatever it spent beyond what was charged is charged too: the harness's own total for the run where it reports one (Muse Code's record carries counts only for the whole run, so each request is estimated as read and the total settles them; an OpenCode run's stream can drop the final step's counts, and the server's session holds them), else an estimate. **Where exactly one request read no counts of its own** in a record that carries each request's, the remainder is that request's, so its round shows what it cost. Two or more split nothing honestly, and an estimate is never a request's: then the remainder is the run's alone.
 
-A text function's `Completion.InputTokens` / `OutputTokens` come from the harness's own usage report where the profile can find one: on stdout (Claude Code, Codex, Gemini CLI, Qwen Code, Cursor Agent, Muse Code), in a usage file the harness writes (Copilot, Hermes), or from a command run after the call (OpenCode). Where it can't (Grok, Kimi Code and Pi report no readable counts on a text function) the counts are estimated at four characters per token over everything the engine handed the harness: the transcript **and** the system prompt on its channel, since charging the transcript alone would undercount every call. A vendor's own system prompt kept beside the engine's is never seen and not counted. [Budgets](../getting-started/quickstart.md#token-budgets-optional) must keep moving or a seat would run with no ceiling. `crewlet llm doctor` tells you which of the two you get.
+A text function's `Completion.InputTokens` / `OutputTokens` come from the harness's own usage report where the profile can find one: on stdout (Claude Code, Codex, Gemini CLI, Qwen Code, Muse Code), in a usage file the harness writes (Copilot, Hermes), or from a command run after the call (OpenCode). Where it can't (Grok, Kimi Code and Pi report no readable counts on a text function) the counts are estimated at four characters per token over everything the engine handed the harness: the transcript **and** the system prompt on its channel, since charging the transcript alone would undercount every call. A vendor's own system prompt kept beside the engine's is never seen and not counted. [Budgets](../getting-started/quickstart.md#token-budgets-optional) must keep moving or a seat would run with no ceiling. `crewlet llm doctor` tells you which of the two you get.
 
 **`InputTokens` is always the full prompt**, so a budget is charged correctly whatever the cache did; the two cache figures break that total down for cost reporting only. Vendors report it two ways, and the profile says which:
 
@@ -2101,7 +2093,7 @@ usage:
 
 There are three ways to pay for a model, and an entry signs in one of them:
 
-- **A plan**: Claude Pro / Max, ChatGPT Plus / Pro, a Copilot or Cursor seat. The login is the vendor's browser OAuth with PKCE, often with SSO, MFA, or a one-time code. **There is no username/password grant to script**, and a headless browser typing into one would break on the vendor's next login-page change. Routes 0 to 4 below put the vendor's own login where the entry reads it.
+- **A plan**: Claude Pro / Max, ChatGPT Plus / Pro, a Copilot seat. The login is the vendor's browser OAuth with PKCE, often with SSO, MFA, or a one-time code. **There is no username/password grant to script**, and a headless browser typing into one would break on the vendor's next login-page change. Routes 0 to 4 below put the vendor's own login where the entry reads it.
 - **A key**: an Anthropic or OpenAI API key, or the key of the provider an OpenCode model names. Routes 5 and 6.
 - **A cloud account or a gateway**: Amazon Bedrock, Google Vertex AI or Microsoft Foundry billing Anthropic's models to your cloud, or a company gateway in front of them. Route 7.
 
@@ -2429,9 +2421,9 @@ providers:
 `auth.mode: api-key` puts one key into the variable the profile names for it
 (`api_key_env`) and removes the profile's token variable, so the harness bills the
 metered account and cannot fall back onto a plan: `ANTHROPIC_API_KEY` for Claude
-Code, `CODEX_API_KEY` for Codex, and `CURSOR_API_KEY`, `COPILOT_GITHUB_TOKEN`,
-`XAI_API_KEY`, `META_API_KEY`, `GEMINI_API_KEY` and `OPENAI_API_KEY` for Cursor
-Agent, Copilot, Grok, Muse Code, Gemini CLI and Qwen Code ([Supported
+Code, `CODEX_API_KEY` for Codex, and `COPILOT_GITHUB_TOKEN`, `XAI_API_KEY`,
+`META_API_KEY`, `GEMINI_API_KEY` and `OPENAI_API_KEY` for Copilot, Grok, Muse
+Code, Gemini CLI and Qwen Code ([Supported
 harnesses](#supported-harnesses)). `auth.api_key` is a `${VAR}` naming the key;
 left out, the entry looks up the profile's own variable (secret store first, then
 environment), so nothing in the document changes for a key you exported or stored:
@@ -2596,9 +2588,8 @@ its `env` (the gateway's address, the region).
 
 ### A login of several files is written whole
 
-Four harnesses keep one login in several files: `gemini-cli` (`oauth_creds.json` beside
-`google_accounts.json`), `cursor-agent` (`cli-config.json` and `auth.json`),
-`kimi-code` (its OAuth token beside the `config.toml` that names its provider) and
+Three harnesses keep one login in several files: `gemini-cli` (`oauth_creds.json` beside
+`google_accounts.json`), `kimi-code` (its OAuth token beside the `config.toml` that names its provider) and
 `hermes` (`.env`, `auth.json` and `shared/nous_auth.json`, a second copy of a Nous
 Portal login that Hermes signs in from whenever it holds the later-issued pair).
 The files are a login only while they come from the same sign-in, so Crewlet
@@ -2772,7 +2763,6 @@ sidesteps all of this.
 | `gemini-cli` | `gemini` | a Google account login (an individual's free Code Assist tier, Google AI Pro or Ultra, or an organization's Code Assist licence, as Gemini CLI 0.70.0's own authentication guide lists them), `GEMINI_API_KEY`, or Vertex AI under `auth.mode: env` (`GOOGLE_GENAI_USE_VERTEXAI: "true"`, its project and key in `env`); a login whose account Google gives no Code Assist tier is refused as `IneligibleTierError`, named as a refused sign-in | No login subcommand: sign in with `gemini` yourself and adopt that login with `-from-host`. Under `subscription` the profile sets `GOOGLE_GENAI_USE_GCA=true` (`subscription_env`) so the harness uses the copied login (without it every call exited 41, "Please set an Auth method"). One system-prompt channel, `GEMINI_SYSTEM_MD`, replacing the harness's prompt for a seat and a side pass alike. Web tools only, by a policy file; usage read per model and summed. `GOOGLE_CLOUD_PROJECT` passes through. Runs a seat's executor ([Code sandbox › Gemini CLI](code-sandbox.md#gemini-cli)), where its own prompt is kept and the seat's instructions added after it. |
 | `qwen-code` | `qwen` | an OpenAI-compatible key (`OPENAI_API_KEY`), under `auth.mode: api-key`, or a Qwen subscription login (not measured against Qwen's service) | A keyed entry is `auth.mode: api-key` and names its key as `auth.api_key`; `OPENAI_API_KEY` is [shared](#5-a-metered-api-key), so the engine never reads it in the entry's place. A subscription login is adopted with `-from-host` and run with `--auth-type qwen-subscription` ([The other harnesses](#the-other-harnesses)). Signs in with `--auth-type openai`, the endpoint in `OPENAI_BASE_URL` in the entry's `env` ([example](#the-other-harnesses)). A seat's system prompt replaces the harness's opening identity sentence and keeps the rest (`QWEN_SYSTEM_IDENTITY_MD`); a side pass's replaces it whole (`QWEN_SYSTEM_MD`). Answer and usage from `--output-format stream-json`'s result event. Web tools only. Runs a seat's executor over ACP ([Code sandbox › Qwen Code](code-sandbox.md#qwen-code)), where its own prompt is kept and the seat's instructions replace its opening sentence. |
 | `opencode` | `opencode` | a provider key in `env`, or a login of OpenCode's own | **OpenCode 2.3.2 only**: `@opencode/cli` (`opencode --version` prints `opencode v2.3.2`), the one release supported; 1.x (`opencode-ai`) runs neither the profile nor a coding box. Every command runs `--standalone`; without it a call uses OpenCode's background service where one runs, on a port shared by every home on the machine, keeping the credentials of whichever home started it (measured on 2.3.2). `opencode auth login` (only `auth list` for status, no logout; see [the login it keeps in its own database](#1-broker-the-vendors-own-login-any-harness)). A provider key goes in `env` under that provider's own variable, and `doctor` counts it ([A provider key in `env`](#6-a-provider-key-in-env-opencode-hermes-pi)). `model` is `<provider>/<model>` (`anthropic/claude-sonnet-5`, `openrouter/anthropic/claude-sonnet-5`); a bare id is refused on a write. Prompt on stdin; no project configuration from the working directory or its ancestors, only the call's own (see [Tool calls on this host](#tool-calls-on-this-host)); a seat's system prompt in that configuration's `AGENTS.md`, after OpenCode's own, a side pass's as an agent there, replacing it; failures read from the class in its own JSON `error` events only; tokens from the call's session. Runs a seat's executor. |
-| `cursor-agent` | `cursor-agent` | Cursor seat, or `CURSOR_API_KEY` | `cursor-agent login` (and `logout`). The key is the headless alternative, via `auth.mode: api-key`. Runs `--trust` (print mode refuses the call's new directory without it: "Workspace Trust Required"), `--exclude-workspace-context` and `--disable-auto-update` (without it a call installs a newer Cursor and relinks `cursor-agent`, so later calls run a release the profile was not written for). Login kept per platform: `~/.cursor/auth.json` on macOS, `$XDG_CONFIG_HOME/cursor/auth.json` on Linux (the profile's `platforms` section). No system-prompt channel: Cursor's service assembles the prompt, so the seat's text rides the transcript. Its rule loader opens every `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.cursor/rules` file from the call's directory up to `/`, so put `state_dir` outside any tree holding such files ([Isolation](#isolation-the-part-that-actually-matters)). Its tool route follows Cursor's documentation and bundle and is **mostly unmeasured**: `crewlet llm doctor`'s smoke test on a real sign-in is the check, and a team account's required plugins can bring servers no profile keeps out ([caveats](#what-each-harness-does-with-the-seats-tools)). It runs a seat's executor on 2026.11.22-e9042b2 ([its runner](code-sandbox.md#cursor-agent)). |
 | `copilot` | `copilot` | GitHub Copilot seat, or a GitHub token (`COPILOT_GITHUB_TOKEN`) | Prompt on stdin. Authenticates with a GitHub token: `COPILOT_GITHUB_TOKEN` (first of the three variables it reads, ahead of `GH_TOKEN` and `GITHUB_TOKEN`) is its `api_key_env`, reached via `auth.mode: api-key` or `inherit-env`, never forwarded silently. All three outrank its login (measured on 1.0.114, an app installation token included), so `GH_TOKEN` and `GITHUB_TOKEN` are its `sign_in_env`: `auth.mode: env` takes a token under either, and an agent's GitHub token is never put in its executor's box under them ([An agent's own integration credentials](code-sandbox.md#an-agents-own-integration-credentials)). Its login is the system keychain's, or, where none answers and you agree at `crewlet llm login`, `copilotTokens` in `.copilot/config.json`; a keychain login does not reach a seat. No channel replaces its prompt, so every call keeps it, and the engine's text goes in an `AGENTS.md` in the call's directory. Web tools only (`--available-tools`); real token counts from `--usage-output-file`. |
 | `grok` | `grok` | xAI, or `XAI_API_KEY` | **xAI's own harness** from [x.ai/cli](https://x.ai/cli) (its `unified` channel), not the same-named npm package. Accepts `XAI_API_KEY` (named by its signed-out message) through `auth.mode: api-key`. Prompt in a file (`--prompt-file`); the system prompt on argv on both channels (neither flag takes a path): `--rules` for a seat, which keeps the harness's prompt, `--system-prompt-override` for a side pass. Web search only: `--tools WebSearch` with every other tool denied by its 2.0.15 name; 2.0.15 ships no fetch. A run with tools gets the server in its call directory's `.grok/config.toml`, read under `--trust`, and is read from `--output-format streaming-json`; a text function's tokens are estimated. The login (`grok login --device-auth`) signs in through Cursor's site; where 2.0.15 keeps it is unverified, as no account completed one. Runs a seat's executor ([Code sandbox › Grok Build](code-sandbox.md#grok-build)), where its own prompt is kept and the seat's instructions added after it. |
 | `muse-code` | `muse` | Muse Code subscription (Everyday / High / Power Usage), or pay-as-you-go | `muse login` / `muse logout`; the browser sign-in stores `~/.config/muse/auth.json`, which `-from-host` adopts. **No status command.** No headless token: `META_API_KEY` is a *metered* Model API key, via `auth.mode: api-key`. Runs `muse exec --json --trust-workspace` in the call's own directory, denies tools through a seeded `run.toolset`, seeds `telemetry.enabled: false`, and puts the prompt in a **file**, not argv. Token counts once, for the whole run (`run.usage`). A seat's and a side pass's system prompt alike follow the harness's own instructions, through `TBH_EVAL_APPEND_SYSTEM_PROMPT_FILE`, an undocumented variable ([Which harnesses actually have one](#which-harnesses-actually-have-one)). Written for 1.4.25. **Runs a seat's executor** on 1.4.25 ([Muse Code](code-sandbox.md#muse-code)): `META_API_KEY`, or the login (`~/.config/muse/auth.json`), seeded into the box and read back after each run. A signed-in run or call mints an API key as it starts and writes it, with its base URL, into that file; what is carried back to the shared login keeps the key `muse login` stored (`refresh_keys`), so only a login command changes it. A subscription's allowance and its spent-plan wording were not measured (no Meta sign-in): a spent plan is read only off the run's own failure, by the markers below. |
@@ -2933,16 +2923,6 @@ A key not in this table is refused by name. Every mapping field
 them) merges key by key; lists and single values replace wholesale, and `null`
 removes a field.
 
-A built-in profile may differ by platform. Its entry in the shipped table can
-carry a `platforms` section, keyed `darwin` or `linux`, of fields merged over
-it on that platform the same way, before your `overrides` are merged in — so
-an override of a field the section sets wins on both. `cursor-agent` is the
-one that needs it: its login is `~/.cursor/auth.json` on macOS and
-`$XDG_CONFIG_HOME/cursor/auth.json` on Linux, where the engine points
-`XDG_CONFIG_HOME` at the seat home's `.config`. `platforms` is not a key
-`overrides` takes, since an entry's overrides already apply only to the host
-it runs on.
-
 | Field | What it is |
 |---|---|
 | `binary` | The executable, looked up on `PATH` unless it is a path. |
@@ -2981,7 +2961,7 @@ it runs on.
 | `env_sign_in` | The harness reads its model provider's key from its own environment, so a [credential-named](#6-a-provider-key-in-env-opencode-hermes-pi) variable in the entry's `env` signs it in. |
 | `credential_paths` | The login files, relative to the seat home: each must name a file inside it (not the home itself, not a path ending in a separator), no two may share a file name, and none may be named `crewlet-bundle.json` (a bundle's manifest, naming the harness it was exported from) or, beside a `credential_store`, `exported-credentials` (the store's document): the shared directory and a bundle keep each file under its name. |
 | `volatile_paths` | Sessions, transcripts and history, and what the harness would read from the home as instructions or hooks, deleted whenever none of the seat's calls is in flight — as its generation opens and as it closes. Each must stay inside the seat home; a directory is fine. The home's `tmp`, where `TMPDIR` points, is pruned with them whatever the list says. |
-| `ancestor_files` | Names (files or directories) the harness reads from every directory above its call's working directory whatever its flags say: a call with one above it is refused, naming it, `crewlet llm doctor` reports it, and a node warns it at boot and on every apply (`harness_ancestor_files`). `cursor-agent` names `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.cursor/rules` |
+| `ancestor_files` | Names (files or directories) the harness reads from every directory above its call's working directory whatever its flags say: a call with one above it is refused, naming it, `crewlet llm doctor` reports it, and a node warns it at boot and on every apply (`harness_ancestor_files`). No built-in profile names any |
 | `home_daemon` | `{pid_file, stop_args}`: a process the harness starts for a call and keeps in the background to serve the home's later calls with that call's environment (Hermes Agent's gateway). `pid_file` is the file it keeps in the seat home while it runs; `stop_args` the harness's own command that stops the home's daemon, a turn it still runs included (a call cut short leaves its turn running there), and exits 0 when there is none. Declared, a home runs one call at a time, and the engine runs `stop_args` whenever `pid_file` is there as a call releases the home and before a call opens it ([Concurrency within a seat](#concurrency-within-a-seat)). |
 | `login_args` | The vendor's own interactive login, for `crewlet llm login`. |
 | `capture_token_args` | The command that mints a headless token on stdout (`-capture-token`). |
@@ -3010,10 +2990,10 @@ it runs on.
 | `marker_scope` | Where markers match: `answer-and-stderr` (default), `stderr`, or `events` (the class in the harness's own failure events, compared by equality; `jsonl` only, and stderr is not searched). |
 | `marker_events` | Under `marker_scope: events`, the event kinds (read through `event_type_path`) the harness reports a failure in. Refused beside any other scope. |
 | `marker_path` | Under `marker_scope: events`, where in such an event the failure class is; a sentinel must equal it. Refused beside any other scope. |
-| `login_keys` | By a credential file's name, the key paths (dotted, into a JSON object or a `.toml` file's tables; a variable's name in a `.env` file) that are its login, for a **mixed** file the harness also reads its own settings from: `copilot`'s `config.json` (`copilotTokens` and `authTokens`, which Copilot keeps the same token under, and `lastLoggedInUser` and `loggedInUsers`), `cursor-agent`'s `cli-config.json` (`authInfo`), `kimi-code`'s `config.toml` (`default_model`, `default_provider`, `models`, `providers`, `services`, `thinking`), `hermes`'s `.env` (each provider's API key variable, never a base URL or another setting). A seat home on the engine host is seeded with only these fields, whatever else the shared copy holds, and a box with the file whole, its settings with its login, as a person's own home holds it; a refresh is judged changed, and the shared login moved, on these fields alone; what a refresh carries back is the file's `refresh_keys`. Holding none of them such a file is not a login: `doctor` does not report it, a bundle does not carry it, a logout leaves it, and it does not keep a configured bundle from being restored. JSON is read as written (with its `//` lines set aside where `comment_lines` names the file), and a `.env` file as Hermes reads one (comments, an `export` prefix, quoted values); a mixed file that does not read in its format counts as a login and is not seeded, and a key named twice in one object is no reading. A file not named here is a login whole. Each name must be a `credential_paths` file name. |
+| `login_keys` | By a credential file's name, the key paths (dotted, into a JSON object or a `.toml` file's tables; a variable's name in a `.env` file) that are its login, for a **mixed** file the harness also reads its own settings from: `copilot`'s `config.json` (`copilotTokens` and `authTokens`, which Copilot keeps the same token under, and `lastLoggedInUser` and `loggedInUsers`), `kimi-code`'s `config.toml` (`default_model`, `default_provider`, `models`, `providers`, `services`, `thinking`), `hermes`'s `.env` (each provider's API key variable, never a base URL or another setting). A seat home on the engine host is seeded with only these fields, whatever else the shared copy holds, and a box with the file whole, its settings with its login, as a person's own home holds it; a refresh is judged changed, and the shared login moved, on these fields alone; what a refresh carries back is the file's `refresh_keys`. Holding none of them such a file is not a login: `doctor` does not report it, a bundle does not carry it, a logout leaves it, and it does not keep a configured bundle from being restored. JSON is read as written (with its `//` lines set aside where `comment_lines` names the file), and a `.env` file as Hermes reads one (comments, an `export` prefix, quoted values); a mixed file that does not read in its format counts as a login and is not seeded, and a key named twice in one object is no reading. A file not named here is a login whole. Each name must be a `credential_paths` file name. |
 | `comment_lines` | The JSON credential files the harness writes lines opening with `//` into (`copilot`'s `config.json`), read with those lines set aside. In any other JSON credential file such a line does not read, so nothing is carried from that copy. Each name must be a `credential_paths` file name. |
 | `refresh_keys` | By a credential file's name, the key paths (`*` for every key of an object or index of an array there) a refresh carries back from a seat's call or a box's run: the file's tokens and their expiry (`claude-code`'s `claudeAiOauth.accessToken`, `refreshToken` and `expiresAt`; `grok`'s `*.key`, `*.refresh_token` and `*.expires_at`). Every other byte, an endpoint, a provider or client choice, a key a call minted (`muse-code`'s `api_key`), stays as the shared login holds it: only a field the shared copy already holds takes the copy's value, a string for a string or a number for a number, and the file is written in the shared copy's layout, never as the copy's bytes. A file not named here carries nothing back. A copy that does not read in its format carries nothing, and the shared login stays. A login command (`crewlet llm login`) takes the whole file. Each name must be a `credential_paths` file name. |
-| `identity_keys` | By a credential file's name, the key paths (`*` stands for every key of the object there; a last `@subject` reads the value as a JWT and holds its subject claims, `sub` and any claim naming a user or account id) whose values say which login the file is, whose account at which provider: `codex`'s `auth.json` names its ChatGPT account at `tokens.account_id` and a stored key at `OPENAI_API_KEY`, `grok`'s `auth.json` each entry's `*.user_id`, `kimi-code`'s `config.toml` its `default_provider`, `providers` and `services`. A refresh a seat's call or a box's run carries back is written only where, in every file of the copy, changed or not, each holds what the shared login's does, absent from both included: a copy whose account fields or named token name another account, or that dropped a file holding them, is not written back, and the shared one stays. The token named is the ID token for `codex` and `gemini-cli`, the access token for `qwen-code`, `cursor-agent`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi`. The check does not bind the refresh token, or any token it does not name: a copy that keeps the named fields and token passes. Read as `login_keys` reads a file. A file naming no account (tokens and their expiry alone) has none. Each name must be a `credential_paths` file name. |
+| `identity_keys` | By a credential file's name, the key paths (`*` stands for every key of the object there; a last `@subject` reads the value as a JWT and holds its subject claims, `sub` and any claim naming a user or account id) whose values say which login the file is, whose account at which provider: `codex`'s `auth.json` names its ChatGPT account at `tokens.account_id` and a stored key at `OPENAI_API_KEY`, `grok`'s `auth.json` each entry's `*.user_id`, `kimi-code`'s `config.toml` its `default_provider`, `providers` and `services`. A refresh a seat's call or a box's run carries back is written only where, in every file of the copy, changed or not, each holds what the shared login's does, absent from both included: a copy whose account fields or named token name another account, or that dropped a file holding them, is not written back, and the shared one stays. The token named is the ID token for `codex` and `gemini-cli`, the access token for `qwen-code`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi`. The check does not bind the refresh token, or any token it does not name: a copy that keeps the named fields and token passes. Read as `login_keys` reads a file. A file naming no account (tokens and their expiry alone) has none. Each name must be a `credential_paths` file name. |
 | `host_credential_paths` | Where the harness keeps its login in a person's own home, for `-from-host`: each names a file, under a file name `credential_paths` also has, because an adopted file is kept under its name and a seat is seeded only with those names. |
 | `local_tools` | The profile's stance on the harness's own tools: `denied` or `vendor-default`. |
 | `local_tools_note` | Why a `vendor-default` stance is one. |
@@ -3274,7 +3254,7 @@ executor      : seats: swe, qa
 
 The **seats** line is which agent seats' executor chains hold this entry, resolved as the launch
 resolves them. The **runner** line is whether this build can drive that harness as a harness: there
-are twelve runners, `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi`, and a member naming any other harness is skipped at
+are eleven runners, `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi`, and a member naming any other harness is skipped at
 launch rather than faulted (it still serves that seat's text calls). The **tool bridge** line is
 where the run's box dials the seat's tools, which turns on the entry's cell: a `direct` box dials
 the node's own listener on loopback where the node binds `api.port`, whatever its roles, and
@@ -3410,15 +3390,12 @@ skips all three and says so on each line.
   tools, as one MCP server](#the-seats-tools-as-one-mcp-server)).
 - **A short `TMPDIR` on macOS.** The tool sessions' sockets live under it; a path past the
   platform's socket limit refuses the boot naming `TMPDIR`.
-- **Cursor Agent on a team account** runs what the team's required plugins configure, MCP servers
-  and hooks included, and its tool route is mostly unmeasured
-  ([per harness](#what-each-harness-does-with-the-seats-tools)).
-- **A seat's executor needs more than a sign-in.** A harness with a harness runner (one of the ten
+- **A seat's executor needs more than a sign-in.** A harness with a harness runner (one of the eleven
   below), a `providers.sandbox` catalogue to place the run in, and a bridge URL a box can dial.
   `crewlet llm doctor` checks all of it ([Operating it](#operating-it)).
 - **Code work is the executor's run.** A seat's [code sandbox](code-sandbox.md) work is its
   executor's own run, on the entry the launch picks from its `llm` chain, running *that entry's own
-  harness*, so only a `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi` entry can do it. What travels into the box is the entry's `env`
+  harness*, so only a `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi` entry can do it. What travels into the box is the entry's `env`
   (a gateway's address, a cloud provider's switch, `opencode`'s
   [provider key](#6-a-provider-key-in-env-opencode-hermes-pi)) and what signs the harness in: a
   headless token (`crewlet llm login <key> -capture-token`, and Claude Code in the box bills your
@@ -3426,8 +3403,8 @@ skips all three and says so on each line.
   files, or OpenCode's exported login). A box in either cell on this host is
   [seeded with the login](code-sandbox.md#local-sandboxes) and, when it closes, writes back one its
   run refreshed, only while the shared login still holds what the box was seeded with, by the same
-  compare-and-swap a seat's refresh takes. A kubernetes box is never handed the login, so an entry run there signs in with a key ([Kubernetes boxes](code-sandbox.md#kubernetes-boxes)). A seat's `llm` points at a `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`
-  entry; any other harness (`cursor-agent`) serves its reviewer,
+  compare-and-swap a seat's refresh takes. A kubernetes box is never handed the login, so an entry run there signs in with a key ([Kubernetes boxes](code-sandbox.md#kubernetes-boxes)). A seat's `llm` points at a `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`
+  entry; any other harness (`custom`) serves its reviewer,
   workers and side passes; see [Code Sandbox](code-sandbox.md#failure-modes).
 - **No per-call sampling, effort or output cap.** Each is the harness's own configuration of its
   model ([What an entry does not set](#what-an-entry-does-not-set)).

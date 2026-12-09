@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"runtime"
 	"slices"
 	"sync"
 
@@ -18,14 +17,13 @@ import (
 //go:embed profiles.yaml
 var profilesYAML []byte
 
-// builtins is the parsed profile table for the platform this build runs on,
-// decoded once.
+// builtins is the parsed profile table, decoded once.
 //
 // sync.OnceValue rather than an init() so a malformed table fails at the
 // first Load with a message naming the file, instead of during package
 // initialisation where the panic has no caller to blame.
 var builtins = sync.OnceValue(func() map[string]Profile {
-	table, err := decodeTable(profilesYAML, runtime.GOOS)
+	table, err := decodeTable(profilesYAML)
 	if err != nil {
 		// The file is embedded from this repository, so a decode failure
 		// is a build that shipped a broken table — there is no operator
@@ -35,34 +33,18 @@ var builtins = sync.OnceValue(func() map[string]Profile {
 	return table
 })
 
-// Platforms are the operating systems a profile's `platforms` section may
-// name: the ones a release is built for, which the store's database engine
-// bounds (internal/store/platform.go).
-var Platforms = []string{"darwin", "linux"}
-
 // builtinEntry is one profile as profiles.yaml writes it: the profile, and
-// the fields that differ on one platform.
-//
-// A SECTION OF THE TABLE, NOT A PROFILE FIELD, because it is resolved before
-// anything else reads the profile: an operator's `overrides` are merged into
-// the profile of the platform the engine runs on, and an override of a field a
-// platform section also set would otherwise be undone by the section.
+// its runner's facts.
 type builtinEntry struct {
 	Profile `yaml:",inline"`
-	// Platforms holds, by GOOS, the fields that differ there, merged over
-	// the profile the way an override is ([applyOverrides]): maps key by
-	// key, everything else wholesale. Cursor Agent keeps its login at
-	// ~/.cursor/auth.json on macOS and at $XDG_CONFIG_HOME/cursor/auth.json
-	// on Linux (read from its bundle, and measured on Linux).
-	Platforms map[string]map[string]any `yaml:"platforms,omitempty"`
 	// Executor is the harness's runner facts, read apart from the profile
 	// ([ExecutorRunners]) and never merged with it: held raw here, so its one
 	// reader, [decodeExecutors], names the profile and the field of a fault.
 	Executor yaml.Node `yaml:"executor,omitempty"`
 }
 
-// decodeTable decodes a profile table as it reads on goos.
-func decodeTable(raw []byte, goos string) (map[string]Profile, error) {
+// decodeTable decodes a profile table.
+func decodeTable(raw []byte) (map[string]Profile, error) {
 	var entries map[string]builtinEntry
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
@@ -71,21 +53,7 @@ func decodeTable(raw []byte, goos string) (map[string]Profile, error) {
 	}
 	table := make(map[string]Profile, len(entries))
 	for name, entry := range entries {
-		for platform := range entry.Platforms {
-			if !slices.Contains(Platforms, platform) {
-				return nil, fmt.Errorf("%s: platforms names %q, which no release is built "+
-					"for: use %s", name, platform, words.Or(Platforms))
-			}
-		}
-		profile := entry.Profile
-		if section := entry.Platforms[goos]; len(section) > 0 {
-			merged, err := applyOverrides(profile, section)
-			if err != nil {
-				return nil, fmt.Errorf("%s: platforms.%s: %w", name, goos, err)
-			}
-			profile = merged
-		}
-		table[name] = profile
+		table[name] = entry.Profile
 	}
 	return table, nil
 }

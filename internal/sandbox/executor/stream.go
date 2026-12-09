@@ -126,9 +126,9 @@ type LongLine struct {
 // decoder, which reads its request marker in one or the other. SIZED FROM
 // MEASUREMENT against each runner's pinned release: a marker-first runner's
 // lies within 196 bytes of the start (OpenCode's messageID; Claude Code's id
-// at 31), and a marker-last runner's within 136 bytes of the end, whatever the
+// at 31), and a marker-last runner's within 135 bytes of the end, whatever the
 // payload before it (Pi's stopReason 135 on a 300 KB line, Qwen Code's usage
-// 123, Cursor's model_call_id 136 on a 900 KB one). Each window holds many
+// 123). Each window holds many
 // times that, so a field a later release adds beside the marker still fits.
 const (
 	skipHeadBytes = 4 << 10

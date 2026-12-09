@@ -28,12 +28,6 @@ var requestStreams = map[string]func(n int) string{
 			`{"type":"turn.completed","usage":{"input_tokens":2,"cached_input_tokens":0,"output_tokens":1}}`,
 			each(n, `{"type":"crewlet.rollout","line":{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d,"output_tokens":1,"total_tokens":3}}}}}`))
 	},
-	executor.CursorAgentName: func(n int) string {
-		// THE ANSWER IS A RESPONSE TOO, one that calls no tool.
-		return streamOf(`{"type":"system","subtype":"init","session_id":"0b5e0000-0000-4000-8000-000000000001","model":"gpt-5"}`,
-			each(n-1, `{"type":"tool_call","subtype":"started","call_id":"call_%[1]d","model_call_id":"model-%[1]d","tool_call":{}}`),
-			`{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"0b5e0000-0000-4000-8000-000000000001"}`)
-	},
 	executor.CopilotName: func(n int) string {
 		return streamOf(`{"type":"session.start","data":{"sessionId":"0b5e0000-0000-4000-8000-000000000001"}}`,
 			`{"type":"result","sessionId":"0b5e0000-0000-4000-8000-000000000001","exitCode":0}`,
@@ -310,11 +304,6 @@ var capStops = map[string]struct {
 			each(n, `{"type":"crewlet.rollout","line":{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d,"output_tokens":1,"total_tokens":3}}}}}`),
 			`{"type":"crewlet.rollout","line":{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}}`,
 			`{"type":"crewlet.round_cap","rounds":1}`)
-	}},
-	executor.CursorAgentName: {inFlight: 1, stopped: func(n int) string {
-		return streamOf(`{"type":"system","subtype":"init","session_id":"0b5e0000-0000-4000-8000-000000000001","model":"gpt-5"}`,
-			each(n, `{"type":"tool_call","subtype":"started","call_id":"call_%[1]d","model_call_id":"model-%[1]d","tool_call":{}}`),
-			`{"type":"crewlet.cursor.cap","cap":1}`)
 	}},
 }
 

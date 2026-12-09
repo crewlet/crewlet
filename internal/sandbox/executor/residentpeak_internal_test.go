@@ -15,18 +15,12 @@ import (
 // TestEveryRunnerDeclaresAPeakUpToTheKeptSession holds each runner's
 // declaration to what the node budget reads off it: a measured release with
 // points from a run that resumes nothing to the largest session a take keeps,
-// on the grid a stand-in's curve is taken across, or a stand-in saying why.
+// on the measuring grid.
 func TestEveryRunnerDeclaresAPeakUpToTheKeptSession(t *testing.T) {
 	t.Parallel()
 	grid := measuredPeak("", 0, 0, 0, 0, 0).Points
 	for _, h := range Registered() {
 		p := h.ResidentPeak()
-		if p.StandIn != "" {
-			if p.Release != "" || p.Points != nil {
-				t.Errorf("%s: a stand-in declares a release %q or points %v of its own", h.Name(), p.Release, p.Points)
-			}
-			continue
-		}
 		if p.Release == "" {
 			t.Errorf("%s: measured points name no release", h.Name())
 		}
@@ -45,34 +39,6 @@ func TestEveryRunnerDeclaresAPeakUpToTheKeptSession(t *testing.T) {
 		if last := p.Points[len(p.Points)-1].Session; last != executorkeep.SessionPlainMaxBytes {
 			t.Errorf("%s: its points end at %d bytes, short of the kept bound %d", h.Name(), last,
 				executorkeep.SessionPlainMaxBytes)
-		}
-	}
-}
-
-// TestAStandInIsNeverLighterThanAMeasuredHarness: a harness nobody measured
-// is reckoned at least as heavy as each measured one, at every session size.
-func TestAStandInIsNeverLighterThanAMeasuredHarness(t *testing.T) {
-	t.Parallel()
-	var standIns, measured []*Runner
-	for _, h := range Registered() {
-		if h.ResidentPeak().StandIn != "" {
-			standIns = append(standIns, New(h))
-		} else {
-			measured = append(measured, New(h))
-		}
-	}
-	if len(standIns) == 0 || len(measured) == 0 {
-		t.Fatalf("%d stand-ins and %d measured runners: the case holds nothing", len(standIns), len(measured))
-	}
-	for _, s := range standIns {
-		got := s.ResidentPeak()
-		for _, m := range measured {
-			for _, at := range []int64{0, 1 << 20, 40 << 20, 100 << 20, 200 << 20, executorkeep.SessionPlainMaxBytes} {
-				if g, w := got.At(at), m.ResidentPeak().At(at); g < w {
-					t.Errorf("stand-in %s holds %d MiB at %d MiB of session, lighter than %s's %d MiB",
-						s.harness.Name(), g>>20, at>>20, m.harness.Name(), w>>20)
-				}
-			}
 		}
 	}
 }
@@ -108,10 +74,9 @@ func TestAPeakNeverFallsAsTheSessionGrows(t *testing.T) {
 
 // TestTheConceptPageListsEachRunnersDeclaredMemory: code-sandbox.md's table is
 // what a person sizes a node by, so each row is the runner's declaration, its
-// release (or "stand-in") and its MiB at each measured session.
+// release and its MiB at each measured session.
 //
-// Mutation: change one declared point, or mark a measured runner a stand-in,
-// and it goes red.
+// Mutation: change one declared point, and it goes red.
 func TestTheConceptPageListsEachRunnersDeclaredMemory(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "code-sandbox.md"))
@@ -125,9 +90,6 @@ func TestTheConceptPageListsEachRunnersDeclaredMemory(t *testing.T) {
 	for _, name := range Names() {
 		p := New(harnessNamed(name)).ResidentPeak()
 		want := []string{fmt.Sprintf("[%s](#%s)", runnerSections[name], anchorOf(runnerSections[name])), p.Release}
-		if p.StandIn != "" {
-			want[1] = "stand-in"
-		}
 		for _, pt := range p.Points {
 			want = append(want, strconv.FormatInt(pt.Resident>>20, 10))
 		}

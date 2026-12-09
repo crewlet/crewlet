@@ -100,7 +100,7 @@ func TestAnExecutorBlocksFaultNamesItsProfileAndField(t *testing.T) {
 		if _, err := decodeExecutors(raw); err == nil || !strings.HasPrefix(err.Error(), want) {
 			t.Errorf("the block %s is refused with %v, want %q", block, err, want)
 		}
-		if _, err := decodeTable(raw, "linux"); err != nil {
+		if _, err := decodeTable(raw); err != nil {
 			t.Errorf("the profiles' decode refused the block %s itself: %v", block, err)
 		}
 	}

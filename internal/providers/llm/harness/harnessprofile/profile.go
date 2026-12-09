@@ -504,8 +504,7 @@ func (s SeedScope) Valid() bool { return s == SeedHome || s == SeedWork }
 // SeedFile is a settings file the engine writes for the harness before a call.
 //
 // For vendors taking tool policy from a file, not a flag (Gemini CLI's policy
-// files, OpenCode's opencode.json, Cursor's cli.json). Content is written
-// verbatim at 0600.
+// files, OpenCode's opencode.json). Content is written verbatim at 0600.
 type SeedFile struct {
 	// Path is relative to the scope's root. Never absolute, never
 	// escaping it.
@@ -1034,7 +1033,7 @@ type Profile struct {
 	// LoginKeys names, by a credential file's NAME, the key paths (dotted, into
 	// a JSON object or a `.toml` file's tables) that are its login, for a MIXED
 	// file the harness also reads its own settings from: Copilot CLI's
-	// config.json, Cursor Agent's cli-config.json, Kimi Code's config.toml. A
+	// config.json, Kimi Code's config.toml. A
 	// seat home on the engine host is seeded with only these fields, a box
 	// with the file whole, and a refresh carries back only these ([FileRule]);
 	// holding none of them the file is not a login ([Profile.HoldsLogin]).

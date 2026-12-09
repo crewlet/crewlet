@@ -92,15 +92,6 @@ export const HARNESS_FACTS: Readonly<Record<string, HarnessFacts>> = {
     effortNote:
       "Qwen Code reads its reasoning effort only from its own settings file, which the engine writes for each call",
   },
-  "cursor-agent": {
-    binary: "cursor-agent",
-    signIns: ["api-key", "host-login"],
-    keyEnv: "CURSOR_API_KEY",
-    login: "command",
-    efforts: [],
-    effortNote:
-      "Cursor Agent takes effort as part of the model id, such as gpt-5.5-high; cursor-agent --list-models lists them",
-  },
   copilot: {
     binary: "copilot",
     webDeniable: true,
