@@ -968,6 +968,35 @@ func TestAHolderThatDoesNotServeWritesNothing(t *testing.T) {
 	}
 }
 
+// AN EXCHANGE'S FRAME IDS LEAVE THE NODE'S COUNT WHEN IT ENDS: each exchange
+// builds a frame guard of its own, so one left counted would keep its ids in
+// the channel's gauge for as long as the node runs, one more set per relayed
+// call. Once Forward returns, the frames it took are counted no more.
+//
+// Mutation: Forward does not close its exchange's guard: the count keeps the
+// frames' ids, red.
+func TestAnExchangesFrameIDsLeaveTheCountWhenItEnds(t *testing.T) {
+	t.Parallel()
+	held := &signedasktest.Held{}
+	entry, holder := fleet(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "served")
+	}), func(rl *Relay) { rl.held = held.Meter })
+	req, err := Read(httptest.NewRequest(http.MethodGet, "/x", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	if outcome, why := entry.relay.Forward(t.Context(), w, req, holder.relay.Owner(), nil); outcome != Served {
+		t.Fatalf("outcome = %q (%s), want served", outcome, why)
+	}
+	if n := held.Taken("testrelay.frame"); n == 0 {
+		t.Fatal("the exchange took no frame, so its count shows nothing")
+	}
+	if n := held.Of("testrelay.frame"); n != 0 {
+		t.Errorf("after the exchange ended the frame count reads %d, want 0", n)
+	}
+}
+
 // A HOLDER THAT RESTARTED IS ANOTHER PROCESS, and answers for nothing its
 // predecessor was asked: an OPEN names the incarnation the entry's routing
 // found, and any other is told to route again.
