@@ -6555,7 +6555,7 @@ A framed version (`html`, `design`) **pins** the stylesheet adopted when it is p
 | `409` | `artifact_trashed` | The artifact is in the trash |
 | `409` | `artifact_purging` | A restore of an artifact whose purge has begun; the purge finishes on its own |
 | `409` | `carried_object_gone` / `upload_missing` | A carried file's bytes are gone, or a declared file has not arrived; `paths` names them |
-| `409` | `upload_consumed` / `upload_expired` | The upload is used, or an uploaded object is too old to name; upload again |
+| `409` | `upload_consumed` / `upload_expired` | The upload is used, or an uploaded object is too old to name: upload again; or a publish under the same `Idempotency-Key` is still running: send it again once that one answers |
 | `409` | `label_taken` / `source_taken` | Another version holds the label, or another of the owner's artifacts the source address; another label or address avoids it (the tools' class is `exists`) |
 | `409` | `exists` | A create of an artifact or asset already there, most often the same create resent after its operation was forgotten: read it instead |
 | `409` | `labels_full` | Every label the artifact keeps is in use: remove one from a version that no longer needs it (the tools' class is `conflict`) |
@@ -6576,7 +6576,7 @@ A framed version (`html`, `design`) **pins** the stylesheet adopted when it is p
 | `422` | `capability_unknown` / `contract_unknown` / `credential_refused` / `invalid` | A capability or runtime this build does not serve, a credential in what an agent published, or a value the domain refuses |
 | `429` | `uploads_outstanding` | The pending-upload budget is spent; `Retry-After` is when the earliest hold lapses |
 | `429` | `throttled` | Ready reports past one credential's rate; `Retry-After` is when the next is admitted |
-| `503` | `unavailable` | This node could not decide or reach the estate, or the log refused the write; `Retry-After` only where waiting clears it |
+| `503` | `unavailable` | This node could not decide or reach the estate or the coordination store, the log refused the write, or a publish's claim on its upload lapsed unconfirmed before it wrote a version; `Retry-After` only where waiting clears it |
 | `507` | `store_full` | The object store has no room for a file's bytes, on a transfer or a publish storing a file of its own: the fleet's NATS bucket holds as many bytes as it [reserves](../concepts/object-store.md#its-byte-reservation), or an S3-compatible bucket's provider [refuses the write for room](../concepts/object-store.md#an-s3-bucket--s3). `path` names it; nothing of it was stored. A refused publish gives back what it staged and its reservation; a transfer's file may be sent again. **No** `Retry-After`: the same request is refused until an operator makes room, which the `detail` names |
 
 ## Ask Crewlet

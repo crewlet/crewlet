@@ -189,7 +189,7 @@ func (r *run) end(ctx context.Context) {
 }
 
 // fence is what a keyed run asks before it writes the version: an outcome
-// nobody established ([errFinalizeLapsed]) once its lease is no longer its to
+// nobody established ([ErrFinalizeLapsed]) once its lease is no longer its to
 // count on, so a run that lost its claim never writes beside the retry that
 // took it. The window between the check and the write is the lease's margin.
 func (r *run) fence() error {

@@ -2,7 +2,6 @@ package artifactupload
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -13,14 +12,6 @@ import (
 )
 
 // ---- a keyed finalize's lease -------------------------------------------- //
-
-// errFinalizeLapsed is a run whose finalize lease it can no longer count on:
-// its renewals went unanswered past the exclusive window, or the store said
-// another holds it. An outcome nobody established, never a refusal, so the
-// run keeps everything for the retry ([run.fail]).
-var errFinalizeLapsed = errors.New("artifactupload: this publish's claim on its upload lapsed before it " +
-	"wrote the version (the coordination store did not confirm it); send the publish again under the same " +
-	"operation key")
 
 // finalizeLease is one keyed run's hold on its upload record
 // ([coord.ClassUploadFinalize]): claimed before the run reads the record,
@@ -122,13 +113,13 @@ func (l *finalizeLease) beat(ctx context.Context) bool {
 	return true
 }
 
-// fence answers [errFinalizeLapsed] unless the run may still count on its
+// fence answers [ErrFinalizeLapsed] unless the run may still count on its
 // lease: what a run asks before it writes the version.
 func (l *finalizeLease) fence() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.epoch == 0 || !l.mono().Before(l.through) {
-		return errFinalizeLapsed
+		return ErrFinalizeLapsed
 	}
 	return nil
 }

@@ -190,7 +190,8 @@ objects. Only then does a byte move.
   same operation key is refused `409 upload_consumed` while the store holds the
   first attempt's lease, which it renews as it runs at the seat lease TTL and
   gives back as it ends: a retry after its node died waits that TTL. An attempt
-  whose renewals went unanswered writes no version and leaves the retry to it.
+  whose renewals went unanswered writes no version and is answered `503
+  unavailable`, as is any step the store does not answer; the retry finishes it.
   An upload's record is read only by a build of its own format, so a rolling
   upgrade that changes it refuses an upload begun on the other build, never
   finishing one twice.

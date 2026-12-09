@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/canvasformat"
 	"github.com/crewlet/crewlet/internal/artifacts/mediatype"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // The sentinels. Each is a fact a surface answers differently, which is why
@@ -36,6 +37,16 @@ var (
 	// or a file already transferred: a name is put once (409
 	// `upload_consumed`).
 	ErrUploadConsumed = errors.New("artifactupload: the upload is already used")
+
+	// ErrFinalizeLapsed reports a keyed publish whose claim on its upload
+	// lapsed before it wrote the version: its renewals went unanswered past
+	// the window the last confirmed one certified, or the store said another
+	// run holds it. No version was written and everything is kept for the
+	// retry ([run.fail]). It is the coordination store's unavailability, a
+	// condition a retry clears (503 `unavailable`).
+	ErrFinalizeLapsed = fmt.Errorf("artifactupload: this publish's claim on its upload lapsed before it "+
+		"wrote the version, unconfirmed by the coordination store; send it again under the same "+
+		"operation key: %w", coord.ErrUnavailable)
 
 	// ErrCapabilityUnknown reports a capability this build does not serve
 	// (422 `capability_unknown`).

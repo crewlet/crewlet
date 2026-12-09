@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -929,6 +930,10 @@ func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 		{artifactsdomain.ErrAboveOwnRole, 403, "forbidden"},
 		{artifactsdomain.ErrInvalid, 422, "invalid"},
 		{statelog.ErrUnavailable, 503, "unavailable"},
+		// THE COORDINATION STORE'S SILENCE on an upload's claim or window,
+		// and a claim that lapsed unconfirmed, are conditions a retry clears.
+		{fmt.Errorf("artifactupload: read upload u's window: %w", coord.ErrUnavailable), 503, "unavailable"},
+		{artifactupload.ErrFinalizeLapsed, 503, "unavailable"},
 	} {
 		g := newRig(t, true)
 		g.pipeline.err = c.err
