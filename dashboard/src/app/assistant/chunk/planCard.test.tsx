@@ -1741,6 +1741,156 @@ test.each(["after", "before"] as const)(
   },
 );
 
+// A STEP HELD AGAIN AFTER A PRESS ON IT WAITS FOR ANOTHER (ADR-0186): a
+// press on a browser step (Continue on it held, in this view, its check
+// recorded only after the hold, or asked in the chat, or Do it again on it
+// done) whose run waits for an answer running in the chat; in that answer Ask
+// Crewlet makes the step before current again, which holds both, and that
+// step is done again. Once the answer ends the step waits for Continue,
+// starting nothing, whether the press and the hold were drawn in one read or
+// two, and Continue starts it. Mutation: let a press the hold outlived lift
+// it, or place this view's press by no version, and the run starts.
+test.each([
+  "in this view",
+  "in this view, checked after the hold",
+  "in the chat, drawn with the hold",
+  "in the chat, drawn before it",
+  "with Do it again",
+] as const)("a step held again after a press made %s waits for another", async (made) => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const again = made === "with Do it again";
+  const checked = made === "in this view, checked after the hold";
+  let now: AssistantPlanCard = {
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    version: 1,
+    steps: browserPlan.steps.map((s) => {
+      if (s.id !== "reader") return s;
+      if (again) return { ...s, state: "done", reopenable: true };
+      return checked
+        ? { ...s, watch: "check" as const, awaits_press: true }
+        : { ...s, awaits_press: true };
+    }),
+  };
+  const set = (moves: Record<string, (s: AssistantPlanStep) => AssistantPlanStep>) => {
+    now = {
+      ...now,
+      version: (now.version ?? 0) + 1,
+      steps: now.steps.map((s) => moves[s.id]?.(s) ?? s),
+    };
+  };
+  const pressed = ({ claim: _claim, awaits_press: _held, ...s }: AssistantPlanStep) => ({
+    ...s,
+    presses: (s.presses ?? 0) + 1,
+  });
+  // THE ENGINE RECORDS THE CHECK once the gate opens, which lifts the hold.
+  const recorded = gateOpen();
+  let claims = 0;
+  call.mockImplementation(
+    async (route: string, body: { step?: string; act?: AssistantPlanAct; tab?: string }) => {
+      const id = body?.step ?? "";
+      if (route === "POST /assistant/cards/{id}/plan/check") {
+        await recorded.wait;
+        set({
+          [id]: ({ awaits_press: _held, ...s }) => ({
+            ...s,
+            state: "failed",
+            check: { outcome: "missing", said: "", at: new Date().toISOString() },
+          }),
+        });
+      } else if (route === "POST /assistant/cards/{id}/plan/claim") {
+        claims++;
+        set({ [id]: (s) => ({ ...s, claim: { act: body.act!, tab: body.tab! } }) });
+      } else if (route === "POST /assistant/cards/{id}/plan/release") {
+        set({ [id]: ({ claim: _claim, ...s }) => s });
+      } else if (route === "POST /assistant/cards/{id}/plan/resume") {
+        set({ [id]: pressed });
+      } else if (route === "POST /assistant/cards/{id}/plan/reopen") {
+        set({
+          [id]: ({ check: _check, claim: _claim, run: _run, ...s }) => ({
+            ...s,
+            state: "next",
+            reopenable: false,
+          }),
+        });
+      }
+      return now;
+    },
+  );
+  const app = installDesktop(["browser.begin"], () => ({ scopeId: SCOPE }));
+  const begins = () => app.invoke.mock.calls.filter(([m]) => m === "browser.begin").length;
+  const askInBrowser = vi.fn(async (): Promise<SendRefusal | null> =>
+    refusal("An answer is still running.", "assistant_turn_running"),
+  );
+  const step = () => stepItem("Invite the company reader");
+  const read = async () => {
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(700);
+  };
+  try {
+    holdAnswer(true);
+    drawOpen(now, true, { ...handlers(), askInBrowser } as typeof on);
+    await wait(700);
+    if (made === "in this view") {
+      // TURNED AWAY for the answer running: its claim goes back.
+      fireEvent.click(within(step()).getByRole("button", { name: "Continue" }));
+      await wait(700);
+      expect({ claims, begins: begins(), asked: askInBrowser.mock.calls.length }).toEqual({
+        claims: 1,
+        begins: 1,
+        asked: 1,
+      });
+    } else if (checked) {
+      // ITS CHECK IS OUT, recorded only after the hold.
+      fireEvent.click(within(step()).getByRole("button", { name: "Continue" }));
+      await wait(700);
+      expect({ claims, begins: begins() }).toEqual({ claims: 0, begins: 0 });
+    } else if (again) {
+      const fold = within(step()).getByRole("button", { name: /Invite the company reader/ });
+      if (fold.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
+      fireEvent.click(within(step()).getByRole("button", { name: "Do it again" }));
+      await wait(700);
+      expect({ claims, begins: begins() }).toEqual({ claims: 0, begins: 0 });
+    } else {
+      set({ reader: pressed });
+      if (made === "in the chat, drawn before it") await read();
+    }
+    // THE MODEL'S REOPEN of the step before: both made current again, and held.
+    set({
+      enabled: (s) => ({ ...s, state: "next", awaits_press: true }),
+      reader: ({ check: _check, claim: _claim, run: _run, ...s }) => ({
+        ...s,
+        state: "waiting",
+        awaits_press: true,
+      }),
+    });
+    await read();
+    await act(async () => recorded.open());
+    await wait(700);
+    set({
+      enabled: ({ awaits_press: _held, ...s }) => ({ ...s, state: "done" }),
+      reader: (s) => (checked ? s : { ...s, state: "next" }),
+    });
+    await read();
+    const before = { claims, begins: begins() };
+    holdAnswer(false);
+    await wait(1_400);
+    expect({ claims, begins: begins() }).toEqual(before);
+    askInBrowser.mockResolvedValue(null);
+    fireEvent.click(within(step()).getByRole("button", { name: "Continue" }));
+    await wait(700);
+    expect({ claims, begins: begins() }).toEqual({
+      claims: before.claims + 1,
+      begins: before.begins + 1,
+    });
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 /** What the engine says of a check it cannot record now, naming no wait. */
 const NO_CHECK = "This node cannot record a check now.";
 

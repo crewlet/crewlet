@@ -21,7 +21,8 @@
  * (Ask Crewlet's own reopen), and one a revision added or changed after the
  * choice, waits for their Continue, as the engine marks it and as this view
  * saw it: the model never starts a step or saves a key. A mark this view saw
- * holds the step until a press on it, whatever a later answer says.
+ * holds the step until a press on it, whatever a later answer says, and a
+ * press the hold came after lifts nothing ([sawMarked]).
  * The choice the engine recorded arms every page view of the plan, a reload
  * and another tab included ([rearm]); each action is first claimed on the
  * plan (`planLease.ts`), so of every view that would run it, one does, once.
@@ -468,6 +469,19 @@ export function watchKey(step: AssistantPlanStep): string {
 /** The step a [watchKey] names. */
 const stepOfWatch = (key: string): string => key.slice(0, key.indexOf("\u0000"));
 
+/**
+ * Where on the plan a press on a step, or a hold of it, stands: the plan's
+ * version, and the step's press count. A press made here is placed by its
+ * answer's version alone (its count Infinity), and one made elsewhere by
+ * the count first seen to count it (its version, unknown, Infinity). The
+ * engine lifts a step's hold at each press on it, so a hold drawn at a later
+ * version than a press, or counting it, is newer ([heldSince]).
+ */
+interface OnPlan {
+  version: number;
+  presses: number;
+}
+
 /** What ran of one plan in this page view. */
 interface Runs {
   /** A press of the person's armed the plan in this page view. */
@@ -499,6 +513,10 @@ interface Runs {
    * until a press on the step itself, or Let Ask Crewlet do it again, lifts it here.
    */
   marked: Set<string>;
+  /** The latest version, and the highest press count, each step was drawn held at ([sawMarked]). */
+  holds: Map<string, OnPlan>;
+  /** Where on the plan the press each `own` ask answers stands ([ask]). */
+  ownAt: Map<string, OnPlan>;
   /** The steps last seen done, null before the plan was first seen. */
   seen: Set<string> | null;
   /**
@@ -603,6 +621,8 @@ function runsOf(plan: string): Runs {
       revision: 0,
       held: new Set(),
       marked: new Set(),
+      holds: new Map(),
+      ownAt: new Map(),
       seen: null,
       failed: new Map(),
       act: { drawn: null, moved: 0, before: 0 },
@@ -635,23 +655,30 @@ function changed(): void {
  * it) and for the steps `later` (Let Ask Crewlet do it for the step under
  * way, the steps after one done again): each may act once again, an `own` step
  * whatever holds it, a `later` one unless the engine holds it for a press.
- * The press began at `from` in the send order ([nextSend]), by default the
- * next place: an act begun before it is an earlier press's ([Runs.askedFrom]).
+ * The engine answered the press at version `at` of the plan, so a hold of an
+ * `own` step drawn at a later one spends what it asked ([sawMarked]). The
+ * press began at `from` in the send order ([nextSend]), by default the next
+ * place: an act begun before it is an earlier press's ([Runs.askedFrom]).
  */
 export function arm(
   plan: string,
-  { own = [], later = [] }: { own?: readonly string[]; later?: readonly string[] },
+  asks:
+    | { own: readonly string[]; later?: readonly string[]; at: number }
+    | { own?: undefined; later: readonly string[] },
   from = sends + 1,
 ): void {
   const r = runsOf(plan);
   r.pressed = true;
-  ask(r, plan, own, later, from);
+  const at = { version: asks.own ? asks.at : Infinity, presses: Infinity };
+  ask(r, plan, asks.own ?? [], asks.later ?? [], from, () => at);
   changed();
 }
 
 /**
  * Ask for `own` steps and `later` ones as a press begun at `from` does,
- * whoever pressed ([arm], [sawPresses]).
+ * whoever pressed ([arm], [sawPresses]), the press on each `own` step
+ * standing `at` it on the plan: one a hold drawn already outlived asks
+ * nothing more of the step ([heldSince]).
  */
 function ask(
   r: Runs,
@@ -659,6 +686,7 @@ function ask(
   own: readonly string[],
   later: readonly string[],
   from: number,
+  at: (step: string) => OnPlan,
 ): void {
   for (const [steps, how] of [
     [later, "later"],
@@ -671,11 +699,31 @@ function ask(
       r.held.delete(step);
       r.checked.delete(step);
       forgetSaved(plan, step);
-      if (how === "own") r.marked.delete(step);
-      r.asked.set(step, how);
       r.askedFrom.set(step, from);
+      if (how === "own") {
+        const pressed = at(step);
+        if (heldSince(r, step, pressed)) continue;
+        r.ownAt.set(step, pressed);
+        r.marked.delete(step);
+      }
+      r.asked.set(step, how);
     }
   }
+}
+
+/**
+ * Whether a hold of `step` drawn is newer than `press`, by default the one
+ * its `own` ask answers ([OnPlan]): the engine held the step again since
+ * (Ask Crewlet's reopen of it or of a step before it), so it waits for a
+ * press.
+ */
+function heldSince(r: Runs, step: string, press = r.ownAt.get(step)): boolean {
+  const hold = r.holds.get(step);
+  return (
+    hold !== undefined &&
+    press !== undefined &&
+    (hold.version > press.version || hold.presses >= press.presses)
+  );
 }
 
 /**
@@ -709,8 +757,12 @@ export function sawPresses(plan: string, counts: ReadonlyMap<string, number>): v
 
 /** Follow presses made elsewhere on `steps`, seen only now ([sawPresses]). */
 function follow(r: Runs, plan: string, steps: readonly string[]): void {
-  // MADE BEFORE IT WAS SEEN: every request sent so far is an earlier press's.
-  ask(r, plan, steps, [], sends + 1);
+  // MADE BEFORE IT WAS SEEN: every request sent so far is an earlier press's,
+  // and a hold that counts the press came after it.
+  ask(r, plan, steps, [], sends + 1, (step) => ({
+    version: Infinity,
+    presses: r.presses?.get(step) ?? Infinity,
+  }));
   changed();
 }
 
@@ -757,15 +809,32 @@ export function onRevision(plan: string, revision: number): void {
 }
 
 /**
- * The engine holds `steps` for the person's press: remembered here, so an
- * answer that no longer carries a mark (a move landing between two reads)
- * never lets the runner start a step the person has not pressed on.
+ * The engine holds the steps `held` for the person's press, by each one's
+ * press count, at `version` of the plan: remembered here, so an answer that
+ * no longer carries a mark (a move landing between two reads) never lets the
+ * runner start a step the person has not pressed on. A hold newer than the
+ * press that asked for its step spends that ask ([heldSince]): Ask Crewlet
+ * held the step again since, so it waits for another press.
  */
-export function sawMarked(plan: string, steps: readonly string[]): void {
+export function sawMarked(plan: string, held: ReadonlyMap<string, number>, version: number): void {
   const r = runsOf(plan);
-  const before = r.marked.size;
-  for (const step of steps) r.marked.add(step);
-  if (r.marked.size !== before) changed();
+  let moved = false;
+  for (const [step, presses] of held) {
+    const was = r.holds.get(step);
+    r.holds.set(step, {
+      version: Math.max(version, was?.version ?? 0),
+      presses: Math.max(presses, was?.presses ?? 0),
+    });
+    if (!r.marked.has(step)) {
+      r.marked.add(step);
+      moved = true;
+    }
+    if (r.asked.get(step) === "own" && heldSince(r, step)) {
+      r.asked.delete(step);
+      moved = true;
+    }
+  }
+  if (moved) changed();
 }
 
 /** Whether this view saw the engine hold `step` for a press not yet made on it. */

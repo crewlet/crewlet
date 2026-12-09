@@ -936,20 +936,26 @@ export function Plan({
    */
   async function reopen(step: string) {
     const at = plan.steps.findIndex((s) => s.id === step);
-    await move("reopen", step, () =>
+    await move("reopen", step, (next) =>
       arm(plan.plan_id, {
         own: [step],
         later: plan.steps.slice(at + 1).map((s) => s.id),
+        at: next.version ?? 0,
       }),
     );
   }
 
   /**
    * Make move `m` on `step`; `answered` runs once the engine took it, before
-   * it is drawn. True where the engine took it. The move is out, its press
-   * drawn working in every card of the plan, until it comes back ([noteMove]).
+   * it is drawn. The engine's answer where it took it, else null. The move is
+   * out, its press drawn working in every card of the plan, until it comes
+   * back ([noteMove]).
    */
-  async function move(m: Move, step = "", answered?: () => void): Promise<boolean> {
+  async function move(
+    m: Move,
+    step = "",
+    answered?: (next: AssistantPlanCard) => void,
+  ): Promise<AssistantPlanCard | null> {
     const at = send();
     noteMove(plan.plan_id, m, step);
     const pressed = press();
@@ -972,9 +978,9 @@ export function Plan({
       // ONLY A RESUME IS A PRESS the engine counts: every other count on the
       // answer is followed as any read's is ([sawPresses]).
       if (m === "resume") notePresses(plan.plan_id, step, pressesOn(next, step));
-      answered?.();
+      answered?.(next);
       take(next, at);
-      return true;
+      return next;
     } catch (err) {
       if (alive.current) {
         // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]): `message` said a
@@ -984,7 +990,7 @@ export function Plan({
         // THE ANSWER THE PRESS DROPPED is read again ([readAfterPress]).
         void readAfterPress(pressed.dropped);
       }
-      return false;
+      return null;
     } finally {
       moveBack(plan.plan_id, m, step);
       if (alive.current && m === "check") setLocal(null);
@@ -1537,8 +1543,9 @@ export function Plan({
       const goes = alive.current || atPress;
       if (took && !goes && run) tookRun(plan.plan_id, step.id, began, null);
       if (!took || !goes) return false;
-      // ASKED FROM THE PRESS, so what its own act answers is its own ([arm]).
-      arm(plan.plan_id, { own: [step.id] }, began);
+      // ASKED FROM THE PRESS, so what its own act answers is its own, and
+      // where the engine took it, so a hold since spends it ([arm]).
+      arm(plan.plan_id, { own: [step.id], at: took.version ?? 0 }, began);
       startedOver(plan.plan_id, step.id);
       return (
         claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act), began) &&
@@ -1730,19 +1737,23 @@ export function Plan({
     .filter((s) => s.state === "done")
     .map((s) => s.id)
     .join("\u0000");
-  const markedIds = plan.steps
-    .filter((s) => s.awaits_press)
-    .map((s) => s.id)
-    .join("\u0000");
+  // EACH STEP HELD FOR A PRESS, by its press count, at the version drawn: a
+  // hold newer than a press that asked for the step spends it ([sawMarked]).
+  const holds = plan.steps.filter((s) => s.awaits_press).map((s) => [s.id, s.presses ?? 0]);
+  const marks = holds.length === 0 ? "" : JSON.stringify([plan.version ?? 0, holds]);
   // A PRESS MADE ELSEWHERE (asked in the chat, or in another view) is
   // followed from its step's count rising ([sawPresses]).
   const pressCounts = JSON.stringify([...pressesOf(plan)]);
   useEffect(() => {
     onRevision(plan.plan_id, plan.revision);
     sawDone(plan.plan_id, doneIds === "" ? [] : doneIds.split("\u0000"));
-    sawMarked(plan.plan_id, markedIds === "" ? [] : markedIds.split("\u0000"));
+    const [at, steps] = (marks === "" ? [0, []] : JSON.parse(marks)) as [
+      number,
+      [string, number][],
+    ];
+    sawMarked(plan.plan_id, new Map(steps), at);
     sawPresses(plan.plan_id, new Map(JSON.parse(pressCounts) as [string, number][]));
-  }, [plan.plan_id, plan.revision, doneIds, markedIds, pressCounts]);
+  }, [plan.plan_id, plan.revision, doneIds, marks, pressCounts]);
   const upload = current ? uploadOf(plan, current, setup) : null;
   const held = useWaiting(upload);
   const holding = useHoldsMessages();
