@@ -1129,8 +1129,9 @@ from rather than reading the run's event stream from its first byte
 ([Watching a run live](../concepts/code-sandbox.md#watching-a-run-live)). Its readings share a **budget of bytes**: after each read a reading is
 charged what it then holds (its decoding, its redaction's stages and the text
 its views keep), measured, not a bound. The budget is one reading at its bound,
-31.75 MiB (measured 30.1 MiB, a last message near the 32 MiB a stream line may
-hold that redaction turns into markers end to end), and a typical one,
+65.75 MiB (the 64 MiB redaction's stated ceiling comes to, beside the text its
+views keep; measured, the most is 30.1 MiB, a last message near the 32 MiB a
+stream line may hold that redaction turns into markers end to end), and a typical one,
 20.75 MiB (measured 19.4 MiB, a Claude Code run of fifty thousand requests),
 for each run its boxes' line admits at the lightest one-turn peak among its
 harnesses, each beside its reading: with `node.max_box_runs` set, that many
@@ -1139,11 +1140,11 @@ the line less than one run at the heaviest peak. A node hosting boxes with no
 such line (`container` boxes with a memory of their own) keeps what its memory
 leaves past its other lines and the engine's own share (or Gitlet's one
 transfer). Either way at least the one at its bound and at most a typical one
-for each turn it runs at once (`node.max_concurrent`) beside it: 696 MiB at the
-defaults, 1 160 MiB of the runtime's line with the heap's room and the limit's
+for each turn it runs at once (`node.max_concurrent`) beside it: 730 MiB at the
+defaults, 1 216 MiB of the runtime's line with the heap's room and the limit's
 tenth, which a node with no line reaches from about 8 GiB (461 MiB at 4 GiB)
-and one with a line of Claude Code runs from about 16 GiB (405 MiB at 8 GiB,
-73 MiB at 4 GiB). After
+and one with a line of Claude Code runs from about 16 GiB (419 MiB at 8 GiB,
+107 MiB at 4 GiB). After
 each charge the readings least recently advanced are let go until the rest fit,
 and one that alone holds past the budget is let go itself, so the readings
 never hold more; each is counted on `crewlet.executor.readings.dropped` and
@@ -2002,7 +2003,7 @@ Every figure above is of the memory the executor's pools, the answers in flight,
 [page cache](#the-page-cache) and the read lane leave: a Gitlet node keeps them first and sizes
 Gitlet by what is left
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), 107 MiB for the
-transcript reads its API answers and 3 051 MiB where it runs seats too, 284 MiB for the answers in flight, a
+transcript reads its API answers and 3 107 MiB where it runs seats too, 284 MiB for the answers in flight, a
 sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
 running seats also holds its harness calls and boxes
 ([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools

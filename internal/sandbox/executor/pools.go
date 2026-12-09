@@ -67,12 +67,17 @@ func ReadingBudgetIn(pool int64) int64 { return pool * 2 / limitHeadroomHalves }
 // rounded up, beside the host's text ([hostTextBytes]).
 const ReadingTypicalBytes int64 = 20<<20 + hostTextBytes
 
-// ReadingAtBoundBytes is what a reading at its bound is charged: a last
-// message near [sandbox.MaxFileBytes] that redaction turns into markers end
-// to end, 30.1 MiB measured (BenchmarkACheckpointAtItsBounds, charged-B; the
-// heap held 30.5), rounded up, beside the host's text. It is the least
-// budget a node hosting boxes keeps, so one reading of any run fits.
-const ReadingAtBoundBytes int64 = 31<<20 + hostTextBytes
+// ReadingAtBoundBytes is what a reading at its bound is charged: its one
+// redaction stream at the ceiling internal/redact's package doc states, about
+// 56 MiB of windows and edits where a text is markers end to end, with its
+// view's text not yet final ([writtenText], 1 MiB) and its decoder, 64 MiB
+// rounded up; its two views' text ([sandbox.LiveHoldBytes] each); and the
+// host's text. The ceiling, not the measure: the most measured is 30.1 MiB, a
+// last message near [sandbox.MaxFileBytes] of keys end to end
+// (BenchmarkACheckpointAtItsBounds, charged-B; the heap held 30.5), and
+// nothing shows no shape reaches the ceiling. It is the least budget a node
+// hosting boxes keeps, so one reading of any run fits.
+const ReadingAtBoundBytes int64 = 64<<20 + 2*sandbox.LiveHoldBytes + hostTextBytes
 
 // hostTextBytes is the most the host keeps of the text a reading showed
 // (internal/sandbox's liveSnapshot), which its charge counts too.
