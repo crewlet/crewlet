@@ -844,13 +844,12 @@
 // measures nothing (meterContained); each is told under
 // panics.ScopeSessionTake.
 //
-// AT MOST [scrubHeldBytes] IS HELD: two text scrubs at once (a line or a
-// `.json` file read both ways), each its redaction's stages (redact.Stream's
-// figure) beside its stage's chunk, a [valueStream] and a string's encoder; a
-// payload's hold ([payloadHeldBytes]); two JSON rewrites, each its scanner,
-// its read buffer and a frame a container open; the readers and writers of the
-// archive's gzip and tar, and of the spool; a unit's two ways; and the plan, a
-// sixteenth of the plaintext. About 148 MiB at the bound and
+// AT MOST [scrubHeldBytes] IS HELD, the parts [scrubTerms] lists: two text
+// scrubs at once (a line or a `.json` file read both ways), each a redaction's
+// stages (redact.StreamHeldBytes); a string's class held, and a unit kept as
+// text's copies of its runs; two JSON rewrites; the archive's and the spool's
+// readers and writers; a unit's two ways; and the plan, a sixteenth of the
+// plaintext. About 170 MiB at the bound and
 // [scrubLongestMax], 16 MiB of it the plan and 15 MiB that value, near nothing
 // in a real session. A test holds it at a smaller bound, and
 // BenchmarkTheScrubAtThePlaintextBound measures it at the real one, both
@@ -871,11 +870,12 @@
 // # A kept session's media is kept apart
 //
 // A payload, well-formed base64 of a mebibyte or more as it came, is a gzip
-// member alone ([memberSplit], [payloadScrub]). No content-shape rule applies
-// inside it or a payload-like run ([payloadBreak]): configured values are
-// still taken out and keyed and credential rules apply; nor reads the text
-// way's keyed rule a value after `key: [`. ADR-0073, "a payload is classed as
-// it came".
+// member alone ([memberSplit], [payloadScrub]), in a unit kept as text too
+// ([mediaTextScrub]). No content-shape rule applies inside it or a
+// payload-like run ([payloadBreak]): configured values are still taken out and
+// keyed and credential rules apply; nor reads the text way's keyed rule a
+// value after `key: [`. ADR-0073's amendments from "a payload is classed as it
+// came" say why, and what is left.
 //
 // # A definition the scrub renamed is cut out of its line
 //

@@ -52,6 +52,10 @@ const scrubMarker = redact.Marker + "engine-secret]"
 // ([credentialKey]).
 const credentialMarker = redact.Marker + "credential]"
 
+// undecidedMarker is what the rest of a run kept as text becomes where the
+// take cut it before its redaction had decided it ([mediaPieces.overflow]).
+const undecidedMarker = redact.Marker + "undecided]"
+
 // minScrubBytes is the shortest value taken out by value.
 //
 // EIGHT BYTES. A value shorter is as likely to be ordinary text in a transcript
@@ -337,14 +341,16 @@ type scrubTerm struct {
 // redaction's stream, its stage's chunk, a [valueStream] (fewer bytes than the
 // longest value held, and beside them a copy of those joined to twice it read
 // of the next piece) and a string's encoder (a rune's bytes and the most of a
-// text the cut reads); a string value held while the JSON way reads it for a
-// payload ([payloadHeldBytes]); two JSON rewrites; the archive's readers and
+// text the cut reads); the room a string's text is held in while either way
+// reads its class ([payloadHeldBytes]), beside the copies a unit kept as text
+// alone keeps of its runs ([textCopyMaxBytes]), which the JSON way never
+// holds; two JSON rewrites; the archive's readers and
 // writers; the spool's ([spoolHeldBytes]); and the plan, a sixteenth of the
 // plaintext ([tarPlan]), beside its blocks.
 var scrubTerms = []scrubTerm{
 	{"streams", func(int64, int) int64 { return 2 * streamHeldBytes() }},
 	{"pieces", func(int64, int) int64 { return 2 * pieceHeldBytes }},
-	{"payloads", func(int64, int) int64 { return int64(payloadHeldBytes) }},
+	{"payloads", func(int64, int) int64 { return int64(payloadHeldBytes) + textCopyMaxBytes() }},
 	{"values", func(_ int64, longest int) int64 { return 2 * 4 * int64(longest) }},
 	{"encoders", func(int64, int) int64 { return 2 * (utf8.UTFMax + providerToolNameMax + 1) }},
 	{"rewrites", func(int64, int) int64 { return 2 * rewriteHeldBytes }},
@@ -471,6 +477,18 @@ type valueStream struct {
 	// split, where set, where its writes part ([valueSplit]).
 	in    int64
 	split *valueSplit
+	// edits, where set, is told of each value as it is taken out, before
+	// its marker is written ([valueEdits]).
+	edits valueEdits
+}
+
+// valueEdits is told, by a [valueStream], of each value it takes out: n bytes
+// of the text, from where its next write's stand, which that write's marker
+// replaces. So a reader of what the stream writes places each byte in the
+// text as it came from the stream's own record, never by reading its markers
+// back.
+type valueEdits interface {
+	took(n int64)
 }
 
 // valueSplit parts what a [valueStream] writes: what it decides of the text
@@ -581,6 +599,9 @@ func (v *valueStream) step(text []byte, stop int, ended bool) (int, error) {
 		}
 		if err := v.literal(text[last:at]); err != nil {
 			return at, err
+		}
+		if v.edits != nil {
+			v.edits.took(int64(matched))
 		}
 		if _, err := io.WriteString(v.to(), scrubMarker); err != nil {
 			return at, err
@@ -1278,7 +1299,7 @@ func measureFile(name string, body io.Reader, s scrubber, plan *tarPlan) (size i
 		return measureDocument(body, s, plan)
 	case textAlone:
 		n := &counted{w: plan.spool}
-		err = rewriteText(n, body, s, pieceGate{})
+		err = rewriteTextBy(n, body, pieceGate{}, s.alone)
 		return n.n, err
 	}
 	asText, asJSON := plan.candidate(textWay), plan.candidate(jsonWay)
@@ -1728,13 +1749,17 @@ func measureLines(src io.Reader, s scrubber, plan *tarPlan) (int64, error) {
 			ways = plan.unitAhead()
 		}
 		asText := &counted{w: plan.spool}
-		var text *textScrub
+		var text unitText
 		var textC, jsonC *candidate
 		if ways == bothWays {
 			textC = plan.candidate(textWay)
 			asText.w = textC
 		}
-		if ways != jsonAlone {
+		switch ways {
+		case textAlone:
+			text = s.way(textWay).alone(asText)
+			l.tee = text
+		case bothWays:
 			text = s.way(textWay).text(asText)
 			l.tee = text
 		}
@@ -1767,7 +1792,7 @@ func measureLines(src io.Reader, s scrubber, plan *tarPlan) (int64, error) {
 		}
 		if text != nil {
 			textErr = text.Close()
-			asText.tally(text.taken)
+			asText.tally(text.took())
 		}
 		keptAsText, err := lineKeptAs(ways == textAlone, jsonErr, textErr)
 		switch {
@@ -1925,10 +1950,15 @@ func keptString(scrub scrubber, s string) string {
 // rather than to a line or a stretch of it, and to gate's slot once the text
 // is past the base ([pieceGate.pieces]).
 func rewriteText(dst io.Writer, src io.Reader, s scrubber, gate pieceGate) error {
+	return rewriteTextBy(dst, src, gate, func(w io.Writer) unitText { return s.text(w) })
+}
+
+// rewriteTextBy is [rewriteText] through the text's scrub open makes.
+func rewriteTextBy(dst io.Writer, src io.Reader, gate pieceGate, open func(io.Writer) unitText) error {
 	src, done := gate.pieces(src, false)
 	defer done()
 	w := bufio.NewWriterSize(dst, 64<<10)
-	text := s.text(w)
+	text := open(w)
 	if _, err := io.Copy(text, src); err != nil {
 		return err
 	}
@@ -1938,6 +1968,6 @@ func rewriteText(dst io.Writer, src io.Reader, s scrubber, gate pieceGate) error
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	tallyOnto(dst, text.taken)
+	tallyOnto(dst, text.took())
 	return nil
 }

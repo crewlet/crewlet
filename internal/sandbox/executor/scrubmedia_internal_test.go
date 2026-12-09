@@ -753,23 +753,6 @@ func TestARepeatCompressesToItsFirstsBytes(t *testing.T) {
 	}
 }
 
-// A LINE KEPT AS TEXT CUTS NO MEDIA: one read as JSON that turns out none (a
-// value with more after it) is read again as text, from where it began, and
-// what its JSON listed goes with that reading, so its payload stays in the
-// text as it was written.
-//
-// Mutation: keep a unit's payloads past the reading that goes on from it, and
-// the line kept as text is cut.
-func TestALineKeptAsTextCutsNoMedia(t *testing.T) {
-	t.Parallel()
-	payload := mediaPayload(11, mediaMinBytes)
-	whole, body := mediaTake(t, archiveTar, claudeArchive(t, claudeRead(payload, false)+" and more"),
-		newScrubber(nil), executorkeep.SessionMaxBytes)
-	if body[0] != sandbox.BodyWhole || !strings.Contains(mediaPlain(t, whole), payload+`"}}]}]}} and more`) {
-		t.Errorf("a line kept as text keeps its payload apart (%q), or not as written", body[0])
-	}
-}
-
 // textPace is the pace units a take at the text bound uploads in: one object's
 // at the sealed bound (internal/sandbox's textBound).
 var textPace = paceUnits(executorkeep.SealedMaxBytes)
@@ -973,8 +956,6 @@ func TestEveryRunThePayloadClassTakesIsWellFormed(t *testing.T) {
 	}
 }
 
-var _ = holdsScrubTerm("payloads", "TestAPayloadsHoldIsWithinItsFigure")
-
 // A PIECE THAT WOULD CARRY THE HOLD PAST ITS FIGURE IS REFUSED, never held:
 // the figure is what the node's memory pools count, so a caller handing a
 // piece past [textWholeBytes] fails the scrub rather than outgrowing it.
@@ -1020,7 +1001,7 @@ func TestAPieceThatWouldCarryTheHoldPastItsFigureIsRefused(t *testing.T) {
 // case goes red.
 func TestAPayloadsHoldIsWithinItsFigure(t *testing.T) {
 	t.Parallel()
-	figure := termFigure(t, "payloads", 0, 0)
+	figure := int64(payloadHeldBytes)
 	text := []byte("data:image/png;base64," + mediaPayload(54, 2*mediaMinBytes))
 	write := func(held *[]byte, text []byte, piece int) {
 		t.Helper()
