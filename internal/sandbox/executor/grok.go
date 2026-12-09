@@ -61,13 +61,12 @@ func (Grok) Name() string { return GrokName }
 // off, and with none an 8-second call finished (measured).
 func (Grok) MCPCallCeiling() time.Duration { return 0 }
 
-// ResidentPeak is a stand-in: Grok Build 2.0.15's curve is measured as its
-// box's whole memory, its agent-host daemon's beside the process the run
-// starts, and that measurement is cli-history-5's (#1771).
-func (Grok) ResidentPeak() ResidentPeak {
-	return ResidentPeak{StandIn: "Grok Build 2.0.15 runs a daemon beside the process a run starts, so its curve " +
-		"is the box's whole memory, which has not been measured on that release"}
-}
+// ResidentPeak is measured on 2.0.15 (residentpeak.go) as its whole tree:
+// the agent-host daemon a run starts is summed with grok's own process, and
+// the daemon holds the most (2,374 of 2,505 MiB at 256 MiB). Each resume sent
+// the whole padded session in its one request (268,651,311 bytes at 256 MiB),
+// so 2.0.15 resumes every session a take keeps.
+func (Grok) ResidentPeak() ResidentPeak { return measuredPeak("2.0.15", 489, 570, 982, 1499, 2534) }
 
 // Resumes says Grok Build continues a session it ran: `-r` on an id its
 // sessions directory holds resumes it, whatever directory the run starts in

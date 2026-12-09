@@ -1656,14 +1656,14 @@ A run's harness is a whole runtime. On a `direct` cell, or a `container` cell wh
 | [Qwen Code](#qwen-code) | 0.28.4 | 283 | 372 | 699 | 1,159 | 2,045 |
 | [OpenCode](#opencode) | 2.3.2 | 626 | 688 | 996 | 1,529 | 2,232 |
 | [GitHub Copilot CLI](#github-copilot-cli) | 1.0.114 | 380 | 538 | 750 | 1,187 | 1,968 |
-| [Grok Build](#grok-build) | stand-in | 626 | 688 | 1,207 | 2,042 | 3,713 |
+| [Grok Build](#grok-build) | 2.0.15 | 489 | 570 | 982 | 1,499 | 2,534 |
 | [Muse Code](#muse-code) | 1.4.25 | 318 | 572 | 1,207 | 2,042 | 3,713 |
 | [Kimi Code](#kimi-code) | 2.7.2 | 378 | 667 | 915 | 1,317 | 1,581 |
 | [Pi](#pi) | 1.6.0 | 121 | 231 | 507 | 909 | 1,511 |
 | [Hermes Agent](#hermes-agent) | 0.23.3 | 409 | 454 | 860 | 1,447 | 2,301 |
 | [Cursor Agent](#cursor-agent) | stand-in | 626 | 688 | 1,207 | 2,042 | 3,713 |
 
-Every point is measured; none is extrapolated. Grok Build 2.0.15 runs a daemon beside the process a run starts, so its curve is the box's whole memory, not yet measured on that release (one warm turn held 461 MiB over the box): it takes the stand-in's curve until it is. Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, Pi and Hermes Agent put the whole session in the resumed request. Hermes Agent resumes no session past 8 MiB of history, the most its client takes from its gateway in one answer: past it the gateway loads the session and the run fails, so its larger sizes are what such a launch holds before it does. Kimi Code and GitHub Copilot CLI sent a few KB of each padded message, and Muse Code none of the earlier turns, so theirs is the cost of loading the session. The stand-in model has no context window, so a harness that sends the whole session also holds that request. Against a real model's window it compacts before sending that much, so for those harnesses the figures are upper bounds.
+Every point is measured; none is extrapolated. Grok Build's is its run's whole tree, the daemon the run starts (`agent-host`) included, which holds the most of it. Claude Code, Codex, Gemini CLI, Qwen Code, OpenCode, Pi, Grok Build and Hermes Agent put the whole session in the resumed request. Hermes Agent resumes no session past 8 MiB of history, the most its client takes from its gateway in one answer: past it the gateway loads the session and the run fails, so its larger sizes are what such a launch holds before it does. Kimi Code and GitHub Copilot CLI sent a few KB of each padded message, and Muse Code none of the earlier turns, so theirs is the cost of loading the session. The stand-in model has no context window, so a harness that sends the whole session also holds that request. Against a real model's window it compacts before sending that much, so for those harnesses the figures are upper bounds.
 
 A stand-in takes the heaviest measured figure at each size. Cursor Agent's model answers only from Cursor's own service, which no stand-in model answers. What a run starts, such as a build or a browser, is not in these figures.
 
