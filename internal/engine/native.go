@@ -242,9 +242,14 @@ var errNoCore = errors.New("engine: Worklet, Doclet and Chatlet run over the " +
 // A NODE WITHOUT `data` builds none of it ([Engine.startRemote]). The store and
 // the fleet are not nil-checked: [New] refuses a Backends without either.
 func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Company) error {
+	// THE HARNESSES ITS BOXES RUN ON THIS HOST, before any line is sized from
+	// them: Gitlet's reserve and the runtime's limit read them.
+	e.holdBoxHarnesses(c.Config)
 	// A NODE WITHOUT `data` answers its seats' tools through a node that does.
 	if !HoldsEstate(boot) {
-		e.limitMemory(boot, nil)
+		if err := e.limitMemory(boot, nil); err != nil {
+			return err
+		}
 		return e.startRemote(c)
 	}
 	core := e.core.Load()
@@ -417,7 +422,9 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 		}
 	}
 	// THE RUNTIME'S MEMORY LIMIT, by what git holds where it serves Gitlet.
-	e.limitMemory(boot, git)
+	if err = e.limitMemory(boot, git); err != nil {
+		return err
+	}
 	// THE LEXICAL INDEX COVERS BOTH CORPORA, so it is built under EITHER backend,
 	// BEFORE the wiki block whose searcher takes it: gated on the wiki, a
 	// Worklet-and-Confluence company indexed none of its work items while still

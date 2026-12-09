@@ -112,9 +112,10 @@ type Output struct {
 	// following it: its cursor named another reading, more than it may hold
 	// was written since, or its digest did not match.
 	Reset bool `json:"reset,omitempty"`
-	// Front is whether the reading began after the job's own start, so
-	// output before Start was never read at all.
-	Front bool `json:"front,omitempty"`
+	// Behind is how many bytes of the job's stream the reading has not read
+	// yet, while it catches up: what is shown is all it settled so far. Sent
+	// at 0 too, so a client reads caught up from the wire, never from a gap.
+	Behind int64 `json:"behind"`
 	// Held is how many bytes the job has written that are not shown yet,
 	// because what they redact to is not settled: a line not finished, a
 	// private key whose END may still come, a password whose value is on a

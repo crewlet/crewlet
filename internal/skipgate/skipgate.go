@@ -100,15 +100,19 @@
 // the CPU its binary used, read at the binary through go test's -exec
 // (cpu.go) — and under each such package one
 // `importpath<TAB>Test<TAB>seconds` line for every TOP-LEVEL test that passed
-// or skipped. It is the file internal/solo/partition reads with -weights to
-// deal each half across its shards, a heavy package by test (the parallel
-// half by CPU; the solo half, which runs one package at a time and mostly
-// waits, by wall time), and ci.yml keeps it from each passing run on main as
-// the next run's weights; the merged file is the `test-weights` artifact, the
-// one place a person can read which tests a package's time goes to. A FAILED
-// package is left out, its tests with it: its elapsed time stops wherever the
-// failure stopped it, so it is not a measurement of the package, and ci.yml
-// keeps only a passing run's file anyway.
+// or skipped, then `-<TAB>seconds<TAB>cpu` for the run itself: the wall its
+// units took, first start to last exit, and the CPU every test binary used, a
+// failed one's included. That line is written only when every command exited
+// and every binary's CPU was read, so it never accounts for part of a run.
+// It is the file internal/solo/partition reads with -weights to deal each
+// half across its shards, a heavy package by test (the parallel half by CPU;
+// the solo half, which runs one package at a time and mostly waits, by wall
+// time), and ci.yml carries main's measurement forward with each shard's file
+// (`go doc ./internal/solo/partition`, measure); the measurement is the
+// `test-weights` artifact, the one place a person can read which tests a
+// package's time goes to. A FAILED package is left out, its tests with it:
+// its elapsed time stops wherever the failure stopped it, so it is not a
+// measurement of the package.
 //
 // A test's seconds are its SHARE of its binary's wall ([shares]), read from
 // the stamps test2json puts on its events ([span]): every stretch of the run
@@ -867,16 +871,23 @@ func flush(out io.Writer, buffered map[string][]string, pkg string) int {
 
 // writeTimings writes the -timings file's body; see the package doc.
 //
+// runTotal is a whole run as its -timings line names it: the wall its units
+// took end to end, and the CPU-seconds its test binaries used.
+type runTotal struct {
+	wall time.Duration
+	cpu  float64
+}
+
 // Sorted by import path, each package's line followed by its tests' lines in
-// name order, so the file is a function of what ran. Seconds to the
-// millisecond, which is test2json's own precision.
+// name order, then the run's own line where run is known, so the file is a
+// function of what ran. Seconds to the millisecond, which is test2json's own
+// precision.
 //
 // Its shape is internal/solo/partition's to read, strictly, and it outlives
-// this run: ci.yml merges the shards' files into the next run's weights.
-// Change it freely: that cache is keyed on a hash of this package's source and
-// the partition's, and a file a different writer produced is offered only
-// while the new code has none, and dropped if the reader refuses it.
-func writeTimings(w io.Writer, r report) error {
+// this run: ci.yml's measure carries main's measurement forward with it. Change
+// it freely: a measurement the partition's reader refuses is dropped with a
+// warning, and the next run on main measures afresh.
+func writeTimings(w io.Writer, r report, run *runTotal) error {
 	var timings strings.Builder
 	for _, p := range slices.Sorted(maps.Keys(r.finished)) {
 		if f := r.finished[p]; f.action != "fail" {
@@ -886,6 +897,10 @@ func writeTimings(w io.Writer, r report) error {
 				fmt.Fprintf(&timings, "%s\t%s\t%s\n", p, test, strconv.FormatFloat(r.topLevel[p][test], 'f', 3, 64))
 			}
 		}
+	}
+	if run != nil {
+		fmt.Fprintf(&timings, "-\t%s\t%s\n", strconv.FormatFloat(run.wall.Seconds(), 'f', 3, 64),
+			strconv.FormatFloat(run.cpu, 'f', 3, 64))
 	}
 	_, err := io.WriteString(w, timings.String())
 	return err
@@ -958,6 +973,7 @@ func main() {
 	// written, since a run whose measurement was lost has not done everything
 	// it was asked. Before the stream is read r is empty, and so is the file.
 	var r report
+	var total *runTotal
 	exit := func(code int) {
 		if cpuPath != "" {
 			_ = os.Remove(cpuPath)
@@ -966,7 +982,7 @@ func main() {
 			code = max(code, 1)
 		}
 		if timings != nil {
-			err := errors.Join(writeTimings(timings, r), timings.Close())
+			err := errors.Join(writeTimings(timings, r, total), timings.Close())
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "\nskipgate: -timings %s: %v\n", *timingsPath, err)
 				code = max(code, 1)
@@ -1010,7 +1026,8 @@ func main() {
 			used += run.ps.UserTime() + run.ps.SystemTime()
 		}
 	}
-	fmt.Fprintln(os.Stderr, cpuUse(exited, used, time.Since(started), runtime.NumCPU()))
+	wall := time.Since(started)
+	fmt.Fprintln(os.Stderr, cpuUse(exited, used, wall, runtime.NumCPU()))
 	if cpuPath != "" {
 		cpu, err := readCPU(cpuPath, root, module)
 		if err != nil {
@@ -1018,6 +1035,14 @@ func main() {
 			cpuLost = true
 		}
 		r.packageCPU = cpu
+		// Only a run every command of which exited has a whole account.
+		if exited && !cpuLost {
+			var binaries float64
+			for _, p := range slices.Sorted(maps.Keys(cpu)) {
+				binaries += cpu[p]
+			}
+			total = &runTotal{wall: wall, cpu: binaries}
+		}
 	}
 	fmt.Fprint(os.Stderr, slowest(r.timed, slowestShown))
 	if scanErr != nil {

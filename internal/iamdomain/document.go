@@ -211,6 +211,12 @@ type Session struct {
 	UserAgent string `json:"user_agent,omitempty"`
 	Remote    string `json:"remote,omitempty"`
 
+	// IssuerSession is the keyed blind of the issuer's own session (`sid`)
+	// an issuer's sign-in opened it under, or the session it replaces was
+	// ([Blinder.IssuerSession]): what the issuer's back-channel logout names
+	// it by (ADR-0185). Empty elsewhere, and never the `sid` itself.
+	IssuerSession string `json:"issuer_session,omitempty"`
+
 	// EndedReason is why a session stopped, on the CLOSE record: signed out,
 	// revoked or expired. It is what an investigation looks for, and what a
 	// plain delete would not leave behind.

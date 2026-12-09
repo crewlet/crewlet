@@ -22,8 +22,12 @@ import (
 // both win.
 
 // recordVersion is the record's format, written into every record so a later
-// build can tell what it is reading.
-const recordVersion = 1
+// build can tell what it is reading. Read only at its own version: version 2
+// left the finalize claim to a lease ([finalizeLease]), so a version 1 build,
+// reading no claim on a newer record, would run beside a live finalize, and
+// this build, holding no lease an older run took, would run beside one of
+// its; each refuses the other's records rather than run twice.
+const recordVersion = 2
 
 // purpose is what an upload is for.
 type purpose string
@@ -59,6 +63,16 @@ const (
 	// used it.
 	stateClosed recordState = "closed"
 )
+
+// claimant is a record's claim: the run holding it, unique to the run, and
+// the tenure of the finalize lease it claimed under ([coord.Lease.Epoch]),
+// which only grows, so a later claim orders after an earlier one (package
+// doc, "Who writes a claimed record"). A run under no key holds no lease and
+// claims at tenure 0. A record given back keeps the tenure, unclaimed.
+type claimant struct {
+	Run   string `json:"run,omitempty"`
+	Epoch int64  `json:"epoch,omitempty"`
+}
 
 // transport is how a file's bytes reach the store.
 type transport string
@@ -147,18 +161,19 @@ type record struct {
 
 	Created time.Time `json:"created"`
 
-	// Expires ends the transfer window: no transfer starts after it and no
-	// finalize claims the upload after it.
+	// Expires is the transfer window's end by the intent's clock, which the
+	// ledger's early release reads as when to ask; the window lease decides
+	// ([Service.windowOpen]).
 	Expires time.Time `json:"expires"`
 
-	State       recordState `json:"state"`
-	FinalizeKey string      `json:"finalize_key,omitempty"`
-
-	// Claimed is when the run holding the finalize took it, zero once that
-	// run ended: what keeps a second run of the same operation from racing
-	// the first ([claimLease]).
-	Claimed time.Time `json:"claimed,omitzero"`
-	Outcome *outcome  `json:"outcome,omitempty"`
+	State recordState `json:"state"`
+	// FinalizeKey is the operation of the run that claimed it
+	// ([operationOf]): its key and the digest of what its request asked.
+	FinalizeKey string `json:"finalize_key,omitempty"`
+	// Claim names the run holding the finalize ([run.claim]); the run writes
+	// the record only while it still does ([run.holds]).
+	Claim   claimant `json:"claim,omitzero"`
+	Outcome *outcome `json:"outcome,omitempty"`
 
 	// Carried are the declared paths the artifact already held, which an
 	// intent answered without a transfer.
@@ -231,9 +246,8 @@ func (s *Service) readRecord(ctx context.Context, id string) (*record, uint64, e
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return nil, 0, fmt.Errorf("artifactupload: upload %s's record is not one this build reads: %w", id, err)
 	}
-	if r.V > recordVersion {
-		return nil, 0, fmt.Errorf("artifactupload: upload %s was recorded by a newer build (format %d); "+
-			"finish it on a node running that build", id, r.V)
+	if r.V != recordVersion {
+		return nil, 0, &OtherBuildRecord{Upload: id, Format: r.V, Reads: recordVersion}
 	}
 	return &r, rev, nil
 }

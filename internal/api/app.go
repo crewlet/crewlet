@@ -1157,6 +1157,13 @@ func New(opts Options) (*App, error) {
 	mux.Handle("GET "+auth.PathDashboardSlash+"{$}", http.RedirectHandler(auth.PathDashboard, http.StatusFound))
 	mux.Handle("GET /favicon.ico", http.HandlerFunc(files.serveFavicon))
 	mux.Handle("GET /static/", http.HandlerFunc(files.serveStatic))
+	// AN ARTIFACT'S LINK, exempt as the shell is: it opens the artifact's
+	// page and decides nothing (artifactlink.go, ADR-0200).
+	link := artifactLink{}
+	if opts.Bootstrap != nil {
+		link.base = opts.Bootstrap.API.ExternalBase()
+	}
+	mux.Handle(artifactLinkPattern, http.HandlerFunc(link.serve))
 	// The inbound edge. Exempt from the guard by prefix (see the auth
 	// package) because each route authenticates by provider credential,
 	// which is why every one of them verifies before it does anything.

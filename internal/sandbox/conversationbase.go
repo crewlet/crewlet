@@ -107,6 +107,11 @@ type BaseSession struct {
 	ContextTokens int64 `json:"context_tokens,omitempty"`
 	Interrupted   bool  `json:"interrupted,omitempty"`
 
+	// PlainBytes is the plaintext its archive expands to
+	// ([executorkeep.TurnRow.PlainBytes]), which the run resuming it holds of
+	// its node's memory; zero where its row states none.
+	PlainBytes int64 `json:"plain_bytes,omitempty"`
+
 	// CapturedAt is when it was kept; WentOn that its turn's end said the turn
 	// went on past it, so the run that continues it is told it was kept while
 	// that turn still worked, not that it runs through the turn's end; and
@@ -185,8 +190,8 @@ func baseSessionOf(row executorkeep.TurnRow) BaseSession {
 		ContentKey: row.ContentKey, Harness: row.Harness, HarnessVersion: row.HarnessVersion,
 		SessionID: row.SessionID, ArchiveFormat: row.ArchiveFormat, Entry: row.Entry,
 		Home: row.Home, Workspace: row.Workspace,
-		ContextTokens: row.ContextTokens, Interrupted: row.Interrupted, CapturedAt: row.CapturedAt,
-		WentOn: row.WentOn, Lost: row.Lost, EndedAt: row.EndedAt}
+		ContextTokens: row.ContextTokens, Interrupted: row.Interrupted, PlainBytes: row.PlainBytes,
+		CapturedAt: row.CapturedAt, WentOn: row.WentOn, Lost: row.Lost, EndedAt: row.EndedAt}
 }
 
 // archive is the base as a runner's restore takes it ([ArchiveOf]).

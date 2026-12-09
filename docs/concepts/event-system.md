@@ -352,7 +352,7 @@ A drain reads only the head of a seat's inbox, so aging cannot help a message ou
 
 So a seat's inbox is **two mailboxes under one subscription**. The notification service marks a wake (`queue.Prioritize`) when the seat owes an answer by the backend's own address rule (a direct message, a mention, a question put to it, a thread it is in for one of those reasons) **and** a person wrote what it answers. A source may narrow this: on Worklet only a person's comment (a mention, a question, a reply, a remark on the seat's task) rides the lane; a task a person files, assigns or moves is the seat's work, which the [work pickup](scheduling.md#the-work-pickup) hands in order, and rides with the background.
 
-A marked wake goes to the inbox's priority lane (`<inbox>.lane`), every other wake to the inbox. Every drain takes the lane first, without waiting, then fills from the inbox; a partition holding a priority wake dispatches ahead of the rest, and the lane is asked again before each partition, so a priority wake landing mid-turn is the next turn. A colleague's mention, a tracker notice, a room's news and a schedule's fire are background, ordered as before. The work pickup puts an urgent or due item on a busy seat's lane only while nothing waits there, so a person's message waits behind at most one such turn.
+A marked wake goes to the inbox's priority lane (`<inbox>.lane`), every other wake to the inbox. Every drain takes the lane first, without waiting, then fills from the inbox; a partition holding a priority wake dispatches ahead of the rest, and the lane is asked again before each partition, so a priority wake landing mid-turn is the next turn. Each read ends on the broker's answer, never on the node's own timeout: a read the broker does not answer within a third of the ack window (ten minutes by default) ends the drain, and what it held waits, its deliveries unspent, for the next drain, which reads the lane first. A colleague's mention, a tracker notice, a room's news and a schedule's fire are background, ordered as before. The work pickup puts an urgent or due item on a busy seat's lane only while nothing waits there, so a person's message waits behind at most one such turn.
 
 The lane is **part of the inbox's subscription**: `EnsureSubscription` creates both durable consumers, `DeleteSubscription` deletes both, and every hold (a person's pause, a provider or budget park, an executor holding the seat), quiesce and detach stops both. The mark rides the event, so a parked or requeued wake returns to its lane. A mailbox listed without its lane (made before lanes existed, or its lane consumer deleted) is reported partial by `ListSubscriptions`; the node's mailbox pass ensures it again, so the first wake the node's wake queue publishes to it completes it before the wake is sent.
 
@@ -806,7 +806,8 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # transcript, harness, box, model and entry, and how
                            # it ended (`notes`, or `failed` with `error` and
                            # error_kind launch_failed, context_exhausted,
-                           # request_refused, out_of_memory, max_turns or
+                           # request_refused, resume_refused, out_of_memory,
+                           # max_turns or
                            # turn_cap_exceeded), and the
                            # kills the kernel made
                            # for memory in its job's domain.
@@ -1024,7 +1025,8 @@ prompt.size                # one phase's OPENING prompt, measured in BYTES
 #       written by the fleet at all. The LIVE half of the trail: each row is
 #       the publishing node's, and the fleet-wide record is iam_history
 iam_session_started        # method, second factor, lineage, client address
-iam_session_ended          # logout / logout_all / revoked / person_removed.
+iam_session_ended          # logout / logout_all / revoked / person_removed /
+                           # issuer_disabled / issuer_logout.
                            # A session past its own idle or absolute deadline
                            # is no row: an expiry nobody authored
 iam_login_failures         # ONE per node per minute that had a failure, from

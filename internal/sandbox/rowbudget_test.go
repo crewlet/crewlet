@@ -109,6 +109,11 @@ func (s *crossingWrites) ReleaseClaim(ctx context.Context, turnID string, releas
 	return s.PendingStore.ReleaseClaim(ctx, turnID, release)
 }
 
+func (s *crossingWrites) MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error {
+	s.note(ctx, "MarkMemoryWait")
+	return s.PendingStore.MarkMemoryWait(ctx, turnID, at)
+}
+
 func (s *crossingWrites) ReleaseBox(ctx context.Context, turnID string) error {
 	s.note(ctx, "ReleaseBox")
 	return s.PendingStore.ReleaseBox(ctx, turnID)
@@ -708,12 +713,13 @@ func TestABoxReadGivesEachChangeOfTheRowItsHostMakesItsCrossing(t *testing.T) {
 	const crossing = 7 * time.Minute
 	run := PendingRun{TurnID: "t1"}
 	held := SessionTakeBudget + 2*sessionRecordBudget + coord.MaxValueReadCrossing + MediaReadersRoom +
-		3*discardGrace + 4*coord.MaxValueCrossing
+		3*discardGrace + 4*coord.MaxValueCrossing + CollectReadWait
 	if got, want := BoxReadBudget(run, BoxReadCollect, ThreadTraits{}),
 		pollBound+time.Duration(float64(held)/BoxReadAnswerShare); got != want {
 		t.Errorf("a collection of a turn with no cap waits %v, want the poll's bound and, at the host's "+
 			"share, the take, the reasons of its read of the row and its reservation, that read's reply, "+
-			"the room of its read of who reads its media, and four changes of the row at the slowest node's crossing, and three graces, %v", got, want)
+			"the room of its read of who reads its media, four changes of the row at the slowest node's crossing, three graces "+
+			"and the collection's own reads, %v", got, want)
 	}
 	inBubble(t, func(t *testing.T) {
 		rig := newCoordRigWith(t, func(o *CoordinatorOptions) {

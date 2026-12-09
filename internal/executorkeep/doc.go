@@ -55,7 +55,7 @@
 // retired session's loss on every row it is retired from, and the engine's
 // meter, its probe and every surface say them; a word spelled twice
 // is one the screens and the objective disagree about. [Loss.Fault] splits
-// what burns the session_carry objective (internal/objectives) from the five
+// what burns the session_carry objective (internal/objectives) from the six
 // losses the engine chose, and [NotContinued.Sentence] is the one wording,
 // which the dashboard copies under a gate (internal/api/queries).
 //

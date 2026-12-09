@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
@@ -415,14 +416,18 @@ func externalNote(broker *jetstream.Coordination) string {
 // keysHeld refuses a node whose keyring lacks a key the backup's node held,
 // or holds other material under its id, compared by fingerprint.
 func keysHeld(b *config.Bootstrap, m backup.Manifest) error {
+	held, err := b.Secrets.TokenMaterial()
+	if err != nil {
+		return err
+	}
 	var missing, other []string
 	for _, want := range m.Keys {
-		i := slices.IndexFunc(b.Secrets.Keys, func(k config.SecretKey) bool { return k.ID == want.ID })
+		i := slices.IndexFunc(held.Keys, func(k runtoken.KeyMaterial) bool { return k.ID == want.ID })
 		if i < 0 {
 			missing = append(missing, want.ID)
 			continue
 		}
-		if fp, err := backup.KeyFingerprint(b.Secrets.Keys[i].Material); err != nil || fp != want.Fingerprint {
+		if fp, err := backup.KeyFingerprint(held.Keys[i].Material); err != nil || fp != want.Fingerprint {
 			other = append(other, want.ID)
 		}
 	}

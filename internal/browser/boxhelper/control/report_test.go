@@ -176,6 +176,7 @@ func TestTheHoldReportSaysWhereTheyWentAndWhatTheModelMet(t *testing.T) {
 		!slices.Equal(origins, []string{strings.TrimSuffix(h.page.URL(), "/"), site}) {
 		t.Errorf("the hold's report was read as %+v (%v), want %+v naming both sites' origins", got, err, want)
 	}
+	h.settled(t, 1)
 	told := h.model.Call("browser_snapshot", nil)
 	r := h.model.Call("browser_snapshot", nil)
 	acted(t, r, "the call after the model was told the hold ended")

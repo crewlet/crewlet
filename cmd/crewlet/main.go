@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/configapi"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/api/queries"
@@ -245,8 +246,6 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return mcprelay.Run(rest, os.Stdin, stdout, stderr)
 	case "speech":
 		return runSpeech(rest, stdout, stderr)
-	case "box-serve":
-		return runBoxServe(rest, stderr)
 	case "speech-worker":
 		// The literal is speech.WorkerCommand, held together as mcp-relay's.
 		return speech.RunWorker(rest, os.Stdin, stdout, stderr)
@@ -321,8 +320,6 @@ Usage:
                               DIR, for dictation.recognizer_dir or an image
   crewlet speech-worker       Not for people: the dictation recognizer the engine
                               runs as a child process
-  crewlet box-serve           Not for people: the helper inside a kubernetes box,
-                              serving the box protocol for its one box
   crewlet gitlab <cmd>        Register a GitLab group's webhook and its signing secret
   crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
@@ -416,6 +413,13 @@ func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPa
 	// See [configFlags.load] for why Tier A resolves environment-only.
 	boot, bootErr := config.LoadBootstrap(*c.bootstrap, config.EnvOnly())
 	bootErr = nameTheNeighbour(*c.bootstrap, bootErr)
+	// A keyring kept in Vault opens before anything reads the store with it.
+	// Tier A comes back beside the failure, so it reaches the log file.
+	if bootErr == nil {
+		if err := boot.Secrets.OpenFromVault(ctx); err != nil {
+			return boot, tierBSeed{}, err
+		}
+	}
 
 	// A company.yaml copied from `GET /config` carries a mask for every inline
 	// credential, so it is restored against the fleet's revision this node's
@@ -1002,7 +1006,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 
 	// A background context: the run's own, cancelled by a signal, is made
 	// below once the log file this load names is open. The load reads only
-	// this node's files, bounded by the store's busy timeout.
+	// this node's files, bounded by the store's busy timeout, and a keyring
+	// kept in Vault, each call bounded by its own timeout.
 	boot, seed, loadErr := cfg.loadForRun(context.Background(), fs, *importCompany)
 	if boot == nil {
 		// Tier A itself failed: no document names a log file; stderr is the record.
@@ -1886,7 +1891,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// fleet's claim registry, so any node finishes a link any node minted.
 	// Built before the setup surface that mints them and the webhook landing
 	// that finishes them.
-	slackInstalls, err := e.SlackInstalls(boot.Secrets.TokenMaterial())
+	material, err := boot.Secrets.TokenMaterial()
+	if err != nil {
+		return nil, err
+	}
+	slackInstalls, err := e.SlackInstalls(material)
 	if err != nil {
 		return nil, err
 	}
@@ -1907,7 +1916,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	}
 	// The engine's own wiring, every registered log included, so a backup
 	// names each and the trim and backup alarm can count it.
-	backups, err := backup.New(e.BackupOptions())
+	backupOpts, err := e.BackupOptions()
+	if err != nil {
+		return nil, err
+	}
+	backups, err := backup.New(backupOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -2030,6 +2043,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Channels: e.Backends().Fleet,
 			// The fleet's record of the operating insights it shares (ADR-0119).
 			Insights: e.Backends().Fleet,
+			// The company's limits record, whose notices every member reads.
+			OperatorLimits: e.Backends().Fleet,
 			// What the Advisor's model pass runs on (ADR-0164).
 			AdvisorModel: engine.AdvisorModels(e),
 			// The company's one knowledge backend, behind the seam a seat's
@@ -2175,7 +2190,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// /config masks it, the directory's people, and this node's drain and
 		// box stop. Mounted only where Tier A sets the operate grant.
 		Operate: api.OperateSources{Document: configSurface, People: e, Node: e,
-			Limits: e.Backends().Fleet, Totals: e.Backends().Fleet, Boxes: e.Backends().Fleet},
+			Limits: e.Backends().Fleet, Storage: e.Backends().Fleet, Totals: e.Backends().Fleet, Boxes: e.Backends().Fleet},
 		// Whether this node can answer from the estate at all, for /ready:
 		// the engine's own verdict on keeping its seats, so the two agree.
 		// [engine.Engine.SeatsServiceable] rather than
@@ -2525,7 +2540,8 @@ func bindTCP(ctx context.Context, addr string) (net.Listener, error) {
 // background until [apiListener.serve] hands it another, returning the
 // listener [shutdownListener] ends. One path for every listener, so they
 // cannot drift on the timeouts bounding an unauthenticated client, bind
-// failure reports, or how a stop ends the goroutine and socket.
+// failure reports, how a stop ends the goroutine and socket, or the request id
+// every answer and line carries ([httpjson.RequestIDs]).
 func listenAPI(ctx context.Context, bind bindFunc, addr string, handler http.Handler,
 	log *slog.Logger,
 ) (*apiListener, string, error) {
@@ -2536,7 +2552,7 @@ func listenAPI(ctx context.Context, bind bindFunc, addr string, handler http.Han
 	slot := newHandlerSlot(handler)
 	unused := newUnusedConns()
 	server := &http.Server{
-		Handler: slot,
+		Handler: httpjson.RequestIDs(slot),
 		// An unauthenticated client can reach this surface, and a read that
 		// never completes would hold a connection forever.
 		ReadHeaderTimeout: apiReadHeaderTimeout,
@@ -2789,7 +2805,7 @@ func attachLogFile(settings config.LogFileSettings, stderr bool, report io.Write
 	logging.SetFile(sink)
 	// The first line in the file says which file it is, so a relative path
 	// is not guessed at. Ordinary telemetry: through the logger, obeying the level.
-	logging.Get("cli").Info("log_file_opened", "path", f.Path(), "stderr", stderr)
+	logging.Get("cli").Info("log_file_opened", "path", f.Path(), "also_stderr", stderr)
 	if !stderr {
 		// The handover goes straight to stderr, as the sink's own failure
 		// report does: a logger cannot announce that it is about to stop

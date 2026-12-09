@@ -37,7 +37,7 @@ func TestTheSmokeTestPassesWhenTheHarnessCallsTheTool(t *testing.T) {
 // A RECORD THAT NEVER SHOWS THE CALL FAILS THE SMOKE TEST. The harness reached the
 // tools and called one, but the profile's requests rules read nothing of it —
 // a harness that changed what it writes, or one whose record no stand-in can
-// produce and only a real sign-in shows (cursor-agent's) — so a phase's
+// produce and only a real sign-in shows — so a phase's
 // rounds and spend would not be read as it ran, and nothing else says so.
 //
 // Mutation: pass on the call alone, and this passes as "ok".

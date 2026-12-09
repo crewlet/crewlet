@@ -10,12 +10,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -70,16 +68,13 @@ func (Muse) ResidentPeak() ResidentPeak { return measuredPeak("1.4.25", 318, 572
 // on an id its data directory holds resumes it (measured on 1.4.25).
 func (Muse) Resumes() bool { return true }
 
-// museSupported is the one Muse Code release this runner is written for, every
-// behaviour here measured on it: the release the profile's written_for names
-// ([harnessprofile.Release]), so the profile and the runner never name two. An
-// older box is refused before anything runs; a newer one runs a session of its
-// own and never continues one; and a session continues only where its writer
-// and the box both run it exactly ([Muse.Continues], [museSessionGate]).
-var museSupported = sync.OnceValue(func() string {
-	p, _ := harnessprofile.Builtin(MuseName)
-	return harnessprofile.Release(p.WrittenFor)
-})
+// museSupported is the one Muse Code release this runner is written for, its
+// profile's executor floor ([runnerFloor]), every behaviour here measured on
+// it. An older box is refused before anything runs; a newer one runs a
+// session of its own and never continues one; and a session continues only
+// where its writer and the box both run it exactly ([Muse.Continues],
+// [museSessionGate]).
+func museSupported() string { return runnerFloor(MuseName) }
 
 // museDeferral is how many tools, across a run's MCP servers, make Muse Code
 // send none of them and offer each only through its tool_search, the bridge's
@@ -695,7 +690,7 @@ func museMergeSystem(ctx context.Context, box sandbox.Sandbox, paths Paths, syst
 // disable in installed.json ([Paths.MuseInstalled]), a note hook's reject or
 // an installed.json Muse cannot read; a seat skill, by
 // `skills.activation.user` "off" on its file. The nested hook alone never
-// refuses (D709): off with the plugin, or rejected alone, it is left out and
+// refuses: off with the plugin, or rejected alone, it is left out and
 // the lines naming why are returned for the run's skip log. The records are
 // read before the script's remove and install, which would reset them; a run
 // that needs the plugin for nothing else leaves it alone
@@ -994,8 +989,8 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err := writeMuseSkills(ctx, box, req.Skills, paths); err != nil {
 		return "", err
 	}
-	// THE NESTED HOOK SWITCHED OFF is left out, said once in the skip log
-	// (D709); where the notes or loads reinstall the plugin, which drops a
+	// THE NESTED HOOK SWITCHED OFF is left out, said once in the skip log;
+	// where the notes or loads reinstall the plugin, which drops a
 	// person's reject of it, the settings holding it are held to come back.
 	// That hold matters only for a WriteConfig with no standing text: with
 	// it, museMergeSystem holds them anyway.
@@ -1268,7 +1263,7 @@ func museAppendBack(settings map[string]json.RawMessage, home []byte, file strin
 // museCapabilitiesBack sets settings' `runtime_capabilities` of the run's
 // plugin (`plugin:crewlet-notes:*`) back to the ones home, the home's own
 // settings as held, records: the script's remove and install drop a person's
-// reject of a hook the run left out (D709), which the next run must read as
+// reject of a hook the run left out, which the next run must read as
 // it was. Every other capability stays as the file holds it.
 func museCapabilitiesBack(settings map[string]json.RawMessage, home []byte, file string) error {
 	var own struct {

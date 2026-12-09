@@ -230,7 +230,10 @@ var routeCase = fakeScript{Model: "fake-model-7", Responses: []fakeResponse{
 // with the call joined under the host's own name, each request is charged as
 // it is read and the run's own total settles the rest, and the answer is the
 // last response's prose. It returns the host, for what a profile adds.
-func holdsTheRoute(t *testing.T, p *Provider, wantOpts llm.ServeOptions, wantSpent llm.Usage) *testHost {
+//
+// A harness that states a turn's spend once, at its end (Grok Build 2.0.15),
+// passes turnTotal: its record charges the last request and none before it.
+func holdsTheRoute(t *testing.T, p *Provider, wantOpts llm.ServeOptions, wantSpent llm.Usage, turnTotal ...bool) *testHost {
 	t.Helper()
 	host := newTestHost(t, "search")
 	host.handle("search", func(context.Context, map[string]any) (string, bool) { return "3 results", false })
@@ -260,7 +263,7 @@ func holdsTheRoute(t *testing.T, p *Provider, wantOpts llm.ServeOptions, wantSpe
 	if spent != wantSpent {
 		t.Errorf("the run was charged %+v in all (%+v), want the harness's own total %+v", spent, spends, wantSpent)
 	}
-	if len(spends) < 2 || spends[0].Estimated {
+	if each := len(turnTotal) == 0 || !turnTotal[0]; len(spends) == 0 || spends[0].Estimated || each && len(spends) < 2 {
 		t.Errorf("charged %+v, want each request as the record read it", spends)
 	}
 	host.mu.Lock()

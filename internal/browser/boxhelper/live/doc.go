@@ -67,6 +67,10 @@
 // call's answer, its Result section alone, for the current tab: a count or an
 // address that disagrees leaves the view where it was, logged. So a Playwright
 // MCP bump that changes its order or its answer fails the suite on its bump.
+// While a person's hold holds, the control pins the view: the model's moves
+// keep the order and its server's current tab but leave the page in view the
+// person's (internal/browser/boxhelper/control's "The tab the model acts
+// on"), and each move of the view is told the control.
 //
 // # The screen
 //
@@ -74,9 +78,11 @@
 // newest watch says on; never Playwright's screencast, whose frames carry no
 // device size and whose frames in flight it fixes. It stops on a watch of
 // off, on the relay's bye and on its connection's close, and what it runs
-// stops with it; the next relay's watch starts it again. Each start, and
-// each change of page, opens with one capture of the page as it is, sent
-// whatever it shows.
+// stops with it; the next relay's watch starts it again. Each start, each
+// change of page and each new document the page's main frame commits opens
+// with one capture of the page as it is, sent whatever it shows: Chromium
+// may never answer a capture in flight on the document left, and a frame
+// held of it shows a page gone.
 //
 // While the page changes the screen takes one capture a slot and runs no
 // screencast: Chromium's screencast copies every frame the compositor draws,
@@ -129,6 +135,10 @@
 // and every call it makes is in cdp.mjs's table, which refuses one off it and
 // which the suite holds to each pin.
 //
+// The screen keeps the last frames.kept frames it sent, each one's tab and
+// viewport by its boot and seq: a person's point is read on the frame it was
+// mapped on, and an older one, or another boot's, maps nothing they still see.
+//
 // # The state and the check-in
 //
 // The state is the boot, a rev rising with each document the boot makes, what
@@ -136,11 +146,16 @@
 // supervisor's state), and its tabs: at most state.max_tabs, the page in view
 // among them and alone in front, none in front when no page is in view. A
 // title loses its control characters and is cut to state.title_chars; an
-// address past state.url_bytes is its origin. The whole is fitted to
-// state.max_bytes as the relay will post it, addresses to origins and then
-// titles, each from the last tab. While a person's hold lives, the state
-// carries the control's word on it, its job, epoch and phase
-// (internal/browser's StateHold). The newest replaces one not yet written.
+// address past state.url_bytes is its origin. Beside them it carries the
+// control's fields: while a person's hold lives, the control's word on it, its
+// job, epoch and phase (internal/browser's StateHold); and what the browser's
+// pages ask (internal/browser/boxhelper/control's "Dialogs, selects and the
+// file chooser"), each dialog, the select offered and the file chooser only
+// on a tab the state lists, an option's label as a title is read. The whole
+// is fitted to state.max_bytes as the relay will post it: the select's
+// options from the last, marking it cut, then dialogs' messages from the last
+// dialog, then addresses to origins and then titles, each from the last tab.
+// The newest replaces one not yet written.
 // The check-in tells the relay whether its own job's shim holds the browser,
 // and since when by the box's clock: after its hello, and as that changes;
 // and what of a person's control the box plays (internal/browser's Play), the
@@ -157,11 +172,12 @@
 // accepted relay closes the one before, and is sent the newest state and its
 // check-in. A record past its bounds or off its end's types, a watch at a
 // rate the settings do not name, or any other malformed record ends the
-// connection, logged, and the supervisor serves on. A relay's hold and ended
-// records go to the control, which ends the connection on one off its shape,
-// or a hold of another job than the relay's, as a live view composed without
-// one ends it on any; the control's hold reports go to the relay of their
-// job alone, which the live view lets it send to.
+// connection, logged, and the supervisor serves on. A relay's hold, ended and
+// batch records go to the control, which ends the connection on one off its
+// shape, or a hold of another job than the relay's, as a live view composed
+// without one ends it on any; the control's hold reports and a batch's
+// outcomes go to the relay of their job alone, which the live view lets it
+// send to.
 //
 // # The relay
 //
@@ -175,9 +191,9 @@
 // absolute http or https address ending /browser exits 64, with one line naming
 // the file and never its content. The route stays in memory: no command line
 // carries it, and the log names a request by its verb and an error by its code,
-// never by a message that could hold it. The log is stderr, which the script
-// appends to browser-relay.log, at most relay.log_bytes, past which one line
-// says it stops.
+// or by its name where it has no string code, never by a message that could
+// hold it. The log is stderr, which the script appends to browser-relay.log, at
+// most relay.log_bytes, past which one line says it stops.
 //
 // It says its job's hello on relay.sock. Refused as another helper's, it exits
 // 69, which no retry in its job changes; on any other refusal, or a socket
@@ -185,30 +201,32 @@
 // a check-in of its own saying no supervisor answers. From each poll's answer
 // it hands its supervisor, in this order, its watch where it changed; the hold
 // it states, which renews it; the commands its hub queued past the relay's
-// cursor (internal/browser's Command), each ended as an ended record, one at
-// or below the cursor a repeat, and a kind this build does not read logged
-// once a hub and handed to nothing; and a hold of epoch 0 where it states
-// none, as a hub of an older build states none: so an end reaches the box in
-// the engine's words before the hold that carried none is let go. An answer
-// whose hold names another job, or whose commands are off their shape, is
-// unread. The cursor becomes the answer's only once every command is written
-// to a link that answered its hello: with none, the commands wait for the next
-// hello, and the hub, which answers at once while commands wait past the
-// cursor, is asked again once one is answered, or at the backoff's pace. After
-// each hello it restates its watch, then the newest hold and the commands no
-// link took, in that same order, the hold for what is left of its time to
-// live since its answer came and not at all once none is: a box whose relay
-// reconnects holds no longer than its hub said, and still gets an end's words
-// before the release that follows them.
+// cursor (internal/browser's Command), each ended as an ended record and each
+// batch as a batch record, its events as the hub wrote them, one at or below
+// the cursor a repeat, and a kind this build does not read logged once a hub
+// and handed to nothing; and a hold of epoch 0 where it states none, as a hub
+// of an older build states none: so an end reaches the box in the engine's
+// words before the hold that carried none is let go. An answer whose hold names
+// another job, or whose commands are off their shape, is unread. The cursor
+// becomes the answer's only once every command is written to a link that
+// answered its hello: with none, the commands wait for the next hello, and the
+// hub, which answers at once while commands wait past the cursor, is asked
+// again once one is answered, or at the backoff's pace. After each hello it
+// restates its watch, then the newest hold and the commands no link took, in
+// that same order, the hold for what is left of its time to live since its
+// answer came and not at all once none is: a box whose relay reconnects holds
+// no longer than its hub said, and still gets an end's words before the release
+// that follows them.
 //
-// It posts each hold's report its supervisor sends to the bridge's outcome
-// verb as it came, adding how many hubs' answers stated that hold, which it
-// counts for the newest control.untold epochs since the supervisor never
-// sees a hub: one post out a report, by its id, retried at the verb's backoff
-// until taken or refused for good, a 404 of a node whose build serves no
-// outcome among the retries, and given up at relay.outcome_give_up_ms; one
-// past relay.outcome_bytes is dropped, logged. Its own check-in, no
-// supervisor answering, names no play.
+// It posts each outcome its supervisor sends, a batch's answer or a hold's
+// report, to the bridge's outcome verb as it came, adding to a report how
+// many hubs' answers stated that hold, which it counts for the newest
+// control.untold epochs since the supervisor never sees a hub: one post out
+// an outcome, a batch's by its epoch and seq and a report by its id, retried
+// at the verb's backoff until taken or refused for good, a 404 of a node
+// whose build serves no outcome among the retries, and given up at
+// relay.outcome_give_up_ms; one past relay.outcome_bytes is dropped, logged.
+// Its own check-in, no supervisor answering, names no play.
 //
 // It reaches the bridge directly, through HTTP agents of its own that no proxy
 // variable reaches, as the harness does. A request ends at the first of its

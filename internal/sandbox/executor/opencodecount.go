@@ -581,7 +581,7 @@ func (OpenCode) readMainThread(ctx context.Context, box sandbox.Sandbox, paths P
 	defer large.release()
 	var summary *summaryRead
 	if ask.Summary {
-		if why := summaryReleaseWhy(ask.Release, openCodeRelease); why != "" {
+		if why := summaryReleaseWhy(ask.Release, openCodeRelease()); why != "" {
 			reading.Summary = summaryUnread(why)
 		} else {
 			summary = &summaryRead{claim: newSummaryClaim(ctx, &large)}

@@ -30,7 +30,7 @@ func finishedOutOfContext(session *FakeSession) Result {
 }
 
 // A job that ran out is recorded and uploads nothing; one that failed otherwise keeps its session.
-// Mutation: drop the stamp or at.exhausted, or judge on ContextExhausted alone, and it goes red.
+// Mutation: drop the stamp or at.spent, or judge on ContextExhausted alone, and it goes red.
 func TestAJobThatRanOutOfContextIsRecordedAndKeepsNoCapture(t *testing.T) {
 	t.Parallel()
 	t.Run("it ran out", func(t *testing.T) {
@@ -391,6 +391,9 @@ func TestATurnsEndNamesTheSessionsItSpentAndHow(t *testing.T) {
 		"refused by its provider": {func(s *FakeSession) Result {
 			return Result{Error: "API Error: 400", RequestRefused: true, SessionID: "s-1", Captured: &s.Archive}
 		}, executorkeep.LossRequestRefused, "refused"},
+		"its resume refused by its harness": {func(s *FakeSession) Result {
+			return finishedResumeRefused(s, "s-1")
+		}, executorkeep.LossResumeRefused, refusedResumeWords},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -443,7 +446,7 @@ func TestWhichSessionsAJobRanOutInAreTheRowsWord(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if got := sessionsRanOutOfContext(tc.run, tc.result); !slices.Equal(got, tc.want) {
+			if got := spentSessions(tc.run, tc.result); !slices.Equal(got, tc.want) {
 				t.Errorf("the job ran out in %q, want %q", got, tc.want)
 			}
 		})

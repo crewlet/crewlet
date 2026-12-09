@@ -44,9 +44,9 @@ func acted(t *testing.T, r boxhelpertest.Result, what string) {
 	}
 }
 
-// holding is a box of the newest pair whose ensure answered ready, the model
-// of job A on its held page, and relay.sock dialled and hello'd for job A, as
-// a case plays the relay; last is the hold the case last read of its states.
+// holding is a box whose ensure answered ready, the model of job A on its
+// held page, and relay.sock dialled and hello'd for job A, as a case plays
+// the relay; last is the hold the case last read of its states.
 type holding struct {
 	box   *boxhelpertest.Box
 	page  *boxhelpertest.HeldPage
@@ -55,10 +55,18 @@ type holding struct {
 	last  *browser.StateHold
 }
 
-// hold lays a box out as holding says, as o differs from the engine's.
+// hold lays a box of the newest pair out as holding says, as o differs from
+// the engine's.
 func hold(t *testing.T, o boxhelpertest.Options) *holding {
 	t.Helper()
-	box := boxhelpertest.Start(t, boxhelpertest.Newest(t), o)
+	return holdOn(t, boxhelpertest.Newest(t), o)
+}
+
+// holdOn lays a box of env out as holding says, as o differs from the
+// engine's.
+func holdOn(t *testing.T, env boxhelpertest.Env, o boxhelpertest.Options) *holding {
+	t.Helper()
+	box := boxhelpertest.Start(t, env, o)
 	if got := box.Ensure(t); got.Verdict != browser.EnsureReady {
 		t.Fatalf("ensure answered %+v", got)
 	}
@@ -191,7 +199,8 @@ func TestATakeIsArmedOnlyOnceTheModelsRunningCallHasEnded(t *testing.T) {
 
 // holdSeen is the probe's answer to a hold or a control op: what the call
 // answered, the hold, every cut and log entry so far, every record the
-// control sent its job's relay, and the tabs the live hold's report keeps.
+// control sent its job's relay and every tab call of its own, and the tabs
+// the live hold's report keeps.
 type holdSeen struct {
 	Answered json.RawMessage    `json:"answered"`
 	Hold     *browser.StateHold `json:"hold"`
@@ -203,11 +212,17 @@ type holdSeen struct {
 		Kind  string `json:"kind"`
 		Epoch int64  `json:"epoch"`
 		Why   string `json:"why"`
+		Late  bool   `json:"late"`
 	} `json:"logged"`
 	Sent []struct {
 		Job    string          `json:"job"`
 		Header json.RawMessage `json:"header"`
 	} `json:"sent"`
+	Calls []struct {
+		Job  string         `json:"job"`
+		Tool string         `json:"tool"`
+		Args map[string]any `json:"args"`
+	} `json:"calls"`
 	Kept *struct {
 		Opened int `json:"opened"`
 		Closed int `json:"closed"`

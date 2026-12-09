@@ -28,8 +28,24 @@ import (
 // answers "" leaves the code's own sentence in place.
 var situated = map[Code]func(Detail) string{
 	CodeUnauthorized:       unauthorizedMessage,
+	CodeUploadConsumed:     uploadConsumedMessage,
 	CodeBrowserHeld:        browserHeldMessage,
 	CodeControlUnavailable: controlUnavailableMessage,
+}
+
+// ReasonKeyReused is the [KeyReason] of an `upload_consumed` whose upload
+// another publish under the same Idempotency-Key used: an intent under the key
+// over the same files names that upload again, so a new upload needs a new key.
+const ReasonKeyReused = "key_reused"
+
+// uploadConsumedMessage names the step a reason calls for: a new key where the
+// key named the upload.
+func uploadConsumedMessage(detail Detail) string {
+	if reason, _ := detail[KeyReason].(string); reason == ReasonKeyReused {
+		return "Another publish under this Idempotency-Key already used that upload. A " +
+			"key names one publish: send this one under a new Idempotency-Key."
+	}
+	return ""
 }
 
 // messageFor is the sentence a refusal under code is shown, given its detail:

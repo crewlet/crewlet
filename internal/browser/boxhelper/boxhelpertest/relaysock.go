@@ -168,10 +168,11 @@ func (r *RelaySock) signal() {
 	}
 }
 
-// Send writes header as one record of the relay's.
-func (r *RelaySock) Send(header map[string]any) {
+// Send writes each header as one record of the relay's, all in one write, as
+// a relay hands on the records of one poll answer.
+func (r *RelaySock) Send(headers ...map[string]any) {
 	r.t.Helper()
-	if err := r.write(header); err != nil {
+	if err := r.write(headers...); err != nil {
 		r.t.Fatalf("writing to relay.sock: %v", err)
 	}
 }
@@ -187,15 +188,19 @@ func (r *RelaySock) SendRaw(b []byte) {
 	}
 }
 
-// write writes header as one record, in one write.
-func (r *RelaySock) write(header map[string]any) error {
-	body, err := json.Marshal(header)
-	if err != nil {
-		return err
+// write writes each header as one record, all in one write.
+func (r *RelaySock) write(headers ...map[string]any) error {
+	var b []byte
+	for _, header := range headers {
+		body, err := json.Marshal(header)
+		if err != nil {
+			return err
+		}
+		b = append(append(b, lengthOf(body)...), body...)
 	}
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
-	_, err = r.conn.Write(append(lengthOf(body), body...))
+	_, err := r.conn.Write(b)
 	return err
 }
 

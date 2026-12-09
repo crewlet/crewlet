@@ -1053,15 +1053,15 @@ const (
 	// the shell links: everything a reader downloads before the first screen
 	// can draw. It began at 300 KiB, under two seconds on a 1.5 Mbit/s link
 	// (the slow end of a phone tether), and has moved up with each kit release
-	// and frame feature; the last measure was 456.8 KiB, about 2.49 seconds,
-	// on kit 0.204.0, with the frame's one read of every run in a box, the
-	// shell's layer region and Ask Crewlet's plan moves and browser words.
+	// and frame feature; the last measure was 458.7 KiB, about 2.51 seconds,
+	// on kit 0.208.0, with the shell's layer region, Ask Crewlet's plan moves
+	// and the banners of the notices whatever runs the engine sets.
 	// The one sheet carries every design-system rule by rule (see
 	// TestNoLazyStylesheetCarriesTheDesignSystem), so kit releases grow it even
 	// when no screen joins the entry. A raise names the measured size and its
 	// cause in its commit; a screen's module in the entry is the failure to fix
 	// rather than raise for.
-	initialBudget = 457 << 10
+	initialBudget = 459 << 10
 	// lazyChunkBudget holds each chunk the page fetches later — a workspace,
 	// the org builder, a stylesheet a preload list names. A chunk is what a
 	// reader waits for on the first click into a workspace the idle prefetch
@@ -1080,14 +1080,14 @@ const (
 	// at 3 MiB over a 2.3 MB baseline and is set so a bundle that doubled the
 	// baseline is still refused; screens fetched only when opened (the rich
 	// editor, the brand and folder screens, the assistant's panel, Gitlet) and
-	// kit releases account for its growth, and the last measure was 7749.1 KiB,
+	// kit releases account for its growth, and the last measure was 7762.3 KiB,
 	// with a seat's browser watched beside a run's live output, Ask Crewlet's
 	// plans worked in the desktop app's browser to their goal, their acts
 	// claimed across tabs and moved from the chat, the browser page chip and
-	// tab calls, a message kept while an answer runs and a browser report
-	// nobody answered settled by the turn's next read, on kit 0.204.0. A raise
-	// names the measured size and its cause in its commit.
-	treeBudget = 5<<20 + 2630<<10
+	// tab calls, a message kept while an answer runs, a browser report settled
+	// by the turn's next read, the notices' banners and a pasted artifact link
+	// read back, on kit 0.208.0. A raise names its size and cause in its commit.
+	treeBudget = 5<<20 + 2643<<10
 )
 
 // TestTheDashboardFitsItsBudget holds the built dashboard to the four numbers

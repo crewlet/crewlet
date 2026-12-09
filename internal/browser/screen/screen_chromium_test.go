@@ -55,9 +55,12 @@ type heard struct {
 }
 
 // heardHub is a real hub as its bridge serves it, handing the case every post
-// the hub read and every poll, in the order they came, whatever the hub
-// answered: what the box sent across the bridge, which the hub keeps no more of
-// than its newest; and every answer it gave a poll.
+// the hub read once the hub has handled it, and every poll as it came,
+// whatever the hub answered: what the box sent across the bridge, which the
+// hub keeps no more of than its newest; and every answer it gave a poll. A
+// post is heard only after the hub's call returns, since a case acts on what
+// it heard, and a state heard as read, before the hub handed it to the job's
+// control, let a case end a hold the control had not yet heard armed (#2406).
 type heardHub struct {
 	*screen.Hub
 	mu       sync.Mutex
@@ -77,32 +80,42 @@ func (h *heardHub) hear(e heard) {
 }
 
 func (h *heardHub) Frame(ctx context.Context, meta string, read func() ([]byte, error)) error {
-	return h.Hub.Frame(ctx, meta, func() ([]byte, error) {
-		frame, err := read()
-		if m, bad := browser.ParseFrameMeta(meta, len(frame)); err == nil && bad == nil {
-			h.hear(heard{verb: "frame", meta: m, jpeg: bytes.Clone(frame)})
-		}
-		return frame, err
-	})
+	return h.handled(func(read func() ([]byte, error)) error { return h.Hub.Frame(ctx, meta, read) }, read,
+		func(frame []byte) (heard, bool) {
+			m, bad := browser.ParseFrameMeta(meta, len(frame))
+			return heard{verb: "frame", meta: m, jpeg: frame}, bad == nil
+		})
 }
 
 func (h *heardHub) State(ctx context.Context, read func() ([]byte, error)) error {
-	return h.Hub.State(ctx, h.heardBody("state", read))
+	return h.handled(func(read func() ([]byte, error)) error { return h.Hub.State(ctx, read) }, read,
+		func(body []byte) (heard, bool) { return heard{verb: "state", body: body}, true })
 }
 
 func (h *heardHub) Checkin(ctx context.Context, read func() ([]byte, error)) error {
-	return h.Hub.Checkin(ctx, h.heardBody("checkin", read))
+	return h.handled(func(read func() ([]byte, error)) error { return h.Hub.Checkin(ctx, read) }, read,
+		func(body []byte) (heard, bool) { return heard{verb: "checkin", body: body}, true })
 }
 
-// heardBody is read, handing the case the body of verb it reads.
-func (h *heardHub) heardBody(verb string, read func() ([]byte, error)) func() ([]byte, error) {
-	return func() ([]byte, error) {
-		body, err := read()
+// handled is the hub's call take of a post read, handing the case as heard
+// the body take read, once take has returned.
+func (h *heardHub) handled(take func(func() ([]byte, error)) error, read func() ([]byte, error),
+	as func([]byte) (heard, bool)) error {
+	var body []byte
+	var got bool
+	err := take(func() ([]byte, error) {
+		b, err := read()
 		if err == nil {
-			h.hear(heard{verb: verb, body: bytes.Clone(body)})
+			body, got = bytes.Clone(b), true
 		}
-		return body, err
+		return b, err
+	})
+	if got {
+		if e, ok := as(body); ok {
+			h.hear(e)
+		}
 	}
+	return err
 }
 
 func (h *heardHub) Poll(ctx context.Context, q browser.PollQuery) (browser.PollAnswer, <-chan struct{}, error) {

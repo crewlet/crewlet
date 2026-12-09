@@ -702,18 +702,15 @@ func TestAMuseSessionIsJudgedOnTheSafeSide(t *testing.T) {
 	}
 }
 
-// MUSE'S ONE RELEASE IS THE ONE ITS PROFILE'S written_for NAMES, read bare
-// as every release here is: never none, so a box or writer whose release
-// does not read ("") never equals it and continues nothing.
+// MUSE'S ONE RELEASE IS NEVER NONE, so a box or writer whose release does
+// not read ("") never equals it and continues nothing.
 //
-// Mutation: read the release from a written_for that names none, or take it
-// from a literal the profile does not hold, and a check goes red.
-func TestMuseIsWrittenForTheReleaseItsProfileNames(t *testing.T) {
+// Mutation: read the release from a profile that states no floor, and a check
+// goes red.
+func TestMuseIsWrittenForOneRelease(t *testing.T) {
 	t.Parallel()
-	p, _ := harnessprofile.Builtin(MuseName)
-	if museSupported() == "" || museSupported() != harnessprofile.Release(p.WrittenFor) {
-		t.Fatalf("the runner is written for %q, and the profile's written_for (%q) names %q", museSupported(),
-			p.WrittenFor, harnessprofile.Release(p.WrittenFor))
+	if museSupported() == "" {
+		t.Fatal("the muse-code profile states no executor floor")
 	}
 	if ok, _ := (Muse{}).Continues("", ""); ok {
 		t.Error("an unread box continues an unread writer's session")
@@ -809,7 +806,7 @@ func TestAMuseServerNameStaysWholeUpTo19Characters(t *testing.T) {
 
 // A KILLED MUSE RUN'S PLUGIN RECORDS COME BACK AS THE HOME HELD THEM: the
 // script's remove and install drop a person's reject of the nested hook, which
-// the run left out (D709); the clear puts the home's own
+// the run left out; the clear puts the home's own
 // `plugin:crewlet-notes:*` capabilities back from the held settings, the run's
 // approvals gone, and leaves every other capability as the file holds it.
 //
@@ -873,7 +870,7 @@ func TestAMuseCopyIsCheckedAgainstTheSkillsMuseListsBesideIt(t *testing.T) {
 }
 
 // A RUN THAT REINSTALLS THE PLUGIN HOLDS THE SETTINGS A NESTED REJECT IS IN,
-// AND ONLY SUCH A RUN (D709): with skill loads alone, and no standing text,
+// AND ONLY SUCH A RUN: with skill loads alone, and no standing text,
 // the reinstall drops a person's reject of the nested hook, so the launch
 // holds the home's settings for the script to put back whole; with neither
 // notes nor loads the plugin is left alone and nothing is held. Either way the

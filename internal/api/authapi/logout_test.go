@@ -256,28 +256,36 @@ func (f rowsFunc) Resolve(context.Context, string, string) (session.Identity, er
 // The owner check read only who holds the lineage, so a session a record had
 // already ended — or one past its deadline — was closed again and announced
 // again, naming the person who asked as the one who ended it: the trail then
-// held two endings for one session, the second one false about its cause.
+// held two endings for one session, the second one false about its cause. One
+// read live and ended before its close lands is refused by the estate as ended
+// ([iamdomain.ErrSessionEnded]), and announced by nobody but what ended it.
 func TestEndingANamedSessionAlreadyOverWritesNothing(t *testing.T) {
 	t.Parallel()
-	for _, over := range []bool{false, true} {
+	const lineage = "0192f00d-0000-7000-8000-0000000000bb"
+	for _, c := range []struct {
+		name             string
+		over, endedSince bool
+		closes, emitted  int
+	}{
+		{"live", false, false, 1, 1},
+		{"over", true, false, 0, 0},
+		{"ended since it was read live", false, true, 1, 0},
+	} {
 		r := newSignInRig(t)
-		r.estate.owner, r.estate.over = r.estate.person.ID, over
-		rec := r.asPerson(http.MethodPost,
-			"/auth/logout/0192f00d-0000-7000-8000-0000000000bb", "")
+		r.estate.owner, r.estate.over = r.estate.person.ID, c.over
+		if c.endedSince {
+			r.estate.closes = []closedSession{{lineage: lineage, person: r.estate.person.ID}}
+		}
+		rec := r.asPerson(http.MethodPost, "/auth/logout/"+lineage, "")
 		if rec.Code != http.StatusOK {
-			t.Fatalf("over=%v: status %d (%s)", over, rec.Code, rec.Body)
+			t.Fatalf("%s: status %d (%s)", c.name, rec.Code, rec.Body)
 		}
 		r.estate.mu.Lock()
 		closes := len(r.estate.closes)
 		r.estate.mu.Unlock()
-		emitted, _ := r.audit.snapshot()
-		switch {
-		case over && (closes != 0 || len(emitted) != 0):
-			t.Errorf("a session already over was closed %d times and "+
-				"announced %+v", closes, emitted)
-		case !over && (closes != 1 || len(emitted) != 1):
-			t.Errorf("THE CONTROL: a live session was closed %d times and "+
-				"announced %+v, want once each", closes, emitted)
+		if emitted, _ := r.audit.snapshot(); closes != c.closes || len(emitted) != c.emitted {
+			t.Errorf("%s: closed %d times and announced %+v, want %d closes and %d announcements",
+				c.name, closes, emitted, c.closes, c.emitted)
 		}
 	}
 }

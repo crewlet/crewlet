@@ -24,7 +24,7 @@ import (
 // ([queue.AnswerBudget]) from its read until it is written, each derived at
 // its worst rather than measured, as the tail's is; a read's reply, or one
 // carrying neither a view a watch asked for nor a frame, holds none: its view
-// has no tabs and its fields and watchers stay under 16 KiB.
+// has no tabs or dialogs, and its fields and watchers stay under 16 KiB.
 const (
 	// frameReplyWeight is a reply carrying a frame: [browser.MaxFrameBytes]
 	// nine times, its JPEG as base64 (4/3) beside a view whose state
@@ -135,7 +135,7 @@ func (s *viewServer) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	// slot (queue.Arrived), by this node's clock: the budget's wait is a
 	// share of the asker's own, counted from there.
 	arrived := queue.Arrived(ctx)
-	admitted := s.wires.views.Admit(raw, s.taken, s.now())
+	admitted := s.wires.views.Admit(ctx, raw, s.taken, s.now())
 	switch admitted.Disposition {
 	case signedask.Admitted:
 	case signedask.Tampered:
@@ -268,8 +268,8 @@ func (s shown) weight(watch bool) int64 {
 // answer is what the hub shows an asker that last took last, watching or not:
 // the view where last names another hub, is below the publication that last
 // sent the view, or the view changed since; the frame on the same rule, to a
-// watch alone; and to anything but a watch a view with no tabs, boot or rev,
-// so the page's words cross the fleet only for a watch.
+// watch alone; and to anything but a watch a view with no tabs, dialogs, file
+// chooser, boot or rev, so the page's words cross the fleet only for a watch.
 // [browser.ErrScreenClosed] once the hub has closed.
 func (h *Hub) answer(watch bool, last after) (shown, error) {
 	h.mu.Lock()
@@ -283,7 +283,7 @@ func (h *Hub) answer(watch bool, last after) (shown, error) {
 	if other || last.ViewN < h.viewN || h.sentView == nil || !sameView(v, *h.sentView) {
 		carried := v
 		if !watch {
-			carried.Tabs, carried.Boot, carried.Rev = nil, "", 0
+			carried.Tabs, carried.Dialogs, carried.FileChooser, carried.Boot, carried.Rev = nil, nil, nil, "", 0
 		}
 		out.carried = &carried
 	}

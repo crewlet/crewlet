@@ -2,6 +2,7 @@ package jetstream
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
@@ -9,8 +10,9 @@ import (
 )
 
 // delivery pairs a decoded event with the message it must be acked through,
-// its stream sequence (zero where its metadata will not parse), and whether a
-// Readmit handed it back ([queue.OutcomeAside]).
+// its stream sequence (zero where its metadata will not parse), and whether it
+// is held for the next drain ([attachment.keepForNextDrain]), so its return
+// spends nothing.
 type delivery struct {
 	msg        mail
 	ev         *events.Event
@@ -22,7 +24,7 @@ func eventOf(d delivery) *events.Event { return d.ev }
 
 // SubscribeBatch attaches with batched, key-partitioned delivery.
 //
-// The cycle: drain what is locally available (plus a linger window),
+// The cycle: drain what the broker holds (plus a linger window),
 // partition by the key [queue.BatchKeyFunc] derives, dispatch one handler
 // call per partition oldest-partition-first, and ack per partition. A
 // failing partition never blocks or replays a different one from the same
@@ -88,7 +90,8 @@ func (q *Queue) SubscribeBatch(
 // poll ([Queue.fetchWait]) in that first fetch, and options read before it
 // would apply a reload landing meanwhile only to the batch after the burst it
 // was meant for. The window is measured from the first message, so that
-// instant also says how long it is.
+// instant also says how long it is. A read the broker did not answer
+// ([errUnanswered]) ends the drain with nothing ([attachment.keepPastFailedRead]).
 func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []delivery {
 	var batch []delivery
 	// Counted for [Queue.InWindow], and cleared on every way out: what a
@@ -105,10 +108,14 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 	// backlog nobody waits for, and is dispatched ahead of it
 	// ([queue.OrderForDispatch]). The cap is read ahead of the first message
 	// because the lane is asked before anything is known to wait; the window
-	// is still read once a message is in hand. Then what a Readmit handed
-	// back ([queue.OutcomeAside]), fetched before anything the topic holds.
-	if err := a.fetchLane(opts.EffectiveMaxBatch(), collect); err != nil {
+	// is still read once a message is in hand. Then what a Readmit or an
+	// unanswered read kept, fetched before anything the topic holds.
+	if err := a.fetchLane(readLane, opts.EffectiveMaxBatch(), collect); err != nil {
 		a.logLaneFetchErr(ctx, err)
+		if errors.Is(err, errUnanswered) {
+			a.keepPastFailedRead(batch)
+			return nil
+		}
 	}
 	for _, d := range a.takeReadmitted(opts.EffectiveMaxBatch() - len(batch)) {
 		batch = append(batch, d)
@@ -139,8 +146,11 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 
 	// The linger window is measured from the FIRST message and is fixed,
 	// not sliding: a steady trickle must not delay dispatch unboundedly.
-	// With linger 0 (the default) this still drains everything already
-	// available, at zero added latency. Its end is read off [lingerClock].
+	// Its end is read off [lingerClock]. While it is open a fetch waits for
+	// arrivals, a poll at most; once it closes, ONE READ OF WHAT THE TOPIC
+	// HOLDS NOW, ended by the broker's answer, fills the rest of the cap.
+	// With linger 0 (the default) that read is the whole tail, at no added
+	// latency: what piled up while the last handler ran comes back in it.
 	clock := a.q.windowClock()
 	deadline := clock.Now().Add(linger)
 	defer a.lingering.Store(false)
@@ -148,31 +158,41 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 		if ctx.Err() != nil || a.blocked() {
 			break
 		}
-		wait := a.q.drainFetchWait()
-		if remaining := deadline.Sub(clock.Now()); remaining > wait {
-			wait = min(remaining, a.q.fetchWait())
-		}
-		//nolint:contextcheck // the attachment's fetch scope, as above
-		if _, err := a.fetch(maxBatch-len(batch), wait, collect); err != nil {
+		remaining := deadline.Sub(clock.Now())
+		if remaining <= 0 {
+			if err := a.readNow(readTail, a.cons, maxBatch-len(batch), collect); errors.Is(err, errUnanswered) {
+				a.logTailFetchErr(ctx, err)
+				a.keepPastFailedRead(batch)
+				return nil
+			}
 			break
 		}
-		// THE WINDOW IS THE BOUND, and only the window: also requiring an
-		// empty fetch to end would let any arrival slide it, to maxBatch ×
-		// drainWait, spent from the ack budget a whole turn needs too. An
-		// empty fetch is NOT an ending on its own, since a positive window
-		// waits for arrivals not yet made. With linger 0 exactly one tail
-		// fetch runs, asking for the whole remaining cap.
-		if !clock.Now().Before(deadline) {
+		//nolint:contextcheck // the attachment's fetch scope, as above
+		if _, err := a.fetch(maxBatch-len(batch), min(remaining, a.q.fetchWait()), collect); err != nil {
 			break
 		}
 		// THE WINDOW HAS OUTLIVED A FETCH, so what is collected from here is
 		// collected because the window is open. Only a window longer than the
 		// poll ([Queue.fetchWait]) gets here; the conformance harness polls
 		// every 25 ms.
-		a.lingering.Store(true)
+		if clock.Now().Before(deadline) {
+			a.lingering.Store(true)
+		}
 	}
 	a.sendSpaced()
 	return batch
+}
+
+// logTailFetchErr reports a drain's last read of the topic that the broker did
+// not answer within its bound ([Queue.unansweredRead]), which ended the drain.
+func (a *attachment) logTailFetchErr(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	a.log.Warn("fetch_failed", "error", err.Error(),
+		"detail", "the broker did not answer the drain's read of the topic within a third "+
+			"of the ack window; the drain ends, and what it held waits, unspent, for the "+
+			"next, which reads the lane first")
 }
 
 // lingerClock is what a drain's linger window ends on: the wall clock, unless
@@ -222,12 +242,21 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 	for first := true; len(parts) > 0; first = false {
 		if !first && !a.blocked() {
 			var lane []delivery
-			if err := a.fetchLane(opts.EffectiveMaxBatch(), func(msg mail) {
+			if err := a.fetchLane(readLaneBetween, opts.EffectiveMaxBatch(), func(msg mail) {
 				if d, ok := a.toDelivery(msg); ok {
 					lane = append(lane, d)
 				}
 			}); err != nil {
 				a.logLaneFetchErr(ctx, err)
+				// NO PARTITION RUNS PAST A LANE READ THE BROKER DID NOT
+				// ANSWER: one may wait there (lane.go in internal/queue).
+				if errors.Is(err, errUnanswered) {
+					for _, p := range parts {
+						lane = append(lane, p.Items...)
+					}
+					a.keepPastFailedRead(lane)
+					return
+				}
 			}
 			parts = queue.JoinLane(parts, lane, key, eventOf)
 		}

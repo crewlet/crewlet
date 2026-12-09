@@ -368,7 +368,7 @@ func TestAQwenSummaryAddsOnlyItsWordsToTheWalk(t *testing.T) {
 	}
 	counted := func(summarize bool) (sandbox.MainThreadReading, uint64) {
 		var reading sandbox.MainThreadReading
-		ask := sandbox.MainThreadAsk{Session: session, Release: qwenRelease, Count: true, Summary: summarize}
+		ask := sandbox.MainThreadAsk{Session: session, Release: qwenRelease(), Count: true, Summary: summarize}
 		_, allocated := allocationsOf(t, func() {
 			reading = QwenCode{}.readMainThread(context.Background(), box, PathsFor(box), ask)
 		})

@@ -1,36 +1,59 @@
-// control.mjs: a person's control of the box's browser, as the live view
-// (live.mjs) composes it: the hold (hold.mjs), answering the model's calls
-// through the supervisor's gate, told their count, and cutting them off
-// through it; each hold's report (report.mjs), gathered from the live view's
-// pages and sent once its hold ends, to a relay of its job alone; and the
-// ends the model was not told of (ends.mjs), told once at the gate with their
-// tabs. Handed relay.sock's hold and ended records and told which jobs
-// connect by the live view, whose state reports the hold. helper.mjs composes
-// it. internal/browser/boxhelper/control's package doc carries the argument.
+// control.mjs: a person's control of the box's browser, attached to the live
+// view (live.mjs): the hold (hold.mjs), answering the model's calls through
+// the supervisor's gate, told their count, and cutting them off through it;
+// each hold's report (report.mjs), gathered from the live view's pages and
+// sent once its hold ends, to a relay of its job alone; the ends the model was
+// not told of (ends.mjs), told once at the gate with their tabs; what the
+// browser's pages ask a person (prompts.mjs); the person's input (input.mjs);
+// and, while held, the tab the model acts on kept the person's, by the
+// supervisor's own tab calls. The live view hands it relay.sock's hold, ended
+// and batch records, the browsers launched, the frames sent and the jobs that
+// connect, and puts the hold and what pages ask in its state. helper.mjs
+// composes it; boxhelper/control's package doc carries the argument.
 
+import { describe } from "./common.mjs"
 import { Ends } from "./ends.mjs"
 import { Hold } from "./hold.mjs"
+import { Input } from "./input.mjs"
+import { shows, tabsListed } from "./pages.mjs"
+import { Prompts } from "./prompts.mjs"
 import { Report } from "./report.mjs"
 
 // control is a person's control on the supervisor s, as live.mjs's
-// attachment takes one: view.changed() is told whenever the hold the state
-// reports changes, view.pages is the live view's page registry, and
+// attachment takes one: view.pages is the live view's registry of pages,
+// view.changed() is told whenever what the control puts in the state changes,
 // view.send(job, header) sends a record to a relay of job, answering whether
-// one was linked.
+// one was linked, and view.frame(boot, seq) is the frame of that boot and seq
+// among the last the screen sent.
 export function control(s, view) {
   return new Control(s, view)
 }
 
 class Control {
   constructor(s, view) {
+    this.s = s
     this.view = view
+    this.clock = s.clock
     this.log = s.io.log
     this.bounds = s.launch.control
     this.ends = new Ends({ bounds: s.launch.control, words: s.launch.words, log: s.io.log })
+    this.prompts = new Prompts({ pages: view.pages, log: s.io.log, changed: () => view.changed() })
     // report is the live hold's, as it gathers; unsent is each report whose
     // job's relay was not linked as it ended, {job, report}, oldest first.
     this.report = undefined
     this.unsent = []
+    // pinned is the held hold the page in view is kept for, {job, epoch};
+    // following the supervisor's own tab calls under way, again whether the
+    // view moved meanwhile; released the last end's letting go of what the
+    // person pressed (Input's ended); and settling, once a held hold ends, its
+    // job and refusal while the gate waits for those calls and that letting
+    // go before it lets the model on, so its next call reads the tab the
+    // person left, nothing of theirs pressed.
+    this.pinned = undefined
+    this.following = undefined
+    this.again = false
+    this.released = undefined
+    this.settling = undefined
     this.hold = new Hold({
       clock: s.clock,
       log: s.io.log,
@@ -39,28 +62,59 @@ class Control {
         if (this.report !== undefined) this.report.cut = true
         s.cut(job, text)
       },
-      changed: () => view.changed(),
+      changed: () => {
+        const held = this.hold.state()
+        this.prompts.held(held)
+        this.tabs(held)
+        view.changed()
+      },
       placed: (job, epoch) => {
         this.report = new Report({ bounds: s.launch.control, titleChars: s.launch.state.title_chars, epoch })
       },
-      over: (job, epoch, lost) => this.over(job, epoch, lost),
+      over: (job, epoch, lost, refusal) => this.over(job, epoch, lost, refusal),
+    })
+    this.input = new Input({
+      clock: s.clock,
+      log: s.io.log,
+      bounds: s.launch.control,
+      deviceMax: s.launch.frames.device_max,
+      pages: view.pages,
+      prompts: this.prompts,
+      frame: view.frame,
+      hold: () => this.hold.state(),
+      send: (job, header) => view.send(job, header),
+      see: (job, record) => this.see(job, record),
     })
     view.pages.observe({
       opened: (record) => this.report?.open(record),
       closed: (record) => this.report?.close(record),
       committed: (record, url) => this.report?.committed(url),
+      viewed: (record) => {
+        this.prompts.viewed(record)
+        if (this.pinned !== undefined) this.follow(this.pinned.job)
+      },
     })
+  }
+
+  // launched is a browser the supervisor serves, the first or a relaunch's,
+  // whose pages' dialogs are listened for from then on, and which holds
+  // nothing a person pressed.
+  launched(context) {
+    this.prompts.launched(context)
+    this.input.launched()
   }
 
   // hooks are the supervisor's hooks the control answers, beside the live
   // view's own: a call of the job a hold lives for is refused in its words,
-  // counted in its report, and any other call is told of the ends the model
-  // was not told of, once, their tabs fenced as the call's connection fences.
+  // counted in its report, as is one while a held hold's end waits for the
+  // supervisor's tab calls and its letting go (tabs), uncounted; any other
+  // call is told of the ends the model was not told of, once, their tabs
+  // fenced as the call's connection fences.
   hooks() {
     return {
       gate: (job, call) => {
         const refusal = this.hold.gate(job)
-        if (refusal === undefined) return this.ends.deny(call)
+        if (refusal === undefined) return this.settled(job) ?? this.ends.deny(call)
         if (this.report !== undefined) this.report.refused += 1
         return refusal
       },
@@ -69,9 +123,97 @@ class Control {
   }
 
   // plays is what of a person's control the box plays, which its check-in
-  // names: the hold.
+  // names: the hold, and a person's input in batches.
   plays() {
-    return ["hold"]
+    return ["hold", "batch"]
+  }
+
+  // tabs is the hold, as the state reports it, changed: while held the page
+  // in view stays the person's and the model's server is made to act on it;
+  // once that ends, the gate waits for the tab calls under way and the end's
+  // letting go (over), at most control.event_ms, then the view follows the
+  // model's moves again, logged hold_settled, late where the bound came first.
+  tabs(held) {
+    if (held?.phase === "held") {
+      const was = this.pinned
+      this.pinned = { job: held.job, epoch: held.epoch }
+      this.settling = undefined
+      this.view.pages.pin()
+      if (was?.job !== held.job || was?.epoch !== held.epoch) this.follow(held.job)
+      return
+    }
+    const was = this.pinned
+    if (was === undefined) return
+    this.pinned = undefined
+    const settling = { job: was.job, refusal: this.refusal }
+    this.settling = settling
+    let timer
+    const settled = (late) => {
+      this.clock.clearTimeout(timer)
+      if (this.settling !== settling) return
+      this.settling = undefined
+      this.view.pages.unpin()
+      this.log("hold_settled", { epoch: was.epoch, late })
+    }
+    timer = this.clock.setTimeout(() => settled(true), this.bounds.event_ms)
+    Promise.all([this.follow(was.job), this.released]).then(() => settled(false))
+  }
+
+  // settled is the refusal of a call of job's model while the tab calls a
+  // held hold's end waits for are under way: its own words, as no call may
+  // read a tab the person did not leave.
+  settled(job) {
+    return this.settling?.job === job ? this.settling.refusal : undefined
+  }
+
+  // follow makes job's model's server act on the page in view, where a model
+  // connection of job is live and its server's current tab is another: its
+  // own browser_tabs list first, since a select reads no tab the server has
+  // not loaded, then a select of the page's index, once the list's count and
+  // the page's line agree with the registry's mirror of the server's tabs.
+  // A move while one is under way follows once it is done.
+  follow(job) {
+    if (this.following !== undefined) {
+      this.again = true
+      return this.following
+    }
+    this.following = (async () => {
+      do {
+        this.again = false
+        await this.followOnce(job)
+      } while (this.again)
+    })()
+      .catch((err) => this.log("tabs_unfollowed", { error: describe(err) }))
+      .finally(() => {
+        this.following = undefined
+      })
+    return this.following
+  }
+
+  async followOnce(job) {
+    const pages = this.view.pages
+    const m = pages.mirror
+    const view = pages.view
+    if (m === undefined || m.job !== job || view === undefined || m.current === view) return
+    const listed = tabsListed(await this.s.call(job, "browser_tabs", { action: "list" }))
+    if (pages.mirror !== m || pages.view !== view) {
+      this.again = true
+      return
+    }
+    const index = m.order.indexOf(view)
+    if (listed === undefined || listed.count !== m.order.length || index < 0 || !shows(listed.lines[index], view)) {
+      return this.log("tabs_disagree", { action: "follow", listed: listed?.count ?? null, kept: m.order.length })
+    }
+    await this.s.call(job, "browser_tabs", { action: "select", index })
+  }
+
+  // see puts record in view as a person's tab event asks: where a model
+  // connection of job is live, its server follows the view; else the page is
+  // brought to the front, the promise of which it answers.
+  see(job, record) {
+    const pages = this.view.pages
+    pages.see(record)
+    return pages.mirror?.job === job ? undefined : record.page.bringToFront()
   }
 
   // relayed is a relay of job saying its hello on relay.sock: a hold of
@@ -84,10 +226,13 @@ class Control {
     }
   }
 
-  // over is a hold of job's epoch that ended: the end the model is to be told
-  // of takes its report's tabs, and the report is sent to a relay of job, or
-  // kept for one, at most control.untold of them, the newest.
-  over(job, epoch, lost) {
+  // over is a hold of job's epoch that ended: what the person pressed is let
+  // go, once the event under way has stopped too, the end the model is to be
+  // told of takes its report's tabs, and the report is sent to a relay of
+  // job, or kept for one, at most control.untold of them, the newest.
+  over(job, epoch, lost, refusal) {
+    this.refusal = refusal
+    this.released = this.input.ended()
     const report = this.report?.done()
     this.report = undefined
     if (report === undefined) return this.ends.held(job, epoch, lost, undefined)
@@ -105,9 +250,10 @@ class Control {
     this.hold.model(job)
   }
 
-  // record is a hold or an ended record from the relay of job, taken, or
-  // answered with why it ends the relay's connection.
+  // record is a hold, an ended or a batch record from the relay of job,
+  // taken, or answered with why it ends the relay's connection.
   record(job, header) {
+    if (header.t === "batch") return this.input.batch(job, header)
     if (header.t !== "ended") return this.hold.restated(job, header)
     const refused = this.ends.check(header)
     if (refused !== undefined) return refused
@@ -115,13 +261,16 @@ class Control {
     return undefined
   }
 
-  // fields are the state's fields of the control: the hold, while one lives.
+  // fields are the state's fields of the control: the hold, while one lives,
+  // and what the browser's pages ask a person.
   fields() {
     const hold = this.hold.state()
-    return hold === undefined ? {} : { hold }
+    return { ...(hold === undefined ? {} : { hold }), ...this.prompts.fields() }
   }
 
   close() {
+    this.input.close()
+    this.prompts.close()
     this.hold.close()
   }
 }

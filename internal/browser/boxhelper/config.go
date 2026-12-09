@@ -103,9 +103,11 @@ const (
 
 // The bounds Playwright MCP serves the model under. Each call's are the pin's
 // own defaults, stated, since the arming bound a person's take waits on rests
-// on them. The pin keeps every screenshot and download a model leaves
-// unnamed and bounds none; at a few MB a full-page shot, 256 MiB keeps dozens
-// to hundreds, a small share of a box's disk, the oldest going first.
+// on them; a person's event in the box gets the model's action bound
+// (control.event_ms), the same patience. The pin keeps every screenshot and
+// download a model leaves unnamed and bounds none; at a few MB a full-page
+// shot, 256 MiB keeps dozens to hundreds, a small share of a box's disk, the
+// oldest going first.
 const (
 	mcpActionMS       = 5_000
 	mcpNavigationMS   = 60_000
@@ -236,9 +238,15 @@ type config struct {
 
 // configControl is how long a hold arms before it cuts the model's calls
 // off, the longest time to live it takes, the most each of its sentences
-// takes, how many ends the box keeps untold for the model, and the bounds of
-// a hold's report: its bytes, which leave the relay room for what it adds
-// ([hubsBytes]), its origins, an origin's bytes, and its tabs each way.
+// takes, how many ends the box keeps untold for the model, the bounds of a
+// hold's report: its bytes, which leave the relay room for what it adds
+// ([hubsBytes]), its origins, an origin's bytes, and its tabs each way; the
+// most dialogs a state lists, with each message's and default's characters;
+// a person's input: how long a batch waits for one missing before it, how
+// many answers of an epoch the box keeps, how long one event's call to the
+// browser may take, and the most events of a batch, clicks of a press and
+// delta of a wheel; and a select's offer: its options, each label's
+// characters and each value's bytes.
 type configControl struct {
 	ArmLimitMS    int `json:"arm_limit_ms"`
 	TTLMaxMS      int `json:"ttl_max_ms"`
@@ -248,6 +256,18 @@ type configControl struct {
 	ReportOrigins int `json:"report_origins"`
 	OriginBytes   int `json:"origin_bytes"`
 	ReportTabs    int `json:"report_tabs"`
+	Dialogs       int `json:"dialogs"`
+	DialogChars   int `json:"dialog_chars"`
+	DefaultChars  int `json:"default_chars"`
+	GapMS         int `json:"gap_ms"`
+	Records       int `json:"records"`
+	EventMS       int `json:"event_ms"`
+	BatchEvents   int `json:"batch_events"`
+	Clicks        int `json:"clicks"`
+	WheelDelta    int `json:"wheel_delta"`
+	Options       int `json:"options"`
+	LabelChars    int `json:"label_chars"`
+	ValueBytes    int `json:"value_bytes"`
 }
 
 // hubsBytes is the most the relay adds to a hold's report as it posts it:
@@ -267,8 +287,8 @@ type configWords struct {
 	More    string `json:"more"`
 }
 
-// configFrames is how the box captures its screen, and the bounds a frame
-// keeps.
+// configFrames is how the box captures its screen, the bounds a frame keeps,
+// and how many of the frames it sent the screen keeps.
 type configFrames struct {
 	Quality         int     `json:"quality"`
 	MaxWidth        int     `json:"max_width"`
@@ -282,6 +302,7 @@ type configFrames struct {
 	WatchFPS        int     `json:"watch_fps"`
 	OversizeQuality int     `json:"oversize_quality"`
 	OversizeScale   float64 `json:"oversize_scale"`
+	Kept            int     `json:"kept"`
 }
 
 // configState is the bounds of the box's state of its tabs, and how often
@@ -360,7 +381,7 @@ func configJSON(s Settings) ([]byte, error) {
 		MaxHeight: browser.MaxFrameHeight, MaxBytes: browser.MaxFrameBytes, MetaBytes: browser.MaxFrameMetaBytes,
 		JPEGHeaderBytes: browser.JPEGHeaderBytes, DeviceMax: browser.MaxDeviceSize, ScaleMin: browser.MinPageScale,
 		ScaleMax: browser.MaxPageScale, WatchFPS: browser.WatchFPS, OversizeQuality: live.OversizeQuality,
-		OversizeScale: live.OversizeScale}
+		OversizeScale: live.OversizeScale, Kept: live.FramesKept}
 	c.State = configState{MaxBytes: browser.MaxStateBytes, MaxTabs: browser.MaxTabs, TitleChars: browser.MaxTitleChars,
 		URLBytes: browser.MaxURLBytes, TitleMS: live.TitleMS}
 	c.Relay = configRelay{WiringV: browser.RelayWiringVersion, HeaderBytes: live.MaxHeaderBytes,
@@ -372,7 +393,11 @@ func configJSON(s Settings) ([]byte, error) {
 	c.Control = configControl{ArmLimitMS: int(browser.ArmLimit / time.Millisecond),
 		TTLMaxMS: int(coord.BrowserControlTTL / time.Millisecond), WordsBytes: browser.MaxHoldWordsBytes,
 		Untold: coord.MaxBrowserControlEnds, ReportBytes: browser.MaxOutcomeBytes - hubsBytes,
-		ReportOrigins: browser.MaxReportOrigins, OriginBytes: browser.MaxOriginBytes, ReportTabs: browser.MaxReportTabs}
+		ReportOrigins: browser.MaxReportOrigins, OriginBytes: browser.MaxOriginBytes, ReportTabs: browser.MaxReportTabs,
+		Dialogs: browser.MaxDialogs, DialogChars: browser.MaxDialogMessageChars, DefaultChars: browser.MaxTitleChars,
+		GapMS: int(browser.InputBudget / time.Millisecond), Records: browser.MaxOutcomeRecords, EventMS: mcpActionMS,
+		BatchEvents: browser.MaxBatchEvents, Clicks: browser.MaxClicks, WheelDelta: browser.MaxWheelDelta,
+		Options: browser.MaxSelectOptions, LabelChars: browser.MaxTitleChars, ValueBytes: browser.MaxOptionValueBytes}
 	c.Words = configWords{Closing: browser.ClosingWords, Tabs: browser.TabsWords, Opened: browser.OpenedWords,
 		Closed: browser.ClosedWords, More: browser.MoreWords}
 	body, err := json.Marshal(c)

@@ -550,7 +550,6 @@ func TestAReadWaitingOnItsSyncHoldsNoShare(t *testing.T) {
 		t.Fatalf("the share holds %d units, want 1", share.Units())
 	}
 	s := x.server(0, query.Options{Cache: held, Share: share})
-	query.SetSyncWait(s, time.Minute)
 	mustRead(t, s, treeQ(warm, gitlet.TreeQuery{Rev: head}))
 
 	filled := make(chan error, 1)

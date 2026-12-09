@@ -1290,6 +1290,7 @@ func (w *Writer) OpenSession(ctx context.Context, in SessionStart) (
 			EnrolmentOnly:     in.EnrolmentOnly,
 			UserAgent:         clipUserAgent(in.UserAgent),
 			Remote:            in.Remote,
+			IssuerSession:     in.IssuerSession,
 		})
 		return err
 	}
@@ -1411,6 +1412,10 @@ type SessionStart struct {
 	UserAgent string
 	Remote    string
 
+	// IssuerSession is the blind of the issuer's session an issuer's sign-in
+	// opens this under ([Session.IssuerSession]), or empty.
+	IssuerSession string
+
 	// NoWait asks for the answer the broker's acknowledgement establishes,
 	// rather than waiting for this node's applier. Correct for a SIGN-IN only
 	// (never a session replacing another): its bearer carries the record's
@@ -1421,12 +1426,21 @@ type SessionStart struct {
 	NoWait bool
 }
 
+// ErrSessionEnded is a close of a session that has already ended: nothing is
+// published, and whatever ended it announced the ending.
+var ErrSessionEnded = errors.New("iamdomain: the session has already ended")
+
 // CloseSession ends one session, keeping its row until the sweep collects it.
 //
 // The caller names the session's PERSON: validation asks whether a deferral
 // covers the person's bucket, so the close is filed there (under the lineage, a
 // node that could not decode it kept serving the session). The decide confirms
 // the person against this node's row where there is one.
+//
+// A SESSION ALREADY ENDED IS REFUSED, [ErrSessionEnded], so of two closes
+// racing for one session only the first lands and is announced: the second's
+// expectation of the session's subject is stale once the first lands, and it
+// is decided again on rows that hold the end.
 func (w *Writer) CloseSession(ctx context.Context, lineage, person, reason,
 	opID string) (statelog.Result, error) {
 
@@ -1445,9 +1459,10 @@ func (w *Writer) CloseSession(ctx context.Context, lineage, person, reason,
 	}
 	decide := func(tx *sql.Tx) (err error) {
 		var owner string
+		var endedAt int64
 		err = tx.QueryRowContext(ctx,
-			`SELECT person_id FROM iam_sessions WHERE lineage = ?`, lineage).
-			Scan(&owner)
+			`SELECT person_id, ended_at FROM iam_sessions WHERE lineage = ?`, lineage).
+			Scan(&owner, &endedAt)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return nil
@@ -1458,6 +1473,8 @@ func (w *Writer) CloseSession(ctx context.Context, lineage, person, reason,
 			return forbidden("that session isn't theirs").
 				about("session %s belongs to person %s, not %s", lineage,
 					owner, person)
+		case endedAt > 0:
+			return fmt.Errorf("close session %s: %w", lineage, ErrSessionEnded)
 		}
 		return nil
 	}

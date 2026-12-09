@@ -4,8 +4,9 @@
 // the screen while the relay's watch says on, the state, and the check-in of
 // the relay's job; and beside it, where helper.mjs composes one, a person's
 // control (internal/browser/boxhelper/control), which it hands relay.sock's
-// holds, its pages and a way to its job's relay. The supervisor imports
-// nothing of either.
+// holds and batches, each browser launched, its registry of pages, the frames
+// it sent and a way to its job's relay. The supervisor imports nothing of
+// either.
 // internal/browser/boxhelper/live's package doc carries the argument.
 
 import { randomBytes } from "node:crypto"
@@ -34,7 +35,7 @@ class Live {
     this.launch = s.launch
     this.clock = s.clock
     this.log = s.io.log
-    this.states = new States(this.launch.state)
+    this.states = new States(this.launch.state, this.launch.control)
     this.running = undefined
     this.major = 0
     this.version = undefined
@@ -63,6 +64,7 @@ class Live {
       changed: () => this.changed(),
       pages: this.pages,
       send: (job, header) => this.sendTo(job, header),
+      frame: (boot, seq) => this.screen.sent(boot, seq),
     })
   }
 
@@ -102,6 +104,7 @@ class Live {
         this.version = context.browser().version()
         this.major = Number(this.version.split(".")[0])
         this.pages.launched(context)
+        this.control?.launched(context)
       },
       onState: (state) => this.state(state),
       onModel: (job) => this.model(job),

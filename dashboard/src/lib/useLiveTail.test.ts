@@ -29,6 +29,7 @@ function cursored(
     cut: false,
     as_of: "2026-10-06T09:00:00Z",
     finished: false,
+    behind: 0,
     reset,
     epoch,
     start,
@@ -121,6 +122,55 @@ describe("a live view", () => {
     expect(view.text.includes("start")).toBe(false);
     expect(view.dropped + utf8Bytes(view.text)).toBe(at);
     expect(view.end).toBe(at);
+  });
+
+  // IT CARRIES HOW FAR THE HOST'S READING HAS TO GO, each answer's own, none
+  // once an answer says none.
+  //
+  // Mutation: keep the first answer's `behind`, and the caught-up view still
+  // says it is behind.
+  test("carries how far its reading has to go, and none once caught up", () => {
+    const behind = cursored("one\n", 0, true);
+    let view = foldTail(EMPTY_VIEW, { ...behind, output: { ...behind.output!, behind: 4096 } });
+    expect(view.behind).toBe(4096);
+    view = foldTail(view, cursored("two\n", 4, false));
+    expect(view.behind).toBe(0);
+  });
+
+  // A RESET FROM A READING STILL CATCHING UP DOES NOT REPLACE WHAT IS HELD: a
+  // host that let its reading go reads the stream again from its start, and
+  // the view keeps its text, its account and its cursor, so the host answers
+  // a delta once its reading passes them; a reset that has caught up, or one
+  // as far on the same reading, applies.
+  //
+  // Mutation: apply every reset, and the view jumps back to the stream's start
+  // and shows the error stream in place of the transcript.
+  test("keeps what it holds through a reset from a reading catching up", () => {
+    const held = foldTail(EMPTY_VIEW, cursored("one\ntwo\n", 0, true));
+    const behind = (
+      answer: ExecutorTailAnswer,
+      by: number,
+      source: ExecutorOutput["source"] = "transcript",
+    ) => ({
+      ...answer,
+      output: { ...answer.output!, behind: by, source },
+    });
+    let view = foldTail(held, behind(cursored("start\n", 0, true, "stderr@0"), 4096, "stderr"));
+    expect(view.text).toBe("one\ntwo\n");
+    expect(view.source).toBe("transcript");
+    expect(view.behind).toBe(4096);
+    expect(cursorParams(view)).toEqual(cursorParams(held));
+    view = foldTail(view, behind(cursored("one\n", 0, true), 2048));
+    expect(view.text).toBe("one\ntwo\n");
+    view = foldTail(view, cursored("three\n", 8, false));
+    expect(view.text).toBe("one\ntwo\nthree\n");
+    expect(view.behind).toBe(0);
+
+    const asFar = foldTail(held, behind(cursored("one\ntwo\nfour\n", 0, true), 512));
+    expect(asFar.text).toBe("one\ntwo\nfour\n");
+    const caughtUp = foldTail(held, cursored("other\n", 0, true, "transcript@1"));
+    expect(caughtUp.text).toBe("other\n");
+    expect(foldTail(EMPTY_VIEW, behind(cursored("start\n", 0, true), 4096)).text).toBe("start\n");
   });
 
   // ONLY `not_running` ENDS THE ASKING, and what the view holds stays.

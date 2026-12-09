@@ -125,8 +125,12 @@ type LimitsChange struct {
 // OperatorLimitsSet is the operator limits at one moment, each null where none
 // was set.
 type OperatorLimitsSet struct {
-	MaxPeople     *int `json:"max_people"`
-	MaxAgentSeats *int `json:"max_agent_seats"`
+	MaxPeople            *int   `json:"max_people"`
+	MaxAgentSeats        *int   `json:"max_agent_seats"`
+	MaxStorageBytes      *int64 `json:"max_storage_bytes"`
+	StorageCountsBackups bool   `json:"storage_counts_backups"`
+	// Notices is the id of each notice the record held.
+	Notices []string `json:"notices,omitempty"`
 }
 
 // AssistantRef is what a write the Dashboard Assistant carried out was carried

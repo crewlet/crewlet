@@ -196,6 +196,23 @@ func TestAStepUpThatCannotEndWhatItReplacesChangesNothing(t *testing.T) {
 			t.Errorf("opened %+v beside a session it could not end", r.estate.starts)
 		}
 	})
+	// ENDED BETWEEN ITS READ AND ITS CLOSE (signed out, revoked): the estate
+	// refuses the close, and a replacement would outlive the ending.
+	// Mutation: take the refusal for a close, and the replacement opens.
+	t.Run("the session ended before its close", func(t *testing.T) {
+		t.Parallel()
+		r := newStepUpRig(t, session.RowValid)
+		r.estate.closes = []closedSession{{lineage: r.lineage.String(), person: r.estate.person.ID}}
+		rec := r.stepUp(t)
+		var body map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusUnauthorized || body["error"] != string(httpjson.CodeSessionRevoked) {
+			t.Errorf("answered %d %v, want 401 %s", rec.Code, body, httpjson.CodeSessionRevoked)
+		}
+		if len(r.estate.starts) != 0 {
+			t.Errorf("opened %+v in place of a session that has ended", r.estate.starts)
+		}
+	})
 	t.Run("the presented session has ended", func(t *testing.T) {
 		t.Parallel()
 		r := newStepUpRig(t, session.RowEnded)

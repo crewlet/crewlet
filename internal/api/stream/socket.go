@@ -342,7 +342,7 @@ func Handler(guard *auth.Guard, origins CrossSite, svc *Service, query Query,
 		}
 		conn, err := admitted.Accept(w)
 		if err != nil {
-			log.Debug("stream_accept_failed", "error", err)
+			log.DebugContext(r.Context(), "stream_accept_failed", "error", err)
 			return
 		}
 		//nolint:contextcheck // the resolved request's; see [Admit]

@@ -77,12 +77,12 @@ func (QwenCode) Command(req sandbox.RunRequest, session Session, paths Paths, _ 
 	return "sh -c " + shellword.Quote(qwenScript(req, session, paths, sandbox.JobStopGrace))
 }
 
-// qwenRelease is the Qwen Code release this build drives: the newest, whose
-// ACP messages, chat file and session/load it was measured against
-// (testdata/qwen/0.28.4). An older one is refused at the run's start, a newer
-// one runs on sessions of its own, and only this one continues a carried
-// session ([releaseGate], [exactCarry]).
-const qwenRelease = "0.28.4"
+// qwenRelease is the Qwen Code release this build drives, its profile's
+// executor floor ([runnerFloor]): the newest, whose ACP messages, chat file
+// and session/load it was measured against (testdata/qwen/0.28.4). An older
+// one is refused at the run's start, a newer one runs on sessions of its own,
+// and only this one continues a carried session ([releaseGate], [exactCarry]).
+func qwenRelease() string { return runnerFloor(QwenCodeName) }
 
 // qwenScript is a Qwen Code run's script, giving its helper stop to go once
 // asked to end: the end protocol, the box's release read and gated
@@ -104,13 +104,13 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// THE RELEASE, read once for the gate, the record and the session's: an
 	// older one never runs ([releaseGate]).
 	line(releaseRead(QwenCode{}.VersionCommand()))
-	line(releaseGate("Qwen Code", qwenRelease))
+	line(releaseGate("Qwen Code", qwenRelease()))
 	// THE CHECKOUTS' INSTRUCTIONS AND SKILLS, and hk where the helper ran
 	// ([qwenCheckoutsGate]).
 	b.WriteString(qwenCheckoutsGate(paths))
 	// NOTHING OF CREWLET'S OWN SWITCHED OFF by a list no tier undoes
 	// ([qwenGuard]), checked before Qwen Code starts; the checkouts' hook
-	// switched off only said in the skip log (D709).
+	// switched off only said in the skip log.
 	line("qk=" + q(qwenCheckoutsHook) + "; qs=" + q(QwenCode{}.checkoutHome(paths).skipped()))
 	line("node " + q(paths.QwenHelper()) + " guard" + qwenGuard(req) +
 		` ${hk:+--checkouts "$qk" --skipped "$qs"} < /dev/null || exit 1`)

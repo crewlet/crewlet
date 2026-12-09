@@ -239,9 +239,12 @@ func (s *Sharer) forget(ctx context.Context) error {
 // node that stopped mid-send never settles its claim.
 const StaleSend = time.Hour
 
-// stale reports whether r is a send claimed StaleSend or more before now.
+// stale reports whether r is a send whose claim the store took StaleSend or more
+// before now, on any clock the engine allows ([coord.StoodFor]): never the
+// claiming node's stamp, which a node ahead of it by more than StaleSend would
+// read as stale while the send was still under way.
 func stale(r coord.InsightRecord, now time.Time) bool {
-	return r.Status == coord.InsightSending && now.Sub(r.ClaimedAt) >= StaleSend
+	return r.Status == coord.InsightSending && coord.StoodFor(r.StoredAt, now, StaleSend)
 }
 
 // atVersion admits the held record only at the version read, or an empty entry.

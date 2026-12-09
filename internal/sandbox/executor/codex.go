@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -77,13 +76,10 @@ func (Codex) Session(req sandbox.RunRequest) Session {
 	return Session{}
 }
 
-// codexFloor is the oldest Codex release the runner drives, its built-in
-// profile's executor floor (harnessprofile.Executor.Floor), which the doctor
-// reads too: the release every figure the runner rests on was measured on.
-func codexFloor() string {
-	runner, _ := harnessprofile.ExecutorOf(CodexName)
-	return runner.Floor
-}
+// codexFloor is the one Codex release the runner drives, its profile's
+// executor floor ([runnerFloor]): the release every figure the runner rests on
+// was measured on.
+func codexFloor() string { return runnerFloor(CodexName) }
 
 // codexListenWait bounds the wait for a run's app-server to listen on its
 // socket: SIXTY SECONDS, OpenCode's bound for its own server on the same busy
@@ -208,7 +204,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	h := Codex{}.checkoutHome(paths)
 	b.WriteString(h.gate())
 	// A BOX THAT SWITCHES HOOKS OFF starts Codex without the nested hook, the
-	// skip log saying so once Codex has stopped (D709, [Paths.CodexHooksOffBy]).
+	// skip log saying so once Codex has stopped ([Paths.CodexHooksOffBy]).
 	line(`if [ -n "$hk" ] && [ -s %[1]s ]; then hk=; printf 'crewlet: checkouts cloned during the run are not `+
 		`handed their instructions and skills: %%s, so Codex runs no hook of this run\n' "$(cat %[1]s)" >> %[2]s; fi`,
 		q(paths.CodexHooksOffBy()), q(h.skipped()))

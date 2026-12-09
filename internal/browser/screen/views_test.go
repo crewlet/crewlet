@@ -218,6 +218,7 @@ type rawRequest struct {
 }
 
 func (r rawRequest) Binding() (string, time.Time) { return r.id, r.deadline }
+func (r rawRequest) Writes() bool                 { return viewRequest{}.Writes() }
 func (r rawRequest) MarshalJSON() ([]byte, error) { return json.Marshal(r.body) }
 
 // rawOf is req as a request sent as written, with edit's changes to its body.
@@ -448,12 +449,19 @@ func TestAReplyCarriesOnlyWhatItsAskerLacks(t *testing.T) {
 }
 
 // fullState is the largest state a box can send whose words grow most when
-// encoded: MaxStateBytes to the byte, its tabs' titles and addresses made of
-// `<`, which encoding/json writes in six bytes, the last tab taking what room
-// is left, its address first.
+// encoded: MaxStateBytes to the byte, its dialogs at their bounds and its
+// tabs' titles and addresses made of `<`, which encoding/json writes in six
+// bytes, beside a file chooser, the last tab taking what room is left, its
+// address first.
 func fullState(t *testing.T, boot string, rev int64) []byte {
 	t.Helper()
-	s := browser.State{V: 1, Boot: boot, Rev: rev, Running: browser.RunStateRunning}
+	s := browser.State{V: 1, Boot: boot, Rev: rev, Running: browser.RunStateRunning,
+		FileChooser: &browser.FileChooser{Tab: "t1", Multiple: true}}
+	for i := 1; i <= browser.MaxDialogs; i++ {
+		s.Dialogs = append(s.Dialogs, browser.Dialog{ID: fmt.Sprintf("d%d", i), Tab: fmt.Sprintf("t%d", i),
+			Type: browser.DialogPrompt, Message: strings.Repeat("<", browser.MaxDialogMessageChars), Cut: true,
+			Default: strings.Repeat("<", browser.MaxTitleChars)})
+	}
 	encoded := func() []byte {
 		raw, err := jsonPlain(s)
 		if err != nil {
@@ -515,9 +523,9 @@ func fullFrame(boot string, seq int64) (string, []byte) {
 // written: a reply carrying a frame the frame's weight, a watch's carrying a
 // view alone the view's, a read's none; each weight at least four times the
 // sealed bytes of the largest reply of its shape (a state of `<` to its bound,
-// sixty-four watchers at the longest name of `<`, a frame at its bound). A
-// watch whose weight the budget does not free within its share of the asker's
-// wait is answered busy, its lease renewed.
+// four dialogs at theirs among it, sixty-four watchers at the longest name of
+// `<`, a frame at its bound). A watch whose weight the budget does not free
+// within its share of the asker's wait is answered busy, its lease renewed.
 //
 // Mutations, each red: acquire nothing, and no reply holds any of the budget;
 // weigh a view reply at 1.5 MiB, four times its largest reply no longer.

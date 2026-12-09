@@ -270,7 +270,7 @@ const (
 	// collective address wakes no more than one message may name. ONE CONSTANT.
 	//
 	// A WAKE IS ITS SEAT'S EXECUTOR IN A BOX (ADR-0066): a first request of
-	// about 48k input tokens (Claude Code) and a 200 to 400 MB process for a
+	// about 48k input tokens (Claude Code) and a 120 to 630 MiB process for a
 	// `direct` cell, so this is the most boxes one broadcast starts. It is NOT
 	// a node's turn budget
 	// ([github.com/crewlet/crewlet/internal/node.DefaultMaxConcurrent]). Past

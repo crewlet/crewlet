@@ -37,7 +37,11 @@ func mixedNode(t *testing.T) *Engine {
 // builds it, and answers its directory and manifest.
 func backUp(t *testing.T, e *Engine) (string, backup.Manifest) {
 	t.Helper()
-	svc, err := backup.New(e.BackupOptions())
+	opts, err := e.BackupOptions()
+	if err != nil {
+		t.Fatalf("e.BackupOptions(): %v", err)
+	}
+	svc, err := backup.New(opts)
 	if err != nil {
 		t.Fatalf("backup.New(e.BackupOptions()): %v", err)
 	}

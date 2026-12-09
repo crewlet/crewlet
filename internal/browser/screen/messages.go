@@ -44,24 +44,27 @@ type Checkin struct {
 
 // View is a hub's account of its job's browser between nodes: whether it hears
 // the box's relay, the newest state the box sent (what its browser is doing,
-// its tabs, the boot and rev it was numbered under), the newest check-in, when
-// the relay was last heard, who watches, each person once, at most
-// [MaxViewWatchers] of them sorted by name and a count of the rest, and a
-// person's control of the browser as its job's control shows it, with
-// whether the hub serves control at all. The tabs, boot and rev are left out
-// of a view no watch asked for.
+// its tabs, the dialogs and file chooser its pages opened, the boot and rev it
+// was numbered under), the newest check-in, when the relay was last heard, who
+// watches, each person once, at most [MaxViewWatchers] of them sorted by name
+// and a count of the rest, and a person's control of the browser as its job's
+// control shows it, with whether the hub serves control at all. The tabs,
+// dialogs, file chooser, boot and rev are left out of a view no watch asked
+// for.
 type View struct {
-	Outcome       ViewOutcome      `json:"outcome"`
-	Running       browser.RunState `json:"running"`
-	Tabs          []browser.Tab    `json:"tabs,omitempty"`
-	Boot          string           `json:"boot,omitempty"`
-	Rev           int64            `json:"rev,omitzero"`
-	Checkin       *Checkin         `json:"checkin"`
-	RelaySeen     time.Time        `json:"relay_seen,omitzero"`
-	Watchers      []Watcher        `json:"watchers"`
-	WatchersMore  int              `json:"watchers_more"`
-	Control       *control.View    `json:"control"`
-	ControlServed bool             `json:"control_served"`
+	Outcome       ViewOutcome          `json:"outcome"`
+	Running       browser.RunState     `json:"running"`
+	Tabs          []browser.Tab        `json:"tabs,omitempty"`
+	Dialogs       []browser.Dialog     `json:"dialogs,omitempty"`
+	FileChooser   *browser.FileChooser `json:"file_chooser,omitempty"`
+	Boot          string               `json:"boot,omitempty"`
+	Rev           int64                `json:"rev,omitzero"`
+	Checkin       *Checkin             `json:"checkin"`
+	RelaySeen     time.Time            `json:"relay_seen,omitzero"`
+	Watchers      []Watcher            `json:"watchers"`
+	WatchersMore  int                  `json:"watchers_more"`
+	Control       *control.View        `json:"control"`
+	ControlServed bool                 `json:"control_served"`
 }
 
 // sameView reports whether a and b show a person the same, when the relay was
@@ -205,6 +208,13 @@ type viewRequest struct {
 
 // Binding is the id and the deadline the request was minted under.
 func (r viewRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
+
+// Writes is false although a watch or an unwatch changes the hub's leases,
+// because no replay of one can outlive the process it named: [viewRequest.Holder]
+// is the holder's incarnation, new at every boot, and a restarted holder
+// answers moved and changes nothing ([viewServer]). Within one process, the
+// guard takes each id once (internal/signedask).
+func (r viewRequest) Writes() bool { return false }
 
 // About is the seat whose holder the request is for, and its run.
 func (r viewRequest) About() (uuid.UUID, string) { return r.Seat, r.TurnID }

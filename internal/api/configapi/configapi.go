@@ -1262,7 +1262,7 @@ func (s *Service) refuseApply(w http.ResponseWriter, r *http.Request, err error)
 	case errors.As(err, &unanswered):
 		RefuseActivationUnknown(w, unanswered, nil)
 	case errors.As(err, &unknown):
-		log.Warn("config_seat_holders_unreadable",
+		log.WarnContext(r.Context(), "config_seat_holders_unreadable",
 			"seats", unknown.Seats, "error", unknown.Err)
 		// WHAT CLEARS IT, in the words that agree with the hint: the
 		// identity estate's own sentence where its log refused the read (a
@@ -1799,7 +1799,7 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, what string, err 
 	// unanswered after it was stored is [RefuseActivationUnknown]'s, which
 	// [Service.refuseApply] answers before it gets here.
 	if errors.Is(err, coord.ErrUnavailable) {
-		log.Warn("config_request_unavailable", "what", what, "error", err)
+		log.WarnContext(r.Context(), "config_request_unavailable", "what", what, "error", err)
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
 			httpjson.Detail{"reason": "the fleet's activation could not be read " +
 				"from the coordination store"})

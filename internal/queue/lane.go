@@ -24,6 +24,20 @@ import (
 // chat key). Reaching past the window would take mail outside the consumer's
 // ack state, which no ack, Nak or crash could keep exact.
 
+// A DRAIN READS EACH MAILBOX AS THE BROKER ANSWERS, never on its own clock: an
+// event the lane counts ([Waiting]'s Priority) before a partition ends is in the
+// next partition or an earlier one, and what the topic counts when the drain
+// reads it, up to the cap, is in the drain. One stored and not yet counted
+// (Waiting may trail a Publish) is taken by the first read that counts it: no
+// reader can order its own Publish against another node's boundary. So a
+// person's message the lane had not counted when the first drain began may run
+// alone, the follow-up it would have joined already dispatched.
+
+// A READ THE BROKER DOES NOT ANSWER ENDS THE DRAIN with nothing more
+// dispatched: what it held waits for the next drain, which reads the lane
+// first, its deliveries unspent. So no partition runs past a lane read that
+// failed, and a person's turn never misses the read that would join its tail.
+
 // PriorityField is the envelope bag key that marks an event for its topic's
 // priority lane. See [Prioritize].
 const PriorityField = "priority_lane"

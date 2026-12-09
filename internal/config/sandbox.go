@@ -3,15 +3,16 @@ package config
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/boxproto"
+	"k8s.io/apimachinery/pkg/util/validation"
+
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/hostbox"
-	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -44,15 +45,11 @@ const (
 	// real host isolation, and a home path a setup step and an image can name.
 	PlacementContainer Placement = "container"
 
-	// PlacementRemote runs each box on a box service the engine drives over the
-	// remote box protocol (internal/boxproto, ADR-0188): another machine, which
-	// reaches the engine only at the fleet's published addresses.
-	PlacementRemote Placement = "remote"
-
 	// PlacementKubernetes runs each box as a pod the engine itself starts, in
 	// a namespace of the cluster it runs in that it is given
-	// ([KubernetesSandbox], ADR-0192), and drives over the remote box protocol
-	// served by a helper in the box: off the engine host, as a remote box is.
+	// ([KubernetesSandbox], ADR-0192), and drives through the API server's
+	// pods/exec: off the engine host, reaching the engine only at the fleet's
+	// published addresses.
 	PlacementKubernetes Placement = "kubernetes"
 )
 
@@ -62,7 +59,7 @@ const (
 // Walked against the switch that builds them by a test: a value the list
 // names and the switch does not build validates cleanly, reports a configured
 // sandbox on the dashboard, and fails at its first run.
-var Placements = []Placement{PlacementDirect, PlacementContainer, PlacementRemote, PlacementKubernetes}
+var Placements = []Placement{PlacementDirect, PlacementContainer, PlacementKubernetes}
 
 // BrowserCells are the cells a seat's browser may run in (ADR-0181,
 // ADR-0196): named, so that a cell added later has none until a decision
@@ -72,7 +69,7 @@ var BrowserCells = []Placement{PlacementContainer, PlacementKubernetes}
 // OffHost reports whether a box in this cell runs away from the engine host,
 // so it takes no login file the host keeps and reaches the engine only at the
 // fleet's published addresses.
-func (p Placement) OffHost() bool { return p == PlacementRemote || p == PlacementKubernetes }
+func (p Placement) OffHost() bool { return p == PlacementKubernetes }
 
 // SandboxProvider is the engine-wide CATALOGUE of cells every agent seat's
 // executor runs in.
@@ -92,10 +89,6 @@ type SandboxProvider struct {
 	// It carries no containment of its own: `run_in` IS the containment, per
 	// entry, and a block-wide one could only say the same thing for every run.
 	Local *LocalSandbox `yaml:"local,omitempty" json:"local,omitempty" desc:"The engine host's boxes, for run_in direct and container."`
-
-	// Remote is the box service that serves the `remote` cell. Required where
-	// a run is placed there, and refused where none is.
-	Remote *RemoteSandbox `yaml:"remote,omitempty" json:"remote,omitempty" desc:"The box service that runs boxes for run_in remote, driven over the remote box protocol."`
 
 	// Kubernetes is the namespace and pod shape that serve the `kubernetes`
 	// cell. Required where a run is placed there, and refused where none is.
@@ -122,7 +115,7 @@ type SandboxProvider struct {
 	// REQUIRED ONLY WHERE SOMETHING WOULD READ IT. A catalogue whose every
 	// launchable entry names its cell has nothing to default, so the refusal is
 	// written at the entry that named none. See [Company.validateSandboxPlacement].
-	DefaultRunIn Placement `yaml:"default_run_in,omitempty" json:"default_run_in,omitempty" js:"enum=direct|container|remote|kubernetes" desc:"Where a run launched on a providers.llm entry with no run_in happens. Required unless fake is true, or every entry a seat's executor can launch on names its own."`
+	DefaultRunIn Placement `yaml:"default_run_in,omitempty" json:"default_run_in,omitempty" js:"enum=direct|container|kubernetes" desc:"Where a run launched on a providers.llm entry with no run_in happens. Required unless fake is true, or every entry a seat's executor can launch on names its own."`
 
 	// HostGraceSeconds is how long the node that launched a run's box may be
 	// absent from the fleet, or its store silent, before the run is recorded
@@ -159,8 +152,8 @@ type SandboxProvider struct {
 	// scheduled turn's timeout_seconds, or when a person stops it, never on a
 	// clock of its box's or part-way through a budget.
 	//
-	// A PLAIN INT: 0 is uncapped, any other value the cap, at most [RoundCapCeiling].
-	DefaultMaxTurns int `yaml:"default_max_turns,omitempty" json:"default_max_turns,omitempty" js:"min=0;max=1000" desc:"Agentic-round cap for one executor run on seats that name none. Unset or 0 = uncapped; at most 1000."`
+	// A PLAIN INT: 0 is uncapped, any other value the cap, with no ceiling.
+	DefaultMaxTurns int `yaml:"default_max_turns,omitempty" json:"default_max_turns,omitempty" js:"min=0" desc:"Agentic-round cap for one executor run on seats that name none. Unset or 0 = uncapped."`
 
 	// CommitAttribution says whether every commit an executor authors as itself
 	// credits Crewlet: `Co-authored-by: Crewlet <noreply@crewlet.com>`,
@@ -191,22 +184,6 @@ func (s *SandboxProvider) HostGrace() time.Duration {
 		return 0
 	}
 	return time.Duration(s.HostGraceSeconds * float64(time.Second))
-}
-
-// RoundCapCeiling is the most a round cap may be (role.sandbox.max_turns,
-// providers.sandbox.default_max_turns). A capped run's own record of its
-// requests stays in its box until the next launch clears it, and Gemini CLI's
-// is about 130 KB a request (measured on 0.70.0), so about 134 MB at this
-// ceiling, on a box-root volume every box shares with no quota of its own.
-// The largest cap the docs and examples name is 120; past 1,000 requests a cap
-// bounds little spend. Work that needs more is split, or runs uncapped (0),
-// where no such record is kept.
-const RoundCapCeiling = 1000
-
-// roundCapPastCeiling is the refusal of a round cap n past [RoundCapCeiling].
-func roundCapPastCeiling(n int) string {
-	return fmt.Sprintf("%d (a round cap is at most %d, since a capped run keeps a record of every request in "+
-		"its box; split the work into smaller items, or set 0 for uncapped)", n, RoundCapCeiling)
 }
 
 // MaxTurns is the agentic-round cap one executor run takes when its seat
@@ -269,18 +246,18 @@ func (s *SandboxProvider) PauseTTL() *float64 {
 }
 
 // Enabled reports whether the catalogue configures any box at all: `local:`
-// serves direct and container, `remote:` the remote cell, `kubernetes:` the
-// kubernetes cell, and the double answers every placement.
+// serves direct and container, `kubernetes:` the kubernetes cell, and the
+// double answers every placement.
 //
 // A catalogue with nothing in it is not enabled: the block was written and
 // configures no box, so no executor run has anywhere to happen.
 func (s *SandboxProvider) Enabled() bool {
-	return s != nil && (s.Fake || s.Local != nil || s.Remote != nil || s.Kubernetes != nil)
+	return s != nil && (s.Fake || s.Local != nil || s.Kubernetes != nil)
 }
 
 // Cells are the cells the catalogue's blocks serve, in the closed set's
-// order: `local:` serves direct and container, `remote:` the remote cell,
-// `kubernetes:` the kubernetes cell, and the double every cell.
+// order: `local:` serves direct and container, `kubernetes:` the kubernetes
+// cell, and the double every cell.
 func (s *SandboxProvider) Cells() []Placement {
 	var out []Placement
 	for _, cell := range Placements {
@@ -293,10 +270,7 @@ func (s *SandboxProvider) Cells() []Placement {
 
 // serves reports whether one of the catalogue's real blocks serves cell.
 func (s *SandboxProvider) serves(cell Placement) bool {
-	switch cell {
-	case PlacementRemote:
-		return s.Remote != nil
-	case PlacementKubernetes:
+	if cell == PlacementKubernetes {
 		return s.Kubernetes != nil
 	}
 	return s.Local != nil
@@ -304,10 +278,7 @@ func (s *SandboxProvider) serves(cell Placement) bool {
 
 // servingBlock is the path of the block that serves cell.
 func servingBlock(cell Placement) string {
-	switch cell {
-	case PlacementRemote:
-		return "providers.sandbox.remote"
-	case PlacementKubernetes:
+	if cell == PlacementKubernetes {
 		return "providers.sandbox.kubernetes"
 	}
 	return "providers.sandbox.local"
@@ -357,26 +328,23 @@ func (s *SandboxProvider) validate(path Path) error {
 		// seat's executor runs in one of its cells, and this one has none
 		// to run in.
 		p.add(path, ErrMissing,
-			"a sandbox block configures nothing: give it `local:`, `remote:`, `kubernetes:` or "+
+			"a sandbox block configures nothing: give it `local:`, `kubernetes:` or "+
 				"`fake: true`. Every agent seat's executor runs in one of its "+
 				"cells; only a company with no agent seat or no providers.llm entry "+
 				"yet may leave the block out")
 		return p.err()
-	case s.Fake && (s.Local != nil || s.Remote != nil || s.Kubernetes != nil):
+	case s.Fake && (s.Local != nil || s.Kubernetes != nil):
 		// The double is not a backend beside the real one — it replaces
 		// it, so a real block underneath it reads as configuration and
 		// configures nothing.
 		p.add(at(path, "fake"), ErrConflict,
-			"the in-process double answers every placement, so a `local:`, "+
-				"`remote:` or `kubernetes:` block beside it is never read. Remove one of them")
+			"the in-process double answers every placement, so a `local:` or "+
+				"`kubernetes:` block beside it is never read. Remove one of them")
 		return p.err()
 	}
 
 	if s.Local != nil {
 		p.wrap(s.Local.validate(at(path, "local")))
-	}
-	if s.Remote != nil {
-		p.wrap(s.Remote.validate(at(path, "remote")))
 	}
 	if s.Kubernetes != nil {
 		p.wrap(s.Kubernetes.validate(at(path, "kubernetes")))
@@ -401,13 +369,10 @@ func (s *SandboxProvider) validate(path Path) error {
 		p.add(at(path, "host_grace_seconds"), ErrOutOfRange,
 			"must be positive, or 0 for the default, got %v", s.HostGraceSeconds)
 	}
-	switch {
-	case s.DefaultMaxTurns < 0:
+	if s.DefaultMaxTurns < 0 {
 		p.add(at(path, "default_max_turns"), ErrOutOfRange,
 			"%d (a round cap cannot be negative; omit the field, or set 0, to "+
 				"leave executor runs uncapped)", s.DefaultMaxTurns)
-	case s.DefaultMaxTurns > RoundCapCeiling:
-		p.add(at(path, "default_max_turns"), ErrOutOfRange, "%s", roundCapPastCeiling(s.DefaultMaxTurns))
 	}
 	// A NEGATIVE value is refused: an unbounded pause is the leak this knob
 	// exists to prevent.
@@ -433,48 +398,21 @@ func (s *SandboxProvider) localBlock() *LocalSandbox {
 	return s.Local
 }
 
-// RemoteSandbox is the `remote:` block: the box service the remote cell's
-// boxes run on, driven over the remote box protocol (internal/boxproto).
-type RemoteSandbox struct {
-	// URL is the service's base URL: https, or http to a loopback IP or exactly
-	// localhost alone ([boxproto.ServiceURL]), since every request carries Token
-	// and every box is made with its run's credentials.
-	URL string `yaml:"url" json:"url" desc:"The box service's base URL: https, or http to a loopback IP address or localhost."`
-
-	// Token is the bearer credential the service knows this engine by. It
-	// names the engine to the service and is never handed to a box.
-	Token string `secret:"true" yaml:"token" json:"token" desc:"The bearer token the box service knows this engine by; ${VAR} supported."`
-}
-
-func (r *RemoteSandbox) validate(path Path) error {
-	var p problems
-	if strings.TrimSpace(r.URL) == "" {
-		p.add(at(path, "url"), ErrMissing, "the box service's base URL is required")
-	} else if _, err := boxproto.ServiceURL(r.URL); err != nil {
-		p.add(at(path, "url"), ErrShape, "%v", err)
-	}
-	if strings.TrimSpace(r.Token) == "" {
-		p.add(at(path, "token"), ErrMissing,
-			"the box service authenticates every request by this token: give it as a ${VAR} reference")
-	}
-	return p.err()
-}
-
 // KubernetesSandbox is the `kubernetes:` block: the namespace the engine
 // starts its boxes in, as pods of the cluster it runs in, and the shape of
 // every box pod (ADR-0192). The engine's pod reaches the API server with the
-// token its kubelet projects; whoever runs the engine grants that token pods
-// and Secrets in Namespace alone, and bounds the namespace with a quota and a
-// limit range the engine cannot change.
+// token its kubelet projects; whoever runs the engine grants that token pods,
+// their exec and Secrets in Namespace alone, and bounds the namespace with a
+// quota and a limit range the engine cannot change.
 type KubernetesSandbox struct {
 	// Namespace is where every box pod and its per-run Secret is made.
 	Namespace string `yaml:"namespace" json:"namespace" desc:"The namespace the engine makes its box pods in."`
 
-	// Image is every box pod's image, pinned by digest: it holds crewlet on
-	// its PATH, sh and the harnesses the seats run, and where the company's
-	// checks run in this cell ([Company.ChecksCell]) git and what they build
-	// with.
-	Image string `yaml:"image" json:"image" desc:"Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with."`
+	// Image is every box pod's image, pinned by digest: it holds a POSIX sh
+	// with the tools the engine drives a box with (docs/concepts/code-sandbox.md)
+	// and the harnesses the seats run, and where the company's checks run in
+	// this cell ([Company.ChecksCell]) git and what they build with.
+	Image string `yaml:"image" json:"image" desc:"Every box pod's image, pinned by digest (name@sha256:...). It holds a POSIX sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with."`
 
 	// RuntimeClass is the RuntimeClass every box runs under: a sandboxed
 	// runtime, since a box runs code the company's people and agents supply.
@@ -518,6 +456,33 @@ type BoxSize struct {
 // a git checkout do not fit in less.
 const MinBoxMemoryMiB = 512
 
+// kubeName is why s cannot be what as the API server judges it (check, one
+// of apimachinery's validators, so the block is held to the rules the API
+// server applies to what it creates), or nil.
+func kubeName(what string, check func(string) []string, s string) error {
+	if why := check(s); len(why) > 0 {
+		return fmt.Errorf("%q is not %s: %s", s, what, strings.Join(why, "; "))
+	}
+	return nil
+}
+
+// digestPinning is an image reference's sha256 digest, at its end.
+var digestPinning = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
+
+// imageByDigest is why image is not an image reference pinned by its sha256
+// digest, or nil. A tag can be moved to other bytes after the document is
+// applied; a digest names exactly the image that was reviewed.
+func imageByDigest(image string) error {
+	switch {
+	case strings.TrimSpace(image) != image || image == "" || strings.ContainsAny(image, " \t\n"):
+		return fmt.Errorf("%q is not an image reference", image)
+	case !digestPinning.MatchString(image):
+		return fmt.Errorf("%q is not pinned by digest: write it as name@sha256:<64 hex digits>, "+
+			"so every box runs exactly the image that was reviewed", image)
+	}
+	return nil
+}
+
 // KubernetesToleration is one taint a box pod tolerates, as Kubernetes spells
 // it.
 type KubernetesToleration struct {
@@ -529,21 +494,21 @@ type KubernetesToleration struct {
 
 func (k *KubernetesSandbox) validate(path Path) error {
 	var p problems
-	if err := kubeapi.DNSLabel(k.Namespace); err != nil {
+	if err := kubeName("a namespace (a DNS label)", validation.IsDNS1123Label, k.Namespace); err != nil {
 		p.add(at(path, "namespace"), ErrShape, "%v", err)
 	}
-	if err := kubeapi.ImageByDigest(k.Image); err != nil {
+	if err := imageByDigest(k.Image); err != nil {
 		p.add(at(path, "image"), ErrShape, "%v", err)
 	}
-	if err := kubeapi.DNSSubdomain(k.RuntimeClass); err != nil {
+	if err := kubeName("a RuntimeClass", validation.IsDNS1123Subdomain, k.RuntimeClass); err != nil {
 		p.add(at(path, "runtime_class"), ErrShape,
 			"%v. Every box runs code the company's people and agents supply, so it names a sandboxed runtime", err)
 	}
 	for _, key := range slices.Sorted(maps.Keys(k.NodeSelector)) {
-		if err := kubeapi.LabelKey(key); err != nil {
-			p.add(at(at(path, "node_selector"), key), ErrShape, "%v", err)
-		} else if err := kubeapi.LabelValue(k.NodeSelector[key]); err != nil {
-			p.add(at(at(path, "node_selector"), key), ErrShape, "%v", err)
+		if err := kubeName("a label key", validation.IsQualifiedName, key); err != nil {
+			p.add(entry(at(path, "node_selector"), key), ErrShape, "%v", err)
+		} else if err := kubeName("a label value", validation.IsValidLabelValue, k.NodeSelector[key]); err != nil {
+			p.add(entry(at(path, "node_selector"), key), ErrShape, "%v", err)
 		}
 	}
 	for i, t := range k.Tolerations {
@@ -591,11 +556,11 @@ func (t KubernetesToleration) validate(path Path) error {
 		p.add(at(path, "operator"), ErrUnknownValue, "%q (want Equal or Exists)", t.Operator)
 	}
 	if t.Key != "" {
-		if err := kubeapi.LabelKey(t.Key); err != nil {
+		if err := kubeName("a label key", validation.IsQualifiedName, t.Key); err != nil {
 			p.add(at(path, "key"), ErrShape, "%v", err)
 		}
 	}
-	if err := kubeapi.LabelValue(t.Value); err != nil {
+	if err := kubeName("a label value", validation.IsValidLabelValue, t.Value); err != nil {
 		p.add(at(path, "value"), ErrShape, "%v", err)
 	}
 	switch t.Effect {

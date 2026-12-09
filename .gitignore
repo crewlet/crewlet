@@ -1,8 +1,7 @@
 # Build output. `crewlet` is what `go build ./cmd/crewlet` drops in the
 # working directory, and `make notehelper` the note helper's builds beside it;
-# dist/ is goreleaser's, and build/ holds what its before hook generates for
-# the archives and the image (the Go notices file, the note helper's builds)
-# and the image context `make image-context` stages.
+# dist/ is goreleaser's, and build/ holds what its before hooks generate for
+# the archives and the image (the Go notices file, the note helper's builds).
 /crewlet
 /notehelper-linux-amd64
 /notehelper-linux-arm64

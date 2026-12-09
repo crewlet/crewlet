@@ -23,14 +23,18 @@ import (
 // than a data node raising them from its status record.
 
 // nodeMeasures is what a node measures of itself alone: its store's files and
-// the volumes holding them, its recorder's windowed pool waits and its
-// objective meter's burns. ONE IMPLEMENTATION for a data node's reading
+// the volumes holding them, its recorder's windowed pool waits, its objective
+// meter's burns, and its boxes' line and the launches waiting for it. ONE IMPLEMENTATION for a data node's reading
 // ([retention.measures]) and a node without `data`'s ([localAlarms]), so the
 // two never judge one condition two ways.
 type nodeMeasures struct {
 	db         *store.DB
 	metrics    *metrics.Recorder
 	objectives *objectives.Meter
+
+	// boxes reads the node's box line and the launches waiting for it
+	// ([Engine.boxReading]); nil reads none.
+	boxes func(now time.Time, out *statelog.Reading)
 
 	// volumes identifies the volume a directory is on and measures what it
 	// has free ([measureVolume] where nil); a parameter for the tests.
@@ -61,6 +65,9 @@ func (m nodeMeasures) read(out *statelog.Reading, now time.Time, window []metric
 	// the window pairs and their factors, and the alarm restates none of
 	// them (ADR-0015). A nil meter judges nothing burning.
 	out.ObjectiveBurns = m.objectives.Burning()
+	if m.boxes != nil {
+		m.boxes(now, out)
+	}
 }
 
 // localAlarms is a node without `data`'s alarm table: its tracker, the wakes
@@ -87,8 +94,13 @@ func (e *Engine) startLocalAlarms(ctx context.Context) {
 	if HoldsEstate(e.boot) || e.backends == nil {
 		return
 	}
-	measures := nodeMeasures{db: e.backends.Store, metrics: e.metrics, objectives: e.objectives}
-	e.newLocalAlarms(measures, e.AdvisorWrites).start(ctx, e)
+	e.newLocalAlarms(e.ownMeasures(), e.AdvisorWrites).start(ctx, e)
+}
+
+// ownMeasures is what a node without `data` measures of itself.
+func (e *Engine) ownMeasures() nodeMeasures {
+	return nodeMeasures{db: e.backends.Store, metrics: e.metrics, objectives: e.objectives,
+		boxes: e.boxReading}
 }
 
 // newLocalAlarms is the table over measures, its episodes kept through

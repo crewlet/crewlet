@@ -75,6 +75,26 @@ a version declares it, a **datastore**.
 
 - **Its id is derived, never random**: a function of the creating operation, so
   a retry after an unknown outcome names the artifact the first attempt made.
+- **A keyed write is one operation per request**: a create, a publish or a
+  brand's adoption under an `Idempotency-Key` is named by the key and what the
+  request asked, never by what the engine composed from it, so its retry makes
+  no second artifact, version or adoption. A create, an adoption or a publish
+  retried after an unknown outcome is answered with what the first attempt
+  landed, a publish even once that version moved the head past its base (a
+  version since retired by retention is answered with its number and id, and
+  no files), and one the log refused with that refusal. Every keyed publish
+  not forced whose head is past its base asks what its operation landed; while
+  no reachable data node serves that read, it is answered `503 unavailable`,
+  never `version_moved`, and an upload it claimed open is given back.
+  Another request under the same key is another operation, but a key names one
+  publish: an upload begun under it over the same files is the first's, and
+  another publish naming it is refused `409 upload_consumed` (reason
+  `key_reused`), so it goes under a new key. In a rolling upgrade, a keyed
+  write that meets a node of the other build is refused `503 unavailable`: send
+  it again. The two builds name a keyed write differently, so one begun before
+  the upgrade and retried after it is another operation: it can land a second
+  time, or be refused `409 upload_consumed` for an upload the first attempt
+  claimed. Read what landed before sending it again.
 - **Its label is its id**: a DNS host label, the id's sixteen bytes in
   lowercase Crockford base32, 26 characters. It is not a secret (the view
   ticket is) and never changes, so per-artifact browser storage survives a
@@ -182,6 +202,33 @@ objects. Only then does a byte move.
   handed one; the engine reads the box itself.
 - **Finalize reads every new object back** through the verifying reader before
   the version is recorded, so the row's digest is the stored bytes' digest.
+- **The coordination store keeps the time, not a node's clock.** An upload's
+  transfer window (fifteen minutes and a pace per mebibyte, an hour at most) is
+  a [lease](coordination.md#what-the-fleet-shares) the store ends, which every
+  transfer, finalize and early release asks about, and which an intent retried
+  under its operation key never extends. A publish retried under the
+  same operation key is answered `409 still_running`, with a `Retry-After`,
+  while the store holds the first attempt's lease, which it renews as it runs
+  at the seat lease TTL and gives back as it ends: a retry after its node died
+  waits that TTL. One whose first attempt already closed its record is answered
+  with that outcome at once, whoever still holds the lease. Each attempt claims
+  under a later tenure of the lease than the last, and one that stalled past
+  its own never takes the record back from its successor. An attempt
+  whose renewals went unanswered writes no version and is answered `503
+  unavailable`, as is any step the store does not answer; the retry finishes it.
+  A write already on its way when the lease lapsed, landing after the retry's,
+  is the same keyed operation and is answered with the retry's version. Once a
+  retry takes an upload up, the attempt before it writes nothing more on the
+  upload's record, and a refused retry keeps the upload claimed rather than
+  give it back, since that attempt may still land a version naming its files.
+  The upload is given back on a refusal, for another publish under a new key,
+  only where no attempt can land on it any more: by a publish that claimed it
+  open, on the log's refusal of the operation, or on a `412 version_moved`
+  whose read found nothing of the operation landed.
+  An upload's record is read only by a build of its own format, so a rolling
+  upgrade that changes it answers an upload begun on the other build `503
+  unavailable`, never finishing one twice: a retry finishes it on a node of
+  that build, or finds it expired once none runs.
 
 One principal may hold `artifacts.limits.pending_bytes` reserved (512 MiB by
 default) and a company four times that; past it an intent is refused `429
@@ -470,6 +517,11 @@ sequenceDiagram
     B->>API: each call as the viewer (session cookie)
 ```
 
+- **A link on the company's address.** An artifact's link is
+  `<api.external_url>/artifact/<label>`, what the artifact tools answer as its
+  `url` and the dashboard's Copy link copies. It opens the artifact's page of its own in the dashboard, where a
+  person signs in first and the frame above is minted, and decides nothing
+  itself ([An artifact's link](../reference/api-endpoints.md#an-artifacts-link)).
 - **A listener of its own.** `api.artifacts` serves one file of a ticket's
   version, one asset of a ticket's artifact, the embedded runtime and kit, and
   the files of the company's adopted brand by hash. It mounts no guard, API

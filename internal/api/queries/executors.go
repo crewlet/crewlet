@@ -165,7 +165,7 @@ type ExecutorBrowsers interface {
 // that launch's browser is in ([screen.Status]), every outcome an answer, judged
 // from the run's record [Sources.MayWatchBrowser] read and from the seat's
 // holder only where the record leaves it to them. NO WORD OF THE PAGE: no tab,
-// title or address, which only a watch's audited stream carries.
+// title, address or dialog, which only a watch's audited stream carries.
 //
 // BOTH IDS ARE REQUIRED, the launch a UUID: a turn can launch more than one
 // job, and a job's browser is that job's. DECIDED AS A WATCH IS: the state is
@@ -523,6 +523,7 @@ var runKeys = map[string]runShown{
 	"box_exists":          runStatus,
 	"paused_at":           runStatus,
 	"pause_ttl_seconds":   runStatus,
+	"memory_wait_since":   runStatus, // that its launch waits for the node's memory, and since when
 	"started_at":          runStatus,
 	"updated_at":          runStatus,
 	"answerable_in_chat":  runStatus,
@@ -700,6 +701,9 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		"box_exists":        run.SandboxID != "" && !reclaimed,
 		"paused_at":         isoOrEmpty(heldSince),
 		"pause_ttl_seconds": run.PauseTTLSeconds,
+		// AND A LAUNCH WAITING FOR ITS NODE'S MEMORY for its box's harness
+		// run, since when: empty on every other row.
+		"memory_wait_since": isoOrEmpty(run.MemoryWaitSince),
 		"started_at":        isoOrEmpty(run.CreatedAt),
 		"updated_at":        isoOrEmpty(run.UpdatedAt),
 		// NEVER A HELD CALL, which its approval answers alone.

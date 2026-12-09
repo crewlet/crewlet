@@ -11,7 +11,7 @@ import net from "node:net"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { BROWSER_SOCKET, LINE_MAX, isObject, readConfig, realClock } from "./common.mjs"
+import { BROWSER_SOCKET, LINE_MAX, WORD_MAX, isObject, readConfig, realClock } from "./common.mjs"
 
 // ANSWER_MS bounds the wait for the supervisor's answer to the hello, which it
 // gives from memory in milliseconds, and for the last bytes either way once
@@ -42,7 +42,7 @@ export async function shim(folder, job, root) {
   const rootURL = pathToFileURL(root).href
   sock.write(`${JSON.stringify({ crewlet: "browser-mcp", v: config.protocol, helper: config.helper, job, root: rootURL })}\n`)
   const { said, rest } = await answer(sock)
-  if (said?.ok !== true) fail(`the browser refused this job's hello: ${String(said?.refused ?? "no reason").slice(0, 64)}`)
+  if (said?.ok !== true) fail(`the browser refused this job's hello: ${String(said?.refused ?? "no reason").slice(0, WORD_MAX)}`)
   relay(sock, rest, rootURL)
 }
 

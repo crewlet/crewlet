@@ -44,6 +44,12 @@ type fakeControl struct {
 	closes   []bool
 }
 
+// sameCommands reports whether a and b carry the same commands in order: a
+// batch's events make a command no == compares.
+func sameCommands(a, b []browser.Command) bool {
+	return slices.EqualFunc(a, b, func(x, y browser.Command) bool { return reflect.DeepEqual(x, y) })
+}
+
 // asked is what a hub handed its control for one poll's answer.
 type asked struct {
 	after int64
@@ -501,7 +507,7 @@ func TestAPollWithCommandsWaitingPastItsAfterIsAnsweredAtOnce(t *testing.T) {
 		ctl.poll = control.Poll{Cursor: 4, Commands: []browser.Command{ended}}
 		ctl.mu.Unlock()
 		answer, moved, err := h.Poll(t.Context(), q)
-		if err != nil || moved != nil || answer.Cursor != 4 || !slices.Equal(answer.Commands, []browser.Command{ended}) {
+		if err != nil || moved != nil || answer.Cursor != 4 || !sameCommands(answer.Commands, []browser.Command{ended}) {
 			t.Errorf("a poll at the hub's level with a command past its after: %+v, moved %v, %v; want it answered "+
 				"at once with the command at cursor 4", answer, moved, err)
 		}

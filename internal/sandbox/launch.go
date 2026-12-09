@@ -149,6 +149,13 @@ type TurnRef struct {
 type LaunchRequest struct {
 	Turn TurnRef
 
+	// BoxWeight is what the run's harness holds of its node's memory at the
+	// session it may resume, as the engine weighed it: what the launch waits
+	// for of the node's box line before it gets a box ([BoxBudget]), and the
+	// box then holds until it is gone. Zero for a box in a cell that holds
+	// none of the node's memory, which waits for nothing.
+	BoxWeight int64
+
 	// ReadBox asks a fresh box to be read once after its setup ([ReadBoxFacts]):
 	// set where no reading is kept for the box as it is made now.
 	ReadBox bool
@@ -260,7 +267,7 @@ type LaunchRequest struct {
 
 	// Continue is set when this job CONTINUES the job before it (parked on
 	// a question now answered, lost with its host ([PendingRun.Lost]),
-	// refused in its session ([FollowUpRequestRefused]), or on a sign-in
+	// refused in its session ([FollowUpSessionRefused]), or on a sign-in
 	// replaced mid-run): the same round, carried on, whose earlier bridged
 	// calls stay the round's ([PendingRun.Continues]). Nil otherwise.
 	//
@@ -1074,6 +1081,15 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,
 	// the scrub's, whole and by its JSON strings.
 	req.Spec.Secrets = handedSecrets(req, req.Spec.Env).Values
+	// THE NODE'S MEMORY FOR THE RUN, waited for in arrival order before the
+	// box is made or reattached, and given back unbound wherever the launch
+	// gets no box (boxadmit.go).
+	admission, err := c.admitBox(ctx, req, opened.Prior)
+	if err != nil {
+		c.abandon(ctx, m, req, fence, "")
+		return LaunchResult{}, err
+	}
+	defer admission.Release()
 	box, runner, reused, err := c.acquire(ctx, m, req, opened.Prior)
 	if err != nil {
 		// The row is open and this launch is over. Every failure past this
@@ -1089,10 +1105,13 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	if err = store.AttachSandbox(ctx, req.Turn.TurnID, BoxRef{
 		SandboxID: box.ID(), Placement: string(req.Spec.Placement), Node: c.node,
 		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec,
+		BoxWeight: admission.Weight(),
 	}, fence); err != nil {
 		c.abandon(ctx, m, req, fence, box.ID())
 		return LaunchResult{}, fmt.Errorf("sandbox: attaching the box: %w", err)
 	}
+	// THE BOX HOLDS THE WEIGHT FROM HERE, as its row now says.
+	admission.Bind(box.ID())
 	// THE JOB'S OWN CREDENTIAL, over whatever an earlier job of a kept box
 	// left there, before the job starts: a fresh box's setup ran without it,
 	// as no step at launch clones from Gitlet ([SetupStep]).
@@ -1529,6 +1548,7 @@ func (c *Coordinator) reclaimPrior(ctx context.Context, m *Manager, req LaunchRe
 			"placement", prior.Placement, "error", err.Error())
 		return
 	}
+	c.boxGone(prior.SandboxID)
 	// WITH THE BOX'S DATE, the one reason the line could not otherwise show:
 	// a box past [KeptBoxMaxAge] is reclaimed in the very cell, and for the
 	// very CLI, the next job runs in.
@@ -1561,6 +1581,8 @@ func (c *Coordinator) abandon(ctx context.Context, m *Manager, req LaunchRequest
 		} else if err := provider.Kill(killCtx, sandboxID); err != nil {
 			log.WarnContext(ctx, "sandbox_launch_reclaim_failed",
 				"sandbox_id", sandboxID, "error", err.Error())
+		} else {
+			c.boxGone(sandboxID)
 		}
 		cancel()
 	}

@@ -1,6 +1,6 @@
 /**
- * What the Artifacts screens share: copying an artifact's address, opening it
- * on a page of its own in a new tab, a listed
+ * What the Artifacts screens share: copying an artifact's link or a folder's
+ * address, opening an artifact on a page of its own in a new tab, a listed
  * artifact as the design system's card and who can open it, the card an
  * artifact's place shows when the reader may not open it, and the state a
  * refusal maps to.
@@ -18,7 +18,7 @@ import {
   type ToastApi,
 } from "@crewlethq/ui";
 import { href } from "~/app/router.tsx";
-import { queryErrorCode, type ArtifactListItem } from "~/protocol/index.ts";
+import { queryErrorCode, type ArtifactListItem, type ArtifactRow } from "~/protocol/index.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { artifactPath, artifactStandalonePath } from "~/app/routes.ts";
 import type { ArtifactPeople } from "~/lib/artifacts/people.ts";
@@ -118,17 +118,9 @@ export function ListedArtifactCard({
   );
 }
 
-/** A dashboard address, absolute, as a person pastes it into chat. */
+/** A dashboard address, absolute: what a new tab opens and a folder's Copy link copies. */
 function pageAddress(path: string[], query?: Record<string, string>): string {
   return `${location.origin}${location.pathname}${href(path, query)}`;
-}
-
-/**
- * An artifact's dashboard address, absolute, as a person pastes it into chat:
- * at one of its older versions where `version` names one.
- */
-export function artifactAddress(id: string, version?: number): string {
-  return pageAddress(artifactPath(id), version ? { version: String(version) } : undefined);
 }
 
 /**
@@ -142,16 +134,27 @@ export function openInNewTab(id: string, version?: number): void {
   window.open(pageAddress(artifactStandalonePath(id), query), "_blank", "noopener");
 }
 
-/** Copies an artifact's address, and says whether the browser let it. */
-export async function copyAddress(id: string, toast: ToastApi): Promise<void> {
-  return copyPageAddress(artifactPath(id), toast);
+/**
+ * Copies an artifact's link as the engine answered it (ADR-0200), never the
+ * dashboard's own address: a fragment no server sees, tied to how the
+ * dashboard routes its screens. Says whether the browser let it.
+ */
+export async function copyArtifactLink(
+  artifact: Pick<ArtifactRow, "link">,
+  toast: ToastApi,
+): Promise<void> {
+  return copyAddress(artifact.link, toast);
 }
 
-/** Copies a page's address (an artifact's, a folder's), and says whether the browser let it. */
+/** Copies a page's address (a folder's, which has no link of its own), and says whether the browser let it. */
 export async function copyPageAddress(path: string[], toast: ToastApi): Promise<void> {
+  return copyAddress(pageAddress(path), toast);
+}
+
+async function copyAddress(address: string, toast: ToastApi): Promise<void> {
   try {
     if (!navigator.clipboard) throw new Error("no clipboard");
-    await navigator.clipboard.writeText(pageAddress(path));
+    await navigator.clipboard.writeText(address);
     toast.ok("Link copied");
   } catch {
     toast.show({

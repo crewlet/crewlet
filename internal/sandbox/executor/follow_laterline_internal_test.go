@@ -9,12 +9,11 @@ import (
 
 // A FOLLOWED TEXT SHOWS NO VALUE A LATER LINE GIVES: a password's key whose
 // value a reading of the key's string takes from a line below, the text
-// followed a line at a time as a run's transcript is ([pendingText.settle]),
+// followed a line at a time as a run's transcript is ([liveText.write]),
 // shows what the whole text redacted shows, and so never that value.
 //
-// Mutation: hold a key in [redact.Settled] only for the reading that found its
-// value, and the line holding the value is settled and shown before the line
-// that decides it.
+// Mutation: show what each write's flush wrote past what it made final, and
+// the line holding the value is shown before the line that decides it.
 func TestAFollowedTextShowsNoValueALaterLineGives(t *testing.T) {
 	t.Parallel()
 	for _, text := range []string{
@@ -24,13 +23,16 @@ func TestAFollowedTextShowsNoValueALaterLineGives(t *testing.T) {
 		"{\"text\": \"> Password:\\n\"\\n\"}\r\n- \"hunter2x9\"}\r\n",
 		"\"passwd: \\n\"hunter2x9\nok\n",
 	} {
-		var p pendingText
+		live := newLiveText(nil)
 		var shown strings.Builder
 		for line := range strings.SplitAfterSeq(text, "\n") {
-			p.add(line)
-			shown.WriteString(p.settle(false))
+			live.write([]byte(line))
+			got, _ := live.take()
+			shown.WriteString(got)
 		}
-		shown.WriteString(p.settle(true))
+		live.close()
+		last, _ := live.take()
+		shown.WriteString(last)
 		if got, want := shown.String(), redact.Secrets(text); got != want {
 			t.Errorf("followed a line at a time:\ntext %q\n got %q\nwant %q", text, got, want)
 		}

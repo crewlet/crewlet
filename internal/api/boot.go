@@ -226,7 +226,7 @@ func (b *Boot) refuse(w http.ResponseWriter, r *http.Request) {
 	// retry for the whole of a long boot is noise. The path only, never the
 	// query, which is where a Confluence Cloud delivery carries its token —
 	// and not all of the path where a credential rides in it ([loggedRoute]).
-	log.Debug("api_refused_while_starting", "method", r.Method, "route", loggedRoute(r.URL.Path))
+	log.DebugContext(r.Context(), "api_refused_while_starting", "method", r.Method, "route", loggedRoute(r.URL.Path))
 	if b.stopping.Load() {
 		httpjson.UnavailableWith(w, httpjson.CodeDraining, httpjson.RetrySeconds(DrainRetryAfter),
 			httpjson.Detail{

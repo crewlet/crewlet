@@ -68,8 +68,9 @@ spelled once.
 
 A seat's browser screen, streamed to a person who may watch it
 ([ADR-0182](0182-a-seats-browser-screen-leaves-its-box-only-for-its-seats-holder.md)),
-is what the box sent: frames and the titles and addresses of its tabs, which
-any page the agent opened chose, on the origin that holds the person's
-session. So it is written through `pagepolicy.Download` too, under a fixed type
-no browser renders, `application/vnd.crewlet.browser-stream`, never cached and
-never buffered, and opened only by a request that names its reader.
+is what the box sent: frames, the titles and addresses of its tabs and the
+words of the dialogs its pages open, which any page the agent opened chose, on
+the origin that holds the person's session. So it is written through
+`pagepolicy.Download` too, under a fixed type no browser renders,
+`application/vnd.crewlet.browser-stream`, never cached and never buffered, and
+opened only by a request that names its reader.

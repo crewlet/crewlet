@@ -273,6 +273,14 @@ type SessionPolicy struct {
 	// a node below [KeptStampVersion] and what it says: the sentence a refused
 	// record says why with ([Coordinator.readersBelow]).
 	KeptBelow string
+
+	// PlainRead says every node applying the executor log reads a capture
+	// stating the plaintext its archive expands to
+	// (executordomain.PlainCaptureVersion), read in MediaApart's pass, so a
+	// take counts it ([SessionTake.CountPlain]); while one does not, or the
+	// nodes cannot be read, a capture states none and its launch is weighed
+	// as one whose size is unknown, never deferred on an older applier.
+	PlainRead bool
 }
 
 // kept says a take under p keeps the kept bound: KeptBound, and never without
@@ -288,6 +296,7 @@ func (p SessionPolicy) bound() captureBound { return boundOf(p.kept()) }
 func (p SessionPolicy) Bound(take SessionTake) SessionTake {
 	limit := p.bound().limits()
 	take.MaxBytes, take.MediaApart, take.KeepPaceMiB = limit.archive, p.MediaApart, limit.paceMiB
+	take.CountPlain = p.PlainRead
 	return take
 }
 
@@ -646,6 +655,12 @@ type SessionCapture struct {
 	// on the stamp for Media's reason, within executorkeep.ArchiveMaxBytes.
 	ArchiveBytes int64 `json:"archive_bytes,omitempty"`
 
+	// PlainBytes is the plaintext the archive expands to, as its take's scrub
+	// read it whole ([TakenSession.Plain]): what a resume of the session
+	// loads, within executorkeep.SessionPlainMaxBytes. Zero where the take did
+	// not read it whole or the capture is older than the count.
+	PlainBytes int64 `json:"plain_bytes,omitempty"`
+
 	// MediaCount is how many media objects the take's spool cut apart, every
 	// first, carried or not, at most executorkeep.MediaMaxCount: stamped on
 	// its BEGUN stamp as its keep starts ([Coordinator.stampMediaCount]), since
@@ -724,6 +739,10 @@ func (c SessionCapture) Bounded() error {
 	if c.ArchiveBytes < 0 || c.ArchiveBytes > executorkeep.ArchiveMaxBytes {
 		return fmt.Errorf("sandbox: its archive restores to %d bytes, outside the 0 to %d it may: %w",
 			c.ArchiveBytes, executorkeep.ArchiveMaxBytes, ErrCaptureUnbounded)
+	}
+	if c.PlainBytes < 0 || c.PlainBytes > executorkeep.SessionPlainMaxBytes {
+		return fmt.Errorf("sandbox: its archive expands to %d bytes, outside the 0 to %d it may: %w",
+			c.PlainBytes, executorkeep.SessionPlainMaxBytes, ErrCaptureUnbounded)
 	}
 	if len(c.BridgeOpen) > maxOpenPlaces {
 		return fmt.Errorf("sandbox: it names %d open places, past the %d it may: %w", len(c.BridgeOpen),
@@ -1478,12 +1497,9 @@ type capturePoint struct {
 	// cutOff says the session's harness did not exit cleanly
 	// ([SessionCapture.Interrupted]).
 	cutOff bool
-	// exhausted says the job ran out of its model's context ([ranOutOfContext]),
-	// so its capture is refused untaken.
-	exhausted bool
-	// refused says the job's provider refused the request its session makes
-	// ([requestRefused]), so its capture is refused untaken too.
-	refused bool
+	// spent is how the job spent its session ([sessionSpent]), "" where it did
+	// not: its capture is refused untaken, stamped with that loss.
+	spent executorkeep.Loss
 	// window is the least context window the job's run reported
 	// ([Result.ReportedWindow]), stamped beside the capture's count
 	// ([SessionCapture.ResumedCount]); 0 where it reported none, or nothing
@@ -1512,15 +1528,18 @@ func readCapture(read BoxRead, result Result, over bool) capturePoint {
 		window: result.ReportedWindow}
 }
 
-// exhaustedNotKept is why a job that ran out of its model's context left no
-// capture: what its launch's record and the log say.
-const exhaustedNotKept = "the job ran out of its model's context, so no launch continues its session and it " +
-	"is not kept"
-
-// refusedNotKept is why a job whose provider refused its request left no
-// capture: what its launch's record and the log say.
-const refusedNotKept = "the provider refused the request the job's session makes, so no launch continues " +
-	"its session and it is not kept"
+// spentNotKept is why a job that spent its session by loss ([sessionSpent])
+// left no capture: what its launch's record and the log say.
+func spentNotKept(loss executorkeep.Loss) string {
+	const after = ", so no launch continues its session and it is not kept"
+	switch loss {
+	case executorkeep.LossRequestRefused:
+		return "the provider refused the request the job's session makes" + after
+	case executorkeep.LossResumeRefused:
+		return "the job's harness refused to resume its session" + after
+	}
+	return "the job ran out of its model's context" + after
+}
 
 // requestRefused reports whether a job FAILED because its provider refused the
 // request its harness made as built ([Result.RequestRefused]): what the session
@@ -1532,14 +1551,33 @@ func requestRefused(run PendingRun, result Result) bool {
 		run.Stop == nil && run.Lost == nil && !run.asked()
 }
 
+// resumeRefused reports whether a job FAILED because its harness refused to
+// resume the session it continued ([Result.ResumeRefused]): the same session
+// is refused on every launch, so it is retired as one out of context is. That
+// it continued one is the box's record ([Result.Continued]): a harness that
+// refused its resume may never have dialled the bridge, so the token's word
+// ([LaunchRecord.SessionStart]) may be missing, and a fresh session has
+// nothing to resume. Where the token says the box started its own, it stands.
+// A job stopped, lost or parked on a question did not fail; one killed for
+// memory or ended on request lost its harness to that, which a refusal's
+// words would hide.
+func resumeRefused(run PendingRun, result Result) bool {
+	return result.ResumeRefused && result.Continued && run.Launch.SessionStart != SessionStartFresh &&
+		!result.ContextExhausted && !result.RequestRefused && !result.OutOfMemory && result.JobEnd == "" &&
+		!result.Success && run.Stop == nil && run.Lost == nil && !run.asked()
+}
+
 // sessionSpent is how a job failed in a way every later launch of its session
-// meets again, "" where it did not: out of context, or refused by its provider.
+// meets again, "" where it did not: out of context, refused by its provider,
+// or its resume refused by its harness.
 func sessionSpent(run PendingRun, result Result) executorkeep.Loss {
 	switch {
 	case ranOutOfContext(run, result):
 		return executorkeep.LossContextExhausted
 	case requestRefused(run, result):
 		return executorkeep.LossRequestRefused
+	case resumeRefused(run, result):
+		return executorkeep.LossResumeRefused
 	}
 	return ""
 }
@@ -1565,11 +1603,11 @@ func asCollected(run PendingRun, result Result, ended bool) (PendingRun, Result)
 	return run, result
 }
 
-// sessionsRanOutOfContext are the sessions a job whose session is spent
-// ([sessionSpent]) may have run, in the row's word
-// ([PendingRun.SessionRan]): both of its launch's where the box never said which, and
+// spentSessions are the sessions a job whose session is spent ([sessionSpent])
+// may have run, in the row's word ([PendingRun.SessionRan]): both of its
+// launch's where the box never said which, and
 // the box's own only where the row holds none, for a harness that mints its id.
-func sessionsRanOutOfContext(run PendingRun, result Result) []string {
+func spentSessions(run PendingRun, result Result) []string {
 	candidates := []string{run.SessionRan()}
 	if candidates[0] == "" {
 		candidates = []string{run.SessionID, run.Launch.FreshSessionID, result.SessionID}
@@ -1930,15 +1968,11 @@ func (c *Coordinator) takeCapture(ctx context.Context, run PendingRun, box Sandb
 		return nil, nil
 	}
 	keeps = true
-	if at.exhausted || at.refused {
+	if at.spent != "" {
 		// REFUSED UNTAKEN: no launch would continue it, and its upload could release
 		// another conversation's session against the seat's budget. Stamped, so the
 		// end names it ([unkeptOf]) and the row stops naming anything older.
-		loss, why := executorkeep.LossContextExhausted, exhaustedNotKept
-		if at.refused {
-			loss, why = executorkeep.LossRequestRefused, refusedNotKept
-		}
-		return nil, refuse(nil, loss, why)
+		return nil, refuse(nil, at.spent, spentNotKept(at.spent))
 	}
 	// A TAKER LEASE THE CAPTURE CAN BE TAKEN UNDER, asked before the take: a
 	// begun stamp is waited on for as long as the lease it names holds, so
@@ -2213,6 +2247,11 @@ func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run Pendin
 	// digest of the lines before it whole: 0 where it did not.
 	if taken.RunLines != nil {
 		spooled.stamp.RunAfterLines = taken.RunLines()
+	}
+	// AND THE PLAINTEXT IT EXPANDS TO, as the scrub read it whole: what a
+	// launch that continues this capture weighs its run by.
+	if taken.Plain != nil {
+		spooled.stamp.PlainBytes = taken.Plain()
 	}
 	// AND, FOR A CAPTURE NO READ PLACES, ITS POINT RAISED by that count, on
 	// every path: a save, a take, a standby's spool, whose takeover reserves
@@ -3166,13 +3205,16 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 	// THE RELEASE ALONE: a failed Collect leaves it "", which confirms nothing.
 	var result Result
 	if asksMainThread(run, BoxReadLoss, ThreadTraitsOf(runner)) {
-		if collected, err := runner.Collect(ctx, box, run.Handle(), c.answerBudget); err == nil {
+		collected, err := runner.Collect(ctx, box, run.Handle(), c.answerBudget)
+		countWithheld(c.collectMeter, collected.Withheld)
+		if err == nil {
 			result.HarnessVersion = collected.HarnessVersion
 		}
 	}
 	at := readCapture(BoxReadLoss, result, over)
 	asked := c.asksSummary(runner)
 	reading := c.readMainThread(ctx, run, box, runner, BoxReadLoss, at, result, asked)
+	countWithheld(c.collectMeter, reading.Withheld)
 	if err := c.settleReceipts(ctx, run, reading.Receipts, BoxReadLoss); err != nil {
 		return nil, nil, err
 	}
@@ -3864,6 +3906,7 @@ func landedFrom(settled SessionCapture, row executorkeep.TurnRow) SessionCapture
 		settled.Object, settled.ObjectHash = row.Object.Key.String(), string(row.Object.Hash)
 		settled.ObjectSize, settled.ContentKey = row.Object.Size, row.ContentKey
 		settled.Media, settled.ArchiveBytes = rowMedia(row.Media, settled.Media), row.ArchiveBytes
+		settled.PlainBytes = row.PlainBytes
 	}
 	settled.ContextTokens = row.ContextTokens
 	return settled
