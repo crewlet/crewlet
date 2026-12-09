@@ -461,6 +461,13 @@ type Result struct {
 	// ([BoundFellBack]): the line it is read from is a file in the box.
 	FellBack string
 
+	// FellBackRefused says the run fell back ([Result.FellBack]) because its
+	// harness would not load the session's history, which its script judged
+	// before the harness started (Hermes Agent's alone, a history past its
+	// client's frame): [executorkeep.LossResumeRefused] rather than
+	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). The box's word.
+	FellBackRefused bool
+
 	// HarnessVersion is the release of the harness that ran, as its `--version` gave
 	// it ("2.1.310"), read by the run's script in the box; "" where it
 	// recorded none this build can read, one longer than the executor log

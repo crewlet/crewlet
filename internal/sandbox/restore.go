@@ -1682,7 +1682,7 @@ func (l continuedLaunch) toldFresh(req LaunchRequest, opened PendingRun) continu
 		l.brief, l.handover = told.Text, told.Handover
 		return l
 	}
-	told := toldFresh(req, fellBack(l.kind, opened.Base, ""))
+	told := toldFresh(req, fellBack(l.kind, opened.Base, false, ""))
 	l.fresh, l.freshHandover = told.Text, told.Handover
 	return l
 }

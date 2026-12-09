@@ -1953,6 +1953,9 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// compacted away) and its next-request estimate ([LaunchRecord.nextRequested]),
 	// each by the rule its record follows.
 	run.Launch.HarnessEnd = run.Launch.HarnessEnd.after(result.HarnessEnd)
+	// And why its box fell back, as the read recorded it too, for the verdict
+	// its turn's end says ([PendingRun.launchVerdict]): only ever set.
+	run.Launch.FellBackRefused = run.Launch.FellBackRefused || result.FellBackRefused
 	run.Launch.Context = run.Launch.measured(result.LastRequest, run.LaunchID)
 	run.Launch.ResumedCount, run.Launch.CountProvider, run.Launch.CountRelease = run.Launch.counted(
 		result.ResumedCount, result.CountProvider, result.HarnessVersion)
@@ -2355,10 +2358,11 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		return result, ended, nil
 	}
 	// AND the copy's newest request size, the harness's count with its provider
-	// and release, and its next-request estimate, in the same write.
+	// and release, its next-request estimate and why its box fell back, in the
+	// same write.
 	c.markHarnessEnd(ctx, run, EndRead{End: result.HarnessEnd, Request: result.LastRequest,
 		Count: result.ResumedCount, CountProvider: result.CountProvider, CountRelease: result.HarnessVersion,
-		Next: result.NextRequest})
+		Next: result.NextRequest, FellBackRefused: result.FellBackRefused})
 	if err := box.Pause(ctx); err != nil {
 		log.WarnContext(ctx, "sandbox_pause_failed", "turn_id", run.TurnID, "error", err.Error())
 	} else if err := c.markBoxPaused(ctx, run); err != nil {

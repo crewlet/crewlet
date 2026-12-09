@@ -59,6 +59,10 @@ type sessionRecord struct {
 	// ([sandbox.Result.FellBack]), as the box holds it: bounded by its one
 	// reader, where the result is built ([Runner.Collect]). "" for other runs.
 	why string
+	// refused says the record's `refused` line reads exactly `yes`: the run
+	// started anew because its harness would not load the session's history
+	// ([sandbox.Result.FellBackRefused]). Any other line, or none, is not.
+	refused bool
 	// unshadowed says the record's `unshadowed` line reads exactly `yes`: the
 	// run's box found no other MCP server that could spell the bridge's tools
 	// ([shadowGuarded]). Any other line, or none, is not known to be so.
@@ -67,11 +71,11 @@ type sessionRecord struct {
 	release string
 }
 
-// parseSessionRecord reads a run's record of its session, a line each:
-// `id`, `continued <yes|no>`, `why` (why it started anew, one line, else
-// empty), `release` (what --version printed), and before it `unshadowed yes`
-// where a guarded run's box passed its guard and, for a run that continued,
-// `from`, kept raw within [recordFromMax] for its harness's shape
+// parseSessionRecord reads a run's record of its session, a line each: `id`,
+// `continued <yes|no>`, `why` (why it started anew, else empty), `release`
+// (what --version printed), and before it `unshadowed yes` (a guarded box
+// passed its guard), `refused yes` (its harness would not load the session)
+// and, for a run that continued, `from`, kept raw within [recordFromMax]
 // ([sessionRecord.runStart]). The first line of each key is the record's: the
 // release, written last, may run on into the harness's own lines, where an
 // `id` or a `from` is not the script's. An id no harness mints
@@ -81,9 +85,10 @@ type sessionRecord struct {
 // take (TestASessionRecordIsReadWhereItLies).
 func parseSessionRecord(text string) sessionRecord {
 	var (
-		rec                                                                   sessionRecord
-		readID, readContinued, readWhy, readFrom, readUnshadowed, readRelease bool
-		from                                                                  string
+		rec                                         sessionRecord
+		readID, readContinued, readWhy, readRelease bool
+		readFrom, readUnshadowed, readRefused       bool
+		from                                        string
 	)
 	for text != "" && (!readID || !readContinued || !readWhy || !readRelease) {
 		var line string
@@ -109,6 +114,9 @@ func parseSessionRecord(text string) sessionRecord {
 		case key == "unshadowed" && !readUnshadowed && !readRelease:
 			readUnshadowed = true
 			rec.unshadowed = line == "unshadowed yes"
+		case key == "refused" && !readRefused && !readRelease:
+			readRefused = true
+			rec.refused = line == "refused yes"
 		case key == "release" && !readRelease:
 			readRelease = true
 			rec.release = value

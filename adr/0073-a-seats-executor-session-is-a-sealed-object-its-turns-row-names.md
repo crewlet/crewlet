@@ -1833,7 +1833,10 @@ its harness to that: a fresh session has nothing to resume, so the conversation
 is not held. Its round is carried on once in a fresh session, off that same
 word (`RunEnding.ResumeRefused`), by the relaunch a refused request takes, under
 the same one-relaunch guard (`sandbox.FollowUpSessionRefused`), told in its own
-words what happened.
+words what happened. That is the backstop: Hermes's script counts the history a
+resume would carry before its client starts, and past the runner's declared
+bound starts a session of its own on the fresh brief, its verdict
+`resume_refused` (`sandbox.Result.FellBackRefused`), nothing retired.
 
 ## Amendment: a job its turn's cap stopped is ended before its session is taken
 
