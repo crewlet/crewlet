@@ -34,6 +34,10 @@ func mustEnvelopes(ring recordseal.Keyring) *Envelopes {
 	return env
 }
 
+// guard is a guard over no file, which takes no write: for a case that admits
+// a read.
+func (e *Envelopes) guard() *signedask.Guard { return e.channel.Guard(nil) }
+
 // signed is req as a fleet member sends it, with an id, and a deadline and
 // the wait to it of its own, where the case named none.
 func signed(t *testing.T, env *Envelopes, req request) (request, []byte) {
@@ -116,7 +120,7 @@ func sealUnbound(t *testing.T, req request) []byte {
 func opened(ctx context.Context, sealed []byte) request {
 	// A WRITE IS UNRECORDED at a guard that keeps nothing, and verified all
 	// the same.
-	admitted := fleetEnvelopes.admit(ctx, sealed, signedask.NewGuard(), time.Now())
+	admitted := fleetEnvelopes.admit(ctx, sealed, fleetEnvelopes.guard(), time.Now())
 	if admitted.Disposition != signedask.Admitted && admitted.Disposition != signedask.Unrecorded {
 		return request{}
 	}
@@ -477,7 +481,7 @@ func TestEnvelopeDomainsNeverVerifyAsEachOther(t *testing.T) {
 		t.Error("a request opened as a reply")
 	}
 	for name, sealed := range map[string][]byte{"a reply": rep, "a tracker record": asRecord} {
-		if got := fleetEnvelopes.admit(t.Context(), sealed, signedask.NewGuard(), time.Now()); got.Disposition != signedask.Tampered {
+		if got := fleetEnvelopes.admit(t.Context(), sealed, fleetEnvelopes.guard(), time.Now()); got.Disposition != signedask.Tampered {
 			t.Errorf("%s opened as a request: %s", name, got.Disposition)
 		}
 	}

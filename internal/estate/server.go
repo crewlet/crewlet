@@ -61,6 +61,10 @@ type ServerOptions struct {
 	// capped list holds its weight of until its reply is written
 	// ([answerShape.weight]). Nil is a budget of this server's own.
 	Answers *queue.AnswerBudget
+
+	// Held is told how many ids the guard holds ([signedask.Meter]); nil is
+	// told nothing.
+	Held signedask.Meter
 }
 
 // Serve makes this node answer the fleet on its own subjects, one a [lane],
@@ -99,7 +103,7 @@ func Serve(ctx context.Context, q Server, opts ServerOptions) (queue.Unsubscribe
 	// another lane's subject is the same replay. NOT SERVED where the file
 	// cannot say what it took before a restart: the error ends the node's
 	// start, and every asker meanwhile asks the other data nodes.
-	seen, err := opts.Envelopes.keptGuard(ctx, opts.Taken, now())
+	seen, err := opts.Envelopes.keptGuard(ctx, opts.Taken, now(), opts.Held)
 	if err != nil {
 		return nil, fmt.Errorf("estate: %s cannot serve: %w", opts.Self, err)
 	}

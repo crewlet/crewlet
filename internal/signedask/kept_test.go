@@ -21,7 +21,7 @@ func took(t *testing.T, g *Guard, id string, deadline time.Time, apart time.Dura
 // keptGuard is c's guard over file as a node starting at now builds it.
 func keptGuard(t *testing.T, c *Channel[ask, answer], file Ledger, now time.Time) *Guard {
 	t.Helper()
-	g, err := c.KeptGuard(t.Context(), file, now)
+	g, err := c.KeptGuard(t.Context(), file, now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,14 +65,14 @@ func TestAWriteTakenBeforeARestartIsRefusedAfterIt(t *testing.T) {
 	}
 }
 
-// THE FILE HOLDS NO MORE THAN THE MEMORY: an id is deleted from it when a
-// sweep forgets it, and a guard starting past an id's window neither holds it
-// nor leaves it in the file. So the file is bounded as the guard is, by the
-// writes its channel admits inside one window.
+// THE FILE HOLDS NO MORE THAN THE MEMORY: an id is deleted from it when the
+// bucket holding it is dropped, and a guard starting past an id's window
+// neither holds it nor leaves it in the file. So the file is bounded as the
+// guard is, by the writes its channel admits inside one window.
 //
-// Mutations: Guard.take skips the Forget after a sweep (the file keeps every
-// short write), or KeptGuard skips its own (the file keeps the expired ids):
-// red.
+// Mutations: Guard.take skips the Forget for a dropped bucket (the file keeps
+// every short write), or KeptGuard skips its own (the file keeps the expired
+// ids): red.
 func TestTheFileForgetsAWriteWhenItsWindowEnds(t *testing.T) {
 	t.Parallel()
 	c := channel(t, "test.channel", fleetRing)
@@ -82,24 +82,26 @@ func TestTheFileForgetsAWriteWhenItsWindowEnds(t *testing.T) {
 	if got := c.Admit(t.Context(), sealed(t, c, long), g, instant); got.Disposition != Admitted {
 		t.Fatalf("the long write = %+v", got)
 	}
-	// THE GUARD REACHES ITS SWEEP SIZE with the last short write, so the
-	// next admission, after every short one's window, sweeps.
-	for i := range sweepFloor - 1 {
+	// THE SHORT WRITES' BUCKET ENDS a bucket after instant, so the next
+	// admission past it, after every short one's window, drops it.
+	const shorts = 3
+	for i := range shorts {
 		short := ask{ID: "w-short-" + strconv.Itoa(i), Deadline: instant.Add(time.Second), Do: "x", Write: true}
 		if got := c.Admit(t.Context(), sealed(t, c, short), g, instant); got.Disposition != Admitted {
 			t.Fatalf("short write %d = %+v", i, got)
 		}
 	}
-	if n := file.Len("test.channel"); n != sweepFloor {
-		t.Fatalf("the file holds %d ids before the sweep, want %d", n, sweepFloor)
+	if n := file.Len("test.channel"); n != shorts+1 {
+		t.Fatalf("the file holds %d ids before the bucket ends, want %d", n, shorts+1)
 	}
-	later := instant.Add(time.Minute)
-	sweeper := ask{ID: "w-sweeper", Deadline: later.Add(time.Minute), Do: "x", Write: true}
-	if got := c.Admit(t.Context(), sealed(t, c, sweeper), g, later); got.Disposition != Admitted {
-		t.Fatalf("the sweeping write = %+v", got)
+	later := instant.Add(guardBucket)
+	dropper := ask{ID: "w-dropper", Deadline: later.Add(time.Minute), Do: "x", Write: true}
+	if got := c.Admit(t.Context(), sealed(t, c, dropper), g, later); got.Disposition != Admitted {
+		t.Fatalf("the write that drops the bucket = %+v", got)
 	}
 	if n := file.Len("test.channel"); n != 2 {
-		t.Errorf("after the sweep the file holds %d ids, want the two still inside their windows", n)
+		t.Errorf("after the bucket was dropped the file holds %d ids, want the two still inside "+
+			"their windows", n)
 	}
 
 	keptGuard(t, c, file, instant.Add(2*time.Hour))
@@ -141,7 +143,7 @@ func TestAWriteTheFileWillNotKeepRunsNothing(t *testing.T) {
 func TestAGuardWithoutAFileRunsNoWrite(t *testing.T) {
 	t.Parallel()
 	c := channel(t, "test.channel", fleetRing)
-	g := NewGuard()
+	g := c.Guard(nil)
 	write := ask{ID: "w-1", Deadline: instant.Add(time.Minute), Do: "remove node-c", Write: true}
 	if got := c.Admit(t.Context(), sealed(t, c, write), g, instant); got.Disposition != Unrecorded {
 		t.Errorf("a write at a guard without a file = %+v, want it unrecorded", got)
@@ -159,7 +161,7 @@ func TestAGuardTrustsItsFileOverItsMemory(t *testing.T) {
 	c := channel(t, "test.channel", fleetRing)
 	file := signedasktest.NewLedger()
 	file.Refuse(errors.New("unreadable"))
-	if _, err := c.KeptGuard(t.Context(), file, instant); err == nil ||
+	if _, err := c.KeptGuard(t.Context(), file, instant, nil); err == nil ||
 		!strings.Contains(err.Error(), "signed_request_taken") {
 		t.Fatalf("a guard over a file that refuses = %v, want it refused naming the table", err)
 	}
@@ -193,8 +195,8 @@ func TestARequestForAnotherNodeTakesNothing(t *testing.T) {
 	if got := c.AdmitTo(t.Context(), sealed(t, c, write), g, instant, elsewhere); got.Disposition != NotAddressed {
 		t.Fatalf("a write for another node = %+v, want it not addressed", got)
 	}
-	if file.Len("test.channel") != 0 || len(g.seen) != 0 {
-		t.Fatalf("a write for another node left %d rows and %d ids held", file.Len("test.channel"), len(g.seen))
+	if file.Len("test.channel") != 0 || g.held != 0 {
+		t.Fatalf("a write for another node left %d rows and %d ids held", file.Len("test.channel"), g.held)
 	}
 	if got := c.Admit(t.Context(), sealed(t, c, write), g, instant); got.Disposition != Admitted {
 		t.Errorf("the same write at the node it names = %+v, want it admitted", got)

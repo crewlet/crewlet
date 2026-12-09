@@ -207,13 +207,13 @@ type mcpChecks struct {
 }
 
 // newMCPChecks builds this node's half of the test channel over the fleet
-// keyring every state-log record is signed under.
-func newMCPChecks(ring recordseal.Keyring) (*mcpChecks, error) {
+// keyring every state-log record is signed under, its guard telling held how many ids it holds.
+func newMCPChecks(ring recordseal.Keyring, held signedask.Meter) (*mcpChecks, error) {
 	wire, err := signedask.New[mcpCheckAsk, mcpCheckReply](mcpCheckChannel, ring)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the MCP test channel's envelopes: %w", err)
 	}
-	return &mcpChecks{wire: wire, taken: signedask.NewGuard(), now: time.Now}, nil
+	return &mcpChecks{wire: wire, taken: wire.Guard(held), now: time.Now}, nil
 }
 
 // The bounds of a test.

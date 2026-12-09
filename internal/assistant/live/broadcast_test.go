@@ -518,7 +518,7 @@ func TestTheRunnerRefusesAnotherPersonsTurn(t *testing.T) {
 // captured stop names, and the node's own file still holds the stop's id. And
 // a stop whose id the file will not keep stops nothing either.
 //
-// Mutation: build the stop guard with signedask.NewGuard and keep nothing:
+// Mutation: build the stop guard with signedask.Channel.Guard and keep nothing:
 // every stop is refused unrecorded, so the first is not carried out, red.
 // Mutation: KeptGuard starts empty: the replay stops the retried turn, red.
 func TestAStopReplayedAfterARestartStopsNothing(t *testing.T) {

@@ -183,7 +183,7 @@ type standIn struct {
 func serve(t *testing.T, broker *memory.Broker, process string, a answer) *standIn {
 	t.Helper()
 	s := &standIn{answer: a}
-	guard := signedask.NewGuard()
+	guard := suiteWire().Guard(nil)
 	unsub, err := startedClient(t, broker).Serve(t.Context(), suiteSubject(config.IncarnationNode(process)),
 		queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
 			admitted := suiteWire().Admit(ctx, raw, guard, time.Now())

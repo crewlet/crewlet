@@ -73,7 +73,7 @@ type fleetAsker struct {
 
 func (a *fleetAsker) Ask(ctx context.Context, subject string, request []byte, want int) ([][]byte, error) {
 	a.subject, a.want = subject, want
-	admitted := steerWire.Admit(ctx, request, signedask.NewGuard(), time.Now())
+	admitted := steerWire.Admit(ctx, request, steerWire.Guard(nil), time.Now())
 	if admitted.Disposition != signedask.Admitted {
 		return nil, fmt.Errorf("the tool sent a request the fleet cannot take: %s", admitted.Why)
 	}

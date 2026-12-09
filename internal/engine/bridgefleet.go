@@ -45,6 +45,7 @@ func (e *Engine) joinBridgeFleet(ctx context.Context, boot *config.Bootstrap) er
 		Node: e.node.ID(), Owner: e.node.Owner(),
 		Keyring:    records,
 		Answers:    e.answerBudget,
+		Held:       idsHeld(e.metrics),
 		HolderWait: bridgeHolderWaitLeases * leaseTTL(boot),
 	})
 	if err != nil {

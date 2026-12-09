@@ -32,7 +32,7 @@ var steerRing = recordseal.OneKey("k1", "the steer cases' fleet key material")
 // mustSteerDesk is a desk over ring.
 func mustSteerDesk(t *testing.T, ring recordseal.Keyring) *steerDesk {
 	t.Helper()
-	d, err := newSteerDesk("node-steer", ring)
+	d, err := newSteerDesk("node-steer", ring, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

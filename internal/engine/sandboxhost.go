@@ -63,15 +63,15 @@ type boxReads struct {
 }
 
 // newBoxReads builds this node's half of the box-read channel over the fleet
-// keyring every state-log record is signed under.
+// keyring every state-log record is signed under, its guard telling held how many ids it holds.
 func newBoxReads(ring recordseal.Keyring, node string, q queue.EventQueue,
-	host func() *sandbox.Coordinator) (*boxReads, error) {
+	host func() *sandbox.Coordinator, held signedask.Meter) (*boxReads, error) {
 	wire, err := signedask.New[sandbox.BoxReadRequest, sandbox.BoxReadReply](sandbox.BoxReadChannel, ring,
 		signedask.ClockAllowance(sandbox.BoxReadClockAllowance))
 	if err != nil {
 		return nil, fmt.Errorf("engine: the box-read channel's envelopes: %w", err)
 	}
-	return &boxReads{node: node, queue: q, wire: wire, taken: signedask.NewGuard(), host: host,
+	return &boxReads{node: node, queue: q, wire: wire, taken: wire.Guard(held), host: host,
 		budget: boxReadBudget, now: time.Now, answerRead: sandbox.AnswerBoxRead,
 		slots: newBoxReadSlots(boxReadsHeld, boxReadsWaiting)}, nil
 }

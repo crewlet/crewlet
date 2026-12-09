@@ -193,7 +193,7 @@ type fleet struct {
 
 func (f *fleet) ask(ctx context.Context, request []byte, each func([]byte) bool) error {
 	if w, err := codesearch.NewWire(fleetRing); err == nil {
-		asked := w.Admit(ctx, request, signedask.NewGuard(), time.Now()).Request
+		asked := w.Admit(ctx, request, w.Guard(nil), time.Now()).Request
 		f.versions, f.waits = append(f.versions, asked.Version), append(f.waits, asked.BudgetMS)
 	}
 	var replies [][]byte
@@ -224,7 +224,7 @@ func newFleet(t *testing.T, e *estate, nodes map[string]*node) *fleet {
 	f := &fleet{servers: map[string]*codesearch.Server{}, silent: map[string]bool{}}
 	for id, n := range nodes {
 		n.e = e
-		s, err := codesearch.NewServer(wire(t, fleetRing), id, n, shareUnits, queue.NewAnswerBudget(nil))
+		s, err := codesearch.NewServer(wire(t, fleetRing), id, n, shareUnits, queue.NewAnswerBudget(nil), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -452,7 +452,7 @@ func TestARequestIsStampedWithTheProtocolItNeeds(t *testing.T) {
 		}
 	}
 
-	srv, err := codesearch.NewServer(wire(t, fleetRing), "git-a", n, shareUnits, queue.NewAnswerBudget(nil))
+	srv, err := codesearch.NewServer(wire(t, fleetRing), "git-a", n, shareUnits, queue.NewAnswerBudget(nil), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +573,7 @@ func TestAnUnsignedSearchIsRefused(t *testing.T) {
 	r := indexed("alpha", "git-a")
 	r.lines = []gitlet.SearchHit{line("a.go", 1)}
 	n := &node{e: &estate{repos: []repo{r}}}
-	srv, err := codesearch.NewServer(wire(t, fleetRing), "git-a", n, shareUnits, queue.NewAnswerBudget(nil))
+	srv, err := codesearch.NewServer(wire(t, fleetRing), "git-a", n, shareUnits, queue.NewAnswerBudget(nil), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1107,7 +1107,7 @@ func TestASeatReadFindsAUnitWhileASearchRuns(t *testing.T) {
 	units := share.Units()
 	bound := codesearch.ScatterReads(units)
 	reads := &sharedReads{share: share, release: make(chan struct{})}
-	srv, err := codesearch.NewServer(wire(t, fleetRing), "git-a", reads, units, queue.NewAnswerBudget(nil))
+	srv, err := codesearch.NewServer(wire(t, fleetRing), "git-a", reads, units, queue.NewAnswerBudget(nil), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

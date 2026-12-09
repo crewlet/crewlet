@@ -466,7 +466,7 @@ func (e *Engine) serveFleetBroker(ctx context.Context) error {
 	// removal replayed after a restart is refused ([brokerRequest.Writes]).
 	// NOT SERVED where the file cannot say what it took: the error ends the
 	// node's start, and every asker meanwhile asks the other members.
-	taken, err := e.brokerWire.KeptGuard(ctx, store.NewTakenRequests(e.backends.Store), time.Now())
+	taken, err := e.brokerWire.KeptGuard(ctx, store.NewTakenRequests(e.backends.Store), time.Now(), idsHeld(e.metrics))
 	if err != nil {
 		return fmt.Errorf("engine: serve the fleet's broker membership: %w", err)
 	}

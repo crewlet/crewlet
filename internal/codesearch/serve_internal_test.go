@@ -63,7 +63,7 @@ func TestANodeAheadOfItsAskerReadsForItsAskersWholeWait(t *testing.T) {
 					t.Fatal(err)
 				}
 				reads := &servedUntil{}
-				srv, err := NewServer(wire, "git-a", reads, 4, queue.NewAnswerBudget(nil))
+				srv, err := NewServer(wire, "git-a", reads, 4, queue.NewAnswerBudget(nil), nil)
 				if err != nil {
 					t.Fatal(err)
 				}

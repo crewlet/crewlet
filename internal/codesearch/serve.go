@@ -84,13 +84,14 @@ const answerWeight = 4 * ReplyHitBytes
 
 // NewServer is node's answerer over its reads, verifying requests with wire,
 // its reads bounded by a seat git-work share of units units
-// (gitlet.GitShare.Units).
-func NewServer(wire *Wire, node string, reads Reads, units int, answers *queue.AnswerBudget) (*Server, error) {
+// (gitlet.GitShare.Units), its guard telling held how many ids it holds.
+func NewServer(wire *Wire, node string, reads Reads, units int, answers *queue.AnswerBudget,
+	held signedask.Meter) (*Server, error) {
 	if wire == nil || reads == nil || node == "" || units < 1 || answers == nil {
 		return nil, errors.New("codesearch: a server needs the scatter's envelopes, its node's id, its reads, " +
 			"its node's seat git-work share and its node's answer budget")
 	}
-	return &Server{wire: wire, taken: signedask.NewGuard(), reads: reads, node: node, now: time.Now,
+	return &Server{wire: wire, taken: wire.Guard(held), reads: reads, node: node, now: time.Now,
 		units: units, scatter: semaphore.NewWeighted(int64(ScatterReads(units))), answers: answers}, nil
 }
 

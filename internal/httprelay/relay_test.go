@@ -243,7 +243,7 @@ func newPushedEntry(t *testing.T) *pushedEntry {
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
-	return &pushedEntry{frames: frames, guard: signedask.NewGuard(), state: reading}
+	return &pushedEntry{frames: frames, guard: frames.Guard(nil), state: reading}
 }
 
 // answering has the entry answer every push from now on as s has it.
@@ -350,7 +350,8 @@ func (f forwarded) wroteNothing() bool {
 func forwardInABubble(t *testing.T, c entryCase) forwarded {
 	t.Helper()
 	broker := memory.NewBroker()
-	asks := &nodeAsks{Fabric: startedOn(t, broker), opens: openChannel(t), guard: signedask.NewGuard(),
+	asksOpens := openChannel(t)
+	asks := &nodeAsks{Fabric: startedOn(t, broker), opens: asksOpens, guard: asksOpens.Guard(nil),
 		refusing: c.refusing}
 	rl, err := New(Options{
 		Fabric: asks, Name: "testrelay", Node: "entry", Owner: "entry:incarnation", Keyring: ring,
@@ -359,7 +360,8 @@ func forwardInABubble(t *testing.T, c entryCase) forwarded {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	holder := &holderNode{answer: c.answer, holding: c.holding, opens: openChannel(t), guard: signedask.NewGuard()}
+	holderOpens := openChannel(t)
+	holder := &holderNode{answer: c.answer, holding: c.holding, opens: holderOpens, guard: holderOpens.Guard(nil)}
 	if c.answer != nil || c.holding {
 		holder.serve(t, broker)
 	}

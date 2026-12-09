@@ -141,14 +141,37 @@
 // no file: each is taken only by the process it names, which a restart
 // replaces.
 //
-// The file holds no id past its window: a sweep of the memory ([Guard])
-// deletes every row past its own, and so does a guard's start, so its rows are
-// bounded as the memory is, by the writes a channel admits inside one window.
+// The file holds no id past its window: each bucket the memory drops
+// ([Guard]) deletes every row past its own, and so does a guard's start, so its
+// rows are bounded as the memory is, by the writes a channel admits inside one
+// window.
 //
 // BOTH INSTANTS ARE THIS NODE'S WALL CLOCK: admission judges the deadline on
 // it, and an id is kept until the deadline plus the allowance on it, so the
 // two move together. A clock stepped back only keeps an id longer; one
 // stepped forward forgets an id only once it refuses the request anyway.
+//
+// # What a guard holds
+//
+// A guard holds each id it has taken as a 64-bit key under a seed of its own,
+// in buckets of five minutes ([guardBucket]) by the instant its window ends:
+// about 20 bytes an id. A bucket is dropped whole once it ends, so its memory
+// returns as it does and no take scans the ids. A channel's memory is
+// therefore ITS HONEST RATE TIMES ITS WINDOW: the requests the fleet asks of
+// this node a second, times the deadline plus the allowance plus at most one
+// bucket. A replay adds nothing, and only the fleet signs a request, so
+// nothing outside the fleet grows a guard. The count held is the gauge
+// `crewlet.signedask.ids_held`, by channel.
+//
+// THERE IS NO CAP. A guard that stopped taking ids at some size would refuse
+// honest requests under load, and one that forgot ids early to stay under it
+// would take a replay inside its window again. The bound is the rate the fleet
+// asks at, which is the operator's to provision for.
+//
+// TWO IDS MAY SHARE A KEY: with n ids held, a fresh request meets one at odds
+// of n in 2^64, about one in twenty trillion at a million. It is then refused
+// as a replay ([Stale]), nothing runs and its asker asks again; a shared key
+// never admits a replay, and the node's file keeps a write by its full id.
 //
 // # What arrives is one of seven, and each is handled once
 //
@@ -237,6 +260,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"sync"
 	"time"
 
@@ -560,32 +584,40 @@ func (c *Channel[Q, R]) OpenReply(sealed []byte, asked string) (rep R, why strin
 	return rep, "", nil
 }
 
-// Guard is the ids of the requests one serving node has taken, each until its
-// channel would refuse it anyway — its deadline plus the allowance the channel
-// gives two nodes' clocks ([ClockAllowance]): a request whose id it holds is a
-// replay, and one past that instant is refused before it is looked up — so an
-// id forgotten then is refused either way, and the set never holds more than
-// the requests its channel could still admit. Each entry keeps its own instant,
-// and a guard serves one channel, so one allowance. A write's id is kept in
-// the node's file as well (package doc, "A write's id outlives a restart").
+// Guard is the ids of the requests one serving node has taken on one channel,
+// each until its channel would refuse it anyway: its deadline plus the
+// allowance the channel gives two nodes' clocks ([ClockAllowance]). A request
+// whose id it holds is a replay, and one past that instant is refused before it
+// is looked up, so an id forgotten then is refused either way. A write's id is
+// kept in the node's file as well (package doc, "A write's id outlives a
+// restart"), and what the memory costs is the package doc's "What a guard
+// holds".
 //
 // ONE PER SERVING NODE AND CHANNEL, never shared between nodes: a scatter
 // hands the same request to every node, and each of them takes it once.
 type Guard struct {
-	mu   sync.Mutex
-	seen map[string]time.Time
+	mu sync.Mutex
 
-	// sweepAt is the size at which the next admission sweeps out the ids
-	// their channel would refuse now — twice what survived the last sweep, so
-	// the cost of sweeping is spread across as many admissions as it has
-	// entries to visit.
-	sweepAt int
+	// buckets holds each taken id's key ([Guard.key]) in the bucket its
+	// window ends in, keyed by that bucket's end in Unix seconds
+	// ([bucketEnd]), so a whole bucket is forgotten at once when it ends
+	// and its memory returns with it.
+	buckets map[int64]map[uint64]struct{}
+	// held is how many keys the buckets hold, the ids_held gauge's share.
+	held int
+	// closed is a guard whose owner stopped serving ([Guard.Close]).
+	closed bool
 
-	// file keeps the ids of the writes this guard takes under channel, its
-	// channel's name; nil on a guard that keeps nothing past a restart,
-	// which refuses every write ([NewGuard]).
+	// seed is this guard's own, drawn at random, so which ids share a key
+	// is nothing the fleet or anybody else can know in advance.
+	seed maphash.Seed
+
+	// file keeps the ids of the writes this guard takes under channel; nil
+	// on a guard that keeps nothing past a restart, which refuses every
+	// write ([Channel.Guard]).
 	file    Ledger
 	channel string
+	meter   Meter
 }
 
 // Ledger is the node's own file as a guard keeps the ids of the writes it
@@ -601,24 +633,38 @@ type Ledger interface {
 	Forget(ctx context.Context, channel string, now time.Time) error
 }
 
-// sweepFloor is the size below which a guard never sweeps: small enough that
-// an idle node holds a few kilobytes of ids, large enough that a busy one does
-// not sweep on every request.
-const sweepFloor = 1024
+// Meter is told each change in how many ids a guard holds, by its channel's
+// name: the node's `crewlet.signedask.ids_held` gauge, which the engine binds
+// to its recorder. Every guard reports its own changes, so the gauge reads the
+// sum of a channel's guards on the node. It runs under the guard's lock, so it
+// sees a guard's changes in order. Nil reports nothing.
+type Meter func(channel string, by int)
 
-// NewGuard is an empty guard that keeps nothing past a restart, for a channel
-// none of whose requests writes ([Request.Writes]): it refuses a write as
-// [Unrecorded], so a channel wired without its file runs no write at all.
-func NewGuard() *Guard {
-	return &Guard{seen: map[string]time.Time{}, sweepAt: sweepFloor}
+// guardBucket is how much time one bucket of a [Guard] spans. An id is held
+// until the end of the bucket its window ends in, so it outlives its window by
+// less than this, and a take probes one bucket per guardBucket of the longest
+// window plus one. Five minutes keeps that linger under a tenth of an
+// hour-scale allowance while a take probes at most a few dozen small maps.
+const guardBucket = 5 * time.Minute
+
+// Guard is an empty guard for this channel that keeps nothing past a restart,
+// for a channel none of whose requests writes ([Request.Writes]): it refuses a
+// write as [Unrecorded], so a channel wired without its file runs no write at
+// all. It reports the ids it holds to meter.
+func (c *Channel[Q, R]) Guard(meter Meter) *Guard {
+	return &Guard{buckets: map[int64]map[uint64]struct{}{}, seed: maphash.MakeSeed(),
+		channel: c.name, meter: meter}
 }
 
 // KeptGuard is this channel's guard over the node's own file: every write it
 // takes is kept there until its window ends, and one the file holds already,
 // from before a restart, is a replay. It starts by deleting the ids past their
 // window, judged on now, and refuses to start where the file refuses that: a
-// file it cannot write is one it could keep no write in.
-func (c *Channel[Q, R]) KeptGuard(ctx context.Context, file Ledger, now time.Time) (*Guard, error) {
+// file it cannot write is one it could keep no write in. meter is as
+// [Channel.Guard]'s.
+func (c *Channel[Q, R]) KeptGuard(ctx context.Context, file Ledger, now time.Time,
+	meter Meter) (*Guard, error) {
+
 	if file == nil {
 		return nil, fmt.Errorf("signedask: %s: a guard that keeps its writes needs the node's file", c.name)
 	}
@@ -626,16 +672,30 @@ func (c *Channel[Q, R]) KeptGuard(ctx context.Context, file Ledger, now time.Tim
 		return nil, fmt.Errorf("signedask: %s: clear the requests this node took past their window "+
 			"(the node file's signed_request_taken table): %w", c.name, err)
 	}
-	return &Guard{seen: map[string]time.Time{}, sweepAt: sweepFloor, file: file, channel: c.name}, nil
+	g := c.Guard(meter)
+	g.file = file
+	return g, nil
+}
+
+// Close forgets every id the guard holds and withdraws them from its gauge,
+// for an owner that stops serving its channel while the node runs on (one
+// exchange's frames): the ids would otherwise be counted as held for as long
+// as the node runs. A closed guard takes nothing more. An owner that serves
+// for the node's life need not close its guard.
+func (g *Guard) Close() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.report(-g.held)
+	g.buckets, g.held, g.closed = nil, 0, true
 }
 
 // take records one request's id until its deadline plus apart — the last
 // instant its channel admits it, by this node's clock — answering why it may
 // not be taken now, and as what: empty where it was taken. The id is
 // remembered exactly as long as it is admitted, never only to the deadline, or
-// a replay arriving after a sweep forgot it but inside the allowance would be
-// taken again. A write's id is held in memory first, so a concurrent replay
-// meets it, and committed to the file before it counts as taken.
+// a replay arriving after its bucket was dropped but inside the allowance
+// would be taken again. A write's id is held in memory first, so a concurrent
+// replay meets it, and committed to the file before it counts as taken.
 func (g *Guard) take(ctx context.Context, id string, deadline time.Time, apart time.Duration,
 	now time.Time, writes bool) (Disposition, string) {
 
@@ -659,17 +719,17 @@ func (g *Guard) take(ctx context.Context, id string, deadline time.Time, apart t
 		return Unrecorded, "this node keeps the ids it takes on this channel in memory only, " +
 			"and a write's id must outlive a restart; nothing ran"
 	}
-	swept, why := g.hold(id, until, now)
-	if why != "" {
-		return Stale, why
-	}
-	if swept && g.file != nil {
-		// A FAILED SWEEP LEAVES ROWS THE NEXT ONE OR THE NEXT BOOT DELETES,
-		// so it refuses nothing.
+	dropped, why := g.hold(id, until, now)
+	if dropped && g.file != nil {
+		// A FAILED FORGET LEAVES ROWS THE NEXT DROP OR THE NEXT BOOT
+		// DELETES, so it refuses nothing.
 		if err := g.file.Forget(ctx, g.channel, now); err != nil {
 			log.WarnContext(ctx, "signed_requests_not_forgotten", "channel", g.channel,
-				"error", err.Error(), "detail", "the next sweep or boot deletes them")
+				"error", err.Error(), "detail", "the next dropped bucket or boot deletes them")
 		}
+	}
+	if why != "" {
+		return Stale, why
 	}
 	if !writes {
 		return "", ""
@@ -677,7 +737,7 @@ func (g *Guard) take(ctx context.Context, id string, deadline time.Time, apart t
 	fresh, err := g.file.Keep(ctx, g.channel, id, until)
 	switch {
 	case err != nil:
-		g.release(id)
+		g.release(id, until)
 		log.ErrorContext(ctx, "signed_request_unrecorded", "channel", g.channel, "request", id,
 			"error", err.Error(), "detail", "the node file did not keep the id of a write, so "+
 				"it ran nothing here; the asker may ask another node")
@@ -689,31 +749,84 @@ func (g *Guard) take(ctx context.Context, id string, deadline time.Time, apart t
 	return "", ""
 }
 
-// hold enters id in memory until until, sweeping first where the guard has
-// grown to its sweep size; swept says it did.
-func (g *Guard) hold(id string, until, now time.Time) (swept bool, why string) {
+// hold enters id in memory until until, first dropping every bucket that has
+// ended by now; dropped says one was. It probes every live bucket rather than
+// until's alone, so an id is one take however its copies' deadlines differ.
+//
+// A KEY HELD ALREADY IS A REPLAY, though two ids may share one: such a fresh
+// request is refused, nothing runs and its asker asks again, so a shared key
+// costs an ask and never admits a replay (package doc, "What a guard holds").
+func (g *Guard) hold(id string, until, now time.Time) (dropped bool, why string) {
+	key, end := g.key(id), bucketEnd(until)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if len(g.seen) >= g.sweepAt {
-		for held, forgetAt := range g.seen {
-			if !now.Before(forgetAt) {
-				delete(g.seen, held)
-			}
+	if g.closed {
+		return false, "this node has stopped taking requests on this channel here"
+	}
+	was := g.held
+	defer func() { g.report(g.held - was) }()
+	replay := false
+	for ends, ids := range g.buckets {
+		if !now.Before(time.Unix(ends, 0)) {
+			g.held -= len(ids)
+			delete(g.buckets, ends)
+			dropped = true
+			continue
 		}
-		g.sweepAt = max(2*len(g.seen), sweepFloor)
-		swept = true
+		if _, held := ids[key]; held {
+			replay = true
+		}
 	}
-	if _, held := g.seen[id]; held {
-		return swept, fmt.Sprintf("request %s was taken already, so this is a replay of it", id)
+	if replay {
+		return dropped, fmt.Sprintf("request %s was taken already, so this is a replay of it", id)
 	}
-	g.seen[id] = until
-	return swept, ""
+	ids := g.buckets[end]
+	if ids == nil {
+		ids = map[uint64]struct{}{}
+		g.buckets[end] = ids
+	}
+	ids[key] = struct{}{}
+	g.held++
+	return dropped, ""
 }
 
-// release forgets id, a write the file would not keep: it ran nothing, so it
-// may be taken again.
-func (g *Guard) release(id string) {
+// release forgets id, taken until until, a write the file would not keep: it
+// ran nothing, so it may be taken again.
+func (g *Guard) release(id string, until time.Time) {
+	key, end := g.key(id), bucketEnd(until)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	delete(g.seen, id)
+	ids := g.buckets[end]
+	if _, held := ids[key]; !held {
+		return
+	}
+	delete(ids, key)
+	if len(ids) == 0 {
+		delete(g.buckets, end)
+	}
+	g.held--
+	g.report(-1)
+}
+
+// key is id as this guard holds it: 64 bits under its own seed.
+func (g *Guard) key(id string) uint64 { return maphash.String(g.seed, id) }
+
+// report tells the guard's meter its count moved by by. Callers hold the
+// lock, so the meter is told in the order the count moves.
+func (g *Guard) report(by int) {
+	if by != 0 && g.meter != nil {
+		g.meter(g.channel, by)
+	}
+}
+
+// bucketEnd is the end of the bucket an id held until until is kept in, in
+// Unix seconds: until rounded UP to a [guardBucket] boundary, so a bucket ends
+// at or after every window in it and is never dropped while one of its ids
+// could still be admitted.
+func bucketEnd(until time.Time) int64 {
+	end := until.Truncate(guardBucket)
+	if end.Before(until) {
+		end = end.Add(guardBucket)
+	}
+	return end.Unix()
 }

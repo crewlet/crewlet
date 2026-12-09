@@ -379,8 +379,11 @@ flowchart TD
   own file until then, committed before the request runs, so a replay after a
   restart is refused too, and a write whose id the file refuses runs nothing
   there. The ids that arrive while one commit is in flight share the next, so a
-  burst of writes costs one fsync per commit, not one per write. A read's id is
-  kept in memory. A note, a relayed tool call and a watch of a seat's browser
+  burst of writes costs one fsync per commit, not one per write. Every id is
+  also held in memory, about 20 bytes each, in five-minute buckets freed as each
+  ends, so a channel's memory is its request rate times its window. There is no
+  cap: one would refuse honest requests under load or forget an id inside its
+  window. `crewlet.signedask.ids_held` counts the ids held, by channel. A note, a relayed tool call and a watch of a seat's browser
   need no file: each is taken only by the process it names (the turn's desk,
   the holder's incarnation), and a restarted one runs none of them.
 - **Nobody answering is an answer that says so**, with what each data node said,

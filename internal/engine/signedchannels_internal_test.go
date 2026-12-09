@@ -61,11 +61,11 @@ func claimedDomains(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	desk, err := newSteerDesk("node-channels", ring)
+	desk, err := newSteerDesk("node-channels", ring, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	boxReads, err := newBoxReads(ring, "node-a", nil, func() *sandbox.Coordinator { return nil })
+	boxReads, err := newBoxReads(ring, "node-a", nil, func() *sandbox.Coordinator { return nil }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func claimedDomains(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checks, err := newMCPChecks(ring)
+	checks, err := newMCPChecks(ring, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

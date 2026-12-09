@@ -112,13 +112,14 @@ type endedTurn struct {
 // newSteerDesk builds node's desk over the fleet keyring every state-log
 // record is signed under. The keyring is required on every node, so this fails
 // only on a bootstrap [config.Bootstrap.Validate] would already have refused.
-func newSteerDesk(node string, ring recordseal.Keyring) (*steerDesk, error) {
+// Its guard tells held how many ids it holds.
+func newSteerDesk(node string, ring recordseal.Keyring, held signedask.Meter) (*steerDesk, error) {
 	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel, ring)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the steer channel's envelopes: %w", err)
 	}
 	return &steerDesk{open: map[string]steerTurn{}, closed: map[string]endedTurn{},
-		wire: wire, taken: signedask.NewGuard(), now: time.Now, node: node}, nil
+		wire: wire, taken: wire.Guard(held), now: time.Now, node: node}, nil
 }
 
 // SteerWire is this node's steer channel, for the operator surface that asks

@@ -75,6 +75,9 @@ type ViewServerOptions struct {
 	// Answers is the node's answer budget, which a reply carrying a frame
 	// or a watch's view holds its weight of.
 	Answers *queue.AnswerBudget
+	// Held is told how many ids the view guard holds ([signedask.Meter]);
+	// nil is told nothing.
+	Held signedask.Meter
 	// Now is the clock a request's deadline is judged on; nil is the wall
 	// clock.
 	Now func() time.Time
@@ -112,7 +115,7 @@ func buildViewServer(o ViewServerOptions) (*viewServer, error) {
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	return &viewServer{owner: o.Owner, wires: o.Wires, openings: o.Openings, answers: o.Answers,
-		taken: signedask.NewGuard(), now: now}, nil
+		taken: o.Wires.views.Guard(o.Held), now: now}, nil
 }
 
 // viewServer is one node's view server.

@@ -252,7 +252,10 @@ type FleetOptions struct {
 	// Answers is the node's answer budget a replay holds its weight of
 	// ([replayWeight]).
 	Answers *queue.AnswerBudget
-	Now     func() time.Time
+	// Held is told how many ids the replay and stop guards hold
+	// ([signedask.Meter]); nil is told nothing.
+	Held signedask.Meter
+	Now  func() time.Time
 }
 
 // Fleet is one node's half of the assistant's fleet stream: it tells the fleet
@@ -267,6 +270,7 @@ type Fleet struct {
 	replays   *signedask.Channel[ReplayRequest, ReplayReply]
 	stops     *signedask.Channel[StopRequest, StopReply]
 	taken     signedask.Ledger
+	held      signedask.Meter
 	askBudget time.Duration
 	answers   *queue.AnswerBudget
 	now       func() time.Time
@@ -317,8 +321,8 @@ func NewFleet(o FleetOptions) (*Fleet, error) {
 	}
 	return &Fleet{node: o.Node, broker: o.Broker, roster: o.Roster, cipher: o.Cipher,
 		frames: o.Frames, replays: o.Replays, stops: o.Stops, taken: o.Taken, askBudget: budget,
-		answers: o.Answers, now: now, log: logging.Get("assistant.live"),
-		out: make(chan wire.Frame, PublishBacklog), replayTaken: signedask.NewGuard()}, nil
+		answers: o.Answers, held: o.Held, now: now, log: logging.Get("assistant.live"),
+		out: make(chan wire.Frame, PublishBacklog), replayTaken: o.Replays.Guard(o.Held)}, nil
 }
 
 // Start makes this node an answerer of its peers' replays and Stops for the
@@ -335,7 +339,7 @@ func (f *Fleet) Start(ctx context.Context, server Server) error {
 	}
 	// NOT SERVED where the file cannot say which stops this node took
 	// before it restarted: the error ends the node's start.
-	stopTaken, err := f.stops.KeptGuard(ctx, f.taken, f.now())
+	stopTaken, err := f.stops.KeptGuard(ctx, f.taken, f.now(), f.held)
 	if err != nil {
 		return fmt.Errorf("live: %w", err)
 	}

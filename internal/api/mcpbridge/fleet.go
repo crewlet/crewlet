@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/signedask"
 )
 
 // RelayName scopes the bridge's relay on the broker: its subjects are
@@ -51,6 +52,10 @@ type FleetOptions struct {
 	// hold their weight of (internal/httprelay).
 	Answers *queue.AnswerBudget
 
+	// Held is told how many ids the relay's guards hold
+	// ([signedask.Meter]); nil is told nothing.
+	Held signedask.Meter
+
 	// HolderWait bounds how long a box's call waits for a node that can
 	// answer it: through a takeover, the old holder's lease running out
 	// and the new one recovering the seat. Required.
@@ -86,6 +91,7 @@ func (b *Bridge) Join(ctx context.Context, opts FleetOptions) (queue.Unsubscribe
 	relay, err := httprelay.New(httprelay.Options{
 		Fabric: opts.Fabric, Name: RelayName, Node: opts.Node, Owner: opts.Owner,
 		Keyring: opts.Keyring, Admit: b.admitRelayed, Handler: b.relayed(), Answers: opts.Answers,
+		Held: opts.Held,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("mcpbridge: %w", err)
