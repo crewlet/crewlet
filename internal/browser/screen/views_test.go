@@ -515,14 +515,16 @@ func fullFrame(boot string) (string, []byte) {
 
 // A VIEW ANSWER HOLDS ITS WEIGHT OF THE NODE'S BUDGET until its reply is
 // written: a reply carrying a frame the frame's weight, a watch's carrying a
-// view alone the view's, a read's none; each weight at least four times the
-// sealed bytes of the largest reply of its shape, every field at its widest
-// (fullState, fullFrame, and the case's own). A watch whose weight the budget
-// does not free within its share of the asker's wait is answered busy, its
-// lease renewed.
+// view alone the view's, each at least four times the sealed bytes of the
+// largest reply of its shape, every field at its widest (fullState, fullFrame,
+// and the case's own); a read's none, its largest reply, the browser crashed
+// out, sealing under the 32 KiB views.go bounds it by. A watch whose weight
+// the budget does not free within its share of the asker's wait is answered
+// busy, its lease renewed.
 //
 // Mutations, each red: acquire nothing, and no reply holds any of the budget;
-// weigh a view reply at 1.5 MiB, four times its largest reply no longer.
+// weigh a view reply at 1.5 MiB, four times its largest reply no longer; or
+// name 128 watchers in a view, and a read's largest reply seals past 32 KiB.
 func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -618,16 +620,11 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 			}
 			return rep, sealed, holding
 		}
-		read := ask(modeRead)
-		if rep, _, holding := held(read); rep.View == nil || holding != 0 {
-			t.Errorf("a read's reply held %d bytes of the budget, want none", holding)
-		}
-		// silent is viewAsker's watch naming its people and the most past
-		// them, asked once the relay has gone silent since it was last heard,
-		// every node's lease renewed halfway there and again as it is asked,
-		// so none lapses as the next renewal lands: a hub drops its frame
-		// with its last lease.
-		silent := func() viewRequest {
+		// untilSilent waits until the relay has gone silent since it was last
+		// heard, every node's lease renewed halfway there and again at its
+		// end, so none lapses as the next renewal lands: a hub drops its
+		// frame with its last lease.
+		untilSilent := func() {
 			for range 2 {
 				time.Sleep(RelaySilent / 2)
 				for n, node := range nodes {
@@ -636,6 +633,11 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 					}
 				}
 			}
+		}
+		// silent is viewAsker's watch naming its people and the most past
+		// them, asked once the relay has gone silent (untilSilent).
+		silent := func() viewRequest {
+			untilSilent()
 			req := ask(modeWatch)
 			req.Watchers, req.More = crowds[0], maxMore
 			return req
@@ -654,6 +656,23 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 		if frameRep.Frame == nil || frameRep.View == nil || frameHeld != frameReplyWeight {
 			t.Errorf("a watch's reply with a frame and a view held %d bytes, want %d", frameHeld, frameReplyWeight)
 		}
+		// A read's view carries no page (TestAReplyCarriesOnlyWhatItsAskerLacks
+		// holds that), so it is at its widest with the browser crashed out,
+		// the widest run state, asked once the relay that posted that state
+		// has gone silent again.
+		if err := h.State(t.Context(), readOf([]byte(`{"v":1,"boot":"`+boot+`","rev":2,"running":"`+
+			string(browser.RunStateCrashedOut)+`"}`))); err != nil {
+			t.Fatal(err)
+		}
+		untilSilent()
+		readRep, readBytes, readHeld := held(ask(modeRead))
+		if readHeld != 0 {
+			t.Errorf("a read's reply held %d bytes of the budget, want none", readHeld)
+		}
+		if v := readRep.View; v != nil && v.Running != browser.RunStateCrashedOut {
+			t.Errorf("a read's view shows the browser %s, want %s, the widest run state", v.Running,
+				browser.RunStateCrashedOut)
+		}
 		for _, c := range []struct {
 			shape  string
 			rep    viewReply
@@ -662,6 +681,7 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 		}{
 			{"a view alone", viewRep, viewReplyWeight, viewBytes},
 			{"a frame and a view", frameRep, frameReplyWeight, frameBytes},
+			{"a read's view", readRep, 0, readBytes},
 		} {
 			v := c.rep.View
 			if v == nil {
@@ -676,7 +696,14 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 			if c.rep.N < 1e18 {
 				t.Errorf("the reply carrying %s counts %d publications, short of nineteen digits", c.shape, c.rep.N)
 			}
-			if c.weight < 4*int64(c.bytes) {
+			// A reply that holds none of the budget seals under the 32 KiB
+			// views.go bounds it by, and every other weighs at least four
+			// times its sealed bytes.
+			switch {
+			case c.weight == 0 && c.bytes >= 32<<10:
+				t.Errorf("a reply carrying %s holds none of the budget and seals to %d bytes, past 32 KiB", c.shape,
+					c.bytes)
+			case c.weight > 0 && c.weight < 4*int64(c.bytes):
 				t.Errorf("a reply carrying %s weighs %d bytes, under four times its %d sealed", c.shape, c.weight,
 					c.bytes)
 			}
