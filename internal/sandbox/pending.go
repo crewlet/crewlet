@@ -4019,10 +4019,11 @@ const (
 	// it is an ordinary refusal, so a credential that keeps failing fails the turn
 	// rather than relaunching for ever.
 	FollowUpSignInReplaced FollowUpReason = "sign_in_replaced"
-	// FollowUpRequestRefused is a job relaunched in a fresh session because the
-	// provider refused the request the job before it made in a session it continued.
-	// ONCE: refused again, it is collected and its round ends the turn.
-	FollowUpRequestRefused FollowUpReason = "request_refused"
+	// FollowUpSessionRefused is a job relaunched in a fresh session because the
+	// session the job before it continued was refused: its provider refused the
+	// request it makes, or its harness refused to resume it. ONCE, whatever the
+	// cause: refused again, it is collected.
+	FollowUpSessionRefused FollowUpReason = "session_refused"
 	// FollowUpLimitedBeforeWork is a job relaunched on the next executor member
 	// because the job before it met its model's usage limit before any work.
 	// ONCE: limited again, it is collected.
@@ -4031,7 +4032,7 @@ const (
 
 // Valid reports whether the reason is one this build names.
 func (r FollowUpReason) Valid() bool {
-	return r == FollowUpSignInReplaced || r == FollowUpRequestRefused || r == FollowUpLimitedBeforeWork
+	return r == FollowUpSignInReplaced || r == FollowUpSessionRefused || r == FollowUpLimitedBeforeWork
 }
 
 // AuxTokens is what calls to a seat's AUXILIARY model cost, split as every engine

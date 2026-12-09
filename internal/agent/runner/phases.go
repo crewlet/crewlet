@@ -466,9 +466,10 @@ type Resume struct {
 	// sign-in ([Rotated]), unless its calls already hold the submission.
 	Rotated *Rotated
 
-	// Refused is set when the job ended on a request its provider refused in a
-	// session it continued: the turn carries the round on once in a fresh session
-	// ([Refused]), unless its calls already hold the submission.
+	// Refused is set when the job's continued session was refused, its request
+	// by its provider or its resume by its harness: the turn carries the round on
+	// once in a fresh session ([Refused]), unless its calls already hold the
+	// submission.
 	Refused *Refused
 
 	// Limited is set when the job met its model's usage limit before any work:
