@@ -1145,6 +1145,62 @@ test("the recent conversations the engine refused naming a wait are read again o
   expect(screen.getByText("Hiring plan")).toBeDefined();
 });
 
+// THE RECENT CONVERSATIONS THE ENGINE REFUSED are said in the menu's head, in
+// its words, until a read answers: an empty menu told the refusal as a reader
+// with no conversations. Mutation: draw a refused read as an empty list.
+test("recent conversations the engine refused are said in the menu's head, never drawn as none", async () => {
+  let lists = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (new URL(url).pathname !== "/assistant/conversations") {
+        return json({ error: "not_found" }, 404);
+      }
+      lists++;
+      if (lists > 1) {
+        const at = new Date().toISOString();
+        return json({
+          conversations: [
+            {
+              id: "c1",
+              title: "Hiring plan",
+              created_at: at,
+              updated_at: at,
+              last_activity_at: at,
+            },
+          ],
+        });
+      }
+      return new Response(
+        JSON.stringify({ error: "internal", message: "Something went wrong on the engine." }),
+        { status: 500, headers: { "Content-Type": "application/json", ...ENGINE_HEADERS } },
+      );
+    }),
+  );
+  mount();
+  const history = screen.getByRole("button", { name: "Conversations" });
+  await act(async () => {
+    fireEvent.click(history);
+  });
+  await screen.findByText(
+    "Your recent conversations could not be read. Something went wrong on the engine.",
+  );
+  expect(screen.queryByText("Your recent conversations")).toBeNull();
+
+  // OPENED AGAIN, the read that answers takes the refusal's place.
+  await act(async () => {
+    fireEvent.click(history);
+  });
+  await waitFor(() => expect(screen.queryByText(/could not be read/)).toBeNull());
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
+  });
+  await screen.findByText("Hiring plan");
+  expect(lists).toBe(2);
+  expect(screen.getByText("Your recent conversations")).toBeDefined();
+  expect(screen.queryByText(/could not be read/)).toBeNull();
+});
+
 // AN ANSWER THAT ENDS BETWEEN TWO TICKS HAS JUST HAPPENED. The drawer kept a
 // clock of its own that slowed to once a minute when the turn ended, without
 // reading the time again, so the turn's foot said "in 1s" beside Copy for up

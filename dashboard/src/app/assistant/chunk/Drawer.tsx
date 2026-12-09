@@ -36,6 +36,7 @@ import {
   TrashGlyph,
 } from "@crewlethq/icons/glyphs";
 import { relTime } from "~/lib/format.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import { useNow } from "~/lib/clock.ts";
 import { matchesRow } from "../../keymap.ts";
@@ -128,6 +129,9 @@ export function Drawer(props: DrawerProps) {
 function Panel({ unavailable, onClose, initialFocus, shape }: DrawerProps) {
   const { askDelete, askRename, resetPage, view, deletable, composer } = useAskGestures();
   const [recents, setRecents] = useState<Recent[] | null>(null);
+  // WHY THEY COULD NOT BE READ, in the engine's words, in the menu's head: an
+  // empty menu would tell a refusal as a reader with no conversations.
+  const [recentsRefused, setRecentsRefused] = useState<string | null>(null);
   // THE MENU'S READ, ended as the menu closes or the panel goes, and with it
   // a wait the engine named for it ([recentConversations]).
   const recentsRead = useRef<AbortController | null>(null);
@@ -248,7 +252,11 @@ function Panel({ unavailable, onClose, initialFocus, shape }: DrawerProps) {
             <Menu
               label="Conversations"
               align="end"
-              header="Your recent conversations"
+              header={
+                recentsRefused === null
+                  ? "Your recent conversations"
+                  : `Your recent conversations could not be read. ${recentsRefused}`
+              }
               items={menu}
               onOpenChange={(open) => {
                 recentsRead.current?.abort();
@@ -256,11 +264,15 @@ function Panel({ unavailable, onClose, initialFocus, shape }: DrawerProps) {
                 if (!open) return;
                 const read = new AbortController();
                 recentsRead.current = read;
-                void recentConversations(read.signal)
-                  .then(setRecents)
-                  .catch((err: unknown) => {
-                    if (!isAbort(err)) setRecents([]);
-                  });
+                setRecentsRefused(null);
+                void recentConversations(read.signal).then(
+                  (rows) => setRecents(rows),
+                  (err: unknown) => {
+                    if (isAbort(err)) return;
+                    setRecents(null);
+                    setRecentsRefused(refusalText(err));
+                  },
+                );
               }}
               renderTrigger={(trigger) => (
                 <IconButton
