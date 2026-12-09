@@ -664,12 +664,13 @@ func (t *liveText) take() (string, int64) {
 // its last keep bytes at least and twice that at most: base is the offset of
 // its first byte in all the stream wrote, shownTo where what was shown ends.
 //
-// IT LETS GO OF ALL BUT ITS LAST keep BYTES AT TWICE keep, whatever the stream
-// has not made final: a stream that trails ([redact.Stream.Trailing]) may make
-// nothing final for the rest of a long line, and its redaction of a text dense
-// in passwords is several times the text. A show carries only its last keep
-// bytes ([endRing]), so what is let go is shown only where the final point
-// lands in it, and then as bytes skipped, as the ring's own are.
+// IT LETS GO OF ALL BUT ITS LAST keep BYTES AT TWICE keep, however much the
+// stream writes before a flush says what is final: one flush may write a long
+// line's whole redaction, several times the line where passwords are dense
+// (117 MiB of a 31.5 MiB line), and a buffer grown to it kept that size
+// between reads. A show carries only its last keep bytes ([endRing]), so what
+// is let go is shown only where the final point lands in it, and then as bytes
+// skipped, as the ring's own are; at twice keep, a byte is moved once at most.
 type writtenText struct {
 	b             []byte
 	base, shownTo int64

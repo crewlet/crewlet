@@ -2,10 +2,8 @@ package executor
 
 import (
 	"runtime"
-	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -21,33 +19,13 @@ import (
 //
 //	go test -run '^$' -bench '^BenchmarkACheckpointAtItsBounds$' -benchtime 2x ./internal/sandbox/executor/
 func BenchmarkACheckpointAtItsBounds(b *testing.B) {
-	texts := []struct {
-		name string
-		text func() string
-	}{
-		{"a report", func() string { return benchCollectText(benchCollectTextBytes, "\n") }},
-		{"passwords end to end", func() string {
-			return strings.Repeat("pwd=x\n", benchCollectTextBytes/len(`pwd=x\n`))
-		}},
-		{"keys end to end", func() string { return benchDenseKeys(benchCollectTextBytes) }},
-	}
+	texts := benchBoundTexts()
 	for _, c := range texts {
 		b.Run("a last message of "+c.name, func(b *testing.B) { benchMessageHeld(b, c.text()) })
 	}
 	for _, c := range texts {
 		b.Run("an error stream of "+c.name, func(b *testing.B) { benchErrorStreamHeld(b, c.text()) })
 	}
-}
-
-// benchDenseKeys is n bytes of a key the redaction knows, a space apart.
-func benchDenseKeys(n int) string {
-	var key string
-	for _, s := range redacttest.Shapes() {
-		if s.Name == "anthropic-key" {
-			key = s.Sample
-		}
-	}
-	return strings.Repeat(key+" ", n/(len(key)+1))
 }
 
 // benchMessageHeld reports what a reading advanced through a run whose last
