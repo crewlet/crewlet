@@ -230,9 +230,12 @@ export interface Opening {
   id: string;
   /** `reading` while on its way, `missing` on a 404, `failed` on any other failure. */
   state: "reading" | "missing" | "failed";
-  /** Why it could not be read, in the engine's words where it gave them. */
+  /** Why it could not be read, in the engine's words where it gave them ([NOT_SENT] where not). */
   sentence: string | null;
 }
+
+/** What a failed read of a conversation is said as where the engine gave no words for it. */
+export const NOT_SENT = "The engine did not send it.";
 
 /** One administrator's compliance read of the conversation (D06). */
 export type AuditRead = AssistantTranscript["audit_reads"][number];
@@ -253,6 +256,11 @@ export interface ConversationView {
   opening: Opening | null;
   /** The conversation was deleted while open here (in another tab, or found gone on a send). */
   deleted: boolean;
+  /**
+   * Why this conversation, read again, could not be, with no read of it due:
+   * what is drawn may be behind until a read answers.
+   */
+  behind: string | null;
 }
 
 /** A conversation nobody has started: the drawer's home. */
@@ -266,6 +274,7 @@ export const EMPTY: ConversationView = {
   fault: null,
   opening: null,
   deleted: false,
+  behind: null,
 };
 
 /** Every way a conversation moves. */
@@ -304,6 +313,8 @@ export type TurnEvent =
   | { type: "transcript"; transcript: AssistantTranscript }
   | { type: "opening"; id: string }
   | { type: "open_failed"; id: string; missing: boolean; sentence: string | null }
+  /** A read of conversation `id` again failed: `sentence` says why, or is null while one is due. */
+  | { type: "reread_failed"; id: string; sentence: string | null }
   | { type: "renamed"; id: string; title: string }
   | { type: "deleted"; id: string }
   | { type: "reset" };
@@ -855,6 +866,7 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
         fault: null,
         opening: null,
         deleted: false,
+        behind: null,
       };
     case "opening":
       // NOTHING OF THE CONVERSATION LEFT is drawn under the one asked for.
@@ -870,13 +882,15 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
             },
           }
         : view;
+    case "reread_failed":
+      return view.id === event.id ? { ...view, behind: event.sentence } : view;
     case "renamed":
       return view.id === event.id ? { ...view, title: event.title } : view;
     case "deleted":
       if (view.opening?.id === event.id) {
         return { ...view, opening: { id: event.id, state: "missing", sentence: null } };
       }
-      return view.id === event.id ? { ...view, deleted: true } : view;
+      return view.id === event.id ? { ...view, deleted: true, behind: null } : view;
   }
 }
 

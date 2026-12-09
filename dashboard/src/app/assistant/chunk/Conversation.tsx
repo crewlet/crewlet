@@ -167,6 +167,7 @@ import { QueuedBubble, QUEUED_WORDS } from "./Queued.tsx";
 import { Thread } from "./Thread.tsx";
 import { bouncedOf, locksTheBox, waitLeft } from "./bounce.ts";
 import {
+  NOT_SENT,
   openTurn,
   stoppable,
   type ConversationView,
@@ -837,7 +838,7 @@ function AskOpening({ opening, onNew }: { opening: Opening; onNew: () => void })
           <EmptyState
             icon={<CircleAlertGlyph size="lg" />}
             title="This conversation could not be read"
-            description={`${opening.sentence ?? "The engine did not send it."} Nothing in it was changed.`}
+            description={`${opening.sentence ?? NOT_SENT} Nothing in it was changed.`}
             action={
               <Inline gap={2} wrap>
                 <Button

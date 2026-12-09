@@ -669,6 +669,11 @@ export function Thread({
           Open the conversation again from Conversations to see where it stands.
         </Callout>
       ) : null}
+      {view.behind !== null ? (
+        <Callout variant="warning" role="status" title="This conversation may be out of date">
+          {view.behind} Open it again from Conversations to see where it stands.
+        </Callout>
+      ) : null}
     </>
   );
 }

@@ -71,7 +71,7 @@ import {
 } from "~/protocol/assistantWire.ts";
 import { newActOpID } from "~/protocol/act.ts";
 import { askedIn, planCards, planFrame, proposalMoved } from "./planFill.ts";
-import { isAbort, pathSegment, RestError } from "~/protocol/rest.ts";
+import { engineWaitMs, isAbort, pathSegment, RestError } from "~/protocol/rest.ts";
 import { rereadViewer } from "~/lib/viewer.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { EVERY_QUESTION, session as floors, type SessionDomain } from "~/protocol/session.ts";
@@ -97,6 +97,7 @@ import { openInApp } from "./openInApp.ts";
 import { createDraftBox, type DraftBox } from "./AskComposer.tsx";
 import {
   EMPTY,
+  NOT_SENT,
   activityOf,
   isOpen,
   openTurn,
@@ -132,6 +133,47 @@ export const drawerDraft: DraftBox = createDraftBox();
 
 /** Bumped by every gesture that replaces the conversation, so a late answer for the last one is dropped. */
 let generation = 0;
+
+/**
+ * The conversation's read made again once the wait the engine named for the
+ * last one is out ([readAgainAt]), and who waits on it. ITS [generation]'S
+ * ALONE: whatever begins the next drops it ([supersede]), and so does the
+ * conversation's own stream ([follow]), which a read made under it would
+ * close. Neither the panel closing nor the tab hidden stops it, as neither
+ * stops that stream.
+ */
+let due: { timer: ReturnType<typeof setTimeout>; out: (ran: boolean) => void } | null = null;
+
+/** Begin the conversation's next [generation], dropping the read the last one had [due]. */
+function supersede(): number {
+  generation += 1;
+  dropDue();
+  return generation;
+}
+
+/** Drop the read [due], if one is: whoever waits on it hears it will not be made. */
+function dropDue(): void {
+  const was = due;
+  due = null;
+  if (was === null) return;
+  clearTimeout(was.timer);
+  was.out(false);
+}
+
+/**
+ * Wait out `ms`, a wait the engine named for a read of the conversation, as
+ * the read [due]: true once it is out, false where something dropped it first.
+ */
+function readAgainAt(ms: number): Promise<boolean> {
+  dropDue();
+  return new Promise((out) => {
+    const timer = setTimeout(() => {
+      due = null;
+      out(true);
+    }, ms);
+    due = { timer, out };
+  });
+}
 const listeners = new Set<() => void>();
 
 /** The busy flag last kept in the tab, so it is written only as it changes. */
@@ -209,14 +251,14 @@ function heard(data: unknown): void {
   if (told.kind === "deleted") {
     queues.delete(told.conversation);
     if (view.id !== told.conversation && view.opening?.id !== told.conversation) return;
-    generation += 1;
+    supersede();
     closeStreams();
     endScopesBesides({ conversation: null });
     dispatch({ type: "deleted", id: told.conversation });
     return;
   }
   if (view.id !== told.conversation || !behind(told.turn)) return;
-  void reread(told.conversation);
+  void reread(told.conversation, told.turn);
 }
 
 /**
@@ -231,10 +273,13 @@ function behind(turn: string | undefined): boolean {
   return isOpen(held.phase) && view.stream === "closed";
 }
 
-/** Read the open conversation again from the engine, as another tab moved it. */
-async function reread(id: string): Promise<void> {
-  generation += 1;
-  const mine = generation;
+/**
+ * Read conversation `id` again from the engine, as another tab moved it
+ * (`turn`, where it named one), or as the engine named a wait for the last
+ * read of it ([rereadFailed]).
+ */
+async function reread(id: string, turn?: string): Promise<void> {
+  const mine = supersede();
   closeStreams();
   try {
     const transcript = await call("GET /assistant/conversations/{id}", null, { id });
@@ -247,10 +292,38 @@ async function reread(id: string): Promise<void> {
       dispatch({ type: "deleted", id });
       return;
     }
-    // A READ THAT FAILED still ends the wait a refused message held for it.
+    rereadFailed(id, turn, err);
+  }
+}
+
+/**
+ * A read of shown conversation `id` that `err` failed (`turn`: the move it
+ * was read for). WHERE THE ENGINE NAMED A WAIT it is read again once that is
+ * out, quietly, as the loader's hinted retry is (`lib/useRest.ts`): the
+ * conversation kept as drawn and nothing said, unless by then this tab's own
+ * question is on its way, whose stream [behind] leaves it to. Any other
+ * failure is said under the conversation in the engine's words
+ * ([openFailure]) until a read answers, and ends the wait a refused message
+ * held for the read ([readLanded]), as the read made again does once it lands.
+ */
+function rereadFailed(id: string, turn: string | undefined, err: unknown): void {
+  const wait = engineWaitMs(err);
+  if (wait === null) readLanded(id);
+  dispatch({
+    type: "reread_failed",
+    id,
+    sentence: wait === null ? (openFailure(err).sentence ?? NOT_SENT) : null,
+  });
+  if (wait === null) return;
+  void readAgainAt(wait).then((out) => {
+    if (!out) return;
+    if (!view.deleted && behind(turn)) {
+      void reread(id, turn);
+      return;
+    }
     readLanded(id);
     settle();
-  }
+  });
 }
 
 /** How many moves other tabs told of, and renames here: a value a list of conversations reads again on. */
@@ -540,8 +613,12 @@ function heldReport(conversation: string): { held_files?: AssistantHeldFile[] } 
   return files.length > 0 ? { held_files: files } : {};
 }
 
-/** Read `turn` at `streamUrl`, resuming after `lastEventId` where one is held. */
+/**
+ * Read `turn` at `streamUrl`, resuming after `lastEventId` where one is held:
+ * the conversation's own stream, in place of a read of it [due].
+ */
 function follow(turn: string, streamUrl: string, lastEventId: string | undefined): void {
+  dropDue();
   stream?.close();
   stream = read(turn, streamUrl, lastEventId, true);
 }
@@ -1304,7 +1381,7 @@ export async function stopTurn(turnId: string, cause: StopCause = "you"): Promis
 /** Leave the conversation for the home; it stays in Conversations. */
 export function newConversation(): void {
   parkPending();
-  generation += 1;
+  supersede();
   closeStreams();
   endScopesBesides({ conversation: null });
   dispatch({ type: "reset" });
@@ -1318,8 +1395,7 @@ export function newConversation(): void {
 export async function openConversation(id: string): Promise<void> {
   parkPending();
   endScopesBesides({ conversation: id });
-  generation += 1;
-  const mine = generation;
+  const mine = supersede();
   closeStreams();
   dispatch({ type: "opening", id });
   let transcript: AssistantTranscript;
@@ -1649,7 +1725,7 @@ export function recordRestore(turnKey: string, inBox: boolean): void {
 }
 
 export function resetSessionForTest(): void {
-  generation += 1;
+  supersede();
   channel?.close();
   channel = null;
   movedElsewhere = 0;

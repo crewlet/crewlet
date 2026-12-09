@@ -1,0 +1,337 @@
+/**
+ * The open conversation read again as another tab moved it: a read the engine
+ * refused naming a wait is made again once the wait is out, quietly, and no
+ * sooner; a newer read, the conversation's own stream or leaving the
+ * conversation drops it, and this tab's own question on its way is left to
+ * its stream; and a refusal naming none is said in the engine's words, the
+ * conversation kept as drawn, until a read answers.
+ */
+
+import { cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterMicrotasks, eventually } from "~/test/settle.ts";
+
+const { call, openTurnStream, reads, posts } = vi.hoisted(() => {
+  /** A read of the conversation the session asked, held until a case answers it. */
+  interface Held {
+    answer: (transcript: unknown) => void;
+    refuse: (err: unknown) => void;
+  }
+  const reads: { held: Held[]; asked: (() => void)[] } = { held: [], asked: [] };
+  /** What each question the session sends is answered, in turn: a turn id (or one to come), or an error thrown. */
+  const posts: { answers: (string | Error | Promise<string>)[] } = { answers: [] };
+  return {
+    reads,
+    posts,
+    call: vi.fn(async (route: string, ..._rest: unknown[]) => {
+      if (route === "GET /assistant/conversations/{id}") {
+        return new Promise((answer, refuse) => {
+          reads.held.push({ answer, refuse });
+          for (const asked of reads.asked.splice(0)) asked();
+        });
+      }
+      if (route === "POST /assistant/conversations/{id}/turns") {
+        const next = await (posts.answers.shift() ?? "turn");
+        if (next instanceof Error) throw next;
+        return { turn_id: next, stream_url: `/assistant/stream?turn=${next}`, after_seq: 0 };
+      }
+      throw new Error(`no answer for ${route}`);
+    }),
+    openTurnStream: vi.fn(() => ({ close: () => {} })),
+  };
+});
+
+vi.mock("~/protocol/assistant.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/protocol/assistant.ts")>()),
+  call,
+  openTurnStream,
+}));
+
+const {
+  ask,
+  conversation,
+  newConversation,
+  openConversation,
+  resetSessionForTest,
+  send,
+  useConversation,
+} = await import("./session.ts");
+const { RestError } = await import("~/protocol/rest.ts");
+const { NOT_SENT } = await import("./turn.ts");
+
+const CONVERSATION = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+const FIRST = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+const MOVED = "1b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e";
+const LATER = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a";
+/** The turn the person's own question starts. */
+const QUESTION = "2c3d4e5f-6a7b-4c8d-8e9f-0a1b2c3d4e5f";
+const GET = "GET /assistant/conversations/{id}";
+
+/** The conversation as the engine answers it: one question per turn, none open. */
+function transcript(...turns: string[]) {
+  return {
+    conversation: { id: CONVERSATION, title: "Release" },
+    messages: turns.map((turn, i) => ({
+      id: `m${i}`,
+      turn_id: turn,
+      role: "user",
+      text: `Question ${i}`,
+      created_at: "2026-12-07T09:00:00Z",
+    })),
+    steps: [],
+    cards: [],
+    open_turn: null,
+    audit_reads: [],
+    turns: turns.map((turn) => ({ turn_id: turn, state: "completed" })),
+  };
+}
+
+/** The engine's `503` for a read it cannot answer now: naming a wait of `seconds`, or none. */
+function unavailable(seconds: number | null, detail = "") {
+  return new RestError(
+    503,
+    { error: "unavailable", message: "Crewlet can't answer this right now.", detail },
+    seconds,
+    true,
+  );
+}
+
+/** The `n`th read of the conversation the session asked, once it has. */
+async function read(n: number) {
+  while (reads.held.length < n) await new Promise<void>((asked) => reads.asked.push(asked));
+  return reads.held[n - 1]!;
+}
+
+/** How many times the session read the conversation. */
+const readCount = () => call.mock.calls.filter(([route]) => route === GET).length;
+
+/** Another tab of this browser telling that the conversation moved to `turn`. */
+function anotherTabMoved(turn: string = MOVED): void {
+  const tab = new BroadcastChannel("crewlet-assistant-conversations");
+  tab.postMessage({ kind: "moved", conversation: CONVERSATION, turn });
+  tab.close();
+}
+
+/** Another tab of this browser telling that the conversation was deleted. */
+function anotherTabDeleted(): void {
+  const tab = new BroadcastChannel("crewlet-assistant-conversations");
+  tab.postMessage({ kind: "deleted", conversation: CONVERSATION });
+  tab.close();
+}
+
+/** The conversation open, as the panel draws it (the store's listener opens the tabs' channel). */
+async function shown() {
+  const panel = renderHook(() => useConversation());
+  const n = reads.held.length + 1;
+  const opened = openConversation(CONVERSATION);
+  (await read(n)).answer(transcript(FIRST));
+  await opened;
+  return panel;
+}
+
+/** Answer read `n`, refused as `err`, and let the session weigh it. */
+async function refuse(n: number, err: unknown): Promise<void> {
+  (await read(n)).refuse(err);
+  await afterMicrotasks();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+});
+
+afterEach(() => {
+  cleanup();
+  resetSessionForTest();
+  vi.useRealTimers();
+  call.mockClear();
+  openTurnStream.mockClear();
+  reads.held.length = 0;
+  reads.asked.length = 0;
+  posts.answers.length = 0;
+  sessionStorage.clear();
+});
+
+// THE ENGINE NAMED A WAIT: the conversation is read again once it is out, and
+// no sooner, quietly, the conversation kept as drawn meanwhile; its answer
+// draws the move. Mutation: drop the refusal as before (nothing reads it
+// again until the next move), or read again at once, and this fails.
+test("a conversation read again that the engine refused naming a wait is read again once the wait is out", async () => {
+  await shown();
+  anotherTabMoved();
+  await refuse(2, unavailable(2));
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(readCount()).toBe(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(readCount()).toBe(3);
+  // QUIETLY: the conversation drawn as it was, and nothing said, until then.
+  expect(conversation().turns.map((t) => t.id)).toEqual([FIRST]);
+  expect(conversation().behind).toBeNull();
+  (await read(3)).answer(transcript(FIRST, MOVED));
+  await afterMicrotasks();
+  expect(conversation().turns.map((t) => t.id)).toEqual([FIRST, MOVED]);
+});
+
+// A READ DUE BELONGS TO ITS GENERATION: a newer read drops it, whether that
+// read answers (even before the move reached the node it read) or is refused
+// naming a wait of its own, which is then the only one. Mutation: keep the
+// read due across a newer read, and a read comes at the old wait.
+test("a newer read drops the read an earlier refusal had due, whether it answers or names a wait of its own", async () => {
+  await shown();
+  // ANSWERED, before the wait is out.
+  anotherTabMoved();
+  await refuse(2, unavailable(2));
+  anotherTabMoved();
+  (await read(3)).answer(transcript(FIRST));
+  await afterMicrotasks();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(readCount()).toBe(3);
+  // REFUSED, naming a longer wait: read once, at its own.
+  anotherTabMoved();
+  await refuse(4, unavailable(2));
+  anotherTabMoved();
+  await refuse(5, unavailable(5));
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(readCount()).toBe(5);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(readCount()).toBe(6);
+  (await read(6)).answer(transcript(FIRST, MOVED));
+  await afterMicrotasks();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(readCount()).toBe(6);
+});
+
+// THE CONVERSATION'S OWN STREAM is newer word of it than any read: the
+// person's question, accepted and followed, drops the read a refusal had due,
+// and a refusal after it has its own. Mutation: keep the read due under the
+// stream, and a read comes at the old wait.
+test("the conversation's own stream drops the read an earlier refusal had due", async () => {
+  await shown();
+  anotherTabMoved();
+  await refuse(2, unavailable(2));
+  posts.answers.push(QUESTION);
+  await send("And the release notes?", null);
+  expect(openTurnStream).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(readCount()).toBe(2);
+  anotherTabMoved(LATER);
+  await refuse(3, unavailable(3));
+  await vi.advanceTimersByTimeAsync(2_999);
+  expect(readCount()).toBe(3);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(readCount()).toBe(4);
+});
+
+// THIS TAB'S OWN QUESTION ON ITS WAY as the wait runs out has the read left to
+// its stream: a read then would drop the question's answer as a late one, and
+// the question would never be followed. A refusal after it has its own read.
+// Mutation: read again whatever this tab is sending, and this fails.
+test("a read due as this tab's own question is on its way is left to that question's stream", async () => {
+  await shown();
+  anotherTabMoved();
+  await refuse(2, unavailable(2));
+  let accept!: (turn: string) => void;
+  posts.answers.push(new Promise<string>((resolve) => (accept = resolve)));
+  const sent = send("And the release notes?", null);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(readCount()).toBe(2);
+  accept(QUESTION);
+  await sent;
+  expect(openTurnStream).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(readCount()).toBe(2);
+  anotherTabMoved(LATER);
+  await refuse(3, unavailable(3));
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(readCount()).toBe(4);
+});
+
+// NO WAIT REPAIRS IT: the engine's own words are said under the conversation,
+// which stays as drawn, and nothing asks again on a timer; the next read that
+// answers takes the words away, as its deletion does. One that gave no words
+// is still said. Mutation: say nothing (the conversation silently stays
+// behind), or read again on a timer, and this fails.
+test("a conversation read again that the engine refused naming no wait says its words until a read answers, and asks nothing on a timer", async () => {
+  await shown();
+  const full = "This node's state log is full. An administrator frees room before it takes more.";
+  anotherTabMoved();
+  await refuse(2, unavailable(null, full));
+  expect(conversation().behind).toBe(full);
+  expect(conversation().turns.map((t) => t.id)).toEqual([FIRST]);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(readCount()).toBe(2);
+  anotherTabMoved();
+  (await read(3)).answer(transcript(FIRST, MOVED));
+  await afterMicrotasks();
+  expect(conversation().behind).toBeNull();
+  expect(conversation().turns.map((t) => t.id)).toEqual([FIRST, MOVED]);
+  anotherTabMoved(LATER);
+  await refuse(4, new RestError(503, { error: "unavailable" }, null, true));
+  expect(conversation().behind).toBe(NOT_SENT);
+  anotherTabDeleted();
+  await eventually(() => expect(conversation().deleted).toBe(true));
+  expect(conversation().behind).toBeNull();
+});
+
+// THE READ DUE IS THE CONVERSATION'S, NOT THE PANEL'S: leaving the
+// conversation before the wait is out reads nothing, while the panel closed
+// (no listener of the store left), the tab hidden and the panel opened again
+// neither drop nor double it, as none stops the conversation's stream.
+// Mutations: keep the read due after the conversation is left, or tie it to
+// the panel's listener, and this fails.
+test("a read due goes with its conversation: leaving it drops the read, and the panel closed, the tab hidden or the panel opened again changes nothing", async () => {
+  await shown();
+  anotherTabMoved();
+  await refuse(2, unavailable(2));
+  newConversation();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(readCount()).toBe(2);
+
+  await shown();
+  anotherTabMoved();
+  await refuse(4, unavailable(2));
+  // EVERY PANEL CLOSED, the first one's listener with it.
+  cleanup();
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  try {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(readCount()).toBe(5);
+  } finally {
+    visibility.mockRestore();
+  }
+  await refuse(5, unavailable(2));
+  renderHook(() => useConversation());
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(readCount()).toBe(6);
+  (await read(6)).answer(transcript(FIRST, MOVED));
+  await afterMicrotasks();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(readCount()).toBe(6);
+});
+
+// A MESSAGE REFUSED FOR AN ANSWER IT CANNOT SEE waits for the conversation's
+// read, and the engine's wait is part of that read: it goes once the read made
+// again lands, never at the refusal. Mutation: end the message's wait at a
+// refusal naming one, and it is sent into the answer the read was for.
+test("a message refused for an answer still running waits through the read made again after the engine's wait", async () => {
+  await shown();
+  posts.answers.push(
+    new RestError(
+      409,
+      { error: "assistant_turn_running", message: "An answer is still running." },
+      null,
+      true,
+    ),
+  );
+  const posted = () =>
+    call.mock.calls.filter(([route]) => route === "POST /assistant/conversations/{id}/turns")
+      .length;
+  expect(ask({ text: "Ship it", page: null, attachments: [], browserPage: null })).toBe("sent");
+  await refuse(2, unavailable(2));
+  expect(posted()).toBe(1);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(posted()).toBe(1);
+  (await read(3)).answer(transcript(FIRST, MOVED));
+  await afterMicrotasks();
+  expect(posted()).toBe(2);
+});

@@ -1027,3 +1027,29 @@ test("a stopped turn says why it stopped and what picks it up", () => {
     screen.getByText(/^Stopped\. You switched to Walk me through it before it finished\./),
   ).toBeTruthy();
 });
+
+// A CONVERSATION THAT COULD NOT BE READ AGAIN says so under it, in the words
+// its read failed with, while what is drawn may be behind, and says nothing
+// once a read answers. Mutation: draw nothing for it, and this fails.
+test("a conversation that could not be read again says it may be out of date, in the words its read failed with", () => {
+  const full = "This node's state log is full. An administrator frees room before it takes more.";
+  const drawn = (behind: string | null) => (
+    <Router>
+      <Thread
+        view={{ ...EMPTY, id: "c1", turns: [turn], behind }}
+        now={Date.parse("2026-10-24T09:41:02Z")}
+        on={on}
+        opened={new Set()}
+        onRetry={() => {}}
+        onReconnect={() => {}}
+      />
+    </Router>
+  );
+  const { rerender } = render(drawn(full));
+  expect(screen.getByText("This conversation may be out of date")).toBeTruthy();
+  expect(
+    screen.getByText(`${full} Open it again from Conversations to see where it stands.`),
+  ).toBeTruthy();
+  rerender(drawn(null));
+  expect(screen.queryByText("This conversation may be out of date")).toBeNull();
+});
