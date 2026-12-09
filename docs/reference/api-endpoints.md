@@ -5586,6 +5586,10 @@ assistant and this route. A refusal is classed by **what it is about** and
   attempt), `notes_full` (the notes a running turn holds unread),
   `notes_spent` (the notes a turn takes, which must not invite one either)
   and `budget_exhausted` (a token window).
+- **An earlier attempt of the same operation still running** is
+  `still_running` (`409`, with a `Retry-After`) on this route and `unavailable`
+  for a tool. It is not a refusal, since the earlier attempt's answer decides
+  it: send the same request again after the wait.
 
 A refusal of one of [Gitlet's](../concepts/gitlet.md) writes also names
 Gitlet's own word for it in **`refusal`** (`head_moved`, `target_moving`,
@@ -6556,6 +6560,7 @@ A framed version (`html`, `design`) **pins** the stylesheet adopted when it is p
 | `409` | `artifact_purging` | A restore of an artifact whose purge has begun; the purge finishes on its own |
 | `409` | `carried_object_gone` / `upload_missing` | A carried file's bytes are gone, or a declared file has not arrived; `paths` names them |
 | `409` | `upload_consumed` / `upload_expired` | The upload is used, or an uploaded object is too old to name; upload again. With `reason: key_reused`, another publish under the same `Idempotency-Key` used it: send this one under a new key |
+| `409` | `still_running` | An earlier attempt of this publish, or another publish claiming its upload, has yet to answer, and may still publish: send this request again, unchanged, after the `Retry-After` (one renewal interval of the attempt's lease, a quarter of the seat lease TTL) |
 | `409` | `label_taken` / `source_taken` | Another version holds the label, or another of the owner's artifacts the source address; another label or address avoids it (the tools' class is `exists`) |
 | `409` | `exists` | A create of an artifact or asset already there, most often the same create resent after its operation was forgotten: read it instead |
 | `409` | `labels_full` | Every label the artifact keeps is in use: remove one from a version that no longer needs it (the tools' class is `conflict`) |
@@ -6576,7 +6581,7 @@ A framed version (`html`, `design`) **pins** the stylesheet adopted when it is p
 | `422` | `capability_unknown` / `contract_unknown` / `credential_refused` / `invalid` | A capability or runtime this build does not serve, a credential in what an agent published, or a value the domain refuses |
 | `429` | `uploads_outstanding` | The pending-upload budget is spent; `Retry-After` is when the earliest hold lapses |
 | `429` | `throttled` | Ready reports past one credential's rate; `Retry-After` is when the next is admitted |
-| `503` | `unavailable` | This node could not decide or reach the estate, or the log refused the write; `Retry-After` only where waiting clears it. In a rolling upgrade, also a keyed create, publish or adoption that met a node of the other build: send it again. The two builds name a keyed write differently, so one begun before the upgrade and retried after it is another operation, which can land a second time or be refused `409 upload_consumed`: read what landed before sending it again |
+| `503` | `unavailable` | This node could not decide or reach the estate or the coordination store, the log refused the write, a publish's claim on its upload lapsed unconfirmed before it wrote a version, or, in a rolling upgrade, the upload was begun on a build of another record format; `Retry-After` only where waiting clears it. In a rolling upgrade, also a keyed create, publish or adoption that met a node of the other build: send it again. The two builds name a keyed write differently, so one begun before the upgrade and retried after it is another operation, which can land a second time or be refused `409 upload_consumed`: read what landed before sending it again |
 | `507` | `store_full` | The object store has no room for a file's bytes, on a transfer or a publish storing a file of its own: the fleet's NATS bucket holds as many bytes as it [reserves](../concepts/object-store.md#its-byte-reservation), or an S3-compatible bucket's provider [refuses the write for room](../concepts/object-store.md#an-s3-bucket--s3). `path` names it; nothing of it was stored. A refused publish gives back what it staged and its reservation; a transfer's file may be sent again. **No** `Retry-After`: the same request is refused until an operator makes room, which the `detail` names |
 
 ## Ask Crewlet
