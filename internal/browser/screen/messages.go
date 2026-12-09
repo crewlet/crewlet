@@ -125,8 +125,10 @@ type liveMessage struct {
 func (m liveMessage) Expires() time.Time { return m.Until }
 
 // MaxNodeWatchers bounds the people one node's watch names: far past the
-// people one node serves watching one agent, so a renewal stays near 8 KB. A
-// viewer's node counts the people past it rather than naming them.
+// people one node serves watching one agent, so a renewal seals under 32 KiB,
+// 24 KiB of that their names of [MaxWatcherNameBytes], each byte escaped at
+// worst six-fold. A viewer's node counts the people past it rather than
+// naming them.
 const MaxNodeWatchers = 64
 
 // maxMore bounds the count of a node's people past [MaxNodeWatchers] a watch

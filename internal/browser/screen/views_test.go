@@ -513,6 +513,25 @@ func fullFrame(boot string) (string, []byte) {
 	return string(meta), body
 }
 
+// widestWires is the widest id a node runs under, and wires under the widest
+// key id a keyring takes, each a byte short of one refused: a node's
+// incarnation carries the one, and everything the wires seal the other.
+func widestWires(t *testing.T) (string, *Wires) {
+	t.Helper()
+	nodeID, key := strings.Repeat("n", 64), strings.Repeat("k", 64)
+	if !config.ValidNodeID(nodeID) || config.ValidNodeID(nodeID+"n") {
+		t.Fatalf("%q is not the widest node id", nodeID)
+	}
+	wires, err := NewWires(recordseal.OneKey(key, "the widest fleet key material"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewWires(recordseal.OneKey(key+"k", "the widest fleet key material")); err == nil {
+		t.Fatalf("%q is not the widest key id", key)
+	}
+	return nodeID, wires
+}
+
 // A VIEW ANSWER HOLDS ITS WEIGHT OF THE NODE'S BUDGET until its reply is
 // written: a reply carrying a frame the frame's weight, a watch's carrying a
 // view alone the view's, each at least four times the sealed bytes of the
@@ -531,22 +550,13 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 		// The bubble's clock starts on a whole second: a nanosecond short of
 		// the next, every instant the hub stamps is written at its widest.
 		time.Sleep(time.Second - time.Nanosecond)
-		holder, nodeID, key := strings.Repeat("h", iam.MaxLogin), strings.Repeat("n", 64), strings.Repeat("k", 64)
+		holder := strings.Repeat("h", iam.MaxLogin)
 		if !iam.ValidSeatHandle(holder) || iam.ValidSeatHandle(holder+"h") {
 			t.Fatalf("%q is not the widest seat handle", holder)
 		}
-		if !config.ValidNodeID(nodeID) || config.ValidNodeID(nodeID+"n") {
-			t.Fatalf("%q is not the widest node id", nodeID)
-		}
 		// The server answers as its node's widest incarnation, under the
 		// widest key id a keyring takes, each written into every reply.
-		wires, err := NewWires(recordseal.OneKey(key, "the weight case's fleet key material"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := NewWires(recordseal.OneKey(key+"k", "the weight case's fleet key material")); err == nil {
-			t.Fatalf("%q is not the widest key id", key)
-		}
+		nodeID, wires := widestWires(t)
 		owner := config.NewIncarnation(nodeID)
 		meter := &answerMeter{}
 		budget := queue.NewAnswerBudget(meter)
@@ -728,6 +738,44 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 			t.Error("a watch answered busy took no lease")
 		}
 	})
+}
+
+// A RENEWAL AT ITS WIDEST SEALS UNDER 32 KIB, the size MaxNodeWatchers keeps
+// it to: the most people a watch names, each under the longest name, of `<`,
+// which encoding/json writes as six bytes, and the most past them; every
+// number at the most the holder takes; the widest node id and its
+// incarnation, a run's id as the engine mints it (a uuid) and a hub's as
+// NewHub draws it, and a deadline to the nanosecond under a zone's offset,
+// sealed under the widest key id a keyring takes. The holder admits it.
+//
+// Mutations, each red: name 128 people in a renewal; take names of 128
+// bytes.
+func TestARenewalAtItsWidestSealsUnder32KiB(t *testing.T) {
+	t.Parallel()
+	nodeID, wires := widestWires(t)
+	req := viewRequestOf(modeWatch)
+	req.Deadline = time.Now().Truncate(time.Second).Add(2*time.Second - time.Nanosecond).
+		In(time.FixedZone("", 5*3600+45*60))
+	req.BudgetMS, req.Order, req.More = int64(math.MaxInt64/time.Millisecond), math.MaxInt64, maxMore
+	req.Holder, req.Node, req.TurnID = config.NewIncarnation(nodeID), nodeID, uuid.NewString()
+	req.After = after{Hub: newHub(t, job, NewLimits(nil)).ID(), FrameN: math.MaxInt64, ViewN: math.MaxInt64}
+	req.Watchers = make([]Watcher, MaxNodeWatchers)
+	for i := range req.Watchers {
+		req.Watchers[i] = Watcher{Person: uuid.New(), Name: strings.Repeat("<", MaxWatcherNameBytes)}
+	}
+	if why := req.check(); why != "" {
+		t.Fatalf("the widest renewal breaks a bound: %s", why)
+	}
+	sealed, err := wires.views.SealRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wires.views.Admit(sealed, signedask.NewGuard(), time.Now()); got.Disposition != signedask.Admitted {
+		t.Fatalf("the widest renewal was not admitted: %s, %s", got.Disposition, got.Why)
+	}
+	if len(sealed) >= 32<<10 {
+		t.Errorf("a renewal at its widest seals to %d bytes, past 32 KiB", len(sealed))
+	}
 }
 
 // A NODE'S WATCH OLDER THAN ITS NEWEST THE HUB APPLIED IS ANSWERED OVERTAKEN:
