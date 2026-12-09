@@ -1306,9 +1306,16 @@ export function Plan({
 
   /**
    * Claim `act` on `step`, begun at `began` in the send order ([leased]):
-   * true where this view took it and is still drawn.
+   * true where this view took it and is still drawn, or where the act began
+   * at the press itself (`atPress`: the app's question, asked before the
+   * claim), which goes on as the app answers whatever card draws the step.
    */
-  async function claimed(step: AssistantPlanStep, act: OneShot, began: number): Promise<boolean> {
+  async function claimed(
+    step: AssistantPlanStep,
+    act: OneShot,
+    began: number,
+    atPress = false,
+  ): Promise<boolean> {
     // THE CHECK BEFORE A RUN TAKES NO CLAIM (planLease.ts): the run it lets start does.
     if (!isLeased(act)) return alive.current;
     // A RUN THIS VIEW TOOK, at a press or by itself, is the plan's to say
@@ -1318,6 +1325,10 @@ export function Plan({
     const back = (held: boolean) => {
       if (isFirstRun(act)) tookRun(plan.plan_id, step.id, began, held ? send() : null);
     };
+    // A CARD NO LONGER DRAWN hands back what it took, unstarted, except an
+    // act already under way at the press: its claim holds the round, so the
+    // app's answer, a decline included, is the step's in any card drawn.
+    const goes = () => alive.current || atPress;
     try {
       await call(
         LEASE_ROUTE.claim,
@@ -1326,7 +1337,7 @@ export function Plan({
       );
     } catch (err) {
       back(true);
-      if (!alive.current) return false;
+      if (!goes()) return false;
       // TAKEN ELSEWHERE, OR A PLAN THAT MOVED, only where the engine's 409
       // says so ([RestError.unanswered]), and the read says which. Any other
       // answer is said as a move's refusal is ([refusalText]), never
@@ -1334,11 +1345,11 @@ export function Plan({
       if (!(err instanceof RestError && err.status === 409 && !err.unanswered)) {
         refuseAct(step, act, refusalText(err), began);
       }
-      void reload();
+      if (alive.current) void reload();
       return false;
     }
-    back(alive.current);
-    if (alive.current) return true;
+    back(goes());
+    if (goes()) return true;
     void release(step, act);
     return false;
   }
@@ -1468,21 +1479,27 @@ export function Plan({
     const began = send();
     noteOut(plan.plan_id, step.id, began, press);
     const held = waits(step) || sawMarkOn(plan.plan_id, step.id);
+    // A BROWSER STEP ASKS THE APP AT THE PRESS ITSELF ([inBrowser]), unless
+    // the step is held: the engine starts no held step, so the app is asked
+    // once the engine took the press.
+    const atPress = act.kind === "browser" && !held;
     // THE PRESS CLEARS THE STEP'S HOLD AND ITS CLAIM on the plan, held or
     // not, so this view may claim its act once more; a press on the step's
     // first run takes it, the step's act until the press's own claim is read
-    // ([takeRun]), and a card no longer drawn claims nothing.
+    // ([takeRun]). A card no longer drawn claims nothing, but for the app's
+    // question it already asked, which goes on as the app answers ([claimed]).
     const run = isFirstRun(act);
     const takes = run ? () => takeRun(plan.plan_id, step.id, began) : undefined;
     const taken = move("resume", step.id, takes).then(async (took) => {
-      if (took && !alive.current && run) tookRun(plan.plan_id, step.id, began, null);
-      if (!took || !alive.current) return false;
+      const goes = alive.current || atPress;
+      if (took && !goes && run) tookRun(plan.plan_id, step.id, began, null);
+      if (!took || !goes) return false;
       // ASKED FROM THE PRESS, so what its own act answers is its own ([arm]).
       arm(plan.plan_id, { own: [step.id] }, began);
       startedOver(plan.plan_id, step.id);
       return (
         claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act), began) &&
-        (await claimed(step, act, began))
+        (await claimed(step, act, began, atPress))
       );
     });
     // THE PRESS IS BACK with its claim, or once the check it starts is
@@ -1491,10 +1508,7 @@ export function Plan({
       if (!ok || isLeased(act)) noteBack(plan.plan_id, step.id, began);
       return ok;
     };
-    // A BROWSER STEP ASKS THE APP AT THE PRESS ITSELF ([inBrowser]), unless
-    // the step is held: the engine starts no held step, so the app is asked
-    // once the engine took the press.
-    if (act.kind === "browser" && !held) inBrowser(step, act, began, taken.then(back));
+    if (atPress) inBrowser(step, act, began, taken.then(back));
     else void taken.then((ok) => back(ok) && runAct(step, act, began));
   }
 
