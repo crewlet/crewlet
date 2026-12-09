@@ -8,11 +8,11 @@ package store
 // windows/amd64, and nothing else, and Windows is out by decision (ADR-0007).
 //
 // A build failure beats [prepareTursoLibrary]'s runtime error, met only after
-// an operator starts a company. The constraint names the SUPPORTED SET, not
-// windows: `GOOS=windows GOARCH=arm64 go build` exits 0 against an empty
-// embed.FS. It names android and ios besides: the go command builds linux's
-// files for android and darwin's for ios, so each would build with no engine
-// it can load. The declaration below deliberately does not compile.
+// an operator starts a company. The constraint names the SUPPORTED SET rather
+// than the platforms known to fail, since the driver's embed.FS is merely
+// empty for one it has no engine for (windows/arm64). It names android and
+// ios besides, since the go command builds linux's files for android and
+// darwin's for ios. The declaration below deliberately does not compile.
 type unsupportedPlatform struct{}
 
 var _ unsupportedPlatform = "crewlet builds for linux/amd64, linux/arm64, darwin/amd64 " +
