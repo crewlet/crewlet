@@ -646,7 +646,7 @@ func TestAGroupHearsItsConsumerLostWithNothingSaid(t *testing.T) {
 		t.Fatalf("the group's first read gave %+v (%v), want %s", d, err, first)
 	}
 	// ASKED BY THE FIRST READ, which the library pulls for only once it waits.
-	pull, err := pulls.NextMsg(10 * time.Second) //fixedwait:liveness
+	pull, err := pulls.NextMsg(10 * time.Second)
 	if err != nil {
 		t.Fatalf("the group asked the broker for no records: %v", err)
 	}
