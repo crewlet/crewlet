@@ -228,10 +228,11 @@ func publishAsATool(h *harness, node *artifactupload.Service, k artifactsdomain.
 // publish's own reservation and the claim it holds on an upload are named by
 // the key and what it asked, so a second request under the key, an inline
 // publish after the first landed, gets its own version rather than the
-// first's answer, and one naming the first's upload is refused it.
+// first's answer, and one naming the first's upload is refused it, told that
+// a key names one publish.
 //
 // Mutation: name a run's records by its key alone (operationOf without the
-// digest).
+// digest), or refuse the upload without naming the key (ErrKeyReused).
 func TestAnotherRequestUnderAKeyIsAnotherOperation(t *testing.T) {
 	t.Parallel()
 	t.Run("an inline publish", func(t *testing.T) {
@@ -261,16 +262,24 @@ func TestAnotherRequestUnderAKeyIsAnotherOperation(t *testing.T) {
 		id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
 		c := h.person("ada", h.opKey("publish"))
 		files := map[string]string{"notes.txt": "notes"}
+		up := h.upload(c, id, files)
 		req := artifactupload.PublishRequest{Artifact: id, Base: 1, Mode: manifest.ModePatch,
-			Upload: h.upload(c, id, files), Files: specs(files), Label: "first"}
+			Upload: up, Files: specs(files), Label: "first"}
 		if first, _, err := h.svc.Publish(t.Context(), c, req); err != nil || first.Number != 2 {
 			t.Fatalf("the first request answered version %d, %v", first.Number, err)
 		}
+		// ANOTHER PUBLISH OF THE SAME FILES, begun as a client begins one: an
+		// intent under the key over them is answered with the first's upload.
+		if again := h.upload(c, id, files); again != up {
+			t.Fatalf("an intent under the key over the same files named upload %s, want the first's %s", again, up)
+		}
 		other := req
 		other.Base, other.Label = 2, "second"
-		if got, _, err := h.svc.Publish(t.Context(), c, other); !errors.Is(err, artifactupload.ErrUploadConsumed) {
+		got, _, err := h.svc.Publish(t.Context(), c, other)
+		if !errors.Is(err, artifactupload.ErrKeyReused) || !errors.Is(err, artifactupload.ErrUploadConsumed) ||
+			!strings.Contains(err.Error(), "under a new key") {
 			t.Errorf("another request naming the first's upload answered version %d, %v; want the upload "+
-				"refused as claimed", got.Number, err)
+				"refused as claimed under this key, naming a new key", got.Number, err)
 		}
 	})
 }

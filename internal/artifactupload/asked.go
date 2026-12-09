@@ -115,6 +115,12 @@ func operationOf(c artifactsdomain.Call, digest string) string {
 	return c.OpKey + "\n" + digest
 }
 
+// keyOf is the operation key an operation ([operationOf]) was run under.
+func keyOf(op string) string {
+	key, _, _ := strings.Cut(op, "\n")
+	return key
+}
+
 // askedFileForm is a [FileSpec] as asked.
 type askedFileForm struct {
 	Path   string           `json:"path"`

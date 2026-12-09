@@ -104,14 +104,20 @@
 // head the first attempt moved is still refused as moved before it composes.
 //
 // The run's own records are named the same way ([operationOf]): its stage,
-// and the claim it holds on an upload (record.FinalizeKey), by the key and the
-// digest. A retry of the request takes up its own reservation and claim;
-// another request under the key is another operation down to its records,
-// never answered with the first's outcome, and refused an upload the first
-// claimed. A keyed intent is answered from the record it wrote before
-// anything is planned, so a retry's files are the ones the first planned to
-// upload, never carried because the first's publish landed them: the request
-// its caller builds from the intent is the one it sent first.
+// the claim it holds on an upload (record.FinalizeKey) and its charge against
+// the turn, by the key and the digest. A retry of the request takes up its
+// own reservation and claim, charged nothing again; another request under the
+// key is another operation down to its records, charged as one, never
+// answered with the first's outcome. A keyed intent is answered from the
+// record it wrote before anything is planned, past its transfer window too
+// once a publish claimed it, so a retry's files are the ones the first
+// planned to upload, never carried because the first's publish landed them:
+// the request its caller builds from the intent is the one it sent first.
+//
+// A KEY NAMES ONE PUBLISH. An intent under it over the same files is answered
+// with the first's upload, so another publish naming that upload is refused
+// it ([ErrKeyReused], 409 upload_consumed with reason key_reused), told to go
+// under a new key.
 //
 // The digest is sent only under a key, so an unkeyed write carries no
 // argument a data node of the older build of a rolling upgrade refuses. A
@@ -120,7 +126,12 @@
 // upgrade reaches them. One an ingress of the older build sends, without the
 // digest, a data node of this build refuses as the state log's
 // unavailability (artifactsdomain.ErrUnasked), 503 at that ingress, and it
-// succeeds sent again once every node taking requests runs this build.
+// succeeds sent again once every node taking requests runs this build. The
+// two builds name one keyed write differently, so a write begun on one and
+// retried on the other is another operation: it can land a second artifact,
+// version or adoption, and one naming an upload the first attempt claimed is
+// refused upload_consumed while the upload's record lives. Its caller reads
+// what landed before sending it again.
 //
 // A full object store is a refusal like any other ([StoreFull], reason
 // store_full, 507 on the surfaces that map it), never a failure held for a

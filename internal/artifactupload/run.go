@@ -219,6 +219,8 @@ func (s *Service) claim(ctx context.Context, op, principal, upload string,
 			return nil
 		case r.State == stateFinalizing && op != "" && r.FinalizeKey == op:
 			return s.takeClaim(r)
+		case r.State != stateOpen && op != "" && keyOf(r.FinalizeKey) == keyOf(op):
+			return fmt.Errorf("%w: upload %s", ErrKeyReused, upload)
 		case r.State != stateOpen:
 			return fmt.Errorf("%w: upload %s is claimed by another publish", ErrUploadConsumed, upload)
 		case !r.Expires.After(s.now()):
