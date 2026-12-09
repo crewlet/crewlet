@@ -140,7 +140,7 @@ func (b *boundCase) push(t *testing.T, during func()) (gitlettest.Pushed, statel
 	defer release()
 	b.Fleet.Faults().Arm(gitletfault.HostAfterScratch, gitletfault.Action{Once: true, Block: held, Reached: reached})
 	done := make(chan gitlettest.Pushed, 1)
-	go func() { done <- b.p.Push(b.Ctx, b.work, b.URL(0), "main") }()
+	go func() { done <- b.p.PushOnce(b.Ctx, b.work, b.URL(0), "main") }()
 	reachedFirst(t, reached, done)
 	b.mu.Lock()
 	var pin statelog.Position

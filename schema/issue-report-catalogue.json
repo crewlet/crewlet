@@ -40,7 +40,6 @@
       "none",
       "direct",
       "container",
-      "remote",
       "kubernetes",
       "unknown"
     ],

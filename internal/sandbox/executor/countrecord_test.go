@@ -289,7 +289,7 @@ func TestALiveRecordCountIsItsCollectionsCountHoweverTheRecordArrives(t *testing
 				want, err = executor.CollectedCount(runner, []byte(fixture.stream(own)))
 			} else {
 				b.Put(at, record)
-				want, err = executor.CollectedRecordCount(t.Context(), runner, b)
+				want, _, err = executor.CollectedRecordCount(t.Context(), runner, b)
 			}
 			if err != nil {
 				t.Fatalf("the collection's count: %v", err)
@@ -472,7 +472,7 @@ func TestAGeminiRunIsCountedByItsReceiversCount(t *testing.T) {
 	if err != nil || got.Requests != 5 {
 		t.Fatalf("the live count reads %+v (%v), want the receiver's five responses", got, err)
 	}
-	if collected, err := executor.CollectedRecordCount(t.Context(), runner, b); err != nil || collected != got {
+	if collected, _, err := executor.CollectedRecordCount(t.Context(), runner, b); err != nil || collected != got {
 		t.Fatalf("the collection counts %+v (%v), the live count %+v", collected, err, got)
 	}
 	// COLLECTED BY THE SAME, the larger of it and the chat file's count of the

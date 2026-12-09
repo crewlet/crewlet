@@ -113,7 +113,7 @@ func TestACacheGitRefusesForItsShapeIsRepairedUnderTheRequest(t *testing.T) {
 				dir := incarnationDir(t, c)
 				damage(t, dir)
 				p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
-				if res := p.Push(c.Ctx, work, c.URL(0), "main"); !res.OK("refs/heads/main") {
+				if res := p.PushOnce(c.Ctx, work, c.URL(0), "main"); !res.OK("refs/heads/main") {
 					t.Errorf("a push to the damaged cache: %s", res)
 				}
 				assertShapeRepaired(t, c, &l, dir, "code_push_retried")
@@ -131,7 +131,7 @@ func TestACacheGitRefusesForItsShapeIsRepairedUnderTheRequest(t *testing.T) {
 				c.Fleet.Faults().Arm(gitletfault.HostAfterSync, gitletfault.Action{Once: true, Block: held,
 					Reached: reached})
 				pushed := make(chan gitlettest.Pushed, 1)
-				go func() { pushed <- p.Push(c.Ctx, work, c.URL(0), "main") }()
+				go func() { pushed <- p.PushOnce(c.Ctx, work, c.URL(0), "main") }()
 				reachedFirst(t, reached, pushed)
 				dir := incarnationDir(t, c)
 				damage(t, dir)

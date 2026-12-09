@@ -77,6 +77,14 @@ var (
 	ErrUploadStale = errors.New("artifactsdomain: an uploaded object is too old " +
 		"to name")
 
+	// ErrUnasked is a keyed create, publish or brand adoption that names no
+	// digest of what its request asked for (CreateInput.Asked): sent by a node
+	// of an older build in a rolling upgrade. Nothing is written; it is the
+	// state log's unavailability, a condition the upgrade clears.
+	ErrUnasked = fmt.Errorf("artifactsdomain: this keyed write came from a node of an older build, "+
+		"which does not send the digest of the request its operation is named by; send it again: "+
+		"it succeeds once every node taking requests runs this build: %w", statelog.ErrUnavailable)
+
 	// ErrConflict reports a write that lost its race on the artifact too
 	// many times: somebody else keeps changing it, so read it again.
 	ErrConflict = errors.New("artifactsdomain: the artifact kept changing under " +

@@ -25,7 +25,7 @@ import (
 //
 // Mutations, each red: weigh at the base alone, drop an uncounted session,
 // keep a session heavier than the line, hold no weight to the line, or weigh a
-// remote box.
+// kubernetes box.
 func TestALaunchIsWeighedAtTheSessionItResumes(t *testing.T) {
 	t.Parallel()
 	const line = 2 << 30
@@ -60,7 +60,7 @@ func TestALaunchIsWeighedAtTheSessionItResumes(t *testing.T) {
 		"a small copy": {cell: sandbox.Direct, copy: inPlace(16 << 20), weight: 514 << 20, copyKept: true},
 		"a heavy copy alone": {cell: sandbox.Direct, copy: inPlace(200 << 20), weight: peak.Base(),
 			lost: executorkeep.LossNodeMemory},
-		"a remote box": {cell: sandbox.Remote, session: kept(200 << 20), keptKept: true},
+		"a kubernetes box": {cell: sandbox.Kubernetes, session: kept(200 << 20), keptKept: true},
 		"a node keeping no line": {noLine: true, cell: sandbox.Direct, session: kept(200 << 20),
 			keptKept: true},
 	} {

@@ -339,7 +339,7 @@ func TestATakeReadsItsPacksTrimOnlyBesideItsOwnArchive(t *testing.T) {
 		"hermes on its release":     {NewHermes(), hermesFloor(), word, trimmed},
 		"hermes on another release": {NewHermes(), "0.23.4", word, sandbox.ArchiveTrim{}},
 		"grok's own archive":        {NewGrok(), grokSupported(), word, trimmed},
-		"grok, another release":     {NewGrok(), "1.0.93", word, sandbox.ArchiveTrim{}},
+		"grok, another release":     {NewGrok(), "2.0.16", word, sandbox.ArchiveTrim{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

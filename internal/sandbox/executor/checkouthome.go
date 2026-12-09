@@ -60,7 +60,7 @@ const heldMade = ".made"
 // staging is where the helper builds a checkout's skill before one rename
 // moves it into the skills directory (internal/notehelper's stagingDir):
 // under the run's state, outside every skills directory, which Grok Build
-// 1.0.92 and Hermes Agent 0.23.4 list a dot directory under (measured), and on
+// 1.0 and Hermes Agent 0.23.4 list a dot directory under (measured), and on
 // its filesystem, both under the box's one home. The gate removes it with the
 // state, and restore after the harness stops, whatever a killed firing left.
 func (h checkoutHome) staging() string { return h.state + "/staging" }
@@ -137,7 +137,7 @@ type checkoutSkillDir struct {
 }
 
 // checkoutWalk is how the helper walks a skill directory past Pi's walk, as
-// Grok Build 1.0.92 does: on below a skill (Through), dot directories and
+// Grok Build 1.0 does: on below a skill (Through), dot directories and
 // node_modules too (Every), to Depth directories below it, or its command
 // files as skills (Commands).
 type checkoutWalk struct {

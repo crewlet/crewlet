@@ -77,9 +77,9 @@
 // own count back once a refusal shows nothing landed. Whatever a run does
 // not own stays reserved until its hold lapses, deleted by nothing here; only
 // the collector judges it, and it deletes only what no version names. The
-// record answers this rather than the domain: the operation an attempt wrote
-// under derives from what it said, which an attempt that ended unanswered, or
-// a node that died, leaves nobody to ask by.
+// record answers this rather than the domain, which tells whether an operation
+// landed only to the write that makes it, and an attempt that ended
+// unanswered, or a node that died, made none since.
 //
 // So a refused publish deletes the generated objects it owns and releases
 // their hold, drops any other generated file from the record while keeping
@@ -90,9 +90,48 @@
 // streamed bytes deleted, unless it holds bytes a write of unknown outcome may
 // name; a direct upload never is. An outcome nobody could establish leaves
 // everything as it is: a retry under the same operation key continues the
-// same reservation, reuses the objects its first attempt stored, and is
-// answered with what the first one landed, so a retried publish never makes a
-// second version.
+// same reservation and reuses the objects its first attempt stored.
+//
+// # A keyed write is named by what it asked
+//
+// A keyed create, publish or brand adoption hands the domain the digest of
+// its request (asked), and the domain names the write's operation by it, never
+// by the input the run composed: a retry composes again around objects it
+// stores afresh and against rows the first attempt moved (a file now carried,
+// a head a forced publish lands over), so named by its input it was another
+// operation, a second artifact, version or adoption. Named by what it asked,
+// the state log answers it with what the first landed. A publish based on a
+// head the first attempt moved is still refused as moved before it composes.
+//
+// The run's own records are named the same way ([operationOf]): its stage,
+// the claim it holds on an upload (record.FinalizeKey) and its charge against
+// the turn, by the key and the digest. A retry of the request takes up its
+// own reservation and claim, charged nothing again; another request under the
+// key is another operation down to its records, charged as one, never
+// answered with the first's outcome. A keyed intent is answered from the
+// record it wrote before anything is planned, past its transfer window too
+// once a publish claimed it, so a retry's files are the ones the first
+// planned to upload, never carried because the first's publish landed them:
+// the request its caller builds from the intent is the one it sent first.
+//
+// A KEY NAMES ONE PUBLISH. An intent under it over the same files is answered
+// with the first's upload, so another publish naming that upload is refused
+// it ([ErrKeyReused], 409 upload_consumed with reason key_reused), told to go
+// under a new key.
+//
+// The digest is sent only under a key, so an unkeyed write carries no
+// argument a data node of the older build of a rolling upgrade refuses. A
+// keyed write that reaches only such nodes, which refuse it unread, is 503
+// unavailable (the fleet's builds differ) and succeeds sent again once the
+// upgrade reaches them. One an ingress of the older build sends, without the
+// digest, a data node of this build refuses as the state log's
+// unavailability (artifactsdomain.ErrUnasked), 503 at that ingress, and it
+// succeeds sent again once every node taking requests runs this build. The
+// two builds name one keyed write differently, so a write begun on one and
+// retried on the other is another operation: it can land a second artifact,
+// version or adoption, and one naming an upload the first attempt claimed is
+// refused upload_consumed while the upload's record lives. Its caller reads
+// what landed before sending it again.
 //
 // A full object store is a refusal like any other ([StoreFull], reason
 // store_full, 507 on the surfaces that map it), never a failure held for a

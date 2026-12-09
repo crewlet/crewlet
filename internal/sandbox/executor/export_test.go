@@ -419,9 +419,6 @@ func CountingBy(r *Runner, readBytes int64) sandbox.Counter {
 	case *recordCount:
 		c.readBytes = readBytes
 		return c
-	case *sumCount:
-		c.stream.readBytes = readBytes
-		return c
 	case *maxCount:
 		for _, part := range c.parts {
 			switch p := part.(type) {
@@ -457,19 +454,16 @@ const CodexRolloutKinds = codexRolloutKinds
 // MuseTraceNeedle is how a Muse Code run's script picks its traces out.
 const MuseTraceNeedle = museTraceNeedle
 
-// CollectedRecordCount is what r's collection counts off its harness's own
-// record in box ([recordCollected]), or its records beside a stream that counts
-// none of them ([recordsCounted]); none for a harness counted off its stream.
-func CollectedRecordCount(ctx context.Context, r *Runner, box sandbox.Sandbox) (sandbox.RequestCount, error) {
-	if countedBeside(r.harness) {
-		count, _, _, err := r.collectedRecords(ctx, box, sandbox.RequestCount{}, 0)
-		return count, err
+// CollectedRecordCount is what r's collection counts off its harness's records
+// in box beside a stream that counts none of them ([recordsCounted]), and
+// whether one changed while it was read; none for a harness counted off its
+// stream.
+func CollectedRecordCount(ctx context.Context, r *Runner, box sandbox.Sandbox) (sandbox.RequestCount, bool, error) {
+	if !countedBeside(r.harness) {
+		return sandbox.RequestCount{}, false, nil
 	}
-	rc, ok := r.harness.(recordCollected)
-	if !ok {
-		return sandbox.RequestCount{}, nil
-	}
-	return r.collectedRecord(ctx, box, rc)
+	count, _, _, changed, err := r.collectedRecords(ctx, box, sandbox.RequestCount{}, 0)
+	return count, changed, err
 }
 
 // StoreCounted reports whether h is counted off its session store, asked

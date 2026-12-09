@@ -152,7 +152,6 @@ beforeEach(() => {
     cells: {
       direct: { ready_on: ["node-1"], not_ready_on: [] },
       container: { ready_on: ["node-1"], not_ready_on: [] },
-      remote: { ready_on: [], not_ready_on: [] },
       kubernetes: { ready_on: [], not_ready_on: [] },
     },
     nodes: [
@@ -161,7 +160,6 @@ beforeEach(() => {
         reported: true,
         direct: null,
         container: null,
-        remote: null,
         kubernetes: null,
       },
     ],
@@ -643,7 +641,6 @@ test("a place the company never set up says so in plain words, never the configu
     cells: {
       direct: { ready_on: [], not_ready_on: [] },
       container: { ready_on: [], not_ready_on: [] },
-      remote: { ready_on: [], not_ready_on: [] },
       kubernetes: { ready_on: [], not_ready_on: [] },
     },
     nodes: [
@@ -652,7 +649,6 @@ test("a place the company never set up says so in plain words, never the configu
         reported: true,
         direct: unconfigured("direct"),
         container: unconfigured("container"),
-        remote: unconfigured("remote"),
         kubernetes: unconfigured("kubernetes"),
       },
     ],
@@ -661,9 +657,6 @@ test("a place the company never set up says so in plain words, never the configu
   expect(heading()).toBe("Where it runs");
   expect(document.body.textContent).toContain(
     "Containers aren't set up for this company. Set them up in Configuration.",
-  );
-  expect(document.body.textContent).toContain(
-    "A box service isn't set up for this company. Set it up in Configuration.",
   );
   expect(document.body.textContent).toContain(
     "Kubernetes boxes aren't set up for this company. Set them up in Configuration.",
@@ -677,18 +670,17 @@ test("a place the company never set up says so in plain words, never the configu
   ).toEqual([]);
 });
 
-// A BOX SERVICE NEEDS A BLOCK OF ITS OWN: a company that sets up this host and
-// containers reports the remote place unconfigured on every node, and the card
-// says so rather than waiting for a report. Mutation: drop the unconfigured
-// check, and the card reads "Not reported yet" and is offered.
-test("a box service the company has not set up is not offered beside its host and containers", () => {
+// KUBERNETES BOXES NEED A BLOCK OF THEIR OWN: a company that sets up this host
+// and containers reports the kubernetes place unconfigured on every node, and
+// the card says so rather than waiting for a report. Mutation: drop the
+// unconfigured check, and the card reads "Not reported yet" and is offered.
+test("kubernetes boxes the company has not set up are not offered beside its host and containers", () => {
   answers.llm_runners = {
     default_run_in: "container",
     declared: true,
     cells: {
       direct: { ready_on: ["node-1"], not_ready_on: [] },
       container: { ready_on: ["node-1"], not_ready_on: [] },
-      remote: { ready_on: [], not_ready_on: [] },
       kubernetes: { ready_on: [], not_ready_on: [] },
     },
     nodes: [
@@ -697,12 +689,6 @@ test("a box service the company has not set up is not offered beside its host an
         reported: true,
         direct: null,
         container: null,
-        remote: {
-          state: "unconfigured",
-          detail: "providers.sandbox declares no remote cell",
-          fix: "Add providers.sandbox.remote to run executors in remote",
-          checked_at: null,
-        },
         kubernetes: {
           state: "unconfigured",
           detail: "providers.sandbox declares no kubernetes cell",
@@ -713,9 +699,9 @@ test("a box service the company has not set up is not offered beside its host an
     ],
   };
   show({ editing: "default", target: { step: "runs" } });
-  expect(document.body.textContent).toContain("On a box service");
+  expect(document.body.textContent).toContain("In a Kubernetes pod");
   expect(document.body.textContent).toContain(
-    "A box service isn't set up for this company. Set it up in Configuration.",
+    "Kubernetes boxes aren't set up for this company. Set them up in Configuration.",
   );
   expect(document.body.textContent).not.toContain("Not reported yet");
   expect(document.body.textContent).not.toMatch(/declares no|providers\.sandbox/);

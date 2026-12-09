@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -312,3 +313,45 @@ func (c *kubeCounted) read() (int64, bool) {
 	defer c.mu.Unlock()
 	return c.n, c.eof
 }
+
+// heldReader reads its source only until released, and never closes it: an
+// exec's stream may go on reading its stdin after the write returns. failed
+// keeps the source's own error, so a write whose content failed is never
+// blamed on the box ([kubeBox.WriteStream]).
+type heldReader struct {
+	mu       sync.Mutex
+	r        io.Reader
+	released bool
+	failed   atomic.Pointer[error]
+}
+
+func (h *heldReader) Read(p []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.released {
+		return 0, errors.New("sandbox: the write already returned")
+	}
+	n, err := h.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		h.failed.CompareAndSwap(nil, &err)
+	}
+	return n, err
+}
+
+func (h *heldReader) release() {
+	h.mu.Lock()
+	h.released = true
+	h.mu.Unlock()
+}
+
+// errContentUnread is a write whose own content failed to read: the engine's
+// failure, which no wait on the box clears.
+var errContentUnread = errors.New("sandbox: the content to write could not be read")
+
+// contentUnread is [errContentUnread], wrapping the source's own error so a
+// caller still finds it (its cancel among them); its text is the engine's
+// closed words alone.
+type contentUnread struct{ err error }
+
+func (e *contentUnread) Error() string   { return errContentUnread.Error() }
+func (e *contentUnread) Unwrap() []error { return []error{errContentUnread, e.err} }
