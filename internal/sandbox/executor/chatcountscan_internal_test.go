@@ -351,17 +351,19 @@ const countReplayMaxBytes = 512 << 10
 // torn, and after each count recording within [countReplayMaxBytes], every
 // variant at once after the base and after each larger count recording, and
 // lines at and past the bound. Each record is its own subtest of t, run beside
-// the others.
+// the others, and built only once its subtest runs: every subtest waits for t
+// to return, and records built before held thousands of them, most of a
+// mebibyte each, at once (#2432).
 func eachChatCountRecord(t *testing.T, h chatCountHarness, check func(t *testing.T, name, record string)) {
-	each := func(name, record string) {
+	each := func(name string, record func() string) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			check(t, name, record)
+			check(t, name, record())
 		})
 	}
 	var replayed, larger []chatFixture
 	for _, f := range h.fixtures {
-		each(f.name, strings.Join(f.lines, "\n")+"\n")
+		each(f.name, func() string { return strings.Join(f.lines, "\n") + "\n" })
 		switch {
 		case !strings.Contains(f.name, "/count/"):
 		case len(strings.Join(f.lines, "\n")) <= countReplayMaxBytes:
@@ -371,24 +373,28 @@ func eachChatCountRecord(t *testing.T, h chatCountHarness, check func(t *testing
 		}
 	}
 	for i, v := range append(h.variants, boundedLines()...) {
-		each(fmt.Sprintf("line %d %.80q", i, v), h.base+"\n"+v+"\n"+h.base+"\n")
-		each(fmt.Sprintf("torn line %d", i), h.base+"\n"+v)
+		each(fmt.Sprintf("line %d %.80q", i, v), func() string { return h.base + "\n" + v + "\n" + h.base + "\n" })
+		each(fmt.Sprintf("torn line %d", i), func() string { return h.base + "\n" + v })
 		for _, f := range replayed {
-			each(fmt.Sprintf("line %d after %s", i, f.name), strings.Join(f.lines, "\n")+"\n"+v+"\n")
+			each(fmt.Sprintf("line %d after %s", i, f.name), func() string {
+				return strings.Join(f.lines, "\n") + "\n" + v + "\n"
+			})
 		}
 	}
 	every := strings.Join(h.variants, "\n") + "\n"
-	each("every line", h.base+"\n"+every)
+	each("every line", func() string { return h.base + "\n" + every })
 	for _, f := range larger {
-		each("every line after "+f.name, strings.Join(f.lines, "\n")+"\n"+every)
+		each("every line after "+f.name, func() string { return strings.Join(f.lines, "\n") + "\n" + every })
 	}
 	pad := func(n int) string {
 		line := h.base[strings.LastIndexByte(h.base, '\n')+1:]
 		return line[:len(line)-1] + `,"pad":"` + strings.Repeat("x", n-len(line)-len(`,"pad":""`)) + `"}`
 	}
-	each("a line at the bound", h.base+"\n"+pad(codexRolloutLineMaxBytes)+"\n"+h.base+"\n")
-	each("a line past the bound", h.base+"\n"+pad(codexRolloutLineMaxBytes+1)+"\n"+h.base+"\n")
-	each("a last line past the bound, torn", h.base+"\n"+pad(codexRolloutLineMaxBytes+1))
+	each("a line at the bound", func() string { return h.base + "\n" + pad(codexRolloutLineMaxBytes) + "\n" + h.base + "\n" })
+	each("a line past the bound", func() string {
+		return h.base + "\n" + pad(codexRolloutLineMaxBytes+1) + "\n" + h.base + "\n"
+	})
+	each("a last line past the bound, torn", func() string { return h.base + "\n" + pad(codexRolloutLineMaxBytes+1) })
 }
 
 // A CHAT COUNT ON THE WALK IS ITS WHOLE-LINE READ: Qwen Code's and Gemini
