@@ -207,9 +207,13 @@ objects. Only then does a byte move.
   a [lease](coordination.md#what-the-fleet-shares) the store ends, which every
   transfer, finalize and early release asks about, and which an intent retried
   under its operation key never extends. A publish retried under the
-  same operation key is refused `409 upload_consumed` while the store holds the
-  first attempt's lease, which it renews as it runs at the seat lease TTL and
-  gives back as it ends: a retry after its node died waits that TTL. An attempt
+  same operation key is refused `409 upload_consumed` (reason `still_running`)
+  while the store holds the first attempt's lease, which it renews as it runs
+  at the seat lease TTL and gives back as it ends: a retry after its node died
+  waits that TTL. One whose first attempt already closed its record is answered
+  with that outcome at once, whoever still holds the lease. Each attempt claims
+  under a later tenure of the lease than the last, and one that stalled past
+  its own never takes the record back from its successor. An attempt
   whose renewals went unanswered writes no version and is answered `503
   unavailable`, as is any step the store does not answer; the retry finishes it.
   A write already on its way when the lease lapsed, landing after the retry's,

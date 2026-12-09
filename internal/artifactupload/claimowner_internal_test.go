@@ -105,14 +105,15 @@ func TestARunWhoseClaimARetryTookWritesNothing(t *testing.T) {
 			}
 			rec := &record{ID: uuid.NewString(), Principal: "ada", Purpose: purposePublish, Created: now,
 				Expires: now.Add(time.Hour), State: stateFinalizing, FinalizeKey: "a-key\nasked",
-				Claim: "the first run", Files: []file{stored}}
+				Claim: claimant{Run: "the first run", Epoch: 1}, Files: []file{stored}}
 			if _, err := s.writeRecord(ctx, rec, 0); err != nil {
 				t.Fatal(err)
 			}
 			first := &run{s: s, op: rec.FinalizeKey, claim: rec.Claim, stage: rec, staged: []objstore.Key{stored.Key},
 				first: true}
 			if _, err := s.updateRecord(ctx, rec.ID, func(r *record) error {
-				takeOver(r, "the retry")
+				r.offerStored()
+				r.Claim = claimant{Run: "the retry", Epoch: 2}
 				return nil
 			}); err != nil {
 				t.Fatal(err)

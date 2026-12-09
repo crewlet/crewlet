@@ -115,6 +115,13 @@ func (l *finalizeLease) beat(ctx context.Context) bool {
 	return true
 }
 
+// tenure is the lease's epoch: the fencing token a claim records.
+func (l *finalizeLease) tenure() int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.epoch
+}
+
 // fence answers [ErrFinalizeLapsed] unless the run may still count on its
 // lease: what a run asks before it writes the version.
 func (l *finalizeLease) fence() error {

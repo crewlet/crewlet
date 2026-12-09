@@ -986,7 +986,8 @@ const (
 	CodeUploadNotFound Code = "upload_not_found"
 	// CodeUploadConsumed is an upload a publish has used or is using, or a file
 	// already transferred. 409; [KeyReason] [ReasonKeyReused] where another
-	// publish under the same Idempotency-Key used it.
+	// publish under the same Idempotency-Key used it, [ReasonStillRunning]
+	// where a run holding it has yet to answer.
 	CodeUploadConsumed Code = "upload_consumed"
 	// CodeMediaTypeRefused is a file whose type an artifact may not publish. 415,
 	// the detail naming the path.

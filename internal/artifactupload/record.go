@@ -64,6 +64,16 @@ const (
 	stateClosed recordState = "closed"
 )
 
+// claimant is a record's claim: the run holding it, unique to the run, and
+// the tenure of the finalize lease it claimed under ([coord.Lease.Epoch]),
+// which only grows, so a later claim orders after an earlier one (package
+// doc, "Who writes a claimed record"). A run under no key holds no lease and
+// claims at tenure 0. A record given back keeps the tenure, unclaimed.
+type claimant struct {
+	Run   string `json:"run,omitempty"`
+	Epoch int64  `json:"epoch,omitempty"`
+}
+
 // transport is how a file's bytes reach the store.
 type transport string
 
@@ -162,7 +172,7 @@ type record struct {
 	FinalizeKey string `json:"finalize_key,omitempty"`
 	// Claim names the run holding the finalize ([run.claim]); the run writes
 	// the record only while it still does ([run.holds]).
-	Claim   string   `json:"claim,omitempty"`
+	Claim   claimant `json:"claim,omitzero"`
 	Outcome *outcome `json:"outcome,omitempty"`
 
 	// Carried are the declared paths the artifact already held, which an

@@ -45,7 +45,8 @@ func widestRecord(t *testing.T, path string) *record {
 	r := &record{ID: id, Principal: strings.Repeat("p", iam.MaxLogin), Purpose: purposePublish,
 		Artifact: uuid.NewString(), TurnID: strings.Repeat("t", 64), Created: widestInstant,
 		Expires: widestInstant, State: stateFinalizing,
-		FinalizeKey: widestOperation, Claim: uuid.NewString(), Kept: math.MaxInt64}
+		FinalizeKey: widestOperation, Claim: claimant{Run: uuid.NewString(), Epoch: math.MaxInt64},
+		Kept: math.MaxInt64}
 	widestType := ""
 	for _, ext := range []string{".xml", ".js", ".md", ".html"} {
 		if typ, ok := typeFor(ext); ok && len(typ) > len(widestType) {
@@ -157,7 +158,8 @@ func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 	ctx := t.Context()
 	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
 	rec := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposeStage, Created: widestInstant,
-		Expires: widestInstant, State: stateFinalizing, FinalizeKey: widestOperation, Claim: uuid.NewString()}
+		Expires: widestInstant, State: stateFinalizing, FinalizeKey: widestOperation,
+		Claim: claimant{Run: uuid.NewString(), Epoch: math.MaxInt64}}
 	// FILLED IN BULK, then topped up: a carried path of `"` adds its two
 	// bytes a byte, its quotes and a comma.
 	room := func() int {
@@ -224,7 +226,7 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposeStage, Created: widestInstant,
-		Expires: widestInstant, State: stateFinalizing, FinalizeKey: "a-publish", Claim: "the-retry",
+		Expires: widestInstant, State: stateFinalizing, FinalizeKey: "a-publish", Claim: claimant{Run: "the-retry"},
 		Files: []file{earlier}}
 	if wrote, err := s.writeRecord(ctx, rec, 0); err != nil || wrote == 0 {
 		t.Fatalf("premise: write the earlier attempt's record = %d, %v", wrote, err)

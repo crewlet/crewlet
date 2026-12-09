@@ -68,21 +68,23 @@
 // # No node's clock decides a claim
 //
 // A keyed finalize holds its record's lease (coord.ClassUploadFinalize), once
-// the record is the caller's own, until it ends, renewed on its own goroutine at
-// the deployment's seat lease TTL, so a retry of the operation is refused while
-// the store holds it and takes the record up once the store says it lapsed or
-// was given back, however far the retrying node's clock stands from the first
-// one's. The run writes its version only inside the window its last confirmed
-// renewal certified (coord.ExclusiveThrough), on its own monotonic clock; past
-// it the run ends as an outcome nobody established and keeps everything for
-// the retry, which then counts it among a record's offers. Its undo of a
-// refusal and its close are record writes, made only while the record is
-// still its claim (# Who writes a claimed record). The window is a
-// check, not a token: a write asked inside it may land past it, after the
-// retry's. It is named by what its request asked, as the retry's is (# A keyed
-// write is named by what it asked), so the state log answers it with the
-// retry's version and nothing lands twice. A run under no key has no retry to
-// exclude: the record's state claims its upload.
+// the record is the caller's own, until it ends, renewed on its own goroutine
+// at the deployment's seat lease TTL, so a retry of the operation is refused
+// while the store holds it and takes the record up once the store says it
+// lapsed or was given back, however far the retrying node's clock stands from
+// the first one's; a record its operation closed is answered from its outcome
+// before any lease is asked, a closed record never written again. The lease's
+// epoch orders the claims (# Who writes a claimed record). The run writes its
+// version only inside the window its last confirmed renewal certified
+// (coord.ExclusiveThrough), on its own monotonic clock; past it the run ends as
+// an outcome nobody established and keeps everything for the retry, which then
+// counts it among a record's offers. Its undo of a refusal and its close are
+// record writes, made only while the record is still its claim (# Who writes a
+// claimed record). The window is a check, not a token: a write asked inside it
+// may land past it, after the retry's. It is named by what its request asked,
+// as the retry's is (# A keyed write is named by what it asked), so the state
+// log answers it with the retry's version and nothing lands twice. A run under
+// no key has no retry to exclude: the record's state claims its upload.
 //
 // An upload's window is a lease the store ends too (coord.ClassUploadWindow),
 // opened by its intent for the window's term and never renewed: each asking
@@ -101,19 +103,26 @@
 // # Who writes a claimed record
 //
 // A claim names its operation (record.FinalizeKey) and the one run holding it
-// (record.Claim), so two attempts of one operation are told apart. A run
-// claims a record fresh (an open upload, or a stage nobody made) or takes the
-// claim up from an earlier attempt of its operation, once that attempt's
-// lease is gone; and every write the run makes to the record after that (the
-// files it stores, its close, the undo of a refusal and the close a landed
-// read answers) asks, inside the record's compare-and-set, whether the record
-// is still finalizing for this run (an undo of an outcome nobody established
-// writes nothing at all). The lease alone cannot answer it: it says who may
-// start writing, and a run whose lease lapsed may still be past its last
-// check. A run whose claim was taken writes nothing, and answers as an
-// outcome it cannot establish (ErrFinalizeLapsed): its version, if it lands,
-// is the retry's answer, and what it stored stays held for that retry's
-// version to name.
+// (record.Claim), so two attempts of one operation are told apart. A run claims
+// a record fresh (an open upload, or a stage nobody made) or takes the claim up
+// from an earlier attempt of its operation, once that attempt's lease is gone.
+// Each claim records the tenure of the lease it was made under
+// (coord.Lease.Epoch, which only grows), and a run claims only under a later
+// tenure than the record's, while it can still count on its lease: a run that
+// stalled past its lease never takes the record from its successor. Every write
+// the run makes to the record after that (the files it stores, its close, the
+// undo of a refusal and the close a landed read answers) asks, inside the
+// record's compare-and-set, whether the record is still finalizing for this run
+// (an undo of an outcome nobody established writes nothing at all). The lease
+// alone cannot answer it: it says who may start writing, and a run whose lease
+// lapsed may still be past its last check. A run whose claim was taken writes
+// nothing, and answers as an outcome it cannot establish (ErrFinalizeLapsed):
+// its version, if it lands, is the retry's answer, and what it stored stays
+// held for that retry's version to name. Two rounds go unasked, accounting
+// after the run's own guarded one: the undo's lowering of Kept by the bytes it
+// just deleted, which only frees what that round dropped, and the close's
+// marking of the files it deleted, on a record its close settled, which no
+// claim writes again.
 //
 // A run gives the record back after a refusal only where no other attempt of
 // its operation can still land on it: it claimed the record fresh, or the

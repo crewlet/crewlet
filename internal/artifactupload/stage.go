@@ -495,7 +495,7 @@ func (r *run) undo(ctx context.Context, cause error, settled, giveBack bool) err
 		case rec.Purpose == purposeStage:
 			rec.State = stateClosed
 		default:
-			rec.State, rec.FinalizeKey, rec.Claim = stateOpen, "", ""
+			rec.State, rec.FinalizeKey, rec.Claim = stateOpen, "", claimant{Epoch: rec.Claim.Epoch}
 		}
 		return nil
 	})

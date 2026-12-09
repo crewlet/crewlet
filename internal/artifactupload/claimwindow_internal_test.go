@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 )
@@ -63,8 +62,9 @@ func TestAClaimAsksTheWindowInTheRoundThatTakesTheUpload(t *testing.T) {
 		Created: now, Expires: now.Add(time.Hour), State: stateOpen}, 0); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := s.claim(t.Context(), operationOf(artifactsdomain.Call{OpKey: "a-publish"}, "asked"), "a-run",
-		"ada", upload, purposePublish, artifacts.ID{})
+	r := &run{s: s, op: operationOf(artifactsdomain.Call{OpKey: "a-publish"}, "asked"),
+		claim: claimant{Run: "a-run"}, principal: "ada"}
+	_, _, err := r.claimUpload(t.Context(), upload, purposePublish)
 	if !errors.Is(err, ErrUploadExpired) {
 		t.Fatalf("a claim of an upload whose window the store closed answered %v, want it expired", err)
 	}

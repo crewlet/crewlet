@@ -48,6 +48,14 @@ var (
 		"wrote the version, unconfirmed by the coordination store; send it again under the same "+
 		"operation key: %w", coord.ErrUnavailable)
 
+	// ErrStillRunning reports a publish whose record another run holds
+	// while it runs: an earlier attempt of the same operation, or a publish
+	// about to claim the upload. Its answer decides the upload, so the
+	// request is sent again, unchanged, once it has (409 `upload_consumed`,
+	// reason `still_running`).
+	ErrStillRunning = fmt.Errorf("%w: another publish of it is still running; send this request "+
+		"again once that one has answered", ErrUploadConsumed)
+
 	// ErrKeyReused reports an upload another request under the same
 	// operation key claimed: a key names one publish, so another publish goes
 	// under a new key (409 `upload_consumed`, reason `key_reused`).

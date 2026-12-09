@@ -201,8 +201,9 @@ func (s *Service) AdoptBrand(ctx context.Context, c artifactsdomain.Call, kit ar
 	if err != nil {
 		return artifactsdomain.Written{}, err
 	}
-	r := &run{s: s, c: c, principal: principal, op: operationOf(c, digest), claim: uuid.NewString(),
-		kind: artifacts.KindBrand, files: map[string]*pending{}, removes: map[string]bool{},
+	r := &run{s: s, c: c, principal: principal, op: operationOf(c, digest),
+		claim: claimant{Run: uuid.NewString()}, kind: artifacts.KindBrand, files: map[string]*pending{},
+		removes:  map[string]bool{},
 		vendored: map[string]bool{},
 		versions: map[int]artifactsdomain.Version{}}
 	if c.OpKey != "" {

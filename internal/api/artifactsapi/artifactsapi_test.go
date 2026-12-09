@@ -953,23 +953,27 @@ func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 	}
 }
 
-// AN UPLOAD ANOTHER PUBLISH UNDER THE SAME KEY USED IS TOLD THE NEW KEY: an
-// intent under the key over the same files names that upload again, so the
-// code's own remedy, a new upload, is no way past it; the refusal is still
-// `409 upload_consumed`, its reason `key_reused` and its sentence naming a new
-// Idempotency-Key, while an upload consumed otherwise keeps the code's own.
+// AN UPLOAD ANOTHER PUBLISH UNDER THE SAME KEY USED IS TOLD THE NEW KEY, AND
+// ONE A RUN STILL HOLDS IS TOLD TO WAIT: an intent under the key over the same
+// files names that upload again, so the code's own remedy, a new upload, is no
+// way past it; and while a run holds it, its answer decides the upload, so a
+// new upload would be a second operation. Each is still `409
+// upload_consumed`, its reason and sentence naming its own next step, while an
+// upload consumed otherwise keeps the code's own.
 //
-// Mutation: drop writeFailed's ErrKeyReused case, or httpjson's situated row
-// for upload_consumed.
+// Mutation: drop writeFailed's ErrKeyReused or ErrStillRunning case, or
+// httpjson's situated row for upload_consumed.
 func TestAnUploadAnotherPublishUnderTheKeyUsedNamesANewKey(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		err    error
 		reason string
-		newKey bool
+		says   string
 	}{
-		{fmt.Errorf("%w: upload u-1", artifactupload.ErrKeyReused), "key_reused", true},
-		{fmt.Errorf("%w: upload u-1 is claimed by another publish", artifactupload.ErrUploadConsumed), "", false},
+		{fmt.Errorf("%w: upload u-1", artifactupload.ErrKeyReused), "key_reused", "new Idempotency-Key"},
+		{fmt.Errorf("%w (upload u-1)", artifactupload.ErrStillRunning), "still_running", "Send this request again"},
+		{fmt.Errorf("%w: upload u-1 is claimed by another publish", artifactupload.ErrUploadConsumed), "",
+			"Begin a new upload"},
 	} {
 		g := newRig(t, true)
 		g.pipeline.err = c.err
@@ -981,9 +985,9 @@ func TestAnUploadAnotherPublishUnderTheKeyUsedNamesANewKey(t *testing.T) {
 		reason, _ := answer["reason"].(string)
 		message, _ := answer["message"].(string)
 		if w.Code != http.StatusConflict || answer["error"] != "upload_consumed" || reason != c.reason ||
-			strings.Contains(message, "new Idempotency-Key") != c.newKey {
-			t.Errorf("%v: answered %d %s, want 409 upload_consumed, reason %q, a new key named: %t",
-				c.err, w.Code, w.Body, c.reason, c.newKey)
+			!strings.Contains(message, c.says) {
+			t.Errorf("%v: answered %d %s, want 409 upload_consumed, reason %q, saying %q",
+				c.err, w.Code, w.Body, c.reason, c.says)
 		}
 	}
 }

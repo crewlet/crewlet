@@ -56,19 +56,45 @@ func Signed(essence string) bool {
 // key, as a publish's first steps do, and leaves it as a run whose node died
 // does: its lease held, never renewed nor given back.
 func ClaimUpload(ctx context.Context, s *Service, c artifactsdomain.Call, req PublishRequest) error {
+	r, err := heldRun(ctx, s, c, req)
+	if err != nil {
+		return err
+	}
+	_, _, err = r.claimUpload(ctx, req.Upload, purposePublish)
+	return err
+}
+
+// HoldPublishLease takes the finalize lease of the record req's publish under
+// c's key runs on (its upload, or its own reservation) and keeps it as a run
+// whose node died after it answered does: held, never renewed nor given back.
+func HoldPublishLease(ctx context.Context, s *Service, c artifactsdomain.Call, req PublishRequest) error {
+	_, err := heldRun(ctx, s, c, req)
+	return err
+}
+
+// heldRun is a run of req's operation under c's key holding the finalize lease
+// of its record, the renewals ended and the lease never given back.
+func heldRun(ctx context.Context, s *Service, c artifactsdomain.Call, req PublishRequest) (*run, error) {
 	digest, err := askedOfPublish(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	lease, err := s.holdFinalize(ctx, req.Upload, errStillRunning)
+	principal, err := principalOf(c)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	lease.end()
-	<-lease.done
-	_, _, err = s.claim(ctx, operationOf(c, digest), "a-run whose node died", c.Authority.Actor.Name, req.Upload,
-		purposePublish, req.Artifact)
-	return err
+	r := &run{s: s, c: c, op: operationOf(c, digest), claim: claimant{Run: "a-run whose node died"},
+		principal: principal, id: req.Artifact}
+	record := req.Upload
+	if record == "" {
+		record = stageID(r.principal, r.op, req.Artifact.String())
+	}
+	if err := r.holdRecord(ctx, record, ErrStillRunning); err != nil {
+		return nil, err
+	}
+	r.lease.end()
+	<-r.lease.done
+	return r, nil
 }
 
 // Brings is [run.brings] over a version whose files are new (true) or carried
