@@ -553,7 +553,7 @@ func TestAPayloadLikeRunIsKeptAndWhatFollowsItShaped(t *testing.T) {
 // A KEY IN THE RUN NAMES A VALUE AFTER ITS BREAK: `<run>/password=v` breaks
 // at the value's first byte, past the `=` its pad reads, and the value is
 // taken out from there, the key kept in the run, as a take keeping no media
-// apart takes it out (D1008's second condition).
+// apart takes it out.
 //
 // Mutation: read no prime before the break, and the value is kept.
 func TestAKeyInTheRunNamesAValueAfterItsBreak(t *testing.T) {
@@ -582,7 +582,7 @@ func TestAKeyInTheRunNamesAValueAfterItsBreak(t *testing.T) {
 // THE BREAK: a Google refresh token whose `1//0` and first characters close a
 // standard run, and whose `-` breaks it, is written as the run holds it up to
 // the break and as a marker from there, nothing of it past the break kept
-// (D1008's third condition; code-sandbox.md's "What is a payload").
+// (code-sandbox.md's "What is a payload").
 //
 // Mutation: drop a marker that crosses the break, or write the run's bytes a
 // marker crosses again, and the case goes red.
@@ -1228,8 +1228,8 @@ func breakText(r *rand.Rand) (run, rest string) {
 // holding chance matches inside their last bytes, a token across the break or
 // none, and words of tokens and keys after it, the pieces a break's shape
 // pass is handed are, put together, Secrets of the run's last bytes and what
-// follows (D1029 (a)); and what the break writes is that redaction from where
-// the run ends in it on, a marker that crosses the end whole (D1029 (b)).
+// follows; and what the break writes is that redaction from where the run
+// ends in it on, a marker that crosses the end whole.
 //
 // Mutation: write a piece the run's end falls inside whole, or drop a marker
 // that crosses it, and (b) goes red; drop a byte of a marker's piece in

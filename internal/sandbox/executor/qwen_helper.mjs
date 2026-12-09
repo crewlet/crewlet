@@ -33,7 +33,7 @@
 //     or its tools away, or, for a run with a hook, where the settings or safe
 //     mode switch every hook off (qwenguard.go). A file that does not read is
 //     passed over, as Qwen Code reads it as empty. Where only the checkouts'
-//     hook is off, the run goes on and the skip log says so (D709).
+//     hook is off, the run goes on and the skip log says so.
 //
 //   node qwen-helper.mjs checkouts <homes> <launch>
 //     Settles context.fileName as Qwen Code does (qwencheckout.go): the home's

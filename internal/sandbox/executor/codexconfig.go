@@ -257,7 +257,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	// only where it is written. A run that needs it for its notes, cap,
 	// skills or bridge check ([codexBridgeCheck]) is refused without one;
 	// any other starts without the hook. The hook carries checkout handing
-	// alone, so a box that switches it off refuses nothing (D709): the
+	// alone, so a box that switches it off refuses nothing: the
 	// script starts Codex without it, saying so ([Paths.CodexHooksOffBy]).
 	needed := codexHelped(req) || len(crewletServers(req.MCPServers)) > 0
 	helperErr := writeNoteHelper(ctx, box, paths.CodexNoteHelper())
