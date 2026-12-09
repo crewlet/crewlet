@@ -3,6 +3,7 @@ package artifactupload_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -16,7 +17,8 @@ import (
 )
 
 // landedRig is a node whose first publish lands and loses its answer, beside
-// an artifact at version 1 and a keyed publish of notes based on it.
+// an artifact at version 1 and a keyed publish of notes based on it, naming an
+// uploaded file too where the rig was asked for one.
 type landedRig struct {
 	h    *harness
 	lost *firstAnswerLost
@@ -25,7 +27,7 @@ type landedRig struct {
 	req  artifactupload.PublishRequest
 }
 
-func newLandedRig(t *testing.T, reads func(artifactupload.Reads) artifactupload.Reads) *landedRig {
+func newLandedRig(t *testing.T, reads func(artifactupload.Reads) artifactupload.Reads, upload bool) *landedRig {
 	t.Helper()
 	h := newHarness(t, options{})
 	lost := &firstAnswerLost{Writes: h.deps.Writes}
@@ -39,9 +41,34 @@ func newLandedRig(t *testing.T, reads func(artifactupload.Reads) artifactupload.
 		t.Fatal(err)
 	}
 	id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
-	return &landedRig{h: h, lost: lost, node: node, k: h.person("ada", h.opKey("lost")),
+	g := &landedRig{h: h, lost: lost, node: node, k: h.person("ada", h.opKey("lost")),
 		req: artifactupload.PublishRequest{Artifact: id, Base: 1, Mode: manifest.ModePatch,
 			Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("landed notes")}}}}
+	if upload {
+		g.req.Upload = h.upload(h.person("ada", h.opKey("upload")), id, map[string]string{"a.txt": "uploaded"})
+		g.req.Files = append(g.req.Files, artifactupload.FileSpec{Path: "a.txt", Upload: true})
+	}
+	return g
+}
+
+// state is the rig's upload's state, by its record.
+func (g *landedRig) state() string {
+	g.h.t.Helper()
+	state, _, err := artifactupload.UploadState(g.h.t.Context(), g.h.svc, g.req.Upload)
+	if err != nil {
+		g.h.t.Fatal(err)
+	}
+	return state
+}
+
+// moveHead lands another writer's version on the rig's artifact.
+func (g *landedRig) moveHead() {
+	g.h.t.Helper()
+	if _, _, err := g.h.svc.Publish(g.h.t.Context(), g.h.person("ada", g.h.opKey("other")),
+		artifactupload.PublishRequest{Artifact: g.req.Artifact, Base: g.head(), Mode: manifest.ModePatch,
+			Files: []artifactupload.FileSpec{{Path: "other.txt", Inline: []byte("the head moves")}}}); err != nil {
+		g.h.t.Fatalf("move the head: %v", err)
+	}
 }
 
 // landedAs is what the domain answered the first attempt, which it lost.
@@ -68,22 +95,23 @@ func (g *landedRig) head() int {
 // and loses its answer before its run closes its record, so its retry meets a
 // head its own version moved past its base. It asks, at the log's end, for the
 // very operation the domain wrote under, and is answered with that version,
-// writing nothing; its record is closed with the answer, so the next retry is
-// answered the same from it without asking again.
+// writing nothing, its files counted from the version's manifest as the first
+// attempt's answer counted them; its record is closed with the answer, so the
+// next retry is answered the same from it without asking again.
 //
 // Mutation: refuse the moved head without asking, ask for an operation the
 // domain did not write under (PublishOpID diverged), ask below the log's end,
-// or answer without closing the record.
+// answer no counts, or answer without closing the record.
 func TestARetryWhoseFirstAttemptLandedIsAnsweredWithIt(t *testing.T) {
 	t.Parallel()
-	g := newLandedRig(t, nil)
+	g := newLandedRig(t, nil, false)
 	ctx := t.Context()
 	if _, _, err := g.node.Publish(ctx, g.k, g.req); err == nil {
 		t.Fatal("premise: the first attempt's answer was not lost")
 	}
 	first := g.landedAs()
 	op := first.OpID
-	got, _, err := g.node.Publish(ctx, g.k, g.req)
+	got, report, err := g.node.Publish(ctx, g.k, g.req)
 	if err != nil || got.Number != 2 || got.Result.OpID != op || !got.Result.Collapsed ||
 		got.Result.Position != first.Position {
 		t.Fatalf("the retry answered version %d under %q at %s (collapsed %t), %v; want version 2 under %q "+
@@ -99,10 +127,17 @@ func TestARetryWhoseFirstAttemptLandedIsAnsweredWithIt(t *testing.T) {
 	if wrote != 1 || g.head() != 2 {
 		t.Fatalf("the domain was asked %d writes and the head is %d, want the first alone and 2", wrote, g.head())
 	}
-	again, _, err := g.node.Publish(ctx, g.k, g.req)
-	if err != nil || !reflect.DeepEqual(again, got) || len(g.h.asks()) != 1 {
-		t.Errorf("the next retry answered %+v, %v after %d reads; want %+v from the record", again, err,
-			len(g.h.asks()), got)
+	// THE PATCH CARRIES every file of version 1 and stores the notes, as the
+	// first attempt's lost answer counted them.
+	want := artifactupload.FileCounts{Stored: 1, Carried: len(g.h.version(g.req.Artifact, 1).Manifest.Files)}
+	if report.Files == nil || *report.Files != want {
+		t.Errorf("the retry counted its files %+v, want %+v as the landed manifest has them", report.Files, want)
+	}
+	again, againReport, err := g.node.Publish(ctx, g.k, g.req)
+	if err != nil || !reflect.DeepEqual(again, got) || !reflect.DeepEqual(againReport, report) ||
+		len(g.h.asks()) != 1 {
+		t.Errorf("the next retry answered %+v (%+v), %v after %d reads; want %+v (%+v) from the record", again,
+			againReport, err, len(g.h.asks()), got, report)
 	}
 	if notes := g.h.file(g.h.version(g.req.Artifact, 2), "notes.txt"); notes != "landed notes" {
 		t.Errorf("the landed version's notes read %q", notes)
@@ -169,31 +204,35 @@ func (r *retiredReads) Landed(ctx context.Context, id artifacts.ID, opID string,
 
 // A RETRY WHOSE LANDED VERSION WAS RETIRED IS ANSWERED FROM ITS HISTORY: the
 // landed read answers such a version with its number and version id and no
-// manifest, the retry is answered exactly that, and its record is closed with
-// that answer, so the next retry gets the same one from it.
+// manifest, the retry is answered exactly that, with no file counts it has no
+// manifest for, and its record is closed with that answer, so the next retry
+// gets the same one from it.
 //
-// Mutation: refuse a landed version without its files, or close the record
-// with another answer than the one given.
+// Mutation: refuse a landed version without its files, count an empty
+// manifest, or close the record with another answer than the one given.
 func TestARetryWhoseLandedVersionWasRetiredIsAnsweredFromItsHistory(t *testing.T) {
 	t.Parallel()
 	var retired *retiredReads
 	g := newLandedRig(t, func(r artifactupload.Reads) artifactupload.Reads {
 		retired = &retiredReads{Reads: r}
 		return retired
-	})
+	}, false)
 	ctx := t.Context()
 	if _, _, err := g.node.Publish(ctx, g.k, g.req); err == nil {
 		t.Fatal("premise: the first attempt's answer was not lost")
 	}
-	got, _, err := g.node.Publish(ctx, g.k, g.req)
+	got, report, err := g.node.Publish(ctx, g.k, g.req)
 	if err != nil || got.Number != 2 || got.VersionID != g.h.version(g.req.Artifact, 2).VersionID {
 		t.Fatalf("the retry answered version %d (%s), %v; want version 2 by its id", got.Number, got.VersionID, err)
 	}
-	again, _, err := g.node.Publish(ctx, g.k, g.req)
+	if report.Files != nil {
+		t.Errorf("the retry counted %+v files of a version whose manifest is gone, want no counts", report.Files)
+	}
+	again, againReport, err := g.node.Publish(ctx, g.k, g.req)
 	retired.mu.Lock()
 	asked := retired.asked
 	retired.mu.Unlock()
-	if err != nil || !reflect.DeepEqual(again, got) || asked != 1 {
+	if err != nil || !reflect.DeepEqual(again, got) || !reflect.DeepEqual(againReport, report) || asked != 1 {
 		t.Errorf("the next retry answered %+v, %v after %d reads; want %+v from the record", again, err,
 			asked, got)
 	}
@@ -222,7 +261,9 @@ func (w *gatedWrites) Publish(ctx context.Context, c artifactsdomain.Call,
 // head, and once the first's claim lapses its retry reads, at the log's end,
 // that nothing landed, and is refused as moved. The first attempt, decided
 // after that read at the log's end where the head is past its base, is
-// refused as moved too, so the retry's 412 was the truth and stays it.
+// refused as moved too, so the retry's 412 was the truth and stays it. An
+// attempt decided before the read and appended after it is the applier's
+// head_moved (artifactsdomain's TestAnOperationTheLogRefusedIsAnsweredAsItsRefusal).
 //
 // Mutation: re-aim a retry the read finds not landed at the moved head, and
 // the operation lands a version after its 412.
@@ -279,48 +320,124 @@ func TestARetryReadNotLandedWhileItsFirstAttemptIsInFlightStaysRefused(t *testin
 }
 
 // unservedReads fails every landed read while unserved is set, as a fleet of
-// data nodes none of which serves the read does.
+// data nodes none of which serves the read does, and counts the reads asked.
 type unservedReads struct {
 	artifactupload.Reads
 	unserved atomic.Bool
+	asked    atomic.Int32
 }
 
 var errLandedUnserved = errors.New("no data node serves artifacts.landed")
 
 func (r *unservedReads) Landed(ctx context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (
 	artifactsdomain.Landed, error) {
+	r.asked.Add(1)
 	if r.unserved.Load() {
 		return artifactsdomain.Landed{}, errLandedUnserved
 	}
 	return r.Reads.Landed(ctx, id, opID, fresh)
 }
 
-// A RETRY WHOSE LANDED READ NOBODY SERVES IS UNANSWERED, NEVER MOVED: the read
-// failing says nothing about what landed, so the retry answers the failure
-// (503 at the API), keeps its operation's record for the next attempt, and
-// that attempt, once a node serves the read, is answered with what landed.
-//
-// Mutation: answer a failed landed read as not landed, and the retry is
-// refused 412 for a version its own operation made.
-func TestARetryWhoseLandedReadNobodyServesIsUnansweredNeverMoved(t *testing.T) {
-	t.Parallel()
+// unservedRig is a landedRig whose landed reads nobody serves until told.
+func unservedRig(t *testing.T, upload bool) (*landedRig, *unservedReads) {
+	t.Helper()
 	var reads *unservedReads
 	g := newLandedRig(t, func(r artifactupload.Reads) artifactupload.Reads {
 		reads = &unservedReads{Reads: r}
 		reads.unserved.Store(true)
 		return reads
-	})
-	ctx := t.Context()
-	if _, _, err := g.node.Publish(ctx, g.k, g.req); err == nil {
+	}, upload)
+	return g, reads
+}
+
+// A RETRY WHOSE LANDED READ NOBODY SERVES IS UNANSWERED, NEVER MOVED: the read
+// failing says nothing about what landed, so the retry (its reservation, or
+// its upload's claim, re-taken) answers the failure (503 at the API), keeps
+// its operation's record, its upload still claimed, for the next attempt, and
+// that attempt, once a node serves the read, is answered with what landed.
+//
+// Mutation: answer a failed landed read as not landed, or take a re-taken
+// claim for a first attempt, and the retry is refused 412 for a version its
+// own operation made.
+func TestARetryWhoseLandedReadNobodyServesIsUnansweredNeverMoved(t *testing.T) {
+	t.Parallel()
+	for _, upload := range []bool{false, true} {
+		t.Run(fmt.Sprintf("upload=%v", upload), func(t *testing.T) {
+			t.Parallel()
+			g, reads := unservedRig(t, upload)
+			ctx := t.Context()
+			if _, _, err := g.node.Publish(ctx, g.k, g.req); err == nil {
+				t.Fatal("premise: the first attempt's answer was not lost")
+			}
+			if _, _, err := g.node.Publish(ctx, g.k, g.req); !errors.Is(err, errLandedUnserved) {
+				t.Fatalf("the retry beside no node serving the read answered %v, want that failure", err)
+			}
+			if upload {
+				if state := g.state(); state != "finalizing" {
+					t.Errorf("the upload is %q after the unanswered retry, want it still claimed", state)
+				}
+			}
+			reads.unserved.Store(false)
+			got, _, err := g.node.Publish(ctx, g.k, g.req)
+			if err != nil || got.Number != 2 || got.Result.OpID != g.landedAs().OpID {
+				t.Errorf("the retry once a node serves the read answered version %d, %v; want the landed "+
+					"version 2", got.Number, err)
+			}
+		})
+	}
+}
+
+// A FIRST ATTEMPT BEHIND THE HEAD IS REFUSED MOVED WITHOUT ASKING: a keyed
+// publish that claims its upload open is its operation's first attempt to
+// reach a finalize, so nothing of it landed and the head another writer moved
+// is a plain conflict: 412, its upload given back, with no landed read, so a
+// fleet that serves none still answers it 412 rather than 503.
+//
+// Mutation: ask every keyed publish behind the head, and the conflict is a
+// 503 that strands the upload claimed.
+func TestAFirstAttemptBehindTheHeadIsRefusedMovedWithoutAsking(t *testing.T) {
+	t.Parallel()
+	g, reads := unservedRig(t, true)
+	g.moveHead()
+	var moved *artifactsdomain.VersionMoved
+	if _, _, err := g.node.Publish(t.Context(), g.k, g.req); !errors.As(err, &moved) {
+		t.Fatalf("the first attempt behind the head answered %v, want it refused as moved", err)
+	}
+	if asked := reads.asked.Load(); asked != 0 {
+		t.Errorf("the first attempt asked %d landed reads, want none", asked)
+	}
+	if state := g.state(); state != "open" {
+		t.Errorf("the upload is %q after the refusal, want it given back open", state)
+	}
+}
+
+// refusedReads answers every landed read with the refusal the log recorded for
+// the operation: its carried object gone.
+type refusedReads struct{ artifactupload.Reads }
+
+func (refusedReads) Landed(context.Context, artifacts.ID, string, statelog.Freshness) (
+	artifactsdomain.Landed, error) {
+	return artifactsdomain.Landed{}, &artifactsdomain.CarriedObjectGone{Paths: []string{"a.txt"}}
+}
+
+// A RETRY OF AN OPERATION THE LOG REFUSED IS ANSWERED THAT REFUSAL: its first
+// attempt went unanswered and the head has moved since, and the landed read
+// answers the refusal the log recorded, so the retry is answered it, as the
+// first attempt would have been, and gives its upload back as a refusal does.
+//
+// Mutation: answer a refused operation as not landed (412), or keep the claim
+// as for a read nobody served.
+func TestARetryOfAnOperationTheLogRefusedIsAnsweredThatRefusal(t *testing.T) {
+	t.Parallel()
+	g := newLandedRig(t, func(r artifactupload.Reads) artifactupload.Reads { return refusedReads{r} }, true)
+	if _, _, err := g.node.Publish(t.Context(), g.k, g.req); err == nil {
 		t.Fatal("premise: the first attempt's answer was not lost")
 	}
-	if _, _, err := g.node.Publish(ctx, g.k, g.req); !errors.Is(err, errLandedUnserved) {
-		t.Fatalf("the retry beside no node serving the read answered %v, want that failure", err)
+	var gone *artifactsdomain.CarriedObjectGone
+	if _, _, err := g.node.Publish(t.Context(), g.k, g.req); !errors.As(err, &gone) {
+		t.Fatalf("the retry answered %v, want the refusal the log recorded", err)
 	}
-	reads.unserved.Store(false)
-	got, _, err := g.node.Publish(ctx, g.k, g.req)
-	if err != nil || got.Number != 2 || got.Result.OpID != g.landedAs().OpID {
-		t.Errorf("the retry once a node serves the read answered version %d, %v; want the landed version 2",
-			got.Number, err)
+	if state := g.state(); state != "open" {
+		t.Errorf("the upload is %q after the refusal, want it given back open", state)
 	}
 }

@@ -136,17 +136,27 @@
 //
 // A publish not forced is refused as moved before it composes when the head
 // is past its base, and a keyed one's own first attempt may be what moved it:
-// landed, its answer lost before its run closed its record. So a keyed
-// publish whose head is past its base first asks whether its operation landed
-// ([artifactsdomain.PublishOpID], estate's artifacts.landed) at the log's end.
-// Landed, it is answered with that version, writing nothing, and its record
-// is closed with that answer, so every later retry is answered the same. A
-// version retention retired since is answered with its number and version
-// id, its manifest empty. Not landed, the refusal is true and stays true:
-// heads only move forward, the read saw every record appended before it, and
-// an attempt of the operation appended later is decided at the log's end,
-// where the head is past the base, and refused as moved too. A fleet with no
-// data node of a build that serves the read answers 503, never "not landed".
+// landed, its answer lost before its run closed its record. So such a
+// publish first asks whether its operation landed
+// ([artifactsdomain.PublishOpID], estate's artifacts.landed) at the log's end,
+// unless the run proves itself the operation's first attempt: it claimed its
+// upload open, which every attempt that reaches the domain first takes and
+// only a refusal gives back, and the request's digest names the upload. A run
+// that re-took its operation's claim, or names no upload (inline and carried
+// files only, whose reservation an earlier attempt that stored nothing never
+// wrote), asks.
+//
+// Landed, it is answered with that version, writing nothing, its file counts
+// read from the version's manifest and no warnings, and its record is closed
+// with that answer, so every later retry is answered the same. A version
+// retention retired since is answered with its number and version id, no
+// manifest and no counts. An operation the log refused is answered with that
+// refusal, as its first attempt would have been. Not landed, the 412 is true
+// and stays true: heads only move forward, the read saw every record appended
+// before it, and an attempt of the operation appended later is decided at the
+// log's end, where the head is past the base, and refused as moved (the
+// applier's head_moved). While no reachable data node serves the read, the
+// retry answers 503 and keeps its record, never "not landed".
 //
 // A full object store is a refusal like any other ([StoreFull], reason
 // store_full, 507 on the surfaces that map it), never a failure held for a

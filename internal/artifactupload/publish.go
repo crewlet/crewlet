@@ -300,9 +300,10 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	base := head.HeadNumber
 	if !req.Force && req.Base != head.HeadNumber {
 		// A KEYED RETRY WHOSE FIRST ATTEMPT LANDED moved the head itself, and
-		// is answered with what it landed (package doc, "A retry whose first
-		// attempt landed").
-		if c.OpKey != "" && head.HeadNumber > req.Base {
+		// is answered with what it landed; a run that proves itself the first
+		// attempt asks nothing (package doc, "A retry whose first attempt
+		// landed").
+		if c.OpKey != "" && !r.first && head.HeadNumber > req.Base {
 			done, landed, readErr := s.landed(ctx, c, r, req.Artifact, sent(c, digest))
 			switch {
 			case readErr != nil:
@@ -360,6 +361,9 @@ func (s *Service) landed(ctx context.Context, c artifactsdomain.Call, r *run, id
 	published := artifactsdomain.Published{Artifact: id, Number: got.Version.Number,
 		VersionID: got.Version.VersionID, Result: statelog.Result{Outcome: statelog.OutcomeApplied,
 			Position: got.Position, OpID: opID, Version: got.Position.Packed(), Collapsed: true}}
+	if len(got.Version.Manifest.Files) > 0 {
+		r.counts = countsOf(got.Version.Manifest)
+	}
 	r.close(ctx, published, got.Version.Manifest)
 	return published, true, nil
 }
