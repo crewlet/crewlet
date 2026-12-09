@@ -690,7 +690,7 @@ func museMergeSystem(ctx context.Context, box sandbox.Sandbox, paths Paths, syst
 // disable in installed.json ([Paths.MuseInstalled]), a note hook's reject or
 // an installed.json Muse cannot read; a seat skill, by
 // `skills.activation.user` "off" on its file. The nested hook alone never
-// refuses (D709): off with the plugin, or rejected alone, it is left out and
+// refuses: off with the plugin, or rejected alone, it is left out and
 // the lines naming why are returned for the run's skip log. The records are
 // read before the script's remove and install, which would reset them; a run
 // that needs the plugin for nothing else leaves it alone
@@ -989,8 +989,8 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err := writeMuseSkills(ctx, box, req.Skills, paths); err != nil {
 		return "", err
 	}
-	// THE NESTED HOOK SWITCHED OFF is left out, said once in the skip log
-	// (D709); where the notes or loads reinstall the plugin, which drops a
+	// THE NESTED HOOK SWITCHED OFF is left out, said once in the skip log;
+	// where the notes or loads reinstall the plugin, which drops a
 	// person's reject of it, the settings holding it are held to come back.
 	// That hold matters only for a WriteConfig with no standing text: with
 	// it, museMergeSystem holds them anyway.
@@ -1263,7 +1263,7 @@ func museAppendBack(settings map[string]json.RawMessage, home []byte, file strin
 // museCapabilitiesBack sets settings' `runtime_capabilities` of the run's
 // plugin (`plugin:crewlet-notes:*`) back to the ones home, the home's own
 // settings as held, records: the script's remove and install drop a person's
-// reject of a hook the run left out (D709), which the next run must read as
+// reject of a hook the run left out, which the next run must read as
 // it was. Every other capability stays as the file holds it.
 func museCapabilitiesBack(settings map[string]json.RawMessage, home []byte, file string) error {
 	var own struct {

@@ -155,7 +155,7 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 		strings.TrimSuffix(geminiCheckoutsGate(paths), "\n"),
 		// NOTHING OF CREWLET'S OWN SWITCHED OFF OR REPLACED where no tier of the
 		// run's undoes it ([geminiGuard]), checked before Gemini CLI first starts;
-		// the checkouts' hook switched off only said in the skip log (D709).
+		// the checkouts' hook switched off only said in the skip log.
 		"gk=" + q(geminiCheckoutsHook) + "; gs=" + q(GeminiCLI{}.checkoutHome(paths).skipped()),
 		"node " + q(paths.GeminiHelper()) + " guard" + geminiGuard(req) +
 			` ${hk:+--checkouts "$gk" --skipped "$gs"} || exit 1`,

@@ -25,9 +25,53 @@ type PieceWriter interface {
 // What they decide, and so what they write, is a plain stream's: only the
 // bookkeeping differs, and a plain stream builds none of it.
 func NewPieceStream(w PieceWriter) *Stream {
+	return NewMatchStream(pieceOnly{w})
+}
+
+// A MatchWriter takes a [NewMatchStream]'s redaction a piece at a time, as a
+// [PieceWriter] does, and match beside each: where in the text as written the
+// rule that wrote a marker began its match, at or before from (its key, for a
+// rule that keeps its key and separator and marks the value), and from for any
+// other piece. A reader that keeps a stretch of the text from the rules can so
+// tell a marker decided by what lies before the stretch from one decided
+// within it.
+type MatchWriter interface {
+	WriteMatch(text []byte, from, to, match int, marker bool) error
+}
+
+// NewMatchStream is a piece stream ([NewPieceStream]) that hands w, of each
+// marker, where its rule's match began ([MatchWriter]). What it writes is a
+// piece stream's: the match is bookkeeping its stages keep beside the edits.
+func NewMatchStream(w MatchWriter) *Stream {
 	s := newStreamHolding(nil, holdBytes())
 	s.pieces = w
 	return s
+}
+
+// pieceOnly is a [PieceWriter] as a [MatchWriter] that drops each match.
+type pieceOnly struct{ w PieceWriter }
+
+func (p pieceOnly) WriteMatch(text []byte, from, to, _ int, marker bool) error {
+	return p.w.WritePiece(text, from, to, marker)
+}
+
+// OpenMatch is, of a match stream ([NewMatchStream]), the marker its end holds
+// open, its run still being read: where the stretch it stands for begins in
+// the text as written, raw, and where its rule's match began, match; ok is
+// false where its end holds none open, and in any other stream. Every piece
+// after it waits for it to close, so a reader can learn what it stands in
+// front of before it is handed.
+func (s *Stream) OpenMatch() (raw, match int, ok bool) {
+	if s.end == nil || s.end.pieces == nil {
+		return 0, 0, false
+	}
+	es := s.end.pieces.raw.edits
+	for i := len(es) - 1; i >= 0; i-- {
+		if es[i].rawEnd < 0 {
+			return es[i].raw, es[i].match, true
+		}
+	}
+	return 0, 0, false
 }
 
 // startPieces builds a piece stream's stages at its first write: it holds no
@@ -48,7 +92,7 @@ func (s *Stream) startPieces() {
 // hands its writer the stretches between edits as written bytes and each edit
 // as a marker.
 type pieceMap struct {
-	w     PieceWriter
+	w     MatchWriter
 	raw   rawMap
 	buf   []byte
 	at    int
@@ -95,7 +139,7 @@ func (m *pieceMap) hand(e *endSink) {
 			if x.rawEnd < 0 || x.end > m.at+m.known {
 				break
 			}
-			e.err = m.w.WritePiece(m.buf[i:i+x.end-pos], x.raw, x.rawEnd, true)
+			e.err = m.w.WriteMatch(m.buf[i:i+x.end-pos], x.raw, x.rawEnd, x.match, true)
 			i += x.end - pos
 			continue
 		}
@@ -104,7 +148,7 @@ func (m *pieceMap) hand(e *endSink) {
 			next = min(next, m.raw.edits[k].at)
 		}
 		from := m.raw.at(pos)
-		e.err = m.w.WritePiece(m.buf[i:next-m.at], from, from+next-pos, false)
+		e.err = m.w.WriteMatch(m.buf[i:next-m.at], from, from+next-pos, from, false)
 		i = next - m.at
 	}
 	e.n += int64(i)
