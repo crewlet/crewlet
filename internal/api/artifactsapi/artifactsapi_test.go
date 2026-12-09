@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	estaterouter "github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -897,7 +898,9 @@ func TestADesignLayoutReachesThePipeline(t *testing.T) {
 }
 
 // EVERY REFUSAL OF THE PIPELINE AND THE DOMAIN HAS ITS OWN ANSWER, so a client
-// branches on a code, and none of them reads as the node failing.
+// branches on a code, and none of them reads as the node failing: a keyed
+// write that reached only data nodes of the older build, which refuse the
+// digest of its request unread, is 503 too, never a 500.
 func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -929,12 +932,49 @@ func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 		{artifactsdomain.ErrAboveOwnRole, 403, "forbidden"},
 		{artifactsdomain.ErrInvalid, 422, "invalid"},
 		{statelog.ErrUnavailable, 503, "unavailable"},
+		{&estaterouter.ErrUnknownKeys{Op: "artifacts.publish", Keys: []string{"args.Input.Asked"},
+			Nodes: []string{"data-a"}, Unserved: &estaterouter.ErrUnserved{Detail: "data-a"}}, 503, "unavailable"},
 	} {
 		g := newRig(t, true)
 		g.pipeline.err = c.err
 		w := g.do(person("sam"), "POST", at(page, "/versions"), publishV3, append(keyed(), "If-Match", ifMatch2)...)
 		if w.Code != c.status || errorOf(t, w) != c.code {
 			t.Errorf("%v: answered %d %s, want %d %s", c.err, w.Code, errorOf(t, w), c.status, c.code)
+		}
+	}
+}
+
+// AN UPLOAD ANOTHER PUBLISH UNDER THE SAME KEY USED IS TOLD THE NEW KEY: an
+// intent under the key over the same files names that upload again, so the
+// code's own remedy, a new upload, is no way past it; the refusal is still
+// `409 upload_consumed`, its reason `key_reused` and its sentence naming a new
+// Idempotency-Key, while an upload consumed otherwise keeps the code's own.
+//
+// Mutation: drop writeFailed's ErrKeyReused case, or httpjson's situated row
+// for upload_consumed.
+func TestAnUploadAnotherPublishUnderTheKeyUsedNamesANewKey(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		err    error
+		reason string
+		newKey bool
+	}{
+		{fmt.Errorf("%w: upload u-1", artifactupload.ErrKeyReused), "key_reused", true},
+		{fmt.Errorf("%w: upload u-1 is claimed by another publish", artifactupload.ErrUploadConsumed), "", false},
+	} {
+		g := newRig(t, true)
+		g.pipeline.err = c.err
+		w := g.do(person("sam"), "POST", at(page, "/versions"), publishV3, append(keyed(), "If-Match", ifMatch2)...)
+		var answer map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("answered %d %s, not JSON: %v", w.Code, w.Body, err)
+		}
+		reason, _ := answer["reason"].(string)
+		message, _ := answer["message"].(string)
+		if w.Code != http.StatusConflict || answer["error"] != "upload_consumed" || reason != c.reason ||
+			strings.Contains(message, "new Idempotency-Key") != c.newKey {
+			t.Errorf("%v: answered %d %s, want 409 upload_consumed, reason %q, a new key named: %t",
+				c.err, w.Code, w.Body, c.reason, c.newKey)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,7 +66,7 @@ func TestARetriedCreateNamesTheArtifactItsFirstAttemptMade(t *testing.T) {
 	jane.OpKey = statelog.NewOpID(monday, "")
 	in := artifactsdomain.CreateInput{
 		Kind: artifacts.KindHTML, Title: "Once", Owner: "jane", OwnerKind: iam.ActorHuman,
-		First: page(upload(t, "index.html", "<p>once</p>")),
+		First: page(upload(t, "index.html", "<p>once</p>")), Asked: strings.Repeat("a", 64),
 	}
 	first, err := n.writer.Create(t.Context(), jane, in)
 	if err != nil {
