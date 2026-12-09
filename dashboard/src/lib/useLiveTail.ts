@@ -47,6 +47,7 @@ import {
   queryErrorCode,
   type LogRefusal,
   type QueryRefusal,
+  type ExecutorOutput,
   type ExecutorTailAnswer,
 } from "~/protocol/index.ts";
 
@@ -54,8 +55,9 @@ import {
 export interface LiveView {
   /** The last answer, its text left out (the view holds that), or null. */
   answer: ExecutorTailAnswer | null;
-  /** What the view shows. */
+  /** What the view shows, and which of the job's accounts it is. */
   text: string;
+  source: ExecutorOutput["source"];
   /** The cursor: the reading the view holds, how far, and the host's digest
    *  there. An empty epoch asks for a reset. */
   epoch: string;
@@ -75,6 +77,7 @@ export interface LiveView {
 export const EMPTY_VIEW: LiveView = {
   answer: null,
   text: "",
+  source: "none",
   epoch: "",
   end: 0,
   digest: "",
@@ -99,6 +102,12 @@ export function cursorParams(view: LiveView): Record<string, unknown> {
  * does not is a view out of step with that host, and the honest move is to
  * keep what is on screen and ask for a reset next time — never to show a
  * fragment as though it continued the text above it.
+ *
+ * A RESET FROM A READING STILL CATCHING UP DOES NOT REPLACE WHAT THE VIEW
+ * HOLDS (a host that let its reading go reads the stream again from its
+ * start): the view keeps its text and its cursor, so the host answers a delta
+ * once its reading passes what the view holds, and takes the first reset that
+ * has caught up or reaches as far on the same reading.
  */
 export function foldTail(view: LiveView, answer: ExecutorTailAnswer): LiveView {
   const out = answer.output;
@@ -115,10 +124,13 @@ export function foldTail(view: LiveView, answer: ExecutorTailAnswer): LiveView {
   if (!out.reset && !follows) {
     return { ...next, epoch: "", end: 0, digest: "" };
   }
+  const sameAndAsFar = out.epoch === view.epoch && out.end >= view.end;
+  if (out.reset && out.behind > 0 && view.text !== "" && !sameAndAsFar) return next;
   const trimmed = trimFront(follows ? view.text + out.text : out.text, LIVE_OUTPUT_MAX_BYTES);
   return {
     ...next,
     text: trimmed.text,
+    source: out.source,
     epoch: out.epoch,
     end: out.end,
     digest: out.digest,
