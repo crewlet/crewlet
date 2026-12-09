@@ -128,7 +128,7 @@ func TestAnExecutorBlocksFaultNamesItsProfileAndField(t *testing.T) {
 		"{runner: 3}":                   `profile "x": executor.runner: yaml: unmarshal errors`,
 		"{runner: true, temp_env: [a]}": `profile "x": executor.temp_env: yaml: unmarshal errors`,
 		"{runner: true, template: t}": `profile "x": executor.template: is no field of the block: use ` +
-			`"first_request", "floor", "probe_args", "refuses_root", "runner" or "temp_env"`,
+			`"first_request", "floor", "probe_args", "refuses_root", "runner", "series" or "temp_env"`,
 		"{runner: true}": `profile "x": executor.first_request: must be "window" or "box": how a relaunch ` +
 			`judges a continued session's first request on the harness`,
 		"{runner: true, first_request: acme}": `profile "x": executor.first_request: must be "window" or "box"`,
