@@ -225,14 +225,15 @@ func bootCompanyIn(t *testing.T, doc string, model *scriptedModel, dbPath, strea
 	boot.Store.Path = dbPath
 	brokertest.StoreIn(&boot.Stream, streamDir)
 	brokertest.GitletCacheIn(&boot.Gitlet)
-	addr := ""
+	var ln net.Listener
 	if host != nil {
 		host.ring.hold(&boot)
-		addr = host.addr
+		ln = host.port.serve(t)
+	} else {
+		ln = bridgeListener(t)
 	}
 	seedStore(t, &boot)
 
-	ln := bridgeListener(t, addr)
 	// THE API IS SERVED ON ln, and api.port names it, as on a node that
 	// cmd/crewlet starts: an ingress node whose api.port is 0 serves
 	// nothing and joins no relay (internal/engine's joinBridgeFleet), so its
@@ -264,12 +265,12 @@ func bootCompanyIn(t *testing.T, doc string, model *scriptedModel, dbPath, strea
 
 // sameHost is what a node restarted on its host keeps of the one before it:
 // the address its API listened on — the URL a run's box was handed names it —
-// and its Tier A keyring, which signed that URL's token. Both are the
-// operator's file, and a restart changes neither; a harness that changed
-// either would be testing a redeploy, in which a box still running cannot
-// reach its tools by design.
+// held for the whole case ([hostPort]), and its Tier A keyring, which signed
+// that URL's token. Both are the operator's file, and a restart changes
+// neither; a harness that changed either would be testing a redeploy, in
+// which a box still running cannot reach its tools by design.
 type sameHost struct {
-	addr string
+	port *hostPort
 	ring keyring
 }
 
@@ -701,13 +702,9 @@ func TestAnExecutorChecksOutPushesAndIsHeldToItsGrant(t *testing.T) {
 	t.Parallel()
 	// THE NODE'S OWN ADDRESS, KNOWN BEFORE IT BOOTS: CREWLET_BOX_GIT_URL is
 	// read once at boot, and the box dials it from the same host, so the
-	// API's listener is also the box's way to Gitlet.
-	reserve, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve the node's address: %v", err)
-	}
-	addr := reserve.Addr().String()
-	_ = reserve.Close()
+	// API's listener is also the box's way to Gitlet. Held from here on.
+	port := holdHostPort(t)
+	addr := port.addr()
 	stateDir := t.TempDir()
 	tokenPath := filepath.Join(stateDir, "git-token")
 	release := filepath.Join(stateDir, "release")
@@ -721,7 +718,7 @@ func TestAnExecutorChecksOutPushesAndIsHeldToItsGrant(t *testing.T) {
 	doc := withBoxRepo(sandboxCompany(t, model, stateDir))
 	dir := brokertest.TempDir(t)
 	n := &codingNode{node: bootCompanyIn(t, doc, model, filepath.Join(dir, "crewlet.db"),
-		filepath.Join(dir, "stream"), env, &sameHost{addr: addr, ring: fleetRing(t)}), stateDir: stateDir}
+		filepath.Join(dir, "stream"), env, &sameHost{port: port, ring: fleetRing(t)}), stateDir: stateDir}
 	repo := awaitRepo(t, "web", gitlet.RepoStatusActive, n.node)
 	waitFor(t, "the seat to be claimed", func() bool {
 		return slices.Contains(n.engine.Node().Host().Held(), "swe")
@@ -1062,7 +1059,7 @@ func TestAnEngineRestartMidRunStillFinishesTheSameTurn(t *testing.T) {
 	// recount is read off the hold.
 	doc := oneRunAtATime(t, sandboxCompany(t, model, stateDir))
 
-	host := &sameHost{ring: fleetRing(t)}
+	host := &sameHost{port: holdHostPort(t), ring: fleetRing(t)}
 	first := bootCompanyIn(t, doc, model, dbPath, streamDir, env, host)
 	firstNode := &codingNode{node: first, stateDir: stateDir}
 	waitFor(t, "the seat to be claimed", func() bool {
@@ -1090,10 +1087,9 @@ func TestAnEngineRestartMidRunStillFinishesTheSameTurn(t *testing.T) {
 	// the rest of the case.
 	first.chat.Stop(context.Background())
 	first.engine.Stop(context.Background())
-	// AND ITS LISTENER WITH IT, so the next process binds the same address:
+	// AND ITS SERVER WITH IT, so the next process serves the same address:
 	// the run's box was handed a URL on it, as a node restarted on its own
 	// api.port is dialled at the address it had.
-	host.addr = first.server.Listener.Addr().String()
 	first.server.Close()
 
 	second := bootCompanyIn(t, doc, model, dbPath, streamDir, env, host)
