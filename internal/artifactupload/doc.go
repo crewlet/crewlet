@@ -136,15 +136,12 @@
 //
 // A publish not forced is refused as moved before it composes when the head
 // is past its base, and a keyed one's own first attempt may be what moved it:
-// landed, its answer lost before its run closed its record. So such a
-// publish first asks whether its operation landed
-// ([artifactsdomain.PublishOpID], estate's artifacts.landed) at the log's end,
-// unless the run proves itself the operation's first attempt: it claimed its
-// upload open, which every attempt that reaches the domain first takes and
-// only a refusal gives back, and the request's digest names the upload. A run
-// that re-took its operation's claim, or names no upload (inline and carried
-// files only, whose reservation an earlier attempt that stored nothing never
-// wrote), asks.
+// landed, its answer lost before its run closed its record. So every keyed
+// publish not forced whose head is past its base first asks whether its
+// operation landed ([artifactsdomain.PublishOpID], estate's artifacts.landed)
+// at the log's end: one barrier on the conflict path, which is the rare one.
+// No claim proves a first attempt: a refusal reopens an upload, and an upload
+// whose record aged out is made again open under the same id.
 //
 // Landed, it is answered with that version, writing nothing, its file counts
 // read from the version's manifest and no warnings, and its record is closed
@@ -155,8 +152,12 @@
 // and stays true: heads only move forward, the read saw every record appended
 // before it, and an attempt of the operation appended later is decided at the
 // log's end, where the head is past the base, and refused as moved (the
-// applier's head_moved). While no reachable data node serves the read, the
-// retry answers 503 and keeps its record, never "not landed".
+// applier's head_moved). A read that fails (no reachable data node serves it,
+// or its barrier is refused) answers 503, never "not landed", as a keyed
+// write already is in a fleet whose data nodes predate it. A run that took
+// its upload open wrote nothing on it and gives it back, so a rebase under a
+// new key can claim it; one that re-took its operation's claim keeps it, an
+// earlier attempt's outcome unknown.
 //
 // A full object store is a refusal like any other ([StoreFull], reason
 // store_full, 507 on the surfaces that map it), never a failure held for a

@@ -82,10 +82,10 @@ a version declares it, a **datastore**.
   retried after an unknown outcome is answered with what the first attempt
   landed, a publish even once that version moved the head past its base (a
   version since retired by retention is answered with its number and id, and
-  no files), and one the log refused with that refusal. A publish behind the
-  head asks what its operation landed unless it is provably the first attempt
-  (it claimed its upload open); while no reachable data node serves that read,
-  it is answered `503 unavailable`, never `version_moved`.
+  no files), and one the log refused with that refusal. Every keyed publish
+  not forced whose head is past its base asks what its operation landed; while
+  no reachable data node serves that read, it is answered `503 unavailable`,
+  never `version_moved`, and an upload it claimed open is given back.
   Another request under the same key is another operation, but a key names one
   publish: an upload begun under it over the same files is the first's, and
   another publish naming it is refused `409 upload_consumed` (reason

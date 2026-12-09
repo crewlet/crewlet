@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactupload"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -25,6 +26,8 @@ type landedRig struct {
 	node *artifactupload.Service
 	k    artifactsdomain.Call
 	req  artifactupload.PublishRequest
+	// uploader is the call the upload was intended under, where there is one.
+	uploader artifactsdomain.Call
 }
 
 func newLandedRig(t *testing.T, reads func(artifactupload.Reads) artifactupload.Reads, upload bool) *landedRig {
@@ -45,7 +48,8 @@ func newLandedRig(t *testing.T, reads func(artifactupload.Reads) artifactupload.
 		req: artifactupload.PublishRequest{Artifact: id, Base: 1, Mode: manifest.ModePatch,
 			Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("landed notes")}}}}
 	if upload {
-		g.req.Upload = h.upload(h.person("ada", h.opKey("upload")), id, map[string]string{"a.txt": "uploaded"})
+		g.uploader = h.person("ada", h.opKey("upload"))
+		g.req.Upload = h.upload(g.uploader, id, map[string]string{"a.txt": "uploaded"})
 		g.req.Files = append(g.req.Files, artifactupload.FileSpec{Path: "a.txt", Upload: true})
 	}
 	return g
@@ -387,28 +391,122 @@ func TestARetryWhoseLandedReadNobodyServesIsUnansweredNeverMoved(t *testing.T) {
 	}
 }
 
-// A FIRST ATTEMPT BEHIND THE HEAD IS REFUSED MOVED WITHOUT ASKING: a keyed
-// publish that claims its upload open is its operation's first attempt to
-// reach a finalize, so nothing of it landed and the head another writer moved
-// is a plain conflict: 412, its upload given back, with no landed read, so a
-// fleet that serves none still answers it 412 rather than 503.
+// A FRESH CLAIM WHOSE LANDED READ NOBODY SERVES GIVES ITS UPLOAD BACK: a keyed
+// publish behind the head asks what its operation landed, and the read
+// fails; the run took its upload open and wrote nothing on it, so it answers
+// the failure (503 at the API) and the upload is open again, for a rebase
+// under a new key to claim and publish.
 //
-// Mutation: ask every keyed publish behind the head, and the conflict is a
-// 503 that strands the upload claimed.
-func TestAFirstAttemptBehindTheHeadIsRefusedMovedWithoutAsking(t *testing.T) {
+// Mutation: keep a freshly claimed upload finalizing on a failed read, and
+// the rebase is refused it as claimed by another publish.
+func TestAFreshClaimWhoseLandedReadNobodyServesGivesItsUploadBack(t *testing.T) {
 	t.Parallel()
 	g, reads := unservedRig(t, true)
 	g.moveHead()
-	var moved *artifactsdomain.VersionMoved
-	if _, _, err := g.node.Publish(t.Context(), g.k, g.req); !errors.As(err, &moved) {
-		t.Fatalf("the first attempt behind the head answered %v, want it refused as moved", err)
+	if _, _, err := g.node.Publish(t.Context(), g.k, g.req); !errors.Is(err, errLandedUnserved) {
+		t.Fatalf("the publish behind the head answered %v, want the read's failure", err)
 	}
-	if asked := reads.asked.Load(); asked != 0 {
-		t.Errorf("the first attempt asked %d landed reads, want none", asked)
+	if asked := reads.asked.Load(); asked != 1 {
+		t.Errorf("the publish asked %d landed reads, want one", asked)
 	}
 	if state := g.state(); state != "open" {
-		t.Errorf("the upload is %q after the refusal, want it given back open", state)
+		t.Errorf("the upload is %q after the failed read, want it given back open", state)
 	}
+	rebase := g.req
+	rebase.Base = g.head()
+	got, _, err := g.h.svc.Publish(t.Context(), g.h.person("ada", g.h.opKey("rebase")), rebase)
+	if err != nil || got.Number != 3 {
+		t.Errorf("the rebase under a new key answered version %d, %v; want version 3", got.Number, err)
+	}
+}
+
+// A FRESH CLAIM IS NO FIRST ATTEMPT: an upload is claimed open again after its
+// operation landed, by a sibling attempt's refusal reopening it while the
+// first was in flight, or by its record aging out and being made again under
+// the same id; either way a retry that claims it open asks what landed and
+// is answered with that version, never a 412 for its own version.
+//
+// Mutation: skip the landed read for a run that claimed its upload open.
+func TestAFreshClaimIsNoFirstAttempt(t *testing.T) {
+	t.Parallel()
+	t.Run("reopened by a sibling's refusal", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, options{fillable: true})
+		ctx := t.Context()
+		id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+		gate := &heldPut{Backend: h.backend, stored: make(chan struct{}), released: make(chan struct{})}
+		objects, err := objstore.NewStoreAt(gate, h.clock.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deps := h.deps
+		deps.Objects, deps.Writes = objects, &firstAnswerLost{Writes: h.deps.Writes}
+		stalled, err := artifactupload.New(deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := h.person("ada", h.opKey("publish"))
+		req := artifactupload.PublishRequest{Artifact: id, Base: 1, Mode: manifest.ModePatch,
+			Upload: h.upload(h.person("ada", h.opKey("upload")), id, map[string]string{"a.txt": "uploaded"}),
+			Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("notes")},
+				{Path: "a.txt", Upload: true}}}
+		first := make(chan error, 1)
+		go func() {
+			_, _, err := stalled.Publish(context.WithoutCancel(ctx), k, req)
+			first <- err
+		}()
+		select {
+		case <-gate.stored:
+		case err := <-first:
+			t.Fatalf("premise: the first attempt answered %v before storing its notes", err)
+		}
+		h.clock.advance(artifactupload.ClaimLease)
+		h.fillable.full.Store(true)
+		_, _, sibling := h.svc.Publish(ctx, k, req)
+		h.fillable.full.Store(false)
+		close(gate.released)
+		lost := <-first
+		var full *artifactupload.StoreFull
+		if !errors.As(sibling, &full) || lost == nil {
+			t.Fatalf("premise: the sibling answered %v and the first attempt %v; want the store full and "+
+				"the first's answer lost", sibling, lost)
+		}
+		got, _, err := h.svc.Publish(ctx, k, req)
+		if err != nil || got.Number != 2 {
+			t.Errorf("the retry claiming the reopened upload answered version %d, %v; want the landed "+
+				"version 2", got.Number, err)
+		}
+	})
+	t.Run("made again after aging out", func(t *testing.T) {
+		t.Parallel()
+		// A PAGE, which is stored linted, so the artifact never holds its
+		// author's bytes and an intent over it plans its upload again.
+		g := newLandedRig(t, nil, false)
+		ctx := t.Context()
+		files := map[string]string{"about.html": page}
+		g.uploader = g.h.person("ada", g.h.opKey("upload"))
+		g.req.Upload = g.h.upload(g.uploader, g.req.Artifact, files)
+		g.req.Files = append(g.req.Files, artifactupload.FileSpec{Path: "about.html", Upload: true})
+		if _, _, err := g.node.Publish(ctx, g.k, g.req); err == nil {
+			t.Fatal("premise: the first attempt's answer was not lost")
+		}
+		_, rev, err := g.h.fleet.UploadRecord(ctx, g.req.Upload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deleted, err := g.h.fleet.DeleteUploadRecord(ctx, g.req.Upload, rev); err != nil || !deleted {
+			t.Fatalf("premise: age the upload's record out: %t, %v", deleted, err)
+		}
+		if again := g.h.upload(g.uploader, g.req.Artifact, files); again !=
+			g.req.Upload {
+			t.Fatalf("premise: the upload made again is %s, want the same id %s", again, g.req.Upload)
+		}
+		got, _, err := g.node.Publish(ctx, g.k, g.req)
+		if err != nil || got.Number != 2 || got.Result.OpID != g.landedAs().OpID {
+			t.Errorf("the retry claiming the upload made again answered version %d, %v; want the landed "+
+				"version 2", got.Number, err)
+		}
+	})
 }
 
 // refusedReads answers every landed read with the refusal the log recorded for

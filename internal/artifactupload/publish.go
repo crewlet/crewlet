@@ -300,14 +300,14 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	base := head.HeadNumber
 	if !req.Force && req.Base != head.HeadNumber {
 		// A KEYED RETRY WHOSE FIRST ATTEMPT LANDED moved the head itself, and
-		// is answered with what it landed; a run that proves itself the first
-		// attempt asks nothing (package doc, "A retry whose first attempt
-		// landed").
-		if c.OpKey != "" && !r.first && head.HeadNumber > req.Base {
+		// is answered with what it landed. A read that fails is unanswered
+		// (503); a run that took its upload open wrote nothing on it and gives
+		// it back (package doc, "A retry whose first attempt landed").
+		if c.OpKey != "" && head.HeadNumber > req.Base {
 			done, landed, readErr := s.landed(ctx, c, r, req.Artifact, sent(c, digest))
 			switch {
 			case readErr != nil:
-				return artifactsdomain.Published{}, Report{}, r.fail(ctx, readErr)
+				return artifactsdomain.Published{}, Report{}, r.undo(ctx, readErr, r.first || refused(readErr))
 			case landed:
 				return done, r.report(), nil
 			}

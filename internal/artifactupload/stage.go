@@ -429,11 +429,18 @@ func (r *run) owns(f file) bool {
 // bytes stay reserved as the record's Kept. An outcome nobody could establish
 // leaves everything for the retry of the same operation.
 func (r *run) fail(ctx context.Context, cause error) error {
+	return r.undo(ctx, cause, refused(cause))
+}
+
+// undo is [run.fail] told whether cause settled the run's outcome: settled,
+// everything the run wrote is undone and the upload given back; not, all of
+// it is kept for a retry.
+func (r *run) undo(ctx context.Context, cause error, settled bool) error {
 	if r.stage == nil || r.stageNew {
 		return cause
 	}
 	ctx = context.WithoutCancel(ctx)
-	if !refused(cause) {
+	if !settled {
 		// AN OUTCOME NOBODY COULD ESTABLISH keeps everything for the retry,
 		// and gives the lease back so the retry need not wait for it.
 		if _, err := r.s.updateRecord(ctx, r.stage.ID, func(rec *record) error {

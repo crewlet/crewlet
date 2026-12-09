@@ -42,9 +42,9 @@ type run struct {
 	// upload is the caller's upload, claimed by this run; nil for none.
 	upload *record
 
-	// first reports a run that claimed its upload open: no earlier attempt of
-	// its operation reached a finalize, so none landed (package doc, "A retry
-	// whose first attempt landed").
+	// first reports a run that claimed its upload open: it holds no attempt
+	// of its operation's work on it, so a landed read that fails gives the
+	// upload back (package doc, "A retry whose first attempt landed").
 	first bool
 
 	// stage is the record the objects this run writes are reserved under:
