@@ -15,10 +15,13 @@ import (
 // operation, the second collapsed into the first's version; another request
 // under the key is another operation; a keyed write naming no request is
 // refused as one from an older build, the state log's unavailability, with
-// nothing written; a write under no key names none and is its own.
+// nothing written; a digest in any spelling but lowercase hex, or a malformed
+// key whatever the digest, is invalid; a write under no key names none and is
+// its own.
 //
-// Mutation: derive askedOperation's id from the input, or let a keyed write
-// without Asked through.
+// Mutation: derive askedOperation's id from the input or from no digest, let
+// a keyed write without Asked through, take an uppercase digest, or ask for
+// Asked before the key's form.
 func TestAKeyedWriteIsNamedByWhatItAsked(t *testing.T) {
 	t.Parallel()
 	n := newHarness(t)
@@ -52,8 +55,16 @@ func TestAKeyedWriteIsNamedByWhatItAsked(t *testing.T) {
 		!errors.Is(err, statelog.ErrUnavailable) {
 		t.Errorf("a keyed write naming no request answered %v, want it refused as an older build's", err)
 	}
-	if _, err := run(keyed, "a malformed digest's key", "zz", 3); !errors.Is(err, artifactsdomain.ErrInvalid) {
-		t.Errorf("a keyed write naming a malformed digest answered %v, want it invalid", err)
+	for _, digest := range []string{"zz", strings.Repeat("B", 64)} {
+		if _, err := run(keyed, "a malformed digest's key", digest, 3); !errors.Is(err, artifactsdomain.ErrInvalid) {
+			t.Errorf("a keyed write naming the digest %q answered %v, want it invalid", digest, err)
+		}
+	}
+	malformed := jane
+	malformed.OpKey = "not a key"
+	if _, err := run(malformed, "a malformed key's key", "", 3); !errors.Is(err, artifactsdomain.ErrInvalid) ||
+		errors.Is(err, artifactsdomain.ErrUnasked) {
+		t.Errorf("a write under a malformed key naming no request answered %v, want the key invalid", err)
 	}
 	if head := n.head(id); head.HeadNumber != 3 {
 		t.Errorf("the refused writes moved the head to %d", head.HeadNumber)

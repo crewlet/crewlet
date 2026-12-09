@@ -246,38 +246,53 @@ func (w *Writer) operation(c Call, verb, object string, content any) (string, er
 	if err != nil {
 		return "", fmt.Errorf("artifactsdomain: digest what a %s says: %w", verb, err)
 	}
+	key := strings.TrimSpace(c.OpKey)
+	if err := checkKey(key); err != nil {
+		return "", err
+	}
 	sum := sha256.Sum256(said)
-	return keyedOperation(c, verb, object, hex.EncodeToString(sum[:]))
+	return keyedOperation(key, verb, object, hex.EncodeToString(sum[:])), nil
 }
 
 // askedOperation is [Writer.operation] for a write whose input its caller
 // composes (a create, a publish, a brand's adoption): keyed, it is named by
 // asked, the digest of the request, never by the input (package doc, "A keyed
 // write is named by what its request asked"); keyed without asked, it is
-// [ErrUnasked].
+// [ErrUnasked]. The key is held to its form first, so a malformed one is
+// refused as invalid whatever else the call carries, and asked is taken in one
+// spelling only, lowercase hex, so one digest never names two operations.
 func (w *Writer) askedOperation(c Call, verb, object, asked string) (string, error) {
-	switch {
-	case strings.TrimSpace(c.OpKey) == "":
+	key := strings.TrimSpace(c.OpKey)
+	if key == "" {
 		return statelog.NewOpID(time.Now(), verb), nil
-	case asked == "":
+	}
+	if err := checkKey(key); err != nil {
+		return "", err
+	}
+	if asked == "" {
 		return "", ErrUnasked
 	}
-	if raw, err := hex.DecodeString(asked); err != nil || len(raw) != sha256.Size {
-		return "", fmt.Errorf("%w: the request's digest (Asked) is %q, not %d hex digits",
+	if raw, err := hex.DecodeString(asked); err != nil || len(raw) != sha256.Size || hex.EncodeToString(raw) != asked {
+		return "", fmt.Errorf("%w: the request's digest (Asked) is %q, not %d lowercase hex digits",
 			ErrInvalid, asked, 2*sha256.Size)
 	}
-	return keyedOperation(c, verb, object, asked)
+	return keyedOperation(key, verb, object, asked), nil
 }
 
-// keyedOperation is the id of a write under the call's key, derived from the
-// verb, the object and the digest of what it says, at the key's own instant.
-func keyedOperation(c Call, verb, object, digest string) (string, error) {
-	key := strings.TrimSpace(c.OpKey)
+// checkKey refuses an operation key a caller could not have minted.
+func checkKey(key string) error {
 	if err := statelog.CheckCallerOpID(key); err != nil {
-		return "", fmt.Errorf("%w: the operation key: %w", ErrInvalid, err)
+		return fmt.Errorf("%w: the operation key: %w", ErrInvalid, err)
 	}
+	return nil
+}
+
+// keyedOperation is the id of a write under key, a checked one ([checkKey]),
+// derived from the verb, the object and the digest of what it says, at the
+// key's own instant.
+func keyedOperation(key, verb, object, digest string) string {
 	at, _ := statelog.OpMintedAt(key)
-	return statelog.DeriveOpID(at, verb, key, object, digest), nil
+	return statelog.DeriveOpID(at, verb, key, object, digest)
 }
 
 // validCall refuses a caller the records could not name.
