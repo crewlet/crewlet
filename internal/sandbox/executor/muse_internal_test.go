@@ -702,18 +702,15 @@ func TestAMuseSessionIsJudgedOnTheSafeSide(t *testing.T) {
 	}
 }
 
-// MUSE'S ONE RELEASE IS THE ONE ITS PROFILE'S written_for NAMES, read bare
-// as every release here is: never none, so a box or writer whose release
-// does not read ("") never equals it and continues nothing.
+// MUSE'S ONE RELEASE IS NEVER NONE, so a box or writer whose release does
+// not read ("") never equals it and continues nothing.
 //
-// Mutation: read the release from a written_for that names none, or take it
-// from a literal the profile does not hold, and a check goes red.
-func TestMuseIsWrittenForTheReleaseItsProfileNames(t *testing.T) {
+// Mutation: read the release from a profile that states no floor, and a check
+// goes red.
+func TestMuseIsWrittenForOneRelease(t *testing.T) {
 	t.Parallel()
-	p, _ := harnessprofile.Builtin(MuseName)
-	if museSupported() == "" || museSupported() != harnessprofile.Release(p.WrittenFor) {
-		t.Fatalf("the runner is written for %q, and the profile's written_for (%q) names %q", museSupported(),
-			p.WrittenFor, harnessprofile.Release(p.WrittenFor))
+	if museSupported() == "" {
+		t.Fatal("the muse-code profile states no executor floor")
 	}
 	if ok, _ := (Muse{}).Continues("", ""); ok {
 		t.Error("an unread box continues an unread writer's session")

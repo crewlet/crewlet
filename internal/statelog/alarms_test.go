@@ -190,6 +190,17 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"the write-ahead log beside crewlet-replicated.db is 2.0 GiB, held there for 7m by a " +
 				"copy to /var/lib/crewlet/snapshots/snapshot.part.db, which folds it back in when it ends",
 		},
+		"a harness whose largest resumed session the box line cannot hold": {
+			statelog.KindBoxLineShort,
+			statelog.Reading{BoxLineHarness: "claude-code", BoxLine: 2 << 30, BoxLineMost: 2737 << 20,
+				BoxLineResumes: 180 << 20},
+			"claude-code resumes a session at up to 2.7 GiB",
+		},
+		"a launch waiting past the box line's threshold": {
+			statelog.KindBoxMemoryHeld,
+			statelog.Reading{BoxMemoryHeld: 2, BoxMemoryHeldSeat: "swe", BoxMemoryHeldFor: 25 * time.Minute},
+			"2 launch(es) wait for this node's box line, swe's for 25m",
+		},
 		"a pool every reader queues on": {
 			statelog.KindPoolStarved,
 			statelog.Reading{PoolWaitP95: 200 * time.Millisecond},
@@ -1917,4 +1928,33 @@ func TestARaiseInsideTheRelapseWindowKeepsItsRunsStart(t *testing.T) {
 	clock = cleared.Add(statelog.RelapseWindow)
 	tracker.Observe(t.Context(), low)
 	markedSince("raised again at the window", clock, 0)
+}
+
+// THE BOX ALARMS ARE DECIDED AT THEIR LINE: a run that fits the line exactly
+// and a launch waiting exactly the threshold raise nothing, a byte or a
+// nanosecond past them does.
+//
+// Mutations, each red: fire at the line rather than past it, or at the
+// threshold.
+func TestTheBoxAlarmsAreDecidedAtTheirLine(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		kind    statelog.Kind
+		reading statelog.Reading
+		fires   bool
+	}{
+		{statelog.KindBoxLineShort, statelog.Reading{BoxLineHarness: "codex", BoxLine: 1 << 30,
+			BoxLineMost: 1 << 30}, false},
+		{statelog.KindBoxLineShort, statelog.Reading{BoxLineHarness: "codex", BoxLine: 1 << 30,
+			BoxLineMost: 1<<30 + 1}, true},
+		{statelog.KindBoxMemoryHeld, statelog.Reading{BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe",
+			BoxMemoryHeldFor: statelog.BoxMemoryHeldAlarm}, false},
+		{statelog.KindBoxMemoryHeld, statelog.Reading{BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe",
+			BoxMemoryHeldFor: statelog.BoxMemoryHeldAlarm + time.Nanosecond}, true},
+	} {
+		raised := slices.Contains(kindsOf(statelog.EvaluateLocal(c.reading)), c.kind)
+		if raised != c.fires {
+			t.Errorf("%s on %+v raised %v, want %v", c.kind, c.reading, raised, c.fires)
+		}
+	}
 }

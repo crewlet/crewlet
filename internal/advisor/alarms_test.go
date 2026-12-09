@@ -1,6 +1,7 @@
 package advisor_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ func episode(node, kind string, raised time.Time, stood time.Duration) advisor.A
 func TestTheAlarmClassesReadTheTablesKinds(t *testing.T) {
 	t.Parallel()
 	if advisor.AlarmPoolStarved != string(statelog.KindPoolStarved) ||
+		advisor.AlarmBoxMemoryHeld != string(statelog.KindBoxMemoryHeld) ||
 		advisor.AlarmObjectiveBurn != string(statelog.KindObjectiveBurn) {
 		t.Error("an alarm class reads a kind the alarm table does not name")
 	}
@@ -54,6 +56,30 @@ func TestANodeWhoseCallersQueueForAConnectionIsNamed(t *testing.T) {
 	if got := stalls(t, stallShape, advisor.Evidence{Until: monday, Episodes: ev.Episodes, EpisodesUnread: true},
 		advisor.ClassPoolWaits); len(got) != 0 {
 		t.Errorf("an unread history raised %+v", got)
+	}
+}
+
+// A NODE WHOSE LAUNCHES WAITED FOR ITS BOX LINE AGAIN AND AGAIN, OR LONG, IS
+// THE OWNER'S, on the same bounds as a pool's waits: named per node, with
+// the memory to give it. A pool's waits on the same node are not its waits.
+// Mutation: read another kind's episodes, and the class raises on a node
+// whose launches never waited, or misses the one whose did.
+func TestANodeWhoseLaunchesWaitForItsBoxLineIsNamed(t *testing.T) {
+	t.Parallel()
+	ev := advisor.Evidence{Until: monday, Episodes: []advisor.AlarmEpisode{
+		episode("seats-1", advisor.AlarmBoxMemoryHeld, monday.Add(-3*time.Hour), 20*time.Minute),
+		episode("seats-1", advisor.AlarmBoxMemoryHeld, monday.Add(-2*time.Hour), 20*time.Minute),
+		episode("seats-1", advisor.AlarmBoxMemoryHeld, monday.Add(-time.Hour), 0),
+		episode("seats-2", advisor.AlarmPoolStarved, monday.Add(-72*time.Hour), 70*time.Minute),
+		episode("seats-3", advisor.AlarmBoxMemoryHeld, monday.Add(-50*time.Hour), 15*time.Minute),
+	}}
+	found := stalls(t, stallShape, ev, advisor.ClassBoxMemoryHeld)
+	if len(found) != 1 || found[0].Subject.Name != "seats-1" {
+		t.Fatalf("raised %+v, want seats-1 alone (three in a day)", found)
+	}
+	if f := found[0]; f.Item != "3 waits in the last day, 100 minutes this week" || f.Severity != advisor.SeverityCosts ||
+		f.Fix.Kind != advisor.FixExternalStep || !strings.Contains(f.Fix.Sentence, "Give seats-1 more memory") {
+		t.Errorf("seats-1 = %+v", f)
 	}
 }
 

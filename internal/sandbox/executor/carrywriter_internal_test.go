@@ -24,9 +24,9 @@ func TestEveryCarrierRefusesABoxThatNamedNoReleaseAndJudgesAWriterAlone(t *testi
 		writers []string
 	}{
 		{"claude-code", ClaudeCode{}, "2.1.322", []string{"2.1.310", "2.1.300", "2.1.299", ""}},
-		{"opencode", OpenCode{}, openCodeRelease, []string{openCodeRelease, "2.3.1", "2.3.3", ""}},
+		{"opencode", OpenCode{}, openCodeRelease(), []string{openCodeRelease(), "2.3.1", "2.3.3", ""}},
 		{"codex", Codex{}, codexCarryRelease, []string{codexCarryRelease, "0.170.0", "0.172.0", ""}},
-		{"pi", Pi{}, piSupported, []string{piSupported, "1.5.9", "1.6.1", ""}},
+		{"pi", Pi{}, piSupported(), []string{piSupported(), "1.5.9", "1.6.1", ""}},
 	} {
 		for _, box := range []string{"", "nightly", "1.2"} {
 			if ok, why := c.carrier.Continues(box, c.writers[0]); ok || !strings.Contains(why, "named no release") {
@@ -45,13 +45,13 @@ func TestEveryCarrierRefusesABoxThatNamedNoReleaseAndJudgesAWriterAlone(t *testi
 	}
 }
 
-// AN UNREAD WRITER CONTINUES IN NO BOX, for every carrier (all ten): a
+// AN UNREAD WRITER CONTINUES IN NO BOX, for every carrier (all nine): a
 // session whose writer named no release this build reads (a pre-release, a
 // snapshot, none, which releaseOf reads as "") is refused alone and beside a
 // box of every release, saying why; read as current, it would be carried into
 // a box older than its writer. And a Codex, Copilot, Kimi Code, Muse Code,
-// Hermes Agent, Pi, Grok Build or Cursor Agent box of another release than its
-// one supported continues not even its own copy ([inPlaceGate]).
+// Hermes Agent, Pi or Grok Build box of another release than its one supported
+// continues not even its own copy ([inPlaceGate]).
 //
 // Mutation: take an unread writer for a current one in any carrier's
 // ContinuesWriter, or let either box continue its own copy on another release,
@@ -64,15 +64,14 @@ func TestAnUnreadWriterContinuesInNoBox(t *testing.T) {
 		boxes   []string
 	}{
 		{"claude-code", ClaudeCode{}, []string{"2.1.310", "2.1.322", "9.0.0"}},
-		{"opencode", OpenCode{}, []string{openCodeRelease, "2.3.3", "9.0.0"}},
+		{"opencode", OpenCode{}, []string{openCodeRelease(), "2.3.3", "9.0.0"}},
 		{"codex", Codex{}, []string{codexCarryRelease}},
 		{"copilot", Copilot{}, []string{copilotFloor()}},
-		{"kimi-code", Kimi{}, []string{kimiSupported}},
+		{"kimi-code", Kimi{}, []string{kimiSupported()}},
 		{"muse-code", Muse{}, []string{museSupported()}},
 		{"hermes", Hermes{}, []string{hermesFloor()}},
-		{"pi", Pi{}, []string{piSupported}},
+		{"pi", Pi{}, []string{piSupported()}},
 		{"grok", Grok{}, []string{grokSupported()}},
-		{"cursor-agent", CursorAgent{}, []string{cursorReleaseName}},
 	} {
 		if ok, why := c.carrier.ContinuesWriter(""); ok || why == "" {
 			t.Errorf("%s: an unread writer continues %v (%q), want refused, saying why", c.name, ok, why)
@@ -87,7 +86,7 @@ func TestAnUnreadWriterContinuesInNoBox(t *testing.T) {
 	// release in place, as its run's gate does ([inPlaceGate]).
 	for name, gate := range map[string]inPlaceGate{
 		"codex": Codex{}, "copilot": Copilot{}, "kimi-code": Kimi{}, "muse-code": Muse{}, "hermes": Hermes{},
-		"pi": Pi{}, "grok": Grok{}, "cursor-agent": CursorAgent{},
+		"pi": Pi{}, "grok": Grok{},
 	} {
 		if ok, why := gate.continuesInPlace("9.9.9"); ok || why == "" {
 			t.Errorf("%s: a box of 9.9.9 continues its own copy %v (%q), want refused", name, ok, why)
@@ -95,8 +94,8 @@ func TestAnUnreadWriterContinuesInNoBox(t *testing.T) {
 	}
 }
 
-// KIMI CODE, COPILOT, MUSE CODE, HERMES AGENT, PI, GROK BUILD AND CURSOR AGENT
-// JUDGE A WRITER ALONE AS THEY DO BESIDE A BOX: only a session their one
+// KIMI CODE, COPILOT, MUSE CODE, HERMES AGENT, PI AND GROK BUILD JUDGE A
+// WRITER ALONE AS THEY DO BESIDE A BOX: only a session their one
 // supported release wrote continues ([carrier] ContinuesWriter, which the
 // restorer asks with no box), any other writer refused saying why, and
 // Continues beside a supported box answers the same.
@@ -110,13 +109,12 @@ func TestSingleReleaseCarriersContinueOnlyTheirOneReleasesWriter(t *testing.T) {
 		carrier   carrier
 		supported string
 	}{
-		{"kimi-code", Kimi{}, kimiSupported},
+		{"kimi-code", Kimi{}, kimiSupported()},
 		{"copilot", Copilot{}, copilotFloor()},
 		{"muse-code", Muse{}, museSupported()},
 		{"hermes", Hermes{}, hermesFloor()},
-		{"pi", Pi{}, piSupported},
+		{"pi", Pi{}, piSupported()},
 		{"grok", Grok{}, grokSupported()},
-		{"cursor-agent", CursorAgent{}, cursorReleaseName},
 	} {
 		for writer, want := range map[string]bool{c.supported: true, "9.9.9": false, "0.0.1": false, "": false} {
 			ok, why := c.carrier.ContinuesWriter(writer)
@@ -131,8 +129,8 @@ func TestSingleReleaseCarriersContinueOnlyTheirOneReleasesWriter(t *testing.T) {
 	}
 }
 
-// KIMI CODE'S, COPILOT'S, MUSE CODE'S, HERMES AGENT'S, PI'S, GROK BUILD'S AND
-// CURSOR AGENT'S ARCHIVES ARE METERED AS NO FIGURE: this build reads no count
+// KIMI CODE'S, COPILOT'S, MUSE CODE'S, HERMES AGENT'S, PI'S AND GROK BUILD'S
+// ARCHIVES ARE METERED AS NO FIGURE: this build reads no count
 // or estimate of their sessions' next request off an archive, so the take's
 // meter of each states none and fails nothing, whatever the archive holds.
 //
@@ -142,8 +140,7 @@ func TestSingleReleaseArchivesAreMeteredAsNoFigure(t *testing.T) {
 	t.Parallel()
 	archive := `{"type":"usage.record","input_tokens":123456}` + "\n"
 	for name, c := range map[string]carrier{"kimi-code": Kimi{}, "copilot": Copilot{}, "muse-code": Muse{},
-		"hermes": Hermes{}, "pi": Pi{},
-		"grok": Grok{}, "cursor-agent": CursorAgent{}} {
+		"hermes": Hermes{}, "pi": Pi{}, "grok": Grok{}} {
 		read, err := c.meter(t.Context(), strings.NewReader(archive), "s-1", "1.0.0", nil)
 		if err != nil || read != (meterReading{}) {
 			t.Errorf("%s: the meter reads %+v (%v), want no figure", name, read, err)
@@ -175,7 +172,7 @@ func TestAReleaseNamesItsThreeNumbersAndNoMore(t *testing.T) {
 		writer  string
 	}{
 		"claude-code": {ClaudeCode{}, "2.1.310.1"},
-		"opencode":    {OpenCode{}, openCodeRelease + ".1"},
+		"opencode":    {OpenCode{}, openCodeRelease() + ".1"},
 		"copilot":     {Copilot{}, copilotFloor() + ".1"},
 	} {
 		if ok, why := c.carrier.ContinuesWriter(c.writer); ok || why == "" {

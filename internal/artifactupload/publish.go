@@ -166,6 +166,9 @@ func (s *Service) Create(ctx context.Context, c artifactsdomain.Call, req Create
 }
 
 func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req CreateRequest) (artifactsdomain.Published, Report, error) {
+	// WHAT IT ASKED, kept before the starter fills its files from the
+	// adopted brand, which a retry may read moved.
+	askedReq := req
 	if !req.Kind.Valid() {
 		return artifactsdomain.Published{}, Report{}, fmt.Errorf("%w: kind %q is not one of %s",
 			ErrInvalid, req.Kind, words.Or(artifacts.Kinds))
@@ -201,10 +204,14 @@ func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req Create
 	}); err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
-	if err := s.turns.publish(c.TurnID, "", c.OpKey); err != nil {
+	digest, err := askedOfCreate(askedReq)
+	if err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
-	r, err := s.newRun(ctx, c, req.Kind, artifacts.ID{}, req.Upload, purposeCreate)
+	if err = s.turns.publish(c.TurnID, "", operationOf(c, digest)); err != nil {
+		return artifactsdomain.Published{}, Report{}, err
+	}
+	r, err := s.newRun(ctx, c, operationOf(c, digest), req.Kind, artifacts.ID{}, req.Upload, purposeCreate)
 	if err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
@@ -220,7 +227,7 @@ func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req Create
 	published, err := s.writes.Create(ctx, c, artifactsdomain.CreateInput{
 		Kind: req.Kind, Title: req.Title, Description: req.Description, Icon: req.Icon,
 		Owner: req.Owner, OwnerKind: req.OwnerKind, SourceKey: req.SourceKey,
-		First: in, Shares: req.Shares, Folder: req.Folder,
+		First: in, Shares: req.Shares, Folder: req.Folder, Asked: sent(c, digest),
 	})
 	if err != nil {
 		return published, Report{}, r.fail(ctx, err)
@@ -256,11 +263,15 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	if err := checkStrings(c.Authority.Actor.Kind, map[string]string{"the label": req.Label}); err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
-	if err := s.turns.publish(c.TurnID, req.Artifact.String(), c.OpKey); err != nil {
+	digest, err := askedOfPublish(req)
+	if err != nil {
+		return artifactsdomain.Published{}, Report{}, err
+	}
+	if err = s.turns.publish(c.TurnID, req.Artifact.String(), operationOf(c, digest)); err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
 	if req.RestoreFrom != 0 {
-		return s.restore(ctx, c, req)
+		return s.restore(ctx, c, req, sent(c, digest))
 	}
 	if !req.Mode.Valid() {
 		return artifactsdomain.Published{}, Report{}, fmt.Errorf("%w: mode %q is not whole or patch",
@@ -279,7 +290,7 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	}
 	// THE RUN FIRST, so a retry of a publish that landed is answered with
 	// what it landed, whatever the head has done since.
-	r, err := s.newRun(ctx, c, head.Kind, req.Artifact, req.Upload, purposePublish)
+	r, err := s.newRun(ctx, c, operationOf(c, digest), head.Kind, req.Artifact, req.Upload, purposePublish)
 	if err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
@@ -288,6 +299,19 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	}
 	base := head.HeadNumber
 	if !req.Force && req.Base != head.HeadNumber {
+		// A KEYED RETRY WHOSE FIRST ATTEMPT LANDED moved the head itself, and
+		// is answered with what it landed. A read that fails is unanswered
+		// (503); a run that took its upload open wrote nothing on it and gives
+		// it back (package doc, "A retry whose first attempt landed").
+		if c.OpKey != "" && head.HeadNumber > req.Base {
+			done, landed, readErr := s.landed(ctx, c, r, req.Artifact, sent(c, digest))
+			switch {
+			case readErr != nil:
+				return artifactsdomain.Published{}, Report{}, r.undo(ctx, readErr, r.first || refused(readErr))
+			case landed:
+				return done, r.report(), nil
+			}
+		}
 		// REFUSED BEFORE A BYTE IS WRITTEN: the domain would refuse the
 		// record the same way, and an edit aimed at another version is
 		// never re-aimed at the head.
@@ -306,7 +330,7 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	if err != nil {
 		return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
 	}
-	in.Artifact, in.Base, in.Force, in.Label = req.Artifact, req.Base, req.Force, req.Label
+	in.Artifact, in.Base, in.Force, in.Label, in.Asked = req.Artifact, req.Base, req.Force, req.Label, sent(c, digest)
 	decided := s.now()
 	published, err := s.writes.Publish(ctx, c, in)
 	if bytesFree(req) {
@@ -317,6 +341,31 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	}
 	r.close(ctx, published, in.Manifest)
 	return published, r.report(), nil
+}
+
+// landed answers a keyed publish whose operation already applied with what it
+// landed, closing the run's record with that answer so a later retry is
+// answered the same from it; false where the operation landed nothing. Read
+// at the log's end, so "nothing" is final (package doc).
+func (s *Service) landed(ctx context.Context, c artifactsdomain.Call, r *run, id artifacts.ID,
+	asked string) (artifactsdomain.Published, bool, error) {
+
+	opID, err := artifactsdomain.PublishOpID(c, artifactsdomain.PublishInput{Artifact: id, Asked: asked})
+	if err != nil {
+		return artifactsdomain.Published{}, false, err
+	}
+	got, err := s.reads.Landed(ctx, id, opID, statelog.Freshness{Level: statelog.ReadLinearizable})
+	if err != nil || !got.Found {
+		return artifactsdomain.Published{}, false, err
+	}
+	published := artifactsdomain.Published{Artifact: id, Number: got.Version.Number,
+		VersionID: got.Version.VersionID, Result: statelog.Result{Outcome: statelog.OutcomeApplied,
+			Position: got.Position, OpID: opID, Version: got.Position.Packed(), Collapsed: true}}
+	if len(got.Version.Manifest.Files) > 0 {
+		r.counts = countsOf(got.Version.Manifest)
+	}
+	r.close(ctx, published, got.Version.Manifest)
+	return published, true, nil
 }
 
 // headFor is the artifact's head as a publish based on base decides against.
@@ -340,7 +389,8 @@ func (s *Service) headFor(ctx context.Context, id artifacts.ID, base int, force 
 
 // restore is a rollback: version RestoreFrom's files as a new version, every
 // entry carried, so no byte moves and nothing is linted again.
-func (s *Service) restore(ctx context.Context, c artifactsdomain.Call, req PublishRequest) (artifactsdomain.Published, Report, error) {
+func (s *Service) restore(ctx context.Context, c artifactsdomain.Call, req PublishRequest,
+	asked string) (artifactsdomain.Published, Report, error) {
 	if req.Upload != "" || len(req.Files) > 0 || len(req.Edits) > 0 || req.Entry != "" {
 		return artifactsdomain.Published{}, Report{}, fmt.Errorf("%w: a rollback names the version "+
 			"it restores and nothing else", ErrInvalid)
@@ -366,7 +416,7 @@ func (s *Service) restore(ctx context.Context, c artifactsdomain.Call, req Publi
 	}
 	return s.writeOnly(ctx, c, artifactsdomain.PublishInput{
 		Artifact: req.Artifact, Base: req.Base, Force: req.Force, RestoredFrom: req.RestoreFrom,
-		Label: req.Label, Contract: contract, Capabilities: req.Capabilities,
+		Label: req.Label, Contract: contract, Capabilities: req.Capabilities, Asked: asked,
 	})
 }
 
@@ -447,8 +497,13 @@ func (s *Service) addAsset(ctx context.Context, c artifactsdomain.Call, id artif
 		}
 		return asset, err
 	}
+	var named int64
 	closed, err := s.updateRecord(context.WithoutCancel(ctx), upload, func(r *record) error {
+		named = 0
 		if j := r.fileAt(p); j >= 0 {
+			if r.Files[j].held() {
+				named = r.Files[j].Size
+			}
 			r.Files[j].State = fileNamed
 		}
 		if r.heldBytes() == 0 {
@@ -463,7 +518,7 @@ func (s *Service) addAsset(ctx context.Context, c artifactsdomain.Call, id artif
 		log.WarnContext(ctx, "artifact_upload_record_failed", "upload", upload, "error", err.Error())
 		return asset, nil
 	}
-	s.release(ctx, closed.ID)
+	s.release(ctx, closed.ID, named)
 	return asset, nil
 }
 

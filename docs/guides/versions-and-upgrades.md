@@ -10,26 +10,21 @@ together, and how to pin the one you run.
 
 A release is `v` and a [semantic version](https://semver.org/),
 `vMAJOR.MINOR.PATCH`, and every name of it is that same string: the Git tag,
-the image tag (`ghcr.io/crewlet/crewlet:v1.0.0`), the Go module version, and
+the image tag (`ghcr.io/crewlet/crewlet:v0.2.0`), the Go module version, and
 what the engine reports:
 
 ```console
 $ crewlet version
-crewlet v1.0.0 (<the commit the release was built from>)
+crewlet v0.2.0 (<the commit the release was built from>)
 ```
 
 - The **patch** number moves for fixes.
-- The **minor** number moves for features, and for any other change that
-  breaks nothing an earlier release shipped.
-- The **major** number moves for a change that breaks something an earlier
+- The **minor** number moves for features. While the major number is `0`, as
+  it is today, it also moves for a change that breaks something an earlier
   release shipped, and that release's notes say what to change before you
   upgrade.
-- A **pre-release** (`v1.1.0-rc.1`) is a candidate. It never becomes GitHub's
+- A **pre-release** (`v0.3.0-rc.1`) is a candidate. It never becomes GitHub's
   "Latest" release or the `latest` image tag, so you only run one by naming it.
-
-`v1.0.0` is the first stable release, and these rules cover what you depend
-on: the configuration format and its schema, the `crewlet` CLI, the HTTP API,
-event types, and the data a release writes. They do not cover the Go packages.
 
 Every release is the next number after the one before it; nothing is skipped
 or reused. The release notes on each
@@ -42,8 +37,8 @@ below is promised for them.
 
 ## Which versions run together
 
-**From `v1.0.0` on, two consecutive releases, N and N-1, run side by side, and
-N-1 upgrades to N in place.**
+**Two consecutive releases, N and N-1, run side by side, and N-1 upgrades to N
+in place.**
 
 - **In one company's fleet**, nodes of N-1 and N serve together while you
   replace them one at a time: that is a rolling upgrade
@@ -68,14 +63,12 @@ Name an exact release everywhere you deploy, never `latest` or `main`. A
 deployment that names `latest` upgrades whenever it pulls, which can skip a
 release and so leave the promise above.
 
-- **The container image**: `ghcr.io/crewlet/crewlet:v1.0.0`, or its digest
+- **The container image**: `ghcr.io/crewlet/crewlet:v0.2.0`, or its digest
   (`ghcr.io/crewlet/crewlet@sha256:...`) to hold the exact bytes you verified.
   A digest never moves; a tag is moved only by a re-run of its own release.
 - **A binary**: the archive of that release, verified as
   [Installation](../getting-started/installation.md#install) shows.
-- **`go install`**: `go install github.com/crewlet/crewlet/cmd/crewlet@v1.0.0`.
-  From `v2.0.0` on, the module path carries the major:
-  `github.com/crewlet/crewlet/v2/cmd/crewlet@v2.0.0`.
+- **`go install`**: `go install github.com/crewlet/crewlet/cmd/crewlet@v0.2.0`.
 - **On Kubernetes with
   [crewlet-operator](https://github.com/crewlet/crewlet-operator)**: an
   EngineClass's `spec.engine.image` names the image by tag or by digest. With

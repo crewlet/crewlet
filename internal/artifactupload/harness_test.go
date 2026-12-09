@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -124,6 +125,9 @@ type harness struct {
 	meter   *meter
 	judged  *judged
 	svc     *artifactupload.Service
+	// deps is what svc was built from, which [harness.node] builds another
+	// node's service from.
+	deps artifactupload.Deps
 
 	// fillable is the backend a fillable harness fills, nil otherwise.
 	fillable *fillableBackend
@@ -137,6 +141,15 @@ type harness struct {
 	// adopted is the company's adopted brand the domain answers, nil for
 	// none: what a brand copy and a deck begun in the brand read.
 	adopted *artifactsdomain.Adoption
+
+	// landedAsks is every landed read the pipeline made, as it asked it.
+	landedAsks []landedAsk
+}
+
+// landedAsk is one landed read: the operation and the level it was asked at.
+type landedAsk struct {
+	opID  string
+	level statelog.ReadLevel
 }
 
 // brandReads is the domain's reader answering the case's adopted brand: an
@@ -153,6 +166,24 @@ type brandReads struct {
 func (r brandReads) CarriedVersion(ctx context.Context, id artifacts.ID, number int) (
 	artifactsdomain.Version, error) {
 	return r.Version(ctx, id, number)
+}
+
+// Landed records the ask and reads the domain's own copy, which in process is
+// the log's end: the harness's reader holds no read index, so a linearizable
+// read is answered at the level that copy serves.
+func (r brandReads) Landed(ctx context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (
+	artifactsdomain.Landed, error) {
+	r.h.mu.Lock()
+	r.h.landedAsks = append(r.h.landedAsks, landedAsk{opID: opID, level: fresh.Level})
+	r.h.mu.Unlock()
+	return r.Reader.Landed(ctx, id, opID, statelog.Freshness{Level: statelog.ReadStale})
+}
+
+// asks is every landed read the pipeline made so far.
+func (h *harness) asks() []landedAsk {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.landedAsks)
 }
 
 func (r brandReads) Brand(context.Context, statelog.Freshness) (artifactsdomain.Adoption, bool, error) {
@@ -311,10 +342,27 @@ func newHarness(t *testing.T, o options) *harness {
 		}
 		deps.Vendor = cache
 	}
+	h.deps = deps
 	if h.svc, err = artifactupload.New(deps); err != nil {
 		t.Fatal(err)
 	}
 	return h
+}
+
+// node is another node beside h: a service over the same backend, domain and
+// fleet, through a store of its own and reservations reaching h's fleet.
+func (h *harness) node(objects *objstore.Store, res artifactupload.Reservations) *artifactupload.Service {
+	h.t.Helper()
+	deps := h.deps
+	deps.Objects, deps.Reservations = objects, res
+	if deps.Presign != nil {
+		deps.Presign = objects
+	}
+	svc, err := artifactupload.New(deps)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return svc
 }
 
 func defaultLimits() artifacts.Limits {

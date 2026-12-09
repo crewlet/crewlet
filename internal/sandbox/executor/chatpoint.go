@@ -288,7 +288,7 @@ func (GeminiCLI) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 		envFiles: []string{".gemini/.env", ".env"}, envKeys: geminiEnvKeys, envNames: []string{"GEMINI_EXP"},
 		signIn: true, context: true, geminiDir: paths.GeminiDir(),
 	}
-	return readChatPoint(ctx, box, ask, GeminiCLI{}, "Gemini CLI", geminiRelease, read, func(a chatPointAnswer) sandbox.BoxPoint {
+	return readChatPoint(ctx, box, ask, GeminiCLI{}, "Gemini CLI", geminiRelease(), read, func(a chatPointAnswer) sandbox.BoxPoint {
 		held := geminiContextBytes(a)
 		switch {
 		case ask.Model == "":
@@ -342,7 +342,7 @@ func (QwenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 		envFiles: []string{".qwen/.env", ".env"}, envKeys: envKeys,
 		envNames: []string{"QWEN_COMPACT_SCREENSHOT"},
 	}
-	return readChatPoint(ctx, box, ask, QwenCode{}, "Qwen Code", qwenRelease, read, func(chatPointAnswer) sandbox.BoxPoint {
+	return readChatPoint(ctx, box, ask, QwenCode{}, "Qwen Code", qwenRelease(), read, func(chatPointAnswer) sandbox.BoxPoint {
 		if qwenSignIn(ask.Env) != qwenAuthOpenAI {
 			return pointMarked(sandbox.PointSettings, "the run signs Qwen Code in by its paid login, whose "+
 				"model list may set the model and its window, and which was not measured")

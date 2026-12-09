@@ -164,7 +164,6 @@ export const VENDORS: Readonly<Record<AtlasVendor, { name: string; mark?: MarkVe
   apple: { name: "Apple", mark: "apple" },
   atlassian: { name: "Atlassian", mark: "atlassian" },
   cloudflare: { name: "Cloudflare", mark: "cloudflare" },
-  cursor: { name: "Cursor" },
   datadog: { name: "Datadog", mark: "datadog" },
   digitalocean: { name: "DigitalOcean", mark: "digitalocean" },
   expo: { name: "Expo", mark: "expo" },

@@ -228,7 +228,7 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 		auth.UnavailableIdentity(w, err)
 		return
 	}
-	verifier, hashed := s.hash(w, r, adm, in.Password, "invite")
+	verifier, hashed := s.hash(w, r, in.Password, "invite")
 	if !hashed {
 		return
 	}

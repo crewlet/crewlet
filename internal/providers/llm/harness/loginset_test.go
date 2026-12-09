@@ -21,7 +21,7 @@ import (
 )
 
 // The cases here hold the SHARED LOGIN TO BEING ONE LOGIN. kimi-code,
-// gemini-cli, cursor-agent and hermes each keep a login in two files, and a
+// gemini-cli and hermes each keep a login in two files, and a
 // login is only a login while both come from the same sign-in: every writer
 // used to replace them one rename at a time, so a writer killed or refused by
 // the disk between two renames left half of one, which every presence check,

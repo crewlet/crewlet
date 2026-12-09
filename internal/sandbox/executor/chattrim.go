@@ -88,7 +88,7 @@ END { if (b) print b; exit !b }`
 
 // trimRelease is the release Gemini CLI's trim was measured on ([trimmer]):
 // the one release a session continues on.
-func (GeminiCLI) trimRelease() string { return geminiRelease }
+func (GeminiCLI) trimRelease() string { return geminiRelease() }
 
 // trimRecord cuts a chat file before its newest compression
 // ([chatTrimRecord], [geminiBoundaryAwk]).
@@ -98,7 +98,7 @@ func (GeminiCLI) trimRecord(src, dst string) string {
 
 // trimRelease is the release Qwen Code's trim was measured on ([trimmer]):
 // the one release a session continues on.
-func (QwenCode) trimRelease() string { return qwenRelease }
+func (QwenCode) trimRelease() string { return qwenRelease() }
 
 // trimRecord cuts a chat file before its newest compaction
 // ([chatTrimRecord], [qwenBoundaryAwk]).

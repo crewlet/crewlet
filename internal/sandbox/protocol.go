@@ -408,6 +408,13 @@ type RunHandle struct {
 	// that its harness never connected. False on a handle a runner's Start
 	// answers.
 	BridgeHolderChanged bool
+
+	// FailureReadBy is when the collection ends its read of the run's error
+	// stream for the reads after it to keep their whole budgets, on the clock
+	// of the node reading the box: set from the deadline that read runs under,
+	// for a read for another node the wait it carried ([failureReadBy]); zero
+	// where nothing bounds it but [FailureReadWait].
+	FailureReadBy time.Time
 }
 
 // Result is one launch's outcome.
@@ -637,6 +644,16 @@ type Result struct {
 	// succeed, and the box's word, as ContextExhausted is.
 	RequestRefused bool
 
+	// ResumeRefused says the harness refused to resume the session the run
+	// continued, before it made a model request: what every later launch of
+	// that session meets again, so none continues it ([resumeRefused]) and its
+	// record says so (types.ExecutorErrorResumeRefused). Set only by a runner
+	// whose decoder reads the refusal as its release was measured to say it;
+	// today Hermes Agent's alone (a resume answer past its client's 8 MiB
+	// frame). Read only on a run that did not succeed, and the box's word, as
+	// ContextExhausted is.
+	ResumeRefused bool
+
 	// RoundCapped says the run ended on the round cap its launch handed it
 	// before it finished (types.ExecutorErrorMaxTurns): Claude Code's
 	// `error_max_turns`. Read only on a run that did not succeed.
@@ -702,6 +719,11 @@ type Result struct {
 	// still paid for. Set by the coordinator, never by a runner; the segment
 	// that resumes from this collection pays it ([ResumeRequest.Engine]).
 	Condensed AuxTokens
+
+	// Withheld is every piece the collection refused or did not show, for
+	// the node that read the box to count ([CoordinatorOptions.Collects]);
+	// never sent on, so each is counted once, where it was read.
+	Withheld []Withholding `json:"-"`
 }
 
 // usageFloored is r with every count of what the run spent made non-negative,
@@ -834,7 +856,8 @@ type Sandbox interface {
 	// read from the one open, so a file renamed over it after cannot swap in.
 	// Past the whole-read cap it is refused as ReadFile refuses it, its
 	// [*FileTooLargeError] naming the size, and nothing stays open; missing is
-	// nothing and 0. The caller closes it.
+	// nothing and 0. Its body tells what became of the file since the open
+	// ([ChangeOf]). The caller closes it.
 	OpenWhole(ctx context.Context, path string) (io.ReadCloser, int64, error)
 
 	// OpenFile streams a file front to back, for a MACHINE STREAM decoded
@@ -842,7 +865,8 @@ type Sandbox interface {
 	// collection a line at a time. Nothing is refused for its size, since
 	// the reader holds one piece at a time and decides itself what to keep.
 	// A missing file is a reader that yields nothing, as ReadFile's empty
-	// answer is; the caller closes it.
+	// answer is; its body tells what became of the file since the open
+	// ([ChangeOf]). The caller closes it.
 	OpenFile(ctx context.Context, path string) (io.ReadCloser, error)
 
 	// ReadTail reads at most n bytes from the END of a file, with the
@@ -861,7 +885,8 @@ type Sandbox interface {
 	// OpenFile, reading and dropping the earlier bytes, would cost a check
 	// that wrote gigabytes every one of them to keep its last tens of MiB. A
 	// missing file is a reader that yields nothing and a size of 0, as the
-	// others answer; the caller closes it.
+	// others answer; its body tells what became of the file since the open
+	// ([ChangeOf]). The caller closes it.
 	OpenTail(ctx context.Context, path string, n int64) (io.ReadCloser, int64, error)
 
 	// OpenRange streams at most n bytes of a file from byte off, as the file stood
@@ -872,7 +897,9 @@ type Sandbox interface {
 	// the size, so a file that shrank says so; a missing file is nothing and a
 	// size of 0, as the others answer. It may stream fewer than n bytes; the
 	// caller reads on from where it ended. A negative off or n is refused
-	// ([ErrRangeNegative]). The caller closes it.
+	// ([ErrRangeNegative]). Its body tells what became of the file since the
+	// open ([ChangeOf]) and reads its range again ([ReadAgain]). The caller
+	// closes it.
 	OpenRange(ctx context.Context, path string, off, n int64) (io.ReadCloser, int64, error)
 
 	// Touch moves the box's last-seen stamp to now.

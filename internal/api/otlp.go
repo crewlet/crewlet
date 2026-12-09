@@ -100,6 +100,6 @@ func serveOTLP(w http.ResponseWriter, r *http.Request, receiver *sandbox.OtelRec
 	// operator can see it, and is never the box's problem.
 	receiver.Forward(r.Context(), signal, body, r.Header.Get("Content-Type"))
 	w.WriteHeader(http.StatusOK)
-	log.Debug("sandbox_otlp_received", "signal", signal, "trace_id", traceID,
+	log.DebugContext(r.Context(), "sandbox_otlp_received", "signal", signal, "trace_id", traceID,
 		"bytes", len(body))
 }

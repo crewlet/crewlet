@@ -83,7 +83,7 @@ func TestAQwenNoteNoReplyFollowedIsCutBeforeTheLoad(t *testing.T) {
 			if err := os.WriteFile(file, []byte(tc.held), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			script := "v=" + qwenRelease + "\n" +
+			script := "v=" + qwenRelease() + "\n" +
 				chatSessionGate(Session{ID: session, Continues: true, Fresh: fresh}, paths, qwenGate(paths, nil)) +
 				`printf '%s %s' "$k" "$cf"`
 			cmd := exec.CommandContext(t.Context(), sh, "-c", script) //nolint:gosec // the script under test

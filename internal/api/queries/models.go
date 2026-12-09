@@ -865,7 +865,6 @@ type RunnerNode struct {
 	Reported  bool            `json:"reported"`
 	Direct    *RunnerNodeCell `json:"direct"`
 	Container *RunnerNodeCell `json:"container"`
-	Remote    *RunnerNodeCell `json:"remote"`
 	// Kubernetes is the kubernetes cell's probe.
 	Kubernetes *RunnerNodeCell `json:"kubernetes"`
 }
@@ -900,7 +899,7 @@ func (s Sources) llmRunners(ctx context.Context, _ Params) (any, error) {
 			node.Reported = true
 			for p, cell := range map[config.Placement]coord.RunnerCell{
 				config.PlacementDirect: record.Runners.Direct, config.PlacementContainer: record.Runners.Container,
-				config.PlacementRemote: record.Runners.Remote, config.PlacementKubernetes: record.Runners.Kubernetes,
+				config.PlacementKubernetes: record.Runners.Kubernetes,
 			} {
 				view := &RunnerNodeCell{State: string(cell.State), Detail: cell.Detail, Fix: optional(cell.Fix)}
 				if !cell.CheckedAt.IsZero() {
@@ -912,8 +911,6 @@ func (s Sources) llmRunners(ctx context.Context, _ Params) (any, error) {
 					node.Direct = view
 				case config.PlacementContainer:
 					node.Container = view
-				case config.PlacementRemote:
-					node.Remote = view
 				case config.PlacementKubernetes:
 					node.Kubernetes = view
 				}

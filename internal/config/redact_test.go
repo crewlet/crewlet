@@ -559,6 +559,8 @@ func TestEveryCredentialFieldIsTagged(t *testing.T) {
 			"a node holds it in place of the token, and it is not a credential position",
 		"Operate.CredentialSHA256": "the SHA-256 of the operate credential, which " +
 			"opens nothing: the credential itself is never configured",
+		"SecretsVault.TokenFile": "the path of the file holding the token the engine " +
+			"logs in to Vault with, never the token, which is read once at start",
 		"Code.RemoteCredentials": "which variable a mirror or an import may name " +
 			"for its credential, keyed by the variable's NAME and mapped to the " +
 			"hosts its value may be sent to: names and hosts, never a value; the " +

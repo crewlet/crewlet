@@ -10,7 +10,7 @@
 import fsp from "node:fs/promises"
 import net from "node:net"
 
-import { LINE_MAX, isObject } from "./common.mjs"
+import { LINE_MAX, WORD_MAX, describe, isObject } from "./common.mjs"
 import { fence, neutralise, newBoundary } from "./fence.mjs"
 
 // HELLO_MAX bounds a hello, which a few hundred bytes hold.
@@ -95,7 +95,7 @@ export async function serve(o) {
     hello(o, sock)
       .then((said) => said === undefined || accept(o, sock, said, box))
       .catch((err) => {
-        o.log("connection_failed", { error: String(err?.message ?? err).slice(0, 512) })
+        o.log("connection_failed", { error: describe(err) })
         sock.destroy()
       })
   })
@@ -400,7 +400,7 @@ export class Edits {
     }
     if (k === "request") {
       if (m.method === "roots/list" || m.method === "ping") return { toModel: this.lines(m), toServer: [] }
-      this.log("request_refused", { method: m.method.slice(0, 64) })
+      this.log("request_refused", { method: m.method.slice(0, WORD_MAX) })
       return { toModel: [], toServer: [{ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } }] }
     }
     if (k === "notification") {
@@ -415,7 +415,7 @@ export class Edits {
         case "notifications/tools/list_changed":
           return { toModel: this.lines(m), toServer: [] }
       }
-      this.log("notification_dropped", { method: m.method.slice(0, 64) })
+      this.log("notification_dropped", { method: m.method.slice(0, WORD_MAX) })
       return none
     }
     this.log("server_message_dropped", {})

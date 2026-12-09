@@ -273,7 +273,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	for i := 0; len(meter.Boxes) < coord.MaxBoxMeterBoxes; i++ {
 		if uid := numbered(i, coord.MaxBoxMeterUID); coord.BoxMeterShardOf(uid) == meter.Shard {
 			meter.Boxes = append(meter.Boxes, coord.BoxMeterEntry{UID: uid, BoxMeterFigures: meter.Folded,
-				Sampled: widestAt, Gone: widestAt})
+				PeakCPUMillicores: math.MaxInt64, PeakMemoryMiB: math.MaxInt64, Sampled: widestAt, Gone: widestAt})
 		}
 	}
 	add(PositionsWidest{Class: coord.BoxMeterClass, Key: coord.BoxMeterKey(meter.Shard),
@@ -474,7 +474,22 @@ func WidestPositionsRecords() []PositionsWidest {
 		}})
 
 	widestLimit := coord.MaxOperatorLimit
-	limits := coord.OperatorLimits{MaxPeople: &widestLimit, MaxAgentSeats: &widestLimit, SetAt: widestAt}
+	widestStorage := coord.MaxStorageLimit
+	// EVERY NOTICE AT ITS WIDEST: the longest kind and severity, an id of
+	// plain bytes and a title and body of escaped ones.
+	widestNotice := func(i int) coord.OperatorNotice {
+		ends := widestAt
+		return coord.OperatorNotice{ID: numbered(i, coord.MaxNoticeIDBytes), Kind: coord.NoticeMaintenance,
+			Severity: coord.NoticeCritical,
+			Title:    escaped(coord.MaxNoticeTitleBytes/6) + plain(coord.MaxNoticeTitleBytes%6),
+			Body:     escaped(coord.MaxNoticeBodyBytes/6) + plain(coord.MaxNoticeBodyBytes%6), EndsAt: &ends}
+	}
+	notices := make([]coord.OperatorNotice, coord.MaxOperatorNotices)
+	for i := range notices {
+		notices[i] = widestNotice(i)
+	}
+	limits := coord.OperatorLimits{MaxPeople: &widestLimit, MaxAgentSeats: &widestLimit,
+		MaxStorageBytes: &widestStorage, StorageCountsBackups: true, SetAt: widestAt, Notices: notices}
 	add(PositionsWidest{Class: coord.OperatorLimitsClass, Key: coord.OperatorLimitsKey(),
 		Bound: coord.SmallValueBytes, Record: limits,
 		Write: func(ctx context.Context, f coord.Fleet) error {
@@ -484,6 +499,19 @@ func WidestPositionsRecords() []PositionsWidest {
 		Past: func(ctx context.Context, f coord.Fleet) error {
 			past, over := limits, coord.MaxOperatorLimit+1
 			past.MaxPeople = &over
+			_, _, err := f.SetOperatorLimits(ctx, past)
+			return err
+		},
+	})
+	add(PositionsWidest{Class: coord.OperatorLimitsClass, Key: coord.OperatorLimitsKey(),
+		Bound: coord.SmallValueBytes, Record: limits,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetOperatorLimits(ctx, limits)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := limits
+			past.Notices = append(slices.Clone(limits.Notices), widestNotice(coord.MaxOperatorNotices))
 			_, _, err := f.SetOperatorLimits(ctx, past)
 			return err
 		},

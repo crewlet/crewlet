@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"slices"
 	"strings"
@@ -140,6 +141,9 @@ var stallWords = map[Class]said{
 	ClassPoolWaits: {"Callers queued for a database connection on a node.",
 		"Every request, turn and write on that node waited with them. Its database pool had no " +
 			"connection free when they asked."},
+	ClassBoxMemoryHeld: {"Agents waited for a node's memory before they could start.",
+		"Their work waited with them. Other agents' runs held the memory the node keeps for its " +
+			"agents' runs, so each launch queued until one ended."},
 	ClassMergeNoChecks: {"Merges a delegate allowed still went to a person.",
 		"Every merge into this repository waits on a person. A delegate's allow stands only where the " +
 			"code host shows the change passed CI."},
@@ -222,9 +226,9 @@ func roundCap(c *config.Company, ev Evidence) []Finding {
 	return out
 }
 
-// roundCapFix offers the seat twice its cap, at most [config.RoundCapCeiling],
-// or none. A seat already at the ceiling is offered no raise the config would
-// refuse: its items split, or its cap lifted.
+// roundCapFix offers the seat twice its cap, or none. A cap no int can hold
+// twice is offered no raise, which would wrap round to a negative cap the
+// config refuses: its items split, or its cap lifted.
 func roundCapFix(r *config.Role, limit int) Fix {
 	handle := r.Seat().Handle()
 	capTo := func(n int, label string) Option {
@@ -234,14 +238,14 @@ func roundCapFix(r *config.Role, limit int) Fix {
 			Summary: fmt.Sprintf("Set %s's round cap to %d", handle, n)}}
 	}
 	lift := capTo(0, "Lift the cap for this agent")
-	if limit >= config.RoundCapCeiling {
+	if limit > math.MaxInt/2 {
 		return Fix{Kind: FixConfigChange,
-			Sentence: fmt.Sprintf("%s's cap is at the most a round cap may be, %d: split its items into smaller "+
-				"ones, or lift its cap.", r.Name, config.RoundCapCeiling),
+			Sentence: fmt.Sprintf("%s's cap, %d, is too large to double: split its items into smaller ones, or "+
+				"lift its cap.", r.Name, limit),
 			Unchanged: "Every other agent's cap stays as it is.",
 			Options:   []Option{lift}}
 	}
-	raised := min(2*limit, config.RoundCapCeiling)
+	raised := 2 * limit
 	return Fix{Kind: FixConfigChange,
 		Sentence:  fmt.Sprintf("Give %s's runs more rounds, or split its items into smaller ones.", r.Name),
 		Unchanged: "Every other agent's cap stays as it is.",

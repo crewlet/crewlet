@@ -1365,8 +1365,10 @@ func TestARunAnotherRuleClaimsIsNoPieceOfAKey(t *testing.T) {
 			"KEY=" + begin + " " + keyLine + "[...truncated] password=" + wide + " set\n",
 			"KEY=" + m + "] password=" + pw + " set\n",
 		},
+		// The token ends at the key it ran into, whose value the password's
+		// rule then claims: no piece of a key before the END.
 		"a token that ends in a password's key, before an END": {
-			"sk-AAAAAAAAAAAAAAAAAAAApwd: Kk55Lm66NN " + end + "\n", api + ": " + m + "\n",
+			"sk-AAAAAAAAAAAAAAAAAAAApwd: Kk55Lm66NN " + end + "\n", api + "pwd: " + pw + " " + end + "\n",
 		},
 		"in a string, a password's value running on to a token and a piece before an END": {
 			`{"log": "pwd=\nOPENAI_API_KEY=sk-abcdefghij_Ab12CdEf34GhIjKlMnOpQr\n…u1SU1Lf9x= ` + end + `\n"}` + "\n",
@@ -2068,7 +2070,7 @@ func TestAnEndReadsBackAcrossPasswordPrompts(t *testing.T) {
 		"a prompt beside a value a prompt above it named": "u1SU1Lf= fAt0gun+\nPassword:\nSEKRIT2x9  # rotate the password:\n" +
 			"pwd=Ab12cdEF34gh\n" + end + "\n",
 		"a key's piece and a prompt whose key is the value of a key before it": "ffAt0gun passwd:Pwd:\n" + end + "\n",
-		"a key's piece and a prompt whose key a token takes":                   "ffAt0gun sk-" + strings.Repeat("q", 17) + "Pwd:\n" + end + "\n",
+		"a key's piece and a prompt a token ran into":                          "ffAt0gun sk-" + strings.Repeat("q", 17) + "Pwd:\n" + end + "\n",
 	} {
 		once := redact.Secrets(text)
 		if twice := redact.Secrets(once); twice != once {
@@ -2191,11 +2193,10 @@ func TestAPasswordKeyIsHeldUntilItsValueIsWritten(t *testing.T) {
 		// escaped break ended the key's on is the value, as it is on the
 		// key's own line, and no line after decides anything.
 		"punctuation and a key after an escaped break": {[]string{"\"password:\\n\" + pwd: x"}, []int{0}},
-		// The token's marker on the line after ends it as the key's line
-		// does, so the value is none there — and no key holds that line,
-		// since the one written there is inside the token.
+		// The token on the line after ends at the key it runs into, so that
+		// line holds a key of its own, held as the first was.
 		"a key a token runs into on the next line": {
-			[]string{"password: ]", "sk-" + strings.Repeat("A", 20) + "password: ]"}, []int{1, 0},
+			[]string{"password: ]", "sk-" + strings.Repeat("A", 20) + "password: ]"}, []int{1, 1},
 		},
 	} {
 		var text string

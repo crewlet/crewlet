@@ -622,7 +622,7 @@ func Run(ctx context.Context, ph Phases, set Settings, in Input) (_ Result, err 
 		verdict := Check(work, res.Iterations, in.Reply, surface)
 		if verdict.Skip {
 			log.InfoContext(ctx, "turn_no_action", "turn_id", in.RunID,
-				"round", round, "summary", work.Summary)
+				"round", round, "summary_bytes", len(work.Summary))
 			res.Decision = phase.Skipped
 			res.Artifact = work.Summary
 			return res, nil

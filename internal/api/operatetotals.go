@@ -193,7 +193,7 @@ func (a *App) serveOperateUsageTotals(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if wentBack {
-			log.Warn("operate_usage_totals_went_back", "epoch", series.Epoch.Value, "minted", next.Value,
+			log.WarnContext(r.Context(), "operate_usage_totals_went_back", "epoch", series.Epoch.Value, "minted", next.Value,
 				"position", copied.At.String(), "detail", "this node's usage copy has applied the log past "+
 					"the position the epoch's largest totals were read at and holds less, or the box meter "+
 					"holds less than the epoch's largest totals, so the totals went back (a restore that kept "+

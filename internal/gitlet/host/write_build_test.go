@@ -297,7 +297,7 @@ func TestAnEngineWriteIsHeldToTheRelaysFsck(t *testing.T) {
 		t.Errorf("refused writes proposed %d times", n-proposals)
 	}
 	c.p.Commit(c.work, map[string]string{".gitmodules": modules}, "a person's .gitmodules")
-	if res := c.p.Push(c.Ctx, c.work, c.URL(0), "main"); res.Err == nil {
+	if res := c.p.PushOnce(c.Ctx, c.work, c.URL(0), "main"); res.Err == nil {
 		t.Errorf("the relay took a person's push of the .gitmodules the write was refused: %s", res)
 	}
 }

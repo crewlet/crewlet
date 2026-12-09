@@ -34,7 +34,9 @@ differently refuses every peer's records, and a browser signed in against one
 is signed out on the next request that reaches another. See
 [Secret store](../concepts/secret-store.md) for what else it does and for the
 zero-downtime rotation runbook: adding a key and flipping `active_key_id`
-logs nobody out, and **dropping a key early is what ends live sessions**.
+logs nobody out, and **dropping a key early is what ends live sessions**. To
+keep no key material on the host, hold the keyring as Vault transit ciphertext
+instead ([Keeping the keyring in Vault](../concepts/secret-store.md#keeping-the-keyring-in-vault)).
 
 ```yaml
 # crewlet.yaml (Tier A)
@@ -221,6 +223,13 @@ hours of each other:
 - A held call answered by an administrator lapses a day after it was held, by
   the clock of the node deciding the answer: a policy's edge, moved by up to
   the two hours.
+- An [operating insight's](operating-insights.md) or an
+  [engine issue report's](engine-issue-reports.md#how-often) send whose node
+  stopped before it settled is given up, or taken over, once an hour and two
+  have passed since the coordination store took its claim, by the clock of the
+  node reading it. A node whose clock runs further ahead of the store's than
+  the two hours can read a send still under way as stopped: an insight is then
+  shown failed although it went, and a report may go twice.
 - A [joining node](retention.md#the-join-runbook) waits on every node whose
   positions-register row names an artefact and was taken by the coordination
   store within the last forty seconds and two hours, by the joining node's
@@ -862,7 +871,7 @@ api:
 | `/mcp/{token}` — the executors' tool bridge | `api.public` only |
 | `/box/git/*` — a box's git, a coding box's or a check's, on a node whose roles name `gitlet` | `api.public` only |
 | `/box/gitlet/*` — a check's box's reads of its commit, on a node whose roles name `gitlet` | `api.public` only |
-| everything else: `/health`, `/ready`, `/dashboard` and its assets, the sign-in routes under `/auth`, every REST read, `/ws/stream`, `/config`, `/secrets`, `/setup`, `/iam/*`, `/operator/*`, `/backup`, `/fleet/*`, `/worklet/*`, `/doclet/pages/*` | `api.port` only |
+| everything else: `/health`, `/ready`, `/dashboard` and its assets, artifact links (`/artifact/*`), the sign-in routes under `/auth`, every REST read, `/ws/stream`, `/config`, `/secrets`, `/setup`, `/iam/*`, `/operator/*`, `/backup`, `/fleet/*`, `/worklet/*`, `/doclet/pages/*` | `api.port` only |
 
 `api.port` answers a public route with `404 no_route` and a hint naming `api.public`, so a vendor pointed at the wrong port learns it from the first delivery. The public listener answers every other route exactly as it answers a path nothing serves: the same `404`, the same generic hint, nothing saying an admin port exists. It requires no credential and decides before the guard runs, so `/config` there is that same `404` whatever credential is sent. The split is the engine's own, from one list (the `/webhooks/`, `/otlp/`, `/mcp/`, `/box/git/` and `/box/gitlet/` prefixes, the routes that authenticate by a provider signature or a signed per-run or per-check token rather than a person's or token's credential), so there is no allow-list to keep in step with a release's new routes.
 
@@ -933,7 +942,7 @@ A solo node's fleet cannot move while it is stopped, so there the two differ onl
 - **`data`** holds the company's durable state — a copy of the replicated estate, the identity directory's included, and the node's own event log; `ingress` and `workers` need it, and a node without it is [stateless](fleet.md#nodes-that-hold-no-data)
 - **`seats`** runs the agents — claims seat leases, boots the instances, processes their turns
 - **`ingress`** serves the REST API — receives webhooks (Slack, GitLab, Jira, GitHub, Confluence) and publishes them to the event queue
-- **`workers`** runs the company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the learning passes, the state logs' trim, the embedding duty, the object store's collector, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep
+- **`workers`** runs the company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the learning passes, the state logs' trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep
 
 They are one command and build the **same** application: every node learns the company from the active config revision and the live picture from the broadcast event stream. Point `CREWLET_SANDBOX_OTEL_RECEIVER_URL` at an externally reachable `ingress` node, which serves the `/otlp/{token}/v1/{signal}` receiver. A `direct` box needs neither: a node that runs seats, binds `api.port` and forwards to `OTEL_EXPORTER_OTLP_ENDPOINT` gives its own boxes its loopback listener for both. Tokens are per-run and signed with the Tier A keyring, so every node must hold the SAME keyring, or one node's tokens are forged to the other. Rotating it costs nothing in flight: a token names its signing key, so a run keeps working until the key is dropped (runbook: [Secret store](../concepts/secret-store.md)). `CREWLET_MCP_BRIDGE_URL`, which every seat's [executor box](../concepts/llm-backends.md#the-tool-bridge) dials, is likewise the fleet's address, the same on every node: an `ingress` node or a load balancer over several. A bridge session lives in the process holding the run's seat, and the node a call lands on relays it there over the broker, so a `seats` node without `ingress` serves the network no bridge. A `direct` box dials its own node's listener on loopback instead (on a node without `ingress`, `api.port`, served to that host alone). `CREWLET_BOX_GIT_URL`, if the company hosts code, is set on each `seats` node to the Gitlet nodes' public `/box/git` (any of them, or the balancer over them): a run's git token is signed with the same keyring and admitted by the run's row, which every Gitlet node reads.
 
@@ -1027,10 +1036,11 @@ container where the working tree is worth keeping.
 
 A `direct` box is a process tree in the engine's own
 container or systemd unit, so its harness and everything it builds count
-against the engine's memory. Size a node running
-`direct` boxes for all at once: the engine, its host-run harness calls
-(each `providers.llm` entry's `max_concurrent` of them, at 200–400 MB a call)
-and one run per seat at work, builds included (see
+against the engine's memory; so does a `container` box that `run_args` give no
+memory of its own. The node keeps a line of its memory for their harness runs
+([The boxes' line](#the-boxes-line)). Size it for the rest too: its host-run
+harness calls (each `providers.llm` entry's `max_concurrent` of them, at
+120–630 MiB a call) and the builds its runs start, which no line counts (see
 [Replica count](#replica-count)). A `container` box can be bounded
 with `run_args: ["--memory", "4g"]`; one that outgrows it is
 killed inside its container and nowhere else. A browser seat's box holds
@@ -1066,17 +1076,17 @@ process no such priority to set.
 The engine sets the Go runtime's memory limit (`GOMEMLIMIT`) as its runtime
 starts, to nine tenths of what its process may hold: the node's memory (the
 least of the machine's and every cgroup limit) less what the node holds
-outside the runtime. That is the store's [page cache](#the-page-cache) and, on
-a node serving Gitlet, 224 MiB for each admitted git transfer, the background
-budget its maintenance may hold and its read lane's git processes. Near the
+outside the runtime. That is the store's [page cache](#the-page-cache), its
+[boxes' line](#the-boxes-line) and, on a node serving Gitlet, 224 MiB for each
+admitted git transfer, the background budget its maintenance may hold and its
+read lane's git processes. Near the
 limit the collector works harder rather than let the heap grow, so the
 executor's pools are kept at half again their live size, not twice it, and a
 Gitlet node keeps the same lines from its background work
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)). The tenth it
-leaves is for what no line counts: the harness runs of a `direct` box, which
-the limit guards none of ([When the host runs out of memory](#when-the-host-runs-out-of-memory)),
-and native fragmentation. `engine_memory_limit` logs the limit, the memory and
-where it was read, what git holds and everything held outside the runtime.
+leaves is for what no line counts: native fragmentation. `engine_memory_limit`
+logs the limit, the memory and where it was read, what git holds, everything
+held outside the runtime and the boxes' line.
 
 Inside the limit, the payload answers a node builds for its peers (a read of
 a box, a history or memory page, an assistant replay, a live relay's batches,
@@ -1091,6 +1101,50 @@ asker stops waiting first is answered that the budget was full. A Gitlet node
 keeps the budget as a line of its own, 284 MiB with the limit's tenth.
 `crewlet.queue.answers.wait` and `crewlet.queue.answers.held_bytes` show it;
 the budget is an engine constant, not a setting.
+
+### The boxes' line
+
+A node whose company runs seats' harnesses in `direct` boxes, or in `container`
+boxes `run_args` give no memory of their own, keeps a line of its memory for
+those runs, each weighed at least at the largest one-turn peak among those
+harnesses ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory)).
+With `node.max_box_runs` set, the line is that many such runs. Unset, it is what
+the memory leaves, in this order of keeping:
+
+1. the engine's lines above;
+2. on a node serving no Gitlet, the engine's own share for its broker, its heap
+   past the pools and the store past its page cache: 896 MiB, the figure Gitlet
+   keeps for those holders on each core it serves;
+3. one run at that peak, the least a node running seats exists for;
+4. on a Gitlet node, Gitlet's 2 GiB for each core the rest backs whole, and never
+   less than the 512 MiB of the one transfer it always runs
+   ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node));
+5. the boxes, everything left.
+
+A node hosting no such runs keeps no line, and sizes everything as before.
+
+Each launch into such a cell waits, in arrival order, until its run fits in the
+line beside the runs already holding it, each weighed at the session it resumes.
+Every box holds its weight until it is gone, a paused one too. A waiting
+launch reclaims paused boxes whose session is already kept; a paused box whose
+take was refused keeps its weight until `pause_ttl_seconds`, which is how long
+a launch behind it can wait. A session too heavy for the whole line starts
+fresh instead ([A launch waits for its node's memory](../concepts/code-sandbox.md#a-launch-waits-for-its-nodes-memory)).
+`crewlet.executor.box_memory.wait` and `.held_bytes` show how full the line runs.
+A launch waiting past ten minutes raises `box_memory_held`, naming the seat
+waiting longest; a node whose launches keep waiting is the Advisor's
+`sandbox.box_memory_held`. A harness whose largest resumed session the line
+cannot hold raises `box_line_short`, naming the largest session the line
+resumes and the memory to add ([Alarms](../reference/alarms.md)).
+
+A node whose memory cannot hold the engine's lines and one run (or the set line)
+does not start: its error names its memory, what the engine keeps, the runs and
+the harness, the shortfall and what to change (more memory, a lower
+`node.max_box_runs`, or fewer Gitlet processes). The line is sized once, from
+the node's first company, as the git lanes are. A later revision whose
+harnesses no longer fit beside the engine's lines is refused; one that only
+needs more than the node kept is applied, and `node_box_memory_reserved_short`
+says so until the node restarts.
 
 Set `GOMEMLIMIT` yourself, `off` included, and the engine keeps it, logging
 `engine_memory_limit_explicit` with the figure it would have set. A node whose
@@ -1324,7 +1378,7 @@ never comes up.
 **Run one `crewlet run`, and scale up before you scale out.** A single
 engine handles many concurrent turns (agent handlers are
 goroutines), so the practical ceiling is your model plans' and keys' rate
-limits and host memory. Every model call is a harness process of 200–400 MB:
+limits and host memory. Every model call is a harness process of 120–630 MiB:
 the reviewer's, the workers' and the side passes', up to each `providers.llm`
 entry's `max_concurrent` (4) at once, and beside them one executor run per seat
 at work, on the engine host itself for a `direct` cell, which no
@@ -1461,7 +1515,7 @@ What a fleet gets right, each of which was a real defect before:
 - *Live coding sandboxes torn down mid-run.* Recovery is a per-seat step inside the acquire hook, fenced on the claiming node's epoch, instead of a fleet-wide scan that treated every in-flight run as abandoned.
 - *Config activation.* Delivered by the [control plane](../concepts/control-plane.md) — a shared activation pointer whose own revision is the epoch, polled by every node — rather than the competing-consumer subscription that used to let exactly one replica apply a revision while the rest ran the previous company.
 - *Token budgets.* Shared counters in the coordination slot, one slot per calendar window, so an org cap of 500 k a day is 500 k a day across the fleet — and they cover **every** completion the engine makes on a seat's behalf, the turn loop (the round-cap extension judge included), the coding sandbox, the turn-start context assembly and the auxiliary learning passes alike.
-- *Duplicate auto-drafted skill pages and N× LLM spend on synthesis.* Skill clustering, skill curation and episode compaction are [singleton duties](../concepts/seat-ownership.md#singleton-duties) (they share one `worker:` lease, so a fleet runs each of them on exactly one node), along with the scheduler tick, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the maintenance sweep, the state logs' trim, the embedding duty, the object store's collector, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep. Each lease is claimed per tick: a node that stops gracefully gives its duties back as it exits, and one that dies mid-duty hands them back by lapsing, which for the longer duties takes up to their TTL (45 minutes for the maintenance sweep and the trim, three hours for the learning passes).
+- *Duplicate auto-drafted skill pages and N× LLM spend on synthesis.* Skill clustering, skill curation and episode compaction are [singleton duties](../concepts/seat-ownership.md#singleton-duties) (they share one `worker:` lease, so a fleet runs each of them on exactly one node), along with the scheduler tick, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the maintenance sweep, the state logs' trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep. Each lease is claimed per tick: a node that stops gracefully gives its duties back as it exits, and one that dies mid-duty hands them back by lapsing, which for the longer duties takes up to their TTL (45 minutes for the maintenance sweep and the trim, three hours for the learning passes).
 - *Unbounded table growth.* `scheduled_runs` answers a short-horizon question and is written on every event that asks it. The migrations always said they were swept on a TTL; the sweep exists, behind the `maintenance` duty. Most fleet-shared records — the delivery dedupe, the rate valve, the completion ledger and each node's apply status — are not swept here at all: each lives in a [coordination](../concepts/coordination.md) bucket whose own age is its retention, so the broker expires them. Agent-to-agent channels are the exception and *are* swept by the duty, because a bucket age cannot tell an open ask from an answered one — and so is the chat read state of a human seat the company no longer has, which no age could tell from a person who simply has not opened chat for a while, forgotten 24 hours after a sweep first finds the seat gone — and so are the removal markers every bucket with no age keeps, which the duty sweeps after three hours so a listing never re-reads every record the company has ever removed. The apply status is the one that hides: it is keyed by *node* rather than by event, so it does not look short-horizon — but a node that is scaled in, redeployed or crashed would leave its last report behind, which under generated pod names is one per pod that ever ran, and the bucket's one-minute age is what makes that node *vanish* instead.
 
 Two things are still per-process. `max_concurrent`: Tier A's
@@ -1920,7 +1974,7 @@ Every figure above is of the memory the executor's pools, the answers in flight,
 [page cache](#the-page-cache) and the read lane leave: a Gitlet node keeps them first and sizes
 Gitlet by what is left
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), 107 MiB for the
-transcript reads its API answers and 1 889 MiB where it runs seats too, 284 MiB for the answers in flight, a
+transcript reads its API answers and 1 891 MiB where it runs seats too, 284 MiB for the answers in flight, a
 sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
 running seats also holds its harness calls and boxes
 ([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools
@@ -2286,6 +2340,12 @@ A value the build does not recognise is treated differently in the two places, o
 | `json` | A log shipper | One JSON object per line |
 
 `console` adapts to its sink. Colour appears only on a live terminal; a redirected stream is read *later*, so its lines carry the full date where a terminal's carry the wall-clock time alone. `CREWLET_LOG_COLOR=always|never` overrides the detection (for a CI viewer that renders ANSI without being a terminal), and `NO_COLOR` suppresses it. A **log file is never a terminal**: a `console`-format file is never coloured and always carries the full date, whatever `CREWLET_LOG_COLOR` says.
+
+#### What a line at info carries
+
+A line at `info`, `warn` or `error` carries **no company content**: no message, page or file, prompt, model or tool output, secret or token. It says what happened and how much (an id, a count, a size in `_bytes`), so a node shipping `info` to a collector it does not run hands that collector no company's words. Where the words help a person diagnose their own node, they are logged at `debug` alone. A test in the engine's own suite holds every line of the source to this. Credential shapes are also stripped from every line at every level.
+
+Every request a listener serves has an id. The engine answers it in `X-Request-Id`: the caller's or a proxy's where it is one token of at most 128 letters, digits or `._~:+/=-`, else a minted UUID. The lines logged while serving the request carry that id as `request_id`. A line that names the client names it as `remote`: its address, resolved through `api.trusted_proxies`, with no port. The two names are the same on every listener, so a collector can join a request's lines and mask its client's address the same way everywhere.
 
 #### The log file
 

@@ -11,6 +11,16 @@
 // Loggers are obtained through Get, which binds a component= attribute so
 // every line says which subsystem emitted it.
 //
+// # What a collected line may carry
+//
+// A line at info and above may be collected off the node by whoever runs it,
+// so it carries no company content: no message, page or file, prompt, model or
+// tool output, secret or token. It says what happened and how much (a size, a
+// count, an id); the words go to debug, if anywhere. A request's lines name its
+// client as [RemoteKey] (written by [Remote]) and its id as [RequestIDKey]
+// (bound by [WithRequestID] on every listener), the same on every surface.
+// hygiene_test.go holds the tree to all three.
+//
 // It imports nothing of the engine but internal/redact, which every record
 // passes on its way to any destination ([redacting]), so a credential a call
 // site did not know it logged reaches neither the console nor the file. A
@@ -499,7 +509,8 @@ func (l lazy) Enabled(ctx context.Context, level slog.Level) bool {
 	return root.Load().Handler().Enabled(ctx, level)
 }
 
-// Handle injects the trace correlation bound onto ctx, then forwards.
+// Handle injects the trace correlation and request id bound onto ctx, then
+// forwards.
 //
 // Here and not inside [install]: this is the one point every format passes
 // through. Wrapping the handlers in install would give console, text and json

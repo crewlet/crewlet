@@ -991,6 +991,21 @@ type PendingRun struct {
 	// checkout in it is younger. Cleared wherever the row stops naming a box.
 	BoxSince time.Time `json:"box_since,omitzero"`
 
+	// BoxWeight is what the box this row names holds of its node's box budget
+	// ([BoxBudget]): its run's harness at the session it resumes, written by
+	// the attach that names the box from its launch's admission. Read only
+	// beside a box the row names, so a row whose box went holds nothing
+	// whatever it still says: the node's budget recounts what its rows hold
+	// from them ([BoxBudget.Recount]). Zero for a box in a cell the budget does
+	// not count.
+	BoxWeight int64 `json:"box_weight,omitempty"`
+
+	// MemoryWaitSince is when the launching run began waiting for its node's
+	// memory for its box's harness run ([BoxBudget]), which every reader of
+	// the run shows; zero where it waits for none. Cleared by the attach that
+	// names its box.
+	MemoryWaitSince time.Time `json:"memory_wait_since,omitzero"`
+
 	// Placement is which configured backend holds this run's box.
 	//
 	// PERSISTED, not re-derived from config: the completion turn may run on
@@ -2374,6 +2389,11 @@ type PendingStore interface {
 	MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error
 	ReleaseBox(ctx context.Context, turnID string) error
 
+	// MarkMemoryWait stamps a launching run as waiting, since at, for its
+	// node's memory for its box ([PendingRun.MemoryWaitSince]); a run past
+	// launching is left as it stands. The attach naming its box clears it.
+	MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error
+
 	// MarkSuspended writes the parked turn's state AND flips launching to running in ONE
 	// compare-and-swap: resumable and pollable at the same instant, since two writes expose
 	// a `running` row with no conversation on which the poll fires ([StatusLaunching]).
@@ -3296,6 +3316,11 @@ type BoxRef struct {
 	SessionID   string
 	PauseTTLSec float64
 
+	// BoxWeight is the box's hold of its node's box budget, its launch's
+	// admission ([PendingRun.BoxWeight]); zero keeps the row's, as an attach
+	// that is not a launch's does.
+	BoxWeight int64
+
 	// FreshSessionID is the session of its own a continuing job's script starts in
 	// the continued one's place ([RunHandle.FreshSessionID]), written onto the job's
 	// record by the attach naming its command ([LaunchRecord.FreshSessionID]).
@@ -4019,10 +4044,11 @@ const (
 	// it is an ordinary refusal, so a credential that keeps failing fails the turn
 	// rather than relaunching for ever.
 	FollowUpSignInReplaced FollowUpReason = "sign_in_replaced"
-	// FollowUpRequestRefused is a job relaunched in a fresh session because the
-	// provider refused the request the job before it made in a session it continued.
-	// ONCE: refused again, it is collected and its round ends the turn.
-	FollowUpRequestRefused FollowUpReason = "request_refused"
+	// FollowUpSessionRefused is a job relaunched in a fresh session because the
+	// session the job before it continued was refused: its provider refused the
+	// request it makes, or its harness refused to resume it. ONCE, whatever the
+	// cause: refused again, it is collected.
+	FollowUpSessionRefused FollowUpReason = "session_refused"
 	// FollowUpLimitedBeforeWork is a job relaunched on the next executor member
 	// because the job before it met its model's usage limit before any work.
 	// ONCE: limited again, it is collected.
@@ -4031,7 +4057,7 @@ const (
 
 // Valid reports whether the reason is one this build names.
 func (r FollowUpReason) Valid() bool {
-	return r == FollowUpSignInReplaced || r == FollowUpRequestRefused || r == FollowUpLimitedBeforeWork
+	return r == FollowUpSignInReplaced || r == FollowUpSessionRefused || r == FollowUpLimitedBeforeWork
 }
 
 // AuxTokens is what calls to a seat's AUXILIARY model cost, split as every engine

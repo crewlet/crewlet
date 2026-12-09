@@ -18,7 +18,8 @@ var operatorLimitsClass = entryClass[coord.OperatorLimits]{
 	key:    coord.OperatorLimitsEntryKey,
 	entry:  coord.OperatorLimitsEntryOf,
 	stored: func(l coord.OperatorLimits, _ string, version uint64) coord.OperatorLimits {
-		l.SetAt, l.Version = l.SetAt.UTC(), version
+		l = l.UTC()
+		l.Version = version
 		return l
 	},
 }

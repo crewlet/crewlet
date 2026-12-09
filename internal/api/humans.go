@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -183,8 +184,12 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		}
 		return nil
 	})
+	material, err := boot.Secrets.TokenMaterial()
+	if err != nil {
+		return nil, nil, fmt.Errorf("api: the session signer: %w", err)
+	}
 	signer, err := session.New(session.Options{
-		Material: boot.Secrets.TokenMaterial(),
+		Material: material,
 		Limits:   sessionLimits(policy),
 	})
 	if err != nil {
@@ -244,6 +249,8 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		Audit: e.AuthEvents(),
 		// THE ISSUER `api.auth.oidc` NAMES, or none (ADR-0185).
 		Issuer: issuer,
+		// THE FLEET'S CLAIMS, where a notice from the issuer is taken once.
+		Claims: e.Backends().Fleet,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("api: the sign-in surface: %w", err)
@@ -295,7 +302,8 @@ func issuerOf(boot *config.Bootstrap) (authapi.RelyingParty, error) {
 
 // signInDirectory is the sign-in surface's [authapi.Directory]: this node's
 // identity reader, with the reads that turn on a row being MISSING — whose is a
-// named session, and whether a link's id names an invitation or a reset link —
+// named session, the sessions an issuer's logout ends, and whether a link's id
+// names an invitation or a reset link —
 // proved against the identity log's end by the engine
 // ([engine.Engine.SessionStanding], [engine.Engine.ResetByID],
 // [engine.Engine.InvitationByID]), because the reader cannot read the log's
@@ -310,6 +318,20 @@ func (d signInDirectory) SessionStanding(ctx context.Context, lineage string,
 	now time.Time) (string, bool, error) {
 
 	return d.engine.SessionStanding(ctx, lineage, now)
+}
+
+func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,
+	now time.Time, end uint64) ([]iamdomain.SessionRecord, bool, error) {
+
+	return d.engine.SessionsToSignOut(ctx, person, under, now, end)
+}
+
+func (d signInDirectory) IdentityLogEnd(ctx context.Context) (uint64, error) {
+	end, err := d.engine.IdentityLogEnd(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
+	}
+	return end, nil
 }
 
 func (d signInDirectory) ResetByID(ctx context.Context, id string) (

@@ -9,12 +9,10 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -81,16 +79,13 @@ func (Copilot) Resumes() bool { return true }
 // which [Copilot.WriteConfig] writes where the run is wired to them.
 func (Copilot) NoteInstruction() string { return CopilotSteerInstruction }
 
-// copilotFloor is the one Copilot release supported, the newest measured, as
-// the built-in profile's written_for names it (1.0.114): every behaviour here
-// was measured on it. A run is started on no older one, and a session, the
-// box's own copy as much as a carried one, continues only on exactly it. A
-// release moved to re-reads its loader's environment (sea-loader.js) for every
-// variable that runs other code than the pinned package ([copilotSwitchesOff]).
-var copilotFloor = sync.OnceValue(func() string {
-	p, _ := harnessprofile.Builtin(CopilotName)
-	return harnessprofile.Release(p.WrittenFor)
-})
+// copilotFloor is the one Copilot release supported, the newest measured, its
+// profile's executor floor ([runnerFloor]): every behaviour here was measured
+// on it. A run is started on no older one, and a session, the box's own copy
+// as much as a carried one, continues only on exactly it. A release moved to
+// re-reads its loader's environment (sea-loader.js) for every variable that
+// runs other code than the pinned package ([copilotSwitchesOff]).
+func copilotFloor() string { return runnerFloor(CopilotName) }
 
 // copilotSessionState is the directory under the run's home that Copilot files
 // each session's directory in.

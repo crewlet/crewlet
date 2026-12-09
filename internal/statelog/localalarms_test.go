@@ -17,7 +17,9 @@ func ownMeasuresAlarming() statelog.Reading {
 	return statelog.Reading{
 		StoreVolume: "/var/lib/crewlet", StoreBytes: 10 << 30, FreeBytes: 1 << 30,
 		WALBytes: 2 << 30, WALFile: "node.db",
-		PoolWaitP95: time.Second,
+		PoolWaitP95:    time.Second,
+		BoxLineHarness: "claude-code", BoxLine: 2 << 30, BoxLineMost: 2737 << 20, BoxLineResumes: 180 << 20,
+		BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe", BoxMemoryHeldFor: time.Hour,
 		ObjectiveBurns: []objectives.Burn{{Objective: objectives.SessionCarry, Window: fast,
 			LongRate: 100, ShortRate: 100, LongBad: 10, LongEvents: 10}},
 	}
@@ -25,7 +27,7 @@ func ownMeasuresAlarming() statelog.Reading {
 
 // EVERY LOCAL RULE FIRES FROM THE NODE'S OWN MEASURES ALONE, both ways: what a
 // node running no state log raises from its own measures is exactly the local
-// kinds, the four a seat-only node can meet, and the whole table raises no
+// kinds, the six a seat-only node can meet, and the whole table raises no
 // other kind from them. A rule marked local that read a log's or the fleet's
 // inputs would never fire on such a node; a rule left unmarked would never be
 // judged there.
@@ -34,7 +36,7 @@ func ownMeasuresAlarming() statelog.Reading {
 func TestEveryLocalRuleFiresFromTheNodesOwnMeasuresAlone(t *testing.T) {
 	t.Parallel()
 	want := []statelog.Kind{statelog.KindVolumeLow, statelog.KindWALLarge, statelog.KindPoolStarved,
-		statelog.KindObjectiveBurn}
+		statelog.KindObjectiveBurn, statelog.KindBoxLineShort, statelog.KindBoxMemoryHeld}
 	slices.Sort(want)
 	local := slices.Sorted(slices.Values(statelog.LocalKinds()))
 	if !slices.Equal(local, want) {

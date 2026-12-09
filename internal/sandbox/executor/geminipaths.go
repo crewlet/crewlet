@@ -51,12 +51,27 @@ func (p Paths) GeminiChats() string { return p.GeminiSlugDir() + "/chats" }
 // as its run starts, which the run's spend leaves out ([geminiScript]).
 func (p Paths) GeminiUsageBefore() string { return p.WorkDir() + "/gemini-usage-before" }
 
-// GeminiTelemetry is the run's own telemetry file, which Gemini CLI writes as it
-// makes each model request and which its turn cap is counted off
-// ([geminiTelemetryRecord]): under the work directory, cleared with every run,
-// and outside the one directory a Gemini CLI pack reads ([Paths.GeminiSlugDir]),
-// so no kept session carries it.
-func (p Paths) GeminiTelemetry() string { return p.WorkDir() + "/gemini-telemetry.json" }
+// GeminiCount is the counter a capped run's count receiver keeps of the
+// responses Gemini CLI's telemetry names ([geminiCountCounter]): under the work
+// directory, cleared with every run, outside the one directory a Gemini CLI
+// pack reads ([Paths.GeminiSlugDir]), so no kept session carries it.
+func (p Paths) GeminiCount() string { return p.WorkDir() + "/gemini-count.json" }
+
+// GeminiCountReceiver is the receiver a capped run's script starts
+// ([geminiCountScript]).
+func (p Paths) GeminiCountReceiver() string { return p.WorkDir() + "/gemini-count.mjs" }
+
+// GeminiCountPort is where the receiver says where it listens: its port, its
+// path token and its pid, once it listens.
+func (p Paths) GeminiCountPort() string { return p.WorkDir() + "/gemini-count-port" }
+
+// GeminiCountLost marks that the receiver ended while Gemini CLI ran
+// ([geminiCountLostEvent]).
+func (p Paths) GeminiCountLost() string { return p.WorkDir() + "/gemini-count-lost" }
+
+// GeminiPID is where a capped run's Gemini CLI writes its pid as it starts,
+// for the guard that ends it once its count is lost ([geminiCountStart]).
+func (p Paths) GeminiPID() string { return p.WorkDir() + "/gemini-pid" }
 
 // GeminiProjectSlug is the project slug every run's working directory is
 // pinned to: one constant, so the session sits at the same path whatever the

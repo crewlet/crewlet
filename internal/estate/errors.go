@@ -216,6 +216,7 @@ var sentinels = []sentinel{
 	{"iamdomain.ErrPeopleLimit", iamdomain.ErrPeopleLimit},
 	{"iamdomain.ErrRefused", iamdomain.ErrRefused},
 	{"iamdomain.ErrSeatRequired", iamdomain.ErrSeatRequired},
+	{"iamdomain.ErrSessionEnded", iamdomain.ErrSessionEnded},
 	{"iamdomain.ErrTokenRefused", iamdomain.ErrTokenRefused},
 
 	{"iam.ErrHolderUnseated", iam.ErrHolderUnseated},
@@ -255,6 +256,7 @@ var sentinels = []sentinel{
 	{"artifactsdomain.ErrPurging", artifactsdomain.ErrPurging},
 	{"artifactsdomain.ErrSourceTaken", artifactsdomain.ErrSourceTaken},
 	{"artifactsdomain.ErrTrashed", artifactsdomain.ErrTrashed},
+	{"artifactsdomain.ErrUnasked", artifactsdomain.ErrUnasked},
 	{"artifactsdomain.ErrUploadStale", artifactsdomain.ErrUploadStale},
 
 	{"artifacts.ErrInvalidAudience", artifacts.ErrInvalidAudience},

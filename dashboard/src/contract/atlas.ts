@@ -63,7 +63,6 @@ export type AtlasVendor =
   | "apple"
   | "atlassian"
   | "cloudflare"
-  | "cursor"
   | "datadog"
   | "digitalocean"
   | "expo"
@@ -730,7 +729,6 @@ export const ATLAS_FACT_SPECS = {
       "apple",
       "atlassian",
       "cloudflare",
-      "cursor",
       "datadog",
       "digitalocean",
       "expo",

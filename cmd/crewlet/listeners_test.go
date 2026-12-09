@@ -503,6 +503,37 @@ func TestASeatsNodeWithNoAPIPortBindsNothing(t *testing.T) {
 	}
 }
 
+// EVERY LISTENER ANSWERS THE REQUEST ID ITS LINES CARRY, whatever handler it
+// serves: the one path every listener opens through binds it. Mutation: drop
+// httpjson.RequestIDs from listenAPI, and neither half holds.
+func TestEveryListenerAnswersTheRequestIDItsLinesCarry(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	bound := make(chan string, 1)
+	l, addr, err := listenAPI(ctx, bindTCP, "127.0.0.1:0", http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			bound <- logging.RequestIDFrom(r.Context())
+			w.WriteHeader(http.StatusOK)
+		}), logging.Get("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { (&httpSurface{server: l}).stop(context.Background(), logging.Get("test")) })
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/health", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(httpjson.RequestIDHeader, "probe-41")
+	res, err := httpxtest.Pool(t).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if got := res.Header.Get(httpjson.RequestIDHeader); got != "probe-41" || <-bound != "probe-41" {
+		t.Errorf("answered %q; want the caller's id answered and bound", got)
+	}
+}
+
 // THE PUBLIC LISTENER CLOSES FIRST, AND api.port ANSWERS UNTIL IT HAS. The
 // probes are on api.port and an orchestrator reads them for as long as the
 // process lives, while the public listener may spend its whole grace on a

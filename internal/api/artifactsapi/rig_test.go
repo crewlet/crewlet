@@ -679,6 +679,9 @@ func (roster) Seats(context.Context) ([]artifactsapi.RosterSeat, error) {
 		{Handle: "lee"}, {Handle: "sam"}, {Handle: "scribe", Agent: true}}, nil
 }
 
+// externalBase is the deployment's external address an artifact's link is on.
+const externalBase = "https://crewlet.example.com"
+
 func limits() artifacts.Limits {
 	return artifacts.Limits{CompanyBytes: artifacts.DefaultCompanyBytes, Artifacts: artifacts.DefaultArtifacts,
 		DataBytes: artifacts.DefaultDataBytes, DataStoreBytes: artifacts.DefaultDataStoreBytes,
@@ -708,7 +711,8 @@ func newRig(t *testing.T, framed bool) *rig {
 		work: &workItems{}}
 	opts := artifactsapi.Options{
 		Gate: artifactsapi.Gate{Heads: g.estate, Chart: chart{}, Limits: limits, Marks: g.marks,
-			Roster: roster{}, Company: func() config.CompanyArtifacts { return g.company }},
+			Roster: roster{}, Company: func() config.CompanyArtifacts { return g.company },
+			ExternalBase: externalBase},
 		Reads: g.estate, Writes: g.writes, Objects: g.objects, Comments: g.writes,
 		Uploads:   func() (artifactsapi.Pipeline, error) { return g.pipeline, nil },
 		WorkItems: g.work.tracker,
