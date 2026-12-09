@@ -182,7 +182,8 @@ func trimWholeCase(t *testing.T, awk boxAwk, record []byte, at trimPoints, pre s
 // 55 MB included.
 //
 // Mutation: count a key, a torn token, a token of a file not read as JSON, one
-// the class refuses, or past the floor, and a case goes red.
+// the class refuses (behind a head of any name among them), or past the floor,
+// and a case goes red.
 func TestTheBoxCountsOnlyWhatATakeKeepsApart(t *testing.T) {
 	t.Parallel()
 	count := func(t *testing.T, awk boxAwk, dir, files string) string {
@@ -207,6 +208,9 @@ func TestTheBoxCountsOnlyWhatATakeKeepsApart(t *testing.T) {
 		"the longest head":          {"e.json", `{"url":"data:` + part + "/" + part + ";base64," + p + `"}`, n},
 		"a head past its part":      {"e.json", `{"url":"data:` + part + "x/png;base64," + p + `"}`, 0},
 		"a head with a parameter":   {"e.json", `{"url":"data:image/png;charset=x;base64,` + p + `"}`, 0},
+		"a type no name spells":     {"e.json", `{"url":"data:ima@ge/png;base64,` + p + `"}`, 0},
+		"a subtype no name spells":  {"e.json", `{"url":"data:image/p@ng;base64,` + p + `"}`, 0},
+		"a type opening on a sign":  {"e.json", `{"url":"data:+image/png;base64,` + p + `"}`, 0},
 		"twice":                     {"s.jsonl", `{"a":"` + p + `","b":"` + p + `"}` + "\n", 2 * n},
 		"a key":                     {"s.jsonl", `{"` + p + `":1}` + "\n", 0},
 		"a key, a break before ':'": {"e.json", "{\"" + p + "\"\n\t: 1}", 0},
