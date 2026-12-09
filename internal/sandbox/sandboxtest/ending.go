@@ -73,8 +73,9 @@ func testAFinishedRunIsNotRecreatedByALateWrite(t *testing.T, s sandbox.PendingS
 		"AttachSandbox": func() error {
 			return s.AttachSandbox(ctx, "t1", sandbox.BoxRef{SandboxID: "box-1"}, sandbox.Fence{})
 		},
-		"MarkBoxPaused": func() error { return s.MarkBoxPaused(ctx, "t1", base) },
-		"ReleaseBox":    func() error { return s.ReleaseBox(ctx, "t1") },
+		"MarkBoxPaused":  func() error { return s.MarkBoxPaused(ctx, "t1", base) },
+		"ReleaseBox":     func() error { return s.ReleaseBox(ctx, "t1") },
+		"MarkMemoryWait": func() error { return s.MarkMemoryWait(ctx, "t1", base) },
 		"MarkAwaiting": func() error {
 			return s.MarkAwaiting(ctx, "t1", sandbox.Clarification{AskedAt: time.Now().UTC()})
 		},

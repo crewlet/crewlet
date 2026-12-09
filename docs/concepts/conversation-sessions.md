@@ -173,6 +173,7 @@ older session instead, which ends before that work."
 | `harness_changed` | no | the member the launch picked runs another harness: a session is continued only by the harness that wrote it |
 | `budget_floor` | no | the seat's capped windows cannot carry what the session sends again (where one could but is full now, the seat's mail waits instead, [Cost](#cost)) |
 | `entry_changed` | no | the launch runs under another `providers.llm` entry (key, auth mode or route) than the session ran under, on a harness not measured to resume on its launch's route ([Code sandbox](code-sandbox.md#a-relaunch-continues-the-turns-session)) |
+| `node_memory` | no | the run resuming the session would hold more of its node's memory than the node keeps for all its boxes' harness runs, so it could never be admitted ([Deployment](../guides/deployment.md#the-boxes-line)) |
 
 A build that meets a loss it does not name (a newer build's) says it "for a reason
 this build does not name", and counts it a fault. No verdict is said where nothing

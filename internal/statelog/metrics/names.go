@@ -228,6 +228,11 @@ const (
 	ExecutorSpoolHeldBytes = "crewlet.executor.spool.held_bytes"
 	ExecutorSpoolWait      = "crewlet.executor.spool.wait"
 
+	ExecutorBoxMemoryHeldBytes      = "crewlet.executor.box_memory.held_bytes"
+	ExecutorBoxMemoryWait           = "crewlet.executor.box_memory.wait"
+	ExecutorBoxMemoryCorrectedBytes = "crewlet.executor.box_memory.corrected_bytes"
+	ExecutorBoxMemoryReclaimed      = "crewlet.executor.box_memory.reclaimed"
+
 	ExecutorSessionNotContinued = "crewlet.executor.session.not_continued"
 	ExecutorSessionTrimmed      = "crewlet.executor.session.trimmed"
 	ExecutorCollectWithheld     = "crewlet.executor.collect.withheld"
