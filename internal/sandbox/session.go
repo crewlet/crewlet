@@ -1478,12 +1478,9 @@ type capturePoint struct {
 	// cutOff says the session's harness did not exit cleanly
 	// ([SessionCapture.Interrupted]).
 	cutOff bool
-	// exhausted says the job ran out of its model's context ([ranOutOfContext]),
-	// so its capture is refused untaken.
-	exhausted bool
-	// refused says the job's provider refused the request its session makes
-	// ([requestRefused]), so its capture is refused untaken too.
-	refused bool
+	// spent is how the job spent its session ([sessionSpent]), "" where it did
+	// not: its capture is refused untaken, stamped with that loss.
+	spent executorkeep.Loss
 	// window is the least context window the job's run reported
 	// ([Result.ReportedWindow]), stamped beside the capture's count
 	// ([SessionCapture.ResumedCount]); 0 where it reported none, or nothing
@@ -1512,15 +1509,18 @@ func readCapture(read BoxRead, result Result, over bool) capturePoint {
 		window: result.ReportedWindow}
 }
 
-// exhaustedNotKept is why a job that ran out of its model's context left no
-// capture: what its launch's record and the log say.
-const exhaustedNotKept = "the job ran out of its model's context, so no launch continues its session and it " +
-	"is not kept"
-
-// refusedNotKept is why a job whose provider refused its request left no
-// capture: what its launch's record and the log say.
-const refusedNotKept = "the provider refused the request the job's session makes, so no launch continues " +
-	"its session and it is not kept"
+// spentNotKept is why a job that spent its session by loss ([sessionSpent])
+// left no capture: what its launch's record and the log say.
+func spentNotKept(loss executorkeep.Loss) string {
+	const after = ", so no launch continues its session and it is not kept"
+	switch loss {
+	case executorkeep.LossRequestRefused:
+		return "the provider refused the request the job's session makes" + after
+	case executorkeep.LossResumeRefused:
+		return "the job's harness refused to resume its session" + after
+	}
+	return "the job ran out of its model's context" + after
+}
 
 // requestRefused reports whether a job FAILED because its provider refused the
 // request its harness made as built ([Result.RequestRefused]): what the session
@@ -1532,14 +1532,31 @@ func requestRefused(run PendingRun, result Result) bool {
 		run.Stop == nil && run.Lost == nil && !run.asked()
 }
 
+// resumeRefused reports whether a job FAILED because its harness refused to
+// resume the session it continued ([Result.ResumeRefused]): the same session
+// is refused on every launch, so it is retired as one out of context is. That
+// it continued one is the box's record ([Result.Continued]): a harness that
+// refused its resume may never have dialled the bridge, so the token's word
+// ([LaunchRecord.SessionStart]) may be missing, and a fresh session has
+// nothing to resume. Where the token says the box started its own, it stands.
+// A job stopped, lost or parked on a question did not fail.
+func resumeRefused(run PendingRun, result Result) bool {
+	return result.ResumeRefused && result.Continued && run.Launch.SessionStart != SessionStartFresh &&
+		!result.ContextExhausted && !result.RequestRefused && !result.Success &&
+		run.Stop == nil && run.Lost == nil && !run.asked()
+}
+
 // sessionSpent is how a job failed in a way every later launch of its session
-// meets again, "" where it did not: out of context, or refused by its provider.
+// meets again, "" where it did not: out of context, refused by its provider,
+// or its resume refused by its harness.
 func sessionSpent(run PendingRun, result Result) executorkeep.Loss {
 	switch {
 	case ranOutOfContext(run, result):
 		return executorkeep.LossContextExhausted
 	case requestRefused(run, result):
 		return executorkeep.LossRequestRefused
+	case resumeRefused(run, result):
+		return executorkeep.LossResumeRefused
 	}
 	return ""
 }
@@ -1930,15 +1947,11 @@ func (c *Coordinator) takeCapture(ctx context.Context, run PendingRun, box Sandb
 		return nil, nil
 	}
 	keeps = true
-	if at.exhausted || at.refused {
+	if at.spent != "" {
 		// REFUSED UNTAKEN: no launch would continue it, and its upload could release
 		// another conversation's session against the seat's budget. Stamped, so the
 		// end names it ([unkeptOf]) and the row stops naming anything older.
-		loss, why := executorkeep.LossContextExhausted, exhaustedNotKept
-		if at.refused {
-			loss, why = executorkeep.LossRequestRefused, refusedNotKept
-		}
-		return nil, refuse(nil, loss, why)
+		return nil, refuse(nil, at.spent, spentNotKept(at.spent))
 	}
 	// A TAKER LEASE THE CAPTURE CAN BE TAKEN UNDER, asked before the take: a
 	// begun stamp is waited on for as long as the lease it names holds, so

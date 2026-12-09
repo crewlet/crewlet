@@ -302,6 +302,10 @@ type RunEnding struct {
 	// ([requestRefused]): the resume carries its round on once in a fresh
 	// session, or ends the turn on the provider's message.
 	Refused bool
+	// ResumeRefused says the harness refused to resume the session the run
+	// continued ([resumeRefused]): the resume carries its round on once in a
+	// fresh session, as a refused request's.
+	ResumeRefused bool
 	// At is when the ending was FIRST read back from its box
 	// ([LaunchRecord.CollectedAt]): the instant a vendor reset named as a time of
 	// day ("resets 4:30pm") is the next occurrence after. The first, because a
@@ -1812,7 +1816,8 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
 		Engine: run.Launch.Bridged.Plus(EngineSpend{Aux: result.Condensed}),
 		Ended: RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
-			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt, Refused: requestRefused(run, result)},
+			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
+			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result)},
 	}, seen)
 	return err
 }
@@ -2293,12 +2298,11 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// reads the spool and the claim's copy of the run only. A stop's read is the
 	// last anything makes of the box.
 	at := readCapture(read, result, over)
-	// WHETHER IT RAN OUT OF CONTEXT is judged on the run as its collection
+	// WHETHER IT SPENT ITS SESSION is judged on the run as its collection
 	// records it ([asCollected]): a run its cap ended drops its parting
 	// question, so judged on the claimed row its session would be kept and then
 	// retired by the same collection.
-	at.exhausted = ranOutOfContext(asCollected(run, result, ended))
-	at.refused = requestRefused(asCollected(run, result, ended))
+	at.spent = sessionSpent(asCollected(run, result, ended))
 	// THE JOB'S MAIN THREAD, read once on the box's host before the take
 	// (mainthread.go): the harness's count of the session and its provider (an
 	// OpenCode count's reply), and its next-request estimate, kept on the result
@@ -2788,6 +2792,8 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 			rec.ErrorKind = types.ExecutorErrorContextExhausted
 		case requestRefused(run, result):
 			rec.ErrorKind = types.ExecutorErrorRequestRefused
+		case resumeRefused(run, result):
+			rec.ErrorKind = types.ExecutorErrorResumeRefused
 		case result.OutOfMemory && Placement(run.Placement).OwnsMemory():
 			// A direct box's kills are the engine host's domain's, recorded
 			// below and never the run's ending.

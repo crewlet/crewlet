@@ -179,6 +179,12 @@
   - `internal/sandbox.TestAReaderIsToldASessionThatRanOutIsNotContinued`
   - `internal/sandbox.TestATurnsEndNamesTheSessionsItSpentAndHow`
   - `internal/engine.TestATurnAfterASessionWasSpentStartsItsOwnSayingHow`
+  - `internal/sandbox.TestAJobWhoseHarnessRefusedItsResumeIsRecordedAndRetiresItsSession`
+  - `internal/sandbox.TestOnlyAFailedJobThatContinuedASessionHadItsResumeRefused`
+  - `internal/sandbox.TestTheLaunchAfterARefusedResumeStartsFreshSayingSo`
+  - `internal/sandbox/executor.TestAHermesResumeItsClientDroppedIsARefusedResume`
+  - `internal/engine.TestARunWhoseResumeItsHarnessRefusedIsRelaunchedFreshOnce`
+  - `internal/agent/runner.TestARoundWhoseResumeItsHarnessRefusedIsCarriedOnFresh`
   - `internal/executordomain.TestAnEndWhoseCaptureGoesWithItAbsorbsNothing`
   - `internal/executordomain.TestARetiredRowSaysHowItsSessionWasSpent`
   - `internal/executordomain.TestASeatsSearchFindsEverySessionHoldingEveryWord`
@@ -1796,6 +1802,19 @@ continued where it is the head, and if it runs out it is retired in turn, so a
 conversation's run of failures is bounded by the sessions it holds. An end the log
 never hears of this from, its run's record gone before its end was recorded, costs
 one more failed launch, whose own end then retires it.
+
+**A resume its harness refuses is retired the same way.** Hermes Agent 0.23.3's
+client drops the gateway's resume answer past its 8 MiB frame, so a session grown
+past it fails every launch with no model request (measured: exit 1, no request).
+The fact is the runner's, read as its measured release says it, never a string
+match in shared code: `sandbox.Result.ResumeRefused`, which Hermes's decoder sets
+on its `DISCONNECTED` error before any request. The collection retires the session
+as `resume_refused`, and only where the run continued one (`Result.Continued`,
+since a harness that refused its resume may never dial the bridge whose token
+says so): a fresh session has nothing to resume, so the conversation is not held.
+Its round is carried on once in a fresh session, off that same word
+(`RunEnding.ResumeRefused`), by the relaunch a refused request takes, under the same one-relaunch guard (`sandbox.FollowUpSessionRefused`), told
+in its own words what happened.
 
 ## Amendment: a job its turn's cap stopped is ended before its session is taken
 

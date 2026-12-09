@@ -637,6 +637,16 @@ type Result struct {
 	// succeed, and the box's word, as ContextExhausted is.
 	RequestRefused bool
 
+	// ResumeRefused says the harness refused to resume the session the run
+	// continued, before it made a model request: what every later launch of
+	// that session meets again, so none continues it ([resumeRefused]) and its
+	// record says so (types.ExecutorErrorResumeRefused). Set only by a runner
+	// whose decoder reads the refusal as its release was measured to say it;
+	// today Hermes Agent's alone (a resume answer past its client's 8 MiB
+	// frame). Read only on a run that did not succeed, and the box's word, as
+	// ContextExhausted is.
+	ResumeRefused bool
+
 	// RoundCapped says the run ended on the round cap its launch handed it
 	// before it finished (types.ExecutorErrorMaxTurns): Claude Code's
 	// `error_max_turns`. Read only on a run that did not succeed.

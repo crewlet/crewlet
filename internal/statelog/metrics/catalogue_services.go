@@ -354,15 +354,16 @@ func serviceInstruments() []Instrument {
 				"`no_spool_room`, `store_refused`, `log_refused`, " +
 				"`capture_late`, `release_floor`, `box_refused`, " +
 				"`restore_failed`, `box_lost`, and the deliberate " +
-				"`context_exhausted`, `request_refused`, `harness_changed`, " +
-				"`budget_floor`, `entry_changed`), `instead` (`fresh`, a session of its " +
+				"`context_exhausted`, `request_refused`, `resume_refused`, " +
+				"`harness_changed`, `budget_floor`, `entry_changed`), `instead` " +
+				"(`fresh`, a session of its " +
 				"own; `older`, an older one) and `summary`, what the brief the run read " +
 				"handed of the lost session's newest compaction summary (`handed`; " +
 				"`none`, none kept, or none newer than the older session it continues; " +
 				"`unread`, kept and not read, which the launch's " +
 				"`executor_session_summary_unhanded` line says why of). Every launch that had a session " +
 				"to continue is also an event of the `session_carry` " +
-				"objective, bad for every reason but the deliberate five. A " +
+				"objective, bad for every reason but the deliberate six. A " +
 				"rising fault is read beside the launch's " +
 				"`executor_session_not_continued` and the capture's " +
 				"`executor_session_not_kept` lines, which name it.",
