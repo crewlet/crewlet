@@ -28,9 +28,6 @@ name: main image
 #
 # ITS OWN WORKFLOW rather than a job in release.yml: docs-publish.yml reads
 # every completed push run of `release` as a new v* tag.
-#
-# EVERY ACTION IS PINNED BY COMMIT SHA, as in release.yml and for its reason:
-# the build and publish jobs hold the registry and a signing identity.
 
 on:
   push:
