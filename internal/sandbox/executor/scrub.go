@@ -338,20 +338,19 @@ type scrubTerm struct {
 }
 
 // scrubTerms are the parts [scrubHeldBytes] adds up: two text scrubs, each a
-// redaction's stream, its stage's chunk, a [valueStream] (fewer bytes than the
-// longest value held, and beside them a copy of those joined to twice it read
-// of the next piece) and a string's encoder (a rune's bytes and the most of a
-// text the cut reads); the room a string's text is held in while either way
-// reads its class ([payloadHeldBytes]), beside the copies a unit kept as text
-// alone keeps of its runs ([textCopyMaxBytes]), which the JSON way never
-// holds; two JSON rewrites; the archive's readers and
-// writers; the spool's ([spoolHeldBytes]); and the plan, a sixteenth of the
-// plaintext ([tarPlan]), beside its blocks.
+// redaction's stream, its stage's chunk, a [valueStream] (the text it holds,
+// gathered in three times the longest value) and a string's encoder (a rune's
+// bytes and the most of a text the cut reads); the room a string's text is held
+// in while either way reads its class ([payloadHeldBytes]), beside the copies a
+// unit kept as text alone keeps of its runs ([textCopyMaxBytes]), which the
+// JSON way never holds; two JSON rewrites; the archive's readers and writers;
+// the spool's ([spoolHeldBytes]); and the plan, a sixteenth of the plaintext
+// ([tarPlan]), beside its blocks.
 var scrubTerms = []scrubTerm{
 	{"streams", func(int64, int) int64 { return 2 * streamHeldBytes() }},
 	{"pieces", func(int64, int) int64 { return 2 * pieceHeldBytes }},
 	{"payloads", func(int64, int) int64 { return int64(payloadHeldBytes) + textCopyMaxBytes() }},
-	{"values", func(_ int64, longest int) int64 { return 2 * 4 * int64(longest) }},
+	{"values", func(_ int64, longest int) int64 { return 2 * 3 * int64(longest) }},
 	{"encoders", func(int64, int) int64 { return 2 * (utf8.UTFMax + providerToolNameMax + 1) }},
 	{"rewrites", func(int64, int) int64 { return 2 * rewriteHeldBytes }},
 	{"archive", func(int64, int) int64 { return archiveHeldBytes }},
@@ -457,20 +456,19 @@ func (s scrubber) apply(text string) string {
 }
 
 // valueStream is the by-value pass over a text that arrives in pieces, cut
-// anywhere: what it writes to w, put together, is [scrubber.apply] of the
-// whole text, however the text was cut, once Close has written the last of it.
-// It decides a place at a time as the replacer does, a value taken out
-// leftmost and longest first, and holds fewer bytes than the longest value
-// from one piece to the next. The package doc's "The scrub holds no value
-// whole" says why.
+// anywhere: what it writes to w, put together, is [scrubber.apply] of the whole
+// text, however the text was cut, once Close has written the last of it. It
+// decides a place at a time as the replacer does, a value taken out leftmost
+// and longest first, and holds fewer bytes than twice the longest value from
+// one piece to the next. The package doc's "The scrub holds no value whole"
+// says why.
 type valueStream struct {
 	w      io.Writer
 	values *valueTable
-	// held is the text past the last place decided, fewer bytes than the
-	// longest value.
+	// held is the text past the last place decided, gathered with the next
+	// pieces until it is twice the longest value: one buffer, three times
+	// that long ([valueStream.Write]).
 	held []byte
-	// joined is held and the start of the next piece, read together.
-	joined []byte
 	// err is the first error of w, which ends the stream.
 	err error
 	// in is where in the text the next byte it writes of comes from, and
@@ -532,7 +530,14 @@ func (s scrubber) stream(w io.Writer) *valueStream {
 }
 
 // Write reads the next piece of the text, and writes what of the text it has
-// decided.
+// decided. A SHORT PIECE IS GATHERED, never joined to what is held on every
+// write: a place is decided once a value's length follows it, so a pass that
+// joined its held bytes to each piece would copy the longest value's length
+// to decide a piece's few bytes, and a text written two bytes at a time (a
+// unit kept as text, cut at every token) would cost its length times the
+// longest value. Held bytes and the pieces after them fill one buffer, decided
+// once it holds twice the longest value, so each decision copies fewer bytes
+// than it decides; a long piece with nothing held is decided where it lies.
 func (v *valueStream) Write(p []byte) (int, error) {
 	if v.err != nil {
 		return 0, v.err
@@ -540,27 +545,42 @@ func (v *valueStream) Write(p []byte) (int, error) {
 	if v.values == nil {
 		return v.result(len(p), v.literal(p))
 	}
-	n := len(p)
-	if len(v.held) > 0 {
-		// Every place in held is decided on held and the first twice the
-		// longest value's length of p: a value read from a place in held
-		// ends within the longest value's length past it.
-		take := min(len(p), 2*v.values.longest)
-		v.joined = append(append(v.joined[:0], v.held...), p[:take]...)
-		if take == len(p) {
-			at, err := v.step(v.joined, len(v.joined), false)
-			v.held = append(v.held[:0], v.joined[at:]...)
+	n, long := len(p), v.values.longest
+	for len(p) > 0 {
+		if len(v.held) == 0 && len(p) >= 2*long {
+			at, err := v.step(p, len(p), false)
+			v.gather(p[at:])
 			return v.result(n, err)
 		}
-		at, err := v.step(v.joined, len(v.held), false)
+		k := min(len(p), 3*long-len(v.held))
+		v.gather(p[:k])
+		if len(v.held) < 2*long {
+			return n, nil
+		}
+		at, err := v.step(v.held, len(v.held), false)
 		if err != nil {
 			return v.result(n, err)
 		}
-		p = p[at-len(v.held):]
+		if left := len(v.held) - at; left <= k {
+			// What is left came from p: read it there again.
+			v.held, p = v.held[:0], p[k-left:]
+		} else {
+			v.held, p = v.held[:copy(v.held, v.held[at:])], p[k:]
+		}
 	}
-	at, err := v.step(p, len(p), false)
-	v.held = append(v.held[:0], p[at:]...)
-	return v.result(n, err)
+	return n, nil
+}
+
+// gather appends b to what the stream holds, growing it as a slice grows but
+// never past three times the longest value: a text far shorter than its
+// longest value holds no more than itself.
+func (v *valueStream) gather(b []byte) {
+	if need := len(v.held) + len(b); need > cap(v.held) {
+		grown := make([]byte, len(v.held), min(max(need, 2*cap(v.held)), 3*v.values.longest))
+		copy(grown, v.held)
+		v.held = grown
+	}
+	v.held = append(v.held, b...)
 }
 
 // Close decides every place still held, as the text's end decides them, and

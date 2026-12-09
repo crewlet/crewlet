@@ -7097,4 +7097,4 @@ a take before this amendment kept it as one `api-key` marker from its first
 held in the one room the JSON way holds a string's in, so the scrub counts
 both ways' holds as one term: the room and the copies, 23.7 MiB. A seats
 node's executor pools at the default `node.max_concurrent` rise from 1 911 to
-1 949 MiB.
+1 942 MiB.

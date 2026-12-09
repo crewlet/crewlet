@@ -64,16 +64,16 @@ func TestEveryScrubTermIsHeldByATestOfItsOwn(t *testing.T) {
 	}
 }
 
-var _ = holdsScrubTerm("values", "TestAValueStreamHoldsAtMostFourTimesTheLongestValue")
+var _ = holdsScrubTerm("values", "TestAValueStreamHoldsAtMostThreeTimesTheLongestValue")
 
-// A VALUE STREAM HOLDS AT MOST FOUR TIMES THE LONGEST VALUE: fewer bytes than
-// it from one piece to the next, and beside them a copy of those joined to
-// twice it read of the next piece, however the text is cut. The "values" term
-// counts that for each of a reading's two texts.
+// A VALUE STREAM HOLDS AT MOST THREE TIMES THE LONGEST VALUE: the text past
+// its last decided place gathered with the pieces after it in one buffer,
+// however the text is cut. The "values" term counts that for each of a
+// reading's two texts.
 //
-// Mutation: count the term at three times the longest value, the joined copy
-// left out, and the stream holds past it.
-func TestAValueStreamHoldsAtMostFourTimesTheLongestValue(t *testing.T) {
+// Mutation: count the term at twice the longest value, or let the buffer grow
+// past its three, and the stream holds past it.
+func TestAValueStreamHoldsAtMostThreeTimesTheLongestValue(t *testing.T) {
 	t.Parallel()
 	value := randomBase64(1172, 4<<10)
 	s := newScrubber([]string{longValue, value})
@@ -88,7 +88,7 @@ func TestAValueStreamHoldsAtMostFourTimesTheLongestValue(t *testing.T) {
 			t.Fatal(err)
 		}
 		at += n
-		most = max(most, len(v.held)+len(v.joined))
+		most = max(most, cap(v.held))
 	}
 	if err := v.Close(); err != nil {
 		t.Fatal(err)

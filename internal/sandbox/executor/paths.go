@@ -768,9 +768,8 @@
 // A [valueStream] writes what strings.Replacer writes of the whole text
 // ([scrubber.apply]), however it is cut: a value taken out leftmost, and
 // longest first at one place, as [newScrubber] orders the replacer's pairs.
-// It HOLDS FEWER BYTES THAN THE LONGEST VALUE between pieces: a place is
-// decided once that many bytes past it are read, or the text has ended, and a
-// value taken out lies within them.
+// It HOLDS UNDER TWICE THE LONGEST VALUE between pieces, short ones gathered:
+// a place is decided once that many bytes past it are read, or at the end.
 //
 // TWO READINGS, THE SECOND A COPY. What a line, or a `.json` file, is, JSON or
 // text, is known only at its end, and what a transcript's line loses of its
@@ -849,8 +848,8 @@
 // stages (redact.StreamHeldBytes); a string's class held, and a unit kept as
 // text's copies of its runs; two JSON rewrites; the archive's and the spool's
 // readers and writers; a unit's two ways; and the plan, a sixteenth of the
-// plaintext. About 170 MiB at the bound and
-// [scrubLongestMax], 16 MiB of it the plan and 15 MiB that value, near nothing
+// plaintext. About 167 MiB at the bound and
+// [scrubLongestMax], 16 MiB of it the plan and 11 MiB that value, near nothing
 // in a real session. A test holds it at a smaller bound, and
 // BenchmarkTheScrubAtThePlaintextBound measures it at the real one, both
 // readings from disk.
