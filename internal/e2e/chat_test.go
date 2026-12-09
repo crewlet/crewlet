@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -134,13 +135,67 @@ func sayWhole(t *testing.T, n *node, actor chatlet.Actor, channelID, key string,
 // the same question.
 func transcript(t *testing.T, n *node, viewer, channelID string) chatlet.Transcript {
 	t.Helper()
-	page, err := n.engine.Chat().Messages(t.Context(), viewer,
-		chatlet.TranscriptQuery{ChannelID: channelID},
-		statelog.Freshness{Level: statelog.ReadSession})
+	page, err := readTranscript(t, n, viewer, channelID)
 	if err != nil {
 		t.Fatalf("read %s back: %v", channelID, err)
 	}
 	return page
+}
+
+// polledTranscript is [transcript] for a poll ([waitFor]), false for a read
+// the node refused for now ([notYet]).
+func polledTranscript(t *testing.T, n *node, viewer, channelID string) (chatlet.Transcript, bool) {
+	t.Helper()
+	page, err := readTranscript(t, n, viewer, channelID)
+	switch {
+	case notYet(err):
+		return chatlet.Transcript{}, false
+	case err != nil:
+		t.Fatalf("read %s back: %v", channelID, err)
+	}
+	return page, true
+}
+
+func readTranscript(t *testing.T, n *node, viewer, channelID string) (chatlet.Transcript, error) {
+	return n.engine.Chat().Messages(t.Context(), viewer,
+		chatlet.TranscriptQuery{ChannelID: channelID},
+		statelog.Freshness{Level: statelog.ReadSession})
+}
+
+// notYet reports whether err is a read the node refused for now: a refusal
+// whose code says asking this node again can answer it
+// ([statelog.ReadRefusal.Retryable]), as a readiness read its broker did not
+// answer under load is. A poll reads it as its condition not holding yet, as
+// a client asks again; any other error fails the case.
+func notYet(err error) bool {
+	var refused *statelog.Refused
+	return errors.As(err, &refused) && refused.Code.Retryable()
+}
+
+// A POLL READS A REFUSAL ASKING AGAIN CAN ANSWER AS NOT YET, AND ANY OTHER
+// ERROR AS THE CASE'S FAILURE.
+//
+// Under load a member's readiness read can go unanswered past its budget, and
+// the read is refused `broker_unreachable`, which asking again answers: a poll
+// that failed on it failed the fleet's chat claim (crewlet/crewlet#2037). A
+// refusal no wait can clear, or an error that is no refusal, still fails.
+func TestAPollReadsARetryableRefusalAsNotYet(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"an unanswered readiness read", fmt.Errorf("chat: %w",
+			&statelog.Refused{Code: statelog.RefuseBrokerUnreachable}), true},
+		{"a stream that is not the log", &statelog.Refused{Code: statelog.RefuseWrongStream}, false},
+		{"an error that is no refusal", errors.New("no such room"), false},
+		{"no error", nil, false},
+	} {
+		if got := notYet(tc.err); got != tc.want {
+			t.Errorf("%s: notYet is %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }
 
 // threadOf is one thread as this node holds it, its replies oldest first: the
@@ -148,13 +203,31 @@ func transcript(t *testing.T, n *node, viewer, channelID string) chatlet.Transcr
 // SESSION, for [transcript]'s reason.
 func threadOf(t *testing.T, n *node, viewer, channelID, root string) chatlet.Thread {
 	t.Helper()
-	thread, err := n.engine.Chat().Thread(t.Context(), viewer,
-		chatlet.ThreadQuery{ChannelID: channelID, RootID: root},
-		statelog.Freshness{Level: statelog.ReadSession})
+	thread, err := readThread(t, n, viewer, channelID, root)
 	if err != nil {
 		t.Fatalf("read the thread of %s in %s back: %v", root, channelID, err)
 	}
 	return thread
+}
+
+// polledThread is [threadOf] for a poll ([waitFor]), false for a read the
+// node refused for now ([notYet]).
+func polledThread(t *testing.T, n *node, viewer, channelID, root string) (chatlet.Thread, bool) {
+	t.Helper()
+	thread, err := readThread(t, n, viewer, channelID, root)
+	switch {
+	case notYet(err):
+		return chatlet.Thread{}, false
+	case err != nil:
+		t.Fatalf("read the thread of %s in %s back: %v", root, channelID, err)
+	}
+	return thread, true
+}
+
+func readThread(t *testing.T, n *node, viewer, channelID, root string) (chatlet.Thread, error) {
+	return n.engine.Chat().Thread(t.Context(), viewer,
+		chatlet.ThreadQuery{ChannelID: channelID, RootID: root},
+		statelog.Freshness{Level: statelog.ReadSession})
 }
 
 // bodies is the transcript rendered as "seq author: body", oldest first, which
@@ -283,7 +356,10 @@ func claimAMessageOnOneNodeWakesASeatOnAnotherAndTheFleetAgrees(t *testing.T, c 
 	// that never ran the seat, which only the log can have carried them to.
 	var answered chatlet.MessageView
 	waitFor(t, "the seat's answer in the room, as the writer holds it", func() bool {
-		page := transcript(t, writer, "founder", made.ID)
+		page, read := polledTranscript(t, writer, "founder", made.ID)
+		if !read {
+			return false
+		}
 		i := slices.IndexFunc(page.Messages, func(v chatlet.MessageView) bool {
 			return v.Message.Author == "ceo"
 		})
@@ -890,7 +966,10 @@ func TestASeatAnswersWhereItWasAsked(t *testing.T) {
 	// the room.
 	var page chatlet.Transcript
 	waitFor(t, "the seat to answer in the room", func() bool {
-		page = transcript(t, n, "founder", made.ID)
+		var read bool
+		if page, read = polledTranscript(t, n, "founder", made.ID); !read {
+			return false
+		}
 		return slices.ContainsFunc(page.Messages, func(v chatlet.MessageView) bool {
 			return v.Message.Author == "ceo"
 		})
@@ -980,7 +1059,10 @@ func TestAPersonIsNeverAnsweredBySilence(t *testing.T) {
 
 			var page chatlet.Transcript
 			waitFor(t, "the seat to answer in the room", func() bool {
-				page = transcript(t, n, "founder", made.ID)
+				var read bool
+				if page, read = polledTranscript(t, n, "founder", made.ID); !read {
+					return false
+				}
 				return slices.ContainsFunc(page.Messages, func(v chatlet.MessageView) bool {
 					return v.Message.Author == "ceo"
 				})
