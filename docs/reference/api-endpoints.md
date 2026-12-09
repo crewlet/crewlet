@@ -6576,7 +6576,7 @@ A framed version (`html`, `design`) **pins** the stylesheet adopted when it is p
 | `422` | `capability_unknown` / `contract_unknown` / `credential_refused` / `invalid` | A capability or runtime this build does not serve, a credential in what an agent published, or a value the domain refuses |
 | `429` | `uploads_outstanding` | The pending-upload budget is spent; `Retry-After` is when the earliest hold lapses |
 | `429` | `throttled` | Ready reports past one credential's rate; `Retry-After` is when the next is admitted |
-| `503` | `unavailable` | This node could not decide or reach the estate or the coordination store, the log refused the write, or a publish's claim on its upload lapsed unconfirmed before it wrote a version; `Retry-After` only where waiting clears it |
+| `503` | `unavailable` | This node could not decide or reach the estate or the coordination store, the log refused the write, a publish's claim on its upload lapsed unconfirmed before it wrote a version, or, in a rolling upgrade, the upload was begun on a build of another record format; `Retry-After` only where waiting clears it |
 | `507` | `store_full` | The object store has no room for a file's bytes, on a transfer or a publish storing a file of its own: the fleet's NATS bucket holds as many bytes as it [reserves](../concepts/object-store.md#its-byte-reservation), or an S3-compatible bucket's provider [refuses the write for room](../concepts/object-store.md#an-s3-bucket--s3). `path` names it; nothing of it was stored. A refused publish gives back what it staged and its reservation; a transfer's file may be sent again. **No** `Retry-After`: the same request is refused until an operator makes room, which the `detail` names |
 
 ## Ask Crewlet

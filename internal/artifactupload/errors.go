@@ -132,6 +132,23 @@ func (e *StoreFull) Error() string {
 // Unwrap is the store's answer, so errors.Is meets [objstore.ErrFull].
 func (e *StoreFull) Unwrap() error { return e.Err }
 
+// OtherBuildRecord is an upload, or a publish's reservation, recorded by a
+// build of another record format, which this build neither reads nor runs
+// ([recordVersion]): in a rolling upgrade, a publish of it is answered 503
+// `unavailable`, since a retry finishes it on a node running the build that
+// wrote it, or, once no node runs that build, finds the upload expired.
+type OtherBuildRecord struct {
+	Upload string
+	Format int
+	Reads  int
+}
+
+func (e *OtherBuildRecord) Error() string {
+	return fmt.Sprintf("artifactupload: upload %s was recorded by a build of another format (%d; this "+
+		"build reads %d): send the request again, and it finishes on a node running the build that "+
+		"wrote it, or, once none does, the upload expires and is begun again", e.Upload, e.Format, e.Reads)
+}
+
 // UploadMissing is a publish naming files whose bytes have not arrived (409
 // `upload_missing`): transfer them, then publish again.
 type UploadMissing struct {

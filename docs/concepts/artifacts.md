@@ -193,8 +193,9 @@ objects. Only then does a byte move.
   whose renewals went unanswered writes no version and is answered `503
   unavailable`, as is any step the store does not answer; the retry finishes it.
   An upload's record is read only by a build of its own format, so a rolling
-  upgrade that changes it refuses an upload begun on the other build, never
-  finishing one twice.
+  upgrade that changes it answers an upload begun on the other build `503
+  unavailable`, never finishing one twice: a retry finishes it on a node of
+  that build, or finds it expired once none runs.
 
 One principal may hold `artifacts.limits.pending_bytes` reserved (512 MiB by
 default) and a company four times that; past it an intent is refused `429

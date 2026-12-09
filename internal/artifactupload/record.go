@@ -232,9 +232,7 @@ func (s *Service) readRecord(ctx context.Context, id string) (*record, uint64, e
 		return nil, 0, fmt.Errorf("artifactupload: upload %s's record is not one this build reads: %w", id, err)
 	}
 	if r.V != recordVersion {
-		return nil, 0, fmt.Errorf("artifactupload: upload %s was recorded by a build of another format "+
-			"(%d; this build reads %d): finish it on a node running that build, or begin another upload "+
-			"under a new operation key", id, r.V, recordVersion)
+		return nil, 0, &OtherBuildRecord{Upload: id, Format: r.V, Reads: recordVersion}
 	}
 	return &r, rev, nil
 }

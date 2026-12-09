@@ -89,8 +89,9 @@
 // answer refuses the step as unknown, never as held, expired or free.
 //
 // A build reads only records of its own format (recordVersion), so in a
-// rolling upgrade that changes it an upload begun on one build is refused on
-// the other rather than finished by two runs at once.
+// rolling upgrade that changes it an upload begun on one build is answered
+// unavailable on the other (OtherBuildRecord) rather than finished by two runs
+// at once.
 //
 // # A refused publish leaves nothing behind
 //

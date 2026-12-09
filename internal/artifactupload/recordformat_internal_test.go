@@ -1,6 +1,7 @@
 package artifactupload
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
@@ -26,8 +27,9 @@ func TestARecordOfAnotherFormatIsRefused(t *testing.T) {
 		if _, err := s.res.SwapUploadRecord(t.Context(), id, raw, 0); err != nil {
 			t.Fatal(err)
 		}
-		if r, _, err := s.readRecord(t.Context(), id); err == nil {
-			t.Errorf("a record of format %d was read as %+v, want it refused", v, r)
+		var other *OtherBuildRecord
+		if r, _, err := s.readRecord(t.Context(), id); !errors.As(err, &other) {
+			t.Errorf("a record of format %d was read as %+v, %v; want it refused as another build's", v, r, err)
 		}
 	}
 	id := uuid.NewString()

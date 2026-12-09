@@ -190,6 +190,7 @@ func writeFailed(w http.ResponseWriter, r *http.Request, key, verb string, err e
 		detail     = httpjson.Detail{"detail": say(err), "op_id": key}
 		fail       = func(status int, code httpjson.Code) { httpjson.FailWithFields(w, status, code, detail) }
 		moved      *artifactsdomain.VersionMoved
+		otherBuild *artifactupload.OtherBuildRecord
 		ambiguous  *artifactsdomain.FolderAmbiguous
 		failClient = func(code httpjson.Code) { fail(http.StatusUnprocessableEntity, code) }
 	)
@@ -311,6 +312,10 @@ func writeFailed(w http.ResponseWriter, r *http.Request, key, verb string, err e
 		fail(http.StatusConflict, httpjson.CodeConflict)
 	case errors.Is(err, artifactsdomain.ErrInvalid), errors.Is(err, artifactupload.ErrInvalid):
 		failClient(httpjson.CodeInvalid)
+	case errors.As(err, &otherBuild):
+		// A ROLLING UPGRADE'S UPLOAD, which a node of the build that wrote
+		// it finishes: a retry may land there, so it is a condition.
+		unavailable(w, err, say(err))
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		operator.Interrupted(w, r, key, verb, err)
 	default:

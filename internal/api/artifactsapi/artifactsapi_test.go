@@ -934,6 +934,7 @@ func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 		// and a claim that lapsed unconfirmed, are conditions a retry clears.
 		{fmt.Errorf("artifactupload: read upload u's window: %w", coord.ErrUnavailable), 503, "unavailable"},
 		{artifactupload.ErrFinalizeLapsed, 503, "unavailable"},
+		{&artifactupload.OtherBuildRecord{Upload: "u", Format: 1, Reads: 2}, 503, "unavailable"},
 	} {
 		g := newRig(t, true)
 		g.pipeline.err = c.err
