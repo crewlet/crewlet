@@ -7137,7 +7137,9 @@ archive it cut (U, `<dest>.whole`) beside the trimmed one (T) when U is within
 `SessionKeptMaxBytes` and its text provably within the take's text room once
 scrubbed (`wholeCheck`): `(plain − counted) × R + markers ≤ room`, R the most
 the scrub makes of what it reads, 23/5 (`redact.GrowthBound`, derived from the
-rules and their markers, handed to the box as exact integers), `counted` an
+rules and their markers, handed to the box as the most text that fits,
+⌊room × den / num⌋, so its shell multiplies nothing and a 32-bit one holds every
+number it computes), `counted` an
 awk lower bound on the bytes a take keeps apart (`mediaLowAwk`: every complete
 JSON string the take classes as a payload, never a key or a torn string, the
 first `keptApartFloor` of them, read from U's own members unpacked, never the

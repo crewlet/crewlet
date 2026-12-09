@@ -188,14 +188,31 @@ BEGIN {
 // at the shell word archive, before its record is cut: twk=1 where the
 // archive is within at.kept and its text provably within at.room once the
 // take scrubs it, counted by count (a shell command printing [mediaLowAwk]'s
-// count), and else twy says why ([sandbox.WholeOutcome]). Always true.
+// count), and else twy says why ([sandbox.WholeOutcome]). Always true. Its
+// arithmetic multiplies nothing and takes a plaintext of more digits than
+// [wholeTextPast] as it, so a shell of 32-bit integers (mksh) holds it.
 func wholeCheck(at trimPoints, archive, count string) string {
-	g := scrubGrowth()
+	past := strconv.FormatInt(wholeTextPast(at), 10)
 	return fmt.Sprintf(`{ twk= twy=%[6]s; { [ "$(wc -c < %[1]s | tr -d ' ')" -le %[2]d ] && twy=%[7]s && gzip -t < %[1]s && `+
-		`twp=$(gzip -dc < %[1]s | wc -c | tr -d ' ') && twm=$( %[3]s ) && [ "$twm" -ge 0 ] && [ "$twp" -ge "$twm" ] && `+
-		`twy=%[8]s && [ $(( (twp - twm) * %[4]d )) -le %[5]d ] && twk=1 twy=; } 2> /dev/null; :; }`,
-		archive, at.kept, count, g.num, at.room*g.den,
-		sandbox.WholeSize, sandbox.WholeCounter, sandbox.WholeText)
+		`twp=$(gzip -dc < %[1]s | wc -c | tr -d ' ') && { [ ${#twp} -le %[9]d ] || twp=%[4]s; } && twm=$( %[3]s ) && `+
+		`[ "$twm" -ge 0 ] && [ "$twp" -ge "$twm" ] && twy=%[8]s && [ $((twp - twm)) -le %[5]d ] && twk=1 twy=; } 2> /dev/null; :; }`,
+		archive, at.kept, count, past, wholeTextFits(at), sandbox.WholeSize, sandbox.WholeCounter, sandbox.WholeText,
+		len(past))
+}
+
+// wholeTextFits is the most text a whole archive at at may hold: its growth
+// within the room, (plain − counted) × num ≤ room × den, as a bound on the
+// text alone, so the box multiplies nothing.
+func wholeTextFits(at trimPoints) int64 {
+	g := scrubGrowth()
+	return at.room * g.den / g.num
+}
+
+// wholeTextPast is a plaintext past [wholeTextFits] at any count [mediaLowAwk]
+// gives (at most [executorkeep.SessionKeptMaxBytes]): a plaintext of more
+// digits stands as it in the box, whose integers may hold no more.
+func wholeTextPast(at trimPoints) int64 {
+	return wholeTextFits(at) + executorkeep.SessionKeptMaxBytes + 1
 }
 
 // mediaLowIn is the shell command printing [mediaLowAwk]'s count of files (shell

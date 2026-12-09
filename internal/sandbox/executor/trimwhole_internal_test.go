@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -430,9 +431,9 @@ func TestTheScrubsGrowthBoundsEveryWayItWritesMore(t *testing.T) {
 }
 
 // THE BOX HOLDS A SESSION'S TEXT TO THE GROWTH EXACTLY: its check is
-// (plain − counted) × num ≤ room × den in the shell's integers, so a text
-// whose growth fills the room to the byte is kept whole and one byte less of
-// room is not, at every count the box may give.
+// (plain − counted) × num ≤ room × den, as plain − counted ≤ ⌊room × den /
+// num⌋ ([wholeTextFits]), so a text whose growth fills the room to the byte is
+// kept whole and one byte less of room is not, at every count the box may give.
 //
 // Mutation: hand the box R rounded to an integer or a decimal, or drop den
 // from the room, and a case goes red.
@@ -459,6 +460,47 @@ func TestTheBoxHoldsTheTextToTheGrowthExactly(t *testing.T) {
 					"want %q", plain, counted, room, g.num, g.den, out, code, errText, want)
 			}
 		}
+	}
+}
+
+// THE BOX'S TEXT CHECK HOLDS IN A SHELL OF 32-BIT INTEGERS: it multiplies
+// nothing, and every number it computes at the pack's own bounds ([trimAt]) is
+// under 2³¹, so mksh never wraps a text past the room into it; and a text past
+// the room is so at any size, one whose product passes a 64-bit shell's
+// integers (5·10¹⁷ bytes) or whose size does (10²⁰), never wrapped into the
+// room nor read as a count that failed.
+//
+// Mutation: compare (plain − counted) × num with room × den in the shell, or
+// read a plaintext of any digits, and a case goes red.
+func TestTheBoxsTextCheckHoldsInAShellOf32BitIntegers(t *testing.T) {
+	t.Parallel()
+	check := wholeCheck(trimAt, "a.gz", "echo 0")
+	for _, arith := range regexp.MustCompile(`\$\(\((.*?)\)\)`).FindAllStringSubmatch(check, -1) {
+		if strings.Contains(arith[1], "*") {
+			t.Errorf("the box's check multiplies in its shell: $((%s))", arith[1])
+		}
+	}
+	// Every number it is handed, and so every plaintext it reads (no more
+	// digits than its bound's), every count and every difference.
+	for _, n := range regexp.MustCompile(`[0-9]+`).FindAllString(check, -1) {
+		if v, err := strconv.ParseInt(n, 10, 64); err != nil || v >= 1<<31 {
+			t.Errorf("the box's check at the pack's bounds is handed %s, past what 2³¹ holds", n)
+		}
+	}
+	at := trimPoints{plain: 1 << 40, packed: 1, kept: 1 << 40, room: 64 << 10}
+	for _, plain := range []string{"500000000000000000", "100000000000000000000"} {
+		t.Run(plain, func(t *testing.T) {
+			t.Parallel()
+			// gzip's plaintext as wc counts it piped, of any size: the archive is small.
+			wc := `wc() { if [ -p /dev/stdin ]; then cat > /dev/null; echo ` + plain + `; else command wc "$@"; fi; }`
+			script := wc + "\nhead -c 100 /dev/zero | gzip > a.gz && " + wholeCheck(at, "a.gz", "echo 0") +
+				` && echo "$twk/$twy"`
+			out, errText, code := codexShell(t, t.TempDir(), script)
+			if want := "/" + string(sandbox.WholeText); code != 0 || strings.TrimSpace(out) != want {
+				t.Errorf("%s bytes of text in a room of %d: the box says %q (%d, %s), want %q", plain, at.room, out,
+					code, errText, want)
+			}
+		})
 	}
 }
 
