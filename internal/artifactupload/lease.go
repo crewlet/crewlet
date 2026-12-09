@@ -157,17 +157,20 @@ func (l *finalizeLease) stop(ctx context.Context) {
 // ---- an upload's window -------------------------------------------------- //
 
 // openWindow opens upload's window for term: a lease the store ends
-// ([coord.ClassUploadWindow]), owned by the upload itself, so a retried intent
-// that wrote no record opens it again from its own asking.
+// ([coord.ClassUploadWindow]), never renewed. EACH ASKING OWNS ITS OWN, so an
+// identical intent asking while one is open (a retry of one that wrote no
+// record, or its twin in a race) is refused [coord.RefusedHeld] and keeps the
+// open window as it is: a claim by the same owner would renew it, and a
+// window retried into would end later than its intent said.
 func (s *Service) openWindow(ctx context.Context, upload string, term time.Duration) error {
 	lease, refusal, err := s.leases.TryAcquire(ctx, coord.UploadWindowResource(upload), coord.AcquireOptions{
 		// UNGATED: an upload is no seat's.
-		Owner: upload, TTL: term, Ungated: true,
+		Owner: upload + "/" + uuid.NewString(), TTL: term, Ungated: true,
 	})
 	switch {
 	case err != nil:
 		return fmt.Errorf("artifactupload: open upload %s's window: %w", upload, err)
-	case lease == nil:
+	case lease == nil && refusal != coord.RefusedHeld:
 		return fmt.Errorf("artifactupload: open upload %s's window: the store refused it (%s)", upload, refusal)
 	}
 	return nil

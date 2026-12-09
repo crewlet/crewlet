@@ -152,8 +152,8 @@ type record struct {
 	Created time.Time `json:"created"`
 
 	// Expires is the transfer window's end by the intent's clock, which the
-	// client is told and the ledger's early release reads as a hint; the
-	// window lease decides ([Service.windowOpen]).
+	// ledger's early release reads as when to ask; the window lease decides
+	// ([Service.windowOpen]).
 	Expires time.Time `json:"expires"`
 
 	State       recordState `json:"state"`

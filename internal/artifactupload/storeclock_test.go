@@ -311,3 +311,49 @@ func TestAnUnreadWindowIsNoExpiredUpload(t *testing.T) {
 		t.Fatalf("a transfer whose window went unread answered %v, want the store's silence", err)
 	}
 }
+
+// unansweredRecord is the reservations with the first write of an upload's
+// record unanswered: the intent that wrote it learns nothing was written.
+type unansweredRecord struct {
+	artifactupload.Reservations
+	once sync.Once
+}
+
+func (u *unansweredRecord) SwapUploadRecord(ctx context.Context, upload string, value []byte, revision uint64) (
+	uint64, error) {
+	first := false
+	u.once.Do(func() { first = true })
+	if first {
+		return 0, fmt.Errorf("%w: the write was never answered", coord.ErrUnavailable)
+	}
+	return u.Reservations.SwapUploadRecord(ctx, upload, value, revision)
+}
+
+// AN INTENT RETRIED NEVER EXTENDS ITS WINDOW: the first asking opened it and
+// wrote no record, and the retry, minutes later and with the same request
+// under the same key, finds the window open and keeps its end, the first
+// asking's start and its term, where a claim of the same lease by the same
+// owner would have renewed it from the retry's.
+//
+// Mutation: own the window by the upload alone in openWindow, and the retry
+// renews it.
+func TestARetriedIntentNeverExtendsItsWindow(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{})
+	c := h.person("ada", h.opKey("create"))
+	req := declare(map[string]string{"index.html": page})
+	opened := h.clock.Now()
+	first := h.node(h.objects, &unansweredRecord{Reservations: h.fleet})
+	if _, err := first.Intend(t.Context(), c, artifacts.ID{}, req); err == nil {
+		t.Fatal("premise: the intent whose record went unwritten answered as if written")
+	}
+	h.clock.advance(5 * time.Minute)
+	intent, err := h.svc.Intend(t.Context(), c, artifacts.ID{}, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := opened.Add(objstore.PresignTerm(int64(len(page)))); !intent.ExpiresAt.Equal(want) {
+		t.Fatalf("the retried intent's window ends %v, want %v: the first asking's start and its term",
+			intent.ExpiresAt, want)
+	}
+}

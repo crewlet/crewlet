@@ -79,12 +79,13 @@
 // has no retry to exclude: the record's state claims its upload.
 //
 // An upload's window is a lease the store ends too (coord.ClassUploadWindow),
-// opened by its intent for the window's term and never renewed: a transfer, a
-// finalize's claim, an asset's add and the early release each ask the store
-// whether it is open, and a put is given what the store says it has left. The
-// record's Expires, the intent's clock, is only what the client is told and
-// when the ledger next asks. A store that does not answer refuses the step as
-// unknown, never as held, expired or free.
+// opened by its intent for the window's term and never renewed: each asking
+// owns its own, so an identical intent asking while it is open is refused it
+// and keeps its end. A transfer, a finalize's claim, an asset's add and the
+// early release each ask the store whether it is open, and a client and a put
+// are given what the store says it has left. The record's Expires, the
+// intent's clock, only says when the ledger next asks. A store that does not
+// answer refuses the step as unknown, never as held, expired or free.
 //
 // A build reads only records of its own format (recordVersion), so in a
 // rolling upgrade that changes it an upload begun on one build is refused on
