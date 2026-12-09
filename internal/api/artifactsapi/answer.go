@@ -311,11 +311,6 @@ func writeFailed(w http.ResponseWriter, r *http.Request, key, verb string, err e
 		fail(http.StatusConflict, httpjson.CodeConflict)
 	case errors.Is(err, artifactsdomain.ErrInvalid), errors.Is(err, artifactupload.ErrInvalid):
 		failClient(httpjson.CodeInvalid)
-	case errors.Is(err, artifactsdomain.ErrUnasked):
-		// A ROLLING UPGRADE'S WRITE, from a node of the older build: its own
-		// words say the retry that clears it.
-		operator.LogCondition(r.Context(), log, "artifacts_write_unavailable", err, "verb", verb, "op_id", key)
-		unavailable(w, err, say(err))
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		operator.Interrupted(w, r, key, verb, err)
 	default:

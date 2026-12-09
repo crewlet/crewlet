@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	estaterouter "github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -897,25 +898,9 @@ func TestADesignLayoutReachesThePipeline(t *testing.T) {
 }
 
 // EVERY REFUSAL OF THE PIPELINE AND THE DOMAIN HAS ITS OWN ANSWER, so a client
-// branches on a code, and none of them reads as the node failing.
-// A KEYED WRITE A NODE OF THE OLDER BUILD SENT IS TOLD WHAT CLEARS IT: in a
-// rolling upgrade a data node of this build refuses a keyed publish that
-// names no digest of its request (artifactsdomain.ErrUnasked), and the answer
-// is 503 whose detail says to send it again once every node taking requests
-// runs this build, never the bare condition's words, which name no upgrade.
-//
-// Mutation: drop writeFailed's case for artifactsdomain.ErrUnasked.
-func TestAKeyedWriteFromAnOlderBuildIsToldTheUpgradeClearsIt(t *testing.T) {
-	t.Parallel()
-	g := newRig(t, true)
-	g.pipeline.err = fmt.Errorf("estate: a data node answered: %w", artifactsdomain.ErrUnasked)
-	w := g.do(person("sam"), "POST", at(page, "/versions"), publishV3, append(keyed(), "If-Match", ifMatch2)...)
-	if w.Code != http.StatusServiceUnavailable || errorOf(t, w) != "unavailable" ||
-		!strings.Contains(w.Body.String(), "every node taking requests runs this build") {
-		t.Errorf("answered %d %s, want 503 unavailable naming the upgrade: %s", w.Code, errorOf(t, w), w.Body)
-	}
-}
-
+// branches on a code, and none of them reads as the node failing: a keyed
+// write that reached only data nodes of the older build, which refuse the
+// digest of its request unread, is 503 too, never a 500.
 func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -947,6 +932,8 @@ func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 		{artifactsdomain.ErrAboveOwnRole, 403, "forbidden"},
 		{artifactsdomain.ErrInvalid, 422, "invalid"},
 		{statelog.ErrUnavailable, 503, "unavailable"},
+		{&estaterouter.ErrUnknownKeys{Op: "artifacts.publish", Keys: []string{"args.Input.Asked"},
+			Nodes: []string{"data-a"}, Unserved: &estaterouter.ErrUnserved{Detail: "data-a"}}, 503, "unavailable"},
 	} {
 		g := newRig(t, true)
 		g.pipeline.err = c.err
