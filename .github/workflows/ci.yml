@@ -265,9 +265,9 @@ jobs:
       # stand-in registry on 127.0.0.1 with every other address sent to a
       # refused proxy, so it reads no network; about a minute. It runs npm,
       # so node comes first: `latest`, for the reason the `dashboard gates` job
-      # gives at its own setup-node, which this cannot alias, an anchor being
-      # usable only below it.
-      - uses: actions/setup-node@v7
+      # gives; every job that runs node aliases this step.
+      - &setup-node
+        uses: actions/setup-node@v7
         with:
           node-version: latest
       - name: the Playwright tree's recipe's own suite
@@ -415,10 +415,7 @@ jobs:
       # rebuilds the bundle this one diffs, and is only worth anything if it
       # runs on the same node. The unit shards reuse this step, so one line
       # names the node every dashboard job runs.
-      - &dashboard-node
-        uses: actions/setup-node@v7
-        with:
-          node-version: latest
+      - *setup-node
       # NPM'S CACHE is restored here and saved only by a push to main, as the
       # Go caches are, rather than by setup-node's `cache: npm`: that saves on
       # any miss, a pull request's included, and a pull request's entry is
@@ -502,7 +499,7 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.dashboard) }}
     steps:
       - uses: actions/checkout@v7
-      - *dashboard-node
+      - *setup-node
       - *npm-locate
       - *npm-restore
       - *npm-ci
@@ -586,7 +583,8 @@ jobs:
       contents: read
       actions: read
     outputs:
-      test: ${{ steps.legs.outputs.test }}
+      race: ${{ steps.legs.outputs.race }}
+      e2e: ${{ steps.legs.outputs.e2e }}
       dashboard: ${{ steps.legs.outputs.dashboard }}
       cross: ${{ steps.legs.outputs.cross }}
     steps:
@@ -657,13 +655,14 @@ jobs:
           prove parallel test-units "$SHARDS_PARALLEL"
           prove solo test-solo-units "$SHARDS_SOLO"
           go build -o "$RUNNER_TEMP/plan/partition" ./internal/solo/partition
-      # The Go legs, one matrix over both halves; the dashboard's unit shards;
-      # and the release targets, which the Makefile's CROSS_TARGETS names.
+      # Each half's legs, a matrix job each; the dashboard's unit shards; and
+      # the release targets, which the Makefile's CROSS_TARGETS names.
       - name: name the matrix legs
         id: legs
         run: |
-          legs() { seq 1 "$2" | jq -c --arg half "$1" --argjson of "$2" '{half: $half, shard: ., of: $of}'; }
-          echo "test=$({ legs parallel "$SHARDS_PARALLEL"; legs solo "$SHARDS_SOLO"; } | jq -sc .)" >> "$GITHUB_OUTPUT"
+          legs() { seq 1 "$1" | jq -c --argjson of "$1" '{shard: ., of: $of}' | jq -sc .; }
+          echo "race=$(legs "$SHARDS_PARALLEL")" >> "$GITHUB_OUTPUT"
+          echo "e2e=$(legs "$SHARDS_SOLO")" >> "$GITHUB_OUTPUT"
           echo "dashboard=$(seq 1 "$SHARDS_DASHBOARD" | jq -sc .)" >> "$GITHUB_OUTPUT"
           echo "cross=$(make -s cross-targets)" >> "$GITHUB_OUTPUT"
       # Kept for the thirty days a run can be re-run in, and overwritten by a
@@ -679,20 +678,22 @@ jobs:
       - *gobuild-prune
       - *gobuild-save
 
-  # ONE SHARD OF EITHER HALF per leg, as the plan dealt it: `make test` for
-  # the parallel half, `make test-solo` for the packages that run alone. One
-  # job, since the two need the same runner, caches and tools, and the few
-  # steps one half alone needs say so. fail-fast is off, so every leg runs to
-  # the end: a red run records every failure it has, and each shard hands on
-  # its timings, which a cancelled leg never does.
-  test:
-    name: ${{ matrix.half == 'parallel' && 'test (race)' || 'end-to-end gates' }} ${{ matrix.shard }}/${{ matrix.of }}
+  # ONE SHARD OF THE PARALLEL HALF per leg, as the plan dealt it: `make
+  # test`. `e2e-shards` runs the solo half's, `make test-solo`, on the same
+  # steps, so each half's aggregate reads its own job's result. fail-fast is
+  # off, so every leg runs to the end: a red run records every failure it
+  # has, and each shard hands on its timings, which a cancelled leg never does.
+  race-shards:
+    name: test (race) ${{ matrix.shard }}/${{ matrix.of }}
     needs: plan
     runs-on: *linux
+    env:
+      HALF: parallel
+      TARGET: test
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.test) }}
+        include: ${{ fromJSON(needs.plan.outputs.race) }}
     steps:
       - uses: actions/checkout@v7
       - *setup-go
@@ -836,10 +837,8 @@ jobs:
       # parallel shard restores it, since the plan decides which one runs
       # internal/ssh.
       - name: name the sshd test images' cache directory
-        if: matrix.half == 'parallel'
         run: echo "CREWLET_SSHDTEST_CACHE=$HOME/.cache/crewlet/sshdtest" >> "$GITHUB_ENV"
       - name: restore the sshd test images main built
-        if: matrix.half == 'parallel'
         id: sshdtest
         uses: actions/cache/restore@v6
         with:
@@ -914,9 +913,7 @@ jobs:
       # installs the Playwright tree when the restore above brought none, and
       # again, offline, in every box of this node the box helper's cases lay
       # out.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: latest
+      - *setup-node
       # CHROMIUM'S OWN SANDBOX. GitHub's Ubuntu runners keep AppArmor's
       # restriction on unprivileged user namespaces, which Chromium's own
       # sandbox needs, so a box helper case whose cell requires it would prove
@@ -928,29 +925,9 @@ jobs:
       # TestChromiumRunsWithTheListedCommandLine its command line; their oracle
       # (boxhelpertest.SandboxRuns) says which a host takes. The runner is
       # discarded with the job.
-      - name: Chromium's own sandbox, allowed its user namespaces
+      - &chromium-sandbox
+        name: Chromium's own sandbox, allowed its user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # THE BROWSER BOX IMAGE, the one internal/e2e's three browser cases run
-      # a seat's browser in (TestABrowserSeatsBoxRunsItsBrowserInAContainer,
-      # TestABrowserIsWithheldWhereItsBoxReachesItsHostsLoopback and
-      # TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer), kept as a
-      # tar in CREWLET_BROWSERBOX_CACHE and loaded through internal/imagetest,
-      # as the sshd test images are and for their reasons: its build runs apt
-      # too. KEYED ON browserbox_test.go, which
-      # holds the Dockerfile, on what that names (the tree's installed
-      # digest and the floor Node's pin), and on imagetest.go, which names the
-      # tar, with no restore-keys. Every solo shard restores it, since the plan
-      # decides which one runs internal/e2e.
-      - name: name the browser box image's cache directory
-        if: matrix.half == 'solo'
-        run: echo "CREWLET_BROWSERBOX_CACHE=$HOME/.cache/crewlet/browserbox" >> "$GITHUB_ENV"
-      - name: restore the browser box image main built
-        if: matrix.half == 'solo'
-        id: browserbox
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.CREWLET_BROWSERBOX_CACHE }}
-          key: browserbox-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/e2e/browserbox_test.go', 'internal/browser/boxhelper/tree/installed.sha256', 'scripts/node-pin.env', 'internal/imagetest/imagetest.go') }}
       # THE MAKEFILE IS THE COMMAND, rather than a copy of it. Every other job
       # here inlines its own, and CLAUDE.md's rule that "the Makefile is the
       # command CI runs" was therefore held by hand —
@@ -979,9 +956,9 @@ jobs:
       # This step was a `go list ./... | grep -v '/internal/e2e…'` filter, and
       # it named ONE package while THREE others stood up multi-member clusters
       # inside this job.
-      - name: this shard of its half
+      - &shard-run
+        name: this shard of its half
         env:
-          TARGET: ${{ matrix.half == 'parallel' && 'test' || 'test-solo' }}
           TEST_SHARD: ${{ matrix.shard }}/${{ matrix.of }}
         run: make "$TARGET" TEST_SHARD="$TEST_SHARD" TEST_WEIGHTS="$RUNNER_TEMP/plan/test-weights.tsv" TEST_TIMINGS="$RUNNER_TEMP/test-timings.tsv"
       # On main only, and only a miss, as every cache here; after the make step,
@@ -1021,7 +998,6 @@ jobs:
       # ran internal/ssh rather than the first: sshdtest marks the directory
       # complete once it holds a tar of every image, and only that shard has.
       - name: is the sshd test images' cache complete
-        if: matrix.half == 'parallel'
         id: sshdtest-complete
         run: |
           if [ -f "$CREWLET_SSHDTEST_CACHE/complete" ]; then echo "complete=true" >> "$GITHUB_OUTPUT"; fi
@@ -1031,11 +1007,81 @@ jobs:
         with:
           path: ${{ env.CREWLET_SSHDTEST_CACHE }}
           key: sshdtest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/ssh/sshdtest/sshdtest.go', 'internal/imagetest/imagetest.go') }}
+      # What this shard ran and how long each package took: the aggregate job
+      # holds it against the plan, and `measure` carries it forward. A red
+      # shard hands one on too: skipgate times only the packages that passed,
+      # and `measure` keeps the rest as they were. I-of-N in the name tells a
+      # run whose last shard handed nothing on from a run of fewer shards.
+      - &timings-upload
+        name: hand on what this shard ran
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timings-${{ env.HALF }}-${{ matrix.shard }}-of-${{ matrix.of }}
+          path: ${{ runner.temp }}/test-timings.tsv
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 30
+
+  # ONE SHARD OF THE SOLO HALF per leg: `make test-solo` on `race-shards`'
+  # steps, and the browser box image only this half's internal/e2e builds.
+  # The pinned tools are saved by `race-shards`' first leg alone, which
+  # fetches the same builds.
+  e2e-shards:
+    name: end-to-end gates ${{ matrix.shard }}/${{ matrix.of }}
+    needs: plan
+    runs-on: *linux
+    env:
+      HALF: solo
+      TARGET: test-solo
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.e2e) }}
+    steps:
+      - uses: actions/checkout@v7
+      - *setup-go
+      - *go-caches
+      - *gomod-restore
+      - *suite-build-restore
+      - *plan-download
+      - *git-cache-dir
+      - *git-restore
+      - *apt-ubuntu
+      - *git-deps
+      - *box-awks
+      - *chromium-cache-dir
+      - *chromium-restore
+      - *node-cache-dir
+      - *node-restore
+      - *playwright-tree-cache-dir
+      - *playwright-tree-restore
+      - *setup-node
+      - *chromium-sandbox
+      # THE BROWSER BOX IMAGE, the one internal/e2e's three browser cases run
+      # a seat's browser in (TestABrowserSeatsBoxRunsItsBrowserInAContainer,
+      # TestABrowserIsWithheldWhereItsBoxReachesItsHostsLoopback and
+      # TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer), kept as a
+      # tar in CREWLET_BROWSERBOX_CACHE and loaded through internal/imagetest,
+      # as the sshd test images are and for their reasons: its build runs apt
+      # too. KEYED ON browserbox_test.go, which
+      # holds the Dockerfile, on what that names (the tree's installed
+      # digest and the floor Node's pin), and on imagetest.go, which names the
+      # tar, with no restore-keys. Every solo shard restores it, since the plan
+      # decides which one runs internal/e2e.
+      - name: name the browser box image's cache directory
+        run: echo "CREWLET_BROWSERBOX_CACHE=$HOME/.cache/crewlet/browserbox" >> "$GITHUB_ENV"
+      - name: restore the browser box image main built
+        id: browserbox
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CREWLET_BROWSERBOX_CACHE }}
+          key: browserbox-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/e2e/browserbox_test.go', 'internal/browser/boxhelper/tree/installed.sha256', 'scripts/node-pin.env', 'internal/imagetest/imagetest.go') }}
+      - *shard-run
       # The browser box image, main only and a miss only, from the shard that
       # ran internal/e2e: imagetest writes a tar whole or not at all, and only
       # that shard built one.
       - name: is the browser box image's cache complete
-        if: matrix.half == 'solo'
         id: browserbox-complete
         run: |
           if compgen -G "$CREWLET_BROWSERBOX_CACHE/*.tar" >/dev/null; then echo "complete=true" >> "$GITHUB_OUTPUT"; fi
@@ -1045,38 +1091,7 @@ jobs:
         with:
           path: ${{ env.CREWLET_BROWSERBOX_CACHE }}
           key: browserbox-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/e2e/browserbox_test.go', 'internal/browser/boxhelper/tree/installed.sha256', 'scripts/node-pin.env', 'internal/imagetest/imagetest.go') }}
-      # What this shard ran and how long each package took: the aggregate job
-      # holds it against the plan, and `measure` carries it forward. A red
-      # shard hands one on too: skipgate times only the packages that passed,
-      # and `measure` keeps the rest as they were. I-of-N in the name tells a
-      # run whose last shard handed nothing on from a run of fewer shards.
-      - name: hand on what this shard ran
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-timings-${{ matrix.half }}-${{ matrix.shard }}-of-${{ matrix.of }}
-          path: ${{ runner.temp }}/test-timings.tsv
-          if-no-files-found: warn
-          overwrite: true
-          retention-days: 30
-      # Its verdict, since one matrix runs both halves and the matrix's one
-      # result would fail each half's check for the other's shard.
-      - name: write this shard's verdict
-        if: ${{ !cancelled() }}
-        env:
-          VERDICT: ${{ job.status }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/verdict"
-          echo "$VERDICT" > "$RUNNER_TEMP/verdict/verdict"
-      - name: hand on this shard's verdict
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-verdict-${{ matrix.half }}-${{ matrix.shard }}-of-${{ matrix.of }}
-          path: ${{ runner.temp }}/verdict/verdict
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 30
+      - *timings-upload
 
   # THE CHECK `main`'s RULESET REQUIRES, by its exact name. A matrix leg's name
   # carries its shard, so a rule naming a leg would stop matching the day the
@@ -1084,46 +1099,29 @@ jobs:
   # passed and under the default a failed shard skips this job: this one runs
   # and fails on any result but success, however GitHub reports the others.
   #
-  # It passes when the plan and every shard of the half passed, by the verdict
-  # each handed on, AND what the shards ran,
-  # read from their timings, is the plan's whole half: each package where it
-  # was dealt, and each top-level test in exactly one shard (`go doc
-  # ./internal/solo/partition`, verify). The plan proved the deal; this proves
-  # every runner ran it.
+  # It passes when the plan and the half's shard job passed, AND what the
+  # shards ran, read from their timings, is the plan's whole half: each
+  # package where it was dealt, and each top-level test in exactly one shard
+  # (`go doc ./internal/solo/partition`, verify). The plan proved the deal;
+  # this proves every runner ran it.
   race:
     name: test (race)
-    needs: [plan, test]
+    needs: [plan, race-shards]
     if: ${{ always() }}
     runs-on: *linux
     env:
       HALF: parallel
       PLAN_RESULT: ${{ needs.plan.result }}
+      SHARDS_RESULT: ${{ needs.race-shards.result }}
     steps:
-      - &plan-passed
-        name: the plan passed
+      - &shards-passed
+        name: the plan and every shard of the half passed
         run: |
-          echo "test plan: $PLAN_RESULT"
-          if [ "$PLAN_RESULT" != success ]; then echo "::error::the plan did not pass: see it above"; exit 1; fi
+          echo "test plan: $PLAN_RESULT; the $HALF half's shards: $SHARDS_RESULT"
+          if [ "$PLAN_RESULT" != success ] || [ "$SHARDS_RESULT" != success ]; then
+            echo "::error::the plan or a shard of the $HALF half did not pass: see them above"; exit 1
+          fi
       - *plan-download
-      - &verdicts-download
-        name: collect every shard's verdict
-        uses: actions/download-artifact@v8
-        with:
-          pattern: test-verdict-${{ env.HALF }}-*
-          path: ${{ runner.temp }}/verdicts
-      # A shard cancelled, or never started, handed on no verdict.
-      - &legs-passed
-        name: every shard of the half passed
-        shell: bash
-        run: |
-          n=$(find "$RUNNER_TEMP/plan" -name "$HALF-*.units" | wc -l)
-          failed=0
-          for i in $(seq 1 "$n"); do
-            verdict=$(cat "$RUNNER_TEMP/verdicts/test-verdict-$HALF-$i-of-$n/verdict" 2> /dev/null || echo "no verdict")
-            echo "shard $i/$n: $verdict"
-            [ "$verdict" = success ] || failed=1
-          done
-          if [ "$failed" != 0 ]; then echo "::error::the $HALF half did not pass: see its failed shards"; exit 1; fi
       - &timings-download
         name: collect what every shard ran
         uses: actions/download-artifact@v8
@@ -1153,7 +1151,7 @@ jobs:
   # <run> -n test-weights`.
   measure:
     name: measure the suite
-    needs: [plan, test, dashboard-unit]
+    needs: [plan, race-shards, e2e-shards, dashboard-unit]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: *linux
     steps:
@@ -1204,17 +1202,16 @@ jobs:
   # `always()` for the reason given there.
   e2e:
     name: end-to-end gates
-    needs: [plan, test]
+    needs: [plan, e2e-shards]
     if: ${{ always() }}
     runs-on: *linux
     env:
       HALF: solo
       PLAN_RESULT: ${{ needs.plan.result }}
+      SHARDS_RESULT: ${{ needs.e2e-shards.result }}
     steps:
-      - *plan-passed
+      - *shards-passed
       - *plan-download
-      - *verdicts-download
-      - *legs-passed
       - *timings-download
       - *legs-covered
 
@@ -1473,7 +1470,7 @@ jobs:
   # nothing, and keeping each kind's newest entry leaves theirs as it was.
   caches:
     name: keep main's newest caches
-    needs: [build, dashboard, plan, test, measure, suitebuild, macos, lint]
+    needs: [build, dashboard, plan, race-shards, e2e-shards, measure, suitebuild, macos, lint]
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
     permissions:
