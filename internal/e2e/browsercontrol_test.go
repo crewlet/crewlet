@@ -148,7 +148,7 @@ func TestAPersonTakesASeatsBrowserFromItsAgentInAContainer(t *testing.T) {
 		"launch_id": l1.LaunchID, "choice": "main"}))
 	n.browsingRun(t, l1.LaunchID)
 	calls := callsFiled(t, release, 3)
-	released := janeSeat + " had your browser from " + clock(since1) + " to " + clock(holds[0].To) +
+	released := janeSeat + " had control of your browser from " + clock(since1) + " to " + clock(holds[0].To) +
 		" UTC, and let it go."
 	lost := janeSeat + " had your browser from " + clock(since2) +
 		" UTC, and Crewlet lost touch with it before it was handed back."

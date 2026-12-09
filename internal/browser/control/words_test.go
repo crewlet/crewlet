@@ -117,13 +117,14 @@ func TestTheWordsShowEveryInstantAsUTCHoursAndMinutes(t *testing.T) {
 
 // THE WORDS OF EVERY END SAY WHO HAD THE BROWSER, WHEN AND HOW IT ENDED: each
 // end of coord's closed list a model can be told of names the holder, from
-// when to when, and how their control ended in words of its own, a hand-back
-// as a hand-back and a lapse as Crewlet no longer hearing from them; an end
-// this build does not know, which a later build may write, is told without
-// how; and a run's end has no words, since its job's model is gone.
+// when to when they had control, and how it ended in words of its own, a
+// hand-back as a hand-back and a lapse as Crewlet no longer hearing from them;
+// an end this build does not know, which a later build may write, is told
+// without how; and a run's end has no words, since its job's model is gone.
+// Control, since a take let go before it reached the box held nothing.
 //
 // Mutations, each red: word a run's end; tell two ends alike; tell an end
-// this build does not know as a release.
+// this build does not know as a release; say they had the browser itself.
 func TestTheWordsOfEveryEndSayWhoHadTheBrowserWhenAndHowItEnded(t *testing.T) {
 	t.Parallel()
 	b := provenance.NewBoundary()
@@ -139,7 +140,7 @@ func TestTheWordsOfEveryEndSayWhoHadTheBrowserWhenAndHowItEnded(t *testing.T) {
 	said := map[string]coord.BrowserControlEnd{}
 	for by, tail := range how {
 		words := endWords(b, tenureEnded("jane", from, to, by))
-		if want := "jane had your browser from 09:30 to 09:41 UTC" + tail; words != want {
+		if want := "jane had control of your browser from 09:30 to 09:41 UTC" + tail; words != want {
 			t.Errorf("an end %s is told %q, want %q", by, words, want)
 		}
 		if other, ok := said[words]; ok {
