@@ -202,6 +202,13 @@ func TestTheLargestSessionWithinABudgetIsTheCurveSolvedForIt(t *testing.T) {
 		r := New(h).ResidentPeak()
 		for _, budget := range []int64{r.Base(), 512 << 20, 1 << 30, 2 << 30, 4 << 30} {
 			s := r.LargestWithin(budget)
+			if budget < r.Base() {
+				if s != 0 {
+					t.Errorf("%s: within %d bytes, under its one-turn peak, it names a session of %d", h.Name(),
+						budget, s)
+				}
+				continue
+			}
 			if r.At(s) > budget {
 				t.Errorf("%s: within %d bytes it names a session of %d, which it weighs at %d", h.Name(),
 					budget, s, r.At(s))
