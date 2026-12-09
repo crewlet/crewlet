@@ -281,6 +281,11 @@ const KEPT_MAX = 1000
 const CLICKS_MAX = 10
 const DELTA_MAX = 100_000
 
+// GUARD_MAX is the most frames, and closed shadow roots, config.json may let
+// the guard follow down to a focused field: a thousand, where the engine lets
+// 16 and 32, so more is no engine's.
+const GUARD_MAX = 1000
+
 // WORDS are config.json's words: the closing words and those the tabs are
 // told in, each the engine's, more with one %d, the count.
 const WORDS = ["closing", "tabs", "opened", "closed", "more"]
@@ -465,6 +470,8 @@ function liveBounds(config, file) {
     options: [1, KEPT_MAX],
     label_chars: [1, SIZE_MAX],
     value_bytes: [1, SIZE_MAX],
+    guard_frames: [1, GUARD_MAX],
+    guard_roots: [1, GUARD_MAX],
   })
   if (control !== "") refuseAt("control", control)
   if (!isObject(config.words)) refuseAt("words")

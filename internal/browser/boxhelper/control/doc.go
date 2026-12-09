@@ -148,6 +148,34 @@
 // batch not applied whole is logged by its epoch, seq, kind counts and
 // outcome, never by a value or a point.
 //
+// # The guard
+//
+// The control finds the field a person's typing would reach through the
+// helper's own DevTools sessions, never in the page's world, whose script could
+// answer for it: in an isolated world of its own per frame and document, it
+// follows the focus through open shadow roots, closed ones DevTools shows and
+// frames, one of another process on a session of its own kept while it lives.
+// Past control.guard_frames frames or control.guard_roots closed roots
+// ([GuardFrames], [GuardRoots]), in a frame it cannot enter, or where a check
+// fails twice, logged without a word of the page, the field is unknown. A check
+// takes two to five round trips a document, frame or root, about a millisecond
+// each (both pins).
+//
+// What the element says of itself in that world classes it. Sensitive: an input
+// of type password, a computed -webkit-text-security but none, an autocomplete
+// token of a credential or a card (guard.mjs's SENSITIVE_TOKENS), or a text
+// field, editable element or scripted textbox named by one, or holding a word
+// of a closed list (SENSITIVE_WORDS) as whole words, a card's or a code's
+// phrase also as one, in its name, id or autocomplete, split at digits and
+// punctuation, and again at case changes, or its aria-label, placeholder or
+// labels. Unknown: an editable element other than a native field, a canvas, an
+// embed, object or frame not entered, a fenced frame always, an element a
+// script draws with any role of a textbox, searchbox or combobox, a custom
+// element with no native field inside. Safe: the rest; a date, time,
+// datetime-local, month or week input is marked typed, its segments taking no
+// inserted text on either pin. An unknown field is named f and a number of the
+// boot, the same while among the last thousand named.
+//
 // # The tab the model acts on
 //
 // While a hold holds, the page in view is the person's: the model's tab calls
@@ -224,6 +252,7 @@
 // The model holds a shell in its box and can reach the browser around the
 // helper, so the hold coordinates a cooperating model and is no boundary: the
 // state's hold is the box's word, which the seat's holder takes as a claim.
+// So is the guard's class of a field, which a page's script may outrun.
 //
 // # The suite
 //
@@ -237,10 +266,13 @@
 // and drive the model through the shim, holding a call open
 // (boxhelpertest.MCP.Begin) on a page whose request the case lets go
 // (boxhelpertest.HeldPage), which also serves a case's pages on two sites and
-// counts what they beacon. The arming bound, the lapse and the ends run on the
-// probe's clock over the hold alone, a batch's order, gap, record, bounds and
-// hold over the input alone, what the model is told, the report and a
-// hand-back's wait on the model's server and the person's event over the
-// control, its pages and its server's answers the probe's, and
+// counts what they beacon. The guard's finding is read on a supervisor the
+// probe runs with the live view and the control, the model setting focus
+// through the shim, and its classes over the classifier alone. The arming
+// bound, the lapse and the ends run on the probe's clock over the hold alone,
+// a batch's order, gap, record, bounds and hold over the input alone, what
+// the model is told, the report and a hand-back's wait on the model's server
+// and the person's event over the control, its pages and its server's answers
+// the probe's, and
 // internal/browser/screen carries a hold across the real bridge from a lease.
 package control

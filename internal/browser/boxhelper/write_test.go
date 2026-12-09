@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
+	"github.com/crewlet/crewlet/internal/browser/boxhelper/control"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/live"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/seat"
@@ -157,8 +158,8 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 	// class's TTL and its count of ends from coord, never a copy, so a box
 	// keeps a hold no longer than the seat's holder states one, and as many
 	// ends untold as the hub keeps for it; the dialogs a state lists, and a
-	// person's input, from the bounds the hub reads them to; and a person's
-	// event bounded as the model's action is.
+	// person's input, from the bounds the hub reads them to; a person's event
+	// bounded as the model's action is; and the guard's depth, control's own.
 	for block, want := range map[string]map[string]any{
 		"control": {"arm_limit_ms": int(browser.ArmLimit / time.Millisecond),
 			"ttl_max_ms": int(coord.BrowserControlTTL / time.Millisecond), "words_bytes": browser.MaxHoldWordsBytes,
@@ -169,7 +170,8 @@ func TestTheBoxIsWrittenTheEmbeddedHelperThenAConfigNamingIt(t *testing.T) {
 			"gap_ms": int(browser.InputBudget / time.Millisecond), "records": browser.MaxOutcomeRecords,
 			"event_ms": count(mcp, "action_ms"), "batch_events": browser.MaxBatchEvents,
 			"clicks": browser.MaxClicks, "wheel_delta": browser.MaxWheelDelta, "options": browser.MaxSelectOptions,
-			"label_chars": browser.MaxTitleChars, "value_bytes": browser.MaxOptionValueBytes},
+			"label_chars": browser.MaxTitleChars, "value_bytes": browser.MaxOptionValueBytes,
+			"guard_frames": control.GuardFrames, "guard_roots": control.GuardRoots},
 		"frames": {"quality": browser.FrameQuality, "max_width": browser.MaxFrameWidth,
 			"max_height": browser.MaxFrameHeight, "max_bytes": browser.MaxFrameBytes,
 			"meta_bytes": browser.MaxFrameMetaBytes, "jpeg_header_bytes": browser.JPEGHeaderBytes,
@@ -289,8 +291,9 @@ func TestASandboxNobodyResolvedIsRefusedNeverReadAsEither(t *testing.T) {
 // or holds a key missing, of another type, or past its range, a closing
 // sentence past a sentence's bound among them, naming the key, so a box never
 // runs its live view, a person's hold or the dialogs it lists on a bound it
-// guessed, nor tells the model words of its own; the engine's own is read. On
-// each Node, whose JSON and numbers the helper reads them with.
+// guessed, the guard's depth among them, nor tells the model words of its
+// own; the engine's own is read. On each Node, whose JSON and numbers the
+// helper reads them with.
 //
 // Mutations, each red: read frames without holding it to its shape; read
 // control so; read words so.
@@ -325,6 +328,8 @@ func TestAConfigOfAnotherLiveShapeIsRefusedWhole(t *testing.T) {
 		{"control", "batch_events", 0}, {"control", "batch_events", 1001}, {"control", "clicks", 11},
 		{"control", "clicks", 0}, {"control", "wheel_delta", 100_001}, {"control", "options", nil},
 		{"control", "options", 1001}, {"control", "label_chars", 0}, {"control", "value_bytes", -1},
+		{"control", "guard_frames", 0}, {"control", "guard_frames", 1001}, {"control", "guard_roots", nil},
+		{"control", "guard_roots", 1001},
 		{"words", "", nil}, {"words", "closing", nil}, {"words", "closing", ""}, {"words", "closing", 4},
 		{"words", "closing", strings.Repeat("x", browser.MaxHoldWordsBytes+1)}, {"words", "tabs", nil},
 		{"words", "opened", ""}, {"words", "closed", 4}, {"words", "more", "And more tabs."},

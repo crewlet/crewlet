@@ -16,15 +16,24 @@ export const SENDS = Object.freeze({
   "Target.getTargetInfo": Object.freeze([]),
   "Target.getTargets": Object.freeze(["filter"]),
   // A person's control's (internal/browser/boxhelper/control): the hit test,
-  // a frame's session found by its frame tree, and its own world in a frame.
+  // a frame's session found by its frame tree, its own world in a frame, and
+  // the guard's descent to the focused field, its objects in one group.
   "DOM.getNodeForLocation": Object.freeze(["x", "y"]),
-  "DOM.describeNode": Object.freeze(["backendNodeId"]),
+  "DOM.describeNode": Object.freeze(["backendNodeId", "objectId", "depth"]),
   "DOM.getBoxModel": Object.freeze(["backendNodeId"]),
-  "DOM.resolveNode": Object.freeze(["backendNodeId", "executionContextId"]),
+  "DOM.resolveNode": Object.freeze(["backendNodeId", "executionContextId", "objectGroup"]),
   "Page.getFrameTree": Object.freeze([]),
   "Page.createIsolatedWorld": Object.freeze(["frameId", "worldName"]),
-  "Runtime.callFunctionOn": Object.freeze(["functionDeclaration", "objectId", "arguments", "returnByValue"]),
+  "Runtime.evaluate": Object.freeze(["expression", "contextId", "objectGroup"]),
+  "Runtime.callFunctionOn": Object.freeze([
+    "functionDeclaration",
+    "objectId",
+    "arguments",
+    "returnByValue",
+    "objectGroup",
+  ]),
   "Runtime.releaseObject": Object.freeze(["objectId"]),
+  "Runtime.releaseObjectGroup": Object.freeze(["objectGroup"]),
 })
 
 // READS is every event the live view reads.

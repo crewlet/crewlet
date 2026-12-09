@@ -1,18 +1,19 @@
 // control.mjs: a person's control of the box's browser, attached to the live
 // view (live.mjs): the hold (hold.mjs), answering the model's calls through
 // the supervisor's gate, told their count, and cutting them off through it;
-// each hold's report (report.mjs), gathered from the live view's pages and
-// sent once its hold ends, to a relay of its job alone; the ends the model was
-// not told of (ends.mjs), told once at the gate with their tabs; what the
-// browser's pages ask a person (prompts.mjs); the person's input (input.mjs);
-// and, while held, the tab the model acts on kept the person's, by the
-// supervisor's own tab calls. The live view hands it relay.sock's hold, ended
-// and batch records, the browsers launched, the frames sent and the jobs that
-// connect, and puts the hold and what pages ask in its state. helper.mjs
-// composes it; boxhelper/control's package doc carries the argument.
+// each hold's report (report.mjs), sent once its hold ends to a relay of its
+// job alone; the ends the model was not told of (ends.mjs), told once at the
+// gate with their tabs; what the browser's pages ask a person (prompts.mjs);
+// the field the page in view has focused (guard.mjs); the person's input
+// (input.mjs); and, while held, the tab the model acts on kept the person's.
+// The live view hands it relay.sock's hold, ended and batch records, the
+// browsers launched, the frames sent and the jobs that connect, and puts the
+// hold and what pages ask in its state. helper.mjs composes it;
+// boxhelper/control's package doc carries the argument.
 
 import { describe } from "./common.mjs"
 import { Ends } from "./ends.mjs"
+import { Guard } from "./guard.mjs"
 import { Hold } from "./hold.mjs"
 import { Input } from "./input.mjs"
 import { shows, tabsListed } from "./pages.mjs"
@@ -38,6 +39,7 @@ class Control {
     this.bounds = s.launch.control
     this.ends = new Ends({ bounds: s.launch.control, words: s.launch.words, log: s.io.log })
     this.prompts = new Prompts({ pages: view.pages, log: s.io.log, changed: () => view.changed() })
+    this.guard = new Guard({ pages: view.pages, log: s.io.log, bounds: s.launch.control })
     // report is the live hold's, as it gathers; unsent is each report whose
     // job's relay was not linked as it ended, {job, report}, oldest first.
     this.report = undefined

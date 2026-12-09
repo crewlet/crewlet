@@ -100,7 +100,10 @@
 //                                          attaches, its close recorded;
 //                                          "hold", one whose attach waits for
 //                                          the release op; "live", the live
-//                                          view (live.mjs)
+//                                          view (live.mjs); "control", the
+//                                          live view with a person's control
+//                                          (control.mjs), as helper.mjs
+//                                          composes them
 //   {"op":"attached","until":U}            answer once "record" has recorded
 //                                          a call whose fields hold U's values
 //   {"op":"advance","ms":N}                move the clock N ms, every timer due
@@ -479,6 +482,25 @@
 //   {"op":"input_lists"}                   every kind of event, and each
 //                                          closed list's values, the input
 //                                          reads a batch's events against
+//   {"op":"classify","facts":F}            the guard's class (guard.mjs) of a
+//                                          field that says F of itself in its
+//                                          frame's world, and whether its
+//                                          segments take typed digits as keys
+//   {"op":"focused"}                       the guard's finding on the page in
+//                                          view of the supervisor the
+//                                          supervise op runs with "control":
+//                                          its class, whether it is typed key
+//                                          by key, an unknown field's id; null
+//                                          with no page in view
+//   {"op":"field_ids","next":N}            the guard's ids (guard.mjs) of
+//                                          fields a, b and a again from N,
+//                                          beside a registry of boot
+//                                          00000000000000f0 that draws
+//                                          00000000000000a1 next, the boot
+//                                          after them, and its finding on a
+//                                          page whose every DevTools call
+//                                          fails, with how many descents it
+//                                          tried and what it logged
 // Each screen op answers what the screen did so far, in order, each by the
 // probe's own word for it, so a case spells no DevTools method: a session
 // told metrics, captured (a capture), started {params} (the screencast),
@@ -541,6 +563,7 @@ const { record: recordOf } = await module("frames.mjs")
 const { Hold } = await module("hold.mjs")
 const { Prompts } = await module("prompts.mjs")
 const input = await module("input.mjs")
+const guard = await module("guard.mjs")
 const { control } = await module("control.mjs")
 
 const answer = (fields) => process.stdout.write(JSON.stringify(fields) + "\n")
@@ -703,10 +726,12 @@ let supervisor
 let edits
 // holding is the hold op's hold, with every cut it asked, end it told and
 // entry it logged; controlling is the control op's control, and inputting the
-// input op's input, likewise.
+// input op's input, likewise; attachedControl is the control the "control"
+// attachment composed into the supervise op's live view.
 let holding
 let controlling
 let inputting
+let attachedControl
 // gateSays is what the edit op's stand-in gate answers its next call, and
 // flights each count of the calls in flight the probe's edits told it.
 let gateSays
@@ -787,6 +812,15 @@ const attachments = {
   },
   live: {
     attach: (s) => liveView().attach(s),
+  },
+  control: {
+    attach: (s) =>
+      liveView({
+        control: (supervisor, view) => {
+          attachedControl = control(supervisor, view)
+          return attachedControl
+        },
+      }).attach(s),
   },
 }
 
@@ -2100,6 +2134,36 @@ const commands = {
       nav_actions: input.NAV_ACTIONS,
       dialog_actions: input.DIALOG_ACTIONS,
     }
+  },
+  classify({ facts }) {
+    return guard.classify(facts)
+  },
+  async focused() {
+    const record = attachedControl?.view.pages.view
+    return { focused: record === undefined ? null : await attachedControl.guard.check(record) }
+  },
+  // field_ids is the guard's ids of fields a, b and a again from next,
+  // beside a registry of boot 00000000000000f0 that draws 00000000000000a1
+  // next, and its finding on a page whose every DevTools call fails, each
+  // descent starting at the frame tree.
+  async field_ids({ next }) {
+    const logged = []
+    const boots = ["00000000000000a1", "00000000000000b2"]
+    const pages = new Pages({ boot: "00000000000000f0", newBoot: () => boots.shift(), log: () => {}, onChange: () => {} })
+    const log = (kind, fields) => logged.push({ kind, ...fields })
+    const g = new guard.Guard({ pages, log, bounds: (await readConfig(folder)).control })
+    g.restart()
+    g.next = next
+    const ids = [g.idOf("a"), g.idOf("b"), g.idOf("a")]
+    let tried = 0
+    const failing = {
+      send: async (method) => {
+        if (method === "Page.getFrameTree") tried++
+        throw new Error(`the probe's page answers no ${method}`)
+      },
+    }
+    const failed = await g.check({ id: "t1", session: failing })
+    return { ids, boot: pages.boot, failed, tried, logged }
   },
   dialog_ids({ next, open, tabs, tabs_from: from = 1 }) {
     const logged = []

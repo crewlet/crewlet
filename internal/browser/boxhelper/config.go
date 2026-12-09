@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/boxhelper/control"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/live"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/hostbox"
@@ -245,8 +246,9 @@ type config struct {
 // a person's input: how long a batch waits for one missing before it, how
 // many answers of an epoch the box keeps, how long one event's call to the
 // browser may take, and the most events of a batch, clicks of a press and
-// delta of a wheel; and a select's offer: its options, each label's
-// characters and each value's bytes.
+// delta of a wheel; a select's offer: its options, each label's characters
+// and each value's bytes; and how many frames and closed shadow roots deep the
+// guard follows a page's focus.
 type configControl struct {
 	ArmLimitMS    int `json:"arm_limit_ms"`
 	TTLMaxMS      int `json:"ttl_max_ms"`
@@ -268,6 +270,8 @@ type configControl struct {
 	Options       int `json:"options"`
 	LabelChars    int `json:"label_chars"`
 	ValueBytes    int `json:"value_bytes"`
+	GuardFrames   int `json:"guard_frames"`
+	GuardRoots    int `json:"guard_roots"`
 }
 
 // hubsBytes is the most the relay adds to a hold's report as it posts it:
@@ -397,7 +401,8 @@ func configJSON(s Settings) ([]byte, error) {
 		Dialogs: browser.MaxDialogs, DialogChars: browser.MaxDialogMessageChars, DefaultChars: browser.MaxTitleChars,
 		GapMS: int(browser.InputBudget / time.Millisecond), Records: browser.MaxOutcomeRecords, EventMS: mcpActionMS,
 		BatchEvents: browser.MaxBatchEvents, Clicks: browser.MaxClicks, WheelDelta: browser.MaxWheelDelta,
-		Options: browser.MaxSelectOptions, LabelChars: browser.MaxTitleChars, ValueBytes: browser.MaxOptionValueBytes}
+		Options: browser.MaxSelectOptions, LabelChars: browser.MaxTitleChars, ValueBytes: browser.MaxOptionValueBytes,
+		GuardFrames: control.GuardFrames, GuardRoots: control.GuardRoots}
 	c.Words = configWords{Closing: browser.ClosingWords, Tabs: browser.TabsWords, Opened: browser.OpenedWords,
 		Closed: browser.ClosedWords, More: browser.MoreWords}
 	body, err := json.Marshal(c)
