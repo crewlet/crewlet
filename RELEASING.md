@@ -223,12 +223,11 @@ workflow, so the build never first runs on the tag that publishes. Beyond
 `make snapshot`, it runs the built binary, which must report the snapshot's
 version, and holds both platforms' images to [the image scan](#the-image-scan).
 
-No release job saves a cache. Each restores, read-only, the module cache
-`ci.yml`'s `build + vet` job saves on `main`, and no build cache: goreleaser
-builds with `-trimpath` and its own `-ldflags`, which share no build action with
-any `ci.yml` job. A release compiles its four targets cold (a few minutes, once
-per tag), and a pull request touching the release surface stores no entry only
-its own ref could read.
+No release job reads or saves a cache. A release downloads every module itself,
+checked against `go.sum`, so what a tag signs is built from what `go.sum` pins
+and from nothing an earlier workflow run left, and it compiles its four targets
+cold (a few minutes, once per tag). The snapshot builds the same way, so it
+fetches what the tag will.
 
 ---
 
