@@ -33,10 +33,11 @@ project_name: crewlet
 # rather than the module graph, and why a module with no license stops the
 # release.
 #
-# -targets MUST NAME EVERY goos/goarch PAIR THE BUILD BELOW PRODUCES. A package
-# imported on one platform only is still in that platform's archive, and a
-# target left out here is one whose notices can be incomplete with nothing
-# failing. The output lands under build/, which is ignored, so the tree stays
+# -targets MUST NAME EVERY goos/goarch PAIR THE BUILD BELOW PRODUCES: a package
+# imported on one platform only is still in that platform's archive, so a
+# target left out here is one whose notices can be incomplete, and
+# internal/store's TestTheReleaseMatrixIsTheDriversMatrix fails on it.
+# The output lands under build/, which is ignored, so the tree stays
 # clean for goreleaser's own checks; dist/ is not used because goreleaser owns
 # and cleans it.
 before:
@@ -110,24 +111,13 @@ builds:
     # same reason as -trimpath: a rebuild of a tag must be verifiable
     # against the artifact that shipped.
     mod_timestamp: "{{ .CommitTimestamp }}"
-    # FOUR TARGETS, and the list is bounded by the driver rather than by the
-    # compiler. turso-go-platform-libs embeds its native library for
-    # linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64,
-    # and for nothing else.
-    #
-    # Windows is dropped even though windows/amd64 has an embedded library.
-    # The release used to publish windows/amd64 AND windows/arm64, and the
-    # second could not open a store at all: no embedded library, so the binary
-    # started and failed at its first query unless the operator knew to set
-    # CREWLET_STORE_DRIVER=sqlite — the fallback driver that has since been
-    # removed. Shipping one architecture of an operating system and silently
-    # breaking the other is worse than shipping neither, and a Windows build
-    # was already the one that refused `providers.sandbox: {type: local}`.
-    # internal/store/platform.go turns a build for any
-    # platform off this list into a compile error that says why.
-    #
-    # The notices hook at the top of this file names the same four targets;
-    # change both together.
+    # FOUR TARGETS, bounded by the database driver rather than the compiler
+    # (ADR-0007): internal/store/platform.go makes a build for any other
+    # platform, Windows included by decision, a compile error that says why.
+    # The notices hook at the top of this file and the Makefile's
+    # CROSS_TARGETS name the same pairs, and internal/store's
+    # TestTheReleaseMatrixIsTheDriversMatrix holds all three to the platforms
+    # the store builds for.
     goos: [linux, darwin]
     goarch: [amd64, arm64]
 

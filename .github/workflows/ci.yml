@@ -964,9 +964,10 @@ jobs:
     runs-on: *linux
     # THE RELEASE TARGETS, cross-compiled on every pull request: `go build
     # ./...` above builds for the runner alone, and goreleaser runs only for a
-    # tag. The pairs are the Makefile's CROSS_TARGETS, which mirror
-    # .goreleaser.yaml's; change both together. Compiling is the whole test,
-    # since what breaks a target is a build constraint, not behaviour.
+    # tag. The pairs are the Makefile's CROSS_TARGETS, which internal/store's
+    # TestTheReleaseMatrixIsTheDriversMatrix holds to .goreleaser.yaml's.
+    # Compiling is the whole test, since what breaks a target is a build
+    # constraint, not behaviour.
     #
     # No build cache: a leg compiles in about two minutes cold, well inside the
     # shards' time (THE BUDGET).

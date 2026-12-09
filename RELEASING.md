@@ -334,8 +334,11 @@ as `crewlet:dev`; push, scan, signature and cleanup run on `main` only.
 
 [`ci.yml`](.github/workflows/ci.yml) runs the build, the race suite, the
 end-to-end gates, a cross-compile of every release target and the linter on
-every pull request. The release surface is guarded only by what the
-release pipeline does when it runs:
+every pull request. The race suite holds `.goreleaser.yaml`'s targets, its
+notices hook's and the Makefile's `CROSS_TARGETS` to the platforms the store
+builds for (`internal/store`'s `TestTheReleaseMatrixIsTheDriversMatrix`). The
+rest of the release surface is guarded only by what the release pipeline does
+when it runs:
 
 - **`goreleaser check`** runs first in the snapshot, so a malformed or
   unknown field in `.goreleaser.yaml` is a config error, and `goreleaser
