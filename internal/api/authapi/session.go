@@ -121,6 +121,12 @@ type sessionResponse struct {
 	// request whose credential was a header carries no session and is
 	// `signed_in`.
 	Status sessionStatus `json:"status"`
+
+	// Issuer is whether the session this request carried is a whole one an
+	// issuer's sign-in proved (ADR-0185): its step-up asks the engine's own
+	// second factor alone, and it may not change how its person proves who
+	// they are, so a screen asks and offers only what it may do.
+	Issuer bool `json:"issuer"`
 }
 
 // Session answers who the caller is.
@@ -176,6 +182,7 @@ func (s *Service) Session(w http.ResponseWriter, r *http.Request) {
 		ReauthAt:  principal.ReauthAt,
 		StepUpDue: s.stepUpDue(principal),
 		Status:    status,
+		Issuer:    auth.IssuerProved(r.Context()),
 	})
 }
 

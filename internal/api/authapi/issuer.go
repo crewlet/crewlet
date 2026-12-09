@@ -234,9 +234,11 @@ const (
 )
 
 // The dashboard screens a callback lands a browser on: the screens around the
-// hand-off are the dashboard's (ADR-0185), named here once.
+// hand-off are the dashboard's (ADR-0185), named here once. A finished sign-in
+// lands on the sign-in screen too, which carries the person on as any sign-in
+// does: to where they were going, or to set up a second factor.
 const (
-	landSignedIn = auth.PathDashboard + "#/"
+	landSignedIn = auth.PathDashboard + "#/login?issuer=signed_in"
 	landSignIn   = auth.PathDashboard + "#/login"
 	landAccount  = auth.PathDashboard + "#/account"
 )

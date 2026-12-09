@@ -89,7 +89,7 @@ func TestAnIssuersSignInAsksTheEnginesOwnFactorWhereTheCompanySays(t *testing.T)
 			rec := r.signIn(t, dana)
 			screen, outcome := landedOn(t, rec)
 			if !c.asked {
-				if screen != "/dashboard#/" || r.startCount() != 1 {
+				if !landedSignedIn(t, rec) || r.startCount() != 1 {
 					t.Fatalf("landed on %q (%q) with %d sessions, want signed in", screen, outcome, r.startCount())
 				}
 				return

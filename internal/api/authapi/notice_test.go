@@ -501,8 +501,8 @@ func (r *issuerRig) issuerSignIns(t *testing.T, n int) (lineages, sids []string)
 	t.Helper()
 	r.link(t, dana)
 	for range n {
-		if screen, _ := landedOn(t, r.signIn(t, dana)); screen != "/dashboard#/" {
-			t.Fatalf("a sign-in landed on %q", screen)
+		if rec := r.signIn(t, dana); !landedSignedIn(t, rec) {
+			t.Fatalf("a sign-in landed on %q", rec.Header().Get("Location"))
 		}
 		r.estate.mu.Lock()
 		lineages = append(lineages, r.estate.starts[len(r.estate.starts)-1].Lineage)
@@ -750,8 +750,8 @@ func TestABackChannelLogoutOfASubjectSparesASignInSince(t *testing.T) {
 	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, "", nil)); rec.Code != http.StatusOK {
 		t.Fatalf("answered %d (%s), want 200", rec.Code, rec.Body)
 	}
-	if screen, _ := landedOn(t, r.signIn(t, dana)); screen != "/dashboard#/" {
-		t.Fatalf("the sign-in since landed on %q", screen)
+	if rec := r.signIn(t, dana); !landedSignedIn(t, rec) {
+		t.Fatalf("the sign-in since landed on %q", rec.Header().Get("Location"))
 	}
 	r.estate.mu.Lock()
 	r.estate.behind = false
