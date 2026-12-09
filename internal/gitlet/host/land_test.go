@@ -266,7 +266,7 @@ func TestALandingJudgesForceAsAPushDoes(t *testing.T) {
 			cmd.Result, cmd.Reason, cmd.Detail, detail)
 	}
 
-	res := p.PushArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main")
+	res := p.PushOnceArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main")
 	if reason, _ := res.Rejected("refs/heads/main"); !strings.Contains(reason, "(protected_force: "+detail+")") {
 		t.Errorf("git push --force of the same rewrite printed %q, want protected_force: %s: %s", reason, detail, res)
 	}
@@ -348,7 +348,7 @@ func TestAMirroredRepositoryRefusesEveryPush(t *testing.T) {
 	}
 	head := p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
 	want := gitlet.MirroredDetail(gitlettest.RepoName, gitlet.ManagedConfig)
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	if res.Err == nil || !strings.Contains(res.Stderr+res.Stdout, want) {
 		t.Errorf("a person's push to a pull mirror printed %s, want it refused saying %q", res, want)
 	}
@@ -385,7 +385,7 @@ func TestAMirroredRepositoryRefusesEveryPush(t *testing.T) {
 	c.Fleet.Declare(t, gitlet.Declared{Name: "imported", Settings: imported,
 		Import: &gitlet.ImportSource{URL: "https://forge.example.com/acme/api.git"}})
 	stored = len(objects(t, c))
-	res = p.Push(c.Ctx, work, node.URL()+"/git/imported", "main")
+	res = p.PushOnce(c.Ctx, work, node.URL()+"/git/imported", "main")
 	if want := gitlet.ImportingDetail("imported"); res.Err == nil || !strings.Contains(res.Stderr+res.Stdout, want) {
 		t.Errorf("a person's push to a repository being imported printed %s, want it refused saying %q", res,
 			want)
@@ -417,7 +417,7 @@ func TestALandingThatCannotFinishIsLoggedAsTheLandings(t *testing.T) {
 	c.Fleet.Faults().Arm(gitletfault.HostAfterUpload, gitletfault.Action{Once: true, Err: errors.New(why)})
 	stored := len(objects(t, c))
 
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	if res.OK("refs/heads/main") || !strings.Contains(res.Stderr, "the engine could not check this push: "+why) {
 		t.Fatalf("a push whose landing failed after its upload: %s", res)
 	}
@@ -455,7 +455,7 @@ func TestALandingItsClientAbandonedIsNoWarning(t *testing.T) {
 		Reached: reached})
 	ctx, cancel := context.WithCancel(c.Ctx)
 	pushed := make(chan gitlettest.Pushed, 1)
-	go func() { pushed <- p.Push(ctx, work, c.URL(0), "main") }()
+	go func() { pushed <- p.PushOnce(ctx, work, c.URL(0), "main") }()
 	reachedFirst(t, reached, pushed)
 	cancel()
 	<-pushed
@@ -508,7 +508,7 @@ func TestARefusedPushIsNeverScannedForBlobs(t *testing.T) {
 	rewriteWithABigBlob(t, p, work)
 	scans, paths := blobScans(calls())
 
-	res := p.PushArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main")
+	res := p.PushOnceArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main")
 	const detail = "refuses a force-push (protection refs/heads/main: allow_force)"
 	if reason, _ := res.Rejected("refs/heads/main"); !strings.Contains(reason, "(protected_force: "+detail+")") {
 		t.Errorf("a force-push of protected main carrying a blob past the limit printed %q, want protected_force: "+
@@ -537,7 +537,7 @@ func TestABlobPastTheLimitKeepsAnEarlierRefusal(t *testing.T) {
 	c.MustPush(p, work, "main")
 	rewriteWithABigBlob(t, p, work)
 
-	res := p.PushArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main", first+":refs/heads/topic")
+	res := p.PushOnceArgs(c.Ctx, work, []string{"--force"}, c.URL(0), "main", first+":refs/heads/topic")
 	const detail = "refuses a force-push (protection refs/heads/main: allow_force)"
 	if reason, _ := res.Rejected("refs/heads/main"); !strings.Contains(reason, "(protected_force: "+detail+")") {
 		t.Errorf("the force-push of protected main printed %q, want protected_force: %s", reason, res)

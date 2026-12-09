@@ -14,10 +14,11 @@ import (
 
 // A SETUP PUSH RIDES OUT A NODE ANSWERING 503: a stalled broker or a node
 // behind refuses the push for a moment, and a case whose claim is not the push
-// pushes again rather than failing on the runner's load. The tip lands once.
+// pushes again rather than failing on the runner's load; PushOnce answers the
+// first refusal. The tip lands once.
 //
 // Mutation: return the first answer — the push fails on the 503.
-func TestAPushThroughRidesOutANodeAnswering503(t *testing.T) {
+func TestASetupPushRidesOutANodeAnswering503(t *testing.T) {
 	t.Parallel()
 	f := gitlettest.SoloNode(t, gitlettest.SoloOptions{})
 	f.Declare(t, gitlet.Declared{Name: gitlettest.RepoName, Settings: gitlettest.Settings()})
@@ -41,12 +42,15 @@ func TestAPushThroughRidesOutANodeAnswering503(t *testing.T) {
 	}))
 	t.Cleanup(front.Close)
 
-	res := p.PushThrough(t.Context(), work, nil, front.URL+"/git/"+gitlettest.RepoName, "main")
+	if once := p.PushOnce(t.Context(), work, front.URL+"/git/"+gitlettest.RepoName, "main"); once.Err == nil {
+		t.Fatalf("a single push through a node answering 503 landed: %s", once)
+	}
+	res := p.Push(t.Context(), work, front.URL+"/git/"+gitlettest.RepoName, "main")
 	if res.Err != nil {
 		t.Fatalf("a push through a node that answered 503 twice: %s", res)
 	}
 	if n := refused.Load(); n != 2 {
-		t.Errorf("the node refused %d pushes, want the two it was set to", n)
+		t.Errorf("the node refused %d pushes, want the two it was set to: one to the single push, one to the setup push", n)
 	}
 	if got := p.Git().Run(t, work, "ls-remote", f.Nodes()[0].URL()+"/git/"+gitlettest.RepoName,
 		"refs/heads/main"); len(got) < len(head) || got[:len(head)] != head {

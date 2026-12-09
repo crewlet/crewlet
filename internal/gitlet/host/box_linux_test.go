@@ -56,7 +56,7 @@ func TestABoxPushsCommitsAreReadOneAtATime(t *testing.T) {
 	branch := gitlet.SeatNamespace(gitlettest.FixtureAlice) + "work"
 	from := len(peaks())
 
-	if res := box.Push(c.Ctx, clone, c.BoxURL(0), "refs/heads/work:"+branch); !res.OK(branch) {
+	if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "refs/heads/work:"+branch); !res.OK(branch) {
 		t.Fatalf("a box's push of %d commits, %d of them of %d MiB messages: %s", big+small, big, bigBytes>>20,
 			res)
 	}

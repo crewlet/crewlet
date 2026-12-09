@@ -51,11 +51,11 @@ func (x *fixture) commit(files map[string]string, message string) string {
 }
 
 // push pushes refspecs of the work tree to name through the first Gitlet node,
-// riding out a node that answers 503 (gitlettest.Person.PushThrough): no case
-// here is about the push.
+// riding out a node that answers 503 (gitlettest.Person.Push): no case here is
+// about the push.
 func (x *fixture) push(name string, refspecs ...string) {
 	x.t.Helper()
-	if res := x.p.PushThrough(x.t.Context(), x.work, []string{"--force"}, x.url(0, name), refspecs...); res.Err != nil {
+	if res := x.p.PushArgs(x.t.Context(), x.work, []string{"--force"}, x.url(0, name), refspecs...); res.Err != nil {
 		x.t.Fatalf("git push %v: %s", refspecs, res)
 	}
 }

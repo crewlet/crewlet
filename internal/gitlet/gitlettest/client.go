@@ -173,7 +173,12 @@ func (p Pushed) String() string {
 	return fmt.Sprintf("exit %v\nstdout:\n%s\nstderr:\n%s", p.Err, p.Stdout, p.Stderr)
 }
 
-// Push runs `git push --porcelain <url> <refspecs…>` in dir under ctx.
+// Push runs `git push --porcelain <url> <refspecs…>` in dir under ctx, for a
+// case that needs the push to have landed: a push the node answers 503 (behind,
+// a stalled broker, busy slots) is made again until it is answered otherwise,
+// within a minute, as a person's git would be retried. The same refspecs pushed
+// again land the same tips, so a 503 whose outcome is unknown changes nothing.
+// A case whose claim is the push's own answer pushes once ([Person.PushOnce]).
 func (p *Person) Push(ctx context.Context, dir, url string, refspecs ...string) Pushed {
 	p.t.Helper()
 	return p.PushArgs(ctx, dir, nil, url, refspecs...)
@@ -181,21 +186,10 @@ func (p *Person) Push(ctx context.Context, dir, url string, refspecs ...string) 
 
 // PushArgs is Push with options before the URL (--atomic, --force, -o …).
 func (p *Person) PushArgs(ctx context.Context, dir string, opts []string, url string, refspecs ...string) Pushed {
-	args := slices.Concat([]string{"push", "--porcelain"}, opts, []string{url}, refspecs)
-	stdout, stderr, err := p.git.TryContext(ctx, dir, nil, args...)
-	return Pushed{Refs: parsePorcelain(stdout), Stdout: stdout, Stderr: stderr, Err: err}
-}
-
-// PushThrough is PushArgs for a case whose claim is not the push itself: a push
-// the node answers 503 (behind, a stalled broker, busy slots) is made again
-// until it is answered otherwise, within a minute, as a person's git would be
-// retried. The same refspecs pushed again land the same tips, so a 503 whose
-// outcome is unknown changes nothing.
-func (p *Person) PushThrough(ctx context.Context, dir string, opts []string, url string, refspecs ...string) Pushed {
 	p.t.Helper()
 	giveUp := time.After(time.Minute) //fixedwait:liveness
 	for {
-		res := p.PushArgs(ctx, dir, opts, url, refspecs...)
+		res := p.PushOnceArgs(ctx, dir, opts, url, refspecs...)
 		if res.Err == nil || !answered503.MatchString(res.Stderr) {
 			return res
 		}
@@ -207,6 +201,21 @@ func (p *Person) PushThrough(ctx context.Context, dir string, opts []string, url
 		case <-time.After(100 * time.Millisecond): //fixedwait:liveness
 		}
 	}
+}
+
+// PushOnce is one `git push --porcelain`, answered as the node answered it: for
+// a case whose claim is that answer (a refusal, a 503, what the push recorded,
+// how long it took).
+func (p *Person) PushOnce(ctx context.Context, dir, url string, refspecs ...string) Pushed {
+	p.t.Helper()
+	return p.PushOnceArgs(ctx, dir, nil, url, refspecs...)
+}
+
+// PushOnceArgs is PushOnce with options before the URL.
+func (p *Person) PushOnceArgs(ctx context.Context, dir string, opts []string, url string, refspecs ...string) Pushed {
+	args := slices.Concat([]string{"push", "--porcelain"}, opts, []string{url}, refspecs)
+	stdout, stderr, err := p.git.TryContext(ctx, dir, nil, args...)
+	return Pushed{Refs: parsePorcelain(stdout), Stdout: stdout, Stderr: stderr, Err: err}
 }
 
 // answered503 is git's report of a 503 from the remote.

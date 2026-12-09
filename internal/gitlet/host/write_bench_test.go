@@ -1126,7 +1126,7 @@ func (bp *besidePusher) push(ctx context.Context) (time.Duration, error) {
 		}
 	}
 	start := time.Now()
-	res := bp.p.Push(ctx, bp.work, bp.url, "main")
+	res := bp.p.PushOnce(ctx, bp.work, bp.url, "main")
 	if res.Err != nil {
 		return 0, fmt.Errorf("git push: %w\n%s", res.Err, res.Stderr)
 	}
