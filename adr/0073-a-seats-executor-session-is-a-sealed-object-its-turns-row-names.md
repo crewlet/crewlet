@@ -1826,10 +1826,12 @@ match in shared code: `sandbox.Result.ResumeRefused`, which Hermes's decoder set
 on its `DISCONNECTED` error before any request. The collection retires the session
 as `resume_refused`, and only where the run continued one (`Result.Continued`,
 since a harness that refused its resume may never dial the bridge whose token
-says so): a fresh session has nothing to resume, so the conversation is not held.
-Its round is carried on once in a fresh session, off that same word
-(`RunEnding.ResumeRefused`), by the relaunch a refused request takes, under the same one-relaunch guard (`sandbox.FollowUpSessionRefused`), told
-in its own words what happened.
+says so), and never on a run killed for memory or ended on request, which lost
+its harness to that: a fresh session has nothing to resume, so the conversation
+is not held. Its round is carried on once in a fresh session, off that same
+word (`RunEnding.ResumeRefused`), by the relaunch a refused request takes, under
+the same one-relaunch guard (`sandbox.FollowUpSessionRefused`), told in its own
+words what happened.
 
 ## Amendment: a job its turn's cap stopped is ended before its session is taken
 

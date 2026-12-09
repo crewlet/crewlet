@@ -55,8 +55,9 @@ func TestAJobWhoseHarnessRefusedItsResumeIsRecordedAndRetiresItsSession(t *testi
 
 // Only a job that FAILED resuming a session it CONTINUED had its resume refused:
 // a fresh session has nothing to resume, whether the box's record or the
-// bridge token says so, and a success or a job stopped, lost or parked on a
-// question did not fail.
+// bridge token says so; a success or a job stopped, lost or parked on a
+// question did not fail; and a job out of context, refused by its provider,
+// killed for memory or ended on request failed for that, not its resume.
 //
 // Mutation: drop a guard from resumeRefused, and its case goes red.
 func TestOnlyAFailedJobThatContinuedASessionHadItsResumeRefused(t *testing.T) {
@@ -77,9 +78,17 @@ func TestOnlyAFailedJobThatContinuedASessionHadItsResumeRefused(t *testing.T) {
 		"a job lost with its host":             {PendingRun{Lost: &JobLoss{}}, refused},
 		"a job parked on a question":           {PendingRun{Question: "which branch?"}, refused},
 		"a job continued with no refusal":      {PendingRun{}, Result{Continued: true}},
+		"a job out of context": {PendingRun{}, Result{ResumeRefused: true, Continued: true,
+			ContextExhausted: true}},
+		"a job its provider refused": {PendingRun{}, Result{ResumeRefused: true, Continued: true,
+			RequestRefused: true}},
+		"a job killed for memory": {PendingRun{}, Result{ResumeRefused: true, Continued: true,
+			OutOfMemory: true}},
+		"a job ended on request": {PendingRun{}, Result{ResumeRefused: true, Continued: true,
+			JobEnd: JobEndAsked}},
 	} {
-		if got := sessionSpent(tc.run, tc.result); got != "" {
-			t.Errorf("%s is spent as %q", name, got)
+		if resumeRefused(tc.run, tc.result) {
+			t.Errorf("%s had its resume refused", name)
 		}
 	}
 }

@@ -1914,7 +1914,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// collection to ask again, uncounted, since its silence is no failure of the
 	// box's ([ErrStoreSilent]).
 	if spent := sessionSpent(run, result); spent != "" {
-		sessions := sessionsRanOutOfContext(run, result)
+		sessions := spentSessions(run, result)
 		if err = c.pending.RetireSessions(ctx, run.TurnID, spent, sessions); err != nil {
 			return run, Result{}, false, c.collectFailed(ctx, run, storeSilent(ctx, err))
 		}

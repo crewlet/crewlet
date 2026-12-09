@@ -446,7 +446,7 @@ func TestWhichSessionsAJobRanOutInAreTheRowsWord(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if got := sessionsRanOutOfContext(tc.run, tc.result); !slices.Equal(got, tc.want) {
+			if got := spentSessions(tc.run, tc.result); !slices.Equal(got, tc.want) {
 				t.Errorf("the job ran out in %q, want %q", got, tc.want)
 			}
 		})

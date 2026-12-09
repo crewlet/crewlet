@@ -327,8 +327,8 @@ session is refused the same way, so:
 
 - **The launch failed, with a kind of its own.** Its record says `error_kind`
   `resume_refused`, read by the harness's runner from what its measured release
-  says on such a refusal, and only where the run continued a session and made
-  no model request.
+  says on such a refusal, and only where the run continued a session, made
+  no model request, and was neither killed for memory nor ended on request.
 - **The session is retired**, as one out of context is: nothing kept, no
   relaunch continues it, and the next launch of the conversation starts a
   session of its own, told the loss.

@@ -1558,11 +1558,13 @@ func requestRefused(run PendingRun, result Result) bool {
 // refused its resume may never have dialled the bridge, so the token's word
 // ([LaunchRecord.SessionStart]) may be missing, and a fresh session has
 // nothing to resume. Where the token says the box started its own, it stands.
-// A job stopped, lost or parked on a question did not fail.
+// A job stopped, lost or parked on a question did not fail; one killed for
+// memory or ended on request lost its harness to that, which a refusal's
+// words would hide.
 func resumeRefused(run PendingRun, result Result) bool {
 	return result.ResumeRefused && result.Continued && run.Launch.SessionStart != SessionStartFresh &&
-		!result.ContextExhausted && !result.RequestRefused && !result.Success &&
-		run.Stop == nil && run.Lost == nil && !run.asked()
+		!result.ContextExhausted && !result.RequestRefused && !result.OutOfMemory && result.JobEnd == "" &&
+		!result.Success && run.Stop == nil && run.Lost == nil && !run.asked()
 }
 
 // sessionSpent is how a job failed in a way every later launch of its session
@@ -1601,11 +1603,11 @@ func asCollected(run PendingRun, result Result, ended bool) (PendingRun, Result)
 	return run, result
 }
 
-// sessionsRanOutOfContext are the sessions a job whose session is spent
-// ([sessionSpent]) may have run, in the row's word
-// ([PendingRun.SessionRan]): both of its launch's where the box never said which, and
+// spentSessions are the sessions a job whose session is spent ([sessionSpent])
+// may have run, in the row's word ([PendingRun.SessionRan]): both of its
+// launch's where the box never said which, and
 // the box's own only where the row holds none, for a harness that mints its id.
-func sessionsRanOutOfContext(run PendingRun, result Result) []string {
+func spentSessions(run PendingRun, result Result) []string {
 	candidates := []string{run.SessionRan()}
 	if candidates[0] == "" {
 		candidates = []string{run.SessionID, run.Launch.FreshSessionID, result.SessionID}
