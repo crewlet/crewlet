@@ -8,10 +8,11 @@ import (
 // GrowthBound is the most [Secrets] makes of a text, per byte it reads, as
 // the fraction num/den: over every rule, what its shortest occurrence becomes
 // over that occurrence's own bytes. A token's rule writes its marker for its
-// whole match; a key's rule (a password's, an AWS secret's) keeps its key and
-// separator and writes its marker for the shortest value it takes; a private
-// key's block is its marker for both armour lines. A reader holding a text's
-// size before its redaction holds what the redaction keeps of it within this
+// whole match, or for its bytes before a key it ran into ([cutGrowth]); a
+// key's rule (a password's, an AWS secret's) keeps its key and separator and
+// writes its marker for the shortest value it takes; a private key's block is
+// its marker for both armour lines. A reader holding a text's size before its
+// redaction holds what the redaction keeps of it within this
 // (internal/sandbox/executor's box count of a session's text).
 func GrowthBound() (num, den int) {
 	num, den = 1, 1
@@ -22,17 +23,37 @@ func GrowthBound() (num, den int) {
 	}
 	for _, r := range rules() {
 		short := shortestMatch(r.pattern)
-		switch {
-		case r.value == nil:
-			most(len(r.with), short)
-		case r.valueIn != nil:
-			most(short+len(r.with), short+awsSecretMin)
-		default:
-			most(short+len(r.with), short+1)
+		if r.value != nil {
+			most(short+len(r.with), short+valueLeast(r))
+			continue
+		}
+		most(len(r.with), short)
+		for _, k := range rules() {
+			if k.value != nil {
+				most(cutGrowth(r, k))
+			}
 		}
 	}
 	most(len(keyMarker), shortestMatch(keyBegin())+shortestMatch(keyEnd()))
 	return num, den
+}
+
+// valueLeast is the fewest bytes of value a key's rule r takes.
+func valueLeast(r rule) int {
+	if r.valueIn != nil {
+		return awsSecretMin
+	}
+	return 1
+}
+
+// cutGrowth is the most token rule t and key rule k make of what they read
+// where t's match is cut at k's key ([keyCut]): t's marker for at least a
+// byte, then k's key and separator kept and its marker. Over t's shortest
+// match, out/in is greatest where the key is all of it but its first byte,
+// and with no separator, so this bounds every key, separator and value.
+func cutGrowth(t, k rule) (out, in int) {
+	short := shortestMatch(t.pattern)
+	return len(t.with) + len(k.with) + short - 1, short + valueLeast(k)
 }
 
 // shortestMatch is the fewest bytes re matches.

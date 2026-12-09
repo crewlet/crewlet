@@ -8,10 +8,11 @@ import (
 // THE GROWTH BOUND IS THE MOST ANY RULE MAKES OF THE TEXT IT READS: over the
 // rule and marker tables, the shortest text each rule's pattern reads (a
 // keyed rule's with the shortest value it takes, a key's block its two armour
-// lines) is no longer than [shortestMatch] says, and what [Secrets] makes of
-// it grows by at most [GrowthBound]'s num/den; and the bound is reached, by
-// the rule whose marker is longest over its shortest match, so it is no
-// looser than the tables make it.
+// lines, a token cut at a key, [cutTokensGrow]) is no longer than
+// [shortestMatch] says, and what [Secrets] makes of it grows by at most
+// [GrowthBound]'s num/den; and the bound is reached, by the rule whose marker
+// is longest over its shortest match, so it is no looser than the tables make
+// it.
 //
 // Mutation: count a keyed rule's value as its marker's length, or leave out
 // of the bound the rule that reaches it, and a case goes red. A key's block
@@ -54,10 +55,62 @@ func TestTheGrowthBoundIsTheMostAnyRuleMakesOfWhatItReads(t *testing.T) {
 		}
 	}
 	check(keyMarker, shortestOfRule(t, keyBegin())+"\n"+shortestOfRule(t, keyEnd()))
+	cutTokensGrow(t, check)
 	if read < len(rules())/2 {
 		t.Errorf("the premise: only %d of %d rules' shortest texts are redacted", read, len(rules()))
 	}
 	if !reached {
 		t.Errorf("no rule's shortest text grows by %d/%d, so the bound is looser than the tables make it", num, den)
+	}
+}
+
+// cutTokensGrow checks, under check, every token's rule joined to every key a
+// rule with a value reads, its first separator and the shortest value that
+// rule takes, the key spelling as much of the token's shortest match as the
+// token's rule still reads, and holds each, the token cut at the key and the
+// value redacted, within the most [cutGrowth] says of that token's rule.
+//
+// Mutation: leave the key's marker or the token's bytes out of [cutGrowth],
+// and a case goes red.
+func cutTokensGrow(t *testing.T, check func(what, text string)) {
+	t.Helper()
+	read := 0
+	for _, tr := range rules() {
+		if tr.value != nil {
+			continue
+		}
+		num, den := 0, 1
+		for _, k := range rules() {
+			if out, in := cutGrowth(tr, k); k.value != nil && out*den > num*in {
+				num, den = out, in
+			}
+		}
+		short := shortestOfRule(t, tr.pattern)
+		for _, k := range keyedTexts(t) {
+			value := "x"
+			if strings.HasPrefix(strings.ToLower(k.text), "aws_s") {
+				value = strings.Repeat("aB3/", awsSecretMin/4)
+			}
+			o := min(len(k.text), len(short)-1)
+			for ; o > 0; o-- {
+				if loc := tr.pattern.FindStringIndex(short[:len(short)-o] + k.text); loc != nil && loc[0] == 0 &&
+					loc[1] == len(short)-o+len(k.text) {
+					break
+				}
+			}
+			text := short[:len(short)-o] + k.text + k.separators[0] + value
+			got := Secrets(text)
+			if !strings.HasPrefix(got, tr.with) || strings.HasSuffix(got, value) {
+				continue
+			}
+			read++
+			check(tr.with+" cut at "+k.text, text)
+			if len(got)*den > num*len(text) {
+				t.Errorf("%s cut at %q: %q becomes %q, past its cut's %d/%d", tr.with, k.text, text, got, num, den)
+			}
+		}
+	}
+	if read < len(rules())/2 {
+		t.Errorf("the premise: only %d tokens cut at a key are redacted so", read)
 	}
 }
