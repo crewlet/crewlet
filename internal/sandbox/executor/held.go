@@ -154,8 +154,11 @@ func (m *measure) inside(v reflect.Value) int64 {
 		}
 		return n
 	case reflect.Struct:
-		if isRule(v.Type()) {
+		switch {
+		case isRule(v.Type()):
 			return 0
+		case v.Type() == idSetType:
+			return v.FieldByIndex(idSetHeld).Int()
 		}
 		var n int64
 		for i := range v.NumField() {
@@ -191,6 +194,48 @@ func (m *measure) inside(v reflect.Value) int64 {
 	}
 	return 0
 }
+
+// idSet is a set of ids that counts the bytes it holds as ids are added, so
+// the measure charges it that count ([measure.inside]) rather than walking
+// it: a decoder's message ids, one a request, are the only state of a
+// reading that grows with its run's requests, and a walk of fifty thousand
+// took 4 ms and fifty thousand allocations on every read.
+type idSet struct {
+	ids  map[string]struct{}
+	held int64
+}
+
+// add adds id to s.
+func (s *idSet) add(id string) {
+	if _, ok := s.ids[id]; ok {
+		return
+	}
+	if s.ids == nil {
+		s.ids = map[string]struct{}{}
+	}
+	s.ids[id] = struct{}{}
+	s.held += idEntryBytes + int64(len(id))
+}
+
+// len is how many ids s holds.
+func (s *idSet) len() int { return len(s.ids) }
+
+// has reports whether s holds id.
+func (s *idSet) has(id string) bool {
+	_, ok := s.ids[id]
+	return ok
+}
+
+var (
+	idSetType = reflect.TypeFor[idSet]()
+	idSetHeld = func() []int {
+		f, _ := idSetType.FieldByName("held")
+		return f.Index
+	}()
+	// idEntryBytes is what an id takes in an [idSet] beside its bytes,
+	// as [mapEntryBytes] counts any map's entry.
+	idEntryBytes = mapEntryBytes(reflect.TypeFor[map[string]struct{}]())
+)
 
 // mapEntryBytes is what one entry of a map of type t takes: its key and value
 // in a slot, and the slot's control byte, at the seven eighths a map fills

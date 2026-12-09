@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"fmt"
 	"reflect"
 	"regexp"
 	"strings"
@@ -54,5 +55,30 @@ func TestAReadingsRedactionIsChargedWhatItsStagesHold(t *testing.T) {
 	if got := heldBytes(&text); got-view < line/2 {
 		t.Errorf("a view whose redaction holds an unsettled line of %d bytes is charged %d, of which at "+
 			"most %d is the view's own; want at least half the line charged to the stream", line, got, view)
+	}
+}
+
+// A SET OF IDS IS CHARGED WHAT ITS IDS HOLD, as the walk would charge the map
+// it keeps them in: each id once, however often the stream names it, an
+// entry's slot and the id's bytes.
+//
+// Mutations, each red: count an id each time it is added; leave its bytes
+// out of the count; walk past the set's count to its map as well.
+func TestASetOfIdsIsChargedWhatItsIdsHold(t *testing.T) {
+	t.Parallel()
+	var s idSet
+	plain := map[string]struct{}{}
+	for i := range 300 {
+		id := fmt.Sprintf("msg_%0*d", i%40, i%120)
+		s.add(id)
+		plain[id] = struct{}{}
+	}
+	type kept struct {
+		ids  map[string]struct{}
+		held int64
+	}
+	if got, want := heldBytes(&s), heldBytes(&kept{ids: plain}); got != want || s.len() != len(plain) {
+		t.Fatalf("a set of %d ids (%d unique) is charged %d B, want %d B, as a map of them is",
+			s.len(), len(plain), got, want)
 	}
 }

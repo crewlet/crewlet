@@ -318,7 +318,7 @@ func FollowedNames(first string, rest ...string) int {
 	for _, line := range rest {
 		d.Line([]byte(line))
 	}
-	return len(d.named)
+	return d.named.len()
 }
 
 // OpenCodeContextPages and OpenCodeContextBytes are the most pages, and bytes
