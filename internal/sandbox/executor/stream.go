@@ -484,7 +484,7 @@ func (t *transcriptLines) settled() (text string, elidedLines, elidedBytes int) 
 // bytes of it between takes ([transcriptLines.shown]), from the first entry
 // on: a whole reading's, before its first line.
 func (t *transcriptLines) watch(keep int) {
-	t.out.view = &transcriptView{shown: endRing{keep: keep}}
+	t.out.view = &transcriptView{written: writtenText{keep: keep}, shown: endRing{keep: keep}}
 	if len(t.lines) > 0 && !t.live {
 		t.startStream()
 	}
@@ -507,7 +507,7 @@ func (t *transcriptLines) shown() (text string, skipped int64, held int) {
 // settle moves what the redaction made final into what is shown, its last
 // [sandbox.LiveHoldBytes] alone: after every read of a watched transcript,
 // viewed or not, so it holds no more of the stream's text between reads than
-// the redaction has not made final.
+// the redaction has not made final, and of that its last bytes ([writtenText]).
 func (t *transcriptLines) settle() {
 	v := t.out.view
 	if v == nil || t.stream == nil || v.declined || t.out.closed {
@@ -562,7 +562,7 @@ func (o *transcriptOut) Write(p []byte) (int, error) {
 	}
 	o.written += int64(n)
 	if o.view != nil {
-		o.view.written = append(o.view.written, p...)
+		_, _ = o.view.written.Write(p)
 	}
 	if o.brk {
 		_, _ = o.halves.WriteString("\n")
@@ -576,11 +576,10 @@ func (o *transcriptOut) Write(p []byte) (int, error) {
 }
 
 // transcriptView is what of a watched transcript's redaction is shown: what
-// the stream wrote and has not made final yet (from base), and what it made
-// final since the last take, its last [sandbox.LiveHoldBytes] alone.
+// the stream wrote and has not made final yet ([writtenText]), and what it
+// made final since the last take, its last [sandbox.LiveHoldBytes] alone.
 type transcriptView struct {
-	written []byte
-	base    int64
+	written writtenText
 	shown   endRing
 	// held is how many bytes of the transcript the redaction has not written
 	// as final ([redact.Stream.Flush]).
@@ -595,11 +594,7 @@ func (v *transcriptView) show(final int64) {
 	if v == nil || v.declined {
 		return
 	}
-	if n := int(final - v.base); n > 0 {
-		_, _ = v.shown.Write(v.written[:n])
-		v.written = append(v.written[:0], v.written[n:]...)
-		v.base = final
-	}
+	v.written.show(final, &v.shown)
 }
 
 // end shows all the stream wrote, its redaction closed. Safe on nil.
@@ -617,7 +612,7 @@ func (v *transcriptView) decline() {
 	if v == nil || v.declined {
 		return
 	}
-	v.declined, v.held, v.written = true, 0, nil
+	v.declined, v.held, v.written.b = true, 0, nil
 	note := activityline.Words(activityline.TagNote, "the rest of this stream is not shown: "+redactionRefused)
 	_, _ = v.shown.Write([]byte(note + "\n"))
 }

@@ -69,11 +69,93 @@ func TestAReadingHoldsNoMoreThanItsRedactionHasNotSettled(t *testing.T) {
 		}
 	}
 	v := tr.out.view
-	if len(v.written) > lineChunkBytes || len(v.shown.buf) > sandbox.LiveHoldBytes {
+	if len(v.written.b) > lineChunkBytes || len(v.shown.buf) > sandbox.LiveHoldBytes {
 		t.Errorf("an unwatched reading holds %d bytes not yet shown and %d shown, of %d bytes its redaction "+
-			"wrote; want at most a chunk and the view's %d", len(v.written), len(v.shown.buf), tr.out.written,
+			"wrote; want at most a chunk and the view's %d", len(v.written.b), len(v.shown.buf), tr.out.written,
 			sandbox.LiveHoldBytes)
 	}
+}
+
+// A READING HOLDS NO MORE THAN TWICE ITS VIEW'S KEEP OF WHAT ITS REDACTION HAS
+// NOT MADE FINAL: a live redaction that trails makes nothing final for the
+// rest of a long line, and its text dense in passwords is several times the
+// line, so the view lets go of all but its last bytes rather than hold the
+// stream's whole output until the line ends.
+//
+// Mutation: keep every byte the stream writes until it is final, and the
+// reading holds all its transcript's redaction.
+func TestAReadingHoldsNoMoreThanTwiceItsViewOfWhatIsNotFinal(t *testing.T) {
+	t.Parallel()
+	entries := runEntries(20000)
+	runner, b, p := claudeRun(t, entries[:1])
+	f := runner.Follow(sandbox.RunHandle{}).(*follower)
+	if err := f.Advance(t.Context(), b); err != nil {
+		t.Fatalf("Advance: %v", err)
+	}
+	tr := f.events.decoded.transcript()
+	tr.stream = &stuckStream{w: &tr.out}
+	b.AppendInPlace(p.Stream(), []byte(strings.Join(entries[1:], "\n")+"\n"))
+	for range 4 {
+		if err := f.Advance(t.Context(), b); err != nil {
+			t.Fatalf("Advance: %v", err)
+		}
+	}
+	if tr.out.written < 4*sandbox.LiveHoldBytes {
+		t.Fatalf("the redaction wrote %d bytes, too few to pass the view's bound twice over", tr.out.written)
+	}
+	if w := tr.out.view.written.b; cap(w) > 2*sandbox.LiveHoldBytes {
+		t.Errorf("the reading holds %d bytes (%d in use) of the %d its redaction wrote and made none final; "+
+			"want at most %d", cap(w), len(w), tr.out.written, 2*sandbox.LiveHoldBytes)
+	}
+}
+
+// stuckStream is a redaction that writes each piece as it comes and makes
+// none of it final: a live stream that trails through a long line.
+type stuckStream struct{ w io.Writer }
+
+func (s *stuckStream) Write(p []byte) (int, error) { return s.w.Write(p) }
+
+func (s *stuckStream) Flush() (int64, int, error) { return 0, 0, nil }
+
+func (s *stuckStream) Close() error { return nil }
+
+// WHAT A VIEW LET GO IS SHOWN AS SKIPPED, AND THE REST AS TEXT: a final point
+// within what the view still holds shows the text up to it, unbroken from the
+// last show; one in or after what it let go counts everything up to the first
+// byte it holds as skipped, what was shown before included, so what it shows
+// is always one stretch of the text and the count of the bytes before it.
+//
+// Mutation: count no gap, or keep what the ring held across one, and the text
+// shown claims to follow bytes it does not.
+func TestWhatAViewLetGoIsShownAsSkipped(t *testing.T) {
+	t.Parallel()
+	const text = "0123456789abcdefghijklmnopqrstuv"
+	w, ring := &writtenText{keep: 8}, endRing{keep: 64}
+	shows := func(final int64, want string, skipped int64) {
+		t.Helper()
+		w.show(final, &ring)
+		if got, dropped := ring.String(), ring.dropped(); got != want || dropped != skipped {
+			t.Errorf("showing to %d gave %q after %d skipped, want %q after %d", final, got, dropped, want, skipped)
+		}
+	}
+	_, _ = w.Write([]byte(text[:5]))
+	shows(3, "012", 0)
+	for i := 5; i < len(text); i++ {
+		_, _ = w.Write([]byte{text[i]})
+		if cap(w.b) > 2*w.keep {
+			t.Fatalf("after %d bytes the view holds a buffer of %d, past twice its keep of %d", i+1, cap(w.b), w.keep)
+		}
+	}
+	base := w.base
+	if base <= 20 || base >= int64(len(text)) {
+		t.Fatalf("the view let go of all before byte %d; the case wants that past 20 and short of the end", base)
+	}
+	shows(20, "", 20)
+	shows(int64(len(text)), text[base:], base)
+
+	w, ring = &writtenText{keep: 8}, endRing{keep: 64}
+	_, _ = w.Write([]byte(text))
+	shows(int64(len(text)), text[len(text)-8:], int64(len(text)-8))
 }
 
 // settledStream is a redaction that writes each piece as it comes and has
