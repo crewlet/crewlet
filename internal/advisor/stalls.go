@@ -141,6 +141,9 @@ var stallWords = map[Class]said{
 	ClassPoolWaits: {"Callers queued for a database connection on a node.",
 		"Every request, turn and write on that node waited with them. Its database pool had no " +
 			"connection free when they asked."},
+	ClassBoxMemoryHeld: {"Agents waited for a node's memory before they could start.",
+		"Their work waited with them. Other agents' runs held the memory the node keeps for its " +
+			"agents' runs, so each launch queued until one ended."},
 	ClassMergeNoChecks: {"Merges a delegate allowed still went to a person.",
 		"Every merge into this repository waits on a person. A delegate's allow stands only where the " +
 			"code host shows the change passed CI."},
