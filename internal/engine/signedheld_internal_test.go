@@ -9,11 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/assistant/live"
 	"github.com/crewlet/crewlet/internal/codesearch"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/queue"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -153,6 +157,51 @@ func withdrawnAnswerersLeaveTheGauge(t *testing.T, backends *Backends) {
 	ask()
 	if n := idsHeldOf(rec, codesearch.Channel); n != 1 {
 		t.Errorf("after the retried answerer's one search the gauge reads %v ids, want 1", n)
+	}
+}
+
+// EVERY GUARD A NODE BUILDS AS IT BOOTS COUNTS INTO ITS OWN GAUGE: a node on
+// a broker builds, in New, the guard of each channel it answers on, each
+// bound to the ids_held gauge of its own recorder, so every channel's series
+// is there before any request. It holds a tool bridge and no ingress, so it
+// serves its seats' browsers and joins the bridge's relay. The channels are
+// the domain gate's two-way ones but those built elsewhere: the assistant's
+// (cmd/crewlet's TestAServedNodesAssistantCountsItsGuardsIntoItsGauge), code
+// search's (the test above) and an exchange's frames (httprelay).
+//
+// Mutation: drop any owner's Held: New panics, red; bind one to another
+// meter: its series is missing, red.
+func TestEveryGuardANodeBuildsAsItBootsCountsIntoItsGauge(t *testing.T) {
+	t.Parallel()
+	elsewhere := map[string]bool{live.ReplayChannel: true, live.StopChannel: true,
+		codesearch.Channel: true, mcpbridge.RelayName + ".frame": true}
+	var want []string
+	for domain := range claimedDomains(t) {
+		if name, ok := strings.CutSuffix(domain, ".request"); ok && !elsewhere[name] {
+			want = append(want, name)
+		}
+	}
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bridge, err := mcpbridge.New(mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
+		BaseURL: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aRunningNodeBooted(t, nativeCleanupCompany, Options{Metrics: rec, Bridge: bridge},
+		func(b *config.Bootstrap) { b.Node.Roles = []string{"data", "seats", "workers"} }, nil)
+	var got []string
+	for _, s := range rec.Read() {
+		if s.Name == metrics.SignedaskIDsHeld {
+			got = append(got, s.Attrs["channel"])
+		}
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("a booted node counts the ids of %v, want %v", got, want)
 	}
 }
 
