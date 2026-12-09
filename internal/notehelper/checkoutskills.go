@@ -26,7 +26,7 @@ type skillDirSlot struct {
 }
 
 // skillWalkOptions is how a skill directory is read past Pi's walk (all zero
-// for Codex and Pi), each as Grok Build 1.0.92 reads its skills and commands
+// for Codex and Pi), each as Grok Build 1.0 reads its skills and commands
 // directories (measured): Through, a recursive walk going on below a skill;
 // Every, dot directories and node_modules walked too; Depth, the deepest a
 // skill lies below the directory, deeper ones not walked, nothing refused (0:
@@ -200,7 +200,7 @@ func readSubdirs(dir string, limit int) ([]os.DirEntry, error) {
 }
 
 // commandSkills is the command files directly in dir, of the checkout whose
-// real root is realRoot, as Grok Build 1.0.92 lists them as skills
+// real root is realRoot, as Grok Build 1.0 lists them as skills
 // (measured): each entry whose name ends in `.md`, case-exact, a dot file
 // too, that is a regular file or a link to one, named its name less `.md`.
 // A link out of the checkout is left out, as a skill's is; past

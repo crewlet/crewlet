@@ -1,0 +1,4 @@
+{"type":"available_commands","tools":["run_terminal_command","read_file","search_replace","list_dir","grep","todo_write","spawn_subagent","search_tool","use_tool","send_feedback","write","exit_plan_mode","ask_user_question","web_search","Delete","glob"],"commands":["compact","always-approve","context","session-info","feedback","deep-research","workflow","build-with-ai","builtin:imagine","builtin:imagine-video","builtin:loop","code-review","create-skill","create-workflow","goal","learn","long-running-background-tasks","migrate-workflow","resume-claude","resume-codex","resume-cursor","resume-grok","skill-design-principles","statusline","threejs-frame-conventions"]}
+{"type":"auto_compact_started","percentage":null}
+{"type":"auto_compact_completed"}
+{"type":"end","stopReason":"end_turn","sessionId":"11111111-2222-4333-8444-00000000a001","requestId":"2dadac93-27ac-42b2-9a8e-6714460b7b23","cwd":"/tmp/hS"}

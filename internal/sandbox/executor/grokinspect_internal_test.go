@@ -11,7 +11,7 @@ import (
 // A GROK RUN STARTS ONLY WHERE THE BOX'S GROK RUNS ITS SERVERS AS ITS SETTINGS
 // WRITE THEM, as `grok inspect --json` answers before it starts: an
 // `/etc/grok/requirements.toml` defining one of the run's servers replaces its
-// whole transport over the user's settings (measured on 1.0.92), so it
+// whole transport over the user's settings (measured on 1.0), so it
 // refuses the run naming the file, as does a file defining the fresh
 // session's server, or one not listed. A policy switching one off is left to
 // the script's guard (grokGuard), and an answer this build cannot read
@@ -27,7 +27,7 @@ func TestAGrokRunStartsOnlyWhereItsServersAreItsOwn(t *testing.T) {
 	settings := `"source":{"type":"configToml","path":"` + PathsFor(sandbox.NewFakeSandbox("box-1")).GrokConfig() + `"}`
 	entry := func(name, rest string) string { return `{"name":"` + name + `","transport":"http",` + rest + `}` }
 	answer := func(entries ...string) string {
-		return `{"grokVersion":"1.0.92","mcpServers":[` + strings.Join(entries, ",") + `]}`
+		return `{"grokVersion":"2.0.15","mcpServers":[` + strings.Join(entries, ",") + `]}`
 	}
 	required := `"source":{"type":"requirements","path":"/etc/grok/requirements.toml"}`
 	for name, tc := range map[string]struct {

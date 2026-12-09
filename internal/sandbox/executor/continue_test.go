@@ -918,9 +918,9 @@ func TestARunnerRestoresOnlyWhatItCouldContinue(t *testing.T) {
 		"qwen, an older writer": {executor.NewQwenCode(), sandbox.SessionArchive{Harness: executor.QwenCodeName,
 			Format: executor.QwenArchiveFormat, Version: "0.26.1"}, false, "only on 0.28.4, and the session was written by 0.26.1"},
 		"grok's own": {executor.NewGrok(), sandbox.SessionArchive{Harness: executor.GrokName,
-			Format: executor.GrokArchiveFormat, Version: "1.0.92"}, true, ""},
+			Format: executor.GrokArchiveFormat, Version: "2.0.15"}, true, ""},
 		"grok, another release's writer": {executor.NewGrok(), sandbox.SessionArchive{Harness: executor.GrokName,
-			Format: executor.GrokArchiveFormat, Version: "1.0.93"}, false, "only a session 1.0.92 wrote"},
+			Format: executor.GrokArchiveFormat, Version: "2.0.16"}, false, "only a session 2.0.15 wrote"},
 		"cursor's own": {executor.NewCursorAgent(), sandbox.SessionArchive{Harness: executor.CursorAgentName,
 			Format: executor.CursorAgentArchiveFormat, Version: "2026.11.22"}, true, ""},
 		"cursor, another release's writer": {executor.NewCursorAgent(), sandbox.SessionArchive{

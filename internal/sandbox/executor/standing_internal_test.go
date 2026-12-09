@@ -161,15 +161,14 @@ var standingRoutes = map[string]standingProbe{
 			t.Error("a continued session is opened on a bind this launch's profile did not renew")
 		}
 	}},
-	// Grok Build resumes on the system message its record's first line holds,
-	// whatever the launch's agent file says (measured on 1.0.92): the gate
-	// replaces that line's instructions with this launch's before the resume.
+	// Grok Build reads its rule files afresh on every launch, a resumed
+	// session's too (measured on 2.0.15), so the launch writes its own into
+	// the rules directory its settings name, and the gate renews nothing.
 	GrokName: {routeRewrite, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
 		box, p := standingWritten(t, h, req, session)
-		want, _ := json.Marshal(req.System)
-		if !strings.Contains(grokSessionGate(session, p, false), grokRenewRules(p)) ||
-			!strings.Contains(standingFile(t, box, p.GrokRules()), strings.Trim(string(want), `"`)) {
-			t.Error("a continued session's record is resumed on instructions this launch did not renew")
+		if !strings.Contains(standingFile(t, box, p.GrokRules()+"/"+grokRuleName), req.System) ||
+			!strings.Contains(standingFile(t, box, p.GrokConfig()), p.GrokRules()) {
+			t.Error("a continued session is resumed on instructions this launch did not write")
 		}
 	}},
 	// Hermes Agent freezes the standing instructions in the session's local
