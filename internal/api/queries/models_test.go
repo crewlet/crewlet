@@ -600,9 +600,9 @@ func TestAModelStepIsOfferedTheCataloguesModels(t *testing.T) {
 	if got.Provider != "google" || len(got.Models) != 1 {
 		t.Errorf("gemini-cli = %+v", got)
 	}
-	got = answer(t, s, "llm_models", map[string]any{"harness": "cursor-agent"}).(queries.ModelsAnswer)
+	got = answer(t, s, "llm_models", map[string]any{"harness": "copilot"}).(queries.ModelsAnswer)
 	if got.Source != "none" || got.Provider != "" || len(got.Models) != 0 || got.Reason == "" {
-		t.Errorf("cursor-agent = %+v, want no catalogue and a reason", got)
+		t.Errorf("copilot = %+v, want no catalogue and a reason", got)
 	}
 	got = answer(t, s, "llm_models", map[string]any{"harness": "pi", "provider": "anthropic"}).(queries.ModelsAnswer)
 	if got.Models[0].ID != "anthropic/m-1" {

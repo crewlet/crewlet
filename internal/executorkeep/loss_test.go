@@ -18,7 +18,7 @@ import (
 func TestEveryLossIsFaultOrDeliberateAndWorded(t *testing.T) {
 	t.Parallel()
 	deliberate := map[Loss]bool{LossContextExhausted: true, LossRequestRefused: true, LossResumeRefused: true,
-		LossHarnessChanged: true, LossBudgetFloor: true, LossEntryChanged: true}
+		LossHarnessChanged: true, LossBudgetFloor: true, LossEntryChanged: true, LossNodeMemory: true}
 	seen := map[string]Loss{}
 	for _, l := range Losses {
 		if !l.Valid() {

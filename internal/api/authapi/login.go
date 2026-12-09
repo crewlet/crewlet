@@ -938,11 +938,20 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// such an id is one the ledger cannot vouch for, and its close was
 		// answered `unknown` without being published, so no step-up of a
 		// session older than an hour could land. Nothing needs the retry of
-		// a step-up to be the same close: closing a closed session changes
-		// nothing, and a step-up asked again is a new gesture.
+		// a step-up to be the same close: a step-up asked again is a new
+		// gesture.
 		closeOp := statelog.StepOpID(lineage.String(), "close-replaced")
 		closed, closeErr := s.behalf(madeBy(held, how.replaces)).CloseSession(
 			r.Context(), how.replaces, held.ID, because, closeOp)
+		if errors.Is(closeErr, iamdomain.ErrSessionEnded) {
+			// ENDED SINCE IT WAS PRESENTED (signed out, revoked): a
+			// replacement would outlive the ending, so it is answered as
+			// that session is from now on.
+			log.InfoContext(r.Context(), "api_step_up_session_ended", "replaces", how.replaces)
+			s.clearSession(w)
+			httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSessionRevoked)
+			return loginResponse{}, false
+		}
 		if closeErr != nil {
 			if removed(closeErr) {
 				s.personRemoved(w, r, how)

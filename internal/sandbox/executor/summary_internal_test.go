@@ -258,9 +258,10 @@ func TestTheNewestSummaryIsTheMainThreadsLast(t *testing.T) {
 		{name: "grok build, two compactions (built from recorded lines)",
 			box: func(t *testing.T) summaryBox {
 				return grokSummaryBox(t, func(lines [][]byte) [][]byte {
-					_, summary := lineWith(t, lines, "This session is being continued")
+					_, summary := lineWith(t, lines, grokSummaryOpen)
 					return append(lines, edited(t, summary, func(m map[string]any) {
-						m["content"].([]any)[0].(map[string]any)["text"] = "NEWEST: the second compaction's summary"
+						valueAt(m, "user", "content", 0, "text").(map[string]any)["text"] = grokSummaryOpen +
+							"NEWEST: the second compaction's summary"
 					}))
 				})
 			},
@@ -268,8 +269,8 @@ func TestTheNewestSummaryIsTheMainThreadsLast(t *testing.T) {
 		{name: "grok build, one compaction beside its context",
 			box: func(t *testing.T) summaryBox { return grokSummaryBox(t, same) },
 			want: func(t *testing.T) string {
-				_, l := lineWith(t, fixtureLines(grokFixture(t, "compacted.chat.jsonl")), "This session is being continued")
-				return valueAt(objectOf(t, l), "content", 0, "text").(string)
+				_, l := lineWith(t, fixtureLines(grokFixture(t, "compacted.record.jsonl")), grokSummaryOpen)
+				return strings.TrimPrefix(valueAt(objectOf(t, l), "user", "content", 0, "text", "text").(string), grokSummaryOpen)
 			}},
 		{name: "muse code, three compactions",
 			box: func(t *testing.T) summaryBox { return museSummaryBox(t, same) },
@@ -488,7 +489,8 @@ func openCodeSummaryBox(t *testing.T, edit func(doc map[string]any)) summaryBox 
 func grokSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
 	t.Helper()
 	const session = "11111111-2222-4333-8444-000000000202"
-	box, _ := grokThreadBox(session, bytes.Join(edit(fixtureLines(grokFixture(t, "compacted.chat.jsonl"))), nil))
+	box := sandbox.NewFakeSandbox("b")
+	box.Put(PathsFor(box).GrokRecord()+".read", string(bytes.Join(edit(fixtureLines(grokFixture(t, "compacted.record.jsonl"))), nil)))
 	return summaryBox{Grok{}, box, session, grokSupported()}
 }
 

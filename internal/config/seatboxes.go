@@ -99,31 +99,37 @@ func (c *Company) SeatBoxes() iter.Seq[SeatBox] {
 // placed in a `direct` box, or in a `container` box whose local.run_args give
 // it no memory of its own ([LocalSandbox.MemoryLimit]), which shares the
 // host's. The node keeps a line of its memory for their runs
-// (internal/nodebudget's Lines.Boxes); a `remote` or `kubernetes` box holds
+// (internal/nodebudget's Lines.Boxes); a `kubernetes` box holds
 // none of it.
 func (c *Company) HostHarnesses() []string {
-	catalogue := c.Providers.Sandbox
-	if !catalogue.Enabled() {
+	if !c.Providers.Sandbox.Enabled() {
 		return nil
 	}
-	held, _ := catalogue.Local.MemoryLimit()
 	on := map[string]bool{}
 	for seat := range c.executorSeats() {
 		for _, key := range c.runners(seat.chain) {
-			switch c.EntryCell(key) {
-			case PlacementDirect:
-			case PlacementContainer:
-				if held > 0 {
-					continue
-				}
-			default:
-				continue
+			if c.OnHost(c.EntryCell(key)) {
+				entry := c.Providers.LLM[key]
+				on[entry.HarnessName()] = true
 			}
-			entry := c.Providers.LLM[key]
-			on[entry.HarnessName()] = true
 		}
 	}
 	return slices.Sorted(maps.Keys(on))
+}
+
+// OnHost reports whether a box in cell holds the engine host's own memory: a
+// `direct` box, or a `container` box local.run_args give no memory of its own
+// ([LocalSandbox.MemoryLimit]). What the node's box line is kept for
+// ([Company.HostHarnesses]) and a launch is admitted against.
+func (c *Company) OnHost(cell Placement) bool {
+	switch cell {
+	case PlacementDirect:
+		return true
+	case PlacementContainer:
+		held, _ := c.Providers.Sandbox.Local.MemoryLimit()
+		return held == 0
+	}
+	return false
 }
 
 // EntryCell is the cell a run launched on providers.llm.<key> is placed in:
@@ -148,13 +154,13 @@ func (c *Company) EntryCell(key string) Placement {
 // A box writes one only inside its home, by [hostbox.InHome] — the rule both
 // cells call themselves. A direct box's home is minted per box, so no document
 // names it — the empty home. A container box's is its mount,
-// [hostbox.ContainerHome], and a remote or kubernetes box's is at that path too.
+// [hostbox.ContainerHome], and a kubernetes box's is at that path too.
 func setupFileRefused(cell Placement, file string) bool {
 	switch cell {
 	case PlacementDirect:
 		_, inside := hostbox.InHome("", file)
 		return !inside
-	case PlacementContainer, PlacementRemote, PlacementKubernetes:
+	case PlacementContainer, PlacementKubernetes:
 		_, inside := hostbox.InHome(hostbox.ContainerHome, file)
 		return !inside
 	}

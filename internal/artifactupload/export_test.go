@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 )
 
@@ -53,17 +52,21 @@ func Signed(essence string) bool {
 	return ok
 }
 
-// ClaimUpload claims an upload for a finalize under c's operation key, as a
-// publish's first steps do, and leaves it as a run whose node died does: its
-// lease held, never renewed nor given back.
-func ClaimUpload(ctx context.Context, s *Service, c artifactsdomain.Call, upload string, id artifacts.ID) error {
-	lease, err := s.holdFinalize(ctx, upload, stillRunning)
+// ClaimUpload claims req's upload for a finalize as req's operation under c's
+// key, as a publish's first steps do, and leaves it as a run whose node died
+// does: its lease held, never renewed nor given back.
+func ClaimUpload(ctx context.Context, s *Service, c artifactsdomain.Call, req PublishRequest) error {
+	digest, err := askedOfPublish(req)
+	if err != nil {
+		return err
+	}
+	lease, err := s.holdFinalize(ctx, req.Upload, errStillRunning)
 	if err != nil {
 		return err
 	}
 	lease.end()
 	<-lease.done
-	_, err = s.claim(ctx, c, c.Authority.Actor.Name, upload, purposePublish, id)
+	_, err = s.claim(ctx, operationOf(c, digest), c.Authority.Actor.Name, req.Upload, purposePublish, req.Artifact)
 	return err
 }
 

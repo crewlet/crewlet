@@ -26,6 +26,11 @@ import (
 // the nanosecond.
 var widestInstant = time.Date(2026, 11, 22, 10, 0, 0, 123456789, time.UTC)
 
+// widestOperation is a run's operation at its longest as a record encodes it
+// ([operationOf]): the longest key, of a character JSON escapes, and a digest.
+var widestOperation = operationOf(artifactsdomain.Call{OpKey: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes)},
+	strings.Repeat("f", 64))
+
 // widestPath is a path of artifacts.MaxPathBytes at most, of one character
 // repeated.
 func widestPath(of string) string { return strings.Repeat(of, artifacts.MaxPathBytes/len(of)) }
@@ -40,7 +45,7 @@ func widestRecord(t *testing.T, path string) *record {
 	r := &record{ID: id, Principal: strings.Repeat("p", iam.MaxLogin), Purpose: purposePublish,
 		Artifact: uuid.NewString(), TurnID: strings.Repeat("t", 64), Created: widestInstant,
 		Expires: widestInstant, State: stateFinalizing,
-		FinalizeKey: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes), Kept: math.MaxInt64}
+		FinalizeKey: widestOperation, Kept: math.MaxInt64}
 	widestType := ""
 	for _, ext := range []string{".xml", ".js", ".md", ".html"} {
 		if typ, ok := typeFor(ext); ok && len(typ) > len(widestType) {
@@ -152,7 +157,7 @@ func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 	ctx := t.Context()
 	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
 	rec := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposeStage, Created: widestInstant,
-		Expires: widestInstant, State: stateFinalizing, FinalizeKey: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes)}
+		Expires: widestInstant, State: stateFinalizing, FinalizeKey: widestOperation}
 	// FILLED IN BULK, then topped up: a carried path of `"` adds its two
 	// bytes a byte, its quotes and a comma.
 	room := func() int {

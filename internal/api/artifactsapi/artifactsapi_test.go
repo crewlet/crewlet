@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	estaterouter "github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -898,25 +899,9 @@ func TestADesignLayoutReachesThePipeline(t *testing.T) {
 }
 
 // EVERY REFUSAL OF THE PIPELINE AND THE DOMAIN HAS ITS OWN ANSWER, so a client
-// branches on a code, and none of them reads as the node failing.
-// A KEYED WRITE A NODE OF THE OLDER BUILD SENT IS TOLD WHAT CLEARS IT: in a
-// rolling upgrade a data node of this build refuses a keyed publish that
-// names no digest of its request (artifactsdomain.ErrUnasked), and the answer
-// is 503 whose detail says to send it again once every node taking requests
-// runs this build, never the bare condition's words, which name no upgrade.
-//
-// Mutation: drop writeFailed's case for artifactsdomain.ErrUnasked.
-func TestAKeyedWriteFromAnOlderBuildIsToldTheUpgradeClearsIt(t *testing.T) {
-	t.Parallel()
-	g := newRig(t, true)
-	g.pipeline.err = fmt.Errorf("estate: a data node answered: %w", artifactsdomain.ErrUnasked)
-	w := g.do(person("sam"), "POST", at(page, "/versions"), publishV3, append(keyed(), "If-Match", ifMatch2)...)
-	if w.Code != http.StatusServiceUnavailable || errorOf(t, w) != "unavailable" ||
-		!strings.Contains(w.Body.String(), "every node taking requests runs this build") {
-		t.Errorf("answered %d %s, want 503 unavailable naming the upgrade: %s", w.Code, errorOf(t, w), w.Body)
-	}
-}
-
+// branches on a code, and none of them reads as the node failing: a keyed
+// write that reached only data nodes of the older build, which refuse the
+// digest of its request unread, is 503 too, never a 500.
 func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -953,12 +938,49 @@ func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 		{fmt.Errorf("artifactupload: read upload u's window: %w", coord.ErrUnavailable), 503, "unavailable"},
 		{artifactupload.ErrFinalizeLapsed, 503, "unavailable"},
 		{&artifactupload.OtherBuildRecord{Upload: "u", Format: 1, Reads: 2}, 503, "unavailable"},
+		{&estaterouter.ErrUnknownKeys{Op: "artifacts.publish", Keys: []string{"args.Input.Asked"},
+			Nodes: []string{"data-a"}, Unserved: &estaterouter.ErrUnserved{Detail: "data-a"}}, 503, "unavailable"},
 	} {
 		g := newRig(t, true)
 		g.pipeline.err = c.err
 		w := g.do(person("sam"), "POST", at(page, "/versions"), publishV3, append(keyed(), "If-Match", ifMatch2)...)
 		if w.Code != c.status || errorOf(t, w) != c.code {
 			t.Errorf("%v: answered %d %s, want %d %s", c.err, w.Code, errorOf(t, w), c.status, c.code)
+		}
+	}
+}
+
+// AN UPLOAD ANOTHER PUBLISH UNDER THE SAME KEY USED IS TOLD THE NEW KEY: an
+// intent under the key over the same files names that upload again, so the
+// code's own remedy, a new upload, is no way past it; the refusal is still
+// `409 upload_consumed`, its reason `key_reused` and its sentence naming a new
+// Idempotency-Key, while an upload consumed otherwise keeps the code's own.
+//
+// Mutation: drop writeFailed's ErrKeyReused case, or httpjson's situated row
+// for upload_consumed.
+func TestAnUploadAnotherPublishUnderTheKeyUsedNamesANewKey(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		err    error
+		reason string
+		newKey bool
+	}{
+		{fmt.Errorf("%w: upload u-1", artifactupload.ErrKeyReused), "key_reused", true},
+		{fmt.Errorf("%w: upload u-1 is claimed by another publish", artifactupload.ErrUploadConsumed), "", false},
+	} {
+		g := newRig(t, true)
+		g.pipeline.err = c.err
+		w := g.do(person("sam"), "POST", at(page, "/versions"), publishV3, append(keyed(), "If-Match", ifMatch2)...)
+		var answer map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("answered %d %s, not JSON: %v", w.Code, w.Body, err)
+		}
+		reason, _ := answer["reason"].(string)
+		message, _ := answer["message"].(string)
+		if w.Code != http.StatusConflict || answer["error"] != "upload_consumed" || reason != c.reason ||
+			strings.Contains(message, "new Idempotency-Key") != c.newKey {
+			t.Errorf("%v: answered %d %s, want 409 upload_consumed, reason %q, a new key named: %t",
+				c.err, w.Code, w.Body, c.reason, c.newKey)
 		}
 	}
 }

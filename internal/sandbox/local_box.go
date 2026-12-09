@@ -18,7 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/procgroup"
@@ -41,11 +40,13 @@ type hostCommand struct {
 }
 
 // captureLimit bounds one control command's output in memory, for the
-// pathological case (a pull progress bar, an entrypoint flooding stderr), on
-// both cells: a direct and a container box's commands ([runHost]). A launched
-// job's output never comes through here: it goes to files in the box.
-// The same bound a box service clips an exec's streams to ([boxproto.OutputBytes]).
-const captureLimit = boxproto.OutputBytes
+// pathological case (a pull progress bar, an entrypoint flooding stderr), in
+// every cell: a direct and a container box's commands ([runHost]) and a
+// kubernetes box's execs. A launched job's output never comes through here: it
+// goes to files in the box. What a control command says that matters (a
+// refusal, a version, a probe's answer) is a few KiB, so 256 KiB keeps a whole
+// failing setup's head while bounding each concurrent command's memory.
+const captureLimit = 256 << 10
 
 // capture is a bounded io.Writer. Once full it keeps the HEAD, because a
 // command's first output is its error message and its last is progress noise.

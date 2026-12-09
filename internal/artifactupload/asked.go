@@ -4,13 +4,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifacts/brandformat"
 	"github.com/crewlet/crewlet/internal/artifacts/canvasformat"
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/artifacts/slideformat"
+	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactupload/edits"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -35,8 +41,13 @@ const (
 // request's asked form, each followed by a NUL. A form writes every field, zero
 // included, in declaration order; a slice in the order asked, nil apart from
 // empty; an inline file as its bytes' SHA-256, null for none; a type the
-// request carries whole (an edit, a deck plan, a layout) as its own JSON.
+// request carries whole (an edit, a deck plan, a layout) as its own JSON. A
+// string that is not UTF-8 is refused ([checkText]), as that encoding would
+// write each of its stray bytes as U+FFFD.
 func asked(verb string, form any) (string, error) {
+	if err := checkText(reflect.ValueOf(form), ""); err != nil {
+		return "", fmt.Errorf("%w: the %s request's %s is not UTF-8 text", ErrInvalid, verb, err.Error())
+	}
 	said, err := json.Marshal(form)
 	if err != nil {
 		return "", fmt.Errorf("artifactupload: encode what a %s asked: %w", verb, err)
@@ -47,6 +58,67 @@ func asked(verb string, form any) (string, error) {
 		_, _ = h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// checkText answers the path of the first string under v that is not UTF-8,
+// as an error, or nil: two requests differing only in such bytes would
+// otherwise ask the same.
+func checkText(v reflect.Value, at string) error {
+	switch v.Kind() {
+	case reflect.String:
+		if !utf8.ValidString(v.String()) {
+			return errors.New(at)
+		}
+	case reflect.Pointer:
+		if !v.IsNil() {
+			return checkText(v.Elem(), at)
+		}
+	case reflect.Slice, reflect.Array:
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			return nil
+		}
+		for i := range v.Len() {
+			if err := checkText(v.Index(i), at+"["+strconv.Itoa(i)+"]"); err != nil {
+				return err
+			}
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if f := v.Type().Field(i); f.IsExported() {
+				if err := checkText(v.Field(i), strings.TrimPrefix(at+"."+f.Name, ".")); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// sent is the Asked a write sends: digest under a key, nothing without one,
+// so an unkeyed write carries no argument a data node of the older build
+// refuses (package doc, "A keyed write is named by what it asked").
+func sent(c artifactsdomain.Call, digest string) string {
+	if c.OpKey == "" {
+		return ""
+	}
+	return digest
+}
+
+// operationOf is a keyed run's operation as its records name it, its stage's
+// derivation and its claim's FinalizeKey: the key and the digest of what its
+// request asked, so a retry of the request finds its own records and another
+// request under the key none of them. Empty under no key.
+func operationOf(c artifactsdomain.Call, digest string) string {
+	if c.OpKey == "" {
+		return ""
+	}
+	return c.OpKey + "\n" + digest
+}
+
+// keyOf is the operation key an operation ([operationOf]) was run under.
+func keyOf(op string) string {
+	key, _, _ := strings.Cut(op, "\n")
+	return key
 }
 
 // askedFileForm is a [FileSpec] as asked.

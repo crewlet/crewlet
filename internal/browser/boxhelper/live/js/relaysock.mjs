@@ -10,8 +10,8 @@
 import fsp from "node:fs/promises"
 import net from "node:net"
 
+import { describe } from "./common.mjs"
 import { FROM_RELAY, Reader, Refused, VERSION, Writer } from "./frames.mjs"
-import { describe } from "./pages.mjs"
 
 const HELPER = /^[0-9a-f]{16}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/

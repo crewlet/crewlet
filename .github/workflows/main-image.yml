@@ -28,9 +28,6 @@ name: main image
 #
 # ITS OWN WORKFLOW rather than a job in release.yml: docs-publish.yml reads
 # every completed push run of `release` as a new v* tag.
-#
-# EVERY ACTION IS PINNED BY COMMIT SHA, as in release.yml and for its reason:
-# the build and publish jobs hold the registry and a signing identity.
 
 on:
   push:
@@ -70,7 +67,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # No build cache, on release.yml's policy and for its reasons.
+      # No cache, read or written, on release.yml's policy and for its reasons.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

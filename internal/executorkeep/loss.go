@@ -83,6 +83,12 @@ const (
 	// than the session ran under, and its harness continues a carried session
 	// only under its own (sandbox.EntryContinues). Deliberate.
 	LossEntryChanged Loss = "entry_changed"
+
+	// LossNodeMemory is when the run resuming the session would hold more of
+	// its node's memory than the node keeps for all its boxes' harness runs
+	// (internal/nodebudget's Lines.Boxes), so it could never be admitted.
+	// Deliberate.
+	LossNodeMemory Loss = "node_memory"
 )
 
 // Losses are every loss this build names, faults first.
@@ -90,12 +96,12 @@ var Losses = []Loss{
 	LossTooLarge, LossKeepFailed, LossNoSpoolRoom, LossStoreRefused, LossLogRefused, LossCaptureLate,
 	LossReleaseFloor, LossBoxRefused, LossRestoreFailed, LossBoxLost,
 	LossContextExhausted, LossRequestRefused, LossResumeRefused, LossHarnessChanged, LossBudgetFloor,
-	LossEntryChanged,
+	LossEntryChanged, LossNodeMemory,
 }
 
 // deliberate are the losses the engine chose, which burn no objective.
 var deliberate = []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefused, LossHarnessChanged,
-	LossBudgetFloor, LossEntryChanged}
+	LossBudgetFloor, LossEntryChanged, LossNodeMemory}
 
 // Valid reports whether l is one this build names. A newer build's loss off
 // the wire is a value all the same, worded [UnnamedLossWords].
@@ -113,7 +119,7 @@ func (l Loss) Within() bool { return wordWithin(string(l)) }
 func wordWithin(w string) bool { return w != "" && len(w) <= WordMaxBytes && utf8.ValidString(w) }
 
 // Fault reports whether l is a bad event for the session_carry objective:
-// every loss but the deliberate six, a newer build's unnamed one included,
+// every loss but the deliberate seven, a newer build's unnamed one included,
 // since a loss this build cannot name is not one it chose.
 func (l Loss) Fault() bool { return !slices.Contains(deliberate, l) }
 
@@ -158,6 +164,8 @@ func (l Loss) Words() string {
 		return "the seat's budget windows cannot carry what its session sends again"
 	case LossEntryChanged:
 		return "the launch runs under another providers.llm entry than its session ran under"
+	case LossNodeMemory:
+		return "resuming it would take more of the node's memory than the node keeps for its runs"
 	}
 	return UnnamedLossWords
 }

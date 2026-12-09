@@ -361,7 +361,7 @@ var creditBoxes = map[string]func(t *testing.T) (*executor.Runner, sandbox.Sandb
 	// launch's `grok inspect` with nothing, then runs the scenario.
 	executor.GrokName: func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 		return standInBox(t, executor.NewGrok(), map[string]string{"grok": "#!/bin/sh\n" +
-			"case \"$1\" in --version) echo 'grok 1.0.92 (b06756fd6256)'; exit 0;; inspect) exit 1;; esac\n" +
+			"case \"$1\" in --version) echo 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; inspect) exit 1;; esac\n" +
 			scenarioRun})
 	},
 	// One `muse exec` is the run, and its shell inherits its environment whole;
@@ -397,11 +397,6 @@ var creditBoxes = map[string]func(t *testing.T) (*executor.Runner, sandbox.Sandb
 	executor.PiName: func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 		return standInBox(t, executor.NewPi(), map[string]string{"pi": "#!/bin/sh\n" +
 			"case \"$1\" in --version) echo 1.6.0; exit 0;; esac\n" + scenarioRun})
-	},
-	// One `cursor-agent` process is the run, its shell's commands under its
-	// environment; the stand-in runs the scenario and ends on a result.
-	executor.CursorAgentName: func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-		return standInBox(t, executor.NewCursorAgent(), cursorStandIns(t, scenarioRun))
 	},
 }
 

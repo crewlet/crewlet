@@ -76,7 +76,7 @@ import (
 // cannot run a single turn.
 //
 // play is what a `providers.sandbox.fake` company's runs do ([fakeRunners]), nil the double's demonstration;
-// owner names this node's off-host boxes ([remoteBoxOwner]); uses keeps what kubernetes boxes used.
+// owner names this node's off-host boxes ([fleetBoxOwner]); uses keeps what kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
 	play fakePlayer, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
@@ -175,8 +175,8 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 }
 
 // buildSandboxProviders turns the catalogue into one backend per placement the
-// company reaches (`local:` serves direct and container, `remote:` the remote
-// cell, `kubernetes:` the kubernetes cell, and the double every cell).
+// company reaches (`local:` serves direct and container, `kubernetes:` the
+// kubernetes cell, and the double every cell).
 //
 // THE CLOSED SET AND THIS FUNCTION ARE THE SAME LIST, asserted by a test: a
 // default naming a backend with no case here validates cleanly and fails at the
@@ -217,17 +217,6 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 	switch placement {
 	case config.PlacementDirect, config.PlacementContainer:
 		return sandbox.NewLocal(localOptions(spec, env, placement, homes))
-	case config.PlacementRemote:
-		if owner == "" {
-			return nil, errors.New("providers.sandbox.remote: this node has no name unique to its fleet " +
-				"to make remote boxes under, since its keyring (secrets.keys) derives none: give the " +
-				"keyring an active key, as every node's must have")
-		}
-		// The token is resolved here, at the edge, as runtime_env is
-		// ([localOptions]): Tier B keeps its reference verbatim.
-		return sandbox.NewBoxService(sandbox.BoxServiceOptions{
-			URL: spec.Remote.URL, Token: env.Value(spec.Remote.Token), Owner: owner, HostGrace: spec.HostGrace(),
-		})
 	case config.PlacementKubernetes:
 		if owner == "" {
 			return nil, errors.New("providers.sandbox.kubernetes: this node has no name unique to its fleet " +
@@ -3007,6 +2996,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// Every collection of a run's box holds its weight of the node's
 		// answer budget, beside its peers' payload answers (answermeter.go).
 		AnswerBudget: e.answerBudget,
+		// And every launch the engine weighed waits for its run's share of
+		// the node's box line, sized once as the node started (boxbudget.go).
+		BoxBudget: e.boxBudget(),
 	}
 	// ITS INCARNATION, whatever the lease store: the clock every instant this
 	// process stamps on a run's row names, as the bridge and the call holder
@@ -3172,6 +3164,9 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// session as it works: decided from the coordinator's memory and taken
 		// on its lifetime, never the poll's ([sandbox.WaiterOptions.Save]).
 		Save: rt.coordinator.SaveRunning,
+		// AND EVERY PASS RECOUNTS THE NODE'S BOX BUDGET from the runs it lists,
+		// and reclaims paused boxes for a launch that waits on it.
+		Boxes: rt.coordinator,
 	}
 }
 

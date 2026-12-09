@@ -981,7 +981,7 @@ export interface ExecutorRow {
    *  reader but an admin, since it is the company's configuration. */
   provider_key?: string;
   model?: string;
-  /** Which configured cell the run's box is in: direct, container or remote. */
+  /** Which configured cell the run's box is in: direct, container or kubernetes. */
   placement: string;
   /** Whether the job's browser is ready or withheld, as its launch readied it:
    *  everybody's, as the status is. Absent for a job with no browser, and on a
@@ -1023,6 +1023,9 @@ export interface ExecutorRow {
   box_exists: boolean;
   paused_at: string;
   pause_ttl_seconds: number;
+  /** When the launch began waiting for its node's memory for its box's
+   *  harness run, which other runs hold; empty on every other row. */
+  memory_wait_since?: string;
   started_at: string;
   updated_at: string;
   answerable_in_chat: boolean;

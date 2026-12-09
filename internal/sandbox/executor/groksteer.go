@@ -9,7 +9,7 @@ import (
 )
 
 // A Grok Build run takes its notes through HOOKS in its settings (ADR-0177's
-// hook channel, measured on 1.0.92): PostToolUse and PostToolUseFailure after
+// hook channel, measured on 2.0.15): PostToolUse and PostToolUseFailure after
 // each call of a step, every one of them added after all of the step's
 // results, and Stop, whose block makes the run go on. Each runs the note helper
 // once per firing (internal/notehelper, -adapter grok-hook), which takes over
@@ -18,7 +18,7 @@ import (
 // whole, and the take's token is read off that record (grokthread.go).
 
 // GrokSteerInstruction is the standing instruction about notes a Grok Build run
-// is given, saying where its harness puts one (measured on 1.0.92).
+// is given, saying where its harness puts one (measured on 2.0.15).
 const GrokSteerInstruction = steerInstructionHead +
 	"Grok Build adds it to the conversation as a system reminder of its own: after the results of a " +
 	"step's tool calls, under \"Context from PostToolUse hook\", and, as you are about to finish, " +
@@ -31,25 +31,37 @@ func (Grok) NoteInstruction() string { return GrokSteerInstruction }
 // HandsSkills reports that a Grok Build run takes skills of its own
 // ([skillHolder]): each written as `~/.grok/skills/crewlet:<name>/SKILL.md`,
 // which Grok lists by its absolute path and its model reads with read_file
-// (measured on 1.0.92); the read is reported as the skill's load.
+// (measured on 2.0.15: the read is read_file's in a hook's input); the read is
+// reported as the skill's load.
 func (Grok) HandsSkills() bool { return true }
 
 // grokHookTimeout is how long Grok Build waits on one of the run's hooks before
 // going on with nothing from it, in seconds as its settings take it: Claude
 // Code's ten ([ClaudeHookTimeout]) for its reason. A hook past it is killed and
-// its answer never handed over (measured on 1.0.92).
+// its answer never handed over (measured on 1.0; untested on 2.0.15).
 const grokHookTimeout = 10
 
-// grokContextChars is the most characters of a hook's answer Grok Build hands
-// its model: past 10,000 it hands the first 10,000 and "… [+N chars]"
-// (measured on 1.0.92, answers of 16,000 to 1,100,000), cutting off the take's
-// token at the end.
+// grokContextChars is the most characters Grok Build hands its model of a
+// hook's answer WITH THE HEAD it names the hook by ("Context from PostToolUse
+// hook 'user:post_tool_use[0].hooks[0]':\n"): past 10,000 it keeps what fits
+// with "…" after (measured on 2.0.15: a 9,000-character answer whole, 9,990
+// cut to 9,935 under a 64-character head), cutting off the take's token.
 const grokContextChars = 10000
 
+// grokPlaceDigits is the most digits a hook's place is counted with: ten
+// thousand hooks for one event in a home's settings is no box's.
+const grokPlaceDigits = 4
+
+// grokHookHead is the longest head an answer is handed under: a
+// PostToolUseFailure's, at its places' most digits.
+var grokHookHead = len("Context from PostToolUseFailure hook 'user:post_tool_use_failure[]") +
+	len(".hooks[]':\n") + 2*grokPlaceDigits
+
 // grokContextBudget is the most UTF-16 units of notes one answer carries: the
-// ceiling less the token and the separator before it. A character is at least
-// one unit, so a budget in units never passes the ceiling.
-var grokContextBudget = grokContextChars - len(claudeNoteSeparator) - claudeTakeTokenLen
+// ceiling less the head, the "…" a cut adds, the token and the separator
+// before it. A character is at least one unit, so a budget in units never
+// passes the ceiling.
+var grokContextBudget = grokContextChars - grokHookHead - 1 - len(claudeNoteSeparator) - claudeTakeTokenLen
 
 var _ hookDelivery = Grok{}
 
@@ -153,9 +165,9 @@ func grokHooks(paths Paths, notes, loads bool, skills []sandbox.Skill) string {
 
 // grokNestedHook is the run's nested hook, where nested says the box holds the
 // note helper: a PostToolUse entry of its own running [grokNestedCommand],
-// not one more step of the notes' hook, since Grok Build 1.0.92 hands each
-// hook's answer as a reminder of its own cut at 10,000 characters on its own
-// (measured, row g4k2): the checkouts' text never takes the notes' room, nor
+// not one more step of the notes' hook, since Grok Build hands each hook's
+// answer as a reminder of its own cut at [grokContextChars] on its own
+// (measured on 2.0.15): the checkouts' text never takes the notes' room, nor
 // the notes' the checkouts'. Every call fires it; the adapter hands nothing
 // to a subagent's.
 func grokNestedHook(paths Paths, nested bool) string {

@@ -446,8 +446,6 @@ func TestEveryConfiguredPlacementCanBeBuilt(t *testing.T) {
 		// the stub above stands in for, so a failure here means the engine
 		// cannot build the cell, never that this machine has no docker.
 		Local: &config.LocalSandbox{Image: "example.invalid/box:1"},
-		// And a box service for the remote cell: building it dials nothing.
-		Remote: &config.RemoteSandbox{URL: "https://boxes.example.com", Token: "a-token"},
 		// And a cluster for the kubernetes cell, stood in for: building it
 		// calls nothing either.
 		Kubernetes: &config.KubernetesSandbox{

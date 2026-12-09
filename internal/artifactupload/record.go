@@ -156,9 +156,11 @@ type record struct {
 	// ([Service.windowOpen]).
 	Expires time.Time `json:"expires"`
 
-	State       recordState `json:"state"`
-	FinalizeKey string      `json:"finalize_key,omitempty"`
-	Outcome     *outcome    `json:"outcome,omitempty"`
+	State recordState `json:"state"`
+	// FinalizeKey is the operation of the run that claimed it
+	// ([operationOf]): its key and the digest of what its request asked.
+	FinalizeKey string   `json:"finalize_key,omitempty"`
+	Outcome     *outcome `json:"outcome,omitempty"`
 
 	// Carried are the declared paths the artifact already held, which an
 	// intent answered without a transfer.

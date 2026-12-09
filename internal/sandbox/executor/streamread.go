@@ -112,7 +112,6 @@ func (d *codexEvents) streamUnended()    { d.transcript.unended = true }
 func (d *claudeEvents) streamUnended()   { d.transcript.unended = true }
 func (d *geminiEvents) streamUnended()   { d.transcript.unended = true }
 func (d *grokEvents) streamUnended()     { d.transcript.unended = true }
-func (d *cursorEvents) streamUnended()   { d.transcript.unended = true }
 func (d *copilotEvents) streamUnended()  { d.transcript.unended = true }
 func (d *kimiEvents) streamUnended()     { d.transcript.unended = true }
 func (d *museEvents) streamUnended()     { d.transcript.unended = true }

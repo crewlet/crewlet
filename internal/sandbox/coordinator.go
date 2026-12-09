@@ -743,6 +743,11 @@ type CoordinatorOptions struct {
 	// payload answers beside. Nil is a budget of this coordinator's own.
 	AnswerBudget *queue.AnswerBudget
 
+	// BoxBudget is the node's box budget, which every launch the engine
+	// weighed is admitted against before it gets a box
+	// ([LaunchRequest.BoxWeight]). Nil admits every launch at once.
+	BoxBudget *BoxBudget
+
 	// Now is the clock, injectable for tests.
 	Now func() time.Time
 }
@@ -880,6 +885,12 @@ type Coordinator struct {
 	conversations ConversationTeller
 	// answerBudget is the node's answer budget ([CoordinatorOptions.AnswerBudget]).
 	answerBudget *queue.AnswerBudget
+	// boxBudget is [CoordinatorOptions.BoxBudget]; boxStarted says it was
+	// counted from the store before its first admission
+	// ([Coordinator.boxesCounted]).
+	boxBudget  *BoxBudget
+	boxStart   sync.Mutex
+	boxStarted bool
 
 	// mainThreadWait bounds reading a job's main thread at its collection
 	// ([MainThreadReadWait], [Coordinator.readMainThread]); verdictWait and
@@ -1156,6 +1167,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		collectMeter:  opts.Collects,
 		conversations: opts.Conversations,
 		answerBudget:  opts.AnswerBudget,
+		boxBudget:     opts.BoxBudget,
 		relaunchWait:  relaunchAskWait,
 		captureRest:   captureRestFor,
 		holdingsWait:  holdingsReadWait,
@@ -5219,6 +5231,7 @@ func (c *Coordinator) reclaimBox(ctx, killCtx context.Context, run PendingRun) e
 			"turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error", err.Error())
 		return fmt.Errorf("sandbox: reclaiming box %s of run %s: %w", run.SandboxID, run.TurnID, err)
 	}
+	c.boxGone(run.SandboxID)
 	return nil
 }
 

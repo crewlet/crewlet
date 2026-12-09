@@ -14,16 +14,14 @@ import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
-import { DIR_MODE, Withheld, carries, gone, realClock, running, signal, writeWhole } from "./common.mjs"
+import { DIR_MODE, ENTRY_MAX, Withheld, carries, describe, gone, realClock, running, signal, writeWhole } from "./common.mjs"
 import { launchFailure } from "./chromium.mjs"
 import { mcpConfig, serve } from "./serve.mjs"
 import { load } from "./tree.mjs"
 
-// LOG_MAX is supervisor.log's bound, with one rotation beside it, and
-// ENTRY_MAX one entry's: the log is for a person debugging the box, and
-// carries refusals by kind and errors by message, never a page's words.
+// LOG_MAX is supervisor.log's bound, with one rotation beside it; each entry
+// is held to common.mjs's ENTRY_MAX, which says what the log is for.
 const LOG_MAX = 1 << 20
-const ENTRY_MAX = 512
 
 // run is the supervisor as its own process, with attachments: its log in
 // supervisor.log, its one line to ensure on fd 3, and its exit, 1 on a first
@@ -507,11 +505,6 @@ async function lockHolder(profile, io) {
   } catch {
     return undefined
   }
-}
-
-// describe is an error or a rejection's reason, bounded for the log.
-function describe(reason) {
-  return String(reason?.message ?? reason).slice(0, ENTRY_MAX)
 }
 
 // fileLog is the supervisor's log: one line an entry on its standard error,

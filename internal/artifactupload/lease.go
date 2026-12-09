@@ -40,11 +40,11 @@ type finalizeLease struct {
 	through time.Time
 }
 
-// holdFinalize claims record's finalize lease for one run, refused
-// [ErrUploadConsumed] in busy's words while another run holds it, on the
-// store's word. An error is UNKNOWN: nothing is claimed, and the caller is
-// told to try again, never that a run holds it.
-func (s *Service) holdFinalize(ctx context.Context, record, busy string) (*finalizeLease, error) {
+// holdFinalize claims record's finalize lease for one run, refused as busy
+// while another run holds it, on the store's word. An error is UNKNOWN:
+// nothing is claimed, and the caller is told to try again, never that a run
+// holds it.
+func (s *Service) holdFinalize(ctx context.Context, record string, busy error) (*finalizeLease, error) {
 	l := &finalizeLease{
 		leases: s.leases, mono: s.mono, resource: coord.UploadFinalizeResource(record),
 		owner: s.holder + "/" + uuid.NewString(), ttl: s.ttl, every: s.ttl / coord.KeptRenewals,
@@ -60,7 +60,7 @@ func (s *Service) holdFinalize(ctx context.Context, record, busy string) (*final
 	case err != nil:
 		return nil, fmt.Errorf("artifactupload: claim upload %s for this publish: %w", record, err)
 	case lease == nil:
-		return nil, fmt.Errorf("%w: %s (%s)", ErrUploadConsumed, busy, refusal)
+		return nil, fmt.Errorf("%w (%s)", busy, refusal)
 	}
 	l.epoch, l.through = lease.Epoch, coord.ExclusiveThrough(asked, l.ttl, l.every)
 	life, end := context.WithCancel(context.WithoutCancel(ctx))

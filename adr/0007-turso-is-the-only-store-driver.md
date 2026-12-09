@@ -5,6 +5,7 @@
 - **Enforced-by:**
   - `internal/store.TestTursoIsTheOnlyDriverInTheBinary`
   - `internal/store/platform.go`, which turns an unsupported build into a compile error
+  - `internal/store.TestTheReleaseMatrixIsTheDriversMatrix`, which holds every list of release targets to the platforms the store builds for
 - **Measured:** the embedded database engine is a ~20 MB native library, extracted at run time into a per-user cache. Upstream embeds it for linux and darwin on amd64/arm64 and windows/amd64, and for nothing else.
 - **Cost-when-tried:** the second driver was `modernc.org/sqlite`, kept as an escape hatch behind `store.driver` and `CREWLET_STORE_DRIVER`. It has no vector distance functions, so an operator who flipped the variable kept every table and lost their agents' recall, with nothing saying so. Building the linux artefact `-static` to avoid the dynamic link segfaults on its first query — measured, and `ci.yml`'s `cross` job asserts the artefact stays dynamic.
 - **Tag-status:** unreleased

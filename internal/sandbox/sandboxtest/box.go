@@ -72,7 +72,7 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 // InPlace edits a box's file where it is, the same file, as a writer holding
 // it open does: Append adds to its end, Truncate cuts it to n bytes.
 // AgainByPath is a box that reads a range again by its path, checked to name
-// the file its open opened (a remote box, whose reads are separate requests):
+// the file its open opened (a kubernetes box, whose reads are separate execs):
 // a file replaced at its path since is [sandbox.ErrCannotReadAgain], never
 // another file's bytes.
 type InPlace struct {

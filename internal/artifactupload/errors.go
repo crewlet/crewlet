@@ -48,6 +48,12 @@ var (
 		"wrote the version, unconfirmed by the coordination store; send it again under the same "+
 		"operation key: %w", coord.ErrUnavailable)
 
+	// ErrKeyReused reports an upload another request under the same
+	// operation key claimed: a key names one publish, so another publish goes
+	// under a new key (409 `upload_consumed`, reason `key_reused`).
+	ErrKeyReused = fmt.Errorf("%w by another request under this operation key; a key "+
+		"names one publish, so send another publish under a new key", ErrUploadConsumed)
+
 	// ErrCapabilityUnknown reports a capability this build does not serve
 	// (422 `capability_unknown`).
 	ErrCapabilityUnknown = errors.New("artifactupload: the capability is not one this build serves")

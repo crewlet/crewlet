@@ -60,12 +60,20 @@ type countReceiver struct {
 }
 
 // startCountReceiver starts gemini_count.mjs over dir's counter and waits for
-// it to say where it listens.
-func startCountReceiver(t *testing.T, dir string) *countReceiver {
+// it to say where it listens. With held set, gemini_count_held_probe.mjs is
+// loaded first, and says on SIGUSR2 in held what the receiver holds.
+func startCountReceiver(t *testing.T, dir, held string) *countReceiver {
 	t.Helper()
 	port, count := filepath.Join(dir, "port"), filepath.Join(dir, "count.json")
 	_ = os.Remove(port)
-	cmd := exec.CommandContext(t.Context(), geminiNode(t), "gemini_count.mjs", port, count) //nolint:gosec // the receiver under test
+	args := []string{"gemini_count.mjs", port, count}
+	if held != "" {
+		args = append([]string{"--expose-gc", "--import", "./gemini_count_held_probe.mjs"}, args...)
+	}
+	cmd := exec.CommandContext(t.Context(), geminiNode(t), args...) //nolint:gosec // the receiver under test
+	if held != "" {
+		cmd.Env = append(os.Environ(), "CREWLET_TEST_HELD="+held)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
@@ -173,16 +181,15 @@ func countIs(n, undecided int) string {
 // RECORD: an export's answered requests (never a request's record) add to one
 // line, rewritten whole, nothing undecided, whose size is the
 // same after one export and after five hundred, with nothing else written
-// beside it; traces and metrics count nothing; a gzipped export counts as
-// plain; and an export far past any buffer is counted as it streams, the
-// receiver holding none of it.
+// beside it; traces and metrics count nothing; and a gzipped export counts as
+// plain.
 //
-// Mutation: append a line an export, count the request records, count traces,
-// or hold a body whole, and a check goes red.
+// Mutation: append a line an export, count the request records, or count
+// traces, and a check goes red.
 func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	r := startCountReceiver(t, dir)
+	r := startCountReceiver(t, dir, "")
 	if got, _ := r.counted(t); got != countIs(0, 0) {
 		t.Fatalf("a receiver that listens holds %q, want it started at 0", got)
 	}
@@ -216,23 +223,46 @@ func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) 
 		t.Fatalf("after traces, metrics and a gzipped export of 2 the counter holds %q, want 1505", got)
 	}
 
-	// A BODY FAR PAST ANY BUFFER, streamed: the receiver's memory is read
-	// before it and again while the body's last bytes are still being sent, and
-	// grows by under half the body, which a receiver holding it could not do.
-	// One holding none grows about 35 MiB whatever it reads (node's own heap,
-	// measured), so the body is 128 MiB: about 3 s across CI's race-built runner,
-	// inside the receiver's 10 s request bound, as a real export's few KiB are.
-	ps := prereqtest.OnPath(t, "ps", "the receiver's memory is read off ps", "install procps")
-	rssOf := func() int {
-		out, err := exec.CommandContext(t.Context(), ps, "-o", "rss=", "-p", strconv.Itoa(r.pid)).Output()
-		rss, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-		if err != nil || rss == 0 {
-			t.Fatalf("the receiver's memory could not be read (%v): %q", err, out)
-		}
-		return rss
+	entries, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
 	}
-	const bodyMiB = 128
-	before := rssOf()
+	if !slices.Equal(names, []string{"count.json", "port"}) {
+		t.Errorf("the receiver's directory holds %v, want its counter and where it listens alone", names)
+	}
+}
+
+// THE GEMINI COUNT RECEIVER HOLDS NONE OF A BODY FAR PAST ANY BUFFER: what it
+// holds live, read off the probe before the body and again while the body's
+// last bytes are still being sent, grows by under an eighth of the body, and
+// the export is counted. Its RSS cannot decide it: node drops each chunk it has
+// read, but its bytes stay in RSS until the collector runs (#2409). Even read
+// mid-stream, a receiver holding the body holds all but what the socket's
+// buffers still carry, a few MiB of the 64.
+//
+// Mutation: keep each chunk the body hands the scan, and the case goes red.
+func TestTheGeminiCountReceiverHoldsNoneOfALongBody(t *testing.T) {
+	t.Parallel()
+	held := filepath.Join(t.TempDir(), "held")
+	r := startCountReceiver(t, t.TempDir(), held)
+	holds := func() int {
+		t.Helper()
+		_ = os.Remove(held)
+		if err := r.cmd.Process.Signal(syscall.SIGUSR2); err != nil {
+			t.Fatalf("asking the receiver what it holds: %v", err)
+		}
+		waitForFile(t, held, "the receiver to say what it holds")
+		raw, err := os.ReadFile(held)
+		n, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil || n <= 0 {
+			t.Fatalf("the receiver's holding could not be read (%v): %q", err, raw)
+		}
+		return n
+	}
+	r.logs(t, 1)
+	const bodyMiB = 64
+	before := holds()
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
 	go func() {
@@ -243,8 +273,7 @@ func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) 
 		}
 		done <- status
 	}()
-	export := otlpLogs(2)
-	head, tail, _ := strings.Cut(export, `"logRecords":[`)
+	head, tail, _ := strings.Cut(otlpLogs(2), `"logRecords":[`)
 	_, _ = io.WriteString(pw, head+`"logRecords":[{"body":{"stringValue":"`)
 	chunk := bytes.Repeat([]byte("x"), 1<<20)
 	for range bodyMiB {
@@ -252,24 +281,17 @@ func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) 
 			t.Fatalf("streaming the body: %v", err)
 		}
 	}
-	if grew := rssOf() - before; grew > bodyMiB<<10/2 {
-		t.Errorf("the receiver grew by %d KiB with %d MiB of one body sent, want it to hold none of the body", grew, bodyMiB)
+	if grew := holds() - before; grew > bodyMiB<<20/8 {
+		t.Errorf("the receiver held %d KiB, then grew by %d KiB with %d MiB of one body sent, want it to hold none of the body",
+			before>>10, grew>>10, bodyMiB)
 	}
 	_, _ = io.WriteString(pw, `"}},`+tail)
 	_ = pw.Close()
 	if status := <-done; status != http.StatusOK {
 		t.Fatalf("the long export was answered %d", status)
 	}
-	if got, _ := r.counted(t); got != countIs(1507, 0) {
-		t.Fatalf("after a %d MiB export of 2 responses the counter holds %q, want 1507", bodyMiB, got)
-	}
-	entries, _ := os.ReadDir(dir)
-	var names []string
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	if !slices.Equal(names, []string{"count.json", "port"}) {
-		t.Errorf("the receiver's directory holds %v, want its counter and where it listens alone", names)
+	if got, _ := r.counted(t); got != countIs(3, 0) {
+		t.Fatalf("after a %d MiB export of 2 responses the counter holds %q, want 3", bodyMiB, got)
 	}
 }
 
@@ -284,7 +306,7 @@ func TestTheGeminiCountReceiverCountsEachResponseAndKeepsACounter(t *testing.T) 
 // count a body that is not one object, or doubt none of it, and a row goes red.
 func TestTheGeminiCountReceiverCountsNothingItWasNotSent(t *testing.T) {
 	t.Parallel()
-	r := startCountReceiver(t, t.TempDir())
+	r := startCountReceiver(t, t.TempDir(), "")
 	r.logs(t, 1)
 	wrong := strings.Repeat("0", len(r.token))
 	logs := "/" + r.token + "/v1/logs"
@@ -344,7 +366,7 @@ func TestAGeminiCountReceiverEndsOnAnExportItCannotRead(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			r := startCountReceiver(t, t.TempDir())
+			r := startCountReceiver(t, t.TempDir(), "")
 			if c.cut {
 				conn, err := net.Dial("tcp", strings.TrimPrefix(r.base, "http://"))
 				if err != nil {
@@ -377,7 +399,7 @@ func TestAGeminiCountReceiverEndsOnAnExportItCannotRead(t *testing.T) {
 // Mutation: drop the name count, and the body reads as one response, certain.
 func TestAGeminiExportNamingAResponseOtherwiseIsUndecided(t *testing.T) {
 	t.Parallel()
-	r := startCountReceiver(t, t.TempDir())
+	r := startCountReceiver(t, t.TempDir(), "")
 	export := otlpRecords(`{"attributes":[`+geminiResponseAttr+`]}`,
 		`{"attributes":[{"key":"event.name","value":{"stringValue":"gemini_cli.api_response","kind":1}}]}`,
 		`{"body":{"stringValue":"saw gemini_cli.api_response"}}`)
@@ -398,7 +420,7 @@ func TestAGeminiExportNamingAResponseOtherwiseIsUndecided(t *testing.T) {
 // Mutation: drop the check across a chunk's edge, and the response is missed.
 func TestAGeminiResponseAcrossTheGunzipsChunksIsCountedOnce(t *testing.T) {
 	t.Parallel()
-	r := startCountReceiver(t, t.TempDir())
+	r := startCountReceiver(t, t.TempDir(), "")
 	const edge = 16384
 	head := `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"stringValue":"`
 	mid := `"}},{"attributes":[`
@@ -430,7 +452,7 @@ func TestAGeminiResponseAcrossTheGunzipsChunksIsCountedOnce(t *testing.T) {
 // goes red.
 func TestTheGeminiCountReceiverClosesConnectionsThatSendNothing(t *testing.T) {
 	t.Parallel()
-	r := startCountReceiver(t, t.TempDir())
+	r := startCountReceiver(t, t.TempDir(), "")
 	addr := strings.TrimPrefix(r.base, "http://")
 	var idle []net.Conn
 	for range 64 {

@@ -567,9 +567,11 @@ The prerequisites that legitimately vary by machine:
   `pi_extension_internal_test.go` and `pi_contract_test.go` drive Pi's extension
   (`pi_extension.mjs`) through `pi_extension_probe.mjs`, a stand-in of pi's
   extension API, beside a stand-in of the one module of pi's it imports; and
-  `cursorcarry_internal_test.go` and `cursor_home_test.go` run Cursor Agent's
-  helper (`cursor_helper.mjs`) on real chat stores of the release, which it
-  reads with node's own SQLite. That package is in the parallel half, so `make test` requires node and CI's race
+  `grok_internal_test.go` and `grok_trim_internal_test.go` run Grok Build's
+  helper (`grok_helper.mjs`) on session stores of the release, which it reads
+  with node's own SQLite; and `gemini_count_test.go` runs Gemini CLI's
+  count receiver (`gemini_count.mjs`), reading what it holds through
+  `gemini_count_held_probe.mjs`. That package is in the parallel half, so `make test` requires node and CI's race
   shards install it; the probes find node by the same rule as the replay. The
   plugins, the driver, the extension and the helper import nothing a box
   installs, so no npm.
@@ -778,9 +780,9 @@ The prerequisites that legitimately vary by machine:
   installs, never in its place, so everything above holds for the dashboard
   and every other suite.
 
-  The cost: a new Node major reaches CI with no commit behind it, so the
-  `dashboard` check can go red on a day nobody changed anything. Then the fix
-  is `lts/*` in `ci.yml`'s `dashboard gates` job and in
+  The cost: a new Node major reaches CI with no commit behind it, so CI can go
+  red on a day nobody changed anything. Then the fix is `lts/*` in `ci.yml`'s
+  `&setup-node` step, which every job that runs node aliases, and in
   `dependabot-dashboard.yml`'s `build` job, in the same commit (the current LTS
   lags the newest major and is the same zero-maintenance trade), not a
   hand-maintained number.
@@ -1327,13 +1329,10 @@ on each pull request and decides whether it lands. Thirteen things to know:
   reopen one for a version you turned down.
 - **`docker` and `docker-compose` are two ecosystems**: `Dockerfile`s and Compose
   files; a repository with both needs both entries.
-- **An action pinned to a non-version ref is invisible.** A branch pointer
-  (`@release/v1`) or `@main` yields no update pull requests, so pin actions to a
-  version tag or a full SHA, most of all the one handed an OIDC token. The
-  release and main-image workflows pin every action by **full commit SHA**, with
-  the release in a trailing comment (`@<sha> # v7.2.3`) that Dependabot rewrites
-  with the pin: they hold the registry and the signing identity (and the release
-  workflow the Releases), and an owner can move a version tag under them.
+- **Every action is pinned by full commit SHA**, with its release in a trailing
+  comment (`@<sha> # v7.2.3`) that Dependabot rewrites with the pin. A version
+  tag is a ref its owner can move under every workflow that names it, and a
+  branch pointer (`@release/v1`, `@main`) yields no update pull requests.
 - **The git, Chromium and floor Node pins are watched by a workflow, and a
   bump arrives as an issue, not a pull request.** Every Monday
   [`pins.yml`](.github/workflows/pins.yml) asks kernel.org whether each git pin

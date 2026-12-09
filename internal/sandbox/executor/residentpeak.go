@@ -3,7 +3,6 @@ package executor
 import (
 	"cmp"
 	"slices"
-	"sync"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
@@ -22,18 +21,12 @@ import (
 // ResidentPeak is one harness's declared peak memory as a function of the
 // session its run resumes.
 type ResidentPeak struct {
-	// Release is the harness release the points were measured on, "" for a
-	// stand-in.
+	// Release is the harness release the points were measured on.
 	Release string
 
 	// Points are the measured peaks, ascending by Session, the first at
 	// Session zero (a run that resumes nothing).
 	Points []PeakPoint
-
-	// StandIn is why no point was measured on this harness, "" for a measured
-	// one. A stand-in declares no points: [Runner.ResidentPeak] gives it the
-	// heaviest measured curve ([heaviestMeasured]).
-	StandIn string
 
 	// ResumesUpTo is the largest session the harness resumes, below the
 	// largest a take keeps, zero where it resumed every session measured up
@@ -79,12 +72,26 @@ func (p ResidentPeak) At(session int64) int64 {
 func (p ResidentPeak) Most() int64 { return p.At(executorkeep.SessionPlainMaxBytes) }
 
 // MostResumed is the peak of a run resuming the largest session its harness
-// resumes: [ResidentPeak.ResumesUpTo], or the largest a take keeps.
-func (p ResidentPeak) MostResumed() int64 {
+// resumes ([ResidentPeak.ResumeBound]).
+func (p ResidentPeak) MostResumed() int64 { return p.At(p.ResumeBound()) }
+
+// ResumeBound is the largest session the harness resumes:
+// [ResidentPeak.ResumesUpTo], or the largest a take keeps.
+func (p ResidentPeak) ResumeBound() int64 {
 	if p.ResumesUpTo > 0 {
-		return p.At(min(p.ResumesUpTo, executorkeep.SessionPlainMaxBytes))
+		return min(p.ResumesUpTo, executorkeep.SessionPlainMaxBytes)
 	}
-	return p.Most()
+	return executorkeep.SessionPlainMaxBytes
+}
+
+// Resuming is the peak of a run resuming a session of plain bytes, as its
+// take counted it, held to the largest the harness resumes; zero plain, a
+// session nobody counted, is weighed at that largest.
+func (p ResidentPeak) Resuming(plain int64) int64 {
+	if plain <= 0 {
+		return p.MostResumed()
+	}
+	return p.At(min(plain, p.ResumeBound()))
 }
 
 func (p ResidentPeak) envelope() []PeakPoint {
@@ -103,39 +110,12 @@ func measuredPeak(release string, base, at16, at64, at128, at256 int64) Resident
 		{128 << 20, at128 << 20}, {executorkeep.SessionPlainMaxBytes, at256 << 20}}}
 }
 
-// heaviestMeasured is the curve a stand-in takes: at each point the largest
-// any measured runner declares, so a harness nobody measured is never reckoned
-// lighter than the heaviest one somebody did.
-var heaviestMeasured = sync.OnceValue(func() []PeakPoint {
-	var out []PeakPoint
-	for _, h := range Registered() {
-		p := h.ResidentPeak()
-		switch {
-		case p.StandIn != "":
-		case out == nil:
-			out = slices.Clone(p.Points)
-		default:
-			for i := range out {
-				out[i].Resident = max(out[i].Resident, p.Points[i].Resident)
-			}
-		}
-	}
-	return out
-})
-
-// ResidentPeak is this runner's harness's declared peak memory, a stand-in's
-// being the heaviest measured curve ([Harness.ResidentPeak]).
-func (r *Runner) ResidentPeak() ResidentPeak {
-	p := r.harness.ResidentPeak()
-	if p.StandIn != "" {
-		p.Points = slices.Clone(heaviestMeasured())
-	}
-	return p
-}
+// ResidentPeak is this runner's harness's declared peak memory
+// ([Harness.ResidentPeak]).
+func (r *Runner) ResidentPeak() ResidentPeak { return r.harness.ResidentPeak() }
 
 // ResidentPeakOf is the declared peak of the runner whose harness is named
-// name, a stand-in's resolved ([Runner.ResidentPeak]); false for a name no
-// runner has.
+// name; false for a name no runner has.
 func ResidentPeakOf(name string) (ResidentPeak, bool) {
 	h := harnessNamed(name)
 	if h == nil {

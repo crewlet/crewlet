@@ -223,12 +223,11 @@ workflow, so the build never first runs on the tag that publishes. Beyond
 `make snapshot`, it runs the built binary, which must report the snapshot's
 version, and holds both platforms' images to [the image scan](#the-image-scan).
 
-No release job saves a cache. Each restores, read-only, the module cache
-`ci.yml`'s `build + vet` job saves on `main`, and no build cache: goreleaser
-builds with `-trimpath` and its own `-ldflags`, which share no build action with
-any `ci.yml` job. A release compiles its four targets cold (a few minutes, once
-per tag), and a pull request touching the release surface stores no entry only
-its own ref could read.
+No release job reads or saves a cache. A release downloads every module itself,
+checked against `go.sum`, so what a tag signs is built from what `go.sum` pins
+and from nothing an earlier workflow run left, and it compiles its four targets
+cold (a few minutes, once per tag). The snapshot builds the same way, so it
+fetches what the tag will.
 
 ---
 
@@ -334,8 +333,11 @@ as `crewlet:dev`; push, scan, signature and cleanup run on `main` only.
 
 [`ci.yml`](.github/workflows/ci.yml) runs the build, the race suite, the
 end-to-end gates, a cross-compile of every release target and the linter on
-every pull request. The release surface is guarded only by what the
-release pipeline does when it runs:
+every pull request. The race suite holds `.goreleaser.yaml`'s targets, its
+notices hook's and the Makefile's `CROSS_TARGETS` to the platforms the store
+builds for (`internal/store`'s `TestTheReleaseMatrixIsTheDriversMatrix`). The
+rest of the release surface is guarded only by what the release pipeline does
+when it runs:
 
 - **`goreleaser check`** runs first in the snapshot, so a malformed or
   unknown field in `.goreleaser.yaml` is a config error, and `goreleaser
