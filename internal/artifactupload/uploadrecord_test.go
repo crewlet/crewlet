@@ -209,13 +209,13 @@ func TestARetryRefusedAsMovedLeavesWhatAnEarlierAttemptLanded(t *testing.T) {
 
 // A KEYED RETRY OF OTHER BYTES LEAVES WHAT ITS FIRST ATTEMPT LANDED: a create,
 // inline or of an upload, lands and loses its answer, and its retry under the
-// same operation key brings other bytes, so the domain takes it for another
-// operation and lands a second artifact. The retry's close deletes nothing
-// the first attempt stored, which the first landing names.
+// same operation key brings other bytes, so it is another operation: inline,
+// it lands a second artifact from a reservation of its own; naming the first's
+// upload, it is refused it, as the first's. Neither deletes anything the first
+// attempt stored, which the first landing names.
 //
-// Mutation: let close delete a held generated file the run did not stage, or
-// an uploaded file offered to the first attempt, and a landed version names an
-// object the store no longer holds.
+// Mutation: name a run's records by its key alone (operationOf), and the
+// retry takes up the first's claim on its upload.
 func TestAKeyedRetryOfOtherBytesLeavesWhatItsFirstAttemptLanded(t *testing.T) {
 	t.Parallel()
 	const firstBody = "<p>the first attempt</p>"
@@ -226,6 +226,8 @@ func TestAKeyedRetryOfOtherBytesLeavesWhatItsFirstAttemptLanded(t *testing.T) {
 		attempt func(h *harness, k artifactsdomain.Call, up, body string) (artifactsdomain.Published, error)
 		// upload is what the case uploads first; nil for none.
 		upload map[string]string
+		// claimed is a retry the first attempt's claim on its upload refuses.
+		claimed bool
 	}{
 		{"a create", options{loseCreate: true},
 			func(h *harness, k artifactsdomain.Call, _, body string) (artifactsdomain.Published, error) {
@@ -233,10 +235,8 @@ func TestAKeyedRetryOfOtherBytesLeavesWhatItsFirstAttemptLanded(t *testing.T) {
 					Kind: artifacts.KindHTML, Title: "A page", Owner: "ada", OwnerKind: k.Authority.Actor.Kind,
 					Entry: "index.html", Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte(body)}}})
 				return p, err
-			}, nil},
+			}, nil, false},
 		{"a create of an upload", options{loseCreate: true},
-			// THE RETRY NAMES NO UPLOADED FILE (the domain refuses a second
-			// artifact one the first names), leaving the first's to close.
 			func(h *harness, k artifactsdomain.Call, up, body string) (artifactsdomain.Published, error) {
 				files := []artifactupload.FileSpec{{Path: "index.html", Inline: []byte(body)}}
 				if body == firstBody {
@@ -246,7 +246,7 @@ func TestAKeyedRetryOfOtherBytesLeavesWhatItsFirstAttemptLanded(t *testing.T) {
 					Kind: artifacts.KindHTML, Title: "A page", Owner: "ada", OwnerKind: k.Authority.Actor.Kind,
 					Entry: "index.html", Upload: up, Files: files})
 				return p, err
-			}, map[string]string{"a.txt": "uploaded"}},
+			}, map[string]string{"a.txt": "uploaded"}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -271,12 +271,19 @@ func TestAKeyedRetryOfOtherBytesLeavesWhatItsFirstAttemptLanded(t *testing.T) {
 				t.Fatal("premise: the first attempt landed nothing")
 			}
 			retried, err := c.attempt(h, k, up, "<p>the retry</p>")
-			if err != nil {
-				t.Fatalf("the retry of other bytes was refused: %v", err)
-			}
 			second := map[objstore.Key]bool{}
-			for _, e := range h.version(retried.Artifact, retried.Number).Manifest.Files {
-				second[e.Object.Key] = true
+			switch {
+			case c.claimed:
+				if !errors.Is(err, artifactupload.ErrUploadConsumed) {
+					t.Fatalf("the retry of other bytes naming the first's upload answered %v, want it "+
+						"refused as the first's", err)
+				}
+			case err != nil:
+				t.Fatalf("the retry of other bytes was refused: %v", err)
+			default:
+				for _, e := range h.version(retried.Artifact, retried.Number).Manifest.Files {
+					second[e.Object.Key] = true
+				}
 			}
 			// THE BYTES ONLY THE FIRST LANDING NAMES stay on the retry's
 			// record, which holds them until the hold lapses.

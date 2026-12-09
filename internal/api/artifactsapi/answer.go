@@ -268,6 +268,9 @@ func writeFailed(w http.ResponseWriter, r *http.Request, key, verb string, err e
 		fail(http.StatusGone, httpjson.CodeUploadExpired)
 	case errors.Is(err, artifactsdomain.ErrUploadStale):
 		fail(http.StatusConflict, httpjson.CodeUploadExpired)
+	case errors.Is(err, artifactupload.ErrKeyReused):
+		detail[httpjson.KeyReason] = httpjson.ReasonKeyReused
+		fail(http.StatusConflict, httpjson.CodeUploadConsumed)
 	case errors.Is(err, artifactupload.ErrUploadConsumed):
 		fail(http.StatusConflict, httpjson.CodeUploadConsumed)
 	case errors.Is(err, artifactsdomain.ErrLabelTaken):

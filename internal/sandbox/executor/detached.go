@@ -1209,23 +1209,20 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		requests, unheld, inFlight = streamed.requests, streamed.unheld, streamed.inFlight
 		undecided, last = streamed.undecided, streamed.last
 	}
-	// A HARNESS WHOSE OWN RECORD SHOWS ITS REQUESTS ([recordCollected]) is held to
-	// its cap by that record, read as its live count reads it; one counted off
-	// several records or counters ([countedBeside]) by the largest, its
-	// stream's count of the records it carries among them.
-	if rc, ok := r.harness.(recordCollected); ok {
-		count, err := r.collectedRecord(ctx, box, rc)
-		if err != nil {
-			return sandbox.Result{}, err
-		}
-		requests, undecided = count.Requests, count.Undecided
-	}
+	// A HARNESS COUNTED OFF SEVERAL RECORDS OR COUNTERS ([countedBeside]) is held
+	// to its cap by the largest, its stream's count of the records it carries
+	// among them; a record that changed while it was read counts nothing and is
+	// withheld.
 	doubted := 0
 	if countedBeside(r.harness) {
-		count, unarmed, doubt, err := r.collectedRecords(ctx, box, sandbox.RequestCount{Requests: requests,
+		count, unarmed, doubt, changed, err := r.collectedRecords(ctx, box, sandbox.RequestCount{Requests: requests,
 			Undecided: undecided}, handle.TurnCap)
 		if err != nil {
 			return sandbox.Result{}, err
+		}
+		if changed {
+			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
+				Reason: sandbox.WithheldChanged})
 		}
 		requests, undecided, doubted = count.Requests, count.Undecided, doubt
 		if unheld == "" {
