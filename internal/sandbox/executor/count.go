@@ -45,11 +45,7 @@ func (r *Runner) Count(sandbox.RunHandle) sandbox.Counter {
 		}
 		return m
 	}
-	stream := &counter{harness: r.harness, bound: r.lineBound, readBytes: countReadBytes}
-	if sc, ok := r.harness.(sideCounted); ok {
-		return &sumCount{stream: stream, side: sc.sideCount()}
-	}
-	return stream
+	return &counter{harness: r.harness, bound: r.lineBound, readBytes: countReadBytes}
 }
 
 // recordCounter is one live count of the job off record rc.

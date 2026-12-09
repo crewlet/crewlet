@@ -24,9 +24,9 @@ or in a kubernetes box
 ([ADR-0192](0192-an-engine-on-kubernetes-starts-its-boxes-as-pods-itself-and-drives-them-over-exec.md)).
 The rule still names its cells, in config and in the launch alike, and a test
 holds the two lists equal, so a cell added later has no browser until a
-decision admits it. Direct and remote boxes keep none: a launch that lands
-there is withheld as `cell_not_container`, a name that stays right, since a
-kubernetes box is a container too, its pod's.
+decision admits it. A direct box keeps none: a launch that lands there is
+withheld as `cell_not_container`, a name that stays right, since a kubernetes
+box is a container too, its pod's.
 
 **A kubernetes box's network is its pod's.** A pod has a network namespace of
 its own, which no route to the engine's loopback or its node's crosses. So the

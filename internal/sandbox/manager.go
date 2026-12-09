@@ -254,8 +254,8 @@ func (m *Manager) CellOf(run PendingRun) Placement {
 }
 
 // runBoxLister is a backend that can list the boxes this node made with the
-// run each was made for: the local one's box root ([Local]), a box service's
-// boxes made under this node ([BoxService]).
+// run each was made for: the local one's box root ([Local]), the kubernetes
+// cell's pods made under this node ([KubeBoxes]).
 type runBoxLister interface {
 	RunBoxes(ctx context.Context) ([]HostBox, error)
 }
@@ -284,7 +284,7 @@ func (m *Manager) Room(ctx context.Context, placement Placement) (bounded bool, 
 }
 
 // checkBoxLister is a backend that can list the boxes this node made with the
-// check attempt each was made for ([Local.CheckBoxes], [BoxService.CheckBoxes]).
+// check attempt each was made for ([Local.CheckBoxes], [KubeBoxes.CheckBoxes]).
 type checkBoxLister interface {
 	CheckBoxes(ctx context.Context) ([]CheckBox, error)
 }
@@ -294,8 +294,8 @@ type checkBoxLister interface {
 // still there), each once however many backends share a root.
 //
 // A BACKEND THAT CANNOT LIST holds back only its own boxes: the error names it,
-// and the boxes every other backend listed are still answered, so a box service
-// that does not answer keeps no box on this host from its sweep. A box that is
+// and the boxes every other backend listed are still answered, so a Kubernetes
+// API that does not answer keeps no box on this host from its sweep. A box that is
 // not listed is never reclaimed, so a partial listing reclaims nothing wrongly.
 func (m *Manager) HostBoxes(ctx context.Context) ([]HostBox, error) {
 	seen := map[string]bool{}

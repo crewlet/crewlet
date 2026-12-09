@@ -18,7 +18,7 @@
   - `internal/config.TestAChecksContainerIsReachedExactlyWhereTheImageIs`
   - `internal/sandbox.TestAQuotaWithNoRoomHoldsTheRun`
   - `internal/sandbox.TestAKubernetesCellIsAskedForRoomWithoutAPodBeingMade`
-  - `internal/sandbox.TestAHomeRelativePathIsTheHomesInARemoteBox`
+  - `internal/sandbox.TestAHomeRelativePathIsTheHomesInAKubernetesBox`
   - `internal/engine.TestALoopbackBindOnLinuxWarnsAContainerCompany`
   - `internal/httpx.TestALoopbackURLIsOneNoOtherMachineCanDial`
 - **Tag-status:** unreleased
@@ -106,9 +106,8 @@ and its deadline.
 
 **A home-relative path is the box's home in every cell.** A setup step's
 file, the check's and a run's Gitlet credential among them, is written relative
-to the home, which a local or kubernetes box reads as the home's; the remote
-client maps it onto the protocol's home before it is sent, and a path out of
-the home is still refused by the box.
+to the home, which a local or kubernetes box reads as the home's, and a path
+out of the home is refused by the box.
 
 ## Why the obvious alternative is wrong
 
@@ -140,6 +139,5 @@ the pod.
 
 A check's own image or namespace apart from its company's seats', or a size
 learned from past checks: a check's pod is made as a seat's box is, at
-`default_size`. Checks in the `remote` cell. How the
-cluster isolates a check's pod (its RuntimeClass, network policies and quota)
-stays the cluster operator's, as ADR-0192 says.
+`default_size`. How the cluster isolates a check's pod (its RuntimeClass,
+network policies and quota) stays the cluster operator's, as ADR-0192 says.

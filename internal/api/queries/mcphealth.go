@@ -224,19 +224,14 @@ func resolvedOf(company *config.Company, roster *org.Organization, server *confi
 
 // placementWarning is why a box of a seat in cell, given server, is expected
 // to fail, false where nothing is: a stdio server a box starts from what it
-// holds, and an HTTP server on this host's loopback, which a remote or
-// kubernetes box (on another machine, dialling every address as written)
-// cannot reach.
+// holds, and an HTTP server on this host's loopback, which a kubernetes box
+// (on another machine, dialling every address as written) cannot reach.
 func placementWarning(server *config.MCPServer, seat string, cell config.Placement) (MCPPlacementWarning, bool) {
 	runs := "seat " + seat + "'s executor runs in a " + string(cell) + " box, "
 	switch {
 	case server.Kind() == config.TransportStdio && cell == config.PlacementContainer:
 		return MCPPlacementWarning{Seat: seat, Message: runs + "which starts this server's command from its own " +
 			"image: the image, or a setup step, must provide " + strings.TrimSpace(server.Command)}, true
-	case server.Kind() == config.TransportStdio && cell == config.PlacementRemote:
-		return MCPPlacementWarning{Seat: seat, Message: runs + "which starts this server's command in the box " +
-			"its box service makes: the service's image, or a setup step, must provide " +
-			strings.TrimSpace(server.Command)}, true
 	case server.Kind() == config.TransportStdio && cell == config.PlacementKubernetes:
 		return MCPPlacementWarning{Seat: seat, Message: runs + "which starts this server's command from the " +
 			"image providers.sandbox.kubernetes names: the image, or a setup step, must provide " +

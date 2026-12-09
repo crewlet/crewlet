@@ -20,7 +20,7 @@ import (
 // messages the compaction replaced, its settled admissions' results slimmed,
 // OpenCode its `info` and kept turns, Pi its kept turns, settings and system
 // messages, re-linked), never past a run's start it records ([trimStartVar]);
-// or its files but those no resume reads (Grok Build, [grokTrimTar]). It cuts
+// or its store but the blobs no resume reads (Grok Build, [grokTrimmed]). It cuts
 // the pack's copy and costs no model call. Only a measured release is trimmed
 // ([trimmer]); a pack still past the bound once trimmed is refused.
 

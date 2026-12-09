@@ -981,7 +981,7 @@ export interface ExecutorRow {
    *  reader but an admin, since it is the company's configuration. */
   provider_key?: string;
   model?: string;
-  /** Which configured cell the run's box is in: direct, container or remote. */
+  /** Which configured cell the run's box is in: direct, container or kubernetes. */
   placement: string;
   /** Whether the job's browser is ready or withheld, as its launch readied it:
    *  everybody's, as the status is. Absent for a job with no browser, and on a

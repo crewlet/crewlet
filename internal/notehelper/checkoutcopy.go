@@ -29,8 +29,8 @@ import (
 
 // stagingDir is the directory under a run's checkout state a copy is built
 // in, outside every skills directory and every harness's own: Grok Build
-// 1.0.92 and Hermes Agent 0.23.4 list a copy under `<skills>/.crewlet-staging`,
-// and none of Codex 0.171.0, Hermes 0.23.3 and Grok 1.0.92 (nor Codex 0.172.0
+// 1.0 and Hermes Agent 0.23.4 list a copy under `<skills>/.crewlet-staging`,
+// and none of Codex 0.171.0, Hermes 0.23.3 and Grok 1.0 (nor Codex 0.172.0
 // or Hermes 0.23.4) lists or loads one here (measured). The state and the
 // skills directory are both under the box's one home (a host directory, or one
 // bind mount in a container), so the one rename stays on one filesystem;
@@ -41,7 +41,7 @@ const stagingDir = "staging"
 // copy is built in where the run's state is on another filesystem than the
 // skills (a skills directory, or its harness's home, mounted or linked onto
 // another one): outside the skills directory, so on its filesystem but where
-// none of Codex 0.171.0, Grok Build 1.0.92, Hermes Agent 0.23.3 and Claude
+// none of Codex 0.171.0, Grok Build 1.0, Hermes Agent 0.23.3 and Claude
 // Code 2.1.310 lists or loads it (measured). Only a skills directory that is
 // a mount point of its own is then on another filesystem than its parent:
 // [otherFilesystemError].

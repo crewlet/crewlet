@@ -13,7 +13,7 @@ import (
 
 // grokInspected is what a run reads of `grok inspect --json`: every MCP
 // server Grok Build would run, under its name, with the file that defined it
-// and why it is off, where it is (measured on 1.0.92). Servers is nil where
+// and why it is off, where it is (measured on 2.0.15). Servers is nil where
 // the answer holds no such list.
 type grokInspected struct {
 	Servers *[]struct {
@@ -33,7 +33,8 @@ const grokSettingsSource = "configToml"
 // grokServersHeld refuses a run whose box's Grok Build would not run each of
 // its servers as the run's settings define it: a system-wide
 // `/etc/grok/requirements.toml` naming a server replaces its whole transport,
-// its bridge token included, over the user's settings (measured on 1.0.92).
+// its bridge token included, over the user's settings (measured on 1.0; a
+// system-wide policy is untested on 2.0.15, which runs as no root here).
 // Each of continued must be listed from the run's settings, and no other file
 // may define one of fresh, the names of the session the script may start
 // instead; a policy switching one off is the script's guard's ([grokGuard]). Grok's own
