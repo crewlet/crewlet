@@ -474,6 +474,24 @@ func (w *Writer) refused(ctx context.Context, id string, e HistoryEntry) error {
 func (w *Writer) refusal(ctx context.Context, id string, reason Refusal, s HistorySummary,
 	number int) error {
 
+	if reason != RefusedHeadMoved {
+		return refusalTx(ctx, nil, id, reason, s, number)
+	}
+	var refused error
+	if err := w.db.Read(ctx, func(tx *sql.Tx) error {
+		refused = refusalTx(ctx, tx, id, reason, s, number)
+		return nil
+	}); err != nil {
+		return err
+	}
+	return refused
+}
+
+// refusalTx is [Writer.refusal] read in tx, which only a head_moved refusal
+// reads: the live head its 412 names.
+func refusalTx(ctx context.Context, tx *sql.Tx, id string, reason Refusal, s HistorySummary,
+	number int) error {
+
 	switch reason {
 	case RefusedNotFound:
 		return fmt.Errorf("%w: %s", ErrNotFound, id)
@@ -485,14 +503,7 @@ func (w *Writer) refusal(ctx context.Context, id string, reason Refusal, s Histo
 	case RefusedPurged:
 		return fmt.Errorf("%w: %s", ErrPurged, id)
 	case RefusedHeadMoved:
-		var moved error
-		if err := w.db.Read(ctx, func(tx *sql.Tx) error {
-			moved = versionMovedTx(ctx, tx, id)
-			return nil
-		}); err != nil {
-			return err
-		}
-		return moved
+		return versionMovedTx(ctx, tx, id)
 	case RefusedCarriedObjectGone:
 		return &CarriedObjectGone{Paths: s.Paths}
 	case RefusedQuotaArtifacts, RefusedQuotaBytes:

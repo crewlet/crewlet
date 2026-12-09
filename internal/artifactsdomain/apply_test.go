@@ -3,6 +3,7 @@ package artifactsdomain_test
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -213,30 +214,34 @@ func TestACarriedObjectMustBeNamedWhereItIsCarriedFrom(t *testing.T) {
 	}
 }
 
-// A REFUSED OPERATION NEVER READS AS LANDED: a publish the applier refused
-// leaves a history row under its operation, numbered for the version it would
-// have made, and the landed read answers it not found; the operation that
-// applied in its place is found, on its own artifact and no other.
+// AN OPERATION THE LOG REFUSED IS ANSWERED AS ITS REFUSAL, never as landed:
+// a publish refused at the apply (its carried object gone) is answered by the
+// landed read with the refusal its first attempt was owed, and so is one
+// decided against version 1 and appended after another writer's version 2,
+// which the applier refuses as moved (head_moved), however the decide saw
+// the head. The operation that applied is found, on its own artifact only.
 //
-// Mutation: drop the landed read's outcome filter, and the refusal reads as
-// the version it never made; drop its artifact filter, and another artifact
-// reads as holding it.
-func TestARefusedOperationNeverReadsAsLanded(t *testing.T) {
+// Mutation: drop the landed read's outcome check, take another artifact's
+// row, or let the applier take a version that is not the head's next.
+func TestAnOperationTheLogRefusedIsAnsweredAsItsRefusal(t *testing.T) {
 	t.Parallel()
 	e := newEstate(t)
 	id := newID()
 	held := suiteObject("held", "<p>held</p>")
-	e.apply(handCreate(t, id, "op-create", held, limits()), monday)
-	e.apply(handPublish(t, id, "op-dangling", 2, nil, artifacts.Entry{
-		Path: "index.html", ContentType: "text/html; charset=utf-8",
-		Object: suiteObject("never-uploaded", "<p>gone</p>"), Carried: true,
-	}), monday.Add(time.Minute))
-	if outcome, _, _ := e.verdict(id, "op-dangling"); outcome != string(artifactsdomain.OutcomeRefused) {
-		t.Fatalf("premise: the dangling carry was %s", outcome)
+	page := func(obj objstore.Object) artifacts.Entry {
+		return artifacts.Entry{Path: "index.html", ContentType: "text/html; charset=utf-8", Object: obj,
+			Carried: true}
 	}
-	e.apply(handPublish(t, id, "op-carry", 2, nil, artifacts.Entry{
-		Path: "index.html", ContentType: "text/html; charset=utf-8", Object: held, Carried: true,
-	}), monday.Add(2*time.Minute))
+	e.apply(handCreate(t, id, "op-create", held, limits()), monday)
+	e.apply(handPublish(t, id, "op-dangling", 2, nil, page(suiteObject("never-uploaded", "<p>gone</p>"))),
+		monday.Add(time.Minute))
+	e.apply(handPublish(t, id, "op-carry", 2, nil, page(held)), monday.Add(2*time.Minute))
+	e.apply(handPublish(t, id, "op-late", 2, nil, page(held)), monday.Add(3*time.Minute))
+	if outcome, reason, _ := e.verdict(id, "op-late"); outcome != string(artifactsdomain.OutcomeRefused) ||
+		reason != string(artifactsdomain.RefusedHeadMoved) {
+		t.Fatalf("a version 2 appended after another version 2 was %s (%s), want refused head_moved",
+			outcome, reason)
+	}
 	log, err := statelogtest.LocalReader(artifactsdomain.Domain{}, e.db, statelog.Position{
 		Stream: artifactsdomain.Domain{}.Stream().Name, Generation: 1, Seq: e.seq})
 	if err != nil {
@@ -251,9 +256,15 @@ func TestARefusedOperationNeverReadsAsLanded(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale := statelog.Freshness{Level: statelog.ReadStale}
-	refused, err := reader.Landed(t.Context(), art, "op-dangling", stale)
-	if err != nil || refused.Found {
-		t.Errorf("the refused operation read as %+v, %v; want it not landed", refused, err)
+	var gone *artifactsdomain.CarriedObjectGone
+	if got, err := reader.Landed(t.Context(), art, "op-dangling", stale); !errors.As(err, &gone) ||
+		len(gone.Paths) != 1 || got.Found {
+		t.Errorf("the refused operation read as %+v, %v; want its carried_object_gone refusal", got, err)
+	}
+	var moved *artifactsdomain.VersionMoved
+	if got, err := reader.Landed(t.Context(), art, "op-late", stale); !errors.As(err, &moved) ||
+		moved.Head.HeadNumber != 2 || got.Found {
+		t.Errorf("the operation refused as moved read as %+v, %v; want a 412 naming version 2", got, err)
 	}
 	applied, err := reader.Landed(t.Context(), art, "op-carry", stale)
 	if err != nil || !applied.Found || applied.Version.Number != 2 || applied.Position.Seq != 3 {

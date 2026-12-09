@@ -678,7 +678,8 @@ func (r *Reader) Version(ctx context.Context, id artifacts.ID, number int) (Vers
 // Landed is what one publish operation landed on an artifact, as
 // [Reader.Landed] answers it.
 type Landed struct {
-	// Found reports the operation applied there by the read's position.
+	// Found reports the operation applied there by the read's position; a
+	// refused one is answered as its refusal, never as found.
 	Found bool `json:"found"`
 	// Version is the version it made. One retention has retired since is
 	// answered with what its history row holds: its number and version id,
@@ -692,7 +693,8 @@ type Landed struct {
 // artifact id, and the version it made, read at fresh: a keyed retry whose
 // first attempt's answer was lost asks it before taking a moved head for
 // another writer's (internal/artifactupload, "A retry whose first attempt
-// landed"). Only an applied history row counts; a refusal landed nothing.
+// landed"). An operation the log refused landed nothing and is answered as
+// that refusal, the error its first attempt was owed ([Writer.refusal]).
 func (r *Reader) Landed(ctx context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (
 	Landed, error) {
 
@@ -702,18 +704,27 @@ func (r *Reader) Landed(ctx context.Context, id artifacts.ID, opID string, fresh
 	}
 	var out Landed
 	var packed int64
+	var refused error
 	_, err := r.log.Read(ctx, fresh.Query(ArtifactScope(id.String()), false),
 		func(tx *sql.Tx) error {
 			var number int
-			err := tx.QueryRowContext(ctx, `SELECT position, number FROM artifact_history
-				WHERE op_id = ? AND artifact_id = ? AND outcome = ? AND op IN (?, ?)
-				ORDER BY position LIMIT 1`, opID, id.String(), string(OutcomeApplied),
-				string(OpPublish), string(OpRestoreVersion)).Scan(&packed, &number)
+			var outcome, reason, sum string
+			err := tx.QueryRowContext(ctx, `SELECT position, number, outcome, reason, summary
+				FROM artifact_history WHERE op_id = ? AND artifact_id = ? AND op IN (?, ?)
+				ORDER BY position LIMIT 1`, opID, id.String(), string(OpPublish),
+				string(OpRestoreVersion)).Scan(&packed, &number, &outcome, &reason, &sum)
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
 				return nil
 			case err != nil:
 				return fmt.Errorf("artifactsdomain: read what operation %s landed on %s: %w", opID, id, err)
+			case Outcome(outcome) != OutcomeApplied:
+				var s HistorySummary
+				if bad := json.Unmarshal([]byte(sum), &s); bad != nil {
+					return fmt.Errorf("artifactsdomain: decode operation %s's refusal on %s: %w", opID, id, bad)
+				}
+				refused = refusalTx(ctx, tx, id.String(), Refusal(reason), s, number)
+				return nil
 			}
 			out.Found = true
 			v, kept, err := readVersionTx(ctx, tx, id.String(), number)
@@ -727,8 +738,13 @@ func (r *Reader) Landed(ctx context.Context, id artifacts.ID, opID string, fresh
 			out.Version = v
 			return nil
 		})
-	if err != nil || !out.Found {
+	switch {
+	case err != nil:
 		return Landed{}, err
+	case refused != nil:
+		return Landed{}, refused
+	case !out.Found:
+		return Landed{}, nil
 	}
 	out.Position = statelog.Unpack(Domain{}.Stream().Name, packed)
 	return out, nil
