@@ -573,6 +573,19 @@ func RunLagged(t *testing.T, newQueue Factory, caps Capabilities) {
 	})
 }
 
+// RunLane runs, alone, [RunWith]'s Lane cases against a backend newQueue
+// builds whose drains fail reads as the caller's backend makes them: each
+// case's mail must still reach its handler in the contract's order, through
+// the drain after the one a read failed (lane.go in internal/queue).
+func RunLane(t *testing.T, newQueue Factory, caps Capabilities) {
+	t.Helper()
+	if caps.Settle == nil {
+		t.Fatal("queuetest: Capabilities.Settle is required, as RunWith's doc says")
+	}
+	s := &suite{newQueue: newQueue, caps: caps}
+	s.runLane(t)
+}
+
 type suite struct {
 	newQueue Factory
 	caps     Capabilities
