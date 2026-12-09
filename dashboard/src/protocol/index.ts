@@ -29,6 +29,7 @@ export {
   rest,
   RestError,
   REQUEST_TIMEOUT_MS,
+  engineWaitMs,
   isAbort,
   lastAnsweredAt,
   readFault,

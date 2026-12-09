@@ -46,8 +46,7 @@ import {
 import { clipUtf8 } from "~/lib/clip.ts";
 import { call, versioned } from "~/protocol/assistant.ts";
 import { newActOpID } from "~/protocol/act.ts";
-import { RestError } from "~/protocol/rest.ts";
-import { retryAfterMs } from "~/protocol/retry.ts";
+import { engineWaitMs, RestError } from "~/protocol/rest.ts";
 import { emit, on, type AssistantBusEvents } from "../bus.ts";
 import { actionRevision, settledPageContext } from "../context.ts";
 import { withView } from "../view.ts";
@@ -125,15 +124,6 @@ export function sendReport(
  */
 function reportLine(text: string): string {
   return clipUtf8(text, ASSISTANT_ACTION_REPORT_LINE_MAX_BYTES);
-}
-
-/**
- * The wait before a claim or a report is sent again, or null where it is not:
- * only the engine's, a `503` it wrote naming one. No answer at all names none,
- * and nothing sends it again on a timer of its own.
- */
-function engineWait(err: unknown): number | null {
-  return err instanceof RestError && err.retryHint !== null ? retryAfterMs(err.retryHint) : null;
 }
 
 /**
@@ -242,7 +232,7 @@ export async function sendOnce(
       await report(actionId, body, opKey);
       return;
     } catch (err) {
-      const after = engineWait(err);
+      const after = engineWaitMs(err);
       if (after === null || attempt === REPORT_ATTEMPTS - 1) {
         throw undecided !== null && err instanceof RestError && tookNothing(err)
           ? new Undecided(undecided, err)

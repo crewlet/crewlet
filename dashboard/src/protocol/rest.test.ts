@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { GATE_REQUEST_TIMEOUT_MS } from "../contract/gate.ts";
+import { RETRY_AFTER_MAX_MS } from "../contract/retry.ts";
 import { lineOf, modules, parse, stringValue, walk, type Node } from "../test/source.ts";
 import {
   api,
@@ -17,7 +18,13 @@ import {
   retryAfterSeconds,
   sessionRestored,
 } from "./index.ts";
-import { DOWNLOAD_TIMEOUT_MS, openStream, retryHintOf, streamRefusal } from "./rest.ts";
+import {
+  DOWNLOAD_TIMEOUT_MS,
+  engineWaitMs,
+  openStream,
+  retryHintOf,
+  streamRefusal,
+} from "./rest.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
 afterEach(() => {
@@ -1354,4 +1361,21 @@ describe("every path segment is one segment", () => {
     expect(offending).toEqual([]);
     expect(checked).toBe(0);
   });
+});
+
+// ONLY THE ENGINE'S 503 NAMES A WAIT, read as a hint is: bounded, and its
+// zero (no `Retry-After`) never on a timer. A gateway's 503 with a header, a
+// budget's 429, nothing heard and a failure that is no refusal name none.
+// Mutations: read a gateway's header or a 429's as the engine's word, or
+// drop the bound, and this fails.
+test("a refusal names a wait only where the engine wrote a 503 naming one, bounded as a hint is", () => {
+  const engine = (status: number, seconds: number | null) =>
+    new RestError(status, { error: "unavailable", message: "Not now." }, seconds, true);
+  expect(engineWaitMs(engine(503, 2))).toBe(2_000);
+  expect(engineWaitMs(engine(503, 3_600))).toBe(RETRY_AFTER_MAX_MS);
+  expect(engineWaitMs(engine(503, null)), "no wait repairs it").toBeNull();
+  expect(engineWaitMs(engine(429, 2)), "a budget's").toBeNull();
+  expect(engineWaitMs(new RestError(503, { error: "unavailable" }, 2)), "a gateway's").toBeNull();
+  expect(engineWaitMs(new RestError(0, {})), "nothing heard").toBeNull();
+  expect(engineWaitMs(new Error("Not now.")), "no refusal").toBeNull();
 });

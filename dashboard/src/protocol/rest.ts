@@ -47,6 +47,7 @@ import {
 import type { LogRefusal, QueryRefusal } from "./types.ts";
 import { answeredByEngine, markedByEngine } from "./engineAnswer.ts";
 import { remedyOf, type Remedy } from "./remedy.ts";
+import { retryAfterMs } from "./retry.ts";
 
 /**
  * What the engine said when it refused.
@@ -464,6 +465,17 @@ export function streamRefusal(status: number, envelope: Record<string, unknown>)
  */
 export async function retryHintOf(response: Response): Promise<number | null> {
   return (await readRefusal(response)).retryHint;
+}
+
+/**
+ * The wait before a request `err` refused is made again, or `null` where it
+ * is not: only the engine's own, a `503` it wrote naming one
+ * ([RestError.retryHint], read by `retryAfterMs`). A failure nobody answered,
+ * a gateway's page and any other refusal name none, and nothing asks again on
+ * a timer of the client's own: what follows them is the caller's.
+ */
+export function engineWaitMs(err: unknown): number | null {
+  return err instanceof RestError && err.retryHint !== null ? retryAfterMs(err.retryHint) : null;
 }
 
 /**
