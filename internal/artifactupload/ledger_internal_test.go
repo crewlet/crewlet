@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -525,4 +527,50 @@ func TestAHoldMadeForAReleasedUploadIsNeverTakenForTheReleasedOne(t *testing.T) 
 				after.Holds)
 		}
 	})
+}
+
+// unreadWindows is the store's leases with every read of a lease unanswered.
+type unreadWindows struct{ Leases }
+
+func (unreadWindows) Get(context.Context, string) (*coord.Lease, error) {
+	return nil, fmt.Errorf("%w: the read was never answered", coord.ErrUnavailable)
+}
+
+// AN UPLOAD WHOSE WINDOW THE STORE DOES NOT ANSWER FOR IS NEVER RELEASED
+// EARLY: its window may still be open, so its record and its hold stay, and
+// it is released once the store says the window closed, or lapses on its own.
+//
+// Mutation: release in releaseAbandoned on an unread window, and the upload's
+// record is deleted.
+func TestAnUploadWhoseWindowGoesUnreadIsNeverReleasedEarly(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name     string
+		leases   Leases
+		released bool
+	}{
+		{"the store says the window closed", memory.New(), true},
+		{"the store does not answer", unreadWindows{memory.New()}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			fleet := memory.NewFleet()
+			now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
+			s := &Service{objects: bareObjects(t), leases: c.leases, res: fleet, now: func() time.Time { return now }}
+			open := abandonedBehind(t, s, fleet, 0, 10)
+			if err := s.changeLedger(t.Context(), func(*ledger, time.Time) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			r, _, err := s.readRecord(t.Context(), open)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after := storedLedger(t, fleet)
+			held := after.holdOf(open) >= 0
+			if released := r == nil && !held; released != c.released {
+				t.Errorf("the abandoned upload released = %v (record kept %v, hold kept %v), want %v",
+					released, r != nil, held, c.released)
+			}
+		})
+	}
 }
