@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifacts/brandformat"
@@ -81,14 +82,15 @@ func (r loneNode) Artifact(ctx context.Context, id artifacts.ID, fresh statelog.
 // A RETRY AFTER AN UNKNOWN OUTCOME IS THE SAME OPERATION: a keyed write lands
 // and loses its answer, and the retry of the same request runs again, collapsed
 // by the state log into the first's result, never a second artifact, version
-// or adoption. Three retries compose another input: a forced publish's file is
-// one the head it moved carries, a tool's, from its intent, too, and a deck's
-// brand moved between. They tell a name taken from what was asked from one
-// taken from the input; the create and the adoption compose the same input
-// again on this build (their stored objects reused), and hold the rest.
+// or adoption. Four retries compose another input: a forced publish's file is
+// one the head it moved carries, a tool's, from its intent, too (also past its
+// upload's window), and a deck's brand moved between. They tell a name taken
+// from what was asked from one taken from the input; the create and the
+// adoption compose the same input again on this build, and hold the rest.
 //
-// Mutation: derive the domain's keyed operation from the composed input, or
-// plan a keyed intent before answering it from its record.
+// Mutation: derive the domain's keyed operation from the composed input, plan
+// a keyed intent before answering it, or refuse a claimed upload's intent
+// past its window.
 func TestARetryAfterAnUnknownOutcomeIsTheSameOperation(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -119,6 +121,11 @@ func TestARetryAfterAnUnknownOutcomeIsTheSameOperation(t *testing.T) {
 		}, func(h *harness, node *artifactupload.Service, k artifactsdomain.Call, id artifacts.ID) error {
 			return publishAsATool(h, node, k, id, map[string]string{"notes.txt": "notes"})
 		}, nil},
+		{"a tool's publish retried past its upload's window", func(h *harness) artifacts.ID {
+			return h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+		}, func(h *harness, node *artifactupload.Service, k artifactsdomain.Call, id artifacts.ID) error {
+			return publishAsATool(h, node, k, id, map[string]string{"notes.txt": "notes"})
+		}, func(h *harness) { h.clock.advance(objstore.PresignTerm(int64(len("notes"))) + time.Second) }},
 		{"a create begun in a brand that moved", func(h *harness) artifacts.ID {
 			h.adopt(h.t)
 			return artifacts.ID{}

@@ -289,13 +289,18 @@ func authorPath(p string) error {
 
 // intentFor is an upload's answer: how each file still to arrive is
 // transferred. A presigned put is signed afresh, never past the upload's
-// window.
+// window. A claimed upload has nothing left to transfer, and its intent is
+// answered past the window too: the window bounds transfers, while the publish
+// that claimed it is answered by its claim for as long as the record lives.
 func (s *Service) intentFor(ctx context.Context, r *record) (artifacts.UploadIntent, error) {
 	now := s.now()
+	out := artifacts.UploadIntent{Upload: r.ID, ExpiresAt: r.Expires, Carried: r.Carried}
+	if r.State != stateOpen {
+		return out, nil
+	}
 	if !r.Expires.After(now) {
 		return artifacts.UploadIntent{}, fmt.Errorf("%w: %s", ErrUploadExpired, r.ID)
 	}
-	out := artifacts.UploadIntent{Upload: r.ID, ExpiresAt: r.Expires, Carried: r.Carried}
 	for _, f := range r.Files {
 		if f.State != filePending {
 			continue

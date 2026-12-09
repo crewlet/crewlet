@@ -276,6 +276,36 @@ func reach(v reflect.Value, path []int) reflect.Value {
 	return v
 }
 
+// EVERY STRING AN ASKED FORM HOLDS IS HELD TO UTF-8: each form's leaves are
+// walked, a string leaf holding a stray byte is refused by checkText naming
+// its path, and every other leaf is a kind with no text in it (a bool, a
+// number, bytes). A form gaining a map or an interface fails here until
+// checkText reads it.
+//
+// Mutation: drop checkText's pointer, slice or struct case.
+func TestCheckTextReadsEveryStringAFormHolds(t *testing.T) {
+	t.Parallel()
+	for _, form := range []any{askedCreateForm{}, askedPublishForm{}, askedAdoptForm{}} {
+		typ := reflect.TypeOf(form)
+		for _, l := range leavesOf(typ, nil, "") {
+			v := reflect.New(typ).Elem()
+			at := reach(v, l.path)
+			switch k := at.Kind(); {
+			case k == reflect.String:
+				at.SetString("\xff")
+				err := checkText(v, "")
+				if err == nil || strings.ReplaceAll(err.Error(), "[0]", "[]") != l.name {
+					t.Errorf("%s with a stray byte in only its %s: checkText answered %v", typ.Name(), l.name, err)
+				}
+			case k == reflect.Bool, k >= reflect.Int && k <= reflect.Float64,
+				(k == reflect.Slice || k == reflect.Array) && at.Type().Elem().Kind() == reflect.Uint8:
+			default:
+				t.Errorf("%s's %s is a %s, which checkText reads no text in", typ.Name(), l.name, k)
+			}
+		}
+	}
+}
+
 // A TEXT THAT IS NOT UTF-8 IS REFUSED, at any depth: the encoding asked
 // writes each stray byte as U+FFFD, so two requests differing only there
 // would be one operation, the second answered with what the first landed.
