@@ -431,7 +431,7 @@ clock.
 
 THE GUARD'S MEMORY MOVES WITH THE ADMISSION: an id is remembered until the
 deadline plus the allowance, never only to the deadline, or a replay arriving
-after a sweep forgot it, but inside the allowance, would be taken again. What a
+after its bucket ended, but inside the allowance, would be taken again. What a
 wider window costs is a longer replay window at a node that restarted inside
 it — its guard lives in memory, so it has forgotten the ids it took — and what
 a replay does there is the channel's own receiver's: a read the run's record
