@@ -369,16 +369,18 @@ const (
 // domain's limit less what its kernel cannot reclaim, capped by the machine's
 // MemAvailable, else MemAvailable alone, else nothing; and crewlet_save_fits
 // DB WAL, which fails, saying both figures, where the export's need exceeds a
-// room read. AN UNREAD ROOM REFUSES NOTHING: the node's one pack slot still
-// serializes such a pack where its box shares the node's memory.
+// room read: in awk, whose numbers hold every byte count a box has, where a
+// shell's may be 32 bits (mksh). AN UNREAD ROOM REFUSES NOTHING: the node's
+// one pack slot still serializes such a pack where its box shares the node's
+// memory.
 var openCodeSaveRoom = `crewlet_size() { if [ -f "$1" ]; then ls -Lln "$1" | awk '{print $5}'; else echo 0; fi; }
 crewlet_save_room() {
 awk -F= '$1=="limit"{l=$2} $1=="held"{h=$2} $1=="avail_kb"{a=$2}
 END{n=""; if (l ~ /^[0-9]+$/ && h ~ /^-?[0-9]+$/) n=l-h; if (a ~ /^[0-9]+$/) {v=a*1024; if (n=="" || v<n) n=v}; if (n!="") {if (n<0) n=0; printf "%.0f\n", n}}'
 }
 crewlet_save_fits() {
-room=$(crewlet_save_room); need=$((` + strconv.Itoa(openCodeSaveNeedFactor) + ` * (${1:-0} + ${2:-0}) + ` + strconv.Itoa(openCodeSaveNeedBase) + `))
-[ -z "$room" ] || [ "$need" -le "$room" ] || { echo "crewlet: the save's export needs about $need bytes of memory, and its box has $room" >&2; return 1; }
+room=$(crewlet_save_room); need=$(awk -v d="${1:-0}" -v w="${2:-0}" 'BEGIN{printf "%.0f\n", ` + strconv.Itoa(openCodeSaveNeedFactor) + ` * (d + w) + ` + strconv.Itoa(openCodeSaveNeedBase) + `}')
+[ -z "$room" ] || awk -v n="$need" -v r="$room" 'BEGIN{exit !(n + 0 <= r + 0)}' || { echo "crewlet: the save's export needs about $need bytes of memory, and its box has $room" >&2; return 1; }
 }`
 
 // openCodeNotHeld matches OpenCode's answer to `session.get` on an id its
@@ -854,7 +856,7 @@ func openCodeRenew(session Session, paths Paths) string {
   if [ ! -f "$db" ]; then w="its database is not at $db, so the memory re-importing it takes cannot be bounded"
   elif ! crewlet_memory 2> /dev/null | crewlet_save_fits "$(crewlet_size "$db")" "$(crewlet_size "$db-wal")" 2> "$re"; then w="its box lacks the room to re-import it: $(cat "$re" 2> /dev/null)"
   elif ! opencode session export --standalone "$sid" < /dev/null > "$rx" 2> "$re"; then w="OpenCode did not export it to renew its instructions: $(tr '\n' ' ' < "$re" 2> /dev/null)"
-  elif ! n=$(($(wc -c < "$rx"))) || [ "$n" -le 0 ] || [ "$n" -gt %[4]d ] || ! grep -qF %[5]s "$rx"; then w="its export to renew its instructions is empty, past %[4]d bytes or names another session"
+  elif ! { n=$(wc -c < "$rx" | tr -d ' ') && [ "$n" != 0 ] && %[7]s && grep -qF %[5]s "$rx"; }; then w="its export to renew its instructions is empty, past %[4]d bytes or names another session"
   elif ! out=$(opencode session delete --standalone "$sid" < /dev/null 2>&1); then w="OpenCode did not delete it to renew its instructions: $(printf '%%s' "$out" | tr '\n' ' ')"
   else
     out=$(opencode session import --standalone --directory "$PWD" "$rx" < /dev/null 2>&1)
@@ -863,7 +865,7 @@ func openCodeRenew(session Session, paths Paths) string {
   [ -n "$kept" ] || rm -f "$rx"; rm -f "$re"
 fi
 `, q(paths.OpenCodeRenewExport()), q(paths.SessionStaging()+"/renew-error"), q(paths.SessionStaging()), heldPlainMax,
-		q(`"id":"`+session.ID+`"`), q("Imported session: "+session.ID))
+		q(`"id":"`+session.ID+`"`), q("Imported session: "+session.ID), sizeWithin("n", heldPlainMax))
 }
 
 // openCodeCapture exports the session the run worked in (sid) once the run has
@@ -907,8 +909,8 @@ func openCodePackAt(paths Paths, staged, dest, server, call string, bounded bool
 	export, capture, failed := q(staged+"/export.json"), q(staged+"/capture"), q(staged+"/error")
 	bound := ""
 	if bounded {
-		bound = fmt.Sprintf(`n=$(($(wc -c < %[1]s))) && { [ "$n" -gt 0 ] || { echo 'OpenCode exported it empty' > %[2]s; false; }; } && { [ "$n" -le %[3]d ] || { echo "its export is $n bytes, past the %[3]d a kept session's scrub reads" > %[2]s; false; }; } && `,
-			export, failed, heldPlainMax)
+		bound = fmt.Sprintf(`n=$(wc -c < %[1]s | tr -d ' ') && { [ "${n:-0}" != 0 ] || { echo 'OpenCode exported it empty' > %[2]s; false; }; } && { %[4]s || { echo "its export is $n bytes, past the %[3]d a kept session's scrub reads" > %[2]s; false; }; } && `,
+			export, failed, heldPlainMax, sizeWithin("n", heldPlainMax))
 	}
 	gz := fmt.Sprintf(`gzip -c < %s > %s`, export, capture)
 	line(`if command -v gzip > /dev/null 2>&1; then`)

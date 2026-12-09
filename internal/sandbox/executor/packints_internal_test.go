@@ -1,0 +1,184 @@
+package executor
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// arithmeticIn is every $(( … )) expression in script, its parentheses
+// matched.
+func arithmeticIn(script string) []string {
+	var found []string
+	for i := strings.Index(script, "$(("); i >= 0; {
+		depth, j := 2, i+3
+		for ; j < len(script) && depth > 0; j++ {
+			switch script[j] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+		}
+		found = append(found, script[i+3:max(i+3, j-2)])
+		next := strings.Index(script[j:], "$((")
+		if next < 0 {
+			break
+		}
+		i = j + next
+	}
+	return found
+}
+
+// EVERY PACK HOLDS ITS SIZES IN A SHELL OF 32-BIT INTEGERS: a box's sh may be
+// mksh, whose integers wrap at 2³¹, so a size of 2 GiB or more compared as it
+// reads would wrap into one a bound holds. Every harness's pack (a run's, one
+// on demand, one beside a working harness and a save) multiplies nothing in
+// its shell, does no arithmetic on a size straight off wc, compares none
+// straight off it (each goes through [sizePast], [sizeWithin] or [sizeBelow]),
+// and is handed no number of 2³¹ or more.
+//
+// Mutation: compare a size off wc in a test again, or multiply the save's
+// need in the shell, and a harness's pack goes red.
+func TestEveryPackHoldsItsSizesInAShellOf32BitIntegers(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: "/home/user"}
+	const id = "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b"
+	staged, dest := p.SessionPackStaging("t"), p.SessionPackHeld("t")
+	offWc := regexp.MustCompile(`\[ "\$\([^"]*\bwc\b[^"]*\)" -(gt|ge|lt|le|eq|ne) `)
+	for name, c := range map[string]interface {
+		carrier
+		saver
+	}{"Claude Code": ClaudeCode{}, "Codex": Codex{}, "Copilot": Copilot{},
+		"Gemini CLI": GeminiCLI{}, "Grok": Grok{}, "Hermes": Hermes{}, "Kimi": Kimi{}, "Muse": Muse{},
+		"OpenCode": OpenCode{}, "Pi": Pi{}, "Qwen Code": QwenCode{}} {
+		save, err := c.PackSave(p, sessionRecord{id: id, release: openCodeCountReleases[0]}, staged, dest)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		scripts := map[string]string{"pack": c.Pack(p, id, staged, dest, false),
+			"pack beside a working harness": c.Pack(p, id, staged, dest, true), "save": save}
+		if name == "OpenCode" {
+			scripts["the run's own"] = openCodeCapture(p, openCodeTimes{})
+		}
+		for which, script := range scripts {
+			for _, expr := range arithmeticIn(script) {
+				if strings.Contains(expr, "*") || strings.Contains(expr, "$(") && strings.Contains(expr, "wc") {
+					t.Errorf("%s's %s: $((%s)) multiplies, or reads a size straight off wc", name, which, expr)
+				}
+			}
+			for _, cmp := range offWc.FindAllString(script, -1) {
+				t.Errorf("%s's %s compares a size straight off wc: %s", name, which, cmp)
+			}
+			for _, n := range regexp.MustCompile(`[0-9]{10,}`).FindAllString(script, -1) {
+				if v, err := strconv.ParseInt(n, 10, 64); err != nil || v >= 1<<31 {
+					t.Errorf("%s's %s is handed %s, past what 2³¹ holds", name, which, n)
+				}
+			}
+		}
+	}
+}
+
+// A SIZE OF ANY DIGITS IS HELD TO ITS BOUND: [sizePast], [sizeWithin] and
+// [sizeBelow] read a count of more digits than the bound's as past it without
+// comparing it, so a size past 2³¹ that mksh would wrap into the bound (2³² +
+// 5), and one past a 64-bit shell's integers (10²⁰, which dash refuses to
+// compare), are past; and a count that is empty or no number is neither.
+//
+// Mutation: compare the count without its digits first, and 10²⁰ reads as
+// within the bound.
+func TestASizeOfAnyDigitsIsHeldToItsBound(t *testing.T) {
+	t.Parallel()
+	bound := trimAt.plain
+	b := strconv.FormatInt(bound, 10)
+	for _, tc := range []struct {
+		n            string
+		past, within bool
+	}{
+		{"0", false, true}, {b, false, true}, {strconv.FormatInt(bound+1, 10), true, false},
+		{"2147483649", true, false}, {"4294967301", true, false}, {"500000000000000000", true, false},
+		{"100000000000000000000", true, false}, {"", false, false}, {"12a", false, false},
+	} {
+		script := `n=` + tc.n + `; if ` + sizePast("n", bound) + ` 2> /dev/null; then echo past; fi; if ` +
+			sizeWithin("n", bound) + ` 2> /dev/null; then echo within; fi`
+		out, errText, code := codexShell(t, t.TempDir(), script)
+		var want []string
+		if tc.past {
+			want = append(want, "past")
+		}
+		if tc.within {
+			want = append(want, "within")
+		}
+		if got := strings.Fields(out); code != 0 || strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("%q held to %d: the box says %q (%d, %s), want %q", tc.n, bound, got, code, errText, want)
+		}
+	}
+	for _, tc := range []struct {
+		a, b  string
+		below bool
+	}{
+		{"5", "7", true}, {"7", "5", false}, {"7", "7", false}, {b, "4294967301", true},
+		{"4294967301", b, false}, {"100000000000000000000", "5", false}, {"5", "100000000000000000000", true},
+		{"4294967301", "4294967302", false}, {"", "5", false}, {"5", "", false},
+	} {
+		script := `a=` + tc.a + ` c=` + tc.b + `; if ` + sizeBelow("a", "c") + ` 2> /dev/null; then echo below; fi`
+		out, errText, code := codexShell(t, t.TempDir(), script)
+		if got := strings.TrimSpace(out) == "below"; code != 0 || got != tc.below {
+			t.Errorf("%q below %q: the box says %q (%d, %s), want %v", tc.a, tc.b, out, code, errText, tc.below)
+		}
+	}
+}
+
+// A PACK BESIDE A WORKING HARNESS SUMS NO SIZE PAST ITS BOUND: each file's
+// size is added only where it has no more digits than the scrub's bound and
+// the sum is still within it ([claudeHeldTar]), so a size a 64-bit shell's sum
+// would wrap under the bound (2⁶³ − 1 after a byte) is refused as past it, as
+// one that brings the sum to the bound is not.
+//
+// Mutation: add each size unguarded, and the wrapped sum is packed.
+func TestAPackBesideAWorkingHarnessSumsNoSizePastItsBound(t *testing.T) {
+	t.Parallel()
+	wc, err := exec.LookPath("wc")
+	if err != nil {
+		t.Fatalf("the case runs the box's wc: %v", err)
+	}
+	for _, tc := range []struct {
+		size string
+		past bool
+	}{
+		{"9223372036854775807", true},
+		{strconv.FormatInt(heldPlainMax-1, 10), false},
+	} {
+		dir := t.TempDir()
+		cfg, staged, bin := filepath.Join(dir, "cfg"), filepath.Join(dir, "staged"), filepath.Join(dir, "bin")
+		for _, d := range []string{cfg, staged, bin} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, f := range []string{"a.jsonl", "b.jsonl"} {
+			if err := os.WriteFile(filepath.Join(cfg, f), []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The box's wc, as find runs it on the files: a byte for the first it
+		// lists, then tc.size.
+		fake := "#!/bin/sh\nif [ \"$1\" = -c ] && [ $# -gt 1 ]; then shift; n=1; for f; do echo \"$n $f\"; " +
+			"n=" + tc.size + "; done; exit 0; fi\nexec " + wc + " \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(bin, "wc"), []byte(fake), 0o755); err != nil { //nolint:gosec // the box's stand-in
+			t.Fatal(err)
+		}
+		script := `PATH=` + bin + `:$PATH; export PATH; set -- a.jsonl b.jsonl; ` + claudeHeldTar(cfg, staged)
+		_, errText, _ := codexShell(t, dir, script)
+		said, _ := os.ReadFile(filepath.Join(staged, "error"))
+		refused := strings.Contains(string(said), "a kept session's scrub reads, so it would be refused once packed")
+		if refused != tc.past {
+			t.Errorf("a byte, then %s bytes: refused as past the bound %v, want %v (%q, %s)", tc.size, refused,
+				tc.past, said, errText)
+		}
+	}
+}

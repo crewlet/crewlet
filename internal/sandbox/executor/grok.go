@@ -514,7 +514,7 @@ func grokTrimmed(helper, in, staged string) string {
 	cut := shellword.Quote(staged + "/cut.sqlite")
 	return `{ trz=` + sz + ` && cp ` + in + `/"$s"/session.sqlite ` + cut + ` && ` + helper + ` cut ` + cut +
 		` 2> /dev/null && mv -f ` + cut + ` ` + in + `/"$s"/session.sqlite && trk=` + sz +
-		` && [ "$trk" -lt "$trz" ] && trw="$trz $trk"; rm -f ` + cut + `; }`
+		` && ` + sizeBelow("trk", "trz") + ` && trw="$trz $trk"; rm -f ` + cut + `; }`
 }
 
 // grokTrimStaged is the shell a pack runs once its members are staged under
@@ -524,8 +524,8 @@ func grokTrimmed(helper, in, staged string) string {
 // twy to say a cut here keeps no whole archive ([sandbox.WholePlain]), and is
 // always true. ONLY PAST A POINT, so every other pack is the one it was.
 func grokTrimStaged(at trimPoints, helper, in, staged string) string {
-	return fmt.Sprintf(`{ trw= twk= twy=%s; if [ "$%s" = %s ] && [ "$(find %s -type f -exec cat {} + 2> /dev/null | wc -c | tr -d ' ')" -gt %d ] 2> /dev/null; then %s; fi; }`,
-		sandbox.WholePlain, trimRelVar, shellword.Quote(Grok{}.trimRelease()), in, at.plain,
+	return fmt.Sprintf(`{ trw= twk= twy=%s; if [ "$%s" = %s ] && tsz=$(find %s -type f -exec cat {} + 2> /dev/null | wc -c | tr -d ' ') && %s 2> /dev/null; then %s; fi; }`,
+		sandbox.WholePlain, trimRelVar, shellword.Quote(Grok{}.trimRelease()), in, sizePast("tsz", at.plain),
 		grokTrimmed(helper, in, staged))
 }
 
@@ -536,8 +536,8 @@ func grokTrimStaged(at trimPoints, helper, in, staged string) string {
 // reads it whole ([wholeCheck], its count over every member staged under in).
 // True unless that tar fails.
 func grokTrimPacked(at trimPoints, helper, in, staged, capture, tar string) string {
-	return fmt.Sprintf(`{ [ -n "$trw" ] || [ "$%s" != %s ] || [ "$(wc -c < %s | tr -d ' ')" -le %d ] 2> /dev/null || { %s; %s; [ -z "$trw" ] || { %s; %s; }; }; }`,
-		trimRelVar, shellword.Quote(Grok{}.trimRelease()), capture, at.packed, wholeCheck(at, capture, mediaLowFound(in, "$gm")),
+	return fmt.Sprintf(`{ [ -n "$trw" ] || [ "$%s" != %s ] || { tsz=$(wc -c < %s | tr -d ' ') && %s; } 2> /dev/null || { %s; %s; [ -z "$trw" ] || { %s; %s; }; }; }`,
+		trimRelVar, shellword.Quote(Grok{}.trimRelease()), capture, sizeWithin("tsz", at.packed), wholeCheck(at, capture, mediaLowFound(in, "$gm")),
 		grokTrimmed(helper, in, staged), wholeAside(staged), wholeRepack(staged, tar))
 }
 

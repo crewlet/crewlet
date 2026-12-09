@@ -49,6 +49,34 @@ const (
 	trimPackedPoint = executorkeep.SessionMaxBytes
 )
 
+// sizePast is the shell test that the byte count in the shell variable v,
+// digits only, is past bound; sizeWithin that it is within it. A count of more
+// digits than bound's is past it unread, so a shell of 32-bit integers (mksh)
+// compares only counts of bound's digits, under 2³¹ where bound is under 10⁹
+// ([trimAt]'s are), and never reads a size past 2 GiB wrapped into one under
+// bound. A count that is empty or no number is neither.
+func sizePast(v string, bound int64) string {
+	return fmt.Sprintf(`{ case $%[1]s in ''|*[!0-9]*) false;; *) [ ${#%[1]s} -gt %[2]d ] || [ "$%[1]s" -gt %[3]d ];; esac; }`,
+		v, len(strconv.FormatInt(bound, 10)), bound)
+}
+
+// sizeWithin is the shell test that the byte count in v is within bound
+// ([sizePast]).
+func sizeWithin(v string, bound int64) string {
+	return fmt.Sprintf(`{ case $%[1]s in ''|*[!0-9]*) false;; *) [ ${#%[1]s} -le %[2]d ] && [ "$%[1]s" -le %[3]d ];; esac; }`,
+		v, len(strconv.FormatInt(bound, 10)), bound)
+}
+
+// sizeBelow is the shell test that the byte count in the shell variable a is
+// below that in b, both digits only ([sizePast]): a has fewer digits, or as
+// many and under 10⁹. A count of ten digits or more is past every bound a take
+// reads, so whether it is below another of its length decides nothing.
+func sizeBelow(a, b string) string {
+	return fmt.Sprintf(`{ case $%[1]s in ''|*[!0-9]*) false;; *) case $%[2]s in ''|*[!0-9]*) false;; *) `+
+		`[ ${#%[1]s} -lt ${#%[2]s} ] || { [ ${#%[1]s} -eq ${#%[2]s} ] && [ ${#%[1]s} -le 9 ] && `+
+		`[ "$%[1]s" -lt "$%[2]s" ]; };; esac;; esac; }`, a, b)
+}
+
 // trimPoints are the two points a pack trims past, and the two bounds the
 // archive it cut is kept within beside the trimmed one ([wholeCheck]): the
 // kept bound, and the text a take keeps inline once scrubbed ([trimAt] in
@@ -129,8 +157,9 @@ func trimCut(t recordTrimmer, member string) string {
 // ([trimCut]), past what any take reads whole ([sandbox.WholePlain]). It sets
 // trw, "" where nothing was cut, and is always true.
 func trimStaged(t recordTrimmer, at trimPoints, member string) string {
-	return fmt.Sprintf(`{ trw= twk= twy=%s; if [ "$%s" = %s ] && [ "$(wc -c < %s | tr -d ' ')" -gt %d ] 2> /dev/null; then %s; fi; }`,
-		sandbox.WholePlain, trimRelVar, shellword.Quote(t.trimRelease()), member, at.plain, trimCut(t, member))
+	return fmt.Sprintf(`{ trw= twk= twy=%s; if [ "$%s" = %s ] && tsz=$(wc -c < %s | tr -d ' ') && %s 2> /dev/null; then %s; fi; }`,
+		sandbox.WholePlain, trimRelVar, shellword.Quote(t.trimRelease()), member, sizePast("tsz", at.plain),
+		trimCut(t, member))
 }
 
 // trimPacked is the shell a pack runs once it has made its archive at
@@ -140,8 +169,8 @@ func trimStaged(t recordTrimmer, at trimPoints, member string) string {
 // whole ([wholeCheck], [wholeAside]). True unless that repack fails.
 func trimPacked(t recordTrimmer, at trimPoints, member, staged, repack string) string {
 	archive := shellword.Quote(staged + "/capture")
-	return fmt.Sprintf(`{ [ -n "$trw" ] || [ "$%s" != %s ] || [ "$(wc -c < %s | tr -d ' ')" -le %d ] 2> /dev/null || { %s; %s; [ -z "$trw" ] || { %s; %s; }; }; }`,
-		trimRelVar, shellword.Quote(t.trimRelease()), archive, at.packed, wholeCheck(at, archive, mediaLowIn("", member)),
+	return fmt.Sprintf(`{ [ -n "$trw" ] || [ "$%s" != %s ] || { tsz=$(wc -c < %s | tr -d ' ') && %s; } 2> /dev/null || { %s; %s; [ -z "$trw" ] || { %s; %s; }; }; }`,
+		trimRelVar, shellword.Quote(t.trimRelease()), archive, sizeWithin("tsz", at.packed), wholeCheck(at, archive, mediaLowIn("", member)),
 		trimCut(t, member), wholeAside(staged), wholeRepack(staged, repack))
 }
 
@@ -169,8 +198,9 @@ func trimTar(t recordTrimmer, at trimPoints, root, rel, staged, tar string) stri
 		`{ [ -z "$(tail -c 1 %[3]s)" ] || { head -n "$trn" %[3]s > %[3]s.w && mv -f %[3]s.w %[3]s; }; }`, in, capture, member)
 	repack := fmt.Sprintf(`tar -czf %s -C %s "$@" < /dev/null > /dev/null 2>> %s`, capture, in, errs)
 	ours := fmt.Sprintf(`[ "$%s" = %s ]`, trimRelVar, q(t.trimRelease()))
-	return fmt.Sprintf(`{ trw= twk= twy=%[10]s; if %[1]s && [ "$(wc -c < %[2]s | tr -d ' ')" -gt %[3]d ] 2> /dev/null && { %[4]s; } 2> /dev/null; then %[5]s; %[6]s; else %[7]s; fi; } && { [ -n "$trw" ] || ! %[1]s || [ "$(wc -c < %[8]s | tr -d ' ')" -le %[9]d ] 2> /dev/null || { { %[14]s; } 2> /dev/null && { %[11]s; %[5]s; }; [ -z "$trw" ] || { %[12]s; %[13]s || { trw=; %[7]s; }; }; }; }`,
-		ours, record, at.plain, stage, trimCut(t, member), retar, tar, capture, at.packed, sandbox.WholePlain,
+	return fmt.Sprintf(`{ trw= twk= twy=%[10]s; if %[1]s && tsz=$(wc -c < %[2]s | tr -d ' ') && %[3]s 2> /dev/null && { %[4]s; } 2> /dev/null; then %[5]s; %[6]s; else %[7]s; fi; } && { [ -n "$trw" ] || ! %[1]s || { tsz=$(wc -c < %[8]s | tr -d ' ') && %[9]s; } 2> /dev/null || { { %[14]s; } 2> /dev/null && { %[11]s; %[5]s; }; [ -z "$trw" ] || { %[12]s; %[13]s || { trw=; %[7]s; }; }; }; }`,
+		ours, record, sizePast("tsz", at.plain), stage, trimCut(t, member), retar, tar, capture,
+		sizeWithin("tsz", at.packed), sandbox.WholePlain,
 		wholeCheck(at, capture, mediaLowFound(in, `"$@"`)), wholeAside(staged), wholeRepack(staged, repack), unpack)
 }
 

@@ -189,15 +189,18 @@ BEGIN {
 // archive is within at.kept and its text provably within at.room once the
 // take scrubs it, counted by count (a shell command printing [mediaLowAwk]'s
 // count), and else twy says why ([sandbox.WholeOutcome]). Always true. Its
-// arithmetic multiplies nothing and takes a plaintext of more digits than
-// [wholeTextPast] as it, so a shell of 32-bit integers (mksh) holds it.
+// arithmetic multiplies nothing, it compares a size or a count only of no more
+// digits than what it is held to ([sizeWithin]), and it takes a plaintext of
+// more digits than [wholeTextPast] as it, so a shell of 32-bit integers (mksh)
+// holds it.
 func wholeCheck(at trimPoints, archive, count string) string {
 	past := strconv.FormatInt(wholeTextPast(at), 10)
-	return fmt.Sprintf(`{ twk= twy=%[6]s; { [ "$(wc -c < %[1]s | tr -d ' ')" -le %[2]d ] && twy=%[7]s && gzip -t < %[1]s && `+
+	return fmt.Sprintf(`{ twk= twy=%[6]s; { tsz=$(wc -c < %[1]s | tr -d ' ') && %[2]s && twy=%[7]s && gzip -t < %[1]s && `+
 		`twp=$(gzip -dc < %[1]s | wc -c | tr -d ' ') && { [ ${#twp} -le %[9]d ] || twp=%[4]s; } && twm=$( %[3]s ) && `+
-		`[ "$twm" -ge 0 ] && [ "$twp" -ge "$twm" ] && twy=%[8]s && [ $((twp - twm)) -le %[5]d ] && twk=1 twy=; } 2> /dev/null; :; }`,
-		archive, at.kept, count, past, wholeTextFits(at), sandbox.WholeSize, sandbox.WholeCounter, sandbox.WholeText,
-		len(past))
+		`[ ${#twm} -le ${#twp} ] && [ "$twm" -ge 0 ] && [ "$twp" -ge "$twm" ] && twy=%[8]s && [ $((twp - twm)) -le %[5]d ] && `+
+		`twk=1 twy=; } 2> /dev/null; :; }`,
+		archive, sizeWithin("tsz", at.kept), count, past, wholeTextFits(at), sandbox.WholeSize, sandbox.WholeCounter,
+		sandbox.WholeText, len(past))
 }
 
 // wholeTextFits is the most text a whole archive at at may hold: its growth

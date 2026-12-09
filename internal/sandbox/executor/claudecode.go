@@ -706,10 +706,12 @@ func claudeHeldTar(cfg, staged string) string {
 		`v=$(find "$@" -type f -exec wc -c {} + 2> /dev/null) && v=$(lines "$v" | sed -e 's/^ *//' ` +
 			`-e '/^[0-9]* total$/d') && [ -n "$v" ] || why 'the files of the session could not be listed'`,
 		`keep "$st/sizes" "$v" 'the files of the session could not be listed'`,
+		// Each size is added only where it has no more digits than the bound
+		// and the sum is still within it, so no sum reaches 2³¹ ([sizePast]).
 		`p=0; while read -r n f; do case $n in ''|*[!0-9]*) why "a file's size could not be read: $f";; esac; ` +
-			`p=$((p + n)); done < "$st/sizes"`,
-		`[ "$p" -le ` + plain + ` ] || why "the files of the session are $p bytes, past the ` + plain +
-			` a kept session's scrub reads, so it would be refused once packed"`,
+			`{ [ ${#n} -le ` + strconv.Itoa(len(plain)) + ` ] && p=$((p + n)) && [ "$p" -le ` + plain + ` ]; } || ` +
+			`why "the files of the session are past the ` + plain + ` bytes a kept session's scrub reads, so it ` +
+			`would be refused once packed"; done < "$st/sizes"`,
 		// THE TAR, its words read by nothing but the failure it reports, and
 		// its archive listed. Every grep below reads a file of patterns that
 		// is never empty: busybox's grep reads an empty one as matching every
@@ -735,7 +737,7 @@ func claudeHeldTar(cfg, staged string) string {
 			`-e '/^[0-9]* total$/d') && [ -n "$v" ] || why 'the files of the session could not be listed again'`,
 		`keep "$st/sizes.after" "$v" 'the files of the session could not be listed again'`,
 		`if differs "the files' sizes before and after tar" "$st/resized" -vxF -f "$st/sizes.after" "$st/sizes"; ` +
-			`then while read -r n f; do c=$(wc -c < "$f") && [ "$((c))" -ge "$n" ] || why "a file shrank while ` +
+			`then while read -r n f; do c=$(wc -c < "$f" | tr -d ' ') && { [ "$c" = "$n" ] || ` + sizeBelow("n", "c") + `; } || why "a file shrank while ` +
 			`the session was packed: $f"; done < "$st/resized" || why 'the pack could not read back the sizes it ` +
 			`compared'; fi`,
 		// MISSING.
