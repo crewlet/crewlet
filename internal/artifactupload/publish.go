@@ -166,6 +166,9 @@ func (s *Service) Create(ctx context.Context, c artifactsdomain.Call, req Create
 }
 
 func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req CreateRequest) (artifactsdomain.Published, Report, error) {
+	// WHAT IT ASKED, kept before the starter fills its files from the
+	// adopted brand, which a retry may read moved.
+	askedReq := req
 	if !req.Kind.Valid() {
 		return artifactsdomain.Published{}, Report{}, fmt.Errorf("%w: kind %q is not one of %s",
 			ErrInvalid, req.Kind, words.Or(artifacts.Kinds))
@@ -217,10 +220,14 @@ func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req Create
 		return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
 	}
 	in.Label = req.Label
+	digest, err := askedOfCreate(askedReq)
+	if err != nil {
+		return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
+	}
 	published, err := s.writes.Create(ctx, c, artifactsdomain.CreateInput{
 		Kind: req.Kind, Title: req.Title, Description: req.Description, Icon: req.Icon,
 		Owner: req.Owner, OwnerKind: req.OwnerKind, SourceKey: req.SourceKey,
-		First: in, Shares: req.Shares, Folder: req.Folder,
+		First: in, Shares: req.Shares, Folder: req.Folder, Asked: digest,
 	})
 	if err != nil {
 		return published, Report{}, r.fail(ctx, err)
@@ -259,8 +266,12 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	if err := s.turns.publish(c.TurnID, req.Artifact.String(), c.OpKey); err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
+	digest, err := askedOfPublish(req)
+	if err != nil {
+		return artifactsdomain.Published{}, Report{}, err
+	}
 	if req.RestoreFrom != 0 {
-		return s.restore(ctx, c, req)
+		return s.restore(ctx, c, req, digest)
 	}
 	if !req.Mode.Valid() {
 		return artifactsdomain.Published{}, Report{}, fmt.Errorf("%w: mode %q is not whole or patch",
@@ -306,7 +317,7 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	if err != nil {
 		return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
 	}
-	in.Artifact, in.Base, in.Force, in.Label = req.Artifact, req.Base, req.Force, req.Label
+	in.Artifact, in.Base, in.Force, in.Label, in.Asked = req.Artifact, req.Base, req.Force, req.Label, digest
 	decided := s.now()
 	published, err := s.writes.Publish(ctx, c, in)
 	if bytesFree(req) {
@@ -340,7 +351,8 @@ func (s *Service) headFor(ctx context.Context, id artifacts.ID, base int, force 
 
 // restore is a rollback: version RestoreFrom's files as a new version, every
 // entry carried, so no byte moves and nothing is linted again.
-func (s *Service) restore(ctx context.Context, c artifactsdomain.Call, req PublishRequest) (artifactsdomain.Published, Report, error) {
+func (s *Service) restore(ctx context.Context, c artifactsdomain.Call, req PublishRequest,
+	digest string) (artifactsdomain.Published, Report, error) {
 	if req.Upload != "" || len(req.Files) > 0 || len(req.Edits) > 0 || req.Entry != "" {
 		return artifactsdomain.Published{}, Report{}, fmt.Errorf("%w: a rollback names the version "+
 			"it restores and nothing else", ErrInvalid)
@@ -366,7 +378,7 @@ func (s *Service) restore(ctx context.Context, c artifactsdomain.Call, req Publi
 	}
 	return s.writeOnly(ctx, c, artifactsdomain.PublishInput{
 		Artifact: req.Artifact, Base: req.Base, Force: req.Force, RestoredFrom: req.RestoreFrom,
-		Label: req.Label, Contract: contract, Capabilities: req.Capabilities,
+		Label: req.Label, Contract: contract, Capabilities: req.Capabilities, Asked: digest,
 	})
 }
 

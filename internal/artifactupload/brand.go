@@ -214,7 +214,11 @@ func (s *Service) AdoptBrand(ctx context.Context, c artifactsdomain.Call, kit ar
 	if err = r.stageProduced(ctx); err != nil {
 		return artifactsdomain.Written{}, r.fail(ctx, err)
 	}
-	in := artifactsdomain.BrandAdoptInput{Kit: kit, Version: version, BrandJSON: canonical}
+	digest, err := askedOfAdoption(kit, version)
+	if err != nil {
+		return artifactsdomain.Written{}, r.fail(ctx, err)
+	}
+	in := artifactsdomain.BrandAdoptInput{Kit: kit, Version: version, BrandJSON: canonical, Asked: digest}
 	named := artifacts.Manifest{}
 	for i, p := range paths {
 		f := r.files[p]
