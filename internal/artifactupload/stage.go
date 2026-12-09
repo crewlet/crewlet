@@ -122,7 +122,7 @@ func (r *run) stageProduced(ctx context.Context) error {
 	}
 	if err := r.recordFresh(ctx, fresh, until); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 		giveBack()
-		r.s.release(ctx, r.stage.ID, 0)
+		r.s.shrink(ctx, r.stage.ID, total)
 		return err
 	}
 	for _, g := range fresh {
@@ -214,6 +214,9 @@ func (r *run) recordFresh(ctx context.Context, fresh []file, until time.Time) er
 			if until.After(rec.Expires) {
 				rec.Expires = until
 			}
+			// TAKEN UP, NOT CLAIMED FRESH: the attempt that made it may
+			// still land on it, so a refusal of this run never gives it back.
+			r.first = false
 		}
 		rec.Files = append(rec.Files, fresh...)
 		return nil

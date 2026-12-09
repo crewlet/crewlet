@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
+	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -223,25 +224,38 @@ func TestARunPastItsLeaseNeverTakesARecordUp(t *testing.T) {
 	}
 }
 
-// heldCreation is reservations with the first record a run creates held, once
-// written, until released: a run that made its stage and has yet to store a
-// byte under it.
+// heldCreation is reservations with the first record a run creates held until
+// released: once written, a run that made its stage and has yet to store a
+// byte under it; or, before, one that grew its hold and has yet to write.
 type heldCreation struct {
 	artifactupload.Reservations
+	before            bool
 	once              sync.Once
 	created, released chan struct{}
 }
 
+func newHeldCreation(res artifactupload.Reservations, before bool) *heldCreation {
+	return &heldCreation{Reservations: res, before: before, created: make(chan struct{}),
+		released: make(chan struct{})}
+}
+
 func (r *heldCreation) SwapUploadRecord(ctx context.Context, upload string, value []byte, revision uint64) (
 	uint64, error) {
+	if r.before && revision == 0 {
+		r.hold()
+	}
 	wrote, err := r.Reservations.SwapUploadRecord(ctx, upload, value, revision)
-	if revision == 0 && wrote != 0 {
-		r.once.Do(func() {
-			close(r.created)
-			<-r.released
-		})
+	if !r.before && revision == 0 && wrote != 0 {
+		r.hold()
 	}
 	return wrote, err
+}
+
+func (r *heldCreation) hold() {
+	r.once.Do(func() {
+		close(r.created)
+		<-r.released
+	})
 }
 
 // pausedAt starts publish and answers once it reads the version it carries
@@ -286,8 +300,7 @@ func TestAStageNobodyMadeIsClaimedByTenureToo(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			held := &heldCreation{Reservations: h.deps.Reservations, created: make(chan struct{}),
-				released: make(chan struct{})}
+			held := newHeldCreation(h.deps.Reservations, false)
 			deps := h.deps
 			deps.Reservations = held
 			deps.Leases, deps.FinalizeTTL = newRenewals(h, h.clock.Now().Add(caseTTL), unanswered), caseTTL
@@ -341,5 +354,130 @@ func TestAStageNobodyMadeIsClaimedByTenureToo(t *testing.T) {
 				t.Errorf("the landed version's notes read %q", got)
 			}
 		})
+	}
+}
+
+// A REFUSED CREATION GIVES BACK ONLY ITS OWN GROWTH: two attempts of one
+// publish share their stage's hold, and the earlier one, past its lease, is
+// refused its creation while the later one has grown the hold and has yet to
+// write the stage. The hold still covers the later one's bytes, which it puts
+// next, and it lands.
+//
+// Mutation: give the refused creation back by setting the hold to the
+// record's view, and with no record yet the later attempt's growth is dropped.
+func TestARefusedCreationGivesBackOnlyItsOwnGrowth(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{})
+	ctx := t.Context()
+	id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+	c := h.person("ada", h.opKey("publish"))
+	notes := "first notes"
+	req := artifactupload.PublishRequest{Artifact: id, Base: 1, Mode: manifest.ModePatch,
+		Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte(notes)}}}
+	deps := h.deps
+	deps.Leases, deps.FinalizeTTL = newRenewals(h, h.clock.Now().Add(caseTTL), unanswered), caseTTL
+	stale, err := artifactupload.New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := newHeldCreation(h.deps.Reservations, true)
+	deps = h.deps
+	deps.Reservations = held
+	live, err := artifactupload.New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumeStale, staleDone := pausedAt(t, h, func() error {
+		_, _, err := stale.Publish(context.WithoutCancel(ctx), c, req)
+		return err
+	})
+	h.clock.advance(caseTTL)
+	liveDone := make(chan error, 1)
+	go func() {
+		_, _, err := live.Publish(context.WithoutCancel(ctx), c, req)
+		liveDone <- err
+	}()
+	select {
+	case <-held.created:
+	case err := <-liveDone:
+		t.Fatalf("premise: the live attempt answered %v before it wrote its stage", err)
+	}
+	resumeStale()
+	if err := <-staleDone; !errors.Is(err, artifactupload.ErrFinalizeLapsed) {
+		t.Errorf("the attempt past its lease answered %v, want its claim lapsed", err)
+	}
+	if got, err := artifactupload.HeldBytes(ctx, h.svc); err != nil || got < int64(len(notes)) {
+		t.Errorf("the hold covers %d bytes (%v), want at least the live attempt's %d", got, err, len(notes))
+	}
+	close(held.released)
+	if err := <-liveDone; err != nil {
+		t.Fatalf("the live attempt answered %v, want it landed", err)
+	}
+	if got := h.file(h.version(id, 2), "notes.txt"); got != notes {
+		t.Errorf("the landed version's notes read %q", got)
+	}
+}
+
+// A STAGE TAKEN UP FROM A LOST CREATION IS NEVER GIVEN BACK: the earlier
+// attempt, on a suspended host, made the stage first and may still land on
+// it; the later one took it up, and is refused because the head moved. Its
+// refusal undoes what it staged and keeps the stage claimed, as a refusal of
+// any attempt that took a claim up does.
+//
+// Mutation: leave the taking attempt marked as the operation's first, and its
+// refusal gives the stage back (closed).
+func TestAStageTakenUpFromALostCreationIsNeverGivenBack(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{})
+	ctx := t.Context()
+	id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+	c := h.person("ada", h.opKey("publish"))
+	req := artifactupload.PublishRequest{Artifact: id, Base: 1, Mode: manifest.ModePatch,
+		Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("first notes")}}}
+	stage, err := artifactupload.PublishStage(c, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := newHeldCreation(h.deps.Reservations, false)
+	deps := h.deps
+	deps.Reservations = held
+	deps.Leases, deps.FinalizeTTL = newRenewals(h, h.clock.Now().Add(caseTTL), unanswered), caseTTL
+	frozen := h.clock.Now()
+	deps.Monotonic = func() time.Time { return frozen }
+	node, err := artifactupload.New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish := func(s *artifactupload.Service) func() error {
+		return func() error {
+			_, _, err := s.Publish(context.WithoutCancel(ctx), c, req)
+			return err
+		}
+	}
+	resumeEarlier, earlier := pausedAt(t, h, publish(node))
+	h.clock.advance(caseTTL)
+	resumeLater, later := pausedAt(t, h, publish(h.svc))
+	if _, _, err := h.svc.Publish(ctx, h.person("ada", h.opKey("mover")), artifactupload.PublishRequest{
+		Artifact: id, Base: 1, Mode: manifest.ModePatch,
+		Files: []artifactupload.FileSpec{{Path: "other.txt", Inline: []byte("the head moves")}}}); err != nil {
+		t.Fatalf("premise: move the head: %v", err)
+	}
+	resumeEarlier()
+	select {
+	case <-held.created:
+	case err := <-earlier:
+		t.Fatalf("premise: the earlier attempt answered %v before it made the stage", err)
+	}
+	resumeLater()
+	var moved *artifactsdomain.VersionMoved
+	if err := <-later; !errors.As(err, &moved) {
+		t.Errorf("the attempt that took the stage up answered %v, want the moved head", err)
+	}
+	if state, _, err := artifactupload.UploadState(ctx, h.svc, stage); err != nil || state != "finalizing" {
+		t.Errorf("the stage taken up is %q after the refusal (%v), want it still claimed", state, err)
+	}
+	close(held.released)
+	if err := <-earlier; !errors.Is(err, artifactupload.ErrFinalizeLapsed) {
+		t.Errorf("the earlier attempt answered %v, want its claim lapsed", err)
 	}
 }

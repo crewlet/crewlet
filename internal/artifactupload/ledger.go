@@ -24,8 +24,10 @@ import (
 // record names: every file it minted a key for and has not seen named or
 // deleted. It lasts until the collector could have deleted them ([holdTail]
 // past the last instant one can be stored), so unnamed bytes never exceed the
-// holds. It is released early, never late: after the record naming the bytes
-// or the engine deleting them; one not released lapses on its own.
+// holds. It is released early, never late: after the record naming the bytes or
+// the engine deleting them; one not released lapses on its own. A run whose
+// files never reached the record gives back its own growth alone
+// ([Service.shrink]).
 
 // ledgerVersion is the ledger's format.
 const ledgerVersion = 1
@@ -486,6 +488,31 @@ func (s *Service) release(ctx context.Context, id string, named int64) {
 		err = s.changeLedger(ctx, func(l *ledger, _ time.Time) error {
 			if i := l.holdOf(id); i >= 0 && l.Holds[i].Bytes > remaining {
 				l.Holds[i].Bytes = remaining
+			}
+			return nil
+		})
+	}
+	if err != nil {
+		log.WarnContext(ctx, "artifact_upload_release_failed", "upload", id, "error", err.Error())
+	}
+}
+
+// shrink gives back bytes a run grew id's hold by and never recorded: the hold
+// lowered by them, never below what the record holds now. NOT [Service.release],
+// which sets the hold to the record's view and so drops what another attempt
+// sharing the reservation grew it by and has yet to write there. Logged and
+// left to lapse where it cannot be written, as a release is.
+func (s *Service) shrink(ctx context.Context, id string, bytes int64) {
+	ctx = context.WithoutCancel(ctx)
+	var floor int64
+	r, _, err := s.readRecord(ctx, id)
+	if err == nil && r != nil {
+		floor = r.heldBytes()
+	}
+	if err == nil {
+		err = s.changeLedger(ctx, func(l *ledger, _ time.Time) error {
+			if i := l.holdOf(id); i >= 0 {
+				l.Holds[i].Bytes = max(l.Holds[i].Bytes-bytes, min(floor, l.Holds[i].Bytes))
 			}
 			return nil
 		})
