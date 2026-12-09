@@ -241,7 +241,8 @@ func (s *Service) AdoptBrand(ctx context.Context, c artifactsdomain.Call, kit ar
 	if err != nil {
 		return written, r.fail(ctx, err)
 	}
-	r.close(ctx, artifactsdomain.Published{Artifact: kit, Number: version, Result: written.Result}, named)
+	_ = r.close(ctx, artifactsdomain.Published{Artifact: kit, Number: version, Result: written.Result},
+		named) // its own version: the answer, whoever holds the record
 	return written, nil
 }
 

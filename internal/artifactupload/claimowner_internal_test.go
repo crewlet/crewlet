@@ -40,13 +40,13 @@ func (l landedAt) Landed(context.Context, artifacts.ID, string, statelog.Freshne
 // establish. The undo of an outcome nobody established writes nothing at all.
 //
 // Mutation: drop the claim check from recordFresh, markStored, undo or close,
-// and the record is written past the retry's claim.
+// and the record is written past the retry's claim; or let landed answer the
+// version its refused close found, and the run answers the retry's outcome.
 func TestARunWhoseClaimARetryTookWritesNothing(t *testing.T) {
 	t.Parallel()
 	refusal := fmt.Errorf("%w: the head moved", ErrInvalid)
 	unknown := fmt.Errorf("%w: no data node serves the read", coord.ErrUnavailable)
-	answers := map[string]error{"the close of its version": nil, "the close a landed read answers": nil,
-		"the undo of an outcome nobody established": unknown}
+	answers := map[string]error{"the undo of an outcome nobody established": unknown}
 	for name, step := range map[string]func(ctx context.Context, first *run, stored file) error{
 		"its files' reservation": func(ctx context.Context, first *run, stored file) error {
 			more := stored
@@ -85,9 +85,8 @@ func TestARunWhoseClaimARetryTookWritesNothing(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			first.close(ctx, artifactsdomain.Published{Number: 2, VersionID: uuid.New()},
+			return first.close(ctx, artifactsdomain.Published{Number: 2, VersionID: uuid.New()},
 				artifacts.Manifest{Files: []artifacts.Entry{e}})
-			return nil
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

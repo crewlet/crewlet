@@ -187,7 +187,7 @@ func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 	}
 	r := &run{s: s, op: rec.FinalizeKey, claim: rec.Claim, stage: rec, warnings: found,
 		counts: &FileCounts{Stored: math.MaxInt, Carried: math.MaxInt}}
-	r.close(ctx, artifactsdomain.Published{Number: math.MaxInt, VersionID: uuid.New(),
+	_ = r.close(ctx, artifactsdomain.Published{Number: math.MaxInt, VersionID: uuid.New(),
 		Result: statelog.Result{OpID: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes)}}, artifacts.Manifest{})
 	closed, _, err := s.readRecord(ctx, rec.ID)
 	if err != nil {

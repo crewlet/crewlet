@@ -536,10 +536,11 @@ func (r *run) undo(ctx context.Context, cause error, settled, giveBack bool) err
 // released. Whatever else the record holds stays held until the hold lapses: a
 // direct put may still be in flight on a URL the engine cannot recall, and an
 // earlier attempt's version may name the rest. A run whose claim a retry took
-// writes nothing: the retry is answered with this version by the domain.
-func (r *run) close(ctx context.Context, published artifactsdomain.Published, m artifacts.Manifest) {
+// writes nothing and is told so (ErrFinalizeLapsed): the retry is answered
+// with this version by the domain.
+func (r *run) close(ctx context.Context, published artifactsdomain.Published, m artifacts.Manifest) error {
 	if r.stage == nil || r.stageNew {
-		return
+		return nil
 	}
 	ctx = context.WithoutCancel(ctx)
 	named := map[objstore.Key]bool{}
@@ -566,12 +567,15 @@ func (r *run) close(ctx context.Context, published artifactsdomain.Published, m 
 		rec.Outcome = &outcome{Published: published, Report: r.report()}
 		return nil
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrFinalizeLapsed):
+		return err
+	case err != nil:
 		// THE VERSION IS RECORDED; only the account of it is not. Its bytes
 		// stay held until the hold lapses, and a retry of the operation is
 		// answered by the domain from its own record.
 		log.WarnContext(ctx, "artifact_upload_record_failed", "upload", r.stage.ID, "error", err.Error())
-		return
+		return nil
 	}
 	var deleted []objstore.Key
 	for _, f := range closed.Files {
@@ -599,6 +603,7 @@ func (r *run) close(ctx context.Context, published artifactsdomain.Published, m 
 		}
 	}
 	r.s.release(ctx, closed.ID, newly)
+	return nil
 }
 
 // typeOf is the media table's type for a path, refused as [ErrMediaType].

@@ -206,7 +206,8 @@
 //
 // Landed, it is answered with that version, writing nothing, its file counts
 // read from the version's manifest and no warnings, and its record is closed
-// with that answer, so every later retry is answered the same. A version
+// with that answer, so every later retry is answered the same (a run whose
+// claim another retry took closes nothing and answers 503). A version
 // retention retired since is answered with its number and version id, no
 // manifest and no counts. An operation the log refused is answered with that
 // refusal, as its first attempt would have been. Not landed, the 412 is true
