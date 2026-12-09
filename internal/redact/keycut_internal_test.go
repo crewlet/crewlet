@@ -291,3 +291,43 @@ func TestALiveViewHoldsAKeyATokenRanIntoUntilItsSeparator(t *testing.T) {
 		}
 	}
 }
+
+// A CUT PUBLISHES NO MORE OF A TOKEN THAN A KEY'S SPELLING ([cutToken]): of
+// every token the table makes, joined to every key and separator, no byte
+// before the key is published and the value is redacted; and an exact-length
+// token whose own last bytes spell the head of a key a separator follows, an
+// AWS key's id and a run token's signature, publishes that head and not the
+// byte before it.
+//
+// Mutation: cut a token where [keyCut]'s reach begins rather than where the
+// key does, and this fails.
+func TestACutPublishesNoMoreOfATokenThanAKeysSpelling(t *testing.T) {
+	t.Parallel()
+	for _, rl := range rules() {
+		if rl.value != nil {
+			continue
+		}
+		sample := ruleSample(t, rl)
+		for _, k := range keyedTexts(t) {
+			for _, sep := range k.separators {
+				got := Secrets("x " + sample + k.text + sep + keyValue + " end")
+				if strings.Contains(got, keyValue) || strings.Contains(got, sample[len(sample)-4:]) {
+					t.Errorf("%s then %q%q: more published than the key: %q", rl.with, k.text, sep, got)
+				}
+			}
+		}
+	}
+	for _, c := range []struct {
+		name, head, tail string
+		published        int
+	}{
+		{"an AWS key's id", "AKIA" + strings.Repeat("Q", 9) + "PASSWOR", "D=", len("PASSWOR")},
+		{"a run token's signature", "crewlet_rt1.Tq0d_8-x.subj.1792927401." + strings.Repeat("S", 27) + "secret_access_ke", "y=", len("ecret_access_ke")},
+	} {
+		got := Secrets("x " + c.head + c.tail + keyValue + " end")
+		head := c.head[len(c.head)-c.published:]
+		if strings.Contains(got, keyValue) || !strings.Contains(got, "]"+head+c.tail) {
+			t.Errorf("%s: not its key's head alone published, its value redacted: %q", c.name, got)
+		}
+	}
+}

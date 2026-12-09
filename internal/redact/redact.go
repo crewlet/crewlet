@@ -1007,10 +1007,14 @@ func spelled(re *syntax.Regexp) []string {
 // or, for a token's, where a key it ran into begins ([keyCut]), read before
 // its padding ([tokenRun.pad]), which a separator can spell. A token's class
 // holds a key's letters, so `sk-…password=x` was one token and its value
-// nobody's. WHETHER IT IS A TOKEN stays its whole match's, so the cut
-// publishes the key's spelling and never more of a token, and no class holds
-// a separator, so a key its rule reads runs past the token's end
-// ([TestNoTokenClassHoldsASeparator]).
+// nobody's. WHETHER IT IS A TOKEN stays its whole match's. WHAT IT PUBLISHES
+// is the bytes from the key on: a key's spelling, at most [keyHeads]' reach,
+// and of a real token only where its own last bytes spell a key's head with a
+// separator after them (about 3e-5 of tokens for `pwd`), which the text
+// cannot tell from a key; read as the token's, the value would be published
+// whole. No class holds a separator, so a key its rule reads runs past the
+// token's end ([TestNoTokenClassHoldsASeparator],
+// [TestACutPublishesNoMoreOfATokenThanAKeysSpelling]).
 func cutToken[T textual](r rule, text T, start, end int) int {
 	if r.value != nil {
 		return end
