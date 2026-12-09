@@ -1062,6 +1062,13 @@ func (s *refusingStore) MarkBoxPaused(ctx context.Context, turnID string, at tim
 	return s.inner.MarkBoxPaused(ctx, turnID, at)
 }
 
+func (s *refusingStore) MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error {
+	if s.called("MarkMemoryWait") {
+		return errRefusedCall
+	}
+	return s.inner.MarkMemoryWait(ctx, turnID, at)
+}
+
 func (s *refusingStore) ReleaseBox(ctx context.Context, turnID string) error {
 	if s.called("ReleaseBox") {
 		return errRefusedCall

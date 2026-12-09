@@ -431,6 +431,7 @@ func (w *Waiter) reclaimHostBox(ctx context.Context, manager *Manager, box HostB
 			"sandbox_id", box.SandboxID, "error", err.Error())
 		return
 	}
+	w.budget().Release(box.SandboxID)
 	named := ""
 	if found {
 		named = run.SandboxID
