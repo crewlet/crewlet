@@ -249,8 +249,8 @@ type Engine struct {
 	// placement, not a process: what registers under it survives a restart.
 	id string
 
-	// boxOwner is the name this node makes remote boxes under
-	// ([remoteBoxOwner]): its id, prefixed by the fleet's own.
+	// boxOwner is the name this node makes kubernetes boxes under
+	// ([fleetBoxOwner]): its id, prefixed by the fleet's own.
 	boxOwner string
 
 	// duties names every fleet duty this engine claims, so a graceful stop
@@ -1780,7 +1780,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		mode:                mode,
 		incarnation:         incarnation,
 		id:                  nodeID,
-		boxOwner:            remoteBoxOwner(ring.Derive(remoteBoxOwnerInfo), nodeID),
+		boxOwner:            fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
 		startedAt:           time.Now().UTC(),
 		// Before equip, which writes the company's numbers into it, and before
 		// node.New, which hands the same value to every seat attachment.

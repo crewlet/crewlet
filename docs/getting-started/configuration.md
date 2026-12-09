@@ -478,7 +478,7 @@ providers:
                                         #   with the harness's own sign-in error, which names it, where
                                         #   a missing model has no such tell
       run_in: ""                        # optional — where a seat's executor runs when it launches
-                                        #   on this entry: direct | container | remote | kubernetes; empty takes
+                                        #   on this entry: direct | container | kubernetes; empty takes
                                         #   providers.sandbox.default_run_in. Only the ten harnesses
                                         #   with an in-box runner (claude-code, codex, gemini-cli,
                                         #   qwen-code, opencode, copilot, grok, muse-code, kimi-code,
@@ -588,9 +588,6 @@ providers:
       # runtime_env: {}                 # environment for the docker/podman CLI, never the box
       # chromium_sandbox: required      # or waived: Chromium's own sandbox in a browser seat's
                                         #   container box (code-sandbox.md)
-    # remote:                           # a box service for run_in remote, driven over the
-    #   url: https://boxes.example.com  #   remote box protocol (reference/box-protocol.md)
-    #   token: "${BOX_SERVICE_TOKEN}"
     # kubernetes:                       # pods the engine starts in its own cluster, for
     #   namespace: acme-box             #   run_in kubernetes (code-sandbox.md, Kubernetes boxes)
     #   image: registry.example/box@sha256:<64 hex>   # pinned by digest

@@ -320,7 +320,7 @@ providers:
                                      #   levels; absent = the harness's default. See
                                      #   "Reasoning effort"
       run_in: ""                     # where a seat's executor runs on this entry (a harness
-                                     #   with a runner only): direct | container | remote. Empty
+                                     #   with a runner only): direct | container | kubernetes. Empty
                                      #   = providers.sandbox.default_run_in — see "Where the
                                      #   harness runs"
 
@@ -986,7 +986,7 @@ providers:
   llm:
     executor:
       model: sonnet
-      run_in: direct                 # direct | container | remote; empty = providers.sandbox.default_run_in
+      run_in: direct                 # direct | container | kubernetes; empty = providers.sandbox.default_run_in
 ```
 
 `run_in` names a cell of [`providers.sandbox`](code-sandbox.md). It sits on the
@@ -3426,7 +3426,7 @@ skips all three and says so on each line.
   files, or OpenCode's exported login). A box in either cell on this host is
   [seeded with the login](code-sandbox.md#local-sandboxes) and, when it closes, writes back one its
   run refreshed, only while the shared login still holds what the box was seeded with, by the same
-  compare-and-swap a seat's refresh takes. A box on a box service is never handed the login, so an entry run there signs in with a key ([Remote sandboxes](code-sandbox.md#remote-sandboxes)). A seat's `llm` points at a `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`
+  compare-and-swap a seat's refresh takes. A kubernetes box is never handed the login, so an entry run there signs in with a key ([Kubernetes boxes](code-sandbox.md#kubernetes-boxes)). A seat's `llm` points at a `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` or `pi`
   entry; any other harness (`cursor-agent`) serves its reviewer,
   workers and side passes; see [Code Sandbox](code-sandbox.md#failure-modes).
 - **No per-call sampling, effort or output cap.** Each is the harness's own configuration of its

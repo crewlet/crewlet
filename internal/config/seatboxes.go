@@ -148,13 +148,13 @@ func (c *Company) EntryCell(key string) Placement {
 // A box writes one only inside its home, by [hostbox.InHome] — the rule both
 // cells call themselves. A direct box's home is minted per box, so no document
 // names it — the empty home. A container box's is its mount,
-// [hostbox.ContainerHome], and a remote or kubernetes box's is at that path too.
+// [hostbox.ContainerHome], and a kubernetes box's is at that path too.
 func setupFileRefused(cell Placement, file string) bool {
 	switch cell {
 	case PlacementDirect:
 		_, inside := hostbox.InHome("", file)
 		return !inside
-	case PlacementContainer, PlacementRemote, PlacementKubernetes:
+	case PlacementContainer, PlacementKubernetes:
 		_, inside := hostbox.InHome(hostbox.ContainerHome, file)
 		return !inside
 	}

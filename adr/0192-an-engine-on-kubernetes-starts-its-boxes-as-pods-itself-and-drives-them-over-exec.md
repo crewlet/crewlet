@@ -30,9 +30,7 @@ runs in a Kubernetes cluster may serve the `kubernetes` cell
 namespace the block names, through the API server of the cluster it runs in,
 with client-go and the service account of the engine's own pod. The engine
 creates, reads, watches and deletes pods, execs into them, creates their
-Secrets and lists their metrics; it never patches or updates a pod. Every
-other place a box runs keeps the open box protocol of
-[ADR-0188](0188-a-remote-box-is-driven-over-an-open-protocol-by-the-node-that-launched-it.md).
+Secrets and lists their metrics; it never patches or updates a pod.
 
 **A box pod runs the plain box image and the engine drives it over exec.**
 The pod's one container sleeps out the pod's deadline; nothing of Crewlet runs
@@ -41,11 +39,12 @@ in it. Every command, read and write is one `pods/exec` of the same argv, a
 of stdin a write's bytes, so no command, path or credential reaches the API
 server's URL or its audit log. Reads and writes use only `sh`, `cat`, `dd`,
 `wc`, `stat`, `mv`, `mkdir`, `rm` and `/proc`. A read names the file it opened
-by its `stat` identity, as a remote box's read does across requests, so a later
-exec tells what became of the file and reads its range again by its path. The
-pod's name is the box's id, the box
-is a full `Sandbox` that answers to the same contract suites as every other,
-and the node that launched it drives it as ADR-0188 says.
+by its `stat` identity, so a later exec tells what became of the file and
+reads its range again by its path. The pod's name is the box's id, the box is
+a full `Sandbox` that answers to the same contract suites as every other, and
+only the node that launched it drives it, as
+[ADR-0065](0065-a-local-box-is-driven-by-the-node-that-launched-it.md) says of
+a local box.
 
 **The pod reaps what its execs leave.** The pod shares its process namespace,
 so its pause process is PID 1 and reaps a background job its exec shell
@@ -82,13 +81,13 @@ second would throttle a node at about 70 running boxes. The engine dials its
 own cluster whatever proxy the environment names, and follows no redirect,
 since its token rides every request.
 
-**A kubernetes box takes no login file of the engine host,** as a remote box
-takes none: its harness signs in with a credential its entry names.
+**A kubernetes box takes no login file of the engine host:** its harness signs
+in with a credential its entry names.
 
 ## Why the obvious alternative is wrong
 
-The obvious alternative is a helper in each box pod serving the box protocol,
-the engine its client. It puts the engine's binary in every box image, a port
+The obvious alternative is a helper in each box pod serving an HTTP protocol
+of the engine's, the engine its client. It puts the engine's binary in every box image, a port
 and a certificate in every pod, and leases in the box that the box's own code
 could keep alive, for nothing exec does not already give: the API server
 authenticates every exec, and the engine already holds the pod.
