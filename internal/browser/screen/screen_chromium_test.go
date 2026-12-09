@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,6 +68,7 @@ type heardHub struct {
 	all      []heard
 	answered []browser.PollAnswer
 	came     chan struct{}
+	old      atomic.Bool // PROBE: hear a held state as read, as main did
 }
 
 func (h *heardHub) hear(e heard) {
@@ -102,15 +104,24 @@ func (h *heardHub) Checkin(ctx context.Context, read func() ([]byte, error)) err
 func (h *heardHub) handled(take func(func() ([]byte, error)) error, read func() ([]byte, error),
 	as func([]byte) (heard, bool)) error {
 	var body []byte
-	var got bool
+	var got, early bool
 	err := take(func() ([]byte, error) {
 		b, err := read()
 		if err == nil {
 			body, got = bytes.Clone(b), true
+			if bytes.Contains(b, []byte(`"held"`)) {
+				if h.old.Load() {
+					if e, ok := as(body); ok {
+						h.hear(e)
+						early = true
+					}
+				}
+				time.Sleep(3 * time.Second)
+			}
 		}
 		return b, err
 	})
-	if got {
+	if got && !early {
 		if e, ok := as(body); ok {
 			h.hear(e)
 		}
@@ -732,6 +743,70 @@ func (c *crossHolding) stated(t *testing.T) browser.Hold {
 func TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		c := crossHold(t, env, boxhelpertest.Options{})
+		running := c.model.Begin("browser_evaluate", map[string]any{"function": c.page.Await("taken")})
+		c.page.Arrived("taken")
+		owner, epoch := c.take(t)
+		c.boxSays(t, "the box arming over the running call", epoch, browser.HoldArming)
+		c.page.Release("taken")
+		if r := running.Await(); r.Error != nil || r.IsError || !strings.Contains(r.Text(), "released taken") {
+			t.Errorf("the call running at the take was answered %+v %q, want its own result", r.Error, r.Text())
+		}
+		c.boxSays(t, "the box holding once the call returned", epoch, browser.HoldHeld)
+		refusal := c.stated(t).Refusal
+		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || !r.IsError || r.Text() != refusal ||
+			!strings.Contains(refusal, "jane") {
+			t.Errorf("a call while held was answered %+v %q, want an error of the hub's refusal %q naming jane",
+				r.Error, r.Text(), refusal)
+		}
+		if _, ended, err := c.leases.EndBrowserControl(t.Context(), c.launch, owner, epoch,
+			coord.ControlReleased); err != nil || !ended {
+			t.Fatalf("release the control on the twin: %v, %v", ended, err)
+		}
+		c.boxSays(t, "the box letting go once the lease ended", 0, "")
+		words := c.hub.ended(t, epoch)
+		if !strings.Contains(words, "jane") || !strings.HasSuffix(words, ", and let it go.") {
+			t.Errorf("the hub worded the end %q, want jane's release", words)
+		}
+		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || !r.IsError ||
+			r.Text() != words+"\n\n"+browser.ClosingWords {
+			t.Errorf("the first call once the lease ended was answered %+v %q, want an error of the hub's words "+
+				"for the end, then the closing words", r.Error, r.Text())
+		}
+		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || r.IsError {
+			t.Errorf("the call after it was answered %+v %q, want it run", r.Error, r.Text())
+		}
+		held := c.traced(t, "once the lease ended")
+		if r := held.Report; held.Tenure.Epoch != epoch || held.Tenure.EndedBy != coord.ControlReleased ||
+			held.Tenure.Holder.Seat != "jane" || !held.HeldOff || held.ArmedAt.IsZero() || r == nil ||
+			r.ModelRefused != 1 || r.Cut || r.Hubs != 1 || len(r.Origins) != 0 {
+			t.Errorf("the hold was traced as %+v with the report %+v, want epoch %d released by jane, armed, the "+
+				"agent held off, and the box's report of one call refused by one hub, nothing cut", held, r, epoch)
+		}
+
+		short := crossHold(t, env, boxhelpertest.Options{Config: map[string]any{
+			"control": map[string]any{"arm_limit_ms": 1500}}})
+		stuck := short.model.Begin("browser_evaluate", map[string]any{"function": short.page.Await("never")})
+		short.page.Arrived("never")
+		owner, epoch = short.take(t)
+		if r := stuck.Await(); r.Error != nil || !r.IsError || r.Text() != short.stated(t).Cut {
+			t.Errorf("a call running at the arming bound was answered %+v %q, want an error of the hub's cut",
+				r.Error, r.Text())
+		}
+		short.boxSays(t, "the box holding once the bound cut the call off", epoch, browser.HoldHeld)
+		if _, ended, err := short.leases.EndBrowserControl(t.Context(), short.launch, owner, epoch,
+			coord.ControlReleased); err != nil || !ended {
+			t.Fatalf("release the short control on the twin: %v, %v", ended, err)
+		}
+		if r := short.traced(t, "once the cut hold ended").Report; r == nil || !r.Cut || r.ModelRefused != 0 {
+			t.Errorf("the cut hold's trace carries the report %+v, want the box's, saying the call was cut", r)
+		}
+	})
+}
+
+func TestProbeMainsSyncTracesNoArm(t *testing.T) {
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		c := crossHold(t, env, boxhelpertest.Options{})
+		c.hub.old.Store(true)
 		running := c.model.Begin("browser_evaluate", map[string]any{"function": c.page.Await("taken")})
 		c.page.Arrived("taken")
 		owner, epoch := c.take(t)
