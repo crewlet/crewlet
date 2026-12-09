@@ -114,7 +114,7 @@ func kubePoll(t *testing.T, done func() bool, msg string) {
 
 // A KUBERNETES BOX KEEPS THE FILE CONTRACT, its reads and writes execs of the
 // box image's own tools, a read telling what became of its file by path
-// across execs and reading its range again by path, as a remote box's does.
+// across execs and reading its range again by path.
 func TestAKubernetesBoxKeepsTheFileContract(t *testing.T) {
 	t.Parallel()
 	sandboxtest.Box(t, func(t *testing.T) (sandbox.Sandbox, sandboxtest.InPlace) {
@@ -124,6 +124,34 @@ func TestAKubernetesBoxKeepsTheFileContract(t *testing.T) {
 		edit.AgainByPath = true
 		return sandbox.CapReads(box, sandboxtest.ReadCap), edit
 	})
+}
+
+// A HOME-RELATIVE PATH IS THE HOME'S IN A KUBERNETES BOX: a setup step's
+// file, a check's Gitlet credential among them, written as "~/x" or "x" is
+// read back at the home's absolute path, and a path out of the home is
+// refused. Mutation: resolve "~/" against the exec's directory, or take a
+// path that climbs out, and a row goes red.
+func TestAHomeRelativePathIsTheHomesInAKubernetesBox(t *testing.T) {
+	t.Parallel()
+	box := newKube(t).kubeBox(t, sandbox.Spec{})
+	ctx := t.Context()
+	if err := sandbox.ApplySetup(ctx, box, []sandbox.SetupStep{sandbox.GitAccessStep("a-token"),
+		{Name: "npm", Files: map[string]string{"~/.npmrc": "registry"}}}, nil); err != nil {
+		t.Fatalf("ApplySetup: %v", err)
+	}
+	for file, want := range map[string]string{sandbox.GitAccessFile: "a-token",
+		sandbox.DefaultHome + "/" + sandbox.GitAccessFile: "a-token", "~/.npmrc": "registry",
+		sandbox.DefaultHome + "/.npmrc": "registry"} {
+		if got, err := box.ReadFile(ctx, file); err != nil || string(got) != want {
+			t.Errorf("ReadFile(%s) = %q, %v; want %q", file, got, err, want)
+		}
+	}
+	for _, escape := range []string{"../escape", "~/../escape", "workspace/../../escape", "/etc/escape",
+		sandbox.DefaultHome + "/../escape"} {
+		if err := box.WriteFile(ctx, escape, []byte("x")); err == nil {
+			t.Errorf("WriteFile(%s) was taken, want a path out of the home refused", escape)
+		}
+	}
 }
 
 // A KUBERNETES BOX IS A POD THE ENGINE STARTS AND DRIVES OVER EXEC: it runs
