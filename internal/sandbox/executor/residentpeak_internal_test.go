@@ -2,6 +2,9 @@ package executor
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -9,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -41,6 +45,87 @@ func TestEveryRunnerDeclaresAPeakUpToTheKeptSession(t *testing.T) {
 				executorkeep.SessionPlainMaxBytes)
 		}
 	}
+}
+
+// EVERY PEAK WAS MEASURED ON A RELEASE ITS RUNNER DRIVES, as its profile's
+// executor block names them: exactly the floor of a runner that drives one
+// release, and for one that drives a series (Claude Code) a release of that
+// series at or past every floor its own gates hold a run to, on which a run
+// does all it does here. A floor or series moved past the curve turns this red
+// until the curve is measured again.
+//
+// Mutation: declare Grok's curve on 2.0.14, Claude Code's on 2.1.300 (under
+// its carry floor) or 2.2.0, or raise claudeCarryFloor to 2.1.331, and this is
+// red.
+func TestEveryPeakWasMeasuredOnAReleaseItsRunnerDrives(t *testing.T) {
+	t.Parallel()
+	gated := map[string]string{ClaudeCodeName: highestGateFloor(t, "claude")}
+	for _, h := range Registered() {
+		block, ok := harnessprofile.ExecutorOf(h.Name())
+		release := h.ResidentPeak().Release
+		switch {
+		case !ok:
+			t.Errorf("%s: no executor block in its profile names the releases it drives", h.Name())
+		case block.Floor != "" && release != block.Floor:
+			t.Errorf("%s: its peak was measured on %q, and its runner drives %s alone: measure it there",
+				h.Name(), release, block.Floor)
+		case block.Series == "":
+		case gated[h.Name()] == "":
+			t.Errorf("%s drives the %s series and names no gates' floor to hold its peak's release to",
+				h.Name(), block.Series)
+		case !strings.HasPrefix(release, block.Series+".") || !releaseAtLeast(release, gated[h.Name()]):
+			t.Errorf("%s: its peak was measured on %q, outside the %s series at or past %s, its gates' "+
+				"highest floor: measure it there", h.Name(), release, block.Series, gated[h.Name()])
+		}
+	}
+}
+
+// highestGateFloor is the highest release a const named …Floor holds in the
+// runner's own files (those named prefix…, tests aside): the release past
+// which every gate of a series runner is open.
+func highestGateFloor(t *testing.T, prefix string) string {
+	t.Helper()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	highest := ""
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				v := spec.(*ast.ValueSpec)
+				for i, id := range v.Names {
+					if i >= len(v.Values) || !strings.HasSuffix(id.Name, "Floor") {
+						continue
+					}
+					lit, ok := v.Values[i].(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						continue
+					}
+					if floor, _ := strconv.Unquote(lit.Value); harnessprofile.Release(floor) == floor &&
+						(highest == "" || !releaseAtLeast(highest, floor)) {
+						highest = floor
+					}
+				}
+			}
+		}
+	}
+	if highest == "" {
+		t.Fatalf("no file named %s… declares a release floor", prefix)
+	}
+	return highest
 }
 
 // TestAPeakNeverFallsAsTheSessionGrows: the curve read between and at the
