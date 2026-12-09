@@ -77,12 +77,15 @@ a version declares it, a **datastore**.
   a retry after an unknown outcome names the artifact the first attempt made.
 - **A keyed write is one operation per request**: a create, a publish or a
   brand's adoption under an `Idempotency-Key` is named by the key and what the
-  request asked, never by what the engine composed from it, so its retry is
-  answered with what the first attempt landed and makes no second artifact,
-  version or adoption. Another request under the same key is another
-  operation. In a rolling upgrade, a data node refuses a keyed one sent by a
-  node of the older build `503 unavailable`: send it again; it succeeds once
-  every node taking requests runs the new build.
+  request asked, never by what the engine composed from it, so its retry makes
+  no second artifact, version or adoption. A create, an adoption and a forced
+  publish retried after an unknown outcome are answered with what the first
+  attempt landed; a publish based on a head that attempt moved is still refused
+  `version_moved`
+  ([crewlet/crewlet#2423](https://github.com/crewlet/crewlet/issues/2423)).
+  Another request under the same key is another operation. In a rolling upgrade,
+  a keyed one that meets a node of the other build is refused `503 unavailable`:
+  send it again.
 - **Its label is its id**: a DNS host label, the id's sixteen bytes in
   lowercase Crockford base32, 26 characters. It is not a secret (the view
   ticket is) and never changes, so per-artifact browser storage survives a
