@@ -790,16 +790,30 @@ func (b *heldTake) Exec(ctx context.Context, cmd string, opts sandbox.ExecOption
 }
 
 func (b *heldTake) OpenFile(ctx context.Context, path string) (io.ReadCloser, error) {
+	if err := b.opening(ctx); err != nil {
+		return nil, err
+	}
+	return b.Sandbox.OpenFile(ctx, path)
+}
+
+// OpenTail is an open of an archive too: a take's first, which sizes it.
+func (b *heldTake) OpenTail(ctx context.Context, path string, n int64) (io.ReadCloser, int64, error) {
+	if err := b.opening(ctx); err != nil {
+		return nil, 0, err
+	}
+	return b.Sandbox.OpenTail(ctx, path, n)
+}
+
+// opening counts an open, held where it is the at-th.
+func (b *heldTake) opening(ctx context.Context) error {
 	b.mu.Lock()
 	b.opened++
 	hold := b.at > 0 && b.opened == b.at
 	b.mu.Unlock()
 	if hold {
-		if err := b.wait(ctx); err != nil {
-			return nil, err
-		}
+		return b.wait(ctx)
 	}
-	return b.Sandbox.OpenFile(ctx, path)
+	return nil
 }
 
 // readBack is one take of a box's session as its reader read it: the archive,

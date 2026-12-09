@@ -647,18 +647,16 @@ func (r *Runner) packCapture(ctx context.Context, box sandbox.Sandbox, working b
 		release(ctx)
 		return sandbox.SessionArchive{}, nil, nil, err
 	}
-	described, err := r.archiveAt(ctx, box, dest, rec)
-	if err == nil && described == nil {
+	described, body, err := r.openArchiveAt(ctx, box, dest, rec)
+	switch {
+	case err != nil:
+		err = fmt.Errorf("executor: opening the session the run packed: %w", err)
+	case described == nil:
 		err = fmt.Errorf("executor: %s's session %s was packed and left no archive behind", r.harness.Name(), rec.id)
 	}
 	if err != nil {
 		release(ctx)
 		return sandbox.SessionArchive{}, nil, nil, err
-	}
-	body, err := box.OpenFile(ctx, described.Path)
-	if err != nil {
-		release(ctx)
-		return sandbox.SessionArchive{}, nil, nil, fmt.Errorf("executor: opening the session the run packed: %w", err)
 	}
 	return *described, body, release, nil
 }
@@ -831,18 +829,18 @@ func (r *Runner) openSave(ctx context.Context, box sandbox.Sandbox, path, bound 
 	}
 	release := func(ctx context.Context) { r.dropPack(ctx, box, packFiles(path)...) }
 	rec, refusal, err := r.readSessionRecord(ctx, box, paths, bound)
-	var described *sandbox.SessionArchive
+	var (
+		described *sandbox.SessionArchive
+		body      io.ReadCloser
+	)
 	if err == nil && refusal == "" {
-		described, err = r.archiveAt(ctx, box, path, rec)
+		if described, body, err = r.openArchiveAt(ctx, box, path, rec); err != nil {
+			err = fmt.Errorf("executor: opening the session the run saved: %w", err)
+		}
 	}
 	if err != nil || described == nil {
 		release(ctx)
 		return sandbox.SessionArchive{}, nil, nil, err
-	}
-	body, err := box.OpenFile(ctx, described.Path)
-	if err != nil {
-		release(ctx)
-		return sandbox.SessionArchive{}, nil, nil, fmt.Errorf("executor: opening the session the run saved: %w", err)
 	}
 	return *described, body, release, nil
 }

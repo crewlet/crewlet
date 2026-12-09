@@ -594,6 +594,24 @@ func TestATakeAtTheKeptBoundReadsTheWholeArchiveAPackKept(t *testing.T) {
 				taken.Archive.Path, taken.Archive.Size, readErr, closeErr, len(kept))
 		}
 	})
+	// And so is the trimmed one a take at the text bound reads ([Runner.openArchiveAt]).
+	t.Run("the trimmed one moved over once sized", func(t *testing.T) {
+		t.Parallel()
+		box := boxed(word)
+		path := PathsFor(box).SessionCapture()
+		moved := &movedOverOnceSized{FakeSandbox: box, path: path, over: bytes.Repeat([]byte("x"), 2*len(trimmed))}
+		taken, err := NewCodex().TakeSession(t.Context(), moved, sandbox.SessionTake{Spool: unboundSpool(t.TempDir()),
+			MaxBytes: executorkeep.SessionMaxBytes, Session: codexThread})
+		if err != nil || taken.Body == nil {
+			t.Fatalf("the take: %+v, %v", taken, err)
+		}
+		_, readErr := io.Copy(io.Discard, taken.Body)
+		if closeErr := taken.Body.Close(); readErr != nil || closeErr != nil || taken.Archive.Path != path ||
+			taken.Archive.Size != int64(len(trimmed)) {
+			t.Errorf("the take read %s (%d bytes): %v, %v; want the trimmed archive of %d bytes as it was sized",
+				taken.Archive.Path, taken.Archive.Size, readErr, closeErr, len(trimmed))
+		}
+	})
 	if !strings.HasPrefix(word, sum.String()+" ") {
 		t.Errorf("the pack's word %q does not name the trimmed archive %s", word, sum.String())
 	}
