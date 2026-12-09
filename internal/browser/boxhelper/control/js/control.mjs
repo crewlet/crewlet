@@ -82,6 +82,7 @@ class Control {
       deviceMax: s.launch.frames.device_max,
       pages: view.pages,
       prompts: this.prompts,
+      guard: this.guard,
       frame: view.frame,
       hold: () => this.hold.state(),
       send: (job, header) => view.send(job, header),

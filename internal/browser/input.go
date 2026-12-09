@@ -48,7 +48,8 @@ const (
 	// prompt's answer and the text a copy hands back: 2,000 characters, the
 	// paste a panel takes at once, and one bound, so what a person may type
 	// and what they may copy agree. Four-byte characters take 8,000 bytes as
-	// a panel's JSON writes them, inside MaxBatchBytes.
+	// a panel's JSON writes them, inside MaxBatchBytes. Typed a key a call
+	// into a date or time field, 2,000 take about 4 s (both pins).
 	MaxTextChars = 2_000
 )
 

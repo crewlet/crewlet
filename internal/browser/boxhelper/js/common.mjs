@@ -470,6 +470,7 @@ function liveBounds(config, file) {
     options: [1, KEPT_MAX],
     label_chars: [1, SIZE_MAX],
     value_bytes: [1, SIZE_MAX],
+    text_chars: [1, SIZE_MAX],
     guard_frames: [1, GUARD_MAX],
     guard_roots: [1, GUARD_MAX],
   })

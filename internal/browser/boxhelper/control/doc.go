@@ -130,23 +130,23 @@
 // Each event, and each call to the browser it makes, applies only while the
 // hold of the batch's epoch holds, so one under way as the hold ends stops at
 // its next call, not_held; the first refused is answered by its index, none
-// after it applied. A pointer event's point is read on the frame it names,
-// one of the last frames.kept the screen sent of this boot, and refused where
-// that frame's tab left view, past its viewport or under an open dialog; it
-// is rounded once to the whole pixel the mouse is sent to, the modifiers it
-// names held through it. A call is done as it returns, as a dialog opens on
-// its page or at once while one is open there, since the browser holds a
-// press or a choice whose page opens a dialog, and a wheel while one is open
-// (the wheel's own move may open it), until it is answered (measured on both
-// pins), or at control.event_ms, page_unresponsive, left to run and its late
-// failure logged; a navigation is done as it commits, nav_failed past that
+// after it applied. A pointer event's point is read on the frame it names, one
+// of the last frames.kept the screen sent of this boot, and refused where that
+// frame's tab left view, past its viewport or under an open dialog; it is
+// rounded once to the whole pixel the mouse is sent to, the modifiers it names
+// held through it, as a key event's are. A call is done as it returns, as a
+// dialog opens on its page or at once while one is open there, since the
+// browser holds a press or a choice whose page opens a dialog, and a wheel
+// while one is open (the wheel's own move may open it), until it is answered
+// (both pins), or at control.event_ms, page_unresponsive, left to run and its
+// late failure logged; a navigation is done as it commits, nav_failed past that
 // bound. Everything pressed is let go, the last first, at a release event, a
-// tab event, a gap timed out and every end of the hold, whose hand-back waits
-// for it and for the event under way (below), so nothing stays down under
-// the model's next click; a relaunch forgets it, its browser holding none.
-// Each answer goes to the batch's relay as an outcome, which it posts; a
-// batch not applied whole is logged by its epoch, seq, kind counts and
-// outcome, never by a value or a point.
+// tab event, a gap timed out and every end of the hold, so nothing stays down
+// under the model's next click; a relaunch forgets it, its browser holding
+// none. Each answer goes to the batch's relay as an outcome, which it posts; a
+// batch not applied whole is logged by its epoch, seq, kind counts and outcome,
+// with a refused field's id, never by a word, a key, a value, a point or what a
+// copy read.
 //
 // # The guard
 //
@@ -171,10 +171,35 @@
 // labels. Unknown: an editable element other than a native field, a canvas, an
 // embed, object or frame not entered, a fenced frame always, an element a
 // script draws with any role of a textbox, searchbox or combobox, a custom
-// element with no native field inside. Safe: the rest; a date, time,
-// datetime-local, month or week input is marked typed, its segments taking no
-// inserted text on either pin. An unknown field is named f and a number of the
-// boot, the same while among the last thousand named.
+// element with no native field inside. Safe: the rest. An unknown field is
+// named f and a number of the boot, the same while among the last thousand
+// named.
+//
+// Each key, text and copy event but a held key's up, which types nothing, waits
+// for the guard's finding on the page in view, never asked under a dialog open
+// there (dialog_open), read within control.event_ms (page_unresponsive), the
+// hold checked after (not_held): at a batch's first of them and at each copy,
+// with its selection, and kept while that page stays in view until an event
+// that may move the focus: a mouse event but a move (a release clicks), a
+// release event, a Tab, Enter or Escape, a key under Alt, Control or Meta (a
+// shortcut may focus a field), a tab, a navigation, a dialog's answer or a
+// choice. Read at each key, 64 keys two out-of-process frames deep outlast an
+// answer's 1.5 s; kept, 0.36 s (both pins). A sensitive field takes none
+// (sensitive_field); an unknown one takes no key or text (unknown_field, naming
+// its id) until a confirm_field names it for that hold, as a prompt's answer,
+// words in a field the guard cannot see, waits for one naming its dialog. Text
+// is inserted whole, as an input method commits it, whatever the layout, only
+// into a text field, an editable element, or a fenced frame or field the guard
+// could not read once named: elsewhere the browser would commit it at a
+// selection the focus left, perhaps in another field (both pins). A date or
+// time input's segments take no inserted text (both pins): its printable ASCII
+// alone, which Playwright presses, goes a key a call while the hold holds and
+// no dialog is open. A copy reads the focused field's selection, else its
+// document's, followed through shadow roots, closed ones too, to the field
+// holding it, unshown once the focus left; a sensitive one refuses it. The
+// outcome hands back its first control.text_chars code points
+// (internal/browser's MaxTextChars), controls but LF and TAB stripped, cut
+// where more followed; none selected is no_selection.
 //
 // # The tab the model acts on
 //
@@ -214,7 +239,8 @@
 // box reads no further, since a page writes a default as long as it likes and
 // no Chromium bounds one. Ids run in the registry's boot, which draws a new
 // one past nine digits, as for tabs. A dialog event accepts or dismisses one
-// by its id, a prompt accepted with its default, as one accepted untouched is.
+// by its id, a prompt accepted with the person's text (above) or else its
+// default, as one accepted untouched is.
 //
 // While a hold lives the control listens on each page for its file chooser,
 // which a listener makes Playwright hold back from the browser, as Playwright
@@ -225,34 +251,35 @@
 // Nothing is ever set on it: the control reads only whether it takes several
 // files, so nothing reaches the box from a person watching.
 //
-// A person's left press on an enabled select that draws its options as a
-// popup, which the screencast never draws (measured on both pins), is offered
-// instead of dispatched: the control finds what the press lands on as the
-// browser's mouse does, through sessions of its own, entering frames in and
-// out of process and open and closed shadow roots, and reads the select in an
-// isolated world of its own, which no script of the page reaches. The state
-// offers it under an id of the boot: at most control.options options
-// (internal/browser's MaxSelectOptions), an option whose value runs past
-// control.value_bytes or repeats an earlier one's left out, either marking it
-// cut, each label's first control.label_chars. A select event chooses one
-// value offered enabled, as a call of a press is made, set in that world with
-// the events a person's choice fires, input bubbling and composed and change
-// bubbling alone; any other value is option_unknown, the offer kept. Its
-// choice, a press, a wheel, a navigation, a dialog's answer, another select
-// offered, its page leaving view or closing, a relaunch and each change of
-// the hold withdraw it; a move does not, the pointer crossing to the menu. A
-// listbox takes the press as any element does. A press on a date, time or
-// colour input's indicator is dispatched as any other: one capture draws the
-// picker it opens about 0.5 s later, the screencast hides it about 0.55 s
-// after that while it stays open, and a press where it was drawn closes it and
-// lands on the page beneath (measured on both pins).
+// A person's left press on an enabled select that draws its options as a popup,
+// which the screencast never draws (both pins), is offered instead of
+// dispatched: the control finds what the press lands on as the browser's mouse
+// does, through sessions of its own, entering frames in and out of process and
+// open and closed shadow roots, and reads the select in an isolated world of
+// its own, which no script of the page reaches. The state offers it under an id
+// of the boot: at most control.options options (internal/browser's
+// MaxSelectOptions), an option whose value runs past control.value_bytes or
+// repeats an earlier one's left out, either marking it cut, each label's first
+// control.label_chars. A select event chooses one value offered enabled, as a
+// call of a press is made, set in that world with the events a person's choice
+// fires, input bubbling and composed and change bubbling alone; any other value
+// is option_unknown, the offer kept. Its choice, a press, a wheel, a key, text,
+// a navigation, a dialog's answer, another select offered, its page leaving
+// view or closing, a relaunch and each change of the hold withdraw it; a move
+// does not, the pointer crossing to the menu, nor a copy. A listbox takes the
+// press as any element does. A press on a date, time or colour input's
+// indicator is dispatched as any other: one capture draws the picker it opens
+// about 0.5 s later, the screencast hides it about 0.55 s after that while it
+// stays open, and a press where it was drawn closes it and lands on the page
+// beneath (measured on both pins).
 //
 // # The box's claim, not a boundary
 //
 // The model holds a shell in its box and can reach the browser around the
 // helper, so the hold coordinates a cooperating model and is no boundary: the
 // state's hold is the box's word, which the seat's holder takes as a claim.
-// So is the guard's class of a field, which a page's script may outrun.
+// So is the guard's class of a field, which a page's script may outrun,
+// moving the focus between a check and the keys it lets through.
 //
 // # The suite
 //
@@ -267,12 +294,13 @@
 // (boxhelpertest.MCP.Begin) on a page whose request the case lets go
 // (boxhelpertest.HeldPage), which also serves a case's pages on two sites and
 // counts what they beacon. The guard's finding is read on a supervisor the
-// probe runs with the live view and the control, the model setting focus
-// through the shim, and its classes over the classifier alone. The arming
+// probe runs with the control, the model setting focus through the shim, its
+// classes over the classifier alone; typing and copies go through a batch on
+// the box, the guard's reads within one over the input alone. The arming
 // bound, the lapse and the ends run on the probe's clock over the hold alone,
-// a batch's order, gap, record, bounds and hold over the input alone, what
-// the model is told, the report and a hand-back's wait on the model's server
-// and the person's event over the control, its pages and its server's answers
-// the probe's, and
-// internal/browser/screen carries a hold across the real bridge from a lease.
+// a batch's order, gap, record, bounds and hold over the input alone, what the
+// model is told, the report and a hand-back's wait on the model's server and
+// the person's event over the control, its pages and its server's answers the
+// probe's, and internal/browser/screen carries a hold across the real bridge
+// from a lease.
 package control

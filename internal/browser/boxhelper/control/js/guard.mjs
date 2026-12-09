@@ -5,8 +5,8 @@
 // closed root resolved into that world, and frames in and out of the page's
 // process, at most control.guard_frames frames and control.guard_roots closed
 // roots deep; the field sensitive, unknown or safe by facts the page cannot
-// fake in that world. An unknown field takes an id of the boot, the same
-// each time it is focused.
+// fake in that world. An unknown field takes an id of the boot, by which a
+// person's word lets their typing into it for one hold.
 // internal/browser/boxhelper/control's package doc carries the argument.
 
 import { send } from "./cdp.mjs"
@@ -23,10 +23,10 @@ const WORLD = "crewlet-guard"
 // costing every check.
 const FACT_CHARS = 1000
 
-// FIELDS_KEPT is how many unknown fields' ids the guard keeps: past the
-// fields a person meets in any hold, so an id is dropped only by a page that
-// makes a thousand others; one dropped takes a new id when it is focused
-// again.
+// FIELDS_KEPT is how many unknown fields' ids the guard keeps, and how many
+// of one hold's overrides: past the fields a person meets in any hold, so an
+// id is dropped only by a page that makes a thousand others; one dropped
+// takes a new id when it is focused again, which a person confirms again.
 const FIELDS_KEPT = 1000
 
 // SENSITIVE_WORDS are the words that name a field a password, a code or card
@@ -134,9 +134,56 @@ const FACTS = `function (most) {
   }
 }`
 
+// SELECTED answers the text selected in the element, a text field's own
+// between its selection's ends, null where it holds none, or, with doc, its
+// document's: well formed, its C0 and C1 controls and DEL stripped but the
+// line feed and the tab, its first chars code points, and whether more
+// followed.
+const SELECTED = `function (chars, doc) {
+  let text
+  if (doc) {
+    text = String(this.ownerDocument.getSelection() ?? "")
+  } else {
+    const field = this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement
+    const start = field ? this.selectionStart : null
+    if (typeof start !== "number" || start === this.selectionEnd) return null
+    text = this.value.slice(start, this.selectionEnd)
+  }
+  const points = []
+  for (const p of text.toWellFormed().replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f]/gu, "")) {
+    if (points.length === chars) return { text: points.join(""), cut: true }
+    points.push(p)
+  }
+  return { text: points.join(""), cut: false }
+}`
+
+// HELD answers the element the selection under from, a document or a shadow
+// root, lies inside, through the open shadow roots script sees: a text field
+// it was left in or a closed root's host, which show it as a selection
+// collapsed at that element whose text is not empty (measured on both pins);
+// null where it lies in a document's or root's own nodes, or is empty.
+const HELD = `(from) => {
+  let scope = from
+  for (;;) {
+    const s = scope.getSelection()
+    if (s === null || s.rangeCount === 0 || String(s) === "") return null
+    const r = s.getRangeAt(0)
+    if (!r.collapsed) return null
+    const e = r.startContainer.childNodes[r.startOffset]
+    if (e.shadowRoot === null) return e
+    scope = e.shadowRoot
+  }
+}`
+const HELD_TOP = `function () { return (${HELD})(this.ownerDocument) }`
+const HELD_IN = `function () { return (${HELD})(this) }`
+
 // classify is the class of a field by what it says of itself in its frame's
-// world (FACTS): sensitive, unknown or safe, and whether its segments take
-// typed digits as keys alone.
+// world (FACTS): sensitive, unknown or safe; whether its segments take typed
+// digits as keys alone; and whether it takes inserted text, as a text field or
+// an editable element does, and a fenced frame, its content unread like a frame
+// the descent could not enter, where on anything else the browser would commit
+// it at the frame's selection, which the focus may have left in another field
+// (both pins).
 export function classify(facts) {
   const f = facts !== null && typeof facts === "object" ? facts : {}
   const native = text(f.native)
@@ -147,6 +194,7 @@ export function classify(facts) {
   const field = native === "textarea" || (native === "input" && TEXT_TYPES.has(type))
   const entry = field || f.editable === true || scripted
   const typed = native === "input" && SEGMENTED.has(type)
+  const inserts = field || f.editable === true || tag === "fencedframe"
   const tokens = text(f.autocomplete).toLowerCase().split(/\s+/)
   if (
     (native === "input" && type === "password") ||
@@ -154,7 +202,7 @@ export function classify(facts) {
     tokens.some((t) => SENSITIVE_TOKENS.includes(t)) ||
     (entry && named(f))
   ) {
-    return { class: "sensitive", typed }
+    return { class: "sensitive", typed, inserts }
   }
   if (
     (f.editable === true && native === "") ||
@@ -162,9 +210,9 @@ export function classify(facts) {
     (scripted && !field) ||
     (tag.includes("-") && f.inside !== true)
   ) {
-    return { class: "unknown", typed }
+    return { class: "unknown", typed, inserts }
   }
-  return { class: "safe", typed }
+  return { class: "safe", typed, inserts }
 }
 
 // LISTED is each of SENSITIVE_WORDS as the words it is matched as.
@@ -223,28 +271,32 @@ export class Guard {
     this.worlds = new WeakMap()
     this.frames = new WeakMap()
     // ids are the unknown fields' ids, by field, the last FIELDS_KEPT used,
-    // numbered in boot.
+    // numbered in boot; overrides the person's words, {job, epoch, boot,
+    // ids}, of one hold.
     this.ids = new Map()
     this.next = 1
     this.boot = undefined
+    this.overrides = undefined
     this.checks = 0
   }
 
-  // check is the field focused on record's page: {class, typed}, and an
-  // unknown one's id as field. A descent that fails is tried once more on
-  // fresh worlds and sessions, then is unknown, logged without a word of the
-  // page.
-  async check(record) {
-    if (record.session === undefined) return { class: "unknown", typed: false, field: this.idOf(pageKey(record)) }
+  // check is the field focused on record's page: {class, typed, inserts}, an
+  // unknown one's id as field, and with copy what a copy reads there
+  // (selected), at most copy code points, as copied {text, cut} or
+  // {sensitive: true}, unless the field is sensitive. A descent that fails is
+  // tried once more on fresh worlds and sessions, then is unknown, logged
+  // without a word of the page.
+  async check(record, { copy } = {}) {
+    if (record.session === undefined) return this.unknown(pageKey(record))
     for (let attempt = 1; ; attempt++) {
       const at = { key: pageKey(record) }
       try {
-        return await this.descend(record, at)
+        return await this.descend(record, copy, at)
       } catch (err) {
         this.forget(record)
         if (attempt > 1) {
           this.log("guard_failed", { error: describe(err) })
-          return { class: "unknown", typed: false, field: this.idOf(at.key) }
+          return this.unknown(at.key)
         }
       }
     }
@@ -253,7 +305,7 @@ export class Guard {
   // descend follows record's focus to the field and classifies it, the
   // deepest element reached kept in at, every object it holds in one group
   // released after.
-  async descend(record, at) {
+  async descend(record, copy, at) {
     const group = `crewlet-guard-${++this.checks}`
     const touched = new Set()
     try {
@@ -266,7 +318,7 @@ export class Guard {
       let frames = 0
       let roots = 0
       for (;;) {
-        if (object === undefined) return { class: "safe", typed: false }
+        if (object === undefined) return { class: "safe", typed: false, inserts: false }
         const { node } = await send(session, "DOM.describeNode", { objectId: object.objectId, depth: 0 })
         const key = `${frameId} ${tree.loaders.get(frameId)} ${node.backendNodeId}`
         at.key = key
@@ -300,6 +352,9 @@ export class Guard {
         const facts = await value(session, object, FACTS, [FACT_CHARS], group)
         const found = classify(facts)
         if (found.class === "unknown") found.field = this.idOf(key)
+        if (copy !== undefined && found.class !== "sensitive") {
+          found.copied = await this.selected(session, context, object, copy, group)
+        }
         return found
       }
     } finally {
@@ -307,10 +362,45 @@ export class Guard {
     }
   }
 
-  // unknown is the finding of a field the descent could not reach: past a
-  // bound or in a frame it could not enter, named by the deepest element.
+  // selected is what a copy reads at object, the focused element, in the
+  // guard's world context: its own selection, else its document's, followed
+  // to the element it lies inside (HELD), a closed root entered as the
+  // descent enters one. A field the focus left keeps a selection the screen
+  // no longer shows, so it is read only as that field would be:
+  // {sensitive: true} where it is sensitive. Inside an element that is no
+  // text field, or past control.guard_roots, it reads as nothing.
+  async selected(session, context, object, chars, group) {
+    const own = await value(session, object, SELECTED, [chars, false], group)
+    if (own !== null) return own
+    let held = await element(session, object, HELD_TOP, group)
+    let roots = 0
+    while (held !== undefined) {
+      const { node } = await send(session, "DOM.describeNode", { objectId: held.objectId, depth: 0 })
+      const closed = node.shadowRoots?.find((r) => r.shadowRootType === "closed")
+      if (closed === undefined) {
+        const facts = await value(session, held, FACTS, [FACT_CHARS], group)
+        if (facts.native === "") return undefined
+        if (classify(facts).class === "sensitive") return { sensitive: true }
+        break
+      }
+      if (++roots > this.bounds.guard_roots) return undefined
+      const { object: root } = await send(session, "DOM.resolveNode", {
+        backendNodeId: closed.backendNodeId,
+        executionContextId: context,
+        objectGroup: group,
+      })
+      held = await element(session, root, HELD_IN, group)
+    }
+    return value(session, object, SELECTED, [chars, true], group)
+  }
+
+  // unknown is the finding of a field the guard could not read, named by key:
+  // past a bound or in a frame the descent could not enter, the deepest
+  // element; where it failed twice, the deepest it reached; on a page with no
+  // session, the page. It takes text as the browser commits it, once a
+  // person's word names it.
   unknown(key) {
-    return { class: "unknown", typed: false, field: this.idOf(key) }
+    return { class: "unknown", typed: false, inserts: true, field: this.idOf(key) }
   }
 
   // world is the guard's world in frameId on session, made once per frame
@@ -400,6 +490,30 @@ export class Guard {
     this.boot = this.pages.boot
     this.next = 1
     this.ids.clear()
+  }
+
+  // confirm records a person's word on id, an unknown field's or a prompt's
+  // dialog's, for the hold of job's epoch, in the boot it was read in: the
+  // words of another hold or boot are forgotten.
+  confirm(job, epoch, id) {
+    if (!this.overridden(job, epoch)) this.overrides = { job, epoch, boot: this.pages.boot, ids: new Set() }
+    const { ids } = this.overrides
+    ids.delete(id)
+    ids.add(id)
+    if (ids.size > FIELDS_KEPT) ids.delete(ids.values().next().value)
+  }
+
+  // confirmed is whether a person's word let their typing into id for the
+  // hold of job's epoch, in this boot.
+  confirmed(job, epoch, id) {
+    return this.overridden(job, epoch) && this.overrides.ids.has(id)
+  }
+
+  // overridden is whether the words kept are the hold's of job's epoch in
+  // this boot.
+  overridden(job, epoch) {
+    const o = this.overrides
+    return o?.job === job && o.epoch === epoch && o.boot === this.pages.boot
   }
 }
 

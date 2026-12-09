@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,9 +77,10 @@ func (g *guarding) focus(t *testing.T, what, fn string) {
 
 // finding is the guard's finding on a field, as the probe answers it.
 type finding struct {
-	Class string `json:"class"`
-	Typed bool   `json:"typed"`
-	Field string `json:"field"`
+	Class   string `json:"class"`
+	Typed   bool   `json:"typed"`
+	Inserts bool   `json:"inserts"`
+	Field   string `json:"field"`
 }
 
 // focused is the guard's finding on the page in view.
@@ -132,15 +134,31 @@ const sameFrameReady = `const s = document.getElementById('same')
 	while (s.contentDocument?.getElementById('f') == null) await new Promise((r) => s.addEventListener('load', r, { once: true }))
 	const same = s.contentDocument.getElementById('f')`
 
+// oopLoaded is a browser_evaluate function that waits for fieldsPage's #oop
+// to load.
+const oopLoaded = `async () => {
+	const f = document.getElementById('oop')
+	if (f.dataset.loaded !== '1') await new Promise((r) => f.addEventListener('load', r, { once: true }))
+	return 'loaded'
+}`
+
+// fieldValues is a browser_evaluate function that answers fieldsPage's five
+// password fields' values, joined by bars.
+const fieldValues = `async () => {
+	const oop = await new Promise((resolve) => {
+		addEventListener('message', (e) => resolve(e.data), { once: true })
+		document.getElementById('oop').contentWindow.postMessage('value', '*')
+	})
+	return [document.getElementById('top').value, document.getElementById('same').contentDocument
+		.getElementById('f').value, oop, document.getElementById('open').shadowRoot.getElementById('f').value,
+		window.closedField.value].join('|')
+}`
+
 // oopRef is the ref the model's snapshot gives passwordFrame's field, once
 // fieldsPage's #oop has loaded.
 func (g *guarding) oopRef(t *testing.T) string {
 	t.Helper()
-	g.focus(t, "nothing, the other site's frame loaded", `async () => {
-		const f = document.getElementById('oop')
-		if (f.dataset.loaded !== '1') await new Promise((r) => f.addEventListener('load', r, { once: true }))
-		return 'loaded'
-	}`)
+	g.focus(t, "nothing, the other site's frame loaded", oopLoaded)
 	r := g.model.Call("browser_snapshot", nil)
 	acted(t, r, "the snapshot")
 	m := regexp.MustCompile(`textbox "Framed secret"[^\n]*\[ref=([^\]]+)\]`).FindStringSubmatch(r.Text())
@@ -154,10 +172,13 @@ func (g *guarding) oopRef(t *testing.T) string {
 // focused in the top document, in a frame of the page's own process, in a
 // frame of another site's process, and in an open and a closed shadow root,
 // is each sensitive, the guard following the page's focus through frames and
-// roots, found through the helper's own sessions. On each pin with its Node.
+// roots, found through the helper's own sessions; and text a person types
+// after clicking each is refused sensitive_field, every field left empty. On
+// each pin with its Node.
 //
-// Mutation: classify the element focus stops at in the top document, a frame
-// or a shadow root's host, as if it were the field.
+// Mutations, each red: classify the element focus stops at in the top
+// document, a frame or a shadow root's host, as if it were the field; type
+// without asking the guard.
 func TestTheGuardRefusesASensitiveFieldWhereverFocusIs(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		g := guardOn(t, env)
@@ -188,6 +209,31 @@ func TestTheGuardRefusesASensitiveFieldWhereverFocusIs(t *testing.T) {
 		if got := g.focused(t, "the other site's frame's field"); got.Class != "sensitive" {
 			t.Errorf("the other site's frame's field is %+v, want sensitive", got)
 		}
+
+		c := panelOn(t, env, boxhelpertest.Options{})
+		c.page.Serve("/pwframe", passwordFrame)
+		c.page.Serve("/fields", fieldsPage(c.page.Other()))
+		acted(t, c.model.Call("browser_navigate", map[string]any{"url": c.page.URL() + "fields"}), "the fields")
+		acted(t, c.model.Call("browser_evaluate", map[string]any{"function": oopLoaded}), "the other site's frame")
+		c.take(t, 30_000)
+		f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+		for _, at := range []struct {
+			what string
+			x, y float64
+		}{
+			{"the top document's field", 100, 35}, {"the same process's frame's field", 100, 105},
+			{"the other site's frame's field", 100, 225}, {"the open shadow root's field", 100, 335},
+			{"the closed shadow root's field", 100, 395},
+		} {
+			refusedAt(t, "text typed into "+at.what, c.apply(t, f, clickAt(at.x, at.y), typed("x")), 1,
+				browser.RefusedSensitiveField)
+		}
+		c.handBack(t)
+		r := c.model.Call("browser_evaluate", map[string]any{"function": fieldValues})
+		acted(t, r, "reading the fields")
+		if !strings.Contains(r.Text(), `"||||"`) {
+			t.Errorf("the password fields hold a person's text: %q", r.Text())
+		}
 	})
 }
 
@@ -210,9 +256,11 @@ window.getComputedStyle = () => ({ getPropertyValue: () => 'none' })
 // own world, an input's type getter, getAttribute, the document's
 // activeElement and getComputedStyle still has its password field and its
 // field masked by CSS found sensitive, since the guard reads them in an
-// isolated world of its own. On each pin with its Node.
+// isolated world of its own, and text a person types after clicking each is
+// refused sensitive_field. On each pin with its Node.
 //
-// Mutation: evaluate in the page's own world.
+// Mutations, each red: evaluate in the page's own world; type without asking
+// the guard.
 func TestThePageCannotTalkTheGuardOutOfAField(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		g := guardOn(t, env)
@@ -224,22 +272,41 @@ func TestThePageCannotTalkTheGuardOutOfAField(t *testing.T) {
 				t.Errorf("#%s on a page that lies of it is %+v, want sensitive", id, got)
 			}
 		}
+
+		c := panelOn(t, env, boxhelpertest.Options{})
+		c.page.Serve("/liars", liarsPage)
+		acted(t, c.model.Call("browser_navigate", map[string]any{"url": c.page.URL() + "liars"}), "the liars")
+		c.take(t, 30_000)
+		f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+		for id, y := range map[string]float64{"bare": 35, "masked": 95} {
+			refusedAt(t, "text typed into #"+id, c.apply(t, f, clickAt(100, y), typed("x")), 1,
+				browser.RefusedSensitiveField)
+		}
 	})
 }
 
-// unknownsPage is a page holding a contenteditable #ce at 20, 20 and a
-// focusable canvas #cv at 20, 100.
+// unknownsPage is a page holding a contenteditable #ce at 20, 20, which
+// beacons its text at each input, and a focusable canvas #cv at 20, 100.
 const unknownsPage = `<!doctype html><title>Unknowns</title>
 <style>body{margin:0} #ce,#cv{position:absolute;left:20px;width:300px}</style>
 <div id=ce contenteditable style="top:20px;height:40px"></div>
-<canvas id=cv tabindex=0 style="top:100px;height:100px"></canvas>`
+<canvas id=cv tabindex=0 style="top:100px;height:100px"></canvas>
+<script>
+const ce = document.getElementById('ce')
+ce.addEventListener('input', () => fetch('/beacon/ce-' + encodeURIComponent(ce.textContent)))
+</script>`
 
 // AN UNKNOWN FIELD WAITS FOR THE PERSON'S WORD: a contenteditable and a
 // focusable canvas are each unknown, under an id of their own, and the same
 // element focused again is named by the same id, one per element in the
-// boot, so the person's word on it names it alone. On each pin with its Node.
+// boot, so the person's word on it names it alone. Text a person types into
+// each is refused unknown_field naming it, until a confirm_field of the hold
+// names one: then that one takes their text for the rest of the hold, the
+// other is still refused, and the next hold has forgotten the word. On each
+// pin with its Node.
 //
-// Mutation: name a field by a new id at each check.
+// Mutations, each red: name a field by a new id at each check; allow every
+// unknown field after one confirmation; keep a word past its hold.
 func TestAnUnknownFieldWaitsForThePersonsWord(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		g := guardOn(t, env)
@@ -260,6 +327,33 @@ func TestAnUnknownFieldWaitsForThePersonsWord(t *testing.T) {
 		if ids["ce"] == ids["cv"] {
 			t.Errorf("the contenteditable and the canvas are both named %s, want an id each", ids["ce"])
 		}
+
+		c := panelOn(t, env, boxhelpertest.Options{})
+		c.page.Serve("/unknowns", unknownsPage)
+		acted(t, c.model.Call("browser_navigate", map[string]any{"url": c.page.URL() + "unknowns"}), "the unknowns")
+		c.take(t, 30_000)
+		f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+		unknownAt := func(what string, y float64, want string) string {
+			t.Helper()
+			o := c.apply(t, f, clickAt(100, y), typed("x"))
+			refusedAt(t, what, o, 1, browser.RefusedUnknownField)
+			if !fieldID.MatchString(o.Field) || want != "" && o.Field != want {
+				t.Fatalf("%s: the refusal names field %q, want %q", what, o.Field, want)
+			}
+			return o.Field
+		}
+		ce := unknownAt("text typed into the contenteditable", 40, "")
+		cv := unknownAt("text typed into the canvas", 150, "")
+		if ce == cv {
+			t.Fatalf("the contenteditable and the canvas are both named %s, want an id each", ce)
+		}
+		ok(t, "the person's word on the contenteditable", c.apply(t, f,
+			browser.Event{Kind: browser.EventConfirmField, Field: ce}), 1)
+		ok(t, "text typed into the contenteditable once confirmed", c.apply(t, f, clickAt(100, 40), typed("Ada")), 2)
+		awaitBeacon(t, c.page, "ce-Ada")
+		unknownAt("text typed into the canvas after a word on the contenteditable", 150, cv)
+		c.take(t, 30_000)
+		unknownAt("text typed into the contenteditable in the next hold", 40, ce)
 	})
 }
 
@@ -271,25 +365,28 @@ const safePage = `<!doctype html><title>Safe</title>
 <textarea id=notes style="top:80px;height:80px"></textarea>
 <input id=when type=date style="top:200px;height:30px">`
 
-// A SAFE FIELD TAKES THE TEXT: a text input and a textarea are safe, and a
-// date input is safe and typed key by key, its segments taking no inserted
-// text; the page's own element focused is safe, though DevTools names its
-// frame on it as on a frame's owner. On each pin with its Node.
+// A SAFE FIELD TAKES THE TEXT: a text input and a textarea are safe and take
+// inserted text, and a date input is safe and typed key by key, its segments
+// taking no inserted text; the page's own element focused is safe, taking none,
+// though DevTools names its frame on it as on a frame's owner; text and keys a
+// person types into the input, and after clicking it, into the textarea, reach
+// each as typed. On each pin with its Node.
 //
-// Mutations, each red: refuse everything; enter a frame from any element
-// DevTools names one on.
+// Mutations, each red: refuse everything; refuse every key and text; enter a
+// frame from any element DevTools names one on.
 func TestASafeFieldTakesTheText(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		g := guardOn(t, env)
 		g.page.Serve("/safe", safePage)
 		g.open(t, "safe")
 		for _, f := range []struct {
-			id    string
-			typed bool
-		}{{"name", false}, {"notes", false}, {"when", true}} {
+			id             string
+			typed, inserts bool
+		}{{"name", false, true}, {"notes", false, true}, {"when", true, false}} {
 			g.focus(t, "#"+f.id, `() => { document.getElementById('`+f.id+`').focus(); return 'focused' }`)
-			if got := g.focused(t, "#"+f.id); got.Class != "safe" || got.Typed != f.typed || got.Field != "" {
-				t.Errorf("#%s is %+v, want safe, typed %t", f.id, got, f.typed)
+			want := finding{Class: "safe", Typed: f.typed, Inserts: f.inserts}
+			if got := g.focused(t, "#"+f.id); got != want {
+				t.Errorf("#%s is %+v, want %+v", f.id, got, want)
 			}
 		}
 		g.focus(t, "the page's own element", `() => {
@@ -300,6 +397,14 @@ func TestASafeFieldTakesTheText(t *testing.T) {
 		if got := g.focused(t, "the page's own element"); got != (finding{Class: "safe"}) {
 			t.Errorf("the page's own element, focused, is %+v, want safe", got)
 		}
+
+		c, f := typingOn(t, env, "name")
+		ok(t, "the input's text and keys", c.apply(t, f, typed("Adaa"), pressed(browser.KeyBackspace),
+			typed(" Lovelace")), 3)
+		ok(t, "the textarea's text and keys", c.apply(t, f, clickAt(100, 120), typed("line one"),
+			pressed(browser.KeyEnter), typed("line two")), 4)
+		awaitBeacon(t, c.page, "name-1-Ada Lovelace")
+		awaitBeacon(t, c.page, "notes-2-line one\nline two")
 	})
 }
 
@@ -323,10 +428,12 @@ func textInput(extra map[string]any) map[string]any { return facts("input", "inp
 // case, digits and punctuation, a phrase also run in, or its aria-label,
 // placeholder or labels; near misses are safe; a field a script draws, by any
 // role, an embedded one, a frame not entered and a bare custom element are
-// unknown; a date is typed as keys. On the probe, each Node.
+// unknown; a date is typed as keys; only a text field, an editable element or a
+// fenced frame takes inserted text. On the probe, each Node.
 //
 // Mutations, each red: match inside a word; split no identifier; miss a run-in
-// phrase, a token as a name or a later role.
+// phrase, a token as a name or a later role; let every field take inserted
+// text.
 func TestTheGuardsWordsHoldEveryDisguiseAndNoNearMiss(t *testing.T) {
 	type want struct {
 		Class string `json:"class"`
@@ -413,6 +520,22 @@ func TestTheGuardsWordsHoldEveryDisguiseAndNoNearMiss(t *testing.T) {
 		"a month":                     {facts("input", "input", "month", nil), want{Class: "safe", Typed: true}},
 		"a week":                      {facts("input", "input", "week", nil), want{Class: "safe", Typed: true}},
 	}
+	inserts := map[string]struct {
+		facts map[string]any
+		want  bool
+	}{
+		"a text input":             {textInput(nil), true},
+		"a password input":         {facts("input", "input", "password", nil), true},
+		"a textarea":               {facts("textarea", "textarea", "", nil), true},
+		"a contenteditable":        {facts("div", "", "", map[string]any{"editable": true}), true},
+		"a button":                 {facts("button", "", "", nil), false},
+		"a checkbox":               {facts("input", "input", "checkbox", nil), false},
+		"a select":                 {facts("select", "", "", nil), false},
+		"a date":                   {facts("input", "input", "date", nil), false},
+		"a canvas":                 {facts("canvas", "", "", nil), false},
+		"a fenced frame":           {facts("fencedframe", "", "", nil), true},
+		"a textbox a script draws": {facts("div", "", "", map[string]any{"role": "textbox"}), false},
+	}
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
 		for what, c := range cases {
@@ -420,6 +543,15 @@ func TestTheGuardsWordsHoldEveryDisguiseAndNoNearMiss(t *testing.T) {
 			probe.Do(map[string]any{"op": "classify", "facts": c.facts}, &got)
 			if got != c.want {
 				t.Errorf("%s is %+v, want %+v", what, got, c.want)
+			}
+		}
+		for what, c := range inserts {
+			var got struct {
+				Inserts bool `json:"inserts"`
+			}
+			probe.Do(map[string]any{"op": "classify", "facts": c.facts}, &got)
+			if got.Inserts != c.want {
+				t.Errorf("%s takes inserted text: %t, want %t", what, got.Inserts, c.want)
 			}
 		}
 	})
@@ -510,11 +642,12 @@ func TestTheGuardsDescentEndsUnknownPastItsBounds(t *testing.T) {
 // take a tenth digit the registry draws a new boot, in which the names start
 // again from f1, a field named before taking a new one; and a check that
 // fails, tried again on fresh sessions and failing again, is unknown, named
-// in the boot, logged once without a word of the page. On the probe, beside
-// a stand-in registry, on each Node.
+// in the boot, taking text as the browser commits it once a person's word
+// names it, logged once without a word of the page. On the probe, beside a
+// stand-in registry, on each Node.
 //
 // Mutations, each red: number past nine digits in the old boot; answer a
-// check that failed twice safe.
+// check that failed twice safe, or taking no text.
 func TestAFieldsIdIsItsBootsAndAFieldNotReadIsUnknown(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
@@ -532,10 +665,32 @@ func TestAFieldsIdIsItsBootsAndAFieldNotReadIsUnknown(t *testing.T) {
 			t.Errorf("fields a, b and a again were named %q in boot %s, want %q, the last two in the new boot",
 				got.IDs, got.Boot, want)
 		}
-		if got.Failed != (finding{Class: "unknown", Field: "f3"}) || got.Tried != 2 || len(got.Logged) != 1 ||
-			got.Logged[0].Kind != "guard_failed" {
+		failed := finding{Class: "unknown", Inserts: true, Field: "f3"}
+		if got.Failed != failed || got.Tried != 2 || len(got.Logged) != 1 || got.Logged[0].Kind != "guard_failed" {
 			t.Errorf("a check whose every call failed found %+v in %d tries, logging %+v; want unknown, named f3, "+
 				"tried twice and logged once", got.Failed, got.Tried, got.Logged)
+		}
+	})
+}
+
+// A PERSON'S WORD ON A FIELD IS FORGOTTEN WITH ITS BOOT: a confirm_field
+// holds for the hold it was said in, not the next, and not once the registry
+// draws a new boot, whose field names start again from f1, so a word on an
+// old f1 never lets typing into a new one. On the probe, beside a stand-in
+// registry, on each Node.
+//
+// Mutation: keep the word past its boot.
+func TestAPersonsWordOnAFieldIsForgottenWithItsBoot(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		probe := boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t)
+		var got struct {
+			Held    bool `json:"held"`
+			Next    bool `json:"next"`
+			Renewed bool `json:"renewed"`
+		}
+		probe.Do(map[string]any{"op": "field_words"}, &got)
+		if !got.Held || got.Next || got.Renewed {
+			t.Errorf("a word on f1 holds %+v, want for its hold alone, not the next and not past its boot", got)
 		}
 	})
 }

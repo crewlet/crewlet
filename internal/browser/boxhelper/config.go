@@ -245,10 +245,10 @@ type config struct {
 // most dialogs a state lists, with each message's and default's characters;
 // a person's input: how long a batch waits for one missing before it, how
 // many answers of an epoch the box keeps, how long one event's call to the
-// browser may take, and the most events of a batch, clicks of a press and
-// delta of a wheel; a select's offer: its options, each label's characters
-// and each value's bytes; and how many frames and closed shadow roots deep the
-// guard follows a page's focus.
+// browser may take, and the most events of a batch, clicks of a press, delta
+// of a wheel and characters of text typed or copied; a select's offer: its
+// options, each label's characters and each value's bytes; and how many
+// frames and closed shadow roots deep the guard follows a page's focus.
 type configControl struct {
 	ArmLimitMS    int `json:"arm_limit_ms"`
 	TTLMaxMS      int `json:"ttl_max_ms"`
@@ -270,6 +270,7 @@ type configControl struct {
 	Options       int `json:"options"`
 	LabelChars    int `json:"label_chars"`
 	ValueBytes    int `json:"value_bytes"`
+	TextChars     int `json:"text_chars"`
 	GuardFrames   int `json:"guard_frames"`
 	GuardRoots    int `json:"guard_roots"`
 }
@@ -402,7 +403,7 @@ func configJSON(s Settings) ([]byte, error) {
 		GapMS: int(browser.InputBudget / time.Millisecond), Records: browser.MaxOutcomeRecords, EventMS: mcpActionMS,
 		BatchEvents: browser.MaxBatchEvents, Clicks: browser.MaxClicks, WheelDelta: browser.MaxWheelDelta,
 		Options: browser.MaxSelectOptions, LabelChars: browser.MaxTitleChars, ValueBytes: browser.MaxOptionValueBytes,
-		GuardFrames: control.GuardFrames, GuardRoots: control.GuardRoots}
+		TextChars: browser.MaxTextChars, GuardFrames: control.GuardFrames, GuardRoots: control.GuardRoots}
 	c.Words = configWords{Closing: browser.ClosingWords, Tabs: browser.TabsWords, Opened: browser.OpenedWords,
 		Closed: browser.ClosedWords, More: browser.MoreWords}
 	body, err := json.Marshal(c)

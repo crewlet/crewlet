@@ -107,13 +107,13 @@ scrollTo(0, 100)
 // frames at a fractional place behind a border and padding, and transformed,
 // is not dispatched; its options are offered in the state, and the choice
 // reaches the page with its input and change, only the input composed, a value
-// not offered enabled option_unknown, the offer kept. A listbox takes the
-// click. Each point lies a pixel inside its select's edge as the mouse lands,
-// in a frame drawn at its rounded origin or scaled. On each pin with its Node.
+// not offered enabled option_unknown, the offer kept until a key. A listbox
+// takes the click. Each point lies a pixel inside its select's edge, in a frame
+// at its rounded origin or scaled, as the mouse lands. On each pin, its Node.
 //
 // Mutations, each red: dispatch the click; set the value without its events;
-// fire the change composed; hit-test without the page's scroll; enter a frame
-// at its exact origin; enter a transformed frame unscaled.
+// fire the change composed; hit-test unscrolled; enter a frame at its exact
+// origin, or a transformed one unscaled; keep the offer past a key.
 func TestAClickOnAPopupSelectOpensItsMenuInThePanel(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		c := panelOn(t, env, boxhelpertest.Options{})
@@ -156,6 +156,10 @@ func TestAClickOnAPopupSelectOpensItsMenuInThePanel(t *testing.T) {
 		ok(t, "the choice kept on offer", c.apply(t, f, chosen(top.ID, "vb")), 1)
 		answered("the top document's choice", "input-top-vb", "change-top-vb")
 		refusedAt(t, "a choice on a select no longer offered", c.apply(t, f, chosen(top.ID, "vc")), 0,
+			browser.RefusedNoSelect)
+		again := pick("the top document's select again", 120, 215, "va", "")
+		ok(t, "an Escape with it offered", c.apply(t, f, pressed(browser.KeyEscape)), 1)
+		refusedAt(t, "a choice once a key was applied", c.apply(t, f, chosen(again.ID, "vc")), 0,
 			browser.RefusedNoSelect)
 
 		pick("the closed shadow root's select", 360, 215, "x1", "x2")
