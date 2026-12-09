@@ -1195,6 +1195,8 @@
   - `internal/sandbox/executor.TestATextTokenQueuesNothingBehindARun`
   - `internal/sandbox/executor.TestATextTokenQueuesNoMarkBehindTheValuePass`
   - `internal/redact.TestTheGrowthBoundIsTheMostAnyRuleMakesOfWhatItReads`
+  - `internal/redact.TestTheGrowthBoundHoldsAcrossAValuesEscapedBreaks`
+  - `internal/sandbox/executor.FuzzTheScrubGrowsATextNoMoreThanItsBound`
   - `internal/sandbox/executor.TestTheScrubsGrowthBoundsEveryWayItWritesMore`
   - `internal/sandbox/executor.TestTheBoxHoldsTheTextToTheGrowthExactly`
   - `internal/sandbox/executor.TestTheBoxCountsOnlyWhatATakeKeepsApart`
@@ -7136,8 +7138,9 @@ payloads, and only the take classes them.
 archive it cut (U, `<dest>.whole`) beside the trimmed one (T) when U is within
 `SessionKeptMaxBytes` and its text provably within the take's text room once
 scrubbed (`wholeCheck`): `(plain − counted) × R + markers ≤ room`, R the most
-the scrub makes of what it reads, 23/5 (`redact.GrowthBound`, derived from the
-rules and their markers, handed to the box as the most text that fits,
+the scrub makes of what it reads, 7 (`redact.GrowthBound`, derived from the
+rules and their markers, a password's value read on across escaped breaks
+writing a marker for each piece, `\na` becoming `\n[REDACTED:password]`, handed to the box as the most text that fits,
 ⌊room × den / num⌋, so its shell multiplies nothing and a 32-bit one holds every
 number it computes), `counted` an
 awk lower bound on the bytes a take keeps apart (`mediaLowAwk`: every complete
@@ -7148,7 +7151,7 @@ room for two markers for each
 counted string: a token is kept apart or redacted whole, with at most a
 payload's prefix and its own marker (the amendment before this one), and a
 match decided before it may end inside it. The room is `wholeTextRoom`,
-50,219,414 bytes, so U is kept only where its text is about 10.4 MiB of
+50,219,414 bytes, so U is kept only where its text is about 6.8 MiB of
 plaintext or less.
 
 **Paired, never guessed.** A word beside U (`<dest>.whole.word`) names T's
@@ -7163,7 +7166,7 @@ definition keeps its payloads inline, so a trimmer's take that cut one would
 keep inline what its box counted; the cut is Claude Code's alone
 (`definitionsSender`), the only harness that sends one again.
 
-- **Measured:** of 19,717 Claude Code threads on one developer's machine
-  (sizes only), 99.6 % hold text within 10.4 MiB, 85.9 % of those past 4 MiB,
-  7.5 % of those past 10 MiB; none held a payload of 1 MiB, so the payload
+- **Measured:** of 19,714 Claude Code threads on one developer's machine
+  (sizes only), 99.1 % hold text within 6.8 MiB, 96.8 % of those past 1 MiB,
+  70.0 % of those past 4 MiB; none held a payload of 1 MiB, so the payload
   half is the tests'.

@@ -441,14 +441,11 @@ func TestTheScrubsGrowthBoundsEveryWayItWritesMore(t *testing.T) {
 // num⌋ ([wholeTextFits]), so a text whose growth fills the room to the byte is
 // kept whole and one byte less of room is not, at every count the box may give.
 //
-// Mutation: hand the box R rounded to an integer or a decimal, or drop den
-// from the room, and a case goes red.
+// Mutation: hand the box the room rounded, or the text that fits it rounded
+// up, and a case goes red.
 func TestTheBoxHoldsTheTextToTheGrowthExactly(t *testing.T) {
 	t.Parallel()
 	g := scrubGrowth()
-	if g.num%g.den == 0 {
-		t.Fatalf("the premise: the growth %d/%d is an integer, so no rounding could show", g.num, g.den)
-	}
 	dir, plain := t.TempDir(), 10*g.den
 	for _, counted := range []int64{0, 3 * g.den} {
 		text := plain - counted

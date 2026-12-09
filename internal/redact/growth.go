@@ -10,10 +10,11 @@ import (
 // over that occurrence's own bytes. A token's rule writes its marker for its
 // whole match, or for its bytes before a key it ran into ([cutGrowth]); a
 // key's rule (a password's, an AWS secret's) keeps its key and separator and
-// writes its marker for the shortest value it takes; a private key's block is
-// its marker for both armour lines. A reader holding a text's size before its
-// redaction holds what the redaction keeps of it within this
-// (internal/sandbox/executor's box count of a session's text).
+// writes its marker for the shortest value it takes, and again for each piece
+// of a value read on across an escaped break, the break kept ([valuePiece]);
+// a private key's block is its marker for both armour lines. A reader holding
+// a text's size before its redaction holds what the redaction keeps of it
+// within this (internal/sandbox/executor's box count of a session's text).
 func GrowthBound() (num, den int) {
 	num, den = 1, 1
 	most := func(out, in int) {
@@ -25,6 +26,11 @@ func GrowthBound() (num, den int) {
 		short := shortestMatch(r.pattern)
 		if r.value != nil {
 			most(short+len(r.with), short+valueLeast(r))
+			for _, b := range escapedBreaks {
+				if valueCrosses(r, b) {
+					most(valuePiece(r, b))
+				}
+			}
 			continue
 		}
 		most(len(r.with), short)
@@ -36,6 +42,28 @@ func GrowthBound() (num, den int) {
 	}
 	most(len(keyMarker), shortestMatch(keyBegin())+shortestMatch(keyEnd()))
 	return num, den
+}
+
+// valuePiece is what a key's rule r makes of a piece of its value after the
+// escaped break b: the break as it stands and r's marker, for the break and
+// the one byte a piece holds at least, a piece with none having no marker.
+func valuePiece(r rule, b string) (out, in int) {
+	return len(b) + len(r.with), len(b) + 1
+}
+
+// valueCrosses reports whether a key's rule r's value can hold the escaped
+// break b: a value [valueEnd] reads, which runs on across one, or a run of
+// bytes ([rule.valueIn]) that admits every byte of b.
+func valueCrosses(r rule, b string) bool {
+	if r.valueIn == nil {
+		return true
+	}
+	for i := range len(b) {
+		if !r.valueIn(b[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // valueLeast is the fewest bytes of value a key's rule r takes.

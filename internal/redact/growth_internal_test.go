@@ -10,13 +10,14 @@ import (
 // keyed rule's with the shortest value it takes, a key's block its two armour
 // lines, a token cut at a key, [cutTokensGrow]) is no longer than
 // [shortestMatch] says, and what [Secrets] makes of it grows by at most
-// [GrowthBound]'s num/den; and the bound is reached, by the rule whose marker
-// is longest over its shortest match, so it is no looser than the tables make
-// it.
+// [GrowthBound]'s num/den, as does each piece a value adds after an escaped
+// break; and the bound is reached, by a piece of a value or a rule's
+// shortest text, so it is no looser than the tables make it.
 //
 // Mutation: count a keyed rule's value as its marker's length, or leave out
-// of the bound the rule that reaches it, and a case goes red. A key's block
-// is below the bound today, so its case, not the bound's reach, holds it.
+// of the bound the piece or the rule that reaches it, and a case goes red. A
+// key's block is below the bound today, so its case, not the bound's reach,
+// holds it.
 func TestTheGrowthBoundIsTheMostAnyRuleMakesOfWhatItReads(t *testing.T) {
 	t.Parallel()
 	num, den := GrowthBound()
@@ -52,6 +53,21 @@ func TestTheGrowthBoundIsTheMostAnyRuleMakesOfWhatItReads(t *testing.T) {
 			check(r.with, short+strings.Repeat("aB3/", awsSecretMin/4))
 		default:
 			check(r.with, short+"x")
+		}
+		for _, b := range escapedBreaks {
+			if !valueCrosses(r, b) {
+				continue
+			}
+			one := short + "x" + b + "x"
+			two := one + b + "x"
+			check(r.with+" across "+b, two)
+			piece, in := len(Secrets(two))-len(Secrets(one)), len(b)+1
+			if piece*den > num*in {
+				t.Errorf("%s: a piece after %s adds %d bytes for %d, past %d/%d", r.with, b, piece, in, num, den)
+			}
+			if piece*den == num*in {
+				reached = true
+			}
 		}
 	}
 	check(keyMarker, shortestOfRule(t, keyBegin())+"\n"+shortestOfRule(t, keyEnd()))
@@ -151,5 +167,37 @@ func keyAndValueInsideARun(t *testing.T, check func(what, text string)) {
 				}
 			}
 		}
+	}
+}
+
+// A VALUE READ ON ACROSS ITS ESCAPED BREAKS GROWS WITHIN THE BOUND, however
+// many it holds: each piece between them is its own marker
+// ([escapedBreaks], [valuePiece]), so a password's value of one byte after
+// each break, written as a string writes it or as JSON writes that string,
+// approaches the bound and never passes it.
+//
+// Mutation: leave the pieces out of [GrowthBound] and every spelling goes red.
+func TestTheGrowthBoundHoldsAcrossAValuesEscapedBreaks(t *testing.T) {
+	t.Parallel()
+	num, den := GrowthBound()
+	read := 0
+	for _, r := range rules() {
+		if r.value == nil {
+			continue
+		}
+		short := shortestOfRule(t, r.pattern)
+		for _, b := range []string{`\n`, `\r\n`, `\\n`, `\\r\\n`} {
+			in := short + "a" + strings.Repeat(b+"a", 1000)
+			got := Secrets(in)
+			if strings.Count(got, r.with) > 1 {
+				read++
+			}
+			if len(got)*den > num*len(in) {
+				t.Errorf("%s across %s: %d bytes become %d, past %d/%d", r.with, b, len(in), len(got), num, den)
+			}
+		}
+	}
+	if read == 0 {
+		t.Error("the premise: no value is read on across an escaped break")
 	}
 }

@@ -1,8 +1,13 @@
 package executor
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // fuzzPlanted and fuzzStraddle are the values a fuzzed take scrubs by value:
@@ -75,6 +80,61 @@ func FuzzATakeKeepsInlineNoMoreThanTheBoxEstimates(f *testing.F) {
 				t.Errorf("the take keeps %d bytes inline of %d, the box counting %d as media under %s: past its "+
 					"estimate %d/%d", len(inline), plain, counted, awk, est, g.den)
 			}
+		}
+	})
+}
+
+// A TAKE'S SCRUB GROWS A TEXT BY NO MORE THAN ITS BOUND ([scrubGrowth]),
+// whatever the text repeats: a piece written over at least 16 KiB, as a
+// transcript's JSON string, as its raw line and as a file of its own, each
+// way the take scrubs a text, with values configured; the text the take keeps
+// inline is within the plaintext times the bound. Its seeds are the shapes
+// that grow most: a password's value read on across escaped breaks of either
+// spelling, a key's shortest value, a token whole and cut at a key, a JSON
+// credential's member and a configured value.
+//
+// Mutation: leave a value's pieces out of redact.GrowthBound, and the
+// escaped-break seeds go red.
+func FuzzTheScrubGrowsATextNoMoreThanItsBound(f *testing.F) {
+	token := "gh" + "p_" + strings.Repeat("A1", 17)
+	for _, seed := range []string{
+		"pwd=a" + strings.Repeat(`\na`, 80),
+		"pwd=a" + strings.Repeat(`\r\na`, 50),
+		"pwd=x ",
+		"password: x\n",
+		token + "A1 ",
+		token + "pwd=x ",
+		`{"api_key":"x"} `,
+		fuzzPlanted + " ",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, piece string) {
+		if piece == "" || len(piece) > 256 {
+			return
+		}
+		text := strings.Repeat(piece, (16<<10)/len(piece)+1)
+		quoted, err := json.Marshal(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive := tarOf(t, map[string]string{
+			"projects/p/s.jsonl": `{"type":"user","text":` + string(quoted) + "}\n" + text + "\n",
+			"notes.md":           text,
+		})
+		whole, body := mediaTake(t, archiveTar, archive, newScrubber([]string{fuzzPlanted, fuzzStraddle}),
+			executorkeep.SessionMaxBytes)
+		_, _, apart := keptApart(t, body)
+		var inline int64
+		for _, member := range gzipMembers(t, whole) {
+			digest := sha256.Sum256(member)
+			if _, ok := apart[hex.EncodeToString(digest[:])]; !ok {
+				inline += int64(len(mediaPlain(t, member)))
+			}
+		}
+		plain, g := plainOf(t, archive), scrubGrowth()
+		if inline*g.den > plain*g.num {
+			t.Errorf("%.40q: the take keeps %d bytes inline of %d, past %d/%d", piece, inline, plain, g.num, g.den)
 		}
 	})
 }
