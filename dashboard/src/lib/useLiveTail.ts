@@ -105,7 +105,7 @@ export function foldTail(view: LiveView, answer: ExecutorTailAnswer): LiveView {
   const kept: ExecutorTailAnswer = out ? { ...answer, output: { ...out, text: "" } } : answer;
   const next: LiveView = { ...view, answer: kept, final: answer.outcome === "not_running" };
   if (answer.outcome !== "tail" || !out) return next;
-  next.behind = out.behind ?? 0;
+  next.behind = out.behind;
   next.held = out.held ?? 0;
   // `start` IS ALWAYS A NUMBER on an answer, 0 included: compared with an
   // offset left out at 0, a delta from the start of a reading that had

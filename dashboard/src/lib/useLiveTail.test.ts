@@ -29,6 +29,7 @@ function cursored(
     cut: false,
     as_of: "2026-10-06T09:00:00Z",
     finished: false,
+    behind: 0,
     reset,
     epoch,
     start,
@@ -124,7 +125,7 @@ describe("a live view", () => {
   });
 
   // IT CARRIES HOW FAR THE HOST'S READING HAS TO GO, each answer's own, none
-  // once an answer says none (the engine leaves `behind` out at 0).
+  // once an answer says none.
   //
   // Mutation: keep the first answer's `behind`, and the caught-up view still
   // says it is behind.

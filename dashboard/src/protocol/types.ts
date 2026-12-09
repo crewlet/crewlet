@@ -5566,8 +5566,8 @@ export interface ExecutorOutput {
   /** The text replaces what the asker holds rather than following it. */
   reset?: boolean;
   /** Bytes of the job's stream the host's reading has not read yet, while it
-   *  catches up: `finished` may be true already. */
-  behind?: number;
+   *  catches up: `finished` may be true already; 0 once caught up. */
+  behind: number;
   /** Bytes written but not shown yet, until their redaction is settled. */
   held?: number;
 }
