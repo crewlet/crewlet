@@ -94,10 +94,10 @@ func TestALiveCountIsItsCollectionsCountHoweverTheStreamArrives(t *testing.T) {
 					t.Fatalf("read 61 bytes at a time: %+v; the collection counts %+v", got, want)
 				}
 			})
-			t.Run("past the display's window", func(t *testing.T) {
-				// THE REQUESTS ARE ALL BEFORE THE LAST WINDOW a display read
-				// begins from, as a long run's early requests are.
-				noise := strings.Repeat(`{"type":"crewlet.noise"}`+"\n", executor.LiveWindow/16)
+			t.Run("a mebibyte before the stream's end", func(t *testing.T) {
+				// THE REQUESTS ARE ALL A MEBIBYTE BEFORE THE STREAM'S END, as a
+				// long run's early requests are.
+				noise := strings.Repeat(`{"type":"crewlet.noise"}`+"\n", (1<<20)/16)
 				long := stream + noise
 				whole, err := executor.CollectedCount(runner, []byte(long))
 				if err != nil || whole != want {
@@ -107,14 +107,14 @@ func TestALiveCountIsItsCollectionsCountHoweverTheStreamArrives(t *testing.T) {
 				c := executor.CountingBy(runner, executor.CountReadBytes)
 				b.Put(out.Stdout, long)
 				if got := read(c, sandbox.RequestCount{}, "whole"); got != want {
-					t.Fatalf("read past the display's window: %+v; the collection counts %+v", got, want)
+					t.Fatalf("read a mebibyte before the end: %+v; the collection counts %+v", got, want)
 				}
 			})
 			t.Run("a read takes what grew", func(t *testing.T) {
 				// A RUN HOURS LONG costs each tick what it wrote since the
 				// last, never its whole stream again.
 				c := executor.CountingBy(runner, executor.CountReadBytes)
-				noise := strings.Repeat(`{"type":"crewlet.noise"}`+"\n", executor.LiveWindow/16)
+				noise := strings.Repeat(`{"type":"crewlet.noise"}`+"\n", (1<<20)/16)
 				b.Put(out.Stdout, stream+noise)
 				got := read(c, sandbox.RequestCount{}, "whole")
 				grew := `{"type":"crewlet.noise","grew":true}` + "\n"

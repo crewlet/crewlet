@@ -36,7 +36,9 @@ func TestEveryAuthRouteIsClassified(t *testing.T) {
 	unguarded := []string{
 		auth.PathAuthConfig, auth.PathAuthLogin,
 		auth.AuthInvitePrefix + "{id}", auth.AuthResetPrefix + "{id}",
-		auth.PathAuthLogout, auth.PathAuthOIDCStart, auth.PathAuthOIDCCallback,
+		auth.PathAuthLogout, auth.PathAuthOIDCStart, auth.PathAuthOIDCCallback, auth.PathAuthOIDCFactor,
+		// The issuer's own notices, public: the signed token is the credential.
+		auth.PathAuthOIDCEvents, auth.PathAuthOIDCLogout,
 	}
 	// EVERYTHING ELSE NEEDS A SESSION, and the list is spelled out rather
 	// than derived as "the rest": a route that went missing from the

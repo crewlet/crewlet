@@ -216,6 +216,13 @@ type viewRequest struct {
 // Binding is the id and the deadline the request was minted under.
 func (r viewRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
+// Writes is false although a watch or an unwatch changes the hub's leases,
+// because no replay of one can outlive the process it named: [viewRequest.Holder]
+// is the holder's incarnation, new at every boot, and a restarted holder
+// answers moved and changes nothing ([viewServer]). Within one process, the
+// guard takes each id once (internal/signedask).
+func (r viewRequest) Writes() bool { return false }
+
 // About is the seat whose holder the request is for, and its run.
 func (r viewRequest) About() (uuid.UUID, string) { return r.Seat, r.TurnID }
 

@@ -414,6 +414,10 @@ var contract = []Entry{
 	{"LinkHost", ReadInterface, "internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse"},
 	{"LinkHostsAnswer", ReadInterface, "internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse"},
 	{"LinkHostKind", ReadUnion, "internal/api/queries.TestTheDashboardKnowsExactlyTheLinkHostKinds"},
+	{"OperatorNotice", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
+	{"OperatorNoticesAnswer", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
+	{"OperatorNoticeKind", ReadUnion, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
+	{"OperatorNoticeSeverity", ReadUnion, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 
 	// vendortext.ts
 	{"VendorTextPart", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
@@ -915,6 +919,9 @@ var contract = []Entry{
 
 	// links.ts
 	{"PAGE_ADDRESS_PREFIX", ReadScalar, "internal/doclet.TestTheDashboardAddressesAPageTheWayTheBacklinksReadIt"},
+	{"ARTIFACT_LINK_PREFIX", ReadScalar, "internal/api/artifactsapi.TestTheDashboardReadsAnArtifactsLinkAsTheEngineSpellsIt"},
+	{"ARTIFACT_LABEL_LENGTH", ReadScalar, "internal/api/artifactsapi.TestTheDashboardReadsAnArtifactsLinkAsTheEngineSpellsIt"},
+	{"ARTIFACT_LABEL_ALPHABET", ReadScalar, "internal/api/artifactsapi.TestTheDashboardReadsAnArtifactsLinkAsTheEngineSpellsIt"},
 
 	// pages.ts
 	{"PageReadsAnswer", ReadInterface, "internal/api/queries.TestThePageScreenReadsWhatTheseAnswersSend"},

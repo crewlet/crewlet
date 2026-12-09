@@ -16,9 +16,13 @@ import (
 // StreamText is [streamText] for the package's external tests.
 var StreamText = streamText
 
-// StageAdvance is [stageAdvance], where a rule's stage's first window ends, for
-// the package's external tests.
-const StageAdvance = stageAdvance
+// StageAdvance is [stageAdvance], where a rule's stage's first window's
+// decisions end and its next resumes, and StageStep [stageStep], how far its
+// first window reads, for the package's external tests.
+const (
+	StageAdvance = stageAdvance
+	StageStep    = stageStep
+)
 
 // KeysBytes is [keysBytes], for the package's external tests.
 const KeysBytes = keysBytes
@@ -67,9 +71,10 @@ func NewPoisonedStream(w io.Writer) *Stream {
 // across its window, drawn from r: a token's run through long base64 and
 // base64url, a Google token's dots and an SSH certificate's padding, an AWS
 // secret's value and its separator's spaces, a password's value through
-// escaped breaks and backslashes, chains of keys, keys' blocks forward and back
-// and on one line, a token's run inside a block, values below keys at
-// [MaxReach] and a byte past it, and the words and punctuation between them.
+// escaped breaks and backslashes, a token run into a key, chains of keys,
+// keys' blocks forward and back and on one line, a token's run inside a
+// block, values below keys at [MaxReach] and a byte past it, and the words
+// and punctuation between them.
 // Its lengths run around a reach and around a stage's advance, so what a
 // window decides falls on every side of where it ends.
 func streamText(r *rand.Rand, size int) string {
@@ -119,6 +124,10 @@ func streamText(r *rand.Rand, size int) string {
 		func() string { return "crewlet_rt1.Tq0d_8-x.subj.1792927401." + run(b64url, 43) },
 		func() string { return "ghp_" + run("abcdefABCDEF0123456789", 36+r.IntN(long()+1)) },
 		func() string { return "pwd=" + run(b64, long()) },
+		func() string {
+			return pick("sk-", "ya29.", "ssh-ed25519-cert-v01@openssh.com ", "ghp_") + run(b64url, long()) +
+				pick("password", "Pwd_", "aws_session_token", "AWS_SECRET_ACCESS_KEY") + pick("=", ": ", " ", "==") + run(b64, 40)
+		},
 		func() string {
 			return "password: " + run(b64, 10) + `\n` + run(b64, long()) + strings.Repeat(`\`, r.IntN(3)*long()) + pick(`\n"`, `\nabc`, " ", "")
 		},
@@ -474,64 +483,6 @@ func (p *pipeline) held() streamHeld {
 	return h
 }
 
-// streamWindow is the most a rule's stage holds of its input between two
-// writes: [stageReach] behind where it resumes, less than [stageStep] past it,
-// and the piece handed last, [pieceBytes] and a marker past it at most.
-var streamWindow = stageReach + stageStep + pieceBytes + longestMarker()
-
-// longestMarker is the longest marker a rule writes ([ruleMarkers]), read
-// from the table so that a rule added with a longer one moves the figure: a
-// DigitalOcean token's, a byte longer than an AWS secret's.
-func longestMarker() int {
-	n := 0
-	for _, m := range ruleMarkers() {
-		n = max(n, len(m))
-	}
-	return n
-}
-
-// streamBound is the most a [Stream]'s stages hold between two writes, as text
-// and as entries (values, edits, claims, blocks), derived from the code: the
-// piece carried short of the next offset ([pipeline.feed]), under
-// [pieceBytes]; every rule's stage, claims stage and reader holds
-// [streamWindow]; the keys' stage holds what lies behind where it reads (four
-// blocks' reach) and a step past it, and while it waits on claims the text
-// every claims stage holds past its resume. An edit stands for a marker,
-// fifteen bytes of input at least, at 32 bytes; a value, six bytes, at 16, as
-// many again while trimmed; a claim, five bytes (`pwd:` and a break), at 96;
-// the early windows, [earlyWindows] at 32 in each of two lists and at 16 in
-// the list of what was written at each; and the room for the edits the claims
-// stages hand on ([handedEdits]).
-func streamBound() (text, entries int) {
-	table := len(rules())
-	readers := 1
-	for _, r := range rules() {
-		if r.value != nil && r.keyed != passwordRule() {
-			readers++
-		}
-	}
-	tracking := table - 1 + readers
-	keys := keysBytes
-	lag := (table - 1 + 1) * (stageStep + pieceBytes + longestMarker())
-	text = (table+tracking)*streamWindow + keys + lag + pieceBytes
-	entries = tracking*streamWindow*32/15 + 2*2*16*((stageReach+8)/6+1) + (keys+stageStep)*96/5 + 2*32*earlyWindows + 16*earlyWindows +
-		32*handedEdits()
-	return text, entries
-}
-
-// handedEdits is the most edits the claims stages keep room for, which they
-// share ([ruleStage.hand]): those in a piece and a marker of output, each a
-// marker, at append's growth past 256 (a quarter and 192), rounded up to a
-// page of 32-byte edits.
-func handedEdits() int {
-	shortest := len(keyMarker)
-	for _, m := range ruleMarkers() {
-		shortest = min(shortest, len(m))
-	}
-	n := (pieceBytes+longestMarker())/shortest + 2
-	return n + n/4 + 192 + 8192/32
-}
-
 // A STREAM HOLDS NO MORE THAN ITS STAGES' WINDOWS, whatever the text and
 // however it is cut: each rule's stage a buffer no larger than [streamWindow]
 // and edits no more than the markers that fit in it, all together no more
@@ -585,12 +536,12 @@ func TestAStreamHoldsNoMoreThanItsStagesWindows(t *testing.T) {
 			most = most.atLeast(h)
 		}
 		_ = s.Close()
-		if closing > streamWindow {
+		if closing > streamWindow() {
 			t.Errorf("%s: as the last stage closed, the stages held %d KiB of buffers, more than one window: each closed holding its input", name, closing>>10)
 		}
 		switch {
-		case most.stageText > streamWindow:
-			t.Errorf("%s: a stage held %d bytes of its input, past the %d of its window", name, most.stageText, streamWindow)
+		case most.stageText > streamWindow():
+			t.Errorf("%s: a stage held %d bytes of its input, past the %d of its window", name, most.stageText, streamWindow())
 		case most.stageEdits > boundEdits:
 			t.Errorf("%s: a stage kept %d edits, past the %d markers that fit past where it resumes", name, most.stageEdits, boundEdits)
 		case most.rooms > 32*handedEdits():
@@ -600,7 +551,7 @@ func TestAStreamHoldsNoMoreThanItsStagesWindows(t *testing.T) {
 		}
 		t.Logf("%s: held %d KiB of text, %d KiB of entries; a stage at most %d KiB and %d edits; %d KiB at the last close", name, most.text>>10, most.entries>>10, most.stageText>>10, most.stageEdits, closing>>10)
 	}
-	t.Logf("bound: %d KiB of text, %d KiB of entries; a stage %d KiB and %d edits", boundText>>10, boundEntries>>10, streamWindow>>10, boundEdits)
+	t.Logf("bound: %d KiB of text, %d KiB of entries; a stage %d KiB and %d edits", boundText>>10, boundEntries>>10, streamWindow()>>10, boundEdits)
 }
 
 // atLeast is the most of m and h, figure by figure.

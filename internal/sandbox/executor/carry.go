@@ -59,6 +59,10 @@ type sessionRecord struct {
 	// ([sandbox.Result.FellBack]), as the box holds it: bounded by its one
 	// reader, where the result is built ([Runner.Collect]). "" for other runs.
 	why string
+	// refused says the record's `refused` line reads exactly `yes`: the run
+	// started anew because its harness would not load the session's history
+	// ([sandbox.Result.FellBackRefused]). Any other line, or none, is not.
+	refused bool
 	// unshadowed says the record's `unshadowed` line reads exactly `yes`: the
 	// run's box found no other MCP server that could spell the bridge's tools
 	// ([shadowGuarded]). Any other line, or none, is not known to be so.
@@ -67,11 +71,11 @@ type sessionRecord struct {
 	release string
 }
 
-// parseSessionRecord reads a run's record of its session, a line each:
-// `id`, `continued <yes|no>`, `why` (why it started anew, one line, else
-// empty), `release` (what --version printed), and before it `unshadowed yes`
-// where a guarded run's box passed its guard and, for a run that continued,
-// `from`, kept raw within [recordFromMax] for its harness's shape
+// parseSessionRecord reads a run's record of its session, a line each: `id`,
+// `continued <yes|no>`, `why` (why it started anew, else empty), `release`
+// (what --version printed), and before it `unshadowed yes` (a guarded box
+// passed its guard), `refused yes` (its harness would not load the session)
+// and, for a run that continued, `from`, kept raw within [recordFromMax]
 // ([sessionRecord.runStart]). The first line of each key is the record's: the
 // release, written last, may run on into the harness's own lines, where an
 // `id` or a `from` is not the script's. An id no harness mints
@@ -81,9 +85,10 @@ type sessionRecord struct {
 // take (TestASessionRecordIsReadWhereItLies).
 func parseSessionRecord(text string) sessionRecord {
 	var (
-		rec                                                                   sessionRecord
-		readID, readContinued, readWhy, readFrom, readUnshadowed, readRelease bool
-		from                                                                  string
+		rec                                         sessionRecord
+		readID, readContinued, readWhy, readRelease bool
+		readFrom, readUnshadowed, readRefused       bool
+		from                                        string
 	)
 	for text != "" && (!readID || !readContinued || !readWhy || !readRelease) {
 		var line string
@@ -109,6 +114,9 @@ func parseSessionRecord(text string) sessionRecord {
 		case key == "unshadowed" && !readUnshadowed && !readRelease:
 			readUnshadowed = true
 			rec.unshadowed = line == "unshadowed yes"
+		case key == "refused" && !readRefused && !readRelease:
+			readRefused = true
+			rec.refused = line == "refused yes"
 		case key == "release" && !readRelease:
 			readRelease = true
 			rec.release = value
@@ -529,6 +537,30 @@ func (r *Runner) RestoresUnder(archive sandbox.SessionArchive, entry string) san
 // ResumesOnLaunchRoute reports whether this runner's harness was measured to
 // send a resumed session's calls on its launch's route ([launchRouted]).
 func (r *Runner) ResumesOnLaunchRoute() bool { return ResumesOnLaunchRoute(r.harness.Name()) }
+
+// RefusesResume reports whether this runner's script starts a session of its
+// own where its harness would not load the one continued: it declares the
+// most history its harness resumes ([ResidentPeak.ResumesUpTo]), which the
+// script checks the session against (Hermes Agent's session gate).
+func (r *Runner) RefusesResume() bool { return r.harness.ResidentPeak().ResumesUpTo > 0 }
+
+// FellBackRefused is the box's word that its script refused the session the
+// run continued: the record's `refused` line ([parseSessionRecord]), which the
+// script writes before its harness starts. A record the box refuses to hand
+// over is an error, as one it could not be asked for is: no word.
+func (r *Runner) FellBackRefused(ctx context.Context, box sandbox.Sandbox) (bool, error) {
+	recorded, refusal, err := readWhole(ctx, box, PathsFor(box).SessionRecord(),
+		"the record of the session its harness runs in")
+	switch {
+	case err != nil:
+		return false, fmt.Errorf("executor: reading the record of the run's session: %w", err)
+	case refusal != "":
+		return false, errors.New("executor: " + refusal)
+	}
+	return parseSessionRecord(recorded).refused, nil
+}
+
+var _ sandbox.ResumeRefuser = (*Runner)(nil)
 
 // restores reports whether this runner restores archive at all, whatever
 // entry a launch runs under: written by its own harness, in the one format it

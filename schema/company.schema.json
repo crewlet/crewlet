@@ -3409,7 +3409,7 @@
           "description": "The least a box pod requests: a seat's first box asks for this, a later one what the seat's last boxes used, up to the ceiling."
         },
         "image": {
-          "description": "Every box pod's image, pinned by digest (name@sha256:...). It holds crewlet, sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with.",
+          "description": "Every box pod's image, pinned by digest (name@sha256:...). It holds a POSIX sh and the harnesses, and where the company's code checks run in this cell, git 2.40 or newer and what they build with.",
           "type": [
             "string",
             "number",
@@ -3614,7 +3614,6 @@
             "gemini-cli",
             "qwen-code",
             "opencode",
-            "cursor-agent",
             "copilot",
             "grok",
             "muse-code",
@@ -3627,7 +3626,7 @@
           ]
         },
         "max_concurrent": {
-          "description": "Concurrent harness processes on this host; each costs 200-400 MB. Executor runs are not counted: each seat runs at most one.",
+          "description": "Concurrent harness processes on this host; each holds 120 to 630 MiB on one turn. Executor runs are not counted: node.max_box_runs sizes their memory.",
           "minimum": 0,
           "type": [
             "integer",
@@ -3656,7 +3655,6 @@
           "enum": [
             "direct",
             "container",
-            "remote",
             "kubernetes",
             "",
             null
@@ -4636,34 +4634,6 @@
           "type": [
             "boolean",
             "string",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RemoteSandbox": {
-      "additionalProperties": false,
-      "properties": {
-        "token": {
-          "description": "The bearer token the box service knows this engine by; ${VAR} supported.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "url": {
-          "description": "The box service's base URL: https, or http to a loopback IP address or localhost.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
             "null"
           ]
         }
@@ -6426,8 +6396,7 @@
           ]
         },
         "max_turns": {
-          "description": "Agentic-round cap for one of this seat's executor runs. Unset = providers.sandbox.default_max_turns; 0 = uncapped; at most 1000.",
-          "maximum": 1000,
+          "description": "Agentic-round cap for one of this seat's executor runs. Unset = providers.sandbox.default_max_turns; 0 = uncapped.",
           "minimum": 0,
           "type": [
             "integer",
@@ -6910,8 +6879,7 @@
           ]
         },
         "default_max_turns": {
-          "description": "Agentic-round cap for one executor run on seats that name none. Unset or 0 = uncapped; at most 1000.",
-          "maximum": 1000,
+          "description": "Agentic-round cap for one executor run on seats that name none. Unset or 0 = uncapped.",
           "minimum": 0,
           "type": [
             "integer",
@@ -6931,7 +6899,6 @@
           "enum": [
             "direct",
             "container",
-            "remote",
             "kubernetes",
             "",
             null
@@ -6961,10 +6928,6 @@
         "local": {
           "$ref": "#/$defs/LocalSandbox",
           "description": "The engine host's boxes, for run_in direct and container."
-        },
-        "remote": {
-          "$ref": "#/$defs/RemoteSandbox",
-          "description": "The box service that runs boxes for run_in remote, driven over the remote box protocol."
         },
         "setup": {
           "description": "Provisioning steps applied to every box before per-seat extras.",
@@ -7532,6 +7495,16 @@
           "type": [
             "number",
             "null"
+          ]
+        },
+        "issuer_second_factor": {
+          "description": "Who must also give their own second factor (an authenticator code) when signing in through the node's OpenID Connect issuer: none, admins (people holding admin) or everyone. Empty is none. The issuer's word about its own factors is never read. At least the node's api.auth.limits.issuer_second_factor.",
+          "enum": [
+            "none",
+            "admins",
+            "everyone",
+            "",
+            null
           ]
         },
         "min_password_length": {

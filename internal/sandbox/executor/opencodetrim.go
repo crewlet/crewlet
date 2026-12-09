@@ -10,7 +10,7 @@ var _ recordTrimmer = OpenCode{}
 
 // trimRelease is the release OpenCode's trim was measured on ([trimmer]): the
 // one this runner supports ([openCodeRelease]).
-func (OpenCode) trimRelease() string { return openCodeRelease }
+func (OpenCode) trimRelease() string { return openCodeRelease() }
 
 // openCodeExportHead is how a 2.3.2 export opens (`JSON.stringify` of `info`
 // and `messages`, two spaces an indent), its line break written `~`: only an

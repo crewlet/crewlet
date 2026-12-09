@@ -158,8 +158,9 @@ type Ending struct {
 }
 
 // SpentSession is a session a launch of a turn could not go on in, and how
-// ([Loss]): [LossContextExhausted] or [LossRequestRefused] as this build says
-// it, a newer build's loss a value held to its bound ([Loss.Within]).
+// ([Loss]): [LossContextExhausted], [LossRequestRefused] or [LossResumeRefused]
+// as this build says it, a newer build's loss a value held to its bound
+// ([Loss.Within]).
 type SpentSession struct {
 	Session string `json:"session"`
 	Loss    Loss   `json:"loss"`

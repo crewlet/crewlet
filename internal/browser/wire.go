@@ -43,9 +43,10 @@ const (
 	// 300 bytes.
 	MaxFrameMetaBytes = 1 << 10
 	// MaxDeviceSize bounds a frame's device width and height and its offset
-	// from the top, and MinPageScale and MaxPageScale its page scale: far
-	// past the viewport and the zoom a box's browser shows a page at, so
-	// only a number no page has is refused.
+	// from the top, and a person's point in CSS pixels ([Event]), and
+	// MinPageScale and MaxPageScale a frame's page scale: far past the
+	// viewport and the zoom a box's browser shows a page at, so only a
+	// number no page has is refused.
 	MaxDeviceSize = 8192
 	MinPageScale  = 0.1
 	MaxPageScale  = 10.0
@@ -757,25 +758,34 @@ type PollAnswer struct {
 // CommandKind is what a command tells a box.
 type CommandKind string
 
-// CommandEnded is how a person's hold ended, in the engine's words, which the
-// box tells the model once.
-const CommandEnded CommandKind = "ended"
+// The kinds of command.
+const (
+	// CommandEnded is how a person's hold ended, in the engine's words, which
+	// the box tells the model once.
+	CommandEnded CommandKind = "ended"
+	// CommandBatch is a person's input ([Batch]), which the box applies.
+	CommandBatch CommandKind = "batch"
+)
 
-// CommandKinds is every kind of command this build queues.
-func CommandKinds() []CommandKind { return []CommandKind{CommandEnded} }
+// CommandKinds is every kind of command this build's wire carries.
+func CommandKinds() []CommandKind { return []CommandKind{CommandEnded, CommandBatch} }
 
-// Valid reports whether k is a kind of command this build queues.
+// Valid reports whether k is a kind of command this build's wire carries.
 func (k CommandKind) Valid() bool { return slices.Contains(CommandKinds(), k) }
 
 // Command is one command a hub queues for its box, numbered from 1 a hub
 // (Seq), which waits until a poll's after passes it: its kind, the epoch of
 // the person's control it is about, and for ended the engine's words for how
-// that control ended. Every field is sent.
+// that control ended, each always sent; and a batch's own seq (Batch), Boot
+// and Events ([Batch.Command]), which a command of another kind leaves out.
 type Command struct {
-	Seq   int64       `json:"seq"`
-	Kind  CommandKind `json:"kind"`
-	Epoch int64       `json:"epoch"`
-	Words string      `json:"words"`
+	Seq    int64       `json:"seq"`
+	Kind   CommandKind `json:"kind"`
+	Epoch  int64       `json:"epoch"`
+	Words  string      `json:"words"`
+	Batch  int64       `json:"batch,omitzero"` //wiregate:absent-is-zero a batch's seq is at least 1, and no other kind has one
+	Boot   string      `json:"boot,omitzero"`
+	Events []Event     `json:"events,omitzero"`
 }
 
 // The words a box closes what it tells the model of the ends with, once

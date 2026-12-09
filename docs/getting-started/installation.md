@@ -36,7 +36,7 @@ host, executable by the engine's user and on its `PATH` (or named by path with
 | Open models on any provider, a local server included | `opencode` | `opencode` | **OpenCode 2.3.2**: `@opencode/cli` on npm, the one release supported. Not 1.x's `opencode-ai`, which cannot run the engine's profile |
 
 [Supported harnesses](../concepts/llm-backends.md#supported-harnesses) lists the rest.
-Only `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `cursor-agent`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` can run a seat's **executor** (its harness's
+Only `claude-code`, `codex`, `gemini-cli`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes` and `pi` can run a seat's **executor** (its harness's
 own run in a [code sandbox](../concepts/code-sandbox.md) box), so every agent
 seat needs one of them in its `llm` chain; the others serve the reviewer,
 workers and side passes. The executor's harness runs in the box, not as the
@@ -156,7 +156,7 @@ packages with the NOTICE files they ship, the Geist and Geist Mono faces (OFL-1.
 with Feather's MIT text for the glyphs derived from it). The container image carries the same files under
 `/usr/share/doc/crewlet/`, and a running engine serves the dashboard's at
 `/static/dashboard/THIRD_PARTY_NOTICES.txt`.
-Or run the container image, `ghcr.io/crewlet/crewlet`. It is Debian rather than distroless because the engine spawns process trees (the harness every model runs through, stdio MCP servers, the local sandbox's harness). It ships no harness, so a company runs it as the base of an image of its own ([above](#a-harness)). Each release pushes `ghcr.io/crewlet/crewlet:<tag>` (`v1.0.0`, the tag itself) for linux/amd64 and linux/arm64; a stable release also moves `latest`. The image is signed by digest with the same keyless identity as the checksums, which names the release workflow at that tag (cosign 3, or cosign 2 with `--new-bundle-format`):
+Or run the container image, `ghcr.io/crewlet/crewlet`. It is Debian rather than distroless because the engine spawns process trees (the harness every model runs through, stdio MCP servers, the local sandbox's harness). It ships no harness, so a company runs it as the base of an image of its own ([above](#a-harness)). Each release pushes `ghcr.io/crewlet/crewlet:<tag>` (`v0.2.0`, the tag itself) for linux/amd64 and linux/arm64; a stable release also moves `latest`. The image is signed by digest with the same keyless identity as the checksums, which names the release workflow at that tag (cosign 3, or cosign 2 with `--new-bundle-format`):
 
 ```bash
 cosign verify ghcr.io/crewlet/crewlet:<tag> \
@@ -169,11 +169,7 @@ gh attestation verify oci://ghcr.io/crewlet/crewlet:<tag> --repo crewlet/crewlet
 Every image, a release's and `main`'s, carries Debian's security fixes as of
 its build and holds no setuid or setgid file. It is signed and tagged only
 after a [Trivy](https://trivy.dev) scan of both platforms, by the digest it is
-published at, finds no HIGH or CRITICAL vulnerability that has a fix. The
-findings the project has assessed and accepts are in
-[`.trivyignore.yaml`](https://github.com/crewlet/crewlet/blob/main/.trivyignore.yaml),
-each with its reason and a review date; give it to your own scanner
-(`trivy image --ignorefile`) to see them as accepted.
+published at, finds no HIGH or CRITICAL vulnerability that has a fix.
 
 Pin the release you run by its tag or digest, never `latest`; which releases
 run together and how to upgrade is [Versions and

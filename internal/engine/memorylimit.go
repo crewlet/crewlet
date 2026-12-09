@@ -32,8 +32,22 @@ type gitletMemory struct {
 // executor's pools it runs, its store's connections and how its page cache is
 // sized. Gitlet's reserve and the runtime's limit both read it.
 func (e *Engine) budgetNode(boot *config.Bootstrap) nodebudget.Node {
+	var harnesses []string
+	if held := e.boxHarnesses.Load(); held != nil {
+		harnesses = *held
+	}
 	return nodebudget.Node{Work: gitWork(e.profile, boot),
-		Conns: storeOptions(boot, nil, 0).NodeConnections(heldLogs(boot)), PageCacheSized: pageCacheSized()}
+		Conns: storeOptions(boot, nil, 0).NodeConnections(heldLogs(boot)), PageCacheSized: pageCacheSized(),
+		Harnesses: harnesses, BoxRuns: boot.Node.MaxBoxRuns}
+}
+
+// holdBoxHarnesses keeps the harnesses c runs in boxes on this node's host as
+// the node's, once a process: the first company's, since the lines sized from
+// them are (Gitlet's lanes are sized once, by its pool). A later company that
+// places a heavier harness is told so ([Engine.boxesWanted]).
+func (e *Engine) holdBoxHarnesses(c *config.Company) {
+	held := c.HostHarnesses()
+	e.boxHarnesses.CompareAndSwap(nil, &held)
 }
 
 // explicitLimitSaid logs an explicit GOMEMLIMIT once a process.
@@ -41,22 +55,28 @@ var explicitLimitSaid sync.Once
 
 // limitMemory sets the runtime's memory limit for the runtime being built: by
 // what Gitlet holds and kept where it serves Gitlet, else by the node's memory
-// read now less its page cache (nodebudget.Limit). An unreadable memory sets
-// none and says so. In a test binary it applies a limit only where its case
+// read now less its page cache and its boxes' line (nodebudget.Limit). A node
+// short of its boxes' floor is refused ([Engine.keepBoxes]); an unreadable
+// memory sets none and says so. In a test binary it applies a limit only where its case
 // asks ([Options.setMemoryLimit], [SizedByTheMachine]): the suite runs many
 // engines in one process, each sized by its case.
-func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) {
+func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 	var m nodememory.Memory
 	var held, outside int64
+	var lines nodebudget.Lines
 	if git != nil {
-		m, held, outside = git.memory, git.git, git.git+git.lines.Outside()
+		m, held, lines = git.memory, git.git, git.lines
 	} else {
 		var err error
 		if m, err = nodememory.Read(); err != nil {
 			log.Warn("engine_memory_limit_unset", "error", err)
-			return
+			return nil
 		}
-		outside = e.budgetNode(boot).Of(m.Bytes, 0).Outside()
+		lines = e.budgetNode(boot).Of(m.Bytes, 0)
+	}
+	outside = held + lines.Outside()
+	if err := e.keepBoxes(boot, m, lines); err != nil {
+		return err
 	}
 	limit := nodebudget.Limit(m.Bytes, outside)
 	if v, ok := os.LookupEnv("GOMEMLIMIT"); ok {
@@ -64,21 +84,22 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) {
 			log.Info("engine_memory_limit_explicit", "GOMEMLIMIT", v, "would_set", limit,
 				"memory", m.Bytes, "memory_from", m.From, "git_held", held, "outside", outside)
 		})
-		return
+		return nil
 	}
 	if limit == 0 {
 		log.Warn("engine_memory_limit_unset", "error", "what the node holds outside the Go runtime is all of "+
 			"its memory", "memory", m.Bytes, "memory_from", m.From, "git_held", held, "outside", outside)
-		return
+		return nil
 	}
 	set := e.setMemoryLimit
 	if set == nil {
 		if testbinary.Running() && e.sizedByTheMachine == "" {
-			return
+			return nil
 		}
 		set = debug.SetMemoryLimit
 	}
 	set(limit)
 	log.Info("engine_memory_limit", "limit", limit, "memory", m.Bytes, "memory_from", m.From,
-		"git_held", held, "outside", outside)
+		"git_held", held, "outside", outside, "boxes", lines.Boxes)
+	return nil
 }

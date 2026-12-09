@@ -49,6 +49,14 @@ func TestCompanyValidatorRejections(t *testing.T) {
 			"providers.llm.sub.harness", ErrUnknownValue,
 		},
 		{
+			// A harness no built-in profile ships is refused as any
+			// unknown one is, with no path of its own: `grok` drives
+			// Cursor's agent harness.
+			"a harness this build ships no profile for",
+			"name: Acme\nproviders:\n  llm:\n    sub:\n      harness: cursor-agent\n      model: gpt-5.5\n",
+			"providers.llm.sub.harness", ErrUnknownValue,
+		},
+		{
 			"unknown auth mode",
 			"name: Acme\nproviders:\n  llm:\n    sub:\n      model: sonnet\n      auth: {mode: oauth}\n",
 			"providers.llm.sub.auth.mode", ErrUnknownValue,

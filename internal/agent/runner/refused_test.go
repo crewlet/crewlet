@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 const providerRefusal = "API Error: 400 tools.88.custom.name: String should match pattern '^[a-zA-Z0-9_-]{1,128}$'"
@@ -41,7 +42,7 @@ func TestARoundWhoseSessionItsProviderRefusedIsCarriedOnFresh(t *testing.T) {
 		t.Fatalf("the relaunch continues kept %+v and in place %+v, want no session at all",
 			again.Session, again.Continue)
 	}
-	if !again.Continue.RequestRefused || again.Continue.SignInReplaced {
+	if !again.Continue.SessionRefused || again.Continue.SignInReplaced {
 		t.Errorf("the relaunch is marked %+v, want the one relaunch a refused request gets", again.Continue)
 	}
 	if !strings.Contains(again.Brief, "could not start its work") {
@@ -51,6 +52,32 @@ func TestARoundWhoseSessionItsProviderRefusedIsCarriedOnFresh(t *testing.T) {
 	rotated := func(r *runner.Resume) { r.Rotated = &runner.Rotated{SessionID: "sess-1", BoxKept: true} }
 	if kept := (guarded{basis: keptBasis, carry: rotated}).relaunch(t); kept.Session == nil {
 		t.Fatal("the premise: a carry that keeps takes up the turn's kept session")
+	}
+}
+
+// A ROUND WHOSE CONTINUED SESSION ITS HARNESS WOULD NOT RESUME IS CARRIED ON
+// FRESH, as a provider's refusal is: relaunched continuing no session (the
+// retired one is what could not be resumed), recorded as the one relaunch a
+// refused session gets, and told in its own words why it starts over.
+//
+// Mutation: word the refused resume as the provider's refusal, or let it take
+// up the kept session, and it goes red.
+func TestARoundWhoseResumeItsHarnessRefusedIsCarriedOnFresh(t *testing.T) {
+	t.Parallel()
+	refused := func(r *runner.Resume) {
+		r.Refused = &runner.Refused{Cause: executorkeep.LossResumeRefused, BoxKept: true}
+	}
+	again := guarded{basis: keptBasis, carry: refused}.relaunch(t)
+	if again.Session != nil || again.Continue == nil || again.Continue.SessionID != "" {
+		t.Fatalf("the relaunch continues kept %+v and in place %+v, want no session at all",
+			again.Session, again.Continue)
+	}
+	if !again.Continue.SessionRefused {
+		t.Errorf("the relaunch is marked %+v, want the one relaunch a refused session gets", again.Continue)
+	}
+	if !strings.Contains(again.Brief, "its harness could not resume that session") ||
+		strings.Contains(again.Brief, "provider refused every request") {
+		t.Errorf("the fresh run is not told its harness could not resume the session:\n%s", again.Brief)
 	}
 }
 

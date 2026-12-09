@@ -199,6 +199,44 @@ func TestARefusedHermesKeyIsTheRunsFailure(t *testing.T) {
 	}
 }
 
+// A HERMES RESUME ITS CLIENT DROPPED IS A REFUSED RESUME, and nothing else is:
+// the run failed on Hermes's DISCONNECTED having made no model request. The
+// fixture is the stream measured on 0.23.3 (a session padded to 8 MiB, resumed
+// with -c: exit 1, no request, so the script appends no record line); its
+// init line's timestamp is the result's less its duration_ms. The same error
+// after a request is a turn lost mid-way, and another failure before one is
+// the run's own cause.
+//
+// Mutation: drop the declaration from Result, or its request or error check,
+// and a case goes red.
+func TestAHermesResumeItsClientDroppedIsARefusedResume(t *testing.T) {
+	t.Parallel()
+	measured := hermesFixture(t, "0.23.3", "stream-resume-refused.jsonl")
+	if !bytes.Contains(measured, []byte(`"error": "`+hermesDisconnected+`"`)) {
+		t.Fatal("the fixture's error is not the DISCONNECTED text the runner names")
+	}
+	for _, c := range []struct {
+		name   string
+		stream []byte
+		want   bool
+	}{
+		{"the measured refusal", measured, true},
+		{"the same error after a request", hermesStream(t, "stream-resume-refused.jsonl", "requests-steered.jsonl"),
+			false},
+		{"another failure before a request", hermesFixture(t, "0.23.3", "stream-refused.jsonl"), false},
+		{"a success", hermesStream(t, "stream-steered.jsonl", "requests-steered.jsonl"), false},
+	} {
+		res := (Hermes{}).Parse(c.stream)
+		if res.ResumeRefused != c.want {
+			t.Errorf("%s: resume refused %v, want %v (%+v)", c.name, res.ResumeRefused, c.want, res)
+		}
+		if c.want && (res.Success || res.Error != hermesDisconnected) {
+			t.Errorf("%s: success %v, error %q, want a failure in Hermes's own words", c.name, res.Success,
+				res.Error)
+		}
+	}
+}
+
 // A RELAUNCH AFTER A DISCARD IS THE RUN'S ENDING: the refused launch's result
 // is not the run's once the second launch starts its own stream.
 //
@@ -937,8 +975,16 @@ const hermesFixtureRoute = `{"model": {"provider": "openrouter", "base_url": "ht
 
 // hermesGate runs a continued run's session gate in a box at home, its Hermes
 // having printed release, its configuration config, a carried archive of
-// member, and returns sid, k and w.
+// member, and returns sid, k, w and refused.
 func hermesGate(t *testing.T, home, release, config string, req sandbox.RunRequest, member []byte) []string {
+	t.Helper()
+	return hermesGateWith(t, home, release, config, req, member, hermesCarryRun(Paths{Home: home}), "")
+}
+
+// hermesGateWith is [hermesGate] with carry as the script's carry function
+// ([hermesCarryRun]) and after run once the gate has.
+func hermesGateWith(t *testing.T, home, release, config string, req sandbox.RunRequest, member []byte,
+	carry, after string) []string {
 	t.Helper()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	bin := hermesLauncherStandIn(t)
@@ -964,8 +1010,9 @@ func hermesGate(t *testing.T, home, release, config string, req sandbox.RunReque
 	if err := os.WriteFile(paths.System(), []byte("THIS RUN'S OWN INSTRUCTIONS"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	script := "n=" + shellword.Quote(release) + "\n" + hermesStopGateway(paths, time.Second) + hermesCarryRun(paths) +
-		hermesSystemWithCheckouts(paths) + hermesSessionGate(req, session, paths, false) + `printf '%s|%s|%s' "$sid" "$k" "$w"`
+	script := "n=" + shellword.Quote(release) + "\n" + hermesStopGateway(paths, time.Second) + carry +
+		hermesSystemWithCheckouts(paths) + hermesSessionGate(req, session, paths, false) + after +
+		`printf '%s|%s|%s|%s' "$sid" "$k" "$w" "$refused"`
 	cmd := exec.Command(sh, "-c", script)
 	cmd.Dir = home
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HERMES_HOME="+paths.HermesHome())
@@ -973,7 +1020,7 @@ func hermesGate(t *testing.T, home, release, config string, req sandbox.RunReque
 	if err != nil {
 		t.Fatalf("the gate failed: %v", err)
 	}
-	return strings.SplitN(string(out), "|", 3)
+	return strings.SplitN(string(out), "|", 4)
 }
 
 // A CARRIED HERMES SESSION IS RESTORED AND CONTINUED ONLY UNDER THE LAUNCH IT
@@ -1862,7 +1909,8 @@ func hermesReceiptsOf(t *testing.T, record []byte, ask sandbox.MainThreadAsk) sa
 		return sandbox.ExecResult{Stdout: "crewlet-carry ok\n"}, nil
 	}
 	ask.Session = hermesFixtureTitle
-	return recordReceipts(t.Context(), Hermes{}, box, ask, nil)
+	receipts, _ := recordReceipts(t.Context(), Hermes{}, box, ask, nil)
+	return receipts
 }
 
 // A READ HERMES NOTE SPENDS ITS OWN ROW, so it stands in for no later serve:

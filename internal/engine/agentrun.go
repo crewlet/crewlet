@@ -271,7 +271,14 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	// window of the seat's budget can ever carry is not continued, its run
 	// starting a session of its own on its fresh brief
 	// ([agentLauncher.continuedFloor]).
+	// A SESSION WHOSE RUN NO RELEASE OF THE NODE'S BOX LINE WOULD ADMIT is
+	// dropped first, so the floor is reckoned for what the launch still offers
+	// ([agentLauncher.tooHeavy]).
+	req = l.tooHeavy(ctx, req, company.Config, agent, cell, inBox)
 	req, floor := l.continuedFloor(ctx, req, agent, inBox)
+	// AND WHAT ITS RUN HOLDS OF THE LINE, for what the launch still offers
+	// once both have judged it ([agentLauncher.boxWeight]).
+	weight := l.boxWeight(req, company.Config, agent, cell, inBox)
 	floor.beside = e.besideFloor(company, handle, l.turn.RunID)
 	if err = executorHeadroom(ctx, e.remainingFor(company, handle), floor); err != nil {
 		return runner.Launched{}, err
@@ -456,6 +463,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	)
 	result, err := coordinator.Launch(ctx, manager, withRunsOwn(req, pick, sandbox.LaunchRequest{
 		Turn:       ref,
+		BoxWeight:  weight,
 		ReadBox:    e.boxUnread(ctx, company, handle, cell),
 		Spec:       spec,
 		Setup:      runEnv.setup,
@@ -1193,8 +1201,9 @@ func withRunsOwn(req runner.AgentRunRequest, pick *fleet.Pick, out sandbox.Launc
 	out.FreshOwn = req.FreshOwn
 	out.BriefRead = req.BriefRead
 	// AND HOW ITS FRESH BRIEF IS TOLD AGAIN under a verdict the launch decides
-	// in its box, with what the one handed hands of the lost session's summary.
-	out.FreshFor, out.Handover = req.FreshFor, req.Handover
+	// in its box, and under the refusal its box's script may stamp, with what
+	// the one handed hands of the lost session's summary.
+	out.FreshFor, out.RefusedFor, out.Handover = req.FreshFor, req.RefusedFor, req.Handover
 	return out
 }
 
@@ -1233,8 +1242,8 @@ func sandboxContinuation(c *runner.Continuation) *sandbox.Continuation {
 	switch {
 	case c.SignInReplaced:
 		out.Reason = sandbox.FollowUpSignInReplaced
-	case c.RequestRefused:
-		out.Reason = sandbox.FollowUpRequestRefused
+	case c.SessionRefused:
+		out.Reason = sandbox.FollowUpSessionRefused
 	case c.LimitedBeforeWork:
 		out.Reason = sandbox.FollowUpLimitedBeforeWork
 	}

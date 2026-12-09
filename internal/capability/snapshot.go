@@ -133,7 +133,6 @@ type Input struct {
 const (
 	CellDirect     = string(config.PlacementDirect)
 	CellContainer  = string(config.PlacementContainer)
-	CellRemote     = string(config.PlacementRemote)
 	CellKubernetes = string(config.PlacementKubernetes)
 )
 

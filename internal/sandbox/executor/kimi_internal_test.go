@@ -34,7 +34,7 @@ func kimiFixture(t *testing.T, release, name string) []byte {
 
 // kimiReleases is every release the runner was measured on: the one Crewlet
 // supports.
-var kimiReleases = []string{kimiSupported}
+var kimiReleases = []string{kimiSupported()}
 
 // kimiRead decodes a whole fixture stream.
 func kimiRead(t *testing.T, release, name string) (sandbox.Result, *kimiEvents) {
@@ -375,7 +375,7 @@ func TestAKimiRunIsStartedOnlyOnItsFloor(t *testing.T) {
 		starts  bool
 	}{{"2.7.0", false}, {"2.7.1", false}, {"2.7.2", true}, {"3.0.0-canary.1", true}, {"", true}} {
 		check := strings.Replace(kimiRelease, "$(kimi --version < /dev/null 2> /dev/null | head -n 1)",
-			shellword.Quote(tc.printed), 1) + "at " + floorArgs(kimiSupported)
+			shellword.Quote(tc.printed), 1) + "at " + floorArgs(kimiSupported())
 		err := exec.Command(sh, "-c", check).Run()
 		if starts := err == nil; starts != tc.starts {
 			t.Errorf("release %q: starts %v, want %v", tc.printed, starts, tc.starts)

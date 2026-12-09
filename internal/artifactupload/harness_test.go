@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -119,11 +120,18 @@ type harness struct {
 	backend objstore.Backend
 	objects *objstore.Store
 	fleet   *memory.Fleet
-	domain  *domainNode
-	cdn     *fakeCDN
-	meter   *meter
-	judged  *judged
-	svc     *artifactupload.Service
+	// leases is the coordination store's leases, on the harness's clock:
+	// the store's clock, which a node's own may stand apart from
+	// ([harness.nodeAt]).
+	leases *memory.Backend
+	domain *domainNode
+	cdn    *fakeCDN
+	meter  *meter
+	judged *judged
+	svc    *artifactupload.Service
+	// deps is what svc was built from, which [harness.node] and
+	// [harness.nodeAt] build another node's service from.
+	deps artifactupload.Deps
 
 	// fillable is the backend a fillable harness fills, nil otherwise.
 	fillable *fillableBackend
@@ -137,6 +145,20 @@ type harness struct {
 	// adopted is the company's adopted brand the domain answers, nil for
 	// none: what a brand copy and a deck begun in the brand read.
 	adopted *artifactsdomain.Adoption
+
+	// carried runs as the next publish reads the version it carries on, after
+	// its run holds its upload, and once: what a case does while a run is
+	// under way.
+	carried func()
+
+	// landedAsks is every landed read the pipeline made, as it asked it.
+	landedAsks []landedAsk
+}
+
+// landedAsk is one landed read: the operation and the level it was asked at.
+type landedAsk struct {
+	opID  string
+	level statelog.ReadLevel
 }
 
 // brandReads is the domain's reader answering the case's adopted brand: an
@@ -152,7 +174,32 @@ type brandReads struct {
 // the version read whole is the version.
 func (r brandReads) CarriedVersion(ctx context.Context, id artifacts.ID, number int) (
 	artifactsdomain.Version, error) {
+	r.h.mu.Lock()
+	during := r.h.carried
+	r.h.carried = nil
+	r.h.mu.Unlock()
+	if during != nil {
+		during()
+	}
 	return r.Version(ctx, id, number)
+}
+
+// Landed records the ask and reads the domain's own copy, which in process is
+// the log's end: the harness's reader holds no read index, so a linearizable
+// read is answered at the level that copy serves.
+func (r brandReads) Landed(ctx context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (
+	artifactsdomain.Landed, error) {
+	r.h.mu.Lock()
+	r.h.landedAsks = append(r.h.landedAsks, landedAsk{opID: opID, level: fresh.Level})
+	r.h.mu.Unlock()
+	return r.Reader.Landed(ctx, id, opID, statelog.Freshness{Level: statelog.ReadStale})
+}
+
+// asks is every landed read the pipeline made so far.
+func (h *harness) asks() []landedAsk {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.landedAsks)
 }
 
 func (r brandReads) Brand(context.Context, statelog.Freshness) (artifactsdomain.Adoption, bool, error) {
@@ -242,9 +289,10 @@ func (w *losingWrites) Publish(ctx context.Context, c artifactsdomain.Call,
 
 func newHarness(t *testing.T, o options) *harness {
 	t.Helper()
-	h := &harness{t: t, clock: &clock{t: start}, fleet: memory.NewFleet(),
+	h := &harness{t: t, clock: &clock{t: start}, fleet: memory.NewFleet(), leases: memory.New(),
 		meter:  &meter{counts: map[string]uint64{}, gauges: map[string]float64{}},
 		judged: &judged{}, limits: defaultLimits()}
+	h.leases.Clock = h.clock.Now
 	mem := memobj.NewAt(h.clock.Now)
 	h.backend = mem
 	switch {
@@ -286,7 +334,8 @@ func newHarness(t *testing.T, o options) *harness {
 		t.Fatal(err)
 	}
 	deps := artifactupload.Deps{
-		Objects: store, Reservations: h.fleet, Writes: h.domain.writer,
+		Objects: store, Reservations: h.fleet, Leases: h.leases, FinalizeTTL: finalizeTTL,
+		Holder: "node-a:1", Monotonic: h.clock.Now, Writes: h.domain.writer,
 		Reads: brandReads{Reader: h.domain.reader, h: h},
 		Limits: func() artifacts.Limits {
 			h.mu.Lock()
@@ -311,10 +360,46 @@ func newHarness(t *testing.T, o options) *harness {
 		}
 		deps.Vendor = cache
 	}
+	h.deps = deps
 	if h.svc, err = artifactupload.New(deps); err != nil {
 		t.Fatal(err)
 	}
 	return h
+}
+
+// node is another node beside h: a service over the same backend, domain and
+// fleet, through a store of its own and reservations reaching h's fleet.
+func (h *harness) node(objects *objstore.Store, res artifactupload.Reservations) *artifactupload.Service {
+	h.t.Helper()
+	deps := h.deps
+	deps.Objects, deps.Reservations = objects, res
+	if deps.Presign != nil {
+		deps.Presign = objects
+	}
+	svc, err := artifactupload.New(deps)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return svc
+}
+
+// finalizeTTL is a harness's finalize lease TTL: the default seat lease's.
+const finalizeTTL = 45 * time.Second
+
+// nodeAt is another node of the harness's fleet, sharing every store, whose
+// own clock stands ahead of the store's by offset (behind, for a negative
+// one): the clock it stamps and judges by, and keeps its leases' windows on.
+func (h *harness) nodeAt(offset time.Duration) *artifactupload.Service {
+	h.t.Helper()
+	deps := h.deps
+	deps.Holder = fmt.Sprintf("node-at-%v:1", offset)
+	deps.Now = func() time.Time { return h.clock.Now().Add(offset) }
+	deps.Monotonic = deps.Now
+	svc, err := artifactupload.New(deps)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return svc
 }
 
 func defaultLimits() artifacts.Limits {

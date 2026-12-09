@@ -828,8 +828,11 @@ func (g *schemaGen) bootstrapRules() []any {
 	// on the field, because what the validator refuses is an EMPTY list
 	// as much as an absent one, and a directive can say only the second.
 	keyringOnEveryNode := map[string]any{
-		"$comment": "every node needs secrets.keys: every state-log record is signed under it.",
-		"allOf":    []any{has("secrets", has("keys", map[string]any{"minItems": 1}))},
+		"$comment": "every node needs secrets.keys, or secrets.vault holding them wrapped: every state-log record is signed under it.",
+		"anyOf": []any{
+			has("secrets", has("keys", map[string]any{"minItems": 1})),
+			has("secrets", has("vault", map[string]any{"type": "object"})),
+		},
 	}
 
 	return []any{noFleetOnLocal, noTwoNodeFleet, replicasNeedPeers, externalNeedsURL,

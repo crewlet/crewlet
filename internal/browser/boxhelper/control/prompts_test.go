@@ -16,6 +16,7 @@ import (
 const (
 	confirmWords  = "Keep <b>this</b> & go on?"
 	alertWords    = "Nobody <answers> & so on"
+	hoverWords    = "Moved <over> & held"
 	promptWords   = "Name it, <then> & go:\nline two"
 	promptDefault = "a <default> & more"
 )
@@ -164,12 +165,12 @@ func TestADialogNobodyWouldAnswerIsClosedAsPlaywrightClosesIt(t *testing.T) {
 // A DIALOG OPEN BEFORE THE TAKE IS SHOWN TO THE PERSON: a confirm the model's
 // own click opened, which its connection holds, is listed in the state the
 // hold placed after it is reported in, since the box listens for dialogs from
-// the supervisor's start, never from a take; and the hold's end leaves it
-// open for the model, whose answer reaches the page. On each pin with its
-// Node.
+// the supervisor's start, never from a take; the hold's end leaves it open
+// for the model, whose answer reaches the page; and the next one, the
+// person's dismiss answers. On each pin with its Node.
 //
 // Mutations, each red: listen for dialogs only from the take; close every
-// dialog still open at a hold's end.
+// dialog still open at a hold's end; accept a dialog the person dismisses.
 func TestADialogOpenBeforeTheTakeIsShownToThePerson(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		h := holdOn(t, env, boxhelpertest.Options{})
@@ -191,6 +192,119 @@ func TestADialogOpenBeforeTheTakeIsShownToThePerson(t *testing.T) {
 		h.page.Release("answered-true")
 		acted(t, answering.Await(), "the model's answer to the confirm the hold left open")
 		h.asked(t, "no dialog once the model answered it", func(s browser.State) bool { return len(s.Dialogs) == 0 })
+
+		if r := h.model.Call("browser_click", map[string]any{"target": "#ask"}); r.Error != nil {
+			t.Fatalf("the click that opens the next confirm was answered %+v", r.Error)
+		}
+		h.relay.Send(holdOf(jobA, 2))
+		next := h.asked(t, "the next hold held over the next confirm", func(s browser.State) bool {
+			return s.Hold != nil && s.Hold.Epoch == 2 && s.Hold.Phase == browser.HoldHeld && len(s.Dialogs) > 0
+		})
+		c := &panel{holding: h, epoch: 2}
+		ok(t, "the person's dismiss", c.apply(t, browser.FrameMeta{Boot: next.Boot}, browser.Event{
+			Kind: browser.EventDialog, Dialog: next.Dialogs[0].ID, Action: string(browser.DialogDismiss)}), 1)
+		h.page.Arrived("answered-false")
+		h.page.Release("answered-false")
+		h.asked(t, "no dialog once the person dismissed it", func(s browser.State) bool { return len(s.Dialogs) == 0 })
+	})
+}
+
+// dialogsPage is a browser_evaluate function that puts on the page a button
+// for each dialog a person answers, #alert, opening it on a press, #confirm,
+// #prompt, and #hover, opening an alert once as the mouse moves over it, 60 px
+// apart from 20, 20, each beaconing its answer, and asks before the page
+// leaves.
+func dialogsPage(t *testing.T) string {
+	return `() => {
+		const add = (id, top, f, on = 'onclick') => {
+			const b = document.createElement('button')
+			b.id = id
+			b.textContent = id
+			b.style.cssText = 'position:absolute;left:20px;top:' + top + 'px;width:200px;height:40px'
+			b[on] = f
+			document.body.append(b)
+		}
+		add('alert', 20, () => { alert(` + jsText(t, alertWords) + `); fetch('/beacon/alert-done') }, 'onmousedown')
+		add('confirm', 80, () => fetch('/beacon/confirm-' + confirm(` + jsText(t, confirmWords) + `)))
+		add('prompt', 140, () => fetch('/beacon/prompt-' + encodeURIComponent(prompt(` + jsText(t, promptWords) +
+		`, ` + jsText(t, promptDefault) + `))))
+		let over = false
+		add('hover', 200, () => {
+			if (over) return
+			over = true
+			alert(` + jsText(t, hoverWords) + `)
+			fetch('/beacon/hover-done')
+		}, 'onmouseover')
+		onbeforeunload = (e) => { e.preventDefault(); e.returnValue = '' }
+		return 'armed'
+	}`
+}
+
+// AN OPEN DIALOG REACHES THE PANEL AND THE ANSWER CLOSES IT: an alert a
+// person's press opens, a confirm and a prompt with a default their clicks
+// open, an alert a wheel's move opens, each event applied as its dialog opens
+// though the browser holds the press or the wheel, and a page asking before a
+// person's reload leaves it, are each listed in the state, refuse a click
+// under them (dialog_open), and are answered by the person's dialog event:
+// the page reads the answer, an accepted prompt its default; an answer to one
+// closed is no_dialog, and the model's next call meets no dialog its server
+// holds. On each pin with its Node.
+//
+// Mutations, each red: wait for a press past its dialog, or for a wheel past
+// one open; answer a prompt with nothing; click under one.
+func TestAnOpenDialogReachesThePanelAndTheAnswerClosesIt(t *testing.T) {
+	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
+		c := panelOn(t, env, boxhelpertest.Options{})
+		acted(t, c.model.Call("browser_evaluate", map[string]any{"function": dialogsPage(t)}), "the buttons")
+		c.take(t, 30_000)
+		f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+		seen, closed := 0, ""
+		for _, d := range []struct {
+			what       string
+			open       browser.Event
+			kind       browser.DialogType
+			words, def string
+			action     browser.DialogAction
+			beacon     string
+		}{
+			{"the press's alert", clickAt(120, 40), browser.DialogAlert, alertWords, "", browser.DialogAccept,
+				"alert-done"},
+			{"the confirm", clickAt(120, 100), browser.DialogConfirm, confirmWords, "", browser.DialogDismiss,
+				"confirm-false"},
+			{"the prompt", clickAt(120, 160), browser.DialogPrompt, promptWords, promptDefault, browser.DialogAccept,
+				"prompt-" + promptDefault},
+			{"the wheel's alert", wheelAt(120, 220), browser.DialogAlert, hoverWords, "", browser.DialogAccept,
+				"hover-done"},
+		} {
+			ok(t, "the event that opens "+d.what, c.apply(t, f, d.open), 1)
+			s := c.asked(t, d.what+" listed", func(s browser.State) bool { return len(s.Dialogs) > 0 })
+			listed(t, d.what, s, d.kind, d.words, d.def)
+			refusedAt(t, "a click under "+d.what, c.apply(t, f, clickAt(*d.open.X, *d.open.Y)), 0,
+				browser.RefusedDialogOpen)
+			closed = s.Dialogs[0].ID
+			ok(t, "the answer to "+d.what, c.apply(t, f, browser.Event{Kind: browser.EventDialog,
+				Dialog: closed, Action: string(d.action)}), 1)
+			if got := c.page.Beacons(seen + 1)[seen]; got != d.beacon {
+				t.Errorf("the page read the answer to %s as %q, want %q", d.what, got, d.beacon)
+			}
+			seen++
+			c.asked(t, "no dialog once answered", func(s browser.State) bool { return len(s.Dialogs) == 0 })
+		}
+		refusedAt(t, "an answer to a dialog closed", c.apply(t, f, browser.Event{Kind: browser.EventDialog,
+			Dialog: closed, Action: string(browser.DialogAccept)}), 0, browser.RefusedNoDialog)
+		ok(t, "the reload of a page that asks", c.apply(t, f,
+			browser.Event{Kind: browser.EventNav, Action: string(browser.NavReload)}), 1)
+		s := c.asked(t, "the page asking before it leaves", func(s browser.State) bool { return len(s.Dialogs) > 0 })
+		listed(t, "the page asking before it leaves", s, browser.DialogBeforeUnload, "", "")
+		ok(t, "the person's leave", c.apply(t, f, browser.Event{Kind: browser.EventDialog, Dialog: s.Dialogs[0].ID,
+			Action: string(browser.DialogAccept)}), 1)
+		c.asked(t, "no dialog once the page left", func(s browser.State) bool { return len(s.Dialogs) == 0 })
+		c.handBack(t)
+		r := c.model.Call("browser_snapshot", nil)
+		acted(t, r, "the model's next call")
+		if strings.Contains(r.Text(), "can be handled by") {
+			t.Errorf("the model's next call meets a dialog its server still holds: %q", r.Text())
+		}
 	})
 }
 
@@ -230,14 +344,15 @@ func TestADialogLeftOpenAtAHoldsEndIsClosedAsPlaywrightWould(t *testing.T) {
 }
 
 // chooserPage is a browser_evaluate function that puts on the page a file
-// input #f, taking several files where multiple, and a button #go, whose
-// click opens the input's file chooser once the case lets choose go, then
-// leaves for another page once it lets leave- and choose go.
+// input #f at 0, 100, 200 by 40, taking several files where multiple, and a
+// button #go, whose click opens the input's file chooser once the case lets
+// choose go, then leaves for another page once it lets leave- and choose go.
 func chooserPage(choose string, multiple bool) string {
 	return `() => {
 		const f = document.createElement('input')
 		f.type = 'file'
 		f.id = 'f'
+		f.style.cssText = 'position:absolute;left:0;top:100px;width:200px;height:40px'
 		f.multiple = ` + map[bool]string{true: "true", false: "false"}[multiple] + `
 		const go = document.createElement('button')
 		go.id = 'go'
@@ -252,16 +367,16 @@ func chooserPage(choose string, multiple bool) string {
 
 // A FILE CHOOSER ASKED DURING A HOLD IS A BANNER: a file chooser a page opens
 // while a person holds the browser is in the state, its tab and whether it
-// takes several files, until the tab's next navigation or the hold's end; one
-// a page opens with no hold live, which the model's connection takes as its
-// own, is never in the state. On each pin with its Node: the chooser and what
-// Playwright does with a listener are the pin's. A page opens a chooser only
-// on a click, so the model's click arms each one before the hold is placed.
-// That nothing is set on it is TestNothingIsEverSetOnAFileChooser's: an
-// upload is asynchronous, so no page's word on its files can follow it.
+// takes several files, until the tab's next navigation, the person's next
+// event on it or the hold's end; one opened with no hold live, the model's
+// connection's own, never is. On each pin with its Node, whose chooser it is.
+// The model's click arms the first two before the hold is placed, and the
+// person's click on the file input opens the third under it. That nothing
+// is set on it is TestNothingIsEverSetOnAFileChooser's, since no page's word
+// on its files can follow an upload.
 //
 // Mutations, each red: listen for the file chooser with no hold live; keep it
-// past the hold's end.
+// past the hold's end; keep it past the person's next event.
 func TestAFileChooserAskedDuringAHoldIsABanner(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		h := holdOn(t, env, boxhelpertest.Options{})
@@ -313,6 +428,28 @@ func TestAFileChooserAskedDuringAHoldIsABanner(t *testing.T) {
 		h.relay.Send(released)
 		h.asked(t, "no file chooser once the hold ended", func(s browser.State) bool {
 			return s.Hold == nil && s.FileChooser == nil
+		})
+
+		toldOnce(t, h.model.Call("browser_snapshot", nil), "the first call once the next hold ended", lost)
+		acted(t, h.model.Call("browser_file_upload", nil), "the model letting the next chooser go")
+		acted(t, h.model.Call("browser_navigate", map[string]any{"url": h.page.URL()}), "a fresh page")
+		acted(t, h.model.Call("browser_evaluate", map[string]any{"function": chooserPage("third", false)}),
+			"the third page, whose file input the person clicks")
+		h.relay.AckEach()
+		h.relay.Watch(true, browser.WatchFPS)
+		c := &panel{holding: h, epoch: 2}
+		c.take(t, 30_000)
+		f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+		ok(t, "the person's click on the file input", c.apply(t, f, clickAt(100, 120)), 1)
+		banner = h.asked(t, "the file chooser the person's click opened", func(s browser.State) bool {
+			return s.FileChooser != nil
+		})
+		if got, want := *banner.FileChooser, (browser.FileChooser{Tab: c.tab}); got != want {
+			t.Errorf("the state names the third file chooser %+v, want %+v", got, want)
+		}
+		ok(t, "the person's move on the chooser's tab", c.apply(t, f, pointAt(browser.MouseMove, "", 10, 10)), 1)
+		h.asked(t, "no file chooser once the person moved on its tab", func(s browser.State) bool {
+			return s.Hold != nil && s.FileChooser == nil
 		})
 	})
 }

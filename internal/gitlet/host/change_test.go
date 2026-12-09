@@ -78,7 +78,7 @@ func TestTheRelayReadsPushOptionsFromProcReceive(t *testing.T) {
 	p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
 	c.MustPush(p, work, "main", "main:refs/heads/release")
 	head := p.Commit(work, map[string]string{"README.md": "two\n"}, "Retry the upload")
-	res := p.PushArgs(c.Ctx, work, []string{"-o", "ci.skip", "-o", "change", "-o", "change.title=Retry it once",
+	res := p.PushOnceArgs(c.Ctx, work, []string{"-o", "ci.skip", "-o", "change", "-o", "change.title=Retry it once",
 		"-o", "change.description=The upload is retried once.", "-o", "change.target=release"}, c.URL(0),
 		"HEAD:refs/heads/feature")
 	if !res.OK("refs/heads/feature") {
@@ -99,7 +99,7 @@ func TestTheRelayReadsPushOptionsFromProcReceive(t *testing.T) {
 	}
 
 	p.Commit(work, map[string]string{"README.md": "three\n"}, "Retry the upload twice")
-	res = p.PushArgs(c.Ctx, work, []string{"-o", "change"}, c.URL(0), "HEAD:refs/heads/feature")
+	res = p.PushOnceArgs(c.Ctx, work, []string{"-o", "change"}, c.URL(0), "HEAD:refs/heads/feature")
 	if !res.OK("refs/heads/feature") {
 		t.Fatalf("the change's next push did not land: %s", res)
 	}
@@ -119,7 +119,7 @@ func TestAChangeAPushOpensIsTitledByItsHeadCommit(t *testing.T) {
 	p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
 	c.MustPush(p, work, "main")
 	p.Commit(work, map[string]string{"README.md": "two\n"}, "Retry the upload\nonce more\n\nThe body is no title.")
-	res := p.PushArgs(c.Ctx, work, []string{"-o", "change", "-o", "change.draft"}, c.URL(0),
+	res := p.PushOnceArgs(c.Ctx, work, []string{"-o", "change", "-o", "change.draft"}, c.URL(0),
 		"HEAD:refs/heads/feature")
 	if !res.OK("refs/heads/feature") || !remoteSaid(res, "change "+gitlettest.RepoName+"!1 opened") {
 		t.Fatalf("a push asking for a change: %s", res)
@@ -148,7 +148,7 @@ func TestAPushedChangeIsTitledWhateverItsBranchIsNamed(t *testing.T) {
 	c.MustPush(p, work, "main")
 	p.Git().Run(t, work, "commit", "-q", "--allow-empty", "--allow-empty-message", "-m", "")
 	const branch = "refs/heads/a\u0085b"
-	res := p.PushArgs(c.Ctx, work, []string{"-o", "change"}, c.URL(0), "HEAD:"+branch)
+	res := p.PushOnceArgs(c.Ctx, work, []string{"-o", "change"}, c.URL(0), "HEAD:"+branch)
 	if !res.OK(branch) || !remoteSaid(res, "change "+gitlettest.RepoName+"!1 opened") {
 		t.Fatalf("a push of a commit with no message to a branch holding U+0085, asking for a change: %s", res)
 	}
@@ -182,7 +182,7 @@ func TestAPushedChangesTitleIsReadBesideItsUpload(t *testing.T) {
 
 	done := make(chan gitlettest.Pushed, 1)
 	go func() {
-		done <- p.PushArgs(c.Ctx, work, []string{"-o", "change"}, c.URL(0), "HEAD:refs/heads/feature")
+		done <- p.PushOnceArgs(c.Ctx, work, []string{"-o", "change"}, c.URL(0), "HEAD:refs/heads/feature")
 	}()
 	reachedFirst(t, titling, done)
 	// Ten seconds is the wait the package's held-step cases give a step that
@@ -230,7 +230,7 @@ func TestAPendingPushNamesTheChangeItOpenedOnceItLands(t *testing.T) {
 		p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
 		c.MustPush(p, work, "main")
 		p.Commit(work, map[string]string{"README.md": "two\n"}, "two")
-		res := p.PushArgs(c.Ctx, work, []string{"-o", "change"}, c.URL(0), "HEAD:refs/heads/feature")
+		res := p.PushOnceArgs(c.Ctx, work, []string{"-o", "change"}, c.URL(0), "HEAD:refs/heads/feature")
 		if !res.OK("refs/heads/feature") || !remoteSaid(res, "change "+gitlettest.RepoName+"!1 opened") {
 			t.Fatalf("a pending push that opened a change, its row then found: %s", res)
 		}
@@ -249,7 +249,7 @@ func TestAPendingPushNamesTheChangeItOpenedOnceItLands(t *testing.T) {
 		p := gitlettest.NewPerson(t, c.Fleet, "ceo")
 		work := p.Init()
 		p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
-		res := p.PushArgs(c.Ctx, work, []string{"-o", "change"}, c.URL(0), "HEAD:refs/heads/feature")
+		res := p.PushOnceArgs(c.Ctx, work, []string{"-o", "change"}, c.URL(0), "HEAD:refs/heads/feature")
 		if !remoteSaid(res, "change not known yet: ") {
 			t.Fatalf("a push still pending told its change: %s", res)
 		}
@@ -284,7 +284,7 @@ func TestABadOptionStillLandsThePush(t *testing.T) {
 			says:     "change not opened: no_target: " + gitlettest.RepoName + " holds no live refs/heads/nowhere"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res := p.PushArgs(c.Ctx, work, tc.options, c.URL(0), tc.refspecs...)
+			res := p.PushOnceArgs(c.Ctx, work, tc.options, c.URL(0), tc.refspecs...)
 			if res.Err != nil {
 				t.Fatalf("a push whose change was refused did not land: %s", res)
 			}

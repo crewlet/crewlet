@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -36,6 +37,10 @@ type entryClass[T any] struct {
 	// it was read or written at, and normalizes its instants: a record
 	// cannot describe an entry other than the one it is filed under.
 	stored func(v T, entry string, version uint64) T
+	// took stamps a record read off the store with the instant the store
+	// took it (the entry's leader-stamped timestamp, [coord.StoodFor]); nil
+	// for a class that keeps none.
+	took func(v T, at time.Time) T
 }
 
 var (
@@ -81,12 +86,16 @@ func (c entryClass[T]) encode(entry string, v T) ([]byte, error) {
 	return raw, nil
 }
 
-func (c entryClass[T]) decode(entry string, raw []byte, version uint64) (T, error) {
+func (c entryClass[T]) decode(entry string, kve jetstream.KeyValueEntry) (T, error) {
 	var v T
-	if err := json.Unmarshal(raw, &v); err != nil {
+	if err := json.Unmarshal(kve.Value(), &v); err != nil {
 		return v, unavailable(fmt.Sprintf("decode %s record of %s", c.name, entry), err)
 	}
-	return c.stored(v, entry, version), nil
+	v = c.stored(v, entry, kve.Revision())
+	if c.took != nil {
+		v = c.took(v, kve.Created().UTC())
+	}
+	return v, nil
 }
 
 // read reads one entry's record from the stream leader.
@@ -102,7 +111,7 @@ func (c entryClass[T]) read(ctx context.Context, f *FleetStore, entry string) (T
 	case err != nil:
 		return zero, false, unavailable("read "+c.name+" of "+entry, err)
 	}
-	v, err := c.decode(entry, kve.Value(), kve.Revision())
+	v, err := c.decode(entry, kve)
 	if err != nil {
 		return zero, false, err
 	}
@@ -122,7 +131,7 @@ func (c entryClass[T]) list(ctx context.Context, f *FleetStore) ([]T, error) {
 		if !ok {
 			return nil
 		}
-		v, err := c.decode(entry, kve.Value(), kve.Revision())
+		v, err := c.decode(entry, kve)
 		if err != nil {
 			return err
 		}
@@ -220,7 +229,7 @@ func watchEntries[T, U any](ctx context.Context, f *FleetStore, c entryClass[T],
 		if !ok || kve.Operation() != jetstream.KeyValuePut {
 			continue
 		}
-		v, err := c.decode(entry, kve.Value(), kve.Revision())
+		v, err := c.decode(entry, kve)
 		if err != nil {
 			_ = w.Stop()
 			return nil, err
@@ -267,7 +276,7 @@ func watchEntries[T, U any](ctx context.Context, f *FleetStore, c entryClass[T],
 				held[kve.Key()] = kve.Revision()
 				var record *T
 				if op := kve.Operation(); op != jetstream.KeyValueDelete && op != jetstream.KeyValuePurge {
-					v, err := c.decode(entry, kve.Value(), kve.Revision())
+					v, err := c.decode(entry, kve)
 					if err != nil {
 						log.WarnContext(ctx, "model_record_undecodable", "class", c.name,
 							"entry", entry, "error", err.Error())

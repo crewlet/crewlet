@@ -2,6 +2,7 @@ package kv
 
 import (
 	"context"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -22,6 +23,12 @@ var issueReportClass = entryClass[coord.IssueReport]{
 		// body says.
 		r.Fingerprint, r.Version = fingerprint, version
 		r.FirstSent, r.ClaimedAt = r.FirstSent.UTC(), r.ClaimedAt.UTC()
+		// A WRITE'S ANSWER HAS NO STORED INSTANT: only a read is told one.
+		r.StoredAt = time.Time{}
+		return r
+	},
+	took: func(r coord.IssueReport, at time.Time) coord.IssueReport {
+		r.StoredAt = at
 		return r
 	},
 }

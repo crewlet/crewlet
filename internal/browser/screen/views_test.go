@@ -224,6 +224,7 @@ type rawRequest struct {
 }
 
 func (r rawRequest) Binding() (string, time.Time) { return r.id, r.deadline }
+func (r rawRequest) Writes() bool                 { return viewRequest{}.Writes() }
 func (r rawRequest) MarshalJSON() ([]byte, error) { return json.Marshal(r.body) }
 
 // rawOf is req as a request sent as written, with edit's changes to its body.
@@ -770,7 +771,7 @@ func TestARenewalAtItsWidestSealsUnder32KiB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := wires.views.Admit(sealed, signedask.NewGuard(), time.Now()); got.Disposition != signedask.Admitted {
+	if got := wires.views.Admit(t.Context(), sealed, signedask.NewGuard(), time.Now()); got.Disposition != signedask.Admitted {
 		t.Fatalf("the widest renewal was not admitted: %s, %s", got.Disposition, got.Why)
 	}
 	if len(sealed) >= 32<<10 {

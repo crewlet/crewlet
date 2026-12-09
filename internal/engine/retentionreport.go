@@ -532,7 +532,8 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 
 // measures is this node's own measures as [nodeMeasures] reads them.
 func (r *retention) measures() nodeMeasures {
-	return nodeMeasures{db: r.db, metrics: r.metrics, objectives: r.objectives, volumes: r.volumes}
+	return nodeMeasures{db: r.db, metrics: r.metrics, objectives: r.objectives, boxes: r.boxes,
+		volumes: r.volumes}
 }
 
 // domainHealth is one domain's readiness as the report read it, or why it

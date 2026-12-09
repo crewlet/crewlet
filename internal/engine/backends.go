@@ -529,7 +529,11 @@ func streamConfig(b *config.Bootstrap) (jetstream.Config, error) {
 	// never presented — because which listeners a broker opens is the jetstream
 	// package's to decide from the rest of this config, and one derivation for
 	// every node is one fewer rule about which nodes need one.
-	fleet, err := jetstream.FleetAuthFrom(b.Secrets.TokenMaterial())
+	material, err := b.Secrets.TokenMaterial()
+	if err != nil {
+		return jetstream.Config{}, fmt.Errorf("engine: stream: the broker's credentials: %w", err)
+	}
+	fleet, err := jetstream.FleetAuthFrom(material)
 	if err != nil {
 		return jetstream.Config{}, fmt.Errorf("engine: stream: the broker's credentials "+
 			"from secrets.keys: %w", err)

@@ -86,7 +86,7 @@ func TestThePostureMatrix(t *testing.T) {
 	// full of 404s certifies nothing while looking like a pass. The
 	// credential store is the REAL /secrets surface for the same reason.
 	sources := queries.Sources{Company: active(t), Coord: coordmemory.New(),
-		Work: stubWorkReader{}, Pages: posturePages{}}
+		Work: stubWorkReader{}, Pages: posturePages{}, OperatorLimits: coordmemory.NewFleet()}
 	store := postureSecrets(t)
 	machine := postureTokens(t)
 	// A SESSION COOKIE IS THE THIRD CREDENTIAL SHAPE, through the guard's
@@ -245,6 +245,9 @@ func TestThePostureMatrix(t *testing.T) {
 		// WHERE THE COMPANY'S APPS LIVE: every principal the guard resolves,
 		// as the overview is, and never somebody it cannot.
 		{"the hosts a link is drawn by", "GET", "/link-hosts", "",
+			[len(shapes)]int{unath, unath, ok, ok, ok, ok, ok, ok, unath, ok, ok, ok, unath, ok, ok}},
+		// WHAT WHATEVER RUNS THE ENGINE TELLS THE MEMBERS: everybody's.
+		{"the operator's notices", "GET", "/operator-notices", "",
 			[len(shapes)]int{unath, unath, ok, ok, ok, ok, ok, ok, unath, ok, ok, ok, unath, ok, ok}},
 
 		// --- each app's own questions -------------------------------- //

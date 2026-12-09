@@ -559,20 +559,36 @@ func artifactUnknown(tool string, c artifactCaller, r statelog.Result, look stri
 		why = "this node's operation ledger may have lost the record of it, so this " +
 			"node cannot tell"
 	}
-	again := "Make the same call again with exactly the same arguments: it is the same " +
-		"operation and lands once."
-	switch {
-	case c.opID != "":
-		again = fmt.Sprintf("Send the same call again with `op_id` %q and exactly the "+
-			"same arguments: it is the same operation and lands once.", c.opID)
-	case c.turn == nil && c.key != "":
-		again = "Send the same request again, unchanged."
-	case c.key == "":
-		again = look
-	}
 	return failedUnknown(r.OpID, r.Unvouched, fmt.Sprintf("%s: whether this landed is "+
 		"unknown (%s; operation %s). Do not report it as done, and do not report it as "+
-		"failed. %s", tool, why, r.OpID, again))
+		"failed. %s", tool, why, r.OpID, c.sameAgain(look)))
+}
+
+// sameAgain is how c makes the same write again, the same operation, which
+// lands once; look where c has no key to make it under.
+func (c artifactCaller) sameAgain(look string) string {
+	switch {
+	case c.opID != "":
+		return fmt.Sprintf("Send the same call again with `op_id` %q and exactly the "+
+			"same arguments: it is the same operation and lands once.", c.opID)
+	case c.turn == nil && c.key != "":
+		return "Send the same request again, unchanged."
+	case c.key == "":
+		return look
+	}
+	return "Make the same call again with exactly the same arguments: it is the same " +
+		"operation and lands once."
+}
+
+// stillRunning tells a model an earlier attempt of its call is still running:
+// not yet answered, so it may still publish. NEVER "nothing was published",
+// which sends the model to publish again under a new operation, a second
+// version beside the first.
+func stillRunning(tool string, c artifactCaller, err error) tools.Result {
+	return refusedBy(tools.RefusalUnavailable, err, fmt.Sprintf("%s: an earlier attempt "+
+		"of this call is still running, so whether it published is not known yet. Do not "+
+		"report it as done, and do not report it as failed. Wait a moment. %s", tool,
+		c.sameAgain("Read the artifact with "+GetArtifactTool+" before publishing again.")))
 }
 
 // publishFailure explains a create, a publish or an asset the pipeline or the
@@ -653,6 +669,8 @@ func publishFailure(ctx context.Context, tool string, c artifactCaller, err erro
 	case errors.As(err, &pending):
 		return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s refused that: %s",
 			tool, said))
+	case errors.Is(err, artifactupload.ErrStillRunning):
+		return stillRunning(tool, c, err)
 	case errors.As(err, &missing), errors.As(err, &gone),
 		errors.Is(err, artifactsdomain.ErrUploadStale),
 		errors.Is(err, artifactupload.ErrUploadExpired),

@@ -50,13 +50,13 @@ const (
 // boxNPMCache and a chromium on PATH linked to boxChromium, and no browser and
 // no tree of its own. Its text names the floor Node and the tree's installed
 // digest, so a bump of either builds it again (internal/imagetest's "The tag
-// names the text"). apt retries each fetch five times, as
-// internal/ssh/sshdtest's images do and for their reason.
+// names the text"). Its apt step is retried as imagetest's are
+// ([imagetest.AptRetry]).
 const browserBoxDockerfile = `FROM node:%[1]s-trixie-slim
 LABEL crewlet.playwright-tree.installed=%[2]s
 COPY playwright-core /tmp/playwright-core
-RUN printf 'Acquire::Retries "5";\n' >/etc/apt/apt.conf.d/80crewlet-retries && \
-    DEBIAN_FRONTEND=noninteractive node /tmp/playwright-core/cli.js install-deps chromium && \
+RUN %[5]sprintf 'Acquire::Retries "%[6]d";\n' >/etc/apt/apt.conf.d/80crewlet-retries && \
+    crewlet_apt_retry env DEBIAN_FRONTEND=noninteractive node /tmp/playwright-core/cli.js install-deps chromium && \
     rm -rf /tmp/playwright-core /var/lib/apt/lists/* && \
     npm config set --location=global cache %[3]s && ln -s %[4]s/chrome /usr/local/bin/chromium
 `
@@ -72,7 +72,8 @@ func browserBoxImage(t *testing.T, floor string) string {
 		t.Fatal(err)
 	}
 	return imagetest.Provide(t, imagetest.Image{Repo: "crewlet-e2e-browserbox", Name: "node:" + floor + "-trixie-slim",
-		Text:    fmt.Sprintf(browserBoxDockerfile, floor, strings.TrimSpace(string(installed)), boxNPMCache, boxChromium),
+		Text: fmt.Sprintf(browserBoxDockerfile, floor, strings.TrimSpace(string(installed)), boxNPMCache, boxChromium,
+			imagetest.AptRetry, imagetest.AptFetchRetries),
 		Context: filepath.Join(boxhelpertest.Tree(t), "node_modules"), CacheEnv: browserBoxCacheEnv})
 }
 

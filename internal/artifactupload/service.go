@@ -3,12 +3,14 @@ package artifactupload
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	"github.com/crewlet/crewlet/internal/artifactupload/vendor"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
@@ -24,6 +26,18 @@ type Reservations interface {
 	UploadRecord(ctx context.Context, upload string) ([]byte, uint64, error)
 	SwapUploadRecord(ctx context.Context, upload string, value []byte, revision uint64) (uint64, error)
 	DeleteUploadRecord(ctx context.Context, upload string, revision uint64) (bool, error)
+}
+
+// Leases is the coordination store's leases as the pipeline holds them: one
+// keyed finalize at a time on its record, and an upload's window, each ended
+// by the store on its own clock (coord.Backend; the package doc, "No node's
+// clock decides a claim").
+type Leases interface {
+	TryAcquire(ctx context.Context, resource string, opts coord.AcquireOptions) (*coord.Lease, coord.Refusal, error)
+	Renew(ctx context.Context, resource, owner string, epoch int64, ttl time.Duration) (bool, error)
+	Release(ctx context.Context, resource, owner string, epoch int64) (bool, error)
+	Get(ctx context.Context, resource string) (*coord.Lease, error)
+	Now(ctx context.Context, class coord.Class) (time.Time, error)
 }
 
 // Writes is the artifacts domain's write side as the pipeline calls it, this
@@ -45,6 +59,10 @@ type Reads interface {
 	// artifacts.version_carried), never carried on short.
 	CarriedVersion(ctx context.Context, id artifacts.ID, number int) (artifactsdomain.Version, error)
 	HeldObjects(ctx context.Context, id artifacts.ID, hashes []objstore.Hash) (map[objstore.Hash]objstore.Object, error)
+	// Landed is what a publish operation landed on an artifact, read at
+	// fresh: a keyed retry asks it before refusing a moved head (estate's
+	// artifacts.landed).
+	Landed(ctx context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (artifactsdomain.Landed, error)
 	Usage(ctx context.Context) (artifactsdomain.Usage, error)
 
 	// Brand is the company's adopted brand, false when none is adopted:
@@ -98,6 +116,18 @@ type Deps struct {
 	// Reservations is the fleet's account of reserved bytes.
 	Reservations Reservations
 
+	// Leases holds a keyed finalize's run and an upload's window.
+	Leases Leases
+
+	// FinalizeTTL is a keyed finalize's lease TTL: the deployment's seat
+	// lease TTL, the bound a dead node's work moves in, so a retry of a
+	// run whose node died waits that long and no longer.
+	FinalizeTTL time.Duration
+
+	// Holder is this engine process's incarnation, which every finalize
+	// lease it takes is owned under beside the run's own id.
+	Holder string
+
 	// Writes and Reads are the artifacts domain, local or routed.
 	Writes Writes
 	Reads  Reads
@@ -135,12 +165,23 @@ type Deps struct {
 	// Now is the clock every reservation and key is judged by; nil is the
 	// wall clock.
 	Now func() time.Time
+
+	// Monotonic is the clock a finalize's exclusive window is held on, never
+	// compared with another machine's; nil is the wall clock with its
+	// monotonic reading.
+	Monotonic func() time.Time
 }
 
 // Service is the upload and publish pipeline: one per node.
 type Service struct {
-	objects  *objstore.Store
+	objects *objstore.Store
+	// held is objects for the bytes a hold reserves, which the company's
+	// storage limit counts through the ledger and so never again at the put.
+	held     *objstore.Store
 	res      Reservations
+	leases   Leases
+	ttl      time.Duration
+	holder   string
 	writes   Writes
 	reads    Reads
 	presign  Presigner
@@ -152,6 +193,7 @@ type Service struct {
 	meter    Meter
 	judged   Objectives
 	now      func() time.Time
+	mono     func() time.Time
 	turns    *turnGuard
 }
 
@@ -164,6 +206,13 @@ func New(deps Deps) (*Service, error) {
 	case deps.Reservations == nil:
 		return nil, errors.New("artifactupload: the reservation store is required: no byte " +
 			"moves before it is reserved")
+	case deps.Leases == nil || deps.FinalizeTTL <= 0 || deps.Holder == "":
+		return nil, errors.New("artifactupload: the coordination store's leases, a finalize TTL and " +
+			"the process's incarnation are required: a keyed publish runs once at a time, and an " +
+			"upload's window closes, on the store's clock")
+	case deps.FinalizeTTL > coord.MaxDutyTTL:
+		return nil, fmt.Errorf("artifactupload: a finalize TTL of %v is past coord.MaxDutyTTL (%v), "+
+			"which the store refuses", deps.FinalizeTTL, coord.MaxDutyTTL)
 	case deps.Writes == nil || deps.Reads == nil:
 		return nil, errors.New("artifactupload: the artifacts domain's reads and writes are " +
 			"required: a version is decided there")
@@ -181,12 +230,17 @@ func New(deps Deps) (*Service, error) {
 			"holds every page's scripts to it")
 	}
 	s := &Service{
-		objects: deps.Objects, res: deps.Reservations, writes: deps.Writes, reads: deps.Reads,
+		objects: deps.Objects, res: deps.Reservations, leases: deps.Leases, ttl: deps.FinalizeTTL,
+		holder: deps.Holder, writes: deps.Writes, reads: deps.Reads,
 		presign: deps.Presign, limits: deps.Limits, vendor: deps.Vendor, hosts: deps.Hosts,
 		runtimes: deps.Runtimes, kits: deps.Kits, meter: deps.Meter, judged: deps.Objectives, now: deps.Now,
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }
+	}
+	s.held = s.objects.Unlimited()
+	if s.mono = deps.Monotonic; s.mono == nil {
+		s.mono = time.Now
 	}
 	s.turns = newTurnGuard(s.now)
 	return s, nil
@@ -232,12 +286,29 @@ const MaxWarningBytes = 512
 // the linter's warnings (its refusals are errors and never reach here), and
 // where the version's files came from.
 type Report struct {
+	// Warnings are the linter's, as this run found them: none on a retry
+	// answered with what its first attempt landed, whose lint was that
+	// attempt's lost answer.
 	Warnings []lint.Finding `json:"warnings,omitempty"`
 
-	// Files counts the version's files by where their bytes came from; nil
-	// where the pipeline did not compose the manifest (a rollback, whose
-	// files the domain copies from the version it restores).
+	// Files counts the version's files by where their bytes came from, read
+	// from the manifest that landed; nil where the pipeline holds none (a
+	// rollback, whose files the domain copies from the version it restores,
+	// and a retry answered with a version retention has retired).
 	Files *FileCounts `json:"files,omitempty"`
+}
+
+// countsOf is m's files counted by where their bytes came from.
+func countsOf(m artifacts.Manifest) *FileCounts {
+	c := &FileCounts{}
+	for _, e := range m.Files {
+		if e.Carried {
+			c.Carried++
+		} else {
+			c.Stored++
+		}
+	}
+	return c
 }
 
 // FileCounts is one version's files by where their bytes came from.

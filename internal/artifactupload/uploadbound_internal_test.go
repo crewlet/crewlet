@@ -26,6 +26,11 @@ import (
 // the nanosecond.
 var widestInstant = time.Date(2026, 11, 22, 10, 0, 0, 123456789, time.UTC)
 
+// widestOperation is a run's operation at its longest as a record encodes it
+// ([operationOf]): the longest key, of a character JSON escapes, and a digest.
+var widestOperation = operationOf(artifactsdomain.Call{OpKey: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes)},
+	strings.Repeat("f", 64))
+
 // widestPath is a path of artifacts.MaxPathBytes at most, of one character
 // repeated.
 func widestPath(of string) string { return strings.Repeat(of, artifacts.MaxPathBytes/len(of)) }
@@ -40,7 +45,8 @@ func widestRecord(t *testing.T, path string) *record {
 	r := &record{ID: id, Principal: strings.Repeat("p", iam.MaxLogin), Purpose: purposePublish,
 		Artifact: uuid.NewString(), TurnID: strings.Repeat("t", 64), Created: widestInstant,
 		Expires: widestInstant, State: stateFinalizing,
-		FinalizeKey: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes), Claimed: widestInstant, Kept: math.MaxInt64}
+		FinalizeKey: widestOperation, Claim: claimant{Run: uuid.NewString(), Epoch: math.MaxInt64},
+		Kept: math.MaxInt64}
 	widestType := ""
 	for _, ext := range []string{".xml", ".js", ".md", ".html"} {
 		if typ, ok := typeFor(ext); ok && len(typ) > len(widestType) {
@@ -89,7 +95,7 @@ func typeFor(ext string) (string, bool) {
 // lower coord.MaxUploadRecordBytes below the widest, and this is red.
 func TestTheWidestUploadRecordFitsItsBound(t *testing.T) {
 	t.Parallel()
-	s := &Service{res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
 	for _, path := range []string{`"`, "\u2028", "<"} {
 		r := widestRecord(t, path)
 		staged := *r
@@ -150,10 +156,10 @@ func TestTheWidestOutcomeFitsWhatARecordKeepsForIt(t *testing.T) {
 func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	s := &Service{res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
 	rec := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposeStage, Created: widestInstant,
-		Expires: widestInstant, State: stateFinalizing, FinalizeKey: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes),
-		Claimed: widestInstant}
+		Expires: widestInstant, State: stateFinalizing, FinalizeKey: widestOperation,
+		Claim: claimant{Run: uuid.NewString(), Epoch: math.MaxInt64}}
 	// FILLED IN BULK, then topped up: a carried path of `"` adds its two
 	// bytes a byte, its quotes and a comma.
 	room := func() int {
@@ -181,8 +187,9 @@ func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 		found = append(found, lint.Finding{Path: widestPath(`"`), Line: math.MaxInt,
 			Code: lint.CodeKitFileUnserved, Message: strings.Repeat("\x01", 64<<10)})
 	}
-	r := &run{s: s, stage: rec, warnings: found, counts: &FileCounts{Stored: math.MaxInt, Carried: math.MaxInt}}
-	r.close(ctx, artifactsdomain.Published{Number: math.MaxInt, VersionID: uuid.New(),
+	r := &run{s: s, op: rec.FinalizeKey, claim: rec.Claim, stage: rec, warnings: found,
+		counts: &FileCounts{Stored: math.MaxInt, Carried: math.MaxInt}}
+	_ = r.close(ctx, artifactsdomain.Published{Number: math.MaxInt, VersionID: uuid.New(),
 		Result: statelog.Result{OpID: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes)}}, artifacts.Manifest{})
 	closed, _, err := s.readRecord(ctx, rec.ID)
 	if err != nil {
@@ -197,8 +204,8 @@ func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 // A SIZE REFUSAL UNDOES NO EARLIER ATTEMPT'S OBJECTS: a retry of one publish
 // whose files would outgrow the record is refused before it stores a byte,
 // and the files an earlier attempt stored, whose outcome is unknown and which
-// a version it landed may name, stay stored, dropped from the record so no
-// later close or early release of it deletes them.
+// a version it landed may name, stay stored and on the record, which the
+// retry keeps claimed, so no close or early release of it deletes them.
 //
 // Mutation: let fail delete every held generated file of the record, as it
 // did before a run kept what it staged, and the earlier object is deleted.
@@ -210,7 +217,7 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{res: memory.NewFleet(), objects: objects, now: now}
+	s := &Service{leases: memory.New(), res: memory.NewFleet(), objects: objects, now: now}
 	body := []byte("p { color: red }")
 	earlier := file{Path: "style.css", ContentType: "text/css; charset=utf-8", SHA256: objstore.HashOf(body),
 		Size: int64(len(body)), Key: objects.Mint(), Transport: transportGenerated, State: fileStored}
@@ -219,7 +226,8 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposeStage, Created: widestInstant,
-		Expires: widestInstant, State: stateFinalizing, FinalizeKey: "a-publish", Files: []file{earlier}}
+		Expires: widestInstant, State: stateFinalizing, FinalizeKey: "a-publish", Claim: claimant{Run: "the-retry"},
+		Files: []file{earlier}}
 	if wrote, err := s.writeRecord(ctx, rec, 0); err != nil || wrote == 0 {
 		t.Fatalf("premise: write the earlier attempt's record = %d, %v", wrote, err)
 	}
@@ -228,7 +236,7 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 		fresh = append(fresh, file{Path: widestPath(`"`), ContentType: earlier.ContentType, SHA256: earlier.SHA256,
 			Size: earlier.Size, Key: objects.Mint(), Transport: transportGenerated, State: filePending})
 	}
-	r := &run{s: s, stage: rec}
+	r := &run{s: s, op: rec.FinalizeKey, claim: rec.Claim, stage: rec}
 	refusal := r.recordFresh(ctx, fresh, widestInstant)
 	if !errors.Is(refusal, ErrInvalid) || !errors.Is(refusal, coord.ErrValueTooLarge) {
 		t.Fatalf("premise: the retry's files were recorded = %v, want them refused as too large", refusal)
@@ -245,8 +253,9 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(after.Files) != 0 {
-		t.Errorf("the record holds %+v after the refusal, want the earlier attempt's file dropped", after.Files)
+	if after.State != stateFinalizing || len(after.Files) != 1 || after.Files[0].State != fileStored {
+		t.Errorf("the record is %q holding %+v after the refusal, want it still claimed and the earlier "+
+			"attempt's file stored on it", after.State, after.Files)
 	}
 }
 
@@ -260,7 +269,7 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 func TestAnUploadRecordPastItsBoundIsRefusedByItsWriter(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
-	s := &Service{res: fleet, now: func() time.Time { return widestInstant }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return widestInstant }}
 	r := widestRecord(t, `"`)
 	r.Files = append(r.Files, r.Files...)
 	_, err := s.writeRecord(t.Context(), r, 0)

@@ -2,6 +2,7 @@ package kv
 
 import (
 	"context"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -18,6 +19,12 @@ var insightRecordClass = entryClass[coord.InsightRecord]{
 	entry:  coord.InsightEntryOf,
 	stored: func(r coord.InsightRecord, _ string, version uint64) coord.InsightRecord {
 		r.Version, r.SendAt, r.ClaimedAt = version, r.SendAt.UTC(), r.ClaimedAt.UTC()
+		// A WRITE'S ANSWER HAS NO STORED INSTANT: only a read is told one.
+		r.StoredAt = time.Time{}
+		return r
+	},
+	took: func(r coord.InsightRecord, at time.Time) coord.InsightRecord {
+		r.StoredAt = at
 		return r
 	},
 }

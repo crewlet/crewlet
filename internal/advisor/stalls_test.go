@@ -2,6 +2,7 @@ package advisor_test
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -109,19 +109,20 @@ func TestARunEndedOnItsCapIsTheOwnersToRaise(t *testing.T) {
 	}
 }
 
-// A CAP IS RAISED NO HIGHER THAN A CAP MAY BE: twice the cap, at most
-// config.RoundCapCeiling, so a seat near it is offered the ceiling, and a
-// seat at it is offered no raise the config would refuse, only splitting its
-// items or lifting its cap.
+// A CAP IS RAISED TO TWICE ITSELF, with no ceiling of Crewlet's on it: a seat
+// at a thousand rounds is offered two thousand. A cap no int holds twice is
+// offered no raise, which would wrap to a negative cap the config refuses,
+// only splitting its items or lifting its cap.
 //
-// Mutation: offer twice the cap past the ceiling, or a raise at it, and a row
-// goes red.
-func TestARoundCapIsRaisedNoHigherThanItsCeiling(t *testing.T) {
+// Mutation: hold the raise under any ceiling, or double a cap past half the
+// largest int, and a row goes red.
+func TestARoundCapIsRaisedToTwiceItself(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		cap  int
 		want []any
-	}{{config.RoundCapCeiling - 400, []any{config.RoundCapCeiling, 0}}, {config.RoundCapCeiling, []any{0}}} {
+	}{{600, []any{1200, 0}}, {1000, []any{2000, 0}}, {math.MaxInt / 2, []any{math.MaxInt - 1, 0}},
+		{math.MaxInt/2 + 1, []any{0}}} {
 		doc := stallShape + fmt.Sprintf("    sandbox: {max_turns: %d}\n", c.cap)
 		ev := advisor.Evidence{Runs: []advisor.EndedRun{capped("ops", "t4", 2_000_000, int64(c.cap))}}
 		found := stalls(t, doc, ev, advisor.ClassRoundCap)
@@ -135,8 +136,8 @@ func TestARoundCapIsRaisedNoHigherThanItsCeiling(t *testing.T) {
 		if !slices.Equal(caps, c.want) {
 			t.Errorf("a cap of %d is offered %v, want %v", c.cap, caps, c.want)
 		}
-		if c.cap == config.RoundCapCeiling && !strings.Contains(found[0].Fix.Sentence, "split its items") {
-			t.Errorf("a cap at the ceiling says %q, want its items split or its cap lifted", found[0].Fix.Sentence)
+		if len(c.want) == 1 && !strings.Contains(found[0].Fix.Sentence, "split its items") {
+			t.Errorf("a cap of %d says %q, want its items split or its cap lifted", c.cap, found[0].Fix.Sentence)
 		}
 	}
 }

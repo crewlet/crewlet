@@ -67,7 +67,7 @@ type CreateInput struct {
 	// SourceKey is the optional republish-in-place address.
 	SourceKey string
 
-	// First is the first version; its Artifact and Base are ignored.
+	// First is the first version; its Artifact, Base and Asked are ignored.
 	First PublishInput
 
 	// Shares are granted with the create, such as the requester as editor
@@ -78,6 +78,12 @@ type CreateInput struct {
 	// level: a live folder the caller's decision already admitted filing
 	// into (contributor on it).
 	Folder string
+
+	// Asked is the digest of what the caller's request ASKED for
+	// (artifactupload's asked digest), which a keyed write's operation id
+	// is derived from in place of this input ([askedOperation]).
+	// Required under a key, ignored without one.
+	Asked string
 }
 
 // PublishInput is one new version of an artifact.
@@ -113,6 +119,12 @@ type PublishInput struct {
 	// framed version so marked pins no stylesheet. Every other framed
 	// version pins the one adopted when it is published.
 	BrandOff bool
+
+	// Asked is the digest of what the caller's request ASKED for
+	// (artifactupload's asked digest), which a keyed write's operation id
+	// is derived from in place of this input ([askedOperation]).
+	// Required under a key, ignored without one.
+	Asked string
 }
 
 // Published is a version a write landed.
@@ -227,20 +239,72 @@ func assetIDOf(opID string) uuid.UUID { return uuid.NewSHA1(AssetNamespace, []by
 // the ledger with nothing of the second written. AND IT CARRIES THE KEY'S OWN
 // INSTANT, which the ledger vouches for a retry by.
 func (w *Writer) operation(c Call, verb, object string, content any) (string, error) {
-	key := strings.TrimSpace(c.OpKey)
-	if key == "" {
+	if strings.TrimSpace(c.OpKey) == "" {
 		return statelog.NewOpID(time.Now(), verb), nil
-	}
-	if err := statelog.CheckCallerOpID(key); err != nil {
-		return "", fmt.Errorf("%w: the operation key: %w", ErrInvalid, err)
 	}
 	said, err := json.Marshal(content)
 	if err != nil {
 		return "", fmt.Errorf("artifactsdomain: digest what a %s says: %w", verb, err)
 	}
+	key := strings.TrimSpace(c.OpKey)
+	if err := checkKey(key); err != nil {
+		return "", err
+	}
 	sum := sha256.Sum256(said)
+	return keyedOperation(key, verb, object, hex.EncodeToString(sum[:])), nil
+}
+
+// askedOperation is [Writer.operation] for a write whose input its caller
+// composes (a create, a publish, a brand's adoption): keyed, it is named by
+// asked, the digest of the request, never by the input (package doc, "A keyed
+// write is named by what its request asked"); keyed without asked, it is
+// [ErrUnasked]. The key is held to its form first, so a malformed one is
+// refused as invalid whatever else the call carries, and asked is taken in one
+// spelling only, lowercase hex, so one digest never names two operations.
+func askedOperation(c Call, verb, object, asked string) (string, error) {
+	key := strings.TrimSpace(c.OpKey)
+	if key == "" {
+		return statelog.NewOpID(time.Now(), verb), nil
+	}
+	if err := checkKey(key); err != nil {
+		return "", err
+	}
+	if asked == "" {
+		return "", ErrUnasked
+	}
+	if raw, err := hex.DecodeString(asked); err != nil || len(raw) != sha256.Size || hex.EncodeToString(raw) != asked {
+		return "", fmt.Errorf("%w: the request's digest (Asked) is %q, not %d lowercase hex digits",
+			ErrInvalid, asked, 2*sha256.Size)
+	}
+	return keyedOperation(key, verb, object, asked), nil
+}
+
+// PublishOpID is the operation a publish of in under c is written under: the
+// one derivation [Writer.Publish] writes by and a caller asking whether a
+// keyed publish landed ([Reader.Landed]) names it by. A rollback
+// (in.RestoredFrom) is its own verb. Keyless, a fresh id.
+func PublishOpID(c Call, in PublishInput) (string, error) {
+	op := OpPublish
+	if in.RestoredFrom != 0 {
+		op = OpRestoreVersion
+	}
+	return askedOperation(c, string(op), in.Artifact.String(), in.Asked)
+}
+
+// checkKey refuses an operation key a caller could not have minted.
+func checkKey(key string) error {
+	if err := statelog.CheckCallerOpID(key); err != nil {
+		return fmt.Errorf("%w: the operation key: %w", ErrInvalid, err)
+	}
+	return nil
+}
+
+// keyedOperation is the id of a write under key, a checked one ([checkKey]),
+// derived from the verb, the object and the digest of what it says, at the
+// key's own instant.
+func keyedOperation(key, verb, object, digest string) string {
 	at, _ := statelog.OpMintedAt(key)
-	return statelog.DeriveOpID(at, verb, key, object, hex.EncodeToString(sum[:])), nil
+	return statelog.DeriveOpID(at, verb, key, object, digest)
 }
 
 // validCall refuses a caller the records could not name.
@@ -410,6 +474,24 @@ func (w *Writer) refused(ctx context.Context, id string, e HistoryEntry) error {
 func (w *Writer) refusal(ctx context.Context, id string, reason Refusal, s HistorySummary,
 	number int) error {
 
+	if reason != RefusedHeadMoved {
+		return refusalTx(ctx, nil, id, reason, s, number)
+	}
+	var refused error
+	if err := w.db.Read(ctx, func(tx *sql.Tx) error {
+		refused = refusalTx(ctx, tx, id, reason, s, number)
+		return nil
+	}); err != nil {
+		return err
+	}
+	return refused
+}
+
+// refusalTx is [Writer.refusal] read in tx, which only a head_moved refusal
+// reads: the live head its 412 names.
+func refusalTx(ctx context.Context, tx *sql.Tx, id string, reason Refusal, s HistorySummary,
+	number int) error {
+
 	switch reason {
 	case RefusedNotFound:
 		return fmt.Errorf("%w: %s", ErrNotFound, id)
@@ -421,14 +503,7 @@ func (w *Writer) refusal(ctx context.Context, id string, reason Refusal, s Histo
 	case RefusedPurged:
 		return fmt.Errorf("%w: %s", ErrPurged, id)
 	case RefusedHeadMoved:
-		var moved error
-		if err := w.db.Read(ctx, func(tx *sql.Tx) error {
-			moved = versionMovedTx(ctx, tx, id)
-			return nil
-		}); err != nil {
-			return err
-		}
-		return moved
+		return versionMovedTx(ctx, tx, id)
 	case RefusedCarriedObjectGone:
 		return &CarriedObjectGone{Paths: s.Paths}
 	case RefusedQuotaArtifacts, RefusedQuotaBytes:

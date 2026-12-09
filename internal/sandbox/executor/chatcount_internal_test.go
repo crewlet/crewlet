@@ -163,7 +163,7 @@ func TestAGeminiLineSeparatorIsUnreadAsTheTakesMeterSeesIt(t *testing.T) {
 	if escaped == 0 {
 		t.Fatal("the scrub kept no escaped line separator, so this proves nothing")
 	}
-	read, err := GeminiCLI{}.meter(t.Context(), bytes.NewReader(kept.Bytes()), "", geminiRelease, new(passBudget))
+	read, err := GeminiCLI{}.meter(t.Context(), bytes.NewReader(kept.Bytes()), "", geminiRelease(), new(passBudget))
 	if err != nil || read.count.Mark != sandbox.CountUnread {
 		t.Errorf("the scrubbed session counts %+v (%v), want unread", read.count, err)
 	}

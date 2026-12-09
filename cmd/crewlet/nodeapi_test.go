@@ -160,8 +160,7 @@ func TestTheCheckNamesADanglingBindingThroughTheNodesOwnWiring(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	e := bootedEngineAt(t, peopleCompanyYAML, time.Time{})
-	boot := bootstrapFor(t, 0)
-	boot.API.Port = reservePort(t)
+	boot := bootstrapFor(t, reservePort(t))
 	surface, err := serveNode(t, boot, e)
 	if err != nil {
 		t.Fatalf("serve the node's API: %v", err)

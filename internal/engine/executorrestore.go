@@ -165,6 +165,7 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 		// froze, which its row still holds.
 		basis := baseBasis(*base, continued.CopyContext)
 		basis.KeptTurn, basis.CopyNextRequest = continued.KeptTurn, continued.CopyNextRequest
+		basis.CopyPlain = continued.CopyPlain
 		basis.NotContinued = continued.NotContinued
 		return basis, continued.Summary
 	}
@@ -173,7 +174,8 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 		// relaunch continues neither: a run that starts a session of its own
 		// beside it is told it may read it.
 		return runner.SessionBasis{NotContinued: continued.NotContinued, CopyContext: continued.CopyContext,
-			CopyNextRequest: continued.CopyNextRequest, KeptTurn: continued.KeptTurn}, continued.Summary
+			CopyNextRequest: continued.CopyNextRequest, CopyPlain: continued.CopyPlain,
+			KeptTurn: continued.KeptTurn}, continued.Summary
 	}
 	captured := continued.Capture
 	// ITS SAVE POINT, which every capture a relaunch continues states: one
@@ -201,6 +203,9 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 		ContextTokens: captured.ContextTokens, NextRequest: captured.NextRequest(),
 		CopyContext: continued.CopyContext, CopyNextRequest: continued.CopyNextRequest,
 		KeptTurn: continued.KeptTurn,
+		// AND WHAT IT AND THE JOB'S COPY EXPAND TO, which the run resuming
+		// either holds of its node's memory.
+		PlainBytes: captured.PlainBytes, CopyPlain: continued.CopyPlain,
 		// AND WHAT ITS HARNESS COUNTS THE CAPTURE'S SESSION AT, as its take
 		// read its archive whole, with the provider an OpenCode count's reply
 		// was answered by: what the kept path's first request is judged by.
@@ -587,7 +592,12 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 // whose release the resume was not read in, whose own telling the run's guard
 // and its published prompt then follow.
 func sessionDecision(d sandbox.LaunchDecision) runner.SessionDecision {
-	return runner.SessionDecision{Continues: d.Brief.Continues(), Kept: d.Kept, Base: d.Base,
+	decided := runner.SessionDecision{Continues: d.Brief.Continues(), Kept: d.Kept, Base: d.Base,
 		NewBox: d.Brief == sandbox.BriefContinuedNewBox || d.Brief == sandbox.BriefContinuedConversation,
 		Exact:  d.Exact, Summarized: d.Summarized, Unheld: d.Unheld}
+	// A nil *BoxRefusal stays a nil reader, never one holding a nil pointer.
+	if d.Refusal != nil {
+		decided.Refusal = d.Refusal
+	}
+	return decided
 }
