@@ -434,9 +434,15 @@ func serviceInstruments() []Instrument {
 		},
 		{
 			Name: ExecutorSessionTrimmed, Kind: KindCounter, Unit: UnitCount,
-			Attributes: []string{"harness"},
+			Attributes: []string{"harness", "whole"},
 			Shows: "Executor session captures kept trimmed, by the `harness` " +
-				"that wrote them: a pack past a kept session's bound (256 MiB " +
+				"that wrote them and why the `whole` archive its pack kept beside " +
+				"the trimmed one was not kept instead (`bound`, a take at the " +
+				"text bound; `text`, its text not provably within 48 MiB; " +
+				"`size`, past 94 MiB; `plain`, cut past 256 MiB of plaintext; " +
+				"`room` or `counter`, the box's room or count failed; " +
+				"`unsaid`, its box said nothing this build reads): a pack past " +
+				"a kept session's bound (256 MiB " +
 				"of plaintext, or 48 MiB packed) kept only what the harness's " +
 				"resume loads, leaving out history from before its newest " +
 				"compaction that the resume does not read, so Sessions and the " +

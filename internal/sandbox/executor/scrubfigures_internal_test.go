@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -63,6 +64,43 @@ func TestTheScrubsStatedMemoryIsWhatItCounts(t *testing.T) {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s does not say %q", file, want)
 			}
+		}
+	}
+}
+
+// grouped is n with its thousands set apart by commas, as ADR-0073 writes one.
+func grouped(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	for at := len(s) - 3; at > 0; at -= 3 {
+		s = s[:at] + "," + s[at:]
+	}
+	return s
+}
+
+// THE WHOLE ARCHIVE'S ROOM IS STATED AS IT IS DERIVED: the text room a
+// trimmer's whole archive must fit ([wholeTextRoom]), and the plaintext that
+// fills it at the scrub's growth, are what ADR-0073 and code-sandbox.md say, so
+// a marker, a growth or a member that moves the room moves the pages too.
+//
+// Mutation: state either figure by hand, or derive the room otherwise.
+func TestTheWholeArchivesRoomIsStatedAsItIsDerived(t *testing.T) {
+	t.Parallel()
+	root := sourcetree.Root(t)
+	g := scrubGrowth()
+	plain := float64(wholeTextRoom()*g.den/g.num) / (1 << 20)
+	for file, want := range map[string]string{
+		filepath.Join("adr", "0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md"): fmt.Sprintf(
+			"The room is `wholeTextRoom`, %s bytes, so U is kept only where its text is about %.1f MiB of "+
+				"plaintext or less.", grouped(wholeTextRoom()), plain),
+		filepath.Join("docs", "concepts", "code-sandbox.md"): fmt.Sprintf(
+			"A session's text must then be about %.1f MiB of plaintext or less", plain),
+	} {
+		raw, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(pageWords(string(raw)), want) {
+			t.Errorf("%s does not say %q", file, want)
 		}
 	}
 }

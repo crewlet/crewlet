@@ -607,6 +607,14 @@ The prerequisites that legitimately vary by machine:
   `internal/sandbox/executor` has a run's own script start the relay and dial
   a bridge on the token of the session its box started.
 
+- **Every awk a box may run**, `mawk`, `gawk`, `busybox` and `original-awk`
+  (BWK's): a trimming harness's pack counts its session's media with one awk
+  program, and a box's image may carry any of the four (mawk on Debian and
+  Ubuntu, gawk on Fedora, RHEL and Arch, busybox's on Alpine, BWK's on macOS).
+  `internal/sandbox/executor`'s count tests run it under each, found by the
+  `internal/prereqtest` rule above. Debian and Ubuntu package all four under
+  those names; CI installs what its runner image lacks.
+
 - **`npm`** builds and tests the dashboard. Vitest runs its assertions (the
   wire protocol, the router's history rules, the ordering comparators, the
   purity of `src/contract/`, and the MEASURED contrast of every colour token

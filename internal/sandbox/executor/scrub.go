@@ -1298,6 +1298,17 @@ func (c *counted) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// extLines and extDocument are the extensions of the files a take reads as
+// JSON ([measureFile]): a transcript a line at a time, a document whole.
+// parsedExts are both, which a box's count of their payloads reads by
+// ([mediaLowAwk]), so the two read the same files.
+const (
+	extLines    = ".jsonl"
+	extDocument = ".json"
+)
+
+var parsedExts = []string{extLines, extDocument}
+
 // measureFile spools one file of an archive as it is kept, read through by
 // the tar's first reading, and says how many bytes it comes to and, for a
 // `.json` file, whether it is kept as text because it is not JSON; a
@@ -1312,9 +1323,9 @@ func (c *counted) Write(p []byte) (int, error) {
 // no value whole").
 func measureFile(name string, body io.Reader, s scrubber, plan *tarPlan) (size int64, err error) {
 	switch path.Ext(name) {
-	case ".jsonl":
+	case extLines:
 		return measureLines(body, s, plan)
-	case ".json":
+	case extDocument:
 	default:
 		n := &counted{w: plan.spool}
 		err = rewriteText(n, body, s, plan.gate)

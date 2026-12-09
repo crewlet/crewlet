@@ -40,20 +40,24 @@ const trimTarSlack = 1 << 20
 // scrub reads at most ([scrubPlainMax]) less [trimTarSlack]. trimPackedPoint is
 // the archive's bytes past which it trims: the text bound
 // ([executorkeep.SessionMaxBytes]), which a pack cannot tell from a session's
-// media, so a take at the kept bound still receives a trimmer's session cut
-// there (crewlet/crewlet#2020 piece 4c-2 moves it). AT THE BOUNDS, never below
-// them: every pack trims, so no growth is left between a trim and a take.
+// media, so the archive it cut is kept beside the trimmed one where its text
+// provably fits, for a take at the kept bound ([wholeCheck]). AT THE BOUNDS,
+// never below them: every pack trims, so no growth is left between a trim and
+// a take.
 const (
 	trimPlainPoint  = scrubPlainMax - trimTarSlack
 	trimPackedPoint = executorkeep.SessionMaxBytes
 )
 
-// trimPoints are the two points a pack trims past ([trimAt] in production; a
-// test's own, small enough to reach).
-type trimPoints struct{ plain, packed int64 }
+// trimPoints are the two points a pack trims past, and the two bounds the
+// archive it cut is kept within beside the trimmed one ([wholeCheck]): the
+// kept bound, and the text a take keeps inline once scrubbed ([trimAt] in
+// production; a test's own, small enough to reach).
+type trimPoints struct{ plain, packed, kept, room int64 }
 
 // trimAt is every pack's: the bounds a take holds an archive to.
-var trimAt = trimPoints{plain: trimPlainPoint, packed: trimPackedPoint}
+var trimAt = trimPoints{plain: trimPlainPoint, packed: trimPackedPoint, kept: executorkeep.SessionKeptMaxBytes,
+	room: wholeTextRoom()}
 
 // trimmer is a [carrier] whose pack trims its session past the bound, to what
 // its harness's resume loads as measured on one release, and leaves its word
@@ -122,19 +126,23 @@ func trimCut(t recordTrimmer, member string) string {
 // trimStaged is the shell a pack runs once it has staged its record at the
 // shell word member and before it tars it: where the release in [trimRelVar]
 // is t's and the member is past at.plain bytes, the member is cut
-// ([trimCut]). It sets trw, "" where nothing was cut, and is always true.
+// ([trimCut]), past what any take reads whole ([sandbox.WholePlain]). It sets
+// trw, "" where nothing was cut, and is always true.
 func trimStaged(t recordTrimmer, at trimPoints, member string) string {
-	return fmt.Sprintf(`{ trw=; if [ "$%s" = %s ] && [ "$(wc -c < %s | tr -d ' ')" -gt %d ] 2> /dev/null; then %s; fi; }`,
-		trimRelVar, shellword.Quote(t.trimRelease()), member, at.plain, trimCut(t, member))
+	return fmt.Sprintf(`{ trw= twk= twy=%s; if [ "$%s" = %s ] && [ "$(wc -c < %s | tr -d ' ')" -gt %d ] 2> /dev/null; then %s; fi; }`,
+		sandbox.WholePlain, trimRelVar, shellword.Quote(t.trimRelease()), member, at.plain, trimCut(t, member))
 }
 
-// trimPacked is the shell a pack runs once it has made its archive at the
-// shell word archive: where the record is not cut yet, the release is t's and
-// the archive is past at.packed bytes, the member is cut and repack run again.
-// True unless that repack fails.
-func trimPacked(t recordTrimmer, at trimPoints, member, archive, repack string) string {
-	return fmt.Sprintf(`{ [ -n "$trw" ] || [ "$%s" != %s ] || [ "$(wc -c < %s | tr -d ' ')" -le %d ] 2> /dev/null || { %s; [ -z "$trw" ] || %s; }; }`,
-		trimRelVar, shellword.Quote(t.trimRelease()), archive, at.packed, trimCut(t, member), repack)
+// trimPacked is the shell a pack runs once it has made its archive at
+// staged/capture: where the record is not cut yet, the release is t's and the
+// archive is past at.packed bytes, the member is cut and repack run again,
+// the archive it cut kept aside where a take at the kept bound reads it
+// whole ([wholeCheck], [wholeAside]). True unless that repack fails.
+func trimPacked(t recordTrimmer, at trimPoints, member, staged, repack string) string {
+	archive := shellword.Quote(staged + "/capture")
+	return fmt.Sprintf(`{ [ -n "$trw" ] || [ "$%s" != %s ] || [ "$(wc -c < %s | tr -d ' ')" -le %d ] 2> /dev/null || { %s; %s; [ -z "$trw" ] || { %s; %s; }; }; }`,
+		trimRelVar, shellword.Quote(t.trimRelease()), archive, at.packed, wholeCheck(at, archive, mediaLowIn("", member)),
+		trimCut(t, member), wholeAside(staged), wholeRepack(staged, repack))
 }
 
 // trimTar is the tar of a pack that tars its members in place under root
@@ -151,25 +159,19 @@ func trimTar(t recordTrimmer, at trimPoints, root, rel, staged, tar string) stri
 	record, member, capture := root+"/"+rel, q(staged+"/in")+"/"+rel, q(staged+"/capture")
 	stage := fmt.Sprintf(`trn=$(wc -l < %[1]s | tr -d ' ') && [ "$trn" -gt 0 ] && mkdir -p "$(dirname %[2]s)" && head -n "$trn" %[1]s > %[2]s`,
 		record, member)
-	retar := fmt.Sprintf(`( shift; tar -czf %[1]s -C %[2]s %[3]s ${1+-C} ${1+%[4]s} "$@" < /dev/null > /dev/null 2>> %[5]s ) || { trw=; %[6]s; }`,
-		capture, q(staged+"/in"), rel, root, q(staged+"/error"), tar)
+	cut := fmt.Sprintf(`( shift; tar -czf %[1]s -C %[2]s %[3]s ${1+-C} ${1+%[4]s} "$@" < /dev/null > /dev/null 2>> %[5]s )`,
+		capture, q(staged+"/in"), rel, root, q(staged+"/error"))
+	retar := cut + ` || { trw=; ` + tar + `; }`
 	ours := fmt.Sprintf(`[ "$%s" = %s ]`, trimRelVar, q(t.trimRelease()))
-	return fmt.Sprintf(`{ trw=; if %[1]s && [ "$(wc -c < %[2]s | tr -d ' ')" -gt %[3]d ] 2> /dev/null && { %[4]s; } 2> /dev/null; then %[5]s; %[6]s; else %[7]s; fi; } && { [ -n "$trw" ] || ! %[1]s || [ "$(wc -c < %[8]s | tr -d ' ')" -le %[9]d ] 2> /dev/null || { { %[4]s; } 2> /dev/null && %[5]s; [ -z "$trw" ] || { %[6]s; }; }; }`,
-		ours, record, at.plain, stage, trimCut(t, member), retar, tar, capture, at.packed)
+	return fmt.Sprintf(`{ trw= twk= twy=%[10]s; if %[1]s && [ "$(wc -c < %[2]s | tr -d ' ')" -gt %[3]d ] 2> /dev/null && { %[4]s; } 2> /dev/null; then %[5]s; %[6]s; else %[7]s; fi; } && { [ -n "$trw" ] || ! %[1]s || [ "$(wc -c < %[8]s | tr -d ' ')" -le %[9]d ] 2> /dev/null || { %[11]s; { %[4]s; } 2> /dev/null && %[5]s; [ -z "$trw" ] || { %[12]s; %[13]s || { trw=; %[7]s; }; }; }; }`,
+		ours, record, at.plain, stage, trimCut(t, member), retar, tar, capture, at.packed, sandbox.WholePlain,
+		wholeCheck(at, capture, `(`+mediaLowIn(root, `"$@"`)+`)`), wholeAside(staged), wholeRepack(staged, cut))
 }
 
 // trimMarkOf is where a pack leaves its word that the archive at archive was
 // trimmed ([trimMarked]): beside it, so whatever removes an archive's files by
 // its name or its pattern removes it too.
 func trimMarkOf(archive string) string { return archive + ".trimmed" }
-
-// trimUnmark is the shell a pack runs right before it moves its archive over
-// dest: any word an earlier pack left there goes first, so it never describes
-// this one. Always true, since [Runner.trimOf] holds a word to the archive it
-// names by its size.
-func trimUnmark(dest string) string {
-	return "{ rm -f " + shellword.Quote(trimMarkOf(dest)) + " 2> /dev/null || :; }"
-}
 
 // trimMarked is the shell a pack runs once its archive is at dest: where it
 // was trimmed (trw), the word `<archive bytes> <bytes before> <bytes kept>`
@@ -264,5 +266,5 @@ func logTrim(ctx context.Context, harness string, archive sandbox.SessionArchive
 	}
 	log.InfoContext(ctx, "executor_session_trimmed", "harness", harness, "session", archive.SessionID,
 		"release", archive.Version, "archive_bytes", archive.Size, "record_bytes", archive.Trim.RecordBytes,
-		"kept_bytes", archive.Trim.KeptBytes)
+		"kept_bytes", archive.Trim.KeptBytes, "whole", string(archive.Trim.Whole))
 }

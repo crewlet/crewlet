@@ -203,8 +203,8 @@ func codexPackAt(paths Paths, staged, dest, nothing, compressed string, at trimP
 	line(`    trm=%s/%s`, in, member)
 	line(`    rm -rf %[1]s; if mkdir -p %[2]s && head -n "$pn" "$pf" > "$trm" 2> %[3]s && %[4]s && %[5]s && %[6]s && %[7]s && %[8]s && mv -f %[9]s %[10]s; then packed=1; %[11]s; else echo "crewlet: the session $sid was not packed to be continued in another box: $(cat %[3]s 2> /dev/null)" >&2; fi`,
 		q(staged), in, errs, trimStaged(Codex{}, at, `"$trm"`), repack,
-		trimPacked(Codex{}, at, `"$trm"`, capture, repack), packDigest(paths, "sid", staged), trimUnmark(dest),
-		capture, q(dest), trimMarked(dest))
+		trimPacked(Codex{}, at, `"$trm"`, staged, repack), packDigest(paths, "sid", staged), packUnmark(dest),
+		capture, q(dest), trimMarked(dest)+"; "+wholeKept(paths, "sid", staged, dest))
 	line(`    rm -rf %s`, q(staged))
 	line(`  else`)
 	line(`    echo 'crewlet: this box has no tar and gzip, so the session was not packed to be continued in another box' >&2`)

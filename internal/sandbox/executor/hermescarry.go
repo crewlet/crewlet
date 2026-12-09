@@ -177,8 +177,9 @@ func hermesPackAt(paths Paths, staged, dest, nothing string, at trimPoints) stri
 		q(paths.HermesStateDB()), q(paths.WorkDir()+"/hermes-policy"), q(staged+"/in"), hermesArchiveMember,
 		q(paths.HermesCarryErrors()), q(staged+"/error"))
 	line(`    if [ "$pe" = 0 ]; then if %[1]s && %[2]s && %[3]s && %[4]s && %[5]s && mv -f %[6]s %[7]s; then packed=1; %[8]s; else pe=1; fi; fi`,
-		trimStaged(Hermes{}, at, member), repack, trimPacked(Hermes{}, at, member, capture, repack),
-		packDigest(paths, "sid", staged), trimUnmark(dest), capture, q(dest), trimMarked(dest))
+		trimStaged(Hermes{}, at, member), repack, trimPacked(Hermes{}, at, member, staged, repack),
+		packDigest(paths, "sid", staged), packUnmark(dest), capture, q(dest),
+		trimMarked(dest)+"; "+wholeKept(paths, "sid", staged, dest))
 	line(`    [ "$pe" = 0 ] || [ "$pe" = 3 ] || echo "crewlet: the session $sid was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2`,
 		errs)
 	line(`    rm -rf %s`, q(staged))

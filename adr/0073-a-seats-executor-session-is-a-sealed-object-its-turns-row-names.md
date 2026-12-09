@@ -1194,6 +1194,18 @@
   - `internal/sandbox/executor.TestAShapeMarkerAtARunsStartIsKeptAsMediaInClear`
   - `internal/sandbox/executor.TestATextTokenQueuesNothingBehindARun`
   - `internal/sandbox/executor.TestATextTokenQueuesNoMarkBehindTheValuePass`
+  - `internal/redact.TestTheGrowthBoundIsTheMostAnyRuleMakesOfWhatItReads`
+  - `internal/sandbox/executor.TestTheScrubsGrowthBoundsEveryWayItWritesMore`
+  - `internal/sandbox/executor.TestTheBoxHoldsTheTextToTheGrowthExactly`
+  - `internal/sandbox/executor.TestTheBoxCountsOnlyWhatATakeKeepsApart`
+  - `internal/sandbox/executor.TestTheBoxCountsNoTokenATakeKeepsInline`
+  - `internal/sandbox/executor.TestEveryMarkerForACountedTokenIsWithinTheRoom`
+  - `internal/sandbox/executor.TestATrimmersPackKeepsTheArchiveItCutWhereItsTextFits`
+  - `internal/sandbox/executor.TestAGrokPackKeepsTheArchiveItCutWhereItsTextFits`
+  - `internal/sandbox/executor.TestATakeAtTheKeptBoundReadsTheWholeArchiveAPackKept`
+  - `internal/sandbox/executor.TestOnlyClaudeCodesTakeCutsALoadedDefinition`
+  - `internal/sandbox/executor.FuzzATakeKeepsInlineNoMoreThanTheBoxEstimates`
+  - `internal/sandbox/executor.TestTheWholeArchivesRoomIsStatedAsItIsDerived`
 - **Measured:** a harness's session of a day's work compresses to one or two mebibytes, and one that read a whole 20 MiB PDF, Claude Code's limit, to 40.1 MiB as kept; bounded here at 48 MiB of text and 94 MiB in all, so a session holding more than that is not kept (crewlet/crewlet#1626); at the reference company's 3 000 turns a day the log that names the sessions grows about 32 MB a day, about a kibibyte of it each turn's first read of its conversation (its `begin`), while the sessions themselves would be gigabytes; crewlet-operator's smallest data volumes leave 448 MiB (12Gi with the objects in S3, and 16Gi beside the nats bucket) above the other logs at their floors, and this log, scaled to its 64 MiB floor there, still fits both — the minimum classes do not move, but the least a fresh node boots in rises by 64 MiB of logs (12348030975 bytes of broker on nats, up 85.3 MiB with the bucket's quarter beside it, and 64 MiB on S3), which is what the operator's own floors follow. At that floor the log holds about two days at the reference company's rate, under the seven-day `min_age` a healthy trim keeps, so a company above about thirty seats on those volumes sets `stream.executor_log_max_bytes` or a larger volume, and `log_ceiling_short` says so; a continued session's first request: Claude Code 2.1.310 and 2.1.322 compact before it at 167,000 tokens under a 200,000-token window (a count of 165,922 sent whole, one of 167,834 compacted, the harness's own count of it replicated to the token on both), and a resume adds at most 2,597 bytes of records beside its brief and its turn's attachments at most 2,232; the count's rule matched the harness's recorded count to 73 tokens at 186 real compactions, each just before its boundary, and the bound read at or above that replica at 376,937 cut points of real sessions; the take's meter walks a 118 MiB thread in 1.61 to 1.75 s beside its scrub's 10.7 to 10.8 s, and the collection's read of a main thread at its 256 MiB bound of ordinary lines takes 1.96 to 2.00 s (`BenchmarkTheMeterAtItsBounds`, `BenchmarkTheMainThreadReadAtItsBound`, on two dedicated cores), within the 15 s wait at twice its figure; a continued Claude Code session hands its model what a reading of its kept archive counts on, as probe T measured 2.1.310 and 2.1.322 continue one: 14 continuations a release, 25 whole-line results after the last restart among them and 4 of those off the chain parallel calls leave, every one carried once with its call, and a result the harness wrote itself only for a call its file held none of; five continuations each carrying a seat server's call and its result whatever its server's state; a task notification carried verbatim; every path behind a flag Anthropic's servers set read in both releases' shipped code, not run; the chain a resume hands its model, its leaf and what it recovers off it read in both releases' shipped code, and the rule the reading builds on it reading every one of the 402 of the probes' 432 main sessions that hold a call (no reading for none) and leaving not whole three of the 80 subagent threads it reads there: P2(d)'s torn thread in its two copies, whose line 25 is no record, and its box's copy cut back whole, a record of its own on a branch its own load does not hand (the strict rule); and a reading holds what its readers read of a line, never the line: a whole PDF's Read, 55,924,056 bytes on one line, is read in 26 to 35 ms holding 146.5 to 151.5 KiB (`BenchmarkAReaderAtALineOfAnyLength`), 255 MiB of ordinary lines, the plaintext's bound, in 3.1 to 3.2 s, four prompts of about 64 MiB to it in 1.09 to 1.11 s, the slowest archive measured, a subagent's lines of blocks to the plaintext's and the lines' bounds (2^20 lines, past which a reading fails closed), in 21.4 to 22.6 s, inside the reading's 30 s wait, a thread at both bounds of the model of the resume in 2.3 to 2.5 s, holding 43 MiB, a reading's worst, and an ordinary session in 72 to 88 ms (`BenchmarkAReadingAtItsBounds`, on a dedicated two-core build slot); a seat's saves of its running sessions hold at most its session budget again in the object store while they wait for the collector; a Codex 0.171.0 rollout cut to its first line and everything from its newest `compacted` line (17 lines, 36,975 bytes of 514,791) resumed from a fresh `CODEX_HOME` with the same request as the whole one, 8 input items and 38,769 bytes each with the same instructions and tools, only the new message's minted id differing; a Hermes Agent 0.23.3 dump cut to all but its inactive messages below its newest compaction summary, each settled admission's stored result slimmed (125,568 bytes of 900,353), resumed in a fresh home with the same requests as the whole one, over 13 request pairs in three cases, one that compacted again included, only a UTC time Hermes writes into a file's name differing; a Claude Code transcript gzips 10.4 to one, past the 5.33 of the plaintext and archive bounds, so text meets the plaintext bound first
 - **Tag-status:** unreleased
 
@@ -7110,3 +7122,42 @@ that reached a payload's least is queued, never a text token, so what the runs
 keep is one term too, at most one a mebibyte of the unit: 148 KiB at the
 plaintext bound. A seats node's executor pools at the default
 `node.max_concurrent` rise from 1 911 to 1 943 MiB.
+
+## Amendment: a trimmer's session is kept whole at the kept bound
+
+A pack trims past `trimPackedPoint`, 48 MiB packed, but a take at the kept
+bound keeps 94 MiB, its payloads apart. So a trimmer's session holding large
+file reads lost history a take would have kept: a pack cannot tell text from
+payloads, and only the take classes them.
+
+**One pack, two archives.** Where a pack cuts at the packed point it keeps the
+archive it cut (U, `<dest>.whole`) beside the trimmed one (T) when U is within
+`SessionKeptMaxBytes` and its text provably within the take's text room once
+scrubbed (`wholeCheck`): `(plain − counted) × R + markers ≤ room`, R the most
+the scrub makes of what it reads, 23/5 (`redact.GrowthBound`, derived from the
+rules and their markers, handed to the box as exact integers), `counted` an
+awk lower bound on the bytes a take keeps apart (`mediaLowAwk`: every complete
+JSON string the take classes as a payload, never a key or a torn string, the
+first `keptApartFloor` of them), and `markers` room for two markers for each
+counted string: a token is kept apart or redacted whole, with at most a
+payload's prefix and its own marker (the amendment before this one), and a
+match decided before it may end inside it. The room is `wholeTextRoom`,
+50,219,414 bytes, so U is kept only where its text is about 10.4 MiB of
+plaintext or less.
+
+**Paired, never guessed.** A word beside U (`<dest>.whole.word`) names T's
+checksum and the outcome; a take at the kept bound reads U only where the word
+names the T it found, so a U an older build's pack left (at most 94 MiB, never
+read) is removed by the next pack or the box's end. A take at the text bound,
+and an older build's, reads T. Any failure keeping U packs T as before, and the
+trim's metric says why U was not kept (`reason`).
+
+**Only Claude Code cuts a definition.** A line that loses a loaded tool
+definition keeps its payloads inline, so a trimmer's take that cut one would
+keep inline what its box counted; the cut is Claude Code's alone
+(`definitionsSender`), the only harness that sends one again.
+
+- **Measured:** of 19,717 Claude Code threads on one developer's machine
+  (sizes only), 99.6 % hold text within 10.4 MiB, 85.9 % of those past 4 MiB,
+  7.5 % of those past 10 MiB; none held a payload of 1 MiB, so the payload
+  half is the tests'.

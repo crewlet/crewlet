@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // grokCompacted is the session of compacted.session.tgz: two turns that
@@ -118,32 +121,47 @@ new DatabaseSync(process.argv[1]).exec("delete from ItemTable")`
 // archive's members and the word beside it.
 func grokTrimPack(t *testing.T, release string, at trimPoints) (blobs int, members []string, mark string) {
 	t.Helper()
+	dest, node := grokPackRun(t, release, at, "", nil)
+	list, err := exec.Command("tar", "-tzf", dest).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	archive, _ := os.ReadFile(dest)
+	untar(t, archive, dir)
+	word, _ := os.ReadFile(trimMarkOf(dest))
+	return grokBlobs(t, node, filepath.Join(dir, grokCompacted, "session.sqlite")), strings.Fields(string(list)),
+		string(word)
+}
+
+// grokPackRun packs the compacted session, the files beside written in its
+// session's directory, in a home of its own, its release written as release,
+// at the points at, pre run first: where the archive was left, and the node
+// that reads its store.
+func grokPackRun(t *testing.T, release string, at trimPoints, pre string, beside map[string][]byte) (dest,
+	node string) {
+	t.Helper()
 	rt := grokNodeRuntime(t)
-	node := filepath.Join(rt, "build", "node", "bin", "node")
 	from := Paths{Home: t.TempDir()}
 	untar(t, grokFixture(t, "compacted.session.tgz"), from.GrokSessions())
+	for name, body := range beside {
+		if err := os.WriteFile(filepath.Join(from.GrokSessions(), grokCompacted, name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	writeHere(t, from.GrokHelper())
 	if err := os.WriteFile(from.GrokHelper(), grokHelperScript, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	at0 := packAt{staged: from.WorkDir() + "/staged", dest: from.WorkDir() + "/held"}
-	script := "s=" + grokCompacted + " packed= " + trimRelVar + "=" + release + "\n" + grokNode(from) +
+	script := pre + "s=" + grokCompacted + " packed= " + trimRelVar + "=" + release + "\n" + grokNode(from) +
 		grokPackAt(from, at0, at) + `[ -n "$packed" ] || exit 9`
 	cmd := exec.Command("sh", "-c", script) //nolint:gosec // the test's own script
 	cmd.Env = append(os.Environ(), "GROK_AGENT_HOST_RUNTIME_DIR="+rt)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the pack: %v %s", err, out)
 	}
-	list, err := exec.Command("tar", "-tzf", at0.dest).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	archive, _ := os.ReadFile(at0.dest)
-	untar(t, archive, dir)
-	word, _ := os.ReadFile(trimMarkOf(at0.dest))
-	return grokBlobs(t, node, filepath.Join(dir, grokCompacted, "session.sqlite")), strings.Fields(string(list)),
-		string(word)
+	return at0.dest, filepath.Join(rt, "build", "node", "bin", "node")
 }
 
 // A TRIMMED GROK PACK CARRIES THE CUT STORE, SAID SO: past the point, on the
@@ -206,6 +224,63 @@ func TestAGrokPackPastThePackedPointIsTrimmed(t *testing.T) {
 		t.Errorf("the archive's store holds %d blobs, saying %q; want the cut's %d, said", blobs, mark,
 			grokCompactedKept)
 	}
+}
+
+// A GROK PACK KEEPS THE ARCHIVE IT CUT WHERE ITS TEXT PROVABLY FITS: past
+// the packed point, a session whose payload, in a file beside its store, the
+// box counts keeps the archive it cut beside the trimmed one, the store whole
+// in it, its word naming the trimmed one and `whole`; and none, its word
+// saying why, where its text is past the room or the cut was at the
+// plaintext point. Under every awk a box may carry.
+//
+// Mutation: count nothing of the staged members, leave the archive it cut
+// in place for the cut's tar, or keep it past a plaintext cut, and a case
+// goes red.
+func TestAGrokPackKeepsTheArchiveItCutWhereItsTextFits(t *testing.T) {
+	t.Parallel()
+	beside := map[string][]byte{"read.json": []byte(`{"type":"read","data":"` + mediaPayload(67, 4<<20) + `"}`)}
+	cases := map[string]struct {
+		at   trimPoints
+		want sandbox.WholeOutcome
+	}{
+		"its payload counted, its text within the room": {trimPoints{plain: 1 << 40, packed: 1, kept: 1 << 40,
+			room: 2 << 20}, sandbox.WholeKept},
+		"its text past the room": {trimPoints{plain: 1 << 40, packed: 1, kept: 1 << 40, room: 64 << 10},
+			sandbox.WholeText},
+		"cut at the plaintext point": {trimPoints{plain: 1, packed: 1, kept: 1 << 40, room: 2 << 20},
+			sandbox.WholePlain},
+	}
+	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+		for name, c := range cases {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				pre := "PATH=" + shellword.Quote(awk.dir) + `:"$PATH"` + "\n"
+				dest, node := grokPackRun(t, grokSupported(), c.at, pre, beside)
+				trimmed, word := codexFile(t, dest), codexFile(t, wholeWordOf(dest))
+				var sum cksum
+				_, _ = sum.Write(trimmed)
+				if said := sum.String() + " " + string(c.want) + "\n"; string(word) != said {
+					t.Errorf("the pack's word is %q, want %q", word, said)
+				}
+				whole, err := os.ReadFile(wholeArchiveOf(dest))
+				switch {
+				case c.want != sandbox.WholeKept && !errors.Is(err, os.ErrNotExist):
+					t.Errorf("a whole archive is kept beside it (%v)", err)
+				case c.want == sandbox.WholeKept:
+					dir := t.TempDir()
+					untar(t, whole, dir)
+					store := filepath.Join(dir, grokCompacted, "session.sqlite")
+					if n := grokBlobs(t, node, store); n != grokCompactedBlobs {
+						t.Errorf("the whole archive's store holds %d blobs, want all %d", n, grokCompactedBlobs)
+					}
+					got, _ := os.ReadFile(filepath.Join(dir, grokCompacted, "read.json"))
+					if !bytes.Equal(got, beside["read.json"]) {
+						t.Error("the whole archive does not hold the payload's file as it was")
+					}
+				}
+			})
+		}
+	})
 }
 
 // EVERY GROK PACK TRIMS AT THE TAKE'S BOUNDS, BY THE RELEASE THAT WROTE ITS

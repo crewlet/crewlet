@@ -631,6 +631,10 @@ type SessionCapture struct {
 	// history before its newest compaction is not in it, which Sessions and
 	// read_session say. Carried by an older build as RunBegan is.
 	Trimmed bool `json:"trimmed,omitempty"`
+	// trimWhole is why a trimmed capture's whole archive was not kept instead
+	// ([ArchiveTrim.Whole]), held by the node that took it for its meter
+	// alone: a capture another node lands is counted by `unsaid`.
+	trimWhole WholeOutcome
 
 	// Object, ObjectHash, ObjectSize and ContentKey are the sealed object it
 	// was uploaded into, once it was; Home and Workspace the box's paths,
@@ -2157,7 +2161,8 @@ func captureStamp(row PendingRun, launch string, place int64, final, interrupted
 		Harness: taken.Archive.Harness, HarnessVersion: taken.Archive.Version, Entry: row.Launch.Entry,
 		SessionID: taken.Archive.SessionID, ArchiveFormat: taken.Archive.Format, ArchiveSize: taken.Archive.Size,
 		RunBegan: taken.Archive.RunStart.Began, RunAfter: taken.Archive.RunStart.After,
-		RunUnshadowed: taken.Archive.Unshadowed, Trimmed: taken.Archive.Trim.Trimmed(), Home: box.Home(),
+		RunUnshadowed: taken.Archive.Unshadowed, Trimmed: taken.Archive.Trim.Trimmed(),
+		trimWhole: taken.Archive.Trim.Whole, Home: box.Home(),
 		Workspace: path.Join(box.Home(), WorkspaceSubdir), SeatBudget: policy.SeatBudget,
 		// THE BOUND THE TAKE RAN UNDER (its MaxBytes and its take's budget,
 		// takeContext), so its life is counted at that bound, whatever its size.

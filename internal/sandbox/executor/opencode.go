@@ -914,8 +914,8 @@ func openCodePackAt(paths Paths, staged, dest, server, call string, bounded bool
 	line(`if command -v gzip > /dev/null 2>&1; then`)
 	line(`  rm -rf %s; if mkdir -p %s && %sopencode session export %s "$sid" < /dev/null > %s 2> %s && %s && %s%s && %s && %s && %s && mv -f %s %s; then packed=1; %s; else echo "crewlet: the session $sid was not exported to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
 		q(staged), q(staged), call, server, export, failed, trimStaged(OpenCode{}, at, export), bound, gz,
-		trimPacked(OpenCode{}, at, export, capture, gz), packDigest(paths, "sid", staged), trimUnmark(dest),
-		capture, q(dest), trimMarked(dest), failed)
+		trimPacked(OpenCode{}, at, export, staged, gz), packDigest(paths, "sid", staged), packUnmark(dest),
+		capture, q(dest), trimMarked(dest)+"; "+wholeKept(paths, "sid", staged, dest), failed)
 	line(`  rm -rf %s`, q(staged))
 	line(`else`)
 	line(`  echo 'crewlet: this box has no gzip, so the session was not exported to be continued in another box' >&2`)

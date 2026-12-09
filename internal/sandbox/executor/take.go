@@ -201,10 +201,17 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 			"a session is kept at: %w", archive.Size, take.MaxBytes, executorkeep.ErrSessionTooLarge)
 	}
 	// WHAT ITS PACK TRIMMED, the box's word beside the archive (trim.go), and
-	// so where a chat file's run began in the copy the cut left.
+	// so where a chat file's run began in the copy the cut left; at the kept
+	// bound, the whole archive the pack kept beside it is read in its place
+	// ([Runner.wholeRead]).
 	archive.Trim = r.trimOf(ctx, box, archive)
 	if archive.Trim.Trimmed() {
-		archive.Prefix = trimmedPrefix(archive.Trim, archive.Prefix)
+		if whole := r.wholeRead(ctx, box, &archive, take.MaxBytes); whole != nil {
+			_ = body.Close()
+			body = whole
+		} else {
+			archive.Prefix = trimmedPrefix(archive.Trim, archive.Prefix)
+		}
 	}
 	logTrim(ctx, r.harness.Name(), archive)
 	// ONE PASS, the scrub and its meter: held to the base, past it the one
@@ -621,7 +628,7 @@ func (r *Runner) packCapture(ctx context.Context, box sandbox.Sandbox, working b
 	pack := uuid.NewString()
 	paths := PathsFor(box)
 	staged, dest := paths.SessionPackStaging(pack), paths.SessionPackHeld(pack)
-	release := func(ctx context.Context) { r.dropPack(ctx, box, staged, trimMarkOf(dest), dest) }
+	release := func(ctx context.Context) { r.dropPack(ctx, box, append([]string{staged}, packFiles(dest)...)...) }
 	// A pack that fails is an error, never "no session": the capture is
 	// stamped refused so a later launch does not read an older capture as the
 	// last; the pack says which by its exit ([packNothing]). A working job is
@@ -757,7 +764,7 @@ func (r *Runner) PackSave(ctx context.Context, box sandbox.Sandbox, taker, sessi
 		err = fmt.Errorf("executor: %s's session %s was saved and left no archive behind", r.harness.Name(), rec.id)
 	}
 	if err != nil {
-		r.dropPack(ctx, box, staged, trimMarkOf(dest), dest)
+		r.dropPack(ctx, box, append([]string{staged}, packFiles(dest)...)...)
 		return sandbox.SessionArchive{}, err
 	}
 	return *described, nil
@@ -803,7 +810,7 @@ func (r *Runner) ReleaseSave(ctx context.Context, box sandbox.Sandbox, path stri
 		return fmt.Errorf("executor: %q is no save a runner packed in the box, and a release removes a save "+
 			"and nothing else", path)
 	}
-	r.dropPack(ctx, box, trimMarkOf(path), path)
+	r.dropPack(ctx, box, packFiles(path)...)
 	return nil
 }
 
@@ -822,7 +829,7 @@ func (r *Runner) openSave(ctx context.Context, box sandbox.Sandbox, path, bound 
 		return sandbox.SessionArchive{}, nil, nil, fmt.Errorf("executor: %q is no save a runner packed in the "+
 			"box, and a take of a save streams one and nothing else", path)
 	}
-	release := func(ctx context.Context) { r.dropPack(ctx, box, trimMarkOf(path), path) }
+	release := func(ctx context.Context) { r.dropPack(ctx, box, packFiles(path)...) }
 	rec, refusal, err := r.readSessionRecord(ctx, box, paths, bound)
 	var described *sandbox.SessionArchive
 	if err == nil && refusal == "" {

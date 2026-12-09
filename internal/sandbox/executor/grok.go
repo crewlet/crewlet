@@ -492,7 +492,8 @@ func grokPackAt(paths Paths, at packAt, trim trimPoints) string {
 	line(`    rm -rf %s; ge=; gs=$s; if mkdir -p %s && ( %s ) && gm="$s.jsonl $s" && for gp in %s/*/agent-transcripts/"$s"/subagents/*.jsonl; do [ -f "$gp" ] || continue; gs=${gp##*/}; gs=${gs%%.jsonl}; case $gs in ''|"$s"|*[!0-9A-Za-z_-]*) continue;; esac; case " $gm " in *" $gs "*) continue;; esac; [ -s %s/"$gs"/session.sqlite ] && [ ! -L %s/"$gs" ] || continue; ( %s ) || { ge=1; break; }; gm="$gm $gs.jsonl $gs"; done && [ -z "$ge" ] && ( %s ) && { [ ! -d %s ] || gm="$gm projects"; } && %s && { %s; } && %s && %s && %s && mv -f %s %s; then packed=1; %s; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
 		q(at.staged), q(at.staged+"/in"), one, projects, sessions, sessions, one, transcripts, q(at.staged+"/in/projects"),
 		grokTrimStaged(trim, helper, in, at.staged), tar, grokTrimPacked(trim, helper, in, at.staged, capture, tar),
-		packDigest(paths, "s", at.staged), trimUnmark(at.dest), capture, q(at.dest), trimMarked(at.dest), errFile)
+		packDigest(paths, "s", at.staged), packUnmark(at.dest), capture, q(at.dest),
+		trimMarked(at.dest)+"; "+wholeKept(paths, "s", at.staged, at.dest), errFile)
 	line(`    rm -rf %s`, q(at.staged))
 	line(`  else`)
 	line(`    echo 'crewlet: this box has no tar and gzip, so the session was not packed to be continued in another box' >&2`)
@@ -519,20 +520,27 @@ func grokTrimmed(helper, in, staged string) string {
 // grokTrimStaged is the shell a pack runs once its members are staged under
 // the shell word in and before it tars them: where the release in
 // [trimRelVar] is Grok's and the members are past at.plain bytes, the store's
-// copy is cut ([grokTrimmed]). It sets trw, "" where nothing was cut, and is
+// copy is cut ([grokTrimmed]). It sets trw, "" where nothing was cut, and
+// twy to say a cut here keeps no whole archive ([sandbox.WholePlain]), and is
 // always true. ONLY PAST A POINT, so every other pack is the one it was.
 func grokTrimStaged(at trimPoints, helper, in, staged string) string {
-	return fmt.Sprintf(`{ trw=; if [ "$%s" = %s ] && [ "$(find %s -type f -exec cat {} + 2> /dev/null | wc -c | tr -d ' ')" -gt %d ] 2> /dev/null; then %s; fi; }`,
-		trimRelVar, shellword.Quote(Grok{}.trimRelease()), in, at.plain, grokTrimmed(helper, in, staged))
+	return fmt.Sprintf(`{ trw= twk= twy=%s; if [ "$%s" = %s ] && [ "$(find %s -type f -exec cat {} + 2> /dev/null | wc -c | tr -d ' ')" -gt %d ] 2> /dev/null; then %s; fi; }`,
+		sandbox.WholePlain, trimRelVar, shellword.Quote(Grok{}.trimRelease()), in, at.plain,
+		grokTrimmed(helper, in, staged))
 }
 
 // grokTrimPacked is the shell a pack runs once tar has made its archive at
 // the shell word capture: where the store is not cut yet, the release is
 // Grok's and the archive is past at.packed bytes, the store's copy is cut and
-// tar run again. True unless that tar fails.
+// tar run again, the archive it cut kept aside where a take at the kept bound
+// reads it whole ([wholeCheck], its count over every member staged under in).
+// True unless that tar fails.
 func grokTrimPacked(at trimPoints, helper, in, staged, capture, tar string) string {
-	return fmt.Sprintf(`{ [ -n "$trw" ] || [ "$%s" != %s ] || [ "$(wc -c < %s | tr -d ' ')" -le %d ] 2> /dev/null || { %s; [ -z "$trw" ] || %s; }; }`,
-		trimRelVar, shellword.Quote(Grok{}.trimRelease()), capture, at.packed, grokTrimmed(helper, in, staged), tar)
+	count := `( gw=$(cd ` + in + ` && find $gm -type f) && IFS=$(printf '\n.') && IFS=${IFS%.} && set -f && set -- $gw && ` +
+		mediaLowIn(in, `"$@"`) + ` )`
+	return fmt.Sprintf(`{ [ -n "$trw" ] || [ "$%s" != %s ] || [ "$(wc -c < %s | tr -d ' ')" -le %d ] 2> /dev/null || { %s; %s; [ -z "$trw" ] || { %s; %s; }; }; }`,
+		trimRelVar, shellword.Quote(Grok{}.trimRelease()), capture, at.packed, wholeCheck(at, capture, count),
+		grokTrimmed(helper, in, staged), wholeAside(staged), wholeRepack(staged, tar))
 }
 
 // Pack packs session now ([carrier]), as a run's script does once its harness

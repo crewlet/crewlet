@@ -31,7 +31,8 @@ func (m sessionMeter) SessionCarried(verdict *executorkeep.NotContinued, handove
 	m.objectives.RecordOutcome(objectives.SessionCarry, verdict == nil || !verdict.Loss.Fault())
 }
 
-// SessionTrimmed counts a capture kept trimmed, by the harness that wrote it.
-func (m sessionMeter) SessionTrimmed(harness string) {
-	m.metrics.Add(metrics.ExecutorSessionTrimmed, 1, metrics.Attrs{"harness": harness})
+// SessionTrimmed counts a capture kept trimmed, by the harness that wrote it
+// and why its whole archive was not kept instead.
+func (m sessionMeter) SessionTrimmed(harness string, whole sandbox.WholeOutcome) {
+	m.metrics.Add(metrics.ExecutorSessionTrimmed, 1, metrics.Attrs{"harness": harness, "whole": string(whole)})
 }

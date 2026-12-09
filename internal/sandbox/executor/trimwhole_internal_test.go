@@ -1,0 +1,515 @@
+package executor
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// boxAwk is one awk a box's image may run a pack's media count under, held as
+// `awk` in a directory of its own, which [boxAwk.with] puts first on PATH.
+type boxAwk struct{ name, dir string }
+
+// boxAwkNames is every awk a box's image may carry, each a prerequisite of
+// the suite (ci.yml's "install every awk a box's pack may run"): mawk (Debian,
+// Ubuntu), gawk (Fedora, RHEL, Arch), busybox's (Alpine) and BWK's (macOS, a
+// `direct` box).
+var boxAwkNames = []string{"mawk", "gawk", "busybox", "original-awk"}
+
+// boxAwkOn is the awk name found on PATH ([prereqtest.OnPath]), as `awk` in a
+// directory of its own: a busybox named so runs its awk.
+func boxAwkOn(t *testing.T, name string) boxAwk {
+	t.Helper()
+	path := prereqtest.OnPath(t, name, "a box's pack counts its session's media under it",
+		"install "+name+", as ci.yml does")
+	dir := t.TempDir()
+	if err := os.Symlink(path, filepath.Join(dir, "awk")); err != nil {
+		t.Fatal(err)
+	}
+	return boxAwk{name: name, dir: dir}
+}
+
+// forEachBoxAwk runs test under every awk in [boxAwkNames], in parallel.
+func forEachBoxAwk(t *testing.T, test func(t *testing.T, awk boxAwk)) {
+	t.Helper()
+	for _, name := range boxAwkNames {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test(t, boxAwkOn(t, name))
+		})
+	}
+}
+
+// with is script run with a's awk first on PATH.
+func (a boxAwk) with(script string) string {
+	return "PATH=" + shellword.Quote(a.dir) + `:"$PATH" && ` + script
+}
+
+// trimWholeRun packs record as [trimTarRun] does, its media counted under awk,
+// with what the pack keeps of the archive it cut ([wholeKept]): the trimmed
+// archive, the whole one beside it (nil for none) and the pack's word on it
+// ("" for none). pre is shell run first, a stand-in for what the box lacks.
+func trimWholeRun(t *testing.T, awk boxAwk, record []byte, at trimPoints, pre string) (trimmed, whole []byte,
+	word string) {
+	t.Helper()
+	home := t.TempDir()
+	paths := Paths{Home: home}
+	if err := os.MkdirAll(filepath.Join(home, filepath.Dir(trimTarBeside)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string][]byte{trimTarMember: record, trimTarBeside: []byte(trimTarBesideBody)} {
+		if err := os.WriteFile(filepath.Join(home, name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := shellword.Quote
+	staged, dest := filepath.Join(home, "staged"), filepath.Join(home, "capture.tar.gz")
+	tar := `tar -czf ` + q(staged+"/capture") + ` -C ` + q(home) + ` "$@"`
+	script := pre + "\n" + trimRelVar + "=9.9.9\ns=sess-1\n" + `set -- ` + trimTarMember + ` ` +
+		filepath.Dir(trimTarBeside) + "\n" + `rm -rf ` + q(staged) + ` && mkdir -p ` + q(staged) + ` && ` +
+		trimTar(trimLastLine{}, at, q(home), trimTarMember, staged, tar) + ` && ` + packUnmark(dest) +
+		` && mv -f ` + q(staged+"/capture") + ` ` + q(dest) + ` && ` + trimMarked(dest) + "; " +
+		wholeKept(paths, "s", staged, dest)
+	if _, errText, code := codexShell(t, home, awk.with(script)); code != 0 {
+		t.Fatalf("the pack exited %d: %s", code, errText)
+	}
+	trimmed = codexFile(t, dest)
+	whole, err := os.ReadFile(wholeArchiveOf(dest))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	said, err := os.ReadFile(wholeWordOf(dest))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if len(whole) > 0 {
+		digests, _ := os.ReadFile(paths.SessionDigests())
+		var sum cksum
+		_, _ = sum.Write(whole)
+		if !strings.Contains(string(digests), "sess-1 "+sum.String()) {
+			t.Errorf("the whole archive's digest is not recorded: %q", digests)
+		}
+	}
+	return trimmed, whole, string(said)
+}
+
+// A TRIMMER'S PACK KEEPS THE ARCHIVE IT CUT WHERE ITS TEXT PROVABLY FITS: past
+// the packed point, a record whose payloads the box counts keeps the archive
+// it cut beside the trimmed one, its digest recorded and its word naming the
+// trimmed one by its cksum and `whole`; and none, its word saying why, where
+// the text the box cannot count as media is past the room, the archive past
+// the kept bound, the cut at the plaintext point, or the box's count failed.
+//
+// Mutation: keep the archive whatever its text, read the bound by the
+// archive's size alone, keep it past a plaintext cut, or take a failed count
+// as zero, and a case goes red.
+func TestATrimmersPackKeepsTheArchiveItCutWhereItsTextFits(t *testing.T) {
+	t.Parallel()
+	payload := mediaPayload(61, mediaMinBytes+64)
+	media := []byte(`{"type":"read","data":"` + payload + `"}` + "\n" + `{"n":2}` + "\n")
+	text := []byte(`{"text":"` + strings.Repeat("words ", 4<<10) + `"}` + "\n" + `{"n":2}` + "\n")
+	roomy := trimPoints{plain: 1 << 40, packed: 1, kept: 1 << 40, room: 64 << 10}
+	cases := map[string]struct {
+		record []byte
+		at     trimPoints
+		pre    string
+		want   sandbox.WholeOutcome
+	}{
+		"its payload counted, its text within the room": {media, roomy, "", sandbox.WholeKept},
+		"its text past the room":                        {text, roomy, "", sandbox.WholeText},
+		"past the kept bound": {media, trimPoints{plain: 1 << 40, packed: 1, kept: 1024, room: 64 << 10}, "",
+			sandbox.WholeSize},
+		"cut at the plaintext point": {media, trimPoints{plain: 1, packed: 1, kept: 1 << 40, room: 64 << 10}, "",
+			sandbox.WholePlain},
+		"its count failed": {media, roomy, `awk() { return 2; }`, sandbox.WholeCounter},
+	}
+	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+		for name, c := range cases {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				trimWholeCase(t, awk, c.record, c.at, c.pre, c.want)
+			})
+		}
+	})
+}
+
+// trimWholeCase is one case of
+// [TestATrimmersPackKeepsTheArchiveItCutWhereItsTextFits]: record packed under
+// awk past at, pre run first, its pack's word want.
+func trimWholeCase(t *testing.T, awk boxAwk, record []byte, at trimPoints, pre string, want sandbox.WholeOutcome) {
+	t.Helper()
+	trimmed, whole, word := trimWholeRun(t, awk, record, at, pre)
+	var sum cksum
+	_, _ = sum.Write(trimmed)
+	if said := sum.String() + " " + string(want) + "\n"; word != said {
+		t.Errorf("the pack's word is %q, want %q", word, said)
+	}
+	if got := codexMembers(t, trimmed)[trimTarMember]; got != `{"n":2}`+"\n" {
+		t.Errorf("the trimmed archive holds %.60q, want the record cut", got)
+	}
+	switch {
+	case want == sandbox.WholeKept && !bytes.Equal([]byte(codexMembers(t, whole)[trimTarMember]), record):
+		t.Error("the whole archive beside it does not hold the record as it was")
+	case want != sandbox.WholeKept && whole != nil:
+		t.Error("a whole archive is kept beside it")
+	}
+}
+
+// THE BOX'S COUNT OF A SESSION'S MEDIA: every complete string token whose bytes
+// are a payload as the take classes one ([mediaRun]), a data URI's included,
+// whatever key it is under, and nothing a take keeps inline: a key, a token
+// escaped, of two alphabets, padded amiss, of a length no encoding writes,
+// under the mebibyte, behind a head the class refuses, one a line ends inside,
+// nor any in a file the take does not read as JSON; at most its first
+// [keptApartFloor]. Under every awk a box may carry ([boxAwks]), a line of
+// 55 MB included.
+//
+// Mutation: count a key, a torn token, a token of a file not read as JSON, one
+// the class refuses, or past the floor, and a case goes red.
+func TestTheBoxCountsOnlyWhatATakeKeepsApart(t *testing.T) {
+	t.Parallel()
+	count := func(t *testing.T, awk boxAwk, dir, files string) string {
+		t.Helper()
+		out, errText, code := codexShell(t, dir, awk.with(mediaLowIn("", files)))
+		if code != 0 {
+			t.Fatalf("the count exited %d: %s", code, errText)
+		}
+		return strings.TrimSpace(out)
+	}
+	p := mediaPayload(62, mediaMinBytes+16)
+	escaped := strings.Replace(p, "/", `\/`, 1)
+	n := int64(len(p))
+	url := strings.NewReplacer("+", "-", "/", "_").Replace(p)
+	part := strings.Repeat("x", mediaHeadPartMax)
+	cases := map[string]struct {
+		file, body string
+		want       int64
+	}{
+		"a value":                   {"s.jsonl", `{"data":"` + p + `"}` + "\n", n},
+		"a data URI":                {"e.json", `{"url":"data:image/png;base64,` + p + `"}`, n},
+		"the longest head":          {"e.json", `{"url":"data:` + part + "/" + part + ";base64," + p + `"}`, n},
+		"a head past its part":      {"e.json", `{"url":"data:` + part + "x/png;base64," + p + `"}`, 0},
+		"a head with a parameter":   {"e.json", `{"url":"data:image/png;charset=x;base64,` + p + `"}`, 0},
+		"twice":                     {"s.jsonl", `{"a":"` + p + `","b":"` + p + `"}` + "\n", 2 * n},
+		"a key":                     {"s.jsonl", `{"` + p + `":1}` + "\n", 0},
+		"a key, a break before ':'": {"e.json", "{\"" + p + "\"\n\t: 1}", 0},
+		"a credential's value":      {"s.jsonl", `{"api_key": "` + p + `"}` + "\n", n},
+		"after a key's armour":      {"s.jsonl", `{"k":"-----BEGIN PRIVATE KEY-----","data":"` + p + `"}` + "\n", n},
+		"an invalid line":           {"s.jsonl", `{"n":NaN,"data":"` + p + `" "x":1` + "\n", n},
+		"the URL alphabet":          {"s.jsonl", `{"data":"` + url + `"}` + "\n", n},
+		"two alphabets":             {"s.jsonl", `{"data":"-` + p[1:] + `"}` + "\n", 0},
+		"padded":                    {"s.jsonl", `{"data":"` + p[:len(p)-2] + `=="}` + "\n", n},
+		"padded short of four":      {"s.jsonl", `{"data":"` + p[:len(p)-3] + `=="}` + "\n", 0},
+		"a pad inside":              {"s.jsonl", `{"data":"` + p[:8] + "=" + p[9:] + `"}` + "\n", 0},
+		"three pads":                {"s.jsonl", `{"data":"` + p[:len(p)-3] + `==="}` + "\n", 0},
+		"one past four":             {"s.jsonl", `{"data":"` + p + `A"}` + "\n", 0},
+		"an escaped one":            {"s.jsonl", `{"data":"` + escaped + `"}` + "\n", 0},
+		"under the mebibyte":        {"s.jsonl", `{"data":"` + p[:mediaMinBytes-4] + `"}` + "\n", 0},
+		"a line ending in it":       {"s.jsonl", `{"data":"` + p + "\n" + `{"n":1}` + "\n", 0},
+		"after a torn line":         {"s.jsonl", `{"a":"x` + "\n" + `{"data":"` + p + `"}` + "\n", n},
+		"a document's break":        {"e.json", "{\"a\":\"x\ny\",\"data\":\"" + p + "\"}", n},
+		"the file ending in it":     {"s.jsonl", `{"data":"` + p, 0},
+		"not read as JSON":          {"s.log", `{"data":"` + p + `"}` + "\n", 0},
+	}
+	var floor strings.Builder
+	for range keptApartFloor + 1 {
+		floor.WriteString(`{"data":"` + p + `"}` + "\n")
+	}
+	cases["past the floor"] = struct {
+		file, body string
+		want       int64
+	}{"s.jsonl", floor.String(), keptApartFloor * n}
+	long := mediaPayload(63, 55_000_000)
+	cases["a line of 55 MB"] = struct {
+		file, body string
+		want       int64
+	}{"s.jsonl", `{"type":"read","data":"` + long + `","n":[` + strings.Repeat(`"x",`, 1000) + `"y"]}` + "\n",
+		int64(len(long))}
+	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+		for name, c := range cases {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				if err := os.WriteFile(filepath.Join(dir, c.file), []byte(c.body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if got := count(t, awk, dir, shellword.Quote(c.file)); got != strconv.FormatInt(c.want, 10) {
+					t.Errorf("the box counts %q, want %d", got, c.want)
+				}
+			})
+		}
+	})
+}
+
+// boxAndTake is the box's count of files' media under awk and the inline text
+// a take keeping media apart keeps of them, packed as a box packs them,
+// scrubbed by s: the plaintext of the archive, the count, and the inline
+// text's bytes.
+func boxAndTake(t *testing.T, awk boxAwk, files map[string]string, s scrubber) (plain, counted int64,
+	inline []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	var names []string
+	for name, body := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, shellword.Quote(name))
+	}
+	out, errText, code := codexShell(t, dir, awk.with(mediaLowIn("", strings.Join(names, " "))))
+	if code != 0 {
+		t.Fatalf("the count exited %d: %s", code, errText)
+	}
+	counted, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil {
+		t.Fatalf("the count printed %q", out)
+	}
+	archive := tarOf(t, files)
+	whole, body := mediaTake(t, archiveTar, archive, s, executorkeep.SessionMaxBytes)
+	_, _, apart := keptApart(t, body)
+	for _, member := range gzipMembers(t, whole) {
+		digest := sha256.Sum256(member)
+		if _, ok := apart[hex.EncodeToString(digest[:])]; !ok {
+			inline = append(inline, mediaPlain(t, member)...)
+		}
+	}
+	return plainOf(t, archive), counted, inline
+}
+
+// THE BOX COUNTS NO TOKEN A TAKE KEEPS INLINE, in units that parse: each token
+// it counts is kept apart by the take, or written as a marker in its place (a
+// value under a credential's key, at any depth, a password's), never left in
+// the inline text, so the text the take keeps inline is within the box's
+// estimate, the scrub's growth of what the count leaves plus a marker for each
+// counted token. A key the box passes over stays inline, a value holding a
+// configured secret is kept apart without it, and an armour or a configured
+// value beside a payload changes neither.
+//
+// Mutation: count a key, or a token of a unit's name, and a case goes red.
+func TestTheBoxCountsNoTokenATakeKeepsInline(t *testing.T) {
+	t.Parallel()
+	const planted = "PlantedTokenValue0123456789abcde"
+	p := mediaPayload(71, mediaMinBytes+64)
+	q := p[:len(p)/2] + planted + p[len(p)/2+len(planted):]
+	n := int64(len(p))
+	line := func(rest string) string { return `{"type":"user","sessionId":"s",` + rest + "}\n" }
+	g := scrubGrowth()
+	awk := boxAwkOn(t, "mawk")
+	for name, c := range map[string]struct {
+		body  string
+		count int64
+	}{
+		"a value":                    {line(`"data":"` + p + `"`), n},
+		"a data URI":                 {line(`"url":"data:image/png;base64,` + p + `"`), n},
+		"a credential's value":       {line(`"api_key":"` + p + `"`), n},
+		"a password's value":         {line(`"password":"` + p + `"`), n},
+		"under a credential, nested": {line(`"auth":{"x":[{"y":"` + p + `"}]}`), n},
+		"a key":                      {line(`"` + p + `":1`), 0},
+		"a value holding a secret":   {line(`"data":"` + q + `"`), n},
+		"beside an armour":           {line(`"k":"-----BEGIN PRIVATE KEY-----","data":"` + p + `"`), n},
+		"beside a secret":            {line(`"data":"` + p + `","k":"` + planted + `"`), n},
+		"twice":                      {line(`"a":"` + p + `","api_key":"` + p + `"`), 2 * n},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{"projects/p/s.jsonl": c.body}
+			plain, counted, inline := boxAndTake(t, awk, files, newScrubber([]string{planted}))
+			if counted != c.count {
+				t.Fatalf("the box counts %d bytes, want %d", counted, c.count)
+			}
+			if counted > 0 && bytes.Contains(inline, []byte(p[:64])) {
+				t.Errorf("the take keeps inline a token the box counts")
+			}
+			if bytes.Contains(inline, []byte(planted)) {
+				t.Errorf("the take keeps the configured value inline")
+			}
+			if est := (plain-counted)*g.num + wholeMarkerRoom()*g.den; int64(len(inline))*g.den > est {
+				t.Errorf("the take keeps %d bytes inline, past the box's estimate %d/%d", len(inline), est, g.den)
+			}
+		})
+	}
+}
+
+// A COUNTED TOKEN'S MARKERS ARE WITHIN THE ROOM: a token the box counts as
+// media that the take does not keep apart whole leaves at most two markers in
+// the inline text, its own and one a match decided before it ends inside it.
+// The room reserves two of the longest for each token the box counts, at most
+// [keptApartFloor], the count the awk stops at, so every marker a scrub
+// writes (the shape rules', a configured value's, a credential's, a cut run's)
+// is within it.
+//
+// Mutation: reserve one marker a token, or for the executor's markers alone,
+// leave the reserve out of the room, or let the awk count past the floor.
+func TestEveryMarkerForACountedTokenIsWithinTheRoom(t *testing.T) {
+	t.Parallel()
+	if redact.LongestMarker() <= max(len(scrubMarker), len(credentialMarker)) {
+		t.Fatalf("the premise: a rule's marker (%d bytes) is longer than the executor's own", redact.LongestMarker())
+	}
+	for name, n := range map[string]int{"the redaction's longest": redact.LongestMarker(),
+		"a configured value's": len(scrubMarker), "a credential's": len(credentialMarker),
+		"a cut run's": len(undecidedMarker)} {
+		if 2*keptApartFloor*int64(n) > wholeMarkerRoom() {
+			t.Errorf("%d tokens each written as two of %s marker take %d bytes, past the room's %d",
+				keptApartFloor, name, 2*keptApartFloor*int64(n), wholeMarkerRoom())
+		}
+	}
+	base := int64(executorkeep.SpoolMembersMostBytes + 2*executorkeep.MediaMaxCount*executorkeep.GzipMemberBytes)
+	if executorkeep.GzipMostBytes(wholeTextRoom())+base+wholeMarkerRoom() > executorkeep.SessionMaxBytes {
+		t.Errorf("the text room %d leaves no %d bytes for the counted tokens' markers", wholeTextRoom(),
+			wholeMarkerRoom())
+	}
+	if !strings.Contains(mediaLowAwk(), "seen >= "+strconv.FormatInt(keptApartFloor, 10)+" ") {
+		t.Errorf("the awk stops counting elsewhere than at the floor %d the room reserves for", keptApartFloor)
+	}
+	if keptApartFloor < 1 || keptApartFloor > 19 {
+		t.Errorf("the box counts at most %d tokens, want the pace floor, 19 at most", keptApartFloor)
+	}
+}
+
+// THE SCRUB'S GROWTH BOUNDS EVERY WAY IT WRITES MORE THAN IT READ: the shape
+// rules' (redact.GrowthBound), a configured value's marker over the shortest
+// value taken, a credential's marker for the shortest member, and a byte the
+// rewrite writes as U+FFFD; and the box reaches it exactly, as integers.
+//
+// Mutation: leave any of them out, or bound it short, and the case goes red.
+func TestTheScrubsGrowthBoundsEveryWayItWritesMore(t *testing.T) {
+	t.Parallel()
+	g := scrubGrowth()
+	at := func(out, in int64) bool { return out*g.den <= g.num*in }
+	num, den := redact.GrowthBound()
+	if !at(int64(num), int64(den)) || !at(int64(len(scrubMarker)), minScrubBytes) ||
+		!at(int64(len(`"key":"`+credentialMarker+`"`)), int64(len(`"key":`))+1) || !at(3, 1) {
+		t.Errorf("the scrub's growth %d/%d is short of a way it writes more", g.num, g.den)
+	}
+	if got := redact.Secrets("pwd=x"); int64(len(got))*g.den > g.num*5 {
+		t.Errorf("a password's shortest redaction %q grows past %d/%d", got, g.num, g.den)
+	}
+	if wholeTextRoom() <= 0 || executorkeep.GzipMostBytes(wholeTextRoom()) >= executorkeep.SessionMaxBytes {
+		t.Errorf("the text room %d is no room within the text bound", wholeTextRoom())
+	}
+}
+
+// THE BOX HOLDS A SESSION'S TEXT TO THE GROWTH EXACTLY: its check is
+// (plain − counted) × num ≤ room × den in the shell's integers, so a text
+// whose growth fills the room to the byte is kept whole and one byte less of
+// room is not, at every count the box may give.
+//
+// Mutation: hand the box R rounded to an integer or a decimal, or drop den
+// from the room, and a case goes red.
+func TestTheBoxHoldsTheTextToTheGrowthExactly(t *testing.T) {
+	t.Parallel()
+	g := scrubGrowth()
+	if g.num%g.den == 0 {
+		t.Fatalf("the premise: the growth %d/%d is an integer, so no rounding could show", g.num, g.den)
+	}
+	dir, plain := t.TempDir(), 10*g.den
+	for _, counted := range []int64{0, 3 * g.den} {
+		text := plain - counted
+		for _, room := range []int64{text * g.num / g.den, text*g.num/g.den - 1} {
+			at := trimPoints{plain: 1 << 40, packed: 1, kept: 1 << 40, room: room}
+			script := "head -c " + strconv.FormatInt(plain, 10) + " /dev/zero | gzip > a.gz && " +
+				wholeCheck(at, "a.gz", "echo "+strconv.FormatInt(counted, 10)) + ` && echo "$twk/$twy"`
+			out, errText, code := codexShell(t, dir, script)
+			want := "1/"
+			if text*g.num > room*g.den {
+				want = "/" + string(sandbox.WholeText)
+			}
+			if code != 0 || strings.TrimSpace(out) != want {
+				t.Errorf("%d bytes of text, %d counted, in a room of %d at %d/%d: the box says %q (%d, %s), "+
+					"want %q", plain, counted, room, g.num, g.den, out, code, errText, want)
+			}
+		}
+	}
+}
+
+// A TAKE AT THE KEPT BOUND READS THE WHOLE ARCHIVE A PACK KEPT, AND NO OTHER
+// TAKE DOES: a Codex pack past the packed point keeps the archive it cut, and
+// a take at the kept bound reads it, untrimmed, in the trimmed one's place; a
+// take at the text bound reads the trimmed one, said so (`bound`); and beside
+// a word naming another trimmed archive, as an older pack's leaves one when a
+// newer archive replaced its own, the take reads the trimmed one (`unsaid`).
+//
+// Mutation: read the whole archive at the text bound, or without holding its
+// word to the trimmed archive by its cksum, and a case goes red.
+func TestATakeAtTheKeptBoundReadsTheWholeArchiveAPackKept(t *testing.T) {
+	t.Parallel()
+	whole := codexFixture(t, "compaction-note-before.jsonl")
+	p := codexBox(t, whole)
+	at := trimPoints{plain: 1 << 40, packed: 1, kept: 1 << 40, room: 1 << 40}
+	script := "sid=" + codexThread + " " + trimRelVar + "=" + codexCarryRelease + " packed=\n" +
+		codexPackAt(p, p.SessionStaging(), p.SessionCapture(), "exit 3", "exit 2", at) + `[ -n "$packed" ] || exit 9`
+	if _, errText, code := codexShell(t, p.Home, boxAwkOn(t, "mawk").with(script)); code != 0 {
+		t.Fatalf("the pack exited %d: %s", code, errText)
+	}
+	trimmed, kept := codexFile(t, p.SessionCapture()), codexFile(t, wholeArchiveOf(p.SessionCapture()))
+	word := string(codexFile(t, wholeWordOf(p.SessionCapture())))
+	var sum cksum
+	_, _ = sum.Write(trimmed)
+	stale := "1 " + strconv.Itoa(len(trimmed)) + " " + string(sandbox.WholeKept) + "\n"
+	for name, c := range map[string]struct {
+		word      string
+		maxBytes  int64
+		wantWhole bool
+		want      sandbox.WholeOutcome
+	}{
+		"at the kept bound":                {word, executorkeep.SessionKeptMaxBytes, true, ""},
+		"at the text bound":                {word, executorkeep.SessionMaxBytes, false, sandbox.WholeBound},
+		"beside a word of another archive": {stale, executorkeep.SessionKeptMaxBytes, false, sandbox.WholeUnsaid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := sandbox.NewFakeSandbox("box-1")
+			paths := PathsFor(box)
+			box.Put(paths.SessionRecord(), "id "+codexThread+"\ncontinued yes\nwhy \nrelease codex-cli 0.171.0\n")
+			box.Put(paths.SessionCapture(), string(trimmed))
+			box.Put(trimMarkOf(paths.SessionCapture()), string(codexFile(t, trimMarkOf(p.SessionCapture()))))
+			box.Put(wholeArchiveOf(paths.SessionCapture()), string(kept))
+			box.Put(wholeWordOf(paths.SessionCapture()), c.word)
+			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+				if cmd == "cksum < "+shellword.Quote(paths.SessionCapture()) {
+					return sandbox.ExecResult{Stdout: sum.String() + "\n"}, nil
+				}
+				return sandbox.ExecResult{}, nil
+			}
+			taken, err := NewCodex().TakeSession(t.Context(), box, sandbox.SessionTake{Spool: unboundSpool(t.TempDir()),
+				MaxBytes: c.maxBytes, Session: codexThread})
+			if err != nil || taken.Body == nil {
+				t.Fatalf("the take: %+v, %v", taken, err)
+			}
+			_, _ = io.Copy(io.Discard, taken.Body)
+			_ = taken.Body.Close()
+			read := taken.Archive.Path == wholeArchiveOf(paths.SessionCapture())
+			if read != c.wantWhole || (read && (taken.Archive.Size != int64(len(kept)) || taken.Archive.Trim.Trimmed())) {
+				t.Errorf("the take read %s (%d bytes, %+v), want the whole archive: %v", taken.Archive.Path,
+					taken.Archive.Size, taken.Archive.Trim, c.wantWhole)
+			}
+			if !c.wantWhole && taken.Archive.Trim.Whole != c.want {
+				t.Errorf("the trimmed archive says %q of the whole one, want %q", taken.Archive.Trim.Whole, c.want)
+			}
+		})
+	}
+	if !strings.HasPrefix(word, sum.String()+" ") {
+		t.Errorf("the pack's word %q does not name the trimmed archive %s", word, sum.String())
+	}
+}

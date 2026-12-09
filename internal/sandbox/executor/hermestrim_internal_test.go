@@ -729,7 +729,8 @@ func TestATrimmedHermesTakeIsSaidSoAndStillBounded(t *testing.T) {
 		t.Errorf("reading the take: %v", err)
 	}
 	_ = taken.Body.Close()
-	want := sandbox.ArchiveTrim{RecordBytes: int64(len(whole)), KeptBytes: int64(len(member))}
+	want := sandbox.ArchiveTrim{RecordBytes: int64(len(whole)), KeptBytes: int64(len(member)),
+		Whole: sandbox.WholeUnsaid}
 	if !want.Trimmed() || taken.Archive.Trim != want {
 		t.Errorf("the take describes its archive's trim as %+v, want %+v", taken.Archive.Trim, want)
 	}

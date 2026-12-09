@@ -95,6 +95,44 @@ type SessionArchive struct {
 type ArchiveTrim struct {
 	RecordBytes, KeptBytes int64
 	Prefix                 LinePrefix
+	// Whole is why the take keeps the trimmed archive rather than the whole
+	// one its pack kept beside it (internal/sandbox/executor's trimwhole.go):
+	// the pack's word, or the take's own bound.
+	Whole WholeOutcome
+}
+
+// WholeOutcome is what came of the whole archive a pack that trimmed at the
+// packed point kept beside the trimmed one: kept, or why not.
+type WholeOutcome string
+
+const (
+	// WholeKept is a whole archive kept, which a take at the kept bound reads.
+	WholeKept WholeOutcome = "whole"
+	// WholeText is one whose text the box could not hold within the text bound
+	// once scrubbed.
+	WholeText WholeOutcome = "text"
+	// WholeSize is one past the kept bound.
+	WholeSize WholeOutcome = "size"
+	// WholePlain is a pack cut at the plaintext point, past what any take reads.
+	WholePlain WholeOutcome = "plain"
+	// WholeRoom is one the box had no room for, or failed to move or record.
+	WholeRoom WholeOutcome = "room"
+	// WholeCounter is a box whose count of its media failed (no awk, gzip).
+	WholeCounter WholeOutcome = "counter"
+	// WholeBound is a whole archive a take at the text bound did not read.
+	WholeBound WholeOutcome = "bound"
+	// WholeUnsaid is a trimmed archive whose box said nothing of a whole one
+	// this build reads: an older pack, or a word naming another archive.
+	WholeUnsaid WholeOutcome = "unsaid"
+)
+
+// Valid reports whether o is one of the outcomes.
+func (o WholeOutcome) Valid() bool {
+	switch o {
+	case WholeKept, WholeText, WholeSize, WholePlain, WholeRoom, WholeCounter, WholeBound, WholeUnsaid:
+		return true
+	}
+	return false
 }
 
 // Trimmed reports whether t says the pack kept less than it held.

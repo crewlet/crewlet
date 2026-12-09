@@ -90,7 +90,8 @@ func TestTheTrimPointsAreTheTakesBounds(t *testing.T) {
 		t.Errorf("the points are %d plaintext and %d packed, want %d and %d", trimPlainPoint, trimPackedPoint,
 			scrubPlainMax-trimTarSlack, executorkeep.SessionMaxBytes)
 	}
-	if trimAt != (trimPoints{plain: trimPlainPoint, packed: trimPackedPoint}) {
+	if trimAt != (trimPoints{plain: trimPlainPoint, packed: trimPackedPoint, kept: executorkeep.SessionKeptMaxBytes,
+		room: wholeTextRoom()}) {
 		t.Errorf("every pack trims at %+v, not the take's bounds", trimAt)
 	}
 	// A MEMBER AT THE POINT, tarred: its header, a long name's header pair,
@@ -396,7 +397,8 @@ func TestATrimmedCodexTakeIsSaidSoAndStillBounded(t *testing.T) {
 		t.Errorf("reading the take: %v", err)
 	}
 	_ = taken.Body.Close()
-	want := sandbox.ArchiveTrim{RecordBytes: int64(len(whole)), KeptBytes: int64(len(codexResumeLoads(t, whole)))}
+	want := sandbox.ArchiveTrim{RecordBytes: int64(len(whole)), KeptBytes: int64(len(codexResumeLoads(t, whole))),
+		Whole: sandbox.WholeUnsaid}
 	if taken.Archive.Trim != want {
 		t.Errorf("the take describes its archive's trim as %+v, want %+v", taken.Archive.Trim, want)
 	}

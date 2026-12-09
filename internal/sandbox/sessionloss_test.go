@@ -226,7 +226,7 @@ func (s *carrySpy) SessionCarried(verdict *executorkeep.NotContinued, handover S
 	s.told, s.handovers = append(s.told, verdict), append(s.handovers, handover)
 }
 
-func (s *carrySpy) SessionTrimmed(harness string) {
+func (s *carrySpy) SessionTrimmed(harness string, _ WholeOutcome) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.trimmed = append(s.trimmed, harness)
