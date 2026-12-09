@@ -688,7 +688,7 @@ func versionBox(printed string, code int, errText string, asked *[]string) *sand
 // writing harness, this build's format, Claude Code's box at or past 2.1.310
 // and no older than the writer, and only a session 2.1.300 or later wrote; box
 // and writer exactly OpenCode 2.3.2, Codex 0.171.0, Muse Code 1.4.25, Gemini
-// CLI 0.70.0, Qwen Code 0.28.4, Grok Build 1.0.92 and Cursor Agent 2026.11.22.
+// CLI 0.70.0, Qwen Code 0.28.4, Grok Build 1.0 and Cursor Agent 2026.11.22.
 // An unread release refuses, of box or writer. The printed release is returned
 // whatever the answer; a harness not answering is no continuation, a box not
 // asked an error; one login-shell exec, its bin first on PATH.
@@ -731,7 +731,7 @@ func TestTheContinuationCheckHoldsTheBoxsReleaseToTheFloors(t *testing.T) {
 			Format: executor.CursorAgentArchiveFormat, Version: release}
 	}
 	const muse = "Muse Code 1.4.25 (1.4.25-R9361.1)\n"
-	const grok = "grok 1.0.92 (b06756fd6256)\n"
+	const grok = "grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]\n"
 	for name, tc := range map[string]struct {
 		runner    *executor.Runner
 		printed   string
@@ -788,11 +788,11 @@ func TestTheContinuationCheckHoldsTheBoxsReleaseToTheFloors(t *testing.T) {
 		"gemini, a pre-release box":           {executor.NewGeminiCLI(), "0.70.0-nightly\n", 0, geminiArchive("0.70.0"), false, "", "named no release"},
 		"qwen, a pre-release box":             {executor.NewQwenCode(), "0.28.4-preview.1\n", 0, qwenArchive("0.28.4"), false, "", "named no release"},
 		"qwen, another harness's session":     {executor.NewQwenCode(), "0.28.4\n", 0, geminiArchive("0.70.0"), false, "0.28.4", "continued only by the harness that wrote it"},
-		"grok at its release":                 {executor.NewGrok(), grok, 0, grokArchive("1.0.92"), true, "1.0.92", ""},
-		"grok newer than its release":         {executor.NewGrok(), "grok 1.0.93 (92384ee02e2d)\n", 0, grokArchive("1.0.92"), false, "1.0.93", "continues only on 1.0.92"},
-		"grok, a pre-release":                 {executor.NewGrok(), "grok 1.0.92-rc1 (x)\n", 0, grokArchive("1.0.92"), false, "", "a release it could not read"},
-		"grok, another release's writer":      {executor.NewGrok(), grok, 0, grokArchive("1.0.93"), false, "1.0.92", "only a session 1.0.92 wrote"},
-		"grok, an unreadable writer":          {executor.NewGrok(), grok, 0, grokArchive(""), false, "1.0.92", "named no release"},
+		"grok at its release":                 {executor.NewGrok(), grok, 0, grokArchive("2.0.15"), true, "2.0.15", ""},
+		"grok newer than its release":         {executor.NewGrok(), "grok 2.0.16 (0a1b2c3d4e5f, public 1.0.107) [unified]\n", 0, grokArchive("2.0.15"), false, "2.0.16", "continues only on 2.0.15"},
+		"grok, a pre-release":                 {executor.NewGrok(), "grok 2.0.15-rc1 (x) [unified]\n", 0, grokArchive("2.0.15"), false, "", "a release it could not read"},
+		"grok, another release's writer":      {executor.NewGrok(), grok, 0, grokArchive("2.0.16"), false, "2.0.15", "only a session 2.0.15 wrote"},
+		"grok, an unreadable writer":          {executor.NewGrok(), grok, 0, grokArchive(""), false, "2.0.15", "named no release"},
 		"cursor at its release":               {executor.NewCursorAgent(), "2026.11.22\n", 0, cursorArchive("2026.11.22"), true, "2026.11.22", ""},
 		"cursor newer than its release":       {executor.NewCursorAgent(), "2026.11.23\n", 0, cursorArchive("2026.11.22"), false, "2026.11.23", "this box runs Cursor Agent 2026.11.23"},
 		"cursor, another release's writer":    {executor.NewCursorAgent(), "2026.11.22\n", 0, cursorArchive("2026.11.23"), false, "2026.11.22", "written by Cursor Agent 2026.11.23"},
@@ -896,6 +896,92 @@ func TestATakeSaysWhetherItsArchivesResumeWasRead(t *testing.T) {
 					release, taken.ResumeRead, want)
 			}
 		})
+	}
+}
+
+// tarPlain is the plaintext of a gzipped tar up to its end marker: what a tar
+// reader reads of it, its members and their headers, never the zero padding a
+// writer may leave past the marker, which holds nothing a resume loads.
+func tarPlain(t *testing.T, archive string) int64 {
+	t.Helper()
+	zr, err := gzip.NewReader(strings.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := &readCount{r: zr}
+	tr := tar.NewReader(read)
+	for {
+		if _, err := tr.Next(); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatalf("reading the box's archive: %v", err)
+		}
+		if _, err := io.Copy(io.Discard, tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if read.n == 0 {
+		t.Fatal("the box's archive holds no plaintext")
+	}
+	return read.n
+}
+
+// readCount counts what is read through it.
+type readCount struct {
+	r io.Reader
+	n int64
+}
+
+func (c *readCount) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// A TAKE ASKED TO COUNT THE PLAINTEXT ITS ARCHIVE EXPANDS TO COUNTS IT: the box's
+// archive gunzipped up to its tar's end, which a resume of the session loads and the
+// node's memory weighs the run continuing it by; none where the take was not
+// asked, and none where its body was not read whole.
+//
+// Mutation: count one reading's last read rather than its total, count the
+// rewritten archive, or hand a count the take was not asked for, and a case
+// goes red.
+func TestATakeAskedCountsThePlaintextItsArchiveExpandsTo(t *testing.T) {
+	t.Parallel()
+	runner, b := sessionBox(t, "2.1.310")
+	runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x"})
+	want := tarPlain(t, boxFile(t, b, paths(b).SessionCapture()))
+	take := func(count bool) sandbox.TakenSession {
+		taken, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t), MaxBytes: takeBound,
+			CountPlain: count})
+		if err != nil || taken.Body == nil {
+			t.Fatalf("TakeSession = %+v, %v", taken, err)
+		}
+		return taken
+	}
+	whole := take(true)
+	if _, err := io.Copy(io.Discard, whole.Body); err != nil {
+		t.Fatal(err)
+	}
+	if err := whole.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := whole.Plain(); got != want {
+		t.Errorf("a take read whole counts %d bytes of plaintext, want the archive's %d", got, want)
+	}
+	cut := take(true)
+	if err := cut.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := cut.Plain(); got != 0 {
+		t.Errorf("a take closed unread counts %d bytes of plaintext, want none", got)
+	}
+	unasked := take(false)
+	if err := unasked.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if unasked.Plain != nil {
+		t.Error("a take not asked to count its plaintext hands a count")
 	}
 }
 
@@ -1178,7 +1264,7 @@ func TestABoxContinuesOnlyACopyItsOneReleaseWrote(t *testing.T) {
 		{executor.NewKimi(), "2.7.2", "2.7.3", "2.7.2", "2.7.3"},
 		{executor.NewMuse(), "Muse Code 1.4.25 (1.4.25-R9361.1)", "Muse Code 1.4.26 (1.4.26-R1.1)", "1.4.25", "1.4.26"},
 		{executor.NewPi(), "1.6.0", "1.7.0", "1.6.0", "1.7.0"},
-		{executor.NewGrok(), "grok 1.0.92 (b06756fd6256)", "grok 1.0.93 (92384ee02e2d)", "1.0.92", "1.0.93"},
+		{executor.NewGrok(), "grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]", "grok 2.0.16 (0a1b2c3d4e5f, public 1.0.107) [unified]", "2.0.15", "2.0.16"},
 		{executor.NewCursorAgent(), "2026.11.22", "2026.11.23", "2026.11.22", "2026.11.23"},
 	} {
 		for writer, want := range map[string]string{c.printed: "", c.newer: c.refused, "": "left no record"} {

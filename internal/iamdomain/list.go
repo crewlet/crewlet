@@ -608,6 +608,73 @@ func (r *Reader) Sessions(ctx context.Context, personID string) (
 	return out, nil
 }
 
+// SessionsToSignOut lists the sessions not ended and not past their absolute
+// deadline that a back-channel logout ends: the person's, the issuer's
+// session blind names ([Session.IssuerSession]), or both together; at least
+// one is named. Proved against end, the identity log's end the caller read
+// when the logout arrived: vouched is false where these rows do not hold every
+// record the log held then, so a session whose start this node has not
+// applied is never left running. A person's sessions are those STARTED BY end:
+// one opened after the logout arrived is a sign-in since, and lives. An issuer
+// session's are all of them, a replacement started since included, since a
+// sign-in after the logout is under another one.
+func (r *Reader) SessionsToSignOut(ctx context.Context, person, under string,
+	now time.Time, end uint64) ([]SessionRecord, bool, error) {
+
+	if person == "" && under == "" {
+		return nil, false, errors.New("iamdomain: a sign-out names a person or an issuer's session")
+	}
+	var (
+		out     []SessionRecord
+		vouched bool
+	)
+	err := r.withTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if vouched, err = vouches(ctx, tx, end); err != nil || !vouched {
+			return err
+		}
+		// ONE INDEX PER BRANCH, never an OR across both, which scans.
+		// THE WHOLE POSITION OF THE START, the end taken in the generation
+		// these rows are at: a reanchor restarts the sequence, and a start
+		// from before it, whatever its sequence, is earlier.
+		prefix, err := statelog.PrefixIn(ctx, tx, Domain{})
+		if err != nil {
+			return fmt.Errorf("iamdomain: read the generation these rows are at: %w", err)
+		}
+		by := statelog.Position{Generation: prefix.Applied().Generation, Seq: end}.Packed()
+		query, args := `
+			SELECT lineage, person_id FROM iam_sessions WHERE person_id = ?
+			   AND ended_at = 0 AND absolute_expires_at > ? AND start_position <= ?`,
+			[]any{person, millis(now), by}
+		if under != "" {
+			query, args = `
+			SELECT lineage, person_id FROM iam_sessions WHERE issuer_session = ?
+			   AND ended_at = 0 AND absolute_expires_at > ?`, []any{under, millis(now)}
+		}
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("iamdomain: read the sessions to sign out: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var row SessionRecord
+			if err := rows.Scan(&row.Lineage, &row.PersonID); err != nil {
+				return fmt.Errorf("iamdomain: scan a session: %w", err)
+			}
+			// BOTH NAMED: the issuer's session, held by this subject's
+			// person alone.
+			if person == "" || row.PersonID == person {
+				out = append(out, row)
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, vouched, nil
+}
+
 // HistoryRow is one entry of the identity estate's own trail.
 type HistoryRow struct {
 	ID    string

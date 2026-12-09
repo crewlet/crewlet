@@ -801,7 +801,8 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # transcript, harness, box, model and entry, and how
                            # it ended (`notes`, or `failed` with `error` and
                            # error_kind launch_failed, context_exhausted,
-                           # request_refused, out_of_memory, max_turns or
+                           # request_refused, resume_refused, out_of_memory,
+                           # max_turns or
                            # turn_cap_exceeded), and the
                            # kills the kernel made
                            # for memory in its job's domain.
@@ -1019,7 +1020,8 @@ prompt.size                # one phase's OPENING prompt, measured in BYTES
 #       written by the fleet at all. The LIVE half of the trail: each row is
 #       the publishing node's, and the fleet-wide record is iam_history
 iam_session_started        # method, second factor, lineage, client address
-iam_session_ended          # logout / logout_all / revoked / person_removed.
+iam_session_ended          # logout / logout_all / revoked / person_removed /
+                           # issuer_disabled / issuer_logout.
                            # A session past its own idle or absolute deadline
                            # is no row: an expiry nobody authored
 iam_login_failures         # ONE per node per minute that had a failure, from

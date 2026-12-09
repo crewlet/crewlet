@@ -57,9 +57,13 @@ type IssueReport struct {
 	// FirstSent is when the company first claimed this fingerprint, kept
 	// across every later send.
 	FirstSent time.Time `json:"first_sent"`
-	// ClaimedAt is when the latest send was claimed: what the seven days and
-	// a stuck send's lease are counted from.
+	// ClaimedAt is when the latest send was claimed, by the claiming node's
+	// clock: what the seven days are counted from.
 	ClaimedAt time.Time `json:"claimed_at"`
+	// StoredAt is the instant the store took the record's newest write, on
+	// the store's clock ([StoodFor]): a `sending` record's claim, which a
+	// stuck send's lease is counted from. Filled by every read, never written.
+	StoredAt time.Time `json:"-"`
 	// Issue is the address the relay answered, "" where it answered none.
 	Issue string `json:"issue,omitempty"`
 	// Payload is the exact report sent, bytes as they went out.

@@ -143,6 +143,13 @@ func WithUsageFlushEvery(opts Options, every time.Duration) Options {
 	return opts
 }
 
+// WithUsageSettled is opts with settled told of each tick of this node's usage
+// publisher that settled today and yesterday ([usage.PublisherDeps.Settled]).
+func WithUsageSettled(opts Options, settled func()) Options {
+	opts.usageSettled = settled
+	return opts
+}
+
 // The helper tool server's environment, named once for both halves of the
 // suite: mcpserver_test.go runs the server (its TestMain re-executes the test
 // binary as one) and says what each variable does, and a case inside the

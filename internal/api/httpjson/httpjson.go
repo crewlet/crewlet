@@ -1997,11 +1997,11 @@ const EngineHeaderValue = "1"
 // `READER_HEADER` in dashboard/src/contract/identity.ts.
 const ReaderHeader = "X-Crewlet-Reader"
 
-// RequestIDHeader is the header a write's request id travels in, both ways: the
-// API reads a caller's (or proxy's) and answers one back on every write (the
-// caller's where it is one token, else a minted UUID), so a reported refusal can
-// be found in the engine's log. Here so the API and the CORS policy that lets a
-// browser read it name one header.
+// RequestIDHeader is the header a request's id travels in, both ways: every
+// listener reads a caller's (or proxy's) and answers one back ([RequestIDs]),
+// so a reported answer can be found in the engine's log by its `request_id`.
+// Here so the middleware and the CORS policy that lets a browser read it name
+// one header.
 const RequestIDHeader = "X-Request-Id"
 
 // Marked reports whether an answer's headers carry the engine's mark

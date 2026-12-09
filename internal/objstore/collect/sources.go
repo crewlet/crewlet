@@ -57,6 +57,11 @@ type Source interface {
 	// it needs neither one order across the tables nor a key two rows name
 	// handed on once — a second copy finds the first already there.
 	Moved(at statelog.Position) []objstore.Walk
+
+	// StoredBytes is how many bytes the objects the domain's REQUIRED
+	// tables name take, each once, as this node holds them, and whether
+	// that is COMPLETE: what the company's storage limit is held to.
+	StoredBytes(ctx context.Context) (int64, bool, error)
 }
 
 // References is every source the engine runs.
@@ -219,6 +224,46 @@ func (s *tableSource) Required(at statelog.Position) []objstore.Walk {
 // [Source.Moved].
 func (s *tableSource) Moved(at statelog.Position) []objstore.Walk {
 	return s.walks(s.moved, objstore.PassMove, at)
+}
+
+// StoredBytes counts the bytes the domain's required tables name in one read,
+// so they are counted at one position; with none, the domain stores nothing
+// the company is owed.
+func (s *tableSource) StoredBytes(ctx context.Context) (int64, bool, error) {
+	if len(s.required) == 0 {
+		return 0, true, nil
+	}
+	query, err := objstore.StoredBytes(s.required)
+	if err != nil {
+		return 0, false, err
+	}
+	var n int64
+	complete, err := s.estate.Read(ctx, statelog.Position{}, func(tx *sql.Tx) error {
+		if scanErr := tx.QueryRowContext(ctx, query).Scan(&n); scanErr != nil {
+			return fmt.Errorf("count the bytes %s names: %w", s.Name(), scanErr)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, false, err
+	}
+	return n, complete, nil
+}
+
+// StoredBytes is the bytes every source's required tables name, and whether
+// every source counted completely.
+func (r References) StoredBytes(ctx context.Context) (int64, bool, error) {
+	var total int64
+	whole := true
+	for _, s := range r {
+		n, complete, err := s.StoredBytes(ctx)
+		if err != nil {
+			return 0, false, fmt.Errorf("objstore/collect: %s: %w", s.Name(), err)
+		}
+		total += n
+		whole = whole && complete
+	}
+	return total, whole, nil
 }
 
 // walks is a keyset walk of each of tables for pass, each page read through

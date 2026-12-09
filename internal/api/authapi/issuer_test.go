@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -135,7 +136,7 @@ func newIssuerRigFor(t *testing.T, issuer *oidctest.Issuer, client string,
 		o.Bootstrap.Secrets = config.Secrets{ActiveKeyID: "k1", Keys: []config.SecretKey{{
 			ID: "k1", Material: base64.StdEncoding.EncodeToString(make([]byte, 32))}}}
 		o.Bootstrap.API.Auth.OIDC = config.APIOIDC{Issuer: issuer.URL, ClientID: client}
-		o.Issuer, o.Now = rp, r.clock
+		o.Issuer, o.Now, o.Claims = rp, r.clock, memory.NewFleet()
 		o.Sessions = o.Directory.(*estate)
 		if replace != nil {
 			replace(o)
@@ -678,9 +679,14 @@ func TestTwoCompaniesUnderOneIssuerNeverResolveEachOthersSubject(t *testing.T) {
 func (r *issuerRig) issuerSession(t *testing.T, issuer, restricted bool, proved time.Time) string {
 	t.Helper()
 	lineage := uuid.Must(uuid.NewV7())
+	var under string
+	if issuer {
+		under = "issuer-session-" + lineage.String()
+	}
 	r.estate.mu.Lock()
 	r.estate.starts = append(r.estate.starts, iamdomain.SessionStart{Lineage: lineage.String(),
-		Person: r.estate.person.ID, ProvedAt: proved, EnrolmentOnly: restricted})
+		Person: r.estate.person.ID, ProvedAt: proved, EnrolmentOnly: restricted,
+		IssuerSession: under})
 	r.estate.mu.Unlock()
 	cookie, err := fixtureSigner(t).Mint(session.Mint{
 		Lineage: lineage, Person: r.estate.person.ID, StartPosition: 1,
@@ -691,6 +697,27 @@ func (r *issuerRig) issuerSession(t *testing.T, issuer, restricted bool, proved 
 		t.Fatalf("mint: %v", err)
 	}
 	return cookie
+}
+
+// A PASSWORD CHANGED FROM AN ISSUER'S SESSION KEEPS ITS REPLACEMENT UNDER THE
+// ISSUER'S SESSION, so a logout naming it still ends this browser's session.
+// Mutation: open the replacement without the replaced one's issuer session
+// and it is under none.
+func TestAPasswordChangedFromAnIssuersSessionStaysUnderIt(t *testing.T) {
+	t.Parallel()
+	r := newIssuerRig(t, nil)
+	cookie := r.issuerSession(t, true, false, clock.Add(-2*time.Hour))
+	rec := r.post(t, "/auth/password", codedChange(password, newPassword, appCode(t, clock)), cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the change answered %d (%s)", rec.Code, rec.Body)
+	}
+	r.estate.mu.Lock()
+	replaced, replacement := r.estate.starts[0], r.estate.starts[len(r.estate.starts)-1]
+	r.estate.mu.Unlock()
+	if replacement.IssuerSession == "" || replacement.IssuerSession != replaced.IssuerSession {
+		t.Errorf("the replacement is under the issuer's session %q, want the replaced one's %q",
+			replacement.IssuerSession, replaced.IssuerSession)
+	}
 }
 
 // A STEP-UP AFTER AN ISSUER'S SIGN-IN ASKS THE ENGINE'S OWN FACTOR ALONE: a
@@ -711,6 +738,14 @@ func TestAStepUpAfterAnIssuersSignInAsksTheEnginesOwnFactor(t *testing.T) {
 	}
 	if !bearerOf(t, r, rec).Issuer {
 		t.Error("the step-up's replacement lost the issuer's mark")
+	}
+	r.estate.mu.Lock()
+	replaced, replacement := r.estate.starts[0], r.estate.starts[len(r.estate.starts)-1]
+	r.estate.mu.Unlock()
+	if replacement.IssuerSession == "" || replacement.IssuerSession != replaced.IssuerSession {
+		t.Errorf("the replacement is under the issuer's session %q, want the replaced one's %q: "+
+			"a logout naming it would leave the replacement running",
+			replacement.IssuerSession, replaced.IssuerSession)
 	}
 	again := r.issuerSession(t, true, false, clock.Add(-2*time.Hour))
 	if rec := r.post(t, "/auth/step-up", `{"password":"`+password+`"}`, again); rec.Code != http.StatusUnauthorized ||

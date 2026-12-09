@@ -183,6 +183,7 @@ type Issuer struct {
 	refuseCode    string
 	served        map[string]int
 	lastIDToken   string
+	lastSID       string
 	lastForm      url.Values
 	lastAuthorize string
 	sessions      int
@@ -476,11 +477,12 @@ func (i *Issuer) serveToken(w http.ResponseWriter, r *http.Request) {
 func (i *Issuer) mint(g *grant) (string, error) {
 	now := i.now().UTC()
 	i.sessions++
+	i.lastSID = fmt.Sprintf("sid-%d", i.sessions)
 	subject := i.subjectLocked(g.clientID, g.person.Key)
 	t := &Token{Header: map[string]any{"typ": "JWT"}, Claims: map[string]any{
 		"iss": i.URL, "sub": subject, "aud": g.clientID, "nonce": g.nonce,
 		"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(),
-		"email": g.person.Email, "email_verified": true, "sid": fmt.Sprintf("sid-%d", i.sessions),
+		"email": g.person.Email, "email_verified": true, "sid": i.lastSID,
 		// What an engine must never read: a proof of age, a method and a level.
 		"auth_time": now.Unix(), "amr": []string{"pwd", "mfa"}, "acr": "urn:example:loa:high",
 	}}
@@ -579,4 +581,65 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// Notice is an issuer's notice before it is signed: a [Token] typed typ,
+// carrying claims, under the RSA key. A test reshapes it before [Issuer.Sign].
+func (i *Issuer) Notice(typ string, claims map[string]any) *Token {
+	t := &Token{Header: map[string]any{"typ": typ}, Claims: claims}
+	t.Use(KeyRSA)
+	return t
+}
+
+// DisableClaims are the claims of a RISC account-disabled Security Event
+// Token for the subject clientID sees for person, issued now.
+func (i *Issuer) DisableClaims(clientID, person string) map[string]any {
+	now := i.now().UTC()
+	return map[string]any{
+		"iss": i.URL, "aud": clientID, "iat": now.Unix(), "jti": rand.Text(),
+		"sub_id": map[string]any{"format": "iss_sub", "iss": i.URL, "sub": i.Subject(clientID, person)},
+		"events": map[string]any{
+			"https://schemas.openid.net/secevent/risc/event-type/account-disabled": map[string]any{},
+		},
+	}
+}
+
+// Sign signs t as the issuer would, failing tb on an error.
+func (i *Issuer) Sign(tb testing.TB, t *Token) string {
+	tb.Helper()
+	signed, err := sign(t)
+	if err != nil {
+		tb.Fatalf("oidctest: sign: %v", err)
+	}
+	if t.Mangle != nil {
+		signed = t.Mangle(signed)
+	}
+	return signed
+}
+
+// LastSessionID is the `sid` of the last ID token the issuer minted: the
+// issuer's session a sign-in opened, which a logout token names.
+func (i *Issuer) LastSessionID() string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.lastSID
+}
+
+// LogoutClaims are the claims of a logout token for the subject clientID sees
+// for person and the issuer's session sid, issued now; an empty person or
+// sid leaves its claim out.
+func (i *Issuer) LogoutClaims(clientID, person, sid string) map[string]any {
+	now := i.now().UTC()
+	claims := map[string]any{
+		"iss": i.URL, "aud": clientID, "iat": now.Unix(), "exp": now.Add(2 * time.Minute).Unix(),
+		"jti":    rand.Text(),
+		"events": map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}},
+	}
+	if person != "" {
+		claims["sub"] = i.Subject(clientID, person)
+	}
+	if sid != "" {
+		claims["sid"] = sid
+	}
+	return claims
 }

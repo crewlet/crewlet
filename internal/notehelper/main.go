@@ -132,7 +132,7 @@
 //     trimmed, its other entries and another kind holding none. `qwen`
 //     (0.28.4, .qwen/rules): as `claude`, but no link followed at all, each
 //     file's body without frontmatter or HTML comments, none if empty, and
-//     `paths` read as Qwen Code reads them (qwenrule.go). `grok` (1.0.92):
+//     `paths` read as Qwen Code reads them (qwenrule.go). `grok` (1.0):
 //     files directly in dir, dot files too, s in any case, a file link
 //     inside followed, none scoped.
 //     A tree past 8 directories deep, 1,024 entries or 32 MiB is left out
@@ -154,13 +154,13 @@
 //     4,096 directories read or 1,024 skills it is left out whole, said. Pi
 //     also follows a link out of the checkout, lists a loose root `.md` skill,
 //     and honours .gitignore, .ignore and .fdignore; the walk does none of
-//     these. As Grok 1.0.92 walks: "through" on below a skill, "every" into
+//     these. As Grok 1.0 walks: "through" on below a skill, "every" into
 //     dot directories and node_modules, "depth" N no deeper (6 for Grok and
 //     OpenCode);
 //     {"dir": <d>, "commands": true} each `*.md` directly in d, dot files
 //     too, as a skill named by its file less `.md`. Grok follows a link out
 //     too; the walks do not;
-//   - `listedAs`: a harness's listing rule, "grok" (Grok 1.0.92's,
+//   - `listedAs`: a harness's listing rule, "grok" (Grok 1.0's,
 //     checkoutgrok.go), "kimi" (Kimi 2.7.2's, kimirepo.go), "opencode"
 //     (OpenCode 2.3.2's, opencoderepo.go) or "muse" (Muse 1.4.25's,
 //     checkoutmuse.go); a home skill (of `skills` or `homeSkills`) taking a
@@ -216,7 +216,7 @@
 // cursor-nested on an MCP call's result. A
 // nested hook only adds to the launch: a run whose settings switch it off
 // starts, its skip log saying so once; only losing a contract hook (notes,
-// skill loads) refuses. Grok's stays registered, as Grok 1.0.92 skips it itself
+// skill loads) refuses. Grok's stays registered, as Grok 1.0 skips it itself
 // (measured). A harness taking checkouts adds a nested adapter, never a second
 // core; its runner holds the home file and the copies
 // (internal/sandbox/executor's checkoutHome). What a nested firing leaves out

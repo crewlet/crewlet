@@ -259,7 +259,8 @@ func (p *Profiler) patch(ctx context.Context, t Turn, s subjectMessages,
 		// told us nothing new, and failing the observation would stop the
 		// interaction counter as well.
 		log.WarnContext(ctx, "counterparty_patch_unparseable", "turn_id", t.Event.TurnID,
-			"subject", s.subject.ExternalID, "response", text)
+			"subject", s.subject.ExternalID, "response_bytes", len(text))
+		log.DebugContext(ctx, "counterparty_patch_response", "turn_id", t.Event.TurnID, "response", text)
 		return nil, nil
 	}
 	return scalarTraits(obj), nil

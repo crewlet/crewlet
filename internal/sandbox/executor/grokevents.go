@@ -10,11 +10,12 @@ import (
 )
 
 // grokEvent is the part of one line of Grok Build's `streaming-json` stream
-// (1.0.92) this runner reads: `text {data}`, `tool_call {toolCallId, toolName,
-// rawInput}`, `tool_call_update {toolCallId, status, rawOutput, content}`,
-// `usage {usage}` once per model request, `max_turns_reached`, `error
-// {message}` and the run's `end {stopReason, sessionId}`. DECODED LOOSELY: a
-// field a release retyped reads as zero, and the rest still read.
+// (2.0.15) this runner reads: `text {data}`, `tool_call {toolCallId, toolName,
+// rawInput}` (the tool by its 1.0 name: run_terminal_command, read_file,
+// spawn_subagent, use_tool), `tool_call_update {toolCallId, status, rawOutput,
+// content}`, `usage {usage}`, `max_turns_reached`, `error {message}` and the
+// run's `end {stopReason, sessionId, modelUsage}`. DECODED LOOSELY: a field a
+// release retyped reads as zero, and the rest still read.
 type grokEvent struct {
 	Type       string          `json:"type"`
 	Data       string          `json:"data"`
@@ -31,12 +32,18 @@ type grokEvent struct {
 	StopReason string    `json:"stopReason"`
 	SessionID  string    `json:"sessionId"`
 	Message    string    `json:"message"`
+	ModelUsage map[string]struct {
+		ModelCalls int `json:"modelCalls"`
+	} `json:"modelUsage"`
 }
 
-// grokUsage is one request's counts on a `usage` line: InputTokens is the
-// prompt WITHOUT its cached part, which CacheRead counts, and OutputTokens the
-// reply with its reasoning in it (measured on 1.0.92: a 1,057-token prompt
-// with 400 cached read as 657 and 400; 50 out with 20 reasoning as 50).
+// grokUsage is the counts on a `usage` line: 2.0.15 prints one before each
+// response's calls, its counts zero, and one a turn carrying the turn's total,
+// a subagent's turns their own lines (measured), so their sum is the run's,
+// a background subagent's included. InputTokens is the prompt WITHOUT its
+// cached part, which CacheRead counts, and OutputTokens the reply with its
+// reasoning in it (measured: 1,000 prompt tokens with 400 cached read as 600
+// and 400; 50 out with 20 reasoning as 50).
 type grokUsage struct {
 	InputTokens int `json:"input_tokens"`
 	CacheRead   int `json:"cache_read_input_tokens"`
@@ -44,11 +51,10 @@ type grokUsage struct {
 	Output      int `json:"output_tokens"`
 }
 
-// The stop reasons of Grok Build's `end` (measured on 1.0.92): a run that ended
-// on its own answer, one its turn cap stopped, and one cancelled, which under
-// `--always-approve` is a run signalled to stop (SIGTERM or SIGINT, mid-request,
-// mid-call or idle on a background subagent); only a run that may ask for an
-// approval, never this runner's, is also cancelled where a call asked.
+// The stop reasons of Grok Build's `end` (measured on 2.0.15): a run that ended
+// on its own answer, one its turn cap stopped, and one cancelled, a run
+// signalled to stop (SIGTERM mid-request or mid-call; its `end` then says
+// usage_is_incomplete).
 const (
 	grokEndTurn   = "end_turn"
 	grokCapped    = "max_turn_requests"
@@ -57,18 +63,14 @@ const (
 
 // grokLimitWords are the words of a refusal Grok Build relays that name a spent
 // plan or a rate limit, the grok profile's limit_markers (harnessprofile),
-// which classify the run's limit report: its framing of a 402, and of a 429,
-// whose code it writes first ("Some resource has been exhausted: Too many
-// requests: rate limit exceeded…" and "…: Your team … has either used all
-// available credits…", measured on 1.0.92); and its own sentences.
+// which classify the run's limit report: its framing of a 402 ("Internal
+// error: {"message": "API error (status 402 Payment Required): …"), and of a
+// 429, whose code it writes first ("Some resource has been exhausted: Too many
+// requests: rate limit exceeded…", measured on 2.0.15); and its own sentences
+// (2.0.15's binary). A request past the model's context is not told: 2.0.15
+// compacts on the refusal and fails "exceeded max retries" (measured).
 var grokLimitWords = []string{"status 402 Payment Required", "Some resource has been exhausted", "Rate limited",
-	"usage limit", "spending limit"}
-
-// grokOverflow is the words of the API's refusal of a request past the model's
-// context as 1.0.92 relays it: "API error (status 400 Bad Request): Client
-// specified an invalid argument: This model's maximum prompt length is 256000
-// but the request contains 300512 tokens." (measured).
-const grokOverflow = "maximum prompt length is"
+	"usage limit"}
 
 // grokRecordMark is the type of the line a run's script adds to its stream
 // once its harness exits, after which every line is one of the main session's
@@ -104,15 +106,17 @@ type grokEvents struct {
 	failure     string
 	failureLine string
 	limit       string
-	overflowed  bool
 
 	calls map[string]museCall
 	seq   int
 
-	// spent and requests are every `usage` line's: a subagent's requests ride
-	// the run's one stream, untagged (measured on 1.0.92), and are its spend.
-	spent    grokUsage
-	requests int
+	// spent is every `usage` line's: a subagent's ride the run's one stream,
+	// untagged (measured on 2.0.15), and are its spend; calls is the end's
+	// count of the run's model calls ([grokEvents.Requests]); spentLines
+	// whether any `usage` line was read.
+	spent      grokUsage
+	modelCalls int
+	spentLines bool
 
 	transcript transcriptLines
 	following  bool
@@ -133,10 +137,7 @@ func (d *grokEvents) Entries(end bool) []string {
 // that made a call, so it takes the answer back.
 func (d *grokEvents) Skipped(line LongLine) {
 	n, bound := line.Size, line.Bound
-	switch lineType(line) {
-	case "usage":
-		d.requests++
-	case "":
+	if lineType(line) == "" {
 		d.undecided++
 	}
 	if d.marked {
@@ -169,9 +170,9 @@ func (d *grokEvents) Line(line []byte) {
 	case "text":
 		d.prose.WriteString(e.Data)
 	case "usage":
-		// A REQUEST ENDS: its words, before any of its calls, are the answer
+		// A RESPONSE ENDS: its words, before any of its calls, are the answer
 		// so far; a call after them takes it back.
-		d.requests++
+		d.spentLines = true
 		d.spend(e.Usage)
 		d.flush()
 	case "tool_call":
@@ -192,13 +193,16 @@ func (d *grokEvents) Line(line []byte) {
 				d.limit = d.failureLine
 			}
 		}
-		d.overflowed = strings.Contains(e.Message, grokOverflow)
 		d.transcript.add(activityline.Words(activityline.TagError, d.failure))
 	case "end":
 		d.flush()
 		d.ended, d.stop = true, e.StopReason
 		if e.SessionID != "" {
 			d.sessionID = e.SessionID
+		}
+		d.modelCalls = 0
+		for _, u := range e.ModelUsage {
+			d.modelCalls += u.ModelCalls
 		}
 	}
 }
@@ -215,23 +219,43 @@ func (d *grokEvents) flush() {
 	d.prose.Reset()
 }
 
-// record reads a line of the main session's record after the mark: a brief of
-// the run's (a prompt with no synthetic_reason; Grok's notice that a
-// background subagent completed carries one) starts its answer over, a
-// request that made a call takes it back, and one with words is it.
+// record reads a line of the main session's record after the mark, a
+// message as the helper exports it: a brief of the run's (a prompt that is
+// neither a hook's answer nor one of Grok's own, [grokOwnPrompt]) starts its
+// answer over; a request that made a call takes it back,
+// and one with words is it. Grok's notice that a background subagent
+// completed is no brief (its words open with `<system_notification>`), so the
+// answer its wake turn gives stands (measured on 2.0.15).
 func (d *grokEvents) record(line []byte) {
-	l, ok := decodeGrokLine(line)
+	var l grokRecordLine
+	if json.Unmarshal(line, &l) != nil {
+		return
+	}
 	switch {
-	case !ok:
-	case l.Type == "user" && l.Prompt != nil && l.Reason == "":
-		d.recorded = ""
-	case l.Type == "assistant" && len(l.Calls) > 0:
-		d.recorded = ""
-	case l.Type == "assistant":
-		if text := strings.TrimSpace(l.text()); text != "" {
+	case l.User != nil && l.Hook == "":
+		if len(l.User.Content) > 0 && !grokOwnPrompt(l.User.Content[0].words()) {
+			d.recorded = ""
+		}
+	case l.Assistant != nil:
+		var words strings.Builder
+		for _, p := range l.Assistant.Content {
+			if p.ToolCall != nil {
+				d.recorded = ""
+				return
+			}
+			words.WriteString(p.words())
+		}
+		if text := strings.TrimSpace(words.String()); text != "" {
 			d.recorded = text
 		}
 	}
+}
+
+// grokOwnPrompt reports whether a prompt's words are Grok's own: its notice
+// that a background task finished, or a compaction's summary (both measured
+// on 2.0.15), never a brief of the run's.
+func grokOwnPrompt(words string) bool {
+	return strings.HasPrefix(words, "<system_notification>") || strings.HasPrefix(words, grokSummaryOpen)
 }
 
 // started notes a call's start and adds its line: the tool the model asked for,
@@ -293,14 +317,14 @@ func (d *grokEvents) spend(u grokUsage) {
 	d.spent.Output += u.Output
 }
 
-// runSpend is the run's own spend ([runSpender]): every request's `usage`, its
+// runSpend is the run's own spend ([runSpender]): every `usage` line's, its
 // subagents' included, the prompt not served from the cache as Grok states it.
-// Stated wherever a request was read. The session-title request every run, and
-// every subagent, makes first, and a session's compaction state no `usage`
-// (measured on 1.0.92), so the run is charged the rest of its requests. Grok's `end` total omits a
-// background subagent's and says `usage_is_incomplete`, so it is not read.
+// Stated wherever a line was read. The session-title request and a
+// compaction's state no `usage` (measured on 2.0.15), so the run is charged
+// the rest of its requests. Grok's `end` total omits a background subagent's
+// and says `usage_is_incomplete`, so it is not read.
 func (d *grokEvents) runSpend() (runSpend, bool) {
-	if d.requests == 0 {
+	if !d.spentLines {
 		return runSpend{}, false
 	}
 	u := d.spent
@@ -312,19 +336,18 @@ func (d *grokEvents) runSpend() (runSpend, bool) {
 func (d *grokEvents) limitReport() string { return d.limit }
 
 // Ended implements [Decoder]: the run's `end`, its turn cap's event, or an
-// `error`, which 1.0.92 prints with no `end` after it (measured).
+// `error`, which 2.0.15 prints with no `end` after it (measured).
 func (d *grokEvents) Ended() bool { return d.ended || d.capped || d.failure != "" }
 
-// Requests implements [Decoder]: the `usage` lines, one a request, every
-// agent's, a subagent's included. Measured on 1.0.92 against a stand-in: 12 of
-// 12 and 3 under a cap of 3, and 6 with a 429 and a 500 retried. The session
-// title's request and a compaction's summary requests write no usage line:
-// THE TURN CAP'S COUNT adds what the session's directory keeps of them
-// ([Grok.sideCount]).
-func (d *grokEvents) Requests() int { return d.requests }
+// Requests implements [Decoder]: the model calls the run's `end` counts, its
+// main agent's and a foreground subagent's (measured on 2.0.15), none before
+// it. The run's count is its session's ([Grok.storeRequests]), which a live
+// count and the collection read in this one's place; this one is the result's
+// turns alone.
+func (d *grokEvents) Requests() int { return d.modelCalls }
 
 // InFlight implements [Decoder]: none, as Grok's own --max-turns stops before
-// the next request (measured on 1.0.92: a cap of 3, 3 requests of its loop).
+// the next request (measured on 2.0.15: a cap of 3, 3 requests of its loop).
 func (d *grokEvents) InFlight() int { return 0 }
 
 // Result implements [Decoder]: the answer, and how the run ended.
@@ -340,10 +363,11 @@ func (d *grokEvents) Result() sandbox.Result {
 	if d.marked {
 		text = d.recorded
 	}
-	// TURNS ARE THE PROVIDER CALLS THE SPEND COVERS (tokens.LaunchCalls), a
-	// subagent's included, as Copilot's runner counts its subagents' requests;
-	// Grok's own `num_turns` counts the main agent's alone.
-	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
+	// TURNS ARE THE PROVIDER CALLS THE END COUNTS (tokens.LaunchCalls), a
+	// foreground subagent's included; Grok's own `num_turns` counts the main
+	// agent's alone.
+	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text),
+		Turns: d.modelCalls}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
@@ -355,7 +379,6 @@ func (d *grokEvents) Result() sandbox.Result {
 	case d.failure != "":
 		res.Error = d.failure
 		res.Event = d.failureLine
-		res.ContextExhausted = d.overflowed
 	case !d.ended:
 		res.Error = "the harness stopped before it reported how its run ended"
 	case d.stop == grokCancelled:

@@ -1,14 +1,12 @@
 ---
 paths:
-  - "{.goreleaser.yaml,Dockerfile,Makefile,RELEASING.md,.github/release.yml}"
-  - ".github/workflows/{release,main-image,docs-publish}.yml"
+  - "{.goreleaser.yaml,Dockerfile,.dockerignore,Makefile,RELEASING.md,.github/release.yml}"
+  - ".github/workflows/{release,release-check,main-image,docs-publish}.yml"
   - "internal/version/**"
-  - "scripts/releasetag/**"
   - "internal/store/{turso,platform}.go"
-  - ".claude/worktrees/*/{.goreleaser.yaml,Dockerfile,Makefile,RELEASING.md,.github/release.yml}"
-  - ".claude/worktrees/*/.github/workflows/{release,main-image,docs-publish}.yml"
+  - ".claude/worktrees/*/{.goreleaser.yaml,Dockerfile,.dockerignore,Makefile,RELEASING.md,.github/release.yml}"
+  - ".claude/worktrees/*/.github/workflows/{release,release-check,main-image,docs-publish}.yml"
   - ".claude/worktrees/*/internal/version/**"
-  - ".claude/worktrees/*/scripts/releasetag/**"
   - ".claude/worktrees/*/internal/store/{turso,platform}.go"
 ---
 
@@ -21,14 +19,13 @@ paths:
 
 - **Dictation's recognizer is a native library the binary does NOT embed**: sherpa-onnx's official shared-library archive per platform, pinned in `internal/speech/native.go` (URL, size, SHA-256 and its members'), fetched into `internal/nativelib`'s cache like Turso's is extracted there. The Dockerfile's `speech` stage runs the target's own `crewlet speech prepare` and bakes the library and the model beside the binary. A bump changes the four pins, `SherpaVersion` and the notices under `internal/speech/third_party/` together
 
-- **The note helper a box runs is built beside the engine, never committed**: goreleaser's before hook and `make image-context` run `scripts/notehelper` (`internal/notehelper/helperbuild`'s recipe) for linux/amd64 and linux/arm64; every archive carries both beside the binary and the image under `/usr/local/share/crewlet/`. The executor looks only in `CREWLET_NOTE_HELPER_DIR` while it is set, else beside its executable, then there; an install missing them refuses every executor launch, and `scripts/notices` covers the helper's modules
+- **The note helper a box runs is built beside the engine, never committed**: goreleaser's before hook runs `scripts/notehelper` (`internal/notehelper/helperbuild`'s recipe) for linux/amd64 and linux/arm64; every archive carries both beside the binary and the image under `/usr/local/share/crewlet/`. The executor looks only in `CREWLET_NOTE_HELPER_DIR` while it is set, else beside its executable, then there; an install missing them refuses every executor launch, and `scripts/notices` covers the helper's modules
 
 ## Releases
-Signed binaries and a container image from a `v*` tag: goreleaser builds the binaries, archives, checksums and Release, and no image; every engine image is built from `make image-context`.
-- **The tag is the version** (`CLAUDE.md`): `main`'s image is stamped `main-` plus twelve hex digits of the commit, and a binary built any other way reports its module build info
-- **Pushing the tag is the whole release**: four targets, keyless Sigstore signatures on the checksums and the image, SLSA build provenance on every archive and the image, the image on GHCR as `v<version>`, and a GitHub Release whose notes are generated from the merged pull request titles. A pre-release gets neither "Latest" nor the `latest` image tag
-- **A tag is the next semver version, of the major `go.mod`'s module path carries, on `main`**: `scripts/releasetag check` refuses any other before anything is built, and `releasetag verify` holds every release job's output to its tag. Two consecutive releases run side by side and upgrade in place (`RELEASING.md`, "Versions and compatibility")
-- **`main` gets an image, not a release** — `.github/workflows/main-image.yml` rebuilds `ghcr.io/crewlet/crewlet:main` on every push to `main` without goreleaser: it runs `make image-context`, which copies `.goreleaser.yaml`'s build settings and uses the same `Dockerfile`, so a change to the release build must be made in both `.goreleaser.yaml` and the Makefile's `image-context`. Nothing builds it before a merge, so read its run on `main` after one (`RELEASING.md`, "Images from main")
-- **No image is published with a fixable HIGH or CRITICAL vulnerability**: `main-image.yml` and a tag's `release.yml` push the image by digest, scan each platform's digest, and only then sign and tag it; a release's is tagged only once `releasetag verify -image` holds its binaries to its archives', a comparison the snapshot job and the tag dry run also make on every pull request touching the release surface (`RELEASING.md`, "The image scan"). An accepted finding goes in `.trivyignore.yaml` with its reason, the package versions assessed and an `expired_at` at most 90 days out; the file stays when it accepts nothing (`vulnerabilities: []`), since every scan names it
+Signed binaries and a container image from a `v*` tag, built ONCE: goreleaser builds every binary (`.goreleaser.yaml`), and every engine image is the `Dockerfile` over the repository root after goreleaser ran, copying its binary from `dist/` (`.dockerignore` admits only what it copies).
+- **The tag is the version** (`CLAUDE.md`): goreleaser refuses a tag that is not semver; a snapshot (`main`'s image, every rehearsal) is stamped `main-` plus twelve hex digits of the commit, and a binary built any other way reports its module build info
+- **Pushing the tag is the whole release** (`release.yml`): four targets, keyless Sigstore signatures on the checksums and the image, SLSA build provenance on every archive and the image, the image on GHCR as `v<version>`, and a GitHub Release whose notes are generated from the merged pull request titles. A pre-release gets neither "Latest" nor the `latest` image tag. A tag must be on `main`. Two consecutive releases run side by side and upgrade in place (`RELEASING.md`, "Versions and compatibility")
+- **`main` gets an image, not a release**: `.github/workflows/main-image.yml` rebuilds `ghcr.io/crewlet/crewlet:main` on every push to `main` with `goreleaser build --snapshot` and the same `Dockerfile`. Nothing builds it before a merge, so read its run on `main` after one (`RELEASING.md`, "Images from main")
+- **Nothing is public until the image is scanned**: `release.yml` and `main-image.yml` push the image by digest, scan each platform's digest with no fixable HIGH or CRITICAL vulnerability accepted, and only then sign and tag it; a release stays a draft until then. `release-check.yml` builds and scans the snapshot on every pull request touching the release surface (`RELEASING.md`, "The image scan"). There is no ignore file
 - **The image holds no setuid or setgid file**: the `Dockerfile` strips the bits and its last `RUN` fails a build that keeps one. The engine's user runs configured shell commands, so a setuid binary would be a path to root
-- **The release surface is not asserted; read it when you touch it**: `goreleaser check`, the snapshot job, the tag dry run, the binary's version comparison and `scripts/releasetag`'s workflow tests (an image tag moves only after its scan, signature and binary check) catch some of it; `.github/release.yml`, `.github/dependabot.yml`, `docs-publish.yml`'s `workflow_run` name and the `v*` tag trigger fail silently (`RELEASING.md`, "What CI already guards")
+- **The release surface is not asserted; read it when you touch it**: `release-check.yml`'s snapshot (`goreleaser check`, the build, the binary's version, both images and their scan) catches some of it, and CodeQL reads the workflows; `release.yml`'s publishing steps, `.github/release.yml`, `.github/dependabot.yml` and `docs-publish.yml`'s `workflow_run` name are first exercised by a tag (`RELEASING.md`, "What CI already guards")

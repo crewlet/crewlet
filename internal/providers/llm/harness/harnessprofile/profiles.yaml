@@ -2998,169 +2998,109 @@ copilot:
     - sentinel: "Authentication failed"
 
 grok:
-  # A seat's executor (internal/sandbox/executor, grok.go), on 1.0.92: an older
+  # A seat's executor (internal/sandbox/executor, grok.go), on 2.0.15: an older
   # release is refused, a newer one runs sessions of its own only.
   executor:
     runner: true
     first_request: box
   binary: grok
-  # xAI'S OWN HARNESS (github.com/xai-org/grok-build, installed from x.ai/cli),
-  # NOT the same-named community package on npm. Both put a `grok` on PATH
-  # and they are different programs: this profile's `.grok/auth.json`,
-  # `--sandbox` and `-p` are the official one's, and the npm build has none
-  # of them. If `grok --version` prints a 0.0.x, that is the other one.
-  # Its first release word is the one release the executor runner is written
-  # for (harnessprofile.Release; grok.go's grokSupported).
-  written_for: "Grok Build CLI 1.0.92 (`grok --version`) — xAI's OWN, from x.ai/cli"
+  # xAI'S OWN HARNESS (installed from x.ai/cli/unified, whose 2.0 runs Cursor's
+  # agent harness underneath), NOT the same-named community package on npm.
+  # Both put a `grok` on PATH and they are different programs: this profile's
+  # `.grok/auth.json`, `--sandbox` and `-p` are the official one's, and the npm
+  # build has none of them. If `grok --version` prints a 0.0.x, that is the
+  # other one. Its first release word is the one release the executor runner
+  # is written for (harnessprofile.Release; grok.go's grokSupported).
+  written_for: "Grok Build CLI 2.0.15 (`grok --version`) — xAI's OWN, from x.ai/cli/unified"
   version_args: ["--version"]
-  # THE WEB TOOLS AND NOTHING ELSE. Measured on 1.0.92 through the engine's
-  # own code path, with the API base at a local stand-in and the state
-  # directory inside a git checkout whose every level holds an AGENTS.md,
-  # CLAUDE.md, GROK.md, .grok/rules, .grok/config.toml and .grok/settings.json
-  # with hooks and a server, skills, agents, commands and MCP configurations:
-  # the request offered web_search and web_fetch and no other tool, a call
-  # the model made to the shell or `write` came back "Tool not found", none
-  # of those files reached it, and no hook or MCP server ran. Without
-  # --trust, which this profile does not pass, a headless run loads no
-  # project rules (the harness's user guide), and nothing of the enclosing
-  # repository's .git reached the request.
+  # WEB SEARCH AND NOTHING ELSE. Measured on 2.0.15 against a local stand-in
+  # for the API, the request recording every tool it was offered: a call
+  # offered WebSearch alone, and a call the model made to each of the 21 other
+  # tools 2.0.15 offers (and to WebFetch, web_fetch and Bash) came back "Tool
+  # not found: <tool>. Available tools: WebSearch", with nothing run.
   #
-  #   --tools             the allowlist: the two web tools. A name that matches
-  #                       no tool makes the harness warn "names no tool, so
-  #                       other tools stay available" and apply none of the
-  #                       list (measured), so it names only tools 1.0.92 knows.
-  #                       web_fetch is known whether or not it is enabled.
-  #   --disallowed-tools  every other built-in by its 1.0.92 name. A name it
-  #                       does not know is skipped with a warning ("names no
-  #                       tool, so it removes nothing") and the rest apply; a
-  #                       denial wins over the allowlist. The list alone left
-  #                       the web tools and nothing else, with background
-  #                       workflows on or off (off offers update_goal in
-  #                       workflow's place). Removing read_file alone, or one
-  #                       of the plan-mode pair alone, fails the session's
-  #                       start, so each goes with its partner. Together the
-  #                       two lists fail closed in either direction: a renamed
-  #                       web tool leaves the deny list in force, and a new
-  #                       tool is outside the allowlist.
-  #   --allow WebFetch    web_fetch has to be ALLOWED as well as offered: it
-  #                       asks first, a headless run cannot ask, and 1.0.92
-  #                       then CANCELS THE WHOLE RUN — the fetch "was not run,
-  #                       as a headless run cannot ask for approval" on stderr,
-  #                       an `end` of stopReason `cancelled`, exit 0 and nothing
-  #                       on stdout, so a text function that fetched a page
-  #                       failed with "printed nothing at all" (measured through
-  #                       the engine; with the rule the fetch ran and the call
-  #                       answered). web_search runs unasked. A fetch is a
-  #                       read, which never gates delivery, and a seat that is
-  #                       told it can fetch must be able to. --permission-mode
-  #                       dontAsk does not take its place: under it the run was
-  #                       cancelled the same way (measured). --allowed-tools is
-  #                       an alias of --allow, a permission rule: it narrows no
-  #                       offer.
+  #   --tools             the allowlist. Alone it left WebSearch and the four
+  #                       MCP tools (GetMcpTools, ListMcpResources,
+  #                       FetchMcpResource, CallMcpTool), which it does not
+  #                       cover. Glob, Grep, Read, Write and TodoWrite are
+  #                       hidden by it alone: --disallowed-tools refuses their
+  #                       names ("name no tool, so they remove nothing").
+  #   --disallowed-tools  every other tool by the name 2.0.15 offers it and
+  #                       takes as a denial (a denial wins over the
+  #                       allowlist); the 1.0 names left Execute and SwitchMode
+  #                       offered. TestGrokOffersWebSearchAndNothingElse holds
+  #                       each name to a tool 2.0.15 offers.
   #
-  # --sandbox is deliberately not used: it restricts the network along with
-  # the filesystem, which would cut the web tools.
+  # 2.0.15 SHIPS NO FETCH: no list, flag or GROK_WEB_FETCH offered one
+  # (measured). WebSearch runs unasked.
   complete_args:
     - "--tools"
-    - "web_search,web_fetch"
+    - "WebSearch"
     - "--disallowed-tools"
-    - "run_terminal_command,kill_command_or_subagent,get_command_or_subagent_output,read_file,search_replace,write,list_dir,grep,spawn_subagent,todo_write,scheduler_create,scheduler_delete,scheduler_list,monitor,update_goal,workflow,image_gen,image_edit,image_to_video,reference_to_video,search_tool,use_tool,send_feedback,enter_plan_mode,exit_plan_mode,ask_user_question"
-    - "--allow"
-    - "WebFetch"
+    - "Shell,Await,Delete,StrReplace,EditNotebook,Task,Execute,SwitchMode,AskQuestion,CreateGoal,UpdateGoal,SendFeedback,GetMcpTools,ListMcpResources,FetchMcpResource,CallMcpTool"
   local_tools: denied
-  web_tools_note: "no web denial: --disallowed-tools for its web tools would be one, but it has not been measured against a grok harness, so this profile cannot serve the assistant"
+  web_tools_note: "no web denial: --disable-web-search left 2.0.15 offering no web tool (measured), but the doctor's web probe has not been run against it, so this profile cannot serve the assistant"
   model_args: ["--model", "{model}"]
-  # Measured on 1.0.92: a name that is no level is refused (exit 1, naming
-  # it); a level the model's menu lacks is ignored with a warning.
+  # Measured on 2.0.15 only against a stand-in model with no levels: an unknown
+  # level is refused (exit 1, naming it), and a level the model lacks is
+  # ignored with a warning. These are 1.0's levels, untested on 2.0.15.
   effort:
     args: ["--reasoning-effort", "{effort}"]
     levels: [none, minimal, low, medium, high, xhigh, max]
-  # BOTH CHANNELS, and both on argv: each flag takes the text itself, and a
-  # path in its place is sent as the text (measured), so a seat's prompt is
-  # readable in /proc/<pid>/cmdline and bounded by ARG_MAX.
+  # BOTH CHANNELS, and both on argv: each flag takes the text itself, so a
+  # seat's prompt is readable in /proc/<pid>/cmdline and bounded by ARG_MAX.
   #
   #   system_prompt         REPLACES the harness's prompt: the request's system
-  #                         message is the engine's text alone. The vendor's
-  #                         context rides user messages ahead of the prompt
-  #                         under either flag: the working directory, the date
-  #                         and two built-in rules. For a side pass.
+  #                         message is the engine's text alone. For a side pass.
   #   append_system_prompt  KEEPS it: the text lands at the very end of the
-  #                         system message, in a <human_rules> block after a
-  #                         static vendor prompt of 4,153 characters
-  #                         that opens "You are Grok released by xAI. You are
-  #                         an autonomous agent that completes software
-  #                         engineering tasks. There is no human operator in
-  #                         this session." Two calls in different directories
-  #                         sent byte-identical system messages, so nothing
-  #                         per call precedes the engine's text. For a seat.
+  #                         system message, in a <human_rules> block after the
+  #                         vendor's prompt (measured on 2.0.15). For a seat.
+  #                         A resumed session keeps the text it started with,
+  #                         which a call never needs: each starts its own.
   system_prompt:
     args: ["--system-prompt-override", "{system}"]
   append_system_prompt:
     args: ["--rules", "{system}"]
   # THE TRANSCRIPT IN A FILE, off argv: --prompt-file is a headless single
-  # turn like -p, and the request is the same — the text wrapped in a
-  # <user_query> block. `-p` takes the prompt as its VALUE, and sitting in
-  # complete_args it once turned the model flag into the prompt.
+  # turn like -p, the text wrapped in a <user_query> block.
   prompt_mode: file
   prompt_args: ["--prompt-file", "{file}"]
   output: text
   env:
-    # The harness's own fetch, which ships switched off: without it the request
-    # offered web_search alone.
-    GROK_WEB_FETCH: "1"
-    # Background workflows: off, the 500-character list of them leaves every
-    # request (measured), and with them the scripts the harness's user guide
-    # says it finds in a repository's or the home's .grok/workflows.
+    # Background workflows, which 2.0.15 runs through its Execute tool, denied
+    # above; still read by 2.0.15 (its binary names it).
     GROK_WORKFLOWS: "0"
-    # The "dashboard line": with it on, every call made a second model request
-    # after the answer, summarising the turn; off, none.
+    # The "dashboard line": a model request after the answer, summarising the
+    # turn (measured on 1.0; 2.0.15 still reads the switch).
     GROK_TURN_SUMMARY: "0"
-    # Cross-session memory, off for the whole process whatever the account's
-    # remote settings say (read from the harness's user guide; the measured runs
-    # captured no memory either way).
+    # Cross-session memory, off for the whole process (the harness's user
+    # guide).
     GROK_MEMORY: "0"
-  # One side request remains and no documented switch removes it on 1.0.92:
-  # a session-title request to the session-summary model (grok-4.6 on the
-  # Responses API) carrying the prompt, before the answer.
-  # THE HOME'S OWN MCP SERVERS, AND EVERY OTHER VENDOR'S, NEVER START. 1.0.92
-  # starts the servers ~/.grok/config.toml names, ~/.claude.json's and
-  # ~/.cursor/mcp.json's beside them (its "compatibility" sources), and a
-  # project's .grok/config.toml, .cursor/mcp.json and .mcp.json from the
-  # working directory to the repository root. A call starts with the home's
-  # config.toml below and nothing else that names a server: measured with
-  # one planted in each of those places, in the call's own directory and at
-  # the top of a checkout above it, over two calls at once and a third in one
-  # generation, none started; the seat's server ran on each. The project
-  # ones never start — the engine's `.git` file ends the walk at the call's
-  # directory, and the harness loads no project configuration it has not
-  # been told to trust.
+  # One side request remains, as on 1.0: a session-title request carrying
+  # the prompt, before the answer (measured on 2.0.15).
+  # THE HOME'S OWN MCP SERVERS, AND EVERY OTHER VENDOR'S, NEVER START: with the
+  # compatibility cells below off, ~/.claude.json's and ~/.cursor/mcp.json's
+  # servers did not start and none of ~/.claude's or ~/.cursor's rules and
+  # skills reached the request; with them absent, both servers started and
+  # all of those reached it (measured on 2.0.15, `grok inspect` listing each
+  # cell, `sessions` among them). config.toml is not rewritten by a call (its
+  # digest unchanged), so it carries no key of 2.0.15's own.
   #
-  #   config.toml        the home's settings, written whole every generation,
-  #                      so no server written there survives into a call, and
-  #                      the Claude and Cursor sources (servers, hooks,
-  #                      skills, rules and instruction files) are not scanned
-  #                      at all. Without the last three cells, ~/.claude's
-  #                      CLAUDE.md, rules and skills and ~/.cursor's skills
-  #                      reached every request (measured). It carries the one
-  #                      key 1.0.92 adds on a home's first call, and with it
-  #                      no call rewrote the file (its digest unchanged over
-  #                      three calls); without it, the first call added that
-  #                      key and kept every other.
-  #
-  # ~/.grok/requirements.toml is pruned, never written: 1.0.92 deletes an
-  # unsigned one during the call that reads it, so nothing there binds a
-  # generation's later calls.
+  # ~/.grok/requirements.toml is pruned, never written: 2.0.15 deletes an
+  # unsigned one during the call that reads it (measured), so nothing there
+  # binds a generation's later calls.
   seed_files:
     - path: .grok/config.toml
       content: |
         # Written by Crewlet every generation: no MCP server of the home's own,
-        # and no other vendor's servers, hooks, skills, rules or instructions.
+        # and no other vendor's servers, hooks, skills, rules, agents or sessions.
         [compat.claude]
         mcps = false
         hooks = false
         skills = false
         rules = false
         agents = false
+        sessions = false
 
         [compat.cursor]
         mcps = false
@@ -3168,90 +3108,60 @@ grok:
         skills = false
         rules = false
         agents = false
-
-        [marketplace]
-        default_skills_installs_purged = true
-  # THE SEAT'S TOOLS: one stdio server, declared by an AGENT FILE in the call's
-  # own directory (--agent), whose `mcpServers` the harness starts beside its
-  # default agent's tools — an agent file with no body adds nothing to the
-  # system prompt (1.0.92 leaves out the default agent's browser-verification
-  # block), and --rules still lands the seat's text at its end. Measured on
-  # 1.0.92 through the engine's own code path against a local stand-in for
-  # the API.
+        sessions = false
+  # THE SEAT'S TOOLS: one stdio server, declared in the CALL'S OWN DIRECTORY's
+  # .grok/config.toml, which 2.0.15 reads only in a folder it trusts: --trust
+  # trusts it, recorded in the home's trusted_folders.toml (pruned below), and
+  # the server started; without it, none did (measured). 2.0.15 refuses the
+  # agent file --agent named for 1.0 ("does not support --agent yet"), and
+  # GROK_CONFIG and GROK_CONFIG_PATH start no server they name (measured).
   #
-  # THE MODEL REACHES THEM THROUGH TWO META-TOOLS, never by name: the request
-  # offers search_tool (find a tool, get its schema) and use_tool (call it by
-  # its qualified name, `crewlet__<name>`), and tells the model only that the
-  # crewlet server is connected with so many tools. So the route's own
-  # complete_args drop both from the deny list a text function keeps.
+  # THE MODEL REACHES THEM THROUGH TWO META-TOOLS, never by name: GetMcpTools
+  # (the server's tools and their input) and CallMcpTool (server, tool and
+  # arguments), so the route's own complete_args keep both. The stream names
+  # a call as use_tool did, `crewlet__<name>`.
   #
-  #   --deny Read(**)       use_tool also takes its arguments, or the whole
-  #                         call, from a FILE the model names — any path on
-  #                         the host, read before the call is checked
-  #                         (tool_input_file, file). Denied by a Read rule on
-  #                         every path: an absolute one, ~/…, ../…, and one
-  #                         in the call's directory were each refused ("MCP
-  #                         source Read denied"), inline calls went through.
-  #                         A bare `--deny Read` denies search_tool too — it
-  #                         is a read — and leaves the model no tool names.
-  #   --allow MCPTool(*)    the server's tools run unasked. Every MCP tool
-  #                         rather than `crewlet__*`, because a call the model
-  #                         names without the server's prefix (`echo`) is
-  #                         asked about BEFORE it is resolved, and a headless
-  #                         run that asks is cancelled whole (exit 0, nothing
-  #                         on stdout); allowed, it is refused for not being
-  #                         qualified and the model told so, and the run goes
-  #                         on (measured). Without the rule, a qualified
-  #                         name is asked about too.
-  #                         A call starts with the crewlet server alone
-  #                         (above), so its tools are the only ones it matches.
-  #   --output-format streaming-json  the record (requests, below); a text
-  #                         function keeps the plain answer (mcp.output).
+  #   --allow MCPTool(*)    the server's tools run unasked: without it a call
+  #                         was not run, "as a headless run cannot ask for
+  #                         approval"; --allow CallMcpTool and --permission-mode
+  #                         dontAsk did not change that (measured on 2.0.15).
+  #   tool_timeout_sec      honoured: a 4-second bound cut a 6-second call off
+  #                         (measured), so the profile names its own.
   #
-  # THE HARNESS'S OWN TIMEOUT, 6000 seconds, has no knob for a server an agent
-  # file declares: tool_timeout_sec, toolTimeoutMs and tool_timeout_ms in the
-  # frontmatter, and a `[mcp_servers.crewlet]` timeout in the home's
-  # config.toml, all left it at 6000 (its event log names the timeout each
-  # call runs under: 6000 with each set to 4 s, and a 10 s call finished). The server's
-  # list is read once: a tool activated mid-run was "not found" for the rest
-  # of the run. One response's calls run at once (two 2 s calls overlapped).
+  # The call's `.git` file makes its directory the trusted project's root, so
+  # no ancestor's file is read (measured on 1.0; ancestors untested on
+  # 2.0.15, whose --trust read the call directory's own AGENTS.md).
+  #
+  # ListMcpResources and FetchMcpResource stay denied: the crewlet server serves
+  # no resource, and FetchMcpResource writes a resource into the call's
+  # directory. A forced call to either came back "Tool not found".
   mcp:
     output: jsonl
     complete_args:
       - "--tools"
-      - "web_search,web_fetch"
+      - "WebSearch"
       - "--disallowed-tools"
-      - "run_terminal_command,kill_command_or_subagent,get_command_or_subagent_output,read_file,search_replace,write,list_dir,grep,spawn_subagent,todo_write,scheduler_create,scheduler_delete,scheduler_list,monitor,update_goal,workflow,image_gen,image_edit,image_to_video,reference_to_video,send_feedback,enter_plan_mode,exit_plan_mode,ask_user_question"
-      - "--allow"
-      - "WebFetch"
+      - "Shell,Await,Delete,StrReplace,EditNotebook,Task,Execute,SwitchMode,AskQuestion,CreateGoal,UpdateGoal,SendFeedback,ListMcpResources,FetchMcpResource"
     seed:
-      - path: crewlet-agent.md
+      - path: .grok/config.toml
         in: work
         content: |
-          ---
-          name: crewlet-seat
-          description: The Crewlet seat this run serves.
-          mcpServers:
-            - crewlet:
-                command: {relay_command_json}
-                args: {relay_args_json}
-          ---
-    args: ["--agent", "{work}/crewlet-agent.md", "--output-format", "streaming-json", "--deny", "Read(**)"]
+          [mcp_servers.crewlet]
+          command = {relay_command_json}
+          args = {relay_args_json}
+          tool_timeout_sec = {tool_timeout_seconds}
+    args: ["--trust", "--output-format", "streaming-json"]
     allow_args: ["--allow", "MCPTool(*)"]
     tool_timeout_seconds: 6000
     concurrency: at_once
-  # EACH REQUEST, FROM THE STREAM. A response is its prose (`text`), then its
-  # counts (`usage`), then a `tool_call` per call; the results of its calls
-  # (`tool_call_update` with a final status) end it, and the next prose or
-  # counts begin the next — every call of a response is printed before any of
-  # them is answered. The harness hands the server no id of its own, so a call is
-  # joined by name and arguments: the record's name is the one the model gave
-  # use_tool, `crewlet__<name>`, and a name without the prefix is one the harness
-  # refused. The counts are the request's own: `input_tokens` WITHOUT the cached
-  # part, and `output_tokens` with the reasoning in it (measured with a stand-in
-  # reporting 400 cached and 20 reasoning tokens: 657 + 400 of a 1,057-token
-  # prompt, 50 out). The run's `end` event repeats their sum, and is not read. The
-  # session-title request the harness makes first is in neither, and is not
+  # EACH RESPONSE, FROM THE STREAM. A response is its prose (`text`), then a
+  # `usage` line, then a `tool_call` per call; the results of its calls
+  # (`tool_call_update` with a final status) end it. 2.0.15's `usage` line
+  # before a response's calls counts nothing, and the turn's last carries the
+  # turn's total (measured), so the sum is the call's and each request but the
+  # last is stated at zero; a call the cap stops reads one line more than its
+  # requests. A call is joined by name and arguments: the record's name is
+  # `crewlet__<name>`. The session-title request is in neither, and is not
   # charged.
   requests:
     source: stdout
@@ -3271,8 +3181,6 @@ grok:
         call: {id: ["toolCallId"], name: ["rawInput", "tool_name"], args: ["rawInput", "tool_input"]}
       - match: [{path: ["type"], equals: "tool_call"}, {path: ["kind"], equals: "search_tool"}]
         call: {id: ["toolCallId"], name: ["toolName"], args: ["rawInput"]}
-      - match: [{path: ["type"], equals: "tool_call"}, {path: ["kind"], equals: "web_fetch"}]
-        call: {id: ["toolCallId"], name: ["toolName"], args: ["rawInput"]}
       - match: [{path: ["type"], equals: "tool_call"}, {path: ["kind"], equals: "web_search"}]
         call: {id: ["toolCallId"], name: ["toolName"], args: ["rawInput"]}
       - match: [{path: ["type"], equals: "tool_call_update"}, {path: ["status"], equals: "completed"}]
@@ -3280,64 +3188,45 @@ grok:
       - match: [{path: ["type"], equals: "tool_call_update"}, {path: ["status"], equals: "failed"}]
         closes: true
   # --max-turns, where an operator adds it: a `max_turns_reached` event, then
-  # exit 1 with "Error: max turns reached" on stderr (measured).
+  # exit 1 with "Error: max turns reached" on stderr (measured on 2.0.15).
   cap:
     exit_code: 1
     match: [{path: ["type"], equals: "max_turns_reached"}]
-  # A RUN THAT WOULD ASK IS CANCELLED WHOLE: 1.0.92 cannot ask for an approval
-  # headless, so it gives up the run — exit 0, an `end` of stopReason
-  # cancelled, and nothing of the answer — and says so on stderr. Every tool
-  # either kind of call is offered is allowed or refused by the flags above,
-  # so a run that asks is one those flags no longer cover: it is stopped at
-  # that line and fails, rather than passing off what it had written as an
-  # answer.
+  # A CALL THAT WOULD ASK IS NOT RUN: "permission required: <tool> was not run,
+  # as a headless run cannot ask for approval" on stderr (measured on 2.0.15).
+  # Every tool either route is offered is allowed or refused by the flags
+  # above, so a run that asks is one those flags no longer cover: it is
+  # stopped at that line and fails, rather than passing off what it had
+  # written as an answer.
   failure_markers: ["a headless run cannot ask for approval"]
+  # The login file 2.0.15's binary names; `grok login --device-auth` signs in
+  # through Cursor's site, and no account completed one here, so where it
+  # writes is unverified on 2.0.15 (docs/concepts/llm-backends.md).
   credential_paths: [".grok/auth.json"]
-  # What a call leaves in the seat's home, measured on 1.0.92: a session
-  # directory per working directory holding the conversation, the rendered
-  # system prompt and the prompt history, a session-search database, and a
-  # log that grows by about 30 KB a call.
+  # What a call leaves in the seat's home, measured on 2.0.15: agent-host/
+  # (the daemon's state, every session's store, transcripts, leases, logs),
+  # the runtime it unpacks (387 MB, unless GROK_AGENT_HOST_RUNTIME_DIR names
+  # one unpacked ahead), bundled/ skills (14 MB), sessions/ (a prompt history
+  # per directory), logs/, agent_id, managed_config.lock, the folders --trust
+  # records, and memtrace/, which a call that never reached its API wrote.
   #
-  # AND WHAT A CALL STARTS WITH FROM IT: nothing the profile does not write
-  # but the login. Each path below was planted in a seat's home and measured
-  # on 1.0.92, through the engine or run directly:
-  #
-  #   in the request     ~/.grok's AGENTS.md, Agents.md, AGENT.md, CLAUDE.md,
-  #                      Claude.md and CLAUDE.local.md (each its own
-  #                      <user_rule>), the *.md directly in rules/, skills/
-  #                      (nested too), commands/, agents/ (in spawn_subagent's
-  #                      list), workflows/*.rhai, bundled/skills/; ~/.agents'
-  #                      skills and commands, which no compat cell or switch
-  #                      stops; and ~/.claude's and ~/.cursor's, beside the
-  #                      cells above (~/.claude/agents and enabled plugins
-  #                      whatever the cells say).
-  #   run                every *.json in ~/.grok/hooks, and the hook files
-  #                      ~/.grok/hooks-paths names; and, as each call starts
-  #                      (a text call too), .bashrc and the first of
-  #                      .bash_profile, .bash_login and .profile, whose exports
-  #                      reach the processes the call starts. `[toolset.bash]
-  #                      login_shell_capture = false` in config.toml left both
-  #                      running, so they are pruned.
-  #   model settings     ~/.grok/models_cache.json and its lock: a home's
-  #                      first call writes it, and later calls take the
-  #                      model's temperature and output cap from it without
-  #                      refetching it while it is fresh. A copy Grok wrote
-  #                      records the base it fetched from, and a call naming
-  #                      another base, or none, follows its own; only a copy
-  #                      edited by hand sent a call's requests to the base it
-  #                      names, over GROK_XAI_API_BASE_URL.
-  #
-  # Each is pruned every generation, with any requirements.toml, so the
-  # generation's first call writes the cache afresh. What only a config.toml
-  # key the seed does not write turns on was not loaded or run: extra rule
-  # and skill directories, ~/.grok/plugins and plugin paths, subagent roles,
-  # the status line. Not read under this profile: ~/.grok/GROK.md, the memory
-  # directories (GROK_MEMORY=0), lsp.json, managed_config.toml and a .env.
-  # Opened with nothing of theirs in a request and nothing run: ~/.gitconfig
-  # and $XDG_CONFIG_HOME/git/config; ~/.grok/docs is rewritten every call.
+  # AND WHAT A CALL STARTS WITH FROM IT, the compatibility cells off: ~/.grok's
+  # AGENTS.md, rules and skills and ~/.agents' skills reached the request
+  # (measured on 2.0.15), and 1.0's other reads (instruction files, commands,
+  # agents, workflows, hooks, the shell profiles and the model cache) are
+  # pruned as they were, untested on 2.0.15. Each is pruned every generation,
+  # with any requirements.toml.
   volatile_paths:
+    - ".grok/agent-host"
+    - ".grok/runtime"
+    - ".grok/bundled"
+    - ".grok/memtrace"
     - ".grok/sessions"
     - ".grok/logs"
+    - ".grok/agent_id"
+    - ".grok/managed_config.lock"
+    - ".grok/trusted_folders.toml"
+    - ".grok/trusted_folders.toml.lock"
     - ".grok/AGENTS.md"
     - ".grok/Agents.md"
     - ".grok/AGENT.md"
@@ -3349,7 +3238,6 @@ grok:
     - ".grok/commands"
     - ".grok/agents"
     - ".grok/workflows"
-    - ".grok/bundled"
     - ".grok/hooks"
     - ".grok/hooks-paths"
     - ".grok/requirements.toml"
@@ -3367,44 +3255,38 @@ grok:
   # refresh token and expiry alone, never its issuer, client or mode. The
   # account it is: each entry's user_id, the entries keyed
   # `<issuer>::<client_id>` (so `*`: the key holds dots), and the subject of
-  # its token where that is a JWT (not measured). A refresh rewrote the
-  # entry's tokens and expiry and left its user_id (measured on 1.0.92
-  # against stubs answering the same subject), so a copy naming another user,
-  # or another entry, is no refresh.
+  # its token where that is a JWT. Measured on 1.0; 2.0.15 signs in through
+  # Cursor's site, and its file is unverified.
   refresh_keys:
     auth.json: ["*.key", "*.refresh_token", "*.expires_at"]
   identity_keys:
     auth.json: ["*.user_id", "*.key.@subject"]
-  # THE HARNESS'S OWN WORD: signed out, it says "set the XAI_API_KEY environment
-  # variable". GROK_API_KEY is the community npm build's variable and this
-  # is not that program.
+  # THE HARNESS'S OWN WORD: signed out, 2.0.15 says "set the XAI_API_KEY
+  # environment variable" (measured). GROK_API_KEY is the community npm build's
+  # variable and this is not that program.
   api_key_env: "XAI_API_KEY"
   # Where the key is sent, and the models list fetched from (measured on
-  # 1.0.92): a run uses its own entry's base over any cache.
+  # 2.0.15: each call asks the base's /v1/api-key first).
   identity_env: ["GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL"]
-  # The harness's own framing of what the API refused, measured on 1.0.92 with
-  # the API at a local stand-in: a 402 reads "API error (status 402 Payment
-  # Required): …", while a 429 is relayed as the service's own code and message
-  # after one retry, so the rest are its own sentences read from the 1.0.92
-  # binary ("Rate limited", "You hit your free usage limit.",
-  # "…out of credits or over your spending limit."). They are matched on
-  # stderr, in a run the harness reported failed, or where one OPENS a clean
-  # run's answer, never inside it (harnessprofile.MarkerScope).
+  # The harness's own framing of what the API refused, measured on 2.0.15
+  # with the API at a local stand-in: a 402 reads "Internal error: {"message":
+  # "API error (status 402 Payment Required): …", and a 429 is relayed as the
+  # service's own code and message, for a rate limit and for spent credits
+  # alike; the rest are its own sentences read from 2.0.15's binary ("Rate
+  # limited", "usage limit"). They are matched on stderr, in a run the harness
+  # reported failed, or where one OPENS a clean run's answer, never inside it
+  # (harnessprofile.MarkerScope).
   limit_markers:
     - sentinel: "status 402 Payment Required"
-    # A 429, as 1.0.92 relays it: the API's code first, then its words, for a
-    # rate limit and for spent credits alike (measured; grokevents.go).
     - sentinel: "Some resource has been exhausted"
     - sentinel: "Rate limited"
     - sentinel: "usage limit"
-    - sentinel: "spending limit"
-  # Measured on 1.0.92: signed out, a call exits 1 on "Not signed in. To
-  # authenticate without a browser, run: grok login --device-code"; a key the
-  # API refuses reads "Unauthorized (401) from <url>: …".
+  # Measured on 2.0.15: signed out, a call exits 1 on "Not signed in. To
+  # authenticate without a browser, run:\n  grok login --device-code"; a key
+  # the API refuses reads "Unauthorized (401) from <url>: …".
   auth_markers:
     - sentinel: "Not signed in"
     - sentinel: "Unauthorized (401)"
-
 muse-code:
   # A seat's executor (internal/sandbox/executor, muse.go), on 1.4.25: an older
   # release is refused, a newer one runs sessions of its own only.

@@ -19,8 +19,8 @@ import (
 // a sub-mux of its own, so a log that decided by the mount's pattern would
 // never see `PUT /config` or the Models page's removal. Through [api.New]:
 // each, sent against a revision or a tag that has moved, answers a request id and logs
-// exactly one line, naming the route the sub-mux served it on, and never the
-// path, which names the model. NOT PARALLEL: it installs this process's log
+// exactly one line carrying it, naming the route the sub-mux served it on, and
+// never the path, which names the model. NOT PARALLEL: it installs this process's log
 // sink for its duration, which only a case running alone may do.
 //
 // Mutation: decide by the mount's pattern again, and neither logs.
@@ -52,7 +52,8 @@ func TestAStaleCompanyWriteLogsOneLineThroughTheApp(t *testing.T) {
 				req.Header.Set("Content-Type", "application/yaml")
 			}
 			rec := httptest.NewRecorder()
-			fx.app.ServeHTTP(rec, req)
+			// AS EVERY LISTENER SERVES THE APP, whose one path binds the id.
+			httpjson.RequestIDs(fx.app).ServeHTTP(rec, req)
 			logged := out.String()[before:]
 			if rec.Code != tc.status {
 				t.Fatalf("%s %s against a moved revision = %d %s, want %d",

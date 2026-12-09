@@ -1,8 +1,7 @@
 # How a Crewlet release is built.
 #
-# A release is still one command — `git tag v1.2.0 && git push origin v1.2.0`
-# — but what a tag produces is now a set of binaries rather than a package on
-# an index. See RELEASING.md for the runbook.
+# A release is one command, `git tag v0.2.0 && git push origin v0.2.0`, and
+# release.yml does the rest. See RELEASING.md for the runbook.
 #
 # THE TAG IS THE VERSION. Nothing in the tree records it: the tag is stamped
 # into `internal/version.value` at link time, so there is no second place for
@@ -10,23 +9,15 @@
 # local `go build` — reports its module build info instead, so it names itself
 # honestly rather than claiming to be a release.
 #
-# Rehearse locally with `make snapshot`, which builds every target, and the
-# container image from them, without touching GitHub. Run it that way rather
-# than by hand: signing is NOT part of the publish phase `--snapshot` skips, so
-# the bare command mints a real Sigstore certificate over a throwaway build,
-# and the target passes the `--skip=sign` that stops it (RELEASING.md). That a
-# rehearsal exists at all is the whole point of keeping this declarative: the
-# PyPI pipeline it replaced could only rehearse by uploading to TestPyPI.
+# THE ONE BUILD. Every binary Crewlet publishes is built here: a tag's
+# archives (`goreleaser release`), and with `--snapshot` main's image and every
+# rehearsal (`goreleaser build --snapshot`, `make snapshot`). The image is
+# built from dist/ by the Dockerfile, so the image a tag publishes runs the
+# archives' binaries, not a second build of them (RELEASING.md).
 #
-# NO IMAGE IS BUILT HERE. dockers_v2 builds and pushes under the tags in one
-# step, so a tag would name its image before any scan could read it. Every
-# engine image, a release's included, is built by a workflow from the context
-# `make image-context` stages, which builds the binaries with this build's
-# settings (CGO_ENABLED=0, -trimpath, -s -w, the -X stamp, the notices, the
-# note helper); release.yml pushes a release's by digest, scans it, then signs
-# and tags it (RELEASING.md, "The image scan"), and holds its binaries to the
-# ones built here byte for byte. Change the build here and change it in the
-# Makefile.
+# A rehearsal passes `--skip=sign`: signing is not part of the publish phase
+# `--snapshot` skips, so without it a rehearsal mints a real Sigstore
+# certificate over a throwaway build.
 version: 2
 
 project_name: crewlet
@@ -110,14 +101,11 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
-      # `v` + .Version, which is the TAG ITSELF: goreleaser's .Version is the
-      # tag with its `v` stripped. So `crewlet version` from a release prints
-      # exactly what `go install …@v0.2.0` prints, the name the image is
-      # tagged with and the Go module version a deployment pins — one
-      # spelling of one version everywhere. Not `.Tag`: in snapshot mode that
-      # is the PREVIOUS tag, and a rehearsal would stamp an old release's
-      # name into a build that is not it.
-      - -X github.com/crewlet/crewlet/internal/version.value=v{{ .Version }}
+      # A release stamps its tag, `v` included: what `go install …@v0.2.0`
+      # prints, the image's tag and the module version a deployment pins. A
+      # snapshot stamps its own version (below), never .Tag, which there is
+      # the PREVIOUS release's.
+      - -X github.com/crewlet/crewlet/internal/version.value={{ if .IsSnapshot }}{{ .Version }}{{ else }}{{ .Tag }}{{ end }}
     # Pinned to the commit's own timestamp rather than the build's, for the
     # same reason as -trimpath: a rebuild of a tag must be verifiable
     # against the artifact that shipped.
@@ -172,6 +160,11 @@ archives:
       - src: build/notehelper/notehelper-linux-arm64
         strip_parent: true
 
+# A snapshot is main's image or a rehearsal of it: `main-` and twelve hex
+# digits of the commit, which no release version can be (internal/version).
+snapshot:
+  version_template: "main-{{ slice .FullCommit 0 12 }}"
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256
@@ -212,9 +205,13 @@ release:
   # subjects.
   prerelease: auto
 
+  # A DRAFT until release.yml's publish job has scanned, signed and tagged the
+  # image: nobody sees a release whose image never shipped.
+  draft: true
+
   # What to do when the Release ALREADY EXISTS, which here means exactly one
-  # thing: a re-run of a tag whose late steps failed (the image push, the
-  # signing) after the Release was created. `replace` makes that re-run
+  # thing: a re-run of a tag whose later jobs failed (the image's scan,
+  # signature or tag) after the draft was created. `replace` makes that re-run
   # idempotent — the body is regenerated from the same pull request list it
   # was built from the first time.
   #
@@ -228,22 +225,6 @@ release:
   # and prose that must survive belongs in release.header/footer, which are
   # regenerated too.
   mode: replace
-
-  # Prose the generated list cannot carry (RELEASING.md, "Release notes").
-  # A paragraph for one release is gated on its tag, so no later tag repeats
-  # it. Each paragraph stays on one line: GitHub keeps a body's line breaks.
-  # This renders only in the publish phase, after the image is signed and
-  # before any tag names it.
-  header: |-
-    {{- if eq .Tag "v1.0.0" -}}
-    **v1.0.0 is the first stable release of Crewlet.** From this release on, the version number is a promise about what an operator depends on: the configuration format and its schema, the `crewlet` CLI, the HTTP API, event types, and the data a release writes. Its Go packages are not covered: the engine is a program, not a library.
-
-    - A **patch** release fixes, and a **minor** release adds without breaking anything a release shipped.
-    - Only a new **major** release breaks something a release shipped, and its notes say what to change before you upgrade.
-    - Two consecutive releases run side by side in one fleet, and each upgrades in place to the next. v1.0.0 is the first release this covers; images of `main` are not releases and carry none of it.
-
-    Pin an exact release and upgrade one release at a time, as [Versions and Upgrades](https://docs.crewlet.com/engine/latest/guides/versions-and-upgrades/) shows.
-    {{ end -}}
 
 changelog:
   use: github-native

@@ -153,7 +153,10 @@ it.
 A feed whose consumer fails (a missed broker heartbeat, a slept host, a consumer
 the broker refuses) reopens its group on its own, waiting one second and
 doubling up to thirty between attempts, and is handed every unacknowledged
-record, so wakes are late, not lost. Each failure is a `changefeed_interrupted`
+record, so wakes are late, not lost. The broker's heartbeat to a feed's read
+comes every five seconds, so a consumer it stops serving without a word (its
+member restarted, or it was deleted while no read stood) is noticed within ten.
+Each failure is a `changefeed_interrupted`
 or `changefeed_open_failed` line, and the return a `changefeed_reopened` line
 carrying how long it was down. A feed with no consumer for longer than the
 one-minute stall grace raises [`feed_stopped`](../reference/alarms.md) on its

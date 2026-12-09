@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = archiveBytesVersion
+const RecordVersion = plainBytesVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -92,6 +92,18 @@ const summaryPlaceVersion = 12
 // stream past that read's deadline.
 const archiveBytesVersion = 13
 
+// plainBytesVersion stamps a capture that states the plaintext its archive
+// expands to ([Capture.PlainBytes]), which the apply keeps on the turn's row.
+// An older build retains it: applied without it, its row would weigh a launch
+// continuing the session at the plaintext bound rather than at its size.
+// Written only once every node applying the log reads it (internal/engine's
+// executorPlainRead, statelog.Readers), so a rolling upgrade defers no capture.
+const plainBytesVersion = 14
+
+// PlainCaptureVersion is what a capture stating its plaintext is stamped at,
+// exported for the gate that writes the field only once every reader reads it.
+const PlainCaptureVersion = plainBytesVersion
+
 // MediaCaptureVersion is what a capture naming media is stamped at: the
 // highest version of the fields every such capture carries ([mediaVersion],
 // [archiveBytesVersion]). Exported so a take keeps its media apart only once
@@ -141,6 +153,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "ending", "summary", "place"}},
 	{Name: "Capture.ArchiveBytes", Since: archiveBytesVersion, Op: string(OpCapture),
 		Path: []string{"mutation", "archive_bytes"}},
+	{Name: "Capture.PlainBytes", Since: plainBytesVersion, Op: string(OpCapture),
+		Path: []string{"mutation", "plain_bytes"}},
 }
 
 // VersionedFields is the table, for the conformance suite.

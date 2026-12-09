@@ -158,16 +158,16 @@ func notesBenchHarnesses() []notesBenchHarness {
 			}},
 		{name: GrokName, pastLast: true,
 			held: func(ctx context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
-				return notesBenchTokens(grokHeld(ctx, r, nil))
+				held, err := grokHeld(ctx, r, nil)
+				return notesBenchTokens(held, err)
 			},
-			before: `{"type":"user","content":[{"type":"text","text":` + benchStringOf(grokHookHeads[0]+
-				"## A note from ada\n\nUse main.\n\n"+claudeTakeToken(notesBenchTake)+grokReminderTail) +
-				`}],"synthetic_reason":"system_reminder"}`,
-			after: `{"type":"assistant","content":"ok","model_id":"m"}`,
+			before: `{"user":{"content":[{"text":{"text":"## A note from ada\n\nUse main."}}]},"hook":"PostToolUse",` +
+				`"take":"` + claudeTakeToken(notesBenchTake) + `"}`,
+			after: `{"assistant":{"content":[{"text":{"text":"ok"}}]}}`,
 			skipped: func(q string) string {
-				return `{"type":"tool_result","tool_call_id":"c1","content":"ok","pad":` + q + `}`
+				return `{"tool":{"toolCallId":"c1","content":[{"text":{"text":"ok"}}]},"pad":` + q + `}`
 			},
-			raw: func(q string) string { return `{"type":"tool_result","tool_call_id":"c1","content":` + q + `}` }},
+			raw: func(q string) string { return `{"tool":{"toolCallId":"c1","content":[{"text":{"text":` + q + `}}]}}` }},
 		{name: MuseName, pastLast: true,
 			held: func(ctx context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
 				return notesBenchTokens(museHeld(ctx, r, museHooksDigest,

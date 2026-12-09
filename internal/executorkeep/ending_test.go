@@ -134,12 +134,12 @@ func TestAnEndingsSpentSessionsAreBounded(t *testing.T) {
 // Mutation: word SpentWhy without its loss and a case goes red.
 func TestASpentSessionsWhySaysHowItWasSpent(t *testing.T) {
 	t.Parallel()
-	for _, loss := range []Loss{LossContextExhausted, LossRequestRefused} {
+	for _, loss := range []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefused} {
 		why := SpentWhy("s-1", "t-1", loss)
 		if !strings.Contains(why, "s-1") || !strings.Contains(why, "t-1") || !strings.Contains(why, loss.Words()) {
 			t.Errorf("SpentWhy(%s) = %q, want the session, the turn and %q", loss, why, loss.Words())
 		}
-		for _, other := range []Loss{LossContextExhausted, LossRequestRefused} {
+		for _, other := range []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefused} {
 			if other != loss && strings.Contains(why, other.Words()) {
 				t.Errorf("SpentWhy(%s) = %q, also saying %q", loss, why, other.Words())
 			}

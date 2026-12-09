@@ -139,7 +139,10 @@ type Deps struct {
 
 // Service is the upload and publish pipeline: one per node.
 type Service struct {
-	objects  *objstore.Store
+	objects *objstore.Store
+	// held is objects for the bytes a hold reserves, which the company's
+	// storage limit counts through the ledger and so never again at the put.
+	held     *objstore.Store
 	res      Reservations
 	writes   Writes
 	reads    Reads
@@ -188,6 +191,7 @@ func New(deps Deps) (*Service, error) {
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }
 	}
+	s.held = s.objects.Unlimited()
 	s.turns = newTurnGuard(s.now)
 	return s, nil
 }

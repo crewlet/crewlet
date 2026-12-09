@@ -179,6 +179,12 @@
   - `internal/sandbox.TestAReaderIsToldASessionThatRanOutIsNotContinued`
   - `internal/sandbox.TestATurnsEndNamesTheSessionsItSpentAndHow`
   - `internal/engine.TestATurnAfterASessionWasSpentStartsItsOwnSayingHow`
+  - `internal/sandbox.TestAJobWhoseHarnessRefusedItsResumeIsRecordedAndRetiresItsSession`
+  - `internal/sandbox.TestOnlyAFailedJobThatContinuedASessionHadItsResumeRefused`
+  - `internal/sandbox.TestTheLaunchAfterARefusedResumeStartsFreshSayingSo`
+  - `internal/sandbox/executor.TestAHermesResumeItsClientDroppedIsARefusedResume`
+  - `internal/engine.TestARunWhoseResumeItsHarnessRefusedIsRelaunchedFreshOnce`
+  - `internal/agent/runner.TestARoundWhoseResumeItsHarnessRefusedIsCarriedOnFresh`
   - `internal/executordomain.TestAnEndWhoseCaptureGoesWithItAbsorbsNothing`
   - `internal/executordomain.TestARetiredRowSaysHowItsSessionWasSpent`
   - `internal/executordomain.TestASeatsSearchFindsEverySessionHoldingEveryWord`
@@ -1055,6 +1061,20 @@
   - `internal/sandbox/executor.TestATakeCutsEachLargePayloadIntoAMemberOfItsOwn`
   - `internal/sandbox/executor.TestAValuePlantedBesideAPayloadIsStillTakenOut`
   - `internal/sandbox/executor.TestASessionSplicedFromItsMembersIsRestoredAsOne`
+  - `internal/sandbox/executor.TestAPayloadIsKeptFromTheShapeRulesWhole`
+  - `internal/sandbox/executor.TestAPayloadHoldingAValueIsKeptApartRedacted`
+  - `internal/sandbox/executor.TestAPayloadLikeRunIsKeptAndWhatFollowsItShaped`
+  - `internal/sandbox/executor.TestAKeyInTheRunNamesAValueAfterItsBreak`
+  - `internal/sandbox/executor.TestATokenAcrossTheBreakKeepsItsPrefixInTheRun`
+  - `internal/sandbox/executor.TestABreaksShapePassDropsNoMarkerAndWritesNoRunByteTwice`
+  - `internal/redact.TestAPieceStreamWritesWhatSecretsDoesAndNamesWhatEachPieceStandsFor`
+  - `internal/redact.TestAPlainStreamBuildsNothingAPieceStreamDoes`
+  - `internal/redact.TestABreaksPrimeHoldsEveryCredentialThatCrossesIt`
+  - `internal/redact.TestTheRulesBase64CanSpellAreKnown`
+  - `internal/redact.TestNoRuleMatchesWithinAMediaHeadsPart`
+  - `internal/sandbox/executor.TestOnlyWellFormedBase64IsAPayload`
+  - `internal/sandbox/executor.TestTheMediaBoundaryIsWhereTheDocsSay`
+  - `internal/sandbox/executor.TestEveryValueUnderACredentialsKeyIsItsMarker`
   - `internal/sandbox.TestAKeepCarriesMediaItsTurnHolds`
   - `internal/sandbox.TestAMissingMediaObjectRestoresNothing`
   - `internal/engine.TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt`
@@ -1086,8 +1106,10 @@
   - `internal/sandbox/executor.TestAPiPackWithNothingToTrimAtIsPackedWhole`
   - `internal/sandbox/executor.TestOnlyTheMeasuredPiReleaseIsTrimmed`
   - `internal/sandbox/executor.TestEveryPiPackTrimsAtTheTakesBounds`
-  - `internal/sandbox/executor.TestATrimmedGrokPackLeavesOutOnlyWhatNoResumeReads`
+  - `internal/sandbox/executor.TestTheGrokHelperCutsAStoreToWhatAResumeReads`
+  - `internal/sandbox/executor.TestATrimmedGrokPackCarriesTheCutStore`
   - `internal/sandbox/executor.TestAGrokPackBelowThePointsOrOnAnotherReleaseIsWhole`
+  - `internal/sandbox/executor.TestAGrokPackPastThePackedPointIsTrimmed`
   - `internal/sandbox/executor.TestEveryGrokPackTrimsAtTheTakesBounds`
   - `internal/sandbox/executor.TestATrimmedHermesDumpKeepsWhatItsResumeLoads`
   - `internal/sandbox/executor.TestAHermesTrimLeavesOutOnlyInactiveRowsBelowTheNewestSummary`
@@ -1163,6 +1185,7 @@
   - `internal/sandbox/executor.TestACutBackSpansFiles`
   - `internal/sandbox/executor.TestTheMediaKeptApartFitTheKeepsPace`
   - `internal/engine.TestATakeKeepsTheKeptBoundOnlyOnceEveryStampReaderSaysIt`
+  - `internal/sandbox/executor.TestWhereAPayloadLikeRunIsCutChangesNothing`
 - **Measured:** a harness's session of a day's work compresses to one or two mebibytes, and one that read a whole 20 MiB PDF, Claude Code's limit, to 40.1 MiB as kept; bounded here at 48 MiB of text and 94 MiB in all, so a session holding more than that is not kept (crewlet/crewlet#1626); at the reference company's 3 000 turns a day the log that names the sessions grows about 32 MB a day, about a kibibyte of it each turn's first read of its conversation (its `begin`), while the sessions themselves would be gigabytes; crewlet-operator's smallest data volumes leave 448 MiB (12Gi with the objects in S3, and 16Gi beside the nats bucket) above the other logs at their floors, and this log, scaled to its 64 MiB floor there, still fits both — the minimum classes do not move, but the least a fresh node boots in rises by 64 MiB of logs (12348030975 bytes of broker on nats, up 85.3 MiB with the bucket's quarter beside it, and 64 MiB on S3), which is what the operator's own floors follow. At that floor the log holds about two days at the reference company's rate, under the seven-day `min_age` a healthy trim keeps, so a company above about thirty seats on those volumes sets `stream.executor_log_max_bytes` or a larger volume, and `log_ceiling_short` says so; a continued session's first request: Claude Code 2.1.310 and 2.1.322 compact before it at 167,000 tokens under a 200,000-token window (a count of 165,922 sent whole, one of 167,834 compacted, the harness's own count of it replicated to the token on both), and a resume adds at most 2,597 bytes of records beside its brief and its turn's attachments at most 2,232; the count's rule matched the harness's recorded count to 73 tokens at 186 real compactions, each just before its boundary, and the bound read at or above that replica at 376,937 cut points of real sessions; the take's meter walks a 118 MiB thread in 1.61 to 1.75 s beside its scrub's 10.7 to 10.8 s, and the collection's read of a main thread at its 256 MiB bound of ordinary lines takes 1.96 to 2.00 s (`BenchmarkTheMeterAtItsBounds`, `BenchmarkTheMainThreadReadAtItsBound`, on two dedicated cores), within the 15 s wait at twice its figure; a continued Claude Code session hands its model what a reading of its kept archive counts on, as probe T measured 2.1.310 and 2.1.322 continue one: 14 continuations a release, 25 whole-line results after the last restart among them and 4 of those off the chain parallel calls leave, every one carried once with its call, and a result the harness wrote itself only for a call its file held none of; five continuations each carrying a seat server's call and its result whatever its server's state; a task notification carried verbatim; every path behind a flag Anthropic's servers set read in both releases' shipped code, not run; the chain a resume hands its model, its leaf and what it recovers off it read in both releases' shipped code, and the rule the reading builds on it reading every one of the 402 of the probes' 432 main sessions that hold a call (no reading for none) and leaving not whole three of the 80 subagent threads it reads there: P2(d)'s torn thread in its two copies, whose line 25 is no record, and its box's copy cut back whole, a record of its own on a branch its own load does not hand (the strict rule); and a reading holds what its readers read of a line, never the line: a whole PDF's Read, 55,924,056 bytes on one line, is read in 26 to 35 ms holding 146.5 to 151.5 KiB (`BenchmarkAReaderAtALineOfAnyLength`), 255 MiB of ordinary lines, the plaintext's bound, in 3.1 to 3.2 s, four prompts of about 64 MiB to it in 1.09 to 1.11 s, the slowest archive measured, a subagent's lines of blocks to the plaintext's and the lines' bounds (2^20 lines, past which a reading fails closed), in 21.4 to 22.6 s, inside the reading's 30 s wait, a thread at both bounds of the model of the resume in 2.3 to 2.5 s, holding 43 MiB, a reading's worst, and an ordinary session in 72 to 88 ms (`BenchmarkAReadingAtItsBounds`, on a dedicated two-core build slot); a seat's saves of its running sessions hold at most its session budget again in the object store while they wait for the collector; a Codex 0.171.0 rollout cut to its first line and everything from its newest `compacted` line (17 lines, 36,975 bytes of 514,791) resumed from a fresh `CODEX_HOME` with the same request as the whole one, 8 input items and 38,769 bytes each with the same instructions and tools, only the new message's minted id differing; a Hermes Agent 0.23.3 dump cut to all but its inactive messages below its newest compaction summary, each settled admission's stored result slimmed (125,568 bytes of 900,353), resumed in a fresh home with the same requests as the whole one, over 13 request pairs in three cases, one that compacted again included, only a UTC time Hermes writes into a file's name differing; a Claude Code transcript gzips 10.4 to one, past the 5.33 of the plaintext and archive bounds, so text meets the plaintext bound first
 - **Tag-status:** unreleased
 
@@ -1796,6 +1819,21 @@ continued where it is the head, and if it runs out it is retired in turn, so a
 conversation's run of failures is bounded by the sessions it holds. An end the log
 never hears of this from, its run's record gone before its end was recorded, costs
 one more failed launch, whose own end then retires it.
+
+**A resume its harness refuses is retired the same way.** Hermes Agent 0.23.3's
+client drops the gateway's resume answer past its 8 MiB frame, so a session grown
+past it fails every launch with no model request (measured: exit 1, no request).
+The fact is the runner's, read as its measured release says it, never a string
+match in shared code: `sandbox.Result.ResumeRefused`, which Hermes's decoder sets
+on its `DISCONNECTED` error before any request. The collection retires the session
+as `resume_refused`, and only where the run continued one (`Result.Continued`,
+since a harness that refused its resume may never dial the bridge whose token
+says so), and never on a run killed for memory or ended on request, which lost
+its harness to that: a fresh session has nothing to resume, so the conversation
+is not held. Its round is carried on once in a fresh session, off that same
+word (`RunEnding.ResumeRefused`), by the relaunch a refused request takes, under
+the same one-relaunch guard (`sandbox.FollowUpSessionRefused`), told in its own
+words what happened.
 
 ## Amendment: a job its turn's cap stopped is ended before its session is taken
 
@@ -6663,7 +6701,7 @@ what the scrub reads less a mebibyte for the tar's own bytes (`trimPlainPoint`),
 and the archive after, against what a take keeps (`trimPackedPoint`). Past
 either it keeps what its harness's resume loads: everything from the record's
 newest compaction on and, before it, what that release reads there, or, for
-Grok Build, every file but those no resume reads, cut from the pack's copy and
+Grok Build, its store's blobs but those no resume reads, cut from the pack's copy and
 never the live session, so it is safe beside a working harness. A session with
 nothing to cut is packed whole, and one still past the bound once trimmed is
 refused as before.
@@ -6710,12 +6748,11 @@ run began after where that is older, since a reading of the run's calls
 cuts nothing, and one that began its session is cut at the keep point, since
 that reading counts no call before the newest compaction (measured: either cut
 sent the request the whole did, byte for byte).
-Grok Build 1.0.92 rewrites its record at each compaction itself, so its pack
-cuts no line: it leaves out each session's `compaction_requests/` and
-`compaction_checkpoints/`, which neither a resume nor a later compaction reads,
-and keeps `updates.jsonl`, which both read, and the segments the summary points
-the model at (measured: every request of the next three launches the same, byte
-for byte).
+Grok Build 2.0.15 keeps every root its store wrote, and each root's turns name
+the messages before its compactions; its pack keeps the blobs the newest root
+reaches but the messages its conversation no longer lists, which a resume never
+sends (measured: every request of a resume, a compaction and a turn that
+compacted on its own the same, byte for byte but for minted ids).
 Pi 1.6.0 keeps its header, everything from its newest compaction's first kept
 entry on and, before it, its model, thinking level and system-message lines and
 a router model's state, each re-linked onto the one kept before it: its resume
@@ -6888,3 +6925,117 @@ life, its takeover's and a standby's wait and window are each at or within the
 version-1 reader's (a standby waits for the stood-by capture at that
 capture's own bound), a turn's end there holding a standby exactly its window
 (`sandbox.TestAGatedTakeStaysWithinEveryFigureAVersionOneReaderHoldsItTo`).
+
+## Amendment: a payload is classed as it came, and kept from the shape rules
+
+The media amendment found a payload after the scrub, so "a secret inside one
+leaves it inline and redacted". A shape rule reads a token's form, and encoded
+bytes spell some by chance: a Google refresh token's `1//0` and sixty more in
+a standard 13 MiB payload about one time in eight, an `sk-` and twenty in every
+base64url one, whose greedy rule then took the payload's rest
+(`redact.TestTheRulesBase64CanSpellAreKnown` names every rule base64 can
+spell). The marker took out no secret: it broke the image or the document a
+resumed session sends, and made the payload text.
+
+**Classed as it came.** A string's class is decided on its text before any
+redaction (`executor.mediaRun`) and its bytes measured as kept
+(`executor.payloadSpan`). A value the engine put in the box is still taken out
+inside a payload, which stays one, its member holding the marker. No other
+node classes a payload again: the class travels as the body's members and the
+capture's media list, which a restore splices back as they stand, so no peer
+reads anything new and no stamp or record version moves.
+
+**Kept from the shape rules, never from the values.** A payload's text gets
+the by-value pass and no shape rule (`executor.payloadScrub`); `redact.Secrets`
+and `redact.Stream` are unchanged. A string that breaks from its run after its
+first mebibyte keeps that run as the by-value pass wrote it, and what follows
+the break is shaped ("a payload-like run is kept from the shape rules",
+below). A text under a mebibyte is held until it is decided, never written
+unshaped.
+
+**Only well-formed base64, and what that leaves.** A payload's run is one
+alphabet, standard or base64url, `=` only as one or two pad bytes at its end;
+so no keyed rule's `KEY=value` stands inside one, and a data URI's head is
+`data:<type>/<subtype>;base64,`, each name at most 19 RFC 6838 bytes, shorter
+than any shape rule those bytes spell. Content-shape rules do not apply inside
+a session's media payload; configured secrets are still removed there, and the
+keyed and credential rules still apply, every value under a credential's key
+being its marker at any depth. The residual: a token pasted literally inside a
+payload, or inside a payload-like leading run of a string, written in that
+run's own alphabet, is not caught. In a standard
+run that is an AWS access key id's form and an alphanumeric Google refresh
+token's; in a base64url run, also the `sk-`, GitHub, GitLab, Slack, Google
+client secret and DigitalOcean forms
+(`executor.TestTheMediaBoundaryIsWhereTheDocsSay`).
+
+## Amendment: a payload-like run is kept from the shape rules
+
+A string whose run reaches a mebibyte of well-formed base64 and then breaks,
+at a byte outside the run's alphabet or ending short of whole base64, is no
+payload: it stays inline, and the take's class is as before. Its run was
+written as the by-value pass decided it, unshaped, while it read as one. The
+first build read the string's shape pass beside it and, where that pass had
+changed the run, read the whole session again with every payload shaped. That
+re-read cost a first reading again: 313.1 s on the bench against 150.2 s, past
+D928's 183 s figure, for one such string at the plaintext bound.
+
+**The run is kept, what follows is shaped.** No reading is repeated. The run, 1
+MiB or more, stays as written, kept from the content-shape rules whatever
+follows it, as a payload's text is; configured values are still taken out
+there, and keyed and credential rules still apply. From the break, the by-value
+pass writes into a fresh shape pass (`executor.payloadBreak`) that first reads
+the run's last `redact.MaxReach` + `redact.MaxCredentialBytes`, 80 KiB
+(`executor.payloadPrimeBytes`). Of what that pass writes, nothing that stands
+for the run is written again, and everything from the break on is. A marker for
+a match that begins in the run and crosses the break is written where the break
+is. So what follows the break is redacted as `redact.Secrets` redacts the whole
+text: a key in the run names a value after the break, and `<run>/password=v`
+loses its value after the `=`, which a pad reads, so the run breaks at the
+value's first byte. A token straddling the break keeps its part in the run, and
+is redacted from the break on: its marker follows the run. The prime is every
+rule's reach back from where it decides, plus the longest stretch of a real
+credential that a run can hold before a break crosses it. The bounded rules
+give their longest match. A keyed rule's in-run part is its key and the `=`,
+since any other separator breaks the run first. The unbounded token shapes are
+each cited: 8 KiB for a bearer token in an HTTP header, and Google's documented
+2,048-byte access tokens and 512-byte refresh tokens. An OpenSSH certificate's
+size is derived from its format, not a documented limit: 6,453 bytes at
+OpenSSH's largest RSA key with ssh-keygen's default extensions, so the 12 KiB
+cited holds 2,763 bytes of key id and principals beside it.
+`redact.MaxCredentialBytes`, 16 KiB, is past every one, and the test fails on a
+rule or a citation past it
+(`redact.TestABreaksPrimeHoldsEveryCredentialThatCrossesIt`). A match whose
+head lies further back than the prime, longer than any real credential, is read
+from the break as though the text began there, so its tail may be kept.
+
+**Only redact says where a piece of its output stands.** The break's pass
+must tell, of its output, what stands for the primed run. Its output alone
+cannot say. A chance match inside the run, or a token across the break,
+changes lengths there. Comparing the output with the run, or reading its
+markers back, drops marked bytes or writes run bytes twice. So `redact` gains
+`NewPieceStream`, a Stream whose writer is handed each piece with the stretch
+of the text as written it stands for: written bytes copied as they stand, or a
+marker and all it replaced.
+
+- Its stages are a plain stream's. Each stage it writes through keeps where
+  its input stands in the text as written, as the claims stages always have.
+  The keys' stage hands each block's marker as an edit, and one end
+  (`redact.pieceMap`) turns those into pieces. That end is the one place the
+  offsets are read, and `executor.payloadBreak.WritePiece` is the one place
+  they are mapped.
+- What the stages decide is a plain stream's, so the pieces, put together, are
+  `redact.Secrets` of the text
+  (`redact.TestAPieceStreamWritesWhatSecretsDoesAndNamesWhatEachPieceStandsFor`).
+- A plain stream and Secrets build none of this and run the code they ran
+  before (`redact.TestAPlainStreamBuildsNothingAPieceStreamDoes`). A piece
+  stream holds no head redacted whole, since Secrets says nothing of where its
+  markers stand.
+
+The break's output is the run's redaction from where the run ends in it, and
+it drops no marker and writes no run byte twice
+(`executor.TestABreaksShapePassDropsNoMarkerAndWritesNoRunByteTwice`). Its
+cost is one shape pass over what follows the break, and no reading again: a
+string of `pwd=x ` to the plaintext bound followed by such a string scrubs in
+143.3 s, against 143.5 s without it, on four cores of the build machine, under
+D928's 183 s.
+

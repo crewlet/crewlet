@@ -354,18 +354,38 @@ func serviceInstruments() []Instrument {
 				"`no_spool_room`, `store_refused`, `log_refused`, " +
 				"`capture_late`, `release_floor`, `box_refused`, " +
 				"`restore_failed`, `box_lost`, and the deliberate " +
-				"`context_exhausted`, `request_refused`, `harness_changed`, " +
-				"`budget_floor`, `entry_changed`), `instead` (`fresh`, a session of its " +
+				"`context_exhausted`, `request_refused`, `resume_refused`, " +
+				"`harness_changed`, `budget_floor`, `entry_changed`), `instead` " +
+				"(`fresh`, a session of its " +
 				"own; `older`, an older one) and `summary`, what the brief the run read " +
 				"handed of the lost session's newest compaction summary (`handed`; " +
 				"`none`, none kept, or none newer than the older session it continues; " +
 				"`unread`, kept and not read, which the launch's " +
 				"`executor_session_summary_unhanded` line says why of). Every launch that had a session " +
 				"to continue is also an event of the `session_carry` " +
-				"objective, bad for every reason but the deliberate five. A " +
+				"objective, bad for every reason but the deliberate six. A " +
 				"rising fault is read beside the launch's " +
 				"`executor_session_not_continued` and the capture's " +
 				"`executor_session_not_kept` lines, which name it.",
+		},
+		{
+			Name: ExecutorCollectWithheld, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"piece", "reason"},
+			Shows: "Pieces of a run's box this node's reads of it refused or did not " +
+				"show, by `piece` (`error_stream`, the end a failure and a transcript " +
+				"show; `event_stream`; `whole_piece`, the result, report, session " +
+				"record or another file read whole; `session_record`, a harness's " +
+				"record walked for its notes and newest summary) and `reason` " +
+				"(`bound`, the error stream's read ran out of time first; `refused`, the redaction " +
+				"stream refused the text; `changed`, the file was cut or written over " +
+				"while it was read, or read short; `grown`, a file read whole grew " +
+				"meanwhile; `too_large`, past the whole-read cap; `not_regular`; " +
+				"`unsettled`, a stream still being written whose redaction had settled " +
+				"too little to show its end). The " +
+				"failure or transcript says each, never quoting the piece. `bound` " +
+				"rising is boxes or redaction slower than a collection's room; " +
+				"`changed` or `grown` above zero is something in a box still writing " +
+				"after its job ended.",
 		},
 		{
 			Name: ExecutorSessionTrimmed, Kind: KindCounter, Unit: UnitCount,

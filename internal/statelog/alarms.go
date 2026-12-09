@@ -1843,10 +1843,13 @@ var table = []rule{
 			"its new limit within ten seconds, without a restart. Or, where " +
 			"gitlet.max_transfers is set, give it fewer transfers. What the node " +
 			"keeps is fixed when it boots: first the Go runtime's share for the " +
-			"executor's pools it runs (107 MiB of transcript reads, 1 889 MiB on " +
+			"executor's pools it runs (107 MiB of transcript reads, 1 891 MiB on " +
 			"a node running seats) and the answers in flight (284 MiB), the " +
 			"store's page cache (a sixteenth of its " +
-			"memory) and its read lane (128 MiB a core), then of " +
+			"memory) and its read lane (128 MiB a core), and on a node whose boxes " +
+			"run harnesses on its host the line it keeps for them, at least one " +
+			"run, which takes what Gitlet's cores leave (docs/guides/deployment.md, " +
+			"The boxes' line), then of " +
 			"the memory they leave 224 MiB for every transfer its git " +
 			"lane admits, whatever it serves, and 896 MiB for each core its " +
 			"memory backs at 2 GiB a core. An unset gitlet.max_transfers is sized " +

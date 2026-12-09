@@ -81,8 +81,8 @@ func summaryHeldBoxes() []summaryHeldBox {
 				}
 			})
 		}},
-		{"grok build", false, lines(grokSummaryBox, in("This session is being continued", func(m map[string]any, text string) {
-			m["content"].([]any)[0].(map[string]any)["text"] = text
+		{"grok build", false, lines(grokSummaryBox, in(grokSummaryOpen, func(m map[string]any, text string) {
+			valueAt(m, "user", "content", 0, "text").(map[string]any)["text"] = grokSummaryOpen + text
 		}))},
 		{"muse code", false, lines(museSummaryBox, in("context_compaction_installed",
 			under("payload", "event", "replacement", "text")))},

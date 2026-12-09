@@ -47,6 +47,10 @@ const (
 	purposeInvite flightPurpose = "invite"
 	// purposeLink links the subject to the signed-in person who asked.
 	purposeLink flightPurpose = "link"
+	// purposeFactor is an issuer's sign-in the company's policy asks the
+	// engine's own second factor of: the person it proved and the issuer's
+	// session, held until the code ([Service.IssuerFactor]).
+	purposeFactor flightPurpose = "factor"
 )
 
 // flight is what the cookie seals.
@@ -68,6 +72,10 @@ type flight struct {
 	// which the return finds the browser still holding.
 	Person  string `json:"person,omitempty"`
 	Lineage string `json:"lineage,omitempty"`
+
+	// Under is a factor's: the blind of the issuer's session the sign-in
+	// opens under ([iamdomain.Session.IssuerSession]).
+	Under string `json:"under,omitempty"`
 }
 
 // protocol is the flight as internal/oidc reads it.

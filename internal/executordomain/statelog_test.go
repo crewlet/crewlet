@@ -228,6 +228,12 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		c := captureOf(id, 1)
 		c.Media, c.ArchiveBytes = suiteMedia(id), 9<<20
 		op, scope, payload = executordomain.OpCapture, seatScope(id), c
+	case "Capture.PlainBytes":
+		// A SESSION SAYING THE PLAINTEXT ITS ARCHIVE EXPANDS TO: an older build
+		// retains the capture rather than weigh its launch at the bound.
+		c := captureOf(id, 1)
+		c.PlainBytes = 9 << 20
+		op, scope, payload = executordomain.OpCapture, seatScope(id), c
 	case "End.Ending.SpentSessions":
 		// A TURN WHOSE LAUNCH SPENT ITS SESSION, naming how: an older build
 		// retains the end rather than leave the session on its rows alone.

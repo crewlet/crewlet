@@ -150,8 +150,19 @@ func TestAFeedWhoseConsumerTheBrokerTookAwayGoesOnWaking(t *testing.T) {
 	if err := q.JetStream().DeleteConsumer(t.Context(), stream, lost); err != nil {
 		t.Fatalf("delete the feed's consumer: %v", err)
 	}
-	settle(t, func() bool { _, opened := opener.consumer(); return opened >= 2 },
-		"the feed never opened its group again after the broker took its consumer")
+	// HEARD AT ONCE where the broker answers the standing pull that it deleted
+	// the consumer, and within two of the group's heartbeats, ten seconds,
+	// where nothing answers it (jetstream's pullHeartbeat): the bound is
+	// liveness, past both.
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		if _, opened := opener.consumer(); opened >= 2 {
+			break
+		}
+		if time.Until(deadline) <= 0 { //fixedwait:measure a poll's own deadline
+			t.Fatal("the feed never opened its group again after the broker took its consumer")
+		}
+		time.Sleep(2 * time.Millisecond) //fixedwait:liveness
+	}
 
 	commit("two")
 	deadline := time.Now().Add(15 * time.Second)

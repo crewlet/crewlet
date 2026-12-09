@@ -867,23 +867,26 @@ func (s *stateLog) verifierFor(domain statelog.Domain) (*recordseal.Verifier, er
 // answers) derives its keys from it, each in its own key domain. The same
 // material as the per-run tokens, deliberately: one keyring is one thing to
 // rotate, and each derivation binds its own label, so a record MAC and a
-// token MAC never match. The material is already resolved, as
-// [config.Secrets.TokenMaterial]'s is: Tier A expands its document from the
-// environment (never the secret store, whose key this is) before decoding, so
-// nodes spelling one key as `${K}` and as the literal derive the same record
-// key. The embedded broker's credentials derive the same way (ADR-0094).
-func recordKeyring(boot *config.Bootstrap) recordseal.Keyring {
+// token MAC never match. It is read through [config.Secrets.TokenMaterial]:
+// resolved from the environment before decoding, so `${K}` and the literal
+// derive one record key, and refused while still wrapped in Vault. The
+// embedded broker's credentials derive the same way (ADR-0094).
+func recordKeyring(boot *config.Bootstrap) (recordseal.Keyring, error) {
 	if boot == nil {
-		return recordseal.Keyring{}
+		return recordseal.Keyring{}, nil
+	}
+	material, err := boot.Secrets.TokenMaterial()
+	if err != nil {
+		return recordseal.Keyring{}, err
 	}
 	ring := recordseal.Keyring{
-		ActiveID: boot.Secrets.ActiveKeyID,
-		Keys:     make([]recordseal.Key, 0, len(boot.Secrets.Keys)),
+		ActiveID: material.ActiveID,
+		Keys:     make([]recordseal.Key, 0, len(material.Keys)),
 	}
-	for _, key := range boot.Secrets.Keys {
+	for _, key := range material.Keys {
 		ring.Keys = append(ring.Keys, recordseal.Key{ID: key.ID, Material: key.Material})
 	}
-	return ring
+	return ring, nil
 }
 
 // RecordKeyring is the keyring this node's state-log records are signed and
@@ -891,4 +894,4 @@ func recordKeyring(boot *config.Bootstrap) recordseal.Keyring {
 // reader outside the engine that opens a log's frames: it reads the records a
 // restore replays for the files they name (internal/backup, ADR-0082). Handed
 // over rather than re-read, so the backup and the appliers share one keyring.
-func (e *Engine) RecordKeyring() recordseal.Keyring { return recordKeyring(e.boot) }
+func (e *Engine) RecordKeyring() (recordseal.Keyring, error) { return recordKeyring(e.boot) }
