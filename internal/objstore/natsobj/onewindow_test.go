@@ -28,18 +28,13 @@ import (
 
 // A REQUEST BEHIND AN UPLOAD AND A DOWNLOAD IS ANSWERED INSIDE ITS TERM.
 //
-// An upload, a download and a memory replay's pulls (as memsync pulls, a
-// window a pull) run across a leaf link at the floor each way, inside the
-// link's ONE window, and a request is sent to the member as each of three
-// upload pieces leaves the leaf. DECIDED BY ORDER: each side sees, in the
-// order the link delivered them, what arrived after a marker it published to
-// itself as the request was sent and before the request or its answer; that
-// must cross the floor within what the term leaves after its round trip.
-//
-// THE BROKER ANSWERS IT, as every request the term bounds ([jsapi.RequestTerm]):
-// a stream's info, asked of the member's JetStream. An answer a client of the
-// case's made later than the link's turnaround met the next holder's piece on
-// its way back, a piece each way (#2422).
+// An upload, a download and memsync's replay pulls cross a leaf link at the
+// floor each way in its ONE window, and a request goes to the member as each of
+// three upload pieces leaves. DECIDED BY ORDER: what each side saw arrive after
+// its own marker and before the request or its answer must cross the floor
+// within what the term leaves. The broker answers it (a stream's info), as it
+// does every request the term bounds; a later answer may meet a piece each
+// way (ADR-0161, #2422).
 //
 // Mutation: let a get, a put or a replay pull out without taking the window,
 // or give each direction a window of its own, and this goes red.
