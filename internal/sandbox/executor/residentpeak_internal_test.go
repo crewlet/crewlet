@@ -177,3 +177,39 @@ func TestACountedSessionIsWeighedAtItsSizeHeldToWhatItsHarnessResumes(t *testing
 		}
 	}
 }
+
+// THE LARGEST SESSION A BUDGET HOLDS IS THE CURVE SOLVED FOR IT: the largest
+// session whose run [ResidentPeak.At] weighs within the budget, and none larger,
+// held to what the harness resumes. `box_line_short` names it as the largest
+// session a node resumes.
+//
+// Mutations, each red: round down past what At keeps within, read the points
+// rather than their envelope, or answer past what the harness resumes.
+func TestTheLargestSessionWithinABudgetIsTheCurveSolvedForIt(t *testing.T) {
+	t.Parallel()
+	p := ResidentPeak{Points: []PeakPoint{{0, 100}, {10, 300}, {20, 200}, {40, 500}}, ResumesUpTo: 35}
+	for _, c := range []struct{ budget, want int64 }{
+		{99, 0}, {100, 0}, {200, 5}, {299, 9}, {300, 20}, {400, 30}, {500, 35}, {900, 35},
+	} {
+		if got := p.LargestWithin(c.budget); got != c.want {
+			t.Errorf("LargestWithin(%d) = %d, want %d", c.budget, got, c.want)
+		}
+	}
+	if got := (ResidentPeak{Points: []PeakPoint{{0, 100}, {100, 110}}}).LargestWithin(105); got != 59 {
+		t.Errorf("on a segment rising a byte every ten, LargestWithin(105) = %d, want 59", got)
+	}
+	for _, h := range Registered() {
+		r := New(h).ResidentPeak()
+		for _, budget := range []int64{r.Base(), 512 << 20, 1 << 30, 2 << 30, 4 << 30} {
+			s := r.LargestWithin(budget)
+			if r.At(s) > budget {
+				t.Errorf("%s: within %d bytes it names a session of %d, which it weighs at %d", h.Name(),
+					budget, s, r.At(s))
+			}
+			if s < r.ResumeBound() && r.At(s+1) <= budget {
+				t.Errorf("%s: within %d bytes it names a session of %d, yet one a byte larger fits", h.Name(),
+					budget, s)
+			}
+		}
+	}
+}
