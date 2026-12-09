@@ -25,19 +25,40 @@ func inlineData(mime string, n int, first bool) string {
 // count read alike: a person's part and a reply's, of an image and of another
 // medium, either member first; a call's result whose answer carries it, and
 // one beside it.
-func geminiMediaLines(n int) []string {
+func geminiMediaLines(n int) []string { return made(geminiMediaLineMakers(n)) }
+
+// geminiMediaLineMakers builds each of [geminiMediaLines] alone, so a case
+// holds only its own.
+func geminiMediaLineMakers(n int) []func() string {
 	answer := func(parts string) string {
 		return `{"functionResponse":{"id":"c1","name":"read_file","response":{"output":"Binary content provided ` +
 			`(1 item(s))."}` + parts + `}}`
 	}
-	return []string{
-		geminiSessionLine("user", "u5", `[{"text":"look"},`+inlineData("image/png", n, false)+`]`, ""),
-		geminiSessionLine("gemini", "m5", `[`+inlineData("application/pdf", n, true)+`,{"text":"read"}]`, ""),
-		geminiSessionLine("gemini", "m6", `"reading"`, `,"toolCalls":[{"id":"c1","name":"read_file","args":{},`+
-			`"result":[`+answer(`,"parts":[`+inlineData("image/png", n, true)+`]`)+`]}]`),
-		geminiSessionLine("gemini", "m7", `"reading"`, `,"toolCalls":[{"id":"c1","name":"read_file","args":{},`+
-			`"result":[`+answer("")+`,`+inlineData("video/mp4", n, false)+`]}]`),
+	return []func() string{
+		func() string {
+			return geminiSessionLine("user", "u5", `[{"text":"look"},`+inlineData("image/png", n, false)+`]`, "")
+		},
+		func() string {
+			return geminiSessionLine("gemini", "m5", `[`+inlineData("application/pdf", n, true)+`,{"text":"read"}]`, "")
+		},
+		func() string {
+			return geminiSessionLine("gemini", "m6", `"reading"`, `,"toolCalls":[{"id":"c1","name":"read_file","args":{},`+
+				`"result":[`+answer(`,"parts":[`+inlineData("image/png", n, true)+`]`)+`]}]`)
+		},
+		func() string {
+			return geminiSessionLine("gemini", "m7", `"reading"`, `,"toolCalls":[{"id":"c1","name":"read_file","args":{},`+
+				`"result":[`+answer("")+`,`+inlineData("video/mp4", n, false)+`]}]`)
+		},
 	}
+}
+
+// made is what each of makers builds, in order.
+func made(makers []func() string) []string {
+	out := make([]string, len(makers))
+	for i, m := range makers {
+		out[i] = m()
+	}
+	return out
 }
 
 // geminiCountMediaLines are the lines the count reads alike, and a person's
@@ -57,26 +78,40 @@ func geminiCountMediaLines(n int) []string {
 // every place 0.28.4 writes it that a person's read, a collection's and the
 // count read alike: a person's part and a reply's, either member first; a
 // tool's answer carrying it; and a compression's kept history holding it.
-func qwenMediaLines(n int) []string {
-	return []string{
-		qwenRecord("user", `{"text":"look"}`, inlineData("image/png", n, false)),
-		qwenRecord("assistant", inlineData("application/pdf", n, true), `{"text":"read"}`),
-		qwenRecord("tool_result", `{"functionResponse":{"id":"c1","name":"read_file","response":{"output":"o"},`+
-			`"parts":[`+inlineData("image/jpeg", n, true)+`]}}`),
-		qwenCompression(`{"info":{"newTokenCount":500},"compressedHistory":[{"role":"user","parts":[{"text":` +
-			`"<state_snapshot>s</state_snapshot>"}]},{"role":"model","parts":[{"text":"Got it."}]},{"role":"user",` +
-			`"parts":[` + inlineData("image/png", n, false) + `]}],"summaryPrefixLength":2}`),
+func qwenMediaLines(n int) []string { return made(qwenMediaLineMakers(n)) }
+
+// qwenMediaLineMakers builds each of [qwenMediaLines] alone.
+func qwenMediaLineMakers(n int) []func() string {
+	return []func() string{
+		func() string { return qwenRecord("user", `{"text":"look"}`, inlineData("image/png", n, false)) },
+		func() string {
+			return qwenRecord("assistant", inlineData("application/pdf", n, true), `{"text":"read"}`)
+		},
+		func() string {
+			return qwenRecord("tool_result", `{"functionResponse":{"id":"c1","name":"read_file","response":{"output":"o"},`+
+				`"parts":[`+inlineData("image/jpeg", n, true)+`]}}`)
+		},
+		func() string {
+			return qwenCompression(`{"info":{"newTokenCount":500},"compressedHistory":[{"role":"user","parts":[{"text":` +
+				`"<state_snapshot>s</state_snapshot>"}]},{"role":"model","parts":[{"text":"Got it."}]},{"role":"user",` +
+				`"parts":[` + inlineData("image/png", n, false) + `]}],"summaryPrefixLength":2}`)
+		},
 	}
 }
 
 // qwenCountMediaLines are the lines the count reads alike, and a person's read
 // shows otherwise: an answer whose response carries media, and a text that is
 // a data URL.
-func qwenCountMediaLines(n int) []string {
-	return []string{
-		qwenRecord("tool_result", `{"functionResponse":{"id":"c1","response":{"media":`+
-			inlineData("image/png", n, true)+`}}}`),
-		qwenRecord("user", `{"text":"`+imageURL(n)+`"}`),
+func qwenCountMediaLines(n int) []string { return made(qwenCountMediaLineMakers(n)) }
+
+// qwenCountMediaLineMakers builds each of [qwenCountMediaLines] alone.
+func qwenCountMediaLineMakers(n int) []func() string {
+	return []func() string{
+		func() string {
+			return qwenRecord("tool_result", `{"functionResponse":{"id":"c1","response":{"media":`+
+				inlineData("image/png", n, true)+`}}}`)
+		},
+		func() string { return qwenRecord("user", `{"text":"`+imageURL(n)+`"}`) },
 	}
 }
 
@@ -94,6 +129,14 @@ const chatMediaKB = 3 << 10
 // Mutation: count media against the bound, or drop the pass: a case fails.
 func TestAChatLinePastTheBoundOnItsMediaIsReadItPassed(t *testing.T) {
 	t.Parallel()
+	// ONE READ OF [atBound] FOR THE WHOLE: its stages hold four lines of 40
+	// MiB at once, and a 100 MiB medium with its copies (#2474).
+	atBound.read(t, func() { chatLinePastTheBoundOnItsMedia(t) })
+}
+
+// chatLinePastTheBoundOnItsMedia is the body of
+// [TestAChatLinePastTheBoundOnItsMediaIsReadItPassed].
+func chatLinePastTheBoundOnItsMedia(t *testing.T) {
 	for _, h := range chatCountHarnesses(t) {
 		lines, sized := qwenMediaLines, qwenCountMediaLines
 		if h.name == "gemini" {
@@ -165,32 +208,39 @@ func TestAPersonsReadOfAChatLinePastTheBoundOnItsMediaIsRead(t *testing.T) {
 	type read struct {
 		name    string
 		carrier carrier
-		members []boundedMember
+		// members builds the read's members inside [atBound], so a waiting
+		// read holds none of its 40 MiB (#2474).
+		members func() []boundedMember
 		want    string
 	}
 	var reads []read
-	gemini, qwen := geminiMediaLines(n), qwenMediaLines(n)
+	gemini, qwen := geminiMediaLineMakers(n), qwenMediaLineMakers(n)
 	for i, line := range gemini {
-		reads = append(reads, read{fmt.Sprintf("gemini line %d", i), GeminiCLI{}, geminiMembers([]string{line}), ""})
+		reads = append(reads, read{fmt.Sprintf("gemini line %d", i), GeminiCLI{},
+			func() []boundedMember { return geminiMembers([]string{line()}) }, ""})
 	}
 	for i, line := range qwen {
-		reads = append(reads, read{fmt.Sprintf("qwen line %d", i), QwenCode{}, qwenMembers([]string{line}), ""})
+		reads = append(reads, read{fmt.Sprintf("qwen line %d", i), QwenCode{},
+			func() []boundedMember { return qwenMembers([]string{line()}) }, ""})
 	}
 	// Each read is its own subtest, run beside the others.
 	for _, c := range append(reads, []read{
-		{"gemini", GeminiCLI{}, geminiMembers([]string{gemini[0]}), "brief: look"},
-		{"qwen", QwenCode{}, qwenMembers([]string{qwen[0]}), "brief: look"},
-		{"qwen answer", QwenCode{}, qwenMembers([]string{qwenRecord("assistant",
-			`{"functionCall":{"id":"c1","name":"read_file","args":{}}}`), qwenCountMediaLines(n)[0]}),
-			`tool_result: {"media":{"inlineData":{"data":"[inline data of 40.0 MiB]","mimeType":"image/png"}}}`},
+		{"gemini", GeminiCLI{}, func() []boundedMember { return geminiMembers([]string{gemini[0]()}) }, "brief: look"},
+		{"qwen", QwenCode{}, func() []boundedMember { return qwenMembers([]string{qwen[0]()}) }, "brief: look"},
+		{"qwen answer", QwenCode{}, func() []boundedMember {
+			return qwenMembers([]string{qwenRecord("assistant",
+				`{"functionCall":{"id":"c1","name":"read_file","args":{}}}`), qwenCountMediaLineMakers(n)[0]()})
+		}, `tool_result: {"media":{"inlineData":{"data":"[inline data of 40.0 MiB]","mimeType":"image/png"}}}`},
 	}...) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			page, err := transcriptOf(t, c.carrier, boundedArchiveOf(t, c.members...))
-			if got := texts(page); err != nil || !strings.Contains(got, c.want) || strings.Contains(got, "AAAA") ||
-				strings.Contains(got, "unread") {
-				t.Errorf("%s: read\n%.400s\n(%v), want it to hold %q", c.name, got, err, c.want)
-			}
+			atBound.read(t, func() {
+				page, err := transcriptOf(t, c.carrier, boundedArchiveOf(t, c.members()...))
+				if got := texts(page); err != nil || !strings.Contains(got, c.want) || strings.Contains(got, "AAAA") ||
+					strings.Contains(got, "unread") {
+					t.Errorf("%s: read\n%.400s\n(%v), want it to hold %q", c.name, got, err, c.want)
+				}
+			})
 		})
 	}
 }
