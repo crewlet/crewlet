@@ -19,11 +19,6 @@ name: release
 # - scan: each platform's digest, held to the image scan (RELEASING.md, "The
 #   image scan"), with no credential that can push, sign or publish.
 # - publish: signs the digest, tags it, attests it and publishes the draft.
-#
-# EVERY ACTION IS PINNED BY COMMIT SHA, with its release in a trailing comment
-# that Dependabot keeps in step. A version tag is a ref its owner can move, and
-# these jobs run with write access to the registry and the Releases and an OIDC
-# identity that signs. A SHA is the one ref nobody can repoint.
 
 on:
   push:

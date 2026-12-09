@@ -84,10 +84,10 @@
 //     ./...` stops reporting real errors in them; and golangci-lint, with this
 //     repository's own config and no --build-tags, reports "0 issues" over a
 //     file containing an undefined symbol. Tag EVERY file in the package and
-//     `go list ./...` drops it altogether, so it lands in no job at all. There
-//     is precedent in the tree, at .github/workflows/ci.yml: a `-tags=integration`
-//     job and a CREWLET_INTEGRATION variable both shipped here once and BOTH
-//     rotted unread.
+//     `go list ./...` drops it altogether, so it lands in no job at all. CI
+//     once ran a `-tags=integration` job with a CREWLET_INTEGRATION variable,
+//     and both rotted unread: no file carried the tag, no code read the
+//     variable.
 //   - `-short` skips nothing on its own; it sets a bit each case must check,
 //     which is a skip reported as ok. It would also collaterally drop
 //     internal/store's two drainbench cases, the tree's only testing.Short()

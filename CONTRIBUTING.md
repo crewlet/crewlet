@@ -780,9 +780,9 @@ The prerequisites that legitimately vary by machine:
   installs, never in its place, so everything above holds for the dashboard
   and every other suite.
 
-  The cost: a new Node major reaches CI with no commit behind it, so the
-  `dashboard` check can go red on a day nobody changed anything. Then the fix
-  is `lts/*` in `ci.yml`'s `dashboard gates` job and in
+  The cost: a new Node major reaches CI with no commit behind it, so CI can go
+  red on a day nobody changed anything. Then the fix is `lts/*` in `ci.yml`'s
+  `&setup-node` step, which every job that runs node aliases, and in
   `dependabot-dashboard.yml`'s `build` job, in the same commit (the current LTS
   lags the newest major and is the same zero-maintenance trade), not a
   hand-maintained number.
@@ -1329,13 +1329,10 @@ on each pull request and decides whether it lands. Thirteen things to know:
   reopen one for a version you turned down.
 - **`docker` and `docker-compose` are two ecosystems**: `Dockerfile`s and Compose
   files; a repository with both needs both entries.
-- **An action pinned to a non-version ref is invisible.** A branch pointer
-  (`@release/v1`) or `@main` yields no update pull requests, so pin actions to a
-  version tag or a full SHA, most of all the one handed an OIDC token. The
-  release and main-image workflows pin every action by **full commit SHA**, with
-  the release in a trailing comment (`@<sha> # v7.2.3`) that Dependabot rewrites
-  with the pin: they hold the registry and the signing identity (and the release
-  workflow the Releases), and an owner can move a version tag under them.
+- **Every action is pinned by full commit SHA**, with its release in a trailing
+  comment (`@<sha> # v7.2.3`) that Dependabot rewrites with the pin. A version
+  tag is a ref its owner can move under every workflow that names it, and a
+  branch pointer (`@release/v1`, `@main`) yields no update pull requests.
 - **The git, Chromium and floor Node pins are watched by a workflow, and a
   bump arrives as an issue, not a pull request.** Every Monday
   [`pins.yml`](.github/workflows/pins.yml) asks kernel.org whether each git pin
