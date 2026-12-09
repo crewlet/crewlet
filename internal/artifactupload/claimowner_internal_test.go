@@ -37,16 +37,17 @@ func (l landedAt) Landed(context.Context, artifacts.ID, string, statelog.Freshne
 // the close of a version it landed or one a landed read found) finds the
 // record no longer its claim inside the compare-and-set and leaves it, and
 // the object it stored, as the retry has them, answering an outcome it cannot
-// establish. The undo of an outcome nobody established writes nothing at all.
+// establish; a landed read answers the version it found, the operation's own.
 //
 // Mutation: drop the claim check from recordFresh, markStored, undo or close,
-// and the record is written past the retry's claim; or let landed answer the
-// version its refused close found, and the run answers the retry's outcome.
+// and the record is written past the retry's claim; or let landed answer its
+// refused close, and a version the operation landed is answered 503.
 func TestARunWhoseClaimARetryTookWritesNothing(t *testing.T) {
 	t.Parallel()
 	refusal := fmt.Errorf("%w: the head moved", ErrInvalid)
 	unknown := fmt.Errorf("%w: no data node serves the read", coord.ErrUnavailable)
-	answers := map[string]error{"the undo of an outcome nobody established": unknown}
+	answers := map[string]error{"the undo of an outcome nobody established": unknown,
+		"the close a landed read answers": nil}
 	for name, step := range map[string]func(ctx context.Context, first *run, stored file) error{
 		"its files' reservation": func(ctx context.Context, first *run, stored file) error {
 			more := stored
@@ -73,10 +74,11 @@ func TestARunWhoseClaimARetryTookWritesNothing(t *testing.T) {
 			first.s.reads = landedAt{version: artifactsdomain.Version{Number: 2, VersionID: uuid.New(),
 				Manifest: artifacts.Manifest{Files: []artifacts.Entry{e}}}}
 			c := artifactsdomain.Call{OpKey: statelog.NewOpID(first.s.now(), "publish")}
-			_, landed, err := first.s.landed(ctx, c, first, artifacts.IDFor("an artifact"),
+			got, landed, err := first.s.landed(ctx, c, first, artifacts.IDFor("an artifact"),
 				strings.Repeat("ab", 32))
-			if err == nil && !landed {
-				return errors.New("premise: the landed read found nothing")
+			if err == nil && (!landed || got.Number != 2) {
+				return fmt.Errorf("the landed read answered version %d, landed %t; want version 2",
+					got.Number, landed)
 			}
 			return err
 		},

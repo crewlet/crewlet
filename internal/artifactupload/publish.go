@@ -361,8 +361,9 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 // landed answers a keyed publish whose operation already applied with what it
 // landed, closing the run's record with that answer so a later retry is
 // answered the same from it; false where the operation landed nothing. Read
-// at the log's end, so "nothing" is final (package doc). A run whose claim a
-// retry took closes nothing and answers ErrFinalizeLapsed: the retry's answer.
+// at the log's end, so "nothing" is final (package doc). The version found is
+// the operation's answer whoever holds the record: a run whose claim a retry
+// took closes nothing and still answers it.
 func (s *Service) landed(ctx context.Context, c artifactsdomain.Call, r *run, id artifacts.ID,
 	asked string) (artifactsdomain.Published, bool, error) {
 
@@ -380,9 +381,7 @@ func (s *Service) landed(ctx context.Context, c artifactsdomain.Call, r *run, id
 	if len(got.Version.Manifest.Files) > 0 {
 		r.counts = countsOf(got.Version.Manifest)
 	}
-	if err := r.close(ctx, published, got.Version.Manifest); err != nil {
-		return artifactsdomain.Published{}, false, err
-	}
+	_ = r.close(ctx, published, got.Version.Manifest) // the operation's own version: the answer, whoever holds the record
 	return published, true, nil
 }
 
