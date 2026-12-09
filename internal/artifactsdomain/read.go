@@ -675,6 +675,65 @@ func (r *Reader) Version(ctx context.Context, id artifacts.ID, number int) (Vers
 	return out, err
 }
 
+// Landed is what one publish operation landed on an artifact, as
+// [Reader.Landed] answers it.
+type Landed struct {
+	// Found reports the operation applied there by the read's position.
+	Found bool `json:"found"`
+	// Version is the version it made. One retention has retired since is
+	// answered with what its history row holds: its number and version id,
+	// the manifest empty.
+	Version Version `json:"version"`
+	// Position is where the operation applied; zero when not found.
+	Position statelog.Position `json:"position"`
+}
+
+// Landed answers whether the publish operation opID ([PublishOpID]) applied on
+// artifact id, and the version it made, read at fresh: a keyed retry whose
+// first attempt's answer was lost asks it before taking a moved head for
+// another writer's (internal/artifactupload, "A retry whose first attempt
+// landed"). Only an applied history row counts; a refusal landed nothing.
+func (r *Reader) Landed(ctx context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (
+	Landed, error) {
+
+	if fresh.Level == "" {
+		return Landed{}, errors.New("artifactsdomain: this read names no level: a caller " +
+			"asking whether a write landed names the level its answer must hold at")
+	}
+	var out Landed
+	var packed int64
+	_, err := r.log.Read(ctx, fresh.Query(ArtifactScope(id.String()), false),
+		func(tx *sql.Tx) error {
+			var number int
+			err := tx.QueryRowContext(ctx, `SELECT position, number FROM artifact_history
+				WHERE op_id = ? AND artifact_id = ? AND outcome = ? AND op IN (?, ?)
+				ORDER BY position LIMIT 1`, opID, id.String(), string(OutcomeApplied),
+				string(OpPublish), string(OpRestoreVersion)).Scan(&packed, &number)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				return nil
+			case err != nil:
+				return fmt.Errorf("artifactsdomain: read what operation %s landed on %s: %w", opID, id, err)
+			}
+			out.Found = true
+			v, kept, err := readVersionTx(ctx, tx, id.String(), number)
+			if err != nil {
+				return err
+			}
+			if !kept {
+				v = Version{VersionSummary: VersionSummary{Artifact: id, Number: number,
+					VersionID: versionIDOf(opID)}}
+			}
+			out.Version = v
+			return nil
+		})
+	if err != nil || !out.Found {
+		return Landed{}, err
+	}
+	out.Position = statelog.Unpack(Domain{}.Stream().Name, packed)
+	return out, nil
+}
+
 // Versions answers a page of an artifact's retained versions, newest first.
 func (r *Reader) Versions(ctx context.Context, id artifacts.ID, cursor string, limit int) (VersionPage, error) {
 	before, err := intCursor(cursor)

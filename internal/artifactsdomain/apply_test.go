@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -209,6 +210,58 @@ func TestACarriedObjectMustBeNamedWhereItIsCarriedFrom(t *testing.T) {
 	if refs := e.count(`SELECT refs FROM artifact_objects WHERE artifact_id = ? AND object = ?`,
 		id, held.Key.String()); refs != 2 {
 		t.Errorf("the carried object is named %d times, want 2", refs)
+	}
+}
+
+// A REFUSED OPERATION NEVER READS AS LANDED: a publish the applier refused
+// leaves a history row under its operation, numbered for the version it would
+// have made, and the landed read answers it not found; the operation that
+// applied in its place is found, on its own artifact and no other.
+//
+// Mutation: drop the landed read's outcome filter, and the refusal reads as
+// the version it never made; drop its artifact filter, and another artifact
+// reads as holding it.
+func TestARefusedOperationNeverReadsAsLanded(t *testing.T) {
+	t.Parallel()
+	e := newEstate(t)
+	id := newID()
+	held := suiteObject("held", "<p>held</p>")
+	e.apply(handCreate(t, id, "op-create", held, limits()), monday)
+	e.apply(handPublish(t, id, "op-dangling", 2, nil, artifacts.Entry{
+		Path: "index.html", ContentType: "text/html; charset=utf-8",
+		Object: suiteObject("never-uploaded", "<p>gone</p>"), Carried: true,
+	}), monday.Add(time.Minute))
+	if outcome, _, _ := e.verdict(id, "op-dangling"); outcome != string(artifactsdomain.OutcomeRefused) {
+		t.Fatalf("premise: the dangling carry was %s", outcome)
+	}
+	e.apply(handPublish(t, id, "op-carry", 2, nil, artifacts.Entry{
+		Path: "index.html", ContentType: "text/html; charset=utf-8", Object: held, Carried: true,
+	}), monday.Add(2*time.Minute))
+	log, err := statelogtest.LocalReader(artifactsdomain.Domain{}, e.db, statelog.Position{
+		Stream: artifactsdomain.Domain{}.Stream().Name, Generation: 1, Seq: e.seq})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := artifactsdomain.NewReader(artifactsdomain.ReaderOptions{DB: e.db.Reader(), Log: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	art, err := artifacts.ParseID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := statelog.Freshness{Level: statelog.ReadStale}
+	refused, err := reader.Landed(t.Context(), art, "op-dangling", stale)
+	if err != nil || refused.Found {
+		t.Errorf("the refused operation read as %+v, %v; want it not landed", refused, err)
+	}
+	applied, err := reader.Landed(t.Context(), art, "op-carry", stale)
+	if err != nil || !applied.Found || applied.Version.Number != 2 || applied.Position.Seq != 3 {
+		t.Errorf("the applied operation read as %+v, %v; want version 2 at sequence 3", applied, err)
+	}
+	elsewhere, err := reader.Landed(t.Context(), artifacts.IDFor("another artifact"), "op-carry", stale)
+	if err != nil || elsewhere.Found {
+		t.Errorf("another artifact read as holding the operation: %+v, %v", elsewhere, err)
 	}
 }
 

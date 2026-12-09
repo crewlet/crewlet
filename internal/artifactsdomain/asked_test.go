@@ -2,6 +2,8 @@ package artifactsdomain_test
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -130,4 +132,65 @@ func TestAKeyedCreateOrAdoptionIsNamedByWhatItAsked(t *testing.T) {
 				retry.Result.Collapsed, first.Result.OpID)
 		}
 	})
+}
+
+// WHAT A PUBLISH LANDED IS FOUND BY ITS OPERATION: the id PublishOpID names a
+// keyed publish by is the one the writer wrote it under, so Landed answers the
+// version it made, and nothing for another request under the key; a version
+// retention retired since is answered found, with its number and version id
+// and an empty manifest.
+//
+// Mutation: derive Writer.Publish's operation other than through PublishOpID,
+// or answer a retired version as not landed.
+func TestALandedReadFindsWhatAPublishOperationMade(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	jane := person("jane", artifacts.RoleOwner)
+	id := n.create(jane, "Lands once", upload(t, "index.html", "<p>1</p>")).Artifact
+	keyed := jane
+	keyed.OpKey = statelog.NewOpID(monday, "")
+	in := page(upload(t, "index.html", "<p>2</p>"))
+	in.Artifact, in.Base, in.Asked = id, 1, strings.Repeat("a", 64)
+	published, err := n.writer.Publish(t.Context(), keyed, in)
+	if err != nil || published.Number != 2 {
+		t.Fatalf("the publish answered version %d, %v", published.Number, err)
+	}
+	opID, err := artifactsdomain.PublishOpID(keyed, artifactsdomain.PublishInput{Artifact: id, Asked: in.Asked})
+	if err != nil || opID != published.Result.OpID {
+		t.Fatalf("PublishOpID named %q, %v; the writer wrote under %q", opID, err, published.Result.OpID)
+	}
+	landed := func(op string) artifactsdomain.Landed {
+		t.Helper()
+		got, err := n.reader.Landed(t.Context(), id, op, statelog.Freshness{Level: statelog.ReadSession})
+		if err != nil {
+			t.Fatalf("Landed: %v", err)
+		}
+		return got
+	}
+	if got := landed(opID); !got.Found || got.Version.Number != 2 || got.Version.VersionID != published.VersionID ||
+		len(got.Version.Manifest.Files) != 1 || got.Position != published.Result.Position {
+		t.Fatalf("the publish's operation answered %+v, want version 2 whole at %s", got, published.Result.Position)
+	}
+	other, err := artifactsdomain.PublishOpID(keyed, artifactsdomain.PublishInput{Artifact: id,
+		Asked: strings.Repeat("b", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := landed(other); got.Found {
+		t.Fatalf("another request under the key, never sent, answered %+v as landed", got)
+	}
+	for number := 3; number <= artifacts.VersionsKeptUnlabelled+2; number++ {
+		next := page(upload(t, "index.html", fmt.Sprintf("<p>%d</p>", number)))
+		next.Artifact, next.Base = id, number-1
+		if _, err := n.writer.Publish(t.Context(), jane, next); err != nil {
+			t.Fatalf("publish %d: %v", number, err)
+		}
+	}
+	if slices.Contains(n.versionNumbers(id), 2) {
+		t.Fatal("premise: version 2 was not retired")
+	}
+	if got := landed(opID); !got.Found || got.Version.Number != 2 || got.Version.VersionID != published.VersionID ||
+		len(got.Version.Manifest.Files) != 0 || got.Version.Artifact != id {
+		t.Errorf("the retired version's operation answered %+v, want version 2's number and id, no files", got)
+	}
 }
