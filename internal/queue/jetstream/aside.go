@@ -198,7 +198,8 @@ func (a *attachment) keepPastFailedRead(items []delivery) {
 	a.keepForNextDrain(items)
 }
 
-// handBackAside hands back everything a holds aside or readmitted once its
+// handBackAside hands back everything a holds aside, readmitted or behind a
+// deferral (behind.go) once its
 // consume loop has ended, a release or a stop: at one delivery each, as
 // fetched-and-undispatched mail is, so the successor has it now rather than
 // after the ack window.
@@ -208,22 +209,26 @@ func (a *attachment) handBackAside(ctx context.Context) {
 	for _, d := range a.aside {
 		held = append(held, d.delivery)
 	}
-	a.aside, a.readmitted, a.readmits = nil, nil, nil
+	held = append(held, a.behind...)
+	a.aside, a.readmitted, a.readmits, a.behind, a.heads = nil, nil, nil, nil, nil
 	a.asideMu.Unlock()
 	if len(held) > 0 {
 		a.handBackUndispatched(ctx, held, a.blockedBy())
 	}
 }
 
-// heldMsgs is every message a holds aside or readmitted, or that a late answer
-// left in its mailboxes for the next cycle.
+// heldMsgs is every message a holds aside, readmitted or behind a deferral,
+// or that a late answer left in its mailboxes for the next cycle.
 func (a *attachment) heldMsgs() []mail {
 	a.asideMu.Lock()
-	out := make([]mail, 0, len(a.aside)+len(a.readmitted))
+	out := make([]mail, 0, len(a.aside)+len(a.readmitted)+len(a.behind))
 	for _, d := range a.aside {
 		out = append(out, d.msg)
 	}
 	for _, d := range a.readmitted {
+		out = append(out, d.msg)
+	}
+	for _, d := range a.behind {
 		out = append(out, d.msg)
 	}
 	a.asideMu.Unlock()
@@ -237,9 +242,9 @@ func (a *attachment) heldMsgs() []mail {
 // read ([Queue.Backlog]): the ids, which the read never returns, and per
 // mailbox how many of the consumer's unacknowledged messages they are, -1 when
 // the client holds others in hand (a drain collecting, a handler running, a
-// readmitted delivery or a late answer waiting for one), which a read from
-// the floor still returns: a reader settling on an empty mailbox waits for
-// those.
+// readmitted delivery, one held behind a deferral or a late answer waiting for
+// one), which a read from the floor still returns: a reader settling on an
+// empty mailbox waits for those.
 type asideHeld struct {
 	ids              map[uuid.UUID]struct{}
 	lane, background int
@@ -251,7 +256,7 @@ func (q *Queue) heldOf(key attachKey) asideHeld {
 	for _, a := range q.lookup(key.topic, key.group) {
 		var lane, background int
 		a.asideMu.Lock()
-		if a.windowed.Load() > 0 || len(a.readmitted) > 0 || a.running.priority.Load() > 0 ||
+		if a.windowed.Load() > 0 || len(a.readmitted) > 0 || len(a.behind) > 0 || a.running.priority.Load() > 0 ||
 			a.running.background.Load() > 0 || a.holdsLate() {
 			held.lane, held.background = -1, -1
 		}

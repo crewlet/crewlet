@@ -1,7 +1,9 @@
 package jetstream
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -256,9 +258,9 @@ func (a *attachment) mailboxes() []mailbox {
 	return out
 }
 
-// setBackLate hands back what late answers left in a's mailboxes, for a loop
-// whose gate is shut: as mail a pull left open over a hold delivers is.
-func (a *attachment) setBackLate(ctx context.Context) {
+// lateMail is what late answers left in a's mailboxes, taken out, in the
+// stream's order: a redelivery a given-up pull took goes ahead of what followed.
+func (a *attachment) lateMail() []delivery {
 	var late []delivery
 	for _, box := range a.mailboxes() {
 		for _, m := range box.late() {
@@ -267,7 +269,14 @@ func (a *attachment) setBackLate(ctx context.Context) {
 			}
 		}
 	}
-	if len(late) > 0 {
+	slices.SortStableFunc(late, func(x, y delivery) int { return cmp.Compare(x.seq, y.seq) })
+	return late
+}
+
+// setBackLate hands back what late answers left in a's mailboxes, for a loop
+// whose gate is shut: as mail a pull left open over a hold delivers is.
+func (a *attachment) setBackLate(ctx context.Context) {
+	if late := a.lateMail(); len(late) > 0 {
 		a.setBack(ctx, late, a.blockedBy())
 	}
 }
