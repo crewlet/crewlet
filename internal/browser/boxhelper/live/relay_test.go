@@ -458,11 +458,13 @@ func TestAPeersWordReachesTheRelaysLogCutAtWordMax(t *testing.T) {
 // THE RELAY'S LOG CARRIES AN ERROR'S CODE OR NAME CUT AT WORD_MAX: what the
 // relay logs of an error, its code, or its name where it has none, never its
 // message, which may hold the route and so the token, is its first WORD_MAX
-// characters (common.mjs's, as the box's modules hold it). Newest alone: the
-// cut is the relay's.
+// characters (common.mjs's, as the box's modules hold it). Each case's error
+// has a message holding a route: a short code, and no code with Node's default
+// name, leave room to see it carried after either; a code and a name past
+// WORD_MAX show the cut. Newest alone: the cut is the relay's.
 //
 // Mutations, each red: carry either whole, or cut it at a number of its own;
-// carry the message before either.
+// carry the message before or after either, or in place of the default name.
 func TestTheRelaysLogCarriesAnErrorsCodeOrNameCutAtWordMax(t *testing.T) {
 	probe := boxhelpertest.Start(t, boxhelpertest.Newest(t),
 		boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t)
@@ -470,19 +472,24 @@ func TestTheRelaysLogCarriesAnErrorsCodeOrNameCutAtWordMax(t *testing.T) {
 	long := strings.Repeat("e", most) + "_past"
 	const message = "POST http://127.0.0.1:1/mcp/crewlet_rt1.secret/browser/state failed"
 	for _, tc := range []struct {
-		part    string
+		shape   string
 		command map[string]any
+		want    string
 	}{
-		{"code", map[string]any{"op": "error_code", "message": message, "code": long, "name": "Error"}},
-		{"name", map[string]any{"op": "error_code", "message": message, "name": long}},
+		{"the code ECONNREFUSED", map[string]any{"op": "error_code", "message": message, "code": "ECONNREFUSED"},
+			"ECONNREFUSED"},
+		{"no code and the default name", map[string]any{"op": "error_code", "message": message}, "Error"},
+		{"a code past WORD_MAX", map[string]any{"op": "error_code", "message": message, "code": long}, long[:most]},
+		{"no code and a name past WORD_MAX", map[string]any{"op": "error_code", "message": message, "name": long},
+			long[:most]},
 	} {
 		var got struct {
 			Error string `json:"error"`
 		}
 		probe.Do(tc.command, &got)
-		if got.Error != long[:most] {
-			t.Errorf("an error of a %d-character %s and the message %q was carried as %q, want the %s's first %d",
-				len(long), tc.part, message, got.Error, tc.part, most)
+		if got.Error != tc.want {
+			t.Errorf("an error of %s and the message %q was carried as %q, want %q", tc.shape, message, got.Error,
+				tc.want)
 		}
 	}
 }
