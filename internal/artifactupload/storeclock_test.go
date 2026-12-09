@@ -70,7 +70,7 @@ func TestARetriedPublishRunsOnlyOnceTheStoreSaysTheFirstEnded(t *testing.T) {
 				_, _, err := h.svc.Publish(context.Background(), c, req)
 				return err
 			})
-			if _, _, err := other.Publish(t.Context(), c, req); !errors.Is(err, artifactupload.ErrUploadConsumed) {
+			if _, _, err := other.Publish(t.Context(), c, req); !errors.Is(err, artifactupload.ErrStillRunning) {
 				t.Errorf("the retry beside a run the store holds answered %v, want it told to wait", err)
 			}
 			if err := release(); err != nil {
@@ -412,7 +412,7 @@ func TestRetriesOfARefusedKeyedPublishRunOneAtATime(t *testing.T) {
 		_, _, err := h.svc.Publish(context.Background(), c, req)
 		return err
 	})
-	if _, _, err := h.svc.Publish(t.Context(), c, req); !errors.Is(err, artifactupload.ErrUploadConsumed) {
+	if _, _, err := h.svc.Publish(t.Context(), c, req); !errors.Is(err, artifactupload.ErrStillRunning) {
 		t.Errorf("a retry beside another retry of the refused publish answered %v, want it told to wait", err)
 	}
 	if err := release(); err != nil {

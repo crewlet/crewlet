@@ -666,8 +666,8 @@ func TestASecondRunOfOnePublishWaitsForTheFirst(t *testing.T) {
 	if err := artifactupload.ClaimUpload(t.Context(), h.svc, c, req); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.svc.Publish(t.Context(), c, req); !errors.Is(err, artifactupload.ErrUploadConsumed) {
-		t.Fatalf("a second run beside a live one answered %v", err)
+	if _, _, err := h.svc.Publish(t.Context(), c, req); !errors.Is(err, artifactupload.ErrStillRunning) {
+		t.Fatalf("a second run beside a live one answered %v, want it still running", err)
 	}
 	h.clock.advance(finalizeTTL)
 	if _, _, err := h.svc.Publish(t.Context(), c, req); err != nil {
