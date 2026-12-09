@@ -140,9 +140,10 @@ type Stream struct {
 	final   int64
 	held    int
 	emitted int64
-	// pieces is a piece stream's writer ([NewPieceStream]), nil in any
-	// other stream, which never builds what a piece stream does.
-	pieces PieceWriter
+	// pieces is a piece stream's writer ([NewPieceStream],
+	// [NewMatchStream]), nil in any other stream, which never builds what a
+	// piece stream does.
+	pieces MatchWriter
 }
 
 // live is what a live stream keeps beside its stages: the text past the
@@ -923,12 +924,14 @@ func (f *feed) drop() {
 // held is how many bytes the feed holds.
 func (f *feed) held() int { return f.end - f.base }
 
-// edit is a marker in a stage's input, where it stands, [at, end), and the
-// stretch of the text as written it stands for, [raw, rawEnd): what [written]
+// edit is a marker in a stage's input, where it stands, [at, end), the
+// stretch of the text as written it stands for, [raw, rawEnd), and where in
+// that text its rule's match began, match: raw for a rule that replaces all it
+// matches, its key for one that keeps its key and separator. What [written]
 // keeps of each, in a text that arrives in pieces. rawEnd is -1 while the run
 // the marker replaces is still being read.
 type edit struct {
-	at, end, raw, rawEnd int
+	at, end, raw, rawEnd, match int
 }
 
 // rawMap is where each place of a stage's input stands in the text as written,
@@ -1592,13 +1595,13 @@ func (s *ruleStage) apply(text []byte, lo, done int, ev event, prior *[][2]int) 
 		return done, beyond(text, ev.key[0])
 	}
 	s.pass(text, lo, done, ev.v[0])
-	s.replace(lo+ev.v[0], lo+ev.v[1], func(b io.StringWriter) { writeRule(s.r, b, text[ev.v[0]:ev.v[1]]) }, true)
+	s.replace(lo+ev.v[0], lo+ev.v[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[ev.v[0]:ev.v[1]]) }, true)
 	if s.r.value != nil {
 		*prior = priorWith(*prior, ev.v)
 	}
 	if a := ev.also; a[1] > a[0] {
 		s.pass(text, lo, ev.v[1], a[0])
-		s.replace(lo+a[0], lo+a[1], func(b io.StringWriter) { writeRule(s.r, b, text[a[0]:a[1]]) }, true)
+		s.replace(lo+a[0], lo+a[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[a[0]:a[1]]) }, true)
 		*prior = priorWith(*prior, a)
 		return a[1], a[1]
 	}
@@ -1621,7 +1624,7 @@ func (s *ruleStage) pass(text []byte, lo, a, b int) {
 			k, _ := slices.BinarySearchFunc(s.raw.edits, lo+a, func(e edit, i int) int { return e.at - i })
 			for ; k < len(s.raw.edits) && s.raw.edits[k].at < lo+c; k++ {
 				e := s.raw.edits[k]
-				s.hand(edit{s.outPos + e.at - lo - a, s.outPos + e.end - lo - a, e.raw, e.rawEnd})
+				s.hand(edit{s.outPos + e.at - lo - a, s.outPos + e.end - lo - a, e.raw, e.rawEnd, e.match})
 				s.passed = e.rawEnd < 0
 			}
 		}
@@ -1633,9 +1636,10 @@ func (s *ruleStage) pass(text []byte, lo, a, b int) {
 }
 
 // replace writes what the rule makes of its input from start to end, written
-// by write, and claims it; closed is whether end is where it ends, rather than
+// by write, and claims it; match is where in its input the rule's match began,
+// at or before start, and closed whether end is where it ends, rather than
 // where it is read to so far.
-func (s *ruleStage) replace(start, end int, write func(io.StringWriter), closed bool) {
+func (s *ruleStage) replace(start, end, match int, write func(io.StringWriter), closed bool) {
 	n := s.outLen
 	write(stageOut{s})
 	if s.raw == nil {
@@ -1650,7 +1654,7 @@ func (s *ruleStage) replace(start, end int, write func(io.StringWriter), closed 
 		s.src.token([2]int{raw, rawEnd})
 	}
 	written := s.outLen - n
-	s.hand(edit{s.outPos, s.outPos + written, raw, rawEnd})
+	s.hand(edit{s.outPos, s.outPos + written, raw, rawEnd, min(s.raw.at(match), raw)})
 	s.outPos += written
 	if s.outLen >= pieceBytes {
 		s.flush()
@@ -1739,9 +1743,9 @@ func (s *ruleStage) open(text []byte, lo, at int, ev event, limit int) (int, boo
 	default:
 		s.pass(text, lo, at, start)
 		if s.r.value != nil {
-			s.replace(lo+start, lo+limit, func(b io.StringWriter) { writeStretch(&s.run.w, b, "", text[start:limit-held]) }, false)
+			s.replace(lo+start, lo+limit, lo+ev.key[0], func(b io.StringWriter) { writeStretch(&s.run.w, b, "", text[start:limit-held]) }, false)
 		} else {
-			s.replace(lo+start, lo+limit, func(b io.StringWriter) { _, _ = b.WriteString(s.r.with) }, false)
+			s.replace(lo+start, lo+limit, lo+ev.key[0], func(b io.StringWriter) { _, _ = b.WriteString(s.r.with) }, false)
 		}
 	}
 	return limit, true
@@ -2674,7 +2678,7 @@ func (k *keyStage) write(text []byte, lo, writeTo int, c *claims) {
 		}
 		piece(text[at-lo : s[0]-lo])
 		if k.pieces {
-			k.handing = append(k.handing, edit{k.outPos, k.outPos + len(keyMarkerBytes), s[0], s[1]})
+			k.handing = append(k.handing, edit{k.outPos, k.outPos + len(keyMarkerBytes), s[0], s[1], s[0]})
 		}
 		piece(keyMarkerBytes)
 		at = s[1]
