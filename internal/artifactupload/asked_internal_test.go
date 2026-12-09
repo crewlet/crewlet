@@ -69,8 +69,8 @@ func TestEveryFieldOfARequestIsInWhatItAsked(t *testing.T) {
 // move nothing.
 //
 // Mutation: write an inline file's absence as its empty digest, drop a field
-// from what askedOfPublish or askedOfCreate copies into its form, or write a
-// share's grant into its form.
+// from what askedOfPublish copies into its form, or write a share's grant into
+// its form.
 func TestOneRequestIsOneDigestAndAnyChangeAnother(t *testing.T) {
 	t.Parallel()
 	id := artifacts.IDFor("asked")
@@ -132,4 +132,62 @@ func TestOneRequestIsOneDigestAndAnyChangeAnother(t *testing.T) {
 	if create(time.Unix(1, 0)) != create(time.Unix(2, 0)) {
 		t.Error("a create's digest moved with a share's grant instant, which the domain stamps")
 	}
+}
+
+// EVERY FIELD A CALLER SETS MOVES WHAT IT ASKED: a field the form declares but
+// askedOfCreate or askedOfPublish never copies leaves two requests differing in
+// it one operation. Each field is set alone, by reflection, so a field added
+// to a request and its form but not to the copy is found too.
+//
+// Mutation: drop a field from what askedOfCreate or askedOfPublish copies
+// into its form.
+func TestEveryFieldACallerSetsMovesWhatItAsked(t *testing.T) {
+	t.Parallel()
+	check := func(request any, digest func(any) (string, error)) {
+		t.Helper()
+		typ := reflect.TypeOf(request)
+		base, err := digest(reflect.New(typ).Elem().Interface())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range typ.NumField() {
+			req := reflect.New(typ).Elem()
+			req.Field(i).Set(nonZero(t, typ.Field(i).Type))
+			got, err := digest(req.Interface())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got == base {
+				t.Errorf("a %s set in only its %s asked what an empty one did", typ.Name(), typ.Field(i).Name)
+			}
+		}
+	}
+	check(CreateRequest{}, func(r any) (string, error) { return askedOfCreate(r.(CreateRequest)) })
+	check(PublishRequest{}, func(r any) (string, error) { return askedOfPublish(r.(PublishRequest)) })
+}
+
+// nonZero is a value of t its zero value is not: one element for a slice, a
+// pointer to a zero value, the first byte set for an array.
+func nonZero(t *testing.T, typ reflect.Type) reflect.Value {
+	t.Helper()
+	v := reflect.New(typ).Elem()
+	switch typ.Kind() {
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int64:
+		v.SetInt(1)
+	case reflect.Uint8:
+		v.SetUint(1)
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(typ, 1, 1))
+	case reflect.Pointer:
+		v.Set(reflect.New(typ.Elem()))
+	case reflect.Array:
+		v.Index(0).Set(nonZero(t, typ.Elem()))
+	default:
+		t.Fatalf("no non-zero %s: give nonZero its kind", typ)
+	}
+	return v
 }
