@@ -741,9 +741,7 @@ func (e *endSink) putString(s string) {
 func (e *endSink) putRepeat(c byte, n int) {
 	for n > 0 {
 		k := min(n, len(e.scratch))
-		for i := range k {
-			e.scratch[i] = c
-		}
+		fill(e.scratch[:k], c)
 		e.put(e.scratch[:k])
 		n -= k
 	}
@@ -823,8 +821,8 @@ func (f fanout) decideHeld() {
 // grow), and slides its input down when the tail lacks room, so it is
 // reallocated only for a text that runs past the bound, which a test fails.
 // poison, a test's, reallocates it at the first reserve after each take and
-// fills the old one with 0xFF, so a view kept past its step reads bytes no
-// text holds.
+// fills what was written of the old one (written, the only bytes a view can
+// stand on) with 0xFF, so a view kept past its step reads bytes no text holds.
 type feed struct {
 	buf       []byte
 	off       int
@@ -834,6 +832,7 @@ type feed struct {
 	bound     int
 	grow      int
 	poison    bool
+	written   int
 	// takes is how many stretches it has taken, largest the longest.
 	takes, largest int
 }
@@ -844,24 +843,23 @@ func (f *feed) reserve(n int) []byte {
 	held := f.end - f.base + f.staged
 	fresh := f.poison && f.staged == 0
 	if f.off+held+n > len(f.buf) || fresh {
-		need, old := held+n, f.buf
+		need, old, written := held+n, f.buf, f.written
 		if need > len(f.buf) || fresh {
 			c := max(f.bound, need)
 			if f.grow > 0 && need <= f.grow {
 				c = min(f.grow, max(need, 2*len(f.buf)))
 			}
-			f.buf = make([]byte, c)
+			f.buf, f.written = make([]byte, c), 0
 		}
 		copy(f.buf, old[f.off:f.off+held])
 		if fresh {
-			for i := range old {
-				old[i] = 0xFF
-			}
+			fill(old[:written], 0xFF)
 		}
 		f.off = 0
 	}
 	i := f.off + held
 	f.staged += n
+	f.written = max(f.written, i+n)
 	return f.buf[i : i+n : i+n]
 }
 
@@ -869,10 +867,18 @@ func (f *feed) put(b []byte) { copy(f.reserve(len(b)), b) }
 
 func (f *feed) putString(s string) { copy(f.reserve(len(s)), s) }
 
-func (f *feed) putRepeat(c byte, n int) {
-	b := f.reserve(n)
-	for i := range b {
-		b[i] = c
+func (f *feed) putRepeat(c byte, n int) { fill(f.reserve(n), c) }
+
+// fill sets every byte of b to c by doubling copies: a byte loop is a race
+// detector's call per byte, which held the poisoned window test at minutes
+// under -race (each take fills a bound-sized buffer), and a copy is one call.
+func fill(b []byte, c byte) {
+	if len(b) == 0 {
+		return
+	}
+	b[0] = c
+	for n := 1; n < len(b); n *= 2 {
+		copy(b[n:], b[:n])
 	}
 }
 
@@ -917,7 +923,7 @@ func (f *feed) release(lo int) {
 
 // drop lets go of the buffer of a stage that is done.
 func (f *feed) drop() {
-	f.buf, f.off = nil, 0
+	f.buf, f.off, f.written = nil, 0, 0
 }
 
 // held is how many bytes the feed holds.
