@@ -10,10 +10,10 @@ type SettingGroup = "company" | "code" | "knowledge" | "sign_in";
 /**
  * What a setting's value is, and so how it is typed. COPIES of
  * `queries.SettingKinds`: `text` a line of text (a domain), `zone` an IANA
- * time zone, `container` one space key, `containers` a list of them, and
- * `switch` on or off.
+ * time zone, `container` one space key, `containers` a list of them,
+ * `switch` on or off, and `choice` one of the values its row names.
  */
-type SettingKind = "text" | "zone" | "container" | "containers" | "switch";
+type SettingKind = "text" | "zone" | "container" | "containers" | "switch" | "choice";
 
 /** A setting's value: a string, a list of strings, or a switch's state, by `kind`. */
 type SettingValue = string | string[] | boolean;
@@ -42,6 +42,8 @@ export interface SettingRow {
   off: boolean;
   /** The setting has an Off of its own, an empty value distinct from its default. */
   has_off: boolean;
+  /** The values a `choice` may take, the weakest first; absent for every other kind. */
+  choices?: string[];
 }
 
 /**

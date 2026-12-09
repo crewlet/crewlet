@@ -25,16 +25,24 @@ func TestTheDashboardReadsExactlyTheSignInPolicyTheEngineSends(t *testing.T) {
 	heldBothWays(t, "SignInPolicy", reflect.TypeFor[queries.SignInPolicy](), 5)
 	heldBothWays(t, "SignInLimits", reflect.TypeFor[queries.SignInLimits](), 5)
 
-	client, err := clientsource.Union(clientsource.Tree(t), "SecondFactorRule")
-	if err != nil {
-		t.Fatal(err)
-	}
-	engine := backendNames(iam.SecondFactors)
-	slices.Sort(engine)
-	slices.Sort(client)
-	if !slices.Equal(engine, client) {
-		t.Errorf("the dashboard's SecondFactorRule union is %v and the engine sends %v",
-			client, engine)
+	for _, tc := range []struct {
+		union  string
+		engine []string
+	}{
+		{"SecondFactorRule", backendNames(iam.SecondFactors)},
+		{"IssuerFactorRule", backendNames(config.IssuerSecondFactors)},
+		{"PasswordSignInRule", backendNames(config.PasswordSignIns)},
+	} {
+		client, err := clientsource.Union(clientsource.Tree(t), tc.union)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(tc.engine)
+		slices.Sort(client)
+		if !slices.Equal(tc.engine, client) {
+			t.Errorf("the dashboard's %s union is %v and the engine sends %v",
+				tc.union, client, tc.engine)
+		}
 	}
 }
 
@@ -59,6 +67,8 @@ func TestTheSignInPolicyIsTheCompanysWithinThisNodesLimits(t *testing.T) {
 				SessionAbsoluteSeconds: int64(month.Seconds()),
 				SessionIdleSeconds:     int64(config.DefaultIdleTimeout.Seconds()),
 				StepUpSeconds:          int64(config.DefaultStepUp.Seconds()),
+				IssuerSecondFactor:     config.IssuerFactorNone,
+				PasswordSignIn:         config.PasswordEveryone,
 			}, month.Seconds()},
 		{"a strict node", config.SignInLimits{MaxSessionLifetimeRaw: "168h"},
 			queries.SignInPolicy{
@@ -66,6 +76,8 @@ func TestTheSignInPolicyIsTheCompanysWithinThisNodesLimits(t *testing.T) {
 				SessionAbsoluteSeconds: 7 * 24 * 3600,
 				SessionIdleSeconds:     int64(config.DefaultIdleTimeout.Seconds()),
 				StepUpSeconds:          int64(config.DefaultStepUp.Seconds()),
+				IssuerSecondFactor:     config.IssuerFactorNone,
+				PasswordSignIn:         config.PasswordEveryone,
 			}, 7 * 24 * 3600},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
