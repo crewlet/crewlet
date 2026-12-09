@@ -54,11 +54,11 @@ func TestACollectionDecodesALongTextOnce(t *testing.T) {
 		_, _ = s.Write(unparseable)
 		_ = s.Close()
 	})
-	// holding is a decoder whose transcript holds the text as it is, so what
-	// is counted is the line's decode, not its redaction's stream.
-	holding := func() *claudeEvents {
+	// unredacted is a decoder whose transcript's redaction writes nothing, so
+	// what is counted is the line's decode, not its redaction's stream.
+	unredacted := func() *claudeEvents {
 		d := &claudeEvents{}
-		d.transcript.hold = 2 * size
+		d.transcript.newStream = func(io.Writer) transcriptStream { return &discardStream{} }
 		return d
 	}
 	for _, c := range []struct {
@@ -68,7 +68,7 @@ func TestACollectionDecodesALongTextOnce(t *testing.T) {
 	}{
 		{"a result line's parse", func() { _ = ClaudeCode{}.Parse(succeeded) }, decode},
 		{"a failed result line's parse", func() { _ = ClaudeCode{}.Parse(failed) }, decode},
-		{"the stream's assistant line", func() { holding().Line(assistant) }, decode},
+		{"the stream's assistant line", func() { unredacted().Line(assistant) }, decode},
 		{"the stream's result line of a run that succeeded", func() { (&claudeEvents{}).Line(succeeded) }, 0},
 		{"unparseable output's parse", func() { _ = ClaudeCode{}.Parse(unparseable) }, redaction},
 	} {
@@ -122,11 +122,11 @@ func TestTheStreamsLastLineIsKeptOnlyWhereItStandsInForTheResultFile(t *testing.
 	runner := NewClaudeCode()
 	b.Put(p.Stream(), `{"type":"system"}`+"\n"+`{"type":"result","subtype":"success"}`+"\n")
 	for _, keep := range []bool{false, true} {
-		stream, err := openStream(t.Context(), b, p.Stream())
+		stream, _, err := openStream(t.Context(), b, p.Stream(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		read, _, err := runner.decodeStream(t.Context(), stream, keep)
+		read, _, err := runner.decodeStream(t.Context(), &collectionPieces{stream: stream}, keep)
 		stream.close()
 		if err != nil {
 			t.Fatalf("decodeStream: %v", err)

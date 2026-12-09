@@ -50,47 +50,45 @@ func recordOf(text string) (string, int, int) {
 	return h.Bounded()
 }
 
-// heldDecoders are each harness's decoder with its transcript held to hold,
-// and how its stream carries an entry: Claude Code's keeps a line that is no
-// event as an entry of its own, OpenCode's a text event's words.
-func heldDecoders(t *testing.T, hold int) map[string]struct {
+// recordingDecoders are each harness's decoder, and how its stream carries an
+// entry: Claude Code's keeps a line that is no event as an entry of its own,
+// OpenCode's a text event's words.
+func recordingDecoders(t *testing.T) map[string]struct {
 	dec  Decoder
 	line func(entry string) []byte
 } {
-	claude, openCode := &claudeEvents{}, &openCodeEvents{}
-	claude.transcript.hold, openCode.transcript.hold = hold, hold
 	return map[string]struct {
 		dec  Decoder
 		line func(entry string) []byte
 	}{
-		"Claude Code": {claude, func(e string) []byte { return []byte("  " + e + " ") }},
-		"OpenCode":    {openCode, func(e string) []byte { return openCodeText(t, "m1", e) }},
+		"Claude Code": {&claudeEvents{}, func(e string) []byte { return []byte("  " + e + " ") }},
+		"OpenCode":    {&openCodeEvents{}, func(e string) []byte { return openCodeText(t, "m1", e) }},
 	}
 }
 
-// A TRANSCRIPT PAST ITS HOLD IS THE RECORD OF ITS WHOLE REDACTION: what a run
-// sends once it streamed is exactly what the coordinator would keep of the
-// transcript held whole, in text and counts, from either harness's decoder,
-// keys split across entries wherever they fall. Below the hold it is the
-// entries joined, as before.
+// A TRANSCRIPT PAST ITS HOLD IS THE RECORD OF ITS WHOLE REDACTION: what a
+// whole reading hands back is exactly what the coordinator would keep of the
+// transcript redacted whole, in text and counts, from either harness's
+// decoder, keys split across entries wherever they fall. Within the hold it
+// is the entries joined, redacted with the rest of the result.
 //
-// Mutation: leave the counts out of either decoder's Result, and the record
-// past the bound reads as whole.
+// Mutation: leave the halves' counts out of the transcript's result, and the
+// record past the bound reads as whole.
 func TestATranscriptPastItsHoldIsTheRecordOfItsWholeRedaction(t *testing.T) {
 	t.Parallel()
-	const hold = 64 << 10
 	for name, entries := range map[string][]string{
-		"below the hold":                   runEntries(200, 3),
-		"past the hold, within the record": runEntries(900, 0, 300, 890),
-		"past the record":                  runEntries(6000, 0, 380, 3000, 4400, 5999),
+		"within the record": runEntries(200, 3),
+		"just past it":      runEntries(2500, 0, 1200, 2499),
+		"far past it":       runEntries(6000, 0, 380, 3000, 4400, 5999),
 	} {
 		join := strings.Join(entries, "\n")
-		for harness, d := range heldDecoders(t, hold) {
+		want, lines, bytes := recordOf(join)
+		for harness, d := range recordingDecoders(t) {
 			for _, e := range entries {
 				d.dec.Line(d.line(e))
 			}
 			got := d.dec.Result()
-			if len(join) <= hold {
+			if len(join) <= transcriptHoldBytes {
 				if got.Transcript != join || got.TranscriptElidedLines != 0 || got.TranscriptElidedBytes != 0 {
 					t.Errorf("%s, %s: kept %d bytes and counted %d lines, %d bytes; want the %d bytes of its "+
 						"entries joined", harness, name, len(got.Transcript), got.TranscriptElidedLines,
@@ -98,7 +96,6 @@ func TestATranscriptPastItsHoldIsTheRecordOfItsWholeRedaction(t *testing.T) {
 				}
 				continue
 			}
-			want, lines, bytes := recordOf(join)
 			if got.Transcript != want || got.TranscriptElidedLines != lines || got.TranscriptElidedBytes != bytes {
 				t.Errorf("%s, %s: kept %d bytes and counted %d lines, %d bytes; the record of the whole keeps "+
 					"%d, %d and %d", harness, name, len(got.Transcript), got.TranscriptElidedLines,
@@ -111,23 +108,11 @@ func TestATranscriptPastItsHoldIsTheRecordOfItsWholeRedaction(t *testing.T) {
 	}
 }
 
-// heldClaudeCode is Claude Code with its decoders' transcripts held to hold.
-type heldClaudeCode struct {
-	ClaudeCode
-	hold int
-}
-
-func (h heldClaudeCode) Events() Decoder {
-	d := &claudeEvents{}
-	d.transcript.hold = h.hold
-	return d
-}
-
-// heldRun is a box a Claude Code run held to hold was installed in, its event
-// stream the entries, one plain line each, and the runner.
-func heldRun(t *testing.T, hold int, entries []string) (*Runner, *sandbox.FakeSandbox, Paths) {
+// claudeRun is a box a Claude Code run was installed in, its event stream the
+// entries, one plain line each, and the runner.
+func claudeRun(t testing.TB, entries []string) (*Runner, *sandbox.FakeSandbox, Paths) {
 	t.Helper()
-	runner := New(heldClaudeCode{hold: hold})
+	runner := NewClaudeCode()
 	b := sandbox.NewFakeSandbox("box-1")
 	if err := runner.Install(t.Context(), b); err != nil {
 		t.Fatalf("Install: %v", err)
@@ -147,9 +132,8 @@ func heldRun(t *testing.T, hold int, entries []string) (*Runner, *sandbox.FakeSa
 // transcript, and the run's record reads as whole.
 func TestACollectedRunCarriesItsTranscriptsCounts(t *testing.T) {
 	t.Parallel()
-	const hold = 64 << 10
 	entries := runEntries(6000, 0, 3000)
-	runner, b, p := heldRun(t, hold, entries)
+	runner, b, p := claudeRun(t, entries)
 	const result = `{"type":"result","subtype":"success","is_error":false,"result":"done"}`
 	b.Put(p.Result(), result)
 	b.Put(p.ExitCode(), "0")
@@ -187,6 +171,13 @@ func (s *discardStream) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func (s *discardStream) Flush() (int64, int, error) {
+	if s.refuse {
+		return 0, 0, fmt.Errorf("refused: %w", redact.ErrDecidedEarly)
+	}
+	return 0, 0, nil
+}
+
 func (s *discardStream) Close() error {
 	if s.refuse {
 		return fmt.Errorf("refused: %w", redact.ErrDecidedEarly)
@@ -195,11 +186,14 @@ func (s *discardStream) Close() error {
 }
 
 // A TRANSCRIPT PAST ITS HOLD HOLDS ONLY ITS HALVES: however long a whole
-// reading runs, once it streams no entry is held raw.
+// reading runs, no entry is held raw past the hold and the one chunk gathered
+// for the redaction's next write ([transcriptLines.write]).
+//
+// Mutation: gather the entries until the result, and 64 MiB is held raw.
 func TestATranscriptPastItsHoldHoldsOnlyItsHalves(t *testing.T) {
 	t.Parallel()
 	stream := &discardStream{}
-	tr := transcriptLines{hold: 1 << 20, newStream: func(w io.Writer) transcriptStream {
+	tr := transcriptLines{newStream: func(w io.Writer) transcriptStream {
 		stream.w = w
 		return stream
 	}}
@@ -208,15 +202,15 @@ func TestATranscriptPastItsHoldHoldsOnlyItsHalves(t *testing.T) {
 	for total < 64<<20 {
 		tr.add(entry)
 		total += len(entry) + 1
-		if len(tr.lines) > 0 && tr.held > 1<<20 {
-			t.Fatalf("%d bytes of entries held raw, past the hold", tr.held)
+		if tr.held > transcriptHoldBytes || len(tr.pending) > lineChunkBytes {
+			t.Fatalf("%d bytes of entries and %d gathered are held raw", tr.held, len(tr.pending))
 		}
 	}
-	if len(tr.lines) != 0 || tr.held != 0 {
-		t.Errorf("after 64 MiB, %d entries (%d bytes) are held raw", len(tr.lines), tr.held)
+	if len(tr.lines) != 0 {
+		t.Errorf("after 64 MiB, %d entries are held raw", len(tr.lines))
 	}
-	if stream.fed != total-1 {
-		t.Errorf("the stream was fed %d bytes of %d", stream.fed, total-1)
+	if stream.fed+len(tr.pending) != total {
+		t.Errorf("the stream was fed %d bytes, %d gathered, of %d", stream.fed, len(tr.pending), total)
 	}
 }
 
@@ -245,21 +239,18 @@ func TestATranscriptTheStreamRefusesIsWithheld(t *testing.T) {
 	}
 }
 
-// A LIVE READING IS LIVE FROM ITS FIRST READ: however many entries the read
-// that begins it hands the decoder, past the hold or not, every one is shown,
-// and the decoder holds none for a Result.
+// A LIVE READING SHOWS THE RECORD FROM ITS FIRST READ: however many entries
+// the read that begins it hands the decoder, past the record or not, the view
+// is the redaction the record keeps and its last break, from the one whole
+// decoder its collection would go on with, which holds no entry raw.
 //
-// Mutation: leave the reading to mark itself live at its first take, and a
-// first read past the hold streams: nothing is shown, then or after.
-func TestALiveReadingIsLiveFromItsFirstRead(t *testing.T) {
+// Mutation: leave the reading's transcript unwatched at its start, and the
+// first read shows nothing.
+func TestALiveReadingShowsTheRecordFromItsFirstRead(t *testing.T) {
 	t.Parallel()
-	const hold = 4 << 10
 	entries := runEntries(400, 100)
 	join := strings.Join(entries, "\n")
-	if len(join) <= 4*hold {
-		t.Fatalf("the read of %d bytes is not well past the hold of %d", len(join), hold)
-	}
-	runner, b, p := heldRun(t, hold, entries)
+	runner, b, p := claudeRun(t, entries)
 	b.Put(p.Done(), "0")
 	reading := runner.Follow(sandbox.RunHandle{})
 	got, err := reading.Read(t.Context(), b)
@@ -270,35 +261,8 @@ func TestALiveReadingIsLiveFromItsFirstRead(t *testing.T) {
 		t.Errorf("the first read shows %d bytes from %q; want every entry, %d bytes of the transcript",
 			len(got.Text), got.Source, len(want))
 	}
-	if tr := &reading.(*follower).events.dec.(*claudeEvents).transcript; tr.stream != nil || len(tr.lines) != 0 {
-		t.Errorf("the reading's decoder streamed (%v) or holds %d entries", tr.stream != nil, len(tr.lines))
-	}
-}
-
-// A WHOLE READING HOLDS NO MORE OF A TRANSCRIPT THAN THE RECORD KEEPS: past
-// [sandbox.MaxRunTextBytes] each harness's decoder hands back the record of its
-// whole redaction, in text and counts, never the entries held raw only to be
-// redacted whole and cut where the box is read ([transcriptHoldBytes]).
-//
-// Mutation: hold back at sandbox.MaxFileBytes, and a transcript past the record
-// comes back whole and uncounted.
-func TestAWholeReadingHoldsNoMoreOfATranscriptThanTheRecordKeeps(t *testing.T) {
-	t.Parallel()
-	entries := runEntries(2500, 0, 1200, 2499)
-	join := strings.Join(entries, "\n")
-	if len(join) <= sandbox.MaxRunTextBytes {
-		t.Fatalf("the case's transcript is %d bytes, within the %d the record keeps", len(join), sandbox.MaxRunTextBytes)
-	}
-	want, lines, bytes := recordOf(join)
-	for harness, d := range heldDecoders(t, 0) {
-		for _, e := range entries {
-			d.dec.Line(d.line(e))
-		}
-		if got := d.dec.Result(); got.Transcript != want || got.TranscriptElidedLines != lines ||
-			got.TranscriptElidedBytes != bytes {
-			t.Errorf("%s: a transcript of %d bytes came back as %d bytes counting %d lines, %d bytes; the record "+
-				"of its whole redaction keeps %d, %d and %d", harness, len(join), len(got.Transcript),
-				got.TranscriptElidedLines, got.TranscriptElidedBytes, len(want), lines, bytes)
-		}
+	tr := reading.(*follower).events.decoded.transcript()
+	if tr.live || len(tr.lines) != 0 {
+		t.Errorf("the reading's decoder reads live (%t) or holds %d entries", tr.live, len(tr.lines))
 	}
 }

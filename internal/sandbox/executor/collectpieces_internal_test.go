@@ -52,7 +52,7 @@ func TestACollectionWeighsWhatItsOpensHold(t *testing.T) {
 	for _, errBytes := range []int{1 << 10, 64 << 20} {
 		b, sizes := collectedBox(3<<20, errBytes)
 		p := PathsFor(b)
-		c, err := r.openCollection(t.Context(), b, p, r.harness.Output(p))
+		c, err := r.openCollection(t.Context(), b, p, r.harness.Output(p), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -184,7 +184,7 @@ func TestACollectionReadsNoMorePiecesWholeThanItsBudgetHolds(t *testing.T) {
 		r := New(h)
 		b, _ := collectedBox(1<<10, 1<<10)
 		p := PathsFor(b)
-		c, err := r.openCollection(t.Context(), b, p, h.Output(p))
+		c, err := r.openCollection(t.Context(), b, p, h.Output(p), nil)
 		if err != nil {
 			t.Fatalf("%s: %v", h.Name(), err)
 		}
@@ -255,7 +255,7 @@ func TestAPieceReadWholeStandsForOneVersionOfItsFile(t *testing.T) {
 			}
 			r := NewClaudeCode()
 			p := PathsFor(b)
-			pieces, err := r.openCollection(t.Context(), b, p, r.harness.Output(p))
+			pieces, err := r.openCollection(t.Context(), b, p, r.harness.Output(p), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

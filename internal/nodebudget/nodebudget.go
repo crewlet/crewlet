@@ -33,6 +33,20 @@
 // ([Node.Of]'s order of keeping). Each launch is admitted against it by the
 // weight of the session it resumes (#1771).
 //
+// # The readings of its runs
+//
+// A node hosting boxes keeps a reading of each run it holds (internal/sandbox's
+// LiveFeeds): its live view, and the checkpoint its collection goes on from
+// rather than reading the run's event stream from its first byte. They are
+// the engine's heap, so a term of the runtime's line
+// (executor.NodeWork.Readings), never of a run's weight in the box line, which
+// the runtime's limit does not see. As many as the runs the box line admits at
+// once, each beside its reading; on a node with no box line, as many as the
+// memory its other lines and its own share leave hold, at most one per turn
+// ([Node.readings]). Past them, the
+// reading least recently advanced is let go and its collection reads from the
+// first byte.
+//
 // # The answers in flight
 //
 // Every payload answer the node builds for a peer, and every collection of a
@@ -80,6 +94,9 @@ type Lines struct {
 	// other lines and Gitlet's own shape, never below [Node.BoxFloor]; zero on
 	// a node hosting none of its company's boxes on its own host.
 	Boxes int64
+	// Readings is how many readings of its runs the node keeps at once, a
+	// count, not bytes: what Runtime keeps them by ([Node.Readings]).
+	Readings int
 }
 
 // Node is what a node's lines are computed from.
@@ -145,8 +162,69 @@ func (n Node) boxes(memory, engine int64, readSlots int) int64 {
 }
 
 // Of is n's lines on a node of memory bytes whose Gitlet read lane is
-// readSlots wide (zero where it serves none).
+// readSlots wide (zero where it serves none), the readings of its runs among
+// the runtime's counted off the lines it keeps without them ([Node.readings]):
+// so the box line they leave admits at least as many runs.
 func (n Node) Of(memory int64, readSlots int) Lines {
+	n.Work.Readings = 0
+	n.Work.Readings = n.readings(memory, n.of(memory, readSlots), readSlots)
+	l := n.of(memory, readSlots)
+	l.Readings = n.Work.Readings
+	return l
+}
+
+// UnsizedReadings is the most readings of its runs n keeps with no box line,
+// and all it keeps where its memory could not be read: one for each turn, the
+// collections it can take at once. A JUDGEMENT: a checkpoint past them only
+// saves a re-read later, at about 110 MiB of the runtime's line each. None
+// where it hosts no boxes.
+func (n Node) UnsizedReadings() int {
+	if !n.Work.Boxes {
+		return 0
+	}
+	return max(1, n.Work.Turns)
+}
+
+// readings is how many readings of its runs n keeps at once beside lines l,
+// kept without them on a node of memory bytes with readSlots of Gitlet, at
+// least one where n hosts boxes and none elsewhere. With a box line, the most
+// runs it admits at once, each at least the smallest one-turn base among n's
+// harnesses (executor.ResidentPeak): a set line's runs, or, where the line is
+// what the memory leaves, the runs a share of it admits beside a reading each
+// (executor.ReadingPoolBytes over nine tenths) above the line's floor. With
+// none, what the memory leaves past l and, in [Node.boxes]' order, the
+// engine's own share or Gitlet's shape, over each reading's line, at most
+// [Node.UnsizedReadings].
+func (n Node) readings(memory int64, l Lines, readSlots int) int {
+	if !n.Work.Boxes {
+		return 0
+	}
+	var least int64
+	for _, name := range n.Harnesses {
+		if peak, ok := executor.ResidentPeakOf(name); ok && peak.Base() > 0 && (least == 0 || peak.Base() < least) {
+			least = peak.Base()
+		}
+	}
+	each := int64(executor.ReadingPoolBytes) * 10 / 9
+	if l.Boxes > 0 && least > 0 {
+		if n.BoxRuns > 0 {
+			return int(max(1, l.Boxes/least))
+		}
+		floor, _ := n.BoxFloor()
+		return int(max(1, min(l.Boxes/(least+each), (l.Boxes-floor)/each)))
+	}
+	left := memory - l.Kept()
+	if readSlots > 0 {
+		backed := min(int64(readSlots), max(0, left)/gitproc.CoreMemory)
+		left -= max(backed*gitproc.CoreMemory, gitproc.TransferShare)
+	} else {
+		left -= cache.ServingMemoryPerCore
+	}
+	return int(min(int64(n.UnsizedReadings()), max(1, left/each)))
+}
+
+// of is [Node.Of] with the readings n's work says.
+func (n Node) of(memory int64, readSlots int) Lines {
 	sizedBy := int64(0)
 	if n.PageCacheSized {
 		sizedBy = memory

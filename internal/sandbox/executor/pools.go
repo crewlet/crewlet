@@ -1,5 +1,7 @@
 package executor
 
+import "github.com/crewlet/crewlet/internal/sandbox"
+
 // NodeWork is what a node runs of this package's pools, which the engine says,
 // as it alone reads the node's roles. The zero value runs none.
 type NodeWork struct {
@@ -16,6 +18,11 @@ type NodeWork struct {
 	// PersonReads is whether the node answers people's reads of transcripts,
 	// as its API does on a node serving ingress.
 	PersonReads bool
+	// Readings is how many readings of its runs a node hosting boxes keeps
+	// at once (internal/sandbox's LiveFeeds), each its run's live view and
+	// the checkpoint its collection goes on from: internal/nodebudget's,
+	// sized with the node's box line.
+	Readings int
 }
 
 // MemoryPools is the most w's pools hold at once on a node of memory bytes,
@@ -31,10 +38,33 @@ func (w NodeWork) MemoryPools(memory int64) int64 {
 		live += int64(w.Turns+w.PeerReads)*baseTierReadBytes +
 			SessionTakesAtOnce*takeBaseHeldBytes +
 			CollectionLargeReadsAtOnce*largeReadHeldBytes() +
-			HoldingsReadsAtOnce*threadChainHeldBytes
+			HoldingsReadsAtOnce*threadChainHeldBytes +
+			int64(w.Readings)*readingHeldBytes
 	}
 	return live * limitHeadroomHalves / 2
 }
+
+// readingHeldBytes is what one reading of a run holds at its worst between its
+// reads: its checkpoint ([checkpointHeldBytes]), the text its transcript's
+// and its error stream's views keep until the next read takes it
+// ([sandbox.LiveHoldBytes] each), and the host's snapshot of what it showed
+// (internal/sandbox's liveSnapshot, at most [sandbox.LiveHoldBytes] and
+// [sandbox.MaxRunTextBytes] past it).
+const readingHeldBytes = checkpointHeldBytes + 3*sandbox.LiveHoldBytes + sandbox.MaxRunTextBytes
+
+// ReadingPoolBytes is what each reading adds to [NodeWork.MemoryPools]:
+// [readingHeldBytes] with the heap's room ([limitHeadroomHalves]), which
+// internal/nodebudget sizes a node's count of readings by.
+const ReadingPoolBytes = readingHeldBytes * limitHeadroomHalves / 2
+
+// checkpointHeldBytes is what one run's reading holds between its reads at
+// its worst, measured (BenchmarkACheckpointAtItsBounds): 62.7 MiB for a Claude
+// Code run whose last message is near [sandbox.MaxFileBytes] and unanswered,
+// its transcript's live redaction stream's stage windows (about 17 MiB, as
+// internal/redact's package doc states) beside the decoder's answer at its
+// bound; rounded up to 64 MiB. A run of fifty thousand requests holds at most
+// 20.9 MiB (BenchmarkACheckpointHeldBetweenReads).
+const checkpointHeldBytes = 64 << 20
 
 // largeReadHeldBytes is what the large slot ([CollectionLargeReadsAtOnce])
 // adds at its worst: the larger of its holders' figures, never their sum. Each

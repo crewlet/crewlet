@@ -70,10 +70,12 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 		var err error
 		if m, err = nodememory.Read(); err != nil {
 			log.Warn("engine_memory_limit_unset", "error", err)
+			e.readingsKept.Store(int64(e.budgetNode(boot).UnsizedReadings()))
 			return nil
 		}
 		lines = e.budgetNode(boot).Of(m.Bytes, 0)
 	}
+	e.readingsKept.Store(int64(lines.Readings))
 	outside = held + lines.Outside()
 	if err := e.keepBoxes(boot, m, lines); err != nil {
 		return err

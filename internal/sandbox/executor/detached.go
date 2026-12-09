@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -1159,15 +1160,16 @@ func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.R
 // not a success, its tokens, refs and transcript still collected and charged.
 // A read that fails is an error. Everything is redacted whole before anything
 // is bounded, since a secret cut in two survives as fragments; report and
-// failure leave whole, and the transcript whole up to what the record keeps
-// ([transcriptHoldBytes]), past it as the record keeps it, its redaction
-// streamed ([transcriptLines]): the coordinator bounds what is sent, in one place.
+// failure leave whole, and the transcript as the record keeps it, its
+// redaction streamed ([transcriptLines]): the coordinator bounds what is sent,
+// in one place.
 func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle,
 	answers *queue.AnswerBudget) (collected sandbox.Result, _ error) {
 	paths := PathsFor(box)
 	out := r.harness.Output(paths)
-	// EVERY PIECE OPENED, WEIGHED AND HELD before any is read (collectpieces.go).
-	pieces, openErr := r.openCollection(ctx, box, paths, out)
+	// EVERY PIECE OPENED, WEIGHED AND HELD before any is read (collectpieces.go),
+	// the event stream from the checkpoint the run's reading holds, MOVED here.
+	pieces, openErr := r.openCollection(ctx, box, paths, out, r.checkpointOf(handle.Reading, out.keepsLast()))
 	if openErr != nil {
 		return sandbox.Result{}, openErr
 	}
@@ -1197,7 +1199,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	)
 	var last streamLast
 	if out.Events {
-		streamed, refusal, err := r.decodeStream(ctx, pieces.stream, out.keepsLast())
+		streamed, refusal, err := r.decodeStream(ctx, pieces, out.keepsLast())
 		if err != nil {
 			return sandbox.Result{}, err
 		}
@@ -1783,15 +1785,18 @@ func unreadNote(unread int64, none bool) string {
 		humanSize(unread))
 }
 
-// decodeStream reads the event stream a collection opened through a fresh
-// decoder under ctx, whose end fails it, no further than the size it was
-// weighed at ([readStream]), and
-// marks its last line where keepLast asks, which [Runner.Collect] reads again
-// from the same open where the line stands for the result file. A stream still being written
-// ends its transcript where its redaction settled; one cut or written over
-// while read is refused, as one the box would not open because it is not a
-// regular file ([notRegularPiece]) is.
-func (r *Runner) decodeStream(ctx context.Context, stream *piece, keepLast bool) (decodedStream, string, error) {
+// decodeStream reads the event stream a collection opened under ctx, whose
+// end fails it, no further than the size it was weighed at ([readStream]):
+// through a fresh decoder from the first byte, or on from the checkpoint its
+// open keeps ([collectionPieces.resumed]). It marks the last line where
+// keepLast asks, which [Runner.Collect] reads again from the same open where
+// the line stands for the result file. A stream still being written ends its
+// transcript where its redaction settled; one cut or written over while read
+// is refused, as one the box would not open because it is not a regular file
+// ([notRegularPiece]) is.
+func (r *Runner) decodeStream(ctx context.Context, pieces *collectionPieces, keepLast bool) (decodedStream, string,
+	error) {
+	stream := pieces.stream
 	if stream.refusal != "" {
 		return decodedStream{request: contextRead{why: "the run's event stream was not read: " +
 			stream.refusal}}, stream.refusal, nil
@@ -1802,13 +1807,32 @@ func (r *Runner) decodeStream(ctx context.Context, stream *piece, keepLast bool)
 		defer stream.close()
 	}
 	read := readStream(ctx, stream)
-	decoded, err := r.decodeLines(read, keepLast, read.whole)
+	events, outcome := r.newEventReading(keepLast), "none"
+	switch {
+	case pieces.resumed != nil:
+		events, outcome = *pieces.resumed.read, "resumed"
+		// Nobody watches a collection: what its read writes is kept for
+		// the record alone.
+		events.transcript().unwatch()
+		// THE LAST LINE BEFORE THE CHECKPOINT is all an open from it reads
+		// again ([checkpoint.start]).
+		if _, err := io.CopyN(io.Discard, read, events.lines.taken-stream.from); err != nil {
+			return decodedStream{}, "", fmt.Errorf("executor: reading the event stream: %w", err)
+		}
+	case pieces.handed:
+		outcome = "changed"
+	}
+	decoded, err := r.decodeLines(read, &events, read.whole)
+	if err == nil {
+		log.InfoContext(ctx, "executor_collection_resumed", "harness", r.harness.Name(), "outcome", outcome,
+			"from", stream.from, "read", read.read, "size", stream.size)
+	}
 	switch {
 	case err != nil:
 		return decodedStream{}, "", err
 	case read.change == sandbox.FileChanged:
-		refusal := stream.withhold(sandbox.WithheldChanged, changedPiece(stream.path, stream.what, read.read,
-			stream.size))
+		refusal := stream.withhold(sandbox.WithheldChanged, changedPiece(stream.path, stream.what,
+			stream.from+read.read, stream.size))
 		return decodedStream{request: contextRead{why: "the run's event stream was not read: " + refusal}},
 			refusal, nil
 	case !read.whole():
@@ -1830,44 +1854,72 @@ func (r *Runner) decodeStream(ctx context.Context, stream *piece, keepLast bool)
 const unendedError = "the run's event stream was still being written when the collection read it, and had " +
 	"not said how the run ended, so what it said so far is not shown"
 
-// decodeLines decodes an event stream's lines from stream through a fresh
-// decoder, its unended last line a line only where whole says the stream
-// ended; where it did not, its transcript ends where its redaction settled.
-func (r *Runner) decodeLines(stream io.Reader, keepLast bool, whole func() bool) (decodedStream, error) {
-	events := r.harness.Events()
-	var last *streamLast
-	if keepLast {
-		last = &streamLast{seed: maphash.MakeSeed()}
+// decodeLines decodes an event stream's lines from stream through events, on
+// from where it stands, its unended last line a line only where whole says the
+// stream ended; where it did not, its transcript ends where its redaction
+// settled. A checkpoint that read the stream to its end already holds its
+// account ([eventReading.end]): the open is read on to its end alone, for
+// whole to tell what became of the file.
+func (r *Runner) decodeLines(stream io.Reader, events *eventReading, whole func() bool) (decodedStream, error) {
+	if events.account != nil {
+		if _, err := io.Copy(io.Discard, stream); err != nil {
+			return decodedStream{}, fmt.Errorf("executor: reading the event stream: %w", err)
+		}
+		return *events.account, nil
 	}
-	if err := eachLineOf(stream, events, r.lineBound, whole, last); err != nil {
+	if err := events.feed(bufio.NewReaderSize(stream, lineChunkBytes), false); err != nil {
 		return decodedStream{}, fmt.Errorf("executor: reading the event stream: %w", err)
 	}
-	if unended, ok := events.(streamUnended); ok && !whole() {
-		unended.streamUnended()
+	if !whole() {
+		return events.decodedOf(false), nil
 	}
-	out := decodedStream{result: events.Result(), ended: events.Ended(),
-		requests: events.Requests(), inFlight: events.InFlight(), undecided: events.Undecided()}
-	if spender, ok := events.(runSpender); ok {
-		if spent, stated := spender.runSpend(); stated {
-			out.spent = &spent
-		}
+	events.end()
+	return *events.account, nil
+}
+
+// checkpoint is a live reading's event stream as its collection goes on from
+// it ([sandbox.RunHandle.Reading]): its decoding, and the file it read as the
+// reading's last open found it.
+type checkpoint struct {
+	read *eventReading
+	id   sandbox.FileIdentity
+}
+
+// checkpointOf is the checkpoint reading holds for r's collection, nil where
+// it holds none r can go on from: another runner's reading, one with no
+// version of the stream begun, or one decoded otherwise (another harness, line
+// bound or last-line marking).
+func (r *Runner) checkpointOf(reading sandbox.LiveReading, keepLast bool) *checkpoint {
+	f, ok := reading.(*follower)
+	if !ok || f.runner.harness.Name() != r.harness.Name() || !f.events.began || f.events.id.Absent {
+		return nil
 	}
-	if reader, ok := events.(contextReader); ok {
-		out.request = reader.request()
+	read := &f.events.decoded
+	if read.bound != r.lineBound || (read.last != nil) != keepLast {
+		return nil
 	}
-	if reporter, ok := events.(windowReporter); ok {
-		out.window = reporter.reportedWindow()
+	return &checkpoint{read: read, id: f.events.id}
+}
+
+// start is where a collection's open goes on from: the checkpoint's place, or
+// the stream's last line where it was marked before it, so the open reads it
+// again ([streamLast.resultLine]) for at most a line's bound.
+func (c *checkpoint) start() int64 {
+	at := c.read.lines.taken
+	if l := c.read.last; l != nil && l.n > 0 && l.off < at {
+		at = l.off
 	}
-	if reporter, ok := events.(limitReporter); ok {
-		out.limits = reporter.limitReport()
-	}
-	if reporter, ok := events.(enforcerReporter); ok {
-		out.unheld = reporter.unheld()
-	}
-	if last != nil {
-		out.last = *last
-	}
-	return out, nil
+	return at
+}
+
+// fits reports whether an open of size bytes the body reads is of the file the
+// checkpoint read, not cut or written over since its last open, and holds what
+// it read: all of it, and no more, where it read the stream to its end.
+func (c *checkpoint) fits(body io.Reader, size int64) bool {
+	id, named := sandbox.IdentityOf(body)
+	at := c.read.lines.taken
+	return named && c.id.SameFile(id) && c.id.Change(id) != sandbox.FileChanged && at <= size &&
+		(c.read.account == nil || at == size)
 }
 
 // decodedStream is what a run's event stream said: the result as its decoder
@@ -1952,7 +2004,7 @@ func (l streamLast) resultLine(stream *piece) ([]byte, string, error) {
 			"so it was not read", stream.path, humanSize(l.skipped), humanSize(int64(l.bound))), nil
 	}
 	line := make([]byte, l.n)
-	n, err := sandbox.ReadAgain(stream.body, line, l.off)
+	n, err := sandbox.ReadAgain(stream.body, line, l.off-stream.from)
 	switch {
 	case errors.Is(err, sandbox.ErrCannotReadAgain):
 		return nil, stream.withhold(sandbox.WithheldChanged, fmt.Sprintf("the last line of %s, read in "+

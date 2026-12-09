@@ -2118,9 +2118,12 @@ runs: each pool at its worst, half again for the heap's room under the
 engine's [memory limit](../guides/deployment.md#the-engines-memory-limit), over
 that limit's nine tenths: 107 MiB for the
 [transcript reads](code-sandbox.md#reading-a-seats-sessions) its API answers,
-and on a node running seats too 1 891 MiB at the default `node.max_concurrent`
+and on a node running seats too 2 001 MiB at the default `node.max_concurrent`
 (its collections of runs and reads of its boxes for its peers, 8.5 MiB a
-turn, the sessions it takes from boxes, and its seats' reads). A Gitlet node
+turn, the sessions it takes from boxes, its seats' reads, and the
+[readings of its runs](../guides/deployment.md#the-boxes-line), about 110 MiB
+each, one at 2 GiB and up to one a turn, 5 398 MiB in all, as its memory
+leaves room for). A Gitlet node
 always serves ingress (git is served on the API listener, which only an
 ingress node mounts), so every Gitlet node keeps the transcript reads' pool,
 with seats or without; on a node of 2 GiB of memory a core in all, that costs
@@ -2137,7 +2140,7 @@ seats also holds its harness calls
 runs on its own host keep a line of their own, sized after one run and Gitlet's
 shape ([The boxes' line](../guides/deployment.md#the-boxes-line)): with Claude
 Code's 216 MiB runs, a seats node of 8 GiB on four cores keeps Gitlet 4 GiB, two
-cores' shape, and its boxes 897 MiB.
+cores' shape, and its boxes 677 MiB.
 The rest is the budget of its background work. Every step (the bitmap, the
 index without one, a cold cache's included, the commit-graph, the tip, a
 connectivity check, a compaction's build, a publication's) is held to the budget
@@ -2194,16 +2197,16 @@ At the default lanes, with and without seats beside Gitlet (MiB, rounded):
 | Node | Seats | Executor's pools | Answers in flight | Store's page cache | Read lane | Transfers | Kept for the broker, the engine's own heap and the rest of the store | Background budget |
 |---|---|---|---|---|---|---|---|---|
 | 2 GiB, one core | no | 107 | 284 | 128 | 128 | 2 | 613 | 340 |
-| 2 GiB, one core | yes | 1 891 | 284 | 128 | 128 | 1 | 0 | 0 |
+| 2 GiB, one core | yes | 2 001 | 284 | 128 | 128 | 1 | 0 | 0 |
 | 4 GiB, two cores | no | 107 | 284 | 256 | 256 | 6 | 1 397 | 452 |
-| 4 GiB, two cores | yes | 1 891 | 284 | 256 | 256 | 2 | 616 | 344 |
+| 4 GiB, two cores | yes | 2 768 | 284 | 256 | 256 | 1 | 233 | 75 |
 | 8 GiB, four cores | no | 107 | 284 | 512 | 512 | 13 | 2 965 | 900 |
-| 8 GiB, four cores | yes | 1 891 | 284 | 512 | 512 | 9 | 2 184 | 792 |
+| 8 GiB, four cores | yes | 2 768 | 284 | 512 | 512 | 8 | 1 801 | 523 |
 | 16 GiB, eight cores | no | 107 | 284 | 1 024 | 1 024 | 27 | 6 101 | 1 796 |
-| 16 GiB, eight cores | yes | 1 891 | 284 | 1 024 | 1 024 | 23 | 5 320 | 1 688 |
+| 16 GiB, eight cores | yes | 3 754 | 284 | 1 024 | 1 024 | 20 | 4 505 | 1 312 |
 
 Its pools, page cache and read lane alone outgrow 2 GiB, and a node keeps at
-least one transfer, so 2 GiB running seats beside Gitlet keeps 607 MiB more
+least one transfer, so 2 GiB running seats beside Gitlet keeps 717 MiB more
 than its memory, and its Go memory limit, 1 411 MiB, sits below the 1 958 MiB
 its pools and answers in flight keep: under concurrent load at the bounds its
 pools exceed the node, so expect GC pressure, then the out-of-memory killer.

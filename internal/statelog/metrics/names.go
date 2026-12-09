@@ -233,6 +233,8 @@ const (
 	ExecutorBoxMemoryCorrectedBytes = "crewlet.executor.box_memory.corrected_bytes"
 	ExecutorBoxMemoryReclaimed      = "crewlet.executor.box_memory.reclaimed"
 
+	ExecutorReadingsDropped = "crewlet.executor.readings.dropped"
+
 	ExecutorSessionNotContinued = "crewlet.executor.session.not_continued"
 	ExecutorSessionTrimmed      = "crewlet.executor.session.trimmed"
 	ExecutorCollectWithheld     = "crewlet.executor.collect.withheld"

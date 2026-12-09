@@ -110,39 +110,44 @@ func TestAnEventStreamIsReadAsOneVersionOfIt(t *testing.T) {
 }
 
 // EVERY RUNNER'S EVENT DECODER ENDS ITS TRANSCRIPT WHERE A STREAM STILL BEING
-// WRITTEN SETTLED ([streamUnended]), so no runner's transcript takes the size
+// WRITTEN SETTLED ([transcribed]), so no runner's transcript takes the size
 // its read found for its stream's end.
 //
 // Mutation: leave a runner's decoder out.
 func TestEveryRunnersDecoderEndsItsTranscriptWhereItsStreamSettled(t *testing.T) {
 	t.Parallel()
 	for _, h := range Registered() {
-		if _, ok := h.Events().(streamUnended); !ok {
+		if _, ok := h.Events().(transcribed); !ok {
 			t.Errorf("%s's event decoder does not end its transcript where its stream settled", h.Name())
 		}
 	}
 }
 
 // A TRANSCRIPT OF A STREAM STILL BEING WRITTEN KEEPS ONLY WHAT ITS REDACTION
-// SETTLED, to its last whole line: held, a line ending in a password's key,
-// whose value a later line may hold, is left out with all after it; streamed
-// past its hold with nothing its redaction made final, a note stands for it.
+// SETTLED, to its last whole entry: a line ending in a password's key, whose
+// value a later line may hold, is left out with all after it, held raw or
+// streamed past its hold; where the redaction refused, a note stands for it.
 //
 // Mutation: take the transcript as though its stream had ended.
 func TestATranscriptOfAStreamStillBeingWrittenKeepsWhatSettled(t *testing.T) {
 	t.Parallel()
 	entries := []string{"compiling the build", "linking the build", "the deploy's password:"}
-	for hold, want := range map[int]string{
-		1 << 20: "compiling the build\nlinking the build",
-		16:      "is not kept: its event stream was still being written",
+	refused := func(w io.Writer) transcriptStream { return &discardStream{w: w, refuse: true} }
+	for name, c := range map[string]struct {
+		tr   transcriptLines
+		want string
+	}{
+		"held raw": {transcriptLines{}, "compiling the build\nlinking the build"},
+		"streamed": {transcriptLines{hold: 1}, "compiling the build\nlinking the build"},
+		"refused":  {transcriptLines{hold: 1, newStream: refused}, "is not kept: its event stream was still being written"},
 	} {
-		tr := transcriptLines{hold: hold}
 		for _, e := range entries {
-			tr.add(e)
+			c.tr.add(e)
 		}
-		tr.unended = true
-		if text, _, _ := tr.result(); hold == 16 && !strings.Contains(text, want) || hold != 16 && text != want {
-			t.Errorf("at a hold of %d the transcript is %q; want %q", hold, text, want)
+		c.tr.unended = true
+		if text, _, _ := c.tr.result(); name == "refused" && !strings.Contains(text, c.want) ||
+			name != "refused" && text != c.want {
+			t.Errorf("%s: the transcript is %q; want %q", name, text, c.want)
 		}
 	}
 }
@@ -285,12 +290,12 @@ func TestAnEventStreamsReadEndedByItsContextIsAnError(t *testing.T) {
 	b.Streams = func(_ string, r io.Reader) io.Reader {
 		return &beforeRead{Reader: r, then: cancel}
 	}
-	stream, err := openStream(t.Context(), b, path)
+	stream, _, err := openStream(t.Context(), b, path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stream.close()
-	read, refusal, err := runner.decodeStream(ctx, stream, false)
+	read, refusal, err := runner.decodeStream(ctx, &collectionPieces{stream: stream}, false)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("a stream read whose context ended decoded %d bytes of answer, refusal %q, error %v; "+
 			"want the context's end as the error", len(read.result.Text), refusal, err)

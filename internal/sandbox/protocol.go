@@ -415,6 +415,13 @@ type RunHandle struct {
 	// for a read for another node the wait it carried ([failureReadBy]); zero
 	// where nothing bounds it but [FailureReadWait].
 	FailureReadBy time.Time
+
+	// Reading is this node's live reading of the job ([LiveFeeds.Take]),
+	// MOVED into its collection, which goes on from the event stream it
+	// decoded rather than from the stream's first byte where the box still
+	// holds the file it read ([Runner.Collect]); nil reads from the first
+	// byte. Never persisted, and never read again once handed over.
+	Reading LiveReading
 }
 
 // Result is one launch's outcome.
@@ -1144,15 +1151,17 @@ type Runner interface {
 
 	// Collect reads the finished job's result out of the box, holding its
 	// weight of answers, the node's answer budget, while it reads (in a
-	// peer's box read, until the reply is written: [queue.Replying]).
+	// peer's box read, until the reply is written: [queue.Replying]); from
+	// the handle's reading where it holds one ([RunHandle.Reading]).
 	Collect(ctx context.Context, box Sandbox, handle RunHandle, answers *queue.AnswerBudget) (Result, error)
 
 	// Follow begins a LIVE READING of what a job says about itself, for a
-	// person watching the run ([LiveReading]): advanced a read at a time,
-	// each read adding what the job has written since, settled and
-	// redacted, without ending, pausing or otherwise touching the job. Safe
-	// on a job in any state: one that has finished says so, and one that
-	// has said nothing yet reads as nothing rather than as an error.
+	// person watching the run and for its collection to go on from
+	// ([LiveReading]): advanced a read at a time, each read adding what the
+	// job has written since, settled and redacted, without ending, pausing
+	// or otherwise touching the job. Safe on a job in any state: one that
+	// has finished says so, and one that has said nothing yet reads as
+	// nothing rather than as an error.
 	Follow(handle RunHandle) LiveReading
 
 	// Count begins a LIVE COUNT of the model requests a running job shows

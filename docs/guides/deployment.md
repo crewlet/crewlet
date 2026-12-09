@@ -1123,6 +1123,30 @@ the memory leaves, in this order of keeping:
 
 A node hosting no such runs keeps no line, and sizes everything as before.
 
+A node hosting boxes also keeps, in the runtime's line, a **reading** of each
+run its boxes hold: the run's live view and the point its collection goes on
+from rather than reading the run's event stream from its first byte
+([Watching a run live](../concepts/code-sandbox.md#watching-a-run-live)). It
+keeps one for each run its boxes' line admits: with `node.max_box_runs` set,
+that many; unset, as many runs at the lightest one-turn peak among its
+harnesses, each beside its reading, as the line its other lines leave holds,
+never leaving the line less than one run at the heaviest peak, so the boxes'
+line is what is left after them. A node
+hosting boxes with no such line (`container` boxes with a memory of their own)
+keeps as many as its memory leaves room for past its other lines and the
+engine's own share (or Gitlet's one transfer), at least one and at most one
+for each turn it runs at once (`node.max_concurrent`), the collections it can
+take at once: 7 on a 4 GiB node at the defaults, one per turn from about
+8 GiB. Every node keeps at least one. Each is counted at 65.75 MiB, about 110 MiB of the runtime's line with
+the heap's room and the limit's tenth: what a reading was measured to hold
+between reads at its worst, 62.7 MiB for a run whose last message is near the
+32 MiB a stream line may hold (its transcript's redaction and the message
+itself), and the text its views keep. A long run of ordinary requests holds
+at most about 21 MiB. Past the count the reading least recently advanced is
+let go, counted on `crewlet.executor.readings.dropped` and logged as
+`sandbox_reading_dropped`, and that run's collection reads its event stream
+from the first byte, as it would with no reading: slower, never wrong.
+
 Each launch into such a cell waits, in arrival order, until its run fits in the
 line beside the runs already holding it, each weighed at the session it resumes.
 Every box holds its weight until it is gone, a paused one too. A waiting
@@ -1969,7 +1993,7 @@ Every figure above is of the memory the executor's pools, the answers in flight,
 [page cache](#the-page-cache) and the read lane leave: a Gitlet node keeps them first and sizes
 Gitlet by what is left
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), 107 MiB for the
-transcript reads its API answers and 1 891 MiB where it runs seats too, 284 MiB for the answers in flight, a
+transcript reads its API answers and 5 398 MiB where it runs seats too, 284 MiB for the answers in flight, a
 sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
 running seats also holds its harness calls and boxes
 ([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools

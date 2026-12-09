@@ -166,6 +166,19 @@ type WaiterOptions struct {
 	// Boxes is the node's box budget's part of each pass ([BoxPasser]): the
 	// coordinator in the engine. Nil keeps no budget.
 	Boxes BoxPasser
+
+	// Readings is this node's readings of its runs ([LiveFeeds]): each run a
+	// poll finds working or done has its reading advanced, so its collection
+	// goes on from where the reading stands; one a poll finds lost, gone or
+	// read back already has it forgotten. Nil keeps none.
+	Readings RunReadings
+}
+
+// RunReadings is a node's readings of its runs as its waiter keeps them
+// ([WaiterOptions.Readings]).
+type RunReadings interface {
+	Advance(run PendingRun)
+	Forget(turnID, launchID string)
 }
 
 // BoxPasser is the node's box budget as each pass of the waiter keeps it: the
@@ -231,6 +244,7 @@ type Waiter struct {
 	record    func(ctx context.Context, run PendingRun, value string, expires time.Time) error
 	save      SaveFunc
 	boxes     BoxPasser
+	readings  RunReadings
 
 	// pollBound is [pollBound], held on the value so a test can watch a box
 	// at its bound without waiting a minute for it.
@@ -326,6 +340,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		refresh:   opts.Refresh,
 		record:    opts.Record,
 		save:      opts.Save,
+		readings:  opts.Readings,
 		boxes:     opts.Boxes,
 		pollBound: pollBound,
 		slots:     make(chan struct{}, MaxConcurrentPolls),
@@ -713,6 +728,7 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 	if cause := lossOf(state); cause != "" && !w.lose(ctx, run, cause) {
 		return false
 	}
+	w.keepReading(run, state)
 	switch state {
 	case pollDone, pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
 		// UNREACHED FOR THE GIVE-UP WINDOW, the completion goes out anyway,
@@ -721,6 +737,21 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 		return w.announce(ctx, run, read)
 	}
 	return false
+}
+
+// keepReading has the node's reading of run advanced where its collection
+// is still to come, so it goes on from there, and forgotten where none here
+// will take it: its box is out of reach or gone, or its job was read back.
+func (w *Waiter) keepReading(run PendingRun, state pollState) {
+	if w.readings == nil {
+		return
+	}
+	switch state {
+	case pollRunning, pollDone:
+		w.readings.Advance(run)
+	case pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
+		w.readings.Forget(run.TurnID, run.LaunchID)
+	}
 }
 
 // announce announces run's job's completion where its schedule makes one due

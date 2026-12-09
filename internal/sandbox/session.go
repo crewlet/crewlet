@@ -3205,7 +3205,9 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 	// THE RELEASE ALONE: a failed Collect leaves it "", which confirms nothing.
 	var result Result
 	if asksMainThread(run, BoxReadLoss, ThreadTraitsOf(runner)) {
-		collected, err := runner.Collect(ctx, box, run.Handle(), c.answerBudget)
+		handle := run.Handle()
+		handle.Reading = c.takeReading(run)
+		collected, err := runner.Collect(ctx, box, handle, c.answerBudget)
 		countWithheld(c.collectMeter, collected.Withheld)
 		if err == nil {
 			result.HarnessVersion = collected.HarnessVersion

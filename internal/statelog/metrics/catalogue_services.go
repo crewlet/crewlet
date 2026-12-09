@@ -375,6 +375,17 @@ func serviceInstruments() []Instrument {
 				"is a node whose paused boxes crowd its running ones out.",
 		},
 		{
+			Name: ExecutorReadingsDropped, Kind: KindCounter, Unit: UnitCount,
+			Attributes: nil,
+			Shows: "Readings of its runs this node let go because it kept as " +
+				"many as its memory lines size, the one least recently " +
+				"advanced each time (`sandbox_reading_dropped`). That run's " +
+				"collection reads its event stream from the first byte rather " +
+				"than going on from the reading, so it is slower, never wrong. " +
+				"Steadily above zero is a node running more runs at once than " +
+				"its memory sizes readings for: give it more memory.",
+		},
+		{
 			Name: ExecutorSpoolHeldBytes, Kind: KindGauge, Unit: UnitBytes,
 			Attributes: nil,
 			Shows: "Bytes this engine process's executor-session spools hold " +

@@ -55,8 +55,11 @@ func TestANodesLinesAreItsPoolsItsPageCacheAndItsReadLane(t *testing.T) {
 		if sized {
 			sizedBy = memory
 		}
-		if want := work.MemoryPools(memory) * 10 / 9; l.Runtime != want {
-			t.Errorf("the runtime's line is %d, want the pools over nine tenths, %d", l.Runtime, want)
+		counted := work
+		counted.Readings = l.Readings
+		if want := counted.MemoryPools(memory) * 10 / 9; l.Runtime != want || l.Readings == 0 {
+			t.Errorf("the runtime's line is %d keeping %d readings, want the pools and those readings over "+
+				"nine tenths, %d", l.Runtime, l.Readings, want)
 		}
 		if want := int64(queue.AnswerBudgetBytes) * 10 / 9; l.Answers != want {
 			t.Errorf("the answers' line is %d, want the answer budget over nine tenths, %d", l.Answers, want)
@@ -195,5 +198,101 @@ func TestANodeShortOfItsFloorKeepsItAllTheSame(t *testing.T) {
 	if short.Boxes != floor || short.Kept() <= memory {
 		t.Errorf("a %d-byte node keeps %d for its boxes and %d in all, want its floor %d and more than "+
 			"its memory", memory, short.Boxes, short.Kept(), floor)
+	}
+}
+
+// A NODE KEEPS AS MANY READINGS OF ITS RUNS AS ITS BOX LINE ADMITS RUNS, in its
+// runtime's line: the most the line its other lines leave holds at the
+// lightest one-turn base among its harnesses, each beside its reading's own
+// line, never squeezing the box line below its floor; the runtime's line holds
+// each beside its pools, and the box line is the rest past them. None on a
+// node hosting no boxes. A node with no line is held to its memory in
+// TestANodeWithNoBoxLineKeepsTheReadingsItsMemoryLeavesRoomFor.
+//
+// Mutations, each red: count readings at the heaviest harness's base; leave
+// them out of the runtime's line; count them off the line as if they took
+// nothing of it; let them squeeze the line below its floor.
+func TestANodeKeepsAsManyReadingsAsItsBoxLineAdmitsRuns(t *testing.T) {
+	t.Parallel()
+	const gib = int64(1) << 30
+	light := min(baseOf(t, "claude-code"), baseOf(t, "opencode"))
+	each := int64(executor.ReadingPoolBytes) * 10 / 9
+	for _, memory := range []int64{4 * gib, 8 * gib, 32 * gib} {
+		n := seatsNode("claude-code", "opencode")
+		l := n.Of(memory, 0)
+		bare := n.Work
+		// The line the readings were counted off is the box line before
+		// they took their share of the memory.
+		before := l.Boxes + l.Runtime - bare.MemoryPools(memory)*10/9
+		floor, _ := n.BoxFloor()
+		more := int64(l.Readings) + 1
+		if l.Boxes < floor || l.Readings > 1 && l.Boxes/light < int64(l.Readings) ||
+			before-more*each >= more*light && before-more*each >= floor {
+			t.Errorf("%d GiB: %d readings leave a box line of %d MiB (%d MiB before them, its floor %d); "+
+				"want the most whose runs the line left admits at the lightest base, %d MiB, above the floor",
+				memory/gib, l.Readings, l.Boxes>>20, before>>20, floor>>20, light>>20)
+		}
+		with := bare
+		with.Readings = l.Readings
+		if l.Runtime != with.MemoryPools(memory)*10/9 || with.MemoryPools(memory) <= bare.MemoryPools(memory) {
+			t.Errorf("%d GiB: the runtime's line %d does not hold the %d readings beside the pools", memory/gib,
+				l.Runtime, l.Readings)
+		}
+		if l.Kept() != memory {
+			t.Errorf("%d GiB: the lines keep %d; the box line takes the rest past the readings", memory/gib,
+				l.Kept())
+		}
+	}
+	set := seatsNode("claude-code")
+	set.BoxRuns = 3
+	if got := set.Of(8*gib, 0).Readings; got != 3 {
+		t.Errorf("node.max_box_runs 3 keeps %d readings, want three", got)
+	}
+	if got := (nodebudget.Node{Work: executor.NodeWork{Turns: 8}}).Of(8*gib, 0).Readings; got != 0 {
+		t.Errorf("a node hosting no boxes keeps %d readings, want none", got)
+	}
+}
+
+// A NODE WITH NO BOX LINE KEEPS THE READINGS ITS MEMORY LEAVES ROOM FOR, one
+// for each turn at most: past its other lines and, in the box line's order of
+// keeping, the engine's own share or Gitlet's one transfer, each reading at
+// its line (executor.ReadingPoolBytes over nine tenths); one where nothing is
+// left, and one for each turn where its memory could not be read.
+//
+// Mutations, each red: lift the ceiling of one a turn; leave the engine's own
+// share out; leave Gitlet's transfer out; keep none where nothing is left.
+func TestANodeWithNoBoxLineKeepsTheReadingsItsMemoryLeavesRoomFor(t *testing.T) {
+	t.Parallel()
+	const gib = int64(1) << 30
+	n := seatsNode()
+	turns := n.Work.Turns
+	each := int64(executor.ReadingPoolBytes) * 10 / 9
+	if got := n.Of(64*gib, 0).Readings; got != turns {
+		t.Errorf("64 GiB: %d readings, want one for each of its %d turns", got, turns)
+	}
+	if got := n.UnsizedReadings(); got != turns {
+		t.Errorf("memory unread: %d readings, want one for each of its %d turns", got, turns)
+	}
+	for _, tc := range []struct {
+		memory int64
+		slots  int
+		share  int64
+	}{
+		{4 * gib, 0, cache.ServingMemoryPerCore},
+		{4 * gib, 2, gitproc.TransferShare},
+	} {
+		l := n.Of(tc.memory, tc.slots)
+		if l.Readings < 1 || l.Readings >= turns {
+			t.Fatalf("%d GiB, %d read slots: %d readings, want fewer than its %d turns and at least one",
+				tc.memory/gib, tc.slots, l.Readings, turns)
+		}
+		if left := tc.memory - l.Kept() - tc.share; left < 0 || left >= each {
+			t.Errorf("%d GiB, %d read slots: %d readings leave %d MiB past the lines and the %d MiB share; "+
+				"want less than one more reading's %d MiB, and no less than nothing", tc.memory/gib, tc.slots,
+				l.Readings, left>>20, tc.share>>20, each>>20)
+		}
+	}
+	if got := n.Of(2*gib, 0).Readings; got != 1 {
+		t.Errorf("2 GiB, its other lines past its memory: %d readings, want one", got)
 	}
 }
