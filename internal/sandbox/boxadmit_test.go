@@ -1,8 +1,10 @@
 package sandbox
 
 import (
+	"context"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -164,5 +166,77 @@ func TestOnlyAPausedBoxWhoseSessionIsKeptIsReclaimableForMemory(t *testing.T) {
 		if got := reclaimableForMemory(parked(tc.edit)); got != tc.want {
 			t.Errorf("%s: reclaimable %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// A LAUNCH WAITING FOR THE BOX LINE IS COUNTED UNTIL ITS ADMISSION RETURNS,
+// granted or given up: `box_memory_held` reads the count and the longest wait
+// off it, so a launch left counted once admitted or abandoned would hold the
+// alarm up for good, and one never counted would leave it down.
+//
+// Mutations, each red: count none at the wait, or forget none when the
+// admission returns.
+func TestALaunchWaitingForTheBoxLineIsCountedUntilItsAdmissionReturns(t *testing.T) {
+	t.Parallel()
+	for name, admitted := range map[string]bool{"admitted": true, "given up": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				budget := NewBoxBudget(4, nil)
+				rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.BoxBudget = budget })
+				rig.coordinator.boxStarted = true
+				held, err := budget.Admit(t.Context(), "", 4, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				held.Bind("box-1")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				req := launchReq("t2")
+				req.BoxWeight, req.Turn.AgentHandle = 4, "qa"
+				done := make(chan error, 1)
+				go func() {
+					a, err := rig.coordinator.admitBox(ctx, req, PriorBox{})
+					if a != nil {
+						a.Release()
+					}
+					done <- err
+				}()
+				synctest.Wait()
+				if got := rig.coordinator.MemoryWaits(); got.Launches != 1 || got.Seat != "qa" ||
+					!got.Since.Equal(rig.now) {
+					t.Fatalf("a launch queued behind a full line reads %+v, want qa's one wait since %s",
+						got, rig.now)
+				}
+				if admitted {
+					budget.Release("box-1")
+				} else {
+					cancel()
+				}
+				if err := <-done; (err == nil) != admitted {
+					t.Fatalf("the admission returned %v", err)
+				}
+				if got := rig.coordinator.MemoryWaits(); got != (MemoryWaits{}) {
+					t.Errorf("the launch is still counted waiting once its admission returned: %+v", got)
+				}
+			})
+		})
+	}
+}
+
+// THE LONGEST WAIT IS THE ONE NAMED, ties to the lower seat, so the alarm
+// names one launch however the turns iterate.
+func TestTheLongestWaitingLaunchIsTheOneNamed(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	var w memoryWaits
+	w.add("t1", "swe", base.Add(time.Minute))
+	w.add("t2", "qa", base)
+	w.add("t3", "pm", base)
+	if got := w.read(); got.Launches != 3 || got.Seat != "pm" || !got.Since.Equal(base) {
+		t.Errorf("three waits read %+v, want three, pm's the longest since %s", got, base)
+	}
+	w.done("t3")
+	if got := w.read(); got.Launches != 2 || got.Seat != "qa" {
+		t.Errorf("once pm's launch is admitted the waits read %+v, want two, qa's the longest", got)
 	}
 }

@@ -94,6 +94,29 @@ func (p ResidentPeak) Resuming(plain int64) int64 {
 	return p.At(min(plain, p.ResumeBound()))
 }
 
+// LargestWithin is the largest session a run resuming it holds within budget
+// bytes, as [ResidentPeak.At] weighs it, held to the largest the harness
+// resumes; zero where not even a run resuming nothing fits.
+func (p ResidentPeak) LargestWithin(budget int64) int64 {
+	env := p.envelope()
+	if env[0].Resident > budget {
+		return 0
+	}
+	for i := 1; i < len(env); i++ {
+		a, b := env[i-1], env[i]
+		if b.Resident <= budget {
+			continue
+		}
+		// THE LARGEST x THAT At's OWN ROUNDING KEEPS WITHIN: At rounds down,
+		// so on a segment rising less than a byte a byte several sessions
+		// weigh the same, and the largest of them is the answer.
+		rise, run := b.Resident-a.Resident, b.Session-a.Session
+		within := a.Session + ((budget-a.Resident+1)*run-1)/rise
+		return min(within, p.ResumeBound())
+	}
+	return p.ResumeBound()
+}
+
 func (p ResidentPeak) envelope() []PeakPoint {
 	env := slices.Clone(p.Points)
 	for i := 1; i < len(env); i++ {
