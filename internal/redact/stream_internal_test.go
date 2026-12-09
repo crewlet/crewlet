@@ -16,9 +16,13 @@ import (
 // StreamText is [streamText] for the package's external tests.
 var StreamText = streamText
 
-// StageAdvance is [stageAdvance], where a rule's stage's first window ends, for
-// the package's external tests.
-const StageAdvance = stageAdvance
+// StageAdvance is [stageAdvance], where a rule's stage's first window's
+// decisions end and its next resumes, and StageStep [stageStep], how far its
+// first window reads, for the package's external tests.
+const (
+	StageAdvance = stageAdvance
+	StageStep    = stageStep
+)
 
 // KeysBytes is [keysBytes], for the package's external tests.
 const KeysBytes = keysBytes
