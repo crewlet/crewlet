@@ -266,14 +266,13 @@ func (l *lineRun) done() {
 	}
 }
 
+// streamHeldBytes is one redact.Stream, as redact derives it from its table
+// and its own test holds every stream to.
+func streamHeldBytes() int64 { return int64(redact.StreamHeldBytes()) }
+
 // The figures [scrubHeldBytes] adds up, each the most one part of the scrub
 // holds.
 const (
-	// streamHeldBytes is one redact.Stream: its stages' windows, at most
-	// about 21 MiB of text and 28 MiB of what they keep beside it, as
-	// redact's package doc states and its own test holds (21,589 and 29,109
-	// KiB), and for a moment the 484 KiB its keys' stage outgrows: 49.98 MiB.
-	streamHeldBytes = 50 << 20
 	// scannerHeldBytes is one jsonscan.Scanner: its read buffer and its
 	// struct, the open containers' bits among it, as jsonscan's package doc
 	// states and its own test holds. The scrub never captures a value, so
@@ -343,7 +342,7 @@ type scrubTerm struct {
 // writers; the spool's ([spoolHeldBytes]); and the plan, a sixteenth of the
 // plaintext ([tarPlan]), beside its blocks.
 var scrubTerms = []scrubTerm{
-	{"streams", func(int64, int) int64 { return 2 * streamHeldBytes }},
+	{"streams", func(int64, int) int64 { return 2 * streamHeldBytes() }},
 	{"pieces", func(int64, int) int64 { return 2 * pieceHeldBytes }},
 	{"payloads", func(int64, int) int64 { return int64(payloadHeldBytes) }},
 	{"values", func(_ int64, longest int) int64 { return 2 * 4 * int64(longest) }},
