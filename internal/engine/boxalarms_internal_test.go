@@ -11,10 +11,14 @@ import (
 )
 
 // boxCompanyDoc is a company whose one seat runs Claude Code in a box placed
-// in runIn, with local.run_args extra.
+// in runIn, with local.run_args extra; a direct box reads no image.
 func boxCompanyDoc(runIn, runArgs string) string {
+	local := "{}"
+	if runIn == "container" {
+		local = "{image: img" + runArgs + "}"
+	}
 	return "name: Acme\nproviders:\n  sandbox:\n" +
-		"    local: {image: img" + runArgs + "}\n    default_run_in: " + runIn + "\n" +
+		"    local: " + local + "\n    default_run_in: " + runIn + "\n" +
 		"  llm:\n    main:\n      model: claude-golden\n" +
 		"roles:\n  - name: SWE\n    llm: [main]\n"
 }
