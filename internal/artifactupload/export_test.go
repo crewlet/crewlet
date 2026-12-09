@@ -57,7 +57,7 @@ func Signed(essence string) bool {
 // publish's first steps do, and leaves it as a run whose node died does: its
 // lease held, never renewed nor given back.
 func ClaimUpload(ctx context.Context, s *Service, c artifactsdomain.Call, upload string, id artifacts.ID) error {
-	lease, err := s.holdFinalize(ctx, upload)
+	lease, err := s.holdFinalize(ctx, upload, stillRunning)
 	if err != nil {
 		return err
 	}

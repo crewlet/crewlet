@@ -67,8 +67,8 @@
 //
 // # No node's clock decides a claim
 //
-// A keyed finalize holds its record's lease (coord.ClassUploadFinalize) from
-// before it reads the record until it ends, renewed on its own goroutine at
+// A keyed finalize holds its record's lease (coord.ClassUploadFinalize), once
+// the record is the caller's own, until it ends, renewed on its own goroutine at
 // the deployment's seat lease TTL, so a retry of the operation is refused while
 // the store holds it and takes the record up once the store says it lapsed or
 // was given back, however far the retrying node's clock stands from the first

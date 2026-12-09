@@ -119,8 +119,10 @@ type pending struct {
 
 // newRun claims the caller's upload for this run, or finds the run's own
 // reservation where a retry of the same operation made one. A keyed run holds
-// the record's finalize lease first, so a second run of the operation is
-// refused while it lives; its caller ends the run ([run.end]).
+// the record's finalize lease before it claims, so a second run is refused
+// while it lives; its caller ends the run ([run.end]). AN UPLOAD IS THE
+// CALLER'S OWN before its lease is taken, so another principal naming its id
+// never holds its owner's lease.
 func (s *Service) newRun(ctx context.Context, c artifactsdomain.Call, kind artifacts.Kind,
 	id artifacts.ID, upload string, p purpose) (*run, error) {
 
@@ -132,7 +134,15 @@ func (s *Service) newRun(ctx context.Context, c artifactsdomain.Call, kind artif
 		files: map[string]*pending{}, removes: map[string]bool{}, vendored: map[string]bool{},
 		versions: map[int]artifactsdomain.Version{}}
 	if upload != "" {
-		if err := r.holdRecord(ctx, upload); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
+		own, err := s.ownRecord(ctx, principal, upload) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
+		if err != nil {
+			return nil, err
+		}
+		busy := fmt.Sprintf("upload %s is claimed by another publish", upload)
+		if own.State == stateFinalizing && c.OpKey != "" && own.FinalizeKey == c.OpKey {
+			busy = stillRunning
+		}
+		if err := r.holdRecord(ctx, upload, busy); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 			return nil, err
 		}
 		claimed, err := s.claim(ctx, c, principal, upload, p, id) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
@@ -156,7 +166,7 @@ func (s *Service) newRun(ctx context.Context, c artifactsdomain.Call, kind artif
 // its finalize lease, ended again where the reservation cannot be read.
 func (r *run) takeStage(ctx context.Context, what string, id artifacts.ID) error {
 	stage := stageID(r.principal, r.c.OpKey, what)
-	if err := r.holdRecord(ctx, stage); err != nil {
+	if err := r.holdRecord(ctx, stage, stillRunning); err != nil {
 		return err
 	}
 	var err error
@@ -167,13 +177,18 @@ func (r *run) takeStage(ctx context.Context, what string, id artifacts.ID) error
 	return nil
 }
 
-// holdRecord takes record's finalize lease for a keyed run; a run under no key
-// has no retry to exclude.
-func (r *run) holdRecord(ctx context.Context, record string) error {
+// stillRunning is the refusal of a run whose operation's earlier run holds the
+// record's finalize lease.
+const stillRunning = "a publish under this operation key is still running; try again when it has answered"
+
+// holdRecord takes record's finalize lease for a keyed run, refused in busy's
+// words while another run holds it; a run under no key has no retry to
+// exclude.
+func (r *run) holdRecord(ctx context.Context, record, busy string) error {
 	if r.c.OpKey == "" {
 		return nil
 	}
-	lease, err := r.s.holdFinalize(ctx, record)
+	lease, err := r.s.holdFinalize(ctx, record, busy)
 	if err != nil {
 		return err
 	}
@@ -244,19 +259,8 @@ func takeOver(rec *record) { rec.offerStored() }
 func (s *Service) claim(ctx context.Context, c artifactsdomain.Call, principal, upload string,
 	p purpose, id artifacts.ID) (*record, error) {
 
-	own, err := s.ownRecord(ctx, principal, upload)
-	if err != nil {
+	if _, err := s.ownRecord(ctx, principal, upload); err != nil {
 		return nil, err
-	}
-	if own.State == stateOpen {
-		// THE WINDOW IS THE STORE'S to close: read once, ahead of the
-		// compare-and-set, which a window closing in between does not undo.
-		switch open, err := s.windowOpen(ctx, upload); {
-		case err != nil:
-			return nil, err
-		case !open:
-			return nil, fmt.Errorf("%w: %s", ErrUploadExpired, upload)
-		}
 	}
 	return s.updateRecord(ctx, upload, func(r *record) error {
 		switch {
@@ -269,6 +273,14 @@ func (s *Service) claim(ctx context.Context, c artifactsdomain.Call, principal, 
 			return nil
 		case r.State != stateOpen:
 			return fmt.Errorf("%w: upload %s is claimed by another publish", ErrUploadConsumed, upload)
+		}
+		// THE WINDOW IS THE STORE'S to close, asked by every round that may
+		// move the upload from open to finalizing.
+		switch open, err := s.windowOpen(ctx, upload); {
+		case err != nil:
+			return err
+		case !open:
+			return fmt.Errorf("%w: %s", ErrUploadExpired, upload)
 		}
 		r.State, r.FinalizeKey = stateFinalizing, c.OpKey
 		return nil

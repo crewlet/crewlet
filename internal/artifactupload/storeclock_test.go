@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -526,6 +527,63 @@ func TestARetriedIntentNeverExtendsItsWindow(t *testing.T) {
 	if want := opened.Add(objstore.PresignTerm(int64(len(page)))); !intent.ExpiresAt.Equal(want) {
 		t.Fatalf("the retried intent's window ends %v, want %v: the first asking's start and its term",
 			intent.ExpiresAt, want)
+	}
+}
+
+// countedClaims is the store's leases counting every claim of one resource.
+type countedClaims struct {
+	artifactupload.Leases
+	resource string
+	claims   atomic.Int64
+}
+
+func (c *countedClaims) TryAcquire(ctx context.Context, resource string, opts coord.AcquireOptions) (
+	*coord.Lease, coord.Refusal, error) {
+	if resource == c.resource {
+		c.claims.Add(1)
+	}
+	return c.Leases.TryAcquire(ctx, resource, opts)
+}
+
+// AN UPLOAD IS THE CALLER'S OWN BEFORE ITS LEASE IS TAKEN: another principal
+// naming its id is told there is no such upload and never claims its finalize
+// lease, which would refuse the owner's publish while it lived. A publish of
+// the owner's under another key, beside one holding the upload, is told the
+// upload is another publish's, not that its own is still running.
+//
+// Mutation: take the finalize lease in newRun before ownRecord.
+func TestAnUploadIsTheCallersOwnBeforeItsLeaseIsTaken(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{})
+	created := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page})
+	c := h.person("ada", h.opKey("publish"))
+	up := h.upload(c, created.Artifact, map[string]string{"notes.txt": "first notes"})
+	req := artifactupload.PublishRequest{Artifact: created.Artifact, Base: 1, Mode: manifest.ModePatch,
+		Upload: up, Files: []artifactupload.FileSpec{{Path: "notes.txt", Upload: true}}}
+	counted := &countedClaims{Leases: h.leases, resource: coord.UploadFinalizeResource(up)}
+	deps := h.deps
+	deps.Leases = counted
+	node, err := artifactupload.New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := node.Publish(t.Context(), h.person("bob", h.opKey("publish")), req); !errors.Is(err,
+		artifactupload.ErrUploadNotFound) {
+		t.Fatalf("another principal's publish of ada's upload answered %v, want no such upload", err)
+	}
+	if n := counted.claims.Load(); n != 0 {
+		t.Fatalf("another principal's publish claimed the upload's finalize lease %d times", n)
+	}
+	release := h.paused(func() error {
+		_, _, err := h.svc.Publish(context.Background(), c, req)
+		return err
+	})
+	_, _, err = node.Publish(t.Context(), h.person("ada", h.opKey("another")), req)
+	if !errors.Is(err, artifactupload.ErrUploadConsumed) || !strings.Contains(err.Error(), "another publish") {
+		t.Errorf("a publish under another key beside the one holding the upload answered %v", err)
+	}
+	if err := release(); err != nil {
+		t.Fatalf("the owner's publish answered %v", err)
 	}
 }
 
