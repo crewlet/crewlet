@@ -16,10 +16,12 @@ export const SENDS = Object.freeze({
   "Target.getTargetInfo": Object.freeze([]),
   "Target.getTargets": Object.freeze(["filter"]),
   // A person's control's (internal/browser/boxhelper/control): the hit test,
-  // a frame's session found by its frame tree, its own world in a frame, and
-  // the guard's descent to the focused field, its objects in one group.
+  // a date or time input's own shadow root read whole for its picker's
+  // indicator, a frame's session found by its frame tree, its own world in a
+  // frame, and the guard's descent to the focused field, its objects in one
+  // group.
   "DOM.getNodeForLocation": Object.freeze(["x", "y"]),
-  "DOM.describeNode": Object.freeze(["backendNodeId", "objectId", "depth"]),
+  "DOM.describeNode": Object.freeze(["backendNodeId", "objectId", "depth", "pierce"]),
   "DOM.getBoxModel": Object.freeze(["backendNodeId"]),
   "DOM.resolveNode": Object.freeze(["backendNodeId", "executionContextId", "objectGroup"]),
   "Page.getFrameTree": Object.freeze([]),

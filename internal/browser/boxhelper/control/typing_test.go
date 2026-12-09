@@ -11,18 +11,17 @@ import (
 )
 
 // typingPage is a browser_evaluate function that lays out a text input #name
-// at 20, 20, a textarea #notes at 20, 80, a password field #pin at 20, 200
-// and a date input #when at 20, 260, each 300 wide, #pin labelled at 340,
-// 205, 80 by 20, and focuses focus: at each input a field beacons its id, how
-// many keys went down on the page so far, and its value; and Control-K, the
-// page's own shortcut, focuses #pin.
+// at 20, 20, a textarea #notes at 20, 80 and a password field #pin at 20,
+// 200, each 300 wide, #pin labelled at 340, 205, 80 by 20, and focuses focus:
+// at each input a field beacons its id, how many keys went down on the page
+// so far, and its value; and Control-K, the page's own shortcut, focuses
+// #pin.
 func typingPage(focus string) string {
 	return `() => {
 		const at = (top, height) => 'position:absolute;left:20px;width:300px;top:' + top + 'px;height:' + height + 'px'
 		document.body.innerHTML = '<input id=name style="' + at(20, 30) + '"><textarea id=notes style="' +
 			at(80, 80) + '"></textarea><input id=pin type=password style="' + at(200, 30) + '">' +
-			'<label for=pin style="position:absolute;left:340px;top:205px;width:80px;height:20px">PIN</label>' +
-			'<input id=when type=date style="' + at(260, 30) + '">'
+			'<label for=pin style="position:absolute;left:340px;top:205px;width:80px;height:20px">PIN</label>'
 		let downs = 0
 		addEventListener('keydown', () => downs++, true)
 		addEventListener('keydown', (e) => e.ctrlKey && e.code === 'KeyK' && document.getElementById('pin').focus())
@@ -164,20 +163,6 @@ func TestTheGuardReadsTheFieldAgainOnceTheFocusMayMove(t *testing.T) {
 		if got := c.beaconed(0, 3); !slices.Equal(got, []string{"name-1-a", "name-1-ac", "notes-0-a"}) {
 			t.Errorf("the fields took %q, want the text before each move alone", got)
 		}
-	})
-}
-
-// A DATE IS TYPED WHERE ITS PICKER IS NOT DRAWN: a person's click on a date
-// input's first segment focuses it, and their digits, typed key by key since
-// its segments take no inserted text on either pin (M-2), fill it: the page
-// reads the date. On each pin with its Node.
-//
-// Mutation: insert a date's digits whole.
-func TestADateIsTypedWhereItsPickerIsNotDrawn(t *testing.T) {
-	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
-		c, f := typingOn(t, env, "name")
-		ok(t, "the digits after a click on the month", c.apply(t, f, clickAt(34, 275), typed("12252026")), 2)
-		awaitBeacon(t, c.page, "when-8-2026-12-25")
 	})
 }
 

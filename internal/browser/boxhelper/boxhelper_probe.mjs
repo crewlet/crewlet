@@ -467,8 +467,8 @@
 //                                          with F's fields over it, none for
 //                                          null, a press on it landing on a
 //                                          popup select in a frame of another
-//                                          process where F has framed (its
-//                                          read and that frame's session's
+//                                          process where F has framed, offered
+//                                          (its read and that frame's session's
 //                                          detach each a call on the page);
 //                                          "frame" [F] sets F's fields
 //                                          over every frame; "dialog" [D] has a
@@ -490,19 +490,22 @@
 //                                          so far
 //   {"op":"input_lists"}                   every kind of event, and each
 //                                          closed list's values, the input
-//                                          reads a batch's events against
+//                                          reads a batch's events against,
+//                                          and its reasons (REASONS)
 //   {"op":"classify","facts":F}            the guard's class (guard.mjs) of a
 //                                          field that says F of itself in its
 //                                          frame's world, whether its
 //                                          segments take typed digits as keys,
-//                                          and whether it takes inserted text
+//                                          whether it takes inserted text, and
+//                                          its picker
 //   {"op":"focused"}                       the guard's finding on the page in
 //                                          view of the supervisor the
 //                                          supervise op runs with "control":
 //                                          its class, whether it is typed key
 //                                          by key, whether it takes inserted
-//                                          text, an unknown field's id; null
-//                                          with no page in view
+//                                          text, its picker, an unknown
+//                                          field's id; null with no page in
+//                                          view
 //   {"op":"field_ids","next":N}            the guard's ids (guard.mjs) of
 //                                          fields a, b and a again from N,
 //                                          beside a registry of boot
@@ -2053,7 +2056,7 @@ const commands = {
         hold: undefined,
         dialog: false,
       }
-      n.findings = [{ class: "safe", typed: false, inserts: true }]
+      n.findings = [{ class: "safe", typed: false, inserts: true, picker: "" }]
       const touch = (kind) => (...a) => {
         n.applied.push({ kind, args: a, at: clock.now() })
         const stalls = n.stall === true || (Array.isArray(n.stall) && n.stall.includes(kind))
@@ -2121,6 +2124,7 @@ const commands = {
           dialogOn: () => n.dialog,
           touched: (page, closes = true) => void n.touched.push(closes),
           opening: () => ({ opened: new Promise(() => {}), stop() {} }),
+          offer: () => {},
           offerOn: (id) => (id === "s1" ? n.view?.page : undefined),
           choose: async () => undefined,
           typeOf: (id) => (id === "d1" ? "alert" : undefined),
@@ -2171,7 +2175,8 @@ const commands = {
     return { answered: answered ?? null, sent, applied, touched, logged, now: clock.now() }
   },
   // input_lists is every kind of event, and every value of each closed list,
-  // the box reads a batch's events against.
+  // the box reads a batch's events against, and every reason it refuses one
+  // with.
   input_lists() {
     return {
       kinds: Object.keys(input.KINDS),
@@ -2184,6 +2189,7 @@ const commands = {
       named_keys: input.NAMED_KEYS,
       key_codes: input.KEY_CODES,
       text_sources: input.TEXT_SOURCES,
+      reasons: input.REASONS,
     }
   },
   classify({ facts }) {

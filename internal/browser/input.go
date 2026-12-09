@@ -393,6 +393,11 @@ const (
 	RefusedSensitiveField RefusalReason = "sensitive_field"
 	RefusedUnknownField   RefusalReason = "unknown_field"
 	RefusedNoSelection    RefusalReason = "no_selection"
+	// RefusedPickerHidden is a press, a key or text holding a space that the
+	// box finds would open a date, time or colour input's picker or a
+	// select's popup, which the screen hides while it stays open, taking
+	// every key; a press on a select is offered instead.
+	RefusedPickerHidden RefusalReason = "picker_hidden"
 	// RefusedNoDialog, RefusedNoSelect and RefusedNoTab name a dialog, a
 	// select or a tab the box does not have open, or a page when none is in
 	// view; RefusedOptionUnknown a value the select offered none of.
@@ -421,9 +426,9 @@ const (
 // RefusalReasons is every reason a box of this build refuses an event with.
 func RefusalReasons() []RefusalReason {
 	return []RefusalReason{RefusedDialogOpen, RefusedTabChanged, RefusedFrameUnknown, RefusedOutOfView,
-		RefusedSensitiveField, RefusedUnknownField, RefusedNoSelection, RefusedNoDialog, RefusedNoSelect,
-		RefusedOptionUnknown, RefusedNoTab, RefusedNavFailed, RefusedPageCrashed, RefusedBootChanged,
-		RefusedNotHeld, RefusedPageUnresponsive, RefusedUndeclared}
+		RefusedSensitiveField, RefusedUnknownField, RefusedNoSelection, RefusedPickerHidden, RefusedNoDialog,
+		RefusedNoSelect, RefusedOptionUnknown, RefusedNoTab, RefusedNavFailed, RefusedPageCrashed,
+		RefusedBootChanged, RefusedNotHeld, RefusedPageUnresponsive, RefusedUndeclared}
 }
 
 // Valid reports whether r is a reason a box of this build refuses with.

@@ -80,6 +80,7 @@ type finding struct {
 	Class   string `json:"class"`
 	Typed   bool   `json:"typed"`
 	Inserts bool   `json:"inserts"`
+	Picker  string `json:"picker"`
 	Field   string `json:"field"`
 }
 
@@ -367,24 +368,26 @@ const safePage = `<!doctype html><title>Safe</title>
 
 // A SAFE FIELD TAKES THE TEXT: a text input and a textarea are safe and take
 // inserted text, and a date input is safe and typed key by key, its segments
-// taking no inserted text; the page's own element focused is safe, taking none,
-// though DevTools names its frame on it as on a frame's owner; text and keys a
-// person types into the input, and after clicking it, into the textarea, reach
-// each as typed. On each pin with its Node.
+// taking no inserted text, its picker a calendar the screen hides, the focus
+// on its segments; the page's own element focused is safe, taking none, though
+// DevTools names its frame on it as on a frame's owner; text and keys a person
+// types into the input, and after clicking it, into the textarea, reach each
+// as typed. On each pin with its Node.
 //
-// Mutations, each red: refuse everything; refuse every key and text; enter a
-// frame from any element DevTools names one on.
+// Mutations, each red: refuse everything; refuse every key and text; read
+// the date's focus as on its indicator; enter a frame from any element
+// DevTools names one on.
 func TestASafeFieldTakesTheText(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		g := guardOn(t, env)
 		g.page.Serve("/safe", safePage)
 		g.open(t, "safe")
 		for _, f := range []struct {
-			id             string
+			id, picker     string
 			typed, inserts bool
-		}{{"name", false, true}, {"notes", false, true}, {"when", true, false}} {
+		}{{"name", "", false, true}, {"notes", "", false, true}, {"when", "calendar", true, false}} {
 			g.focus(t, "#"+f.id, `() => { document.getElementById('`+f.id+`').focus(); return 'focused' }`)
-			want := finding{Class: "safe", Typed: f.typed, Inserts: f.inserts}
+			want := finding{Class: "safe", Typed: f.typed, Inserts: f.inserts, Picker: f.picker}
 			if got := g.focused(t, "#"+f.id); got != want {
 				t.Errorf("#%s is %+v, want %+v", f.id, got, want)
 			}
@@ -412,9 +415,9 @@ func TestASafeFieldTakesTheText(t *testing.T) {
 // FACTS reads it: an element of tag, an input or a textarea where native
 // names one, with extra over it.
 func facts(tag, native, typ string, extra map[string]any) map[string]any {
-	f := map[string]any{"tag": tag, "native": native, "type": typ, "autocomplete": "", "name": "", "id": "",
-		"aria_label": "", "placeholder": "", "label": "", "security": "none", "editable": false, "role": "",
-		"inside": false}
+	f := map[string]any{"tag": tag, "native": native, "type": typ, "readonly": false, "autocomplete": "", "name": "",
+		"id": "", "aria_label": "", "placeholder": "", "label": "", "security": "none", "editable": false, "role": "",
+		"inside": false, "popup": false}
 	maps.Copy(f, extra)
 	return f
 }
@@ -428,18 +431,22 @@ func textInput(extra map[string]any) map[string]any { return facts("input", "inp
 // case, digits and punctuation, a phrase also run in, or its aria-label,
 // placeholder or labels; near misses are safe; a field a script draws, by any
 // role, an embedded one, a frame not entered and a bare custom element are
-// unknown; a date is typed as keys; only a text field, an editable element or a
-// fenced frame takes inserted text. On the probe, each Node.
-//
+// unknown; a date is typed as keys, its picker a calendar but read-only, a
+// colour's a colour and a popup select's a menu; only a text field, an editable
+// element or a fenced frame takes inserted text. On the probe, each Node.
 // Mutations, each red: match inside a word; split no identifier; miss a run-in
-// phrase, a token as a name or a later role; let every field take inserted
-// text.
+// phrase, a token as a name or a later role; name no colour's or select's
+// picker, or a read-only date's; let every field take inserted text.
 func TestTheGuardsWordsHoldEveryDisguiseAndNoNearMiss(t *testing.T) {
 	type want struct {
-		Class string `json:"class"`
-		Typed bool   `json:"typed"`
+		Class  string `json:"class"`
+		Typed  bool   `json:"typed"`
+		Picker string `json:"picker"`
 	}
 	sensitive, unknown, safe := want{Class: "sensitive"}, want{Class: "unknown"}, want{Class: "safe"}
+	calendar, typedOnly := want{Class: "safe", Typed: true, Picker: "calendar"}, want{Class: "safe", Typed: true}
+	expiry, colour := want{Class: "sensitive", Typed: true, Picker: "calendar"}, want{Class: "safe", Picker: "colour"}
+	menu := want{Class: "safe", Picker: "menu"}
 	cases := map[string]struct {
 		facts map[string]any
 		want  want
@@ -514,11 +521,16 @@ func TestTheGuardsWordsHoldEveryDisguiseAndNoNearMiss(t *testing.T) {
 		"a combobox a script draws":   {facts("div", "", "", map[string]any{"role": "combobox listbox"}), unknown},
 		"a textbox after a role x":    {facts("div", "", "", map[string]any{"role": "x textbox"}), unknown},
 		"a custom element":            {facts("x-field", "", "", nil), unknown},
-		"a date":                      {facts("input", "input", "date", nil), want{Class: "safe", Typed: true}},
-		"a time":                      {facts("input", "input", "time", nil), want{Class: "safe", Typed: true}},
-		"a local date and time":       {facts("input", "input", "datetime-local", nil), want{Class: "safe", Typed: true}},
-		"a month":                     {facts("input", "input", "month", nil), want{Class: "safe", Typed: true}},
-		"a week":                      {facts("input", "input", "week", nil), want{Class: "safe", Typed: true}},
+		"a date":                      {facts("input", "input", "date", nil), calendar},
+		"a time":                      {facts("input", "input", "time", nil), calendar},
+		"a local date and time":       {facts("input", "input", "datetime-local", nil), calendar},
+		"a month":                     {facts("input", "input", "month", nil), calendar},
+		"a week":                      {facts("input", "input", "week", nil), calendar},
+		"a card's expiry month":       {facts("input", "input", "month", map[string]any{"autocomplete": "cc-exp"}), expiry},
+		"a read-only date":            {facts("input", "input", "date", map[string]any{"readonly": true}), typedOnly},
+		"a colour":                    {facts("input", "input", "color", nil), colour},
+		"a read-only colour":          {facts("input", "input", "color", map[string]any{"readonly": true}), colour},
+		"a popup select":              {facts("select", "", "", map[string]any{"popup": true}), menu},
 	}
 	inserts := map[string]struct {
 		facts map[string]any

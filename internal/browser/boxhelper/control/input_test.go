@@ -836,7 +836,7 @@ func TestAKeyOrTextWaitsForTheGuardBoundedAsAPagesCallIs(t *testing.T) {
 // printable ASCII; type on under a dialog.
 func TestADateOrTimeIsTypedAKeyACall(t *testing.T) {
 	const eventMS = 3_000
-	calendar := map[string]any{"class": "safe", "typed": true}
+	calendar := map[string]any{"class": "safe", "typed": true, "picker": "calendar"}
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		p := inputOn(t, env, nil)
 		stopped := func(what string, why browser.RefusalReason) {
@@ -928,12 +928,38 @@ func TestAKeyHeldDownStaysDownUntilItsUpWhereverTheFocusWent(t *testing.T) {
 	})
 }
 
-// THE BOX READS EVERY EVENT KIND AND VALUE THE ENGINE LISTS: input.mjs's kinds
-// and closed lists are internal/browser's, so a batch the hub takes is one
-// the box reads, and one the box reads the hub takes. On each Node.
+// A SELECT OFFERED KEEPS ITS RELEASE ACROSS ITS PAGE'S FIRST EVENTS: a left
+// press landing on a popup select as the hold's first input on its page is
+// offered, not dispatched, and a move before its release lets go of nothing,
+// so the release is swallowed as the offer's, never sent alone, a mouseup
+// with no press: the first event on a page lets go of what another page held,
+// but an offer names its own page. On the probe, over a stand-in page, on
+// each Node.
 //
-// Mutation: drop a button from input.mjs's list.
-func TestTheBoxReadsEveryEventKindAndValueTheEngineLists(t *testing.T) {
+// Mutation: forget the offer as the first event on a page lets go.
+func TestASelectOfferedKeepsItsReleaseAcrossItsPagesFirstEvents(t *testing.T) {
+	release := leftPress()
+	release.Action = string(browser.MouseUp)
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		from := len(p.do("view", map[string]any{"framed": true}).Applied)
+		p.send(1, leftPress(), moveTo(1), release)
+		p.applied("a press on a popup select, a move and its release", 1, 3)
+		if got := p.last.calls(from); !slices.Equal(got, []string{"read", "move"}) {
+			t.Errorf("the page was called %q, want the select read and the move alone", got)
+		}
+	})
+}
+
+// THE BOX READS EVERY EVENT THE ENGINE LISTS AND REFUSES IN ITS REASONS:
+// input.mjs's kinds and closed lists are internal/browser's, so a batch the
+// hub takes is one the box reads, and one the box reads the hub takes; and its
+// reasons are the engine's, so each refusal it answers is one the engine
+// reads. On each Node.
+//
+// Mutations, each red: drop a button from input.mjs's list; drop
+// picker_hidden from its reasons.
+func TestTheBoxReadsEveryEventTheEngineListsAndRefusesInItsReasons(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		var got struct {
 			Kinds         []string `json:"kinds"`
@@ -946,6 +972,7 @@ func TestTheBoxReadsEveryEventKindAndValueTheEngineLists(t *testing.T) {
 			NamedKeys     []string `json:"named_keys"`
 			KeyCodes      []string `json:"key_codes"`
 			TextSources   []string `json:"text_sources"`
+			Reasons       []string `json:"reasons"`
 		}
 		boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t).Do(map[string]any{"op": "input_lists"}, &got)
 		for name, l := range map[string]struct{ box, engine []string }{
@@ -959,6 +986,7 @@ func TestTheBoxReadsEveryEventKindAndValueTheEngineLists(t *testing.T) {
 			"named_keys":     {got.NamedKeys, sorted(browser.NamedKeys())},
 			"key_codes":      {got.KeyCodes, sorted(browser.KeyCodes())},
 			"text_sources":   {got.TextSources, sorted(browser.TextSources())},
+			"reasons":        {got.Reasons, sorted(browser.RefusalReasons())},
 		} {
 			if !slices.Equal(slices.Sorted(slices.Values(l.box)), l.engine) {
 				t.Errorf("the box reads %s %q, and the engine lists %q", name, l.box, l.engine)

@@ -12,7 +12,7 @@
 // internal/browser/boxhelper/control's package doc carries the argument.
 
 import { describe } from "./common.mjs"
-import { drop, popup } from "./hit.mjs"
+import { PICKER, drop, lands, popup } from "./hit.mjs"
 import { LINE_CONTROLS } from "./state.mjs"
 
 // KINDS is every kind of event this build reads, each with the members it
@@ -62,6 +62,14 @@ const SHORTCUT = Object.freeze(["Alt", "Control", "Meta"])
 // return, which may submit the field's form, and insert any other character
 // at the frame's selection, which the guard never read.
 const PRESSABLE = /^[\x20-\x7e]$/
+
+// REASONS is every reason the box refuses an event with, internal/browser's
+// RefusalReasons: refused answers no other.
+export const REASONS = Object.freeze([
+  ...["dialog_open", "tab_changed", "frame_unknown", "out_of_view", "sensitive_field", "unknown_field"],
+  ...["no_selection", "picker_hidden", "no_dialog", "no_select", "option_unknown", "no_tab", "nav_failed"],
+  ...["page_crashed", "boot_changed", "not_held", "page_unresponsive", "undeclared"],
+])
 
 // NAVIGATE is the page's method each navigation calls.
 const NAVIGATE = Object.freeze({ back: "goBack", forward: "goForward", reload: "reload" })
@@ -123,10 +131,13 @@ export class Input {
     this.applying = undefined
     this.playing = undefined
     // held is what the box pressed on held.record's page, in order:
-    // {key} or {button, clicks}; and offered the page whose left press opened
-    // a select's offer instead, whose release the page never sees either.
+    // {key} or {button, clicks}; offered the page whose left press opened a
+    // select's offer instead, whose release the page never sees either; and
+    // back a left press held back until its release (pressBack): {record, e,
+    // x, y, held, frameId}.
     this.held = undefined
     this.offered = undefined
+    this.back = undefined
   }
 
   // batch is a batch record from the relay of job, taken, or answered with
@@ -421,8 +432,10 @@ export class Input {
   // boot, of the tab still in view, inside its viewport, with no dialog open
   // there; rounded once to the pixel the browser's mouse lands on, as the hit
   // test reads it; a left press on a popup select offered to the person
-  // instead of dispatched, its release with it; and otherwise the modifiers
-  // it names held, as Playwright's mouse sends it.
+  // instead of dispatched, its release with it, one that would open a date,
+  // time or colour input's picker refused, and one on interactive content
+  // inside a colour input's label held back until its release (pressBack);
+  // and otherwise the modifiers it names held, as Playwright's mouse sends it.
   async pointer(e) {
     const record = this.pages.view
     if (record === undefined || record.closed) return "no_tab"
@@ -444,8 +457,15 @@ export class Input {
       this.offered = undefined
       return undefined
     }
+    if (left && e.action === "up" && this.back?.record === record) {
+      const back = this.back
+      this.back = undefined
+      const why = await this.pressBack(record, back, x, y)
+      if (why !== undefined) return why
+    }
     if (left && press) {
       this.offered = undefined
+      this.back = undefined
       const reading = popup(record, x, y, this.bounds, this.log)
       const read = await this.within(reading)
       if (read === LATE || !this.holds()) {
@@ -454,7 +474,13 @@ export class Input {
         void reading.then(drop)
         return read === LATE ? "page_unresponsive" : "not_held"
       }
-      if (read.value !== undefined) {
+      if (read.value === PICKER) return "picker_hidden"
+      if (read.value?.held !== undefined) {
+        if (e.action === "down") {
+          this.back = { record, e, x, y, ...read.value }
+          return undefined
+        }
+      } else if (read.value !== undefined) {
         if (e.action === "down") this.offered = record
         return void this.prompts.offer(record, read.value)
       }
@@ -479,16 +505,38 @@ export class Input {
     return this.call(record, () => page.mouse.up({ button, clickCount }), { lift: { button } })
   }
 
-  // typing applies a key or text event on the page in view, with no dialog open
-  // there, where the guard lets it reach the focused field: a key with the
-  // modifiers it names held, as Playwright's keyboard sends it, pressed or let
-  // go in turn, the up of one held down let go wherever the focus went, since
-  // it types nothing; committed text with none held, inserted whole as an input
-  // method commits it, whatever the person's layout, only where the field takes
-  // it (the guard's inserts), since the browser commits it at a selection a
-  // focus elsewhere may have left in another field; or, in a date or time
-  // field, whose segments take no inserted text, typed a key a call, each only
-  // while the hold holds and no dialog is open there, PRESSABLE's alone.
+  // pressBack sends a left press held back, one on interactive content
+  // inside a colour input's label, whose release elsewhere in the label
+  // would have the browser click the label and open the picker: at its own
+  // point, before its release at x, y is sent as any other. Refused
+  // picker_hidden, nothing sent, where that release would (lands); and left
+  // unsent where its point holds another node now, the release clicking
+  // nothing, as a press on a node gone would.
+  async pressBack(record, back, x, y) {
+    const landing = await this.within(lands(record, back, { x, y }, this.log))
+    if (landing === LATE || !this.holds()) return landing === LATE ? "page_unresponsive" : "not_held"
+    if (landing.value === "picker") return "picker_hidden"
+    if (landing.value === "moved") return undefined
+    const clicks = back.e.clicks ?? 1
+    let why = await this.modifiers(record, back.e.modifiers ?? [])
+    why ??= await this.call(record, () => record.page.mouse.move(back.x, back.y))
+    why ??= await this.call(record, () => record.page.mouse.down({ button: "left", clickCount: clicks }), {
+      press: { button: "left", clicks },
+    })
+    return why
+  }
+
+  // typing applies a key or text event on the page in view, with no dialog
+  // open there, where the guard lets it reach the focused field and it opens
+  // no picker the screen hides (opens): a key with the modifiers it names
+  // held, as Playwright's keyboard sends it, the up of one held down let go
+  // wherever the focus went, since it types nothing; committed text with none
+  // held, inserted whole as an input method commits it, whatever the person's
+  // layout, only where the field takes it (the guard's inserts), since the
+  // browser commits it at a selection a focus elsewhere may have left in
+  // another field; or, in a date or time field, whose segments take no
+  // inserted text, typed a key a call, each only while the hold holds and no
+  // dialog is open there, PRESSABLE's alone.
   async typing(turn, e) {
     const record = this.pages.view
     if (record === undefined || record.closed) return "no_tab"
@@ -498,6 +546,7 @@ export class Input {
     if (e.action !== "up" || this.held?.record !== record || !this.held.pressed.some((h) => h.key === key)) {
       const field = await this.field(turn, record)
       if (field !== undefined) return field
+      if (opens(turn.found.picker, e)) return "picker_hidden"
     }
     this.prompts.touched(record.page)
     const keyboard = record.page.keyboard
@@ -600,10 +649,11 @@ export class Input {
   }
 
   // pressing is what is held on record's page, what was held on another let
-  // go first: each page has a keyboard and a mouse of its own.
+  // go first: each page has a keyboard and a mouse of its own. A press held
+  // back and a select offered name their page, so they stay.
   pressing(record) {
     if (this.held?.record !== record) {
-      void this.release()
+      void this.lift(this.held)
       this.held = { record, pressed: [] }
     }
     return this.held.pressed
@@ -624,6 +674,12 @@ export class Input {
     const held = this.held
     this.held = undefined
     this.offered = undefined
+    this.back = undefined
+    return this.lift(held)
+  }
+
+  // lift lets go of what held pressed on its page, the last first.
+  async lift(held) {
     if (held === undefined) return undefined
     const { page } = held.record
     for (const { key, button } of held.pressed.reverse()) {
@@ -646,6 +702,7 @@ export class Input {
   launched() {
     this.held = undefined
     this.offered = undefined
+    this.back = undefined
   }
 
   // tab puts the tab e names in view, what is pressed let go first: the
@@ -752,19 +809,61 @@ export class Input {
   }
 }
 
-// refused is a batch refused at index for why, a reason or {reason, field},
-// the events before it applied.
+// refused is a batch refused at index for why, one of REASONS or {reason,
+// field}, the events before it applied.
 function refused(index, why) {
-  if (typeof why === "string") return { result: "refused", applied: index, index, reason: why }
-  return { result: "refused", applied: index, index, reason: why.reason, field: why.field }
+  const reason = typeof why === "string" ? why : why.reason
+  if (!REASONS.includes(reason)) throw new Error(`the box declares no reason ${reason}`)
+  if (typeof why === "string") return { result: "refused", applied: index, index, reason }
+  return { result: "refused", applied: index, index, reason, field: why.field }
+}
+
+// OPENING is what opens each picker the guard names from its field, focused,
+// as measured on both pins: on a date or time input's segments, ArrowDown
+// under Alt, F4 under any modifiers and a space; on its indicator, which a
+// Tab reaches, Enter but under Alt, Control or Meta, and a space; on a colour
+// input, that Enter; on a popup select, ArrowDown or ArrowUp under Alt, F4
+// but under Alt or Control, and that Enter. A key let go opens none, nor do
+// the others there. A space comes only in text, which a date or time input's
+// segments take as a key, and a colour input or a select takes none.
+const OPENING = Object.freeze({
+  calendar: Object.freeze({ keys: [{ key: "ArrowDown", needs: "Alt" }, { key: "F4" }], space: true }),
+  indicator: Object.freeze({ keys: [{ key: "Enter", unless: SHORTCUT }], space: true }),
+  colour: Object.freeze({ keys: [{ key: "Enter", unless: SHORTCUT }], space: false }),
+  menu: Object.freeze({
+    keys: [
+      { key: "ArrowDown", needs: "Alt" },
+      { key: "ArrowUp", needs: "Alt" },
+      { key: "F4", unless: ["Alt", "Control"] },
+      { key: "Enter", unless: SHORTCUT },
+    ],
+    space: false,
+  }),
+})
+
+// opens is whether e, a key or text event on a field whose picker the guard
+// named, opens it (OPENING).
+function opens(picker, e) {
+  const opening = OPENING[picker]
+  if (opening === undefined) return false
+  if (e.kind === "text") return opening.space && e.text.includes(" ")
+  if (e.action === "up") return false
+  const held = e.modifiers ?? []
+  return opening.keys.some(
+    (k) =>
+      k.key === e.key &&
+      (k.needs === undefined || held.includes(k.needs)) &&
+      !(k.unless ?? []).some((m) => held.includes(m)),
+  )
 }
 
 // moves is whether e may move the page's focus, so the guard reads the field
 // again at the next key, text or copy: a mouse event but a move, since the
-// browser clicks at a release; a release event, which lets a button go; a
-// tab, a navigation, a dialog's answer, a choice, the Tab, Enter and Escape
-// keys, and a key under Alt, Control or Meta, which an access key, the
-// browser or a page's own shortcut may answer by focusing a field.
+// browser clicks at a release, and a press held back is sent there
+// (pressBack); a release event, which lets a button go; a tab, a navigation,
+// a dialog's answer, a choice, the Tab, Enter and Escape keys, and a key
+// under Alt, Control or Meta, which an access key, the browser or a page's
+// own shortcut may answer by focusing a field.
 function moves(e) {
   switch (e.kind) {
     case "mouse":

@@ -86,6 +86,8 @@ export const SENSITIVE_TOKENS = Object.freeze([
 // what a script draws or a plugin shows, and a frame the descent did not
 // enter, a fenced frame's always, DevTools naming no frame of it on the
 // page's side.
+// INDICATOR is the pseudo-element a segmented input's user-agent shadow root
+// draws its picker's indicator as, which DevTools names.
 const TEXT_TYPES = new Set(["text", "search", "url", "tel", "email", "password", "number"])
 const SEGMENTED = new Set(["date", "time", "datetime-local", "month", "week"])
 const ROLES = new Set(["textbox", "searchbox", "combobox"])
@@ -93,6 +95,7 @@ const OPAQUE = new Set(["canvas", "embed", "object", "iframe", "frame", "fencedf
 // OWNERS are the elements whose frame the descent enters: DevTools gives a
 // document's element its own frame's id too, which names no frame within.
 const OWNERS = new Set(["iframe", "frame", "object", "embed"])
+const INDICATOR = "-webkit-calendar-picker-indicator"
 
 // FOLLOW answers the element focused under from, a document or a shadow root,
 // through the open shadow roots script sees, or null.
@@ -121,6 +124,7 @@ const FACTS = `function (most) {
     tag: this.localName,
     native,
     type: native === "input" ? this.type : "",
+    readonly: native === "input" && this.readOnly,
     autocomplete: cut(this.getAttribute("autocomplete")),
     name: cut(this.getAttribute("name")),
     id: cut(this.id),
@@ -131,6 +135,7 @@ const FACTS = `function (most) {
     editable: this.isContentEditable === true,
     role: cut(this.getAttribute("role")),
     inside: inside(this) || inside(this.shadowRoot),
+    popup: this instanceof HTMLSelectElement && !this.multiple && this.size <= 1,
   }
 }`
 
@@ -177,13 +182,19 @@ const HELD = `(from) => {
 const HELD_TOP = `function () { return (${HELD})(this.ownerDocument) }`
 const HELD_IN = `function () { return (${HELD})(this) }`
 
+// INNER answers the pseudo-element a user-agent shadow root has focused.
+const INNER = `function () { return this.activeElement?.getAttribute("pseudo") ?? "" }`
+
 // classify is the class of a field by what it says of itself in its frame's
 // world (FACTS): sensitive, unknown or safe; whether its segments take typed
-// digits as keys alone; and whether it takes inserted text, as a text field or
-// an editable element does, and a fenced frame, its content unread like a frame
-// the descent could not enter, where on anything else the browser would commit
-// it at the frame's selection, which the focus may have left in another field
-// (both pins).
+// digits as keys alone; whether it takes inserted text, as a text field or
+// an editable element does, and a fenced frame, its content unread like a
+// frame the descent could not enter, where on anything else the browser would
+// commit it at the frame's selection, which the focus may have left in
+// another field (both pins); and the picker its keys open that the screen
+// does not show, calendar for a writable segmented input's (a read-only
+// one's open none, both pins), colour for a colour input's, menu for a
+// select's popup, or "".
 export function classify(facts) {
   const f = facts !== null && typeof facts === "object" ? facts : {}
   const native = text(f.native)
@@ -195,6 +206,8 @@ export function classify(facts) {
   const entry = field || f.editable === true || scripted
   const typed = native === "input" && SEGMENTED.has(type)
   const inserts = field || f.editable === true || tag === "fencedframe"
+  const colour = native === "input" && type === "color"
+  const picker = typed && f.readonly !== true ? "calendar" : colour ? "colour" : f.popup === true ? "menu" : ""
   const tokens = text(f.autocomplete).toLowerCase().split(/\s+/)
   if (
     (native === "input" && type === "password") ||
@@ -202,7 +215,7 @@ export function classify(facts) {
     tokens.some((t) => SENSITIVE_TOKENS.includes(t)) ||
     (entry && named(f))
   ) {
-    return { class: "sensitive", typed, inserts }
+    return { class: "sensitive", typed, inserts, picker }
   }
   if (
     (f.editable === true && native === "") ||
@@ -210,9 +223,9 @@ export function classify(facts) {
     (scripted && !field) ||
     (tag.includes("-") && f.inside !== true)
   ) {
-    return { class: "unknown", typed, inserts }
+    return { class: "unknown", typed, inserts, picker }
   }
-  return { class: "safe", typed, inserts }
+  return { class: "safe", typed, inserts, picker }
 }
 
 // LISTED is each of SENSITIVE_WORDS as the words it is matched as.
@@ -280,8 +293,9 @@ export class Guard {
     this.checks = 0
   }
 
-  // check is the field focused on record's page: {class, typed, inserts}, an
-  // unknown one's id as field, and with copy what a copy reads there
+  // check is the field focused on record's page: {class, typed, inserts,
+  // picker}, the picker indicator where the focus inside a segmented input is
+  // on it, an unknown one's id as field, and with copy what a copy reads there
   // (selected), at most copy code points, as copied {text, cut} or
   // {sensitive: true}, unless the field is sensitive. A descent that fails is
   // tried once more on fresh worlds and sessions, then is unknown, logged
@@ -302,9 +316,10 @@ export class Guard {
     }
   }
 
-  // descend follows record's focus to the field and classifies it, the
-  // deepest element reached kept in at, every object it holds in one group
-  // released after.
+  // descend follows record's focus to the field and classifies it, each
+  // element described at depth 0, which names its shadow roots and its frame,
+  // the deepest element reached kept in at, every object it holds in one
+  // group released after.
   async descend(record, copy, at) {
     const group = `crewlet-guard-${++this.checks}`
     const touched = new Set()
@@ -318,7 +333,7 @@ export class Guard {
       let frames = 0
       let roots = 0
       for (;;) {
-        if (object === undefined) return { class: "safe", typed: false, inserts: false }
+        if (object === undefined) return { class: "safe", typed: false, inserts: false, picker: "" }
         const { node } = await send(session, "DOM.describeNode", { objectId: object.objectId, depth: 0 })
         const key = `${frameId} ${tree.loaders.get(frameId)} ${node.backendNodeId}`
         at.key = key
@@ -351,6 +366,9 @@ export class Guard {
         }
         const facts = await value(session, object, FACTS, [FACT_CHARS], group)
         const found = classify(facts)
+        if (found.picker === "calendar" && (await onIndicator(session, context, node, group))) {
+          found.picker = "indicator"
+        }
         if (found.class === "unknown") found.field = this.idOf(key)
         if (copy !== undefined && found.class !== "sensitive") {
           found.copied = await this.selected(session, context, object, copy, group)
@@ -400,7 +418,7 @@ export class Guard {
   // session, the page. It takes text as the browser commits it, once a
   // person's word names it.
   unknown(key) {
-    return { class: "unknown", typed: false, inserts: true, field: this.idOf(key) }
+    return { class: "unknown", typed: false, inserts: true, picker: "", field: this.idOf(key) }
   }
 
   // world is the guard's world in frameId on session, made once per frame
@@ -534,6 +552,21 @@ async function frameTree(session) {
   }
   walk(root)
   return { root: root.frame.id, loaders }
+}
+
+// onIndicator is whether the focus inside node, a segmented input, is on its
+// picker's indicator, which a Tab reaches: the element its user-agent shadow
+// root, which DevTools names among its roots, has focused, read in the
+// guard's world context.
+async function onIndicator(session, context, node, group) {
+  const root = node.shadowRoots?.find((r) => r.shadowRootType === "user-agent")
+  if (root === undefined) return false
+  const { object } = await send(session, "DOM.resolveNode", {
+    backendNodeId: root.backendNodeId,
+    executionContextId: context,
+    objectGroup: group,
+  })
+  return (await value(session, object, INNER, [], group)) === INDICATOR
 }
 
 // evaluate is the element focused in the guard's world context, held in
