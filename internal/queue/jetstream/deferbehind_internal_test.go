@@ -103,11 +103,9 @@ func deferAcrossStall(t *testing.T, defers, calls int) ([]string, int) {
 	}
 	a := attachmentOf(t, q, topic)
 	member := inspector(q)
-	// TWO TOPS: the second's pull went into the held link, so the member,
-	// mended, answers it with e2 as e1 crosses back. One top leaves a loop
-	// that may take e1 off the mend before sending any pull, and nothing
-	// asks for e2 while the handler holds e1.
-	mend := stallPull(t, q, a, topic, link, 2, func() {
+	// The member, mended, answers the pull stallPull saw go into the held
+	// link with e2, as e1 crosses back.
+	mend := stallPull(t, q, a, topic, link, func() {
 		for _, label := range []string{"e1", "e2"} {
 			if err := member.Publish(ctx, topic, &events.Event{ID: uuid.New(), Type: label,
 				Timestamp: time.Now().UTC(), Source: "defer-behind"}); err != nil {
