@@ -57,7 +57,8 @@ func fuzzSession(recipe []byte) string {
 // value, beside a key's armour across strings, and a configured value inside
 // a payload or straddling a string's edge. The box's estimate is the scrub's
 // growth of the plaintext less what it counts as media, plus a marker for
-// each counted token ([wholeCheck]); its seeds are in testdata.
+// each counted token ([wholeCheck]), under every awk a box may carry; its
+// seeds are in testdata.
 //
 // Mutation: count a key, or any token the take keeps inline and unredacted,
 // and a seed goes red.
@@ -66,13 +67,14 @@ func FuzzATakeKeepsInlineNoMoreThanTheBoxEstimates(f *testing.F) {
 		if len(recipe) == 0 {
 			return
 		}
-		awk := boxAwkOn(t, "mawk")
 		files := map[string]string{"projects/p/s.jsonl": fuzzSession(recipe)}
-		plain, counted, inline := boxAndTake(t, awk, files, newScrubber([]string{fuzzPlanted, fuzzStraddle}))
+		plain, counts, inline := boxAndTake(t, files, newScrubber([]string{fuzzPlanted, fuzzStraddle}))
 		g := scrubGrowth()
-		if est := (plain-counted)*g.num + wholeMarkerRoom()*g.den; int64(len(inline))*g.den > est {
-			t.Errorf("the take keeps %d bytes inline of %d, the box counting %d as media: past its estimate "+
-				"%d/%d", len(inline), plain, counted, est, g.den)
+		for awk, counted := range counts {
+			if est := (plain-counted)*g.num + wholeMarkerRoom()*g.den; int64(len(inline))*g.den > est {
+				t.Errorf("the take keeps %d bytes inline of %d, the box counting %d as media under %s: past its "+
+					"estimate %d/%d", len(inline), plain, counted, awk, est, g.den)
+			}
 		}
 	})
 }

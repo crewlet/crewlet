@@ -278,11 +278,11 @@ func TestTheBoxCountsOnlyWhatATakeKeepsApart(t *testing.T) {
 	})
 }
 
-// boxAndTake is the box's count of files' media under awk and the inline text
-// a take keeping media apart keeps of them, packed as a box packs them,
-// scrubbed by s: the plaintext of the archive, the count, and the inline
-// text's bytes.
-func boxAndTake(t *testing.T, awk boxAwk, files map[string]string, s scrubber) (plain, counted int64,
+// boxAndTake is the box's count of files' media under each awk a box may run
+// it under ([boxAwkNames]) and the inline text a take keeping media apart keeps
+// of them, packed as a box packs them, scrubbed by s: the plaintext of the
+// archive, each awk's count, and the inline text's bytes.
+func boxAndTake(t *testing.T, files map[string]string, s scrubber) (plain int64, counted map[string]int64,
 	inline []byte) {
 	t.Helper()
 	dir := t.TempDir()
@@ -297,13 +297,17 @@ func boxAndTake(t *testing.T, awk boxAwk, files map[string]string, s scrubber) (
 		}
 		names = append(names, shellword.Quote(name))
 	}
-	out, errText, code := codexShell(t, dir, awk.with(mediaLowIn("", strings.Join(names, " "))))
-	if code != 0 {
-		t.Fatalf("the count exited %d: %s", code, errText)
-	}
-	counted, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-	if err != nil {
-		t.Fatalf("the count printed %q", out)
+	counted = make(map[string]int64, len(boxAwkNames))
+	for _, name := range boxAwkNames {
+		out, errText, code := codexShell(t, dir, boxAwkOn(t, name).with(mediaLowIn("", strings.Join(names, " "))))
+		if code != 0 {
+			t.Fatalf("the count under %s exited %d: %s", name, code, errText)
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+		if err != nil {
+			t.Fatalf("the count under %s printed %q", name, out)
+		}
+		counted[name] = n
 	}
 	archive := tarOf(t, files)
 	whole, body := mediaTake(t, archiveTar, archive, s, executorkeep.SessionMaxBytes)
@@ -324,7 +328,7 @@ func boxAndTake(t *testing.T, awk boxAwk, files map[string]string, s scrubber) (
 // estimate, the scrub's growth of what the count leaves plus a marker for each
 // counted token. A key the box passes over stays inline, a value holding a
 // configured secret is kept apart without it, and an armour or a configured
-// value beside a payload changes neither.
+// value beside a payload changes neither. Under every awk a box may carry.
 //
 // Mutation: count a key, or a token of a unit's name, and a case goes red.
 func TestTheBoxCountsNoTokenATakeKeepsInline(t *testing.T) {
@@ -335,7 +339,6 @@ func TestTheBoxCountsNoTokenATakeKeepsInline(t *testing.T) {
 	n := int64(len(p))
 	line := func(rest string) string { return `{"type":"user","sessionId":"s",` + rest + "}\n" }
 	g := scrubGrowth()
-	awk := boxAwkOn(t, "mawk")
 	for name, c := range map[string]struct {
 		body  string
 		count int64
@@ -354,18 +357,21 @@ func TestTheBoxCountsNoTokenATakeKeepsInline(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			files := map[string]string{"projects/p/s.jsonl": c.body}
-			plain, counted, inline := boxAndTake(t, awk, files, newScrubber([]string{planted}))
-			if counted != c.count {
-				t.Fatalf("the box counts %d bytes, want %d", counted, c.count)
-			}
-			if counted > 0 && bytes.Contains(inline, []byte(p[:64])) {
-				t.Errorf("the take keeps inline a token the box counts")
-			}
+			plain, counts, inline := boxAndTake(t, files, newScrubber([]string{planted}))
 			if bytes.Contains(inline, []byte(planted)) {
 				t.Errorf("the take keeps the configured value inline")
 			}
-			if est := (plain-counted)*g.num + wholeMarkerRoom()*g.den; int64(len(inline))*g.den > est {
-				t.Errorf("the take keeps %d bytes inline, past the box's estimate %d/%d", len(inline), est, g.den)
+			for awk, counted := range counts {
+				if counted != c.count {
+					t.Errorf("the box counts %d bytes under %s, want %d", counted, awk, c.count)
+				}
+				if counted > 0 && bytes.Contains(inline, []byte(p[:64])) {
+					t.Errorf("the take keeps inline a token the box counts under %s", awk)
+				}
+				if est := (plain-counted)*g.num + wholeMarkerRoom()*g.den; int64(len(inline))*g.den > est {
+					t.Errorf("the take keeps %d bytes inline, past the box's estimate under %s %d/%d", len(inline),
+						awk, est, g.den)
+				}
 			}
 		})
 	}
