@@ -1116,6 +1116,15 @@ the memory leaves, in this order of keeping:
 
 A node hosting no such runs keeps no line, and sizes everything as before.
 
+Each launch into such a cell waits, in arrival order, until its run fits in the
+line beside the runs already holding it, each weighed at the session it resumes.
+Every box holds its weight until it is gone, a paused one too. A waiting
+launch reclaims paused boxes whose session is already kept; a paused box whose
+take was refused keeps its weight until `pause_ttl_seconds`, which is how long
+a launch behind it can wait. A session too heavy for the whole line starts
+fresh instead ([A launch waits for its node's memory](../concepts/code-sandbox.md#a-launch-waits-for-its-nodes-memory)).
+`crewlet.executor.box_memory.wait` and `.held_bytes` show how full the line runs.
+
 A node whose memory cannot hold the engine's lines and one run (or the set line)
 does not start: its error names its memory, what the engine keeps, the runs and
 the harness, the shortfall and what to change (more memory, a lower

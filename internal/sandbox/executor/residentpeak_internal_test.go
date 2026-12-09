@@ -199,3 +199,19 @@ func TestAHarnessIsWeighedAtTheLargestSessionItResumes(t *testing.T) {
 			hermes.ResumesUpTo, hermes.MostResumed(), hermesResumeFrameBytes, hermes.At(hermesResumeFrameBytes))
 	}
 }
+
+// A COUNTED SESSION IS WEIGHED AT ITS OWN SIZE, held to the largest its harness
+// resumes, and one nobody counted at that largest: a run never holds more than
+// its harness resumes, nor is a session of unknown size weighed light.
+//
+// Mutations, each red: weigh past the resume bound, or weigh an uncounted
+// session at the base.
+func TestACountedSessionIsWeighedAtItsSizeHeldToWhatItsHarnessResumes(t *testing.T) {
+	t.Parallel()
+	p := ResidentPeak{Points: []PeakPoint{{0, 100}, {10, 300}, {40, 600}}, ResumesUpTo: 20}
+	for plain, want := range map[int64]int64{0: 400, 5: 200, 10: 300, 20: 400, 30: 400} {
+		if got := p.Resuming(plain); got != want {
+			t.Errorf("a session of %d bytes is weighed at %d, want %d", plain, got, want)
+		}
+	}
+}

@@ -1667,6 +1667,18 @@ Every point is measured; none is extrapolated. Claude Code, Codex, Gemini CLI, Q
 
 A stand-in takes the heaviest measured figure at each size. Cursor Agent's model answers only from Cursor's own service, which no stand-in model answers. What a run starts, such as a build or a browser, is not in these figures. A node keeps a line of its memory for its boxes' runs by them ([The boxes' line](../guides/deployment.md#the-boxes-line)).
 
+### A launch waits for its node's memory
+
+A launch whose box goes to such a cell is **weighed** before it gets a box: its harness's figure above at the largest session it may resume, the turn's kept session or the copy in its job's box, as the take counted the session's plaintext, and its one-turn figure where it resumes none. A session nobody counted (one kept by an older build) is weighed at the largest its harness resumes. The weight is held to the node's whole line, so such a launch runs alone rather than never.
+
+A session counted heavier than the whole line is **not continued**: no run giving memory back would ever let its run in. The run starts a session of its own, said as `node_memory` ([Conversation sessions](conversation-sessions.md#when-a-run-does-not-continue-its-session)).
+
+The launch then **waits in arrival order** for its weight of the line, so a heavy launch is never passed by lighter ones behind it. While it waits, its run's record says `memory_wait_since`, which the dashboard's executors show, and `sandbox_launch_waits_for_memory` is logged. Its box holds the weight from then until the box is gone, a paused box included. The job before's box in the same turn is not in its way: the launch continues in it, holding its new weight in that box's place, or reclaims it.
+
+**A paused box is reclaimed for a waiting launch** where it holds nothing but a fast resume: a run parked on a person whose job's newest capture was taken at its end and landed, with no save of the turn still under way. Its session is kept, so its answer's run continues it in a fresh box, as after the [pause reaper](#durability-completion-and-observability). These go longest-paused first, until the head of the queue fits (`sandbox_pause_reclaimed_for_memory`). A paused box whose capture was refused or has not landed holds the only copy of its job's work, and keeps its weight until its `pause_ttl_seconds`: a launch behind it waits up to that long.
+
+**What the boxes hold is recounted** from the runs' records on every pass of the node's completion poll, and before the node's first admission: a box torn down without giving its weight back is healed at the next pass, counted (`crewlet.executor.box_memory.corrected_bytes`) and logged (`sandbox_box_budget_corrected`), rather than holding the line for good.
+
 ## Each launch's session, kept
 
 A run's harness keeps its conversation in its box — Claude Code as a transcript and its sidecars, OpenCode in its database, Codex as its rollout — and a box does not outlive its turn. So every launch's session is **taken out of its box and kept** in the fleet's [object store](object-store.md), one sealed object per capture, named by the turn's row of the `executor` state log ([ADR-0073](https://github.com/crewlet/crewlet/blob/main/adr/0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md)), for a launch in any box on any node to continue: what is kept is the whole session, scrubbed, and the turn's row names the newest one the turn kept.

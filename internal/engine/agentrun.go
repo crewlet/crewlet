@@ -271,7 +271,14 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	// window of the seat's budget can ever carry is not continued, its run
 	// starting a session of its own on its fresh brief
 	// ([agentLauncher.continuedFloor]).
+	// A SESSION WHOSE RUN NO RELEASE OF THE NODE'S BOX LINE WOULD ADMIT is
+	// dropped first, so the floor is reckoned for what the launch still offers
+	// ([agentLauncher.tooHeavy]).
+	req = l.tooHeavy(ctx, req, company.Config, agent, cell, inBox)
 	req, floor := l.continuedFloor(ctx, req, agent, inBox)
+	// AND WHAT ITS RUN HOLDS OF THE LINE, for what the launch still offers
+	// once both have judged it ([agentLauncher.boxWeight]).
+	weight := l.boxWeight(req, company.Config, agent, cell, inBox)
 	floor.beside = e.besideFloor(company, handle, l.turn.RunID)
 	if err = executorHeadroom(ctx, e.remainingFor(company, handle), floor); err != nil {
 		return runner.Launched{}, err
@@ -456,6 +463,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	)
 	result, err := coordinator.Launch(ctx, manager, withRunsOwn(req, pick, sandbox.LaunchRequest{
 		Turn:       ref,
+		BoxWeight:  weight,
 		ReadBox:    e.boxUnread(ctx, company, handle, cell),
 		Spec:       spec,
 		Setup:      runEnv.setup,

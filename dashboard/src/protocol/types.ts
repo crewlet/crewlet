@@ -1023,6 +1023,9 @@ export interface ExecutorRow {
   box_exists: boolean;
   paused_at: string;
   pause_ttl_seconds: number;
+  /** When the launch began waiting for its node's memory for its box's
+   *  harness run, which other runs hold; empty on every other row. */
+  memory_wait_since?: string;
   started_at: string;
   updated_at: string;
   answerable_in_chat: boolean;

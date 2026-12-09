@@ -102,28 +102,34 @@ func (c *Company) SeatBoxes() iter.Seq[SeatBox] {
 // (internal/nodebudget's Lines.Boxes); a `remote` or `kubernetes` box holds
 // none of it.
 func (c *Company) HostHarnesses() []string {
-	catalogue := c.Providers.Sandbox
-	if !catalogue.Enabled() {
+	if !c.Providers.Sandbox.Enabled() {
 		return nil
 	}
-	held, _ := catalogue.Local.MemoryLimit()
 	on := map[string]bool{}
 	for seat := range c.executorSeats() {
 		for _, key := range c.runners(seat.chain) {
-			switch c.EntryCell(key) {
-			case PlacementDirect:
-			case PlacementContainer:
-				if held > 0 {
-					continue
-				}
-			default:
-				continue
+			if c.OnHost(c.EntryCell(key)) {
+				entry := c.Providers.LLM[key]
+				on[entry.HarnessName()] = true
 			}
-			entry := c.Providers.LLM[key]
-			on[entry.HarnessName()] = true
 		}
 	}
 	return slices.Sorted(maps.Keys(on))
+}
+
+// OnHost reports whether a box in cell holds the engine host's own memory: a
+// `direct` box, or a `container` box local.run_args give no memory of its own
+// ([LocalSandbox.MemoryLimit]). What the node's box line is kept for
+// ([Company.HostHarnesses]) and a launch is admitted against.
+func (c *Company) OnHost(cell Placement) bool {
+	switch cell {
+	case PlacementDirect:
+		return true
+	case PlacementContainer:
+		held, _ := c.Providers.Sandbox.Local.MemoryLimit()
+		return held == 0
+	}
+	return false
 }
 
 // EntryCell is the cell a run launched on providers.llm.<key> is placed in:
