@@ -28,6 +28,13 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
+import { goToIssuer } from "~/lib/issuer.ts";
+
+// LEAVING FOR THE ISSUER IS A NAVIGATION no test document performs: watched.
+vi.mock("~/lib/issuer.ts", async (original) => ({
+  ...(await original<typeof import("~/lib/issuer.ts")>()),
+  goToIssuer: vi.fn(),
+}));
 import { toastText } from "~/testing.tsx";
 
 import { Account, passwordState } from "./Account.tsx";
@@ -69,6 +76,7 @@ const PERSON: SessionAnswer = {
   expires_at: "2026-10-07T00:00:00Z",
   lineage: HERE,
   status: "signed_in",
+  issuer: false,
 };
 
 const TIER_A: SessionAnswer = {
@@ -79,6 +87,7 @@ const TIER_A: SessionAnswer = {
   expires_at: "2026-10-06T02:00:00Z",
   lineage: "0192e7a0-0000-7000-8000-0000000000ff",
   status: "signed_in",
+  issuer: false,
 };
 
 const ROW = {
@@ -159,7 +168,10 @@ function engine({
   row = ROW,
   credentials = [PASSWORD, APP, TOKEN],
   writes = {},
+  config = { min_password_length: 12, second_factor: "optional" },
 }: {
+  /** `/auth/config`: a node with no issuer unless a case says otherwise. */
+  config?: Record<string, unknown>;
   session?: SessionAnswer;
   /** The caller's own directory row. */
   row?: Record<string, unknown>;
@@ -192,7 +204,7 @@ function engine({
             ? json(200, state.session)
             : json(401, { error: "unauthenticated", message: "Sign in." });
         case "/auth/config":
-          return json(200, { min_password_length: 12, second_factor: "optional" });
+          return json(200, config);
         case "/iam/people/p-1":
           return json(200, row);
         case "/iam/people/p-1/sessions":
@@ -641,11 +653,13 @@ describe("the second factor", () => {
 });
 
 describe("a first authenticator", () => {
-  // A FIRST AUTHENTICATOR ISSUES A FIRST SET OF RECOVERY CODES, as a required
-  // enrolment does; it said "your recovery codes are unchanged" to somebody who
-  // held none and prompted nothing. The CONTROL replaces an app beside a set,
-  // which keeps it and says so. Mutation: skip the set and the first case reads
-  // the replacement's sentence.
+  // A FIRST AUTHENTICATOR ISSUES A FIRST SET OF RECOVERY CODES, in the
+  // enrolment's own answer, as a required enrolment does; it said "your
+  // recovery codes are unchanged" to somebody who held none and prompted
+  // nothing. The CONTROL replaces an app beside a set, which the engine keeps
+  // and the dialog says so. Asking for a set afterwards would replace the one
+  // answered. Mutation: draw the answer's codes nowhere and the first case
+  // reads the replacement's sentence.
   test.each([
     ["holding no recovery codes", [], "Set up…", true],
     ["replacing an app beside a set (the control)", [APP, CODES], "Replace app…", false],
@@ -657,8 +671,12 @@ describe("a first authenticator", () => {
         "POST /auth/totp": () =>
           legs++ === 0
             ? json(200, { secret: "JBSWY3DPEHPK3PXP", uri: "otpauth://totp/x" })
-            : json(200, { status: "enrolled" }),
-        "POST /auth/totp/recovery": () => json(200, { codes: ["aaaa-bbbb", "cccc-dddd"] }),
+            : json(
+                200,
+                issued
+                  ? { status: "enrolled", recovery_codes: ["aaaa-bbbb", "cccc-dddd"] }
+                  : { status: "enrolled" },
+              ),
       },
     });
     mount();
@@ -680,7 +698,65 @@ describe("a first authenticator", () => {
     } else {
       expect(await within(dialog).findByText(/Codes from your old app stop working/)).toBeDefined();
     }
-    expect(engineIs.writes().some((w) => w.path === "/auth/totp/recovery")).toBe(issued);
+    expect(engineIs.writes().some((w) => w.path === "/auth/totp/recovery")).toBe(false);
+  });
+});
+
+describe("single sign-on", () => {
+  const ISSUER = {
+    min_password_length: 12,
+    second_factor: "required",
+    issuer_sign_in: true,
+    password_sign_in: "everyone",
+  };
+  const AUTHORIZE = "https://id.example.com/authorize?prompt=login";
+
+  // A PASSWORD PERSON NOT LINKED IS OFFERED TO LINK: the press asks the
+  // engine (whose step-up the transport handles) and leaves for the address
+  // it answered. A linked person is told so and offered nothing. Mutation:
+  // draw the line off the node alone and the linked case offers a link.
+  test("a person not linked links from their account, and a linked one is told so", async () => {
+    engine({
+      config: ISSUER,
+      row: { ...ROW, issuer_linked: false },
+      writes: { "POST /auth/oidc/link": () => json(200, { authorization_url: AUTHORIZE }) },
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Link account…" }));
+    await waitFor(() => expect(goToIssuer).toHaveBeenCalledWith(AUTHORIZE));
+    cleanup();
+    engine({ config: ISSUER, row: { ...ROW, issuer_linked: true } });
+    mount();
+    expect(
+      await screen.findByText(/Linked\. You can sign in with your company’s single sign-on\./),
+    ).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Link account…" })).toBeNull();
+  });
+
+  // A SESSION SINGLE SIGN-ON OPENED changes no proof, which the engine
+  // refuses, so neither gesture is offered and the line says how instead.
+  test("a single sign-on session offers no change of how its person proves who they are", async () => {
+    engine({
+      config: ISSUER,
+      session: { ...PERSON, issuer: true },
+      row: { ...ROW, issuer_linked: true },
+      credentials: [APP, CODES],
+    });
+    mount();
+    expect(await screen.findByText(/Changed after a password sign-in/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Replace app…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create new codes…" })).toBeNull();
+  });
+
+  // THE ISSUER'S RETURN LANDS HERE, saying whether it linked.
+  test.each([
+    ["#/account?issuer=linked", "Single sign-on linked"],
+    ["#/account?issuer_error=issuer_taken", "That account is already in use here"],
+  ])("a return to %s says so", async (hash, words) => {
+    location.hash = hash;
+    engine({ config: ISSUER, row: { ...ROW, issuer_linked: false } });
+    mount();
+    expect(await screen.findByText(words)).toBeDefined();
   });
 });
 

@@ -28,6 +28,14 @@
  * nothing, because there was nothing to end — and told that it would, a person
  * just created on their seat read their first sign-in as a lock-out.
  *
+ * # Where the company signs people in through its issuer, it sets up a factor
+ *
+ * The view says whether the person may sign in with the password it sets
+ * (`password`). Where the company's `password_sign_in` refuses them, the
+ * password's one use is setting up two-step verification, which the engine
+ * lets it do once, and the screens say so: the person sets it, signs in with
+ * it to set up their app, and signs in with single sign-on after that.
+ *
  * # It signs nobody in
  *
  * Setting the password opens no session: they sign in next, where a second
@@ -51,7 +59,7 @@ type Read =
   | { state: "ready"; view: ResetView }
   | { state: "spent"; sentence: string }
   | { state: "failed"; sentence: string }
-  | { state: "set"; login: string; first: boolean };
+  | { state: "set"; login: string; first: boolean; password: boolean };
 
 export function Reset({ link }: { link: string }) {
   const nav = useNavigator();
@@ -121,7 +129,7 @@ function ResetLink({ id, secret }: { id: string; secret: string }) {
         </SignInPage>
       );
     case "set":
-      return <PasswordIsSet login={read.login} first={read.first} />;
+      return <PasswordIsSet login={read.login} first={read.first} password={read.password} />;
     case "ready":
       return (
         <Choose
@@ -129,7 +137,14 @@ function ResetLink({ id, secret }: { id: string; secret: string }) {
           secret={secret}
           view={read.view}
           onSpent={(sentence) => setRead({ state: "spent", sentence })}
-          onSet={(login) => setRead({ state: "set", login, first: read.view.first === true })}
+          onSet={(login) =>
+            setRead({
+              state: "set",
+              login,
+              first: read.view.first === true,
+              password: read.view.password,
+            })
+          }
         />
       );
   }
@@ -149,15 +164,25 @@ function Spent({ sentence }: { sentence: string }) {
   );
 }
 
-function PasswordIsSet({ login, first }: { login: string; first: boolean }) {
+function PasswordIsSet({
+  login,
+  first,
+  password,
+}: {
+  login: string;
+  first: boolean;
+  password: boolean;
+}) {
   const nav = useNavigator();
   return (
     <SignInPage
       title={first ? "You’re all set" : "Your password is set"}
       lede={
-        first
-          ? `Sign in as ${login}.`
-          : `Password changed. Sign in as ${login} with your new password.`
+        !password
+          ? `Sign in as ${login} with it to set up two-step verification. After that, use single sign-on.`
+          : first
+            ? `Sign in as ${login}.`
+            : `Password changed. Sign in as ${login} with your new password.`
       }
     >
       {/* WITH THE LOGIN, AND SAYING WHERE THEY CAME FROM: the sign-in was a
@@ -223,6 +248,12 @@ function Choose({
         )
       }
     >
+      {!view.password && (
+        <Callout variant="neutral">
+          This company signs you in with single sign-on. This password only lets you set up two-step
+          verification.
+        </Callout>
+      )}
       <form
         className="signin-form"
         onSubmit={(e) => {

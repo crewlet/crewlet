@@ -32,6 +32,13 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { currentSessionNeed, LiveSocket, Store, sessionRestored } from "~/protocol/index.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 import { ENGINE_HEADERS, engineJson } from "~/test/engineAnswer.ts";
+import { goToIssuer } from "~/lib/issuer.ts";
+
+// LEAVING FOR THE ISSUER IS A NAVIGATION no test document performs: watched.
+vi.mock("~/lib/issuer.ts", async (original) => ({
+  ...(await original<typeof import("~/lib/issuer.ts")>()),
+  goToIssuer: vi.fn(),
+}));
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -107,7 +114,11 @@ function engine(routes: Record<string, Answer | Answer[]>): Sent[] {
         );
       }
       const queue = queues.get(`${method} ${url.pathname}`);
-      const answer = queue && (queue.length > 1 ? queue.shift()! : queue[0]!);
+      // THE POSTURE OF A NODE WITH NO ISSUER, unless a case names another:
+      // `/auth/config` is unguarded and always answers.
+      const answer =
+        (queue && (queue.length > 1 ? queue.shift()! : queue[0]!)) ??
+        (method === "GET" && url.pathname === "/auth/config" ? PLAIN_POSTURE : undefined);
       record.status = answer?.status ?? 404;
       if (!answer) return engineJson({ error: "no_route" }, 404);
       const body = answer.body as { status?: unknown } | null;
@@ -133,6 +144,16 @@ function engine(routes: Record<string, Answer | Answer[]>): Sent[] {
 }
 
 const NOBODY: Answer = { status: 401, body: { error: "invalid_token" } };
+/** `/auth/config` on a node with no issuer. */
+const PLAIN_POSTURE: Answer = {
+  status: 200,
+  body: {
+    min_password_length: 12,
+    second_factor: "required",
+    issuer_sign_in: false,
+    password_sign_in: "everyone",
+  },
+};
 /** A deployment somebody has been invited to: the ordinary sign-in page. */
 const CLAIMED: Answer = { status: 200, body: { status: "ok", identity: "ready" } };
 const SIGNED_IN: Answer = {
@@ -539,7 +560,7 @@ describe("signing in with the deployment's token", () => {
 
   // NOBODY JOINED YET: the token is the only way in, so its form is open from
   // the start and the page says how to begin — while the password form stays,
-  // because password sign-in is always served. The control is a deployment
+  // because a node with no issuer always serves password sign-in. The control is a deployment
   // somebody has joined, where the token waits behind the disclosure. And it
   // never says nobody was INVITED: `unclaimed` is no person enrolled, which an
   // open invitation does not change, so it said so beside one just issued.
@@ -801,5 +822,167 @@ describe("a sign-in in a tab somebody else was reading", () => {
     expect(reloads).not.toHaveBeenCalled();
     expect(currentReader()).toBe("p-1");
     expect(localStorage.getItem(recentsKey("p-9"))).toBeNull();
+  });
+});
+
+/** `/auth/config` on a node that signs people in through an issuer. */
+function issuerPosture(passwords: "everyone" | "admins" | "off"): Answer {
+  return {
+    status: 200,
+    body: {
+      min_password_length: 12,
+      second_factor: "required",
+      issuer_sign_in: true,
+      password_sign_in: passwords,
+    },
+  };
+}
+
+const AUTHORIZE = "https://id.example.com/authorize?state=s";
+
+describe("signing in through single sign-on", () => {
+  // THE COMPANY DECIDES THE WAYS IN: single sign-on first wherever the node
+  // has an issuer, then the password open for everyone, folded for admins,
+  // or not at all; the deployment's token stays the way in either way.
+  // Mutation: draw the password form whatever the policy and the off row
+  // finds one; draw single sign-on off the node alone and the plain row does.
+  test.each([
+    ["everyone", true, false],
+    ["admins", true, true],
+    ["off", false, false],
+  ] as const)(
+    "password_sign_in %s: single sign-on first, a password form %s, folded %s",
+    async (passwords, offered, folded) => {
+      engine({
+        "GET /health": CLAIMED,
+        "GET /auth/session": NOBODY,
+        "GET /auth/config": issuerPosture(passwords),
+      });
+      await mount();
+      await answered();
+
+      expect(screen.getByRole("button", { name: "Continue with single sign-on" })).toBeTruthy();
+      expect(screen.getByText(/company’s single sign-on page, then come back here/)).toBeTruthy();
+      expect(screen.queryByLabelText(/^password$/i) !== null).toBe(offered);
+      const fold = screen.queryByRole("button", { name: /Admins: sign in with a password/ });
+      expect(fold !== null).toBe(folded);
+      if (fold) expect(fold.getAttribute("aria-expanded")).toBe("false");
+      expect(screen.getByRole("button", { name: /Use an API token instead/ })).toBeTruthy();
+    },
+  );
+
+  test("a node with no issuer offers no single sign-on", async () => {
+    engine({
+      "GET /health": CLAIMED,
+      "GET /auth/session": NOBODY,
+      "GET /auth/config": {
+        status: 200,
+        body: {
+          min_password_length: 12,
+          second_factor: "required",
+          issuer_sign_in: false,
+          password_sign_in: "everyone",
+        },
+      },
+    });
+    await mount();
+    await answered();
+
+    expect(screen.queryByRole("button", { name: /single sign-on/ })).toBeNull();
+    expect(screen.getByLabelText(/^password$/i)).toBeTruthy();
+  });
+
+  // A PRESS LEAVES FOR THE ADDRESS THE ENGINE ANSWERED, keeping where the
+  // reader was going for the return, which carries none: the engine lands a
+  // finished sign-in on this screen, which reads the session and goes on.
+  // Mutation: forget `next` and the return lands on the home screen.
+  test("the press leaves for the issuer and the return goes where the reader was going", async () => {
+    const sent = engine({
+      "GET /health": CLAIMED,
+      "GET /auth/session": NOBODY,
+      "GET /auth/config": issuerPosture("off"),
+      "POST /auth/oidc/start": { status: 200, body: { authorization_url: AUTHORIZE } },
+    });
+    await mount();
+    await answered();
+    fireEvent.click(screen.getByRole("button", { name: "Continue with single sign-on" }));
+    await answered();
+
+    expect(sent.filter((r) => r.path === "/auth/oidc/start").map((r) => r.body)).toEqual([{}]);
+    expect(goToIssuer).toHaveBeenCalledWith(AUTHORIZE);
+
+    cleanup();
+    engine({
+      "GET /health": CLAIMED,
+      "GET /auth/session": {
+        status: 200,
+        body: { person: "p-1", login: "jane.doe", kind: "person", grants: [], status: "signed_in" },
+      },
+    });
+    location.hash = "#/login?issuer=signed_in";
+    await mount();
+    await answered();
+
+    expect(location.hash).toBe(NEXT);
+  });
+
+  // EVERY RETURN THAT DID NOT FINISH IS SAID, above the ways in, and nothing
+  // goes back to the issuer by itself. Mutation: draw the plain page on a
+  // return and the person reads nothing about why they are here.
+  test.each([
+    ["issuer_cancelled", "Single sign-on didn’t sign you in"],
+    ["issuer_not_member", "You’re not a member of this company"],
+    ["issuer_address_mismatch", "This invitation is for another account"],
+    ["sign_in_refused", "You can’t sign in to this company"],
+    ["something_newer", "Single sign-on didn’t finish"],
+  ])("a return naming %s says so", async (code, title) => {
+    engine({
+      "GET /health": CLAIMED,
+      "GET /auth/session": NOBODY,
+      "GET /auth/config": issuerPosture("off"),
+    });
+    location.hash = `#/login?issuer_error=${code}`;
+    await mount();
+    await answered();
+
+    expect(alerts().join(" ")).toContain(title);
+    expect(goToIssuer).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /single sign-on/ })).toBeTruthy();
+  });
+
+  // THE COMPANY'S OWN CODE AFTER SINGLE SIGN-ON: asked on the screen the
+  // return lands on, sent with the sealed cookie the engine set, and a
+  // wrong one is said and cleared for another try. Mutation: post anywhere
+  // but the factor route and nothing opens.
+  test("a code the company asks after single sign-on opens the session", async () => {
+    const sent = engine({
+      "GET /health": CLAIMED,
+      "GET /auth/session": NOBODY,
+      "POST /auth/oidc/factor": [
+        {
+          status: 401,
+          body: { error: "sign_in_refused", message: "Those sign-in details were not accepted." },
+        },
+        SIGNED_IN,
+      ],
+    });
+    location.hash = "#/login?issuer_error=issuer_second_factor";
+    await mount();
+    await answered();
+
+    type(/^code$/i, "000000");
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await refusal()).toContain("not accepted");
+    expect((screen.getByLabelText(/^code$/i) as HTMLInputElement).value).toBe("");
+
+    type(/^code$/i, "123456");
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await answered();
+
+    expect(sent.filter((r) => r.path === "/auth/oidc/factor").map((r) => r.body)).toEqual([
+      { code: "000000" },
+      { code: "123456" },
+    ]);
+    expect(location.hash).toBe("#/");
   });
 });

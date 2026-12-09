@@ -1,7 +1,7 @@
 /**
  * `#/enrol`: the second factor a deployment requires before anything else,
- * enrolled in the engine's two legs, with the first recovery codes shown the
- * once the engine answers them.
+ * enrolled in the engine's two legs, with the first recovery codes the
+ * enrolment itself answers shown the once.
  *
  * Without this screen every password or invitation session on such a
  * deployment is refused every route but three, and the only way on was a
@@ -74,6 +74,7 @@ const SEED: Answer = {
     uri: "otpauth://totp/crewlet.example.com:jane.doe?secret=JBSWY3DPEHPK3PXPJBSWY3DP",
   },
 };
+const CODES = ["a1b2-c3d4", "e5f6-g7h8", "i9j0-k1l2"];
 const ENROLLED: Answer = {
   status: 200,
   body: {
@@ -85,9 +86,9 @@ const ENROLLED: Answer = {
       position: "1:12",
       status: "signed_in",
     },
+    recovery_codes: CODES,
   },
 };
-const CODES = ["a1b2-c3d4", "e5f6-g7h8", "i9j0-k1l2"];
 const NEXT = "#/admin/config";
 
 async function mount() {
@@ -150,13 +151,7 @@ afterEach(() => {
 
 describe("enrolling", () => {
   test("the seed is drawn to scan, with the key to type and the link to open, and the code goes back with it", async () => {
-    const sent = engine({
-      "POST /auth/totp": [SEED, ENROLLED],
-      "POST /auth/totp/recovery": {
-        status: 200,
-        body: { codes: CODES },
-      },
-    });
+    const sent = engine({ "POST /auth/totp": [SEED, ENROLLED] });
     await mount();
 
     expect(await screen.findByText(groupedKey("JBSWY3DPEHPK3PXPJBSWY3DP"))).toBeDefined();
@@ -179,10 +174,12 @@ describe("enrolling", () => {
     });
   });
 
-  test("the first recovery codes are issued unasked, shown once, and then the reader goes on", async () => {
+  // THE CODES ARE THE ENROLMENT'S OWN, answered in its write: asking for
+  // another set would replace them, and a session single sign-on opened may
+  // never ask. Mutation: issue a set after the enrolment and the count fails.
+  test("the first recovery codes come with the enrolment, shown once, and then the reader goes on", async () => {
     const sent = engine({
       "POST /auth/totp": [SEED, ENROLLED],
-      "POST /auth/totp/recovery": { status: 200, body: { codes: CODES } },
       "GET /auth/session": {
         status: 200,
         body: {
@@ -199,7 +196,7 @@ describe("enrolling", () => {
     await confirmCode("123456");
 
     for (const code of CODES) expect(await screen.findByText(code)).toBeDefined();
-    expect(sent.filter((s) => s.path === "/auth/totp/recovery")).toHaveLength(1);
+    expect(sent.filter((s) => s.path === "/auth/totp/recovery")).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("button", { name: "I’ve saved them" }));
     await waitFor(() => expect(location.hash).toBe(NEXT));
@@ -257,17 +254,24 @@ describe("enrolling", () => {
     await waitFor(() => expect(location.hash).toBe(`#/login?next=${encodeURIComponent(NEXT)}`));
   });
 
-  test("codes that cannot be issued are said, and the reader may go on without them", async () => {
+  // WHERE THE COMPANY SIGNS THIS PERSON IN THROUGH ITS ISSUER, the
+  // enrolment ends the password's session and answers none: the codes are
+  // shown, and the reader goes on to sign in with single sign-on, carrying
+  // where they were going. Mutation: carry on as signed in and the reader
+  // lands on a screen every request refuses.
+  test("an enrolment that answers no session sends the reader to single sign-on", async () => {
     engine({
-      "POST /auth/totp": [SEED, ENROLLED],
-      "POST /auth/totp/recovery": {
-        status: 503,
-        body: { error: "unavailable", message: "This node cannot answer that right now." },
-      },
+      "POST /auth/totp": [
+        SEED,
+        { status: 200, body: { status: "enrolled", recovery_codes: CODES } },
+      ],
     });
     await mount();
     await confirmCode("123456");
-    fireEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
-    await waitFor(() => expect(location.hash).toBe(NEXT));
+
+    expect(await screen.findByText(/Next, sign in with single sign-on/)).toBeDefined();
+    for (const code of CODES) expect(screen.getByText(code)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "I’ve saved them" }));
+    await waitFor(() => expect(location.hash).toBe(`#/login?next=${encodeURIComponent(NEXT)}`));
   });
 });

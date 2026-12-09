@@ -46,6 +46,18 @@
  * only that message, with no form, since a form that can only be refused is
  * wasted work.
  *
+ * # Joining through single sign-on, or with a password, as the company allows
+ *
+ * The view says whether this invitation may be joined through the node's
+ * issuer (`issuer_sign_in`) and whether with a password (`password`: not
+ * where the company signs the person it creates in through its issuer
+ * alone). The login and name are chosen first either way. Single sign-on is
+ * offered first where it is offered: the engine checks the link, the login
+ * and the name before the browser leaves, the person signs in at the issuer
+ * with the invited address, and comes back to set up two-step verification.
+ * A return that did not finish lands on the sign-in screen saying why
+ * (`lib/issuer.ts`): another account than the invited one among them.
+ *
  * # A browser already signed in is told so
  *
  * The view names the login this browser's session is signed in as, and
@@ -56,9 +68,20 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Button, Callout, EmptyState, FormField, Input, Skeleton, Text } from "@crewlethq/ui";
+import {
+  Button,
+  Callout,
+  Disclosure,
+  Divider,
+  EmptyState,
+  FormField,
+  Input,
+  Skeleton,
+  Text,
+} from "@crewlethq/ui";
 import { KeyGlyph } from "@crewlethq/icons/glyphs";
 import { useNavigator } from "~/app/router.tsx";
+import { goToIssuer, rememberIssuerNext } from "~/lib/issuer.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { loginProblem } from "~/lib/login.ts";
 import { handleLabel } from "~/lib/seats.ts";
@@ -198,12 +221,25 @@ function Redeem({
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  // WHICH WAY THE FORM JOINS: single sign-on where it is offered, unless the
+  // person opened the password instead.
+  const [withPassword, setWithPassword] = useState(!view.issuer_sign_in);
 
   const floor = view.min_password_length;
   const loginMissing = login.trim() === "";
   const loginWrong = loginProblem("person", login.trim());
+  const joinsWithPassword = view.password && withPassword;
+
+  function refused(err: unknown) {
+    if (err instanceof RestError && err.status === 410 && !err.unanswered) {
+      onSpent(err.sentence || refusalText(err));
+      return;
+    }
+    setRefusal(refusalText(err));
+  }
 
   async function submit() {
+    if (!joinsWithPassword) return startIssuer();
     setTried(true);
     if (busy || !newPasswordReady(password, confirm, floor) || loginMissing || loginWrong) return;
     setBusy(true);
@@ -217,12 +253,32 @@ function Redeem({
       });
       signedIn(answer, LANDING);
     } catch (err) {
-      if (err instanceof RestError && err.status === 410 && !err.unanswered) {
-        onSpent(err.sentence || refusalText(err));
-        return;
-      }
-      setRefusal(refusalText(err));
+      refused(err);
     } finally {
+      setBusy(false);
+    }
+  }
+
+  // THE ENGINE CHECKS THE LINK, THE LOGIN AND THE NAME before the browser
+  // leaves, so a taken login is fixed here rather than after the issuer.
+  async function startIssuer() {
+    setTried(true);
+    if (busy || loginMissing || loginWrong) return;
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const { authorization_url } = await auth.issuerStart({
+        id,
+        secret,
+        login: login.trim(),
+        name: name.trim(),
+      });
+      // THE HOME SCREEN AFTER JOINING, over a `next` an earlier sign-in in this
+      // tab kept; and busy until the page is gone, as a second flight would be.
+      rememberIssuerNext(LANDING);
+      goToIssuer(authorization_url);
+    } catch (err) {
+      refused(err);
       setBusy(false);
     }
   }
@@ -323,24 +379,108 @@ function Redeem({
             />
           )}
         </FormField>
-        <NewPasswordFields
-          label="Password"
-          floor={floor}
-          password={password}
-          confirm={confirm}
-          onPassword={setPassword}
-          onConfirm={setConfirm}
-          tried={tried}
-        />
-        {refusal && (
-          <Callout variant="danger" role="alert">
-            {refusal}
-          </Callout>
+        {view.issuer_sign_in && (
+          <>
+            <Text as="p" variant="body">
+              You’ll confirm it’s you on your company’s single sign-on page as{" "}
+              <strong>{view.email}</strong>, then come back here to set up two-step verification.
+            </Text>
+            {!joinsWithPassword && <JoinFeedback refusal={refusal} />}
+            <Button
+              type={joinsWithPassword ? "button" : "submit"}
+              variant={joinsWithPassword ? "secondary" : "primary"}
+              disabled={busy}
+              onClick={joinsWithPassword ? () => void startIssuer() : undefined}
+            >
+              {busy && !joinsWithPassword ? "Opening single sign-on" : "Join with single sign-on"}
+            </Button>
+          </>
         )}
-        <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? "Joining" : "Join"}
-        </Button>
+        {view.issuer_sign_in && view.password && (
+          <>
+            <Divider label="or" align="center" />
+            <Disclosure
+              title="Join with a password instead"
+              size="compact"
+              variant="aside"
+              open={withPassword}
+              onOpenChange={setWithPassword}
+            >
+              <PasswordJoin
+                floor={floor}
+                password={password}
+                confirm={confirm}
+                onPassword={setPassword}
+                onConfirm={setConfirm}
+                tried={tried}
+                busy={busy}
+                refusal={refusal}
+              />
+            </Disclosure>
+          </>
+        )}
+        {!view.issuer_sign_in && (
+          <PasswordJoin
+            floor={floor}
+            password={password}
+            confirm={confirm}
+            onPassword={setPassword}
+            onConfirm={setConfirm}
+            tried={tried}
+            busy={busy}
+            refusal={refusal}
+          />
+        )}
       </form>
     </SignInPage>
+  );
+}
+
+/** A refusal said above the button it answers. */
+function JoinFeedback({ refusal }: { refusal: string | null }) {
+  if (!refusal) return null;
+  return (
+    <Callout variant="danger" role="alert">
+      {refusal}
+    </Callout>
+  );
+}
+
+/** Joining with a password: the new password twice, and the form's own Join. */
+function PasswordJoin({
+  floor,
+  password,
+  confirm,
+  onPassword,
+  onConfirm,
+  tried,
+  busy,
+  refusal,
+}: {
+  floor: number;
+  password: string;
+  confirm: string;
+  onPassword: (v: string) => void;
+  onConfirm: (v: string) => void;
+  tried: boolean;
+  busy: boolean;
+  refusal: string | null;
+}) {
+  return (
+    <>
+      <NewPasswordFields
+        label="Password"
+        floor={floor}
+        password={password}
+        confirm={confirm}
+        onPassword={onPassword}
+        onConfirm={onConfirm}
+        tried={tried}
+      />
+      <JoinFeedback refusal={refusal} />
+      <Button type="submit" variant="primary" disabled={busy}>
+        {busy ? "Joining" : "Join"}
+      </Button>
+    </>
   );
 }

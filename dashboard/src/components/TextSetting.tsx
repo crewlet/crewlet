@@ -5,7 +5,8 @@
  *
  * The number's twin (`LimitSetting`), on the same editor (`SettingEditor`):
  * the field is the kind's (a line of text, a zone, a space key with its Off, a
- * list of keys, or a switch), and the rest is the one write path. No rule of
+ * list of keys, a switch, or one of the choices the engine names), and the
+ * rest is the one write path. No rule of
  * the value is checked here: every save is the engine's to check first, and a
  * refusal is said in the words its rule wrote for a person (`lib/settings.ts`).
  */
@@ -53,6 +54,7 @@ export function TextSetting({
   placeholder,
   choices,
   switchWords = { on: "On", off: "Off" },
+  choiceWords = (value: string) => value,
 }: {
   row: SettingRow;
   /** What the setting is called on its page; its key is drawn beside it. */
@@ -77,6 +79,8 @@ export function TextSetting({
   choices?: readonly string[];
   /** What a switch's two choices are called, where On and Off say it badly: Required, Optional. */
   switchWords?: { readonly on: string; readonly off: string };
+  /** What each of a choice's values is called: "admins" is "Admins only". */
+  choiceWords?: (value: string) => string;
 }) {
   const defaultWords = words(row.default);
   // A KEY OR A DOMAIN IS A MACHINE VALUE, drawn as one.
@@ -116,7 +120,12 @@ export function TextSetting({
           const draft = openDraft(row);
           // A FIELD WITH NO CHOICE OF MODES opens on its text, empty for the
           // default.
-          if (draft.mode === "default" && !row.has_off && row.kind !== "switch") {
+          if (
+            draft.mode === "default" &&
+            !row.has_off &&
+            row.kind !== "switch" &&
+            row.kind !== "choice"
+          ) {
             return { mode: "value", value: row.kind === "containers" ? [] : "" };
           }
           return draft;
@@ -197,6 +206,22 @@ export function TextSetting({
                         ? { mode: "default" }
                         : { mode: "value", value: next === "on" },
                     )
+                  }
+                />
+              );
+            case "choice":
+              return (
+                <SegmentedControl
+                  label={label}
+                  semantics="radio"
+                  layout="chips"
+                  value={state.mode === "value" ? String(state.value) : "default"}
+                  options={[
+                    { value: "default", label: `Default (${choiceWords(String(row.default))})` },
+                    ...(row.choices ?? []).map((c) => ({ value: c, label: choiceWords(c) })),
+                  ]}
+                  onValueChange={(next) =>
+                    set(next === "default" ? { mode: "default" } : { mode: "value", value: next })
                   }
                 />
               );

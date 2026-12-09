@@ -49,6 +49,8 @@ const ANSWER: SignInPolicyAnswer = {
     session_absolute_seconds: 7 * DAY,
     session_idle_seconds: 12 * 3600,
     step_up_seconds: 3600,
+    issuer_second_factor: "none",
+    password_sign_in: "everyone",
   },
   limits: {
     second_factor: "required",
@@ -56,6 +58,8 @@ const ANSWER: SignInPolicyAnswer = {
     max_session_lifetime_seconds: 14 * DAY,
     max_idle_timeout_seconds: 30 * DAY,
     max_step_up_seconds: DAY,
+    issuer_second_factor: "none",
+    password_sign_in: "everyone",
   },
   settings: [
     row("sign_in.min_password_length", 12, 12, 12, 256),
@@ -73,6 +77,35 @@ const ANSWER: SignInPolicyAnswer = {
     off: false,
     has_off: false,
   },
+  issuer_sign_in: false,
+  issuer_settings: [],
+};
+
+/** A choice row of the issuer's, as the engine answers it. */
+function choice(key: string, value: string, def: string, choices: string[]): Row2 {
+  return {
+    key,
+    group: "sign_in",
+    kind: "choice",
+    value,
+    default: def,
+    set: false,
+    off: false,
+    has_off: false,
+    choices,
+  };
+}
+type Row2 = SignInPolicyAnswer["issuer_settings"][number];
+
+const ISSUER: SignInPolicyAnswer = {
+  ...ANSWER,
+  policy: { ...ANSWER.policy, issuer_second_factor: "admins", password_sign_in: "admins" },
+  limits: { ...ANSWER.limits, issuer_second_factor: "admins" },
+  issuer_sign_in: true,
+  issuer_settings: [
+    choice("sign_in.issuer_second_factor", "admins", "none", ["none", "admins", "everyone"]),
+    choice("sign_in.password_sign_in", "admins", "admins", ["everyone", "admins", "off"]),
+  ],
 };
 
 async function show(answer = ANSWER, viewer?: Record<string, unknown>) {
@@ -192,4 +225,45 @@ test("a reader who may not change the configuration sees the pencils held, with 
   await show(ANSWER, READER_VIEWER);
   const pencil = screen.getByRole("button", { name: "Change Longest a session lives" });
   expect(pencil.getAttribute("aria-disabled") ?? pencil.getAttribute("disabled")).not.toBeNull();
+});
+
+// A NODE WITH AN ISSUER DRAWS ITS TWO CHOICES, each saved as the value its
+// chip names, and its two limits beside the others; a node with none draws
+// neither, since it enforces neither. Mutation: draw the card off the
+// answer's rows alone and the plain node shows it.
+test("a node with an issuer draws its two choices, and a choice saves its value", async () => {
+  const calls = stubEngine((call) => {
+    if (call.method === "GET") return engineAnswer(DOC, 200, { ETag: '"r1"' });
+    if (call.path.includes("dry_run=true")) return validAnswer();
+    return savedAnswer();
+  });
+  await show(ISSUER);
+  const card = screen.getByRole("table", { name: "Single sign-on" });
+  expect(within(card).getByRole("row", { name: /Sign in with a password/ })).toBeTruthy();
+  const limits = screen.getByRole("table", { name: "This node’s limits" });
+  const passwordLimit = within(limits).getByRole("row", { name: /Password sign-in, at most/ });
+  expect(within(passwordLimit).getByText("Everyone")).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Change Sign in with a password/ }));
+  });
+  const nobody = await screen.findByRole("radio", { name: "Nobody" });
+  await act(async () => {
+    fireEvent.click(nobody);
+  });
+  await act(async () => {
+    fireEvent.submit(nobody.closest("form")!);
+  });
+  await act(afterMicrotasks);
+  const save = calls.find((c) => c.method === "PATCH" && !c.path.includes("dry_run"));
+  expect(save?.body).toEqual({
+    sign_in: { password_sign_in: "off" },
+    _summary: "Sign-in policy: Sign in with a password set to Nobody (sign_in.password_sign_in)",
+  });
+});
+
+test("a node with no issuer draws neither choice", async () => {
+  await show();
+  expect(screen.queryByRole("table", { name: "Single sign-on" })).toBeNull();
+  const limits = screen.getByRole("table", { name: "This node’s limits" });
+  expect(within(limits).queryByRole("row", { name: /Password sign-in, at most/ })).toBeNull();
 });

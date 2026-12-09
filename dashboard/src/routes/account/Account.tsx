@@ -50,6 +50,17 @@
  * below the fold at 1280×720 and on a phone, so a person looking for two-step
  * verification found a password form and concluded there was none.
  *
+ * # Single sign-on, where the node has an issuer
+ *
+ * The Security card says whether the person's account is linked to the
+ * company's single sign-on, and offers to link it from a password session:
+ * the engine asks a step-up, the issuer asks the person to sign in again, and
+ * returns them here (`?issuer=linked`, or `?issuer_error=` naming why not,
+ * said in `lib/issuer.ts`'s words). Removing a link is an administrator's.
+ * A session single sign-on opened may not change how its person proves who
+ * they are, so the authenticator's and the codes' buttons are not offered on
+ * one; the line says how they are changed instead.
+ *
  * # A credential that is not a person's sees what it is
  *
  * A Tier A token exchanged for a session is the deployment's credential, with
@@ -96,7 +107,8 @@ import {
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { linkedSeat, plainSeat } from "~/app/frame/cells.tsx";
 import { LayerBoundary } from "~/app/boundaries.tsx";
-import { href } from "~/app/router.tsx";
+import { href, useRoute } from "~/app/router.tsx";
+import { goToIssuer, issuerOutcome } from "~/lib/issuer.ts";
 import { peekHref } from "~/app/frame/peekAddress.ts";
 import { ADMIN, holds } from "~/lib/access.ts";
 import { useNow } from "~/lib/clock.ts";
@@ -242,6 +254,10 @@ function PersonAccount({
       ),
     READ,
   );
+  const config = useRest("/auth/config", (signal) => auth.config(signal));
+  const query = useRoute().query;
+  const linked = query.get("issuer") === "linked";
+  const linkError = query.get("issuer_error");
   const { reload: reloadCredentials } = credentials;
   const { reload: reloadSessions } = sessions;
   // ONE RE-READ AFTER EVERY GESTURE, who this browser is FIRST: a step-up or a
@@ -255,10 +271,29 @@ function PersonAccount({
   }, [onSessionMoved, reloadCredentials, reloadSessions]);
   const grants = session.grants ?? [];
 
+  const outcome = linkError === null ? null : issuerOutcome(linkError, "link");
   return (
     <Stack gap={4}>
+      {linked && (
+        <Callout variant="success" role="status" title="Single sign-on linked">
+          You can sign in with your company’s single sign-on from now on.
+        </Callout>
+      )}
+      {outcome && (
+        <Callout variant="warning" role="alert" title={outcome.title}>
+          {outcome.body}
+        </Callout>
+      )}
       <Profile session={session} profile={profile} />
-      <Security credentials={credentials} onChanged={moved} />
+      <Security
+        credentials={credentials}
+        singleSignOn={
+          config.data?.issuer_sign_in
+            ? { linked: profile.data?.issuer_linked ?? null, session: session.issuer }
+            : null
+        }
+        onChanged={moved}
+      />
       <Sessions session={session} sessions={sessions} onChanged={moved} />
       <Tokens
         owner={{ id: session.person, login: session.login, grants: profile.data?.grants ?? grants }}
@@ -404,11 +439,20 @@ function SeatFact({ handle }: { handle: string }) {
  */
 function Security({
   credentials,
+  singleSignOn,
   onChanged,
 }: {
   credentials: RestResult<CredentialRow[]>;
+  /**
+   * Where the node signs people in through an issuer: whether this person is
+   * linked (null until known), and whether this session is one it opened.
+   * Null on a node with none.
+   */
+  singleSignOn: { linked: boolean | null; session: boolean } | null;
   onChanged: () => void;
 }) {
+  // A SESSION SINGLE SIGN-ON OPENED changes no proof: the engine refuses it.
+  const locked = singleSignOn?.session === true;
   const [dialog, setDialog] = useState<"factor" | "codes" | "password" | null>(null);
   const live = (credentials.data ?? []).filter((c) => !c.revoked);
   const app = live.some((c) => c.method === "totp");
@@ -441,12 +485,18 @@ function Security({
             <SecurityLine
               label="Two-step verification"
               action={
-                <Button size="small" variant="secondary" onClick={() => setDialog("factor")}>
-                  {app ? "Replace app…" : "Set up…"}
-                </Button>
+                locked ? undefined : (
+                  <Button size="small" variant="secondary" onClick={() => setDialog("factor")}>
+                    {app ? "Replace app…" : "Set up…"}
+                  </Button>
+                )
               }
             >
-              {app ? "On." : "Off. Password only."}
+              {locked
+                ? `${app ? "On." : "Off."} Changed after a password sign-in, or with an admin’s sign-in link.`
+                : app
+                  ? "On."
+                  : "Off. Password only."}
             </SecurityLine>
             {/* ONLY BESIDE AN APP: held alone, recovery codes are a second
                 factor of their own, and the engine refuses to issue them. */}
@@ -454,9 +504,11 @@ function Security({
               <SecurityLine
                 label="Recovery codes"
                 action={
-                  <Button size="small" variant="secondary" onClick={() => setDialog("codes")}>
-                    Create new codes…
-                  </Button>
+                  locked ? undefined : (
+                    <Button size="small" variant="secondary" onClick={() => setDialog("codes")}>
+                      Create new codes…
+                    </Button>
+                  )
                 }
               >
                 {codes
@@ -466,6 +518,7 @@ function Security({
             )}
           </>
         )}
+        {singleSignOn && <SingleSignOnLine linked={singleSignOn.linked} />}
         <SecurityLine
           label="Password"
           action={
@@ -488,7 +541,7 @@ function Security({
       )}
       {dialog === "factor" && (
         <LayerBoundary title="Two-step verification" onClose={close}>
-          <AuthenticatorDialog codes={codes} onClose={close} />
+          <AuthenticatorDialog onClose={close} />
         </LayerBoundary>
       )}
       {dialog === "codes" && (
@@ -497,6 +550,56 @@ function Security({
         </LayerBoundary>
       )}
     </Card>
+  );
+}
+
+/**
+ * Whether the person signs in with the company's single sign-on, and the way
+ * to link their account where they do not: a step-up, then the issuer, which
+ * asks them to sign in again and returns them to this page.
+ */
+function SingleSignOnLine({ linked }: { linked: boolean | null }) {
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+
+  async function link() {
+    if (busy) return;
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const { authorization_url } = await auth.linkIssuer();
+      // BUSY UNTIL THE PAGE IS GONE: a second press would start a second flight.
+      goToIssuer(authorization_url);
+    } catch (err) {
+      setRefusal(refusalText(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Stack gap={2}>
+      <SecurityLine
+        label="Single sign-on"
+        action={
+          linked === false ? (
+            <Button size="small" variant="secondary" disabled={busy} onClick={() => void link()}>
+              {busy ? "Opening single sign-on" : "Link account…"}
+            </Button>
+          ) : undefined
+        }
+      >
+        {linked === null
+          ? ""
+          : linked
+            ? "Linked. You can sign in with your company’s single sign-on."
+            : "Not linked. You’ll sign in there once, then come back here."}
+      </SecurityLine>
+      {refusal && (
+        <Callout variant="danger" role="alert">
+          {refusal}
+        </Callout>
+      )}
+    </Stack>
   );
 }
 

@@ -166,6 +166,7 @@ const PERSON: SessionAnswer = {
   kind: "person",
   expires_at: "2026-10-05T00:00:00Z",
   status: "signed_in",
+  issuer: false,
 };
 
 let reloads: ReturnType<typeof vi.spyOn>;

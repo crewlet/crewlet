@@ -2479,6 +2479,35 @@ var auth = {
 		headers: { Authorization: `Bearer ${token}` },
 		forReader: false
 	})).body,
+	/**
+	* Begin a sign-in through this node's issuer, or an invitation's redemption
+	* through it, with the login and name its form chose: the engine seals the
+	* flight in a cookie no script reads and answers where to send the browser.
+	* The invitation's secret rides in the body, as its redemption's does.
+	*
+	* MADE FOR NOBODY ([RequestOptions.forReader]): whoever comes back from the
+	* issuer is who the session will be.
+	*/
+	issuerStart: async (invitation) => (await rest.request("POST", "/auth/oidc/start", {
+		body: invitation ? { invitation } : {},
+		forReader: false
+	})).body,
+	/**
+	* Finish a sign-in through the issuer with your own second factor, where
+	* the company asks it: the sealed cookie the issuer's return set is the
+	* credential, and the code opens the session. MADE FOR NOBODY, as a
+	* sign-in is.
+	*/
+	issuerFactor: async (code) => (await rest.request("POST", "/auth/oidc/factor", {
+		body: { code },
+		forReader: false
+	})).body,
+	/**
+	* Begin linking your own account at the issuer, from a password session
+	* after a step-up: the issuer asks you to sign in again, and returns you to
+	* the Account page.
+	*/
+	linkIssuer: async () => await rest.post("/auth/oidc/link", {}),
 	/** Render an invitation without spending it. */
 	viewInvite: async (id, secret) => (await rest.request("GET", `/auth/invite/${pathSegment(id)}`, { headers: { [INVITE_SECRET_HEADER]: secret } })).body,
 	/** Redeem an invitation, which creates the person and signs them in. */
@@ -2507,7 +2536,8 @@ var auth = {
 	recoveryCodes: async () => await rest.post("/auth/totp/recovery", {}),
 	/**
 	* Confirm who you are on a session that is already valid: the password,
-	* and the code where a second factor is held. The engine answers a fresh
+	* and the code where a second factor is held; the code alone for a session
+	* a sign-in through the issuer opened. The engine answers a fresh
 	* session cookie and ends the one it replaces.
 	*/
 	stepUp: async (body) => await rest.post("/auth/step-up", body),

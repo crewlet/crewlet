@@ -288,61 +288,14 @@ export function RecoveryCodeList({ codes }: { codes: readonly string[] }) {
 }
 
 /**
- * The recovery codes a first enrolment issues, and the one step after it.
+ * The recovery codes a first enrolment issued, and the one step after it.
  *
- * ISSUED WITHOUT BEING ASKED, because a person who has just enrolled their
- * first authenticator holds no other way back in: a phone lost next week is
- * an account nobody but an administrator can reopen. A set that cannot be
- * issued is said, with the way to try again, and the way on without it —
- * the codes can be issued later from the person's Account page.
- *
- * STATE APART FROM ITS DRAWING, as the setup's is ([useSecondFactorSetup]):
- * the page draws the way on under the codes, the dialog in its footer. Issued
- * once `enabled` turns true, and once only.
+ * ISSUED BY THE ENROLMENT ITSELF, in the same write, wherever the person held
+ * none (`recovery_codes` on its answer): a person who has just enrolled their
+ * first authenticator holds no other way back in, and the session that follows
+ * one opened by single sign-on may never ask for codes on its own.
  */
-export function useFirstRecoveryCodes(enabled = true): {
-  codes: string[] | null;
-  refusal: string | null;
-  issue: () => Promise<void>;
-} {
-  const [codes, setCodes] = useState<string[] | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
-
-  const issue = useCallback(async () => {
-    setRefusal(null);
-    try {
-      setCodes((await auth.recoveryCodes()).codes);
-    } catch (err) {
-      setRefusal(refusalText(err));
-    }
-  }, []);
-
-  const asked = useRef(false);
-  useEffect(() => {
-    if (!enabled || asked.current) return;
-    asked.current = true;
-    void issue();
-  }, [enabled, issue]);
-
-  return { codes, refusal, issue };
-}
-
-/** The first set's words: the codes to save, the refusal, or that they are coming. */
-export function FirstRecoveryCodesBody({
-  codes,
-  refusal,
-}: {
-  codes: string[] | null;
-  refusal: string | null;
-}) {
-  if (refusal) {
-    return (
-      <Callout variant="warning" role="alert">
-        {refusal} Couldn’t create recovery codes.
-      </Callout>
-    );
-  }
-  if (!codes) return <Skeleton variant="text" rows={4} label="Creating recovery codes" />;
+export function FirstRecoveryCodesBody({ codes }: { codes: string[] }) {
   return (
     <>
       <Text as="p" variant="body">
@@ -354,26 +307,13 @@ export function FirstRecoveryCodesBody({
 }
 
 /** The required enrolment's first set (`#/enrol`), its way on under the codes. */
-export function FirstRecoveryCodes({ onDone }: { onDone: () => void }) {
-  const { codes, refusal, issue } = useFirstRecoveryCodes();
-  if (!codes && !refusal) return <FirstRecoveryCodesBody codes={codes} refusal={refusal} />;
+export function FirstRecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   return (
     <div className="signin-form">
-      <FirstRecoveryCodesBody codes={codes} refusal={refusal} />
-      {refusal ? (
-        <>
-          <Button variant="primary" onClick={() => void issue()}>
-            Try again
-          </Button>
-          <Button variant="ghost" onClick={onDone}>
-            Skip for now
-          </Button>
-        </>
-      ) : (
-        <Button variant="primary" onClick={onDone}>
-          I’ve saved them
-        </Button>
-      )}
+      <FirstRecoveryCodesBody codes={codes} />
+      <Button variant="primary" onClick={onDone}>
+        I’ve saved them
+      </Button>
     </div>
   );
 }
@@ -387,27 +327,26 @@ export function FirstRecoveryCodes({ onDone }: { onDone: () => void }) {
  * before the seed arrives, so this dialog only ever shows a seed its reader
  * proved they may have.
  *
- * `codes` is whether they hold recovery codes now. Holding none — a first
- * authenticator — the enrolment ISSUES a first set, as a required enrolment
- * does ([FirstRecoveryCodes]), since a phone lost next week is otherwise an
- * account nobody but an administrator can reopen; it used to say "your
- * recovery codes are unchanged" to somebody who held none, and prompt nothing.
- * Holding a set, the set stays and the sentence says so.
+ * Holding no recovery codes, a first authenticator's enrolment ISSUES a first
+ * set ([FirstRecoveryCodes]), since a phone lost next week is otherwise an
+ * account nobody but an administrator can reopen; holding a set, the set
+ * stays and the sentence says so. The engine decides which, in the
+ * enrolment's own write, and the codes it answers are the ones drawn.
  */
-export function AuthenticatorDialog({ codes, onClose }: { codes: boolean; onClose: () => void }) {
+export function AuthenticatorDialog({ onClose }: { onClose: () => void }) {
   const [enrolled, setEnrolled] = useState(false);
-  // AS THE DIALOG OPENED: the page behind re-reads the credentials when the
-  // tab comes back — from a password manager the codes were saved into — and
-  // the set issued here would then turn this into the replacement's sentence,
-  // taking the codes off the screen before they were saved.
-  const [first] = useState(!codes);
-  const issuing = enrolled && first;
+  // THE FIRST SET THE ENROLMENT ANSWERED, held here for the reason the page
+  // behind re-reads its credentials: the tab coming back from a password
+  // manager must not take the codes off the screen before they were saved.
+  const [issued, setIssued] = useState<string[] | null>(null);
   // THE GESTURES LIVE HERE, not in the body, so the dialog's footer carries
   // them: Confirm beside Cancel while setting up, the first set's way on once
   // it is issued. The setup drew its own Confirm into the body, where it stood
   // alone on the left while Cancel stood alone in the footer.
-  const setup = useSecondFactorSetup(() => setEnrolled(true));
-  const firstCodes = useFirstRecoveryCodes(issuing);
+  const setup = useSecondFactorSetup((answer) => {
+    setIssued(answer.recovery_codes ?? null);
+    setEnrolled(true);
+  });
   return (
     <Modal
       open
@@ -422,21 +361,10 @@ export function AuthenticatorDialog({ codes, onClose }: { codes: boolean; onClos
         if (!enrolled) void setup.confirm();
       }}
       footer={
-        issuing ? (
-          firstCodes.refusal ? (
-            <>
-              <Button variant="ghost" onClick={onClose}>
-                Skip for now
-              </Button>
-              <Button variant="primary" onClick={() => void firstCodes.issue()}>
-                Try again
-              </Button>
-            </>
-          ) : firstCodes.codes ? (
-            <Button variant="primary" onClick={onClose}>
-              I’ve saved them
-            </Button>
-          ) : null
+        issued ? (
+          <Button variant="primary" onClick={onClose}>
+            I’ve saved them
+          </Button>
         ) : enrolled ? (
           <Button variant="primary" onClick={onClose}>
             Done
@@ -457,8 +385,8 @@ export function AuthenticatorDialog({ codes, onClose }: { codes: boolean; onClos
         )
       }
     >
-      {issuing ? (
-        <FirstRecoveryCodesBody codes={firstCodes.codes} refusal={firstCodes.refusal} />
+      {issued ? (
+        <FirstRecoveryCodesBody codes={issued} />
       ) : enrolled ? (
         <Text as="p" variant="body">
           Authenticator set up. Codes from your old app stop working.

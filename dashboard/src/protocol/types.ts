@@ -6952,6 +6952,11 @@ export interface InvitationView {
   signed_in_as?: string;
 }
 
+/** Where a sign-in through the issuer sends the browser next. */
+export interface IssuerStarted {
+  authorization_url: string;
+}
+
 /** A password set from a reset link — and no session: the person signs in next. */
 export interface PasswordSet {
   status: "password_set";
@@ -7003,6 +7008,9 @@ export interface SessionAnswer {
    *  sessions names it by — absent exactly where `expires_at` is. */
   lineage?: string;
   status: SessionStatus;
+  /** A whole session a sign-in through the issuer opened: its step-up asks a
+   *  code alone, and it may not change how its person proves who they are. */
+  issuer: boolean;
 }
 
 /** What a client reads before anybody signs in (`GET /auth/config`). */
