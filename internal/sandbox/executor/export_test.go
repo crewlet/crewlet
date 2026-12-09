@@ -62,13 +62,6 @@ const MaxLineBytes = maxLineBytes
 // by model is read for.
 const ClaudeResultModelsMax = claudeResultModelsMax
 
-// LiveWindow and LiveBacklog are the live reading's: how much of a stream's
-// end it begins from, and the most one read catches up before beginning again.
-const (
-	LiveWindow  = liveWindow
-	LiveBacklog = liveBacklog
-)
-
 // OpenCodeTimes is the waits a timed case runs a run's script at
 // ([OpenCodeCommandTimed]); a field left zero is [OpenCode.Command]'s own.
 type OpenCodeTimes struct {

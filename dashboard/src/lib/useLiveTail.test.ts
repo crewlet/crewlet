@@ -29,6 +29,7 @@ function cursored(
     cut: false,
     as_of: "2026-10-06T09:00:00Z",
     finished: false,
+    behind: 0,
     reset,
     epoch,
     start,
@@ -121,6 +122,19 @@ describe("a live view", () => {
     expect(view.text.includes("start")).toBe(false);
     expect(view.dropped + utf8Bytes(view.text)).toBe(at);
     expect(view.end).toBe(at);
+  });
+
+  // IT CARRIES HOW FAR THE HOST'S READING HAS TO GO, each answer's own, none
+  // once an answer says none.
+  //
+  // Mutation: keep the first answer's `behind`, and the caught-up view still
+  // says it is behind.
+  test("carries how far its reading has to go, and none once caught up", () => {
+    const behind = cursored("one\n", 0, true);
+    let view = foldTail(EMPTY_VIEW, { ...behind, output: { ...behind.output!, behind: 4096 } });
+    expect(view.behind).toBe(4096);
+    view = foldTail(view, cursored("two\n", 4, false));
+    expect(view.behind).toBe(0);
   });
 
   // ONLY `not_running` ENDS THE ASKING, and what the view holds stays.
