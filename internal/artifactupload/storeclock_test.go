@@ -327,6 +327,61 @@ func TestALapsedRunUndoesNothingOnARefusal(t *testing.T) {
 	}
 }
 
+// A LAPSED RUN'S LATE WRITE IS THE RETRY'S ONE VERSION: the fence is a check,
+// so a run past it whose claim then lapses may still write after the retry
+// that took the upload wrote. Its write is named by what its request asked, as
+// the retry's is, so the state log answers it with the retry's version, and a
+// forced publish, which no moved head refuses, never lands a second.
+//
+// Mutation: name a keyed publish by its composed input (Writer.operation)
+// while two runs compose differently (a label per run).
+func TestALapsedRunsLateWriteIsTheRetrysOneVersion(t *testing.T) {
+	t.Parallel()
+	for name, force := range map[string]bool{"based on the head": false, "forced": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, options{})
+			created := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page})
+			c := h.person("ada", h.opKey("publish"))
+			up := h.upload(c, created.Artifact, map[string]string{"notes.txt": "first notes"})
+			req := artifactupload.PublishRequest{Artifact: created.Artifact, Base: 1, Force: force,
+				Mode: manifest.ModePatch, Upload: up, Files: []artifactupload.FileSpec{{Path: "notes.txt", Upload: true}}}
+			fleet := h.deps
+			fleet.Reads = loneNode{Reads: h.deps.Reads}
+			retry, err := artifactupload.New(fleet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			leases := newRenewals(h, h.clock.Now().Add(caseTTL), unanswered)
+			var retried artifactsdomain.Published
+			deps := fleet
+			deps.Leases, deps.FinalizeTTL = leases, caseTTL
+			deps.Writes = hookedWrites{Writes: h.deps.Writes, before: func() {
+				// THE CLAIM LAPSES past the fence, unconfirmed, and the retry
+				// takes the upload and publishes before the late write lands.
+				h.clock.advance(caseTTL)
+				<-leases.settled
+				var answer error
+				if retried, _, answer = retry.Publish(context.Background(), c, req); answer != nil || retried.Number != 2 {
+					t.Errorf("the retry answered version %d, %v; want version 2", retried.Number, answer)
+				}
+			}}
+			lapsed, err := artifactupload.New(deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			late, _, err := lapsed.Publish(t.Context(), c, req)
+			if err != nil || late.VersionID != retried.VersionID || !late.Result.Collapsed {
+				t.Errorf("the late write answered version %d (%s, collapsed %t), %v; want the retry's, version %d (%s)",
+					late.Number, late.VersionID, late.Result.Collapsed, err, retried.Number, retried.VersionID)
+			}
+			if _, err := h.domain.reader.Version(t.Context(), created.Artifact, 3); err == nil {
+				t.Error("the lapsed run's late write made version 3 beside the retry's")
+			}
+		})
+	}
+}
+
 // RETRIES OF A REFUSED KEYED PUBLISH RUN ONE AT A TIME (#2208): the refusal
 // closes the run's own record with no outcome, and a retry finding it closed
 // once took up no claim, so two retries composed at once. Every keyed run now

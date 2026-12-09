@@ -76,8 +76,12 @@
 // renewal certified (coord.ExclusiveThrough), on its own monotonic clock; past
 // it the run ends as an outcome nobody established and keeps everything for
 // the retry, which then counts it among a record's offers. Its undo of a
-// refusal is a write too, so a lapsed run undoes nothing. A run under no key
-// has no retry to exclude: the record's state claims its upload.
+// refusal is a write too, so a lapsed run undoes nothing. The window is a
+// check, not a token: a write asked inside it may land past it, after the
+// retry's. It is named by what its request asked, as the retry's is (# A keyed
+// write is named by what it asked), so the state log answers it with the
+// retry's version and nothing lands twice. A run under no key has no retry to
+// exclude: the record's state claims its upload.
 //
 // An upload's window is a lease the store ends too (coord.ClassUploadWindow),
 // opened by its intent for the window's term and never renewed: each asking
