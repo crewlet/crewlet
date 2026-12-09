@@ -151,8 +151,10 @@ type record struct {
 	// finalize claims the upload after it.
 	Expires time.Time `json:"expires"`
 
-	State       recordState `json:"state"`
-	FinalizeKey string      `json:"finalize_key,omitempty"`
+	State recordState `json:"state"`
+	// FinalizeKey is the operation of the run that claimed it
+	// ([operationOf]): its key and the digest of what its request asked.
+	FinalizeKey string `json:"finalize_key,omitempty"`
 
 	// Claimed is when the run holding the finalize took it, zero once that
 	// run ended: what keeps a second run of the same operation from racing

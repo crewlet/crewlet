@@ -249,8 +249,8 @@ type Engine struct {
 	// placement, not a process: what registers under it survives a restart.
 	id string
 
-	// boxOwner is the name this node makes remote boxes under
-	// ([remoteBoxOwner]): its id, prefixed by the fleet's own.
+	// boxOwner is the name this node makes kubernetes boxes under
+	// ([fleetBoxOwner]): its id, prefixed by the fleet's own.
 	boxOwner string
 
 	// duties names every fleet duty this engine claims, so a graceful stop
@@ -1089,8 +1089,9 @@ type Engine struct {
 	// watchDuty runs the items' watches, held where the flow duty is.
 	watchDuty *watchDutyLoop
 
-	// usageEvery is Options.usageEvery.
-	usageEvery time.Duration
+	// usageEvery is Options.usageEvery, and usageSettled Options.usageSettled.
+	usageEvery   time.Duration
+	usageSettled func()
 	// resumeGate is Options.resumeGate.
 	resumeGate func(sandbox.TurnGate) sandbox.TurnGate
 	// turns is how many turns this node runs at once, node.max_concurrent
@@ -1393,8 +1394,10 @@ type Options struct {
 	// production value would make it wait for.
 
 	// usageEvery is the usage publisher's cadence ([usage.PublisherDeps.Every]),
-	// zero for [usage.FlushInterval].
-	usageEvery time.Duration
+	// zero for [usage.FlushInterval], and usageSettled what it tells of each
+	// settled tick ([usage.PublisherDeps.Settled]), nil outside a test.
+	usageEvery   time.Duration
+	usageSettled func()
 
 	// mcpRetryBase is the first wait of the MCP restart schedule
 	// ([mcp.RestartWait]) before a failed start is retried (a shared server's
@@ -1765,6 +1768,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		plans:               plans,
 		mirrorSeams:         opts.mirrorSeams,
 		usageEvery:          opts.usageEvery,
+		usageSettled:        opts.usageSettled,
 		resumeGate:          opts.resumeGate,
 		turns:               node.TurnsAtOnce(opts.Bootstrap.Node.MaxConcurrent),
 		sandboxSeats:        map[string]bool{},
@@ -1780,7 +1784,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		mode:                mode,
 		incarnation:         incarnation,
 		id:                  nodeID,
-		boxOwner:            remoteBoxOwner(ring.Derive(remoteBoxOwnerInfo), nodeID),
+		boxOwner:            fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
 		startedAt:           time.Now().UTC(),
 		// Before equip, which writes the company's numbers into it, and before
 		// node.New, which hands the same value to every seat attachment.

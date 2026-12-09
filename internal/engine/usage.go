@@ -59,9 +59,10 @@ func (e *Engine) startUsage(ctx context.Context, s *stateLog) {
 		Generations: s.usageGenerations,
 		// The clock and the chart are read per tick: an apply that moves
 		// the company's timezone moves the next day's cut with it.
-		Zone:   e.Zone,
-		Handle: e.seatHandle,
-		Every:  e.usageEvery,
+		Zone:    e.Zone,
+		Handle:  e.seatHandle,
+		Every:   e.usageEvery,
+		Settled: e.usageSettled,
 		// The sweep's retention for the dispatch ledger: a re-derived day
 		// the sweep may have cut into is published without its schedules,
 		// so a short schedule-day never replaces a whole one.

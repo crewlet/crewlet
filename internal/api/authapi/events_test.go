@@ -3,6 +3,7 @@ package authapi_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -72,14 +73,17 @@ type estate struct {
 	starts []iamdomain.SessionStart
 
 	// behind is a node whose rows cannot vouch for the identity log's end,
-	// and unlisted one that cannot read its sessions to sign out at all.
-	behind   bool
-	unlisted bool
+	// unlisted one that cannot read its sessions to sign out at all, and
+	// listsClosed one whose rows still list a session it has closed.
+	behind      bool
+	unlisted    bool
+	listsClosed bool
 
-	// closes records every session ended, and closeErr is what ending
-	// one answers.
-	closes   []closedSession
-	closeErr error
+	// closes records every session ended, closeErr is what ending one
+	// answers, and closeCalls counts every close asked for.
+	closes     []closedSession
+	closeErr   error
+	closeCalls int
 
 	// revokes records every revocation asked for.
 	revokes []string
@@ -197,8 +201,13 @@ func (e *estate) CloseSession(_ context.Context, lineage, person, reason,
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.closeCalls++
 	if e.closeErr != nil {
 		return statelog.Result{}, e.closeErr
+	}
+	// A SESSION ALREADY CLOSED IS REFUSED, as the estate's writer refuses it.
+	if slices.ContainsFunc(e.closes, func(c closedSession) bool { return c.lineage == lineage }) {
+		return statelog.Result{}, fmt.Errorf("close session %s: %w", lineage, iamdomain.ErrSessionEnded)
 	}
 	e.closes = append(e.closes, closedSession{lineage, person, reason, opID})
 	if err := e.refuse["CloseSession"]; err != nil {

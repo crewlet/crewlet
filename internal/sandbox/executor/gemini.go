@@ -96,12 +96,12 @@ func (GeminiCLI) Command(req sandbox.RunRequest, session Session, paths Paths, _
 // model request (measured on 0.70.0, zero requests at the stub).
 const geminiExportExit = 42
 
-// geminiRelease is the Gemini CLI release this build drives: the newest, whose
-// stream, chat file, hooks and resume it was measured against
-// (testdata/gemini/0.70.0). An older one is refused at the run's start, a
-// newer one runs on sessions of its own, and only this one continues a
-// carried session ([releaseGate], [exactCarry]).
-const geminiRelease = "0.70.0"
+// geminiRelease is the Gemini CLI release this build drives, its profile's
+// executor floor ([runnerFloor]): the newest, whose stream, chat file, hooks
+// and resume it was measured against (testdata/gemini/0.70.0). An older one is
+// refused at the run's start, a newer one runs on sessions of its own, and
+// only this one continues a carried session ([releaseGate], [exactCarry]).
+func geminiRelease() string { return runnerFloor(GeminiCLIName) }
 
 // geminiScript is a Gemini CLI run's script: gate the release ([releaseGate]),
 // pin the slug, name the session ([chatSessionGate]), put the run's settings
@@ -136,7 +136,7 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 		// THE RELEASE, read once for the gate, the record and the session's,
 		// before anything else: an older one never runs ([releaseGate]).
 		releaseRead(GeminiCLI{}.VersionCommand()),
-		releaseGate("Gemini CLI", geminiRelease),
+		releaseGate("Gemini CLI", geminiRelease()),
 		"node " + q(paths.GeminiHelper()) + " pin " + q(paths.GeminiProjects()) + " " + GeminiProjectSlug + " || exit 1",
 		// NO SERVER OF A FILE'S TAKES THE BRIDGE'S NAMES OR ITS PLACE, said
 		// before Gemini CLI starts ([geminiShadowCheck]); the BeforeTool hook

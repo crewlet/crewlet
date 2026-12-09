@@ -84,6 +84,10 @@ type BrandAdoptInput struct {
 	// Uploaded is every key Files names, each minted at most
 	// objstore.RecordWithin before the decide.
 	Uploaded []objstore.Key
+
+	// Asked is the digest of what the caller's request asked for, as
+	// [CreateInput.Asked].
+	Asked string
 }
 
 // MaxBrandCSSBytes bounds the generated stylesheet. The generator writes at
@@ -170,7 +174,7 @@ func (w *Writer) AdoptBrand(ctx context.Context, c Call, in BrandAdoptInput) (Wr
 		return Written{}, err
 	}
 	kit := in.Kit.String()
-	opID, err := w.operation(c, string(OpAdopt), kit+"/"+strconv.Itoa(in.Version), in)
+	opID, err := askedOperation(c, string(OpAdopt), kit+"/"+strconv.Itoa(in.Version), in.Asked)
 	if err != nil {
 		return Written{}, err
 	}

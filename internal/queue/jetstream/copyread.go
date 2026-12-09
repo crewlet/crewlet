@@ -60,7 +60,7 @@ var errPastMaxBytes = errors.New("the consumer's next message is larger than its
 // over. The consumer's own count guards every delivery
 // ([jsapi.ErrDeliveryLost]): a reader that went past a lost one would take the
 // next for it.
-func pulled(ctx context.Context, p *jsapi.Pulls) (jsapi.Event, error) {
+func pulled(ctx context.Context, p nexter) (jsapi.Event, error) {
 	for {
 		ev, err := p.Next(ctx)
 		if err != nil {
@@ -85,7 +85,7 @@ var errQuiet = errors.New("no delivery yet")
 
 // within is [pulled], waited for no longer than quiet: [errQuiet] where the
 // quiet ended it and ctx goes on.
-func within(ctx context.Context, p *jsapi.Pulls, quiet time.Duration) (jsapi.Event, error) {
+func within(ctx context.Context, p nexter, quiet time.Duration) (jsapi.Event, error) {
 	soon, cancel := context.WithTimeout(ctx, quiet)
 	defer cancel()
 	d, err := pulled(soon, p)

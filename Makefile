@@ -245,9 +245,10 @@ TIMED_SKIPGATE  = $(SKIPGATE)$(if $(TEST_TIMINGS), -timings $(TEST_TIMINGS))
 # The release targets, cross-compiled. Nothing else builds for anything but
 # the machine you are on, so a build tag or a platform-gated file that only
 # breaks darwin reaches the tag — and a broken tag is a release to re-cut.
-# ci.yml's cross matrix is this list (`make cross-targets`), and the pairs are
-# .goreleaser.yaml's. The two have to agree and nothing checks that they do,
-# so a target added or dropped here belongs there in the same commit.
+# ci.yml's cross matrix is this list (`make cross-targets`). .goreleaser.yaml
+# writes the same pairs twice, as its builds and its notices hook's -targets,
+# and internal/store's TestTheReleaseMatrixIsTheDriversMatrix holds all three
+# to the platforms the store builds for (ADR-0007).
 CROSS_TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
 # The Go files gofmt is handed: this tree's, by internal/sourcetree's rule,
@@ -868,8 +869,8 @@ lint: ## run golangci-lint (ci: golangci-lint)
 # stand-in of the server's events — and of its Kimi Code driver
 # (kimi_driver_internal_test.go), against a stand-in of Kimi Code's server —
 # and of Pi's extension (pi_extension_internal_test.go), against a stand-in of
-# pi's extension API — and of its Cursor Agent helper
-# (cursorcarry_internal_test.go), on real chat stores of the release — and
+# pi's extension API — and of Grok Build's helper (grok_internal_test.go,
+# grok_trim_internal_test.go), on session stores of the release — and
 # the box helper's relay (relay_test.go), which a run's script starts against
 # a stand-in bridge; internal/browser/boxhelper, its live view and a person's
 # control beside it, which run the box helper under this node and the floor's,
@@ -1006,11 +1007,6 @@ test-norace: require-node git chromium node playwright-tree ## the full suite wi
 # Compiling is the whole test. A darwin binary cannot be run here, and what
 # breaks a cross-target is almost always a build tag rather than behaviour —
 # internal/store/platform.go, for one, is a compile error by construction.
-#
-# This replaced `test-stores`, which certified the store on two drivers. There
-# is one now, and the slot it left is worth more here: the
-# release matrix was the thing nothing checked, and windows/arm64 shipped
-# broken for exactly that reason.
 test-cross: ## cross-compile every release target (ci: cross-compile the release targets)
 	@status=0; \
 	for target in $(CROSS_TARGETS); do \
@@ -1049,7 +1045,7 @@ require-node: ## fail unless node is on PATH (the e2e client replay, the OpenCod
 	  echo "  internal/e2e's client replay runs the dashboard's own protocol"; \
 	  echo "  module over the frames a real engine produced,"; \
 	  echo "  internal/sandbox/executor runs the OpenCode plugins and"; \
-	  echo "  the Kimi Code driver, Pi extension and Cursor Agent helper the"; \
+	  echo "  the Kimi Code driver, Pi extension and Grok Build helper the"; \
 	  echo "  engine embeds, and the box helper's relay,"; \
 	  echo "  internal/browser/boxhelper runs the box"; \
 	  echo "  helper's modules under node, each box installing its Playwright"; \

@@ -75,6 +75,26 @@ a version declares it, a **datastore**.
 
 - **Its id is derived, never random**: a function of the creating operation, so
   a retry after an unknown outcome names the artifact the first attempt made.
+- **A keyed write is one operation per request**: a create, a publish or a
+  brand's adoption under an `Idempotency-Key` is named by the key and what the
+  request asked, never by what the engine composed from it, so its retry makes
+  no second artifact, version or adoption. A create, an adoption or a publish
+  retried after an unknown outcome is answered with what the first attempt
+  landed, a publish even once that version moved the head past its base (a
+  version since retired by retention is answered with its number and id, and
+  no files), and one the log refused with that refusal. Every keyed publish
+  not forced whose head is past its base asks what its operation landed; while
+  no reachable data node serves that read, it is answered `503 unavailable`,
+  never `version_moved`, and an upload it claimed open is given back.
+  Another request under the same key is another operation, but a key names one
+  publish: an upload begun under it over the same files is the first's, and
+  another publish naming it is refused `409 upload_consumed` (reason
+  `key_reused`), so it goes under a new key. In a rolling upgrade, a keyed
+  write that meets a node of the other build is refused `503 unavailable`: send
+  it again. The two builds name a keyed write differently, so one begun before
+  the upgrade and retried after it is another operation: it can land a second
+  time, or be refused `409 upload_consumed` for an upload the first attempt
+  claimed. Read what landed before sending it again.
 - **Its label is its id**: a DNS host label, the id's sixteen bytes in
   lowercase Crockford base32, 26 characters. It is not a secret (the view
   ticket is) and never changes, so per-artifact browser storage survives a

@@ -90,8 +90,11 @@ type KubeBoxesOptions struct {
 	Uses KubeUses
 	// MaxRunSeconds is the hard limit on a box pod's life.
 	MaxRunSeconds int
-	// Owner names the node that makes and drives a box, as for a remote box
-	// ([BoxServiceOptions.Owner]): the fleet's prefix, '/', the node.
+	// Owner names the node that makes and drives a box, unique across every
+	// fleet the namespace serves: a node lists and sweeps the boxes made under
+	// it, so two nodes sharing a name would reclaim each other's. The engine
+	// derives it as the fleet's prefix, '/', the node; a bare node id, which
+	// every fleet's first node shares, is refused.
 	Owner string
 	// HostGrace is how long a box's node may be gone from the fleet before
 	// the meter's sweep ends its boxes ([DefaultHostGrace] where zero).
@@ -125,6 +128,10 @@ type KubeBoxes struct {
 }
 
 var _ Provider = (*KubeBoxes)(nil)
+
+// defaultNodeID is the node id a node takes when it names none
+// (config.DefaultNodeID, which this package cannot import).
+const defaultNodeID = "node-0"
 
 // NewKubeBoxes validates the options.
 func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {

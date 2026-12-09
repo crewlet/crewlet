@@ -260,8 +260,17 @@ func (s *Server) RestartAs(configure ...func(*server.Options)) {
 // reads the new limit — which is what the client refuses against from then on.
 func (s *Server) Restart(maxPayload int32, nc *nats.Conn) {
 	s.t.Helper()
+	s.RestartAfter(maxPayload, nc, func(string) {})
+}
+
+// RestartAfter is [Server.Restart] with change run on the store while the
+// server is down: what it takes out the server loses with nothing said, since
+// nothing runs to say it, as a consumer whose member lost it is lost.
+func (s *Server) RestartAfter(maxPayload int32, nc *nats.Conn, change func(store string)) {
+	s.t.Helper()
 	port := s.ns.Addr().(*net.TCPAddr).Port
 	s.stop()
+	change(s.store)
 	s.start(port, maxPayload)
 	want := int64(maxPayload)
 	if want == 0 {

@@ -1,0 +1,78 @@
+{
+  "sessionId": "11111111-2222-4333-8444-00000000a004",
+  "updatedAt": "2026-12-08T22:48:34.870603732+00:00",
+  "session": {
+    "inputTokens": 4154,
+    "outputTokens": 200,
+    "cachedReadTokens": 1600,
+    "cacheCreationTokens": 0,
+    "reasoningTokens": 0,
+    "totalTokens": 4354,
+    "modelCalls": 4,
+    "turnCount": 1,
+    "primaryModelId": "grok-4.6",
+    "modelUsage": {
+      "grok-4.6": {
+        "inputTokens": 4154,
+        "outputTokens": 200,
+        "cachedReadTokens": 1600,
+        "cacheCreationTokens": 0,
+        "reasoningTokens": 0,
+        "totalTokens": 4354,
+        "modelCalls": 4
+      }
+    }
+  },
+  "turns": [
+    {
+      "turnNumber": 1,
+      "endedAt": "2026-12-08T22:48:34.747733642+00:00",
+      "turnId": "usage:719f6d55-d3d1-41e1-934d-6d792832f144:15:0:1796770114743",
+      "inputTokens": 2077,
+      "outputTokens": 100,
+      "cachedReadTokens": 800,
+      "cacheCreationTokens": 0,
+      "reasoningTokens": 0,
+      "totalTokens": 2177,
+      "modelCalls": 2,
+      "turnCount": 1,
+      "primaryModelId": "grok-4.6",
+      "modelUsage": {
+        "grok-4.6": {
+          "inputTokens": 2077,
+          "outputTokens": 100,
+          "cachedReadTokens": 800,
+          "cacheCreationTokens": 0,
+          "reasoningTokens": 0,
+          "totalTokens": 2177,
+          "modelCalls": 2
+        }
+      }
+    },
+    {
+      "turnNumber": 1,
+      "endedAt": "2026-12-08T22:48:34.870603732+00:00",
+      "turnId": "4f040dda-19ff-419e-888a-86596d163970",
+      "inputTokens": 2077,
+      "outputTokens": 100,
+      "cachedReadTokens": 800,
+      "cacheCreationTokens": 0,
+      "reasoningTokens": 0,
+      "totalTokens": 2177,
+      "modelCalls": 2,
+      "turnCount": 1,
+      "primaryModelId": "grok-4.6",
+      "modelUsage": {
+        "grok-4.6": {
+          "inputTokens": 2077,
+          "outputTokens": 100,
+          "cachedReadTokens": 800,
+          "cacheCreationTokens": 0,
+          "reasoningTokens": 0,
+          "totalTokens": 2177,
+          "modelCalls": 2
+        }
+      }
+    }
+  ]
+}

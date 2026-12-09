@@ -13,13 +13,12 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// A KUBERNETES BOX READS BY PATH ACROSS EXECS, as a remote box reads across
-// requests ([FileIdentity]): each read's exec opens the file once, as fd 3,
-// and says the open's identity in its first line and, once it has read, the
-// same descriptor's again on stderr; [ChangeOf] stats the path in a later exec
-// and, where it still names that file, compares it with the open, else takes
-// the read's own word; and [ReadAgain] reads the path again, refused
-// where it names another file. The identity is `stat -L -c` of the open's
+// A KUBERNETES BOX READS BY PATH ACROSS EXECS ([FileIdentity]): each read's
+// exec opens the file once, as fd 3, and says the open's identity in its first
+// line and, once it has read, the same descriptor's again on stderr; [ChangeOf]
+// stats the path in a later exec and, where it still names that file, compares
+// it with the open, else takes the read's own word; and [ReadAgain] reads the
+// path again, refused where it names another file. The identity is `stat -L -c` of the open's
 // /proc descriptor, which GNU coreutils' and BusyBox's stat both answer: POSIX
 // has no tool that names an inode with its times.
 
@@ -192,8 +191,8 @@ func (s *kubeStream) end() (FileIdentity, bool, error) {
 
 // kubeRead is a read of a kubernetes box's file: the range from..from+most of
 // the open, told what became of the file ([ChangeOf]) and read again
-// ([ReadAgain]) by later execs. Those take the open's context, as a remote
-// read's take its request's: a body's methods carry none.
+// ([ReadAgain]) by later execs. Those take the open's context: a body's
+// methods carry none.
 type kubeRead struct {
 	view   io.Reader
 	stream *kubeStream

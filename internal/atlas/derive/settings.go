@@ -648,19 +648,18 @@ func zoneOf(host string, zones map[string]atlas.Ref) (atlas.Ref, bool) {
 // that drives several vendors' models, or one the engine runs with a person's
 // own configuration, reaches a vendor the settings do not name: other.
 var harnessVendors = map[config.Harness]atlas.Vendor{
-	config.HarnessClaudeCode:  atlas.VendorAnthropic,
-	config.HarnessCodex:       atlas.VendorOpenAI,
-	config.HarnessGeminiCLI:   atlas.VendorGoogle,
-	config.HarnessQwenCode:    atlas.VendorOther,
-	config.HarnessOpenCode:    atlas.VendorOther,
-	config.HarnessCursorAgent: atlas.VendorCursor,
-	config.HarnessCopilot:     atlas.VendorGitHub,
-	config.HarnessGrok:        atlas.VendorXAI,
-	config.HarnessMuseCode:    atlas.VendorOther,
-	config.HarnessKimiCode:    atlas.VendorOther,
-	config.HarnessHermes:      atlas.VendorOther,
-	config.HarnessPi:          atlas.VendorOther,
-	config.HarnessCustom:      atlas.VendorOther,
+	config.HarnessClaudeCode: atlas.VendorAnthropic,
+	config.HarnessCodex:      atlas.VendorOpenAI,
+	config.HarnessGeminiCLI:  atlas.VendorGoogle,
+	config.HarnessQwenCode:   atlas.VendorOther,
+	config.HarnessOpenCode:   atlas.VendorOther,
+	config.HarnessCopilot:    atlas.VendorGitHub,
+	config.HarnessGrok:       atlas.VendorXAI,
+	config.HarnessMuseCode:   atlas.VendorOther,
+	config.HarnessKimiCode:   atlas.VendorOther,
+	config.HarnessHermes:     atlas.VendorOther,
+	config.HarnessPi:         atlas.VendorOther,
+	config.HarnessCustom:     atlas.VendorOther,
 }
 
 // signIns is how each sign-in mode reads in the atlas.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,15 @@ type vault struct {
 	mu    sync.Mutex
 	calls []string
 	keys  []string
+	asked []string
+}
+
+// heard records the digest of what a create, publish or adoption asked for,
+// as it reached the data node.
+func (v *vault) heard(asked string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.asked = append(v.asked, asked)
 }
 
 // refused is the artifact whose every write answers a moved head.
@@ -64,6 +74,15 @@ func (v *vault) List(_ context.Context, viewer artifactsdomain.Viewer, q artifac
 
 func (v *vault) Version(_ context.Context, id artifacts.ID, number int) (artifactsdomain.Version, error) {
 	return artifactsdomain.Version{VersionSummary: artifactsdomain.VersionSummary{Artifact: id, Number: number}}, nil
+}
+
+// Landed answers the operation found, at a position and version named by the
+// freshness it was asked at, so a crossing that drops either shows.
+func (v *vault) Landed(_ context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (
+	artifactsdomain.Landed, error) {
+	v4 := artifactsdomain.VersionSummary{Artifact: id, Number: 4, Label: string(fresh.Level)}
+	return artifactsdomain.Landed{Found: opID != "", Version: artifactsdomain.Version{VersionSummary: v4},
+		Position: statelog.Position{Stream: artifactsdomain.Domain{}.Stream().Name, Generation: 1, Seq: 9}}, nil
 }
 
 func (v *vault) Versions(_ context.Context, _ artifacts.ID, cursor string, limit int) (
@@ -112,6 +131,7 @@ func (v *vault) TrashedBefore(_ context.Context, _ time.Time, limit int) ([]arti
 
 func (v *vault) Create(_ context.Context, c artifactsdomain.Call, in artifactsdomain.CreateInput) (
 	artifactsdomain.Published, error) {
+	v.heard(in.Asked)
 	w := v.wrote("create", c)
 	return artifactsdomain.Published{Artifact: artifacts.IDFor(in.Title), Number: 1, Result: w.Result}, nil
 }
@@ -124,6 +144,7 @@ func (v *vault) Publish(_ context.Context, c artifactsdomain.Call, in artifactsd
 			Live: artifactsdomain.Version{VersionSummary: artifactsdomain.VersionSummary{Number: 9}},
 		}
 	}
+	v.heard(in.Asked)
 	w := v.wrote("publish", c)
 	return artifactsdomain.Published{Artifact: in.Artifact, Number: in.Base + 1, Result: w.Result}, nil
 }
@@ -265,6 +286,7 @@ func (v *vault) AdoptBrand(_ context.Context, c artifactsdomain.Call, in artifac
 			ForegroundColor: "#999999", GroundColor: "#f6f7fb", Ratio: 2.66,
 		}}
 	}
+	v.heard(in.Asked)
 	return v.wrote(fmt.Sprintf("adopt_brand:%d", in.Version), c), nil
 }
 
@@ -371,6 +393,128 @@ func (v *vault) Reopen(_ context.Context, c artifactsdomain.Call, in artifactsdo
 	return v.wrote("reopen:"+in.Thread.String(), c), nil
 }
 
+// A KEYED WRITE CARRIES WHAT IT ASKED ACROSS THE ROUTER: a data node names a
+// keyed create's, publish's or adoption's operation by the digest of its
+// request, so a router that dropped it would have every keyed write from a
+// node without the estate refused as one from an older build.
+//
+// Mutation: drop Asked from the routed inputs' encoding.
+func TestAKeyedWriteCarriesWhatItAskedAcrossTheRouter(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	v := &vault{}
+	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
+		Self: "data-d", Local: v, Envelopes: fleetEnvelopes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.Background()) })
+	f.placement.set(func(p *fakePlacement) { p.nodes = []string{"data-d"} })
+	ctx := t.Context()
+	a := f.client.Artifacts()
+	jane := artifactsdomain.Call{
+		Authority: artifacts.Authority{Actor: iam.Actor{Name: "jane", Kind: iam.ActorHuman},
+			Role: artifacts.RoleOwner, Origin: artifacts.OriginDashboard},
+		OpKey: statelog.NewOpID(time.Now(), ""),
+	}
+	want := []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)}
+	if _, err := a.Create(ctx, jane, artifactsdomain.CreateInput{Title: "made", Asked: want[0]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Publish(ctx, jane, artifactsdomain.PublishInput{Artifact: artifacts.IDFor("made"), Base: 1,
+		Asked: want[1]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.AdoptBrand(ctx, jane, artifactsdomain.BrandAdoptInput{Version: 7, Asked: want[2]}); err != nil {
+		t.Fatal(err)
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !slices.Equal(v.asked, want) {
+		t.Errorf("the data node heard the writes ask %q, want %q", v.asked, want)
+	}
+}
+
+// A KEYED WRITE NO DATA NODE OF ITS BUILD SERVES RUNS NOWHERE: a data node of
+// the older build of a rolling upgrade does not declare the digest a keyed
+// publish sends and refuses it unread, so where every data node is one the
+// write is refused as the fleet's builds differing, wrapping the walk nobody
+// served, which every surface answers 503; an unkeyed publish, which sends no
+// digest, runs there.
+func TestAKeyedWriteNoDataNodeOfItsBuildServesRunsNowhere(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	v := &vault{}
+	older := &fakeNode{name: "data-d", units: chartOf("data-d"), undeclared: []string{"args.Input.Asked"}}
+	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: older}, ServerOptions{
+		Taken: signedasktest.NewLedger(), Self: "data-d", Local: v, Envelopes: fleetEnvelopes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.Background()) })
+	f.placement.set(func(p *fakePlacement) { p.nodes = []string{"data-d"} })
+	jane := artifactsdomain.Call{
+		Authority: artifacts.Authority{Actor: iam.Actor{Name: "jane", Kind: iam.ActorHuman},
+			Role: artifacts.RoleOwner, Origin: artifacts.OriginDashboard},
+		OpKey: statelog.NewOpID(time.Now(), ""),
+	}
+	a := f.client.Artifacts()
+	_, err = a.Publish(t.Context(), jane, artifactsdomain.PublishInput{Artifact: artifacts.IDFor("made"), Base: 1,
+		Asked: strings.Repeat("a", 64)})
+	var unknownKeys *ErrUnknownKeys
+	if !errors.As(err, &unknownKeys) || unknownKeys.Unserved == nil {
+		t.Fatalf("a keyed publish only older data nodes were asked answered %v, want it refused unread by "+
+			"every one", err)
+	}
+	v.mu.Lock()
+	ran := len(v.asked)
+	v.mu.Unlock()
+	if ran != 0 {
+		t.Fatalf("the older data node ran the keyed publish")
+	}
+	unkeyed := jane
+	unkeyed.OpKey = ""
+	if _, err := a.Publish(t.Context(), unkeyed, artifactsdomain.PublishInput{Artifact: artifacts.IDFor("made"),
+		Base: 1}); err != nil {
+		t.Fatalf("an unkeyed publish, which sends no digest, answered %v from the older data node", err)
+	}
+}
+
+// A LANDED READ NO DATA NODE OF ITS BUILD SERVES IS UNSERVED, NEVER "NOT
+// LANDED": a data node of a build that does not declare artifacts.landed
+// answers it unserved, so where every data node is one the asker is told the
+// walk nobody served, which every surface answers 503, and a keyed retry is
+// never refused as moved by a version it landed itself.
+//
+// Mutation: answer an unserved landed read as not found.
+func TestALandedReadNoDataNodeServesIsUnserved(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	older := &fakeNode{name: "data-d", units: chartOf("data-d"), olderBuild: func(r request) request {
+		// AN OPERATION THE OLDER BUILD DOES NOT DECLARE.
+		if r.Op == opArtifactLanded.spec.name {
+			r.Op += ".undeclared"
+		}
+		return r
+	}}
+	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: older}, ServerOptions{
+		Taken: signedasktest.NewLedger(), Self: "data-d", Local: &vault{}, Envelopes: fleetEnvelopes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.Background()) })
+	f.placement.set(func(p *fakePlacement) { p.nodes = []string{"data-d"} })
+	got, err := f.client.Artifacts().Landed(t.Context(), artifacts.IDFor("made"), "op-1",
+		statelog.Freshness{Level: statelog.ReadLinearizable})
+	if !servedByNobody(err) || got.Found {
+		t.Fatalf("a landed read only older data nodes were asked answered (%+v, %v), want it "+
+			"served by nobody", got, err)
+	}
+}
+
 // EVERY ARTIFACTS OPERATION CROSSES WHOLE: a node holding no data reaches a
 // data node's artifacts estate with every argument (the call's authority and
 // key included), every answer (a head's shares, a read's position, the held
@@ -415,6 +559,11 @@ func TestEveryArtifactsOperationCrossesWhole(t *testing.T) {
 	}
 	if ver, err := a.Version(ctx, id, 4); err != nil || ver.Number != 4 || ver.Artifact != id {
 		t.Errorf("version = (%+v, %v)", ver, err)
+	}
+	if got, err := a.Landed(ctx, id, "op-1", statelog.Freshness{Level: statelog.ReadLinearizable}); err != nil ||
+		!got.Found || got.Version.Number != 4 || got.Version.Artifact != id ||
+		got.Version.Label != string(statelog.ReadLinearizable) || got.Position.Seq != 9 {
+		t.Errorf("landed = (%+v, %v)", got, err)
 	}
 	if page, err := a.Versions(ctx, id, "c", 5); err != nil || page.After != "c+5" {
 		t.Errorf("versions = (%+v, %v)", page, err)

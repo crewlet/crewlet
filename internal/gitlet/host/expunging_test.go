@@ -52,7 +52,7 @@ func TestAPushCarriesTheDropEpochItsCopyWasSyncedAt(t *testing.T) {
 	work := p.Init()
 	head := p.Commit(work, map[string]string{"README.md": "one\n"}, "one")
 
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	reason, rejected := res.Rejected("refs/heads/main")
 	want := "(expunging: " + gitlet.ExpungingDetail(gitlettest.RepoName, 7, 0) + ")"
 	if !rejected || !strings.Contains(reason, want) {
@@ -71,7 +71,7 @@ func TestAPushCarriesTheDropEpochItsCopyWasSyncedAt(t *testing.T) {
 	mu.Lock()
 	skew = 0
 	mu.Unlock()
-	if res := p.Push(c.Ctx, work, c.URL(0), "main"); !res.OK("refs/heads/main") {
+	if res := p.PushOnce(c.Ctx, work, c.URL(0), "main"); !res.OK("refs/heads/main") {
 		t.Fatalf("the push checked against a copy at the rows' epoch: %s", res)
 	}
 	mu.Lock()

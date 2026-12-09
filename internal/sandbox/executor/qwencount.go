@@ -657,7 +657,7 @@ func (c *qwenCounting) count(marks countMarks, taken int64) *sandbox.ResumedCoun
 // no estimate of the next request (the launch's floor reads none).
 func (QwenCode) meter(ctx context.Context, r io.Reader, _, release string, large *passBudget) (meterReading,
 	error) {
-	return chatMeter(ctx, new(qwenCounting), r, qwenChatMember, release, qwenRelease, large)
+	return chatMeter(ctx, new(qwenCounting), r, qwenChatMember, release, qwenRelease(), large)
 }
 
 var _ mainThreadHarness = QwenCode{}
@@ -681,7 +681,7 @@ func (QwenCode) readMainThread(ctx context.Context, box sandbox.Sandbox, _ Paths
 	defer large.release()
 	summarize := false
 	if ask.Summary {
-		if why := summaryReleaseWhy(ask.Release, qwenRelease); why != "" {
+		if why := summaryReleaseWhy(ask.Release, qwenRelease()); why != "" {
 			reading.Summary = summaryUnread(why)
 		} else {
 			summarize = true
@@ -703,7 +703,7 @@ func (QwenCode) readMainThread(ctx context.Context, box sandbox.Sandbox, _ Paths
 	if summarize {
 		counter.summarize(newSummaryClaim(ctx, &large))
 	}
-	count, err := chatCopyCount(ctx, box, file, counter, ask.Release, qwenRelease, &large)
+	count, err := chatCopyCount(ctx, box, file, counter, ask.Release, qwenRelease(), &large)
 	reading.Count = count
 	if summarize {
 		reading.Summary = counter.summary(err)

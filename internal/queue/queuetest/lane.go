@@ -198,6 +198,9 @@ func (s *suite) runLane(t *testing.T) {
 		topic := inbox()
 		queueBacklog(ctx, t, q, topic, "g", append(append([]*events.Event{followUp()},
 			backlog(5)...), person())...)
+		// COUNTED IN THE LANE BEFORE THE FIRST DRAIN, or the contract lets the
+		// person run alone (lane.go in internal/queue).
+		waitingIs(t, q, topic, queue.Waiting{Priority: 1, Background: 6})
 		batches := newBatchJournal()
 		var once sync.Once
 		requeued := make(chan struct{})

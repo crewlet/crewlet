@@ -19,11 +19,6 @@ name: release
 # - scan: each platform's digest, held to the image scan (RELEASING.md, "The
 #   image scan"), with no credential that can push, sign or publish.
 # - publish: signs the digest, tags it, attests it and publishes the draft.
-#
-# EVERY ACTION IS PINNED BY COMMIT SHA, with its release in a trailing comment
-# that Dependabot keeps in step. A version tag is a ref its owner can move, and
-# these jobs run with write access to the registry and the Releases and an OIDC
-# identity that signs. A SHA is the one ref nobody can repoint.
 
 on:
   push:
@@ -65,19 +60,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The Go caches as in release-check.yml's snapshot, for its reasons:
-      # the module cache main saved, read-only, and no build cache.
+      # NO CACHE, READ OR WRITTEN: this job downloads every module itself,
+      # checked against go.sum, so what it signs is built from what go.sum pins
+      # and from nothing an earlier run left (RELEASING.md, "Rehearsing a
+      # release").
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
-      - name: locate the module cache
-        run: echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
-      - name: restore the module cache main saved
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.GOMODCACHE }}
-          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
 
       - name: Hold the tag to main
         run: |

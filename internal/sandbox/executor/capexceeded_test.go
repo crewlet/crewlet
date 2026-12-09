@@ -28,12 +28,6 @@ var requestStreams = map[string]func(n int) string{
 			`{"type":"turn.completed","usage":{"input_tokens":2,"cached_input_tokens":0,"output_tokens":1}}`,
 			each(n, `{"type":"crewlet.rollout","line":{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d,"output_tokens":1,"total_tokens":3}}}}}`))
 	},
-	executor.CursorAgentName: func(n int) string {
-		// THE ANSWER IS A RESPONSE TOO, one that calls no tool.
-		return streamOf(`{"type":"system","subtype":"init","session_id":"0b5e0000-0000-4000-8000-000000000001","model":"gpt-5"}`,
-			each(n-1, `{"type":"tool_call","subtype":"started","call_id":"call_%[1]d","model_call_id":"model-%[1]d","tool_call":{}}`),
-			`{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"0b5e0000-0000-4000-8000-000000000001"}`)
-	},
 	executor.CopilotName: func(n int) string {
 		return streamOf(`{"type":"session.start","data":{"sessionId":"0b5e0000-0000-4000-8000-000000000001"}}`,
 			`{"type":"result","sessionId":"0b5e0000-0000-4000-8000-000000000001","exitCode":0}`,
@@ -46,9 +40,10 @@ var requestStreams = map[string]func(n int) string{
 			fmt.Sprintf(`{"type":"crewlet_gemini_usage","tokens":{"input":1,"output":1},"requests":%d}`, n))
 	},
 	executor.GrokName: func(n int) string {
-		return streamOf(each(n, `{"type":"usage","usage":{"input_tokens":%d,"output_tokens":1}}`),
+		return streamOf(each(n, `{"type":"usage","usage":{"input_tokens":0,"output_tokens":0,"n":%d}}`),
 			`{"type":"text","data":"done"}`,
-			`{"type":"end","stopReason":"end_turn","sessionId":"0b5e0000-0000-4000-8000-000000000001"}`)
+			fmt.Sprintf(`{"type":"end","stopReason":"end_turn","sessionId":"0b5e0000-0000-4000-8000-000000000001",`+
+				`"modelUsage":{"grok-4.6":{"modelCalls":%d}}}`, n))
 	},
 	executor.KimiName: func(n int) string {
 		return streamOf(`{"type":"turn.started","turn":{"turn_id":"t_1","status":"running","steps":[]}}`,
@@ -136,6 +131,16 @@ func collectCapped(t *testing.T, h executor.Harness, stream string, turnCap int)
 			}
 			return sandbox.ExecResult{}, nil
 		}
+	}
+	if h.Name() == executor.GrokName {
+		// ITS SESSION'S usage.json BESIDE IT, which its collection counts: as
+		// many model calls as the stream's `end` states, the run a resume.
+		made := 0
+		if m := regexp.MustCompile(`"modelCalls":([0-9]+)`).FindStringSubmatch(stream); m != nil {
+			made, _ = strconv.Atoi(m[1])
+		}
+		b.Put(p.GrokRunStart()+"/session", fixtureSession+"\n")
+		b.Put(p.GrokSessions()+"/"+fixtureSession+"/usage.json", fmt.Sprintf(`{"session":{"modelCalls":%d}}`, made))
 	}
 	if h.Name() == executor.OpenCodeName {
 		// ITS COUNT PLUGIN'S COUNTER BESIDE IT, loaded: a request for each step
@@ -299,11 +304,6 @@ var capStops = map[string]struct {
 			each(n, `{"type":"crewlet.rollout","line":{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d,"output_tokens":1,"total_tokens":3}}}}}`),
 			`{"type":"crewlet.rollout","line":{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}}`,
 			`{"type":"crewlet.round_cap","rounds":1}`)
-	}},
-	executor.CursorAgentName: {inFlight: 1, stopped: func(n int) string {
-		return streamOf(`{"type":"system","subtype":"init","session_id":"0b5e0000-0000-4000-8000-000000000001","model":"gpt-5"}`,
-			each(n, `{"type":"tool_call","subtype":"started","call_id":"call_%[1]d","model_call_id":"model-%[1]d","tool_call":{}}`),
-			`{"type":"crewlet.cursor.cap","cap":1}`)
 	}},
 }
 

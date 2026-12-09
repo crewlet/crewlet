@@ -156,7 +156,7 @@ func runFakeHarness() {
 		fakeExitZeroOnTerm()
 	case os.Getenv("FAKE_KEY_SESSION") != "":
 		// A harness that keeps what a key signs it in to in its login's own
-		// file, as Cursor Agent does: it answers with what that file held
+		// file: it answers with what that file held
 		// when it started, and then, handed a key, writes it down there.
 		path := filepath.Join(os.Getenv("HOME"), os.Getenv("FAKE_KEY_SESSION"))
 		held, err := os.ReadFile(path) //nolint:gosec // the fake's own home

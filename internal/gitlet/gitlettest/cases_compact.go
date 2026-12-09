@@ -302,7 +302,7 @@ func aCompactionDuringAPush(t *testing.T, newFleet NewFleet) {
 	release := sync.OnceFunc(func() { close(held) })
 	defer release()
 	done := make(chan Pushed, 1)
-	go func() { done <- p.Push(c.Ctx, work, c.URL(0), "main") }()
+	go func() { done <- p.PushOnce(c.Ctx, work, c.URL(0), "main") }()
 	select {
 	case <-reached:
 	case res := <-done:
@@ -675,7 +675,7 @@ func compactionBehindRefusesAPack(t *testing.T, newFleet NewFleet) {
 
 	p.Commit(work, map[string]string{"one-more.bin": randomFile(1 << 10)}, "one more")
 	stored := len(objectNames(t, c.Fleet.Objects()))
-	res := p.Push(c.Ctx, work, c.URL(0), "main")
+	res := p.PushOnce(c.Ctx, work, c.URL(0), "main")
 	if res.Err == nil {
 		t.Fatalf("a push past the pack bound exited 0: %s", res)
 	}
@@ -684,7 +684,7 @@ func compactionBehindRefusesAPack(t *testing.T, newFleet NewFleet) {
 		t.Errorf("the refused push stored %d objects, want none: the receiver refuses before the upload",
 			got-stored)
 	}
-	if del := p.Push(c.Ctx, work, c.URL(0), ":refs/heads/bulk/0000"); !del.OK("refs/heads/bulk/0000") {
+	if del := p.PushOnce(c.Ctx, work, c.URL(0), ":refs/heads/bulk/0000"); !del.OK("refs/heads/bulk/0000") {
 		t.Errorf("a push of a deletion alone at the bound: %s, want ok", del)
 	}
 
@@ -698,7 +698,7 @@ func compactionBehindRefusesAPack(t *testing.T, newFleet NewFleet) {
 	if live := c.Rows().Repo.LivePacks; live >= gitlet.MaxPacksPerRepo {
 		t.Fatalf("after one compaction the repository holds %d live packs, still at the bound", live)
 	}
-	if again := p.Push(c.Ctx, work, c.URL(0), "main"); !again.OK("refs/heads/main") {
+	if again := p.PushOnce(c.Ctx, work, c.URL(0), "main"); !again.OK("refs/heads/main") {
 		t.Errorf("the push once compacted below the bound: %s, want ok", again)
 	}
 	if _, err := maintainer.Compactor().Poll(c.Ctx); err != nil {

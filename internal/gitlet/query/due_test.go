@@ -158,7 +158,6 @@ func TestAReadWhoseAnswerFallsDueSaysSoWhileItsAskerListens(t *testing.T) {
 	} {
 		ctx, due := context.WithCancelCause(t.Context())
 		s := x.server(0, tc.o(due))
-		query.SetSyncWait(s, time.Minute)
 		_, err := s.Read(ctx, treeQ(tc.repo, gitlet.TreeQuery{Rev: head}))
 		due(nil)
 		switch ended := tc.ended(); {
@@ -179,7 +178,6 @@ func TestAReadWhoseAnswerFallsDueSaysSoWhileItsAskerListens(t *testing.T) {
 	hold := &holdingCache{Cache: node.Cache(), repo: cold, entered: make(chan struct{}),
 		released: make(chan struct{})}
 	s := x.server(0, query.Options{Cache: hold})
-	query.SetSyncWait(s, time.Minute)
 	ctx, leave := context.WithCancel(t.Context())
 	defer leave()
 	go func() {

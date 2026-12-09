@@ -1970,6 +1970,10 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 		run.Harness = box.Harness
 		run.SessionID = box.SessionID
 		run.PauseTTLSeconds = box.PauseTTLSec
+		if box.BoxWeight > 0 {
+			run.BoxWeight = box.BoxWeight
+		}
+		run.MemoryWaitSince = time.Time{}
 		// An attached box is RUNNING, so the pause stamp goes: a reused box
 		// still carried paused_at from its collect, which the operator board
 		// draws a held box from, so a live run would show as paused.
@@ -2319,6 +2323,20 @@ func (s *CoordStore) AddHanded(ctx context.Context, run PendingRun,
 		return false, nil
 	}
 	return true, nil
+}
+
+// MarkMemoryWait stamps a launching run as waiting for its node's memory.
+func (s *CoordStore) MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error {
+	_, _, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		// A RELAUNCH'S ROW STILL NAMES THE JOB BEFORE'S BOX while it waits, so
+		// the status alone says the launch has not attached its own.
+		if run.Status != StatusLaunching {
+			return false
+		}
+		run.MemoryWaitSince = at
+		return true
+	})
+	return err
 }
 
 // MarkBoxPaused stamps the box as paused, with the instant the pause TTL runs

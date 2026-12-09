@@ -62,10 +62,10 @@ func ChangeOf(body io.Reader) (FileChange, error) {
 }
 
 // FileIdentity is the open a read was made from, as a box that reads by path
-// across requests names it (a remote box: internal/boxproto's
-// Box-File-Identity): the file's device and inode, which tell whether a later
-// open is of the same file, and its size, modification and change times and
-// link count, which tell what became of that file since ([FileIdentity.Change]).
+// across requests names it (a kubernetes box, across execs: kube_read.go): the
+// file's device and inode, which tell whether a later open is of the same file,
+// and its size, modification and change times and link count, which tell what
+// became of that file since ([FileIdentity.Change]).
 // Absent is a file not there at the open.
 type FileIdentity struct {
 	Absent       bool
@@ -144,9 +144,9 @@ type identified interface {
 	Identity() FileIdentity
 }
 
-// IdentityOf is the open body reads, where it can name it: a box service
-// answers it with each read, so its engine can tell a later open of the same
-// file and what became of it since.
+// IdentityOf is the open body reads, where it can name it: a kubernetes box
+// says it with each read, so its engine can tell a later open of the same file
+// and what became of it since.
 func IdentityOf(body io.Reader) (FileIdentity, bool) {
 	if b, ok := body.(identified); ok {
 		return b.Identity(), true
@@ -155,9 +155,9 @@ func IdentityOf(body io.Reader) (FileIdentity, bool) {
 }
 
 // ErrCannotReadAgain is [ReadAgain] of a body that cannot read its range
-// again, or, where it reads again by its path (a remote box's), whose path no
-// longer names the file its open opened: a reader that needs those bytes again
-// fails closed.
+// again, or, where it reads again by its path (a kubernetes box's), whose path
+// no longer names the file its open opened: a reader that needs those bytes
+// again fails closed.
 var ErrCannotReadAgain = errors.New("sandbox: this read cannot read its file again")
 
 // againReader is a body that reads its range again.

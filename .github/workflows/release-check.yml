@@ -5,9 +5,6 @@ name: release check
 # stamped version, and both platforms' images are built from dist/ and
 # scanned. On demand, and on every pull request touching the release surface,
 # so the build never runs for the first time on the tag that publishes.
-#
-# EVERY ACTION IS PINNED BY COMMIT SHA, as in release.yml: this job runs the
-# same actions, which Dependabot moves together.
 
 on:
   workflow_dispatch:
@@ -57,29 +54,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # THE GO CACHES, on ci.yml's policy. setup-go's own cache is OFF: its one
-      # entry, keyed on the runner, the Go version and go.mod, is one nothing
-      # on main writes any more (ci.yml keeps a cache per job), so a pull
-      # request here would restore nothing and then SAVE under its own ref —
-      # an entry no other ref can read, which only pushes main's entries out
-      # of the repository's 10 GB. No GOTOOLCHAIN is set: setup-go installs
-      # go.mod's own toolchain and exports GOTOOLCHAIN=local to every later
-      # step, which overrode the workflow-level `auto` this file used to set. The module cache
-      # ci.yml's build + vet saves on main is restored, read-only, under the
-      # same exact key. No build cache is: goreleaser builds four targets with
-      # -trimpath and its own -ldflags, which share no build action with any
-      # ci.yml job, so a release compiles cold, once per tag.
+      # NO CACHE, READ OR WRITTEN, as in release.yml: the rehearsal downloads
+      # every module and compiles every target cold, as the tag will. No
+      # GOTOOLCHAIN is set: setup-go installs go.mod's own toolchain and exports
+      # GOTOOLCHAIN=local to every later step.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
-      - name: locate the module cache
-        run: echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
-      - name: restore the module cache main saved
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.GOMODCACHE }}
-          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
 
       # The image is built for linux/arm64 as well as amd64, and the base
       # image's package install RUNs on the target architecture. Without

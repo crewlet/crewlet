@@ -17,8 +17,8 @@ import (
 // an operator's assistant between turns) is held to none of these, only the
 // reservation budget. The tally is this node's: a turn segment runs on the node
 // holding its seat, and every tool call it makes is a call on that node. A
-// publish is counted once per operation key, so a retry of a call whose answer
-// was lost is not charged twice.
+// publish is counted once per keyed operation ([operationOf]), so a retry is
+// not charged twice and another request under the key is charged as one.
 
 // turnIdle is how long an untouched turn's tally is kept: a day, past any turn
 // segment, so a tally is forgotten only for a turn that has ended.
@@ -68,16 +68,16 @@ func (g *turnGuard) tally(turn string) *turnTally {
 }
 
 // publish counts one publish of artifact (empty for a create) by the turn,
-// refused past a bound. opKey names the call, so a retry of it is not counted
-// again; an empty key counts every time.
-func (g *turnGuard) publish(turn, artifact, opKey string) error {
+// refused past a bound. op names the operation, so a retry of it is not
+// counted again; an empty one counts every time.
+func (g *turnGuard) publish(turn, artifact, op string) error {
 	if turn == "" {
 		return nil
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	t := g.tally(turn)
-	if opKey != "" && t.ops[opKey] {
+	if op != "" && t.ops[op] {
 		return nil
 	}
 	if t.publishes >= artifacts.TurnPublishes {
@@ -91,8 +91,8 @@ func (g *turnGuard) publish(turn, artifact, opKey string) error {
 	if artifact != "" {
 		t.perArtifact[artifact]++
 	}
-	if opKey != "" {
-		t.ops[opKey] = true
+	if op != "" {
+		t.ops[op] = true
 	}
 	return nil
 }

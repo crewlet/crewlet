@@ -252,12 +252,13 @@ func (OpenCode) Session(req sandbox.RunRequest) Session {
 }
 
 // openCodeRelease is the one OpenCode release this runner supports, its
-// newest: a box on an older one is refused at the run's start, naming its
-// release ([openCodeScript]); one on a newer runs, a session carried in from
-// another box starting fresh there while the box's own copy continues in
-// place; and a carried session continues only where the box and the writer
-// are both exactly it ([OpenCode.Continues]).
-const openCodeRelease = "2.3.2"
+// newest, its profile's executor floor ([runnerFloor]): a box on an older one
+// is refused at the run's start, naming its release ([openCodeScript]); one on
+// a newer runs, a session carried in from another box starting fresh there
+// while the box's own copy continues in place; and a carried session
+// continues only where the box and the writer are both exactly it
+// ([OpenCode.Continues]).
+func openCodeRelease() string { return runnerFloor(OpenCodeName) }
 
 // openCodeArchiveFormat is the layout an OpenCode run packs its session in: the
 // document `opencode session export` prints — the session and its settled
@@ -401,9 +402,9 @@ func (o OpenCode) Continues(box, writer string) (bool, string) {
 	switch {
 	case !releaseReads(box):
 		return false, boxNamedNoRelease("OpenCode")
-	case box != openCodeRelease:
+	case box != openCodeRelease():
 		return false, fmt.Sprintf("this box runs OpenCode %s, and a carried session continues only on "+
-			"OpenCode %s", box, openCodeRelease)
+			"OpenCode %s", box, openCodeRelease())
 	}
 	return o.ContinuesWriter(writer)
 }
@@ -415,9 +416,9 @@ func (OpenCode) ContinuesWriter(writer string) (bool, string) {
 	if !releaseReads(writer) {
 		return false, writerNamedNoRelease("OpenCode")
 	}
-	if writer != openCodeRelease {
+	if writer != openCodeRelease() {
 		return false, fmt.Sprintf("the session was written by OpenCode %s, and only a session %s wrote "+
-			"continues in another box", writer, openCodeRelease)
+			"continues in another box", writer, openCodeRelease())
 	}
 	return true, ""
 }
@@ -428,8 +429,8 @@ func (OpenCode) ContinuesWriter(writer string) (bool, string) {
 // run), each number compared as a number.
 func openCodeOlderCheck() string {
 	var maj, mnr, pat int
-	if _, err := fmt.Sscanf(openCodeRelease, "%d.%d.%d", &maj, &mnr, &pat); err != nil {
-		panic("executor: openCodeRelease is no release: " + openCodeRelease)
+	if _, err := fmt.Sscanf(openCodeRelease(), "%d.%d.%d", &maj, &mnr, &pat); err != nil {
+		panic("executor: the opencode profile's floor is no release: " + openCodeRelease())
 	}
 	return bareReleaseShell("r") + fmt.Sprintf(`older() { o=$IFS; IFS=.; set -- $1; IFS=$o; `+
 		`[ "$1" -lt %[1]d ] && return 0; [ "$1" -gt %[1]d ] && return 1; `+
@@ -437,7 +438,7 @@ func openCodeOlderCheck() string {
 		`[ "$3" -lt %[3]d ]; }; `+
 		`if [ -n "$r" ] && older "$r"; then echo "crewlet: this box runs OpenCode $r; the opencode runner `+
 		`supports OpenCode %[4]s, its newest — install it in the box image" >&2; exit 1; fi`,
-		maj, mnr, pat, openCodeRelease)
+		maj, mnr, pat, openCodeRelease())
 }
 
 // openCodeScript is the run's script for one session ([OpenCode.Command]).

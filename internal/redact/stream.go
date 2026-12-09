@@ -1782,8 +1782,30 @@ func (s *ruleStage) carryToken(text []byte, lo, at, limit int, eof bool) int {
 		}
 	}
 	if i == limit && !eof {
+		// Its last bytes held back: a key may begin among them ([keyCut]),
+		// read with its end in the next window. A run's opening needs none,
+		// its window reading [MaxReach] past where it stops, as far as a
+		// key's separator can be from it.
+		stop := max(at, limit-keyHeads().reach)
+		held = 0
+		for t.held != 0 && held < stop-at && text[stop-1-held] == t.held {
+			held++
+		}
+		if held == stop-at {
+			held += s.run.held
+		}
 		s.run.held = held
-		return limit
+		return stop
+	}
+	if held == 0 {
+		if cut := keyCut(text, s.run.start-lo, i); cut < i {
+			if cut < at {
+				panic(fmt.Sprintf("redact: a token's run ends at a key before %d of its input, where it resumed", lo+at))
+			}
+			s.run = openRun{}
+			s.closeRun(lo + cut)
+			return cut
+		}
 	}
 	end, next := i-held, i
 	if held == 0 && t.padMax > 0 && (i == len(text) || text[i] != '-' || !armourAt(text, i)) {

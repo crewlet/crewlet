@@ -197,7 +197,7 @@ var (
 	objectsHolding = holding{rest: smallValue}
 	// leaseHolding is the seat and presence leases' bucket's and the duties':
 	// a lease's record, three names at [coord.MaxLeaseNameBytes], a claim's
-	// UUID and a Meta at [coord.MaxLeaseMetaBytes], 9,190 bytes at its widest.
+	// UUID and a Meta at [coord.MaxLeaseMetaBytes], 10,214 bytes at its widest.
 	leaseHolding = holding{rest: smallValue}
 	// epochsHolding is the epochs bucket's: a resource, its fencing epoch and
 	// its preferred node, two names at [coord.MaxLeaseNameBytes].

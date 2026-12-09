@@ -1,0 +1,8 @@
+{"user":{"content":[{"text":{"text":"Do the task."}}]}}
+{"assistant":{"content":[{"toolCall":{"toolCallId":"call_15","toolName":"Shell","argsJson":"{\"command\":\"echo one\"}"}}]}}
+{"tool":{"toolCallId":"call_15","toolName":"Shell","content":[{"text":{"text":"exit: 0\none\n"}}]}}
+{"assistant":{"content":[{"text":{"text":"Seq done."}}]}}
+{"user":{"content":[{"text":{"text":"Do the task."}}]}}
+{"assistant":{"content":[{"text":{"text":"Plain answer."}}]}}
+{"user":{"content":[{"text":{"text":"Do the task."}}]}}
+{"assistant":{"content":[{"text":{"text":"Plain answer."}}]}}
