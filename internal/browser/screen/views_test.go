@@ -558,7 +558,6 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 			}
 		}
 		nodes[0] = viewAsker
-		most := MaxWatchNodes*(maxMore+MaxNodeWatchers) - MaxViewWatchers
 		// held answers req under a reply's context, as a backend runs it,
 		// and reports the reply, its sealed bytes and what it held of the
 		// budget until it was written.
@@ -634,10 +633,10 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 				t.Fatalf("the reply carrying %s carried no view", c.shape)
 			}
 			if v.Outcome != OutcomeHelperSilent || v.Control == nil || v.Checkin == nil ||
-				len(v.Watchers) != MaxViewWatchers || v.WatchersMore != most {
+				len(v.Watchers) != MaxViewWatchers || v.WatchersMore != MaxWatchersMore {
 				t.Errorf("the reply carrying %s shows %s, control %v, check-in %v, %d watchers and %d more; "+
 					"want %s, both, %d and %d", c.shape, v.Outcome, v.Control != nil, v.Checkin != nil,
-					len(v.Watchers), v.WatchersMore, OutcomeHelperSilent, MaxViewWatchers, most)
+					len(v.Watchers), v.WatchersMore, OutcomeHelperSilent, MaxViewWatchers, MaxWatchersMore)
 			}
 			if c.weight < 4*int64(c.bytes) {
 				t.Errorf("a reply carrying %s weighs %d bytes, under four times its %d sealed", c.shape, c.weight,

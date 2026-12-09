@@ -47,10 +47,10 @@ type Checkin struct {
 // its tabs, the dialogs and file chooser its pages opened, the boot and rev it
 // was numbered under), the newest check-in, when the relay was last heard, who
 // watches, each person once, at most [MaxViewWatchers] of them sorted by name
-// and a count of the rest, and a person's control of the browser as its job's
-// control shows it, with whether the hub serves control at all. The tabs,
-// dialogs, file chooser, boot and rev are left out of a view no watch asked
-// for.
+// and a count of the rest, at most [MaxWatchersMore], and a person's control
+// of the browser as its job's control shows it, with whether the hub serves
+// control at all. The tabs, dialogs, file chooser, boot and rev are left out
+// of a view no watch asked for.
 type View struct {
 	Outcome       ViewOutcome          `json:"outcome"`
 	Running       browser.RunState     `json:"running"`
@@ -134,9 +134,14 @@ const MaxNodeWatchers = 64
 // hub's count over its leases cannot overflow.
 const maxMore = math.MaxInt32
 
-// The hub's count of people over [MaxWatchNodes] leases at their bounds fits
-// an int: a negative constant does not compile.
-const _ = uint(math.MaxInt - MaxWatchNodes*(maxMore+MaxNodeWatchers))
+// MaxWatchersMore is the most a hub's view counts past the people it names
+// ([View.WatchersMore]): [MaxWatchNodes] leases at their bounds, each naming
+// [MaxNodeWatchers] people and counting maxMore past them, less the
+// [MaxViewWatchers] the view names.
+const MaxWatchersMore = MaxWatchNodes*(maxMore+MaxNodeWatchers) - MaxViewWatchers
+
+// The hub's count fits an int: a negative constant does not compile.
+const _ = uint(math.MaxInt - MaxWatchersMore)
 
 // MaxWatcherNameBytes bounds a watcher's name, in bytes: internal/iam's
 // MaxLogin, the bound of every name iam.ActorFor gives, which a case holds
