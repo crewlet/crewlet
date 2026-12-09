@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"strings"
 	"time"
 
@@ -14,7 +15,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
-	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -42,8 +42,8 @@ const letterHeader = "Crewlet-Dead-Letter"
 // subject take two.
 const letterPage = 500
 
-// letterQuiet is how long a reader of a throwaway consumer (a listing, or a
-// [copyRead]) hears nothing from its pull before it asks the consumer about
+// letterQuiet is how long a reader of a throwaway consumer (a listing, a peek
+// or a [copyRead]) hears nothing from its pull before it asks the consumer about
 // itself ([jsapi.Pulls.Quiet]); a pull the consumer says it is answering, a
 // whole message crossing a link among them, is waited on past it.
 //
@@ -161,17 +161,8 @@ func (q *Queue) DeadLettersOn(ctx context.Context, subject string) ([]queue.Kept
 	return kept, nil
 }
 
-// headers is every entry cons delivers, in order, until it says nothing is
-// pending: pulls of [letterPage] on one inbox held for the whole listing
-// ([jsapi.Pulls]), each waited on for [letterQuiet], so an entry delivered to
-// an expired pull still arrives in its place. One missing from a listing reads
-// to its reader as gone.
-//
-// The consumer's own count decides the end, never a quiet pull: after a pull
-// that brought nothing the consumer is asked ([jsapi.Pulls.Quiet]), and the
-// listing ends where it holds and owes nothing more, else pulls again, for at
-// most [jsprovision.LookupBudget] of silence, past which it fails rather than
-// answer short.
+// headers is every entry cons delivers, in order, read to the consumer's end
+// ([walk]). One missing from a listing reads to its reader as gone.
 func (s letterStream) headers(ctx context.Context, q *Queue, cons jetstream.Consumer) ([]queue.Kept, error) {
 	pending := cons.CachedInfo().NumPending
 	if pending == 0 {
@@ -182,46 +173,13 @@ func (s letterStream) headers(ctx context.Context, q *Queue, cons jetstream.Cons
 		return nil, err
 	}
 	defer p.Stop()
-	var (
-		out []queue.Kept
-		// heard is when an entry last arrived.
-		heard = time.Now()
-	)
-	for pending > 0 {
-		asked := int(min(pending, letterPage))
-		if err := p.Ask(asked, 0, letterQuiet, 0); err != nil {
-			return nil, err
-		}
-		took := 0
-		for took < asked && pending > 0 {
-			d, err := within(ctx, p, letterQuiet)
-			if errors.Is(err, errQuiet) || errors.Is(err, errExpired) {
-				break
-			}
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, s.kept(d.Meta.Sequence.Stream, d.Meta.Timestamp, d.Msg.Header))
-			pending = d.Meta.NumPending
-			took++
-		}
-		if took > 0 {
-			heard = time.Now()
-			continue
-		}
-		// Asked at the read term alone: header deliveries cross the link
-		// in a fraction of it even at the floor.
-		says, info, err := p.Quiet(ctx, 0)
-		switch {
-		case err != nil:
-			return nil, err
-		case says == jsapi.Drained:
-			return out, nil
-		}
-		if pending = p.Owed(info); time.Since(heard) >= jsprovision.LookupBudget {
-			return nil, fmt.Errorf("the listing's consumer delivered nothing for %v while it "+
-				"owed %d entries", jsprovision.LookupBudget, pending)
-		}
+	var out []queue.Kept
+	err = walk(ctx, p, pending, letterPage, math.MaxInt, func(d jsapi.Event) error {
+		out = append(out, s.kept(d.Meta.Sequence.Stream, d.Meta.Timestamp, d.Msg.Header))
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
