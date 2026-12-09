@@ -752,9 +752,9 @@ func (t *toldFresh) refusedUnder(verdict *executorkeep.NotContinued) sandbox.Fre
 // handedOnFallBack is the brief a run whose box started a session of its own
 // read: the one told under its refusal where refusal, the box's word, says it
 // refused, else the one told last. A WORD NOT READ within
-// [startedRefusalBudget] is the brief told last, restore_failed's, which is
-// what the box hands on every verdict but that one: the record may then state
-// the restore's words where the run read the refusal's, and says so in the log.
+// [startedRefusalBudget], where the box could have handed either, names
+// neither ([unreadFreshBrief]): stating the restore's would be a guess, wrong
+// whenever the box refused. The log says so too.
 func (t *toldFresh) handedOnFallBack(ctx context.Context, refusal RefusalReader) prompts.Prompt {
 	t.mu.Lock()
 	last, refused := t.last, t.refused
@@ -768,15 +768,20 @@ func (t *toldFresh) handedOnFallBack(ctx context.Context, refusal RefusalReader)
 	if err != nil {
 		log.WarnContext(ctx, "agent_run_refusal_unread", "error", err.Error(),
 			"detail", "the box started a session of its own and its word on whether it refused the session "+
-				"continued could not be read, so the run's prompt record states the fresh brief told under "+
-				"restore_failed; where the box refused, its run read the one told under resume_refused")
-		return last
+				"continued could not be read, so the run's prompt record names neither fresh brief it may have "+
+				"handed: the one told under restore_failed, or the one told under resume_refused")
+		return prompts.Prompt{Text: unreadFreshBrief}
 	}
 	if said {
 		return refused
 	}
 	return last
 }
+
+// unreadFreshBrief is what a run's prompt record states in place of the fresh
+// brief its box handed, where the box's word on which it handed went unread
+// ([toldFresh.handedOnFallBack]). A record's words alone: no model reads it.
+const unreadFreshBrief = "Which fresh-start brief the box handed this run could not be read from the box."
 
 // now is the brief told last, and whether it differs from the first.
 func (t *toldFresh) now() (prompts.Prompt, bool) {
