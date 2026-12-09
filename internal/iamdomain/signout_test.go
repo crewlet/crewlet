@@ -2,13 +2,16 @@ package iamdomain_test
 
 import (
 	"database/sql"
+	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // THE SESSIONS A BACK-CHANNEL LOGOUT ENDS are read off the applied rows: the
@@ -155,5 +158,66 @@ func TestALogoutEndsSessionsFromBeforeAReanchor(t *testing.T) {
 	slices.Sort(lineages)
 	if !slices.Equal(got, lineages) {
 		t.Errorf("after the reanchor listed %v, want the person's sessions from before it, %v", got, lineages)
+	}
+}
+
+// A SESSION IS CLOSED ONCE: of two closes racing for one session, one lands
+// and the other is refused as [iamdomain.ErrSessionEnded], publishing nothing,
+// as is a close of a session that ended earlier. So whatever ended it is the
+// one that announces the ending; two logouts naming one session each closed it
+// and each announced it.
+//
+// Mutation: decide a close without reading the row's end, and both land.
+func TestASessionIsClosedOnce(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	lineage := rig.openSession(person, time.Now().UTC().Add(time.Hour))
+	before, err := rig.end(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	closes := make([]error, 2)
+	if err := rig.during(func() error {
+		var wg sync.WaitGroup
+		for i := range closes {
+			wg.Go(func() {
+				_, closes[i] = rig.writer.CloseSession(t.Context(), lineage, person, "signed out",
+					statelog.NewOpID(time.Now(), "close"))
+			})
+		}
+		wg.Wait()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	landed, ended := 0, 0
+	for _, err := range closes {
+		switch {
+		case err == nil:
+			landed++
+		case errors.Is(err, iamdomain.ErrSessionEnded):
+			ended++
+		default:
+			t.Fatalf("a close failed: %v", err)
+		}
+	}
+	if landed != 1 || ended != 1 {
+		t.Fatalf("of two closes racing for one session %d landed and %d were refused as ended (%v), want one each",
+			landed, ended, closes)
+	}
+	var later error
+	if err := rig.during(func() error {
+		_, later = rig.writer.CloseSession(t.Context(), lineage, person, "signed out at the issuer",
+			statelog.NewOpID(time.Now(), "close"))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(later, iamdomain.ErrSessionEnded) {
+		t.Errorf("a close of a session that ended earlier answered %v, want ErrSessionEnded", later)
+	}
+	if after, err := rig.end(t.Context()); err != nil || after != before+1 {
+		t.Errorf("three closes of one session left the log at %d (%v), want one record past %d", after, err, before)
 	}
 }

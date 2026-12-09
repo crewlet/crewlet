@@ -203,6 +203,11 @@ func (s *Service) advanceLogout(ctx context.Context, p *pendingLogout) error {
 		}
 		opID, result, err := s.closeForIssuer(ctx, ended)
 		switch {
+		case errors.Is(err, iamdomain.ErrSessionEnded):
+			// ENDED SINCE IT WAS LISTED, by another logout naming it or a
+			// sign-out, which announced it.
+			p.closed[ended.Lineage] = true
+			continue
 		case err != nil:
 			failed = fmt.Errorf("close %s under %s: %w", ended.Lineage, opID, err)
 		case !landed(result):
