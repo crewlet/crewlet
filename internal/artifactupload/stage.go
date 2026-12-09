@@ -103,7 +103,7 @@ func (r *run) stageProduced(ctx context.Context) error {
 		// itself, so its reservation is its own, minted fresh.
 		r.stage = &record{ID: uuid.NewString(), Principal: r.principal, Purpose: purposeStage,
 			Artifact: artifactString(r.id), TurnID: r.c.TurnID, Created: now,
-			State: stateFinalizing, FinalizeKey: r.c.OpKey}
+			State: stateFinalizing, FinalizeKey: r.op}
 		r.stageNew = true
 	}
 	giveBack, err := r.s.turns.spend(r.c.TurnID, total)

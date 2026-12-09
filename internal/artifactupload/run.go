@@ -29,8 +29,10 @@ type run struct {
 	s         *Service
 	c         artifactsdomain.Call
 	principal string
-	kind      artifacts.Kind
-	id        artifacts.ID
+	// op is the keyed run's operation ([operationOf]), empty under no key.
+	op   string
+	kind artifacts.Kind
+	id   artifacts.ID
 
 	headContract string
 	headCaps     []artifacts.Capability
@@ -115,19 +117,19 @@ type pending struct {
 }
 
 // newRun claims the caller's upload for this run, or finds the run's own
-// reservation where a retry of the same operation made one.
-func (s *Service) newRun(ctx context.Context, c artifactsdomain.Call, kind artifacts.Kind,
+// reservation where a retry of the same operation, op, made one.
+func (s *Service) newRun(ctx context.Context, c artifactsdomain.Call, op string, kind artifacts.Kind,
 	id artifacts.ID, upload string, p purpose) (*run, error) {
 
 	principal, err := principalOf(c)
 	if err != nil {
 		return nil, err
 	}
-	r := &run{s: s, c: c, principal: principal, kind: kind, id: id,
+	r := &run{s: s, c: c, principal: principal, op: op, kind: kind, id: id,
 		files: map[string]*pending{}, removes: map[string]bool{}, vendored: map[string]bool{},
 		versions: map[int]artifactsdomain.Version{}}
 	if upload != "" {
-		claimed, err := s.claim(ctx, c, principal, upload, p, id) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
+		claimed, err := s.claim(ctx, op, principal, upload, p, id) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +139,7 @@ func (s *Service) newRun(ctx context.Context, c artifactsdomain.Call, kind artif
 	if c.OpKey == "" {
 		return r, nil
 	}
-	r.stage, r.stageNew, err = s.stageFor(ctx, c, principal, id.String(), id)
+	r.stage, r.stageNew, err = s.stageFor(ctx, c, op, principal, id.String(), id)
 	if err != nil {
 		return nil, err
 	}
@@ -148,12 +150,12 @@ func (s *Service) newRun(ctx context.Context, c artifactsdomain.Call, kind artif
 // itself, found again by the operation it retries: the one a first attempt
 // made (claimed for this attempt, or closed with its outcome), else a new one,
 // not yet written, which [run.stageProduced] writes before its first byte.
-// what names the operation's object in the derivation, so two operations under
-// one key never share a reservation.
-func (s *Service) stageFor(ctx context.Context, c artifactsdomain.Call, principal, what string,
+// op, the key and what the request asked, and what, the operation's object,
+// name it, so two operations under one key never share a reservation.
+func (s *Service) stageFor(ctx context.Context, c artifactsdomain.Call, op, principal, what string,
 	id artifacts.ID) (*record, bool, error) {
 
-	stage := uuid.NewSHA1(StageNamespace, []byte(principal+"\n"+c.OpKey+"\n"+what)).String()
+	stage := uuid.NewSHA1(StageNamespace, []byte(principal+"\n"+op+"\n"+what)).String()
 	existing, _, err := s.readRecord(ctx, stage)
 	if err != nil {
 		return nil, false, err
@@ -162,7 +164,7 @@ func (s *Service) stageFor(ctx context.Context, c artifactsdomain.Call, principa
 	case existing == nil || existing.Principal != principal:
 		return &record{ID: stage, Principal: principal, Purpose: purposeStage,
 			Artifact: artifactString(id), TurnID: c.TurnID, Created: s.now(),
-			Expires: s.now(), State: stateFinalizing, FinalizeKey: c.OpKey, Claimed: s.now()}, true, nil
+			Expires: s.now(), State: stateFinalizing, FinalizeKey: op, Claimed: s.now()}, true, nil
 	case existing.State == stateClosed:
 		return existing, false, nil
 	}
@@ -202,8 +204,8 @@ func (s *Service) takeClaim(rec *record) error {
 }
 
 // claim takes the caller's upload for one finalize: open and in its window, or
-// already claimed by this very operation (its retry).
-func (s *Service) claim(ctx context.Context, c artifactsdomain.Call, principal, upload string,
+// already claimed by this very operation, op (its retry).
+func (s *Service) claim(ctx context.Context, op, principal, upload string,
 	p purpose, id artifacts.ID) (*record, error) {
 
 	if _, err := s.ownRecord(ctx, principal, upload); err != nil {
@@ -213,16 +215,16 @@ func (s *Service) claim(ctx context.Context, c artifactsdomain.Call, principal, 
 		switch {
 		case r.Purpose != p || r.Artifact != artifactString(id):
 			return fmt.Errorf("%w: upload %s is not one for this %s", ErrInvalid, upload, p)
-		case r.State == stateClosed && c.OpKey != "" && r.FinalizeKey == c.OpKey:
+		case r.State == stateClosed && op != "" && r.FinalizeKey == op:
 			return nil
-		case r.State == stateFinalizing && c.OpKey != "" && r.FinalizeKey == c.OpKey:
+		case r.State == stateFinalizing && op != "" && r.FinalizeKey == op:
 			return s.takeClaim(r)
 		case r.State != stateOpen:
 			return fmt.Errorf("%w: upload %s is claimed by another publish", ErrUploadConsumed, upload)
 		case !r.Expires.After(s.now()):
 			return fmt.Errorf("%w: %s", ErrUploadExpired, upload)
 		}
-		r.State, r.FinalizeKey, r.Claimed = stateFinalizing, c.OpKey, s.now()
+		r.State, r.FinalizeKey, r.Claimed = stateFinalizing, op, s.now()
 		return nil
 	})
 }

@@ -1,15 +1,21 @@
 package artifactupload_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/artifacts/brandformat"
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
+	"github.com/crewlet/crewlet/internal/artifacts/slideformat"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactupload"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -71,15 +77,17 @@ func (r loneNode) Artifact(ctx context.Context, id artifacts.ID, fresh statelog.
 	return r.Reads.Artifact(ctx, id, fresh)
 }
 
-// A RETRY AFTER AN UNKNOWN OUTCOME IS THE SAME OPERATION: a keyed create, a
-// forced publish and a brand's adoption land and lose their answer, and the
-// retry of the same request runs again, the forced publish composing against
-// the head its first attempt moved, where its file is now one the artifact
-// holds and carries: another input. The domain names each by what it asked,
-// so the retry is the first's operation, collapsed by the state log into the
-// first's result, never a second artifact, version or adoption.
+// A RETRY AFTER AN UNKNOWN OUTCOME IS THE SAME OPERATION: a keyed write lands
+// and loses its answer, and the retry of the same request runs again, collapsed
+// by the state log into the first's result, never a second artifact, version
+// or adoption. Three retries compose another input: a forced publish's file is
+// one the head it moved carries, a tool's, from its intent, too, and a deck's
+// brand moved between. They tell a name taken from what was asked from one
+// taken from the input; the create and the adoption compose the same input
+// again on this build (their stored objects reused), and hold the rest.
 //
-// Mutation: derive the domain's keyed operation from the composed input.
+// Mutation: derive the domain's keyed operation from the composed input, or
+// plan a keyed intent before answering it from its record.
 func TestARetryAfterAnUnknownOutcomeIsTheSameOperation(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -87,6 +95,8 @@ func TestARetryAfterAnUnknownOutcomeIsTheSameOperation(t *testing.T) {
 		// made is what the attempts write to, made before them.
 		made    func(h *harness) artifacts.ID
 		attempt func(h *harness, node *artifactupload.Service, k artifactsdomain.Call, id artifacts.ID) error
+		// between, where set, runs between the attempts.
+		between func(h *harness)
 	}{
 		{"a create", func(*harness) artifacts.ID { return artifacts.ID{} },
 			func(h *harness, node *artifactupload.Service, k artifactsdomain.Call, _ artifacts.ID) error {
@@ -94,7 +104,7 @@ func TestARetryAfterAnUnknownOutcomeIsTheSameOperation(t *testing.T) {
 					Kind: artifacts.KindHTML, Title: "A page", Owner: "ada", OwnerKind: k.Authority.Actor.Kind,
 					Entry: "index.html", Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte(page)}}})
 				return err
-			}},
+			}, nil},
 		{"a forced publish", func(h *harness) artifacts.ID {
 			return h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
 		}, func(h *harness, node *artifactupload.Service, k artifactsdomain.Call, id artifacts.ID) error {
@@ -102,6 +112,38 @@ func TestARetryAfterAnUnknownOutcomeIsTheSameOperation(t *testing.T) {
 				Base: 1, Force: true, Mode: manifest.ModePatch,
 				Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("notes")}}})
 			return err
+		}, nil},
+		{"a forced publish from its intent", func(h *harness) artifacts.ID {
+			return h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+		}, func(h *harness, node *artifactupload.Service, k artifactsdomain.Call, id artifacts.ID) error {
+			return publishAsATool(h, node, k, id, map[string]string{"notes.txt": "notes"})
+		}, nil},
+		{"a create begun in a brand that moved", func(h *harness) artifacts.ID {
+			h.adopt(h.t)
+			return artifacts.ID{}
+		}, func(h *harness, node *artifactupload.Service, k artifactsdomain.Call, _ artifacts.ID) error {
+			_, _, err := node.Create(h.t.Context(), k, artifactupload.CreateRequest{Kind: artifacts.KindSlides,
+				Title: "Board review", Owner: "ada", OwnerKind: k.Authority.Actor.Kind, Starter: true,
+				Deck: &slideformat.Plan{Theme: slideformat.BrandTheme}})
+			return err
+		}, func(h *harness) {
+			font := brandFont("bold, recut")
+			obj, err := h.objects.Put(h.t.Context(), bytes.NewReader(font), int64(len(font)),
+				objstore.PutMeta{ContentType: "font/woff2"})
+			if err != nil {
+				h.t.Fatal(err)
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			moved := *h.adopted
+			moved.KitVersion++
+			moved.Files = slices.Clone(moved.Files)
+			for i, f := range moved.Files {
+				if f.Slot == string(brandformat.FontFileSlot(brandformat.SlotFontHeading, 0)) {
+					moved.Files[i].Object = obj
+				}
+			}
+			h.adopted = &moved
 		}},
 		{"an adoption", func(h *harness) artifacts.ID {
 			kit, err := createKit(h, kitFiles(h.t, "#111111"))
@@ -112,9 +154,9 @@ func TestARetryAfterAnUnknownOutcomeIsTheSameOperation(t *testing.T) {
 		}, func(h *harness, node *artifactupload.Service, k artifactsdomain.Call, id artifacts.ID) error {
 			_, err := node.AdoptBrand(h.t.Context(), k, id, 1)
 			return err
-		}},
+		}, nil},
 	} {
-		name, made, attempt := c.name, c.made, c.attempt
+		name, made, attempt, between := c.name, c.made, c.attempt, c.between
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t, options{})
@@ -130,6 +172,9 @@ func TestARetryAfterAnUnknownOutcomeIsTheSameOperation(t *testing.T) {
 			if err := attempt(h, node, k, id); err == nil {
 				t.Fatal("premise: the first attempt's answer was not lost")
 			}
+			if between != nil {
+				between(h)
+			}
 			if err := attempt(h, node, k, id); err != nil {
 				t.Fatalf("the retry answered %v", err)
 			}
@@ -137,6 +182,178 @@ func TestARetryAfterAnUnknownOutcomeIsTheSameOperation(t *testing.T) {
 			defer lost.mu.Unlock()
 			if len(lost.answers) != 2 || lost.answers[0].OpID != lost.answers[1].OpID || !lost.answers[1].Collapsed {
 				t.Errorf("the domain answered %+v, want the retry collapsed into the first's operation", lost.answers)
+			}
+		})
+	}
+}
+
+// publishAsATool publishes files to id the way an agent's tool does: an
+// intent, its transfers, and the publish built from its answer, each file
+// carried where the intent said the artifact holds it, uploaded otherwise.
+func publishAsATool(h *harness, node *artifactupload.Service, k artifactsdomain.Call, id artifacts.ID,
+	files map[string]string) error {
+	intent, err := node.Intend(h.t.Context(), k, id, declare(files))
+	if err != nil {
+		return err
+	}
+	for _, tr := range intent.Transfers {
+		body := files[tr.Path]
+		if err := node.Transfer(h.t.Context(), k, intent.Upload, tr.Path, strings.NewReader(body),
+			int64(len(body))); err != nil && !errors.Is(err, artifactupload.ErrUploadConsumed) {
+			return err
+		}
+	}
+	var specs []artifactupload.FileSpec
+	for p, body := range files {
+		if slices.Contains(intent.Carried, p) {
+			specs = append(specs, artifactupload.FileSpec{Path: p, Carry: objstore.HashOf([]byte(body))})
+			continue
+		}
+		specs = append(specs, artifactupload.FileSpec{Path: p, Upload: true})
+	}
+	_, _, err = node.Publish(h.t.Context(), k, artifactupload.PublishRequest{Artifact: id, Base: 1, Force: true,
+		Mode: manifest.ModePatch, Upload: intent.Upload, Files: specs})
+	return err
+}
+
+// ANOTHER REQUEST UNDER A KEY IS ANOTHER OPERATION, DOWN TO ITS RECORDS: a
+// publish's own reservation and the claim it holds on an upload are named by
+// the key and what it asked, so a second request under the key, an inline
+// publish after the first landed, gets its own version rather than the
+// first's answer, and one naming the first's upload is refused it.
+//
+// Mutation: name a run's records by its key alone (operationOf without the
+// digest).
+func TestAnotherRequestUnderAKeyIsAnotherOperation(t *testing.T) {
+	t.Parallel()
+	t.Run("an inline publish", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, options{})
+		id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+		c := h.person("ada", h.opKey("publish"))
+		publish := func(base int, notes string) (artifactsdomain.Published, error) {
+			got, _, err := h.svc.Publish(t.Context(), c, artifactupload.PublishRequest{Artifact: id, Base: base,
+				Mode: manifest.ModePatch, Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte(notes)}}})
+			return got, err
+		}
+		if first, err := publish(1, "first notes"); err != nil || first.Number != 2 {
+			t.Fatalf("the first request answered version %d, %v", first.Number, err)
+		}
+		second, err := publish(2, "second notes")
+		if err != nil || second.Number != 3 {
+			t.Fatalf("the second request under the key answered version %d, %v; want version 3", second.Number, err)
+		}
+		if got := h.file(h.version(id, 3), "notes.txt"); got != "second notes" {
+			t.Errorf("version 3 holds %q, want the second request's notes", got)
+		}
+	})
+	t.Run("an upload's claim", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, options{})
+		id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+		c := h.person("ada", h.opKey("publish"))
+		files := map[string]string{"notes.txt": "notes"}
+		req := artifactupload.PublishRequest{Artifact: id, Base: 1, Mode: manifest.ModePatch,
+			Upload: h.upload(c, id, files), Files: specs(files), Label: "first"}
+		if first, _, err := h.svc.Publish(t.Context(), c, req); err != nil || first.Number != 2 {
+			t.Fatalf("the first request answered version %d, %v", first.Number, err)
+		}
+		other := req
+		other.Base, other.Label = 2, "second"
+		if got, _, err := h.svc.Publish(t.Context(), c, other); !errors.Is(err, artifactupload.ErrUploadConsumed) {
+			t.Errorf("another request naming the first's upload answered version %d, %v; want the upload "+
+				"refused as claimed", got.Number, err)
+		}
+	})
+}
+
+// heardAsked is the domain's writes, keeping the digest each write sent.
+type heardAsked struct {
+	artifactupload.Writes
+	mu    sync.Mutex
+	asked []string
+}
+
+func (w *heardAsked) heard(asked string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.asked = append(w.asked, asked)
+}
+
+func (w *heardAsked) Create(ctx context.Context, c artifactsdomain.Call,
+	in artifactsdomain.CreateInput) (artifactsdomain.Published, error) {
+	w.heard(in.Asked)
+	return w.Writes.Create(ctx, c, in)
+}
+
+func (w *heardAsked) Publish(ctx context.Context, c artifactsdomain.Call,
+	in artifactsdomain.PublishInput) (artifactsdomain.Published, error) {
+	w.heard(in.Asked)
+	return w.Writes.Publish(ctx, c, in)
+}
+
+func (w *heardAsked) AdoptBrand(ctx context.Context, c artifactsdomain.Call,
+	in artifactsdomain.BrandAdoptInput) (artifactsdomain.Written, error) {
+	w.heard(in.Asked)
+	return w.Writes.AdoptBrand(ctx, c, in)
+}
+
+// ONLY A KEYED WRITE SENDS WHAT IT ASKED: a data node of the older build in a
+// rolling upgrade refuses an argument it does not declare, so an unkeyed
+// create, publish, rollback or adoption, which no retry is named by, sends no
+// digest and is served there; a keyed one sends its digest.
+//
+// Mutation: send the digest under no key.
+func TestOnlyAKeyedWriteSendsWhatItAsked(t *testing.T) {
+	t.Parallel()
+	for name, keyed := range map[string]bool{"keyed": true, "unkeyed": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, options{})
+			kit, err := createKit(h, kitFiles(t, "#111111"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			heard := &heardAsked{Writes: h.deps.Writes}
+			deps := h.deps
+			deps.Writes = heard
+			node, err := artifactupload.New(deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := func(verb string) artifactsdomain.Call {
+				if keyed {
+					return h.person("ada", h.opKey(verb))
+				}
+				return h.person("ada", "")
+			}
+			created, _, err := node.Create(t.Context(), call("create"), artifactupload.CreateRequest{
+				Kind: artifacts.KindHTML, Title: "A page", Owner: "ada", OwnerKind: call("").Authority.Actor.Kind,
+				Entry: "index.html", Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte(page)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := node.Publish(t.Context(), call("publish"), artifactupload.PublishRequest{
+				Artifact: created.Artifact, Base: 1, Mode: manifest.ModePatch,
+				Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("notes")}}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := node.Publish(t.Context(), call("restore"), artifactupload.PublishRequest{
+				Artifact: created.Artifact, Base: 2, RestoreFrom: 1}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := node.AdoptBrand(t.Context(), call("adopt"), kit.Artifact, 1); err != nil {
+				t.Fatal(err)
+			}
+			heard.mu.Lock()
+			defer heard.mu.Unlock()
+			if len(heard.asked) != 4 {
+				t.Fatalf("the domain heard %d writes, want 4", len(heard.asked))
+			}
+			for i, asked := range heard.asked {
+				if keyed && len(asked) != 64 || !keyed && asked != "" {
+					t.Errorf("write %d sent the digest %q", i+1, asked)
+				}
 			}
 		})
 	}

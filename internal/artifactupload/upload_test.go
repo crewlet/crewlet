@@ -661,11 +661,11 @@ func TestASecondRunOfOnePublishWaitsForTheFirst(t *testing.T) {
 	created := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": "<p>x</p>"})
 	c := h.person("ada", h.opKey("publish"))
 	up := h.upload(c, created.Artifact, map[string]string{"n.txt": "notes"})
-	if err := artifactupload.ClaimUpload(t.Context(), h.svc, c, up, created.Artifact); err != nil {
-		t.Fatal(err)
-	}
 	req := artifactupload.PublishRequest{Artifact: created.Artifact, Base: 1, Mode: manifest.ModePatch,
 		Upload: up, Files: []artifactupload.FileSpec{{Path: "n.txt", Upload: true}}}
+	if err := artifactupload.ClaimUpload(t.Context(), h.svc, c, req); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := h.svc.Publish(t.Context(), c, req); !errors.Is(err, artifactupload.ErrUploadConsumed) {
 		t.Fatalf("a second run beside a live one answered %v", err)
 	}

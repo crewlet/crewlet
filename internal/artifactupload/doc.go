@@ -101,7 +101,26 @@
 // a head a forced publish lands over), so named by its input it was another
 // operation, a second artifact, version or adoption. Named by what it asked,
 // the state log answers it with what the first landed. A publish based on a
-// head the first attempt moved is refused as moved before it composes.
+// head the first attempt moved is still refused as moved before it composes.
+//
+// The run's own records are named the same way ([operationOf]): its stage,
+// and the claim it holds on an upload (record.FinalizeKey), by the key and the
+// digest. A retry of the request takes up its own reservation and claim;
+// another request under the key is another operation down to its records,
+// never answered with the first's outcome, and refused an upload the first
+// claimed. A keyed intent is answered from the record it wrote before
+// anything is planned, so a retry's files are the ones the first planned to
+// upload, never carried because the first's publish landed them: the request
+// its caller builds from the intent is the one it sent first.
+//
+// The digest is sent only under a key, so an unkeyed write carries no
+// argument a data node of the older build of a rolling upgrade refuses. A
+// keyed write that reaches only such nodes, which refuse it unread, is 503
+// unavailable (the fleet's builds differ) and succeeds sent again once the
+// upgrade reaches them. One an ingress of the older build sends, without the
+// digest, a data node of this build refuses as the state log's
+// unavailability (artifactsdomain.ErrUnasked), 503 at that ingress, and it
+// succeeds sent again once every node taking requests runs this build.
 //
 // A full object store is a refusal like any other ([StoreFull], reason
 // store_full, 507 on the surfaces that map it), never a failure held for a
