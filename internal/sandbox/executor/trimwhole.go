@@ -129,7 +129,9 @@ var keptApartFloor = func() int64 {
 // field limit binds a line of any length. The take classes the same tokens
 // lexically, so only a key (`:` after it), which it keeps inline in a unit that
 // parses, is passed over, and a token a line (in a file of lines) or the file
-// ends inside is no token to either.
+// ends inside is no token to either. A pattern naming `/` is a string: busybox
+// hands a regex literal's `\/` to regcomp as it stands, a backslash inside a
+// bracket expression, which would class an escaped token as one alphabet.
 var mediaLowAwk = sync.OnceValue(func() string {
 	exts := make([]string, len(parsedExts))
 	for i, e := range parsedExts {
@@ -137,14 +139,14 @@ var mediaLowAwk = sync.OnceValue(func() string {
 	}
 	return fmt.Sprintf(`function run(t,    h, n, p) {
 	if (substr(t, 1, 5) == "data:") {
-		if (!match(t, /^data:[A-Za-z0-9][-A-Za-z0-9!#$&^_.+]*\/[A-Za-z0-9][-A-Za-z0-9!#$&^_.+]*;base64,/)) return 0
+		if (!match(t, "^data:[A-Za-z0-9][-A-Za-z0-9!#$&^_.+]*/[A-Za-z0-9][-A-Za-z0-9!#$&^_.+]*;base64,")) return 0
 		h = substr(t, 6, RLENGTH-13)
 		p = index(h, "/")
 		if (p-1 > %[1]d || length(h)-p > %[1]d) return 0
 		t = substr(t, RLENGTH+1)
 	}
 	n = length(t)
-	if (t ~ /[^A-Za-z0-9+\/=_-]/ || (t ~ /[+\/]/ && t ~ /[-_]/)) return 0
+	if (t ~ "[^-A-Za-z0-9+/=_]" || (t ~ "[+/]" && t ~ /[-_]/)) return 0
 	p = match(t, /=+$/) ? RLENGTH : 0
 	if (p > 2 || index(substr(t, 1, n-p), "=") || (p ? n %% 4 : n %% 4 == 1)) return 0
 	return n

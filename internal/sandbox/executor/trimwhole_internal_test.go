@@ -196,6 +196,7 @@ func TestTheBoxCountsOnlyWhatATakeKeepsApart(t *testing.T) {
 	}
 	p := mediaPayload(62, mediaMinBytes+16)
 	escaped := strings.Replace(p, "/", `\/`, 1)
+	escapedTwice := strings.Replace(p, "/", `\/`, 2)
 	n := int64(len(p))
 	url := strings.NewReplacer("+", "-", "/", "_").Replace(p)
 	part := strings.Repeat("x", mediaHeadPartMax)
@@ -225,6 +226,7 @@ func TestTheBoxCountsOnlyWhatATakeKeepsApart(t *testing.T) {
 		"three pads":                {"s.jsonl", `{"data":"` + p[:len(p)-3] + `==="}` + "\n", 0},
 		"one past four":             {"s.jsonl", `{"data":"` + p + `A"}` + "\n", 0},
 		"an escaped one":            {"s.jsonl", `{"data":"` + escaped + `"}` + "\n", 0},
+		"two escaped ones":          {"s.jsonl", `{"data":"` + escapedTwice + `"}` + "\n", 0},
 		"under the mebibyte":        {"s.jsonl", `{"data":"` + p[:mediaMinBytes-4] + `"}` + "\n", 0},
 		"a line ending in it":       {"s.jsonl", `{"data":"` + p + "\n" + `{"n":1}` + "\n", 0},
 		"after a torn line":         {"s.jsonl", `{"a":"x` + "\n" + `{"data":"` + p + `"}` + "\n", n},
