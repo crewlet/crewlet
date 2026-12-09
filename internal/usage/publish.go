@@ -452,8 +452,8 @@ func (p *Publisher) Run(ctx context.Context) {
 	ticker := time.NewTicker(p.deps.Every)
 	defer ticker.Stop()
 	for {
-		settled, err := p.flush(ctx, false)
-		if err := transient(err); err != nil && ctx.Err() == nil {
+		settled, flushed := p.flush(ctx, false)
+		if err := transient(flushed); err != nil && ctx.Err() == nil {
 			p.deps.Logger.WarnContext(ctx, "usage_flush_failed", "err", err,
 				"detail", "the day is re-derived and republished on the next tick")
 		}
@@ -474,8 +474,8 @@ func (p *Publisher) Run(ctx context.Context) {
 func (p *Publisher) finalFlush(ctx context.Context) {
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), FinalFlushBudget)
 	defer cancel()
-	_, err := p.flush(final, true)
-	if err := transient(err); err != nil {
+	_, flushed := p.flush(final, true)
+	if err := transient(flushed); err != nil {
 		p.deps.Logger.WarnContext(final, "usage_final_flush_failed", "err", err,
 			"budget", FinalFlushBudget.String(),
 			"detail", "what this node's day gained since its last tick is published "+

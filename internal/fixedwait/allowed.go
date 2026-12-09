@@ -666,7 +666,6 @@ var allowed = []Entry{
 	{File: "internal/engine/teardownorder_internal_test.go", Func: "TestEndingTheViewTriggersStopsTheDirectoryRebuilding", NegativeWindow: 1, ExemptWait: 1, ExemptElapsed: 1, Piece: 18},
 	{File: "internal/engine/trashreap_internal_test.go", Func: "createEventually", ExemptWait: 1, ExemptElapsed: 1, Piece: 18},
 	{File: "internal/engine/trimmed_internal_test.go", Func: "TestATicksAnchorSweepsShareOneAlarmInterval", ExemptElapsed: 2, Piece: 17},
-	{File: "internal/engine/usage_test.go", Func: "TestARunningNodePublishesItsOwnDay", ExemptWait: 1, ExemptElapsed: 1, Piece: 18},
 	{File: "internal/engine/usagecaught_internal_test.go", Func: "TestTheUsagePublisherWaitsForTheUsageApplierAlone", ExemptWait: 1, ExemptElapsed: 1, Piece: 18},
 	{File: "internal/engine/watchdog_internal_test.go", Func: "TestAHealthyNodeReportsNoStallLag", ExemptWait: 1, ExemptElapsed: 1, Piece: 18},
 	{File: "internal/engine/watchdog_internal_test.go", Func: "TestTheEngineArmsAWatchdogOnTheSeatHost", ExemptWait: 1, ExemptElapsed: 1, Piece: 18},
