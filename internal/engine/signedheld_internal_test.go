@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/queue"
+	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -85,12 +86,33 @@ func TestTheIDsHeldGaugeNamesEveryChannelThatTakesRequests(t *testing.T) {
 
 // A WITHDRAWN CODE-SEARCH ANSWERER'S IDS LEAVE THE GAUGE: a failed start is
 // torn down and retried, each start serving an answerer of its own, so the
-// gauge counts only the ids of the one serving now, never every start's.
+// gauge counts only the ids of the one serving now, never every start's. On a
+// node with no broker the answerer is this node's own; on a fleet's it serves
+// the broker's subject, and the withdrawal closes it after it stops answering.
 //
-// Mutation: the withdrawal does not close the answerer: code.search reads 2,
-// red.
+// Mutation: either withdrawal does not close the answerer: code.search reads
+// 2 on that branch, red.
 func TestAWithdrawnCodeSearchAnswerersIDsLeaveTheGauge(t *testing.T) {
 	t.Parallel()
+	for name, backends := range map[string]func(*testing.T) *Backends{
+		"on a node with no broker": func(*testing.T) *Backends { return nil },
+		"on a fleet's broker": func(t *testing.T) *Backends {
+			q := queuemem.NewBroker().Client()
+			if err := q.Start(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = q.Stop(context.Background()) })
+			return &Backends{Queue: q}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			withdrawnAnswerersLeaveTheGauge(t, backends(t))
+		})
+	}
+}
+
+func withdrawnAnswerersLeaveTheGauge(t *testing.T, backends *Backends) {
 	rec, err := metrics.New()
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +121,8 @@ func TestAWithdrawnCodeSearchAnswerersIDsLeaveTheGauge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &Engine{codeSearchWire: wire, metrics: rec, answerBudget: queue.NewAnswerBudget(nil)}
+	e := &Engine{codeSearchWire: wire, metrics: rec, answerBudget: queue.NewAnswerBudget(nil),
+		backends: backends}
 	ask := func() {
 		t.Helper()
 		sealed, err := wire.SealRequest(codesearch.Request{Version: codesearch.Protocol, ID: signedask.NewID(),
