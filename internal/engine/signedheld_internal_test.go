@@ -3,6 +3,9 @@ package engine
 import (
 	"context"
 	"errors"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +43,43 @@ func TestEachSignedChannelsGuardsCountIntoItsOwnGauge(t *testing.T) {
 	}
 	if got["estate"] != 5 || got["code.search"] != 1 || len(got) != 2 {
 		t.Errorf("ids_held reads %v, want estate 5 and code.search 1", got)
+	}
+}
+
+// THE IDS_HELD GAUGE NAMES EVERY CHANNEL A NODE ANSWERS REQUESTS ON, and no
+// other: its catalogue text is what an operator reads to know which channels
+// a reading can carry. The channels are the two-way ones the domain gate
+// builds (claimedDomains, which TestEverySignedChannelTheTreeBuildsIsClaimed
+// holds the tree to), each named by its request domain.
+//
+// Mutation: drop `browser.view` from the gauge's text, red.
+func TestTheIDsHeldGaugeNamesEveryChannelThatTakesRequests(t *testing.T) {
+	t.Parallel()
+	var built []string
+	for domain := range claimedDomains(t) {
+		if name, ok := strings.CutSuffix(domain, ".request"); ok {
+			built = append(built, name)
+		}
+	}
+	var shows string
+	for _, inst := range metrics.Catalogue() {
+		if inst.Name == metrics.SignedaskIDsHeld {
+			shows = inst.Shows
+		}
+	}
+	_, rest, found := strings.Cut(shows, "by `channel` (")
+	list, _, closed := strings.Cut(rest, ")")
+	if !found || !closed {
+		t.Fatalf("the gauge's text names no channel list: %q", shows)
+	}
+	var named []string
+	for _, m := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(list, -1) {
+		named = append(named, m[1])
+	}
+	slices.Sort(built)
+	slices.Sort(named)
+	if !slices.Equal(built, named) {
+		t.Errorf("the gauge's text names %v, and the node answers requests on %v", named, built)
 	}
 }
 
