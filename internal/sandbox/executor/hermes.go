@@ -50,19 +50,26 @@ func (Hermes) MCPCallCeiling() time.Duration { return 0 }
 // (0.23.3's hermes_cli/gateway_client.py, connect_gateway's max_size).
 const hermesResumeFrameBytes = 8 << 20
 
+// hermesResumeAnswerFieldsBytes is the frame's room for the resume answer's
+// fields beside its history. Measured on 0.23.3 (#2396), they were 3.2 KB:
+// nearly all `info`, the banner inventory, which names every tool, skill and
+// MCP server the box configures, so it grows by each one's name and has no
+// ceiling. 256 KiB is 80 times that, thousands more names; a box given a bulk
+// tool or skill catalogue past that needs this raised.
+const hermesResumeAnswerFieldsBytes = 256 << 10
+
 // hermesResumeHistoryBytes is the most history a Hermes resume is let carry
-// ([hermesSessionGate]): the frame less 1 MiB for the answer's other fields
-// (its todo plan, the launch's banner inventory, its pending requests) and the
-// measure's slack. Measured: 7 MiB of history resumed, the most #2396 saw
-// resume, and 8 MiB ended the run "Gateway disconnected" with no request.
-const hermesResumeHistoryBytes = hermesResumeFrameBytes - 1<<20
+// ([hermesSessionGate]), the gate's count being the answer's history to the
+// byte (#2396): 8,190,311 bytes resumed and 8,453,817 ended the run "Gateway
+// disconnected" with no request, the frame cap between them.
+const hermesResumeHistoryBytes = hermesResumeFrameBytes - hermesResumeAnswerFieldsBytes
 
 // ResidentPeak is measured on 0.23.3 (residentpeak.go), in a container from
 // its image, the gateway and the client together: MiB at one turn, then
 // resuming 16, 64, 128 and 256 MiB of session. No run resumes more history
 // than [hermesResumeHistoryBytes] ([hermesSessionGate]), so a run is weighed
-// at the curve there at its most ([ResidentPeak.MostResumed]); 16 MiB's is 6
-// and 7 MiB's 454.
+// at the curve there at its most ([ResidentPeak.MostResumed]): about
+// 431 MiB, between none's 409 and 16 MiB's 454.
 func (Hermes) ResidentPeak() ResidentPeak {
 	p := measuredPeak("0.23.3", 409, 454, 860, 1447, 2301)
 	p.ResumesUpTo = hermesResumeHistoryBytes
