@@ -939,7 +939,11 @@ func (l *DomainLog) Group(ctx context.Context, name string, from uint64) (*Domai
 		return nil, false, fmt.Errorf("jetstream: open the group %s on %s: %w",
 			safe, l.name, err)
 	}
-	messages, err := cons.Messages()
+	// A HEARTBEAT, so a consumer the broker stops serving without a word (its
+	// member restarted or lost it, or it was deleted while no pull stood)
+	// ends the read within two of them and its reader opens the group again.
+	// The library's default left a group deaf thirty seconds (#1667).
+	messages, err := cons.Messages(jetstream.PullHeartbeat(l.watching().heartbeat))
 	if err != nil {
 		return nil, false, fmt.Errorf("jetstream: consume %s on %s: %w", safe, l.name, err)
 	}

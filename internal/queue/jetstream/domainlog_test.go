@@ -3,12 +3,14 @@ package jetstream
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -609,6 +611,78 @@ func TestAWatchSaysWhenItLostItsConsumer(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A GROUP HEARS ITS CONSUMER LOST WITH NOTHING SAID. A group's durable
+// consumer can stop being served with no word from the broker (its member lost
+// it, or it was deleted while no pull stood), and a read waiting for one holds
+// its feed deaf until the heartbeats stop ([pullHeartbeat]). Staged by taking
+// the consumer out of the stopped broker's store, so nothing ever answers the
+// pull asked again after the restart: the read ends in an error, which the feed
+// reopens on. The group's pull asks the log's heartbeat of the broker.
+//
+// Mutation: read with the library's default heartbeat, and the pull asks
+// fifteen seconds; swallow the read's error, and it never ends.
+func TestAGroupHearsItsConsumerLostWithNothingSaid(t *testing.T) {
+	t.Parallel()
+	srv, q, log := externalLog(t)
+	timing := log.watching()
+	timing.heartbeat = 500 * time.Millisecond // the client library's least
+	log.watchTiming = timing
+	stream := probeDomain().Name
+	pulls, err := q.Conn().SubscribeSync("$JS.API.CONSUMER.MSG.NEXT." + stream + ".>")
+	if err != nil {
+		t.Fatalf("listen for the group's pulls: %v", err)
+	}
+	t.Cleanup(func() { _ = pulls.Unsubscribe() })
+	group, _, err := log.Group(t.Context(), "waker", 0)
+	if err != nil {
+		t.Fatalf("open the group: %v", err)
+	}
+	t.Cleanup(func() { _ = group.Stop() })
+
+	first := appendHeard(t, log, "crewlet.probe.log.repo.a")
+	if d, err := group.Next(t.Context()); err != nil || d == nil || d.Seq != first.seq {
+		t.Fatalf("the group's first read gave %+v (%v), want %s", d, err, first)
+	}
+	// ASKED BY THE FIRST READ, which the library pulls for only once it waits.
+	pull, err := pulls.NextMsg(10 * time.Second) //fixedwait:liveness
+	if err != nil {
+		t.Fatalf("the group asked the broker for no records: %v", err)
+	}
+	var asked struct {
+		Heartbeat time.Duration `json:"idle_heartbeat"`
+	}
+	if err := json.Unmarshal(pull.Data, &asked); err != nil || asked.Heartbeat != timing.heartbeat {
+		t.Fatalf("the group's pull %s asks a heartbeat of %s (%v), want the log's %s",
+			pull.Data, asked.Heartbeat, err, timing.heartbeat)
+	}
+
+	srv.RestartAfter(queue.MaxPayloadBytes, q.Conn(), func(store string) {
+		obs, _ := filepath.Glob(filepath.Join(store, "jetstream", "*", "streams", stream, "obs", group.Name()))
+		if len(obs) != 1 {
+			t.Fatalf("the group's consumer is at %v in the broker's store, want one place", obs)
+		}
+		if err := os.RemoveAll(obs[0]); err != nil {
+			t.Fatalf("take the group's consumer out of the store: %v", err)
+		}
+	})
+	ended := make(chan error, 1)
+	go func() {
+		d, err := group.Next(t.Context())
+		if d != nil {
+			err = fmt.Errorf("a delivery of %s from a consumer the broker has not got", d.Subject)
+		}
+		ended <- err
+	}()
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Fatal("the group's read ended as a stop, so its feed would stop rather than open it again")
+		}
+	case <-time.After(30 * time.Second): //fixedwait:liveness
+		t.Fatal("the group's read still waits on a consumer the broker lost with nothing said")
+	}
 }
 
 // A GAP REACHES EVERY RECORD THE WATCH MISSED. What cost the watch its records
