@@ -72,12 +72,26 @@ func (p ResidentPeak) At(session int64) int64 {
 func (p ResidentPeak) Most() int64 { return p.At(executorkeep.SessionPlainMaxBytes) }
 
 // MostResumed is the peak of a run resuming the largest session its harness
-// resumes: [ResidentPeak.ResumesUpTo], or the largest a take keeps.
-func (p ResidentPeak) MostResumed() int64 {
+// resumes ([ResidentPeak.ResumeBound]).
+func (p ResidentPeak) MostResumed() int64 { return p.At(p.ResumeBound()) }
+
+// ResumeBound is the largest session the harness resumes:
+// [ResidentPeak.ResumesUpTo], or the largest a take keeps.
+func (p ResidentPeak) ResumeBound() int64 {
 	if p.ResumesUpTo > 0 {
-		return p.At(min(p.ResumesUpTo, executorkeep.SessionPlainMaxBytes))
+		return min(p.ResumesUpTo, executorkeep.SessionPlainMaxBytes)
 	}
-	return p.Most()
+	return executorkeep.SessionPlainMaxBytes
+}
+
+// Resuming is the peak of a run resuming a session of plain bytes, as its
+// take counted it, held to the largest the harness resumes; zero plain, a
+// session nobody counted, is weighed at that largest.
+func (p ResidentPeak) Resuming(plain int64) int64 {
+	if plain <= 0 {
+		return p.MostResumed()
+	}
+	return p.At(min(plain, p.ResumeBound()))
 }
 
 func (p ResidentPeak) envelope() []PeakPoint {

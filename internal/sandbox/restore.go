@@ -873,6 +873,12 @@ type ContinuedSession struct {
 	// (Capture.NextRequest), never a passed-over newer capture's.
 	CopyNextRequest NextRequest
 
+	// CopyPlain is the plaintext the job's own copy in its box expands to, as
+	// its newest capture counted it where that capture was taken once the job
+	// had ended ([copyPlain]): what a launch continuing that copy in its box
+	// holds of its node's memory. Zero where no final capture counted it.
+	CopyPlain int64
+
 	// KeptTurn is the turn whose kept session the relaunch's read found,
 	// continued or not: the turn's own where its run's record says a capture of
 	// it landed once what was unsettled is settled (a live turn's row is
@@ -983,7 +989,7 @@ func (c *Coordinator) ContinuedCapture(ctx context.Context, turnID string,
 			"before the capture of the job the relaunch follows settled")
 	}
 	answer := ContinuedSession{CopyContext: copyContext(run), CopyNextRequest: copyNextRequest(run),
-		Summary: run.namedSummary()}
+		CopyPlain: copyPlain(run), Summary: run.namedSummary()}
 	if err != nil {
 		// NO ANSWER IS NO KEPT CAPTURE: a relaunch never continues one it has
 		// not seen kept.
@@ -1255,6 +1261,17 @@ func copyNextRequest(run PendingRun) NextRequest {
 		return newest.NextRequest()
 	}
 	return NextRequest{}
+}
+
+// copyPlain is the plaintext run's current job's copy expands to, as that
+// job's newest capture counted it, kept or not, only where the capture is
+// final: one taken while the job worked is passed by the copy it was taken
+// from. Zero where none counted it.
+func copyPlain(run PendingRun) int64 {
+	if newest := run.Capture; newest != nil && newest.LaunchSeq == run.LaunchSeq && newest.Final {
+		return newest.PlainBytes
+	}
+	return 0
 }
 
 // unkeptWhy is why a capture is not the kept one, as its stamp says.

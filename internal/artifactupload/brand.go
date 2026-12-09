@@ -195,11 +195,15 @@ func (s *Service) AdoptBrand(ctx context.Context, c artifactsdomain.Call, kit ar
 	if err != nil {
 		return artifactsdomain.Written{}, err
 	}
-	r := &run{s: s, c: c, principal: principal, kind: artifacts.KindBrand,
+	digest, err := askedOfAdoption(kit, version)
+	if err != nil {
+		return artifactsdomain.Written{}, err
+	}
+	r := &run{s: s, c: c, principal: principal, op: operationOf(c, digest), kind: artifacts.KindBrand,
 		files: map[string]*pending{}, removes: map[string]bool{}, vendored: map[string]bool{},
 		versions: map[int]artifactsdomain.Version{}}
 	if c.OpKey != "" {
-		if r.stage, r.stageNew, err = s.stageFor(ctx, c, principal, "brand:"+kit.String(),
+		if r.stage, r.stageNew, err = s.stageFor(ctx, c, r.op, principal, "brand:"+kit.String(),
 			artifacts.ID{}); err != nil {
 			return artifactsdomain.Written{}, err
 		}
@@ -214,7 +218,7 @@ func (s *Service) AdoptBrand(ctx context.Context, c artifactsdomain.Call, kit ar
 	if err = r.stageProduced(ctx); err != nil {
 		return artifactsdomain.Written{}, r.fail(ctx, err)
 	}
-	in := artifactsdomain.BrandAdoptInput{Kit: kit, Version: version, BrandJSON: canonical}
+	in := artifactsdomain.BrandAdoptInput{Kit: kit, Version: version, BrandJSON: canonical, Asked: sent(c, digest)}
 	named := artifacts.Manifest{}
 	for i, p := range paths {
 		f := r.files[p]

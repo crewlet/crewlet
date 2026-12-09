@@ -2996,6 +2996,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// Every collection of a run's box holds its weight of the node's
 		// answer budget, beside its peers' payload answers (answermeter.go).
 		AnswerBudget: e.answerBudget,
+		// And every launch the engine weighed waits for its run's share of
+		// the node's box line, sized once as the node started (boxbudget.go).
+		BoxBudget: e.boxBudget(),
 	}
 	// ITS INCARNATION, whatever the lease store: the clock every instant this
 	// process stamps on a run's row names, as the bridge and the call holder
@@ -3161,6 +3164,9 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// session as it works: decided from the coordinator's memory and taken
 		// on its lifetime, never the poll's ([sandbox.WaiterOptions.Save]).
 		Save: rt.coordinator.SaveRunning,
+		// AND EVERY PASS RECOUNTS THE NODE'S BOX BUDGET from the runs it lists,
+		// and reclaims paused boxes for a launch that waits on it.
+		Boxes: rt.coordinator,
 	}
 }
 

@@ -5,9 +5,6 @@ name: release check
 # stamped version, and both platforms' images are built from dist/ and
 # scanned. On demand, and on every pull request touching the release surface,
 # so the build never runs for the first time on the tag that publishes.
-#
-# EVERY ACTION IS PINNED BY COMMIT SHA, as in release.yml: this job runs the
-# same actions, which Dependabot moves together.
 
 on:
   workflow_dispatch:

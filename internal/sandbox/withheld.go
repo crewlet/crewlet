@@ -23,12 +23,16 @@ const (
 	// WithheldSessionRecord is a harness's session record, walked for its
 	// notes and newest summary.
 	WithheldSessionRecord WithheldPiece = "session_record"
+	// WithheldRequestRecord is a harness's own record of its model requests,
+	// which its collection counts against the run's turn cap.
+	WithheldRequestRecord WithheldPiece = "request_record"
 )
 
 // Valid reports whether p is a piece a read names.
 func (p WithheldPiece) Valid() bool {
 	switch p {
-	case WithheldErrorStream, WithheldEventStream, WithheldWholePiece, WithheldSessionRecord:
+	case WithheldErrorStream, WithheldEventStream, WithheldWholePiece, WithheldSessionRecord,
+		WithheldRequestRecord:
 		return true
 	}
 	return false
