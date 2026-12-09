@@ -46,7 +46,7 @@ const liveAnswerRoom = 500 * time.Millisecond
 const liveRangeAll = math.MaxInt64 / 2
 
 // Follow implements [sandbox.Runner].
-func (r *Runner) Follow(sandbox.RunHandle) sandbox.LiveReading {
+func (r *Runner) Follow(_ sandbox.RunHandle, sets *redact.StageBuffers) sandbox.LiveReading {
 	now := r.now
 	if now == nil {
 		now = time.Now
@@ -54,8 +54,8 @@ func (r *Runner) Follow(sandbox.RunHandle) sandbox.LiveReading {
 	return &follower{
 		harness: r.harness,
 		now:     now,
-		events:  liveStream{account: "transcript", bound: r.lineBound, newDec: r.harness.Events},
-		errs:    liveStream{account: "stderr"},
+		events:  liveStream{account: "transcript", bound: r.lineBound, newDec: r.harness.Events, sets: sets},
+		errs:    liveStream{account: "stderr", sets: sets},
 	}
 }
 
@@ -120,8 +120,11 @@ type liveStream struct {
 	newDec func() Decoder
 	bound  int
 	// newRed is the redaction its text is made final through:
-	// [redact.NewLiveStream] where nil; a suite injects a refusal.
+	// [redact.NewLiveStream] where nil; a suite injects a refusal. sets
+	// are the node's stage buffers each read writes it through
+	// ([liveText.resume]).
 	newRed func(io.Writer) liveRedaction
+	sets   *redact.StageBuffers
 
 	// began is whether a version of the stream is being read: id is the
 	// file it is, as its last open found it, and versions how many the
@@ -185,6 +188,14 @@ func (s *liveStream) read(ctx context.Context, box sandbox.Sandbox, path string,
 	}
 	defer func() { _ = body.Close() }()
 	s.size = size
+	if s.pos < size || done {
+		// A READ WRITES THROUGH ONE OF THE NODE'S SETS of stage buffers,
+		// and the text parks after it, keeping only what it holds.
+		if err := s.text.resume(ctx, s.sets); err != nil {
+			return fmt.Errorf("executor: reading the %s: %w", s.account, err)
+		}
+		defer s.text.park()
+	}
 	buf := make([]byte, min(failureReadPiece, max(size-s.pos, 1)))
 	src := io.LimitReader(body, size-s.pos)
 	for s.pos < size && !s.text.declined {
@@ -227,6 +238,7 @@ func (s *liveStream) read(ctx context.Context, box sandbox.Sandbox, path string,
 // restart has the next read begin the stream anew, under another origin.
 func (s *liveStream) restart() {
 	s.versions++
+	s.text.park()
 	s.began, s.pos, s.text = false, 0, newLiveText(s.newRed)
 }
 
@@ -359,8 +371,10 @@ type liveText struct {
 	// held is how many bytes of the text the redaction has not written.
 	held int
 	// declined is whether the redaction refused the text: nothing more is
-	// shown, and a note says why.
+	// shown, and a note says why. resumed is whether it holds a set of
+	// stage buffers, from [liveText.resume] to [liveText.park].
 	declined bool
+	resumed  bool
 }
 
 // liveRedaction is a live [redact.Stream].
@@ -368,6 +382,31 @@ type liveRedaction interface {
 	io.Writer
 	Flush() (final int64, held int, err error)
 	Close() error
+	Resume(set *redact.StageSet)
+	Park()
+}
+
+// resume lends the redaction one of sets, waited for under ctx while none is
+// free: the node's live readings advance at most that many at once.
+func (t *liveText) resume(ctx context.Context, sets *redact.StageBuffers) error {
+	if t.declined || t.resumed {
+		return nil
+	}
+	set, err := sets.Take(ctx)
+	if err != nil {
+		return err
+	}
+	t.red.Resume(set)
+	t.resumed = true
+	return nil
+}
+
+// park gives the set back, the redaction keeping only what it holds.
+func (t *liveText) park() {
+	if t.resumed {
+		t.red.Park()
+		t.resumed = false
+	}
 }
 
 // newLiveText is a text made final through newRed, [redact.NewLiveStream]

@@ -150,7 +150,7 @@ func (c *Cache) warnShort(pool *gitproc.Pool) {
 const (
 	shortPoolsRemedy = "under concurrent load at its bounds the engine's pools exceed this node, and the " +
 		"Go memory limit sits below them: expect GC pressure, then the out-of-memory killer. Give it " +
-		"memory_needed or more, 4 GiB or more in all where it runs seats beside Gitlet at the default " +
+		"memory_needed or more, 6 GiB or more in all where it runs seats beside Gitlet at the default " +
 		"node.max_concurrent, or run Gitlet on a node of its own"
 	shortRemedy = "under concurrent load at its bounds its git transfers and serving share beside the " +
 		"engine's pools exceed this node: expect the out-of-memory killer. Give it memory_needed or more; " +

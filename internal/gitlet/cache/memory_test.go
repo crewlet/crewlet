@@ -793,7 +793,7 @@ func TestTheEnginesPoolsAreKeptBeforeGitletsShares(t *testing.T) {
 	for _, node := range []struct {
 		cores  int
 		memory int64
-	}{{1, 2 << 30}, {2, 4 << 30}, {4, 8 << 30}, {8, 16 << 30}} {
+	}{{1, 4 << 30}, {2, 6 << 30}, {4, 8 << 30}, {8, 16 << 30}} {
 		sized := func(memory, reserve int64) (budget, maintenance, reserved int64, transfers int) {
 			w := newWorld(t)
 			w.processes, w.memory, w.reserve = node.cores, memory, fixed(reserve)
@@ -1286,13 +1286,13 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 		return memory - cache.MemoryReserve(transfers, cores, memory, 0), transfers
 	}
 	// A SEATS NODE WITH BOX RUNS, Claude Code's, keeps Gitlet two cores' shape
-	// of 8 GiB on four and its boxes the rest (nodebudget's order of keeping).
+	// of 10 GiB on four and its boxes the rest (nodebudget's order of keeping).
 	claude, _ := executor.ResidentPeakOf("claude-code")
 	boxNode := budgetNode(t, nodeWork(true), 4)
 	boxNode.Harnesses = []string{"claude-code"}
-	boxLines := boxNode.Of(8<<30, 4)
-	if kept := int64(8<<30) - boxLines.Kept(); kept != 2*gitproc.CoreMemory {
-		t.Errorf("a seats node of 8 GiB on four cores with box runs keeps Gitlet %d, want two cores' shape", kept)
+	boxLines := boxNode.Of(10<<30, 4)
+	if kept := int64(10<<30) - boxLines.Kept(); kept != 2*gitproc.CoreMemory {
+		t.Errorf("a seats node of 10 GiB on four cores with box runs keeps Gitlet %d, want two cores' shape", kept)
 	}
 	shape, _ := left(4, 4*gitproc.CoreMemory)
 	large, _ := left(4, 16<<30)
@@ -1315,7 +1315,7 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 		fmt.Sprintf("keeps %s of it for every git transfer it admits at once and %s for each core its git runs on",
 			amount(t, gitproc.TransferMemory), amount(t, cache.ServingMemoryPerCore)),
 		fmt.Sprintf("the cores the memory backs at %s a core", amount(t, gitproc.CoreMemory)),
-		fmt.Sprintf("with Claude Code's %s MiB runs, a seats node of 8 GiB on four cores keeps Gitlet %s, two "+
+		fmt.Sprintf("with Claude Code's %s MiB runs, a seats node of 10 GiB on four cores keeps Gitlet %s, two "+
 			"cores' shape, and its boxes %s MiB.", mib(claude.Base()), amount(t, 2*gitproc.CoreMemory),
 			mib(boxLines.Boxes)),
 		fmt.Sprintf("a node of 64 cores and 16 GiB admits %d transfers rather than %d, and runs as the %s-core node "+

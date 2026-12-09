@@ -261,7 +261,7 @@ func TestALiveReadingIsLiveFromItsFirstRead(t *testing.T) {
 	}
 	runner, b, p := heldRun(t, hold, entries)
 	b.Put(p.Done(), "0")
-	reading := runner.Follow(sandbox.RunHandle{})
+	reading := runner.Follow(sandbox.RunHandle{}, redact.NewStageBuffers(1))
 	got, err := reading.Read(t.Context(), b)
 	if err != nil {
 		t.Fatalf("Read: %v", err)

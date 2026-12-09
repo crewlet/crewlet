@@ -69,7 +69,7 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 		cores  int
 		memory int64
 	}{
-		{withoutSeats, 1, 2 << 30}, {every, 2, 4 << 30}, {every, 4, 8 << 30}, {withoutSeats, 8, 16 << 30},
+		{withoutSeats, 1, 2 << 30}, {every, 2, 6 << 30}, {every, 4, 8 << 30}, {withoutSeats, 8, 16 << 30},
 	} {
 		t.Run(fmt.Sprintf("%d cores %d bytes roles %v", shape.cores, shape.memory, shape.roles), func(t *testing.T) {
 			t.Parallel()

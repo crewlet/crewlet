@@ -1,5 +1,7 @@
 package executor
 
+import "github.com/crewlet/crewlet/internal/redact"
+
 // NodeWork is what a node runs of this package's pools, which the engine says,
 // as it alone reads the node's roles. The zero value runs none.
 type NodeWork struct {
@@ -9,7 +11,8 @@ type NodeWork struct {
 	Boxes bool
 	// Turns is how many turns the node runs at once (node.max_concurrent),
 	// which bounds its reads of its runs' boxes too (internal/sandbox's
-	// collections), and PeerReads how many reads of its boxes it makes at
+	// collections) and its live readings' reads ([liveAdvanceHeldBytes]),
+	// and PeerReads how many reads of its boxes it makes at
 	// once for its peers (the engine's boxReadsHeld): the base tier's count,
 	// on a node hosting boxes.
 	Turns, PeerReads int
@@ -31,10 +34,18 @@ func (w NodeWork) MemoryPools(memory int64) int64 {
 		live += int64(w.Turns+w.PeerReads)*baseTierReadBytes +
 			SessionTakesAtOnce*takeBaseHeldBytes +
 			CollectionLargeReadsAtOnce*largeReadHeldBytes() +
-			HoldingsReadsAtOnce*threadChainHeldBytes
+			HoldingsReadsAtOnce*threadChainHeldBytes +
+			int64(w.Turns)*liveAdvanceHeldBytes()
 	}
 	return live * limitHeadroomHalves / 2
 }
+
+// liveAdvanceHeldBytes is what a read of a live reading holds past what the
+// reading keeps: the set of stage buffers its redaction writes through
+// (redact.StageSetBytes), of which the node's readings take its turns at
+// most (sandbox.LiveFeedsOptions.Advances), each kept once filled. What a
+// reading keeps between reads (redact.Stream.Retained) is the reading's.
+func liveAdvanceHeldBytes() int64 { return int64(redact.StageSetBytes()) }
 
 // largeReadHeldBytes is what the large slot ([CollectionLargeReadsAtOnce])
 // adds at its worst: the larger of its holders' figures, never their sum. Each

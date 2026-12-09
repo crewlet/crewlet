@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // The host's side of the live view (docs/concepts/code-sandbox.md, "Watching
@@ -108,6 +110,9 @@ type LiveFeeds struct {
 	end  context.CancelFunc
 	// swept is closed once the sweep has returned.
 	swept chan struct{}
+	// sets are the stage buffers every reading's reads redact through
+	// ([LiveFeedsOptions.Advances]).
+	sets *redact.StageBuffers
 
 	mu    sync.Mutex
 	feeds map[feedKey]*liveFeed
@@ -123,6 +128,13 @@ type LiveFeedsOptions struct {
 	Manager func() *Manager
 	// Now is the clock; nil is the wall clock.
 	Now func() time.Time
+	// Advances is how many reads of the readings run at once, at least one:
+	// each redacts through one of that many sets of a redaction stream's
+	// stage buffers ([redact.StageBuffers]), and one past them waits for a
+	// set within its read's budget. The node's turns (node.TurnsAtOnce),
+	// which internal/sandbox/executor's NodeWork.MemoryPools counts a set
+	// for each of: a reading reads a box the node launched for a turn.
+	Advances int
 }
 
 // NewLiveFeeds builds a node's readings and starts their sweep, every read of
@@ -142,6 +154,7 @@ func startLiveFeeds(ctx context.Context, opts LiveFeedsOptions, ticks <-chan tim
 	fs := &LiveFeeds{
 		manager: opts.Manager, now: now, base: base, end: end,
 		swept: make(chan struct{}), feeds: map[feedKey]*liveFeed{},
+		sets: redact.NewStageBuffers(opts.Advances),
 	}
 	go fs.sweep(ticks)
 	return fs
@@ -367,7 +380,7 @@ func (f *liveFeed) readBox(ctx context.Context) (LiveRead, error) {
 	}
 	f.mu.Lock()
 	if f.reading == nil {
-		f.reading = runner.Follow(run.Handle())
+		f.reading = runner.Follow(run.Handle(), f.feeds.sets)
 	}
 	reading := f.reading
 	f.mu.Unlock()

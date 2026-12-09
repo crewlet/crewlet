@@ -108,8 +108,8 @@ func TestANodeKeepsItsBoxesAfterTheEnginesLinesARunAndGitletsShape(t *testing.T)
 		cores  int
 		gitlet int64
 	}{
-		{4 * gib, 2, gitproc.TransferShare},
-		{8 * gib, 4, 2 * gitproc.CoreMemory},
+		{6 * gib, 2, gitproc.TransferShare},
+		{8 * gib, 4, gitproc.CoreMemory},
 		{16 * gib, 4, 4 * gitproc.CoreMemory},
 	} {
 		l := seatsNode("claude-code").Of(tc.memory, tc.cores)
@@ -157,7 +157,7 @@ func TestANodeKeepsItsBoxesAfterTheEnginesLinesARunAndGitletsShape(t *testing.T)
 // size a set line by the memory; weigh the runs at the lighter harness.
 func TestANodeServingNoGitletKeepsTheEnginesShareBesideItsBoxes(t *testing.T) {
 	t.Parallel()
-	const memory = int64(4) << 30
+	const memory = int64(6) << 30
 	l := seatsNode("claude-code", "opencode").Of(memory, 0)
 	if l.Serving != cache.ServingMemoryPerCore {
 		t.Errorf("the engine's own share is %d, want Gitlet's serving figure once, %d", l.Serving,

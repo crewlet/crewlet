@@ -103,7 +103,7 @@ func (rig *tailRig) client(t *testing.T) *queuemem.Queue {
 // feeds is a node's readings, driving the rig's boxes.
 func (rig *tailRig) feeds(t *testing.T) *LiveFeeds {
 	t.Helper()
-	feeds := NewLiveFeeds(t.Context(), LiveFeedsOptions{Manager: func() *Manager { return rig.manager }})
+	feeds := NewLiveFeeds(t.Context(), LiveFeedsOptions{Manager: func() *Manager { return rig.manager }, Advances: 1})
 	t.Cleanup(feeds.Stop)
 	return feeds
 }
@@ -391,7 +391,7 @@ func TestAHostThatCannotAnswerSaysWhyByClass(t *testing.T) {
 	// A READING WHOSE NODE LOST ITS BACKEND (an apply removed
 	// providers.sandbox while the run went on) is a setup somebody fixes,
 	// whether a peer asked or the host answered for itself.
-	noBackend := NewLiveFeeds(t.Context(), LiveFeedsOptions{Manager: func() *Manager { return nil }})
+	noBackend := NewLiveFeeds(t.Context(), LiveFeedsOptions{Manager: func() *Manager { return nil }, Advances: 1})
 	t.Cleanup(noBackend.Stop)
 	removed := &capturingServer{TailServer: rig.client(t)}
 	rig.serveWith(t, boxHost, removed, noBackend)
@@ -608,7 +608,8 @@ func TestAReadingNobodyAsksAboutIsLetGoOnItsOwnClock(t *testing.T) {
 	clock := &stepClock{at: time.Date(2026, 10, 6, 9, 0, 0, 0, time.UTC)}
 	ticks := make(chan time.Time)
 	host := startLiveFeeds(t.Context(), LiveFeedsOptions{
-		Manager: func() *Manager { return rig.manager }, Now: clock.now,
+		Advances: 1,
+		Manager:  func() *Manager { return rig.manager }, Now: clock.now,
 	}, ticks)
 	t.Cleanup(host.Stop)
 	rig.serveWith(t, boxHost, rig.client(t), host)
@@ -683,7 +684,7 @@ func TestStopEndsTheSweep(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		ticks := make(chan time.Time)
-		feeds := startLiveFeeds(t.Context(), LiveFeedsOptions{}, ticks)
+		feeds := startLiveFeeds(t.Context(), LiveFeedsOptions{Advances: 1}, ticks)
 		stopped := make(chan struct{})
 		go func() {
 			feeds.Stop()
