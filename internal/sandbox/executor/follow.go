@@ -454,17 +454,24 @@ type writtenText struct {
 // twice keep, in a buffer never larger than that.
 func (w *writtenText) Write(p []byte) (int, error) {
 	n := len(p)
-	if len(w.b)+len(p) > 2*w.keep {
-		drop := len(w.b) + len(p) - w.keep
-		w.base += int64(drop)
-		if drop >= len(w.b) {
-			p, w.b = p[drop-len(w.b):], w.b[:0]
+	if len(p) > 2*w.keep-len(w.b) {
+		if len(p) >= w.keep {
+			w.base += int64(len(w.b)) + int64(len(p)-w.keep)
+			p, w.b = p[len(p)-w.keep:], w.b[:0]
 		} else {
+			drop := len(w.b) - (w.keep - len(p))
+			w.base += int64(drop)
 			w.b = append(w.b[:0], w.b[drop:]...)
 		}
 	}
-	if need := len(w.b) + len(p); need > cap(w.b) {
-		grown := make([]byte, len(w.b), min(2*w.keep, max(need, 2*cap(w.b))))
+	// The capacity doubles from what the buffer has, never from p's length,
+	// so no size reaches an allocation but one twice keep bounds.
+	if len(p) > cap(w.b)-len(w.b) {
+		c := max(1, 2*cap(w.b))
+		for c-len(w.b) < len(p) && c < 2*w.keep {
+			c *= 2
+		}
+		grown := make([]byte, len(w.b), min(c, 2*w.keep))
 		w.b = grown[:copy(grown, w.b)]
 	}
 	w.b = append(w.b, p...)
