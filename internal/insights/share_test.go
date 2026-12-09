@@ -75,9 +75,16 @@ func (h *harness) sharerOn(origin issuereport.Origin) *insights.Sharer {
 	}
 }
 
+// newHarness stores on the harness's clock: on the wall clock a send claim
+// would be taken years after the harness's instant and never go stale however
+// far the harness advances.
 func newHarness(share config.InsightsShare) *harness {
-	return &harness{store: memory.NewFleet(), relay: &relay{}, now: monday,
+	h := &harness{relay: &relay{}, now: monday,
 		consent: config.InsightsSharing{Share: share, Accepted: insights.SchemaVersion}}
+	fleet := memory.NewFleet()
+	fleet.Clock = func() time.Time { return h.now }
+	h.store = fleet
+	return h
 }
 
 // pass is one evaluation and one send pass at the harness's clock.
