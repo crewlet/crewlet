@@ -24,6 +24,7 @@ import { pathSegment, rest } from "./rest.ts";
 import type {
   AuthConfig,
   InvitationView,
+  IssuerStarted,
   PasswordChanged,
   PasswordSet,
   RecoveryCodes,
@@ -73,6 +74,50 @@ export const auth = {
         forReader: false,
       })
     ).body as SignedIn,
+
+  /**
+   * Begin a sign-in through this node's issuer, or an invitation's redemption
+   * through it, with the login and name its form chose: the engine seals the
+   * flight in a cookie no script reads and answers where to send the browser.
+   * The invitation's secret rides in the body, as its redemption's does.
+   *
+   * MADE FOR NOBODY ([RequestOptions.forReader]): whoever comes back from the
+   * issuer is who the session will be.
+   */
+  issuerStart: async (invitation?: {
+    id: string;
+    secret: string;
+    login: string;
+    name: string;
+  }): Promise<IssuerStarted> =>
+    (
+      await rest.request("POST", "/auth/oidc/start", {
+        body: invitation ? { invitation } : {},
+        forReader: false,
+      })
+    ).body as IssuerStarted,
+
+  /**
+   * Finish a sign-in through the issuer with your own second factor, where
+   * the company asks it: the sealed cookie the issuer's return set is the
+   * credential, and the code opens the session. MADE FOR NOBODY, as a
+   * sign-in is.
+   */
+  issuerFactor: async (code: string): Promise<SignedIn> =>
+    (
+      await rest.request("POST", "/auth/oidc/factor", {
+        body: { code },
+        forReader: false,
+      })
+    ).body as SignedIn,
+
+  /**
+   * Begin linking your own account at the issuer, from a password session
+   * after a step-up: the issuer asks you to sign in again, and returns you to
+   * the Account page.
+   */
+  linkIssuer: async (): Promise<IssuerStarted> =>
+    (await rest.post("/auth/oidc/link", {})) as IssuerStarted,
 
   /** Render an invitation without spending it. */
   viewInvite: async (id: string, secret: string): Promise<InvitationView> =>
@@ -126,10 +171,11 @@ export const auth = {
 
   /**
    * Confirm who you are on a session that is already valid: the password,
-   * and the code where a second factor is held. The engine answers a fresh
+   * and the code where a second factor is held; the code alone for a session
+   * a sign-in through the issuer opened. The engine answers a fresh
    * session cookie and ends the one it replaces.
    */
-  stepUp: async (body: { password: string; code?: string }): Promise<SignedIn> =>
+  stepUp: async (body: { password?: string; code?: string }): Promise<SignedIn> =>
     (await rest.post("/auth/step-up", body)) as SignedIn,
 
   /**

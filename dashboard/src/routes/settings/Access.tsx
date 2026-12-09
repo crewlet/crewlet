@@ -201,6 +201,8 @@ export interface DirectoryRow {
   sealed?: boolean;
   /** The seat the row is bound to, by its handle. */
   seat?: string;
+  /** Whether they sign in through the node's issuer. The link itself never leaves the engine. */
+  issuer_linked?: boolean;
   grants?: string[] | null;
   created_at?: string;
 }
@@ -1794,6 +1796,7 @@ type PersonGesture =
   | "suspend"
   | "reactivate"
   | "mfa"
+  | "unlink"
   | "reset"
   | "sessions"
   | "remove"
@@ -2071,6 +2074,15 @@ function Principal({
                             },
                           ]
                         : []),
+                      ...(row.issuer_linked
+                        ? [
+                            {
+                              key: "unlink",
+                              label: "Unlink single sign-on",
+                              onSelect: () => setGesture("unlink"),
+                            },
+                          ]
+                        : []),
                       {
                         key: "sessions",
                         label: "Sign out everywhere",
@@ -2162,6 +2174,19 @@ function Principal({
           onDone={changed}
         >
           Their app and recovery codes stop working.
+        </PersonWrite>
+      )}
+      {gesture === "unlink" && (
+        <PersonWrite
+          title={`Unlink ${who}’s single sign-on?`}
+          confirm="Unlink single sign-on"
+          danger
+          request={{ method: "DELETE", path: `/iam/people/${pathSegment(row.id)}/issuer-link` }}
+          onClose={close}
+          onDone={changed}
+        >
+          They’re signed out everywhere and can’t sign in with single sign-on until they link their
+          account again, from a password sign-in.
         </PersonWrite>
       )}
       {gesture === "sessions" && (

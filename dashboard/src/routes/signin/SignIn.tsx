@@ -15,23 +15,41 @@
  * every `429`'s wait is (`throttledWaitMs`), so at most thirty seconds, and a
  * proxy's header or a date far off cannot hold the form shut until a reload.
  *
- * # The password form is always here; the token is the way in before anybody
+ * # The ways in are the company's: single sign-on, a password, or both
  *
- * Password sign-in is always served — there is no deployment setting that
- * switches it off — so the form is never withheld. The deployment's own
- * credential — a Tier A token from `crewlet.yaml` — waits behind "Use an API
- * token instead": it is the way in before anybody has been invited, and on
- * the day sign-in itself is broken. On a deployment whose `/health` says
- * `identity: unclaimed` — nobody has JOINED yet, which an open invitation does
- * not change, since redeeming it is what creates its person — it is the ONLY
- * way in, so the token form comes first, open, with the primary button, and
- * the page says how to begin: sign in with the token, then invite yourself
- * from Company › Org chart. The password form is still served there, folded
- * behind "Sign in with a password instead", so the first thing a founder
- * tries is the one thing that works. `unknown` (a node that cannot read its identity estate) and a
- * `/health` that did not answer are not "unclaimed": they keep the ordinary
- * page, because telling somebody to invite a founder into a company that has
- * one is the wrong instruction to guess.
+ * `/auth/config` says whether this node signs people in through an issuer and
+ * who may still use a password (`password_sign_in`, always `everyone` with no
+ * issuer), and the page offers exactly that: the single sign-on button first,
+ * then the password form open (`everyone`), folded for administrators
+ * (`admins`, the way in while the issuer is down), or not at all (`off`). A
+ * password just set from a reset link is still offered, since its one use
+ * there is setting up a second factor. The page draws nothing until it knows,
+ * so a form the company turned off never flashes; a posture that could not be
+ * read draws the password form, which the engine decides anyway.
+ *
+ * The deployment's own credential, a Tier A token from `crewlet.yaml`, waits
+ * behind "Use an API token instead" on every node: it is the way in before
+ * anybody has been invited, and on the day sign-in itself is broken. On a
+ * deployment whose `/health` says `identity: unclaimed` (nobody has JOINED
+ * yet, which an open invitation does not change, since redeeming it is what
+ * creates its person) it is the ONLY way in, so the token form comes first,
+ * open, with the primary button, and the page says how to begin: sign in with
+ * the token, then invite yourself from Company › Structure. `unknown` (a node
+ * that cannot read its identity estate) and a `/health` that did not answer
+ * are not "unclaimed": they keep the ordinary page, because telling somebody
+ * to invite a founder into a company that has one is the wrong instruction to
+ * guess.
+ *
+ * # Single sign-on comes back here
+ *
+ * The issuer returns the browser to the engine, which lands it on this screen
+ * (`lib/issuer.ts`): `?issuer=signed_in` once a session is open, which this
+ * screen carries on as any sign-in, to where the person was going or to set
+ * up a second factor; `?issuer_error=issuer_second_factor` where the company
+ * asks the person's own code, which the screen asks for; or another
+ * `issuer_error` saying why nobody was signed in, above the ways in. Nothing
+ * here goes back to the issuer by itself: a signed-out tab that did would
+ * sign the person in again through a live issuer session.
  *
  * # The token is sent once and kept nowhere
  *
@@ -88,11 +106,28 @@
  * writes nothing to the console itself — a refusal is drawn on the form.
  */
 
-import { useEffect, useState } from "react";
-import { Button, Callout, Disclosure, FormField, Input, Text, InlineCode } from "@crewlethq/ui";
-import { useRoute } from "~/app/router.tsx";
+import { useEffect, useRef, useState } from "react";
+import {
+  Button,
+  Callout,
+  Disclosure,
+  Divider,
+  FormField,
+  Input,
+  Skeleton,
+  Text,
+  InlineCode,
+} from "@crewlethq/ui";
+import { useNavigator, useRoute } from "~/app/router.tsx";
 import { currentReader } from "~/lib/reader.ts";
 import { fmtWait } from "~/lib/format.ts";
+import {
+  forgetIssuerNext,
+  goToIssuer,
+  issuerNext,
+  issuerOutcome,
+  rememberIssuerNext,
+} from "~/lib/issuer.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useSignedIn, type SignedInAs } from "~/lib/session.ts";
 import {
@@ -100,18 +135,37 @@ import {
   currentSessionNeed,
   RestError,
   throttledWaitMs,
+  type AuthConfig,
   type SessionAnswer,
 } from "~/protocol/index.ts";
 import { SignInPage } from "./SignInPage.tsx";
 
+/** What `/auth/config` said, or that it could not be read: the ordinary page then. */
+type Posture = AuthConfig | "unread" | undefined;
+
 export function SignIn() {
   const query = useRoute().query;
-  const next = query.get("next");
+  const issuerError = query.get("issuer_error");
+  const returned = query.get("issuer") === "signed_in";
+  // A RETURN FROM THE ISSUER carries no `next`: it was kept in this tab.
+  const next = query.get("next") ?? (issuerError !== null || returned ? issuerNext() : null);
+  if (returned) return <IssuerReturned next={next} />;
+  if (issuerError === "issuer_second_factor") return <IssuerFactor next={next} />;
+  return <WaysIn next={next} issuerError={issuerError} />;
+}
+
+function WaysIn({ next, issuerError }: { next: string | null; issuerError: string | null }) {
+  const query = useRoute().query;
   const typed = query.get("login") ?? "";
   const reset = query.get("after") === "reset";
   const signedIn = useSignedIn();
+  const done = (answer: SignedInAs) => {
+    forgetIssuerNext();
+    signedIn(answer, next);
+  };
 
   const [unclaimed, setUnclaimed] = useState(false);
+  const [posture, setPosture] = useState<Posture>(undefined);
   // UNDEFINED UNTIL `/auth/session` HAS ANSWERED, and null once it answered
   // nobody: a tab holding a good session must not flash "you were signed out"
   // for the round trip it takes to say so, nor on an answer that was no answer.
@@ -131,6 +185,11 @@ export function SignIn() {
       // AN UNREAD ANSWER IS NOT "UNCLAIMED" — see the package doc.
       () => {},
     );
+    auth.config().then(
+      (answer) => live && setPosture(answer),
+      // UNREAD IS THE ORDINARY PAGE: the engine still decides every sign-in.
+      () => live && setPosture("unread"),
+    );
     if (!routed) {
       auth.session().then(
         (session) => live && setCurrent(session),
@@ -149,6 +208,10 @@ export function SignIn() {
     };
   }, [routed]);
 
+  const issuer = typeof posture === "object" && posture.issuer_sign_in;
+  const passwords = typeof posture === "object" ? posture.password_sign_in : "everyone";
+  const outcome = issuerError === null ? null : issuerOutcome(issuerError, "signIn");
+
   return (
     <SignInPage
       title="Sign in to Crewlet"
@@ -157,10 +220,17 @@ export function SignIn() {
           ? "Nobody has joined yet. Sign in with an API token."
           : reset
             ? "Your password is set. Sign in below."
-            : "Sign in with your login or email."
+            : issuer
+              ? "Sign in with your company’s single sign-on."
+              : "Sign in with your login or email."
       }
     >
-      {read && current === null && (
+      {outcome && (
+        <Callout variant="warning" role="alert" title={outcome.title}>
+          {outcome.body}
+        </Callout>
+      )}
+      {read && current === null && !outcome && (
         <Callout variant="warning" title="You were signed out">
           Your session ended. Sign in again.
         </Callout>
@@ -169,7 +239,7 @@ export function SignIn() {
         <Callout
           variant="neutral"
           action={
-            <Button size="small" variant="secondary" onClick={() => signedIn(current, next)}>
+            <Button size="small" variant="secondary" onClick={() => done(current)}>
               Continue as {current.login}
             </Button>
           }
@@ -178,28 +248,271 @@ export function SignIn() {
           accounts.
         </Callout>
       )}
-      {unclaimed ? (
+      {posture === undefined ? (
+        <Skeleton variant="text" rows={3} label="Reading how this company signs people in" />
+      ) : unclaimed ? (
         <>
           <Callout variant="neutral" title="Getting started">
             Sign in with your API token, then invite yourself from Company › Structure.
+            {issuer && " Join from your invitation with single sign-on."}
           </Callout>
-          <TokenForm open onSignedIn={(answer) => signedIn(answer, next)} />
-          {/* THE TOKEN IS THE ONLY WAY IN before anybody joins, so the password
-              form, which is always served, waits folded below it. */}
-          <Disclosure title="Sign in with a password instead" size="compact" variant="aside">
-            <PasswordForm
-              focus={false}
-              typed={typed}
-              onSignedIn={(answer) => signedIn(answer, next)}
-            />
-          </Disclosure>
+          <TokenForm open onSignedIn={done} />
+          {/* THE TOKEN IS THE ONLY WAY IN before anybody joins, so a password
+              form the company serves waits folded below it. */}
+          {passwords !== "off" && (
+            <Disclosure title="Sign in with a password instead" size="compact" variant="aside">
+              <PasswordForm focus={false} typed={typed} onSignedIn={done} />
+            </Disclosure>
+          )}
         </>
       ) : (
         <>
-          <PasswordForm focus typed={typed} onSignedIn={(answer) => signedIn(answer, next)} />
-          <TokenForm open={false} onSignedIn={(answer) => signedIn(answer, next)} />
+          {issuer && <IssuerButton next={next} again={outcome?.retry === true} />}
+          {issuer ? (
+            <IssuerPasswords passwords={passwords} reset={reset} typed={typed} onSignedIn={done} />
+          ) : (
+            <PasswordForm focus typed={typed} onSignedIn={done} />
+          )}
+          <TokenForm open={false} onSignedIn={done} />
         </>
       )}
+    </SignInPage>
+  );
+}
+
+/**
+ * The password form beside single sign-on, as the company's
+ * `password_sign_in` allows it: open for everyone, folded for administrators,
+ * or absent. A password just set from a reset link is offered open whatever
+ * the policy: where passwords are off its one use is setting up a second factor.
+ */
+function IssuerPasswords({
+  passwords,
+  reset,
+  typed,
+  onSignedIn,
+}: {
+  passwords: AuthConfig["password_sign_in"];
+  reset: boolean;
+  typed: string;
+  onSignedIn: (answer: SignedInAs) => void;
+}) {
+  if (reset) {
+    return (
+      <>
+        <Divider label="or" align="center" />
+        {passwords !== "everyone" && (
+          <Text as="p" variant="caption" tone="secondary">
+            Sign in with the password you just set to set up two-step verification. After that, use
+            single sign-on.
+          </Text>
+        )}
+        <PasswordForm focus typed={typed} onSignedIn={onSignedIn} />
+      </>
+    );
+  }
+  switch (passwords) {
+    case "everyone":
+      return (
+        <>
+          <Divider label="or" align="center" />
+          <PasswordForm focus={false} typed={typed} onSignedIn={onSignedIn} />
+        </>
+      );
+    case "admins":
+      return (
+        <Disclosure
+          title="Admins: sign in with a password"
+          size="compact"
+          variant="aside"
+          defaultOpen={typed !== ""}
+        >
+          <Text as="p" variant="caption" tone="secondary">
+            For when single sign-on is down. Everyone else signs in with single sign-on.
+          </Text>
+          <PasswordForm focus={false} typed={typed} onSignedIn={onSignedIn} />
+        </Disclosure>
+      );
+    case "off":
+      return null;
+  }
+}
+
+/**
+ * The way in through the node's issuer: one press, which asks the engine
+ * where to go and leaves for it, saying first where the person is going.
+ */
+function IssuerButton({ next, again }: { next: string | null; again: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+
+  async function go() {
+    if (busy) return;
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const { authorization_url } = await auth.issuerStart();
+      // BUSY UNTIL THE PAGE IS GONE: a second press would start a second flight.
+      rememberIssuerNext(next);
+      goToIssuer(authorization_url);
+    } catch (err) {
+      setRefusal(refusalText(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="signin-form">
+      <Text as="p" variant="body">
+        You’ll sign in on your company’s single sign-on page, then come back here.
+      </Text>
+      {refusal && (
+        <Callout variant="danger" role="alert">
+          {refusal}
+        </Callout>
+      )}
+      <Button variant="primary" disabled={busy} onClick={() => void go()}>
+        {busy
+          ? "Opening single sign-on"
+          : again
+            ? "Try single sign-on again"
+            : "Continue with single sign-on"}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * `?issuer=signed_in`: the issuer's return opened a session, which is carried
+ * on as any sign-in's answer is, once `/auth/session` says whose it is.
+ */
+function IssuerReturned({ next }: { next: string | null }) {
+  const signedIn = useSignedIn();
+  const nav = useNavigator();
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // THE LATEST HAND-OVER, read when the answer lands: the read is made once
+  // per return, never again because a callback's identity changed.
+  const carryOn = useRef(signedIn);
+  carryOn.current = signedIn;
+
+  useEffect(() => {
+    let live = true;
+    auth.session().then(
+      (session) => {
+        if (!live) return;
+        forgetIssuerNext();
+        carryOn.current(session, next);
+      },
+      (err: unknown) => live && setRefusal(refusalText(err)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [next]);
+
+  if (refusal === null) {
+    return (
+      <SignInPage title="Signing you in">
+        <Skeleton variant="text" rows={2} label="Finishing single sign-on" />
+      </SignInPage>
+    );
+  }
+  return (
+    <SignInPage title="That sign-in didn’t finish">
+      <Callout
+        variant="warning"
+        role="alert"
+        action={
+          <Button size="small" variant="secondary" onClick={() => nav.replace(["login"], {})}>
+            Sign in again
+          </Button>
+        }
+      >
+        {refusal}
+      </Callout>
+    </SignInPage>
+  );
+}
+
+/**
+ * `?issuer_error=issuer_second_factor`: single sign-on said who this is, and
+ * the company asks their own code too. The engine holds the issuer's sign-in
+ * in a short-lived sealed cookie this page never reads; the code opens it.
+ */
+function IssuerFactor({ next }: { next: string | null }) {
+  const signedIn = useSignedIn();
+  const nav = useNavigator();
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [left, hold] = useWait();
+  const waiting = left > 0;
+  const ready = code.trim() !== "";
+
+  async function submit() {
+    if (busy || waiting || !ready) return;
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const answer = await auth.issuerFactor(code.trim());
+      forgetIssuerNext();
+      signedIn(answer, next);
+    } catch (err) {
+      const held =
+        err instanceof RestError && err.status === 429
+          ? throttledWaitMs(err.retryAfterSeconds)
+          : null;
+      if (held !== null) hold(held);
+      // A CODE IS SPENT OR WRONG after one try: it is not left to be sent again.
+      setCode("");
+      setRefusal(refusalText(err, held === null ? undefined : held / 1000));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SignInPage
+      title="Enter your code"
+      lede="Single sign-on confirmed who you are. This company also asks for a code from your authenticator app."
+    >
+      <form
+        className="signin-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <FormField label="Code" helper="The 6-digit code from your app, or a recovery code.">
+          {(field) => (
+            <Input
+              id={field.id}
+              aria-describedby={field.describedBy}
+              name="code"
+              autoComplete="one-time-code"
+              autoFocus
+              width="full"
+              spellCheck={false}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
+          )}
+        </FormField>
+        {refusal && (
+          <Callout variant="danger" role="alert">
+            {refusal}
+          </Callout>
+        )}
+        <Button type="submit" variant="primary" disabled={busy || waiting || !ready}>
+          {busy ? "Signing in" : waiting ? `Try again ${fmtWait(left)}` : "Continue"}
+        </Button>
+        <Text as="p" variant="caption" tone="secondary">
+          Took too long?{" "}
+          <Button size="small" variant="ghost" onClick={() => nav.replace(["login"], {})}>
+            Start over
+          </Button>
+        </Text>
+      </form>
     </SignInPage>
   );
 }

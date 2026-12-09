@@ -22,6 +22,13 @@
  * — the step-up's own answer among them — have settled, with the new cookie
  * (`protocol/socket.ts`). Nothing here re-dials it.
  *
+ * # After single sign-on, a code alone
+ *
+ * A session a sign-in through the issuer opened confirms with the engine's own
+ * second factor and never a password, which such a person may not hold
+ * (ADR-0185), so the dialog asks for the code alone; a person holding no
+ * factor is told so before they type anything.
+ *
  * # When confirming cannot work
  *
  * A session the engine no longer accepts is not confirmed here: its `401` is
@@ -70,14 +77,19 @@ function useSecondFactor(): { app: boolean; factor: boolean } | null {
 
 /**
  * The login this browser is signed in as, or "" until it is known: the
- * account a password manager files the confirmation under.
+ * account a password manager files the confirmation under; and whether its
+ * session is one single sign-on opened, which confirms with a code alone.
  *
  * READ HERE, not from the frame's viewer, because the host is mounted outside
  * the frame (the enrolment screen asks for a step-up too).
  */
-function useSignedInLogin(): string {
-  const read = useRest("/auth/session", async (signal) => (await auth.session(signal)).login);
-  return read.data ?? "";
+function useSignedInSession(): { login: string; issuer: boolean } {
+  const read = useRest("/auth/session", async (signal) => {
+    const session = await auth.session(signal);
+    return { login: session.login, issuer: session.issuer };
+  });
+  // EMPTY, NEVER ABSENT, until a login is known: the field stays controlled.
+  return { login: read.data?.login || "", issuer: read.data?.issuer === true };
 }
 
 export function StepUpHost() {
@@ -127,6 +139,10 @@ interface Ceremony {
   showCode: boolean;
   ready: boolean;
   login: string;
+  /** A single sign-on session: the code alone confirms it. */
+  issuer: boolean;
+  /** A single sign-on session whose person holds no second factor to confirm with. */
+  stuck: boolean;
   confirm: () => Promise<void>;
 }
 
@@ -141,11 +157,14 @@ function useCeremony(onDone: (confirmed: boolean) => void): Ceremony {
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const held = useSecondFactor();
-  const login = useSignedInLogin();
-  const needsCode = held?.app === true;
+  const { login, issuer } = useSignedInSession();
+  const needsCode = issuer || held?.app === true;
   // UNKNOWN STAYS DRAWN, optional: the engine's refusal says what it wants.
-  const showCode = held === null || held.factor;
-  const ready = password !== "" && (!needsCode || code.trim() !== "");
+  const showCode = issuer || held === null || held.factor;
+  const stuck = issuer && held !== null && !held.factor;
+  const ready = issuer
+    ? code.trim() !== "" && !stuck
+    : password !== "" && (!needsCode || code.trim() !== "");
 
   async function confirm() {
     if (busy || !ready) return;
@@ -153,7 +172,11 @@ function useCeremony(onDone: (confirmed: boolean) => void): Ceremony {
     setBusy(true);
     setRefusal(null);
     try {
-      await auth.stepUp({ password, ...(code.trim() ? { code: code.trim() } : {}) });
+      await auth.stepUp(
+        issuer
+          ? { code: code.trim() }
+          : { password, ...(code.trim() ? { code: code.trim() } : {}) },
+      );
       onDone(true);
     } catch (err) {
       // THE SESSION ITSELF WAS REFUSED, which the transport has noted and
@@ -171,9 +194,11 @@ function useCeremony(onDone: (confirmed: boolean) => void): Ceremony {
       // either, since which of the two was wrong is not the engine's to say.
       setRefusal(
         err instanceof RestError && !err.unanswered && err.code === "sign_in_refused"
-          ? withCode || needsCode
-            ? "Wrong password or code. Try again."
-            : "Wrong password. Try again."
+          ? issuer
+            ? "Wrong code. Try again."
+            : withCode || needsCode
+              ? "Wrong password or code. Try again."
+              : "Wrong password. Try again."
           : refusalText(err),
       );
     } finally {
@@ -191,6 +216,8 @@ function useCeremony(onDone: (confirmed: boolean) => void): Ceremony {
     showCode,
     ready,
     login,
+    issuer,
+    stuck,
     confirm,
   };
 }
@@ -206,24 +233,35 @@ function CeremonyFields({ c }: { c: Ceremony }) {
           the assistant's drawer and took every press there. Named, the
           confirmation matches the login the manager already holds. */}
       <input hidden readOnly type="text" name="username" autoComplete="username" value={c.login} />
-      <Text as="p" variant="body">
-        Enter your password{c.needsCode ? " and a code from your app" : ""} to continue.
-      </Text>
-      <FormField label="Password">
-        {(field) => (
-          <Input
-            id={field.id}
-            aria-describedby={field.describedBy}
-            type="password"
-            autoComplete="current-password"
-            autoFocus
-            width="full"
-            value={c.password}
-            onChange={(e) => c.setPassword(e.target.value)}
-          />
-        )}
-      </FormField>
-      {c.showCode && (
+      {c.stuck ? (
+        <Callout variant="warning">
+          You signed in with single sign-on, and confirming it’s you asks for a code from your
+          authenticator app, which you haven’t set up. Ask an admin for a sign-in link to set it up.
+        </Callout>
+      ) : (
+        <Text as="p" variant="body">
+          {c.issuer
+            ? "Enter a code from your authenticator app to continue."
+            : `Enter your password${c.needsCode ? " and a code from your app" : ""} to continue.`}
+        </Text>
+      )}
+      {!c.issuer && (
+        <FormField label="Password">
+          {(field) => (
+            <Input
+              id={field.id}
+              aria-describedby={field.describedBy}
+              type="password"
+              autoComplete="current-password"
+              autoFocus
+              width="full"
+              value={c.password}
+              onChange={(e) => c.setPassword(e.target.value)}
+            />
+          )}
+        </FormField>
+      )}
+      {c.showCode && !c.stuck && (
         <FormField
           label="Code"
           optional={!c.needsCode}
@@ -234,6 +272,7 @@ function CeremonyFields({ c }: { c: Ceremony }) {
               id={field.id}
               aria-describedby={field.describedBy}
               autoComplete="one-time-code"
+              autoFocus={c.issuer}
               spellCheck={false}
               width="full"
               value={c.code}

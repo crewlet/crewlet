@@ -18,6 +18,13 @@ import { LiveSocket, needSession, Store, sessionRestored } from "~/protocol/inde
 import { parseLink } from "./link.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
+import { goToIssuer } from "~/lib/issuer.ts";
+
+// LEAVING FOR THE ISSUER IS A NAVIGATION no test document performs: watched.
+vi.mock("~/lib/issuer.ts", async (original) => ({
+  ...(await original<typeof import("~/lib/issuer.ts")>()),
+  goToIssuer: vi.fn(),
+}));
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -79,6 +86,8 @@ const VIEW: Answer = {
     invited_by: "ana.founder",
     login: "jane.doe",
     min_password_length: 12,
+    password: true,
+    issuer_sign_in: false,
     seat: { handle: "jane", name: "Jane Doe" },
   },
 };
@@ -451,5 +460,82 @@ describe("redeeming it", () => {
     expect(location.hash).toBe(enrol);
     expect(dial).not.toHaveBeenCalled();
     expect(reconnect).not.toHaveBeenCalled();
+  });
+});
+
+describe("joining through single sign-on", () => {
+  const ISSUER_ONLY: Answer = {
+    status: 200,
+    body: { ...(VIEW.body as object), password: false, issuer_sign_in: true },
+  };
+  const AUTHORIZE = "https://id.example.com/authorize?state=s";
+
+  // AN INVITATION THE COMPANY JOINS THROUGH ITS ISSUER asks no password: the
+  // login and name are chosen, the page says where the person is going, and
+  // the press sends the engine the link's two halves beside them before it
+  // leaves for the address the engine answered. Mutation: draw the password
+  // fields whatever the view says and the first assertion fails.
+  test("issuer-only: no password, and the press leaves with the form's choices", async () => {
+    const sent = engine({
+      [`GET ${PATH}`]: ISSUER_ONLY,
+      "POST /auth/oidc/start": { status: 200, body: { authorization_url: AUTHORIZE } },
+    });
+    await mount();
+    await screen.findByLabelText("Login");
+
+    expect(screen.queryByLabelText(/^Password/)).toBeNull();
+    expect(screen.getByText(/single sign-on page as/)).toBeDefined();
+    type("Login", "jane.d");
+    fireEvent.click(screen.getByRole("button", { name: "Join with single sign-on" }));
+    await afterMicrotasks();
+
+    const start = sent.find((s) => s.url.endsWith("/auth/oidc/start"));
+    expect(start?.body).toEqual({
+      invitation: { id: ID, secret: SECRET, login: "jane.d", name: "Jane Doe" },
+    });
+    expect(goToIssuer).toHaveBeenCalledWith(AUTHORIZE);
+    for (const request of sent) expect(request.url).not.toContain(SECRET);
+  });
+
+  // A LOGIN SOMEBODY HOLDS is said before the person leaves, in the
+  // engine's words, and nothing leaves.
+  test("a taken login is said before anybody leaves for single sign-on", async () => {
+    engine({
+      [`GET ${PATH}`]: ISSUER_ONLY,
+      "POST /auth/oidc/start": {
+        status: 409,
+        body: { error: "bad_params", detail: "That login is already taken. Choose another." },
+      },
+    });
+    await mount();
+    await screen.findByLabelText("Login");
+    fireEvent.click(screen.getByRole("button", { name: "Join with single sign-on" }));
+    await afterMicrotasks();
+
+    expect(alerts().join(" ")).toContain("already taken");
+    expect(goToIssuer).not.toHaveBeenCalled();
+  });
+
+  // BOTH WAYS where the company lets this person set a password: single
+  // sign-on first, the password behind its own disclosure.
+  test("both ways: single sign-on first, the password folded beside it", async () => {
+    engine({
+      [`GET ${PATH}`]: {
+        status: 200,
+        body: { ...(VIEW.body as object), password: true, issuer_sign_in: true },
+      },
+    });
+    await mount();
+    await screen.findByLabelText("Login");
+
+    const sso = screen.getByRole("button", { name: "Join with single sign-on" });
+    const fold = screen.getByRole("button", { name: /Join with a password instead/ });
+    expect(sso.getAttribute("type")).toBe("submit");
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    // OPENED, the password joins: the form's submit is the password's Join.
+    fireEvent.click(fold);
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    expect(sso.getAttribute("type")).toBe("button");
+    expect(screen.getByRole("button", { name: "Join" }).getAttribute("type")).toBe("submit");
   });
 });

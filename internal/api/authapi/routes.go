@@ -320,6 +320,9 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 		s.refuseSignIn(w, r, adm, attempt, "step-up: password mismatch")
 		return
 	}
+	if s.passwordRefused(w, r, held) {
+		return
+	}
 	var factor factorUse
 	if holdsSecondFactor(held) {
 		if in.Code == "" {

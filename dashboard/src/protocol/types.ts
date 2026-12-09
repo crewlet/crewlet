@@ -6936,6 +6936,11 @@ export interface InvitationView {
   login?: string;
   /** The floor every password is held to. */
   min_password_length: number;
+  /** Whether it may be joined with a password: not where the company signs the
+   *  person it creates in through its issuer alone (`sign_in.password_sign_in`). */
+  password: boolean;
+  /** Whether it may be joined through this node's issuer. Never which issuer. */
+  issuer_sign_in: boolean;
   /** The seat redeeming it binds the person to, as the chart calls it now —
    *  with no handle where the chart no longer holds it. Every invitation
    *  names one, because every person holds a human seat; one that names none
@@ -6945,6 +6950,11 @@ export interface InvitationView {
   /** The login this BROWSER is signed in as, or absent for nobody: redeeming
    *  ends that session, so the form says so first. */
   signed_in_as?: string;
+}
+
+/** Where a sign-in through the issuer sends the browser next. */
+export interface IssuerStarted {
+  authorization_url: string;
 }
 
 /** A password set from a reset link — and no session: the person signs in next. */
@@ -6967,8 +6977,11 @@ export interface SecondFactorSeed {
 /** A completed enrolment. */
 export interface SecondFactorEnrolled {
   status: "enrolled";
-  /** The whole session that replaced an enrolment-only one, or absent. */
+  /** The whole session that replaced an enrolment-only one, or absent: absent
+   *  too where the company signs this person in through its issuer alone. */
   session?: SignedIn;
+  /** The first recovery codes, readable this once, where the person held none. */
+  recovery_codes?: string[];
 }
 
 /** The one and only time a set of recovery codes is readable. */
@@ -6995,6 +7008,9 @@ export interface SessionAnswer {
    *  sessions names it by — absent exactly where `expires_at` is. */
   lineage?: string;
   status: SessionStatus;
+  /** A whole session a sign-in through the issuer opened: its step-up asks a
+   *  code alone, and it may not change how its person proves who they are. */
+  issuer: boolean;
 }
 
 /** What a client reads before anybody signs in (`GET /auth/config`). */
@@ -7003,7 +7019,14 @@ export interface AuthConfig {
   min_password_length: number;
   /** Whether a person signing in with a password must hold a second factor. */
   second_factor: "required" | "optional";
+  /** Whether this node signs people in through an issuer. Never which one. */
+  issuer_sign_in: boolean;
+  /** Who may sign in with a password: always `everyone` with no issuer. */
+  password_sign_in: PasswordSignIn;
 }
+
+/** Who may sign in with a password: the company's `sign_in.password_sign_in`. */
+export type PasswordSignIn = "everyone" | "admins" | "off";
 
 /**
  * What changing your own password answers: the new session that keeps this

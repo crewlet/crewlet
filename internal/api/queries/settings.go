@@ -43,10 +43,13 @@ const (
 	SettingContainers SettingKind = "containers"
 	// SettingSwitch is on or off.
 	SettingSwitch SettingKind = "switch"
+	// SettingChoice is one of the values its row's Choices names.
+	SettingChoice SettingKind = "choice"
 )
 
 // SettingKinds are every kind.
-var SettingKinds = []SettingKind{SettingText, SettingZone, SettingContainer, SettingContainers, SettingSwitch}
+var SettingKinds = []SettingKind{SettingText, SettingZone, SettingContainer, SettingContainers,
+	SettingSwitch, SettingChoice}
 
 // SettingRow is one setting of the company document that is not a number:
 // where the document sets it, the value the engine applies, and the engine's
@@ -66,8 +69,9 @@ type SettingRow struct {
 	Key   string       `json:"key"`
 	Group SettingGroup `json:"group"`
 	Kind  SettingKind  `json:"kind"`
-	// Value is what the engine applies: a string for text, a zone or a
-	// container, a list of strings for containers, a bool for a switch.
+	// Value is what the engine applies: a string for text, a zone, a
+	// container or a choice, a list of strings for containers, a bool for a
+	// switch.
 	Value any `json:"value"`
 	// Default is what it applies where the document writes nothing. Where
 	// the engine derives it from the rest of the document (search by meaning,
@@ -82,6 +86,10 @@ type SettingRow struct {
 	// that is a setting distinct from the default (`skills_container: ""`),
 	// so a screen offers it exactly where this is true.
 	HasOff bool `json:"has_off"`
+
+	// Choices are the values a choice may take, the weakest first; absent
+	// for every other kind.
+	Choices []string `json:"choices,omitempty"`
 }
 
 // SettingsAnswer is what `settings` answers.

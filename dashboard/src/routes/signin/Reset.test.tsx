@@ -77,7 +77,12 @@ const PATH = `/auth/reset/${ID}`;
 
 const VIEW: Answer = {
   status: 200,
-  body: { login: "jane.doe", expires_at: "2026-10-06T09:00:00Z", min_password_length: 12 },
+  body: {
+    login: "jane.doe",
+    expires_at: "2026-10-06T09:00:00Z",
+    min_password_length: 12,
+    password: true,
+  },
 };
 
 const SPENT: Answer = {
@@ -247,6 +252,28 @@ describe("a first password link", () => {
     );
     expect(screen.getByText(/Already set your password\? Sign in\.$/)).toBeDefined();
     expect(screen.queryByText(/for a day/)).toBeNull();
+  });
+});
+
+// WHERE THE COMPANY SIGNS THIS PERSON IN THROUGH ITS ISSUER, the password a
+// link sets only sets up two-step verification, and both screens say so: the
+// person signs in with it once, then with single sign-on. The CONTROL is
+// every other case here, whose view lets the password sign in.
+describe("a link where the company signs people in through its issuer", () => {
+  test("says the password only sets up two-step verification", async () => {
+    engine({
+      [`GET ${PATH}`]: { status: 200, body: { ...(VIEW.body as object), password: false } },
+      [`POST ${PATH}`]: { status: 200, body: { status: "password_set", login: "jane.doe" } },
+    });
+    await mount();
+    await screen.findByLabelText("New password");
+    expect(screen.getByText(/only lets you set up two-step verification/)).toBeDefined();
+    type("New password", "correct horse battery staple");
+    type("Confirm new password", "correct horse battery staple");
+    fireEvent.click(screen.getByRole("button", { name: "Set password" }));
+    expect(
+      await screen.findByText(/to set up two-step verification\. After that, use single sign-on\./),
+    ).toBeDefined();
   });
 });
 

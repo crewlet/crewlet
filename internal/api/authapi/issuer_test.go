@@ -280,6 +280,16 @@ func landedOn(t *testing.T, rec *httptest.ResponseRecorder) (string, string) {
 	return screen, values.Get("issuer_error")
 }
 
+// landedSignedIn reports whether a callback landed the browser on the sign-in
+// screen as a sign-in that finished, naming no outcome.
+func landedSignedIn(t *testing.T, rec *httptest.ResponseRecorder) bool {
+	t.Helper()
+	screen, outcome := landedOn(t, rec)
+	_, query, _ := strings.Cut(rec.Header().Get("Location"), "?")
+	values, _ := url.ParseQuery(query)
+	return screen == "/dashboard#/login" && outcome == "" && values.Get("issuer") == "signed_in"
+}
+
 // bearerOf validates the session cookie a response set.
 func bearerOf(t *testing.T, r *issuerRig, rec *httptest.ResponseRecorder) session.Bearer {
 	t.Helper()
@@ -311,8 +321,8 @@ func TestASignInThroughTheIssuerOpensThePasswordsSession(t *testing.T) {
 	r := newIssuerRig(t, nil)
 	r.link(t, dana)
 	rec := r.signIn(t, dana)
-	if screen, outcome := landedOn(t, rec); screen != "/dashboard#/" || outcome != "" {
-		t.Fatalf("landed on %q (%q), want the dashboard", screen, outcome)
+	if !landedSignedIn(t, rec) {
+		t.Fatalf("landed on %q, want the sign-in finished", rec.Header().Get("Location"))
 	}
 	bearer := bearerOf(t, r, rec)
 	if !bearer.Issuer || bearer.EnrolmentOnly || bearer.Person != r.estate.person.ID {
@@ -538,8 +548,8 @@ func TestAnInvitationRedeemedThroughTheIssuerLinksItsSubjectForItsOwnAddress(t *
 			t.Fatalf("authorize: %v", err)
 		}
 		rec := r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, "")
-		if screen, outcome := landedOn(t, rec); screen != "/dashboard#/" || outcome != "" {
-			t.Fatalf("landed on %q (%q)", screen, outcome)
+		if !landedSignedIn(t, rec) {
+			t.Fatalf("landed on %q, want the sign-in finished", rec.Header().Get("Location"))
 		}
 		r.estate.mu.Lock()
 		redemptions := slices.Clone(r.estate.redemptions)
@@ -989,8 +999,8 @@ func TestAReturnThatMatchesNoFlightSlowsNobody(t *testing.T) {
 	if _, failures := r.audit.snapshot(); len(failures) != 0 {
 		t.Errorf("counted %+v for returns that matched no flight", failures)
 	}
-	if screen, outcome := landedOn(t, r.signIn(t, dana)); screen != "/dashboard#/" || outcome != "" {
-		t.Errorf("the sign-in after them landed on %q (%q), want the dashboard", screen, outcome)
+	if rec := r.signIn(t, dana); !landedSignedIn(t, rec) {
+		t.Errorf("the sign-in after them landed on %q, want the sign-in finished", rec.Header().Get("Location"))
 	}
 }
 
@@ -1032,8 +1042,39 @@ func TestConcurrentSignInsThroughTheIssuerAreNotQueued(t *testing.T) {
 		}()
 	}
 	for range people {
-		if where := <-outcomes; where != "https://crewlet.example.com/dashboard#/" {
+		if where := <-outcomes; where != "https://crewlet.example.com/dashboard#/login?issuer=signed_in" {
 			t.Errorf("a sign-in among four at once landed on %q", where)
+		}
+	}
+}
+
+// THE SESSION ANSWER SAYS WHEN SINGLE SIGN-ON OPENED IT, so a screen asks its
+// step-up a code alone and offers no change of proof: a whole issuer session
+// says so, and neither a password's nor the enrol-only session a redemption
+// through the issuer opens does. Mutation: read the bearer's mark alone and
+// the restricted row says so too.
+func TestTheSessionSaysWhenSingleSignOnOpenedIt(t *testing.T) {
+	t.Parallel()
+	r := newIssuerRig(t, nil)
+	for _, tc := range []struct {
+		name               string
+		issuer, restricted bool
+		want               bool
+	}{
+		{"an issuer's whole session", true, false, true},
+		{"the redemption's enrol-only session", true, true, false},
+		{"a password's session", false, false, false},
+	} {
+		rec, _ := send(t, r.handler, http.MethodGet, auth.PathAuthSession, "",
+			r.issuerSession(t, tc.issuer, tc.restricted, clock))
+		var answer struct {
+			Issuer bool `json:"issuer"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s: the session answered %d (%s)", tc.name, rec.Code, rec.Body)
+		}
+		if answer.Issuer != tc.want {
+			t.Errorf("%s: the session says issuer %t, want %t", tc.name, answer.Issuer, tc.want)
 		}
 	}
 }

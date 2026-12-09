@@ -209,7 +209,7 @@ describe("setting up an authenticator", () => {
     render(
       <ToastProvider>
         <LayerHost>
-          <AuthenticatorDialog codes onClose={() => {}} />
+          <AuthenticatorDialog onClose={() => {}} />
         </LayerHost>
       </ToastProvider>,
     );
@@ -230,7 +230,7 @@ describe("setting up an authenticator", () => {
     // twice.
     const tree = (open: boolean) => (
       <ToastProvider>
-        <LayerHost>{open && <AuthenticatorDialog codes onClose={() => {}} />}</LayerHost>
+        <LayerHost>{open && <AuthenticatorDialog onClose={() => {}} />}</LayerHost>
       </ToastProvider>
     );
     const { rerender } = render(tree(false));
@@ -263,10 +263,10 @@ describe("the authenticator dialog's footer", () => {
   const footOf = (name: string) =>
     screen.getByRole("button", { name }).closest(".crewlet-modal__footer");
 
-  function open(codes: boolean) {
+  function open() {
     const tree = (shown: boolean) => (
       <ToastProvider>
-        <LayerHost>{shown && <AuthenticatorDialog codes={codes} onClose={() => {}} />}</LayerHost>
+        <LayerHost>{shown && <AuthenticatorDialog onClose={() => {}} />}</LayerHost>
       </ToastProvider>
     );
     const { rerender } = render(tree(false));
@@ -275,7 +275,7 @@ describe("the authenticator dialog's footer", () => {
 
   test("holds Confirm beside Cancel, and the body holds no button of the setup's", async () => {
     engine({ "POST /auth/totp": SEED });
-    open(true);
+    open();
     const dialog = await screen.findByRole("dialog", { name: "Two-step verification" });
     await within(dialog).findByLabelText(/^code from the app/i);
     const confirm = within(dialog).getByRole("button", { name: "Confirm" });
@@ -293,7 +293,7 @@ describe("the authenticator dialog's footer", () => {
     const sent = engine({
       "POST /auth/totp": [SEED, { status: 200, body: { status: "enrolled" } }],
     });
-    open(true);
+    open();
     const dialog = await screen.findByRole("dialog", { name: "Two-step verification" });
     const field = await within(dialog).findByLabelText(/^code from the app/i);
     fireEvent.change(field, { target: { value: "123456" } });
@@ -305,10 +305,12 @@ describe("the authenticator dialog's footer", () => {
 
   test("a first authenticator's codes are saved from the footer", async () => {
     engine({
-      "POST /auth/totp": [SEED, { status: 200, body: { status: "enrolled" } }],
-      "POST /auth/totp/recovery": { status: 200, body: { codes: ["a1b2-c3d4"] } },
+      "POST /auth/totp": [
+        SEED,
+        { status: 200, body: { status: "enrolled", recovery_codes: ["a1b2-c3d4"] } },
+      ],
     });
-    open(false);
+    open();
     const dialog = await screen.findByRole("dialog", { name: "Two-step verification" });
     const field = await within(dialog).findByLabelText(/^code from the app/i);
     fireEvent.change(field, { target: { value: "123456" } });

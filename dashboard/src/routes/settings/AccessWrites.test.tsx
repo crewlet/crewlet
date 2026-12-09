@@ -17,7 +17,7 @@
  * bound to one or none.
  */
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Suspense, type ComponentType } from "react";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
@@ -653,6 +653,38 @@ test("every gesture under More says what stops working", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Reactivate" }));
   const reactivate = await screen.findByRole("dialog", { name: "Reactivate Bo Lang?" });
   expect(within(reactivate).getByText("Bo Lang can sign in again.")).toBeTruthy();
+});
+
+// A PERSON WHO SIGNS IN THROUGH SINGLE SIGN-ON can be unlinked from their
+// panel, which says what it ends and deletes the link by the person's id;
+// one who does not is offered nothing to unlink. Mutation: offer the gesture
+// whatever the row holds and the control finds it.
+test("a linked person is unlinked from single sign-on by their id", async () => {
+  const linked = () => ({
+    ...PEOPLE,
+    people: PEOPLE.people.map((p) => (p.id === "p-bo" ? { ...p, issuer_linked: true } : p)),
+  });
+  const eng = engine(
+    { "DELETE /iam/people/p-bo/issuer-link": [json(200, { status: "unlinked" })] },
+    linked,
+  );
+  location.hash = "#/settings/people?peek=person:p-bo";
+  mount();
+  await more("Unlink single sign-on");
+  const unlink = await screen.findByRole("dialog", { name: "Unlink Bo Lang’s single sign-on?" });
+  expect(unlink.textContent).toMatch(/signed out everywhere/);
+  fireEvent.click(within(unlink).getByRole("button", { name: "Unlink single sign-on" }));
+  await waitFor(() =>
+    expect(
+      eng.sent.some((r) => r.method === "DELETE" && r.path === "/iam/people/p-bo/issuer-link"),
+    ).toBe(true),
+  );
+  cleanup();
+
+  engine();
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: /More for/ }));
+  expect(screen.queryByRole("menuitem", { name: "Unlink single sign-on" })).toBeNull();
 });
 
 // AN EDIT SENDS ONLY WHAT CHANGED, and a suspension is the stage alone.

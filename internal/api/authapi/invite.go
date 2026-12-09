@@ -71,6 +71,15 @@ type inviteView struct {
 	// MinPasswordLength is the floor, so a form refuses before it posts.
 	MinPasswordLength int `json:"min_password_length"`
 
+	// Password is whether the person may join with a password: not where
+	// the company signs the person this creates in through its issuer
+	// alone (`sign_in.password_sign_in`).
+	Password bool `json:"password"`
+
+	// IssuerSignIn is whether they may join through this node's issuer
+	// instead (ADR-0185). Never which issuer.
+	IssuerSignIn bool `json:"issuer_sign_in"`
+
 	// Seat is the human seat redeeming this invitation BINDS the person
 	// to, as the company's chart calls it now. ALWAYS PRESENT, because
 	// every invitation holds one: a person holds a human seat for as long
@@ -134,6 +143,8 @@ func (s *Service) ViewInvite(w http.ResponseWriter, r *http.Request) {
 		Email: email, InvitedBy: s.inviterOf(r.Context(), held.InvitedBy),
 		Login:             iam.LoginFromAddress(email),
 		MinPasswordLength: s.passwordFloor(),
+		Password:          s.passwordAdmits(held.Grants),
+		IssuerSignIn:      s.issuer != nil,
 		Seat:              s.inviteSeatOf(r.Context(), held.Seat),
 	}
 	// RESOLVED HERE ONLY THROUGH A SESSION COOKIE: an unguarded route
@@ -214,6 +225,13 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	held, ok := s.presentedInvitation(w, r, adm, r.PathValue("id"), in.Secret)
 	if !ok {
+		return
+	}
+	if !s.passwordAdmits(held.Grants) {
+		// SAID BEFORE ANYTHING IS SPENT, as the view already told the form.
+		httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeIssuerSignInRequired,
+			map[string]string{"detail": "This company signs people in with single sign-on. " +
+				"Join with it instead."})
 		return
 	}
 	if err = credential.CheckStrength(in.Password, s.passwordFloor()); err != nil {

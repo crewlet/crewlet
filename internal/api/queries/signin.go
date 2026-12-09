@@ -4,6 +4,7 @@
 package queries
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -26,6 +27,11 @@ type SignInPolicy struct {
 	// StepUpSeconds is how long a proof of identity authorises a sensitive
 	// change before it is asked for again.
 	StepUpSeconds int64 `json:"step_up_seconds"`
+	// IssuerSecondFactor is who also gives their own second factor after
+	// signing in through the issuer, and PasswordSignIn who may still sign in
+	// with a password: `everyone` on a node with no issuer.
+	IssuerSecondFactor config.IssuerSecondFactor `json:"issuer_second_factor"`
+	PasswordSignIn     config.PasswordSignIn     `json:"password_sign_in"`
 }
 
 // SignInLimits are this node's operator limits on the company's policy
@@ -41,6 +47,10 @@ type SignInLimits struct {
 	MaxSessionLifetimeSeconds int64 `json:"max_session_lifetime_seconds"`
 	MaxIdleTimeoutSeconds     int64 `json:"max_idle_timeout_seconds"`
 	MaxStepUpSeconds          int64 `json:"max_step_up_seconds"`
+	// IssuerSecondFactor is the least the company may ask after single
+	// sign-on, and PasswordSignIn the most it may let sign in with a password.
+	IssuerSecondFactor config.IssuerSecondFactor `json:"issuer_second_factor"`
+	PasswordSignIn     config.PasswordSignIn     `json:"password_sign_in"`
 }
 
 // SignInPolicyAnswer is what `sign_in_policy` answers (ADR-0152): the company's
@@ -55,6 +65,11 @@ type SignInPolicyAnswer struct {
 	Settings []LimitRow `json:"settings"`
 	// SecondFactorSetting is `sign_in.require_second_factor`.
 	SecondFactorSetting SettingRow `json:"second_factor_setting"`
+	// IssuerSignIn is whether this node signs people in through an issuer,
+	// where IssuerSettings apply: `sign_in.issuer_second_factor` and
+	// `sign_in.password_sign_in`, as choices.
+	IssuerSignIn   bool         `json:"issuer_sign_in"`
+	IssuerSettings []SettingRow `json:"issuer_settings"`
 }
 
 // signInRows are the sign-in policy's numeric settings, read through the one
@@ -85,7 +100,8 @@ func SignInPolicyOf(node string, auth *config.APIAuth, c *config.Company) SignIn
 		}
 	}
 	enforced := auth.SignInPolicy(c)
-	required := company.SignIn.Policy().SecondFactor == iam.SecondFactorRequired
+	chosen := company.SignIn.Policy()
+	required := chosen.SecondFactor == iam.SecondFactorRequired
 	return SignInPolicyAnswer{
 		Node: node,
 		Policy: SignInPolicy{
@@ -94,6 +110,8 @@ func SignInPolicyOf(node string, auth *config.APIAuth, c *config.Company) SignIn
 			SessionAbsoluteSeconds: seconds(enforced.SessionLifetime),
 			SessionIdleSeconds:     seconds(enforced.IdleTimeout),
 			StepUpSeconds:          seconds(enforced.StepUp),
+			IssuerSecondFactor:     enforced.IssuerSecondFactor,
+			PasswordSignIn:         enforced.PasswordSignIn,
 		},
 		Limits: SignInLimits{
 			SecondFactor:              cmpSecondFactor(l.OptionalSecondFactor()),
@@ -101,13 +119,35 @@ func SignInPolicyOf(node string, auth *config.APIAuth, c *config.Company) SignIn
 			MaxSessionLifetimeSeconds: seconds(l.MaxSessionLifetime()),
 			MaxIdleTimeoutSeconds:     seconds(l.MaxIdleTimeout()),
 			MaxStepUpSeconds:          seconds(l.MaxStepUp()),
+			IssuerSecondFactor:        cmp.Or(l.IssuerSecondFactor, config.IssuerFactorNone),
+			PasswordSignIn:            cmp.Or(l.PasswordSignIn, config.PasswordEveryone),
 		},
 		Settings: rows,
 		SecondFactorSetting: SettingRow{
 			Key: config.SignInSecondFactorKey, Group: SettingSignIn, Kind: SettingSwitch,
 			Value: required, Default: true, Set: company.SignIn.RequireSecondFactor != nil,
 		},
+		IssuerSignIn: auth.OIDC.Configured(),
+		IssuerSettings: []SettingRow{
+			choiceRow(config.SignInIssuerFactorKey, string(chosen.IssuerSecondFactor),
+				string(config.IssuerFactorNone), company.SignIn.IssuerSecondFactor != "",
+				config.IssuerSecondFactors),
+			choiceRow(config.SignInPasswordSignInKey, string(chosen.PasswordSignIn),
+				string(config.PasswordAdmins), company.SignIn.PasswordSignIn != "",
+				config.PasswordSignIns),
+		},
 	}
+}
+
+// choiceRow is a sign-in choice's row: the company's value, its default and
+// every value it may take, weakest first.
+func choiceRow[V ~string](key, value, fallback string, set bool, choices []V) SettingRow {
+	names := make([]string, len(choices))
+	for i, c := range choices {
+		names[i] = string(c)
+	}
+	return SettingRow{Key: key, Group: SettingSignIn, Kind: SettingChoice,
+		Value: value, Default: fallback, Set: set, Choices: names}
 }
 
 // cmpSecondFactor is the second-factor limit as the wire spells it.

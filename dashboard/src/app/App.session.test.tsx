@@ -162,7 +162,8 @@ describe("the socket", () => {
   // only the engine can say whether this browser is signed in, and its honest
   // answer for nobody is the `401` every transport routes on. A browser logs
   // every 4xx a page loads and no page can stop it — so what is ours is that
-  // it is the ONLY refused request (`/health` is unguarded and answers), and
+  // it is the ONLY refused request (`/health` and `/auth/config` are unguarded
+  // and answer), and
   // that the dashboard adds no console line of its own. The CONTROL is
   // `#/login` opened directly, which asks once itself. Mutation: let the user
   // block, the Account or the sign-in ask again and the count is two or
@@ -177,10 +178,19 @@ describe("the socket", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const path = new URL(String(input), "http://engine.test").pathname;
-        const status = path === "/health" ? 200 : 401;
+        const status = path === "/health" || path === "/auth/config" ? 200 : 401;
         answered.push({ path, status });
         const body =
-          status === 200 ? { status: "ok", identity: "ready" } : { error: "invalid_token" };
+          path === "/health"
+            ? { status: "ok", identity: "ready" }
+            : path === "/auth/config"
+              ? {
+                  min_password_length: 12,
+                  second_factor: "required",
+                  issuer_sign_in: false,
+                  password_sign_in: "everyone",
+                }
+              : { error: "invalid_token" };
         return new Response(JSON.stringify(body), {
           status,
           headers: { "Content-Type": "application/json", ...ENGINE_HEADERS },

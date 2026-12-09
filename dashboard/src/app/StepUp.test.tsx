@@ -253,6 +253,47 @@ describe("a gesture that needs a fresher proof", () => {
     },
   );
 
+  // AFTER SINGLE SIGN-ON THE CODE ALONE CONFIRMS: such a person may hold no
+  // password, so none is asked and none is sent; one holding no factor is
+  // told so and offered no Confirm. Mutation: draw the password field for a
+  // single sign-on session and the first case finds it.
+  test("a session single sign-on opened confirms with the code alone", async () => {
+    const sent = engine({
+      "/secrets/GITHUB_TOKEN": [refusedFor("step_up"), { status: 200, body: { stored: true } }],
+      "/auth/session": [
+        { status: 200, body: { person: "p-1", login: "jane.doe", kind: "person", issuer: true } },
+      ],
+      "/iam/credentials": [
+        { status: 200, body: { credentials: [{ method: "totp", revoked: false }] } },
+      ],
+      "/auth/step-up": [STEPPED_UP],
+    });
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("dialog", { name: "Confirm it’s you" });
+    await screen.findByText("Enter a code from your authenticator app to continue.");
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    fireEvent.change(screen.getByLabelText(/^Code/), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(outcome).toEqual({ stored: true }));
+    expect(sent.find((s) => s.path === "/auth/step-up")?.body).toEqual({ code: "123456" });
+  });
+
+  test("a single sign-on session with no factor is told how to get one", async () => {
+    engine({
+      "/secrets/GITHUB_TOKEN": [refusedFor("step_up")],
+      "/auth/session": [
+        { status: 200, body: { person: "p-1", login: "jane.doe", kind: "person", issuer: true } },
+      ],
+      "/iam/credentials": [{ status: 200, body: { credentials: [] } }],
+    });
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("dialog", { name: "Confirm it’s you" });
+    expect(await screen.findByText(/Ask an admin for a sign-in link/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Confirm" })).toHaveProperty("disabled", true);
+  });
+
   // ONE WINDOW, so the dialog names none: every sensitive gesture is held to
   // the same `step_up`, and a second sentence for a second window would be a
   // claim about a window the engine no longer has.
