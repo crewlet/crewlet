@@ -26,7 +26,7 @@ var ErrBoxTooHeavy = errors.New("sandbox: the run weighs more than the node keep
 // BoxMeter is told what the budget measures: each wait and how it ended, the
 // bytes held whenever they move, and each correction a recount made.
 type BoxMeter interface {
-	BoxWaited(admitted bool, waited time.Duration)
+	BoxWaited(granted bool, waited time.Duration)
 	BoxHeld(bytes int64)
 	BoxCorrected(bytes int64)
 	BoxReclaimed()
@@ -361,9 +361,9 @@ func (b *BoxBudget) heldChangedLocked() {
 	}
 }
 
-func (b *BoxBudget) waited(admitted bool, began time.Time) {
+func (b *BoxBudget) waited(granted bool, began time.Time) {
 	if b.meter != nil {
-		b.meter.BoxWaited(admitted, b.now().Sub(began))
+		b.meter.BoxWaited(granted, b.now().Sub(began))
 	}
 }
 

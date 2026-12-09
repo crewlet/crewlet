@@ -26,9 +26,9 @@ type boxBudgetMeter struct {
 	metrics *metrics.Recorder
 }
 
-func (m boxBudgetMeter) BoxWaited(admitted bool, waited time.Duration) {
+func (m boxBudgetMeter) BoxWaited(granted bool, waited time.Duration) {
 	outcome := "admitted"
-	if !admitted {
+	if !granted {
 		outcome = "ended"
 	}
 	m.metrics.Observe(metrics.ExecutorBoxMemoryWait, waited, metrics.Attrs{"outcome": outcome})
