@@ -49,7 +49,9 @@ for (const width of [1440, 390]) {
           if (cut.scrollWidth <= cut.clientWidth) continue;
           cuts += 1;
           fireEvent.mouseEnter(cut);
-          expect(cut.getAttribute("title"), `${scene.name}: ${cut.textContent}`).toBe(shownText(cut));
+          expect(cut.getAttribute("title"), `${scene.name}: ${cut.textContent}`).toBe(
+            shownText(cut),
+          );
         }
         cleanup();
       }
