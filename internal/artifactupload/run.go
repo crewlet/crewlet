@@ -284,8 +284,8 @@ func (r *run) stageFor(ctx context.Context, stage string, id artifacts.ID) (*rec
 		if rec.State == stateClosed && rec.Outcome != nil {
 			return nil
 		}
-		if err := r.takeOver(rec); err != nil {
-			return err
+		if terr := r.takeOver(rec); terr != nil {
+			return terr
 		}
 		rec.State = stateFinalizing
 		return nil
@@ -355,8 +355,8 @@ func (r *run) claimUpload(ctx context.Context, upload string, p purpose) (claime
 		case rec.State != stateOpen:
 			return fmt.Errorf("%w: upload %s is claimed by another publish", ErrUploadConsumed, upload)
 		}
-		if err := r.succeeds(rec); err != nil {
-			return err
+		if serr := r.succeeds(rec); serr != nil {
+			return serr
 		}
 		// THE WINDOW IS THE STORE'S to close, asked by every round that may
 		// move the upload from open to finalizing.

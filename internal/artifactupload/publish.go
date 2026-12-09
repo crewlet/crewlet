@@ -247,13 +247,11 @@ func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req Create
 //
 // # A refused publish leaves nothing behind
 //
-// Every object the run wrote (an edit's result, a linted page, a copied CDN
-// file, inline content) is deleted when the publish is refused, and its
-// reservation released. The caller's upload goes back to open, its files held
-// until its window closes, only where no attempt can land on it any more: the
-// run claimed it fresh, or the refusal binds every attempt (package doc, "Who
-// writes a claimed record"). An outcome nobody could establish (a store that
-// did not answer) leaves everything, so the retry continues where it stopped.
+// Every object the run wrote is deleted when the publish is refused, its
+// reservation released. The upload goes back to open only where no attempt
+// can land on it any more: the run claimed it fresh, or the refusal binds
+// every attempt (package doc, "Who writes a claimed record"). An outcome
+// nobody could establish leaves everything for the retry.
 func (s *Service) Publish(ctx context.Context, c artifactsdomain.Call, req PublishRequest) (artifactsdomain.Published, Report, error) {
 	start := s.now()
 	out, report, err := s.publish(ctx, c, req)
