@@ -167,7 +167,7 @@ func TestAPersonTakesASeatsBrowserFromItsAgentInAContainer(t *testing.T) {
 	released := janeSeat + " had control of your browser from " + clock(since1) + " to " + clock(holds[0].To) +
 		" UTC, and let it go."
 	lost := janeSeat + " had your browser from " + clock(since2) +
-		" UTC, and Crewlet lost touch with it before it was handed back."
+		" UTC, and Crewlet lost touch with it before telling you how their control ended."
 	if told := calls[1]; !told.Error || !strings.HasPrefix(told.Text, released) ||
 		!strings.Contains(told.Text, "\n\n"+lost) || !strings.HasSuffix(told.Text, seatbrowser.ClosingWords) {
 		t.Errorf("the continued job's first call was answered %+v, want refused with %q, then %q, then %q",

@@ -7,22 +7,25 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 )
 
-// A HAND-BACK'S RESULT IS ONE OF TWO WORDS: a person did what they took the
-// browser for, or could not, and a word off the wire that is neither, a later
-// build's or a near miss, is no result this build tells the model.
+// A HAND-BACK'S RESULT IS ONE OF TWO WORDS, EACH SAID ITS OWN WAY: a person
+// did what they took the browser for, or could not, each attributed to them
+// in words of its own; and a word off the wire that is neither, a later
+// build's or a near miss, is no result this build reads or says.
 //
-// Mutation: read every non-empty word as valid, and a later build's result
-// reaches the model in words this build never wrote.
-func TestAHandBacksResultIsOneOfTwoWords(t *testing.T) {
+// Mutations, each red: read every non-empty word as valid; say both results
+// alike; say a word this build does not know.
+func TestAHandBacksResultIsOneOfTwoWordsEachSaidItsOwnWay(t *testing.T) {
 	t.Parallel()
+	said := map[string]browser.HandBackResult{}
 	for _, r := range []browser.HandBackResult{browser.HandBackDone, browser.HandBackCouldnt} {
-		if !r.Valid() {
-			t.Errorf("result %q reads as unknown", r)
+		if other, twice := said[r.Said()]; !r.Valid() || r.Said() == "" || twice {
+			t.Errorf("result %q reads as valid %v and is said %q, as %q is", r, r.Valid(), r.Said(), other)
 		}
+		said[r.Said()] = r
 	}
 	for _, r := range []browser.HandBackResult{"", "Done", "could_not", "partly"} {
-		if r.Valid() {
-			t.Errorf("result %q reads as valid", r)
+		if r.Valid() || r.Said() != "" {
+			t.Errorf("result %q reads as valid %v and is said %q, want neither", r, r.Valid(), r.Said())
 		}
 	}
 }

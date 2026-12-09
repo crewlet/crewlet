@@ -145,5 +145,9 @@
 // store's instants, and how it ended: each end of coord's closed list in words
 // of its own, a hand-back as handed back and a lapse as Crewlet no longer
 // hearing from them, and an end a later build writes without them. A run's
-// end has no words, its job's model being gone.
+// end has no words, its job's model being gone. A hand-back the job's own
+// write ended says too what the person said they did, as their word, and
+// gives their note after it in one fence under the session's token, labelled
+// by the hosted rule: a person's words on a surface the engine hosts, read at
+// colleague trust and naming them.
 package control

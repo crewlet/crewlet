@@ -22,6 +22,20 @@ const (
 // Valid reports whether this build knows r.
 func (r HandBackResult) Valid() bool { return r == HandBackDone || r == HandBackCouldnt }
 
+// Said is what a person said they did, as the engine's words to the model and
+// to a run's reviewer attribute it to them after "saying they": their word,
+// never what happened. Empty for a result this build does not know, which
+// they are told as no more than a hand-back.
+func (r HandBackResult) Said() string {
+	switch r {
+	case HandBackDone:
+		return "did what they took it for"
+	case HandBackCouldnt:
+		return "could not do what they took it for"
+	}
+	return ""
+}
+
 // MaxNoteChars bounds the note a person hands a seat's browser back with, in
 // characters: a few sentences, what they did and what the agent should know
 // next. The words of the hold's end carry it to the box, whose bound is
