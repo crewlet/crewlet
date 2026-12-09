@@ -143,6 +143,24 @@ func (r *Recorder) Set(name string, v float64, attrs Attrs) {
 	r.record(name, KindGauge, v, attrs)
 }
 
+// Shift moves a gauge by by, for a count several writers each hold a share
+// of: their moves sum into one reading under the recorder's lock, where each
+// [Recorder.Set] of its own share would overwrite the others'.
+func (r *Recorder) Shift(name string, by float64, attrs Attrs) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	inst, known := r.byName[name]
+	if !known || inst.Kind != KindGauge {
+		return
+	}
+	s := r.seriesFor(inst, attrs)
+	s.value += by
+	r.window.Max(seriesKey(inst.Name, inst.Attributes, attrs), s.value)
+}
+
 // Unset withdraws a gauge's series from both readers, for a measurement that
 // became unknown, which is neither zero nor its last write. A gauge would
 // otherwise keep exporting its last value while every other surface shows it

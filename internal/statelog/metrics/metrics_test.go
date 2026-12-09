@@ -387,6 +387,45 @@ func TestAnUnsetGaugeIsAbsentFromBothReaders(t *testing.T) {
 	}
 }
 
+// A GAUGE SEVERAL WRITERS SHARE READS THEIR SUM ([Recorder.Shift]): each
+// writer moves it by its own change, so a writer that ends takes away only its
+// share, and the windowed reading keeps the peak the sum reached. A counter is
+// not moved, since it only ever rises.
+//
+// Mutation: Shift sets the gauge to by instead of adding it: 4, red.
+func TestAGaugeSeveralWritersShareReadsTheirSum(t *testing.T) {
+	t.Parallel()
+	rec, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := Attrs{"domain": "tracker"}
+	rec.Shift(StatelogLogBytesPerDay, 3, at)
+	rec.Shift(StatelogLogBytesPerDay, 4, at)
+	rec.Shift(StatelogLogBytesPerDay, -2, at)
+	rec.Shift(StatelogBarrierAppends, 5, Attrs{"domain": "tracker"})
+	for name, read := range map[string][]Snapshot{
+		"cumulative": rec.Read(), "windowed": rec.ReadWindow(),
+	} {
+		want := map[string]float64{"cumulative": 5, "windowed": 7}[name]
+		found := false
+		for _, s := range read {
+			switch s.Name {
+			case StatelogLogBytesPerDay:
+				found = true
+				if s.Value != want {
+					t.Errorf("the %s reading is %v, want %v", name, s.Value, want)
+				}
+			case StatelogBarrierAppends:
+				t.Errorf("the %s reader carries a counter that was shifted: %+v", name, s)
+			}
+		}
+		if !found {
+			t.Errorf("the %s reader carries no shifted gauge", name)
+		}
+	}
+}
+
 // A node run without metrics holds a nil Recorder, and every write to it is a
 // no-op rather than a panic at an unguarded write site.
 func TestANilRecorderRecordsNothing(t *testing.T) {
@@ -398,5 +437,6 @@ func TestANilRecorderRecordsNothing(t *testing.T) {
 	r.Observe(WorkPickups, time.Second, nil)
 	r.ObserveValue(WorkPickups, 1, nil)
 	r.Set(WorkPickups, 1, nil)
+	r.Shift(WorkPickups, 1, nil)
 	r.Unset(WorkPickups, nil)
 }
