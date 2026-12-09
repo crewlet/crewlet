@@ -88,7 +88,8 @@ function useSignedInSession(): { login: string; issuer: boolean } {
     const session = await auth.session(signal);
     return { login: session.login, issuer: session.issuer };
   });
-  return read.data ?? { login: "", issuer: false };
+  // EMPTY, NEVER ABSENT, until a login is known: the field stays controlled.
+  return { login: read.data?.login || "", issuer: read.data?.issuer === true };
 }
 
 export function StepUpHost() {
