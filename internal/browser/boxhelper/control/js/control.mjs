@@ -11,10 +11,11 @@
 // connect, and puts the hold and what pages ask in its state. helper.mjs
 // composes it; boxhelper/control's package doc carries the argument.
 
+import { describe } from "./common.mjs"
 import { Ends } from "./ends.mjs"
 import { Hold } from "./hold.mjs"
 import { Input } from "./input.mjs"
-import { describe, shows, tabsListed } from "./pages.mjs"
+import { shows, tabsListed } from "./pages.mjs"
 import { Prompts } from "./prompts.mjs"
 import { Report } from "./report.mjs"
 

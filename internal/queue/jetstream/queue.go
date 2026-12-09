@@ -254,6 +254,13 @@ type Config struct {
 	// flag or caller outside this package can reach it; set by this
 	// package's own tests and nothing else — see [lingerClock].
 	clock lingerClock
+
+	// readFault, when set, is asked before each read of what a mailbox holds
+	// now ([attachment.readNow]), and an error it returns is that read's. It
+	// fails a read as a broker stalled for a whole ack window would
+	// ([errUnanswered]), with no such stall. Set by this package's own tests
+	// and nothing else, as clock is.
+	readFault func(drainRead) error
 }
 
 // TLS is the transport material for an external NATS server.

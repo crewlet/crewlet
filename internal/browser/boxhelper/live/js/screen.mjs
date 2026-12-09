@@ -10,8 +10,9 @@
 // the argument.
 
 import { on, send } from "./cdp.mjs"
+import { describe } from "./common.mjs"
 import { jpegSize } from "./jpeg.mjs"
-import { describe, guarded } from "./pages.mjs"
+import { guarded } from "./pages.mjs"
 
 // Screen is one box's screen. frames is config.json's frames block; boot()
 // the boot frames are numbered in; emit hands a frame's header and its JPEG

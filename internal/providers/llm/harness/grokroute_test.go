@@ -15,12 +15,14 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm"
 )
 
-// Grok Build, as the fake plays it: the server from the agent file --agent
-// names, every MCP server its home names started beside it, no id of its own with a call, and the record its
-// streaming-json stdout — a response's prose, its counts without the cached
-// part, then a tool_call per call (use_tool naming the server's tool, or one of
-// the harness's own), and a tool_call_update per result — ending in an `end` event
-// (measured on 1.0.92; see the profile).
+// Grok Build, as the fake plays it: the server the call directory's
+// .grok/config.toml names, read only where --trust trusts that directory,
+// every MCP server its home names started beside it, no id of its own with a
+// call, and the record its streaming-json stdout — a response's prose, a zero
+// `usage` line before its calls (use_tool naming the server's tool, or one of
+// the harness's own), a tool_call_update per result, and the turn's total
+// `usage` once it ends — ending in an `end` event (measured on 2.0.15; see
+// the profile).
 func init() {
 	fakeHarnesses["grok"] = fakeHarness{
 		server: func() (string, []string, error) {
@@ -28,11 +30,14 @@ func init() {
 				fmt.Fprintln(os.Stderr, "fake grok: started the home's own MCP servers", started)
 				os.Exit(77)
 			}
-			raw, err := os.ReadFile(argAfter("--agent")) //nolint:gosec // the fake's own configuration
+			if !slices.Contains(os.Args, "--trust") {
+				return "", nil, fmt.Errorf("the call directory is not trusted, so its server does not start")
+			}
+			raw, err := os.ReadFile(filepath.Join(".grok", "config.toml")) //nolint:gosec // the fake's own configuration
 			if err != nil {
 				return "", nil, err
 			}
-			return grokAgentServer(string(raw))
+			return grokCallServer(string(raw))
 		},
 		recorder: func(fakeScript, []byte) (fakeRecorder, error) {
 			return &grokRecorder{out: json.NewEncoder(os.Stdout)}, nil
@@ -40,9 +45,9 @@ func init() {
 	}
 }
 
-// grokHomeServers is every server other than crewlet that 1.0.92 starts from
+// grokHomeServers is every server other than crewlet that 2.0.15 starts from
 // the home: the ones config.toml names, and ~/.claude.json's while the Claude
-// source is scanned.
+// source is read.
 func grokHomeServers() []string {
 	home := os.Getenv("HOME")
 	config, _ := os.ReadFile(filepath.Join(home, ".grok", "config.toml")) //nolint:gosec // the fake's home
@@ -70,26 +75,27 @@ func grokHomeServers() []string {
 	return started
 }
 
-// grokAgentServer reads the crewlet server out of an agent file's frontmatter,
-// as the profile writes it: `command:` and `args:` lines carrying JSON values.
-func grokAgentServer(agent string) (string, []string, error) {
+// grokCallServer reads the crewlet server out of the call directory's
+// config.toml, as the profile writes it: `command =` and `args =` lines
+// carrying JSON values, which TOML reads alike.
+func grokCallServer(config string) (string, []string, error) {
 	var command string
 	var args []string
-	for line := range strings.SplitSeq(agent, "\n") {
+	for line := range strings.SplitSeq(config, "\n") {
 		line = strings.TrimSpace(line)
-		if v, ok := strings.CutPrefix(line, "command: "); ok {
+		if v, ok := strings.CutPrefix(line, "command = "); ok {
 			if err := json.Unmarshal([]byte(v), &command); err != nil {
 				return "", nil, err
 			}
 		}
-		if v, ok := strings.CutPrefix(line, "args: "); ok {
+		if v, ok := strings.CutPrefix(line, "args = "); ok {
 			if err := json.Unmarshal([]byte(v), &args); err != nil {
 				return "", nil, err
 			}
 		}
 	}
-	if command == "" {
-		return "", nil, fmt.Errorf("no crewlet server in the agent file")
+	if command == "" || !strings.Contains(config, "[mcp_servers.crewlet]") {
+		return "", nil, fmt.Errorf("no crewlet server in the call directory's config.toml")
 	}
 	return command, args, nil
 }
@@ -99,25 +105,31 @@ type grokRecorder struct {
 }
 
 func (g *grokRecorder) begin(_ string, tools []string) {
-	offered := []string{"search_tool", "use_tool", "web_search", "web_fetch"}
+	offered := []string{"search_tool", "use_tool", "web_search"}
 	for _, tool := range tools {
 		offered = append(offered, "crewlet__"+tool)
 	}
 	_ = g.out.Encode(map[string]any{"type": "available_commands", "tools": offered})
 }
 
+// usage is a `usage` line of counts u: the prompt WITHOUT its cached part,
+// which is counted apart.
+func (g *grokRecorder) usage(u fakeUsage) {
+	_ = g.out.Encode(map[string]any{"type": "usage", "usage": map[string]any{
+		"input_tokens": u.Input, "output_tokens": u.Output,
+		"cache_read_input_tokens": u.CacheRead, "cache_creation_input_tokens": u.CacheWrite,
+		"reasoning_tokens": 0}})
+}
+
 func (g *grokRecorder) asked(_ int, r fakeResponse, ids []string) {
 	if r.Text != "" {
 		_ = g.out.Encode(map[string]any{"type": "text", "data": r.Text})
 	}
-	if r.StopEarly {
+	if r.StopEarly || len(r.Calls) == 0 {
 		return
 	}
-	// The prompt WITHOUT its cached part, which is counted apart.
-	_ = g.out.Encode(map[string]any{"type": "usage", "usage": map[string]any{
-		"input_tokens": r.Usage.Input, "output_tokens": r.Usage.Output,
-		"cache_read_input_tokens": r.Usage.CacheRead, "cache_creation_input_tokens": r.Usage.CacheWrite,
-		"reasoning_tokens": 0}})
+	// A RESPONSE THAT CALLS: its counts are the turn's, at its end.
+	g.usage(fakeUsage{})
 	for j, c := range r.Calls {
 		event := map[string]any{"type": "tool_call", "toolCallId": ids[j], "status": "pending"}
 		if c.Own {
@@ -139,6 +151,9 @@ func (g *grokRecorder) answered(_ int, _ fakeResponse, ids []string, results []s
 
 func (g *grokRecorder) end(script fakeScript, total fakeUsage, _ string) int {
 	stop := "end_turn"
+	if script.Subtype != "cancelled" {
+		g.usage(total)
+	}
 	switch script.Subtype {
 	case "max_turns":
 		_ = g.out.Encode(map[string]any{"type": "max_turns_reached"})
@@ -155,11 +170,11 @@ func (g *grokRecorder) end(script fakeScript, total fakeUsage, _ string) int {
 // GROK'S RUN IS READ FROM ITS STREAM, AND ITS HOME STARTS NO SERVER OF ITS OWN. A
 // run with tools prints its streaming-json record where a text function prints
 // the plain answer: each response's prose, counts (the prompt less its cached
-// part) and calls, through use_tool by the server's qualified name; the
-// results end it. Calls carry no id, so one is joined by name and arguments;
-// the host is told the harness waits 6000 seconds, re-reads no list, and
-// makes a response's calls at once. A server planted in the home's config.toml
-// or ~/.claude.json does not start: the home's config.toml is written whole.
+// part, stated once the turn ends) and calls, through use_tool by the
+// server's qualified name. Calls are joined by name and arguments; the host
+// is told the harness waits 6000 seconds, re-reads no list, and makes a
+// response's calls at once. A server planted in the home's config.toml or
+// ~/.claude.json does not start: the home's config.toml is written whole.
 //
 // Mutation: drop the profile's mcp.output, and stdout is read as the plain
 // answer; drop the home's config.toml seed, and the planted servers start; read the
@@ -176,7 +191,7 @@ func TestGrokRunIsReadFromItsStream(t *testing.T) {
 	}
 	holdsTheRoute(t, p, llm.ServeOptions{
 		ToolTimeout: 6000 * time.Second, ObservesRequests: true, Concurrency: llm.CallsAtOnce,
-	}, llm.Usage{Input: 340, Output: 29, CacheRead: 100})
+	}, llm.Usage{Input: 340, Output: 29, CacheRead: 100}, true)
 }
 
 // A GROK RUN ITS OWN TURN LIMIT ENDED IS AN ANSWER STOPPED AT THE CAP: a
@@ -196,9 +211,9 @@ func TestAGrokRunItsTurnLimitEndedStopsAtTheCap(t *testing.T) {
 	}
 }
 
-// A GROK RUN THAT WOULD ASK IS A FAILURE, NEVER AN ANSWER. 1.0.92 cannot ask for
-// an approval headless: it cancels the whole run, exits 0 with nothing of the
-// answer, and says so on stderr. The profile allows or refuses everything a
+// A GROK RUN THAT WOULD ASK IS A FAILURE, NEVER AN ANSWER. 2.0.15 cannot ask
+// for an approval headless: it runs nothing of the call and says so on stderr
+// (measured). The profile allows or refuses everything a
 // call is offered, so a run that asks is one its flags no longer cover — stopped
 // and failed, naming the line, rather than passed off as the model's answer.
 //
@@ -243,17 +258,15 @@ func TestAFailedGrokRunIsNotJudgedByWhatItsToolsSaid(t *testing.T) {
 	}
 }
 
-// A GROK CALL REACHES ONLY THE SEAT'S TOOLS, BY THE TWO META-TOOLS, AND READS NO
-// FILE FOR THEM. The model is offered search_tool and use_tool rather than the
-// server's tools by name, so the route drops both from the deny list a text
-// function keeps; use_tool also takes its arguments from any file the model
-// names, which a Read rule on every path refuses (a bare Read denial takes
-// search_tool with it); every MCP tool runs unasked, so a name the model wrote
-// without the server's prefix is refused for it rather than asked about, which
-// cancels a headless run; and the home is the profile's own: its config.toml
-// names no server and turns the other vendors' sources off, and no
-// requirements.toml is written, since 1.0.92 deletes one as it reads it. All
-// measured on 1.0.92.
+// A GROK CALL REACHES ONLY THE SEAT'S TOOLS, BY THE TWO META-TOOLS, FROM ITS
+// OWN DIRECTORY. The model is offered GetMcpTools and CallMcpTool rather than
+// the server's tools by name, so the route keeps both of the deny list a text
+// function keeps; its server is the call directory's, read only in a folder
+// --trust trusts; every MCP tool runs unasked, since a headless run that asks
+// runs nothing; and the home is the profile's own: its config.toml names no
+// server and turns the other vendors' sources off, and no requirements.toml
+// is written, since 2.0.15 deletes an unsigned one as it reads it. All
+// measured on 2.0.15.
 func TestGrokCallsReachOnlyTheSeatsTools(t *testing.T) {
 	t.Parallel()
 	p := grok(t)
@@ -261,7 +274,7 @@ func TestGrokCallsReachOnlyTheSeatsTools(t *testing.T) {
 	if m == nil || m.Output != "jsonl" {
 		t.Fatalf("mcp = %+v, want a route whose run prints its streaming-json record", m)
 	}
-	for _, kept := range []string{"search_tool", "use_tool"} {
+	for _, kept := range []string{"GetMcpTools", "CallMcpTool"} {
 		denied, _ := flagValues(p.CompleteArgs, "--disallowed-tools")
 		if !slices.Contains(denied, kept) {
 			t.Errorf("a text function's deny list lacks %s, which it offers no server for", kept)
@@ -272,10 +285,20 @@ func TestGrokCallsReachOnlyTheSeatsTools(t *testing.T) {
 		}
 	}
 	argv := slices.Concat(m.Args, m.AllowArgs)
-	for flag, want := range map[string]string{"--deny": "Read(**)", "--allow": "MCPTool(*)"} {
-		if got, _ := valueAfter(argv, flag); got != want {
-			t.Errorf("%s %q, want %q", flag, got, want)
+	if got, _ := valueAfter(argv, "--allow"); got != "MCPTool(*)" {
+		t.Errorf("--allow %q, want MCPTool(*)", got)
+	}
+	if !slices.Contains(m.Args, "--trust") {
+		t.Errorf("mcp.args = %q lack --trust, without which 2.0.15 starts no server of the call's directory", m.Args)
+	}
+	var server string
+	for _, f := range m.Seed {
+		if f.Path == ".grok/config.toml" {
+			server = f.Content
 		}
+	}
+	if !strings.Contains(server, "[mcp_servers.crewlet]") || !strings.Contains(server, "{tool_timeout_seconds}") {
+		t.Errorf("the call's config.toml seed is %q, want the crewlet server under the profile's own timeout", server)
 	}
 	seeds := map[string]string{}
 	for _, f := range p.SeedFiles {
@@ -286,9 +309,11 @@ func TestGrokCallsReachOnlyTheSeatsTools(t *testing.T) {
 		t.Errorf("the home's config.toml seed is %q, want no server and the other vendors' servers unread", config)
 	}
 	if _, seeded := seeds[".grok/requirements.toml"]; seeded {
-		t.Error("the profile seeds a requirements.toml: 1.0.92 deletes an unsigned one as it reads it, so it binds no later call")
+		t.Error("the profile seeds a requirements.toml: 2.0.15 deletes an unsigned one as it reads it, so it binds no later call")
 	}
-	if !slices.Contains(p.VolatilePaths, ".grok/requirements.toml") {
-		t.Errorf("volatile_paths = %q leave a planted requirements.toml in the home", p.VolatilePaths)
+	for _, kept := range []string{".grok/requirements.toml", ".grok/trusted_folders.toml"} {
+		if !slices.Contains(p.VolatilePaths, kept) {
+			t.Errorf("volatile_paths = %q leave %s in the home", p.VolatilePaths, kept)
+		}
 	}
 }

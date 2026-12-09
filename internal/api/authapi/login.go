@@ -149,7 +149,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	// internal/iam/credential owns the cost; this is the branch that spends
 	// it.
 	if held.ID == "" {
-		if s.decoy(w, r, adm, in.Password) {
+		if s.decoy(w, r, in.Password) {
 			s.refuseSignIn(w, r, adm, attempt, "no such "+method)
 		}
 		return
@@ -159,7 +159,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		// suspension measurable: an attacker with a known-good password
 		// would learn from the timing alone which accounts had been
 		// turned off, which is the roster again in a different shape.
-		if s.decoy(w, r, adm, in.Password) {
+		if s.decoy(w, r, in.Password) {
 			s.refuseSignIn(w, r, adm, attempt, "stage "+string(held.Stage))
 		}
 		return
@@ -170,7 +170,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		// A PERSON WITH NO PASSWORD — one who never set one, or whose
 		// password was revoked. The decoy again, for the same reason the
 		// stage arm pays it.
-		if s.decoy(w, r, adm, in.Password) {
+		if s.decoy(w, r, in.Password) {
 			s.refuseSignIn(w, r, adm, attempt, "no password credential")
 		}
 		return
@@ -178,7 +178,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	proved, stale, err := s.hasher.Verify(r.Context(), verifier.Verifier,
 		in.Password)
 	if err != nil {
-		abandoned(w, r, adm.source, err)
+		abandoned(w, r, err)
 		return
 	}
 	if !proved {
@@ -341,6 +341,9 @@ func (s *Service) rewriteVerifier(ctx context.Context, person string,
 // cancelled — because a goroutine nobody can stop would go on writing to a
 // broker the engine is tearing down.
 type rehashes struct {
+	// limit caps how many run at once, where it is set.
+	limit int
+
 	mu       sync.Mutex
 	stopped  bool
 	inFlight map[string]context.CancelFunc
@@ -356,6 +359,9 @@ func (h *rehashes) start(person string, cancel context.CancelFunc) bool {
 		return false
 	}
 	if _, running := h.inFlight[person]; running {
+		return false
+	}
+	if h.limit > 0 && len(h.inFlight) >= h.limit {
 		return false
 	}
 	if h.inFlight == nil {
@@ -688,7 +694,7 @@ func (s *Service) proveSecondFactor(w http.ResponseWriter, r *http.Request,
 		httpjson.Throttled(w, credential.RetryAfter(err))
 		return factorUse{}, false
 	case err != nil:
-		abandoned(w, r, adm.source, err)
+		abandoned(w, r, err)
 		return factorUse{}, false
 	}
 	defer curve.Release()
@@ -792,6 +798,11 @@ type signIn struct {
 	// issuer marks a session an issuer's sign-in proved, or the replacement
 	// of one, in its bearer ([session.Bearer.Issuer]).
 	issuer bool
+
+	// issuerSession is the blind of the issuer's session an issuer's sign-in
+	// opens this under, or the replaced session was opened under, which its
+	// back-channel logout ends it by ([iamdomain.Session.IssuerSession]).
+	issuerSession string
 
 	// enrol opens a session that may only enrol a second factor whatever the
 	// policy: an invitation redeemed through the issuer, whose person enrols
@@ -927,11 +938,20 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// such an id is one the ledger cannot vouch for, and its close was
 		// answered `unknown` without being published, so no step-up of a
 		// session older than an hour could land. Nothing needs the retry of
-		// a step-up to be the same close: closing a closed session changes
-		// nothing, and a step-up asked again is a new gesture.
+		// a step-up to be the same close: a step-up asked again is a new
+		// gesture.
 		closeOp := statelog.StepOpID(lineage.String(), "close-replaced")
 		closed, closeErr := s.behalf(madeBy(held, how.replaces)).CloseSession(
 			r.Context(), how.replaces, held.ID, because, closeOp)
+		if errors.Is(closeErr, iamdomain.ErrSessionEnded) {
+			// ENDED SINCE IT WAS PRESENTED (signed out, revoked): a
+			// replacement would outlive the ending, so it is answered as
+			// that session is from now on.
+			log.InfoContext(r.Context(), "api_step_up_session_ended", "replaces", how.replaces)
+			s.clearSession(w)
+			httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSessionRevoked)
+			return loginResponse{}, false
+		}
 		if closeErr != nil {
 			if removed(closeErr) {
 				s.personRemoved(w, r, how)
@@ -978,7 +998,8 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// THE BROWSER AND WHERE IT SIGNED IN FROM, so the person's list of
 		// sessions can tell this one from the rest ([iamdomain.Session.UserAgent]).
 		UserAgent: r.UserAgent(), Remote: s.sourceOf(r),
-		OpID: sessionOpID(lineage),
+		IssuerSession: how.issuerSession,
+		OpID:          sessionOpID(lineage),
 		// A SIGN-IN IS THE ONE WRITE IN THIS ESTATE THAT DOES NOT WAIT,
 		// because nothing in this answer reads the row: the bearer carries
 		// the position and every node validates against its own applier.

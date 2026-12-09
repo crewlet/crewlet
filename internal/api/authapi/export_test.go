@@ -4,3 +4,6 @@ package authapi
 // with, for the cases that hold a gesture to them and an edit to the state
 // log's.
 const GestureRaced = gestureRaced
+
+// MaxLogoutFollowUps is how many logouts a surface finishes at once.
+const MaxLogoutFollowUps = maxLogoutFollowUps

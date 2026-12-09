@@ -162,7 +162,8 @@ func newBoardRig(t *testing.T) *boardRig {
 	t.Helper()
 	estate := boardArtifacts{}
 	gate := artifactsapi.Gate{Heads: estate, Chart: authz.NoChart{}, Marks: estate, Roster: estate,
-		Limits: func() artifacts.Limits { return artifacts.Limits{CompanyBytes: 1, Artifacts: 1} }}
+		Limits:       func() artifacts.Limits { return artifacts.Limits{CompanyBytes: 1, Artifacts: 1} },
+		ExternalBase: "https://crewlet.example.com"}
 	ready, err := objectives.NewBeacon(objectives.NewMeter(nil, nil), nil)
 	if err != nil {
 		t.Fatal(err)

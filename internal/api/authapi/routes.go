@@ -63,6 +63,13 @@ func (s *Service) Routes(mux auth.Mux) {
 	// the ID token authenticate ([Service.IssuerCallback]).
 	mux.HandleFunc("POST "+auth.PathAuthOIDCStart, s.StartIssuer)
 	mux.HandleFunc("GET "+auth.PathAuthOIDCCallback, s.IssuerCallback)
+	// AND THE CODE a company's policy asks after the issuer's sign-in, whose
+	// sealed factor flight is its credential ([Service.IssuerFactor]).
+	mux.HandleFunc("POST "+auth.PathAuthOIDCFactor, s.IssuerFactor)
+	// AND WHAT THE ISSUER SENDS ITSELF, server to server: a public route
+	// whose signed token is its credential ([Service.IssuerEvent]).
+	mux.HandleFunc("POST "+auth.PathAuthOIDCEvents, s.IssuerEvent)
+	mux.HandleFunc("POST "+auth.PathAuthOIDCLogout, s.IssuerLogout)
 
 	// GUARDED: the shared middleware's resolution is read, never validated a
 	// second time, since two readings of one request eventually disagree.
@@ -298,7 +305,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	}
 	verifier, found := firstCredential(held.Credentials, iamdomain.MethodPassword)
 	if !found {
-		if s.decoy(w, r, adm, in.Password) {
+		if s.decoy(w, r, in.Password) {
 			s.refuseSignIn(w, r, adm, attempt, "step-up: no password credential")
 		}
 		return
@@ -306,7 +313,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	proved, stale, err := s.hasher.Verify(r.Context(), verifier.Verifier,
 		in.Password)
 	if err != nil {
-		abandoned(w, r, adm.source, err)
+		abandoned(w, r, err)
 		return
 	}
 	if !proved {
@@ -389,10 +396,11 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 	adm.ticket.Succeed()
 	s.completeSignIn(w, r, held, signIn{
 		method: types.SignInIssuer, factor: factor.factor, issuer: true,
-		stepUp:   true,
-		replaces: replaced.Bearer.Lineage.String(),
-		signedIn: replaced.Bearer.SignedInAt,
-		absolute: replaced.Bearer.AbsoluteExpiresAt,
+		issuerSession: replaced.Session.IssuerSession,
+		stepUp:        true,
+		replaces:      replaced.Bearer.Lineage.String(),
+		signedIn:      replaced.Bearer.SignedInAt,
+		absolute:      replaced.Bearer.AbsoluteExpiresAt,
 	})
 }
 

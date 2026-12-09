@@ -20,15 +20,15 @@ import (
 // messages the compaction replaced, its settled admissions' results slimmed,
 // OpenCode its `info` and kept turns, Pi its kept turns, settings and system
 // messages, re-linked), never past a run's start it records ([trimStartVar]);
-// or its files but those no resume reads (Grok Build, [grokTrimTar]). It cuts
+// or its store but the blobs no resume reads (Grok Build, [grokTrimmed]). It cuts
 // the pack's copy and costs no model call. Only a measured release is trimmed
 // ([trimmer]); a pack still past the bound once trimmed is refused.
 
 // NO TRIM, BY HARNESS: Claude Code's own trim rewrites its transcript, and its
 // subagent threads stay whole, since 2.1.310 continues one spawned before the
 // newest compaction after a resume (measured); Kimi Code's replay folds every
-// record before its compaction into the state it resumes; Cursor Agent carries
-// no chat a compaction summarized. None is a [trimmer], so each packs whole.
+// record before its compaction into the state it resumes. Neither is a
+// [trimmer], so each packs whole.
 
 // trimTarSlack is what the plaintext point leaves the tar's own bytes beside
 // its members': a 512-byte header and up to 511 of padding a member, its long

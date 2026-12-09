@@ -70,7 +70,7 @@
   - `internal/artifactupload.TestTheWidestOutcomeFitsWhatARecordKeepsForIt`
   - `internal/artifactupload.TestAStagedRecordAtItsBoundClosesWithItsOutcome`
   - `internal/artifactupload.TestASizeRefusalUndoesNoEarlierAttemptsObjects`
-  - `internal/artifactupload.TestARetryRefusedAsMovedLeavesWhatAnEarlierAttemptLanded`
+  - `internal/artifactupload.TestARetryAnsweredWithWhatItsFirstAttemptLandedLeavesItStored`
   - `internal/artifactupload.TestAnAbandonedUploadIsReleasedBehindHoldsThatCannotBe`
   - `internal/artifactupload.TestARefusedReservationKeepsTheReleaseItMade`
   - `internal/artifactupload.TestARefusedReservationIsAnsweredHoweverItsReleasesWriteEnds`

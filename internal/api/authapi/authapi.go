@@ -32,7 +32,16 @@
 // password's with NO DATABLE PROOF, since the issuer's word is no step-up, its
 // bearer marked ([session.Bearer.Issuer]): its step-up asks the engine's own
 // factor alone, and it never enrols or replaces one. A redemption through the
-// issuer, proved by the invitation, opens a session that may only enrol.
+// issuer, proved by the invitation, opens a session that may only enrol. Where
+// the company's `sign_in.issuer_second_factor` asks a person's own factor, the
+// return seals a factor flight instead of a session, and POST
+// /auth/oidc/factor opens it on the code ([Service.IssuerFactor]). The
+// issuer's own notices arrive on public routes whose token is the credential:
+// an account-disabled event moves the revocation epoch of the person holding
+// its subject ([Service.IssuerEvent]), and a back-channel logout closes the
+// sessions opened under the issuer's session it names, or every session of
+// its subject ([Service.IssuerLogout]), read at the identity log's end; each `jti` is claimed fleet-wide once,
+// failing closed, and a notice that fails to verify climbs its source's curve.
 //
 // # The rule that shapes every refusal on this surface
 //
@@ -315,6 +324,16 @@ type Directory interface {
 	// PersonByIssuer resolves an issuer link's blind, on the same three
 	// answers ([iamdomain.Reader.PersonByIssuer]).
 	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, error)
+
+	// SessionsToSignOut is the live sessions the issuer's back-channel
+	// logout ends, and whether this node vouches for the list at end, the
+	// identity log's end when it arrived ([iamdomain.Reader.SessionsToSignOut]).
+	SessionsToSignOut(ctx context.Context, person, under string, now time.Time,
+		end uint64) ([]iamdomain.SessionRecord, bool, error)
+
+	// IdentityLogEnd is the identity log's last sequence, as the broker holds
+	// it now.
+	IdentityLogEnd(ctx context.Context) (uint64, error)
 
 	// InvitationByID resolves one invitation, on the same three answers:
 	// the zero value for one nobody issued, and an error for a node that
@@ -718,6 +737,10 @@ type Options struct {
 	// route of the issuer's answering 404 and every other route as it was.
 	Issuer RelyingParty
 
+	// Claims is the fleet's memory a notice from the issuer is claimed in
+	// once ([NoticeClaims]). REQUIRED with an Issuer.
+	Claims NoticeClaims
+
 	// Now is the clock.
 	Now func() time.Time
 }
@@ -744,21 +767,29 @@ type Service struct {
 	// a sign-in through it rides in ([flight]).
 	issuer  RelyingParty
 	flights *flights
+	claims  NoticeClaims
 
 	// rehashes are the password rewrites this surface runs after a
 	// sign-in has answered — see [Service.rehashPassword] — and what
 	// [Service.Stop] ends.
 	rehashes rehashes
+
+	// logouts are the issuer's logouts this surface finishes once its rows
+	// catch up ([Service.followLogout]), by claim key: owned as rehashes are.
+	logouts rehashes
 }
 
 // Stop ends the work this surface runs after its answers: no password rewrite
-// starts from now on, and those in flight are waited for until ctx ends and
+// or logout follow-up starts from now on, and those in flight are waited for until ctx ends and
 // then cancelled — returning only once every one has.
 //
 // CALLED ONCE THE LISTENER HAS STOPPED, so no request can start another, and
 // before the engine the writes go to is torn down. Safe to call more than
 // once.
-func (s *Service) Stop(ctx context.Context) { s.rehashes.stop(ctx) }
+func (s *Service) Stop(ctx context.Context) {
+	s.rehashes.stop(ctx)
+	s.logouts.stop(ctx)
+}
 
 // New builds the surface, or refuses a missing dependency by name.
 //
@@ -786,6 +817,7 @@ func New(opts Options) (*Service, error) {
 		{"Sealer", opts.Sealer == nil},
 		{"Clients", opts.Clients == nil},
 		{"Audit", opts.Audit == nil},
+		{"Claims", opts.Issuer != nil && opts.Claims == nil},
 	} {
 		if field.absent {
 			missing = append(missing, "Options."+field.name)
@@ -807,13 +839,18 @@ func New(opts Options) (*Service, error) {
 		sessions: auth.SessionSubjects(opts.Bootstrap, opts.Sessions),
 		sealer:   opts.Sealer,
 		clients:  opts.Clients, audit: opts.Audit, now: opts.Now,
-		seats: opts.Seats, issuer: opts.Issuer,
+		seats: opts.Seats, issuer: opts.Issuer, claims: opts.Claims,
 	}
+	s.logouts.limit = maxLogoutFollowUps
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }
 	}
 	if s.issuer != nil {
-		sealer, err := newFlights(opts.Bootstrap.Secrets.TokenMaterial())
+		material, err := opts.Bootstrap.Secrets.TokenMaterial()
+		if err != nil {
+			return nil, err
+		}
+		sealer, err := newFlights(material)
 		if err != nil {
 			return nil, err
 		}
@@ -864,7 +901,7 @@ func (s *Service) refuseSignInWith(w http.ResponseWriter, r *http.Request,
 		// reader reconstruct who was being guessed at from a feed an
 		// operator's screen renders.
 		"reason", why, "method", string(attempt.Method), "route", r.URL.Path,
-		"source", attempt.Source)
+		logging.Remote(auth.ClientOf(r)))
 	httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused, detail)
 }
 
@@ -902,7 +939,7 @@ func (s *Service) admit(w http.ResponseWriter, r *http.Request,
 		httpjson.Throttled(w, credential.RetryAfter(err))
 		return admission{}, false
 	}
-	abandoned(w, r, attempt.Source, err)
+	abandoned(w, r, err)
 	return admission{}, false
 }
 
@@ -911,20 +948,19 @@ func (s *Service) admit(w http.ResponseWriter, r *http.Request,
 // or this node is stopping. Nothing was attempted and nothing was
 // decided, so the answer is for a node that will take the attempt later, and a
 // caller that defers [credential.Ticket.Release] counts it as nothing.
-func abandoned(w http.ResponseWriter, r *http.Request, source string, err error) {
+func abandoned(w http.ResponseWriter, r *http.Request, err error) {
 	log.DebugContext(r.Context(), "api_sign_in_wait_abandoned",
-		"error", err, "source", source)
+		"error", err, logging.Remote(auth.ClientOf(r)))
 	httpjson.Unavailable(w, httpjson.CodeUnavailable, auth.RetryIdentity(err))
 }
 
 // decoy spends the derivation a verification would have, for a subject with no
 // verifier to check, answering false once it has answered a request that went
 // away before a slot of the cap freed — see [credential.Hasher.Decoy].
-func (s *Service) decoy(w http.ResponseWriter, r *http.Request, in admission,
-	presented string) bool {
+func (s *Service) decoy(w http.ResponseWriter, r *http.Request, presented string) bool {
 
 	if err := s.hasher.Decoy(r.Context(), presented); err != nil {
-		abandoned(w, r, in.source, err)
+		abandoned(w, r, err)
 		return false
 	}
 	return true
@@ -932,15 +968,15 @@ func (s *Service) decoy(w http.ResponseWriter, r *http.Request, in admission,
 
 // hash is a new password's verifier, derived under the verify cap, or false
 // once it has answered.
-func (s *Service) hash(w http.ResponseWriter, r *http.Request, in admission,
-	password, route string) (string, bool) {
+func (s *Service) hash(w http.ResponseWriter, r *http.Request, password, route string) (string,
+	bool) {
 
 	verifier, err := s.hasher.Hash(r.Context(), password)
 	switch {
 	case err == nil:
 		return verifier, true
 	case r.Context().Err() != nil:
-		abandoned(w, r, in.source, err)
+		abandoned(w, r, err)
 	default:
 		log.ErrorContext(r.Context(), "api_"+route+"_hash_failed", "error", err)
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)

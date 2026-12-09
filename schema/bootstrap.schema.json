@@ -1106,6 +1106,22 @@
             "null"
           ]
         },
+        "max_box_runs": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "description": "Harness runs in this node's direct (or unbounded container) boxes its memory is kept for, each at the largest one-turn peak among its company's harnesses; 0 keeps what its memory leaves past its other lines."
+        },
         "max_concurrent": {
           "anyOf": [
             {
@@ -1120,7 +1136,7 @@
               "type": "string"
             }
           ],
-          "description": "Turn segments this process runs at once (a seat's executor run is not one of them: each seat runs at most one); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."
+          "description": "Turn segments this process runs at once (a seat's executor run is not one of them: node.max_box_runs sizes the memory those take); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."
         },
         "roles": {
           "description": "What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress.",
@@ -1456,7 +1472,7 @@
           ]
         },
         "keys": {
-          "description": "The keyring; several entries support online rotation. Required on every node; an embedded fleet's broker credentials are derived from it beside everything else it signs.",
+          "description": "The keyring; several entries support online rotation. Required on every node, here or wrapped in Vault (vault); an embedded fleet's broker credentials are derived from it beside everything else it signs.",
           "items": {
             "$ref": "#/$defs/SecretKey"
           },
@@ -1464,8 +1480,153 @@
             "array",
             "null"
           ]
+        },
+        "vault": {
+          "$ref": "#/$defs/SecretsVault",
+          "description": "Keeps the keyring as Vault transit ciphertext instead of keys: unwrapped into memory at start, so no file on the host holds key material. Set this or keys, not both."
         }
       },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "SecretsVault": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "anyOf": [
+            {
+              "maxLength": 2048
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Vault's address, such as https://vault.example.com:8200. https, or plain http only to a loopback address or localhost: the answers carry the keys.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "auth_mount": {
+          "anyOf": [
+            {
+              "maxLength": 255,
+              "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The JWT or Kubernetes auth mount the engine logs in at, without auth/ (kubernetes logs in at auth/kubernetes/login).",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "ca_file": {
+          "description": "A PEM bundle Vault's certificate is verified against. Empty trusts the system's roots.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "role": {
+          "anyOf": [
+            {
+              "maxLength": 255
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The auth role the engine logs in as. Its policy needs update on <transit_mount>/decrypt/<transit_key> and nothing else.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "token_file": {
+          "description": "A file holding the service account token the engine logs in with, such as a projected token with audience vault. Read once, at start.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "transit_key": {
+          "anyOf": [
+            {
+              "maxLength": 255,
+              "pattern": "^[A-Za-z0-9._-]+$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The transit key every keyring entry is wrapped under.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "transit_mount": {
+          "anyOf": [
+            {
+              "maxLength": 255,
+              "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
+            },
+            {
+              "const": ""
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The transit secrets engine's mount path. Empty is transit.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "wrapped_dir": {
+          "description": "A directory holding one file per keyring entry, named by its key id and holding its transit ciphertext (vault:v1:...), as a mounted Kubernetes Secret lays it out.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "address",
+        "auth_mount",
+        "role",
+        "token_file",
+        "transit_key",
+        "wrapped_dir"
+      ],
       "type": [
         "object",
         "null"
@@ -1474,6 +1635,24 @@
     "SignInLimits": {
       "additionalProperties": false,
       "properties": {
+        "issuer_second_factor": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "admins",
+                "everyone",
+                "",
+                null
+              ]
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}",
+              "type": "string"
+            }
+          ],
+          "description": "The least the company's sign_in.issuer_second_factor may ask: none (the default), admins or everyone."
+        },
         "max_idle_timeout": {
           "description": "Longest idle limit the company may set (default 720h, 15m..720h).",
           "type": [
@@ -2481,8 +2660,8 @@
       }
     },
     {
-      "$comment": "every node needs secrets.keys: every state-log record is signed under it.",
-      "allOf": [
+      "$comment": "every node needs secrets.keys, or secrets.vault holding them wrapped: every state-log record is signed under it.",
+      "anyOf": [
         {
           "properties": {
             "secrets": {
@@ -2493,6 +2672,25 @@
               },
               "required": [
                 "keys"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "secrets"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "secrets": {
+              "properties": {
+                "vault": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "vault"
               ],
               "type": "object"
             }

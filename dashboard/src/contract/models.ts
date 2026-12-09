@@ -41,7 +41,6 @@ export const HARNESS_PRODUCTS: Readonly<Record<string, string>> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   copilot: "GitHub Copilot",
-  "cursor-agent": "Cursor",
   "gemini-cli": "Gemini CLI",
   grok: "Grok",
   hermes: "Hermes",
@@ -179,7 +178,7 @@ export type ModelCheckState = "running" | "ended" | "lost";
  * Where a model's executors run (`config.Placement`). Held against
  * `config.Placements` by the entry gate.
  */
-export type RunnerCellName = "direct" | "container" | "remote" | "kubernetes";
+export type RunnerCellName = "direct" | "container" | "kubernetes";
 
 /**
  * The longest the engine lets each model route work before it answers, in

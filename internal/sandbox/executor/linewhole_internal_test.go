@@ -17,7 +17,7 @@ import (
 )
 
 // THE WHOLE-LINE READS OF A BOUNDED WALK'S RECORDS (Kimi Code's, Copilot's,
-// Pi's, Grok Build's, Muse Code's and Cursor Agent's) are the oracles a
+// Pi's, Grok Build's and Muse Code's) are the oracles a
 // person's read and a collection's read on the walk are held to: each line
 // held and decoded whole, as the reads were before they moved onto the walk,
 // with what the walk decides applied where it decides it, past the value
@@ -193,7 +193,7 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 		note, receipt string
 		head          string
 		// held and oracle are a collection's read and its oracle, nil where
-		// the harness's record confirms no note (Cursor Agent's).
+		// this table holds no whole-line oracle of it (Grok Build's).
 		held, oracle func(context.Context, io.Reader, []ServedTake) ([]string, error)
 		// bound is the harness's line bound, its break among it, 0 for
 		// [maxLineBytes].
@@ -231,17 +231,6 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 			note:    `{"type":"user","id":"u1","content":[{"text":"one"}]}`,
 			receipt: `{"type":"gemini","id":"m1","content":"ok"}`,
 			head:    `{"type":"gemini","id":"m2","content":"at the bound","pad":"`},
-		{name: GrokName, walk: Grok{}, whole: wholeGrok{}, members: grokMembers,
-			held: func(ctx context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
-				return notesBenchTokens(grokHeld(ctx, r, nil))
-			},
-			oracle: func(_ context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
-				return notesBenchTokens(grokHeldWhole(r))
-			},
-			note: grokHookLine(grokHookHeads[0], "## A note from ada\n\nUse main.\n\n", claudeTakeToken(notesBenchTake),
-				grokReminderTail, "system_reminder"),
-			receipt: `{"type":"assistant","content":"ok"}`,
-			head:    `{"type":"tool_result","tool_call_id":"c1","content":"at the bound","pad":"`},
 		{name: MuseName, walk: Muse{}, whole: wholeMuse{}, members: museMembers,
 			held: func(ctx context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
 				return notesBenchTokens(museHeld(ctx, r, museHooksDigest, map[string]bool{
@@ -277,7 +266,7 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 				`"input_text","text":"one"}]}}`,
 			receipt: `{"type":"response_item","payload":{"type":"function_call","name":"x","arguments":"{}"}}`,
 			head:    `{"type":"compacted","payload":{"message":"at the bound"},"pad":"`},
-		{name: CursorAgentName, walk: CursorAgent{}, whole: wholeCursor{}, members: cursorMembers,
+		{name: GrokName, walk: Grok{}, whole: wholeGrok{}, members: grokMembers,
 			note:    `{"user":{"content":[{"text":{"text":"one"}}]}}`,
 			receipt: `{"assistant":{"content":[{"text":{"text":"ok"}}]}}`,
 			head:    `{"tool":{"toolCallId":"c1","content":[{"text":{"text":"at the bound"}}]},"pad":"`},

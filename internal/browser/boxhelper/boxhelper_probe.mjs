@@ -9,18 +9,20 @@
 //   {"op":"install","folder":F,"fail":X,"abort":A}
 //                                          install config.json's tree in F,
 //                                          with the probe's whole environment:
-//                                          where and whether installed, or the
-//                                          reason and cause it is withheld,
-//                                          and either way the pid of each npm
-//                                          it started; A true aborts its
-//                                          signal as npm starts, as a
-//                                          caller's deadline would
+//                                          the tree's name and directory and
+//                                          whether that call installed it, or
+//                                          the reason, cause and detail it is
+//                                          withheld with, and either way the
+//                                          pid of each npm it started; A true
+//                                          aborts its signal as npm starts, as
+//                                          a caller's deadline would
 //   {"op":"npm_cause","stdout":S}          the code and cause npm's --json
 //                                          answer S stands for
 //   {"op":"load","dir":T}                  require an installed tree's
-//                                          packages: what the server is
-//                                          handed, and every coreBundle.js
-//                                          loaded
+//                                          packages: the type of mcp's
+//                                          createConnection and of the core's
+//                                          chromium.launchPersistentContext,
+//                                          and every coreBundle.js loaded
 //   {"op":"identify","pid":P}              what the kernel says of P as the
 //                                          reap reads it: alive, and its start
 //   {"op":"proc","pid":P,"stat":S,"cmdline":C}
@@ -37,14 +39,25 @@
 //                                          nothing
 //   {"op":"prints"}                        every reason the modules print,
 //                                          with its causes
+//   {"op":"word_max"}                      the most of a peer's word the
+//                                          modules log or compare
+//                                          (common.mjs's WORD_MAX)
+//   {"op":"entry_max"}                     the most of one entry supervisor.log
+//                                          keeps, its fields as JSON
+//                                          (common.mjs's ENTRY_MAX)
+//   {"op":"describe","message":M,"bare":B} what the modules log of an error of
+//                                          message M, or with B of a
+//                                          rejection's reason M that is no
+//                                          error (common.mjs's describe)
 //   {"op":"folder","folder":F,"fail":X}    ensure's hold of its folder F: ok,
-//                                          or the reason and cause it gives
+//                                          or the reason, cause and detail it
+//                                          gives
 //   {"op":"lock","folder":F,"fail":X,"watch":E}
 //                                          ensure's lock step in F, on the
 //                                          probe's clock, the folder's watch
 //                                          refused with errno E if set: ok and
-//                                          what the lock holds, or the reason
-//                                          and cause it gives
+//                                          what the lock holds, or the reason,
+//                                          cause and detail it gives
 //   {"op":"takeover","folder":F}           two lock steps, B and C, in F at
 //                                          once, on the probe's clock, a
 //                                          holder live where it is the probe,
@@ -68,7 +81,9 @@
 //                                          this process, on the probe's own
 //                                          clock, its profile's lock read
 //                                          through X's file system, once it is
-//                                          ready or failed, or with O at once;
+//                                          ready or failed, or with O at once,
+//                                          a start that throws logged as its
+//                                          supervise_failed {error};
 //                                          with R an unhandled rejection is
 //                                          raised just before it starts, with
 //                                          U the probe's umask is U as it
@@ -89,20 +104,23 @@
 //   {"op":"attached","until":U}            answer once "record" has recorded
 //                                          a call whose fields hold U's values
 //   {"op":"advance","ms":N}                move the clock N ms, every timer due
-//                                          run
+//                                          run: the clock's reading then
 //   {"op":"kill_chromium","until":S}       kill the supervised Chromium's group,
 //                                          and answer once the supervisor has
 //                                          it again or has crashed out, or
-//                                          with S once its state is S
+//                                          with S once its state is S: the
+//                                          pid it killed, and the browser's
+//                                          pid then, where it has one
 //   {"op":"release"}                       let every call a hold fault holds
 //                                          run, and every later one at once
-//   {"op":"freeze_chromium"}               stop the supervised Chromium's group
-//   {"op":"context"}                       the supervisor's context, or its
-//                                          refusal
+//   {"op":"freeze_chromium"}               stop the supervised Chromium's
+//                                          group: the pid it stopped
+//   {"op":"context"}                       how many pages the supervisor's
+//                                          context holds, or its refusal
 //   {"op":"stop"}                          ask the supervisor to stop, and
 //                                          answer once it is closing its
 //                                          browser, the grace on the clock
-//   {"op":"stopped"}                       answer once it has
+//   {"op":"stopped"}                       answer once it has stopped
 //   {"op":"cut","job":J,"text":T}          the supervisor cuts off the calls
 //                                          in flight on J's model connection
 //                                          with T
@@ -133,7 +151,9 @@
 //                                          what attaches answering a call G,
 //                                          or nothing with G unset; and each
 //                                          count of the calls in flight it
-//                                          told what attaches, in order
+//                                          told what attaches, and every
+//                                          entry it and any supervisor
+//                                          logged, in order
 //   {"op":"edit_cut","text":T}             that connection's calls in flight
 //                                          cut off with T, answered as edit
 //   {"op":"edit_own","tool":N,"args":A}    a call of what attaches on that
@@ -143,6 +163,8 @@
 //                                          told onTabs and each own call's
 //                                          answer, in order
 //   {"op":"edit_closed"}                   that connection closed: its table
+//                                          and each count it told, as edit
+//                                          answers them
 //   {"op":"sdk_cut","tree":T,"text":W}     a model connection's edits before
 //                                          a server of the MCP SDK installed
 //                                          tree T's server is built on, each
@@ -161,8 +183,10 @@
 //                                          parameters, and every event
 //   {"op":"cdp_send","method":M,"params":P}
 //                                          what send does with M and P on a
-//                                          session the probe plays: sent, or
-//                                          its refusal
+//                                          session the probe plays: what the
+//                                          session was sent, and any refusal,
+//                                          with whether the call was off the
+//                                          table
 //   {"op":"jpeg_size","jpeg_b64":J}        the width and height jpeg.mjs reads
 //                                          of J, or none
 //   {"op":"tabs_listed","answer":A}        what a browser_tabs answer A lists
@@ -185,7 +209,8 @@
 //   {"op":"tabs_overflow","next":N,"live":L}
 //                                          a registry whose next number is N
 //                                          numbers L pages, then one more: each
-//                                          id, and the boot before and after
+//                                          id, the boot before and after, and
+//                                          what it logged
 //   {"op":"screen","fps":F,"shot_b64":S,"viewport":V}
 //                                          a screen on the probe's clock over
 //                                          page t1, on a session the probe
@@ -254,17 +279,27 @@
 //                                          it accepted
 //   {"op":"relay_retry","verb":V,"answers":A}
 //                                          a relay on the probe's clock whose
-//                                          requests of V (state, poll, or
-//                                          frame, one the supervisor sends)
-//                                          are answered A in turn, each
-//                                          {status, retry_after}, and the
-//                                          rest never: each request's clock
-//                                          reading and status, and what the
-//                                          relay told its supervisor when
+//                                          requests of V (state by default,
+//                                          poll, or frame, one the supervisor
+//                                          sends) are answered A in turn, each
+//                                          {status, retry_after, code}, the
+//                                          last answering every later one, and
+//                                          its other requests never: the
+//                                          clock's reading as the relay
+//                                          started, the reading and status of
+//                                          each request of V, and the type of
+//                                          each record the relay told its
+//                                          supervisor, and when
 //   {"op":"dial","url":U}                  one POST of the relay's dialer to
 //                                          U, in the probe's environment: its
-//                                          status and the hub it names, or
-//                                          the code it failed with
+//                                          status, the hub it names, and the
+//                                          wait its Retry-After asks in ms,
+//                                          null with none; or the code it
+//                                          failed with
+//   {"op":"error_code","message":M,"code":C,"name":N}
+//                                          what the relay's log carries of an
+//                                          error of message M, with code C and
+//                                          name N where set
 //   {"op":"relay_slot","verb":V,"answers":A,"puts":P,"until":U,"hubs":H,"named":N}
 //                                          a relay on the probe's clock told
 //                                          a document of V, state (the
@@ -293,14 +328,21 @@
 //   {"op":"relay_term","settle":E}         a relay on the probe's clock whose
 //                                          poll and state post never answer,
 //                                          or with E end as they are
-//                                          abandoned, TERMed: what it told a
-//                                          stand-in supervisor, and when it
-//                                          exited, if it had one ms before
-//                                          term_ms
+//                                          abandoned, TERMed: the clock's
+//                                          reading at the TERM, the type of
+//                                          each record it told a stand-in
+//                                          supervisor and when, and its exit,
+//                                          its code and when, one ms short of
+//                                          term_ms after the TERM and at
+//                                          term_ms, each null where it had not
+//                                          exited
 //   {"op":"relay_parent"}                  a relay on the probe's clock whose
-//                                          parent's pid changes on a read of
-//                                          it: when it changed, and when the
-//                                          relay said bye
+//                                          parent's pid reads the same for
+//                                          three relay.parent_ms, then 1:
+//                                          whether it said bye before the
+//                                          change, when the pid changed, and
+//                                          when it said bye, null where it
+//                                          said none
 //   {"op":"relay_polls","answers":N}       a relay on the probe's clock whose
 //                                          polls are answered in turn, N of
 //                                          them: how many it asked, and the
@@ -364,18 +406,20 @@
 //                                          reload held with the text T,
 //                                          nothing for null; any other
 //                                          C is that method of it, called with
-//                                          A: answered as the hold op is, once
-//                                          its promises ran, with what it
-//                                          sent, its tab calls and the tabs
-//                                          the live hold's report keeps each
-//                                          way, null with none
+//                                          A: answered as the hold op is, but
+//                                          for its ends, once its promises
+//                                          ran, with what it sent, its tab
+//                                          calls and how many tabs the live
+//                                          hold's report keeps each way, null
+//                                          with none
 //   {"op":"dialog_ids","next":N,"open":O,"tabs":T,"tabs_from":F}
 //                                          what pages ask (prompts.mjs), beside
 //                                          a registry numbering T pages from F
 //                                          (default 1), its next dialog number
 //                                          N, numbers O dialogs, then one more:
-//                                          each id, the tabs' ids, and the boot
-//                                          before and after
+//                                          each id, the tabs' ids, the boot
+//                                          before and after, and what was
+//                                          logged
 //   {"op":"select_ids","next":N}          the ids of two selects offered in
 //                                          turn (prompts.mjs) from select id
 //                                          N, beside a registry of boot
@@ -459,8 +503,9 @@
 // that dies as its command line is read; with blank_reading such a read
 // answers nothing, as the kernel does once a browser's main thread exits;
 // with hold it waits for the release op, then runs as itself.
-// A supervisor's answers carry its state, every event it logged, and every
-// call "record" recorded.
+// A supervisor's answers carry its state, every event it and the edit op's
+// connection logged, in order, the line it reported to ensure, if any, and
+// every call "record" recorded.
 // A command that throws anything else answers {"op":"error","message":M}.
 
 import { createHash } from "node:crypto"
@@ -476,7 +521,8 @@ import { getSystemErrorName } from "node:util"
 
 const folder = process.argv[2]
 const module = (name) => import(pathToFileURL(path.join(folder, name)).href)
-const { PRINTS, carries, gone, readConfig, realClock, running, signal, Withheld } = await module("common.mjs")
+const { ENTRY_MAX, PRINTS, WORD_MAX, carries, describe, gone, readConfig, realClock, running, signal, Withheld } =
+  await module("common.mjs")
 const tree = await module("tree.mjs")
 const chromium = await module("chromium.mjs")
 const { holdFolder, takeLock } = await module("ensure.mjs")
@@ -489,7 +535,7 @@ const { States } = await module("state.mjs")
 const { Pages, tabsListed } = await module("pages.mjs")
 const { Screen } = await module("screen.mjs")
 const { attachment: liveView } = await module("live.mjs")
-const { Relay } = await module("relay.mjs")
+const { Relay, errorCode } = await module("relay.mjs")
 const { dialer } = await module("dial.mjs")
 const { record: recordOf } = await module("frames.mjs")
 const { Hold } = await module("hold.mjs")
@@ -824,8 +870,8 @@ function settled(states) {
   })
 }
 
-// supervised is a supervisor's state, every event it logged and every call
-// "record" recorded.
+// supervised is a supervisor's answer, whose parts the op table's paragraph
+// on a supervisor's answers names.
 const supervised = () => ({ state: supervisor?.state ?? "starting", events, reports, attached })
 
 // gate is a promise and the function that settles it.
@@ -1381,13 +1427,19 @@ const commands = {
     const config = await readConfig(folder)
     const d = dialer({ clock: realClock, bodyBytes: config.relay.body_bytes })
     try {
-      const { status, hub } = await d.request(url, { method: "POST", bound: 10_000 })
-      return { status, hub }
+      const { status, hub, retryAfter } = await d.request(url, { method: "POST", bound: 10_000 })
+      return { status, hub, retry_after_ms: retryAfter ?? null }
     } catch (err) {
       return { failed: String(err?.code ?? err) }
     } finally {
       d.close()
     }
+  },
+  error_code({ message, code, name }) {
+    const err = new Error(message)
+    if (code !== undefined) err.code = code
+    if (name !== undefined) err.name = name
+    return { error: errorCode(err) }
   },
   async relay_slot({ verb: asked = "state", answers, puts, until, hubs = [], named = true }) {
     const posts = []
@@ -1631,6 +1683,15 @@ const commands = {
   },
   prints() {
     return { prints: PRINTS }
+  },
+  word_max() {
+    return { word_max: WORD_MAX }
+  },
+  entry_max() {
+    return { entry_max: ENTRY_MAX }
+  },
+  describe({ message, bare }) {
+    return { described: describe(bare ? message : new Error(message)) }
   },
   async folder({ folder, fail }) {
     try {

@@ -63,10 +63,6 @@ var browserReads = map[string]browserRead{
 		_, env := entry["environment"]
 		return handedServer{command: command[0], args: command[1:], env: env}
 	},
-	executor.CursorAgentName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest, box *sandbox.FakeSandbox,
-		_ executor.Paths, config string) handedServer {
-		return cursorServer(t, box, config)
-	},
 	executor.CopilotName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest, box *sandbox.FakeSandbox,
 		_ executor.Paths, config string) handedServer {
 		entry := jsonAt(t, box, config, "mcpServers", browser.ServerName)
@@ -139,7 +135,7 @@ var browserReads = map[string]browserRead{
 // its arguments (the helper and the workspace absolute), and no environment,
 // in its own vocabulary: Claude Code's --mcp-config file, Codex's
 // configuration, Gemini CLI's and Qwen Code's settings, OpenCode's as a local
-// command, Cursor Agent's servers under the run's suffix, Copilot's
+// command, Copilot's
 // --additional-mcp-config file as a local command offering every tool, Muse
 // Code's server file as stdio, Kimi's mcp.json beside its profile admitting
 // every server's tools, Grok Build's settings under the run's nonce, Hermes's
@@ -298,24 +294,6 @@ func grokServer(t *testing.T, box *sandbox.FakeSandbox, file string) handedServe
 	if len(found) != 1 {
 		t.Fatalf("Grok Build's settings name %d browser servers among %v, want one", len(found),
 			slices.Sorted(maps.Keys(settings.Servers)))
-	}
-	return found[0]
-}
-
-// cursorServer is the browser's entry in a Cursor Agent run's servers, which
-// names each server with the run's suffix after it: the one entry under the
-// browser's name.
-func cursorServer(t *testing.T, box *sandbox.FakeSandbox, file string) handedServer {
-	t.Helper()
-	var found []handedServer
-	for name, entry := range jsonAt(t, box, file, "mcpServers") {
-		server, ok := entry.(map[string]any)
-		if ok && strings.HasPrefix(name, browser.ServerName+"-") {
-			found = append(found, stdioServer(t, server))
-		}
-	}
-	if len(found) != 1 {
-		t.Fatalf("Cursor Agent's servers name %d browser servers, want one", len(found))
 	}
 	return found[0]
 }

@@ -25,10 +25,10 @@
 // # A run's output is read as a stream
 //
 // A run's event stream and its error stream grow with the run, so neither is
-// ever read whole: the stream is decoded a line at a time in bounded memory
-// and the error stream is read from its end, while the files meant to be
-// read whole (the report, the question, the result line) are, and one too
-// large degrades only itself; stream.go says why.
+// held whole: the stream is decoded a line at a time and the error stream
+// redacted from its start, keeping its end, while the files meant to be read
+// whole (the report, the question, the result line) are, and one too large
+// degrades only itself; stream.go says why.
 //
 // # A Claude Code thread is read a line at a time, holding what its readers read
 //
@@ -836,24 +836,25 @@
 // one whose text the redaction refuses ([errRedaction], what the redaction said
 // read off its error, and redact.ErrDecidedEarly whether its stream decided a
 // window before what it read there was known, at a write or at its close), is
-// refused, stamped with why, rather than costing the host its memory;
-// and the whole scrub is held to the take's time (internal/sandbox's
-// SessionScrubWait). A panic in the scrub is CONTAINED on the take's own
-// goroutine (scrubContained, take.go), which reads every byte of the archive, a
-// `.json` file's two readings included, and refuses the take with the panic's
-// message; one in the meter beside it measures nothing (meterContained,
-// measure.go); each is told under panics.ScopeSessionTake.
+// refused, stamped with why, rather than costing the host its memory; and the
+// whole scrub is held to the take's time (internal/sandbox's SessionScrubWait).
+// A panic in the scrub is CONTAINED on the take's own goroutine
+// (scrubContained, take.go), which reads every byte of the archive, and
+// refuses the take with the panic's message; one in the meter beside it
+// measures nothing (meterContained); each is told under
+// panics.ScopeSessionTake.
 //
 // AT MOST [scrubHeldBytes] IS HELD: two text scrubs at once (a line or a
 // `.json` file read both ways), each its redaction's stages (redact.Stream's
-// figure) beside its stage's chunk, a [valueStream] and a string's encoder; two
-// JSON rewrites, each its scanner, its read buffer and a frame a container
-// open; the readers and writers of the archive's gzip and tar, and of the
-// spool; a unit's two ways; and the plan, a sixteenth of the plaintext. About
-// 135 MiB at the bound and [scrubLongestMax], 16 MiB of it the plan and 15 MiB
-// that value, near nothing in a real session. A test holds it at a smaller
-// bound, and BenchmarkTheScrubAtThePlaintextBound measures it at the real one,
-// both readings from disk.
+// figure) beside its stage's chunk, a [valueStream] and a string's encoder; a
+// payload's hold ([payloadHeldBytes]); two JSON rewrites, each its scanner,
+// its read buffer and a frame a container open; the readers and writers of the
+// archive's gzip and tar, and of the spool; a unit's two ways; and the plan, a
+// sixteenth of the plaintext. About 136 MiB at the bound and
+// [scrubLongestMax], 16 MiB of it the plan and 15 MiB that value, near nothing
+// in a real session. A test holds it at a smaller bound, and
+// BenchmarkTheScrubAtThePlaintextBound measures it at the real one, both
+// readings from disk.
 // On two cores of the build machine:
 //
 //	one string to the bound:   16.2 s a scrub, held 17.8 MiB (256 MiB from 28 MiB)
@@ -863,18 +864,18 @@
 //	a file of `pwd=x` lines:   123 s a scrub
 //	`pwd=` lines, torn:        183 s a scrub
 //
-// The last three, a harness's tool results, set SessionScrubWait (its sum and
-// why a take past it fails closed are in code-sandbox.md); the torn string,
-// read on from its last line, the slowest. A string is redacted once, as JSON
-// in its first reading.
+// The last three, harnesses' tool results, set SessionScrubWait (its sum, and
+// why a take past it fails closed, in code-sandbox.md). A string is redacted
+// once, as JSON, in its first reading.
 //
 // # A kept session's media is kept apart
 //
-// Each large payload a take keeps apart is found after the scrub ([mediaRun])
-// and cut into a gzip member alone ([memberSplit]); no JSON text changes. The
-// box digests and restores the archive whole, so its gzip must read several
-// members, as GNU's and BusyBox's do
-// (TestASessionSplicedFromItsMembersIsRestoredAsOne).
+// A payload, well-formed base64 of a mebibyte or more as it came, is a gzip
+// member alone ([memberSplit], [payloadScrub]). No content-shape rule applies
+// inside it or a payload-like run ([payloadBreak]): configured values are
+// still taken out and keyed and credential rules apply; nor reads the text
+// way's keyed rule a value after `key: [`. ADR-0073, "a payload is classed as
+// it came".
 //
 // # A definition the scrub renamed is cut out of its line
 //
@@ -1229,11 +1230,11 @@
 //     list kept beside them. Copilot 1.0.114 with auto-update on runs a newer
 //     cached package (measured). No pin a request moves (a model, an
 //     endpoint) picks a release.
-//   - No release changes under a session: Claude Code and Cursor Agent update
-//     themselves in the background by default, so every Claude Code run pins
+//   - No release changes under a session: Claude Code updates itself in the
+//     background by default, so every Claude Code run pins
 //     DISABLE_AUTOUPDATER=1 in the wrapper ([claudeSessionLayout]) and its
 //     settings pin ([claudeSettingsPin]), a managed settings file still
-//     winning, and every Cursor run passes --disable-auto-update.
+//     winning.
 //
 // # A run ends on request
 //

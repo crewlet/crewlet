@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -587,7 +588,7 @@ func (g *Guard) assistEdge(w http.ResponseWriter, r *http.Request) bool {
 		// THE VALUE IS NEVER LOGGED: a grant presented over the wire is
 		// a leak, and a log is a second place it would live.
 		log.WarnContext(r.Context(), "api_auth_failed", "route", r.URL.Path,
-			"reason", "assist_over_wire", "remote", g.Client(r))
+			"reason", "assist_over_wire", logging.Remote(ClientOf(r)))
 		g.CountFailed(r)
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
 		return true

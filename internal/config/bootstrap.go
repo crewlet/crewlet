@@ -563,7 +563,7 @@ func (b *Bootstrap) validateTopology() error {
 	// WITHOUT data needs it as much: the company document is authenticated by its
 	// seal, a seats node mints per-run tokens, and estate requests are signed
 	// under it (internal/signedask).
-	if len(b.Secrets.Keys) == 0 {
+	if len(b.Secrets.Keys) == 0 && b.Secrets.Vault == nil {
 		p.add(field("secrets.keys"), ErrMissing,
 			"required on every node, and every node in a fleet needs the same "+
 				"keys. Generate one with `crewlet secrets keygen` and point "+
@@ -945,7 +945,16 @@ type Node struct {
 	// It bounds the turn SEGMENTS this process runs itself (onboarding, a launch, the
 	// collect, the review), not the executor runs between them: a turn suspends at its
 	// launch and frees its slot, and the seats this node holds bound those.
-	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Turn segments this process runs at once (a seat's executor run is not one of them: each seat runs at most one); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."`
+	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Turn segments this process runs at once (a seat's executor run is not one of them: node.max_box_runs sizes the memory those take); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."`
+
+	// MaxBoxRuns sizes the memory this node keeps for its seats' harness runs
+	// in boxes on its own host (a `direct` box, or a `container` box run_args
+	// give no memory of its own): that many runs at the largest one-turn peak
+	// among the harnesses its company places there. Zero (an absent key) keeps
+	// what the node's memory leaves past its other lines instead
+	// (internal/nodebudget). A node whose memory cannot hold the line beside
+	// its other lines does not start.
+	MaxBoxRuns int `yaml:"max_box_runs,omitempty" json:"max_box_runs,omitempty" js:"min=0" desc:"Harness runs in this node's direct (or unbounded container) boxes its memory is kept for, each at the largest one-turn peak among its company's harnesses; 0 keeps what its memory leaves past its other lines."`
 }
 
 // nodeRoleNames is the vocabulary for the error message and the schema,
@@ -968,6 +977,12 @@ func (n *Node) validate(path Path) error {
 			"must be 0 (the engine default) or a positive number of turns, "+
 				"got %d: there is no \"unbounded\"; write a large number for "+
 				"effectively no limit", n.MaxConcurrent)
+	}
+
+	if n.MaxBoxRuns < 0 {
+		p.add(at(path, "max_box_runs"), ErrOutOfRange,
+			"must be 0 (keep what the node's memory leaves for its boxes' harness runs) or a positive "+
+				"number of runs, got %d", n.MaxBoxRuns)
 	}
 
 	if n.ID != "" && !envref.Has(n.ID) && !nodeIDPattern().MatchString(n.ID) {
@@ -2092,7 +2107,11 @@ type Secrets struct {
 
 	// Keys is the keyring. Several entries support online rotation: the active
 	// key seals, every key decrypts.
-	Keys []SecretKey `yaml:"keys,omitempty" json:"keys,omitempty" desc:"The keyring; several entries support online rotation. Required on every node; an embedded fleet's broker credentials are derived from it beside everything else it signs."`
+	Keys []SecretKey `yaml:"keys,omitempty" json:"keys,omitempty" desc:"The keyring; several entries support online rotation. Required on every node, here or wrapped in Vault (vault); an embedded fleet's broker credentials are derived from it beside everything else it signs."`
+
+	// Vault keeps Keys wrapped in Vault instead ([SecretsVault]); the two are
+	// one keyring's two sources, so a node names one.
+	Vault *SecretsVault `yaml:"vault,omitempty" json:"vault,omitempty" desc:"Keeps the keyring as Vault transit ciphertext instead of keys: unwrapped into memory at start, so no file on the host holds key material. Set this or keys, not both."`
 }
 
 // SecretKey is one key in the keyring.
@@ -2111,6 +2130,18 @@ type SecretKey struct {
 
 func (s *Secrets) validate(path Path) error {
 	var p problems
+	if s.Vault != nil {
+		if len(s.Keys) > 0 {
+			p.add(at(path, "vault"), ErrConflict,
+				"keys and vault are two sources of one keyring: keep keys, or keep vault and remove keys")
+		}
+		if s.ActiveKeyID == "" {
+			p.add(at(path, "active_key_id"), ErrMissing,
+				"required with vault: one of the wrapped entries has to seal new writes")
+		}
+		p.wrap(s.Vault.validate(at(path, "vault")))
+		return p.err()
+	}
 	ids := make(map[string]struct{}, len(s.Keys))
 	for i, k := range s.Keys {
 		kp := idx(at(path, "keys"), i)
@@ -2164,9 +2195,12 @@ func (s *Secrets) Enabled() bool { return len(s.Keys) > 0 }
 // material is ALREADY RESOLVED: Tier A expands its document before decoding, so
 // two nodes spelling one key differently (`${K}`, the literal) derive the same
 // signing key.
-func (s *Secrets) TokenMaterial() runtoken.Material {
+func (s *Secrets) TokenMaterial() (runtoken.Material, error) {
 	if s == nil {
-		return runtoken.Material{}
+		return runtoken.Material{}, nil
+	}
+	if s.Vault != nil {
+		return runtoken.Material{}, errNotUnwrapped()
 	}
 	out := runtoken.Material{
 		ActiveID: s.ActiveKeyID,
@@ -2175,7 +2209,7 @@ func (s *Secrets) TokenMaterial() runtoken.Material {
 	for _, key := range s.Keys {
 		out.Keys = append(out.Keys, runtoken.KeyMaterial{ID: key.ID, Material: key.Material})
 	}
-	return out
+	return out, nil
 }
 
 // Cipher builds the sealing cipher this Tier A configures.
@@ -2196,6 +2230,9 @@ func (s *Secrets) Cipher() (secrets.Cipher, error) {
 // derives a key from it ([secrets.Keyring.Derive]): one decoding, so the two
 // never disagree about which key is active.
 func (s *Secrets) Keyring() (secrets.Keyring, error) {
+	if s.Vault != nil {
+		return secrets.Keyring{}, errNotUnwrapped()
+	}
 	if !s.Enabled() {
 		return secrets.Keyring{}, fault(field("secrets.keys"), ErrMissing,
 			"this node has no keyring. Generate a key with `crewlet secrets "+
@@ -2216,6 +2253,13 @@ func (s *Secrets) Keyring() (secrets.Keyring, error) {
 		ring.Keys[key.ID] = material
 	}
 	return ring, nil
+}
+
+// errNotUnwrapped is every reader's refusal of a keyring still wrapped in Vault:
+// a caller that skipped [Secrets.OpenFromVault] fails closed rather than run on none.
+func errNotUnwrapped() error {
+	return fault(field("secrets.vault"), ErrMissing,
+		"the keyring is wrapped in Vault and was not unwrapped before use")
 }
 
 // keyMaterialProblem is the ONE sentence unusable key material is refused with,

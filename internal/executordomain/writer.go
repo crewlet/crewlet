@@ -219,6 +219,10 @@ type NewCapture struct {
 	Media        []NewMedia
 	ArchiveBytes int64
 
+	// PlainBytes is the plaintext the archive expands to ([Capture.PlainBytes]),
+	// zero where its take stated none.
+	PlainBytes int64
+
 	LaunchSeq  int64
 	CaptureSeq int64
 
@@ -313,6 +317,10 @@ func (n NewCapture) validate() error {
 	if n.Object.Size > executorkeep.SealedMaxBytes {
 		return invalid("the capture's object is %d bytes and a sealed session is at "+
 			"most %d", n.Object.Size, executorkeep.SealedMaxBytes)
+	}
+	if !plainSized(n.PlainBytes) {
+		return invalid("the capture's archive expands to %d bytes, outside the 0 to %d a take "+
+			"states", n.PlainBytes, executorkeep.SessionPlainMaxBytes)
 	}
 	return checkMedia(n.Object, n.Media, n.ArchiveBytes)
 }
@@ -445,7 +453,7 @@ func (w *Writer) Capture(ctx context.Context, c Call, n NewCapture) (CaptureResu
 		Harness: n.Harness, HarnessVersion: n.HarnessVersion, Entry: n.Entry, SessionID: n.SessionID,
 		Object: n.Object.Key.String(), ObjectHash: string(n.Object.Hash),
 		ObjectSize: n.Object.Size, ContentKey: n.ContentKey, ArchiveFormat: n.ArchiveFormat,
-		Media: captureMedia(n.Media), ArchiveBytes: n.ArchiveBytes,
+		Media: captureMedia(n.Media), ArchiveBytes: n.ArchiveBytes, PlainBytes: n.PlainBytes,
 		LaunchSeq: n.LaunchSeq, CaptureSeq: n.CaptureSeq,
 		Home: n.Home, Workspace: n.Workspace, SeatBudget: n.SeatBudget,
 		ContextTokens: n.ContextTokens, Interrupted: n.Interrupted, Trimmed: n.Trimmed,

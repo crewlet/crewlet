@@ -126,6 +126,13 @@ const (
 	// volume hovering at the raise keeps one alarm up rather than flapping.
 	VolumeClearFactor = 1.25
 
+	// BoxMemoryHeldAlarm is how long a launch may wait for its node's box line
+	// before the line is the problem. A JUDGEMENT CALL, as no run's length is
+	// measured to anchor it: ten minutes is past a burst of launches waiting
+	// on runs about to end, and short of a working day lost to a full line.
+	// Lower, a busy healthy node alarms; higher, a starved one stays quiet.
+	BoxMemoryHeldAlarm = 10 * time.Minute
+
 	// PoolWaitAlarm is how long a caller may queue for a database connection
 	// before the pool is the problem: already half a dashboard query's budget.
 	PoolWaitAlarm = 100 * time.Millisecond
@@ -293,6 +300,12 @@ const (
 	KindObjectsBucketRaiseRefused Kind = "objects_bucket_raise_refused"
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
+
+	// The node's boxes' harness runs, on the line its memory keeps for them
+	// (docs/guides/deployment.md, "The boxes' line"): a harness whose largest
+	// resumed session the line cannot hold, and launches waiting for it.
+	KindBoxLineShort  Kind = "box_line_short"
+	KindBoxMemoryHeld Kind = "box_memory_held"
 
 	// Gitlet's: a Gitlet node's own work, beside the logs', and the
 	// committer's on the data node that decides a repository's pushes.
@@ -580,6 +593,22 @@ type Reading struct {
 	ClockSkew, BrokerClockSkew time.Duration
 	ClockSkewNodes             int
 	ClockSkewBound             time.Duration
+
+	// BoxLineHarness is the harness this node's company runs in boxes on its
+	// host whose run resuming the largest session it resumes would hold more
+	// than the node's box line, the one furthest past it; "" where every one
+	// fits, or the node keeps no line. BoxLine is the line, BoxLineMost that
+	// run's peak, and BoxLineResumes the largest session the harness resumes
+	// within the line, in plaintext bytes.
+	BoxLineHarness                       string
+	BoxLine, BoxLineMost, BoxLineResumes int64
+
+	// BoxMemoryHeld is how many launches on this node wait for its box line
+	// now, BoxMemoryHeldSeat the seat of the one waiting longest and
+	// BoxMemoryHeldFor how long it has. Zero where none waits.
+	BoxMemoryHeld     int
+	BoxMemoryHeldSeat string
+	BoxMemoryHeldFor  time.Duration
 
 	// CodeMaintenanceRefused is how many repositories this node's git cache
 	// cannot write a bitmap of: it (charged by the repository's objects, with
@@ -1805,6 +1834,49 @@ var table = []rule{
 			"heartbeat's own work between the two instants. See docs/guides/deployment.md.",
 	},
 	{
+		// Judged against the line the node kept at its start and the harnesses
+		// of the company it runs now, so an apply placing a heavier harness
+		// raises it and one removing it clears it.
+		kind:  KindBoxLineShort,
+		local: true,
+		title: "A server cannot continue its agents' largest conversations",
+		person: "An agent's conversation past a size this server's memory holds starts over " +
+			"instead of continuing. Give the server more memory.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%s resumes a session at up to %s of memory, past the %s this node keeps for "+
+					"its boxes' harness runs: a session of more than %s of text starts fresh, and %s more "+
+					"line resumes every one", r.BoxLineHarness, bytesHuman(r.BoxLineMost), bytesHuman(r.BoxLine),
+					bytesHuman(r.BoxLineResumes), bytesHuman(r.BoxLineMost-r.BoxLine)),
+				r.BoxLineHarness != "" && r.BoxLineMost > r.BoxLine
+		},
+		remedy: "A run is admitted against the node's box line, and one whose session would hold more " +
+			"than the whole line is never admitted with it: it starts a session of its own, counted as " +
+			"`node_memory` on crewlet.executor.session.not_continued. Give the node the memory the alarm " +
+			"names (with node.max_box_runs set, the line is that many runs, so raise it too), and restart " +
+			"it, as the line is sized at the start; or run that harness's seats in a cell whose boxes " +
+			"have memory of their own (a container cell with --memory in its run arguments, or " +
+			"kubernetes). See docs/guides/deployment.md, The boxes' line.",
+	},
+	{
+		kind:  KindBoxMemoryHeld,
+		local: true,
+		title: "Agents wait for a server's memory",
+		person: "Agents on this server wait to start because other agents' runs hold the memory it " +
+			"keeps for them. Give the server more memory.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d launch(es) wait for this node's box line, %s's for %s, past %s",
+					r.BoxMemoryHeld, r.BoxMemoryHeldSeat, spoken(r.BoxMemoryHeldFor), spoken(BoxMemoryHeldAlarm)),
+				r.BoxMemoryHeld > 0 && r.BoxMemoryHeldFor > BoxMemoryHeldAlarm
+		},
+		remedy: "Every box on the node's host holds its run's weight of the box line until the box is " +
+			"gone, a paused one included, and launches wait for it in arrival order; a paused box " +
+			"whose session is kept is reclaimed for the first of them, one holding the only copy of " +
+			"its work is not. Give the node more memory (with node.max_box_runs set, raise it too) and " +
+			"restart it, or move the waiting seats to a cell whose boxes have memory of their own. The " +
+			"wait is crewlet.executor.box_memory.wait, and each waiting run's record says " +
+			"memory_wait_since. See docs/concepts/code-sandbox.md, A launch waits for its node's memory.",
+	},
+	{
 		// The threshold is the node's own budget, measured: the number that
 		// decides whether a bitmap is written (one past what is left is killed by
 		// the kernel every duty cycle). Silent at the budget, where a bitmap is
@@ -1843,10 +1915,13 @@ var table = []rule{
 			"its new limit within ten seconds, without a restart. Or, where " +
 			"gitlet.max_transfers is set, give it fewer transfers. What the node " +
 			"keeps is fixed when it boots: first the Go runtime's share for the " +
-			"executor's pools it runs (107 MiB of transcript reads, 1 889 MiB on " +
+			"executor's pools it runs (107 MiB of transcript reads, 1 891 MiB on " +
 			"a node running seats) and the answers in flight (284 MiB), the " +
 			"store's page cache (a sixteenth of its " +
-			"memory) and its read lane (128 MiB a core), then of " +
+			"memory) and its read lane (128 MiB a core), and on a node whose boxes " +
+			"run harnesses on its host the line it keeps for them, at least one " +
+			"run, which takes what Gitlet's cores leave (docs/guides/deployment.md, " +
+			"The boxes' line), then of " +
 			"the memory they leave 224 MiB for every transfer its git " +
 			"lane admits, whatever it serves, and 896 MiB for each core its " +
 			"memory backs at 2 GiB a core. An unset gitlet.max_transfers is sized " +

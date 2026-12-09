@@ -191,9 +191,9 @@
 // absolute http or https address ending /browser exits 64, with one line naming
 // the file and never its content. The route stays in memory: no command line
 // carries it, and the log names a request by its verb and an error by its code,
-// never by a message that could hold it. The log is stderr, which the script
-// appends to browser-relay.log, at most relay.log_bytes, past which one line
-// says it stops.
+// or by its name where it has no string code, never by a message that could
+// hold it. The log is stderr, which the script appends to browser-relay.log, at
+// most relay.log_bytes, past which one line says it stops.
 //
 // It says its job's hello on relay.sock. Refused as another helper's, it exits
 // 69, which no retry in its job changes; on any other refusal, or a socket

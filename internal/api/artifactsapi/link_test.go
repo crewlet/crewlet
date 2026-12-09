@@ -316,7 +316,7 @@ func TestTheSurfaceRefusesToBeBuiltWithoutATracker(t *testing.T) {
 	g := newRig(t, true)
 	_, err := artifactsapi.New(artifactsapi.Options{
 		Gate: artifactsapi.Gate{Heads: g.estate, Chart: chart{}, Limits: limits, Marks: g.marks,
-			Roster: roster{}},
+			Roster: roster{}, ExternalBase: externalBase},
 		Reads: g.estate, Writes: g.writes, Objects: g.objects, Ready: g.ready,
 		Uploads: func() (artifactsapi.Pipeline, error) { return g.pipeline, nil },
 	})

@@ -74,9 +74,10 @@ type DomainLog struct {
 	// ([DomainLog.Members]).
 	members atomic.Int32
 
-	// watchTiming is every duration a watch on this log waits on; the ZERO
-	// VALUE IS PRODUCTION ([DomainLog.watching]). Only this package's tests
-	// set it, for [Queue.timing]'s reason, before the log's first Watch.
+	// watchTiming is every duration a watch on this log waits on, and a
+	// group's heartbeat; the ZERO VALUE IS PRODUCTION ([DomainLog.watching]).
+	// Only this package's tests set it, for [Queue.timing]'s reason, before
+	// the log's first Watch or Group.
 	watchTiming watchTiming
 }
 
@@ -540,16 +541,17 @@ func (l *DomainLog) Watch(ctx context.Context, filter string, h WatchHandler) (*
 	return w, nil
 }
 
-// watchHeartbeat is how often the broker tells an idle watch that its consumer
-// still serves it; two missed is a loss ([lostConsumer]).
+// pullHeartbeat is how often the broker tells an idle pull, a watch's or a
+// group's ([DomainLog.Group]), that its consumer still serves it; two missed
+// is a loss ([lostConsumer]).
 //
 // FIVE SECONDS, the client library's heartbeat for its ordered consumer, the
 // other reader that replaces a lost consumer rather than wait (nats.go's
 // jetstream/pull.go): a lost member is noticed within ten seconds, where a
-// plain pull's fifteen left a watch deaf for thirty. The pull's other settings
+// plain pull's fifteen left a reader deaf for thirty. The pull's other settings
 // are the library's defaults: a request standing thirty seconds, renewed as it
 // ends, and five hundred records, a few hundred kilobytes of headers at most.
-const watchHeartbeat = 5 * time.Second
+const pullHeartbeat = 5 * time.Second
 
 // watchRetry and watchRetryCeiling space the attempts to replace a lost
 // consumer — at once, then a second later, doubling to ten seconds — spread by
@@ -569,7 +571,8 @@ const (
 // watchTiming is every duration a watch waits on — see
 // [DomainLog.watchTiming].
 type watchTiming struct {
-	// heartbeat is the broker's idle heartbeat to the watch's pull.
+	// heartbeat is the broker's idle heartbeat to the watch's pull, and to
+	// a group's.
 	heartbeat time.Duration
 	// recheck is how often the watch reads its connection's reconnect
 	// count, and how soon a read of the log's end that failed is asked
@@ -620,7 +623,7 @@ func (l *DomainLog) watching() watchTiming {
 	if l.watchTiming != (watchTiming{}) {
 		return l.watchTiming
 	}
-	return watchTiming{heartbeat: watchHeartbeat, recheck: watchHeartbeat,
+	return watchTiming{heartbeat: pullHeartbeat, recheck: pullHeartbeat,
 		attempt: l.js.Options().DefaultTimeout,
 		retry:   watchRetry, retryCeiling: watchRetryCeiling}
 }

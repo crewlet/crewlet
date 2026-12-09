@@ -353,6 +353,44 @@ func testAttachingABoxClearsThePauseStamp(t *testing.T, s sandbox.PendingStore) 
 	}
 }
 
+// A LAUNCH WAITS FOR ITS NODE'S MEMORY UNTIL ITS BOX IS ATTACHED: the stamp
+// marks a launching run, the attach naming its box clears it and writes the
+// box's weight, an attach that is not a launch's keeps that weight, and a run
+// past launching takes no stamp.
+func testALaunchWaitsForMemoryUntilItsBoxIsAttached(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	mustBeginLaunch(t, s, run("t1"))
+	if err := s.MarkMemoryWait(ctx, "t1", base); err != nil {
+		t.Fatalf("mark the wait: %v", err)
+	}
+	if got := mustGet(t, s, "t1"); !got.MemoryWaitSince.Equal(base) {
+		t.Fatalf("a launching run's wait reads %s, want %s", got.MemoryWaitSince, base)
+	}
+	if err := s.AttachSandbox(ctx, "t1", sandbox.BoxRef{SandboxID: "box-1", BoxWeight: 512 << 20},
+		sandbox.Fence{}); err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	got := mustGet(t, s, "t1")
+	if !got.MemoryWaitSince.IsZero() || got.BoxWeight != 512<<20 {
+		t.Fatalf("after the attach the run waits since %s and its box weighs %d, want no wait and 512 MiB",
+			got.MemoryWaitSince, got.BoxWeight)
+	}
+	if err := s.AttachSandbox(ctx, "t1", sandbox.BoxRef{SandboxID: "box-1", CommandID: "c-1"},
+		sandbox.Fence{}); err != nil {
+		t.Fatalf("attach the command: %v", err)
+	}
+	if got := mustGet(t, s, "t1"); got.BoxWeight != 512<<20 {
+		t.Errorf("an attach naming no weight left the box weighing %d, want its 512 MiB", got.BoxWeight)
+	}
+	mustLaunched(t, s, run("t2"))
+	if err := s.MarkMemoryWait(ctx, "t2", base); err != nil {
+		t.Fatalf("mark a running run's wait: %v", err)
+	}
+	if got := mustGet(t, s, "t2"); !got.MemoryWaitSince.IsZero() {
+		t.Errorf("a run past launching was stamped waiting since %s", got.MemoryWaitSince)
+	}
+}
+
 // A TAIL REQUEST ASKS ABOUT ONE JOB, and the store's record is what says
 // whether that job is running: while it runs it is, a later launch on the same
 // turn is a different job, a parked run is not running, and a run whose

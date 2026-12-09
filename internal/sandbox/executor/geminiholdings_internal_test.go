@@ -308,7 +308,7 @@ func TestAGeminiReadingsFloorIsItsOldestRelease(t *testing.T) {
 // red.
 func TestAGeminiReadingsReleasesAreTheReleasesMeasured(t *testing.T) {
 	t.Parallel()
-	if want := []string{geminiRelease}; !slices.Equal(geminiHoldingsReleases, want) {
+	if want := []string{geminiRelease()}; !slices.Equal(geminiHoldingsReleases, want) {
 		t.Errorf("the reading's releases are %q; want those measured, %q", geminiHoldingsReleases, want)
 	}
 	if got, want := geminiBridgedPrefix(), "mcp_"+config.ToolServerName+"_"; got != want {

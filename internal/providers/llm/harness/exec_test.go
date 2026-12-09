@@ -156,7 +156,7 @@ func runFakeHarness() {
 		fakeExitZeroOnTerm()
 	case os.Getenv("FAKE_KEY_SESSION") != "":
 		// A harness that keeps what a key signs it in to in its login's own
-		// file, as Cursor Agent does: it answers with what that file held
+		// file: it answers with what that file held
 		// when it started, and then, handed a key, writes it down there.
 		path := filepath.Join(os.Getenv("HOME"), os.Getenv("FAKE_KEY_SESSION"))
 		held, err := os.ReadFile(path) //nolint:gosec // the fake's own home
@@ -970,7 +970,7 @@ func TestAPhaseOnAProfileWithNoToolRouteIsRefused(t *testing.T) {
 }
 
 // The cap is what keeps a fleet of seats starting their turns together from
-// exhausting the engine host — each harness is a full runtime at 200-400 MB.
+// exhausting the engine host — each harness is a full runtime at 120-630 MiB.
 func TestConcurrencyIsCapped(t *testing.T) {
 	t.Parallel()
 	p := fakeProvider(t, map[string]string{"FAKE_STDOUT": "ok", "FAKE_SLEEP_MS": "250"}, nil)

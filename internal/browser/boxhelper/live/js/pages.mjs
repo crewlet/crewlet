@@ -8,6 +8,7 @@
 // internal/browser/boxhelper/live's package doc carries the argument.
 
 import { on, send } from "./cdp.mjs"
+import { describe } from "./common.mjs"
 
 // ID_MAX is the highest number a tab id of one boot takes: nine digits.
 export const ID_MAX = 999_999_999
@@ -393,11 +394,6 @@ export class Pages {
   changed() {
     this.onChange()
   }
-}
-
-// describe is an error's message, bounded for the log.
-export function describe(err) {
-  return String(err?.message ?? err).slice(0, 512)
 }
 
 // guarded is f as an event's or a timer's listener: what it throws is

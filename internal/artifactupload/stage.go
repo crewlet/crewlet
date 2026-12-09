@@ -103,7 +103,7 @@ func (r *run) stageProduced(ctx context.Context) error {
 		// itself, so its reservation is its own, minted fresh.
 		r.stage = &record{ID: uuid.NewString(), Principal: r.principal, Purpose: purposeStage,
 			Artifact: artifactString(r.id), TurnID: r.c.TurnID, Created: now,
-			State: stateFinalizing, FinalizeKey: r.c.OpKey}
+			State: stateFinalizing, FinalizeKey: r.op}
 		r.stageNew = true
 	}
 	giveBack, err := r.s.turns.spend(r.c.TurnID, total)
@@ -122,7 +122,7 @@ func (r *run) stageProduced(ctx context.Context) error {
 	}
 	if err := r.recordFresh(ctx, fresh, until); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 		giveBack()
-		r.s.release(ctx, r.stage.ID)
+		r.s.release(ctx, r.stage.ID, 0)
 		return err
 	}
 	for _, g := range fresh {
@@ -130,7 +130,7 @@ func (r *run) stageProduced(ctx context.Context) error {
 	}
 	for _, g := range fresh {
 		f := r.files[g.Path]
-		stored, err := r.s.objects.PutMinted(ctx, g.Key, bytes.NewReader(f.text), g.Size, //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
+		stored, err := r.s.held.PutMinted(ctx, g.Key, bytes.NewReader(f.text), g.Size, //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
 			objstore.PutMeta{ContentType: g.ContentType})
 		if err != nil {
 			if full, ok := errors.AsType[*objstore.Full](err); ok {
@@ -429,11 +429,18 @@ func (r *run) owns(f file) bool {
 // bytes stay reserved as the record's Kept. An outcome nobody could establish
 // leaves everything for the retry of the same operation.
 func (r *run) fail(ctx context.Context, cause error) error {
+	return r.undo(ctx, cause, refused(cause))
+}
+
+// undo is [run.fail] told whether cause settled the run's outcome: settled,
+// everything the run wrote is undone and the upload given back; not, all of
+// it is kept for a retry.
+func (r *run) undo(ctx context.Context, cause error, settled bool) error {
 	if r.stage == nil || r.stageNew {
 		return cause
 	}
 	ctx = context.WithoutCancel(ctx)
-	if !refused(cause) {
+	if !settled {
 		// AN OUTCOME NOBODY COULD ESTABLISH keeps everything for the retry,
 		// and gives the lease back so the retry need not wait for it.
 		if _, err := r.s.updateRecord(ctx, r.stage.ID, func(rec *record) error {
@@ -480,7 +487,7 @@ func (r *run) fail(ctx context.Context, cause error) error {
 		return errors.Join(cause, fmt.Errorf("artifactupload: give the upload back after the "+
 			"refusal: %w", err))
 	}
-	r.s.release(ctx, updated.ID)
+	r.s.release(ctx, updated.ID, 0)
 	return cause
 }
 
@@ -501,9 +508,14 @@ func (r *run) close(ctx context.Context, published artifactsdomain.Published, m 
 			named[e.Object.Key] = true
 		}
 	}
+	var newly int64
 	closed, err := r.s.updateRecord(ctx, r.stage.ID, func(rec *record) error {
+		newly = 0
 		for i := range rec.Files {
 			if named[rec.Files[i].Key] {
+				if rec.Files[i].held() {
+					newly += rec.Files[i].Size
+				}
 				rec.Files[i].State = fileNamed
 			}
 		}
@@ -543,7 +555,7 @@ func (r *run) close(ctx context.Context, published artifactsdomain.Published, m 
 			log.WarnContext(ctx, "artifact_upload_record_failed", "upload", closed.ID, "error", err.Error())
 		}
 	}
-	r.s.release(ctx, closed.ID)
+	r.s.release(ctx, closed.ID, newly)
 }
 
 // typeOf is the media table's type for a path, refused as [ErrMediaType].

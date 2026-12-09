@@ -455,8 +455,12 @@ func (r *pushRig) pushes(b *testing.B, receiver, other gitlettest.Node, date fun
 		transferBefore := cpuMillis(receiver.Metrics(), gitproc.ClassTransfer)
 		readBefore := cpuMillis(receiver.Metrics(), gitproc.ClassRead)
 		b.StartTimer()
-		mustPush(b, r.p, r.work, url, "main")
+		// ONCE: a retry would be timed as the push.
+		res := r.p.PushOnce(b.Context(), r.work, url, "main")
 		b.StopTimer()
+		if res.Err != nil {
+			b.Fatalf("git push main: %s", res)
+		}
 		_, serverAfter := observed(receiver.Metrics(), metrics.CodePushDuration,
 			map[string]string{"outcome": "applied"})
 		server += serverAfter - serverBefore

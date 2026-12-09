@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/a2a"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -170,13 +172,10 @@ func TestAnAnsweredAskWakesTheAskerAndClosesTheChannel(t *testing.T) {
 		t.Fatalf("subscribe to the close record: %v", err)
 	}
 
-	channelID, err := svc.Open(t.Context(), a2a.Ask{
+	channelID := openChannel(t, svc, a2a.Ask{
 		Requester: "ceo", Target: "cto", Brief: "What broke last night?",
 		SenderRole: "CEO", DelegationDepth: 0,
 	})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
 
 	// The answering seat's turn, finished.
 	answerDispatched(t.Context(), e, company, Request{
@@ -266,6 +265,29 @@ func TestAnAnsweredAskWakesTheAskerAndClosesTheChannel(t *testing.T) {
 	}
 }
 
+// openChannel opens a channel a case's claim is about, asking again while the
+// coordination store is unavailable: a loaded runner's stalled store fails the
+// open, which is the setup's environment and not the claim. A failed open may
+// have created its channel anyway; each case asserts on the one it is handed.
+func openChannel(t *testing.T, svc *a2a.Service, ask a2a.Ask) string {
+	t.Helper()
+	giveUp := time.After(time.Minute) //fixedwait:liveness
+	for {
+		id, err := svc.Open(t.Context(), ask)
+		if !errors.Is(err, coord.ErrUnavailable) {
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			return id
+		}
+		select {
+		case <-giveUp:
+			t.Fatalf("Open: the coordination store stayed unavailable for a minute: %v", err)
+		case <-time.After(100 * time.Millisecond): //fixedwait:liveness
+		}
+	}
+}
+
 // A SUSPENDED TURN HAS NOT ANSWERED YET: it is parked on its executor's run,
 // and the frame that ends it answers, off the ask on the run's record
 // (a2aparked_internal_test.go).
@@ -274,12 +296,9 @@ func TestASuspendedTurnDoesNotAnswerYet(t *testing.T) {
 	e := watchdogEngine(t)
 	company := e.Company()
 	svc := e.a2aService(company)
-	channelID, err := svc.Open(t.Context(), a2a.Ask{
+	channelID := openChannel(t, svc, a2a.Ask{
 		Requester: "ceo", Target: "cto", Brief: "?", SenderRole: "CEO",
 	})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
 
 	answerDispatched(t.Context(), e, company, Request{
 		Handle: "cto", WorkKey: "wk", Depth: 1,
@@ -303,12 +322,9 @@ func TestATurnThatDeliveredNothingStillAnswers(t *testing.T) {
 	e := watchdogEngine(t)
 	company := e.Company()
 	svc := e.a2aService(company)
-	channelID, err := svc.Open(t.Context(), a2a.Ask{
+	channelID := openChannel(t, svc, a2a.Ask{
 		Requester: "ceo", Target: "cto", Brief: "?", SenderRole: "CEO",
 	})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
 
 	answerDispatched(t.Context(), e, company, Request{
 		Handle: "cto", WorkKey: "wk", Depth: 1,
@@ -351,12 +367,9 @@ func TestAColleagueIsToldWhatTheRunsSessionLost(t *testing.T) {
 			}); err != nil {
 			t.Fatalf("subscribe: %v", err)
 		}
-		channelID, err := e.a2aService(company).Open(t.Context(), a2a.Ask{
+		channelID := openChannel(t, e.a2aService(company), a2a.Ask{
 			Requester: "ceo", Target: "cto", Brief: "?", SenderRole: "CEO",
 		})
-		if err != nil {
-			t.Fatalf("Open: %v", err)
-		}
 		run := sandbox.PendingRun{AgentHandle: "cto", TurnID: "t1", WorkKey: "wk", DelegationDepth: 1,
 			NotContinued: tc.verdicts}
 		sent := e.answerColleague(t.Context(), company, answeringRun(run), colleagueAskOf(askEvent(channelID, "?")),

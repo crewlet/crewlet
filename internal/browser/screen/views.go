@@ -135,7 +135,7 @@ func (s *viewServer) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	// slot (queue.Arrived), by this node's clock: the budget's wait is a
 	// share of the asker's own, counted from there.
 	arrived := queue.Arrived(ctx)
-	admitted := s.wires.views.Admit(raw, s.taken, s.now())
+	admitted := s.wires.views.Admit(ctx, raw, s.taken, s.now())
 	switch admitted.Disposition {
 	case signedask.Admitted:
 	case signedask.Tampered:

@@ -270,7 +270,7 @@ func TestALiveReadingIsLiveFromItsFirstRead(t *testing.T) {
 		t.Errorf("the first read shows %d bytes from %q; want every entry, %d bytes of the transcript",
 			len(got.Text), got.Source, len(want))
 	}
-	if tr := &reading.(*follower).dec.(*claudeEvents).transcript; tr.stream != nil || len(tr.lines) != 0 {
+	if tr := &reading.(*follower).events.dec.(*claudeEvents).transcript; tr.stream != nil || len(tr.lines) != 0 {
 		t.Errorf("the reading's decoder streamed (%v) or holds %d entries", tr.stream != nil, len(tr.lines))
 	}
 }

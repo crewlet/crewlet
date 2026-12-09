@@ -3,6 +3,7 @@ package jetstream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -35,12 +36,17 @@ import (
 // The server's `408` is timed from when IT received the request, so the
 // client's view runs late by a round trip; one second covers a leaf link with
 // room to spare. A server later than this costs a second request, never a
-// record: what it still delivers lands in the buffer like any other.
+// record: what it still delivers lands in the buffer like any other. An
+// attachment's read of what a consumer holds now is not presumed gone at all
+// ([puller.ask]).
 const pullGrace = time.Second
 
 // puller is one consumer's standing pull.
 type puller struct {
-	nc      *nats.Conn
+	// send publishes a request on subject, answered on reply: the queue's
+	// connection's PublishRequest, and a scripted broker's in this package's
+	// tests, so a read can be held unanswered on a bubble's clock.
+	send    func(subject, reply string, data []byte) error
 	log     *slog.Logger
 	subject string // the consumer's MSG.NEXT subject, in the connection's API
 	// inbox is the standing inbox's prefix: [puller.sub] holds every subject
@@ -119,7 +125,7 @@ func (q *Queue) newPuller(stream, consumer string) (*puller, error) {
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: address the pulls on %s: %w", consumer, err)
 	}
-	p := &puller{nc: q.nc, log: q.log, subject: subject, inbox: q.nc.NewInbox(),
+	p := &puller{send: q.nc.PublishRequest, log: q.log, subject: subject, inbox: q.nc.NewInbox(),
 		wake: make(chan struct{}, 1), key: pullKey{stream, consumer}}
 	// A CALLBACK SUBSCRIPTION: a channel one drops what finds it full, leaving
 	// a record in flight until the ack window, so it would have to be sized by
@@ -222,7 +228,7 @@ func (p *puller) request(batch, maxBytes int, wait time.Duration) (*standingRequ
 	}
 	p.sent++
 	reply := p.inbox + "." + strconv.FormatUint(p.sent, 10)
-	if err := p.nc.PublishRequest(p.subject, reply, body); err != nil {
+	if err := p.send(p.subject, reply, body); err != nil {
 		return nil, fmt.Errorf("jetstream: send a pull: %w", err)
 	}
 	p.lastSent = time.Now()
@@ -394,10 +400,21 @@ func (p *puller) fetch(ctx context.Context, maxMessages, maxBytes int,
 	}
 }
 
+// errUnanswered is a read of what a consumer holds now that the broker never
+// answered within its bound ([puller.ask]): a failure, since the consumer may
+// hold what the read was for, never an empty answer.
+var errUnanswered = errors.New("jetstream: the broker did not answer a read of what the consumer holds")
+
 // ask is an attachment's fetch: up to n records, the buffer's first, then one
 // request standing up to wait, returned once it ends or is presumed gone so none
 // stands while a handler runs. answered is false for one refused or never sent.
-func (p *puller) ask(ctx context.Context, n int, wait time.Duration) ([]*nats.Msg, bool, error) {
+//
+// A WAIT OF ZERO IS A READ OF WHAT THE CONSUMER HOLDS NOW, ended by the
+// broker's answer alone (its 404 or 408, the batch filled, or a refusal):
+// presumed gone a [pullGrace] after it was sent, it read as empty a consumer a
+// stalled broker had not yet answered for, and a drain decided on that (lane.go
+// in internal/queue). unanswered bounds it, failing with [errUnanswered].
+func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration) ([]*nats.Msg, bool, error) {
 	p.fetching.Lock()
 	defer p.fetching.Unlock()
 	p.mu.Lock()
@@ -414,6 +431,10 @@ func (p *puller) ask(ctx context.Context, n int, wait time.Duration) ([]*nats.Ms
 	if err != nil {
 		return got, false, err
 	}
+	readNow := wait <= 0
+	if readNow {
+		r.until = p.lastSent.Add(unanswered)
+	}
 	timer := time.NewTimer(time.Until(r.until))
 	defer timer.Stop()
 	for {
@@ -421,11 +442,16 @@ func (p *puller) ask(ctx context.Context, n int, wait time.Duration) ([]*nats.Ms
 			p.failure = nil
 			return append(got, p.take(n-len(got), 0)...), false, failure
 		}
-		if !slices.Contains(p.requests, r) || !time.Now().Before(r.until) {
+		if ended := !slices.Contains(p.requests, r); ended || !time.Now().Before(r.until) {
 			p.requests = slices.DeleteFunc(p.requests, func(s *standingRequest) bool {
 				return s == r || !time.Now().Before(s.until)
 			})
-			return append(got, p.take(n-len(got), 0)...), true, nil
+			got = append(got, p.take(n-len(got), 0)...)
+			if readNow && !ended {
+				return got, false, fmt.Errorf("%w (consumer %s, %s)", errUnanswered,
+					p.key.consumer, unanswered)
+			}
+			return got, true, nil
 		}
 		p.mu.Unlock()
 		select {

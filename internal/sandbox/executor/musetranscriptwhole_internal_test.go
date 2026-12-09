@@ -10,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 )
 
 // wholeMuse reads a Muse Code archive with the whole-line oracle
@@ -365,4 +366,25 @@ func museHeldWhole(r io.Reader, digest string, asked map[string]bool) (map[strin
 		}
 	}
 	return held, nil
+}
+
+// museWordsWhole adds text: each note, late call and wake it carries where it
+// opens with an engine heading, else an entry of kind plain, or nothing where
+// plain is none (a hook's context the engine did not write).
+func (b *transcriptBuilder) museWordsWhole(text string, at time.Time, plain EntryKind) error {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	if !opensWithHeading(text) {
+		if plain == "" {
+			return nil
+		}
+		return b.add(TranscriptEntry{Kind: plain, At: at, Thread: b.thread}, text)
+	}
+	for kind, words := range headedIn(text) {
+		if err := b.add(TranscriptEntry{Kind: kind, At: at, Thread: b.thread}, words); err != nil {
+			return err
+		}
+	}
+	return nil
 }

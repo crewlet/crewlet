@@ -1,0 +1,4 @@
+{"user":{"content":[{"text":{"text":"SUBTASK-MARK: run echo"}}]}}
+{"assistant":{"content":[{"toolCall":{"toolCallId":"call_38","toolName":"Shell","argsJson":"{\"command\":\"echo sub\"}"}}]}}
+{"tool":{"toolCallId":"call_38","toolName":"Shell","content":[{"text":{"text":"exit: 0\nsub\n"}}]}}
+{"assistant":{"content":[{"text":{"text":"SUB-RAN"}}]}}

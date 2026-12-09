@@ -71,8 +71,8 @@ func serveHolder(t *testing.T, broker *memory.Broker, owner string, answer func(
 	s := &standIn{answer: answer}
 	guard := signedask.NewGuard()
 	unsub, err := startedClient(t, broker).Serve(t.Context(), viewSubject(config.IncarnationNode(owner)),
-		queue.ConcurrentAnswers, func(_ context.Context, raw []byte) ([]byte, error) {
-			admitted := suiteWires().views.Admit(raw, guard, time.Now())
+		queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
+			admitted := suiteWires().views.Admit(ctx, raw, guard, time.Now())
 			if admitted.Disposition != signedask.Admitted {
 				return nil, errors.New(admitted.Why)
 			}
@@ -654,7 +654,7 @@ type replies struct {
 }
 
 func (r *replies) AskEach(ctx context.Context, subject string, request []byte, each func([]byte) bool) error {
-	asked := suiteWires().views.Admit(request, signedask.NewGuard(), time.Now())
+	asked := suiteWires().views.Admit(ctx, request, signedask.NewGuard(), time.Now())
 	return r.Queue.AskEach(ctx, subject, request, func(reply []byte) bool {
 		if rep, why, err := suiteWires().views.OpenReply(reply, asked.Request.ID); err == nil && why == "" {
 			r.mu.Lock()

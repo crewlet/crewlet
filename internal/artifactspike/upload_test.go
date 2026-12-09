@@ -68,6 +68,10 @@ func (createReads) CarriedVersion(context.Context, artifacts.ID, int) (artifacts
 	return artifactsdomain.Version{}, errSpikeReads
 }
 
+func (createReads) Landed(context.Context, artifacts.ID, string, statelog.Freshness) (artifactsdomain.Landed, error) {
+	return artifactsdomain.Landed{}, errSpikeReads
+}
+
 func (createReads) HeldObjects(context.Context, artifacts.ID, []objstore.Hash) (map[objstore.Hash]objstore.Object, error) {
 	return nil, errSpikeReads
 }

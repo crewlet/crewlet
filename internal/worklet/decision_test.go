@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -631,7 +632,11 @@ func TestOnlyAnApproverChoosesAnActsApprovingOption(t *testing.T) {
 func TestAnArtifactLinkThisEngineHandedOutIsCitedAsTheArtifact(t *testing.T) {
 	t.Parallel()
 	const id = "0f2a6c3e-6b1d-4e0a-9d6f-2b4c8a1e7f30"
-	own := "http://crewlet.test/dashboard#/artifacts/" + id
+	art, err := artifacts.ParseID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := art.Link("http://crewlet.test")
 	lookup := fakeEvidence{own: map[string]string{own: id}}
 	d := *decisionFixture()
 	d.Evidence = []decision.Evidence{{Kind: decision.EvidenceURL, Ref: own, Label: "version 8"}}
@@ -647,7 +652,7 @@ func TestAnArtifactLinkThisEngineHandedOutIsCitedAsTheArtifact(t *testing.T) {
 	}
 
 	d.Evidence = []decision.Evidence{{Kind: decision.EvidenceURL,
-		Ref: "http://elsewhere.test/dashboard#/artifacts/" + id}}
+		Ref: art.Link("http://elsewhere.test")}}
 	if _, err := worklet.ValidateDecision(t.Context(), d, worklet.AuthorAgent, lookup); !errors.Is(err, worklet.ErrInvalid) ||
 		!strings.Contains(err.Error(), "https://") {
 		t.Errorf("another host's http address answered %v, want the https refusal", err)

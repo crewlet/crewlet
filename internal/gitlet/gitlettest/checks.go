@@ -25,7 +25,7 @@ func pausedPush(c *Case, p *Person, work string) (Pushed, string, func(), error)
 	held, reached := make(chan struct{}), make(chan struct{})
 	c.Fleet.Faults().Arm(gitletfault.HostAfterUpload, gitletfault.Action{Once: true, Block: held, Reached: reached})
 	done := make(chan Pushed, 1)
-	go func() { done <- p.Push(c.Ctx, work, c.URL(0), "main") }()
+	go func() { done <- p.PushOnce(c.Ctx, work, c.URL(0), "main") }()
 	select {
 	case <-reached:
 	case res := <-done:

@@ -8,7 +8,7 @@
 // argument.
 
 import { send } from "./cdp.mjs"
-import { describe } from "./pages.mjs"
+import { describe } from "./common.mjs"
 
 // FRAMES_MAX is how many frames deep a hit test follows a press: past any
 // page's own nesting of real frames, three or four deep at most. Past it the

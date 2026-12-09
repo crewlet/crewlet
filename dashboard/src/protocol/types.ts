@@ -125,6 +125,7 @@ import type {
 import type { AgentEpisode, AgentMemory, MemoryOverview } from "../contract/memory.ts";
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
+import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type { ExecutorSessionAnswer, ExecutorSessionsAnswer } from "../contract/sessions.ts";
 import type {
   LinkedFromStatus,
@@ -980,7 +981,7 @@ export interface ExecutorRow {
    *  reader but an admin, since it is the company's configuration. */
   provider_key?: string;
   model?: string;
-  /** Which configured cell the run's box is in: direct, container or remote. */
+  /** Which configured cell the run's box is in: direct, container or kubernetes. */
   placement: string;
   /** Whether the job's browser is ready or withheld, as its launch readied it:
    *  everybody's, as the status is. Absent for a job with no browser, and on a
@@ -1022,6 +1023,9 @@ export interface ExecutorRow {
   box_exists: boolean;
   paused_at: string;
   pause_ttl_seconds: number;
+  /** When the launch began waiting for its node's memory for its box's
+   *  harness run, which other runs hold; empty on every other row. */
+  memory_wait_since?: string;
   started_at: string;
   updated_at: string;
   answerable_in_chat: boolean;
@@ -5564,8 +5568,9 @@ export interface ExecutorOutput {
   digest: string;
   /** The text replaces what the asker holds rather than following it. */
   reset?: boolean;
-  /** The host's reading began after the job's own start. */
-  front?: boolean;
+  /** Bytes of the job's stream the host's reading has not read yet, while it
+   *  catches up: `finished` may be true already; 0 once caught up. */
+  behind: number;
   /** Bytes written but not shown yet, until their redaction is settled. */
   held?: number;
 }
@@ -7495,6 +7500,8 @@ export interface ArtifactRow extends ArtifactHead {
   share_count: number;
   /** Only the admin path admitted this read, and the engine recorded it. */
   elevated?: boolean;
+  /** Its link on the company's address (`<api.external_url>/artifact/<label>`, ADR-0200): what Copy link copies. */
+  link: string;
 }
 
 /** `artifact{id}`: one artifact as its page reads it (`artifactsapi.Detail`). */
@@ -8874,6 +8881,8 @@ export interface QueryMap {
   schedule_runs: ScheduleRunsAnswer;
   integrations: IntegrationsAnswer;
   link_hosts: LinkHostsAnswer;
+  /** What whatever runs the engine tells every member, open ones only. */
+  operator_notices: OperatorNoticesAnswer;
   executors: { runs: ExecutorRow[] };
   executor_tail: ExecutorTailAnswer;
   /** What state a launch's browser is in, with no word of the page — decided

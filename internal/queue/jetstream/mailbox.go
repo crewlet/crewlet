@@ -30,7 +30,9 @@ type mail interface {
 // mailbox is one consumer an attachment reads: a standing pull its queue lends
 // it ([standingMailbox]), or a script in this package's tests.
 type mailbox interface {
-	// take is one fetch of up to n deliveries, waiting up to wait ([puller.ask]).
+	// take is one fetch of up to n deliveries, waiting up to wait; a wait of
+	// zero reads what the consumer holds now, ended by the broker's answer
+	// ([puller.ask]).
 	take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error)
 	// late is what earlier requests delivered and no take returned, taken
 	// out; held is the same, left in.
@@ -82,7 +84,7 @@ type standingMailbox struct {
 }
 
 func (b standingMailbox) take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error) {
-	msgs, answered, err := b.p.ask(ctx, n, wait)
+	msgs, answered, err := b.p.ask(ctx, n, wait, b.q.unansweredRead())
 	return asMail(msgs), answered, err
 }
 

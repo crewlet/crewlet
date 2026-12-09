@@ -22,7 +22,7 @@ import (
 )
 
 // A PARKED CALL'S RESULT REACHES ITS SESSION BY THE RELAUNCH, WITH NO NOTE, for
-// a runner that states a ceiling and reads no notes (Cursor Agent's), through
+// a runner that states a ceiling and reads no notes, through
 // the real launcher, bridge, ledger, store and runner: whether the model ends
 // its turn or works on, its job is parked on the call, the call lands with no
 // item, and the relaunch tells the session the call returned, with its result,

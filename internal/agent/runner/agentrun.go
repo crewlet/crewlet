@@ -265,10 +265,10 @@ type Continuation struct {
 	// on the new job, so that job is not carried on again for it.
 	SignInReplaced bool
 
-	// RequestRefused is a launch carrying on a round whose job's continued
-	// session its provider refused ([Refused]): recorded on the new job, so
-	// that job is not carried on again for it.
-	RequestRefused bool
+	// SessionRefused is a launch carrying on a round whose job's continued
+	// session was refused, by its provider or its harness ([Refused]):
+	// recorded on the new job, so that job is not carried on again for it.
+	SessionRefused bool
 
 	// LimitedBeforeWork is a launch carrying on a round whose job met its
 	// model's usage limit before any work ([Limited]).
@@ -295,6 +295,12 @@ type Continuation struct {
 	// has followed; never the larger of the two, which would put that
 	// compacted figure back.
 	NextRequest sandbox.NextRequest
+
+	// PlainBytes is the plaintext that session expands to, as its newest
+	// final capture counted it ([SessionBasis.CopyPlain]): what the relaunch
+	// continuing it in its box holds of its node's memory. Zero where none
+	// was counted.
+	PlainBytes int64
 
 	// Told is what Brief told of the round, and Fresh what the launch's fresh
 	// brief, [AgentRunRequest.Brief], told of it (every call of the round,
@@ -602,6 +608,14 @@ type SessionBasis struct {
 	// kept capture's ([SessionBasis.NextRequest]). Zero where that capture
 	// estimated none.
 	CopyNextRequest sandbox.NextRequest
+
+	// PlainBytes is the plaintext the session the basis continues expands
+	// to, its kept capture's or its base's as the take counted it
+	// (sandbox.SessionCapture.PlainBytes): what the run resuming it holds of
+	// its node's memory (internal/engine's boxWeight). CopyPlain is the same
+	// of the job's own copy in its box, where its newest capture was final
+	// (sandbox.ContinuedSession.CopyPlain). Zero where none was counted.
+	PlainBytes, CopyPlain int64
 
 	// Count is what the session's harness counts the kept capture's session
 	// at before its next request, as the take read its archive whole
@@ -1259,7 +1273,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 		Continue: &Continuation{
 			SessionID: inPlaceSession, Brief: continued,
 			SignInReplaced:    isRotated(carry),
-			RequestRefused:    isRefused(carry),
+			SessionRefused:    isRefused(carry),
 			LimitedBeforeWork: isLimited(carry),
 			// WHAT THAT SESSION SENDS FIRST, as its newest capture measured
 			// it whether the turn kept it or not, or as the read that
@@ -1273,6 +1287,9 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 			// record's off the copy itself where it holds one, else the
 			// newest capture's: the floor's figure where either holds one.
 			NextRequest: inPlaceNextRequest(r.cfg.Resume.NextRequest, basis.CopyNextRequest),
+			// AND WHAT THE COPY EXPANDS TO, which its run holds of its node's
+			// memory resuming it.
+			PlainBytes: basis.CopyPlain,
 			// AND WHAT THE COPY'S BRIEF AND THE FRESH ONE LEFT OUT OF THE
 			// ROUND, which the launch records on the job it opens for the brief
 			// it hands its run.

@@ -192,7 +192,7 @@ func (s *served) postPagePurge(w http.ResponseWriter, r *http.Request) {
 		failErr(w, r, err, key)
 		return
 	}
-	log.Info("page_purged", "page", detail.Page.ID, "title", detail.Page.Title,
+	log.InfoContext(r.Context(), "page_purged", "page", detail.Page.ID, "title", detail.Page.Title,
 		"container", detail.Page.Container, "actor", actor.Name(), "reason", reason,
 		"outcome", written.Outcome.Outcome)
 	answerPage(w, key, detail.Page, written)

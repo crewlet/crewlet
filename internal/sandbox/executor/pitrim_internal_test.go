@@ -240,7 +240,7 @@ func TestATrimmedPiPackKeepsWhatItsResumeLoads(t *testing.T) {
 			if measured, ok := piMeasuredCuts[name]; ok && len(want) != measured {
 				t.Fatalf("the resume's load is %d bytes, want the %d the measured cut kept", len(want), measured)
 			}
-			member, size, mark := piPackRun(t, record, piSupported, trimEverything)
+			member, size, mark := piPackRun(t, record, piSupported(), trimEverything)
 			if !bytes.Equal(member, want) {
 				t.Errorf("the pack kept %d bytes of the file, want the %d its resume loads:\n%s", len(member),
 					len(want), firstApart(string(member), string(want)))
@@ -295,7 +295,7 @@ func TestAPiPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			member, _, mark := piPackRun(t, record, piSupported, trimEverything)
+			member, _, mark := piPackRun(t, record, piSupported(), trimEverything)
 			if !bytes.Equal(member, record) || mark != "" {
 				t.Errorf("the pack kept %d of %d bytes and said %q, want it whole and unsaid", len(member),
 					len(record), mark)
@@ -312,7 +312,7 @@ func TestAPiPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 func TestOnlyTheMeasuredPiReleaseIsTrimmed(t *testing.T) {
 	t.Parallel()
 	record := piFixture(t, "compacted-twice.session.jsonl")
-	for _, release := range []string{"", "1.5.9", "1.6.1", piSupported + "1"} {
+	for _, release := range []string{"", "1.5.9", "1.6.1", piSupported() + "1"} {
 		t.Run(release, func(t *testing.T) {
 			t.Parallel()
 			member, _, mark := piPackRun(t, record, release, trimEverything)
@@ -353,7 +353,7 @@ func TestEveryPiPackTrimsAtTheTakesBounds(t *testing.T) {
 			t.Errorf("the %s pack does not trim at the take's bounds by its release", name)
 		}
 	}
-	for printed, want := range map[string]string{piSupported: piSupported, piSupported + "-beta.1": "", "": ""} {
+	for printed, want := range map[string]string{piSupported(): piSupported(), piSupported() + "-beta.1": "", "": ""} {
 		out, _, code := codexShell(t, t.TempDir(), "v="+shellword.Quote(printed)+"\n"+piReleaseParse()+
 			piCapture(Paths{Home: t.TempDir()})+`printf '%s' "$`+trimRelVar+`"`)
 		if code != 0 || out != want || releaseOf(printed) != want {
@@ -362,14 +362,14 @@ func TestEveryPiPackTrimsAtTheTakesBounds(t *testing.T) {
 		}
 	}
 	box := sandbox.NewFakeSandbox("box-1")
-	box.Put(PathsFor(box).SessionRecord(), "id "+piTrimSession+"\ncontinued yes\nwhy \nrelease "+piSupported+"\n")
+	box.Put(PathsFor(box).SessionRecord(), "id "+piTrimSession+"\ncontinued yes\nwhy \nrelease "+piSupported()+"\n")
 	box.ExecFunc = func(_ context.Context, _ string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		return sandbox.ExecResult{ExitCode: packNothing}, nil
 	}
 	if _, err := NewPi().PackSave(t.Context(), box, "node:1", piTrimSession); err != nil {
 		t.Fatal(err)
 	}
-	want := strings.ReplaceAll(trimRelVar+"="+shellword.Quote(piSupported)+"\n", "'", `'\''`)
+	want := strings.ReplaceAll(trimRelVar+"="+shellword.Quote(piSupported())+"\n", "'", `'\''`)
 	if execs := box.Execs(); len(execs) == 0 || !strings.Contains(execs[len(execs)-1].Command, want) {
 		t.Errorf("a save names no release off its record to trim by: %+v", execs)
 	}

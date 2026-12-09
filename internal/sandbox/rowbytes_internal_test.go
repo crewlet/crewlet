@@ -721,6 +721,7 @@ func worstRow(t *testing.T) PendingRun {
 			ContentKey: plain(secrets.MaxStreamKeyIDBytes), Carried: true})
 	}
 	capture.ArchiveBytes, capture.MediaCount = executorkeep.ArchiveMaxBytes, executorkeep.MediaMaxCount
+	capture.PlainBytes = executorkeep.SessionPlainMaxBytes
 	if err := capture.Bounded(); err != nil {
 		t.Fatalf("the worst capture is past what the row carries: %v", err)
 	}
@@ -926,7 +927,8 @@ func worstRow(t *testing.T) PendingRun {
 			MediaBytes: math.MaxInt64, ContentKey: plain(256), Harness: plain(32), HarnessVersion: plain(64), SessionID: plain(128),
 			Entry:         plain(executorkeep.EntryMaxBytes),
 			ArchiveFormat: 99, Home: plain(1024), Workspace: plain(1024), ContextTokens: math.MaxInt64,
-			Interrupted: true, CapturedAt: worstAt, WentOn: true, Lost: true, EndedAt: worstAt}},
+			Interrupted: true, CapturedAt: worstAt, WentOn: true, Lost: true, EndedAt: worstAt,
+			PlainBytes: executorkeep.SessionPlainMaxBytes}},
 		func(b *ConversationBase, pad string) {
 			b.Extra = map[string]json.RawMessage{"pad": json.RawMessage(`"` + pad + `"`)}
 		})
@@ -1080,6 +1082,9 @@ func worstRow(t *testing.T) PendingRun {
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
 		PausedAt: worstAt, Deadline: worstAt, LaunchNode: plain(64),
+		// THE WEIGHT ITS BOX HOLDS of the node's box line, and when its launch
+		// began waiting for it.
+		BoxWeight: math.MaxInt64, MemoryWaitSince: worstAt,
 		Lost: &JobLoss{Cause: LossCause(plain(32)), Node: plain(64), At: worstAt}, RoundLosses: math.MaxInt,
 		Round: uuid.NewString(), AnsweredJob: uuid.NewString(),
 		HeldFor: Condition(plain(32)), HeldUntil: worstAt, Holds: math.MaxUint64,

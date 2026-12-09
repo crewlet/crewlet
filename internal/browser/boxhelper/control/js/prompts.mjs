@@ -8,8 +8,9 @@
 // without the listener. internal/browser/boxhelper/control's package doc
 // carries the argument.
 
+import { describe } from "./common.mjs"
 import { choose, drop } from "./hit.mjs"
-import { ID_MAX, describe, guarded } from "./pages.mjs"
+import { ID_MAX, guarded } from "./pages.mjs"
 
 // Prompts is one supervisor's account of what its pages ask. pages is the live
 // view's registry, which names each page's tab and the page in view, and draws

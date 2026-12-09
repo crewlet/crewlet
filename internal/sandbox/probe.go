@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/crewlet/crewlet/internal/boxproto"
 )
 
 // A CELL PROBE answers "can a box start in this cell on this node, now?" for
@@ -75,30 +73,9 @@ func ProbeContainer(ctx context.Context, runtime string) CellProbe {
 	return probeRuntime(ctx, path, CellProbeBudget)
 }
 
-// ProbeRemote probes the remote cell: its box service answers this engine's
-// token within [CellProbeBudget] and speaks this build's protocol. p is the
-// cell's backend, nil where none is built.
-func ProbeRemote(ctx context.Context, p Provider) CellProbe {
-	service, ok := p.(*BoxService)
-	if !ok {
-		return CellProbe{Detail: "no box service is configured on this node",
-			Fix: "Set providers.sandbox.remote to the box service's URL and token"}
-	}
-	ctx, cancel := context.WithTimeout(ctx, CellProbeBudget)
-	defer cancel()
-	if err := service.Service(ctx); err != nil {
-		fix := "Check that the box service is up and reachable from this node"
-		if why, _ := WhyOf(err); why == WhyConfiguration {
-			fix = "Check providers.sandbox.remote: its token, and a service that speaks protocol " + boxproto.Version
-		}
-		return CellProbe{Detail: err.Error(), Fix: fix}
-	}
-	return CellProbe{Ready: true, Detail: "box service " + service.base.Redacted() + " answers"}
-}
-
 // ProbeKubernetes asks the Kubernetes API for this node's box pods, which
-// needs the engine's token, the API server's answer and its right to list
-// pods in the boxes namespace.
+// needs the engine's service account, the API server's answer and its right
+// to list pods in the boxes namespace.
 func ProbeKubernetes(ctx context.Context, p Provider) CellProbe {
 	boxes, ok := p.(*KubeBoxes)
 	if !ok {

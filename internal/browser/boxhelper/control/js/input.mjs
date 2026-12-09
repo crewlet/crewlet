@@ -10,8 +10,8 @@
 // control.records kept for a batch sent again.
 // internal/browser/boxhelper/control's package doc carries the argument.
 
+import { describe } from "./common.mjs"
 import { drop, popup } from "./hit.mjs"
-import { describe } from "./pages.mjs"
 
 // KINDS is every kind of event this build reads, each with the members it
 // requires and those it may set beside its kind.

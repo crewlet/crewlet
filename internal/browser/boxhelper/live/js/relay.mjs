@@ -104,8 +104,9 @@ function route(url) {
     u.search === "" && u.hash === "" && u.pathname.endsWith("/browser")
 }
 
-// errorCode is what of an error the log may carry: its code, never its
-// message, which may hold the route and so the token.
+// errorCode is what of an error the log may carry: its code, or its name
+// where it has no string code, never its message, which may hold the route
+// and so the token.
 export function errorCode(err) {
   return typeof err?.code === "string" ? err.code.slice(0, WORD_MAX) : String(err?.name ?? "error").slice(0, WORD_MAX)
 }

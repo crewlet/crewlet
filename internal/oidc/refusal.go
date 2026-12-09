@@ -27,6 +27,9 @@ const (
 	ReasonSubject         Reason = "subject"
 	ReasonEmailUnverified Reason = "email_unverified"
 	ReasonEmail           Reason = "email"
+	ReasonType            Reason = "type"
+	ReasonNoticeID        Reason = "notice_id"
+	ReasonEvent           Reason = "event"
 )
 
 // Reasons are every reason, in the order the flow meets them.
@@ -35,6 +38,7 @@ var Reasons = []Reason{
 	ReasonAlgorithm, ReasonCritical, ReasonUnknownKey, ReasonKeyType, ReasonSignature,
 	ReasonIssuer, ReasonAudience, ReasonAuthorizedParty, ReasonNonce, ReasonExpired,
 	ReasonIssuedAt, ReasonNotYetValid, ReasonSubject, ReasonEmailUnverified, ReasonEmail,
+	ReasonType, ReasonNoticeID, ReasonEvent,
 }
 
 // Valid reports whether r is a reason this build knows.
@@ -46,22 +50,25 @@ var sentences = map[Reason]string{
 	ReasonCode:            "the issuer returned no usable code",
 	ReasonIssuerRefused:   "the issuer refused to exchange the code",
 	ReasonNoIDToken:       "the issuer's answer carried no ID token",
-	ReasonMalformed:       "the ID token is not a well-formed signed token",
-	ReasonAlgorithm:       "the ID token is signed by an algorithm this engine does not accept from this issuer",
-	ReasonCritical:        "the ID token names a critical extension this engine does not implement",
-	ReasonUnknownKey:      "the ID token names a key the issuer does not publish for signing",
-	ReasonKeyType:         "the ID token's key cannot carry the algorithm it names",
-	ReasonSignature:       "the ID token's signature does not verify",
-	ReasonIssuer:          "the ID token is from another issuer",
-	ReasonAudience:        "the ID token is not for this client",
+	ReasonMalformed:       "the token is not a well-formed signed token",
+	ReasonAlgorithm:       "the token is signed by an algorithm this engine does not accept from this issuer",
+	ReasonCritical:        "the token names a critical extension this engine does not implement",
+	ReasonUnknownKey:      "the token names a key the issuer does not publish for signing",
+	ReasonKeyType:         "the token's key cannot carry the algorithm it names",
+	ReasonSignature:       "the token's signature does not verify",
+	ReasonIssuer:          "the token is from another issuer",
+	ReasonAudience:        "the token is not for this client",
 	ReasonAuthorizedParty: "the ID token was not issued to this client",
-	ReasonNonce:           "the ID token does not carry this sign-in's nonce",
-	ReasonExpired:         "the ID token has expired",
-	ReasonIssuedAt:        "the ID token was not issued during this sign-in",
+	ReasonNonce:           "the ID token does not carry this sign-in's nonce, or a notice carries one",
+	ReasonExpired:         "the token has expired",
+	ReasonIssuedAt:        "the token was not issued during this sign-in, or a notice is not recent",
 	ReasonNotYetValid:     "the ID token is not valid yet",
-	ReasonSubject:         "the ID token's subject is missing or not one an issuer may send",
+	ReasonSubject:         "the token's subject is missing or not one an issuer may send",
 	ReasonEmailUnverified: "the issuer does not say it verified the address",
 	ReasonEmail:           "the ID token carries no usable address",
+	ReasonType:            "the token's typ is not the kind of notice it was sent as",
+	ReasonNoticeID:        "the notice carries no usable jti",
+	ReasonEvent:           "the notice does not carry exactly the one event it was sent as",
 }
 
 // Refusal is an issuer's answer refused. It names its reason and, for a token

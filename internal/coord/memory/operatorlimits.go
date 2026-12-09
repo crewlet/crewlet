@@ -34,7 +34,8 @@ func (f *Fleet) SetOperatorLimits(_ context.Context, l coord.OperatorLimits) (co
 		return coord.OperatorLimits{}, false, nil
 	}
 	f.version++
-	l.SetAt, l.Version = l.SetAt.UTC(), f.version
+	l = l.UTC()
+	l.Version = f.version
 	f.operatorLimits = &l
 	return l, true, nil
 }
