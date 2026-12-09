@@ -40,7 +40,10 @@ in it. Every command, read and write is one `pods/exec` of the same argv, a
 `/bin/sh` frame that reads its script from the first line of stdin, the rest
 of stdin a write's bytes, so no command, path or credential reaches the API
 server's URL or its audit log. Reads and writes use only `sh`, `cat`, `dd`,
-`wc`, `mv`, `mkdir`, `rm` and `/proc`. The pod's name is the box's id, the box
+`wc`, `stat`, `mv`, `mkdir`, `rm` and `/proc`. A read names the file it opened
+by its `stat` identity, as a remote box's read does across requests, so a later
+exec tells what became of the file and reads its range again by its path. The
+pod's name is the box's id, the box
 is a full `Sandbox` that answers to the same contract suites as every other,
 and the node that launched it drives it as ADR-0188 says.
 

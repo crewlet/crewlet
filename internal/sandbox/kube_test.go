@@ -113,11 +113,16 @@ func kubePoll(t *testing.T, done func() bool, msg string) {
 }
 
 // A KUBERNETES BOX KEEPS THE FILE CONTRACT, its reads and writes execs of the
-// box image's own tools.
+// box image's own tools, a read telling what became of its file by path
+// across execs and reading its range again by path, as a remote box's does.
 func TestAKubernetesBoxKeepsTheFileContract(t *testing.T) {
 	t.Parallel()
-	sandboxtest.Box(t, func(t *testing.T) sandbox.Sandbox {
-		return sandbox.CapReads(newKube(t).kubeBox(t, sandbox.Spec{}), sandboxtest.ReadCap)
+	sandboxtest.Box(t, func(t *testing.T) (sandbox.Sandbox, sandboxtest.InPlace) {
+		f := newKube(t)
+		box := f.kubeBox(t, sandbox.Spec{})
+		edit := hostEdits(box.Home(), f.cluster.Home(box.ID()))
+		edit.AgainByPath = true
+		return sandbox.CapReads(box, sandboxtest.ReadCap), edit
 	})
 }
 
