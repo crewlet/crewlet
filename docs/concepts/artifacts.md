@@ -182,6 +182,17 @@ objects. Only then does a byte move.
   handed one; the engine reads the box itself.
 - **Finalize reads every new object back** through the verifying reader before
   the version is recorded, so the row's digest is the stored bytes' digest.
+- **The coordination store keeps the time, not a node's clock.** An upload's
+  transfer window (fifteen minutes and a pace per mebibyte, an hour at most) is
+  a [lease](coordination.md#what-the-fleet-shares) the store ends, which every
+  transfer, finalize and early release asks about. A publish retried under the
+  same operation key is refused `409 upload_consumed` while the store holds the
+  first attempt's lease, which it renews as it runs at the seat lease TTL and
+  gives back as it ends: a retry after its node died waits that TTL. An attempt
+  whose renewals went unanswered writes no version and leaves the retry to it.
+  An upload's record is read only by a build of its own format, so a rolling
+  upgrade that changes it refuses an upload begun on the other build, never
+  finishing one twice.
 
 One principal may hold `artifacts.limits.pending_bytes` reserved (512 MiB by
 default) and a company four times that; past it an intent is refused `429

@@ -119,11 +119,17 @@ type harness struct {
 	backend objstore.Backend
 	objects *objstore.Store
 	fleet   *memory.Fleet
-	domain  *domainNode
-	cdn     *fakeCDN
-	meter   *meter
-	judged  *judged
-	svc     *artifactupload.Service
+	// leases is the coordination store's leases, on the harness's clock:
+	// the store's clock, which a node's own may stand apart from
+	// ([harness.nodeAt]).
+	leases *memory.Backend
+	domain *domainNode
+	cdn    *fakeCDN
+	meter  *meter
+	judged *judged
+	svc    *artifactupload.Service
+	// deps built svc, which [harness.nodeAt] builds another node from.
+	deps artifactupload.Deps
 
 	// fillable is the backend a fillable harness fills, nil otherwise.
 	fillable *fillableBackend
@@ -137,6 +143,11 @@ type harness struct {
 	// adopted is the company's adopted brand the domain answers, nil for
 	// none: what a brand copy and a deck begun in the brand read.
 	adopted *artifactsdomain.Adoption
+
+	// carried runs as the next publish reads the version it carries on, after
+	// its run holds its upload, and once: what a case does while a run is
+	// under way.
+	carried func()
 }
 
 // brandReads is the domain's reader answering the case's adopted brand: an
@@ -152,6 +163,13 @@ type brandReads struct {
 // the version read whole is the version.
 func (r brandReads) CarriedVersion(ctx context.Context, id artifacts.ID, number int) (
 	artifactsdomain.Version, error) {
+	r.h.mu.Lock()
+	during := r.h.carried
+	r.h.carried = nil
+	r.h.mu.Unlock()
+	if during != nil {
+		during()
+	}
 	return r.Version(ctx, id, number)
 }
 
@@ -242,9 +260,10 @@ func (w *losingWrites) Publish(ctx context.Context, c artifactsdomain.Call,
 
 func newHarness(t *testing.T, o options) *harness {
 	t.Helper()
-	h := &harness{t: t, clock: &clock{t: start}, fleet: memory.NewFleet(),
+	h := &harness{t: t, clock: &clock{t: start}, fleet: memory.NewFleet(), leases: memory.New(),
 		meter:  &meter{counts: map[string]uint64{}, gauges: map[string]float64{}},
 		judged: &judged{}, limits: defaultLimits()}
+	h.leases.Clock = h.clock.Now
 	mem := memobj.NewAt(h.clock.Now)
 	h.backend = mem
 	switch {
@@ -286,7 +305,8 @@ func newHarness(t *testing.T, o options) *harness {
 		t.Fatal(err)
 	}
 	deps := artifactupload.Deps{
-		Objects: store, Reservations: h.fleet, Writes: h.domain.writer,
+		Objects: store, Reservations: h.fleet, Leases: h.leases, FinalizeTTL: finalizeTTL,
+		Holder: "node-a:1", Monotonic: h.clock.Now, Writes: h.domain.writer,
 		Reads: brandReads{Reader: h.domain.reader, h: h},
 		Limits: func() artifacts.Limits {
 			h.mu.Lock()
@@ -311,10 +331,30 @@ func newHarness(t *testing.T, o options) *harness {
 		}
 		deps.Vendor = cache
 	}
+	h.deps = deps
 	if h.svc, err = artifactupload.New(deps); err != nil {
 		t.Fatal(err)
 	}
 	return h
+}
+
+// finalizeTTL is a harness's finalize lease TTL: the default seat lease's.
+const finalizeTTL = 45 * time.Second
+
+// nodeAt is another node of the harness's fleet, sharing every store, whose
+// own clock stands ahead of the store's by offset (behind, for a negative
+// one): the clock it stamps and judges by, and keeps its leases' windows on.
+func (h *harness) nodeAt(offset time.Duration) *artifactupload.Service {
+	h.t.Helper()
+	deps := h.deps
+	deps.Holder = fmt.Sprintf("node-at-%v:1", offset)
+	deps.Now = func() time.Time { return h.clock.Now().Add(offset) }
+	deps.Monotonic = deps.Now
+	svc, err := artifactupload.New(deps)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return svc
 }
 
 func defaultLimits() artifacts.Limits {

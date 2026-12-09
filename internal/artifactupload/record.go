@@ -22,8 +22,12 @@ import (
 // both win.
 
 // recordVersion is the record's format, written into every record so a later
-// build can tell what it is reading.
-const recordVersion = 1
+// build can tell what it is reading. Read only at its own version: version 2
+// left the finalize claim to a lease ([finalizeLease]), so a version 1 build,
+// reading no claim on a newer record, would run beside a live finalize, and
+// this build, holding no lease an older run took, would run beside one of
+// its; each refuses the other's records rather than run twice.
+const recordVersion = 2
 
 // purpose is what an upload is for.
 type purpose string
@@ -147,18 +151,14 @@ type record struct {
 
 	Created time.Time `json:"created"`
 
-	// Expires ends the transfer window: no transfer starts after it and no
-	// finalize claims the upload after it.
+	// Expires is the transfer window's end by the intent's clock, which the
+	// client is told and the ledger's early release reads as a hint; the
+	// window lease decides ([Service.windowOpen]).
 	Expires time.Time `json:"expires"`
 
 	State       recordState `json:"state"`
 	FinalizeKey string      `json:"finalize_key,omitempty"`
-
-	// Claimed is when the run holding the finalize took it, zero once that
-	// run ended: what keeps a second run of the same operation from racing
-	// the first ([claimLease]).
-	Claimed time.Time `json:"claimed,omitzero"`
-	Outcome *outcome  `json:"outcome,omitempty"`
+	Outcome     *outcome    `json:"outcome,omitempty"`
 
 	// Carried are the declared paths the artifact already held, which an
 	// intent answered without a transfer.
@@ -231,9 +231,10 @@ func (s *Service) readRecord(ctx context.Context, id string) (*record, uint64, e
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return nil, 0, fmt.Errorf("artifactupload: upload %s's record is not one this build reads: %w", id, err)
 	}
-	if r.V > recordVersion {
-		return nil, 0, fmt.Errorf("artifactupload: upload %s was recorded by a newer build (format %d); "+
-			"finish it on a node running that build", id, r.V)
+	if r.V != recordVersion {
+		return nil, 0, fmt.Errorf("artifactupload: upload %s was recorded by a build of another format "+
+			"(%d; this build reads %d): finish it on a node running that build, or begin another upload "+
+			"under a new operation key", id, r.V, recordVersion)
 	}
 	return &r, rev, nil
 }

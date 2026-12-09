@@ -208,6 +208,7 @@ func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req Create
 	if err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
+	defer r.end(ctx)
 	if done, ok := r.answered(); ok {
 		return done.Published, done.Report, nil
 	}
@@ -217,6 +218,9 @@ func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req Create
 		return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
 	}
 	in.Label = req.Label
+	if err = r.fence(); err != nil {
+		return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
+	}
 	published, err := s.writes.Create(ctx, c, artifactsdomain.CreateInput{
 		Kind: req.Kind, Title: req.Title, Description: req.Description, Icon: req.Icon,
 		Owner: req.Owner, OwnerKind: req.OwnerKind, SourceKey: req.SourceKey,
@@ -283,6 +287,7 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	if err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
+	defer r.end(ctx)
 	if done, ok := r.answered(); ok {
 		return done.Published, done.Report, nil
 	}
@@ -307,6 +312,9 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 		return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
 	}
 	in.Artifact, in.Base, in.Force, in.Label = req.Artifact, req.Base, req.Force, req.Label
+	if err = r.fence(); err != nil {
+		return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
+	}
 	decided := s.now()
 	published, err := s.writes.Publish(ctx, c, in)
 	if bytesFree(req) {
@@ -416,7 +424,10 @@ func (s *Service) addAsset(ctx context.Context, c artifactsdomain.Call, id artif
 	}
 	f := rec.Files[i]
 	if f.State != fileNamed {
-		if !rec.Expires.After(s.now()) {
+		switch open, err := s.windowOpen(ctx, upload); { //nolint:govet // shadow: scoped to this block; see .golangci.yml
+		case err != nil:
+			return artifactsdomain.Asset{}, err
+		case !open:
 			return artifactsdomain.Asset{}, fmt.Errorf("%w: %s", ErrUploadExpired, upload)
 		}
 		if f.State == fileDeleted || (f.Transport == transportEngine && f.State != fileStored) {

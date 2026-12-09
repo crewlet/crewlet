@@ -55,7 +55,7 @@ func TestALedgerChangeReadsABoundedNumberOfRecords(t *testing.T) {
 	ctx := t.Context()
 	res := &lossyLedger{Fleet: memory.NewFleet(), lose: 2}
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	s := &Service{res: res, now: func() time.Time { return now }}
+	s := &Service{leases: memory.New(), res: res, now: func() time.Time { return now }}
 	l := ledger{V: ledgerVersion}
 	for range 20 {
 		r := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposePublish, Created: now,
@@ -152,7 +152,7 @@ func TestAnAbandonedUploadIsReleasedBehindHoldsThatCannotBe(t *testing.T) {
 			t.Parallel()
 			fleet := memory.NewFleet()
 			now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-			s := &Service{res: fleet, now: func() time.Time { return now }}
+			s := &Service{leases: memory.New(), res: fleet, now: func() time.Time { return now }}
 			open := abandonedBehind(t, s, fleet, earlyReads, 1)
 			for change := 1; change <= 2; change++ {
 				if err := s.changeLedger(t.Context(), c.change); err != nil && !errors.Is(err, errFull) {
@@ -199,7 +199,7 @@ func TestARefusedReservationKeepsTheReleaseItMade(t *testing.T) {
 func nearlyFull(t *testing.T, fleet *memory.Fleet) (*Service, string) {
 	t.Helper()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	s := &Service{res: fleet, now: func() time.Time { return now },
+	s := &Service{leases: memory.New(), res: fleet, now: func() time.Time { return now },
 		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
 	open := abandonedBehind(t, s, fleet, 0, 10)
 	l := storedLedger(t, fleet)
@@ -283,10 +283,10 @@ func TestAReleaseLeavesAHoldARetriedIntentTookUp(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	retry := &Service{res: fleet, now: func() time.Time { return now.Add(time.Second) },
+	retry := &Service{leases: memory.New(), res: fleet, now: func() time.Time { return now.Add(time.Second) },
 		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
 	res := &interleaved{Fleet: fleet}
-	s := &Service{res: res, now: func() time.Time { return now }}
+	s := &Service{leases: memory.New(), res: res, now: func() time.Time { return now }}
 	abandoned := abandonedBehind(t, s, fleet, 0, 10)
 	res.between = func() {
 		later := now.Add(time.Second)
@@ -317,7 +317,7 @@ func TestARetriedIntentTakesUpTheHoldItsFirstAttemptLeft(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	s := &Service{res: fleet, now: func() time.Time { return now },
+	s := &Service{leases: memory.New(), res: fleet, now: func() time.Time { return now },
 		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
 	upload := uuid.NewString()
 	first := hold{Upload: upload, Principal: "ada.lovelace", Bytes: 10, Until: now.Add(time.Hour),
@@ -356,7 +356,7 @@ func TestATakenUpHoldIsNeverWeakened(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	s := &Service{res: fleet, now: func() time.Time { return now },
+	s := &Service{leases: memory.New(), res: fleet, now: func() time.Time { return now },
 		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
 	r := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposePublish, Created: now,
 		Expires: now.Add(5 * time.Minute), State: stateOpen}
@@ -403,9 +403,9 @@ func TestAReleaseDropsAHoldAnotherNodeOnlyRechecked(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	other := &Service{res: fleet, now: func() time.Time { return now }}
+	other := &Service{leases: memory.New(), res: fleet, now: func() time.Time { return now }}
 	res := &interleaved{Fleet: fleet}
-	s := &Service{res: res, now: func() time.Time { return now }}
+	s := &Service{leases: memory.New(), res: res, now: func() time.Time { return now }}
 	abandoned := abandonedBehind(t, s, fleet, 0, 10)
 	res.between = func() {
 		if err := other.changeLedger(t.Context(), func(*ledger, time.Time) error { return nil }); err != nil {
@@ -434,9 +434,9 @@ func TestAReleaseDropsWhatAnotherReleaseLeftOfItsHold(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	other := &Service{res: fleet, now: func() time.Time { return now }}
+	other := &Service{leases: memory.New(), res: fleet, now: func() time.Time { return now }}
 	res := &interleaved{Fleet: fleet}
-	s := &Service{res: res, now: func() time.Time { return now }}
+	s := &Service{leases: memory.New(), res: res, now: func() time.Time { return now }}
 	abandoned := abandonedBehind(t, s, fleet, 0, 10)
 	res.between = func() {
 		if err := other.changeLedger(t.Context(), func(l *ledger, _ time.Time) error {
@@ -472,7 +472,7 @@ func TestAHoldMadeForAReleasedUploadIsNeverTakenForTheReleasedOne(t *testing.T) 
 	t.Run("made by the same change", func(t *testing.T) {
 		t.Parallel()
 		fleet := memory.NewFleet()
-		s := &Service{res: fleet, now: func() time.Time { return now }}
+		s := &Service{leases: memory.New(), res: fleet, now: func() time.Time { return now }}
 		abandoned := abandonedBehind(t, s, fleet, 0, 10)
 		if err := s.changeLedger(t.Context(), func(l *ledger, now time.Time) error {
 			l.Holds = append(l.Holds, hold{Upload: abandoned, Principal: "ada.lovelace", Bytes: 10,
@@ -489,9 +489,9 @@ func TestAHoldMadeForAReleasedUploadIsNeverTakenForTheReleasedOne(t *testing.T) 
 	t.Run("written by another node", func(t *testing.T) {
 		t.Parallel()
 		fleet := memory.NewFleet()
-		other := &Service{res: fleet, now: func() time.Time { return now.Add(time.Second) }}
+		other := &Service{leases: memory.New(), res: fleet, now: func() time.Time { return now.Add(time.Second) }}
 		res := &interleaved{Fleet: fleet}
-		s := &Service{res: res, now: func() time.Time { return now }}
+		s := &Service{leases: memory.New(), res: res, now: func() time.Time { return now }}
 		abandoned := abandonedBehind(t, s, fleet, 0, 10)
 		res.between = func() {
 			if err := other.changeLedger(t.Context(), func(l *ledger, now time.Time) error {

@@ -435,13 +435,7 @@ func (r *run) fail(ctx context.Context, cause error) error {
 	ctx = context.WithoutCancel(ctx)
 	if !refused(cause) {
 		// AN OUTCOME NOBODY COULD ESTABLISH keeps everything for the retry,
-		// and gives the lease back so the retry need not wait for it.
-		if _, err := r.s.updateRecord(ctx, r.stage.ID, func(rec *record) error {
-			rec.Claimed = time.Time{}
-			return nil
-		}); err != nil {
-			log.WarnContext(ctx, "artifact_upload_record_failed", "upload", r.stage.ID, "error", err.Error())
-		}
+		// which takes the record up once this run's lease is given back.
 		return cause
 	}
 	var deleted []objstore.Key
@@ -473,7 +467,6 @@ func (r *run) fail(ctx context.Context, cause error) error {
 		} else {
 			rec.State, rec.FinalizeKey = stateOpen, ""
 		}
-		rec.Claimed = time.Time{}
 		return nil
 	})
 	if err != nil {
@@ -507,7 +500,7 @@ func (r *run) close(ctx context.Context, published artifactsdomain.Published, m 
 				rec.Files[i].State = fileNamed
 			}
 		}
-		rec.State, rec.Claimed = stateClosed, time.Time{}
+		rec.State = stateClosed
 		rec.Outcome = &outcome{Published: published, Report: r.report()}
 		return nil
 	})

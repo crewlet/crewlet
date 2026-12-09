@@ -199,10 +199,10 @@ func (s *Service) AdoptBrand(ctx context.Context, c artifactsdomain.Call, kit ar
 		files: map[string]*pending{}, removes: map[string]bool{}, vendored: map[string]bool{},
 		versions: map[int]artifactsdomain.Version{}}
 	if c.OpKey != "" {
-		if r.stage, r.stageNew, err = s.stageFor(ctx, c, principal, "brand:"+kit.String(),
-			artifacts.ID{}); err != nil {
+		if err = r.takeStage(ctx, "brand:"+kit.String(), artifacts.ID{}); err != nil {
 			return artifactsdomain.Written{}, err
 		}
+		defer r.end(ctx)
 	}
 	if done, ok := r.answered(); ok {
 		return artifactsdomain.Written{Result: done.Published.Result}, nil
@@ -226,6 +226,9 @@ func (s *Service) AdoptBrand(ctx context.Context, c artifactsdomain.Call, kit ar
 			ContentType: f.typ.Served, Object: f.entry.Object})
 		in.Uploaded = append(in.Uploaded, f.entry.Object.Key)
 		named.Files = append(named.Files, f.entry)
+	}
+	if err = r.fence(); err != nil {
+		return artifactsdomain.Written{}, r.fail(ctx, err)
 	}
 	written, err := s.writes.AdoptBrand(ctx, c, in)
 	if err != nil {

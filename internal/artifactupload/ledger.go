@@ -172,10 +172,13 @@ var errLostLedger = errors.New("artifactupload: the reservation ledger kept chan
 const earlyReads = 4
 
 // earlyRecheck is how long a hold whose record was read and not releasable
-// (claimed by a publish, a file still streaming, or gone) waits to be read
-// again, so the holds behind it are read in the meantime: [claimLease], the
-// longest a live publish keeps a record it claimed from being released.
-const earlyRecheck = claimLease
+// (its window still open on the store's word, claimed by a publish, a file
+// still streaming, or gone) waits to be read again, so the holds behind it
+// are read in the meantime. FIFTEEN MINUTES, the shortest window an intent
+// opens (objstore.PresignTerm of an empty file): a window read early, by a
+// node ahead of its intent's clock, is read at most four times more across
+// the longest window, an hour.
+const earlyRecheck = 15 * time.Minute
 
 // changeLedger applies change to the current ledger and writes it, reading
 // again on a lost race. Before each round it releases what has lapsed or been
@@ -268,14 +271,15 @@ func (s *Service) decided(ctx context.Context, refusal, err error) error {
 }
 
 // releaseAbandoned releases, ahead of their lapse, the holds of uploads whose
-// transfer window has closed with no publish having claimed them, where the
-// engine knows every put and no write of unknown outcome was offered a file
+// window the store has closed (a hold's Expires, the intent's clock, only says
+// when to ask) with no publish having claimed them, where the engine knows
+// every put and no write of unknown outcome was offered a file
 // ([record.keeps]): it deletes the upload's record first (so no transfer or
-// finalize can take it after), then every object it stored, and adds the holds
-// that may go to released, as it saw them. A hold whose objects could not all
-// be deleted is kept, and lapses on its own. It reads at most [earlyReads]
-// records not in read, adding each to it; the change moves each kept one's
-// Expires on, so a hold it cannot release never pins the reads.
+// finalize can take it after), then every object it stored, and adds the
+// holds that may go to released, as it saw them. A hold whose objects could
+// not all be deleted is kept, and lapses on its own. It reads at most
+// [earlyReads] records not in read, adding each to it; the change moves each
+// kept one's Expires on, so a hold it cannot release never pins the reads.
 func (s *Service) releaseAbandoned(ctx context.Context, l *ledger, now time.Time, read map[string]bool,
 	released map[string]hold) {
 
@@ -294,6 +298,11 @@ func (s *Service) releaseAbandoned(ctx context.Context, l *ledger, now time.Time
 			continue
 		}
 		if slices.ContainsFunc(r.Files, func(f file) bool { return f.State == fileStreaming }) {
+			continue
+		}
+		// A WINDOW THE STORE STILL HOLDS OPEN is a live upload, however late
+		// this node's clock reads it; one it cannot say of is kept too.
+		if open, err := s.windowOpen(ctx, r.ID); err != nil || open {
 			continue
 		}
 		gone, err := s.res.DeleteUploadRecord(ctx, r.ID, rev)

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
@@ -47,14 +46,15 @@ func (s *Service) transfer(ctx context.Context, c artifactsdomain.Call, upload, 
 	if err != nil {
 		return classify(err)
 	}
-	var (
-		claimed file
-		expires time.Time
-	)
+	// THE WINDOW IS THE STORE'S: how long it has left, read once ahead of the
+	// claim, which a window closing in between does not undo.
+	left, err := s.windowLeft(ctx, upload)
+	if err != nil {
+		return err
+	}
+	var claimed file
 	_, err = s.updateRecord(ctx, upload, func(r *record) error {
 		switch {
-		case !r.Expires.After(s.now()):
-			return fmt.Errorf("%w: %s", ErrUploadExpired, upload)
 		case r.State != stateOpen:
 			return fmt.Errorf("%w: upload %s is claimed by a publish", ErrUploadConsumed, upload)
 		}
@@ -76,7 +76,7 @@ func (s *Service) transfer(ctx context.Context, c artifactsdomain.Call, upload, 
 				"declared %d", size, f.Size)}
 		}
 		f.State = fileStreaming
-		claimed, expires = *f, r.Expires
+		claimed = *f
 		return nil
 	})
 	if err != nil {
@@ -86,7 +86,7 @@ func (s *Service) transfer(ctx context.Context, c artifactsdomain.Call, upload, 
 	want := claimed.object()
 	// THE PUT ENDS NO LATER THAN ITS HOLD ASSUMED: the window, and the
 	// file's own pace for a transfer begun at its end.
-	putCtx, cancel := context.WithDeadline(ctx, expires.Add(objstore.PaceFor(claimed.Size)))
+	putCtx, cancel := context.WithTimeout(ctx, left+objstore.PaceFor(claimed.Size))
 	defer cancel()
 	stored, err := s.objects.PutMinted(putCtx, claimed.Key, body, claimed.Size,
 		objstore.PutMeta{ContentType: claimed.ContentType})

@@ -241,8 +241,10 @@ hours of each other:
   [`maintenance_open`](../reference/alarms.md#every-alarm), from the instant
   the entering node stamped, which can be raised at once or two hours late.
 
-Who holds a seat, a duty or a node's presence is not among them, nor how long
-its lease has left on Settings › Nodes and in `fleet_health`: a lease is judged,
+Who holds a seat, a duty or a node's presence is not among them, nor whether an
+[artifact upload's](../concepts/artifacts.md#uploads-and-quotas) window is open
+or a publish retried under its operation key may run, nor how long a lease has
+left on Settings › Nodes and in `fleet_health`: a lease is judged,
 and its time left read, on the coordination store's clock alone, and every node
 takes the store's word for it ([Coordination](../concepts/coordination.md#the-three-valued-answer)).
 Nor is whether the trim honours a backup's or a join's pin: the node holding

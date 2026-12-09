@@ -40,7 +40,7 @@ func widestRecord(t *testing.T, path string) *record {
 	r := &record{ID: id, Principal: strings.Repeat("p", iam.MaxLogin), Purpose: purposePublish,
 		Artifact: uuid.NewString(), TurnID: strings.Repeat("t", 64), Created: widestInstant,
 		Expires: widestInstant, State: stateFinalizing,
-		FinalizeKey: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes), Claimed: widestInstant, Kept: math.MaxInt64}
+		FinalizeKey: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes), Kept: math.MaxInt64}
 	widestType := ""
 	for _, ext := range []string{".xml", ".js", ".md", ".html"} {
 		if typ, ok := typeFor(ext); ok && len(typ) > len(widestType) {
@@ -89,7 +89,7 @@ func typeFor(ext string) (string, bool) {
 // lower coord.MaxUploadRecordBytes below the widest, and this is red.
 func TestTheWidestUploadRecordFitsItsBound(t *testing.T) {
 	t.Parallel()
-	s := &Service{res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
+	s := &Service{leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
 	for _, path := range []string{`"`, "\u2028", "<"} {
 		r := widestRecord(t, path)
 		staged := *r
@@ -150,10 +150,9 @@ func TestTheWidestOutcomeFitsWhatARecordKeepsForIt(t *testing.T) {
 func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	s := &Service{res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
+	s := &Service{leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
 	rec := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposeStage, Created: widestInstant,
-		Expires: widestInstant, State: stateFinalizing, FinalizeKey: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes),
-		Claimed: widestInstant}
+		Expires: widestInstant, State: stateFinalizing, FinalizeKey: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes)}
 	// FILLED IN BULK, then topped up: a carried path of `"` adds its two
 	// bytes a byte, its quotes and a comma.
 	room := func() int {
@@ -210,7 +209,7 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Service{res: memory.NewFleet(), objects: objects, now: now}
+	s := &Service{leases: memory.New(), res: memory.NewFleet(), objects: objects, now: now}
 	body := []byte("p { color: red }")
 	earlier := file{Path: "style.css", ContentType: "text/css; charset=utf-8", SHA256: objstore.HashOf(body),
 		Size: int64(len(body)), Key: objects.Mint(), Transport: transportGenerated, State: fileStored}
@@ -260,7 +259,7 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 func TestAnUploadRecordPastItsBoundIsRefusedByItsWriter(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
-	s := &Service{res: fleet, now: func() time.Time { return widestInstant }}
+	s := &Service{leases: memory.New(), res: fleet, now: func() time.Time { return widestInstant }}
 	r := widestRecord(t, `"`)
 	r.Files = append(r.Files, r.Files...)
 	_, err := s.writeRecord(t.Context(), r, 0)

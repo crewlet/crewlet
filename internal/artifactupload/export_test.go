@@ -54,9 +54,16 @@ func Signed(essence string) bool {
 }
 
 // ClaimUpload claims an upload for a finalize under c's operation key, as a
-// publish's first step does.
+// publish's first steps do, and leaves it as a run whose node died does: its
+// lease held, never renewed nor given back.
 func ClaimUpload(ctx context.Context, s *Service, c artifactsdomain.Call, upload string, id artifacts.ID) error {
-	_, err := s.claim(ctx, c, c.Authority.Actor.Name, upload, purposePublish, id)
+	lease, err := s.holdFinalize(ctx, upload)
+	if err != nil {
+		return err
+	}
+	lease.end()
+	<-lease.done
+	_, err = s.claim(ctx, c, c.Authority.Actor.Name, upload, purposePublish, id)
 	return err
 }
 
