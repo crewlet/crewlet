@@ -1405,8 +1405,9 @@ How people sign in is the company's, written in its document under `sign_in` and
 | `idle_timeout_seconds` | 43200 (12 hours) | 15 minutes to 30 days |
 | `step_up_seconds` | 3600 (1 hour) | 5 minutes to 1 day |
 | `issuer_second_factor` | `none` | `none`, `admins` or `everyone`: who also gives their own second factor after [signing in through the issuer](#signing-in-through-an-issuer) |
+| `password_sign_in` | `admins` | `everyone`, `admins` or `off`: who may still sign in with a password where the node [signs people in through an issuer](#signing-in-through-an-issuer); a node with none lets everyone |
 
-**Each node holds them within its operator's limits**, `api.auth.limits` in its own file: `max_session_lifetime`, `max_idle_timeout`, `max_step_up`, `min_password_length`, `second_factor`, whose default `required` keeps the company from dropping the second factor, and `issuer_second_factor`, the least the company's `issuer_second_factor` may ask (default `none`). A write past the answering node's limit is refused at the setting's path, naming the limit, and a value set before an operator lowered a limit is enforced at the limit. So an administrator, or a stolen administrator session, cannot weaken sign-in past what the operator set.
+**Each node holds them within its operator's limits**, `api.auth.limits` in its own file: `max_session_lifetime`, `max_idle_timeout`, `max_step_up`, `min_password_length`, `second_factor`, whose default `required` keeps the company from dropping the second factor, `issuer_second_factor`, the least the company's `issuer_second_factor` may ask (default `none`), and `password_sign_in`, the most the company's `password_sign_in` may allow (default `everyone`). A write past the answering node's limit is refused at the setting's path, naming the limit, and a value set before an operator lowered a limit is enforced at the limit. So an administrator, or a stolen administrator session, cannot weaken sign-in past what the operator set.
 
 **A change asks for a recent proof and is recorded**, as every configuration write is: in the revision history and the audit log. A change that weakens the policy (a second factor dropped, a lower password floor, a longer lifetime, idle limit or step-up window) is checked with a warning saying what it allows, which the page asks you to confirm before it saves.
 
@@ -1451,11 +1452,13 @@ An administrator removes a link with `DELETE /iam/people/{id}/issuer-link`, whic
 
 **The company decides who also gives their own second factor after the issuer's sign-in**, `sign_in.issuer_second_factor`: `none` (the default), `admins` (every person holding `admin`) or `everyone`, never below the node's `api.auth.limits.issuer_second_factor`. The factor asked is the engine's own (an authenticator code, or one of the person's recovery codes), never the issuer's word about its factors. A person it asks lands on the sign-in screen with `?issuer_error=issuer_second_factor` and a short-lived sealed cookie holding the issuer's sign-in; `POST /auth/oidc/factor` with their code opens the session, as fresh a proof as a step-up. A person it asks who holds no factor here is refused with `issuer_second_factor_missing`, and an administrator's [one-time link](#a-forgotten-password-is-a-one-time-link-from-an-administrator) sets one up. Lowering the setting warns, as weakening any sign-in value does.
 
+**The company decides who may still sign in with a password**, `sign_in.password_sign_in`: `admins` (the default: every person holding `admin`, the way in while the issuer is down), `everyone`, or `off` (single sign-on only), never more than the node's `api.auth.limits.password_sign_in` allows. A node with no issuer lets everyone, whatever it says. A password the policy refuses is told so (`403 issuer_sign_in_required`) only once it has proved itself, so the answer tells a stranger nothing, and a password step-up is held to the same rule. Such a password does one thing: a person who holds no second factor yet (an administrator's [one-time link](#a-forgotten-password-is-a-one-time-link-from-an-administrator) set their password) gets the session that may only enrol one, and enrolling ends it; they sign in through the issuer next. An invitation the policy refuses a password for is joined through the issuer, and its view says which ways it may be joined. `/auth/config` reports the policy, so a sign-in page offers only what the company allows. Letting more people sign in with a password warns: a person disabled at the issuer can still sign in here with theirs.
+
 **Disabling an account at the issuer ends everything its person holds here at once.** Register `api.external_url` (or `api.public.external_url`, on a node with a public listener) followed by `/auth/oidc/events` as the issuer's push endpoint for OpenID RISC events. An `account-disabled` event, verified as an ID token is and taken once fleet-wide, moves the revocation epoch of the person who holds the subject: every session and machine token they hold ends together and their live sockets close, as an administrator's suspension ends them. Re-enabling the account at the issuer revives none of them; the person signs in again and mints new tokens. See [API Endpoints](../reference/api-endpoints.md#routes) for what the route answers.
 
 **Signing out at the issuer signs the person out here.** Register `api.external_url` (or `api.public.external_url`) followed by `/auth/oidc/logout` as the client's back-channel logout URI, with the session required. A session an issuer's sign-in opens remembers the issuer's session (`sid`) it was opened under, as a keyed blind, and a step-up's or enrolment's replacement keeps it. A logout token naming that `sid` ends those sessions; one naming only the subject ends every session its person holds here. Live sockets close with them; machine tokens are not sessions and keep working. Each token is taken once fleet-wide, and a node that has not applied every sign-in the identity log holds asks the issuer to deliver again rather than miss one.
 
-**Not served yet** (each follows in its own change, [tracked here](https://github.com/crewlet/crewlet/issues/2287)): the dashboard's screens for it (signing in through the issuer, joining an invitation through it, linking from the Account page, and the screens a return lands on), so these routes are reached directly for now; and password sign-in stays open to everybody who holds a password, so an issuer is an added way in, not yet the only one.
+**Not served yet** (each follows in its own change, [tracked here](https://github.com/crewlet/crewlet/issues/2287)): the dashboard's screens for it (signing in through the issuer, joining an invitation through it, linking from the Account page, and the screens a return lands on), so these routes are reached directly for now; and the notice that tells administrators of each password sign-in while `password_sign_in` is `admins`, which arrives with the one for an issuer's disable.
 
 ## The session cookie
 
@@ -2472,15 +2475,18 @@ today is smaller, in three places:
   - `accept_insecure`: needed for an optional second factor off loopback.
   - the `audit` block under it.
 
-  Password sign-in is always served; no setting turns it off.
+  Password sign-in is served on every node with no issuer; on one with an
+  issuer, the company's `sign_in.password_sign_in` says who may still use it.
   `allow_anonymous_read` and `disabled` are retired: a file still carrying one
   is refused (Tier A refuses unknown keys) by a message naming the key as
   removed and what replaced it. See
   [Configuration § Auth](configuration.md#auth).
 - **Tier B, `sign_in`**: the company's sign-in policy: whether a second factor
   is required, the shortest password, how long a session lives and stays unused,
-  and the step-up window. Changed from Settings › Sign-in policy (see [The
-  company sets its sign-in policy](#the-company-sets-its-sign-in-policy-within-each-nodes-limits)).
+  the step-up window, and, with an issuer, who also gives their own second
+  factor and who may still sign in with a password. Changed from Settings ›
+  Sign-in policy (see [The company sets its sign-in
+  policy](#the-company-sets-its-sign-in-policy-within-each-nodes-limits)).
 - **The identity directory**: who is a *person*, who is a machine, and which seat
   each is bound to: the human seat every person holds, and the one a service
   account or a token's row may be bound to. It is written from the seat in

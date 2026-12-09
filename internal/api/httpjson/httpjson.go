@@ -565,6 +565,14 @@ const (
 	// the first factor and may not enrol over the second; the remedy is the same.
 	CodeSecondFactorRequired Code = "second_factor_required"
 
+	// CodeIssuerSignInRequired is a password that checked out for a person the
+	// company signs in through its OpenID Connect issuer alone
+	// (`sign_in.password_sign_in`), or an invitation it asks to join there.
+	//
+	// SPECIFIC FOR [CodeSecondFactorRequired]'s REASON: said only once the
+	// password proved itself, so it tells a stranger nothing.
+	CodeIssuerSignInRequired Code = "issuer_sign_in_required"
+
 	// CodeStepUpRequired is a session that is valid and has not proved
 	// identity recently enough for what it just asked to do.
 	CodeStepUpRequired Code = "step_up_required"
@@ -1309,6 +1317,8 @@ var codes = map[Code]string{
 	CodeThrottled: "Too many failed attempts. Wait a moment, then try again.",
 	CodeSecondFactorRequired: "Enter the code from your authenticator app, or " +
 		"one of your recovery codes.",
+	CodeIssuerSignInRequired: "This company signs you in with single sign-on. " +
+		"Sign in there instead.",
 	CodeStepUpRequired: "Confirm it's you to do this, then try again.",
 	CodeTokenRefused:   "Access tokens can't do this. Sign in and try again.",
 	CodeSecondFactorEnrolmentRequired: "This company requires two-step " +

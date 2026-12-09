@@ -279,7 +279,8 @@ type totpEnrolled struct {
 	// Session is the session the enrolment OPENED, present only when the
 	// request carried an enrolment-only one — which the enrolment ended,
 	// its cookie on this response replacing it. See
-	// [Service.completeEnrolment].
+	// [Service.completeEnrolment]. Absent too where the company signs this
+	// person in through its issuer alone: the person signs in there next.
 	Session *loginResponse `json:"session,omitempty"`
 
 	// RecoveryCodes are the first set, IN THE CLEAR and answered this once,
@@ -333,6 +334,12 @@ func (s *Service) enrolmentSession(w http.ResponseWriter, r *http.Request,
 func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request,
 	principal iam.Principal, replaced session.Validation, enrolled totpEnrolled) {
 
+	// A PASSWORD THE COMPANY REFUSES ITS PERSON opens nothing: setting up the
+	// factor is the one thing it may still do (ADR-0185).
+	if !replaced.Bearer.Issuer && !s.passwordAdmits(principal.Grants) {
+		s.endEnrolment(w, r, principal, replaced, enrolled)
+		return
+	}
 	proved := replaced.Session.ProvedAt
 	method := types.SignInPassword
 	if replaced.Bearer.Issuer {
@@ -354,6 +361,33 @@ func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	enrolled.Session = &answer
+	httpjson.Write(w, http.StatusOK, enrolled)
+}
+
+// endEnrolment closes the restricted session a password opened for a person
+// the company signs in through its issuer alone, once their factor is set up,
+// and answers the enrolment with no session in its place. The factor and its
+// codes are stored by then, so a close that does not land is logged and the
+// answer stands: the session left may only enrol, which the factor now refuses.
+func (s *Service) endEnrolment(w http.ResponseWriter, r *http.Request,
+	principal iam.Principal, replaced session.Validation, enrolled totpEnrolled) {
+
+	lineage := replaced.Bearer.Lineage.String()
+	closeOp := statelog.StepOpID(lineage, "close-enrolled")
+	closed, err := s.behalf(madeBy(iamdomain.Sighting{ID: principal.ID.String(),
+		Kind: principal.Kind, Login: principal.Login, Seat: principal.Seat}, lineage)).
+		CloseSession(r.Context(), lineage, principal.ID.String(),
+			"ended after setting up two-step verification: signs in through single sign-on", closeOp)
+	switch {
+	case errors.Is(err, iamdomain.ErrSessionEnded), err == nil && landed(closed):
+	case err != nil:
+		log.WarnContext(r.Context(), "api_enrolment_close_failed", "lineage", lineage, "error", err)
+	default:
+		log.WarnContext(r.Context(), "api_enrolment_close_unresolved", "lineage", lineage,
+			"outcome", string(closed.Outcome))
+	}
+	s.clearSession(w)
+	log.InfoContext(r.Context(), "api_enrolment_ended_for_issuer", "person", principal.ID.String())
 	httpjson.Write(w, http.StatusOK, enrolled)
 }
 

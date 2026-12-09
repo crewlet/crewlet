@@ -6936,6 +6936,11 @@ export interface InvitationView {
   login?: string;
   /** The floor every password is held to. */
   min_password_length: number;
+  /** Whether it may be joined with a password: not where the company signs the
+   *  person it creates in through its issuer alone (`sign_in.password_sign_in`). */
+  password: boolean;
+  /** Whether it may be joined through this node's issuer. Never which issuer. */
+  issuer_sign_in: boolean;
   /** The seat redeeming it binds the person to, as the chart calls it now —
    *  with no handle where the chart no longer holds it. Every invitation
    *  names one, because every person holds a human seat; one that names none
@@ -6967,7 +6972,8 @@ export interface SecondFactorSeed {
 /** A completed enrolment. */
 export interface SecondFactorEnrolled {
   status: "enrolled";
-  /** The whole session that replaced an enrolment-only one, or absent. */
+  /** The whole session that replaced an enrolment-only one, or absent: absent
+   *  too where the company signs this person in through its issuer alone. */
   session?: SignedIn;
   /** The first recovery codes, readable this once, where the person held none. */
   recovery_codes?: string[];
@@ -7005,7 +7011,14 @@ export interface AuthConfig {
   min_password_length: number;
   /** Whether a person signing in with a password must hold a second factor. */
   second_factor: "required" | "optional";
+  /** Whether this node signs people in through an issuer. Never which one. */
+  issuer_sign_in: boolean;
+  /** Who may sign in with a password: always `everyone` with no issuer. */
+  password_sign_in: PasswordSignIn;
 }
+
+/** Who may sign in with a password: the company's `sign_in.password_sign_in`. */
+export type PasswordSignIn = "everyone" | "admins" | "off";
 
 /**
  * What changing your own password answers: the new session that keeps this

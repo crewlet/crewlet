@@ -35,7 +35,10 @@
 // issuer, proved by the invitation, opens a session that may only enrol. Where
 // the company's `sign_in.issuer_second_factor` asks a person's own factor, the
 // return seals a factor flight instead of a session, and POST
-// /auth/oidc/factor opens it on the code ([Service.IssuerFactor]). The
+// /auth/oidc/factor opens it on the code ([Service.IssuerFactor]). Its
+// `sign_in.password_sign_in` says who may still sign in with a password; a
+// password it refuses is told so only once proved ([Service.passwordRefused])
+// and at most enrols a missing factor, in a session the enrolment ends. The
 // issuer's own notices arrive on public routes whose token is the credential:
 // an account-disabled event moves the revocation epoch of the person holding
 // its subject ([Service.IssuerEvent]), and a back-channel logout closes the
@@ -239,8 +242,8 @@
 // session proved now. A change this node has not applied is 202 and opens no
 // session, since the epoch is read from rows that lack the move. The policy's
 // password floor binds every password and is reported by /auth/config beside the
-// second-factor posture; password sign-in is always served, so there is no
-// backend to report.
+// second-factor posture and who may sign in with a password, which is everyone
+// on a node with no issuer.
 //
 // # Machine tokens
 //
@@ -679,9 +682,9 @@ type Options struct {
 	// internal/iam/session rather than here.
 	Signer *session.Signer
 
-	// Hasher verifies passwords. REQUIRED: password sign-in is always
-	// served, and a nil here would be a panic on the first sign-in
-	// rather than a refusal at boot.
+	// Hasher verifies passwords. REQUIRED: every node serves password
+	// sign-in (an issuer only narrows who may use it), and a nil here would
+	// be a panic on the first sign-in rather than a refusal at boot.
 	Hasher *credential.Hasher
 
 	// Throttle is the sign-in delay curve. REQUIRED — without it a password

@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -52,6 +53,11 @@ type resetView struct {
 	// than stored on the link, so a reset issued to somebody whose first
 	// link lapsed unspent is worded as the first password it sets.
 	First bool `json:"first"`
+
+	// Password is whether the person may sign in with the password this link
+	// sets. Where the company signs them in through its issuer alone it only
+	// sets up their second factor, and they sign in there next (ADR-0185).
+	Password bool `json:"password"`
 }
 
 // resetSpend is what spending a link presents.
@@ -72,9 +78,18 @@ func (s *Service) ViewReset(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	password := true
+	if s.policy().PasswordSignIn != config.PasswordEveryone {
+		person, err := s.directory.PersonByLogin(r.Context(), held.Login)
+		if err != nil {
+			auth.UnavailableIdentity(w, err)
+			return
+		}
+		password = s.passwordAdmits(person.Grants)
+	}
 	httpjson.Write(w, http.StatusOK, resetView{
 		Login: held.Login, ExpiresAt: held.ExpiresAt,
-		MinPasswordLength: s.passwordFloor(), First: held.First,
+		MinPasswordLength: s.passwordFloor(), First: held.First, Password: password,
 	})
 }
 
