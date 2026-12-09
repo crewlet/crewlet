@@ -128,7 +128,8 @@ func refused(err error) bool {
 }
 
 // observePublish records one publish's duration and, for a refusal, its
-// reason.
+// reason. A publish still running elsewhere is its own outcome: neither a
+// refusal nor a failure, since the attempt holding it answers it.
 func (s *Service) observePublish(start time.Time, err error) {
 	if s.meter == nil {
 		return
@@ -136,6 +137,8 @@ func (s *Service) observePublish(start time.Time, err error) {
 	outcome := "published"
 	switch {
 	case err == nil:
+	case errors.Is(err, ErrStillRunning):
+		outcome = "still_running"
 	case refused(err):
 		outcome = "refused"
 	default:
@@ -159,8 +162,12 @@ func (s *Service) observePublish(start time.Time, err error) {
 // answered 507, a 5xx, and every publish after it is refused the same until an
 // operator makes room. Judged answered, a full bucket would refuse every
 // publish while the objective stayed green and its burn-rate alarm silent.
+//
+// NOR AT ALL WHILE ANOTHER ATTEMPT STILL RUNS IT ([ErrStillRunning]): the
+// attempt holding the operation judges it, and a client following Retry-After
+// past a dead node's run would otherwise burn the budget once a renewal.
 func (s *Service) judgePublish(ctx context.Context, start time.Time, err error) {
-	if s.judged != nil {
+	if s.judged != nil && !errors.Is(err, ErrStillRunning) {
 		answered := err == nil || refused(err) && !errors.As(err, new(*StoreFull))
 		s.judge(ctx, objectives.PublishSuccess, s.now().Sub(start), answered, err)
 	}
