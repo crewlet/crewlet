@@ -130,8 +130,10 @@
 // in-process member orders. An attachment pulls on inboxes its queue lends it
 // ([puller.ask], mailbox.go); one given back stays subscribed until a stop, the
 // consumer's deletion here, or an ack window past its last request, when a
-// handout to it is redelivered anyway. A domain group, a feed and a watch read
-// the library's iterators.
+// handout to it is redelivered anyway. Late mail waiting as a deferral lands is
+// held behind the deferred message, unspent, never handed back ahead of it
+// (behind.go). A domain group, a feed and a watch read the library's
+// iterators.
 //
 // # A linger window ends on a clock the conformance suite can move
 //

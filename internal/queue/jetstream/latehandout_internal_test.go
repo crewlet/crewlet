@@ -93,7 +93,32 @@ func lateHandout(t *testing.T,
 	}); err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
-	a := attachmentOf(t, q, topic)
+	member := inspector(q)
+	mend := stallPull(t, q, attachmentOf(t, q, topic), topic, link, func() {
+		if err := member.Publish(ctx, topic, &events.Event{ID: uuid.New(), Type: "e1",
+			Timestamp: time.Now().UTC(), Source: "late-handout"}); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+	})
+	mend()
+	select {
+	case left := <-lefts:
+		return left
+	case <-time.After(lateHandoutWithin): //fixedwait:liveness
+		t.Fatalf("the handler was never called within %v", lateHandoutWithin)
+		return 0
+	}
+}
+
+// stallPull holds link over the pull a's loop has open at the member: publish
+// runs with the link held, and stallPull returns once the member has handed
+// out what it published and the loop has given that pull up. The func it
+// returns mends the link, as the test's cleanup does.
+func stallPull(t *testing.T, q *Queue, a *attachment, topic string, link *linktest.Link,
+	publish func()) func() {
+
+	t.Helper()
+	ctx := t.Context()
 	member := inspector(q)
 	cons, err := member.js.Consumer(ctx, member.mustStream(t, topic), consumerName(topic, "grp"))
 	if err != nil {
@@ -123,10 +148,7 @@ func lateHandout(t *testing.T,
 	link.Blackhole(server.DEFAULT_GLOBAL_ACCOUNT)
 	mend := sync.OnceFunc(func() { link.Mend(server.DEFAULT_GLOBAL_ACCOUNT) })
 	t.Cleanup(mend)
-	if err := member.Publish(ctx, topic, &events.Event{ID: uuid.New(), Type: "e1",
-		Timestamp: time.Now().UTC(), Source: "late-handout"}); err != nil {
-		t.Fatalf("Publish: %v", err)
-	}
+	publish()
 	// THE MEMBER HANDED IT TO THAT PULL, a delivery counted, on the held link.
 	heldPullStep(t, "the member to hand the event out", func() ([]string, error) {
 		info, err := cons.Info(ctx)
@@ -149,14 +171,7 @@ func lateHandout(t *testing.T,
 		}
 		return nil, nil
 	})
-	mend()
-	select {
-	case left := <-lefts:
-		return left
-	case <-time.After(lateHandoutWithin): //fixedwait:liveness
-		t.Fatalf("the handler was never called within %v", lateHandoutWithin)
-		return 0
-	}
+	return mend
 }
 
 // EVERY STANDING PULL HAS ONE OWNER AND ONE END: an attachment while it reads,
