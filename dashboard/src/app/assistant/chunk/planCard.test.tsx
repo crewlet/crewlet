@@ -3389,6 +3389,212 @@ test("a check refused after a newer press asked for its step says nothing of tha
   }
 });
 
+// A PRESS SEEN COUNTED BEFORE ITS OWN ANSWER IS STILL ITS OWN: Try again on
+// a vendor step asks the app at the press, which is declined while the
+// engine's answer to the press is out, and a read the card sent then is
+// answered with the press counted first. The step still says why with Try
+// again, before that answer and after, and checks and asks nothing more.
+// Mutation: follow a count risen while the press is out as a press made
+// elsewhere, and the words go, with Continue in place of Try again.
+test("a press's decline outlasts a read counting that press drawn before its answer", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const engine = claimingEngine();
+  const answered = gateOpen();
+  engine.pressGates.set(1, answered.wait);
+  const desk = declinableDesktop(true);
+  const said = { checks: 1, words: true, tryAgain: true, cont: false };
+  try {
+    drawOpen(engine.now(), true);
+    await wait(700);
+    expect(engine.says()).toEqual(said);
+    await wait(60_000);
+    fireEvent.click(
+      within(stepItem("Invite the company reader")).getByRole("button", { name: "Try again" }),
+    );
+    await wait(700);
+    act(() => desk.pending.shift()!());
+    await wait(700);
+    // THE WINDOW COMES BACK FROM THE APP: a read, answered with the press counted.
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(700);
+    expect(engine.says()).toEqual(said);
+    await act(async () => answered.open());
+    await wait(700);
+    expect(engine.says()).toEqual(said);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(30_000);
+    expect(engine.says()).toEqual(said);
+    expect(desk.pending).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A CLAIM LANDING AFTER A NEWER PRESS IS THAT PRESS'S ACT: Continue on a held
+// vendor step sends its claim, which reaches the engine only after Continue
+// asked in the chat was counted and seen here. The claim's answer counts
+// that press, so the run it starts answers both: its question declined, the
+// step says why with Try again, and asks the app nothing more. Mutation:
+// follow a count risen while the claim is out as a press after it, and the
+// decline is dropped as an earlier press's, the step offering Continue.
+test("a press's claim applied after a newer press it saw counted is that press's act", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const engine = claimingEngine();
+  engine.change(({ watch: _watch, ...s }) => ({ ...s, awaits_press: true }));
+  const landed = gateOpen();
+  engine.gates.set(1, { before: landed.wait });
+  const desk = declinableDesktop(false);
+  const claims = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/claim").length;
+  try {
+    drawOpen(engine.now(), true);
+    await wait(700);
+    fireEvent.click(
+      within(stepItem("Invite the company reader")).getByRole("button", { name: "Continue" }),
+    );
+    await wait(700);
+    // CONTINUE ASKED IN THE CHAT, counted and seen before the claim lands.
+    engine.change(({ claim: _claim, awaits_press: _held, ...s }) => ({
+      ...s,
+      presses: (s.presses ?? 0) + 1,
+    }));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(700);
+    await act(async () => landed.open());
+    await wait(700);
+    expect(desk.pending).toHaveLength(1);
+    act(() => desk.pending.shift()!());
+    await wait(700);
+    const said = { checks: 0, words: true, tryAgain: true, cont: false };
+    expect(engine.says()).toEqual(said);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(30_000);
+    expect(engine.says()).toEqual(said);
+    expect(claims()).toBe(1);
+    expect(desk.pending).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A PRESS MADE ELSEWHERE IS FOLLOWED WHATEVER ANSWER FIRST COUNTS IT: the
+// person's I've done it on a step done by hand is out when Continue on the
+// held browser step after it is asked in the chat, so the check's answer is
+// the first this view sees count that press. Only a resume's answer counts
+// a press of this view's own, so this one is followed: the browser step,
+// current once the first is done, starts by itself. Mutation: take every
+// count a move's answer carries as this view's own, and the step waits for
+// a Continue here.
+test("a press made elsewhere first counted on the answer to the person's check is followed", async () => {
+  const checked = gateOpen();
+  let now: AssistantPlanCard = {
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    steps: [
+      {
+        reopenable: false,
+        id: "byhand",
+        title: "Do it by hand",
+        where: "GitHub",
+        kind: "outside",
+        state: "next",
+      },
+      ...browserPlan.steps
+        .filter((s) => s.id === "reader")
+        .map((s) => ({ ...s, state: "waiting" as const, awaits_press: true })),
+    ],
+  };
+  call.mockImplementation(async (route: string, body: { act?: AssistantPlanAct; tab?: string }) => {
+    if (route === "POST /assistant/cards/{id}/plan/check") {
+      await checked.wait;
+      // CONTINUE ASKED IN THE CHAT was applied while the check was out.
+      now = {
+        ...now,
+        steps: now.steps.map(({ awaits_press: _held, ...s }) =>
+          s.id === "byhand"
+            ? { ...s, state: "done" as const }
+            : { ...s, state: "next" as const, presses: (s.presses ?? 0) + 1 },
+        ),
+      };
+    } else if (route === "POST /assistant/cards/{id}/plan/claim") {
+      now = {
+        ...now,
+        steps: now.steps.map((s) =>
+          s.id === "reader" ? { ...s, claim: { act: body.act!, tab: body.tab! } } : s,
+        ),
+      };
+    }
+    return now;
+  });
+  let begins = 0;
+  installDesktop(["browser.begin"], (method) => {
+    if (method === "browser.begin") begins++;
+    return new Promise(() => {});
+  });
+  try {
+    drawOpen(now, true);
+    fireEvent.click(
+      await within(stepItem("Do it by hand")).findByRole("button", { name: "I've done it" }),
+    );
+    await act(async () => {});
+    expect(begins).toBe(0);
+    await act(async () => checked.open());
+    await waitFor(() => expect(begins).toBe(1));
+    expect(
+      within(stepItem("Invite the company reader")).queryByRole("button", { name: "Continue" }),
+    ).toBeNull();
+  } finally {
+    removeDesktop();
+  }
+});
+
+// A PRESS MADE ELSEWHERE BEFORE THE CHECK OF A PRESS'S RUN IS ANSWERED BY
+// IT: Continue on a held vendor step checks it first, and Continue asked in
+// the chat while that check is out is counted, and seen here, before the
+// check is recorded. The check's answer counts that press, so the run it
+// lets start answers both, the check's answer still waiting to be drawn,
+// and the step is checked no more. Mutation: take no count off the check's
+// answer, and that press is followed as one the check came before, which
+// the step is checked again for.
+test("a press made elsewhere before the check of a press's run is answered by that check", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const engine = claimingEngine();
+  engine.change((s) => ({ ...s, awaits_press: true }));
+  const recorded = gateOpen();
+  engine.checkGates.set(1, recorded.wait);
+  const desk = declinableDesktop(false);
+  try {
+    drawOpen(engine.now(), true);
+    await wait(700);
+    fireEvent.click(
+      within(stepItem("Invite the company reader")).getByRole("button", { name: "Continue" }),
+    );
+    await wait(0);
+    // CONTINUE ASKED IN THE CHAT, counted and seen while the check is out.
+    engine.change(({ claim: _claim, awaits_press: _held, ...s }) => ({
+      ...s,
+      presses: (s.presses ?? 0) + 1,
+    }));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(0);
+    await act(async () => recorded.open());
+    await wait(0);
+    expect(desk.pending).toHaveLength(1);
+    await wait(30_000);
+    expect(engine.says().checks).toBe(1);
+    expect(desk.pending).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 // A RUN THE RUNNER CLAIMS ON ANOTHER VIEW'S CHECK STAYS ITS STEP'S ACT: a
 // check another tab made inside the engine's gap starts the run here at
 // once, and that gap running out while the app's question is out never

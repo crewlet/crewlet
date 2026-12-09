@@ -56,7 +56,10 @@
  * step (made elsewhere, or asked in the chat) says nothing of that press
  * ([noteChecked], [noteFailed]), which asks for the act anew, and a refusal
  * of the press's own act stands, though it came back before the engine took
- * the press ([forgetFailed]).
+ * the press ([forgetFailed]). Which press is newer is the engine's order: a
+ * press seen while an act is out that the act's own answers count came
+ * before the act, which answers it, its own press's among them, and only
+ * one they do not count is newer ([sawPresses], [notePresses]).
  *
  * EVERY WATCH HAS AN EXIT: a step whose finished browser run a check since
  * reads missing is run once more by itself, then asked about, and run once
@@ -541,8 +544,17 @@ interface Runs {
    * the runner's own ([noteOut]).
    */
   out: Map<string, { began: number; press: string }>;
-  /** Each step's press count as this view last saw it, null before the plan was first seen. */
+  /**
+   * Each step's press count this view follows: seen, or counted by an
+   * answer to its own press or act ([notePresses]); null before the plan was
+   * first seen.
+   */
   presses: Map<string, number> | null;
+  /**
+   * Each step's count seen risen while an act on it was out ([sawPresses]),
+   * until an answer to that act counts it, or the act is back ([noteBack]).
+   */
+  rising: Map<string, number>;
 }
 
 /**
@@ -602,6 +614,7 @@ function runsOf(plan: string): Runs {
       taking: new Map(),
       out: new Map(),
       presses: null,
+      rising: new Map(),
     };
     plans.set(plan, r);
   }
@@ -663,28 +676,51 @@ function ask(
 
 /**
  * The plan as seen now, by each step's press count: a count risen since this
- * view last saw it is a press made elsewhere (asked of Ask Crewlet in the
- * chat, or in another view), which asks for the step as a press on it here
- * does, except that it arms no key's save ([mayRun]'s `needsPress`). Counts
- * seen first arm nothing, and one this view's own press raised was noted
- * with its answer ([notePresses]), so it never asks twice.
+ * view last followed it is a press made elsewhere (asked of Ask Crewlet in
+ * the chat, or in another view), which asks for the step as a press on it
+ * here does, except that it arms no key's save ([mayRun]'s `needsPress`).
+ * Counts seen first arm nothing. A rise seen while an act of this view's on
+ * the step is out ([noteOut]) may be that act's own press, applied before
+ * its answer came back, or one the act came after: an answer to the act
+ * says which ([notePresses]), and with none it is a newer press ([noteBack]).
  */
 export function sawPresses(plan: string, counts: ReadonlyMap<string, number>): void {
   const r = runsOf(plan);
-  const rose =
-    r.presses === null
-      ? []
-      : [...counts].filter(([step, n]) => n > (r.presses!.get(step) ?? 0)).map(([step]) => step);
-  r.presses = new Map(counts);
-  if (rose.length === 0) return;
+  if (r.presses === null) {
+    r.presses = new Map(counts);
+    return;
+  }
+  const rose: string[] = [];
+  for (const [step, n] of counts) {
+    if (n <= (r.presses.get(step) ?? 0)) continue;
+    if (r.out.has(step)) {
+      r.rising.set(step, Math.max(n, r.rising.get(step) ?? 0));
+      continue;
+    }
+    r.presses.set(step, n);
+    rose.push(step);
+  }
+  if (rose.length > 0) follow(r, plan, rose);
+}
+
+/** Follow presses made elsewhere on `steps`, seen only now ([sawPresses]). */
+function follow(r: Runs, plan: string, steps: readonly string[]): void {
   // MADE BEFORE IT WAS SEEN: every request sent so far is an earlier press's.
-  ask(r, plan, rose, [], sends + 1);
+  ask(r, plan, steps, [], sends + 1);
   changed();
 }
 
-/** This view's own press was answered with `counts`: a rise in them is its own, not one to follow. */
-export function notePresses(plan: string, counts: ReadonlyMap<string, number>): void {
-  runsOf(plan).presses = new Map(counts);
+/**
+ * An answer to a request of this view's own press or act on `step` (the
+ * press's move, the act's claim or its check) counts `n` presses on it: each
+ * was made before that request, so the press, or the act, answers it, and a
+ * rise seen up to it asks for nothing more ([sawPresses]).
+ */
+export function notePresses(plan: string, step: string, n: number): void {
+  const r = runsOf(plan);
+  if (r.presses === null) return;
+  if (n > (r.presses.get(step) ?? 0)) r.presses.set(step, n);
+  if ((r.rising.get(step) ?? Infinity) <= n) r.rising.delete(step);
 }
 
 /**
@@ -956,11 +992,22 @@ export function noteOut(plan: string, step: string, began: number, press = ""): 
   changed();
 }
 
-/** What `step`'s act begun at `began` sent came back ([noteOut]): a later act's stays out. */
+/**
+ * What `step`'s act begun at `began` sent came back ([noteOut]): a later
+ * act's stays out. A rise in its press count seen meanwhile that no answer
+ * to the act counted is a press made after it, followed now ([sawPresses]).
+ */
 export function noteBack(plan: string, step: string, began: number): void {
   const r = plans.get(plan);
   if (r?.out.get(step)?.began !== began) return;
   r.out.delete(step);
+  const n = r.rising.get(step);
+  r.rising.delete(step);
+  if (n !== undefined && r.presses !== null && n > (r.presses.get(step) ?? 0)) {
+    r.presses.set(step, n);
+    follow(r, plan, [step]);
+    return;
+  }
   changed();
 }
 

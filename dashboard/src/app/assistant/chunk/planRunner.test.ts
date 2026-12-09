@@ -30,6 +30,7 @@ import {
   noteChecked,
   noteFailed,
   noteOut,
+  notePresses,
   noteReread,
   noteSaved,
   noteStopped,
@@ -440,6 +441,39 @@ test("a step's act is out until what it sent comes back, a later act's outlastin
   expect(outOn("p", "s")).toEqual({ began: press, press: "Try again" });
   noteBack("p", "s", press);
   expect(outOn("p", "s")).toBeUndefined();
+});
+
+// A PRESS SEEN WHILE AN ACT IS OUT IS WEIGHED BY THAT ACT'S ANSWERS
+// (ADR-0186): a count risen on the step while its act is out asks for
+// nothing yet. An answer to the act that counts it (the act's own press,
+// applied before its answer came back, or one the act came after) leaves the
+// act the press's, its refusal kept; a rise no answer to the act counts is a
+// newer press, asked for afresh once the act is back. Mutation: follow a
+// rise seen while an act is out at once, or drop one no answer counted.
+test("a press count seen risen while an act is out waits for that act's answers", () => {
+  const declined = "You declined it.";
+  sawPresses("p", new Map([["s", 0]]));
+  // THE PRESS HERE, its question refused, then a read counting it drawn first.
+  const pressed = nextSend();
+  noteOut("p", "s", pressed, "Try again");
+  noteFailed("p", "s", "", pressed, declined);
+  sawPresses("p", new Map([["s", 1]]));
+  expect(failedOf("p", "s", "")).toBe(declined);
+  notePresses("p", "s", 1);
+  arm("p", { own: ["s"] }, pressed);
+  expect(claim("p", "s", false, "", false, pressed)).toBe(true);
+  noteBack("p", "s", pressed);
+  expect(failedOf("p", "s", "")).toBe(declined);
+  expect(mayRun("p", "s", false, "")).toBe(false);
+  // A PRESS MADE AFTER THE NEXT ACT: the act's answer does not count it.
+  const after = nextSend();
+  noteOut("p", "s", after);
+  sawPresses("p", new Map([["s", 2]]));
+  notePresses("p", "s", 1);
+  expect(mayRun("p", "s", false, "")).toBe(false);
+  noteBack("p", "s", after);
+  expect(mayRun("p", "s", false, "")).toBe(true);
+  expect(failedOf("p", "s", "")).toBeUndefined();
 });
 
 /** Every shape of step a plan draws, by its kind, words, check, run and key. */

@@ -443,6 +443,21 @@ function pressesOf(plan: AssistantPlanCard): Map<string, number> {
   return new Map(plan.steps.map((s) => [s.id, s.presses ?? 0]));
 }
 
+/** The presses `plan` counts on step `id`. */
+function pressesOn(plan: AssistantPlanCard, id: string): number {
+  return plan.steps.find((s) => s.id === id)?.presses ?? 0;
+}
+
+/**
+ * The step a choice of Let Ask Crewlet do it pressed, as the engine's
+ * plan.Choose presses its plan.Current: the first step still to do.
+ */
+function pressedByChoice(plan: AssistantPlanCard): AssistantPlanStep | undefined {
+  return plan.steps.find(
+    (s) => s.state === "next" || s.state === "failed" || s.state === "checking",
+  );
+}
+
 /** What the latest revision did to a step, as the kit's mark. */
 function markOf(plan: AssistantPlanCard, id: string): StepperPlanMark | undefined {
   if (plan.revised?.added?.includes(id)) return "new";
@@ -949,7 +964,9 @@ export function Plan({
         { id: cardId, opKey: newActOpID() },
       );
       if (m === "stop" || m === "reopen") endRuns(m === "stop" ? "plan_stopped" : "step_reopened");
-      notePresses(plan.plan_id, pressesOf(next));
+      // ONLY A RESUME IS A PRESS the engine counts: every other count on the
+      // answer is followed as any read's is ([sawPresses]).
+      if (m === "resume") notePresses(plan.plan_id, step, pressesOn(next, step));
       answered?.();
       take(next, at);
       return true;
@@ -989,7 +1006,10 @@ export function Plan({
         { ...versioned, step: "", mode: next, revision: plan.revision },
         { id: cardId, opKey: newActOpID() },
       );
-      notePresses(plan.plan_id, pressesOf(chosen));
+      // LET ASK CREWLET DO IT PRESSES the step still to do, and answers every
+      // press its answer counts there ([notePresses]).
+      const went = next === "auto" ? pressedByChoice(chosen) : undefined;
+      if (went) notePresses(plan.plan_id, went.id, went.presses ?? 0);
       if (next === "guide") endRuns("plan_guided");
       // LET ASK CREWLET DO IT, RECORDED, is the person's press for the step
       // under way, on the plan as it stands.
@@ -1209,7 +1229,9 @@ export function Plan({
       }
       if (!answer) refused = refusalWords(err);
     }
-    // THE CHECK IS BACK, its act out no longer ([noteOut]).
+    // THE CHECK IS BACK, its act out no longer ([noteOut]), and answers
+    // every press its answer counts ([notePresses]).
+    if (answer) notePresses(plan.plan_id, step.id, pressesOn(answer, step.id));
     noteBack(plan.plan_id, step.id, began);
     if (!alive.current) return;
     setLocal((was) => (was?.step === step.id ? null : was));
@@ -1330,11 +1352,13 @@ export function Plan({
     // app's answer, a decline included, is the step's in any card drawn.
     const goes = () => alive.current || atPress;
     try {
-      await call(
+      const answer = await call(
         LEASE_ROUTE.claim,
         { ...versioned, step: step.id, ...claimOf(act) },
         { id: cardId, opKey: newActOpID() },
       );
+      // THE CLAIM ANSWERS EVERY PRESS IT COUNTS: each was made before it.
+      notePresses(plan.plan_id, step.id, pressesOn(answer, step.id));
     } catch (err) {
       back(true);
       if (!goes()) return false;
