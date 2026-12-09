@@ -557,6 +557,11 @@ func blobID(body string) string {
 // ref at tip with a pack of one blob of its own: n live packs without a
 // person's git paying for each, packed eight at a time from one source
 // repository and each stored as one bundle, as a receiving node stores a push.
+//
+// PROPOSED A RECORD'S WORTH AT ONCE (gitlet.MaxPushesPerRecord), as a busy
+// repository's pushes reach its committer: eight in flight made every eighth
+// push a record of its own, each one a cache sync and maintenance pass on the
+// node, which held the suite's longest case at 50 s for 2,046 packs.
 func bulkPacks(c *Case, p *Person, repoID, tip string, n int) {
 	c.T.Helper()
 	src := gittest.Empty(c.T)
@@ -575,7 +580,7 @@ func bulkPacks(c *Case, p *Person, repoID, tip string, n int) {
 		c.T.Fatal(err)
 	}
 	scratch := c.T.TempDir()
-	principal := gitlet.Principal{Kind: gitlet.PrincipalOperator, OperatorID: "gitlettest-bulk", Seat: "ceo"}
+	packs, pushIDs := make([]*gitlet.PackRef, n), make([]string, n)
 	g, ctx := errgroup.WithContext(c.Ctx)
 	g.SetLimit(8)
 	for i, body := range bodies {
@@ -591,17 +596,29 @@ func bulkPacks(c *Case, p *Person, repoID, tip string, n int) {
 				return fmt.Errorf("pack bulk blob %d: %w\n%s", i, err, stderr)
 			}
 			checksum := strings.TrimSpace(out)
-			pushID := uuid.Must(uuid.NewV7()).String()
 			path := filepath.Join(dir, "objects", "pack", "pack-"+checksum+".pack")
-			ref, err := gitlet.LayBundle(pushID, path, checksum)
+			pushIDs[i] = uuid.Must(uuid.NewV7()).String()
+			ref, err := gitlet.LayBundle(pushIDs[i], path, checksum)
 			if err != nil {
 				return err
 			}
 			if err = gitlet.StoreBundle(ctx, objects, path, ref, nil); err != nil {
 				return err
 			}
+			packs[i] = ref
+			return os.RemoveAll(dir)
+		})
+	}
+	if err := g.Wait(); err != nil {
+		c.T.Fatalf("the bulk packs: %v", err)
+	}
+	principal := gitlet.Principal{Kind: gitlet.PrincipalOperator, OperatorID: "gitlettest-bulk", Seat: "ceo"}
+	g, ctx = errgroup.WithContext(c.Ctx)
+	g.SetLimit(gitlet.MaxPushesPerRecord)
+	for i, ref := range packs {
+		g.Go(func() error {
 			cmds, err := proposeLanded(ctx, c.Fleet, gitlet.Proposal{
-				PushID: pushID, RepoID: repoID, Principal: principal, Via: gitlet.ViaGit,
+				PushID: pushIDs[i], RepoID: repoID, Principal: principal, Via: gitlet.ViaGit,
 				Node: c.Fleet.Nodes()[0].ID(), ReceivedAt: time.Now().UTC(), Pack: ref,
 				Commands: []gitlet.Command{{Ref: fmt.Sprintf("refs/heads/bulk/%04d", i), Old: gitlet.ZeroOID, New: tip}},
 			})
@@ -611,11 +628,11 @@ func bulkPacks(c *Case, p *Person, repoID, tip string, n int) {
 			case len(cmds) != 1 || cmds[0].Result != gitlet.ResultOK:
 				return fmt.Errorf("bulk pack %d was answered %+v", i, cmds)
 			}
-			return os.RemoveAll(dir)
+			return nil
 		})
 	}
 	if err := g.Wait(); err != nil {
-		c.T.Fatalf("the bulk packs: %v", err)
+		c.T.Fatalf("the bulk pushes: %v", err)
 	}
 }
 
