@@ -137,7 +137,7 @@ func (f *follower) Advance(ctx context.Context, box sandbox.Sandbox) error {
 // hear makes the transcript the account shown once it has had an entry, and
 // lets go of the error stream, which is never read again: a reading kept
 // between reads then holds one stream's redaction, never two
-// (checkpointHeldBytes), however long the error stream ran before.
+// ([ReadingAtBoundBytes]), however long the error stream ran before.
 func (f *follower) hear() {
 	if !f.spoke && f.events.spoke() {
 		f.spoke, f.errs = true, liveStream{}

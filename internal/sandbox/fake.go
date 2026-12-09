@@ -914,6 +914,9 @@ type FakeRunner struct {
 	// LiveGate, when set, is waited on by every read of a live reading
 	// before it answers — a box that takes a while to read.
 	LiveGate chan struct{}
+	// LiveHeld is what every live reading says it holds ([LiveReading.Held]),
+	// asked after each read: a suite sets it before the read it charges.
+	LiveHeld atomic.Int64
 
 	// Uncounted makes [FakeRunner.Count] answer no count: the harness this fake
 	// stands in for shows its requests only once it exits. Set it before the
@@ -1428,6 +1431,9 @@ func (f *fakeReading) Advance(ctx context.Context, _ Sandbox) error {
 	r.advances++
 	return r.LiveErr
 }
+
+// Held implements [LiveReading]: [FakeRunner.LiveHeld] as it stands.
+func (f *fakeReading) Held() int64 { return f.runner.LiveHeld.Load() }
 
 // gate holds a read at [FakeRunner.LiveGate] until it opens or ctx ends,
 // counted as waiting meanwhile, and past it, until the caller counts it done.

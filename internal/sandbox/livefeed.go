@@ -38,6 +38,9 @@ type LiveReading interface {
 	// as Read does and under the same share of time, showing nothing: what
 	// it settles is the next Read's.
 	Advance(ctx context.Context, box Sandbox) error
+	// Held is the bytes the reading holds between its reads, measured off
+	// what it holds, never a bound: what [LiveFeeds] charges it after each.
+	Held() int64
 }
 
 // LiveRead is what one [LiveReading.Read] added.
@@ -111,15 +114,21 @@ const LiveHoldBytes = 2 * MaxRunTextBytes
 // LiveFeeds is one node's live readings, keyed by the launch they read: ONE
 // per running run its waiter polls, from its first poll, and the CHECKPOINT
 // its collection takes ([LiveFeeds.Take]); one a viewer asks about is made
-// then too. At most [LiveFeedsOptions.Readings] at once: past it, the one
-// least recently advanced is dropped, and its collection reads its event
-// stream from the first byte.
+// then too.
+//
+// A POOL OF BYTES, CHARGED WHAT EACH READING HOLDS: after every read, a
+// reading is charged what it then holds ([LiveReading.Held]) and the text the
+// host keeps of it, and the pool is fitted to its budget
+// ([LiveFeedsOptions.Budget]): the readings least recently advanced are let go
+// until it fits, and one that alone holds past the budget is let go itself,
+// so the pool never stands over it. A reading let go costs only a re-read: its
+// collection reads its event stream from the first byte.
 type LiveFeeds struct {
-	manager  func() *Manager
-	now      func() time.Time
-	readings func() int
-	idle     time.Duration
-	meter    ReadingMeter
+	manager func() *Manager
+	now     func() time.Time
+	budget  func() int64
+	idle    time.Duration
+	meter   ReadingMeter
 	// base bounds every read and the sweep; it ends when the node does, or
 	// at Stop.
 	base context.Context
@@ -129,8 +138,10 @@ type LiveFeeds struct {
 
 	mu    sync.Mutex
 	feeds map[feedKey]*liveFeed
-	// dropped is how many readings the bound let go of since the node
-	// started.
+	// charged is what the kept readings were charged, summed
+	// ([liveFeed.charged]); dropped how many readings the budget let go of
+	// since the node started.
+	charged int64
 	dropped int
 }
 
@@ -144,10 +155,11 @@ type LiveFeedsOptions struct {
 	Manager func() *Manager
 	// Now is the clock; nil is the wall clock.
 	Now func() time.Time
-	// Readings is the most readings kept at once, asked as each is made
-	// (internal/nodebudget sizes it with the node's memory lines, which the
-	// node takes after its readings begin), never below one; nil is one.
-	Readings func() int
+	// Budget is the most bytes the readings may be charged at once, asked
+	// at each charge (internal/nodebudget sizes it with the node's memory
+	// lines, which the node takes after its readings begin); nil charges
+	// against no budget, for a node with no memory lines (a test's).
+	Budget func() int64
 	// PollInterval is the waiter's cadence, which the sweep reads a reading's
 	// run as no longer polled by ([readingIdlePolls]); zero is
 	// [DefaultPollInterval].
@@ -156,8 +168,8 @@ type LiveFeedsOptions struct {
 	Meter ReadingMeter
 }
 
-// ReadingMeter is told of each reading the node's bound let go
-// ([LiveFeedsOptions.Readings]), whose run's collection then reads its event
+// ReadingMeter is told of each reading the node's budget let go
+// ([LiveFeedsOptions.Budget]), whose run's collection then reads its event
 // stream from the first byte.
 type ReadingMeter interface {
 	ReadingDropped()
@@ -176,13 +188,9 @@ func startLiveFeeds(ctx context.Context, opts LiveFeedsOptions, ticks <-chan tim
 	if now == nil {
 		now = time.Now
 	}
-	readings := opts.Readings
-	if readings == nil {
-		readings = func() int { return 1 }
-	}
 	base, end := context.WithCancel(ctx)
 	fs := &LiveFeeds{
-		manager: opts.Manager, now: now, readings: readings, meter: opts.Meter,
+		manager: opts.Manager, now: now, budget: opts.Budget, meter: opts.Meter,
 		idle: readingIdlePolls * cmp.Or(opts.PollInterval, DefaultPollInterval), base: base, end: end,
 		swept: make(chan struct{}), feeds: map[feedKey]*liveFeed{},
 	}
@@ -222,8 +230,7 @@ func (fs *LiveFeeds) dropIdle() {
 			feed.unview()
 		}
 		if now.Sub(viewed) > fs.idle && now.Sub(advanced) > fs.idle {
-			feed.stop()
-			delete(fs.feeds, key)
+			fs.let(key)
 		}
 	}
 }
@@ -240,9 +247,8 @@ func (fs *LiveFeeds) Stop() {
 	<-fs.swept
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
-	for key, feed := range fs.feeds {
-		feed.stop()
-		delete(fs.feeds, key)
+	for key := range fs.feeds {
+		fs.let(key)
 	}
 }
 
@@ -252,10 +258,7 @@ func (fs *LiveFeeds) Stop() {
 func (fs *LiveFeeds) Forget(turnID, launchID string) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
-	if feed, ok := fs.feeds[feedKey{turnID, launchID}]; ok {
-		feed.stop()
-		delete(fs.feeds, feedKey{turnID, launchID})
-	}
+	fs.let(feedKey{turnID, launchID})
 }
 
 // Advance has a running launch's reading read on in its event stream for its
@@ -273,12 +276,11 @@ func (fs *LiveFeeds) Take(run PendingRun) LiveReading {
 	key := feedKey{run.TurnID, run.LaunchID}
 	fs.mu.Lock()
 	feed, ok := fs.feeds[key]
-	delete(fs.feeds, key)
+	fs.let(key)
 	fs.mu.Unlock()
 	if !ok {
 		return nil
 	}
-	feed.stop()
 	return feed.handOver()
 }
 
@@ -314,8 +316,8 @@ func (fs *LiveFeeds) Answer(ctx context.Context, run PendingRun, cursor TailCurs
 }
 
 // feed is the reading of one launch, made on its first poll or request and
-// kept until its collection takes it or the run stops ([LiveFeeds.sweep]); a
-// new one past the bound drops the one least recently advanced.
+// kept until its collection takes it, the run stops ([LiveFeeds.sweep]) or the
+// budget lets it go ([LiveFeeds.charge]).
 func (fs *LiveFeeds) feed(run PendingRun, viewed bool) *liveFeed {
 	now := fs.now()
 	fs.mu.Lock()
@@ -328,7 +330,6 @@ func (fs *LiveFeeds) feed(run PendingRun, viewed bool) *liveFeed {
 		// NOT KEPT once the readings have ended: its read fails on the
 		// ended context, and with the sweep gone nothing would let it go.
 		if fs.base.Err() == nil {
-			fs.makeRoom()
 			fs.feeds[key] = feed
 		}
 	}
@@ -336,28 +337,71 @@ func (fs *LiveFeeds) feed(run PendingRun, viewed bool) *liveFeed {
 	return feed
 }
 
-// makeRoom drops the readings least recently advanced until one more fits
-// the bound, each counted and said: its collection reads from the first byte.
-func (fs *LiveFeeds) makeRoom() {
-	for len(fs.feeds) >= max(1, fs.readings()) {
+// let stops the reading of key and forgets it and its charge, if kept; the
+// caller holds mu.
+func (fs *LiveFeeds) let(key feedKey) {
+	feed, ok := fs.feeds[key]
+	if !ok {
+		return
+	}
+	feed.stop()
+	fs.charged -= feed.charged
+	delete(fs.feeds, key)
+}
+
+// charge charges feed, after a read, what it now holds, and fits the pool to
+// its budget: a reading that alone holds past it is let go itself, else the
+// others least recently advanced until the pool fits. Nothing where the feed
+// is no longer kept (taken, swept or let go while it read).
+func (fs *LiveFeeds) charge(feed *liveFeed, held int64) {
+	key := feedKey{feed.run.TurnID, feed.run.LaunchID}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if fs.feeds[key] != feed {
+		return
+	}
+	fs.charged += held - feed.charged
+	feed.charged = held
+	if fs.budget == nil {
+		return
+	}
+	budget := fs.budget()
+	if held > budget {
+		fs.drop(key, budget, "it alone holds past the budget")
+		return
+	}
+	// Feed fits alone, so the others, charged, hold the rest of the sum; one
+	// charged nothing yet would free nothing.
+	for fs.charged > budget {
 		var oldest feedKey
 		var at time.Time
-		for key, feed := range fs.feeds {
-			if _, advanced := feed.times(); at.IsZero() || advanced.Before(at) {
-				oldest, at = key, advanced
+		found := false
+		for k, f := range fs.feeds {
+			if _, advanced := f.times(); k != key && f.charged > 0 && (!found || advanced.Before(at)) {
+				oldest, at, found = k, advanced, true
 			}
 		}
-		fs.feeds[oldest].stop()
-		delete(fs.feeds, oldest)
-		fs.dropped++
-		if fs.meter != nil {
-			fs.meter.ReadingDropped()
+		if !found {
+			return
 		}
-		log.InfoContext(fs.base, "sandbox_reading_dropped", "turn_id", oldest.turn, "launch_id", oldest.launch,
-			"kept", len(fs.feeds), "dropped", fs.dropped, "detail", "the node keeps no more readings of its "+
-				"runs at once than its memory line sizes; the one least recently advanced was let go, so its "+
-				"collection reads the run's event stream from its first byte")
+		fs.drop(oldest, budget, "it was advanced least recently")
 	}
+}
+
+// drop lets go of the reading of key for the budget, counted and said: its
+// collection reads from the first byte. The caller holds mu.
+func (fs *LiveFeeds) drop(key feedKey, budget int64, why string) {
+	held := fs.feeds[key].charged
+	fs.let(key)
+	fs.dropped++
+	if fs.meter != nil {
+		fs.meter.ReadingDropped()
+	}
+	log.InfoContext(fs.base, "sandbox_reading_dropped", "turn_id", key.turn, "launch_id", key.launch,
+		"held_bytes", held, "kept", len(fs.feeds), "charged_bytes", fs.charged, "budget_bytes", budget,
+		"dropped", fs.dropped, "detail", "the node's readings of its runs hold no more than the budget its "+
+			"memory lines size, and this one was let go because "+why+", so its collection reads the run's "+
+			"event stream from its first byte")
 }
 
 // liveFeed is one launch's reading and everything it has settled.
@@ -367,9 +411,13 @@ type liveFeed struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	// charged is what [LiveFeeds.charge] last charged it, under the feeds'
+	// mu, not this one's.
+	charged int64
+
 	mu sync.Mutex
 	// viewed is when somebody last asked about it, advanced when it last
-	// began a read of its box: the bound drops the least recently advanced.
+	// began a read of its box: the budget drops the least recently advanced.
 	viewed, advanced time.Time
 	reading          LiveReading
 	// inflight is closed when the read in flight ends, nil while none is;
@@ -497,26 +545,34 @@ func (f *liveFeed) last(ctx context.Context) (liveSnapshot, error) {
 
 // refresh reads the box once, under the reading's own budget rather than any
 // request's: a viewer's read, or one for the collection alone, whose text
-// waits in the reading for the next viewer's.
+// waits in the reading for the next viewer's. A read that lands charges the
+// feed what the reading and the host's text then hold ([LiveFeeds.charge]),
+// measured while the read is still in flight, so no take or read is in it.
 func (f *liveFeed) refresh(done chan struct{}, viewed bool) {
 	ctx, cancel := context.WithTimeout(f.ctx, liveRefreshBudget)
 	defer cancel()
 	read, err := f.readBox(ctx, viewed)
+	var held int64
+	if err == nil {
+		held = f.reading.Held()
+	}
 
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	defer close(done)
-	f.inflight = nil
 	f.readAt = f.feeds.now()
-	if err != nil {
-		f.err = err
-		return
-	}
-	f.err = nil
-	if viewed {
+	f.err = err
+	if err == nil && viewed {
 		f.shown, f.shownAt = true, f.readAt
 		f.snap.apply(read)
 	}
+	held += int64(len(f.snap.text))
+	f.mu.Unlock()
+	if err == nil {
+		f.feeds.charge(f, held)
+	}
+	f.mu.Lock()
+	f.inflight = nil
+	close(done)
+	f.mu.Unlock()
 }
 
 // readBox attaches to the run's box — never resuming it — and advances the

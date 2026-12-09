@@ -13,8 +13,9 @@ import (
 // between its reads, live, for each runner: a stream of fifty thousand
 // requests, its transcript well past what the record keeps, read to its end
 // and held. The figure is the heap a forced collection leaves past the box
-// and the runner, which the reading alone keeps alive; checkpointHeldBytes
-// (pools.go) cites the worst.
+// and the runner, which the reading alone keeps alive, beside what the reading
+// says it holds (charged-B, [sandbox.LiveReading.Held]); ReadingTypicalBytes
+// (pools.go) cites Claude Code's.
 func BenchmarkACheckpointHeldBetweenReads(b *testing.B) {
 	for _, h := range executor.Registered() {
 		stream, ok := requestStreams[h.Name()]
@@ -29,6 +30,7 @@ func BenchmarkACheckpointHeldBetweenReads(b *testing.B) {
 		} {
 			b.Run(h.Name()+"/"+name, func(b *testing.B) {
 				var held uint64
+				var charged int64
 				for range b.N {
 					runner, box := reportedRun(b, h, whole)
 					var before, after runtime.MemStats
@@ -44,13 +46,14 @@ func BenchmarkACheckpointHeldBetweenReads(b *testing.B) {
 					}
 					runtime.GC()
 					runtime.ReadMemStats(&after)
-					runtime.KeepAlive(reading)
+					charged = max(charged, reading.Held())
 					runtime.KeepAlive(box)
 					if after.HeapAlloc > before.HeapAlloc {
 						held = max(held, after.HeapAlloc-before.HeapAlloc)
 					}
 				}
 				b.ReportMetric(float64(held), "held-B")
+				b.ReportMetric(float64(charged), "charged-B")
 				b.ReportMetric(float64(len(whole)), "stream-B")
 			})
 		}

@@ -6,6 +6,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -55,12 +56,12 @@ func (e *Engine) buildRunReadings(ctx context.Context) {
 		return
 	}
 	e.sandboxFeeds = sandbox.NewLiveFeeds(context.WithoutCancel(ctx), sandbox.LiveFeedsOptions{
-		Manager: e.sandboxManager, Readings: e.readingsAtOnce, PollInterval: e.sandboxPollInterval,
+		Manager: e.sandboxManager, Budget: e.readingBudget, PollInterval: e.sandboxPollInterval,
 		Meter: readingMeter{metrics: e.metrics},
 	})
 }
 
-// readingMeter records the readings the node's bound let go into its
+// readingMeter records the readings the node's budget let go into its
 // recorder ([sandbox.ReadingMeter]); a nil recorder records nothing.
 type readingMeter struct {
 	metrics *metrics.Recorder
@@ -68,10 +69,15 @@ type readingMeter struct {
 
 func (m readingMeter) ReadingDropped() { m.metrics.Add(metrics.ExecutorReadingsDropped, 1, nil) }
 
-// readingsAtOnce is how many readings of its runs the node keeps at once
-// (nodebudget.Lines.Readings), zero before its lines are sized, which the
-// readings take as one.
-func (e *Engine) readingsAtOnce() int { return int(e.readingsKept.Load()) }
+// readingBudget is the most bytes the readings of its runs hold at once
+// (nodebudget.Lines.ReadingBudget); before its lines are sized, the least
+// any node keeps, one reading at its bound (executor.ReadingAtBoundBytes).
+func (e *Engine) readingBudget() int64 {
+	if b := e.readingsBudget.Load(); b > 0 {
+		return b
+	}
+	return executor.ReadingAtBoundBytes
+}
 
 // runReadings is the node's readings as its waiter keeps them, nil where it
 // keeps none.

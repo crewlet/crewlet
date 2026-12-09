@@ -377,13 +377,15 @@ func serviceInstruments() []Instrument {
 		{
 			Name: ExecutorReadingsDropped, Kind: KindCounter, Unit: UnitCount,
 			Attributes: nil,
-			Shows: "Readings of its runs this node let go because it kept as " +
-				"many as its memory lines size, the one least recently " +
-				"advanced each time (`sandbox_reading_dropped`). That run's " +
-				"collection reads its event stream from the first byte rather " +
-				"than going on from the reading, so it is slower, never wrong. " +
-				"Steadily above zero is a node running more runs at once than " +
-				"its memory sizes readings for: give it more memory.",
+			Shows: "Readings of its runs this node let go because, charged " +
+				"what each holds after its read, they held more than the " +
+				"budget its memory lines size: the least recently advanced " +
+				"until the rest fit, or one that alone holds past it " +
+				"(`sandbox_reading_dropped`). That run's collection reads its " +
+				"event stream from the first byte rather than going on from " +
+				"the reading, so it is slower, never wrong. Steadily above " +
+				"zero is a node whose runs' readings hold more than its memory " +
+				"sizes them for: give it more memory.",
 		},
 		{
 			Name: ExecutorSpoolHeldBytes, Kind: KindGauge, Unit: UnitBytes,

@@ -39,13 +39,17 @@
 // LiveFeeds): its live view, and the checkpoint its collection goes on from
 // rather than reading the run's event stream from its first byte. They are
 // the engine's heap, so a term of the runtime's line
-// (executor.NodeWork.Readings), never of a run's weight in the box line, which
-// the runtime's limit does not see. As many as the runs the box line admits at
-// once, each beside its reading; on a node with no box line, as many as the
-// memory its other lines and its own share leave hold, at most one per turn
-// ([Node.readings]). Past them, the
-// reading least recently advanced is let go and its collection reads from the
-// first byte.
+// (executor.NodeWork.ReadingBudget), never of a run's weight in the box line,
+// which the runtime's limit does not see. A BUDGET OF BYTES, each reading
+// charged what it holds after each read, with one at its bound
+// (executor.ReadingAtBoundBytes) beside typical ones
+// (executor.ReadingTypicalBytes): one for each run the box line admits at
+// once, the line keeping each run beside its reading; on a node with no box
+// line, what the memory leaves past its other lines and its own share or
+// Gitlet's shape. At most one typical reading a turn
+// (executor.ReadingBudgetCeiling), never below the one at its bound
+// ([Node.readingBudget]). Past it, the readings least recently advanced are
+// let go and their collections read from the first byte.
 //
 // # The answers in flight
 //
@@ -94,9 +98,9 @@ type Lines struct {
 	// other lines and Gitlet's own shape, never below [Node.BoxFloor]; zero on
 	// a node hosting none of its company's boxes on its own host.
 	Boxes int64
-	// Readings is how many readings of its runs the node keeps at once, a
-	// count, not bytes: what Runtime keeps them by ([Node.Readings]).
-	Readings int
+	// ReadingBudget is the most bytes the readings of its runs hold at once,
+	// inside Runtime ([Node.readingBudget]).
+	ReadingBudget int64
 }
 
 // Node is what a node's lines are computed from.
@@ -162,65 +166,76 @@ func (n Node) boxes(memory, engine int64, readSlots int) int64 {
 }
 
 // Of is n's lines on a node of memory bytes whose Gitlet read lane is
-// readSlots wide (zero where it serves none), the readings of its runs among
-// the runtime's counted off the lines it keeps without them ([Node.readings]):
-// so the box line they leave admits at least as many runs.
+// readSlots wide (zero where it serves none), the readings' budget among the
+// runtime's sized off the lines it keeps without it ([Node.readingBudget]): so
+// the box line it leaves admits at least the runs it was sized by.
 func (n Node) Of(memory int64, readSlots int) Lines {
-	n.Work.Readings = 0
-	n.Work.Readings = n.readings(memory, n.of(memory, readSlots), readSlots)
+	n.Work.ReadingBudget = 0
+	n.Work.ReadingBudget = n.readingBudget(memory, n.of(memory, readSlots), readSlots)
 	l := n.of(memory, readSlots)
-	l.Readings = n.Work.Readings
+	l.ReadingBudget = n.Work.ReadingBudget
 	return l
 }
 
-// UnsizedReadings is the most readings of its runs n keeps with no box line,
-// and all it keeps where its memory could not be read: one for each turn, the
-// collections it can take at once. A JUDGEMENT: a checkpoint past them only
-// saves a re-read later, at about 110 MiB of the runtime's line each. None
-// where it hosts no boxes.
-func (n Node) UnsizedReadings() int {
+// UnsizedReadingBudget is the readings' budget where n's memory could not be
+// read: its ceiling (executor.ReadingBudgetCeiling). None where it hosts no
+// boxes.
+func (n Node) UnsizedReadingBudget() int64 {
 	if !n.Work.Boxes {
 		return 0
 	}
-	return max(1, n.Work.Turns)
+	return executor.ReadingBudgetCeiling(n.Work.Turns)
 }
 
-// readings is how many readings of its runs n keeps at once beside lines l,
-// kept without them on a node of memory bytes with readSlots of Gitlet, at
-// least one where n hosts boxes and none elsewhere. With a box line, the most
-// runs it admits at once, each at least the smallest one-turn base among n's
-// harnesses (executor.ResidentPeak): a set line's runs, or, where the line is
-// what the memory leaves, the runs a share of it admits beside a reading each
-// (executor.ReadingPoolBytes over nine tenths) above the line's floor. With
-// none, what the memory leaves past l and, in [Node.boxes]' order, the
-// engine's own share or Gitlet's shape, over each reading's line, at most
-// [Node.UnsizedReadings].
-func (n Node) readings(memory int64, l Lines, readSlots int) int {
+// readingBudget is the readings' budget beside lines l, kept without it on a
+// node of memory bytes with readSlots of Gitlet, between one reading at its
+// bound and [Node.UnsizedReadingBudget] where n hosts boxes, else none. With
+// a box line, one typical reading beside each run it admits at the lightest
+// base among n's harnesses: a set line's runs, or those a share of the line
+// admits beside their readings above its floor. A COUNT OF RUNS, because a
+// budget sized by what the memory leaves would take the box line to its
+// floor (a 4 GiB node of Claude Code runs, from two runs to one). With none,
+// what the memory leaves past l and, in [Node.boxes]' order, the engine's own
+// share or Gitlet's shape, over its line.
+func (n Node) readingBudget(memory int64, l Lines, readSlots int) int64 {
 	if !n.Work.Boxes {
 		return 0
 	}
+	ceiling, bound, typical := n.UnsizedReadingBudget(), executor.ReadingAtBoundBytes, executor.ReadingTypicalBytes
+	if least := n.lightestBase(); l.Boxes > 0 && least > 0 {
+		runs := l.Boxes / least
+		if n.BoxRuns == 0 {
+			floor, _ := n.BoxFloor()
+			past := l.Boxes - readingLine(bound)
+			runs = max(0, min(past/(least+readingLine(typical)), (past-floor)/readingLine(typical)))
+		}
+		return min(ceiling, bound+runs*typical)
+	}
+	left := memory - l.Kept()
+	switch {
+	case readSlots > 0:
+		backed := min(int64(readSlots), max(0, left)/gitproc.CoreMemory)
+		left -= max(backed*gitproc.CoreMemory, gitproc.TransferShare)
+	case l.Serving == 0:
+		left -= cache.ServingMemoryPerCore
+	}
+	return min(ceiling, max(bound, executor.ReadingBudgetIn(max(0, left)/10*9)))
+}
+
+// readingLine is what a readings' budget of budget bytes takes of the
+// runtime's line: its pool (executor.ReadingPoolBytes) over nine tenths.
+func readingLine(budget int64) int64 { return executor.ReadingPoolBytes(budget) * 10 / 9 }
+
+// lightestBase is the smallest one-turn base among n's harnesses
+// (executor.ResidentPeak), zero where none declares one.
+func (n Node) lightestBase() int64 {
 	var least int64
 	for _, name := range n.Harnesses {
 		if peak, ok := executor.ResidentPeakOf(name); ok && peak.Base() > 0 && (least == 0 || peak.Base() < least) {
 			least = peak.Base()
 		}
 	}
-	each := int64(executor.ReadingPoolBytes) * 10 / 9
-	if l.Boxes > 0 && least > 0 {
-		if n.BoxRuns > 0 {
-			return int(max(1, l.Boxes/least))
-		}
-		floor, _ := n.BoxFloor()
-		return int(max(1, min(l.Boxes/(least+each), (l.Boxes-floor)/each)))
-	}
-	left := memory - l.Kept()
-	if readSlots > 0 {
-		backed := min(int64(readSlots), max(0, left)/gitproc.CoreMemory)
-		left -= max(backed*gitproc.CoreMemory, gitproc.TransferShare)
-	} else {
-		left -= cache.ServingMemoryPerCore
-	}
-	return int(min(int64(n.UnsizedReadings()), max(1, left/each)))
+	return least
 }
 
 // of is [Node.Of] with the readings n's work says.

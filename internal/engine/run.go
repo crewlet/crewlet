@@ -490,9 +490,9 @@ type Engine struct {
 	// boxMemory is what the node sized its box line by ([Engine.keepBoxes]),
 	// nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
-	// readingsKept is how many readings of its runs the node keeps at once,
-	// sized with its lines ([Engine.limitMemory]); zero until they are.
-	readingsKept atomic.Int64
+	// readingsBudget is the most bytes the readings of its runs hold at
+	// once, sized with its lines ([Engine.limitMemory]); zero until they are.
+	readingsBudget atomic.Int64
 
 	// drainOnce makes the drain one operation however many callers ask:
 	// [Engine.Stop] drains for a caller that did not, and a second run would

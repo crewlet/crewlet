@@ -20,21 +20,26 @@ func rigRun(t *testing.T, rig *tailRig, turn string) PendingRun {
 	return run
 }
 
-// advanceAndWait has feeds advance run and waits for the read it starts to end.
-func advanceAndWait(t *testing.T, feeds *LiveFeeds, rig *tailRig, run PendingRun) {
+// advanceAndWait has feeds advance run, charged held, and waits for the read
+// it starts to end: its charge made, or the reading let go.
+func advanceAndWait(t *testing.T, feeds *LiveFeeds, rig *tailRig, run PendingRun, held int64) {
 	t.Helper()
+	rig.runner.LiveHeld.Store(held)
 	before := rig.runner.Advances()
 	feeds.Advance(run)
 	eventually(t, func() bool {
 		feeds.mu.Lock()
 		feed := feeds.feeds[feedKey{run.TurnID, run.LaunchID}]
 		feeds.mu.Unlock()
-		if feed == nil {
+		if rig.runner.Advances() == before {
 			return false
+		}
+		if feed == nil {
+			return true
 		}
 		feed.mu.Lock()
 		defer feed.mu.Unlock()
-		return feed.inflight == nil && rig.runner.Advances() > before
+		return feed.inflight == nil
 	}, "the reading's advance never ended")
 }
 
@@ -50,43 +55,94 @@ func keptReadings(feeds *LiveFeeds) []string {
 	return turns
 }
 
-// THE READINGS KEPT ARE BOUNDED, THE LEAST RECENTLY ADVANCED DROPPED FIRST: a
-// node keeps no more readings of its runs at once than its memory line sizes,
-// and a new one past them lets go of the reading its waiter advanced longest
-// ago, not the one made first, counting each it drops.
+// poolOf is what feeds' readings are charged, summed as kept and as the pool
+// keeps the sum, and how many it dropped.
+func poolOf(feeds *LiveFeeds) (kept, sum int64, dropped int) {
+	feeds.mu.Lock()
+	defer feeds.mu.Unlock()
+	for _, feed := range feeds.feeds {
+		kept += feed.charged
+	}
+	return kept, feeds.charged, feeds.dropped
+}
+
+// byteFeeds is a node's readings against a budget of budget bytes, on clock,
+// telling meter of each it drops.
+func byteFeeds(t *testing.T, rig *tailRig, clock *stepClock, meter ReadingMeter, budget int64) *LiveFeeds {
+	t.Helper()
+	feeds := startLiveFeeds(t.Context(), LiveFeedsOptions{
+		Manager: func() *Manager { return rig.manager }, Now: clock.now,
+		Budget: func() int64 { return budget }, Meter: meter,
+	}, make(chan time.Time))
+	t.Cleanup(feeds.Stop)
+	return feeds
+}
+
+// THE READINGS ARE CHARGED WHAT THEY HOLD, AND THE LEAST RECENTLY ADVANCED GO
+// FIRST, ONLY UNTIL THE POOL FITS: after each read a reading is charged what
+// it then holds, in place of its last charge; past the budget, the readings
+// advanced longest ago are let go, by their bytes, not their count, and none
+// once the rest fit; the pool never stands over its budget, and each reading
+// let go is counted and told to the meter.
 //
-// Mutations, each red: keep a reading past the bound; drop the one made first
-// or a random one; count none; tell the meter of none.
-func TestTheReadingsKeptAreBoundedLeastRecentlyAdvancedFirst(t *testing.T) {
+// Mutations, each red: charge a reading by count, or add each read's charge
+// to its last; drop the reading made first, the newest or a random one; drop
+// down to a count, or one too many; leave the pool over its budget; count or
+// tell the meter of none.
+func TestTheReadingsAreChargedWhatTheyHoldLeastRecentlyAdvancedGoingFirst(t *testing.T) {
 	t.Parallel()
 	rig := newTailRig(t)
 	meter := &dropCounter{}
 	clock := &stepClock{at: time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)}
-	feeds := startLiveFeeds(t.Context(), LiveFeedsOptions{
-		Manager: func() *Manager { return rig.manager }, Now: clock.now, Readings: func() int { return 2 },
-		Meter: meter,
-	}, make(chan time.Time))
-	t.Cleanup(feeds.Stop)
-	a, b, c := rigRun(t, rig, "a"), rigRun(t, rig, "b"), rigRun(t, rig, "c")
-
-	advanceAndWait(t, feeds, rig, a)
-	clock.advance(LiveReuse + time.Second)
-	advanceAndWait(t, feeds, rig, b)
-	clock.advance(LiveReuse + time.Second)
-	advanceAndWait(t, feeds, rig, a)
-	clock.advance(LiveReuse + time.Second)
-	advanceAndWait(t, feeds, rig, c)
-
-	if got := keptReadings(feeds); !slices.Equal(got, []string{"a", "c"}) {
-		t.Errorf("past a bound of two the node keeps the readings of %v; want a, advanced last but one, "+
-			"and c, with b, advanced longest ago, dropped", got)
+	feeds := byteFeeds(t, rig, clock, meter, 100)
+	a, b, c, d := rigRun(t, rig, "a"), rigRun(t, rig, "b"), rigRun(t, rig, "c"), rigRun(t, rig, "d")
+	step := func(run PendingRun, held int64, kept []string, sum int64, dropped int) {
+		t.Helper()
+		clock.advance(LiveReuse + time.Second)
+		advanceAndWait(t, feeds, rig, run, held)
+		got := keptReadings(feeds)
+		each, total, n := poolOf(feeds)
+		if !slices.Equal(got, kept) || each != sum || total != sum || n != dropped ||
+			meter.dropped.Load() != int64(dropped) {
+			t.Fatalf("after %s was charged %d of a budget of 100, the node keeps %v charged %d (the pool's sum "+
+				"%d) with %d dropped and %d told; want %v charged %d with %d dropped", run.TurnID, held, got, each,
+				total, n, meter.dropped.Load(), kept, sum, dropped)
+		}
+		if total > 100 {
+			t.Fatalf("the pool stands at %d bytes, over its budget of 100", total)
+		}
 	}
-	feeds.mu.Lock()
-	dropped := feeds.dropped
-	feeds.mu.Unlock()
-	if dropped != 1 || meter.dropped.Load() != 1 {
-		t.Errorf("the node counted %d readings dropped and told its meter of %d, want 1 each", dropped,
-			meter.dropped.Load())
+
+	step(a, 40, []string{"a"}, 40, 0)
+	step(b, 40, []string{"a", "b"}, 80, 0)
+	step(a, 40, []string{"a", "b"}, 80, 0) // charged anew, not added
+	step(c, 30, []string{"a", "c"}, 70, 1) // b, advanced longest ago, goes
+	step(d, 10, []string{"a", "c", "d"}, 80, 1)
+	step(a, 90, []string{"a", "d"}, 100, 2) // c goes; with it gone the rest fit
+}
+
+// A READING THAT ALONE HOLDS PAST THE BUDGET IS LET GO ITSELF: no others are
+// dropped to make room for what could never fit, and it is counted.
+//
+// Mutations, each red: keep it and drop the others; keep it over the budget;
+// count none.
+func TestAReadingThatAloneHoldsPastTheBudgetIsLetGoItself(t *testing.T) {
+	t.Parallel()
+	rig := newTailRig(t)
+	meter := &dropCounter{}
+	clock := &stepClock{at: time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)}
+	feeds := byteFeeds(t, rig, clock, meter, 100)
+	a, b := rigRun(t, rig, "a"), rigRun(t, rig, "b")
+
+	advanceAndWait(t, feeds, rig, a, 30)
+	clock.advance(LiveReuse + time.Second)
+	advanceAndWait(t, feeds, rig, b, 120)
+
+	got := keptReadings(feeds)
+	_, sum, dropped := poolOf(feeds)
+	if !slices.Equal(got, []string{"a"}) || sum != 30 || dropped != 1 || meter.dropped.Load() != 1 {
+		t.Errorf("a reading charged 120 of a budget of 100 left the node keeping %v charged %d, %d dropped and "+
+			"%d told; want it let go itself, a kept at 30, one dropped", got, sum, dropped, meter.dropped.Load())
 	}
 }
 
@@ -108,7 +164,7 @@ func TestACollectionTakesItsRunsReadingMoved(t *testing.T) {
 	feeds := NewLiveFeeds(t.Context(), LiveFeedsOptions{Manager: func() *Manager { return rig.manager }})
 	t.Cleanup(feeds.Stop)
 	run := rigRun(t, rig, "t9")
-	advanceAndWait(t, feeds, rig, run)
+	advanceAndWait(t, feeds, rig, run, 0)
 
 	gate := make(chan struct{})
 	rig.runner.mu.Lock()

@@ -18,11 +18,11 @@ type NodeWork struct {
 	// PersonReads is whether the node answers people's reads of transcripts,
 	// as its API does on a node serving ingress.
 	PersonReads bool
-	// Readings is how many readings of its runs a node hosting boxes keeps
-	// at once (internal/sandbox's LiveFeeds), each its run's live view and
-	// the checkpoint its collection goes on from: internal/nodebudget's,
-	// sized with the node's box line.
-	Readings int
+	// ReadingBudget is the most bytes a node hosting boxes lets the readings
+	// of its runs hold at once (internal/sandbox's LiveFeeds), each its run's
+	// live view and the checkpoint its collection goes on from, charged what
+	// it holds: internal/nodebudget's, at most [ReadingBudgetCeiling].
+	ReadingBudget int64
 }
 
 // MemoryPools is the most w's pools hold at once on a node of memory bytes,
@@ -39,35 +39,44 @@ func (w NodeWork) MemoryPools(memory int64) int64 {
 			SessionTakesAtOnce*takeBaseHeldBytes +
 			CollectionLargeReadsAtOnce*largeReadHeldBytes() +
 			HoldingsReadsAtOnce*threadChainHeldBytes +
-			int64(w.Readings)*readingHeldBytes
+			w.ReadingBudget
 	}
 	return live * limitHeadroomHalves / 2
 }
 
-// readingHeldBytes is what one reading of a run holds at its worst between its
-// reads: its checkpoint ([checkpointHeldBytes]), the text its transcript's
-// and its error stream's views keep until the next read takes it
-// ([sandbox.LiveHoldBytes] each), and the host's snapshot of what it showed
-// (internal/sandbox's liveSnapshot, at most [sandbox.LiveHoldBytes] and
-// [sandbox.MaxRunTextBytes] past it).
-const readingHeldBytes = checkpointHeldBytes + 3*sandbox.LiveHoldBytes + sandbox.MaxRunTextBytes
+// ReadingBudgetCeiling is the most a node running turns turns at once lets
+// its readings hold ([NodeWork.ReadingBudget]): a typical reading for each
+// turn, the collections it takes at once, and one at its bound beside them.
+// A JUDGEMENT: past it a reading only saves a re-read of its run later.
+func ReadingBudgetCeiling(turns int) int64 {
+	return int64(max(1, turns))*ReadingTypicalBytes + ReadingAtBoundBytes
+}
 
-// ReadingPoolBytes is what each reading adds to [NodeWork.MemoryPools]:
-// [readingHeldBytes] with the heap's room ([limitHeadroomHalves]), which
-// internal/nodebudget sizes a node's count of readings by.
-const ReadingPoolBytes = readingHeldBytes * limitHeadroomHalves / 2
+// ReadingPoolBytes is what a budget of budget bytes adds to
+// [NodeWork.MemoryPools]: the budget with the heap's room
+// ([limitHeadroomHalves]).
+func ReadingPoolBytes(budget int64) int64 { return budget * limitHeadroomHalves / 2 }
 
-// checkpointHeldBytes is what one run's reading holds between its reads at
-// its worst: its one redaction stream (the error stream's goes once the
-// transcript speaks) at the ceiling internal/redact's package doc states,
-// about 56 MiB of windows and edits where a text is markers end to end, beside
-// its view's text not yet final ([writtenText], 1 MiB) and its decoder;
-// rounded up. Measured (BenchmarkACheckpointAtItsBounds), the most is 30.5 MiB,
-// a last message near [sandbox.MaxFileBytes] of keys end to end; an error
-// stream as long, 22.6 MiB; fifty thousand requests, 20.9 MiB
-// (BenchmarkACheckpointHeldBetweenReads). The ceiling, not the measure: no
-// shape here reached it, and nothing shows none can.
-const checkpointHeldBytes = 64 << 20
+// ReadingBudgetIn is the most budget whose [ReadingPoolBytes] fits in pool.
+func ReadingBudgetIn(pool int64) int64 { return pool * 2 / limitHeadroomHalves }
+
+// ReadingTypicalBytes is what a typical reading is charged
+// (internal/sandbox's LiveFeeds): a Claude Code run of fifty thousand
+// requests, the heaviest runner's, 19.4 MiB measured
+// (BenchmarkACheckpointHeldBetweenReads, charged-B; the heap held 20.9),
+// rounded up, beside the host's text ([hostTextBytes]).
+const ReadingTypicalBytes int64 = 20<<20 + hostTextBytes
+
+// ReadingAtBoundBytes is what a reading at its bound is charged: a last
+// message near [sandbox.MaxFileBytes] that redaction turns into markers end
+// to end, 30.1 MiB measured (BenchmarkACheckpointAtItsBounds, charged-B; the
+// heap held 30.5), rounded up, beside the host's text. It is the least
+// budget a node hosting boxes keeps, so one reading of any run fits.
+const ReadingAtBoundBytes int64 = 31<<20 + hostTextBytes
+
+// hostTextBytes is the most the host keeps of the text a reading showed
+// (internal/sandbox's liveSnapshot), which its charge counts too.
+const hostTextBytes = sandbox.LiveHoldBytes + sandbox.MaxRunTextBytes
 
 // largeReadHeldBytes is what the large slot ([CollectionLargeReadsAtOnce])
 // adds at its worst: the larger of its holders' figures, never their sum. Each

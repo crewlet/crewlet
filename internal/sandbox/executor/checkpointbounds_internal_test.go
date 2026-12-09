@@ -14,8 +14,9 @@ import (
 // a report with one credential in it, or text the redaction turns into
 // markers end to end (a password every seven bytes, or a key every 54), where
 // internal/redact holds the most beside its windows. The figure is the heap a
-// forced collection leaves past the box, which the reading alone keeps alive;
-// checkpointHeldBytes (pools.go) cites it.
+// forced collection leaves past the box, which the reading alone keeps alive,
+// beside what the reading says it holds (charged-B,
+// [sandbox.LiveReading.Held]); readingAtBoundBytes (pools.go) cites the most.
 //
 //	go test -run '^$' -bench '^BenchmarkACheckpointAtItsBounds$' -benchtime 2x ./internal/sandbox/executor/
 func BenchmarkACheckpointAtItsBounds(b *testing.B) {
@@ -76,6 +77,7 @@ func benchErrorStreamHeld(b *testing.B, text string) {
 func benchReadingHeld(b *testing.B, entries []string, errText string,
 	reach func(sandbox.LiveReading, *sandbox.FakeSandbox)) {
 	var held uint64
+	var charged int64
 	for range b.N {
 		runner, box, p := claudeRun(b, entries)
 		if len(entries) == 0 {
@@ -89,11 +91,12 @@ func benchReadingHeld(b *testing.B, entries []string, errText string,
 		reach(reading, box)
 		runtime.GC()
 		runtime.ReadMemStats(&after)
-		runtime.KeepAlive(reading)
+		charged = max(charged, reading.Held())
 		runtime.KeepAlive(box)
 		if after.HeapAlloc > before.HeapAlloc {
 			held = max(held, after.HeapAlloc-before.HeapAlloc)
 		}
 	}
 	b.ReportMetric(float64(held), "held-B")
+	b.ReportMetric(float64(charged), "charged-B")
 }
