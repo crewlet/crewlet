@@ -29,12 +29,12 @@ func (w boxWord) Refused(context.Context) (bool, error) { return w.refused, w.er
 // resume_refused beside the one told under restore_failed; the box then starts
 // a session of its own, and the round's last frame states the brief its box
 // handed by the box's own word: the refusal's where it refused, the restore's
-// where it did not. A word that could not be read states the restore's, which
-// the box hands on every other verdict; a box told nowhere to read one states
-// it too.
+// where it did not. A word that could not be read names neither, since the box
+// may have handed either: it says the brief went unread. A box told nowhere to
+// read one, as every runner that refuses no session is, states the restore's.
 //
-// Mutation: state the restore's words whatever the box says, or the refusal's
-// whatever it says (or on a word not read), and a case goes red.
+// Mutation: state the restore's words whatever the box says, or on a word not
+// read, or the refusal's whatever it says, and a case goes red.
 func TestARunWhoseBoxRefusedItsSessionIsRecordedReadingTheRefusalsWords(t *testing.T) {
 	t.Parallel()
 	entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
@@ -42,13 +42,16 @@ func TestARunWhoseBoxRefusedItsSessionIsRecordedReadingTheRefusalsWords(t *testi
 	bridged := play(t, req, run{calls: []llm.ToolCall{call(t, "slack_post", `{"text":"first pass"}`)}})
 	parked, _ := launched.Suspended()
 	refused, restored := executorkeep.LossResumeRefused.Words(), executorkeep.LossRestoreFailed.Words()
+	// THE RECORD'S OWN WORDS for a brief it cannot name (runner's
+	// unreadFreshBrief), which no model reads.
+	const unread = "could not be read from the box"
 	for name, tc := range map[string]struct {
 		word  runner.RefusalReader
 		reads string
 	}{
 		"its box refused the session":    {word: boxWord{refused: true}, reads: refused},
 		"its box could not restore it":   {word: boxWord{}, reads: restored},
-		"its box's word was not read":    {word: boxWord{refused: true, err: errors.New("box gone")}, reads: restored},
+		"its box's word was not read":    {word: boxWord{refused: true, err: errors.New("box gone")}, reads: unread},
 		"its box is told nowhere to say": {reads: restored},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -82,12 +85,14 @@ func TestARunWhoseBoxRefusedItsSessionIsRecordedReadingTheRefusalsWords(t *testi
 				t.Fatalf("the relaunch published %d prompts, want 3", len(published))
 			}
 			last := published[len(published)-1]
-			other := refused
-			if tc.reads == refused {
-				other = restored
+			if !strings.Contains(last, tc.reads) {
+				t.Errorf("the round's last frame states %q, want the words %q", last, tc.reads)
 			}
-			if !strings.Contains(last, tc.reads) || strings.Contains(last, other) {
-				t.Errorf("the round's last frame states %q, want the words %q alone", last, tc.reads)
+			for _, other := range []string{refused, restored, unread} {
+				if other != tc.reads && strings.Contains(last, other) {
+					t.Errorf("the round's last frame states %q, which holds the words %q besides %q",
+						last, other, tc.reads)
+				}
 			}
 		})
 	}
