@@ -49,11 +49,18 @@ func valueLeast(r rule) int {
 // cutGrowth is the most token rule t and key rule k make of what they read
 // where t's match is cut at k's key ([keyCut]): t's marker for at least a
 // byte, then k's key and separator kept and its marker. Over t's shortest
-// match, out/in is greatest where the key is all of it but its first byte,
-// and with no separator, so this bounds every key, separator and value.
+// match s, with A the two markers and v k's fewest value bytes, out/in is
+// greatest with no separator and the key all of the match but its first byte,
+// (A+s−1)/(s+v); or with the key and its value both inside the match, which
+// the token's run goes on through, (A+s−1−v)/s. The greater bounds them all.
 func cutGrowth(t, k rule) (out, in int) {
-	short := shortestMatch(t.pattern)
-	return len(t.with) + len(k.with) + short - 1, short + valueLeast(k)
+	short, least := shortestMatch(t.pattern), valueLeast(k)
+	markers := len(t.with) + len(k.with)
+	out, in = markers+short-1, short+least
+	if inside := markers + short - 1 - least; short-1-least >= 1 && inside*in > out*short {
+		return inside, short
+	}
+	return out, in
 }
 
 // shortestMatch is the fewest bytes re matches.

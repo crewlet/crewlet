@@ -68,10 +68,12 @@ func TestTheGrowthBoundIsTheMostAnyRuleMakesOfWhatItReads(t *testing.T) {
 // rule with a value reads, its first separator and the shortest value that
 // rule takes, the key spelling as much of the token's shortest match as the
 // token's rule still reads, and holds each, the token cut at the key and the
-// value redacted, within the most [cutGrowth] says of that token's rule.
+// value redacted, within the most [cutGrowth] says of that token's rule; and
+// with no separator, the key and its value inside the token's run
+// ([keyAndValueInsideARun]). [cutGrowth] covers both shapes for every pair.
 //
 // Mutation: leave the key's marker or the token's bytes out of [cutGrowth],
-// and a case goes red.
+// or the shape with the value inside the run, and a case goes red.
 func cutTokensGrow(t *testing.T, check func(what, text string)) {
 	t.Helper()
 	read := 0
@@ -81,8 +83,17 @@ func cutTokensGrow(t *testing.T, check func(what, text string)) {
 		}
 		num, den := 0, 1
 		for _, k := range rules() {
-			if out, in := cutGrowth(tr, k); k.value != nil && out*den > num*in {
+			if k.value == nil {
+				continue
+			}
+			out, in := cutGrowth(tr, k)
+			if out*den > num*in {
 				num, den = out, in
+			}
+			s, least, markers := shortestMatch(tr.pattern), valueLeast(k), len(tr.with)+len(k.with)
+			if s-1-least >= 1 && (markers+s-1-least)*in > out*s {
+				t.Errorf("%s cut at %s's key: its figure %d/%d is short of a key and value inside its run, %d/%d",
+					tr.with, k.with, out, in, markers+s-1-least, s)
 			}
 		}
 		short := shortestOfRule(t, tr.pattern)
@@ -112,5 +123,33 @@ func cutTokensGrow(t *testing.T, check func(what, text string)) {
 	}
 	if read < len(rules())/2 {
 		t.Errorf("the premise: only %d tokens cut at a key are redacted so", read)
+	}
+	keyAndValueInsideARun(t, check)
+}
+
+// keyAndValueInsideARun checks, under check, every token's rule whose shortest
+// match holds, from its second byte on, a key a rule with a value reads, no
+// separator, and that rule's shortest value or a few bytes more, the rest of
+// the match after it or not: each redacted text within the bound.
+func keyAndValueInsideARun(t *testing.T, check func(what, text string)) {
+	t.Helper()
+	for _, tr := range rules() {
+		if tr.value != nil {
+			continue
+		}
+		short := shortestOfRule(t, tr.pattern)
+		for _, k := range keyedTexts(t) {
+			values := []string{"x", "x7", "x7Zq"}
+			if strings.HasPrefix(strings.ToLower(k.text), "aws_s") {
+				values = []string{strings.Repeat("aB3/", awsSecretMin/4)}
+			}
+			for _, v := range values {
+				for o := 1; o < len(short); o++ {
+					for _, rest := range []string{"", short[len(short)-o:]} {
+						check(tr.with+" running into "+k.text, short[:len(short)-o]+k.text+v+rest)
+					}
+				}
+			}
+		}
 	}
 }
