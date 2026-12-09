@@ -134,7 +134,7 @@ func startStatelessPairSpec(t *testing.T, spec pairSpec) statelessPair {
 	// keyring the data member holds, and a node keyed differently is a node
 	// whose every request is refused.
 	ring := fleetRing(t)
-	dataLn := bridgeListener(t, "")
+	dataLn := bridgeListener(t)
 	data, dataBoot := bootDataMember(t, cfg, model, env, dataLn, ring, spec.dataBoot)
 	data.app, data.server = serveAPI(t, data.engine, dataBoot, data.chat.Hub(), dataLn, nil)
 
@@ -147,7 +147,7 @@ func startStatelessPairSpec(t *testing.T, spec pairSpec) statelessPair {
 	if spec.ownListener {
 		// ITS OWN api.port, the address `crewlet run` hands its direct
 		// boxes, and no fleet address in its environment at all.
-		ln := bridgeListener(t, "")
+		ln := bridgeListener(t)
 		agentBoot.API.Host = "127.0.0.1"
 		agentBoot.API.Port = ln.Addr().(*net.TCPAddr).Port
 		agent := bootNode(t, &agentBoot, cfg, model, agentEnv, listenerURL(ln))
