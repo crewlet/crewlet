@@ -128,9 +128,10 @@ func TestAKubernetesBoxKeepsTheFileContract(t *testing.T) {
 
 // A HOME-RELATIVE PATH IS THE HOME'S IN A KUBERNETES BOX: a setup step's
 // file, a check's Gitlet credential among them, written as "~/x" or "x" is
-// read back at the home's absolute path, and a path out of the home is
-// refused. Mutation: resolve "~/" against the exec's directory, or take a
-// path that climbs out, and a row goes red.
+// read back at the home's absolute path and is the file a command finds
+// under $HOME, and a path out of the home is refused. Mutation: resolve "~/"
+// against the exec's directory, put the home's files anywhere but $HOME, or
+// take a path that climbs out, and a row goes red.
 func TestAHomeRelativePathIsTheHomesInAKubernetesBox(t *testing.T) {
 	t.Parallel()
 	box := newKube(t).kubeBox(t, sandbox.Spec{})
@@ -144,6 +145,12 @@ func TestAHomeRelativePathIsTheHomesInAKubernetesBox(t *testing.T) {
 		sandbox.DefaultHome + "/.npmrc": "registry"} {
 		if got, err := box.ReadFile(ctx, file); err != nil || string(got) != want {
 			t.Errorf("ReadFile(%s) = %q, %v; want %q", file, got, err, want)
+		}
+	}
+	for file, want := range map[string]string{sandbox.GitAccessFile: "a-token", ".npmrc": "registry"} {
+		res, err := box.Exec(ctx, `cat "$HOME/`+file+`"`, sandbox.ExecOptions{})
+		if err != nil || res.ExitCode != 0 || res.Stdout != want {
+			t.Errorf("cat $HOME/%s = %+v, %v; want %q", file, res, err, want)
 		}
 	}
 	for _, escape := range []string{"../escape", "~/../escape", "workspace/../../escape", "/etc/escape",
