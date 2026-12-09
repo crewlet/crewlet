@@ -438,6 +438,13 @@ func (r *run) fail(ctx context.Context, cause error) error {
 		// which takes the record up once this run's lease is given back.
 		return cause
 	}
+	if err := r.fence(); err != nil {
+		// THE UNDO IS A WRITE, behind the fence as the version is: a run
+		// whose claim lapsed may have a retry composing on this record, so
+		// it reopens, deletes and releases nothing. The refusal is told, not
+		// wrapped: whether the publish landed is the retry's to answer.
+		return fmt.Errorf("%w (the refusal it met: %v)", err, cause)
+	}
 	var deleted []objstore.Key
 	for _, f := range r.stage.Files {
 		if f.held() && f.Transport == transportGenerated && r.owns(f) {
@@ -462,9 +469,13 @@ func (r *run) fail(ctx context.Context, cause error) error {
 			}
 			return kept
 		})
-		if rec.Purpose == purposeStage {
+		switch {
+		case rec.Outcome != nil:
+			// CLOSED WITH AN OUTCOME by a run before this one, whose version
+			// names its files: never given back for another publish.
+		case rec.Purpose == purposeStage:
 			rec.State = stateClosed
-		} else {
+		default:
 			rec.State, rec.FinalizeKey = stateOpen, ""
 		}
 		return nil

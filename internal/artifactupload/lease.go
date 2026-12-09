@@ -103,7 +103,10 @@ func (l *finalizeLease) beat(ctx context.Context) bool {
 	defer l.mu.Unlock()
 	switch {
 	case err != nil:
-		log.WarnContext(ctx, "artifact_upload_claim_unconfirmed", "resource", l.resource, "error", err.Error())
+		// A RENEWAL THE RUN'S END CANCELLED went unconfirmed by design.
+		if ctx.Err() == nil {
+			log.WarnContext(ctx, "artifact_upload_claim_unconfirmed", "resource", l.resource, "error", err.Error())
+		}
 	case renewed:
 		l.through = coord.ExclusiveThrough(asked, l.ttl, l.every)
 	default:

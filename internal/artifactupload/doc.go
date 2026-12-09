@@ -75,7 +75,8 @@
 // one's. The run writes its version only inside the window its last confirmed
 // renewal certified (coord.ExclusiveThrough), on its own monotonic clock; past
 // it the run ends as an outcome nobody established and keeps everything for
-// the retry, which then counts it among a record's offers. A run under no key
+// the retry, which then counts it among a record's offers. Its undo of a
+// refusal is a write too, so a lapsed run undoes nothing. A run under no key
 // has no retry to exclude: the record's state claims its upload.
 //
 // An upload's window is a lease the store ends too (coord.ClassUploadWindow),

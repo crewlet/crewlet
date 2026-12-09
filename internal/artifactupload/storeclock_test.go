@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -81,77 +82,247 @@ func TestARetriedPublishRunsOnlyOnceTheStoreSaysTheFirstEnded(t *testing.T) {
 	}
 }
 
-// silentRenewals is the store's leases with every renewal unanswered: each
-// asked once the clock passed after is told on asked, and none ever returns
-// but its caller's own bound.
-type silentRenewals struct {
-	h     *harness
-	after time.Time
-	asked chan struct{}
-	once  sync.Once
+// renewals is the store's leases on the harness's clock with each renewal
+// answered as its case says (renew): every renewal asked once the clock
+// reached after is told on settled as it returns.
+type renewals struct {
+	h       *harness
+	renew   func(ctx context.Context, resource, owner string, epoch int64, ttl time.Duration) (bool, error)
+	after   time.Time
+	settled chan struct{}
+	once    sync.Once
 }
 
-func (s *silentRenewals) TryAcquire(ctx context.Context, resource string, opts coord.AcquireOptions) (
-	*coord.Lease, coord.Refusal, error) {
-	return s.h.leases.TryAcquire(ctx, resource, opts)
+func newRenewals(h *harness, after time.Time,
+	renew func(ctx context.Context, resource, owner string, epoch int64, ttl time.Duration) (bool, error)) *renewals {
+	return &renewals{h: h, renew: renew, after: after, settled: make(chan struct{})}
 }
 
-func (s *silentRenewals) Renew(ctx context.Context, _, _ string, _ int64, _ time.Duration) (bool, error) {
-	if !s.h.clock.Now().Before(s.after) { //fixedwait:stated the harness's clock, which only the case moves
-		s.once.Do(func() { close(s.asked) })
-	}
+// unanswered is a renewal the store never answers: none returns but its
+// caller's own bound.
+func unanswered(ctx context.Context, _, _ string, _ int64, _ time.Duration) (bool, error) {
 	<-ctx.Done()
 	return false, fmt.Errorf("%w: the renewal was never answered", coord.ErrUnavailable)
 }
 
-func (s *silentRenewals) Release(ctx context.Context, resource, owner string, epoch int64) (bool, error) {
+func (s *renewals) TryAcquire(ctx context.Context, resource string, opts coord.AcquireOptions) (
+	*coord.Lease, coord.Refusal, error) {
+	return s.h.leases.TryAcquire(ctx, resource, opts)
+}
+
+func (s *renewals) Renew(ctx context.Context, resource, owner string, epoch int64, ttl time.Duration) (bool, error) {
+	late := !s.h.clock.Now().Before(s.after) //fixedwait:stated the harness's clock, which only the case moves
+	renewed, err := s.renew(ctx, resource, owner, epoch, ttl)
+	if late {
+		s.once.Do(func() { close(s.settled) })
+	}
+	return renewed, err
+}
+
+func (s *renewals) Release(ctx context.Context, resource, owner string, epoch int64) (bool, error) {
 	return s.h.leases.Release(ctx, resource, owner, epoch)
 }
 
-func (s *silentRenewals) Get(ctx context.Context, resource string) (*coord.Lease, error) {
+func (s *renewals) Get(ctx context.Context, resource string) (*coord.Lease, error) {
 	return s.h.leases.Get(ctx, resource)
 }
 
-func (s *silentRenewals) Now(ctx context.Context, class coord.Class) (time.Time, error) {
+func (s *renewals) Now(ctx context.Context, class coord.Class) (time.Time, error) {
 	return s.h.leases.Now(ctx, class)
 }
 
+// The finalize lease these cases hold: renewed every ttl/4, so a run counts
+// on it until three quarters of a TTL past its last confirmed asking.
+const (
+	caseTTL   = 40 * time.Millisecond
+	caseEvery = caseTTL / coord.KeptRenewals
+)
+
+// nodeWith is a node of h's fleet holding its finalize leases through leases
+// at caseTTL.
+func (h *harness) nodeWith(leases artifactupload.Leases) *artifactupload.Service {
+	h.t.Helper()
+	deps := h.deps
+	deps.Leases, deps.FinalizeTTL = leases, caseTTL
+	node, err := artifactupload.New(deps)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return node
+}
+
 // A RUN WHOSE RENEWALS GO UNANSWERED PAST ITS WINDOW WRITES NO VERSION: it
-// cannot tell its claim from one lapsed and taken by a retry, so it ends as an
-// outcome nobody established, and the retry, once the store lets the claim
-// go, publishes the one version.
+// cannot tell its claim from one lapsed and taken by a retry, so it ends
+// [artifactupload.ErrFinalizeLapsed], the store's unavailability, and the
+// retry, once the store lets the claim go, publishes the one version. The
+// clock alone decides nothing: past the same instant, a run whose renewal the
+// store answered writes its version.
 func TestARunWhoseRenewalsGoUnansweredWritesNoVersion(t *testing.T) {
+	t.Parallel()
+	for name, answered := range map[string]bool{"unanswered": false, "answered": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, options{})
+			created := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page})
+			// PAST THE WINDOW the claim certified, short of the TTL: only a
+			// renewal asked here and answered keeps the run's claim.
+			past := caseTTL - caseEvery/2
+			renew := unanswered
+			if answered {
+				renew = h.leases.Renew
+			}
+			leases := newRenewals(h, h.clock.Now().Add(past), renew)
+			node := h.nodeWith(leases)
+			c := h.person("ada", h.opKey("publish"))
+			req := artifactupload.PublishRequest{Artifact: created.Artifact, Base: 1, Mode: manifest.ModePatch,
+				Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("notes")}}}
+			h.during(func() {
+				h.clock.advance(past)
+				<-leases.settled
+			})
+			_, _, err := node.Publish(t.Context(), c, req)
+			if answered {
+				if err != nil {
+					t.Fatalf("a run whose renewal was answered answered %v, want its version", err)
+				}
+				return
+			}
+			if !errors.Is(err, artifactupload.ErrFinalizeLapsed) || !errors.Is(err, coord.ErrUnavailable) {
+				t.Fatalf("a run whose claim went unconfirmed answered %v, want the lapsed claim, unavailable", err)
+			}
+			if _, err := h.domain.reader.Version(t.Context(), created.Artifact, 2); err == nil {
+				t.Fatal("the run whose claim went unconfirmed wrote version 2")
+			}
+			// A RETRY ON A NODE BEHIND runs once the store has let the claim
+			// go, however far its own clock stands from the run's.
+			got, _, err := h.nodeAt(-skew).Publish(t.Context(), c, req)
+			if err != nil || got.Number != 2 {
+				t.Fatalf("the retry answered version %d, %v; want version 2, the only one", got.Number, err)
+			}
+		})
+	}
+}
+
+// A RENEWAL CERTIFIES FROM ITS ASKING, NOT ITS ANSWER: the store dates the
+// lease when it applies the call, later on the store's clock, so a run
+// counting from the answer would count on time the store never gave it. Here
+// the store answers a renewal a long while after it was asked, and nothing
+// after: past the asking's window, the run writes no version.
+//
+// Mutation: stamp the asking after Renew answers in finalizeLease.beat.
+func TestARenewalCertifiesFromItsAsking(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{})
 	created := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page})
-	const ttl = 40 * time.Millisecond
-	silent := &silentRenewals{h: h, after: h.clock.Now().Add(ttl), asked: make(chan struct{})}
-	deps := h.deps
-	deps.Leases, deps.FinalizeTTL = silent, ttl
-	node, err := artifactupload.New(deps)
-	if err != nil {
-		t.Fatal(err)
+	var first sync.Once
+	slow := func(ctx context.Context, resource, owner string, epoch int64, ttl time.Duration) (bool, error) {
+		answer := false
+		first.Do(func() { answer = true })
+		if !answer {
+			return unanswered(ctx, resource, owner, epoch, ttl)
+		}
+		h.clock.advance(caseTTL - caseEvery - caseEvery/2)
+		return h.leases.Renew(ctx, resource, owner, epoch, ttl)
 	}
+	leases := newRenewals(h, h.clock.Now(), slow)
+	node := h.nodeWith(leases)
 	c := h.person("ada", h.opKey("publish"))
 	req := artifactupload.PublishRequest{Artifact: created.Artifact, Base: 1, Mode: manifest.ModePatch,
 		Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("notes")}}}
-	// PAST THE TTL, and a renewal asked since and not answered: nothing the
-	// run holds says it still has its claim.
+	// PAST THE ASKING'S WINDOW, inside the answer's.
 	h.during(func() {
-		h.clock.advance(ttl)
-		<-silent.asked
+		<-leases.settled
+		h.clock.advance(caseEvery)
 	})
-	if _, _, err := node.Publish(t.Context(), c, req); err == nil || errors.Is(err, artifactupload.ErrUploadConsumed) {
-		t.Fatalf("a run whose claim went unconfirmed answered %v, want an outcome nobody established", err)
+	if _, _, err := node.Publish(t.Context(), c, req); !errors.Is(err, artifactupload.ErrFinalizeLapsed) {
+		t.Fatalf("a run past its asking's window answered %v, want the lapsed claim", err)
 	}
-	if _, err := h.domain.reader.Version(t.Context(), created.Artifact, 2); err == nil {
-		t.Fatal("the run whose claim went unconfirmed wrote version 2")
+}
+
+// hookedWrites is the domain's writes with before run ahead of a publish's
+// write, and the write refused as a moved head where refuse says: what a
+// write landing behind another run's meets.
+type hookedWrites struct {
+	artifactupload.Writes
+	before func()
+	refuse bool
+}
+
+func (w hookedWrites) Publish(ctx context.Context, c artifactsdomain.Call, in artifactsdomain.PublishInput) (
+	artifactsdomain.Published, error) {
+	if w.before != nil {
+		w.before()
 	}
-	// A RETRY ON A NODE BEHIND runs once the store has let the claim go,
-	// however far its own clock stands from the run's.
-	got, _, err := h.nodeAt(-skew).Publish(t.Context(), c, req)
-	if err != nil || got.Number != 2 {
-		t.Fatalf("the retry answered version %d, %v; want version 2, the only one", got.Number, err)
+	if w.refuse {
+		return artifactsdomain.Published{}, &artifactsdomain.VersionMoved{}
+	}
+	return w.Writes.Publish(ctx, c, in)
+}
+
+// A RUN WHOSE CLAIM LAPSED UNDOES NOTHING ON A REFUSAL: past its fence a retry
+// may hold the upload and be composing on it, and a refusal's undo reopens the
+// upload, releases its hold and deletes files, so a third publish could claim
+// what the retry finishes with. The lapsed run leaves the record and the hold
+// as the retry has them, and answers its lapse, not the refusal.
+//
+// Mutation: drop the fence from run.fail's refused branch.
+func TestALapsedRunUndoesNothingOnARefusal(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{})
+	created := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page})
+	c := h.person("ada", h.opKey("publish"))
+	up := h.upload(c, created.Artifact, map[string]string{"notes.txt": "first notes"})
+	req := artifactupload.PublishRequest{Artifact: created.Artifact, Base: 1, Mode: manifest.ModePatch,
+		Upload: up, Files: []artifactupload.FileSpec{{Path: "notes.txt", Upload: true}}}
+	leases := newRenewals(h, h.clock.Now().Add(caseTTL), unanswered)
+	var (
+		release   func() error
+		heldState string
+		heldFiles map[string]string
+		heldBytes int64
+	)
+	deps := h.deps
+	deps.Leases, deps.FinalizeTTL = leases, caseTTL
+	deps.Writes = hookedWrites{Writes: h.deps.Writes, refuse: true, before: func() {
+		// THE CLAIM LAPSES past the fence, unconfirmed, and the retry takes
+		// the upload and composes.
+		h.clock.advance(caseTTL)
+		<-leases.settled
+		release = h.paused(func() error {
+			_, _, err := h.svc.Publish(context.Background(), c, req)
+			return err
+		})
+		var err error
+		if heldState, heldFiles, err = artifactupload.UploadState(t.Context(), h.svc, up); err != nil {
+			t.Error(err)
+		}
+		if heldBytes, err = artifactupload.HeldBytes(t.Context(), h.svc); err != nil {
+			t.Error(err)
+		}
+	}}
+	lapsed, err := artifactupload.New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = lapsed.Publish(t.Context(), c, req)
+	var moved *artifactsdomain.VersionMoved
+	if !errors.Is(err, artifactupload.ErrFinalizeLapsed) || errors.As(err, &moved) {
+		t.Errorf("the lapsed run met a refusal and answered %v, want its lapse", err)
+	}
+	state, files, err := artifactupload.UploadState(t.Context(), h.svc, up)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := artifactupload.HeldBytes(t.Context(), h.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state != heldState || !maps.Equal(files, heldFiles) || held != heldBytes {
+		t.Errorf("the lapsed run left the upload %s %v holding %d bytes; the retry had it %s %v holding %d",
+			state, files, held, heldState, heldFiles, heldBytes)
+	}
+	if err := release(); err != nil {
+		t.Fatalf("the retry answered %v", err)
 	}
 }
 
@@ -355,5 +526,56 @@ func TestARetriedIntentNeverExtendsItsWindow(t *testing.T) {
 	if want := opened.Add(objstore.PresignTerm(int64(len(page)))); !intent.ExpiresAt.Equal(want) {
 		t.Fatalf("the retried intent's window ends %v, want %v: the first asking's start and its term",
 			intent.ExpiresAt, want)
+	}
+}
+
+// A REFUSAL NEVER REOPENS AN UPLOAD ANOTHER RUN CLOSED WITH ITS OUTCOME: a run
+// whose claim lapsed after its fence lands its version and closes the upload
+// while the retry holds it; the retry, refused, gives back nothing that
+// version names, so no third publish can claim the upload again.
+//
+// Mutation: drop the closed-with-an-outcome case from run.fail's undo.
+func TestARefusalNeverReopensAnUploadAnotherRunClosed(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{})
+	created := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page})
+	c := h.person("ada", h.opKey("publish"))
+	up := h.upload(c, created.Artifact, map[string]string{"notes.txt": "first notes"})
+	req := artifactupload.PublishRequest{Artifact: created.Artifact, Base: 1, Mode: manifest.ModePatch,
+		Upload: up, Files: []artifactupload.FileSpec{{Path: "notes.txt", Upload: true}}}
+	retryDeps := h.deps
+	retryDeps.Writes = hookedWrites{Writes: h.deps.Writes, refuse: true}
+	retry, err := artifactupload.New(retryDeps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leases := newRenewals(h, h.clock.Now().Add(caseTTL), unanswered)
+	var release func() error
+	deps := h.deps
+	deps.Leases, deps.FinalizeTTL = leases, caseTTL
+	deps.Writes = hookedWrites{Writes: h.deps.Writes, before: func() {
+		// THE CLAIM LAPSES past the fence and the retry takes the upload;
+		// this run's write then lands.
+		h.clock.advance(caseTTL)
+		<-leases.settled
+		release = h.paused(func() error {
+			_, _, err := retry.Publish(context.Background(), c, req)
+			return err
+		})
+	}}
+	lapsed, err := artifactupload.New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := lapsed.Publish(t.Context(), c, req); err != nil || got.Number != 2 {
+		t.Fatalf("the run whose write landed answered version %d, %v", got.Number, err)
+	}
+	var moved *artifactsdomain.VersionMoved
+	if err := release(); !errors.As(err, &moved) {
+		t.Fatalf("the retry answered %v, want its refusal", err)
+	}
+	if state, _, err := artifactupload.UploadState(t.Context(), h.svc, up); err != nil || state != "closed" {
+		t.Fatalf("after the retry's refusal the upload is %q, %v; want it closed with the landed version",
+			state, err)
 	}
 }
