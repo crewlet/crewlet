@@ -1,10 +1,13 @@
 package artifactupload_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -530,5 +533,76 @@ func TestARefusedRequestUnderAKeyLeavesAnothersLandedVersionAnswered(t *testing.
 	}
 	if unnamed, held := h.unnamedBytes(), h.held(); unnamed > held {
 		t.Errorf("the store holds %d bytes nothing names and the reservations hold %d", unnamed, held)
+	}
+}
+
+// heldPut stores the first put it is handed, then holds it until released: an
+// attempt whose object is stored and whose record still calls it pending.
+type heldPut struct {
+	objstore.Backend
+	once             sync.Once
+	stored, released chan struct{}
+}
+
+func (b *heldPut) Put(ctx context.Context, name string, r io.Reader, m objstore.PutMeta) error {
+	err := b.Backend.Put(ctx, name, r, m)
+	b.once.Do(func() {
+		close(b.stored)
+		<-b.released
+	})
+	return err
+}
+
+// A REFUSAL DELETES ONLY WHAT ITS OWN RUN STAGED: a keyed publish stores its
+// notes and stalls before its record calls them stored, so a retry past its
+// claim's lease finds them pending, never offered. The retry is refused (the
+// store full for its own copy) and deletes only the object it minted; the
+// stalled attempt then lands naming its notes, which are still stored.
+//
+// Mutation: let owns take any generated file for the run's, not only one in
+// run.staged, and the landed version names an object the store no longer
+// holds.
+func TestARefusalDeletesOnlyWhatItsOwnRunStaged(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{fillable: true})
+	ctx := t.Context()
+	id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+	gate := &heldPut{Backend: h.backend, stored: make(chan struct{}), released: make(chan struct{})}
+	objects, err := objstore.NewStoreAt(gate, h.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stalled := h.node(objects, h.fleet)
+	k := h.person("ada", h.opKey("publish"))
+	req := artifactupload.PublishRequest{Artifact: id, Base: 1, Mode: manifest.ModePatch,
+		Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("stalled notes")}}}
+	first := make(chan error, 1)
+	go func() {
+		_, _, err := stalled.Publish(context.WithoutCancel(ctx), k, req)
+		first <- err
+	}()
+	select {
+	case <-gate.stored:
+	case err := <-first:
+		t.Fatalf("premise: the first attempt answered %v before storing its notes", err)
+	}
+	h.clock.advance(artifactupload.ClaimLease)
+	h.fillable.full.Store(true)
+	_, _, retried := h.svc.Publish(ctx, k, req)
+	h.fillable.full.Store(false)
+	close(gate.released)
+	landed := <-first
+	var full *artifactupload.StoreFull
+	if !errors.As(retried, &full) {
+		t.Fatalf("premise: the retry answered %v, want the store full", retried)
+	}
+	if landed != nil {
+		t.Fatalf("premise: the stalled attempt answered %v, want it landed", landed)
+	}
+	if gone := h.gone(); len(gone) > 0 {
+		t.Errorf("rows name %v, which the store no longer holds", gone)
+	}
+	if got := h.file(h.version(id, 2), "notes.txt"); got != "stalled notes" {
+		t.Errorf("the landed version's notes read %q", got)
 	}
 }
