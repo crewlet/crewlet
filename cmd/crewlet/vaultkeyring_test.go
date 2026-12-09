@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -90,5 +91,101 @@ func TestARunWhoseVaultKeyringDoesNotOpenStartsNothing(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "index.db")); !os.IsNotExist(statErr) {
 		t.Errorf("the refused run reached the store: %v", statErr)
+	}
+}
+
+// withHandoff adds a handoff file to the Tier A vaultBootstrap wrote, and
+// returns its path.
+func withHandoff(t *testing.T, cfg string) string {
+	t.Helper()
+	handoff := filepath.Join(t.TempDir(), "token")
+	f, err := os.OpenFile(cfg, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := fmt.Fprintf(f, "    handoff_file: %s\n", handoff); err != nil {
+		t.Fatal(err)
+	}
+	return handoff
+}
+
+// vault-login hands the next start a token and prints none; the start takes
+// it and logs in no more itself.
+func TestVaultLoginHandsOneStartItsToken(t *testing.T) {
+	t.Parallel()
+	dir := brokertest.TempDir(t)
+	v := vaultkeyringtest.New(t)
+	cfg := vaultBootstrap(t, dir, v)
+	handoff := withHandoff(t, cfg)
+
+	var out, errs bytes.Buffer
+	if err := run([]string{"secrets", "vault-login", "-config", cfg}, &out, &errs); err != nil {
+		t.Fatalf("vault-login: %v (%s)", err, errs.String())
+	}
+	if !strings.Contains(out.String(), handoff) || !strings.Contains(out.String(), v.Role) {
+		t.Errorf("vault-login said %q, want where it handed the token over and the role", out.String())
+	}
+	for _, token := range append(v.Tokens(), v.JWT) {
+		if strings.Contains(out.String()+errs.String(), token) {
+			t.Errorf("vault-login printed a token")
+		}
+	}
+
+	company := companyFile(t, dir, "company.yaml", nil)
+	if got, errText, err := configCmd(t, cfg, "import", company); err != nil || !strings.Contains(got, "sealed under fixture") {
+		t.Fatalf("import with the handed-over token: %v %q (%s)", err, got, errText)
+	}
+	if _, err := os.Stat(handoff); !os.IsNotExist(err) {
+		t.Errorf("the token outlasts the command that took it: %v", err)
+	}
+	if logins, decrypts, _ := v.Calls(); logins != 1 || decrypts != 1 {
+		t.Errorf("Vault saw %d logins and %d decrypts, want vault-login's login and the import's decrypt", logins, decrypts)
+	}
+}
+
+// A run that finds no handed-over token asks Vault nothing and exits with the
+// status a pod's restart rule logs in again on, before touching the store. Its
+// keyring is new to this process, which holds one it opened for its life.
+func TestARunWithNoHandedOverTokenAsksForALogin(t *testing.T) {
+	t.Parallel()
+	dir := brokertest.TempDir(t)
+	v := vaultkeyringtest.New(t)
+	cfg := vaultBootstrap(t, dir, v)
+	withHandoff(t, cfg)
+
+	var out, errs bytes.Buffer
+	err := run([]string{"run", "-config", cfg}, &out, &errs)
+	var exit *exitError
+	if !errors.As(err, &exit) || exit.code != exitHandoffSpent || !strings.Contains(err.Error(), "vault-login") {
+		t.Fatalf("a run with no handed-over token answered %v, want status %d naming vault-login", err, exitHandoffSpent)
+	}
+	if logins, decrypts, _ := v.Calls(); logins != 0 || decrypts != 0 {
+		t.Errorf("the refused run asked Vault (%d logins, %d decrypts)", logins, decrypts)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "index.db")); !os.IsNotExist(statErr) {
+		t.Errorf("the refused run reached the store: %v", statErr)
+	}
+}
+
+// vault-login refuses a Tier A with no handoff file, naming the field, and
+// logs in nowhere.
+func TestVaultLoginNeedsAHandoffFile(t *testing.T) {
+	t.Parallel()
+	dir := brokertest.TempDir(t)
+	v := vaultkeyringtest.New(t)
+	cfg := vaultBootstrap(t, dir, v)
+	var out, errs bytes.Buffer
+	err := run([]string{"secrets", "vault-login", "-config", cfg}, &out, &errs)
+	if err == nil || !strings.Contains(err.Error(), "secrets.vault.handoff_file") {
+		t.Fatalf("vault-login without a handoff file answered %v, want a refusal naming it", err)
+	}
+	withHandoff(t, cfg)
+	if err := run([]string{"secrets", "vault-login", "-config", cfg, "extra"}, &out, &errs); err == nil ||
+		!strings.Contains(err.Error(), "no positional arguments") {
+		t.Errorf("vault-login with a stray argument answered %v, want a refusal", err)
+	}
+	if logins, _, _ := v.Calls(); logins != 0 {
+		t.Errorf("the refused vault-login logged in %d times", logins)
 	}
 }

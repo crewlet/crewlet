@@ -30,6 +30,10 @@ type Vault struct {
 	// Decrypt, set, answers every authorised decrypt in place of the transit
 	// engine: a test's 5xx, empty, oversized, truncated or hanging answer.
 	Decrypt http.HandlerFunc
+	// LeaseSeconds and Renewable are what a login's token is issued with:
+	// 300 and false, a short batch token, unless a test sets them.
+	LeaseSeconds int
+	Renewable    bool
 
 	mu        sync.Mutex
 	plain     map[string]string
@@ -45,7 +49,7 @@ func New(t *testing.T) *Vault {
 	t.Helper()
 	v := &Vault{
 		Mount: "cell-a", Role: "company-a-engine", JWT: "header.payload." + randomText(t),
-		TransitMount: "transit", TransitKey: "company-a",
+		TransitMount: "transit", TransitKey: "company-a", LeaseSeconds: 300,
 		plain: map[string]string{}, tokens: map[string]bool{},
 	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(v.serve))
@@ -109,7 +113,7 @@ func (v *Vault) serve(w http.ResponseWriter, r *http.Request) {
 		issued := "hvb." + base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("t", 24)+r.RemoteAddr))
 		v.tokens[issued] = true
 		answer(w, http.StatusOK, map[string]any{"auth": map[string]any{
-			"client_token": issued, "policies": []string{v.Role}, "lease_duration": 300, "renewable": false,
+			"client_token": issued, "policies": []string{v.Role}, "lease_duration": v.LeaseSeconds, "renewable": v.Renewable,
 		}})
 	case r.Method == http.MethodPost && r.URL.Path == v.decryptPath():
 		v.decrypts++

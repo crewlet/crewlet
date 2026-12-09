@@ -51,6 +51,8 @@ Usage:
   crewlet secrets unset NAME               Remove one secret
   crewlet secrets keygen [-key-id ID]      A fresh keyring key, with the config snippet to install it
   crewlet secrets rekey [-dry-run]         Re-seal every row, and every person's values, under the active key
+  crewlet secrets vault-login              Log in to Vault and hand the token to the engine's next start
+                                           (secrets.vault.handoff_file), as an init container does
 
 Flags:
   -config PATH   Tier A config carrying the keyring (default %q)
@@ -111,6 +113,11 @@ func runSecrets(environ config.Source, args []string, stdout, stderr io.Writer) 
 		// name, `keygen -key-id x extra` leaves it in the flag tail, and
 		// a check on one of them lets the other through silently.
 		return generateKey(*keyID, append(nonEmpty(name), fs.Args()...), stdout, stderr)
+	}
+	// Nor does vault-login need a store: it runs before the engine, in a
+	// container that holds the service account token the engine's does not.
+	if sub == "vault-login" {
+		return vaultLogin(*bootstrapPath, append(nonEmpty(name), fs.Args()...), stdout)
 	}
 
 	// The trailing form — `secrets get -config path TOKEN` — leaves the
@@ -1099,6 +1106,27 @@ func noIdentityHere(stdout io.Writer, sv *secretTarget, absent bool) {
 	fmt.Fprintln(stdout, "the identity estate's values are re-sealed by the "+
 		"engine that holds the estate, and this node's is stopped: run the "+
 		"rekey again through a running node to re-seal every person's values")
+}
+
+// vaultLogin is `crewlet secrets vault-login`: it logs in as the keyring's
+// role with token_file and leaves the Vault token in handoff_file for the
+// engine's next start, printing where and for how long, never the token.
+func vaultLogin(bootstrapPath string, stray []string, stdout io.Writer) error {
+	if len(stray) > 0 {
+		return errors.New("secrets vault-login takes no positional arguments")
+	}
+	boot, err := loadBootstrapForStore(bootstrapPath)
+	if err != nil {
+		return err
+	}
+	lease, err := boot.Secrets.HandOffVaultToken(context.Background())
+	if err != nil {
+		return err
+	}
+	v := boot.Secrets.Vault
+	fmt.Fprintf(stdout, "handed a Vault token for role %q over at %s, living %s: the engine's next start takes it\n",
+		v.Role, v.HandoffFile, lease)
+	return nil
 }
 
 // generateKey prints one fresh keyring key.

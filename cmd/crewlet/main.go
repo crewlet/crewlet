@@ -59,6 +59,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tracing"
+	"github.com/crewlet/crewlet/internal/vaultkeyring"
 	"github.com/crewlet/crewlet/internal/version"
 	"github.com/crewlet/crewlet/internal/words"
 	"github.com/crewlet/crewlet/static"
@@ -99,6 +100,11 @@ func main() {
 		os.Exit(code)
 	}
 }
+
+// exitHandoffSpent ends a run that found no handed-over Vault token: an earlier
+// start took it, and only a fresh login gives one, so a supervisor that can
+// run that login again (a pod's RestartAllContainers rule) restarts on it.
+const exitHandoffSpent = 75
 
 // exitError ends a command with a status of its own, for a script to tell a
 // result the command reports from a failure to ask.
@@ -417,6 +423,9 @@ func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPa
 	// Tier A comes back beside the failure, so it reaches the log file.
 	if bootErr == nil {
 		if err := boot.Secrets.OpenFromVault(ctx); err != nil {
+			if errors.Is(err, vaultkeyring.ErrHandoffSpent) {
+				err = &exitError{code: exitHandoffSpent, err: err}
+			}
 			return boot, tierBSeed{}, err
 		}
 	}
