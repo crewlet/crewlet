@@ -210,7 +210,12 @@ objects. Only then does a byte move.
   whose renewals went unanswered writes no version and is answered `503
   unavailable`, as is any step the store does not answer; the retry finishes it.
   A write already on its way when the lease lapsed, landing after the retry's,
-  is the same keyed operation and is answered with the retry's version.
+  is the same keyed operation and is answered with the retry's version. Once a
+  retry takes an upload up, the attempt before it writes nothing more on the
+  upload's record, and a refused retry keeps the upload claimed rather than
+  give it back, since that attempt may still land a version naming its files:
+  only a publish that claimed the upload open gives it back on a refusal, for
+  another publish under a new key.
   An upload's record is read only by a build of its own format, so a rolling
   upgrade that changes it answers an upload begun on the other build `503
   unavailable`, never finishing one twice: a retry finishes it on a node of

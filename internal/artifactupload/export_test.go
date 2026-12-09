@@ -66,7 +66,8 @@ func ClaimUpload(ctx context.Context, s *Service, c artifactsdomain.Call, req Pu
 	}
 	lease.end()
 	<-lease.done
-	_, err = s.claim(ctx, operationOf(c, digest), c.Authority.Actor.Name, req.Upload, purposePublish, req.Artifact)
+	_, _, err = s.claim(ctx, operationOf(c, digest), "a-run whose node died", c.Authority.Actor.Name, req.Upload,
+		purposePublish, req.Artifact)
 	return err
 }
 

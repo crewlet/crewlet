@@ -159,8 +159,11 @@ type record struct {
 	State recordState `json:"state"`
 	// FinalizeKey is the operation of the run that claimed it
 	// ([operationOf]): its key and the digest of what its request asked.
-	FinalizeKey string   `json:"finalize_key,omitempty"`
-	Outcome     *outcome `json:"outcome,omitempty"`
+	FinalizeKey string `json:"finalize_key,omitempty"`
+	// Claim names the run holding the finalize ([run.claim]); the run writes
+	// the record only while it still does ([run.holds]).
+	Claim   string   `json:"claim,omitempty"`
+	Outcome *outcome `json:"outcome,omitempty"`
 
 	// Carried are the declared paths the artifact already held, which an
 	// intent answered without a transfer.

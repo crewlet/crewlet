@@ -642,13 +642,16 @@ func TestAnUploadIsTheCallersOwnBeforeItsLeaseIsTaken(t *testing.T) {
 	}
 }
 
-// A REFUSAL NEVER REOPENS AN UPLOAD ANOTHER RUN CLOSED WITH ITS OUTCOME: a run
-// whose claim lapsed after its fence lands its version and closes the upload
-// while the retry holds it; the retry, refused, gives back nothing that
-// version names, so no third publish can claim the upload again.
+// A RETRY'S REFUSAL NEVER GIVES BACK AN UPLOAD ITS FIRST ATTEMPT MAY LAND ON:
+// the first attempt passes its fence and its claim lapses; the retry takes the
+// upload up and is refused, and the first attempt's version then lands naming
+// the upload's file. The retry undoes only what it staged and keeps the claim,
+// the first attempt's close writes nothing past it, and no other publish can
+// claim the upload whose file a version names.
 //
-// Mutation: drop the closed-with-an-outcome case from run.fail's undo.
-func TestARefusalNeverReopensAnUploadAnotherRunClosed(t *testing.T) {
+// Mutation: let a run that took its claim up give the upload back on a
+// refusal, or drop the claim check from run.close.
+func TestARetrysRefusalNeverGivesBackAnUploadItsFirstAttemptMayLandOn(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{})
 	created := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page})
@@ -663,32 +666,47 @@ func TestARefusalNeverReopensAnUploadAnotherRunClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	leases := newRenewals(h, h.clock.Now().Add(caseTTL), unanswered)
-	var release func() error
+	var refusal error
+	var afterRefusal string
 	deps := h.deps
 	deps.Leases, deps.FinalizeTTL = leases, caseTTL
 	deps.Writes = hookedWrites{Writes: h.deps.Writes, before: func() {
-		// THE CLAIM LAPSES past the fence and the retry takes the upload;
-		// this run's write then lands.
+		// THE CLAIM LAPSES past the fence; the retry takes the upload and is
+		// refused before this run's write lands.
 		h.clock.advance(caseTTL)
 		<-leases.settled
-		release = h.paused(func() error {
-			_, _, err := retry.Publish(context.Background(), c, req)
-			return err
-		})
+		_, _, refusal = retry.Publish(context.WithoutCancel(t.Context()), c, req)
+		var err error
+		if afterRefusal, _, err = artifactupload.UploadState(t.Context(), h.svc, up); err != nil {
+			t.Error(err)
+		}
 	}}
-	lapsed, err := artifactupload.New(deps)
+	first, err := artifactupload.New(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _, err := lapsed.Publish(t.Context(), c, req); err != nil || got.Number != 2 {
-		t.Fatalf("the run whose write landed answered version %d, %v", got.Number, err)
+	if got, _, err := first.Publish(t.Context(), c, req); err != nil || got.Number != 2 {
+		t.Fatalf("the first attempt answered version %d, %v; want its version landed", got.Number, err)
 	}
 	var moved *artifactsdomain.VersionMoved
-	if err := release(); !errors.As(err, &moved) {
-		t.Fatalf("the retry answered %v, want its refusal", err)
+	if !errors.As(refusal, &moved) {
+		t.Fatalf("premise: the retry answered %v, want its refusal", refusal)
 	}
-	if state, _, err := artifactupload.UploadState(t.Context(), h.svc, up); err != nil || state != "closed" {
-		t.Fatalf("after the retry's refusal the upload is %q, %v; want it closed with the landed version",
-			state, err)
+	if state, _, err := artifactupload.UploadState(t.Context(), h.svc, up); err != nil ||
+		afterRefusal != "finalizing" || state != "finalizing" {
+		t.Errorf("the upload is %q after the retry's refusal and %q after the first attempt landed, %v; "+
+			"want it claimed throughout", afterRefusal, state, err)
+	}
+	other := req
+	other.Base = 2
+	if _, _, err := h.svc.Publish(t.Context(), h.person("ada", h.opKey("other")), other); !errors.Is(err,
+		artifactupload.ErrUploadConsumed) {
+		t.Errorf("another publish of the upload a version names answered %v, want it refused as used", err)
+	}
+	if got := h.file(h.version(created.Artifact, 2), "notes.txt"); got != "first notes" {
+		t.Errorf("the landed version's notes read %q", got)
+	}
+	if gone := h.gone(); len(gone) > 0 {
+		t.Errorf("rows name %v, which the store no longer holds", gone)
 	}
 }

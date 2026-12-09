@@ -45,7 +45,7 @@ func widestRecord(t *testing.T, path string) *record {
 	r := &record{ID: id, Principal: strings.Repeat("p", iam.MaxLogin), Purpose: purposePublish,
 		Artifact: uuid.NewString(), TurnID: strings.Repeat("t", 64), Created: widestInstant,
 		Expires: widestInstant, State: stateFinalizing,
-		FinalizeKey: widestOperation, Kept: math.MaxInt64}
+		FinalizeKey: widestOperation, Claim: uuid.NewString(), Kept: math.MaxInt64}
 	widestType := ""
 	for _, ext := range []string{".xml", ".js", ".md", ".html"} {
 		if typ, ok := typeFor(ext); ok && len(typ) > len(widestType) {
@@ -157,7 +157,7 @@ func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 	ctx := t.Context()
 	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(), now: func() time.Time { return widestInstant }}
 	rec := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposeStage, Created: widestInstant,
-		Expires: widestInstant, State: stateFinalizing, FinalizeKey: widestOperation}
+		Expires: widestInstant, State: stateFinalizing, FinalizeKey: widestOperation, Claim: uuid.NewString()}
 	// FILLED IN BULK, then topped up: a carried path of `"` adds its two
 	// bytes a byte, its quotes and a comma.
 	room := func() int {
@@ -185,7 +185,8 @@ func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 		found = append(found, lint.Finding{Path: widestPath(`"`), Line: math.MaxInt,
 			Code: lint.CodeKitFileUnserved, Message: strings.Repeat("\x01", 64<<10)})
 	}
-	r := &run{s: s, stage: rec, warnings: found, counts: &FileCounts{Stored: math.MaxInt, Carried: math.MaxInt}}
+	r := &run{s: s, op: rec.FinalizeKey, claim: rec.Claim, stage: rec, warnings: found,
+		counts: &FileCounts{Stored: math.MaxInt, Carried: math.MaxInt}}
 	r.close(ctx, artifactsdomain.Published{Number: math.MaxInt, VersionID: uuid.New(),
 		Result: statelog.Result{OpID: strings.Repeat(`"`, statelog.MaxCallerOpIDBytes)}}, artifacts.Manifest{})
 	closed, _, err := s.readRecord(ctx, rec.ID)
@@ -201,8 +202,8 @@ func TestAStagedRecordAtItsBoundClosesWithItsOutcome(t *testing.T) {
 // A SIZE REFUSAL UNDOES NO EARLIER ATTEMPT'S OBJECTS: a retry of one publish
 // whose files would outgrow the record is refused before it stores a byte,
 // and the files an earlier attempt stored, whose outcome is unknown and which
-// a version it landed may name, stay stored, dropped from the record so no
-// later close or early release of it deletes them.
+// a version it landed may name, stay stored and on the record, which the
+// retry keeps claimed, so no close or early release of it deletes them.
 //
 // Mutation: let fail delete every held generated file of the record, as it
 // did before a run kept what it staged, and the earlier object is deleted.
@@ -223,7 +224,8 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposeStage, Created: widestInstant,
-		Expires: widestInstant, State: stateFinalizing, FinalizeKey: "a-publish", Files: []file{earlier}}
+		Expires: widestInstant, State: stateFinalizing, FinalizeKey: "a-publish", Claim: "the-retry",
+		Files: []file{earlier}}
 	if wrote, err := s.writeRecord(ctx, rec, 0); err != nil || wrote == 0 {
 		t.Fatalf("premise: write the earlier attempt's record = %d, %v", wrote, err)
 	}
@@ -232,7 +234,7 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 		fresh = append(fresh, file{Path: widestPath(`"`), ContentType: earlier.ContentType, SHA256: earlier.SHA256,
 			Size: earlier.Size, Key: objects.Mint(), Transport: transportGenerated, State: filePending})
 	}
-	r := &run{s: s, stage: rec}
+	r := &run{s: s, op: rec.FinalizeKey, claim: rec.Claim, stage: rec}
 	refusal := r.recordFresh(ctx, fresh, widestInstant)
 	if !errors.Is(refusal, ErrInvalid) || !errors.Is(refusal, coord.ErrValueTooLarge) {
 		t.Fatalf("premise: the retry's files were recorded = %v, want them refused as too large", refusal)
@@ -249,8 +251,9 @@ func TestASizeRefusalUndoesNoEarlierAttemptsObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(after.Files) != 0 {
-		t.Errorf("the record holds %+v after the refusal, want the earlier attempt's file dropped", after.Files)
+	if after.State != stateFinalizing || len(after.Files) != 1 || after.Files[0].State != fileStored {
+		t.Errorf("the record is %q holding %+v after the refusal, want it still claimed and the earlier "+
+			"attempt's file stored on it", after.State, after.Files)
 	}
 }
 

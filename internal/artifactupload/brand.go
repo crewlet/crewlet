@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifacts/brandformat"
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
@@ -199,8 +201,9 @@ func (s *Service) AdoptBrand(ctx context.Context, c artifactsdomain.Call, kit ar
 	if err != nil {
 		return artifactsdomain.Written{}, err
 	}
-	r := &run{s: s, c: c, principal: principal, op: operationOf(c, digest), kind: artifacts.KindBrand,
-		files: map[string]*pending{}, removes: map[string]bool{}, vendored: map[string]bool{},
+	r := &run{s: s, c: c, principal: principal, op: operationOf(c, digest), claim: uuid.NewString(),
+		kind: artifacts.KindBrand, files: map[string]*pending{}, removes: map[string]bool{},
+		vendored: map[string]bool{},
 		versions: map[int]artifactsdomain.Version{}}
 	if c.OpKey != "" {
 		if err = r.takeStage(ctx, "brand:"+kit.String(), artifacts.ID{}); err != nil {

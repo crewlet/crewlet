@@ -97,6 +97,28 @@
 // unavailable on the other (OtherBuildRecord) rather than finished by two runs
 // at once.
 //
+// # Who writes a claimed record
+//
+// A claim names its operation (record.FinalizeKey) and the one run holding it
+// (record.Claim), so two attempts of one operation are told apart. A run
+// claims a record fresh (an open upload, or a stage nobody made) or takes the
+// claim up from an earlier attempt of its operation, once that attempt's lease
+// is gone; and every write the run makes to the record after that (the files
+// it stores, its close, its undo) asks, inside the record's compare-and-set,
+// whether the record is still finalizing for this run. The lease alone cannot
+// answer it: it says who may start writing, and a run whose lease lapsed may
+// still be past its last check. A run whose claim was taken writes nothing,
+// and answers as an outcome it cannot establish (ErrFinalizeLapsed): its
+// version, if it lands, is the retry's answer, and what it stored stays held
+// for that retry's version to name.
+//
+// Only a run that claimed the record fresh gives it back after a refusal: no
+// other attempt of its operation reached a finalize on it. A run that took
+// the claim up undoes what it staged itself and keeps the claim, since the
+// earlier attempt, of unknown outcome, may still land; a later retry of the
+// operation takes it up again. So a refusal never reopens an upload another
+// attempt's version may yet name.
+//
 // # A refused publish leaves nothing behind
 //
 // An object is deleted only by the attempt that owns it, and only where no
@@ -114,9 +136,10 @@
 // unanswered, or a node that died, made none since.
 //
 // So a refused publish deletes the generated objects it owns and releases
-// their hold, drops any other generated file from the record while keeping
-// its bytes reserved there (record.Kept), and opens the caller's upload again,
-// its own bytes held for another try until its window closes. A publish that
+// their hold, and, where it claimed the record fresh (# Who writes a claimed
+// record), drops any other generated file from the record while keeping its
+// bytes reserved there (record.Kept) and opens the caller's upload again, its
+// own bytes held for another try until its window closes. A publish that
 // lands deletes what it owns and the version does not name. An upload
 // abandoned in its window is released early once the window closes, its
 // streamed bytes deleted, unless it holds bytes a write of unknown outcome may

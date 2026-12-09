@@ -63,8 +63,8 @@ func TestAClaimAsksTheWindowInTheRoundThatTakesTheUpload(t *testing.T) {
 		Created: now, Expires: now.Add(time.Hour), State: stateOpen}, 0); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.claim(t.Context(), operationOf(artifactsdomain.Call{OpKey: "a-publish"}, "asked"), "ada", upload,
-		purposePublish, artifacts.ID{})
+	_, _, err := s.claim(t.Context(), operationOf(artifactsdomain.Call{OpKey: "a-publish"}, "asked"), "a-run",
+		"ada", upload, purposePublish, artifacts.ID{})
 	if !errors.Is(err, ErrUploadExpired) {
 		t.Fatalf("a claim of an upload whose window the store closed answered %v, want it expired", err)
 	}

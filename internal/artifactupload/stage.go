@@ -103,8 +103,8 @@ func (r *run) stageProduced(ctx context.Context) error {
 		// itself, so its reservation is its own, minted fresh.
 		r.stage = &record{ID: uuid.NewString(), Principal: r.principal, Purpose: purposeStage,
 			Artifact: artifactString(r.id), TurnID: r.c.TurnID, Created: now,
-			State: stateFinalizing, FinalizeKey: r.op}
-		r.stageNew = true
+			State: stateFinalizing, FinalizeKey: r.op, Claim: r.claim}
+		r.stageNew, r.first = true, true
 	}
 	giveBack, err := r.s.turns.spend(r.c.TurnID, total)
 	if err != nil {
@@ -149,7 +149,15 @@ func (r *run) stageProduced(ctx context.Context) error {
 			return err
 		}
 	}
+	return r.markStored(ctx, fresh)
+}
+
+// markStored records the fresh files' bytes as stored on the stage.
+func (r *run) markStored(ctx context.Context, fresh []file) error {
 	updated, err := r.s.updateRecord(ctx, r.stage.ID, func(rec *record) error {
+		if !r.holds(rec) {
+			return claimTaken(rec.ID)
+		}
 		for i := range rec.Files {
 			if slices.ContainsFunc(fresh, func(g file) bool { return g.Key == rec.Files[i].Key }) {
 				rec.Files[i].State = fileStored
@@ -183,6 +191,9 @@ func (r *run) recordFresh(ctx context.Context, fresh []file, until time.Time) er
 		return nil
 	}
 	updated, err := r.s.updateRecord(ctx, r.stage.ID, func(rec *record) error {
+		if !r.holds(rec) {
+			return claimTaken(rec.ID)
+		}
 		rec.Files = append(rec.Files, fresh...)
 		return nil
 	})
@@ -422,12 +433,16 @@ func (r *run) owns(f file) bool {
 }
 
 // fail answers a publish the domain or the pipeline refused, undoing what the
-// run wrote: every generated object it owns ([run.owns]) is deleted, dropped
-// from the record and its reservation released, and the caller's upload is
-// open again for another try, its own files still held on it. A generated
-// file the run does not own is dropped from the record and never deleted: its
-// bytes stay reserved as the record's Kept. An outcome nobody could establish
-// leaves everything for the retry of the same operation.
+// run wrote, and only while the record is still its claim ([run.holds]):
+// every generated object it owns ([run.owns]) is dropped from the record,
+// deleted and its reservation released. A run that claimed the record fresh
+// gives it back: the caller's upload open again for another try, its own
+// files still held on it, or its stage closed. A run that took the claim up
+// from an earlier attempt keeps it: that attempt may still land, and a retry
+// is answered with what it did. A generated file the run does not own is
+// dropped from a record given back and never deleted: its bytes stay
+// reserved as the record's Kept. An outcome nobody could establish leaves
+// everything for the retry of the same operation.
 func (r *run) fail(ctx context.Context, cause error) error {
 	if r.stage == nil || r.stageNew {
 		return cause
@@ -445,55 +460,78 @@ func (r *run) fail(ctx context.Context, cause error) error {
 		// wrapped: whether the publish landed is the retry's to answer.
 		return fmt.Errorf("%w (the refusal it met: %s)", err, cause.Error())
 	}
-	var deleted []objstore.Key
-	for _, f := range r.stage.Files {
-		if f.held() && f.Transport == transportGenerated && r.owns(f) {
-			if err := r.s.objects.Delete(ctx, f.Key); err != nil {
-				log.WarnContext(ctx, "artifact_upload_delete_failed", "key", f.Key.String(),
-					"error", err.Error())
-				continue
-			}
-			deleted = append(deleted, f.Key)
-		}
-	}
+	// DROPPED BEFORE THEY ARE DELETED, in the round that finds the record
+	// still this run's: a retry that took it since may name them. Their
+	// bytes stay reserved as Kept until each delete lands.
+	var doomed []file
 	updated, err := r.s.updateRecord(ctx, r.stage.ID, func(rec *record) error {
-		// DROPPED, NOT MARKED: the upload opens again for another publish,
-		// whose files would pile onto these past the record's bound.
+		if !r.holds(rec) {
+			return claimTaken(rec.ID)
+		}
+		doomed = nil
 		rec.Files = slices.DeleteFunc(rec.Files, func(f file) bool {
-			if slices.Contains(deleted, f.Key) {
+			switch {
+			case f.Transport != transportGenerated:
+				return false
+			case f.held() && r.owns(f):
+				doomed = append(doomed, f)
+				rec.Kept += f.Size
 				return true
+			case !r.first:
+				return false
 			}
-			kept := f.Transport == transportGenerated && !r.owns(f)
-			if kept && f.held() {
+			// DROPPED, NOT MARKED: the record is given back for another
+			// publish, whose files would pile onto these past its bound.
+			if f.held() {
 				rec.Kept += f.Size
 			}
-			return kept
+			return true
 		})
 		switch {
-		case rec.Outcome != nil:
-			// CLOSED WITH AN OUTCOME by a run before this one, whose version
-			// names its files: never given back for another publish.
+		case !r.first:
 		case rec.Purpose == purposeStage:
 			rec.State = stateClosed
 		default:
-			rec.State, rec.FinalizeKey = stateOpen, ""
+			rec.State, rec.FinalizeKey, rec.Claim = stateOpen, "", ""
 		}
 		return nil
 	})
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrFinalizeLapsed):
+		return fmt.Errorf("%w (the refusal it met: %s)", err, cause.Error())
+	case err != nil:
 		return errors.Join(cause, fmt.Errorf("artifactupload: give the upload back after the "+
 			"refusal: %w", err))
+	}
+	var freed int64
+	for _, f := range doomed {
+		if err := r.s.objects.Delete(ctx, f.Key); err != nil {
+			log.WarnContext(ctx, "artifact_upload_delete_failed", "key", f.Key.String(), "error", err.Error())
+			continue
+		}
+		freed += f.Size
+	}
+	if freed > 0 {
+		if updated, err = r.s.updateRecord(ctx, updated.ID, func(rec *record) error {
+			rec.Kept = max(rec.Kept-freed, 0)
+			return nil
+		}); err != nil {
+			log.WarnContext(ctx, "artifact_upload_record_failed", "upload", r.stage.ID, "error", err.Error())
+			return cause
+		}
 	}
 	r.s.release(ctx, updated.ID, 0)
 	return cause
 }
 
-// close records a publish that landed: the files the version names are named,
-// the outcome kept for a retry of the same operation, and then every object
-// the run owns ([run.owns]) that the version does not name is deleted, its
-// reservation released. Whatever else the record holds stays held until the
-// hold lapses: a direct put may still be in flight on a URL the engine cannot
-// recall, and an earlier attempt's version may name the rest.
+// close records a publish that landed, while the record is still the run's
+// claim ([run.holds]): the files the version names are named, the outcome
+// kept for a retry of the same operation, and then every object the run owns
+// ([run.owns]) that the version does not name is deleted, its reservation
+// released. Whatever else the record holds stays held until the hold lapses: a
+// direct put may still be in flight on a URL the engine cannot recall, and an
+// earlier attempt's version may name the rest. A run whose claim a retry took
+// writes nothing: the retry is answered with this version by the domain.
 func (r *run) close(ctx context.Context, published artifactsdomain.Published, m artifacts.Manifest) {
 	if r.stage == nil || r.stageNew {
 		return
@@ -507,6 +545,9 @@ func (r *run) close(ctx context.Context, published artifactsdomain.Published, m 
 	}
 	var newly int64
 	closed, err := r.s.updateRecord(ctx, r.stage.ID, func(rec *record) error {
+		if !r.holds(rec) {
+			return claimTaken(rec.ID)
+		}
 		newly = 0
 		for i := range rec.Files {
 			if named[rec.Files[i].Key] {
