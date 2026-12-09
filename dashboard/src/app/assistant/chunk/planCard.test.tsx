@@ -1632,6 +1632,115 @@ test.each(["past", "inside"] as const)(
   },
 );
 
+// A PRESS WHOSE CHECK A REOPEN CLEARED IS SPENT, WHICHEVER WAS DRAWN FIRST:
+// Continue on a held step checks it while an answer runs in the chat, so its
+// run waits for that answer to end. In it Ask Crewlet makes the step before
+// current again, which clears this step's check and holds both, its read
+// drawn after the check's answer or before it; then that step is done again
+// and this one checked in the chat, which lifts its hold. Once the answer
+// ends the step waits for Continue, starting nothing, and Continue starts it
+// (ADR-0186). Mutation: keep the press's ask past a reopen drawn after its
+// check's answer, and the run starts with no press since the reopen.
+test.each(["after", "before"] as const)(
+  "a press whose check a reopen cleared starts no run, the reopen drawn %s the check's answer",
+  async (order) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    let now: AssistantPlanCard = {
+      ...browserPlan,
+      mode: "auto",
+      proceeded: 1,
+      version: 1,
+      steps: browserPlan.steps.map((s) =>
+        s.id === "reader" ? { ...s, watch: "check" as const, awaits_press: true } : s,
+      ),
+    };
+    const set = (moves: Record<string, (s: AssistantPlanStep) => AssistantPlanStep>) => {
+      now = {
+        ...now,
+        version: (now.version ?? 0) + 1,
+        steps: now.steps.map((s) => moves[s.id]?.(s) ?? s),
+      };
+    };
+    const checkedNow = ({ awaits_press: _held, ...s }: AssistantPlanStep): AssistantPlanStep => ({
+      ...s,
+      state: "failed",
+      check: { outcome: "missing", said: "", at: new Date().toISOString() },
+    });
+    const answered = gateOpen();
+    let claims = 0;
+    call.mockImplementation(
+      async (route: string, body: { step?: string; act?: AssistantPlanAct; tab?: string }) => {
+        const id = body?.step ?? "";
+        if (route === "POST /assistant/cards/{id}/plan/check") {
+          set({ [id]: checkedNow });
+          const answer = now;
+          if (order === "before") await answered.wait;
+          return answer;
+        }
+        if (route === "POST /assistant/cards/{id}/plan/claim") {
+          claims++;
+          set({ [id]: (s) => ({ ...s, claim: { act: body.act!, tab: body.tab! } }) });
+        } else if (route === "POST /assistant/cards/{id}/plan/resume") {
+          set({
+            [id]: ({ claim: _claim, awaits_press: _held, ...s }) => ({
+              ...s,
+              presses: (s.presses ?? 0) + 1,
+            }),
+          });
+        }
+        return now;
+      },
+    );
+    let begins = 0;
+    installDesktop(["browser.begin"], (method) => {
+      if (method === "browser.begin") begins++;
+      return new Promise(() => {});
+    });
+    const step = () => stepItem("Invite the company reader");
+    const read = async () => {
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(700);
+    };
+    try {
+      holdAnswer(true);
+      drawOpen(now, true);
+      await wait(700);
+      fireEvent.click(within(step()).getByRole("button", { name: "Continue" }));
+      await wait(700);
+      // THE MODEL'S REOPEN of the step before: both cleared and held.
+      set({
+        enabled: (s) => ({ ...s, state: "next", awaits_press: true }),
+        reader: ({ check: _check, claim: _claim, run: _run, ...s }) => ({
+          ...s,
+          state: "waiting",
+          awaits_press: true,
+        }),
+      });
+      await read();
+      await act(async () => answered.open());
+      await wait(700);
+      set({
+        enabled: ({ awaits_press: _held, ...s }) => ({ ...s, state: "done" }),
+        reader: (s) => ({ ...s, state: "next" }),
+      });
+      await read();
+      // CHECKED IN THE CHAT, which lifts the step's hold.
+      set({ reader: checkedNow });
+      await read();
+      holdAnswer(false);
+      await wait(1_400);
+      expect({ claims, begins }).toEqual({ claims: 0, begins: 0 });
+      fireEvent.click(within(step()).getByRole("button", { name: "Continue" }));
+      await wait(700);
+      expect({ claims, begins }).toEqual({ claims: 1, begins: 1 });
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
 /** What the engine says of a check it cannot record now, naming no wait. */
 const NO_CHECK = "This node cannot record a check now.";
 

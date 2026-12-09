@@ -44,8 +44,9 @@
  * binds a run. The check and the run it lets start are one press's action:
  * the check keeps the press's ask for the run, which starts as any act does,
  * held by every gate the runner holds an act to, until a plan drawn since
- * holds no check of the step: a reopen cleared it, and the step is checked
- * again ([sawDrawn]).
+ * holds no check of the step: a reopen cleared it, which spends the press
+ * whichever was drawn first, and the step is checked again at the next
+ * ([sawDrawn], [noteChecked]).
  *
  * ONE PRESS AT A TIME, AND EACH ANSWER ITS OWN PRESS'S: while the claim of a
  * step's act, or the check before its run, is out, whoever began it, the
@@ -921,7 +922,8 @@ export function takingRun(plan: string, step: string): boolean {
  * plan's to say ([takeRun]), and a check before a step's run lets no run
  * start once the newest version drawn in any card of the plan, later than
  * the answer the check was read off, holds no check of the step, which a
- * reopen cleared ([noteChecked]).
+ * reopen cleared: the press it answered is spent, as one whose check is
+ * read after that reopen is ([noteChecked]), so the step waits on another.
  */
 export function sawDrawn(card: AssistantPlanCard, at: number): void {
   const r = runsOf(card.plan_id);
@@ -933,7 +935,10 @@ export function sawDrawn(card: AssistantPlanCard, at: number): void {
   let moved = false;
   for (const [step, { until }] of r.taking) if (until < at) moved = r.taking.delete(step) || moved;
   for (const [step, recorded] of r.checked) {
-    if (clearedSince(r, step, recorded)) moved = r.checked.delete(step) || moved;
+    if (!clearedSince(r, step, recorded)) continue;
+    r.checked.delete(step);
+    r.asked.delete(step);
+    moved = true;
   }
   if (moved) changed();
 }

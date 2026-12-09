@@ -270,12 +270,11 @@ test("a vendor step its check reads is checked before its browser run", () => {
 // answer (still paced) or later still holding a check, and no further than a
 // later one holding none, whatever older version a card draws after. An
 // answer holding no check (read after the engine's 429 inside its gap, a
-// reopen having cleared its reading) lets the run start as a check that
-// could not read the step does, until a later version is drawn; one refused,
-// or answered at a version a plan drawn since clears, spends the press.
-// Mutation: keep the mark past a later version holding no check, end it at
-// an older one or at one holding a check, or mark a check a plan drawn since
-// cleared, and this fails.
+// reopen having cleared its reading) lets the run start until a later
+// version is drawn; one refused, or cleared by a reopen drawn before it or
+// after, spends the press. Mutation: keep the mark, or the press's ask, past
+// a later version holding no check, end it at an older one or at one holding
+// a check, or mark a check a plan drawn since cleared, and this fails.
 test("a check before a run lets it start until a plan drawn later holds no check of the step", () => {
   const bare = step({ kind: "outside", watch: "check" });
   const missing: AssistantPlanStep = {
@@ -294,9 +293,11 @@ test("a check before a run lets it start until a plan drawn later holds no check
   sawDrawn(answered(4, missing), nextSend());
   expect(checkedHere("p", "s")).toBe(true);
   expect(mayRun("p", "s", true, "")).toBe(true);
-  // A REOPEN cleared the check: the run waits on a press, which checks first.
+  // A REOPEN cleared the check: the press is spent, so the step it holds
+  // waits on another, which checks first.
   sawDrawn(answered(5, bare), nextSend());
   expect(checkedHere("p", "s")).toBe(false);
+  expect(mayRun("p", "s", true, "")).toBe(false);
   // ANSWERED AT A VERSION A PLAN DRAWN SINCE CLEARS, an older one drawn after.
   pressed();
   sawDrawn(answered(3, missing), nextSend());
