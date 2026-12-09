@@ -1900,7 +1900,8 @@ func hermesReceiptsOf(t *testing.T, record []byte, ask sandbox.MainThreadAsk) sa
 		return sandbox.ExecResult{Stdout: "crewlet-carry ok\n"}, nil
 	}
 	ask.Session = hermesFixtureTitle
-	return recordReceipts(t.Context(), Hermes{}, box, ask, nil)
+	receipts, _ := recordReceipts(t.Context(), Hermes{}, box, ask, nil)
+	return receipts
 }
 
 // A READ HERMES NOTE SPENDS ITS OWN ROW, so it stands in for no later serve:

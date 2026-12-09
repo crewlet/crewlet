@@ -9,20 +9,20 @@ import (
 )
 
 // countReadBytes is the most one read of a live count takes of its stream
-// ([counter.Read]): [liveBacklog], the most a display read catches up. A
-// stream grows by tens of KiB an event, so a tick's growth at the fastest
-// measured pace is a few MiB at most and a running count keeps up; a backlog
-// (a node restarted, a run first watched late) is taken 8 MiB a tick, never
-// skipped, and no read holds a slot for longer than one that size takes.
-const countReadBytes = liveBacklog
+// ([counter.Read]). A stream grows by tens of KiB an event, so a tick's growth
+// at the fastest measured pace is a few MiB at most and a running count keeps
+// up; a backlog (a node restarted, a run first watched late) is taken 8 MiB a
+// tick, never skipped, and no read holds a slot for longer than one that size
+// takes.
+const countReadBytes = 8 << 20
 
 // Count implements [sandbox.Runner]: a reading of the job's event stream from
 // its first byte, through a decoder of the harness's own kept for the reading's
 // life and the line handling [Runner.Collect] reads with, so its count is the
 // collection's of the same bytes; or, for a harness whose stream shows its
 // requests only once it exits, of its own record of the session
-// ([recordCounted]), of the largest of its records ([recordsCounted]), or of
-// its session store ([storeCounted]).
+// ([recordCounted]), of the largest of its records and counters
+// ([recordsCounted], [countersKept]), or of its session store ([storeCounted]).
 func (r *Runner) Count(sandbox.RunHandle) sandbox.Counter {
 	if sc, ok := r.harness.(storeCounted); ok {
 		return &storeCount{harness: sc, inFlight: r.harness.Events().InFlight()}
@@ -30,11 +30,18 @@ func (r *Runner) Count(sandbox.RunHandle) sandbox.Counter {
 	if rc, ok := r.harness.(recordCounted); ok {
 		return r.recordCounter(rc)
 	}
-	if rs, ok := r.harness.(recordsCounted); ok {
+	if countedBeside(r.harness) {
 		// ITS STREAM AMONG THEM, as its collection reads it too ([Runner.collectedRecords]).
 		m := &maxCount{parts: []sandbox.Counter{&counter{harness: r.harness, bound: r.lineBound, readBytes: countReadBytes}}}
-		for _, rc := range rs.countedRecords() {
-			m.parts = append(m.parts, r.recordCounter(rc))
+		if rs, ok := r.harness.(recordsCounted); ok {
+			for _, rc := range rs.countedRecords() {
+				m.parts = append(m.parts, r.recordCounter(rc))
+			}
+		}
+		if ck, ok := r.harness.(countersKept); ok {
+			for _, k := range ck.keptCounters() {
+				m.parts = append(m.parts, r.keptCount(k))
+			}
 		}
 		return m
 	}

@@ -67,6 +67,12 @@ type Capture struct {
 	// 13 ([archiveBytesVersion]).
 	ArchiveBytes int64 `json:"archive_bytes,omitempty"`
 
+	// PlainBytes is the plaintext the session's archive expands to, as its
+	// take read it: what a resume of it loads, which the node's memory weighs
+	// its run by. 0 to [executorkeep.SessionPlainMaxBytes], zero where the
+	// take stated none. Record version 14 ([plainBytesVersion]).
+	PlainBytes int64 `json:"plain_bytes,omitempty"`
+
 	// LaunchSeq and CaptureSeq are the capture's ordinals (its launch, and
 	// its place among that launch's captures). A pair not newer than the
 	// row's writes nothing, so a late capture never rolls a session back.

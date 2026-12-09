@@ -3,10 +3,13 @@ package sandbox
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // A RUN'S START IS KNOWN ONLY WHOLE: it began its session, began after a
@@ -95,6 +98,60 @@ func TestACaptureKeepsWhereItsRunBegan(t *testing.T) {
 	}
 	if err := (SessionCapture{RunAfterLines: MaxRunStartLines}).Bounded(); err != nil {
 		t.Errorf("a stamp whose run began after line %d, the bound, is refused: %v", MaxRunStartLines, err)
+	}
+}
+
+// A CAPTURE STATES THE PLAINTEXT ITS ARCHIVE EXPANDS TO only where every node
+// applying the executor log reads it ([SessionPolicy.PlainRead]): the take is
+// asked to count it, and its count, taken once the take was read whole, rides
+// the capture; where a node does not, the take is asked for none and the
+// capture states none. A count past the plaintext bound is refused before the
+// row carries it.
+//
+// Mutation: ask every take to count, leave the count off the stamp, or let
+// Bounded pass it, and a case goes red.
+func TestACaptureStatesItsPlaintextOnlyWhereEveryReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	for _, read := range []bool{true, false} {
+		t.Run(fmt.Sprintf("read %v", read), func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, writes, keep := keepingRig(t)
+				keep.mu.Lock()
+				keep.policy.PlainRead = read
+				keep.mu.Unlock()
+				rig.runner.Session.Plain = 9 << 20
+				rig.launchKept(t, "t1")
+				session := rig.runner.Session
+				rig.runner.Finish(Result{Success: true, Text: "done", SessionID: "s-1",
+					HarnessVersion: "2.1.310", Captured: &session.Archive})
+				collectHeld(t, rig, "t1")
+				captures := writes.captured()
+				if len(captures) != 1 {
+					t.Fatalf("recorded %d captures, want 1", len(captures))
+				}
+				want := int64(0)
+				if read {
+					want = 9 << 20
+				}
+				if got := captures[0].CaptureRecord.Stamp.PlainBytes; got != want {
+					t.Errorf("the capture states %d bytes of plaintext, want %d", got, want)
+				}
+				for _, take := range rig.runner.Takes() {
+					if take.CountPlain != read {
+						t.Errorf("a take was asked to count its plaintext: %v, want %v", take.CountPlain, read)
+					}
+				}
+			})
+		})
+	}
+	for _, plain := range []int64{executorkeep.SessionPlainMaxBytes + 1, -1} {
+		if err := (SessionCapture{PlainBytes: plain}).Bounded(); !errors.Is(err, ErrCaptureUnbounded) {
+			t.Errorf("a stamp expanding to %d bytes passes its bound (%v)", plain, err)
+		}
+	}
+	if err := (SessionCapture{PlainBytes: executorkeep.SessionPlainMaxBytes}).Bounded(); err != nil {
+		t.Errorf("a stamp expanding to the bound is refused: %v", err)
 	}
 }
 

@@ -9,21 +9,14 @@ name: main image
 # binary inside reports `main-` and the first twelve hex digits of the commit
 # (internal/version), which no release version can be.
 #
-# A PUSH TO MAIN IS ITS ONLY TRIGGER. A pull request has nothing to publish.
-# One touching the Dockerfile, the Makefile, go.mod, internal/version,
-# scripts/notices or the git pin and its recipe (scripts/git-pin.env,
-# scripts/git.sh) runs release.yml's snapshot job, which builds the image from
-# this same Dockerfile and make target and checks its binary's version;
-# nothing runs this file's own build before a merge, so a change here is
-# first exercised on main. No
-# job has an event condition, so any other trigger would hand the registry
-# and a signing identity to a run no merge started.
+# A PUSH TO MAIN IS ITS ONLY TRIGGER. A pull request has nothing to publish;
+# one touching the release surface runs release-check.yml, which builds the
+# image the same way. No job has an event condition, so any other trigger
+# would hand the registry and a signing identity to a run no merge started.
 #
-# THE RELEASE'S BUILD, without goreleaser: a release run needs a semver tag
-# on the commit, and a snapshot run pushes nothing. `make image-context`
-# builds the binaries with .goreleaser.yaml's settings, and the image is built
-# from the same Dockerfile for the same two platforms, as release.yml's image
-# job builds a release's.
+# THE RELEASE'S BUILD: `goreleaser build --snapshot` builds every target with
+# .goreleaser.yaml's settings, stamped `main-` and twelve hex digits of the
+# commit, and the image is built from its dist/ by the same Dockerfile.
 #
 # SCANNED BEFORE `main` MOVES. The build pushes the image by digest alone;
 # the scan job holds it to the image scan (RELEASING.md, "The image scan"),
@@ -62,10 +55,11 @@ jobs:
     if: github.repository == 'crewlet/crewlet'
     # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
     runs-on: ubuntu-24.04
-    # Two binaries and one two-platform image whose arm64 leg runs its
-    # package install under QEMU. Not the six-hour default, under which a hung
-    # step holds `main` back until the next push cancels it.
-    timeout-minutes: 30
+    # goreleaser's four builds and one two-platform image whose arm64 leg
+    # runs its package install under QEMU: release-check.yml's snapshot, which
+    # also archives, takes 15-29 minutes. Not the six-hour default, under which
+    # a hung step holds `main` back until the next push cancels it.
+    timeout-minutes: 45
     permissions:
       contents: read
       # The image, to this repository's own GHCR namespace, untagged.
@@ -82,15 +76,19 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # The binaries and the context the Dockerfile builds from, by the
-      # Makefile's image-context, which builds them as a release does and runs
-      # the one this runner can before anything is pushed. Stamped `main-` and
-      # twelve hex digits of the commit: the length Go gives a commit in a
-      # pseudo-version.
-      - name: build the image context
+      # goreleaser floats within its major, as in release-check.yml.
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "~> v2"
+          args: build --snapshot --clean
+      - name: Prove the binary reports main's version
         run: |
           version="main-${GITHUB_SHA:0:12}"
-          make image-context VERSION="${version}" IMAGE_CONTEXT="${RUNNER_TEMP}/image"
+          reported="$(dist/crewlet_linux_amd64_v1/crewlet --version | awk '{print $2}')"
+          [ "${reported}" = "${version}" ] || {
+            echo "::error::the binary reports ${reported}, not ${version}"
+            exit 1
+          }
           echo "VERSION=${version}" >> "${GITHUB_ENV}"
 
       # AN ISSUE REPORT NAMES THE COMMIT THE BUILD RECORDED, and a build that recorded
@@ -98,7 +96,7 @@ jobs:
       # back here rather than found out from silence (ADR-0101).
       - name: Prove the build recorded its commit
         run: |
-          recorded="$(go version -m "${RUNNER_TEMP}/image/linux/amd64/crewlet")"
+          recorded="$(go version -m dist/crewlet_linux_amd64_v1/crewlet)"
           grep -qF "vcs.revision=${GITHUB_SHA}" <<<"${recorded}"
           grep -qF "vcs.modified=false" <<<"${recorded}"
 
@@ -113,8 +111,7 @@ jobs:
       - id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: ${{ runner.temp }}/image
-          file: Dockerfile
+          context: .
           platforms: linux/amd64,linux/arm64
           outputs: type=image,name=ghcr.io/crewlet/crewlet,push-by-digest=true,name-canonical=true,push=true
           labels: |

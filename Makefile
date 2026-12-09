@@ -88,10 +88,9 @@ export CREWLET_GO = $(GO)
 GOFMT = $(shell $(GO) env GOROOT)/bin/gofmt
 
 # ./crewlet is where `go build ./cmd/crewlet` drops the binary; dist/ is
-# goreleaser's, and build/ holds what its before hook generates and the image
-# context `make image-context` stages. Those three are the build output
-# .gitignore knows about and `make clean` removes; nothing here writes
-# anywhere else, so `make clean` has nothing to guess at.
+# goreleaser's, and build/ holds what its before hooks generate. Those three
+# are the build output .gitignore knows about and `make clean` removes; nothing
+# here writes anywhere else, so `make clean` has nothing to guess at.
 BIN := crewlet
 
 # -count=1 bypasses the test cache: a cached PASS recorded before the change
@@ -213,9 +212,9 @@ SKIPGATE = $(GO) run ./internal/skipgate
 #                     by. It must exist; empty, or unset, deals by package
 #                     count in go list's order.
 #   TEST_TIMINGS=FILE write how long each package that passed took, the CPU it
-#                     used, and each of its top-level tests' share of that
-#                     time; ci.yml merges its shards' files into the next
-#                     run's TEST_WEIGHTS.
+#                     used, each of its top-level tests' share of that time,
+#                     and the run's own wall and CPU; ci.yml carries main's
+#                     measurement forward with its shards' files.
 #   TEST_SHARD=I/N    run the I-th of N shards of the half, dealt by weight,
 #                     a package heavier than a shard dealt by test.
 #
@@ -246,9 +245,9 @@ TIMED_SKIPGATE  = $(SKIPGATE)$(if $(TEST_TIMINGS), -timings $(TEST_TIMINGS))
 # The release targets, cross-compiled. Nothing else builds for anything but
 # the machine you are on, so a build tag or a platform-gated file that only
 # breaks darwin reaches the tag — and a broken tag is a release to re-cut.
-# ci.yml runs these as a matrix and the pairs are .goreleaser.yaml's. All
-# three lists have to agree and nothing checks that they do, so a target
-# added or dropped here belongs in the other two in the same commit.
+# ci.yml's cross matrix is this list (`make cross-targets`), and the pairs are
+# .goreleaser.yaml's. The two have to agree and nothing checks that they do,
+# so a target added or dropped here belongs there in the same commit.
 CROSS_TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
 # The Go files gofmt is handed: this tree's, by internal/sourcetree's rule,
@@ -271,9 +270,9 @@ COMPANY ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build crewlet install fmt tidy image-context schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream \
+.PHONY: help build crewlet install fmt tidy image schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
-        check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross test-solo test-units test-solo-units test-prebuild \
+        check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
         mattermost-up mattermost-down \
         gitlab-up gitlab-down \
@@ -456,7 +455,7 @@ notehelper: ## build the note helper for every box arch beside ./crewlet
 # Gitlet node runs rather than whichever one the machine has: every target that
 # runs the suite — `test`, `test-solo`, `test-norace`, `test-gitproc` and
 # `bench` — depends on `git` and runs under GIT_ENV, and so do CI's two test
-# jobs and its `git recipe (macOS)` job, which call those targets.
+# jobs and its `macOS` job, which call those targets.
 #
 # EVERY PIN IS BUILT, the floors' as well as the node's, so a pin whose version
 # or digest is wrong fails here — at the download its SHA-256 refuses — rather
@@ -493,11 +492,11 @@ GIT_ENV = node_git="$$(scripts/git.sh node)" || exit 1; \
 # gitproc's floor judgement, a real pool and the floors' own gits. On Linux
 # `make test` runs these packages with the rest, so `check` does not depend on
 # it.
-test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (ci: git recipe (macOS))
+test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (ci: macOS)
 	$(REQUIRED) $(GIT_ENV) $(SKIPGATE) -- $(GOTEST) -json ./internal/gitlet/gitproc/...
 
 # THE HARNESS'S OUTPUT CAPTURE ON THE PLATFORM NO OTHER JOB RUNS: what ci.yml's
-# `harness capture (macOS)` job runs. Every child the engine host starts for a
+# `macOS` job runs. Every child the engine host starts for a
 # harness writes into files of its own (internal/providers/llm/harness's
 # capture.go), and on darwin those rest on calls no Linux job makes: flock's
 # per-description pin, F_PREALLOCATE for the room, F_PUNCHHOLE (a call
@@ -514,7 +513,7 @@ test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (
 # Linux `make test` runs them with the rest, so `check` does not depend on it.
 CAPTURE_CASES := ^(TestAPinIsHeldWhileAChildHoldsItsDescription|TestAProbeLeavesNoLockBehind|TestAPinRefusedByAnotherDescriptionIsAnError|TestNothingWrittenAfterTheEndIsRead|TestAPinLastsWhileAnyHolderHoldsTheDescription|TestAFileThatShrankUnderTheReaderIsRefused|TestACaptureOnAFilesystemWithoutPerDescriptionLocksIsRefused|TestAHeldCaptureIsEmptiedAtTheEnd|TestAnEscapedWriterCannotGrowItsCaptureAfterTheEnd|TestACapturePathReplacedBeforeItsReopenIsNamedAsSuch|TestACredentialCaptureIsInMemory|TestWhatWasReadPastTheBoundIsGivenBackAndRoomKeptAhead|TestARecordPastTheBoundIsReadWholeAndGivenBack|TestTheEndWaitsForTheHarnesssGroup)$$
 
-test-capture: ## run flock's pin cases, the harness capture's cases and the socket counts' (ci: harness capture (macOS))
+test-capture: ## run flock's pin cases, the harness capture's cases and the socket counts' (ci: macOS)
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/sockcount/
 
@@ -1021,6 +1020,13 @@ test-cross: ## cross-compile every release target (ci: cross-compile the release
 	done; \
 	exit $$status
 
+cross-targets: ## print CROSS_TARGETS as ci.yml's cross matrix, a JSON list of {goos, goarch}
+	@sep=; printf '['; \
+	for target in $(CROSS_TARGETS); do \
+	  printf '%s{"goos":"%s","goarch":"%s"}' "$$sep" "$${target%/*}" "$${target#*/}"; sep=,; \
+	done; \
+	printf ']\n'
+
 # Every dashboard target builds or tests the dashboard with npm, and the
 # targets that run the whole suite install the box helper's Playwright tree
 # with it (`playwright-tree`), so each fails here, naming what to install,
@@ -1329,77 +1335,31 @@ browser-stream: ## regenerate internal/api/browserapi/testdata/stream.json from 
 	CREWLET_REGENERATE_BROWSER_STREAM=1 $(GO) test ./internal/api/browserapi -count=1 \
 	  -run TestTheStreamFixtureIsTheCodecsOwn
 
-# The whole release pipeline, without a tag and without touching GitHub: the
-# commands release.yml's snapshot job runs, in the same order, but its scan.
+# THE ENGINE IMAGE, built as CI builds every one: goreleaser builds the
+# binaries into dist/ (.goreleaser.yaml, stamped `main-` and the commit), and
+# docker builds the Dockerfile with the repository as its context. Both need
+# goreleaser and docker on PATH (https://goreleaser.com/install/).
 #
-# `check` first so a config error is reported as a config error rather than
-# as whatever the build does with a bad field. `--skip=sign` because signing
-# is NOT part of the publish phase that `--snapshot` already skips: without
-# it, a rehearsal runs `cosign sign-blob --yes` over the checksums and tries
-# to mint a real Sigstore certificate from a workstation that has no OIDC
-# token to mint it from (a browser prompt at best, a genuine signature over
-# a throwaway build at worst). Then one image per platform into the local
-# Docker, from `image-context` below, as every engine image is built. See
-# RELEASING.md, which also covers the binfmt registration the linux/arm64
-# image needs on an amd64 host.
-snapshot: ## rehearse a release locally (needs goreleaser, docker and jq)
-	@command -v goreleaser >/dev/null 2>&1 || { \
-	  echo "goreleaser is not on PATH."; \
-	  echo "  Install it from https://goreleaser.com/install/ — RELEASING.md"; \
-	  echo "  covers what this rehearses and what it cannot."; \
-	  exit 1; \
-	} >&2
-	goreleaser check
-	goreleaser release --snapshot --clean --skip=sign
-	$(MAKE) image-context VERSION=v$$(jq -er .version dist/metadata.json)
-	@for platform in $(IMAGE_PLATFORMS); do \
-	  echo "==> image $$platform: crewlet:snapshot-$${platform#*/}"; \
-	  docker buildx build --platform $$platform --load -t crewlet:snapshot-$${platform#*/} \
-	    -f Dockerfile $(IMAGE_CONTEXT) || exit 1; \
-	done
-
-# THE BUILD CONTEXT OF EVERY ENGINE IMAGE: main's, which
-# .github/workflows/main-image.yml pushes as ghcr.io/crewlet/crewlet:main, a
-# release's, which release.yml pushes by digest and tags once scanned, and the
-# snapshot's. goreleaser builds no image (.goreleaser.yaml says why), so the
-# build is written out here with .goreleaser.yaml's settings (CGO_ENABLED=0,
-# -trimpath, -s -w, the -X stamp): each binary under its platform, beside the
-# note helper's builds, the license, its notice, both notices files and the
-# git pin and recipe (scripts/git-pin.env, scripts/git.sh) the Dockerfile's
-# git stage builds from. A change to the release build is a change to both
-# files; `releasetag verify -image` holds a release's image binaries to
-# goreleaser's byte for byte.
+# `snapshot` rehearses a release: every target's archives and checksums, then
+# one image per platform into the local Docker, as release-check.yml does but
+# its scan. `--skip=sign` because signing is NOT part of the publish phase
+# `--snapshot` skips: without it a workstation is asked to mint a real Sigstore
+# certificate over a throwaway build. The linux/arm64 image on an amd64 host
+# needs binfmt registered (RELEASING.md).
 #
-# VERSION is required, because an unstamped binary reports a module version:
-# a name for a build nobody made. And the binary this host can run is run and
-# must report it, because a -X flag that names nothing still links and that is
-# its only symptom.
-IMAGE_CONTEXT ?= build/image
+# `image` builds this machine's architecture alone, as crewlet:dev, labelled
+# with its commit as CI labels every image: the image crewlet-operator's
+# suites run as CREWLET_IMG, and read the commit from.
 IMAGE_PLATFORMS := linux/amd64 linux/arm64
 
-image-context: ## stage the engine image's build context, stamped VERSION (ci: main image)
-	@test -n "$(VERSION)" || { \
-	  echo "VERSION is required, e.g. make image-context VERSION=main-dev"; exit 1; } >&2
+snapshot: ## rehearse a release locally: archives and both images (needs goreleaser, docker)
+	goreleaser check
+	goreleaser release --snapshot --clean --skip=sign
 	@for platform in $(IMAGE_PLATFORMS); do \
-	  echo "==> build $$platform"; \
-	  CGO_ENABLED=0 GOOS=$${platform%/*} GOARCH=$${platform#*/} $(GO) build -trimpath \
-	    -ldflags "-s -w -X github.com/crewlet/crewlet/internal/version.value=$(VERSION)" \
-	    -o $(IMAGE_CONTEXT)/$$platform/crewlet ./cmd/crewlet || exit 1; \
+	  echo "==> image $$platform: crewlet:snapshot-$${platform#*/}"; \
+	  docker buildx build --platform $$platform --load -t crewlet:snapshot-$${platform#*/} . || exit 1; \
 	done
-	$(GO) run ./scripts/notices -out $(IMAGE_CONTEXT)/build/notices/THIRD_PARTY_NOTICES.txt \
-	  -main ./cmd/crewlet,./internal/notehelper -targets $$(echo $(IMAGE_PLATFORMS) | tr ' ' ',')
-	$(GO) run ./scripts/notehelper -out $(IMAGE_CONTEXT)/build/notehelper
-	mkdir -p $(IMAGE_CONTEXT)/static/dashboard $(IMAGE_CONTEXT)/scripts
-	cp LICENSE NOTICE $(IMAGE_CONTEXT)/
-	cp static/dashboard/THIRD_PARTY_NOTICES.txt $(IMAGE_CONTEXT)/static/dashboard/
-	cp scripts/git-pin.env scripts/git.sh $(IMAGE_CONTEXT)/scripts/
-	@host=$$($(GO) env GOHOSTOS)/$$($(GO) env GOHOSTARCH); \
-	case " $(IMAGE_PLATFORMS) " in \
-	  *" $$host "*) \
-	    reported=$$($(IMAGE_CONTEXT)/$$host/crewlet --version | awk '{print $$2}'); \
-	    if [ "$$reported" != "$(VERSION)" ]; then \
-	      echo "the $$host binary reports $$reported, not $(VERSION)" >&2; exit 1; \
-	    fi; \
-	    echo "==> the $$host binary reports $(VERSION)";; \
-	  *) echo "==> NOT CHECKED: this $$host host runs none of $(IMAGE_PLATFORMS), so no binary's version was read";; \
-	esac
+
+image: ## build the engine image for this machine as crewlet:dev (needs goreleaser, docker)
+	GOOS=linux goreleaser build --snapshot --clean --single-target
+	docker buildx build --load --label org.opencontainers.image.revision=$$(git rev-parse HEAD) -t crewlet:dev .

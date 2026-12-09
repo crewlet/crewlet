@@ -1029,10 +1029,11 @@ container where the working tree is worth keeping.
 
 A `direct` box is a process tree in the engine's own
 container or systemd unit, so its harness and everything it builds count
-against the engine's memory. Size a node running
-`direct` boxes for all at once: the engine, its host-run harness calls
-(each `providers.llm` entry's `max_concurrent` of them, at 200–400 MB a call)
-and one run per seat at work, builds included (see
+against the engine's memory; so does a `container` box that `run_args` give no
+memory of its own. The node keeps a line of its memory for their harness runs
+([The boxes' line](#the-boxes-line)). Size it for the rest too: its host-run
+harness calls (each `providers.llm` entry's `max_concurrent` of them, at
+120–630 MiB a call) and the builds its runs start, which no line counts (see
 [Replica count](#replica-count)). A `container` box can be bounded
 with `run_args: ["--memory", "4g"]`; one that outgrows it is
 killed inside its container and nowhere else. A browser seat's box holds
@@ -1068,17 +1069,17 @@ process no such priority to set.
 The engine sets the Go runtime's memory limit (`GOMEMLIMIT`) as its runtime
 starts, to nine tenths of what its process may hold: the node's memory (the
 least of the machine's and every cgroup limit) less what the node holds
-outside the runtime. That is the store's [page cache](#the-page-cache) and, on
-a node serving Gitlet, 224 MiB for each admitted git transfer, the background
-budget its maintenance may hold and its read lane's git processes. Near the
+outside the runtime. That is the store's [page cache](#the-page-cache), its
+[boxes' line](#the-boxes-line) and, on a node serving Gitlet, 224 MiB for each
+admitted git transfer, the background budget its maintenance may hold and its
+read lane's git processes. Near the
 limit the collector works harder rather than let the heap grow, so the
 executor's pools are kept at half again their live size, not twice it, and a
 Gitlet node keeps the same lines from its background work
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)). The tenth it
-leaves is for what no line counts: the harness runs of a `direct` box, which
-the limit guards none of ([When the host runs out of memory](#when-the-host-runs-out-of-memory)),
-and native fragmentation. `engine_memory_limit` logs the limit, the memory and
-where it was read, what git holds and everything held outside the runtime.
+leaves is for what no line counts: native fragmentation. `engine_memory_limit`
+logs the limit, the memory and where it was read, what git holds, everything
+held outside the runtime and the boxes' line.
 
 Inside the limit, the payload answers a node builds for its peers (a read of
 a box, a history or memory page, an assistant replay, a live relay's batches,
@@ -1093,6 +1094,36 @@ asker stops waiting first is answered that the budget was full. A Gitlet node
 keeps the budget as a line of its own, 284 MiB with the limit's tenth.
 `crewlet.queue.answers.wait` and `crewlet.queue.answers.held_bytes` show it;
 the budget is an engine constant, not a setting.
+
+### The boxes' line
+
+A node whose company runs seats' harnesses in `direct` boxes, or in `container`
+boxes `run_args` give no memory of their own, keeps a line of its memory for
+those runs, each weighed at least at the largest one-turn peak among those
+harnesses ([Each runner's memory](../concepts/code-sandbox.md#each-runners-memory)).
+With `node.max_box_runs` set, the line is that many such runs. Unset, it is what
+the memory leaves, in this order of keeping:
+
+1. the engine's lines above;
+2. on a node serving no Gitlet, the engine's own share for its broker, its heap
+   past the pools and the store past its page cache: 896 MiB, the figure Gitlet
+   keeps for those holders on each core it serves;
+3. one run at that peak, the least a node running seats exists for;
+4. on a Gitlet node, Gitlet's 2 GiB for each core the rest backs whole, and never
+   less than the 512 MiB of the one transfer it always runs
+   ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node));
+5. the boxes, everything left.
+
+A node hosting no such runs keeps no line, and sizes everything as before.
+
+A node whose memory cannot hold the engine's lines and one run (or the set line)
+does not start: its error names its memory, what the engine keeps, the runs and
+the harness, the shortfall and what to change (more memory, a lower
+`node.max_box_runs`, or fewer Gitlet processes). The line is sized once, from
+the node's first company, as the git lanes are. A later revision whose
+harnesses no longer fit beside the engine's lines is refused; one that only
+needs more than the node kept is applied, and `node_box_memory_reserved_short`
+says so until the node restarts.
 
 Set `GOMEMLIMIT` yourself, `off` included, and the engine keeps it, logging
 `engine_memory_limit_explicit` with the figure it would have set. A node whose
@@ -1326,7 +1357,7 @@ never comes up.
 **Run one `crewlet run`, and scale up before you scale out.** A single
 engine handles many concurrent turns (agent handlers are
 goroutines), so the practical ceiling is your model plans' and keys' rate
-limits and host memory. Every model call is a harness process of 200–400 MB:
+limits and host memory. Every model call is a harness process of 120–630 MiB:
 the reviewer's, the workers' and the side passes', up to each `providers.llm`
 entry's `max_concurrent` (4) at once, and beside them one executor run per seat
 at work, on the engine host itself for a `direct` cell, which no
@@ -1922,7 +1953,7 @@ Every figure above is of the memory the executor's pools, the answers in flight,
 [page cache](#the-page-cache) and the read lane leave: a Gitlet node keeps them first and sizes
 Gitlet by what is left
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), 107 MiB for the
-transcript reads its API answers and 1 889 MiB where it runs seats too, 284 MiB for the answers in flight, a
+transcript reads its API answers and 1 891 MiB where it runs seats too, 284 MiB for the answers in flight, a
 sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
 running seats also holds its harness calls and boxes
 ([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools

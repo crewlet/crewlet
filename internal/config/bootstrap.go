@@ -945,7 +945,16 @@ type Node struct {
 	// It bounds the turn SEGMENTS this process runs itself (onboarding, a launch, the
 	// collect, the review), not the executor runs between them: a turn suspends at its
 	// launch and frees its slot, and the seats this node holds bound those.
-	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Turn segments this process runs at once (a seat's executor run is not one of them: each seat runs at most one); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."`
+	MaxConcurrent int `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty" js:"min=0" desc:"Turn segments this process runs at once (a seat's executor run is not one of them: node.max_box_runs sizes the memory those take); 0 takes the engine default. Per node, so a fleet's ceiling is N times this."`
+
+	// MaxBoxRuns sizes the memory this node keeps for its seats' harness runs
+	// in boxes on its own host (a `direct` box, or a `container` box run_args
+	// give no memory of its own): that many runs at the largest one-turn peak
+	// among the harnesses its company places there. Zero (an absent key) keeps
+	// what the node's memory leaves past its other lines instead
+	// (internal/nodebudget). A node whose memory cannot hold the line beside
+	// its other lines does not start.
+	MaxBoxRuns int `yaml:"max_box_runs,omitempty" json:"max_box_runs,omitempty" js:"min=0" desc:"Harness runs in this node's direct (or unbounded container) boxes its memory is kept for, each at the largest one-turn peak among its company's harnesses; 0 keeps what its memory leaves past its other lines."`
 }
 
 // nodeRoleNames is the vocabulary for the error message and the schema,
@@ -968,6 +977,12 @@ func (n *Node) validate(path Path) error {
 			"must be 0 (the engine default) or a positive number of turns, "+
 				"got %d: there is no \"unbounded\"; write a large number for "+
 				"effectively no limit", n.MaxConcurrent)
+	}
+
+	if n.MaxBoxRuns < 0 {
+		p.add(at(path, "max_box_runs"), ErrOutOfRange,
+			"must be 0 (keep what the node's memory leaves for its boxes' harness runs) or a positive "+
+				"number of runs, got %d", n.MaxBoxRuns)
 	}
 
 	if n.ID != "" && !envref.Has(n.ID) && !nodeIDPattern().MatchString(n.ID) {

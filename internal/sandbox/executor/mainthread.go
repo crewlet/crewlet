@@ -352,7 +352,9 @@ func (r *Runner) ReadMainThread(ctx context.Context, box sandbox.Sandbox,
 		reading = reads.readMainThread(ctx, box, PathsFor(box), thread)
 	}
 	if confirms {
-		reading.Receipts = recordReceipts(ctx, records, box, ask, summary)
+		var withheld []sandbox.Withholding
+		reading.Receipts, withheld = recordReceipts(ctx, records, box, ask, summary)
+		reading.Withheld = append(reading.Withheld, withheld...)
 	}
 	if summary != nil {
 		reading.Summary = summary.reading()

@@ -406,10 +406,24 @@ func readFile(w http.ResponseWriter, r *http.Request, b *Box) error {
 		return err
 	}
 	defer func() { _ = body.Close() }()
-	w.Header().Set(boxproto.HeaderFileSize, strconv.FormatInt(size, 10))
-	w.Header().Set("Content-Type", "application/octet-stream")
+	id, named := sandbox.IdentityOf(body)
+	if !named {
+		return errors.New("boxserve: the box's read cannot name the file it opened")
+	}
+	h := w.Header()
+	h.Set(boxproto.HeaderFileSize, strconv.FormatInt(size, 10))
+	h.Set(boxproto.HeaderFileIdentity, id.String())
+	h.Set("Trailer", boxproto.HeaderFileChange)
+	h.Set("Content-Type", "application/octet-stream")
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, body)
+	change := sandbox.FileChanged
+	if _, err := io.Copy(w, body); err == nil {
+		if told, err := sandbox.ChangeOf(body); err == nil {
+			change = told
+		}
+	}
+	// Sent only once the body is: a read that never ended tells nothing.
+	h.Set(boxproto.HeaderFileChange, string(change))
 	return nil
 }
 

@@ -1,5 +1,5 @@
 // Package kubeapitest is a stand-in Kubernetes API server for the kubernetes
-// cell's suites: pods, their Secrets and ConfigMaps in memory, a pod quota,
+// cell's suites: pods and their Secrets in memory, a pod quota,
 // finalizers that hold a deleted pod until [Server.Release], owner-reference
 // collection of a removed pod's Secrets, watches that answer each change, the
 // resource metrics API's pod metrics, a delete's UID precondition, and a
@@ -57,7 +57,6 @@ type Server struct {
 	rv         int
 	pods       map[string]*kubeapi.Pod
 	secrets    map[string]*kubeapi.Secret
-	configMaps map[string]*kubeapi.ConfigMap
 	// deletedBy is the UID precondition of each pod's last delete, by name.
 	deletedBy map[string]string
 	changed   chan struct{}
@@ -68,7 +67,7 @@ func New(t testing.TB) *Server {
 	t.Helper()
 	s := &Server{
 		Quota: -1, pods: map[string]*kubeapi.Pod{}, secrets: map[string]*kubeapi.Secret{},
-		configMaps: map[string]*kubeapi.ConfigMap{}, metrics: map[string]kubeapi.PodMetrics{},
+		metrics:   map[string]kubeapi.PodMetrics{},
 		deletedBy: map[string]string{}, changed: make(chan struct{}),
 	}
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(s.serve))
@@ -279,15 +278,6 @@ func (s *Server) RefuseSecrets() {
 	s.noSecrets = true
 }
 
-// SetConfigMap stores a ConfigMap.
-func (s *Server) SetConfigMap(name string, data map[string]string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cm := &kubeapi.ConfigMap{Metadata: kubeapi.ObjectMeta{Name: name}, Data: data}
-	s.bumpLocked(&cm.Metadata)
-	s.configMaps[name] = cm
-}
-
 func (s *Server) bumpLocked(m *kubeapi.ObjectMeta) {
 	s.rv++
 	m.ResourceVersion = strconv.Itoa(s.rv)
@@ -335,8 +325,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.createSecret(w, r)
 	case kind == "secrets" && r.Method == http.MethodGet:
 		answerObject(w, s, s.secrets, "secrets", name)
-	case kind == "configmaps" && r.Method == http.MethodGet:
-		answerObject(w, s, s.configMaps, "configmaps", name)
 	default:
 		refuse(w, http.StatusMethodNotAllowed, "MethodNotAllowed", r.Method+" "+r.URL.Path)
 	}

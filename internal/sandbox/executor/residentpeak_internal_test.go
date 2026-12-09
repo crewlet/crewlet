@@ -38,6 +38,10 @@ func TestEveryRunnerDeclaresAPeakUpToTheKeptSession(t *testing.T) {
 				t.Errorf("%s: point %d is %+v, want a positive peak at %d bytes of session", h.Name(), i, pt, grid[i].Session)
 			}
 		}
+		if p.ResumesUpTo < 0 || p.ResumesUpTo > executorkeep.SessionPlainMaxBytes {
+			t.Errorf("%s: resumes up to %d bytes, outside 0 to the kept bound %d", h.Name(), p.ResumesUpTo,
+				executorkeep.SessionPlainMaxBytes)
+		}
 		if last := p.Points[len(p.Points)-1].Session; last != executorkeep.SessionPlainMaxBytes {
 			t.Errorf("%s: its points end at %d bytes, short of the kept bound %d", h.Name(), last,
 				executorkeep.SessionPlainMaxBytes)
@@ -170,4 +174,28 @@ func memoryRows(page string) (map[string][]string, error) {
 // write it.
 func anchorOf(title string) string {
 	return strings.ReplaceAll(strings.ToLower(title), " ", "-")
+}
+
+// TestAHarnessIsWeighedAtTheLargestSessionItResumes: a harness that resumes
+// no session past a limit below the kept bound is weighed, at its most, at
+// that limit; one that resumed every size measured, at the kept bound. Hermes
+// declares its gateway frame as its limit (#2396).
+//
+// Mutation: weigh MostResumed at the kept bound whatever the limit, or drop
+// Hermes's limit, and it goes red.
+func TestAHarnessIsWeighedAtTheLargestSessionItResumes(t *testing.T) {
+	t.Parallel()
+	p := ResidentPeak{Points: []PeakPoint{{0, 100}, {10, 300}, {40, 600}}}
+	if got := p.MostResumed(); got != p.Most() {
+		t.Errorf("a harness resuming every size is weighed at %d at its most, want the kept bound's %d", got, p.Most())
+	}
+	p.ResumesUpTo = 20
+	if got := p.MostResumed(); got != 400 {
+		t.Errorf("a harness resuming up to 20 bytes is weighed at %d at its most, want 400", got)
+	}
+	hermes := New(Hermes{}).ResidentPeak()
+	if hermes.ResumesUpTo != hermesResumeFrameBytes || hermes.MostResumed() != hermes.At(hermesResumeFrameBytes) {
+		t.Errorf("Hermes resumes up to %d and is weighed at %d at its most, want its frame %d at %d",
+			hermes.ResumesUpTo, hermes.MostResumed(), hermesResumeFrameBytes, hermes.At(hermesResumeFrameBytes))
+	}
 }

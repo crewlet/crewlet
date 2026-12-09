@@ -3627,7 +3627,7 @@
           ]
         },
         "max_concurrent": {
-          "description": "Concurrent harness processes on this host; each costs 200-400 MB. Executor runs are not counted: each seat runs at most one.",
+          "description": "Concurrent harness processes on this host; each holds 120 to 630 MiB on one turn. Executor runs are not counted: node.max_box_runs sizes their memory.",
           "minimum": 0,
           "type": [
             "integer",
@@ -6426,8 +6426,7 @@
           ]
         },
         "max_turns": {
-          "description": "Agentic-round cap for one of this seat's executor runs. Unset = providers.sandbox.default_max_turns; 0 = uncapped; at most 1000.",
-          "maximum": 1000,
+          "description": "Agentic-round cap for one of this seat's executor runs. Unset = providers.sandbox.default_max_turns; 0 = uncapped.",
           "minimum": 0,
           "type": [
             "integer",
@@ -6910,8 +6909,7 @@
           ]
         },
         "default_max_turns": {
-          "description": "Agentic-round cap for one executor run on seats that name none. Unset or 0 = uncapped; at most 1000.",
-          "maximum": 1000,
+          "description": "Agentic-round cap for one executor run on seats that name none. Unset or 0 = uncapped.",
           "minimum": 0,
           "type": [
             "integer",

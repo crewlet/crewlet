@@ -240,7 +240,7 @@ var omittedInventory = map[string][]string{
 		"BridgeCall.abandoned", "BridgeCall.appended", "BridgeCall.approved",
 		"BridgeCall.args_bytes", "BridgeCall.args_unparsed", "BridgeCall.duration_ms",
 		"BridgeCall.failed", "BridgeCall.held", "BridgeCall.late", "BridgeCall.output_bytes",
-		"BridgeCall.seq", "ElidedCall.failed", "Output.front", "Output.held", "Output.reset",
+		"BridgeCall.seq", "ElidedCall.failed", "Output.held", "Output.reset",
 	},
 	"internal/sandbox/executor": {
 		"TranscriptEntry.cut", "TranscriptEntry.failed",

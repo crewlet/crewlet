@@ -106,10 +106,6 @@ func looseUsage(raw json.RawMessage) claudeUsage {
 	}
 }
 
-// total is every token of the call, the whole prompt and the reply: the
-// convention every engine meter charges (llm.Completion.TotalTokens).
-func (u claudeUsage) total() int { return u.Input + u.Output + u.CacheRead + u.CacheCreate }
-
 // claudeBlock is one content block, as the stream carries it and the session's
 // record keeps it ([ReadTranscript]): ONE SHAPE, because they are one format
 // and a second decoder is a second answer to what a block holds. Read a block
@@ -258,12 +254,6 @@ type claudeEvents struct {
 	calls map[string]claudeCall
 	seq   int
 
-	// spent is each assistant message's tokens by id, the LARGEST reported
-	// (a message's lines carry its usage as it grew), and spentTotal their
-	// sum ([claudeEvents.Spent]).
-	spent      map[string]int
-	spentTotal int
-
 	// requests is each assistant message id the stream named: one model
 	// request each, its lines repeating the id as the message grows
 	// ([claudeEvents.Requests]); compactions the compactions it recorded, each
@@ -379,24 +369,6 @@ func (d *claudeEvents) state(models map[string]claudeModelUsage) {
 	}
 }
 
-// Spent is every token the run's model calls have reported so far: what a
-// live reading checks a run's token cap against while it works.
-func (d *claudeEvents) Spent() int { return d.spentTotal }
-
-// count records one assistant message's usage.
-func (d *claudeEvents) count(id string, u claudeUsage) {
-	if id == "" || u.total() == 0 {
-		return
-	}
-	if d.spent == nil {
-		d.spent = map[string]int{}
-	}
-	if seen := d.spent[id]; u.total() > seen {
-		d.spentTotal += u.total() - seen
-		d.spent[id] = u.total()
-	}
-}
-
 func (d *claudeEvents) Line(line []byte) {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
@@ -439,7 +411,6 @@ func (d *claudeEvents) Line(line []byte) {
 		if looseString(message.Model) != claudeSyntheticModel {
 			d.requested(looseString(message.ID))
 		}
-		d.count(looseString(message.ID), looseUsage(message.Usage))
 		d.measure(ev.ParentToolUseID, message.Usage)
 		_ = eachClaudeBlock(message.Content, func(block claudeBlock) error {
 			switch block.Type {
