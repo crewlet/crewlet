@@ -82,6 +82,10 @@ func passUnderAHold(t *testing.T, open func(*testing.T, Config) *Queue, park boo
 		t.Fatalf("Subscribe: %v", err)
 	}
 	a := attachmentOf(t, q, topic)
+	cons, err := q.js.Consumer(ctx, q.mustStream(t, topic), consumerName(topic, group))
+	if err != nil {
+		t.Fatalf("Consumer: %v", err)
+	}
 
 	// THE LOOP'S PULL IS OPEN AT THE BROKER: past an open top, and counted
 	// waiting by the consumer itself.
@@ -94,7 +98,7 @@ func passUnderAHold(t *testing.T, open func(*testing.T, Config) *Queue, park boo
 		if l.Cycles == 0 || l.Parked {
 			return []string{fmt.Sprintf("the loop at cycle %d, parked %v", l.Cycles, l.Parked)}, nil
 		}
-		info, err := a.cons.Info(ctx)
+		info, err := cons.Info(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("consumer info: %w", err)
 		}
@@ -140,7 +144,7 @@ func passUnderAHold(t *testing.T, open func(*testing.T, Config) *Queue, park boo
 	// ended before the publish and this run did not set up what it is about.
 	// Where it went once parked is the parked arm's claim, which its calls decide.
 	if !park {
-		info, err := a.cons.Info(ctx)
+		info, err := cons.Info(ctx)
 		if err != nil {
 			t.Fatalf("consumer info: %v", err)
 		}

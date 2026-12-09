@@ -3,6 +3,7 @@ package gitlab
 import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -118,7 +119,7 @@ func Requirements(in *config.GitLab, resolve func(string) (string, bool)) []setu
 			Hint: vendortext.Of(vendortext.W("A read-only token with "), vendortext.UI(scopeReadAPI),
 				vendortext.W(", for thread activity.")),
 			More: vendortext.Of(vendortext.W("Create a "),
-				vendortext.W("personal access token").At("https://gitlab.com/-/user_settings/personal_access_tokens"),
+				vendortext.W("personal access token").At(outside.GitLabTokensURL),
 				vendortext.W(". Without it, thread activity reaches only the people a payload names.")),
 			Format: "glpat-…",
 		},
@@ -184,8 +185,8 @@ func AdminCredential() setup.Requirement {
 // The pages a person opens at gitlab.com: their groups, and the form that
 // makes a legacy personal access token.
 const (
-	groupsURL      = "https://gitlab.com/dashboard/groups"
-	legacyTokenURL = "https://gitlab.com/-/user_settings/personal_access_tokens/legacy/new"
+	groupsURL      = outside.GitLabGroupsURL
+	legacyTokenURL = outside.GitLabLegacyToken
 )
 
 // Guide is what the connect form says around its fields.
@@ -194,14 +195,15 @@ func Guide() setup.Guide {
 		Summary: "Each agent gets its own service account in your group, so it owns what it builds. " +
 			"The token is kept so the accounts can be removed later.",
 		Prepare: []setup.Step{
-			{Text: vendortext.Of(vendortext.W("Find your "), vendortext.W("top-level group").At(groupsURL),
+			{ID: "find-your-top-level-group", Text: vendortext.Of(vendortext.W("Find your "), vendortext.W("top-level group").At(groupsURL),
 				vendortext.W(".")), Yields: "provisioning.group"},
 			{
+				ID: "as-a-group-owner-create",
 				Text: vendortext.Of(vendortext.W("As a group owner, create a "),
 					vendortext.W("legacy personal access token").At(legacyTokenURL), vendortext.W(" with:")),
 				Grants: []string{scopeAPI}, Yields: "admin_token",
 			},
-			{Text: vendortext.Plain("Paste it here and test it.")},
+			{ID: "paste-it-here-and-test", Text: vendortext.Plain("Paste it here and test it.")},
 		},
 	}
 }

@@ -554,111 +554,113 @@ func TestADirectorysLastCommitsAreGitsOwn(t *testing.T) {
 	for seed := range seeds {
 		x.f.Declare(t, gitlet.Declared{Name: fmt.Sprintf("tc%d", seed), Settings: gitlettest.Settings()})
 	}
-	t.Run("seeds", func(t *testing.T) {
-		for seed := range uint64(seeds) {
-			t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
-				t.Parallel()
-				name := fmt.Sprintf("tc%d", seed)
-				git := x.p.Git()
-				work := git.Init(t)
-				g := newTreeGen(seed, emptyHolder(t, git, work))
-				ids := writeHistory(t, git, work, g.commits)
-				if res := x.p.PushArgs(t.Context(), work, []string{"--force"}, x.url(0, name),
-					"refs/heads/*:refs/heads/*"); res.Err != nil {
-					t.Fatalf("git push: %s", res)
-				}
-				rows, err := x.f.Rows(t.Context(), name, gitlettest.Linearizable)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if seed%2 == 1 {
-					graphedFor(t, x, rows.Repo.ID)
-				}
-				rec := &recording{Pool: x.f.Nodes()[0].Pool()}
-				c := treeCase{git: git, work: work, repo: rows.Repo.ID, s: x.server(0, query.Options{Git: rec})}
-				query.SetTreeWalk(c.s, query.TreeWalk{Span: 5, Window: 4, NarrowRecords: 3, NarrowEntries: 2,
-					NarrowWalks: 2})
-				merges := map[string]bool{}
-				for i, hc := range g.commits {
-					if len(hc.parents) > 1 {
-						merges[ids[i]] = true
-					}
-				}
-				rng := rand.New(rand.NewPCG(seed, 7))
-				for i, hc := range g.commits {
-					if rng.IntN(2) == 0 {
-						continue
-					}
-					line, linked := map[string]bool{}, map[string]bool{}
-					for j := i; ; j = g.commits[j].parents[0] {
-						line[ids[j]] = true
-						for _, dir := range []string{"d", "d/s"} {
-							linked[dir] = linked[dir] || g.commits[j].tree[dir].mode == "160000"
-						}
-						if len(g.commits[j].parents) == 0 {
-							break
-						}
-					}
-					for _, dir := range []string{"", "d", "d/s"} {
-						n := 0
-						for p := range hc.tree {
-							if dir == "" || strings.HasPrefix(p, dir+"/") {
-								n++
-							}
-						}
-						if n == 0 {
-							continue
-						}
-						entries := listing(t, c.s, c.repo, ids[i], dir)
-						got := c.held(t, ids[i], dir, rng.IntN(len(entries)))
-						reach.mu.Lock()
-						if linked[dir] {
-							reach.linked++
-						}
-						for _, e := range got {
-							reach.answered++
-							switch {
-							case e.Commit == "":
-								reach.none++
-							case merges[e.Commit]:
-								reach.merge++
-							case !line[e.Commit]:
-								reach.side++
-							}
-							if e.PathB64 != "" {
-								reach.notUTF8++
-							}
-							if n := hc.tree["d/g"]; e.Path == "d/g" && n.mode == "040000" && e.Commit != "" {
-								reach.hollow++
-							}
-						}
-						reach.mu.Unlock()
-					}
-				}
-				reach.mu.Lock()
-				for _, r := range rec.ran() {
-					if r.Args[0] == "log" && r.Args[1] == "--first-parent" && slices.Contains(r.Args, "--") &&
-						!strings.HasSuffix(r.Args[len(r.Args)-1], "/") {
-						reach.narrowed++
-					}
-				}
-				reach.mu.Unlock()
-			})
+	// Judged once every seed ends, as a cleanup run before the fixture's teardown: a
+	// sequential group around the seeds would take a parallel slot again after them.
+	t.Cleanup(func() {
+		probed := counter(x.f.Nodes()[0].Metrics(), metrics.CodeCacheMemoLookups, map[string]string{"outcome": "probe_hit"})
+		t.Logf("reached: %d entries, %d answered by a merge, %d on a merge's other side, %d none, %d hollowed, "+
+			"%d not UTF-8, %d narrowed walks, %d window probes hit, %d reads of a directory that was a submodule",
+			reach.answered, reach.merge, reach.side, reach.none, reach.hollow, reach.notUTF8, reach.narrowed, probed,
+			reach.linked)
+		for what, n := range map[string]int{"an entry answered by a merge itself": reach.merge,
+			"an entry answered on a merge's other side": reach.side, "an entry git names no commit for": reach.none,
+			"a directory whose files a commit removed": reach.hollow, "a name that is not UTF-8": reach.notUTF8,
+			"a narrowed walk": reach.narrowed, "an answer from a probed window": int(probed),
+			"a directory that was a submodule": reach.linked} {
+			if n == 0 {
+				t.Errorf("no seed reached %s", what)
+			}
 		}
 	})
-	probed := counter(x.f.Nodes()[0].Metrics(), metrics.CodeCacheMemoLookups, map[string]string{"outcome": "probe_hit"})
-	t.Logf("reached: %d entries, %d answered by a merge, %d on a merge's other side, %d none, %d hollowed, "+
-		"%d not UTF-8, %d narrowed walks, %d window probes hit, %d reads of a directory that was a submodule",
-		reach.answered, reach.merge, reach.side, reach.none, reach.hollow, reach.notUTF8, reach.narrowed, probed,
-		reach.linked)
-	for what, n := range map[string]int{"an entry answered by a merge itself": reach.merge,
-		"an entry answered on a merge's other side": reach.side, "an entry git names no commit for": reach.none,
-		"a directory whose files a commit removed": reach.hollow, "a name that is not UTF-8": reach.notUTF8,
-		"a narrowed walk": reach.narrowed, "an answer from a probed window": int(probed),
-		"a directory that was a submodule": reach.linked} {
-		if n == 0 {
-			t.Errorf("no seed reached %s", what)
-		}
+	for seed := range uint64(seeds) {
+		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
+			t.Parallel()
+			name := fmt.Sprintf("tc%d", seed)
+			git := x.p.Git()
+			work := git.Init(t)
+			g := newTreeGen(seed, emptyHolder(t, git, work))
+			ids := writeHistory(t, git, work, g.commits)
+			if res := x.p.PushArgs(t.Context(), work, []string{"--force"}, x.url(0, name),
+				"refs/heads/*:refs/heads/*"); res.Err != nil {
+				t.Fatalf("git push: %s", res)
+			}
+			rows, err := x.f.Rows(t.Context(), name, gitlettest.Linearizable)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if seed%2 == 1 {
+				graphedFor(t, x, rows.Repo.ID)
+			}
+			rec := &recording{Pool: x.f.Nodes()[0].Pool()}
+			c := treeCase{git: git, work: work, repo: rows.Repo.ID, s: x.server(0, query.Options{Git: rec})}
+			query.SetTreeWalk(c.s, query.TreeWalk{Span: 5, Window: 4, NarrowRecords: 3, NarrowEntries: 2,
+				NarrowWalks: 2})
+			merges := map[string]bool{}
+			for i, hc := range g.commits {
+				if len(hc.parents) > 1 {
+					merges[ids[i]] = true
+				}
+			}
+			rng := rand.New(rand.NewPCG(seed, 7))
+			for i, hc := range g.commits {
+				if rng.IntN(2) == 0 {
+					continue
+				}
+				line, linked := map[string]bool{}, map[string]bool{}
+				for j := i; ; j = g.commits[j].parents[0] {
+					line[ids[j]] = true
+					for _, dir := range []string{"d", "d/s"} {
+						linked[dir] = linked[dir] || g.commits[j].tree[dir].mode == "160000"
+					}
+					if len(g.commits[j].parents) == 0 {
+						break
+					}
+				}
+				for _, dir := range []string{"", "d", "d/s"} {
+					n := 0
+					for p := range hc.tree {
+						if dir == "" || strings.HasPrefix(p, dir+"/") {
+							n++
+						}
+					}
+					if n == 0 {
+						continue
+					}
+					entries := listing(t, c.s, c.repo, ids[i], dir)
+					got := c.held(t, ids[i], dir, rng.IntN(len(entries)))
+					reach.mu.Lock()
+					if linked[dir] {
+						reach.linked++
+					}
+					for _, e := range got {
+						reach.answered++
+						switch {
+						case e.Commit == "":
+							reach.none++
+						case merges[e.Commit]:
+							reach.merge++
+						case !line[e.Commit]:
+							reach.side++
+						}
+						if e.PathB64 != "" {
+							reach.notUTF8++
+						}
+						if n := hc.tree["d/g"]; e.Path == "d/g" && n.mode == "040000" && e.Commit != "" {
+							reach.hollow++
+						}
+					}
+					reach.mu.Unlock()
+				}
+			}
+			reach.mu.Lock()
+			for _, r := range rec.ran() {
+				if r.Args[0] == "log" && r.Args[1] == "--first-parent" && slices.Contains(r.Args, "--") &&
+					!strings.HasSuffix(r.Args[len(r.Args)-1], "/") {
+					reach.narrowed++
+				}
+			}
+			reach.mu.Unlock()
+		})
 	}
 }
 

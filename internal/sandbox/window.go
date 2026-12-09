@@ -3,8 +3,8 @@ package sandbox
 // ExecutorWindow is the context window an executor run is pinned to, the
 // least window its harness holds a run of that model to, and the headroom the
 // harness keeps below it, as the harness's runner states them for a harness
-// that compacts by its window ([FirstRequestWindow]; internal/sandbox/executor's
-// Window). The zero value is no window.
+// that compacts by its window ([harnessprofile.FirstRequestWindow];
+// internal/sandbox/executor's Window). The zero value is no window.
 //
 // THE HARNESS COMPACTS UNDER THE SMALLER OF THE PIN AND ITS OWN WINDOW FOR THE
 // MODEL, and keeps its own headroom below it: a reply reserve, then a

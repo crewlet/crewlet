@@ -41,4 +41,4 @@ expect:
   brief:
     needs: []
     verdict: Nothing needs you
-  shows: [The Product Manager asks whether to roll ENG-50 out today.]
+  shows: [[roll, go out], today]

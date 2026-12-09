@@ -370,8 +370,21 @@ func ExtractTags(payload []byte) map[string]string {
 			tags[mcpServersTagKey] = servers
 		}
 	}
+	// THE VENDORS AN ASK CREWLET ANSWER STILL SENT A PERSON TO IN WORDS
+	// (types.AssistantTurnCompleted), `,kind,` per kind as mcpServersTag
+	// spells its set: the advisor counts them off a listing.
+	if raw, ok := flat[OutsideUnlinkedTagKey]; ok {
+		var kinds []string
+		if json.Unmarshal(raw, &kinds) == nil && len(kinds) > 0 {
+			tags[OutsideUnlinkedTagKey] = "," + strings.Join(slices.Sorted(slices.Values(kinds)), ",") + ","
+		}
+	}
 	return tags
 }
+
+// OutsideUnlinkedTagKey is the tag [ExtractTags] writes an answer's unlinked
+// vendors under.
+const OutsideUnlinkedTagKey = "outside_unlinked"
 
 // OriginOfTags is the origin a record's tags name ([ExtractTags]), or nil: what
 // the turn detail reads off the earliest of its rows that names one, as the

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -111,7 +112,7 @@ func resultHolding(results []string, words ...string) string {
 // read a row past its own seat (`agent_handle >= ?`) and the other's is found.
 func TestAnExecutorReadsItsSeatsSessionOverTheBridge(t *testing.T) {
 	t.Parallel()
-	n := startCoding(t, codingModeWork)
+	n := startCoding(t, standintest.ModeWork)
 	activateTheRunningCompany(t, n.node)
 	waitFor(t, "the seat to be claimed", func() bool {
 		return slices.Contains(n.engine.Node().Host().Held(), "swe")

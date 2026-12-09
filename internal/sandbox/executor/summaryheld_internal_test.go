@@ -185,43 +185,35 @@ func TestABoxReadsSummaryIsBudgeted(t *testing.T) {
 		func() { line.asking(t.Context(), true, false) }, summaryLargeHeldBytes, true, liveHeldBy)
 }
 
-// allocatedBy is what read allocates, the fewest bytes of three
-// ([allocationsOf]): what a read allocates for its summary bounds what it
-// holds of it, where the words are too few for the collector to see.
+// allocatedBy is what read allocates beside its pools' churn, the fewest bytes
+// of three ([allocationsBesidePools]): what a read allocates for its summary
+// bounds what it holds of it, where the words are too few for the collector to
+// see. Claude Code's walk churns json v2's decoders, 4 KiB each, at random.
 func allocatedBy(t testing.TB, read func()) uint64 {
-	_, n := allocationsOf(t, read)
-	return n
+	return allocationsBesidePools(t, read)
 }
 
 // summaryHeldWithin holds b's read asking its summary to term beyond base, as
 // held measures it, and to the large slot: taken where slot, which it waits
 // for while held elsewhere, its summary unread for that, never as past its
-// bound, where the wait ends unmet; and else never.
+// bound, where the wait ends unmet; and else never. The wait ends itself on the
+// case's goroutine ([selfWait]): one of its own could still be exiting when the
+// next measurement counts goroutines ([requireNoStrays]).
 func summaryHeldWithin(t *testing.T, name string, b summaryBox, counts bool, base func(), term int64, slot bool,
 	held func(t testing.TB, read func()) uint64) {
 	t.Helper()
 	free := holdLargeSlot(t)
 	leaving, leave := context.WithCancel(t.Context())
-	ctx := &chatSlotWait{Context: leaving, waited: make(chan struct{})}
-	done := make(chan struct{})
-	var waited sandbox.MainThreadReading
-	go func() {
-		defer close(done)
-		waited = b.asking(ctx, counts, true)
-	}()
-	select {
-	case <-ctx.waited:
-		if !slot {
-			t.Errorf("%s waited for the large slot", name)
-		}
-	case <-done:
-		if slot {
-			t.Errorf("%s read to its end with the large slot held elsewhere", name)
-		}
-	}
+	ctx := &selfWait{Context: leaving, cancel: leave}
+	waited := b.asking(ctx, counts, true)
 	leave()
-	<-done
 	free()
+	switch {
+	case slot && !ctx.waited.Load():
+		t.Errorf("%s read to its end with the large slot held elsewhere", name)
+	case !slot && ctx.waited.Load():
+		t.Errorf("%s waited for the large slot", name)
+	}
 	if slot && (waited.Summary.Unread == "" || waited.Summary.Unread == errSummaryPast.Error()) {
 		t.Errorf("%s reads %.40q (%q) once its wait for the large slot ended unmet, want it unread for that",
 			name, waited.Summary.Text, waited.Summary.Unread)
@@ -245,24 +237,17 @@ func summaryHeldWithin(t *testing.T, name string, b summaryBox, counts bool, bas
 func TestATrimsHeldRunCountsTowardItsClaim(t *testing.T) {
 	free := holdLargeSlot(t)
 	leaving, leave := context.WithCancel(t.Context())
-	ctx := &chatSlotWait{Context: leaving, waited: make(chan struct{})}
+	ctx := &selfWait{Context: leaving, cancel: leave}
 	var large passBudget
 	defer large.release()
 	trim := textTrim{claim: newSummaryClaim(ctx, &large)}
 	var words summaryText
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_, _ = trim.begin(&words, summaryReadMaxBytes).Write([]byte("words" + strings.Repeat(" ", 2*summaryBaseBytes)))
-	}()
-	select {
-	case <-ctx.waited:
-	case <-done:
+	_, _ = trim.begin(&words, summaryReadMaxBytes).Write([]byte("words" + strings.Repeat(" ", 2*summaryBaseBytes)))
+	leave()
+	free()
+	if !ctx.waited.Load() {
 		t.Errorf("a run of %d bytes of white space held took no large slot", 2*summaryBaseBytes)
 	}
-	leave()
-	<-done
-	free()
 	if trim.claim.err() == nil || len(trim.run) != 0 {
 		t.Errorf("a run whose wait ended unmet is held at %d bytes (%v), want none and the wait's end",
 			len(trim.run), trim.claim.err())

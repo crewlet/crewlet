@@ -11,9 +11,13 @@
  * sheet in place, and its page says so and offers the schema editor. Rows
  * the page typed or imported follow as keyed batches of at most a hundred,
  * and a batch the engine refuses stops the rest: the sheet opens with the
- * rows written, and says how many and why the rest were not. A
- * design, a dashboard or an HTML page is an agent's to publish, so its page
- * asks an agent in a new task ([useAskAgent]).
+ * rows written, and says how many and why the rest were not. A batch nobody
+ * could decide goes again under its key only after the wait the engine
+ * named, and from then only an answer that it landed settles it: one left
+ * unsettled, with no wait named or refused when sent again, stops the rest
+ * too, and the sheet says which rows nobody could confirm, never that they
+ * were not written. A design, a dashboard or an HTML page is an agent's to
+ * publish, so its page asks an agent in a new task ([useAskAgent]).
  */
 
 import { useCallback, useState } from "react";
@@ -28,7 +32,7 @@ import { ARTIFACT_TITLE_MAX_BYTES } from "~/contract/artifactsworkspace.ts";
 import { overWords, plural, utf8Bytes } from "~/lib/format.ts";
 import { keyedWrite, useKeyedGesture, type KeyedAnswer } from "~/lib/keyedWrite.ts";
 import { configureSchema, createFromStarter, createSheet, writeData } from "~/lib/artifacts/api.ts";
-import { resultOf, rowID } from "~/lib/artifacts/datastore.ts";
+import { resultOf, rowID, type WriteResult } from "~/lib/artifacts/datastore.ts";
 import { insertBatches, type DraftWrites } from "~/lib/artifacts/sheetDraft.ts";
 import { newActOpID, type DeckPlan } from "~/protocol/index.ts";
 
@@ -142,8 +146,54 @@ export interface CreateArtifact {
   progress: { done: number; total: number } | null;
 }
 
-/** How many times a row batch whose answer was lost, or that was rate limited, is sent again under its key. */
+/**
+ * How many times a row batch is sent again under its key, each after a wait
+ * the engine named: an undecided write's `Retry-After`, or a spent budget's.
+ *
+ * TWO, because each wait is the engine's own estimate of one batch's delay
+ * (an undecided write's is `authz.RetryUndecidedSeconds`, two seconds, "the
+ * scale of one batch, not of an outage"; a budget's names its bucket's
+ * refill): a batch still undecided or refused after two of them faces more
+ * than one batch's delay, which the person is told of rather than kept
+ * waiting on, the sheet already made.
+ */
 const BATCH_RETRIES = 2;
+
+/** A row batch's outcome where it did not land: the engine refused it, or decided nothing. */
+type Unlanded = Exclude<WriteResult, { verdict: "applied" | "pending" }>;
+
+/**
+ * The wait before a row batch is sent again under its key, or null where it
+ * is not: a spent budget's a second at least, the least the engine names (a
+ * zero, or no header, sent again at once meets the same refusal), and an
+ * undecided write's only where the engine named one.
+ */
+function batchWait(result: WriteResult): number | null {
+  if (result.verdict === "rate_limited") return Math.max(result.retryAfterMs ?? 0, 1_000);
+  if (result.verdict === "unknown") return result.retryAfterMs ?? null;
+  return null;
+}
+
+/**
+ * What the sheet's toast says of rows nobody could confirm: `unsure` in the
+ * batch whose outcome is unknown, `unsent` after it, of `total`, `done` before
+ * it confirmed. Never that they were not written: the batch may have landed.
+ */
+function unconfirmedWords(done: number, unsure: number, unsent: number, total: number) {
+  const which =
+    unsure === total
+      ? `its ${plural(unsure, "row")}`
+      : `the ${done ? "next" : "first"} ${plural(unsure, "row")}`;
+  const after = unsent
+    ? `, and the ${plural(unsent, "row")} after ${unsure === 1 ? "it" : "them"} ${unsent === 1 ? "was" : "were"} not sent`
+    : "";
+  return {
+    title: done
+      ? `The sheet was made with ${done} of ${plural(total, "row")} confirmed`
+      : "The sheet was made, and its rows were not confirmed",
+    message: `Nobody could confirm whether ${which} ${unsure === 1 ? "was" : "were"} written${after}. The sheet shows the rows it holds: add any it is missing.`,
+  };
+}
 
 /**
  * Make a new artifact and open it, for the task the page was opened for
@@ -214,23 +264,29 @@ export function useCreateArtifact(): CreateArtifact {
       const total = writes.rows.length;
       const client = `create-${rowID()}`;
       let done = 0;
-      let stopped: string | null = null;
+      let stopped: { result: Unlanded; unsure: boolean; rows: number } | null = null;
       if (total > 0) setProgress({ done, total });
       for (const batch of insertBatches(writes.collection, writes.rows, rowID)) {
         const key = newActOpID();
-        let result = resultOf(
-          await keyedWrite({ ...writeData(id, batch, client, { via: "dashboard" }), key }),
-        );
-        for (let retry = 0; retry < BATCH_RETRIES; retry++) {
-          if (result.verdict !== "unknown" && result.verdict !== "rate_limited") break;
-          const wait = result.verdict === "rate_limited" ? (result.retryAfterMs ?? 1000) : 500;
-          await new Promise((settle) => setTimeout(settle, wait));
-          result = resultOf(
+        const send = async () =>
+          resultOf(
             await keyedWrite({ ...writeData(id, batch, client, { via: "dashboard" }), key }),
           );
+        let result = await send();
+        // ONCE AN ANSWER WAS UNKNOWN, ONLY A LANDED ONE SETTLES THE BATCH: the
+        // engine can refuse the key sent again before it looks the key up (it
+        // checks access and takes the write budget first), so that refusal
+        // says nothing of whether an earlier sending landed.
+        let unsure = result.verdict === "unknown";
+        for (let retry = 0; retry < BATCH_RETRIES; retry++) {
+          const wait = batchWait(result);
+          if (wait === null) break;
+          await new Promise((settle) => setTimeout(settle, wait));
+          result = await send();
+          unsure ||= result.verdict === "unknown";
         }
         if (result.verdict !== "applied" && result.verdict !== "pending") {
-          stopped = result.reason;
+          stopped = { result, unsure, rows: batch.length };
           break;
         }
         done += batch.length;
@@ -238,14 +294,17 @@ export function useCreateArtifact(): CreateArtifact {
       }
       setProgress(null);
       if (stopped === null) toast.ok(`Started “${name}”`);
-      else {
+      else if (stopped.unsure) {
+        const unsent = total - done - stopped.rows;
+        toast.show({ variant: "warning", ...unconfirmedWords(done, stopped.rows, unsent, total) });
+      } else {
         toast.show({
           variant: "warning",
           title:
             done === 0
               ? "The sheet was made, and its rows were not written"
               : `The sheet was made with ${done} of ${plural(total, "row")}`,
-          message: stopped,
+          message: stopped.result.reason,
         });
       }
       nav.to(artifactPath(id));

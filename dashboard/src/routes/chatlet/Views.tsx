@@ -25,11 +25,12 @@
  * reply box under it, so it reads its one room and holds the full row.
  */
 
-import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   Button,
   ChipField,
+  Count,
   EmptyState,
   FilterChip,
   IconButton,
@@ -60,14 +61,15 @@ import { usePageCoverage } from "~/app/Shell.tsx";
 import { MAX_DIRECT_PARTICIPANTS } from "~/contract/chat.ts";
 import { QueryState } from "~/components/common.tsx";
 import { WriteButton, pressable } from "~/components/WriteButton.tsx";
+import { useChatWaiting } from "~/lib/chatRooms.ts";
 import { useClock, useNow } from "~/lib/clock.ts";
 import { useRoomNames } from "~/lib/roomNames.ts";
 import { readerDay, relTime } from "~/lib/format.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import { useAct } from "~/lib/useAct.ts";
-import { usePaged } from "~/lib/usePaged.ts";
+import { usePaged, type PagesReached } from "~/lib/usePaged.ts";
 import { focusPageHeading } from "~/lib/wizardFocus.ts";
-import { useQuery, withFloor, type QueryResult } from "~/lib/useQuery.ts";
+import { useQuery, withFloor, type QueryReading } from "~/lib/useQuery.ts";
 import type {
   ChatActivityItem,
   ChatActivityKind,
@@ -96,7 +98,7 @@ import { useRoomDetail } from "./roomDetail.ts";
 import { isConversationWith, roomMark, roomTitle, roomWhere } from "./rooms.ts";
 import { RoomScopeProvider, useRoomScope } from "./scope.tsx";
 import { reportFor } from "./start.ts";
-import { StartNote } from "./StartNote.tsx";
+import { StartNote, useSayPending } from "./StartNote.tsx";
 import { ThreadPane } from "./Thread.tsx";
 import { ViewHead } from "./ViewHead.tsx";
 import { ago } from "~/lib/ago.ts";
@@ -201,7 +203,9 @@ function handOff(button: Element | null = document.activeElement) {
 /**
  * One of the reader's paged views: its first page as an ordinary question,
  * each after it on request, all read again when the socket sees chat move or
- * the reader's own read state does (a follow, a save, a cursor).
+ * the reader's own read state does (a follow, a save, a cursor): the first as
+ * a move of its question (`moved`), never giving up a read of it that is out,
+ * and those after it by the pager.
  *
  * THE CALLER ASKS, BY NAME: each view spells its own question in its own
  * `useQuery` and `socket.query` (`app/source.test.ts` refuses a question
@@ -214,7 +218,7 @@ function handOff(button: Element | null = document.activeElement) {
  * incomplete rather than read as all there is.
  */
 function useReaderPages<A extends ChatServed & { next_cursor?: string }, T>(
-  first: QueryResult<A>,
+  first: QueryReading<A>,
   params: Record<string, unknown>,
   page: (cursor: string) => Promise<A>,
   pick: (answer: A) => readonly T[],
@@ -222,10 +226,19 @@ function useReaderPages<A extends ChatServed & { next_cursor?: string }, T>(
 ) {
   const paged = usePaged(first, params, page, pick, idOf, (answer) => answer.next_cursor ?? "");
   usePageCoverage(coverageOf(first.data));
-  useCoalesced(useChatActivity(), paged.refresh);
-  useCoalesced(useChatRead()?.revision ?? 0, paged.refresh);
+  const { moved } = first;
+  const { refresh } = paged;
+  const follow = useCallback(() => {
+    moved();
+    refresh(AFTER_THE_FIRST);
+  }, [moved, refresh]);
+  useCoalesced(useChatActivity(), follow);
+  useCoalesced(useChatRead()?.revision ?? 0, follow);
   return { ...paged, first };
 }
+
+/** The pages the pager holds after the first, whose question asks it again itself (`moved`). */
+const AFTER_THE_FIRST: PagesReached<unknown> = (_, place) => !place.first;
 
 /** The cursor a later page of a reader's view is asked from, beside its first page's words. */
 const after = (params: Record<string, unknown>, cursor: string) =>
@@ -342,13 +355,17 @@ export function ActivityView() {
     : null;
 
   const markItem = (item: ChatActivityItem) => {
-    // MARKED READ WHERE IT IS READ: the row's own position, sent as its
-    // room's cursor, which only moves forward.
+    // MARKED READ WHERE IT IS READ: the row's own position, as its thread's
+    // place for a reply (the room's would read every other thread too) and
+    // its room's otherwise. A place only moves forward.
     if (!item.unread || item.read_through === undefined) return;
+    const through = item.read_through;
     void markRead(
       mark,
       store,
-      { cursors: { [item.channel_id]: item.read_through } },
+      item.thread_root
+        ? { thread_cursors: { [item.thread_root]: through } }
+        : { cursors: { [item.channel_id]: through } },
       { done: "Marked as read", quiet: true },
     );
   };
@@ -724,6 +741,7 @@ function ActivityReply({ item }: { item: ChatActivityItem }) {
 export function ThreadsView() {
   const nav = useChatNav();
   const now = useNow();
+  const waiting = useChatWaiting();
   const { socket, store } = useClient();
   const mark = useAct("mark_chat_read");
   const params = { limit: VIEW_PAGE };
@@ -760,6 +778,7 @@ export function ThreadsView() {
             const summary = root.thread;
             const replies = summary?.replies ?? thread.latest.length;
             const hidden = replies - thread.latest.length;
+            const fresh = waiting?.inThread(thread.channel_id, root.message.id) ?? 0;
             const room: RoomRef = {
               id: thread.channel_id,
               kind: thread.channel_kind,
@@ -774,6 +793,13 @@ export function ThreadsView() {
                       · {replies} {replies === 1 ? "reply" : "replies"} · last{" "}
                       {ago(summary?.last_reply_at ?? root.message.created_at, now)}
                     </span>
+                    {fresh > 0 && (
+                      <Count
+                        tone="attention"
+                        value={fresh.toLocaleString()}
+                        label="waiting on you"
+                      />
+                    )}
                   </span>
                   <WriteButton
                     size="small"
@@ -1122,6 +1148,7 @@ export function NewMessageView() {
   const [body, setBody] = useState("");
   const dictation = useDictation();
   const [report, setReport] = useState<ReturnType<typeof reportFor> | null>(null);
+  const say = useSayPending();
   const field = useRef<HTMLInputElement>(null);
 
   const others = people.everyone.filter(
@@ -1177,7 +1204,7 @@ export function NewMessageView() {
       if (result === null) return;
       const answer = reportFor("direct", result);
       if (!answer.go) {
-        setReport(answer);
+        setReport(say(answer));
         return;
       }
       room = answer.go;

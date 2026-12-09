@@ -102,7 +102,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -358,22 +357,13 @@ func (s *Service) Routes(mux authz.Mux) error {
 	approvals := authz.NewRouter(mux, s.guard).Refusing(s.refusedAudited(types.MCPServerApprove))
 	// AND THE CALL WHOLE, read on the same terms by whoever may answer it.
 	if err := approvals.Handle("GET /mcp-approvals/{id}",
-		authz.Policy{Action: authz.ActionToolsApprove, Object: ownRecord},
+		authz.Policy{Action: authz.ActionToolsApprove, Object: authz.CallersOwnRecord},
 		http.HandlerFunc(s.serveHeld)); err != nil {
 		return err
 	}
 	return approvals.Handle("POST /mcp-approvals/{id}",
-		authz.Policy{Action: authz.ActionToolsApprove, Object: ownRecord}.Rewriting(),
+		authz.Policy{Action: authz.ActionToolsApprove, Object: authz.CallersOwnRecord}.Rewriting(),
 		s.audited(types.MCPServerApprove, s.serveApproval))
-}
-
-// ownRecord is the caller's own record, which a verb a person takes about a
-// seat is admitted on before the handler knows the seat: every principal that
-// has one and may act at all is admitted to it, as internal/api/workapi
-// admits a person's verbs before their name resolves.
-func ownRecord(r *http.Request) authz.Object {
-	principal, _ := iam.From(r.Context())
-	return authz.Object{Kind: authz.KindPerson, Owner: iam.RecordOwner(principal)}
 }
 
 // serveDetail answers one server whole, in the caller's reading: 404 for a

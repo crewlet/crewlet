@@ -26,6 +26,7 @@ import { newActOpID } from "~/protocol/act.ts";
 import { call, openTurnStream, versioned, type StreamStop } from "~/protocol/assistant.ts";
 import { assistantEventId, type AssistantNarrowFrame } from "~/protocol/assistantWire.ts";
 import { isAbort, RestError } from "~/protocol/rest.ts";
+import { refusalText } from "~/lib/refusal.ts";
 import { pageSnapshot } from "./context.ts";
 import { queueConversation, useAssistantControl } from "./control.ts";
 
@@ -102,9 +103,12 @@ function briefOf(card: AssistantBriefCard): RoomBrief {
   };
 }
 
-/** What a stream that stopped for good says. */
+/**
+ * What a stream that stopped for good says: a refusal in the engine's words,
+ * or who answered where it did not ([refusalText]), never a body's bare code.
+ */
 function stopWords(reason: StreamStop): string {
-  if (reason.code === "refused") return reason.error.message || FAILED;
+  if (reason.code === "refused") return refusalText(reason.error);
   return FAILED;
 }
 
@@ -186,7 +190,9 @@ export function useRoomBrief(channelID: string): RoomBriefState {
         );
       } catch (err) {
         if (isAbort(err)) return;
-        fail(err instanceof RestError && err.message ? err.message : FAILED);
+        // THE ENGINE'S WORDS, OR WHO ANSWERED ([refusalText]): `message` was a
+        // gateway's detail or code, or the engine's bare code.
+        fail(err instanceof RestError ? refusalText(err) : FAILED);
       }
     })();
     return () => {

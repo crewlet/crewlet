@@ -143,6 +143,8 @@ func OperatorTools(deps OperatorDeps) []tools.Callable {
 		{&mergeWorkItem{deps: work}, work.Merges != nil && work.Reader != nil},
 		{&moveWorkItem{deps: work},
 			work.Moves != nil && work.Reader != nil},
+		// A PERSON STOPS A WATCH HERE, as the item's lead or an admin.
+		{&watchWorkItem{deps: work}, watches(work)},
 		{&searchWorkItems{deps: work}, work.Search != nil},
 		// THE VIEW TOOLS ARE HERE AND IN NO SEAT'S REGISTRY. A saved
 		// view is furniture a person arranges; see the file head of

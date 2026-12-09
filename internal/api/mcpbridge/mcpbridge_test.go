@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,7 +19,9 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/logging"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -1095,27 +1099,157 @@ func TestABoxsTokenOutlivesTheProcessThatMintedIt(t *testing.T) {
 	}
 }
 
-// A TOKEN THIS FLEET NEVER SIGNED IS NOT AN OPERATOR'S PROBLEM, and the route is
-// exempt from authentication (the box holds no API token), so a warning per bad
-// token is a log line anyone can write without limit. Only a miss that took the
-// signing key to produce may be warned about.
-func TestOnlyASignedMissIsWorthWarningAbout(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	f.open(t)
-	runID, reason := f.bridge.Miss("not-a-token")
-	if runID != "" {
-		t.Errorf("a forged token named run %q", runID)
+// A REFUSED CALL IS LOGGED AT WHAT IT ASKS OF AN OPERATOR: debug for a token this
+// fleet never signed, which anyone can send; info for a job whose session ended
+// with its run, since every ending the engine makes closes the session before
+// it ends the job and the box calls into that gap (a watched browser's frame
+// every half second meets nearly every stop); a warning for a signed call no
+// step of the engine's makes. Through a fleet the seat's holder says why, the
+// relaying node only at debug; a line names the run only where its node
+// verified the token.
+//
+// NOT PARALLEL: it installs the process's log sink. Mutation: warn on an ended
+// job, inform on a replaced one, raise a forged token past debug, leave the
+// holder's refusal to the relaying node, or name an unverified run: red.
+func TestARefusedCallIsLoggedAtWhatItAsksOfAnOperator(t *testing.T) {
+	const forgedToken = "v1.run-1.9999999999.notasignature"
+	session := func(fx *fixture, job string) *mcpbridge.Session {
+		return &mcpbridge.Session{RunID: "run-1", Launch: job, Handle: "dev", Role: "Engineer",
+			Surface: fx.surface, Ledger: fx.ledger}
 	}
-	if !strings.Contains(reason, "forged") {
-		t.Errorf("reason = %q", reason)
+	for _, tc := range []struct {
+		name string
+		// refused sets the case up and answers the URL a box's call is refused at.
+		refused func(t *testing.T) string
+		want    slog.Level
+		// run is the run the line at that level names, "" where its node cannot
+		// verify the token, and says what else it says.
+		run  string
+		says []string
+	}{
+		{"a forged token, through a fleet", func(t *testing.T) string {
+			return newFleet(t, 2, 10*time.Second).members[0].server.URL + mcpbridge.PathPrefix + forgedToken
+		}, slog.LevelDebug, "", []string{"forged"}},
+		{"a forged token, on a node with no fleet", func(t *testing.T) string {
+			return newFixture(t).server.URL + mcpbridge.PathPrefix + forgedToken
+		}, slog.LevelDebug, "", []string{"forged"}},
+		{"a job whose run ended, through a fleet", func(t *testing.T) string {
+			fx, f := newFixture(t), newFleet(t, 2, 10*time.Second)
+			url := f.takeOver(t, f.members[1], session(fx, "job-1"))
+			f.members[1].bridge.Close("run-1")
+			return url
+		}, slog.LevelInfo, "run-1", []string{"the run has ended"}},
+		{"a job a relaunch replaced, through a fleet", func(t *testing.T) string {
+			fx, f := newFixture(t), newFleet(t, 2, 10*time.Second)
+			url := f.takeOver(t, f.members[1], session(fx, "job-1"))
+			if f.members[1].bridge.Open(t.Context(), session(fx, "job-2")) == "" {
+				t.Fatal("the relaunch minted no endpoint")
+			}
+			return url
+		}, slog.LevelWarn, "run-1", []string{"relaunched"}},
+		{"a token its seat's holder cannot verify, through a fleet", func(t *testing.T) string {
+			fx := newFixture(t)
+			f := newFleetKeyed(t, coordmemory.New(), []runtoken.Material{
+				runtoken.OneKey("k", "test-key"), runtoken.OneKey("k2", "other-key"),
+			}, 10*time.Second)
+			url := f.members[0].bridge.Open(t.Context(), session(fx, "job-1"))
+			if url == "" {
+				t.Fatal("the job's session was not opened")
+			}
+			// THE SEAT MOVES to a node whose keyring lacks the key the box's token names.
+			f.hold(t, f.members[1])
+			f.members[0].bridge.ReleaseSeat(seat())
+			return url
+		}, slog.LevelWarn, "", []string{"secrets.keys"}},
+		{"a job whose run ended, on a node with no fleet", func(t *testing.T) string {
+			fx := newFixture(t)
+			url := fx.open(t)
+			fx.bridge.Close("run-1")
+			return url
+		}, slog.LevelInfo, "run-1", []string{"no fleet"}},
+		{"a job a relaunch replaced, on a node with no fleet", func(t *testing.T) string {
+			fx := newFixture(t)
+			url := fx.open(t)
+			if fx.bridge.Open(t.Context(), session(fx, "job-2")) == "" {
+				t.Fatal("the relaunch minted no endpoint")
+			}
+			return url
+		}, slog.LevelWarn, "run-1", []string{"relaunched"}},
+		{"the job's other token once its box started one session, through a fleet", func(t *testing.T) string {
+			fx, f := newFixture(t), newFleet(t, 2, 10*time.Second)
+			s := session(fx, "job-1")
+			chosen := f.takeOver(t, f.members[1], s)
+			other := f.members[1].bridge.FreshEndpoint(s)
+			dialWith(t, chosen, nil)
+			return other
+		}, slog.LevelWarn, "run-1", []string{"other session"}},
+		{"the job's other token once its box started one session, on a node with no fleet",
+			func(t *testing.T) string {
+				fx := newFixture(t)
+				chosen := fx.open(t)
+				other := fx.bridge.FreshEndpoint(fx.session)
+				dial(t, chosen)
+				return other
+			}, slog.LevelWarn, "run-1", []string{"other session"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			url := tc.refused(t)
+			logs := &syncBuffer{}
+			logging.Configure(slog.LevelDebug, logging.FormatText, logs)
+			t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+			res, err := httpxtest.Pool(t).Post(url, "application/json",
+				strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+			if err != nil {
+				t.Fatalf("POST: %v", err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("the call answered %d, want 401", res.StatusCode)
+			}
+			level, at := loudestUnresolved(t, logs.String())
+			if len(at) != 1 || level != tc.want {
+				t.Fatalf("mcp_bridge_unresolved was loudest at %v in %d line(s), want once at %v:\n%s",
+					level, len(at), tc.want, logs.String())
+			}
+			switch {
+			case tc.run == "" && strings.Contains(at[0], "run_id="):
+				t.Errorf("the line names a run its node could not verify: %s", at[0])
+			case tc.run != "" && !strings.Contains(at[0], "run_id="+tc.run):
+				t.Errorf("the line does not name run %s: %s", tc.run, at[0])
+			}
+			for _, word := range tc.says {
+				if !strings.Contains(at[0], word) {
+					t.Errorf("the line does not say %q: %s", word, at[0])
+				}
+			}
+		})
 	}
-	// A signed token for a run this node does not hold keeps its run id,
-	// which is what makes it the actionable half.
-	f.bridge.Close("run-1")
-	if id, _ := f.bridge.Miss(f.token(t, "run-1")); id != "run-1" {
-		t.Errorf("a fleet-signed miss named run %q, want run-1", id)
+}
+
+// loudestUnresolved is the highest level logs say mcp_bridge_unresolved at, and
+// its lines at that level: none where it was never said.
+func loudestUnresolved(t *testing.T, logs string) (slog.Level, []string) {
+	t.Helper()
+	var loudest slog.Level
+	var at []string
+	for line := range strings.Lines(logs) {
+		if !strings.Contains(line, "msg=mcp_bridge_unresolved") {
+			continue
+		}
+		_, rest, _ := strings.Cut(line, "level=")
+		word, _, _ := strings.Cut(rest, " ")
+		var level slog.Level
+		if err := level.UnmarshalText([]byte(word)); err != nil {
+			t.Fatalf("a line whose level does not read (%v): %s", err, line)
+		}
+		switch {
+		case len(at) == 0 || level > loudest:
+			loudest, at = level, []string{line}
+		case level == loudest:
+			at = append(at, line)
+		}
 	}
+	return loudest, at
 }
 
 // The handshake says WHICH SEAT this is, because it reaches the harness's
@@ -1314,21 +1448,6 @@ func TestAnUnresolvedTokenSaysWhyInTheLogNotTheResponse(t *testing.T) {
 	if !strings.Contains(forgedReason, "forged") || strings.Contains(forgedReason, "fleet") {
 		t.Errorf("a forged token was blamed on anything but itself: %q", forgedReason)
 	}
-}
-
-// token mints the path token for a run the fixture's bridge holds a session
-// for, so a case can hand the transport exactly what a box would.
-func (f *fixture) token(t *testing.T, runID string) string {
-	t.Helper()
-	url := f.bridge.Open(t.Context(), &mcpbridge.Session{
-		RunID: runID, Launch: "job-of-" + runID, Handle: "dev", Role: "Engineer", Surface: f.surface,
-	})
-	if url == "" {
-		t.Fatal("no endpoint")
-	}
-	tok := strings.TrimPrefix(url, f.server.URL+mcpbridge.PathPrefix)
-	f.bridge.Close(runID)
-	return tok
 }
 
 // TestTheBridgeAdvertisesTheHintsTheRegistryHolds: a harness's MCP client can

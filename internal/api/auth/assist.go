@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -80,11 +81,12 @@ const assistOperatorMCP = "/operator/mcp"
 //   - both MCP surfaces and Gitlet's git transports (a person's `/git/`, ADR-0085;
 //     a coding box's `/box/git/`, `/box/gitlet/`, ADR-0093): transports with no
 //     route row of their own, whose credential is never a grant;
-//   - telemetry and webhooks, which authenticate by other means;
+//   - telemetry, webhooks and the operate surface, which authenticate by
+//     other means;
 //   - the assistant's own routes, so it cannot recurse or approve itself.
 var assistRefusedPrefixes = []string{
 	PathAuthPrefix, "/ws/", assistOperatorMCP, mcpbridge.PathPrefix, OTLPPrefix,
-	WebhookPrefix, GitPrefix, BoxGitPrefix, BoxGitletPrefix, AssistantPrefix,
+	WebhookPrefix, GitPrefix, BoxGitPrefix, BoxGitletPrefix, AssistantPrefix, OperatePrefix,
 }
 
 // AssistRefusedPath reports whether a grant is refused path before routing.
@@ -373,11 +375,11 @@ func (r AssistRequest) check() error {
 	return nil
 }
 
-// assistable is why p may not ride an assistant grant, or "": [iam.Assistable],
-// asked both of the principal a grant is derived for and of the principal it
-// is re-composed into, so a grant derived for somebody who may hold one is
-// never served to somebody who may not.
-func assistable(p iam.Principal) string { return iam.Assistable(p) }
+// assistable is why p may not ride an assistant grant, or "":
+// [iam.SignedInPerson], asked both of the principal a grant is derived for and
+// of the principal it is re-composed into, so a grant derived for somebody who
+// may hold one is never served to somebody who may not.
+func assistable(p iam.Principal) string { return iam.SignedInPerson(p) }
 
 // Revoke ends one grant: a turn stopped, ended or parked, a conversation sent
 // to the trash. Revoking a grant this node does not hold is nothing.
@@ -542,10 +544,22 @@ func AssistOf(ctx context.Context) (AssistClaims, bool) {
 
 // presentedSession is what the session a request presented says about when it
 // ends, beside its absolute deadline ([Lifetime]): the idle deadline its bearer
-// carried, and whether it may only enrol a second factor.
+// carried, whether it may only enrol a second factor, and whether an issuer's
+// sign-in proved it ([IssuerProved]).
 type presentedSession struct {
 	idle          time.Time
 	enrolmentOnly bool
+	issuer        bool
+}
+
+// IssuerProved reports whether the request presented a WHOLE session an
+// issuer's sign-in proved (ADR-0185), read off its signed bearer: its step-up
+// asks the engine's own factor alone, and it may not enrol or replace one. An
+// invitation redeemed through the issuer opens a session that may only enrol,
+// which is not one: the invitation, not the issuer, proved it.
+func IssuerProved(ctx context.Context) bool {
+	s, ok := presentedSessionOf(ctx)
+	return ok && s.issuer && !s.enrolmentOnly
 }
 
 type presentedSessionKey struct{}
@@ -574,15 +588,15 @@ func (g *Guard) assistEdge(w http.ResponseWriter, r *http.Request) bool {
 		// THE VALUE IS NEVER LOGGED: a grant presented over the wire is
 		// a leak, and a log is a second place it would live.
 		log.WarnContext(r.Context(), "api_auth_failed", "route", r.URL.Path,
-			"reason", "assist_over_wire", "remote", g.Client(r))
-		g.countFailed(r)
+			"reason", "assist_over_wire", logging.Remote(ClientOf(r)))
+		g.CountFailed(r)
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidToken)
 		return true
 	}
 	if AssistRefusedPath(r.URL.Path) {
 		log.InfoContext(r.Context(), "api_assist_path_refused", "route", r.URL.Path)
 		assistRefusal(authz.ReasonAssistRefused, "Ask Crewlet can't reach "+
-			r.URL.Path+".").write(w)
+			r.URL.Path+".").Write(w)
 		return true
 	}
 	return false

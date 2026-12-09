@@ -223,6 +223,10 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		log.WarnContext(ctx, "advisor_schedule_skips_unreadable", "error", err.Error())
 		ev.SkipsUnread = true
 	}
+	if ev.Unlinked, err = s.outsideUnlinked(ctx, now); err != nil {
+		log.WarnContext(ctx, "advisor_assistant_answers_unreadable", "error", err.Error())
+		ev.UnlinkedUnread = true
+	}
 	// THE STAFFING CLASSES' EXACT READS, a week and two, over whole days.
 	for _, read := range []struct {
 		days int

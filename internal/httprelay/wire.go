@@ -71,12 +71,13 @@ var defaultClocks = clocks{heartbeat: Heartbeat, idle: Idle, openWait: openWait,
 
 // timeSource is the time a relay reads and sets its timers on — the instant a
 // deadline is stamped with, the heartbeat a holder waits out, the idle bound an
-// entry waits out, the bound on one round trip — so that all of them are ONE
-// clock. It is the wall clock ([wallTime]) everywhere but in this package's
-// cases, which move a clock of their own ([manualTime], relay_test.go) rather
-// than wait real time out: a case about what does NOT happen within a bound — a
-// stream kept open past its idle bound — run on the wall clock is a race
-// against the runner's scheduler, which a loaded runner lost.
+// entry waits out, the bound on one round trip and on a wait for the node's
+// answer budget — so that all of them are ONE clock. It is the wall clock
+// ([wallTime]) everywhere but in this package's cases, which move a clock of
+// their own ([manualTime], relay_test.go) rather than wait real time out: a
+// case about what does NOT happen within a bound — a stream kept open past its
+// idle bound — run on the wall clock is a race against the runner's scheduler,
+// which a loaded runner lost.
 type timeSource interface {
 	Now() time.Time
 	// NewTimer is a timer of d on this clock.

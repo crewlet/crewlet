@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
+	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -28,10 +29,12 @@ import (
 // classify `task_description` or `provider_key` as status and it goes red too.
 func TestEveryExecutorRowKeyIsClassified(t *testing.T) {
 	t.Parallel()
-	// A RUN THAT ASKED WITH A CHOICE, about a call it holds, because
-	// `decision`, `held_call` and `held_arguments` are the keys the row
-	// leaves out rather than sends empty (absent, never null).
-	row := runRow(sandbox.PendingRun{Decision: &decision.Decision{}, HeldCall: &sandbox.HeldCall{}},
+	// A RUN THAT ASKED WITH A CHOICE, about a call it holds, from a job with a
+	// browser, because `decision`, `held_call`, `held_arguments` and `browser`
+	// are the keys the row leaves out rather than sends empty (absent, never
+	// null).
+	row := runRow(sandbox.PendingRun{Decision: &decision.Decision{}, HeldCall: &sandbox.HeldCall{},
+		Launch: sandbox.LaunchRecord{Browser: &types.ExecutorBrowser{State: browser.EnsureReady}}},
 		sandbox.BridgeLog{}, runOpened{})
 	for key := range row {
 		shown, ok := runKeys[key]
@@ -75,7 +78,8 @@ func TestAMaskedRunCarriesOnlyItsStatus(t *testing.T) {
 	t.Parallel()
 	run := sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe",
 		AudienceHandles: []string{"ana"}, Decision: &decision.Decision{},
-		HeldCall: &sandbox.HeldCall{ID: "held-1", Server: "tracker", Tool: "tr_close_issue"}}
+		HeldCall: &sandbox.HeldCall{ID: "held-1", Server: "tracker", Tool: "tr_close_issue"},
+		Launch:   sandbox.LaunchRecord{Browser: &types.ExecutorBrowser{State: browser.EnsureWithheld}}}
 	status := serialiseRun(run, sandbox.BridgeLog{}, livestate.Reach{}, runOpened{}, runanswer.Waiting{})
 	for key := range status {
 		if runKeys[key] != runStatus {
@@ -91,6 +95,44 @@ func TestAMaskedRunCarriesOnlyItsStatus(t *testing.T) {
 	}
 	if whole["body_withheld"] != false {
 		t.Errorf("body_withheld = %v for a reader shown the body", whole["body_withheld"])
+	}
+}
+
+// A RUN'S ROW SAYS WHETHER ITS JOB HAS A BROWSER, to everybody who reads the
+// board: `ready` or `withheld` as the job's launch readied it, and no key at all
+// for a job whose record names none. Whether there is a browser is the run's
+// status; why it was withheld is the seat's leads' (`executor_browser`), so a
+// reader the run's body is withheld from reads the word and nothing more.
+//
+// Mutation: classify `browser` as the run's body, and the reader shown no body
+// is told nothing of it.
+func TestARunsRowSaysWhetherItsJobHasABrowser(t *testing.T) {
+	t.Parallel()
+	runWith := func(b *types.ExecutorBrowser) sandbox.PendingRun {
+		return sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe", Launch: sandbox.LaunchRecord{Browser: b}}
+	}
+	for _, c := range []struct {
+		name string
+		run  sandbox.PendingRun
+		want any
+	}{
+		{"a ready browser", runWith(&types.ExecutorBrowser{State: browser.EnsureReady,
+			Chromium: "158.0.8127.18", ChromiumMajor: 158}), browser.EnsureReady},
+		{"a withheld browser", runWith(&types.ExecutorBrowser{State: browser.EnsureWithheld,
+			Reason: browser.ReasonNodeMissing, Cause: browser.CauseNotOnPath}), browser.EnsureWithheld},
+		{"a job with none", runWith(nil), nil},
+	} {
+		for _, reach := range []livestate.Reach{{}, {Body: true, Tracker: true, Config: true}} {
+			row := serialiseRun(c.run, sandbox.BridgeLog{}, reach, runOpened{}, runanswer.Waiting{})
+			got, present := row["browser"]
+			switch {
+			case c.want == nil && present:
+				t.Errorf("%s, body shown %t: the row says browser %v, want no key", c.name, reach.Body, got)
+			case c.want != nil && got != c.want:
+				t.Errorf("%s, body shown %t: the row says browser %v, want %v", c.name, reach.Body, got,
+					c.want)
+			}
+		}
 	}
 }
 

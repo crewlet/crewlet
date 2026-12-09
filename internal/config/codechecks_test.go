@@ -11,10 +11,12 @@ import (
 )
 
 // cells is a company's sandbox catalogue: the local backend (with an image or
-// without), or the double, and the seats' default cell.
+// without), or the double, a kubernetes block (its pods let live maxRun
+// seconds, a day where zero), and the seats' default cell.
 type cells struct {
-	local, image, fake bool
-	defaultRunIn       string
+	local, image, fake, kube bool
+	maxRun                   int
+	defaultRunIn             string
 }
 
 // checksDoc is a company hosting code over the catalogue cat, its code.checks
@@ -33,7 +35,7 @@ func checksDoc(cat cells, checks ...string) string {
 
 // catalogueDoc is cat as a `providers:` block, or nothing for no catalogue.
 func catalogueDoc(cat cells) string {
-	if !cat.local && !cat.fake {
+	if !cat.local && !cat.fake && !cat.kube {
 		return ""
 	}
 	doc := "providers:\n  sandbox:\n"
@@ -42,8 +44,19 @@ func catalogueDoc(cat cells) string {
 		doc += "    fake: true\n"
 	case cat.image:
 		doc += "    local: {image: \"ghcr.io/example/box:1\"}\n"
-	default:
+	case cat.local:
 		doc += "    local: {}\n"
+	}
+	if cat.kube {
+		maxRun := cat.maxRun
+		if maxRun == 0 {
+			maxRun = 86400
+		}
+		doc += "    kubernetes:\n      namespace: acme-box\n      image: registry.example/box@sha256:" +
+			strings.Repeat("c", 64) + "\n      runtime_class: gvisor\n" +
+			"      default_size: {cpu_millicores: 500, memory_mib: 1024}\n" +
+			"      ceiling: {cpu_millicores: 2000, memory_mib: 4096}\n" +
+			"      max_run_seconds: " + strconv.Itoa(maxRun) + "\n"
 	}
 	if cat.defaultRunIn != "" {
 		doc += "    default_run_in: " + cat.defaultRunIn + "\n"
@@ -63,13 +76,16 @@ func mustParse(t *testing.T, doc string) *config.Company {
 
 // THE CHECKS BLOCK IS HELD TO ITS RULES, each refused at the line an operator wrote, one mistake
 // one line: timeout within a minute and six hours, a secret's name one a check can name. It names
-// no cell: a check runs in a container made from the image, never `direct`, so nothing can place
-// one on the engine host. Nothing of it on a company hosting no code. And the image a company
-// hosting code sets is what its checks run in, so it is never refused as a field no box reads.
+// no cell: a check runs in a container made from the image or a pod of the kubernetes block, never
+// `direct`, so nothing can place one on the engine host. Nothing of it on a company hosting no
+// code. The image a company hosting code sets is what its checks run in, so it is never refused
+// as a field no box reads, unless its default sends them to the kubernetes cell, whose pods must
+// outlive a check's box grace and timeout.
 //
 // Mutations: drop the checks from SandboxPlacements — an image on a direct-seat company hosting
 // code is refused as unread, red; drop the hosting clause from the unread-field remedy — the
-// runtime case does not name the image, red.
+// runtime case does not name the image, red; drop the pod-life rule, and the short pod is accepted,
+// red.
 func TestTheChecksBlockIsHeldToItsRules(t *testing.T) {
 	t.Parallel()
 	direct := cells{local: true, defaultRunIn: "direct"}
@@ -110,6 +126,23 @@ func TestTheChecksBlockIsHeldToItsRules(t *testing.T) {
 		"a seat's container with no image": {doc: checksDoc(cells{local: true, defaultRunIn: "container"}),
 			path: "providers.sandbox.local.image", kind: "missing",
 			says: []string{"the harness installed", "git 2.40", "checks run in containers made from it"}},
+		"an image beside a kubernetes default": {
+			doc:  checksDoc(cells{local: true, image: true, kube: true, defaultRunIn: "kubernetes"}),
+			path: "providers.sandbox.local.image", kind: "conflict", says: []string{"no executor or check runs in one"}},
+		"a kubernetes block beside the checks' container": {
+			doc:  checksDoc(cells{local: true, image: true, kube: true, defaultRunIn: "container"}),
+			path: "providers.sandbox.kubernetes", kind: "conflict",
+			says: []string{"no executor or check runs in the kubernetes cell", "runs this company's checks there too"}},
+		"a pod life shorter than a check's": {
+			doc:  checksDoc(cells{kube: true, maxRun: 3600, defaultRunIn: "kubernetes"}),
+			path: "providers.sandbox.kubernetes.max_run_seconds", kind: "conflict", says: []string{"4320"}},
+		"a pod life with no time left to read a check's ending": {
+			doc:  checksDoc(cells{kube: true, maxRun: 4200, defaultRunIn: "kubernetes"}),
+			path: "providers.sandbox.kubernetes.max_run_seconds", kind: "conflict", says: []string{"4320"}},
+		"a pod life that reads a check's ending": {
+			doc: checksDoc(cells{kube: true, maxRun: 4320, defaultRunIn: "kubernetes"})},
+		"a pod life a shorter check fits": {
+			doc: checksDoc(cells{kube: true, maxRun: 3600, defaultRunIn: "kubernetes"}, "max_timeout_seconds: 600")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -198,6 +231,42 @@ func TestAChecksContainerIsReachedExactlyWhereTheImageIs(t *testing.T) {
 	var noCompany *config.Company
 	if why := noCompany.ChecksRefusal(); why == "" {
 		t.Error("no company at all runs checks")
+	}
+}
+
+// A COMPANY'S CHECKS RUN IN THE KUBERNETES CELL where its default names it,
+// or where a pod is the only box a check can have (no image): the cell is
+// reached for them, so the engine builds its backend, and they run. An image
+// beside a default naming another cell still takes them, which the rules
+// case above holds.
+//
+// Mutations: send checks to the container whenever an image is set, and the
+// rules case refusing the unread image goes red; answer "" with no image, and
+// both rows here are refused, red.
+func TestAChecksCellIsKubernetesWhereItsDefaultOrItsCatalogueSaysSo(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		doc string
+		at  string
+	}{
+		"a kubernetes default": {doc: checksDoc(cells{kube: true, defaultRunIn: "kubernetes"}),
+			at: "providers.sandbox.default_run_in"},
+		"a kubernetes block a check alone reaches": {doc: checksDoc(cells{local: true, kube: true,
+			defaultRunIn: "direct"}), at: "providers.sandbox.kubernetes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := mustParse(t, tc.doc)
+			if cell := c.ChecksCell(); cell != config.PlacementKubernetes {
+				t.Errorf("ChecksCell() = %q, want kubernetes", cell)
+			}
+			if why := c.ChecksRefusal(); why != "" {
+				t.Errorf("ChecksRefusal() = %q, want the checks run", why)
+			}
+			if at := c.SandboxPlacements()[config.PlacementKubernetes]; at != tc.at {
+				t.Errorf("the kubernetes cell is reached at %q, want %q", at, tc.at)
+			}
+		})
 	}
 }
 

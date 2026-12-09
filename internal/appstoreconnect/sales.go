@@ -1,7 +1,6 @@
 package appstoreconnect
 
 import (
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"errors"
@@ -14,9 +13,9 @@ import (
 	"github.com/crewlet/crewlet/internal/growth"
 )
 
-// maxReportBytes bounds a sales report as it decompresses: a large app's
-// daily file across every territory and product stays far below it, and a
-// file past it stops the read with an error naming the day.
+// maxReportBytes bounds a report as it unzips: a large app's daily sales
+// summary across every territory and product stays far below it, and a report
+// past it, a gzip bomb among them, is refused at the bound.
 const maxReportBytes = 64 << 20
 
 // SalesRow is one aggregate of a daily sales summary.
@@ -38,8 +37,55 @@ type SalesRow struct {
 	parent string
 }
 
-// ErrReportTooLarge is a report past maxReportBytes.
-var ErrReportTooLarge = errors.New("appstoreconnect: the sales report is past the size one read takes")
+// ErrReportTooLarge is a report that unzips past maxReportBytes.
+var ErrReportTooLarge = errors.New("appstoreconnect: the report unzips past the size one read takes")
+
+// report is a gzip tab-separated report unzipped: its header, its columns by
+// name and its lines but the header.
+type report struct {
+	header string
+	col    map[string]int
+	lines  []string
+}
+
+// unzipReport reads gz, stopping at maxReportBytes.
+func unzipReport(gz io.Reader) (report, error) {
+	zr, err := gzip.NewReader(gz)
+	if err != nil {
+		return report{}, fmt.Errorf("appstoreconnect: the report is not gzip: %w", err)
+	}
+	defer func() { _ = zr.Close() }()
+	var text strings.Builder
+	n, err := io.Copy(&text, io.LimitReader(zr, maxReportBytes+1))
+	if err != nil {
+		return report{}, fmt.Errorf("appstoreconnect: unzip the report: %w", err)
+	}
+	if n > maxReportBytes {
+		return report{}, ErrReportTooLarge
+	}
+	header, rest, ok := strings.Cut(text.String(), "\n")
+	if !ok {
+		return report{}, errors.New("appstoreconnect: the report has no header")
+	}
+	r := report{header: strings.TrimRight(header, "\r"), col: map[string]int{}}
+	for i, name := range strings.Split(r.header, "\t") {
+		r.col[strings.TrimSpace(name)] = i
+	}
+	for line := range strings.Lines(rest) {
+		if line = strings.TrimRight(line, "\r\n"); line != "" {
+			r.lines = append(r.lines, line)
+		}
+	}
+	return r, nil
+}
+
+// get is the field of a line's fields f in column name, "" where it has none.
+func (r report) get(f []string, name string) string {
+	if i, ok := r.col[name]; ok && i < len(f) {
+		return strings.TrimSpace(f[i])
+	}
+	return ""
+}
 
 // salesKey groups a summary's lines.
 type salesKey struct{ app, parent, title, territory, product, currency string }
@@ -48,67 +94,38 @@ type salesKey struct{ app, parent, title, territory, product, currency string }
 // product type and proceeds currency: units summed, proceeds as units times
 // the per-unit proceeds, in micros, never summed across currencies.
 func readSales(gz []byte) ([]SalesRow, error) {
-	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	rep, err := unzipReport(bytes.NewReader(gz))
 	if err != nil {
-		return nil, fmt.Errorf("appstoreconnect: the sales report is not gzip: %w", err)
-	}
-	defer func() { _ = zr.Close() }()
-	r := bufio.NewReader(io.LimitReader(zr, maxReportBytes+1))
-	header, err := r.ReadString('\n')
-	if err != nil {
-		return nil, fmt.Errorf("appstoreconnect: the sales report has no header: %w", err)
-	}
-	col := map[string]int{}
-	for i, name := range strings.Split(strings.TrimRight(header, "\r\n"), "\t") {
-		col[strings.TrimSpace(name)] = i
+		return nil, err
 	}
 	for _, need := range []string{"Apple Identifier", "Parent Identifier", "Title", "Country Code",
 		"Product Type Identifier", "Units", "Developer Proceeds", "Currency of Proceeds"} {
-		if _, ok := col[need]; !ok {
+		if _, ok := rep.col[need]; !ok {
 			return nil, fmt.Errorf("appstoreconnect: the sales report has no %q column", need)
 		}
 	}
 	sums := map[salesKey]*[2]int64{}
-	read := int64(len(header))
-	for {
-		line, err := r.ReadString('\n')
-		read += int64(len(line))
-		if read > maxReportBytes {
-			return nil, ErrReportTooLarge
+	for _, line := range rep.lines {
+		f := strings.Split(line, "\t")
+		get := func(name string) string { return rep.get(f, name) }
+		units, perr := strconv.ParseInt(get("Units"), 10, 64)
+		if perr != nil {
+			return nil, fmt.Errorf("appstoreconnect: a sales line's units are %q", get("Units"))
 		}
-		if line = strings.TrimRight(line, "\r\n"); line != "" {
-			f := strings.Split(line, "\t")
-			get := func(name string) string {
-				if i := col[name]; i < len(f) {
-					return strings.TrimSpace(f[i])
-				}
-				return ""
-			}
-			units, perr := strconv.ParseInt(get("Units"), 10, 64)
-			if perr != nil {
-				return nil, fmt.Errorf("appstoreconnect: a sales line's units are %q", get("Units"))
-			}
-			each, perr := signedMicros(get("Developer Proceeds"))
-			if perr != nil {
-				return nil, perr
-			}
-			k := salesKey{app: get("Apple Identifier"), parent: get("Parent Identifier"), title: get("Title"),
-				territory: get("Country Code"), product: get("Product Type Identifier"),
-				currency: get("Currency of Proceeds")}
-			s := sums[k]
-			if s == nil {
-				s = &[2]int64{}
-				sums[k] = s
-			}
-			s[0] += units
-			s[1] += units * each
+		each, perr := signedMicros(get("Developer Proceeds"))
+		if perr != nil {
+			return nil, perr
 		}
-		if errors.Is(err, io.EOF) {
-			break
+		k := salesKey{app: get("Apple Identifier"), parent: get("Parent Identifier"), title: get("Title"),
+			territory: get("Country Code"), product: get("Product Type Identifier"),
+			currency: get("Currency of Proceeds")}
+		s := sums[k]
+		if s == nil {
+			s = &[2]int64{}
+			sums[k] = s
 		}
-		if err != nil {
-			return nil, fmt.Errorf("appstoreconnect: read the sales report: %w", err)
-		}
+		s[0] += units
+		s[1] += units * each
 	}
 	out := make([]SalesRow, 0, len(sums))
 	for k, s := range sums {

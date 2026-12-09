@@ -72,15 +72,18 @@ export function mcpConfig(launch) {
   }
 }
 
-// serve listens on socket, mode 0600, and answers {close}, which stops it
-// listening, which removes the socket (libuv unlinks a listening pipe's path
-// as it closes it), and ends every connection. o is {socket, protocol,
-// helper, helloMs, clock, log, state, createConnection, context, config,
-// onModel, onTabs}: state() is the supervisor's, context() the browser's
-// context, and config Playwright MCP's; onModel(job) is told the model
-// connection's job as it is accepted, and undefined as it closes, and
-// onTabs(job, action, answer) each browser_tabs call that moved the current
-// tab (Edits).
+// serve listens on socket, mode 0600, and answers {close, cut}: close stops
+// it listening, which removes the socket (libuv unlinks a listening pipe's
+// path as it closes it), and ends every connection; cut(job, text) cuts off
+// every call in flight on the model connection where it is job's (Edits).
+// o is {socket, protocol, helper, helloMs, clock, log, state,
+// createConnection, context, config, onModel, onTabs, gate, onFlight}:
+// state() is the supervisor's, context() the browser's context, and config
+// Playwright MCP's; onModel(job) is told the model connection's job as it is
+// accepted, and undefined as it closes, and onTabs(job, action, answer) each
+// browser_tabs call that moved the current tab; gate(job, call) is asked of
+// each call of an allowed tool, and onFlight(job, n) told the model
+// connection's calls in flight as they change (Edits).
 export async function serve(o) {
   await fsp.rm(o.socket, { force: true })
   const connections = new Set()
@@ -110,20 +113,34 @@ export async function serve(o) {
       server.close()
       for (const sock of connections) sock.destroy()
     },
+    cut: (job, text) => {
+      if (box.model?.job === job) box.model.cut(text)
+    },
   }
 }
 
 // accept makes sock, whose hello said said, the box's one model connection,
 // closing the one before it, and hands it to Playwright MCP through the
 // edits. It is the model connection from this call on, before any await, so
-// of two hellos accepted together the later one alone stays.
+// of two hellos accepted together the later one alone stays. Its calls in
+// flight are told only while it is: the count of one closed in its place is
+// none of the job's, which begins again at none with onModel.
 async function accept(o, sock, said, box) {
+  const edits = new Edits({
+    log: o.log,
+    onTabs: (action, answer) => o.onTabs(said.job, action, answer),
+    gate: (call) => o.gate(said.job, call),
+    onFlight: (n) => box.model === current && o.onFlight(said.job, n),
+  })
+  const transport = new ModelTransport(sock, said.rest, edits, o.log)
   const current = {
+    job: said.job,
     mcp: undefined,
     close() {
       sock.destroy()
       void this.mcp?.close().catch(() => {})
     },
+    cut: (text) => transport.cut(text),
   }
   const prior = box.model
   box.model = current
@@ -134,8 +151,6 @@ async function accept(o, sock, said, box) {
     box.model = undefined
     o.onModel(undefined)
   })
-  const onTabs = (action, answer) => o.onTabs(said.job, action, answer)
-  const transport = new ModelTransport(sock, said.rest, new Edits({ log: o.log, onTabs }), o.log)
   current.mcp = await o.createConnection(o.config, o.context)
   if (sock.destroyed) return void current.mcp.close().catch(() => {})
   o.log("model_connected", { job: said.job })
@@ -243,20 +258,40 @@ function kind(m) {
 // as the server makes them: new, select and close, but never list.
 const TAB_MOVES = new Set(["new", "select", "close"])
 
+// CUT_REASON is the reason a call cut off (cut) is cancelled with toward the
+// server, which no model reads.
+const CUT_REASON = "the box cut this call off"
+
 // Edits is what the supervisor does to one model connection's messages, in
 // each one's order of travel (the package doc's edits), with the table of the
 // model's requests the server holds and has not answered. onTabs(action,
 // answer) is told each browser_tabs call of TAB_MOVES the server answered
-// without error, with its result as the server gave it, before any edit.
+// without error, with its result as the server gave it, before any edit;
+// gate(call) is asked of each call of an allowed tool, before the table takes
+// it, call.fence(text) putting a page's words inside the connection's own
+// fence, and a text it answers is the call's answer in the server's place;
+// and onFlight(n) is told the calls in the table each time their number
+// changes.
 export class Edits {
-  constructor({ boundary = newBoundary(), allowed = ALLOWED, log = () => {}, onTabs = () => {} } = {}) {
+  constructor({
+    boundary = newBoundary(),
+    allowed = ALLOWED,
+    log = () => {},
+    onTabs = () => {},
+    gate = () => undefined,
+    onFlight = () => {},
+  } = {}) {
     this.boundary = boundary
     this.allowed = allowed
     this.log = log
     this.onTabs = onTabs
+    this.gate = gate
+    this.onFlight = onFlight
     // pending is each request of the model's handed to the server and not
     // yet answered, by id, as {method}, and a tools/call's {tool, action}.
     this.pending = new Map()
+    // flying is the number of calls in the table onFlight was told last.
+    this.flying = 0
   }
 
   // inFlight is the ids of the model's tools/call the server is running: in
@@ -288,15 +323,49 @@ export class Edits {
           delete m.params.arguments._meta
           this.log("call_meta_dropped", {})
         }
+        // What attaches may answer the call in the server's place: the
+        // engine speaking, so it is never fenced, never handed on.
+        const said = this.gate({ fence: (text) => fence(this.boundary, text) })
+        if (typeof said === "string") {
+          this.log("call_gated", {})
+          return this.answerInstead(m, { result: { content: [{ type: "text", text: said }], isError: true } })
+        }
         const action = isObject(m.params.arguments) ? m.params.arguments.action : undefined
         call.tool = name
         if (typeof action === "string") call.action = action
       }
       this.pending.set(m.id, call)
+      this.flown()
     } else if (k === "notification" && m.method === "notifications/cancelled") {
       this.pending.delete(m.params?.requestId)
+      this.flown()
     }
     return { toServer: [m], toModel: [] }
+  }
+
+  // cut is every call in flight cut off with text: each answered toward the
+  // model as an error saying it, and cancelled toward the server, which the
+  // pinned SDK aborts and answers no more, so the table forgets it and any
+  // late answer is dropped as one the model cancelled. {toModel, toServer}.
+  cut(text) {
+    const toModel = []
+    const toServer = []
+    for (const id of this.inFlight) {
+      this.pending.delete(id)
+      toModel.push(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], isError: true } }))
+      toServer.push({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id, reason: CUT_REASON } })
+    }
+    if (toModel.length > 0) this.log("calls_cut", { calls: toModel.length })
+    this.flown()
+    return { toModel, toServer }
+  }
+
+  // flown tells onFlight the calls in flight, where their number changed.
+  flown() {
+    const n = this.inFlight.length
+    if (n === this.flying) return
+    this.flying = n
+    this.onFlight(n)
   }
 
   // answerInstead is the one place a request of the model's is answered in
@@ -320,6 +389,7 @@ export class Edits {
       const call = this.pending.get(m.id)
       const method = call.method
       this.pending.delete(m.id)
+      this.flown()
       if (call.tool === "browser_tabs" && TAB_MOVES.has(call.action) && "result" in m && m.result?.isError !== true) {
         this.onTabs(call.action, m.result)
       }
@@ -356,6 +426,7 @@ export class Edits {
   // server answers none of them.
   closed() {
     this.pending.clear()
+    this.flown()
   }
 
   // fenced is a tools/call result as the model reads it: each text item
@@ -490,6 +561,14 @@ class ModelTransport {
   end(why) {
     this.log("connection_refused", { refused: why })
     this.sock.destroy()
+  }
+
+  // cut cuts off every call in flight with text (Edits), its cancels reaching
+  // the server on a later tick, as the edits' other messages to it do.
+  cut(text) {
+    const out = this.edits.cut(text)
+    for (const l of out.toModel) void this.write(l)
+    for (const m of out.toServer) queueMicrotask(() => this.onmessage?.(m))
   }
 
   // send is the server's message on its way to the model, through the edits;

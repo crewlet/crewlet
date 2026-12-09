@@ -20,12 +20,11 @@ type room struct {
 	local  map[string]*localMember
 	remote map[remoteKey]*remoteMember
 
-	// departed is the sessions a peer said left, at the instant of the
-	// frame that said so (its Until, which the peer stamps from its own
-	// clock), so a frame sealed before the leave and arriving after it (the
-	// join-time answer, which travels by another path than the peer's
-	// broadcasts) cannot bring the member back.
-	departed map[remoteKey]time.Time
+	// departed is the sessions a peer said left ([departure]), so a frame
+	// sealed before the leave and arriving after it (the join-time answer,
+	// which travels by another path than the peer's broadcasts) cannot
+	// bring the member back.
+	departed map[remoteKey]departure
 
 	// presented is what this node's sockets were last shown, by session:
 	// the fan-out is the difference between it and what the room presents
@@ -112,9 +111,18 @@ type remoteMember struct {
 	told time.Time
 }
 
+// departure is a peer's member this node heard leave: the instant of the
+// frame that said so (its Until, which the peer stamps from its own clock),
+// what a frame naming the member is compared with, and when this node heard
+// it, by its own clock, which alone times how long it is remembered.
+type departure struct {
+	told  time.Time
+	heard time.Time
+}
+
 func newRoom(id Room) *room {
 	return &room{id: id, local: map[string]*localMember{}, remote: map[remoteKey]*remoteMember{},
-		departed:  map[remoteKey]time.Time{},
+		departed:  map[remoteKey]departure{},
 		presented: map[string]Member{}, waiting: map[string]time.Time{},
 		outUpsert: map[string]struct{}{}, outLeave: map[string]struct{}{}}
 }
@@ -188,7 +196,7 @@ func (r *room) hear(f Frame, now time.Time) bool {
 	}
 	for _, m := range f.Upsert {
 		key := remoteKey{node: f.Node, session: m.Session}
-		if at, gone := r.departed[key]; gone && !f.Until.After(at) {
+		if gone, ok := r.departed[key]; ok && !f.Until.After(gone.told) {
 			continue
 		}
 		held, ok := r.remote[key]
@@ -202,8 +210,8 @@ func (r *room) hear(f Frame, now time.Time) bool {
 	}
 	for _, s := range f.Leave {
 		key := remoteKey{node: f.Node, session: s}
-		if at, ok := r.departed[key]; !ok || f.Until.After(at) {
-			r.departed[key] = f.Until
+		if gone, ok := r.departed[key]; !ok || f.Until.After(gone.told) {
+			r.departed[key] = departure{told: f.Until, heard: now}
 		}
 		if _, ok := r.remote[key]; ok {
 			delete(r.remote, key)
@@ -225,11 +233,15 @@ func (r *room) expire(now time.Time) bool {
 			moved = true
 		}
 	}
-	// A DEPARTURE IS REMEMBERED UNTIL ITS FRAME STOPS BEING BELIEVED: any
-	// frame sealed before it has an earlier Until and is refused unopened
-	// by then, so none is left that could bring the member back.
-	for key, until := range r.departed {
-		if !now.Before(until) {
+	// A DEPARTURE IS REMEMBERED FOR [FrameValidity] AFTER THIS NODE HEARD
+	// IT, by its own clock: the window in which a frame sealed before the
+	// leave still honestly arrives (the join-time answer the broadcasts
+	// overtook), whatever the two clocks read, and a bound on what a room
+	// holds whatever the leave's Until says. A copy of an older frame
+	// believed later shows a member until their node's next full roster
+	// (ADR-0038).
+	for key, gone := range r.departed {
+		if now.Sub(gone.heard) >= FrameValidity {
 			delete(r.departed, key)
 		}
 	}

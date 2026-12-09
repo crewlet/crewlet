@@ -9,11 +9,12 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// bootLinkRate is the pace the case holds a leaf's link to, each way: 160 KiB
-// a second, about five times the slowest a link is allowed, so a body at its
-// bound takes about fifty seconds to cross back, past the flat five seconds a
-// read without a deadline of its own is given.
-const bootLinkRate = 160 << 10
+// bootLinkRate is the pace the case holds a leaf's link to, each way: 640 KiB
+// a second, about twenty times the slowest a link is allowed, so a body at its
+// bound takes about thirteen seconds to cross back, well past the flat five
+// seconds a read without a deadline of its own is given. Pacing only slows a
+// crossing, so a loaded runner keeps it past them.
+const bootLinkRate = 640 << 10
 
 // A BOOT ACROSS A SLOW LINK READS THE ACTIVATION POINTER. A node without
 // `data` joins a fleet running a company at its bound: its boot reads the

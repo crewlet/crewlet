@@ -66,7 +66,11 @@ export function configRefusalWords(
       // revision over it if it landed, so the sentence says how to look.
       if (refusal.storedRevisionId) {
         return {
-          message: storedUnconfirmedSentence(refusal.storedRevisionId, refusal.node ?? ""),
+          message: storedUnconfirmedSentence(
+            refusal.storedRevisionId,
+            refusal.node ?? "",
+            "Reload",
+          ),
           reload: true,
         };
       }
@@ -91,14 +95,16 @@ export function configRefusalWords(
  * What a write that stored `revision` and got no answer to its activation
  * says: the engine's `503` with `outcome: "unknown"`, in the words of its own
  * remedy. The revision is in the history of the node that stored it alone,
- * so that is where it is reverted to if it is not the company.
+ * so that is where it is reverted to if it is not the company. `look` is how
+ * the screen it is said on shows the active revision: "Reload" on one that
+ * draws it, "Open Configuration" on one that only wrote it.
  */
-export function storedUnconfirmedSentence(revision: string, node: string): string {
+export function storedUnconfirmedSentence(revision: string, node: string, look: string): string {
   const id = revision.slice(0, 10);
   const where = node ? ` on node ${node}` : "";
   return (
     `The change was stored as revision ${id}${where}, and the fleet did not confirm it, ` +
-    `so it may or may not be running. Don't send it again. Reload: if the active revision ` +
+    `so it may or may not be running. Don't send it again. ${look}: if the active revision ` +
     `is not ${id}, revert to ${id} from the history${node ? `, on node ${node}` : ""}.`
   );
 }

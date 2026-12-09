@@ -29,7 +29,7 @@ services:
     # exactly like a line with nothing to update, and a green run named a
     # GitLab nobody could identify afterwards. Multi-arch incl. arm64 since
     # 18.1.
-    image: gitlab/gitlab-ee:19.6.1-ee.0
+    image: gitlab/gitlab-ee:19.6.2-ee.0
     profiles: [gitlab]
     hostname: gitlab.local
     shm_size: "256m"                         # image default 64 MB is too small
@@ -230,7 +230,7 @@ services:
     # pull` via the floating minor tag; take a MAJOR bump deliberately,
     # since an existing mattermost-pgdata volume will not open under a
     # newer major without a pg_upgrade or dump/restore.
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     profiles: [mattermost]
     environment:
       POSTGRES_USER: mmuser

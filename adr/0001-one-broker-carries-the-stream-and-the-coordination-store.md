@@ -2,7 +2,12 @@
 
 - **Status:** accepted
 - **Authority:** `internal/queue`
-- **Enforced-by:** `internal/queue/topics.TestNoPackageBuildsASubjectByHand`, the `queuetest` conformance suite every backend runs, `internal/queue/jetstream.TestEveryConnectionANodeDependsOnIsWatched`, which holds that the queue's own connection, every second one `DialWatched` opens and the lease connection `DialLeases` opens are watched on both dials while a donor's `DialOwned` one is not, `internal/engine.TestTheCoordinationConnectionIsWatched`, which holds that the embedded broker's coordination connection is one of the watched kind, and `internal/engine.TestTheLeaseConnectionIsWatched`, which holds that the engine's lease connection is one of the watched kind
+- **Enforced-by:**
+  - `internal/queue/topics.TestNoPackageBuildsASubjectByHand`
+  - the `queuetest` conformance suite every backend runs
+  - `internal/queue/jetstream.TestEveryConnectionANodeDependsOnIsWatched`, which holds that the queue's own connection, every second one `DialWatched` opens and the lease connection `DialLeases` opens are watched on both dials while a donor's `DialOwned` one is not
+  - `internal/engine.TestTheCoordinationConnectionIsWatched`, which holds that the embedded broker's coordination connection is one of the watched kind
+  - `internal/engine.TestTheLeaseConnectionIsWatched`, which holds that the engine's lease connection is one of the watched kind
 - **Measured:** creating a durable consumer with nothing attached is an ordinary API call at about 1.7 ms. The delivery budget before a message is dead-lettered is 25 rather than the ~10 a broker with a free handoff would need, because every path back to the broker — the Nak a node uses to hand a seat back included — increments the delivery count.
 - **Cost-when-tried:** the Apache Pulsar backend. It has no compare-and-set, so it could not hold the coordination state at all, and every Pulsar deployment ran a second NATS estate beside it to serve one company. And a second connection to the one broker, dialled UNWATCHED: the embedded broker's coordination connection was opened with no closed handler, so NATS closing it for good left a node consuming work over the queue's connection while every lease renewal failed, reported by nothing.
 - **Tag-status:** unreleased

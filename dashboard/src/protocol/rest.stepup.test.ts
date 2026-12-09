@@ -14,6 +14,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { rest, RestError, setStepUpConfirmer } from "./index.ts";
 import { eventually } from "~/test/settle.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
 interface Sent {
   method: string;
@@ -50,7 +51,7 @@ function engine(...answers: { status: number; body: unknown }[]): Sent[] {
       const answer = answers.length > 1 ? answers.shift()! : answers[0]!;
       return new Response(JSON.stringify(answer.body), {
         status: answer.status,
-        headers: { "Content-Type": "application/json" },
+        headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
       });
     }),
   );
@@ -197,4 +198,29 @@ describe("a refused gesture, not confirmed", () => {
     expect(confirmer.asked).toBe(0);
     expect(sent).toHaveLength(1);
   });
+});
+
+// WHO ASKED IS SAID IN THE ONE DIALOG: a request a plan Ask Crewlet works
+// sends (a key saved for an agent) names who asked, and the application's own
+// confirmer hears it; the request replays the same as ever. There is no
+// other confirmer. Mutation: drop the name on its way to the confirmer, and
+// this fails.
+test("a request naming who asked for it is confirmed in the application's dialog, which hears the name", async () => {
+  const sent = engine(STEP_UP, DONE);
+  const heard: (string | undefined)[] = [];
+  uninstall?.();
+  uninstall = setStepUpConfirmer(async (requestedBy) => {
+    heard.push(requestedBy);
+    return true;
+  });
+  const answer = await rest.request("POST", "/setup/integrations/x/access/seats/sre/x/identity", {
+    body: { way: "handed_in" },
+    stepUpRequestedBy: "Requested by Ask Crewlet to save the X key for Site Reliability Engineer",
+  });
+  expect(answer.body).toEqual({ status: "applied" });
+  expect(heard).toEqual([
+    "Requested by Ask Crewlet to save the X key for Site Reliability Engineer",
+  ]);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
 });

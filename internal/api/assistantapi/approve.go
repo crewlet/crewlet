@@ -32,10 +32,11 @@ const (
 )
 
 // DecisionBodyMax bounds a decision's body: a version, a digest, a short
-// report or an audit reason, each a few hundred bytes, and the page context
-// the screen sends with them, at most [wire.PageContextMaxBytes], with room
-// for a client that pretty-prints.
-const DecisionBodyMax = wire.PageContextMaxBytes + 16<<10
+// report or an audit reason, each a few hundred bytes, the page context the
+// screen sends with them, at most [wire.PageContextMaxBytes], and a browser
+// report's outline, at most [wire.BrowserOutlineMaxBytes] and twice that as
+// JSON escapes it, with room for a client that pretty-prints.
+const DecisionBodyMax = wire.PageContextMaxBytes + 2*wire.BrowserOutlineMaxBytes + 16<<10
 
 // DecisionsDeps is what the decision routes are built from.
 type DecisionsDeps struct {
@@ -207,6 +208,8 @@ func (s *Decisions) refuse(w http.ResponseWriter, r *http.Request, key string, e
 		httpjson.Fail(w, http.StatusConflict, httpjson.CodeProposalStale)
 	case errors.Is(err, approval.ErrActionClaimed):
 		httpjson.Fail(w, http.StatusConflict, httpjson.CodeActionAlreadyClaimed)
+	case errors.Is(err, approval.ErrNotDue):
+		httpjson.Fail(w, http.StatusConflict, httpjson.CodeActionNotDue)
 	case errors.Is(err, approval.ErrStepUp):
 		// THE STEP-UP THE WRITE'S OWN VERB, OR A SHARE TO THE WHOLE
 		// COMPANY, ASKS (D09), answered on the approval itself: nothing was

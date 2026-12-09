@@ -71,17 +71,21 @@ func TestTheDataPathOfALeafOnACutOffMemberIsRefused(t *testing.T) {
 	}
 }
 
+// clusterNotAvailable is nats-server's JSClusterNotAvailErr, which a member
+// with no meta leader answers ("JetStream system temporarily unavailable").
+const clusterNotAvailable jetstream.ErrorCode = 10008
+
 // A LEASE LINK ON A CUT-OFF MEMBER IS MOVED, the data link left where it is: a
 // leaf naming members 0 and 1 in that order (js.Config.LeafURLsInOrder, so both
 // links land on member 0 rather than where a shuffle puts them) has member 0's
-// routes cut. Its lease connection hears member 0 answer "not available", and
-// once the lease link's probe has for its budget the link is dropped and
-// dials member 1, across which the fleet's JetStream answers; the data
-// connection still hears member 0. Production's timing: about forty seconds.
+// routes cut. Once the lease link's probe refuses member 0 (silent past its
+// bound, or "not available" for its budget) the link is dropped and dials
+// member 1, across which the fleet's JetStream answers; the data link stays on
+// member 0, which says "not available". Where the lease link is, the leaf says.
 //
-// Mutant: relink never called — the lease connection hears member 0 to the
-// bound. Mutant: the leaf's URLs shuffled — in about half the runs the lease
-// link lands on member 1 and never hears "not available".
+// Mutant: relink never called: the lease link stays on member 0 to the bound.
+// Mutant: the leaf's URLs shuffled: in about three runs of four a link lands on
+// member 1 before the cut.
 func TestALeaseLinkOnACutOffMemberIsMoved(t *testing.T) {
 	t.Parallel()
 	c := withFreshPorts(t.Context(), t, "partitionable cluster with leaf listeners",
@@ -122,27 +126,32 @@ func TestALeaseLinkOnACutOffMemberIsMoved(t *testing.T) {
 		_, err := on.AccountInfo(ctx)
 		return err
 	}
-	answering := func(err error) bool {
+	// leaderless is a cut-off member's own word, never the leaf's "not
+	// enabled" for a link that is down.
+	leaderless := func(err error) bool {
 		var api *jetstream.APIError
-		return errors.As(err, &api)
+		return errors.As(err, &api) && api.ErrorCode == clusterNotAvailable
 	}
 	if err := ask(onLeases); err != nil {
 		t.Fatalf("the lease connection on a whole fleet hears %v", err)
 	}
+	member := func(i int) int { return c.Configs[i].LeafPort }
+	if on := leaf.LeaseLinkPort(); on != member(cutOff) {
+		t.Fatalf("before the cut the lease link is on port %d, want member %d's %d, the first "+
+			"URL it dials", on, cutOff, member(cutOff))
+	}
 
 	c.Partition(t, cutOff)
-	// LIVENESS: the probe moves the link thirty seconds after its last
-	// success and a probe period on; three times that only bounds the wait.
-	eventually(t, 2*time.Minute, "the lease connection to hear member 0 cut off", func() bool {
-		return answering(ask(onLeases))
-	})
+	// LIVENESS: the probe moves the link once member 0 is silent past its
+	// bound, or says "not available" for its thirty seconds; this only bounds it.
 	eventually(t, 2*time.Minute, "the lease link to move to a member the fleet answers on", func() bool {
-		return ask(onLeases) == nil
+		return leaf.LeaseLinkPort() == member(cutOff+1) && ask(onLeases) == nil
 	})
-	if err := ask(onData); !answering(err) {
-		t.Errorf("the data connection hears %v, want member 0's own \"not available\": its data "+
-			"link moved too, or never landed there", err)
-	}
+	// LIVENESS: a cut-off member says "not available" once it counts itself
+	// leaderless; only member 0 says it, so the data link stayed there.
+	eventually(t, 2*time.Minute, "the data connection to hear member 0's \"not available\"", func() bool {
+		return leaderless(ask(onData))
+	})
 	eventually(t, time.Minute, "the moved lease link to read proven", func() bool {
 		return q.LeaseLink() == nil
 	})

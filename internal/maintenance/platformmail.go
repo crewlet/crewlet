@@ -1,0 +1,51 @@
+package maintenance
+
+import (
+	"context"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+)
+
+// PlatformMailRecords is the fleet's platform mail queue as the sweep reads
+// it (internal/platformmail); coord.Fleet is the implementation.
+type PlatformMailRecords interface {
+	ListPlatformMail(ctx context.Context) ([]coord.PlatformMail, error)
+	DeletePlatformMail(ctx context.Context, m coord.PlatformMail) (bool, error)
+}
+
+// PlatformMailExpiredGrace is how long past its deadline a queued mail waits
+// for an outbox to drop it, counted and logged, before the sweep does: four
+// ticks. What the sweep takes is mail no outbox will, on a fleet whose nodes
+// stopped setting `platform_mail` while it waited.
+const PlatformMailExpiredGrace = time.Hour
+
+// PlatformMailJobs is the sweep for platform mail past its deadline, once per
+// fleet, since the positions register is one copy, and whatever this node's
+// Tier A says: the records outlive the setting that wrote them.
+func PlatformMailJobs(records PlatformMailRecords) []Job {
+	if records == nil {
+		return nil
+	}
+	return []Job{Purge("platform_mail", Fleet, Fixed(PlatformMailExpiredGrace),
+		func(ctx context.Context, cutoff time.Time) (int64, error) {
+			queued, err := records.ListPlatformMail(ctx)
+			if err != nil {
+				return 0, err
+			}
+			var swept int64
+			for _, m := range queued {
+				if !m.Deadline.Before(cutoff) {
+					continue
+				}
+				gone, err := records.DeletePlatformMail(ctx, m)
+				if err != nil {
+					return swept, err
+				}
+				if gone {
+					swept++
+				}
+			}
+			return swept, nil
+		})}
+}

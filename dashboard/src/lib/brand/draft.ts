@@ -294,12 +294,22 @@ export interface DraftCarry {
 }
 
 /**
+ * A save whose document names a file nothing here holds ([saveFiles]): its
+ * message is the sentence the save says, its own type so the save tells it
+ * from a fault, whose text is no person's words (`refusalText`).
+ */
+export class MissingFile extends Error {
+  override name = "MissingFile";
+}
+
+/**
  * The files a save of `edit` brings: every path its document names, each from
  * the edit or, untouched, from `base`. With `carry` (a setup's draft saves), a
  * file the kit's latest version already holds is carried from that version
  * (`{path, from}`), no byte moved and none read; only a file picked since the
- * last save travels. Rejects naming the first path nothing holds, which a save
- * says rather than publishing a kit that misses a file.
+ * last save travels. Rejects naming the first path nothing holds
+ * ([MissingFile]), which a save says rather than publishing a kit that misses
+ * a file.
  */
 export async function saveFiles(
   base: BrandSource | null,
@@ -323,7 +333,8 @@ export async function saveFiles(
       continue;
     }
     const held = base?.files.get(path);
-    if (!base || !held) throw new Error(`The brand names ${path}, and no file for it is here.`);
+    if (!base || !held)
+      throw new MissingFile(`The brand names ${path}, and no file for it is here.`);
     out.push({ path, body: await base.read(held, signal ?? new AbortController().signal) });
   }
   return out;

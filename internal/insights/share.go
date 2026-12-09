@@ -19,7 +19,7 @@ import (
 var log = logging.Get("insights")
 
 // RelayURL is where a record goes. A constant: the document has no say in it.
-const RelayURL = "https://reports.crewlet.ai/v1/insights"
+const RelayURL = "https://reports.crewlet.com/v1/insights"
 
 // MaxSendAttempts bounds the sends of one record the relay did not take.
 const MaxSendAttempts = 3

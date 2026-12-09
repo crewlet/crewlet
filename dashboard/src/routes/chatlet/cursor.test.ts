@@ -14,7 +14,14 @@ import type { ActResult } from "~/protocol/act.ts";
 import { Store } from "~/protocol/index.ts";
 import { GENERATION_STRIDE } from "~/contract/positions.ts";
 import { noteReader } from "~/lib/reader.ts";
-import { markRead, packPosition, ReadCursors, READ_FLUSH_MS, stillOwed } from "./cursor.ts";
+import {
+  markRead,
+  packPosition,
+  ReadCursors,
+  READ_FLUSH_MS,
+  StillOwed,
+  stillOwed,
+} from "./cursor.ts";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -145,6 +152,45 @@ describe("flushing", () => {
     await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
     expect(flush).toHaveBeenCalledTimes(2);
     expect(flush).toHaveBeenLastCalledWith({ "room-1": packPosition(at(1, 5)) }, {});
+  });
+
+  // A FLUSH THE ENGINE REFUSED FOR NOW GOES AGAIN WHEN IT SAID, never on the
+  // interval: a drain names thirty seconds, which the interval asked at
+  // fifteen, and reading meanwhile rides the engine's wait rather than
+  // flushing at the interval. Mutation: put it back on the interval and the
+  // second flush lands fifteen seconds early.
+  test("a flush refused for now goes again on the engine's wait, and reading rides it", async () => {
+    const flush = vi.fn(async (_cursors: Record<string, number>): Promise<void> => {
+      throw new StillOwed(30_000);
+    });
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", packPosition(at(1, 5)));
+    await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    expect(flush).toHaveBeenCalledTimes(1);
+    flush.mockImplementation(async () => undefined);
+    cursors.see("room-1", packPosition(at(1, 6)));
+    await vi.advanceTimersByTimeAsync(30_000 - 1);
+    expect(flush).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(flush).toHaveBeenCalledTimes(2);
+    expect(flush).toHaveBeenLastCalledWith({ "room-1": packPosition(at(1, 6)) }, {});
+  });
+
+  // AND SOONER THAN THE INTERVAL where it said sooner: the two seconds an
+  // undecided write names.
+  test("a flush the engine could not decide goes again after the wait it named", async () => {
+    let refuse = true;
+    const flush = vi.fn(async (): Promise<void> => {
+      if (refuse) throw new StillOwed(2_000);
+    });
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", packPosition(at(1, 5)));
+    await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    refuse = false;
+    await vi.advanceTimersByTimeAsync(2_000 - 1);
+    expect(flush).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(flush).toHaveBeenCalledTimes(2);
   });
 
   test("a room already written is not written again", () => {

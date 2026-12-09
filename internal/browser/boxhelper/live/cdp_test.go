@@ -1,29 +1,24 @@
 package live_test
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
-	"github.com/crewlet/crewlet/internal/browser/boxhelper/live"
 	"github.com/crewlet/crewlet/internal/browser/chromiumtest"
 )
 
 // table is cdp.mjs's table as the probe reads it: each command the live
-// view sends with its parameters, each event it reads, and the flow pair.
+// view sends with its parameters, and each event it reads.
 type table struct {
 	Sends map[string][]string `json:"sends"`
 	Reads []string            `json:"reads"`
-	Flow  []string            `json:"flow"`
 }
 
 // EVERY DEVTOOLS METHOD THE HELPER SENDS IS IN BOTH PINS: every command the
 // live view's table lists, each of its parameters, and every event it
-// reads, is one each pinned Chromium's own description names, but the
-// screencast's flow pair, which the newest declares and the floor, below
-// the flow major, declares neither of; so a pin bump that drops one fails
-// here. The names come from the table and each pin's description: no Go
-// text spells one.
+// reads, is one each pinned Chromium's own description names, so a pin bump
+// that drops one fails here. The names come from the table and each pin's
+// description: no Go text spells one.
 //
 // Mutations, each red: list a command no pin has; give a command a
 // parameter no pin has.
@@ -32,32 +27,20 @@ func TestEveryDevToolsMethodTheHelperSendsIsInBothPins(t *testing.T) {
 		box := boxhelpertest.Start(t, env, boxhelpertest.Options{})
 		var tab table
 		box.Probe(t).Do(map[string]any{"op": "cdp"}, &tab)
-		if len(tab.Sends) == 0 || len(tab.Reads) == 0 || len(tab.Flow) != 2 {
-			t.Fatalf("the table is %+v: it read nothing, or a flow pair of %d", tab, len(tab.Flow))
+		if len(tab.Sends) == 0 || len(tab.Reads) == 0 {
+			t.Fatalf("the table is %+v: it read nothing", tab)
 		}
 		d := chromiumtest.Protocol(t, env.Chrome)
 		methods, params := d.Methods(), d.Parameters()
-		flowArm := majorOf(t, env.Chrome) >= live.ScreencastFlowMajor
-		flowFound := 0
 		for method, ps := range tab.Sends {
 			if !methods[method] {
 				t.Errorf("the live view sends %s, which %s does not describe", method, env.Chrome)
 			}
 			for _, p := range ps {
-				declared := params[method+"."+p]
-				if slices.Contains(tab.Flow, p) {
-					if declared {
-						flowFound++
-					}
-					continue
-				}
-				if !declared {
+				if !params[method+"."+p] {
 					t.Errorf("the live view gives %s %s, which %s does not describe", method, p, env.Chrome)
 				}
 			}
-		}
-		if want := map[bool]int{true: 2, false: 0}[flowArm]; flowFound != want {
-			t.Errorf("%s declares %d of the flow pair, and its arm (flow %v) wants %d", env.Chrome, flowFound, flowArm, want)
 		}
 		for _, event := range tab.Reads {
 			if !methods[event] {
@@ -88,7 +71,7 @@ func TestTheHelperSendsNothingItsTableDoesNotList(t *testing.T) {
 		probe.Do(map[string]any{"op": "cdp"}, &tab)
 		var listed string
 		for method, ps := range tab.Sends {
-			if len(ps) > 0 && !slices.ContainsFunc(ps, func(p string) bool { return slices.Contains(tab.Flow, p) }) {
+			if len(ps) > 0 {
 				listed = method
 				break
 			}

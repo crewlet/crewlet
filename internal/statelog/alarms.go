@@ -1843,10 +1843,13 @@ var table = []rule{
 			"its new limit within ten seconds, without a restart. Or, where " +
 			"gitlet.max_transfers is set, give it fewer transfers. What the node " +
 			"keeps is fixed when it boots: first the Go runtime's share for the " +
-			"executor's pools it runs (107 MiB of transcript reads, 1 889 MiB on " +
+			"executor's pools it runs (107 MiB of transcript reads, 1 891 MiB on " +
 			"a node running seats) and the answers in flight (284 MiB), the " +
 			"store's page cache (a sixteenth of its " +
-			"memory) and its read lane (128 MiB a core), then of " +
+			"memory) and its read lane (128 MiB a core), and on a node whose boxes " +
+			"run harnesses on its host the line it keeps for them, at least one " +
+			"run, which takes what Gitlet's cores leave (docs/guides/deployment.md, " +
+			"The boxes' line), then of " +
 			"the memory they leave 224 MiB for every transfer its git " +
 			"lane admits, whatever it serves, and 896 MiB for each core its " +
 			"memory backs at 2 GiB a core. An unset gitlet.max_transfers is sized " +
@@ -1980,12 +1983,13 @@ var table = []rule{
 				r.CodeChecksBacklog > 0
 		},
 		remedy: "A queued attempt waits for a Gitlet node that runs checks to " +
-			"claim it, so the backlog is no Gitlet node claiming — the fleet's Gitlet " +
+			"claim it, so the backlog is no Gitlet node claiming: the fleet's Gitlet " +
 			"nodes gone, stopped or failing their checks' boxes, none setting " +
-			"CREWLET_BOX_GIT_URL (`code_checks_not_run`), or none with a container " +
-			"backend (`code_checks_container_unconfigured`) — or every Gitlet " +
-			"node's containers busy, `gitlet.max_checks` of them a node " +
-			"(`crewlet.code.checks.running` pinned there). Read the Gitlet nodes' " +
+			"CREWLET_BOX_GIT_URL (`code_checks_not_run`), or none able to make a " +
+			"box in the cell the company's checks run in (`code_checks_cell_unconfigured`); " +
+			"or every Gitlet node's check boxes busy, `gitlet.max_checks` of them a " +
+			"node (`crewlet.code.checks.running` pinned there), or the cell they run in " +
+			"with no room for another box (`code_checks_cell_full`). Read the Gitlet nodes' " +
 			"logs and `crewlet.code.checks.claims`: claims refused `claimed` are " +
 			"nodes racing for the same attempts, which is no backlog. Against the " +
 			"rate attempts end (`crewlet.code.checks.finished`) the queue's " +

@@ -10,6 +10,11 @@ import {
   takenBytes,
 } from "./backups.ts";
 
+/** A refusal the engine wrote: its envelope under its mark ([RestError.marked]). */
+function engine(status: number, body: Record<string, unknown>) {
+  return new RestError(status, body, null, true);
+}
+
 const point = (over: Partial<BackupPointRow>): BackupPointRow => ({
   owner: "node-a",
   kind: "node",
@@ -82,7 +87,7 @@ describe("why a backup was not taken", () => {
   // the field: the thing to fix is the directory that was typed.
   test("a bad directory is the field's, in the engine's words", () => {
     const refusal = backupRefusal(
-      new RestError(400, {
+      engine(400, {
         error: "backup_failed",
         detail: "backup: unusable destination: not empty",
       }),
@@ -91,7 +96,7 @@ describe("why a backup was not taken", () => {
   });
 
   test("an engine failure sends the reader to its log", () => {
-    const refusal = backupRefusal(new RestError(500, { error: "backup_failed" }));
+    const refusal = backupRefusal(engine(500, { error: "backup_failed" }));
     expect(refusal.field).toBe(false);
     expect(refusal.message).toBe(
       "The copy failed. The engine log has the reason (api_backup_failed).",
@@ -99,14 +104,37 @@ describe("why a backup was not taken", () => {
   });
 
   test("a wait that ran out is not called a failure", () => {
-    const refusal = backupRefusal(new RestError(0, { error: "unreachable" }));
+    const refusal = backupRefusal(new RestError(0, {}));
     expect(refusal.message).toMatch(/may still finish/);
+    expect(refusal.unsure).toBe(true);
+  });
+
+  // AN ANSWER THE ENGINE DID NOT WRITE says nothing of the copy: a gateway's
+  // 400 is no directory the engine refused, and its 504 no copy that failed
+  // with a reason in the engine's log. Mutation: read a 400 by its status, or
+  // send any other code to the log, and the gateway's answers say both.
+  test("a gateway's answer is no directory's fault and no failed copy", () => {
+    const blocked = backupRefusal(
+      new RestError(400, { error: "bad_request", detail: "request header too large" }),
+    );
+    expect(blocked).toEqual({
+      field: false,
+      message:
+        "Something in front of the engine answered 400. The copy may still finish; check the history.",
+      unsure: true,
+    });
+    const gaveUp = backupRefusal(new RestError(504, { error: "gateway_timeout" }));
+    expect(gaveUp.message).toBe(
+      "Something in front of the engine answered 504. The copy may still finish; check the history.",
+    );
+    // THE ENGINE'S OWN FAILURE IS SURE: no copy was written.
+    expect(backupRefusal(engine(500, { error: "backup_failed" })).unsure).toBeUndefined();
   });
 
   // A BACKUP ALREADY RUNNING IS NOT A FAILURE: nothing was written and the
   // engine's log has nothing wrong in it, so it is not sent there.
   test("a backup already running is said, and not as a failed copy", () => {
-    const refusal = backupRefusal(new RestError(409, { error: "backup_running" }));
+    const refusal = backupRefusal(engine(409, { error: "backup_running" }));
     expect(refusal.field).toBe(false);
     expect(refusal.message).toMatch(/already running/);
     expect(refusal.message).not.toMatch(/api_backup_failed/);
@@ -117,7 +145,7 @@ describe("why a backup was not taken", () => {
   // the one that follows it rather than run into it.
   test("an unreachable object store is said in the engine's hint", () => {
     const refusal = backupRefusal(
-      new RestError(503, { error: "objects_unreachable", hint: "check the S3 bucket" }),
+      engine(503, { error: "objects_unreachable", hint: "check the S3 bucket" }),
     );
     expect(refusal.field).toBe(false);
     expect(refusal.message).toMatch(/^Check the S3 bucket\. Whatever was written there /);
@@ -136,15 +164,15 @@ describe("why a backup was not taken", () => {
     [409, "log_recreated", /recreated/],
     [503, "log_gap", /take the backup again/],
   ])("a %i %s is said in the engine's hint, or its own sentence", (status, code, own) => {
-    const hinted = backupRefusal(new RestError(status, { error: code, hint: "do the thing" }));
+    const hinted = backupRefusal(engine(status, { error: code, hint: "do the thing" }));
     expect(hinted.field).toBe(false);
     expect(hinted.message).toMatch(/^Do the thing\. Whatever was written there /);
     expect(hinted.message).toMatch(/not a backup\.$/);
     expect(hinted.message).not.toMatch(/api_backup_failed/);
     // A hint already written as a sentence keeps its one full stop.
-    const stopped = backupRefusal(new RestError(status, { error: code, hint: "Do the thing." }));
+    const stopped = backupRefusal(engine(status, { error: code, hint: "Do the thing." }));
     expect(stopped.message).toMatch(/^Do the thing\. Whatever was written there /);
-    const bare = backupRefusal(new RestError(status, { error: code }));
+    const bare = backupRefusal(engine(status, { error: code }));
     expect(bare.message).toMatch(own);
     expect(bare.message).toMatch(/[^.]\. Whatever was written there /);
     expect(bare.message).not.toMatch(/api_backup_failed/);
@@ -153,11 +181,17 @@ describe("why a backup was not taken", () => {
   // A 401 accepted no credential, so the repair is signing in; a 403 named the
   // access the backup is taken under, and the sentence names it.
   test("a refused credential says what would admit it", () => {
-    expect(backupRefusal(new RestError(401, { error: "unauthorized" })).message).toMatch(
+    expect(backupRefusal(engine(401, { error: "invalid_token" })).message).toMatch(
       /Sign in to see this\./,
     );
+    // A PROXY'S 401 IS NO CREDENTIAL THE ENGINE REFUSED: who answered, and a
+    // copy that may still finish. Mutation: read a 401 whoever wrote it as
+    // the session's, and it asks the reader to sign in.
+    expect(backupRefusal(new RestError(401, { error: "invalid_token" })).message).toBe(
+      "Something in front of the engine answered 401. The copy may still finish; check the history.",
+    );
     expect(
-      backupRefusal(new RestError(403, { error: "unauthorized", grants: ["admin"] })).message,
+      backupRefusal(engine(403, { error: "unauthorized", grants: ["admin"] })).message,
     ).toMatch(/Taking a backup needs Admin access\. An admin can give it to you\./);
   });
 });

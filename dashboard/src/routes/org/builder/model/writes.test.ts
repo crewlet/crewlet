@@ -167,7 +167,7 @@ describe("classifySave", () => {
     ).toEqual({
       kind: "unknown",
       currentRevisionId: "r2",
-      detail: "revision_advanced",
+      detail: "",
     });
     expect(
       classifySave(
@@ -182,7 +182,7 @@ describe("classifySave", () => {
     ).toEqual({
       kind: "unknown",
       currentRevisionId: "r1",
-      detail: "already_configured",
+      detail: "",
     });
   });
 
@@ -210,6 +210,32 @@ describe("classifySave", () => {
         false,
       ),
     ).toMatchObject({ detail: "boom" });
+    // THE ENGINE'S WORDS ALONE: its sentence where it named no detail, and
+    // nothing of a gateway's body, nor a bare code. Mutation: take the detail
+    // or the code whoever wrote the answer, and the gateway's words or the
+    // code ride as what the answer said.
+    expect(
+      classifySave(
+        {
+          status: 500,
+          body: { error: "internal_error", message: "The engine failed." },
+          fromEngine: true,
+        },
+        EDIT,
+        false,
+      ),
+    ).toMatchObject({ detail: "The engine failed." });
+    expect(
+      classifySave(
+        {
+          status: 504,
+          body: { error: "timeout", detail: "Upstream timed out." },
+          fromEngine: false,
+        },
+        EDIT,
+        false,
+      ),
+    ).toMatchObject({ detail: "" });
     // So the next 409 is settled rather than taken for a colleague's save.
     expect(
       classifySave(
@@ -254,6 +280,43 @@ describe("classifySave", () => {
         false,
       ),
     ).toMatchObject({ kind: "unknown" });
+  });
+
+  // THE ENGINE'S `unreadable_body` REFUSED THE SAVE: its body did not reach
+  // the engine whole, so no revision was stored and there is nothing to
+  // settle. A body the reader could not read leaves the save unknown, under
+  // the engine's mark or not ([ConfigAnswer.unread]).
+  // Mutation: read the code as the reader's own state, and the refusal is a
+  // save settled by reading the revision chain.
+  test("the engine's unreadable_body refused the save; a body nobody could read is unknown", () => {
+    expect(
+      classifySave(
+        {
+          status: 400,
+          body: {
+            error: "unreadable_body",
+            message: "The request body did not arrive in full. Send it again.",
+          },
+          fromEngine: true,
+        },
+        EDIT,
+        false,
+      ),
+    ).toMatchObject({ kind: "refused" });
+    expect(
+      classifySave(
+        {
+          status: 400,
+          body: {
+            detail: "a 400 came back but could not be read, so nothing here knows what it said",
+          },
+          fromEngine: true,
+          unread: true,
+        },
+        EDIT,
+        false,
+      ),
+    ).toEqual({ kind: "unknown", currentRevisionId: null, detail: "" });
   });
 
   test("a 409 on a first attempt is a conflict, and a refused document its problems", () => {
@@ -402,6 +465,73 @@ describe("settleUnknownWrite", () => {
       kind: "unknown",
       detail: "This node does not hold the active revision yet.",
     });
+  });
+
+  // A READ SOMETHING IN FRONT OF THE ENGINE ANSWERED is said as the config
+  // surface says one (`unsettledSentence`), never as the engine answering, nor
+  // in the gateway's own words; the engine's own refusal keeps its detail.
+  // Mutation: word the read from its body alone, as the settle did, and the
+  // gateway's 504 reads "The engine answered with status 504."
+  test("a settling read a gateway answered is not said as the engine's answer", async () => {
+    const gateway = new Engine({
+      current: { status: 504, body: { message: "Endpoint request timed out" }, fromEngine: false },
+    });
+    expect(await settleUnknownWrite(gateway, EDIT, null, signal)).toEqual({
+      kind: "unknown",
+      detail: "The engine did not answer.",
+    });
+    const refused = new Engine({
+      current: {
+        status: 409,
+        body: { error: "unreadable_revision", detail: "sealed under a key this node lacks" },
+        fromEngine: true,
+      },
+    });
+    expect(await settleUnknownWrite(refused, EDIT, null, signal)).toEqual({
+      kind: "unknown",
+      detail: "sealed under a key this node lacks",
+    });
+  });
+
+  // A 404 SOMETHING IN FRONT OF THE ENGINE WROTE names no company and no
+  // revision: its code is no word of the engine's ([engineWrote]), so neither
+  // settles the write, and the engine's 404 for a route it does not serve
+  // holds no revision either. Mutation: read the 404 or its code without the
+  // mark, and a gateway's settles a create as not landed, or says this node
+  // does not hold the revision.
+  test("a settling read a gateway answered 404 settles nothing", async () => {
+    const gateway = (error: string) => ({
+      status: 404,
+      body: { error },
+      fromEngine: false,
+    });
+    expect(
+      await settleUnknownWrite(
+        new Engine({ current: gateway("no_active_revision") }),
+        CREATE,
+        null,
+        signal,
+      ),
+    ).toEqual({ kind: "unknown", detail: "The engine did not answer." });
+    for (const [what, answer] of [
+      ["a gateway's 404", gateway("not_found")],
+      [
+        "the engine's 404 for a route it does not serve",
+        {
+          status: 404,
+          body: { error: "no_route", message: "Nothing here serves that." },
+          fromEngine: true,
+        },
+      ],
+    ] as const) {
+      expect(
+        await settleUnknownWrite(new Engine({ revisions: { r9: answer } }), EDIT, "r9", signal),
+        what,
+      ).toEqual({
+        kind: "unknown",
+        detail: answer.fromEngine ? "Nothing here serves that." : "The engine did not answer.",
+      });
+    }
   });
 });
 

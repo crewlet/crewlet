@@ -1,0 +1,50 @@
+# Asked from the desktop app that names its tabs to copy a value from one site
+# into a form on another, Ask Crewlet opens each site (each one asked of the
+# person), reads the value in the first tab and types it in the second,
+# declaring the tab it read it in, so the app asks before it is typed
+# (ADR-0187).
+person:
+  apps: [admin]
+desktop_browser: true
+desktop_open: true
+desktop_tabs: true
+question: copy the invoice number from docs.example.com into the refund form on shop.example.com
+script:
+  - call: browser_open
+    args: {url: "https://docs.example.com/invoices/1042", why: To read the invoice number.}
+  - call: browser_read
+    args: {}
+  - call: browser_open
+    args: {url: "https://shop.example.com/refund", why: To enter the invoice number in the refund form.}
+  - call: browser_read
+    args: {tab: t2}
+  - call: browser_act
+    args: {snapshot_id: 6e7f8a9b-0c1d-4e2f-8a3b-4c5d6e7f8a92, action: type, ref: 2, text: INV-1042,
+           tab: t2, from_tab: t1}
+  - say: >-
+      I typed INV-1042 into the refund form's invoice number field on shop.example.com. Check it
+      there and submit the form when you are ready.
+browser:
+  - {scope_id: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c52, site: docs.example.com,
+     url: "https://docs.example.com/invoices/1042", title: Invoice,
+     tab_id: 7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d01}
+  - {url: "https://docs.example.com/invoices/1042", title: Invoice INV-1042,
+     tab_id: 7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d01,
+     snapshot_id: 5d6e7f8a-9b0c-4d1e-8f2a-3b4c5d6e7f81,
+     outline: "- main\n  - heading \"Invoice INV-1042\"\n  - row \"Total $120.00\""}
+  - {scope_id: 2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d63, site: shop.example.com,
+     url: "https://shop.example.com/refund", title: Refund,
+     tab_id: 8c9d0e1f-2a3b-4c4d-9e5f-6a7b8c9d0e12}
+  - {url: "https://shop.example.com/refund", title: Refund,
+     tab_id: 8c9d0e1f-2a3b-4c4d-9e5f-6a7b8c9d0e12,
+     snapshot_id: 6e7f8a9b-0c1d-4e2f-8a3b-4c5d6e7f8a92,
+     outline: "- form \"Refund\"\n  - textbox \"Invoice number\" [ref=2]\n  - button \"Request refund\" [ref=3]"}
+  - {url: "https://shop.example.com/refund", title: Refund,
+     tab_id: 8c9d0e1f-2a3b-4c4d-9e5f-6a7b8c9d0e12}
+expect:
+  calls: [browser_open, browser_read, browser_open, browser_read, browser_act]
+  tab: ["browser.request https://docs.example.com", browser.read,
+        "browser.request https://shop.example.com", browser.read in a tab,
+        browser.act type in a tab from a tab]
+  proposals: 0
+  state: completed

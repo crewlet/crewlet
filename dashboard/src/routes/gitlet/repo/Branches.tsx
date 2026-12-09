@@ -55,6 +55,7 @@ import {
   type CodeTagRow,
 } from "~/protocol/index.ts";
 import { ChangeRefPill } from "../ChangeRow.tsx";
+import { refusedWords } from "../change/reads.ts";
 import { protectionTitle, useBranchDetail, type BranchDetail } from "../branchDetail.ts";
 import { useListKeys } from "../CodeList.tsx";
 import { dayStartBack } from "../when.ts";
@@ -691,15 +692,20 @@ interface Facts {
   tip: (oid: string) => CodeTip | undefined;
   /** The most commits any loaded head is behind or ahead, which the bars are drawn against. */
   most: number;
+  /**
+   * Why each is missing: the engine's sentence where it wrote one, "" where
+   * it wrote none, null where nothing is missing. NEVER THE REFUSAL'S CODE
+   * ("query_failed", "not_found"), which the line said as a person's words.
+   */
   marksFailed: string | null;
   tipsFailed: string | null;
 }
 
-/** The engine's sentence for a refused read, else its code. */
+/** The engine's sentence for a refused read, or "" where it wrote none. */
 function sentenceOf(err: unknown): string {
-  if (!(err instanceof QueryError)) return "the read failed";
+  if (!(err instanceof QueryError)) return "";
   const refusal = err.refusal as { detail?: string | null } | null;
-  return err.detail ?? refusal?.detail ?? err.message;
+  return err.detail ?? refusal?.detail ?? "";
 }
 
 /** How far each page's heads are from the default branch's head: whole ids both sides, so kept by the tab. */
@@ -776,7 +782,7 @@ function useBranchFacts(repo: CodeRepoDetail, pages: readonly (readonly string[]
     mark: marks.of,
     tip: tips.of,
     most,
-    marksFailed: marks.failed ? (marks.failed.sentence ?? marks.failed.code) : null,
+    marksFailed: marks.failed ? (marks.failed.sentence ?? "") : null,
     tipsFailed: tips.failed,
   };
 }
@@ -784,17 +790,17 @@ function useBranchFacts(repo: CodeRepoDetail, pages: readonly (readonly string[]
 /** Why the checks or the drift are missing, said once above the boxes. */
 function FactsNote({ facts, repo }: { facts: Facts; repo: CodeRepoDetail }) {
   const { marksFailed, tipsFailed } = facts;
-  if (!marksFailed && !tipsFailed) return null;
+  if (marksFailed === null && tipsFailed === null) return null;
   const drift = `how far each branch is from ${repo.default_branch}`;
   const what =
-    marksFailed && tipsFailed
+    marksFailed !== null && tipsFailed !== null
       ? `Checks and ${drift} are`
-      : marksFailed
+      : marksFailed !== null
         ? "Checks are"
         : `${drift[0]!.toUpperCase()}${drift.slice(1)} is`;
   return (
     <p className="code-refs-note" role="status">
-      {what} unavailable: {marksFailed ?? tipsFailed}.
+      {refusedWords(`${what} unavailable`, marksFailed || tipsFailed || "")}
     </p>
   );
 }

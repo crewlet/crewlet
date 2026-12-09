@@ -94,9 +94,6 @@ func mirrorService(t *testing.T) *stream.Service {
 		Schedules: func() any { return []any{} },
 		Chart:     authz.NoChart{},
 		Holders:   holdsNobody{},
-		SeatOf: func(string) (stream.SeatState, bool) {
-			return stream.SeatState{Human: true}, true
-		},
 		Placement: func() (map[string]bool, error) { return map[string]bool{}, nil },
 	})
 	if err != nil {

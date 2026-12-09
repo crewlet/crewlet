@@ -743,7 +743,10 @@ func aCrashAtEveryCompactionStepLeavesATruthfulState(t *testing.T, newFleet NewF
 		if crash.at > 0 {
 			name += "@" + strconv.FormatInt(crash.at, 10)
 		}
-		t.Run(name, func(t *testing.T) { compactCrashAt(t, newFleet, crash) })
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			compactCrashAt(t, newFleet, crash)
+		})
 	}
 }
 
@@ -1000,7 +1003,10 @@ func aRestartedNodeKeepsTheCommitGraphOfACompactedRepository(t *testing.T, newFl
 		if control {
 			name = "the retirements withheld"
 		}
-		t.Run(name, func(t *testing.T) { restartedNodeKeepsGraph(t, newFleet, control) })
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			restartedNodeKeepsGraph(t, newFleet, control)
+		})
 	}
 }
 

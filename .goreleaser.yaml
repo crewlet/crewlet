@@ -1,8 +1,7 @@
 # How a Crewlet release is built.
 #
-# A release is still one command — `git tag v1.2.0 && git push origin v1.2.0`
-# — but what a tag produces is now a set of binaries rather than a package on
-# an index. See RELEASING.md for the runbook.
+# A release is one command, `git tag v0.2.0 && git push origin v0.2.0`, and
+# release.yml does the rest. See RELEASING.md for the runbook.
 #
 # THE TAG IS THE VERSION. Nothing in the tree records it: the tag is stamped
 # into `internal/version.value` at link time, so there is no second place for
@@ -10,21 +9,15 @@
 # local `go build` — reports its module build info instead, so it names itself
 # honestly rather than claiming to be a release.
 #
-# Rehearse locally with `make snapshot`, which builds every target and the
-# container image without touching GitHub. Run it that way rather than by
-# hand: signing is NOT part of the publish phase `--snapshot` skips, so the
-# bare command mints a real Sigstore certificate over a throwaway build, and
-# the target passes the `--skip=sign` that stops it (RELEASING.md). That a
-# rehearsal exists at all is the whole point of keeping this declarative: the
-# PyPI pipeline it replaced could only rehearse by uploading to TestPyPI.
+# THE ONE BUILD. Every binary Crewlet publishes is built here: a tag's
+# archives (`goreleaser release`), and with `--snapshot` main's image and every
+# rehearsal (`goreleaser build --snapshot`, `make snapshot`). The image is
+# built from dist/ by the Dockerfile, so the image a tag publishes runs the
+# archives' binaries, not a second build of them (RELEASING.md).
 #
-# THE IMAGE OF MAIN is not built here. `make image-context` builds its binaries
-# with this build's settings (CGO_ENABLED=0, -trimpath, -s -w, the -X stamp,
-# the notices) and .github/workflows/main-image.yml builds the image from the
-# same Dockerfile for the same two platforms, because it is stamped
-# `main-<commit>` and pushed only as `main`, which neither a release nor a
-# snapshot run of this file can do. Change the build here and change it in the
-# Makefile.
+# A rehearsal passes `--skip=sign`: signing is not part of the publish phase
+# `--snapshot` skips, so without it a rehearsal mints a real Sigstore
+# certificate over a throwaway build.
 version: 2
 
 project_name: crewlet
@@ -108,14 +101,11 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
-      # `v` + .Version, which is the TAG ITSELF: goreleaser's .Version is the
-      # tag with its `v` stripped. So `crewlet version` from a release prints
-      # exactly what `go install …@v0.2.0` prints, the name the image is
-      # tagged with and the Go module version a deployment pins — one
-      # spelling of one version everywhere. Not `.Tag`: in snapshot mode that
-      # is the PREVIOUS tag, and a rehearsal would stamp an old release's
-      # name into a build that is not it.
-      - -X github.com/crewlet/crewlet/internal/version.value=v{{ .Version }}
+      # A release stamps its tag, `v` included: what `go install …@v0.2.0`
+      # prints, the image's tag and the module version a deployment pins. A
+      # snapshot stamps its own version (below), never .Tag, which there is
+      # the PREVIOUS release's.
+      - -X github.com/crewlet/crewlet/internal/version.value={{ if .IsSnapshot }}{{ .Version }}{{ else }}{{ .Tag }}{{ end }}
     # Pinned to the commit's own timestamp rather than the build's, for the
     # same reason as -trimpath: a rebuild of a tag must be verifiable
     # against the artifact that shipped.
@@ -170,6 +160,11 @@ archives:
       - src: build/notehelper/notehelper-linux-arm64
         strip_parent: true
 
+# A snapshot is main's image or a rehearsal of it: `main-` and twelve hex
+# digits of the commit, which no release version can be (internal/version).
+snapshot:
+  version_template: "main-{{ slice .FullCommit 0 12 }}"
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256
@@ -210,9 +205,13 @@ release:
   # subjects.
   prerelease: auto
 
+  # A DRAFT until release.yml's publish job has scanned, signed and tagged the
+  # image: nobody sees a release whose image never shipped.
+  draft: true
+
   # What to do when the Release ALREADY EXISTS, which here means exactly one
-  # thing: a re-run of a tag whose late steps failed (the image push, the
-  # signing) after the Release was created. `replace` makes that re-run
+  # thing: a re-run of a tag whose later jobs failed (the image's scan,
+  # signature or tag) after the draft was created. `replace` makes that re-run
   # idempotent — the body is regenerated from the same pull request list it
   # was built from the first time.
   #
@@ -229,74 +228,3 @@ release:
 
 changelog:
   use: github-native
-
-# The container image, built once per architecture and joined under one tag.
-#
-# GHCR rather than Docker Hub: the release workflow already holds a GitHub
-# token scoped to this repository, so publishing needs no second account and
-# no second credential.
-# The image is debian:trixie-slim, and that is not a size preference — see
-# the Dockerfile, and the GLIBC note on the build above. A musl base does not
-# work at all.
-dockers_v2:
-  - id: crewlet
-    ids: [crewlet]
-    images:
-      - ghcr.io/crewlet/crewlet
-    platforms:
-      - linux/amd64
-      - linux/arm64
-    tags:
-      # The version as the binary inside reports it, `v` included (see the
-      # ldflags above), so the tag a deployment pulls and the version the
-      # engine it runs prints are the same string.
-      - "v{{ .Version }}"
-      # `latest` follows STABLE releases only. A pre-release that took it
-      # would hand `docker pull crewlet` to every operator who pinned
-      # nothing, which is the container equivalent of a pre-release becoming
-      # GitHub's "Latest".
-      - "{{ if not .Prerelease }}latest{{ end }}"
-    dockerfile: Dockerfile
-    # The image is a redistribution too, so it carries the same license and
-    # notices the archives do. Each keeps its path in the build context,
-    # which is how the Dockerfile names it.
-    #
-    # The git pin and its recipe too: the image's git stage builds git from
-    # them (the Dockerfile's `git` stage), and the build context holds only
-    # what this list names.
-    extra_files:
-      - LICENSE
-      - NOTICE
-      - build/notices/THIRD_PARTY_NOTICES.txt
-      - static/dashboard/THIRD_PARTY_NOTICES.txt
-      - build/notehelper/notehelper-linux-amd64
-      - build/notehelper/notehelper-linux-arm64
-      - scripts/git-pin.env
-      - scripts/git.sh
-    labels:
-      org.opencontainers.image.title: "{{ .ProjectName }}"
-      org.opencontainers.image.version: "v{{ .Version }}"
-      org.opencontainers.image.revision: "{{ .FullCommit }}"
-      org.opencontainers.image.created: "{{ .Date }}"
-      org.opencontainers.image.source: "https://github.com/crewlet/crewlet"
-      org.opencontainers.image.licenses: Elastic-2.0
-
-# Keyless Sigstore signing over every image pushed above, BY DIGEST — the same
-# identity and the same short-lived certificate as the checksum signature,
-# and still no key anywhere. A tag can be moved; the digest a signature names
-# cannot, so a deployment that verifies an image verifies the bytes it pulls.
-#
-# The default `artifacts` for a dockers_v2 image is the image itself, once per
-# tag it was pushed under. A stable release pushes one digest as both its tag
-# and `latest`, so that digest carries two equivalent signatures; that costs
-# a Rekor entry and buys not having to filter tags here.
-#
-# Verify with `cosign verify` naming the workflow that built it (RELEASING.md,
-# "Verifying an image"): the identity is what tells a release's image from any
-# other image a workflow of this repository could sign.
-docker_signs:
-  - cmd: cosign
-    args:
-      - sign
-      - "${artifact}@${digest}"
-      - "--yes"

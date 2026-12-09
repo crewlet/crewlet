@@ -82,12 +82,12 @@ variables to run them by hand, with `CREWLET_REQUIRE_PREREQUISITES=1` to make a
 missing one fail. A git named there must be an absolute path to a build of its
 floor's own series (2.55.x, 2.40.x); a newer git is refused naming the variable.
 
-ci.yml's `git recipe (macOS)` job runs `make test-gitproc` (gitproc's own suite
+ci.yml's `macOS` job runs `make test-gitproc` (gitproc's own suite
 on the three pins) on macOS for every pull request, so the recipe's macOS branch
 is built where a Mac contributor builds it; on Linux `make test` runs the same
-packages. Its `harness capture (macOS)` job runs `make test-capture` the same
-way: internal/flock's pin cases, a harness's output capture cases and
-internal/sockcount's suite, which rest on darwin calls no Linux job makes.
+packages. It then runs `make test-capture`: internal/flock's pin cases, a
+harness's output capture cases and internal/sockcount's suite, which rest on
+darwin calls no Linux job makes.
 
 **What fetching Chromium takes**: `curl`, `unzip` and the same SHA-256 tool;
 `zip` for `make chromium-test` (the recipe's own suite, in `make check`); and on
@@ -354,14 +354,20 @@ four binaries at a time, on any machine, compiled first the same way. Four, not 
 one per core, keeps every machine at the per-core load of CI's four-vCPU runners,
 where the suite's timing bounds are measured.
 
-**In CI each half runs on several runners at once.** A `test plan` job deals each
-half into shards by measured weight (the race half by each package's CPU, since
-its runners are CPU-bound, and the solo half by wall time) and proves every
-package lands in exactly one. Each `test (race) I/N` leg runs `make test` on its
-shard and each `end-to-end gates I/N` leg runs `make test-solo` on its own, still
-at `-p 1`, so no two packages that run alone ever share a machine. The jobs named
-`test (race)` and `end-to-end gates`, the checks `main` requires, pass only when
-the plan and every shard of their half did. A local run can do what a shard does:
+**In CI each half runs on several runners at once.** A `test plan` job sizes
+each half, and the dashboard's unit suite, from the measurement: every suite
+gets the shards it needs to end near the longest unit the measurement names,
+which no shard can end before (`go run ./internal/solo/partition size`). It
+deals each half into its shards by measured weight (the race half by each package's CPU, since
+its runners are CPU-bound, and the solo half by wall time): every package whole
+in one shard or, when heavier or longer than a shard, dealt by top-level test
+across several, every test in exactly one piece. Each `test (race) I/N` leg runs
+`make test` on its shard and each `end-to-end gates I/N` leg runs `make
+test-solo` on its own, still one binary at a time, so no two packages that run
+alone ever share a machine. The jobs named `test (race)` and `end-to-end gates`,
+the checks `main` requires, pass only when the plan and every shard of their
+half did and every package and top-level test ran exactly once. A local run can
+do what a shard does:
 
 ```bash
 make test TEST_TIMINGS=/tmp/test-timings.tsv                 # write each package's time, CPU and tests' times
@@ -370,25 +376,34 @@ make test TEST_WEIGHTS=/tmp/test-timings.tsv TEST_SHARD=2/4  # run the second of
 ```
 
 `TEST_WEIGHTS` starts the heaviest packages first. With `TEST_SHARD=I/N` the same weights deal
-the half across N shards, heaviest first, each package to the shard carrying the
-least so far; without weights the deal is by package count. A package weighs its
+the half across N shards, heaviest first, each to the shard carrying the least
+so far; without weights the deal is by package count. A package heavier than a
+shard's share, or longer than a shard, is dealt by test: each piece but one runs
+`-run` of the tests listed for it, and the last `-skip` of every listed test, so
+a test the weights do not name runs there. A shard runs its units, one `go test`
+per package or piece, as many at once as its half runs binaries (`go doc
+./internal/solo/partition`). A package weighs its
 CPU in `make test`'s half, and its wall time in `make test-solo`'s, which runs
 one package at a time; skipgate reads a package's CPU at its test binary, through
 go test's `-exec`, which it hands the `go test` it runs whenever `TEST_TIMINGS`
 is set. The file must exist (`internal/solo/partition` refuses one it cannot
-open), and an empty file is `go list`'s order. CI's weights are the shards'
-timings from the last passing run on `main`, merged by `go run
-./internal/solo/partition merge`. The Actions cache keeps them for CI, and each
-run also publishes them as its `test-weights` artifact, which a local run can
-download with `gh run download <run-id> -n test-weights`. Under each package's
-line the file names the seconds of each of its top-level tests, which is where to
-look for what a slow package spends its time on; the gate's last lines say how
+open), and an empty file is `go list`'s order. CI's weights are `main`'s
+measurement, the `test-weights` artifact each run's `measure the suite` job
+publishes: the measurement its plan dealt from, each package moved half the way
+to what this run's shards timed, red shards included (`go run
+./internal/solo/partition measure`). A local run can download it with `gh run
+download <run-id> -n test-weights`. Under each package's
+line the file names each of its top-level tests' share of the package's time
+(each moment divided among the tests running in it), which is where to look for
+what a slow package spends its time on, and its `-parallel`, `-solo` and
+`-dashboard` lines are each sharded suite's summed wall time and CPU-seconds;
+the gate's last lines say how
 much CPU the run used against the CPUs it had (telling a shard short of cores
 from one that waits) and list the run's slowest tests and subtests. None of the
 three variables changes which packages are in a half; left unset, `make test` is
-the whole half in `go list` order. `make test-solo` takes the same three: at
-`-p 1` its order changes nothing, but a shard of it takes the sum of its
-packages, so the deal is its whole wall time.
+the whole half in `go list` order. `make test-solo` takes the same three: one
+binary at a time, a shard of it takes the sum of its units, so the deal is its
+whole wall time.
 
 Both paths live outside the checkout, as in CI: the suite's own gates read the
 checkout as this repository's tree, and neither path is ignored by git, so a file
@@ -506,7 +521,12 @@ in the same words, only in a bare `go test` outside make. Never write a
 prerequisite's own skip, an `allowed.go` entry for it, or a requirement
 variable of its own: each is a second copy of that rule. What the suite only
 uses where a machine has it (a container runtime, which no make target
-requires) keeps its `Environment` entry.
+requires) keeps its `Environment` entry. So do two facts of the host that
+`internal/e2e`'s case watching a browser seat's job in a container box needs:
+the runtime's default network's gateway is an address of the host, which a
+rootless runtime's or a virtual machine's is not, and the host's firewall lets
+a container on that network connect to it, which Ubuntu's ufw does not until
+allowed.
 
 The prerequisites that legitimately vary by machine:
 
@@ -577,9 +597,11 @@ The prerequisites that legitimately vary by machine:
   that Node's own npm, offline, from the suite tree's npm cache or a stand-in
   registry on 127.0.0.1, as `TestTheLockInstallsWithEachNodesOwnNpm` installs
   it with each. The helper's live view (`internal/browser/boxhelper/live`: the
-  screen, the tabs, the check-in and the job's relay) runs the same way, and
-  two suites outside it run the real relay: `internal/browser/screen` carries
-  a real box's screen across the real bridge to a hub, and
+  screen, the tabs, the check-in and the job's relay) and a person's control
+  beside it (`internal/browser/boxhelper/control`: the hold that keeps the
+  model off the browser, and what its pages ask a person) run the same way,
+  and two suites outside them run the real relay: `internal/browser/screen`
+  carries a real box's screen across the real bridge to a hub, and
   `internal/sandbox/executor` has a run's own script start the relay and dial
   a bridge on the token of the session its box started.
 
@@ -1320,7 +1342,7 @@ request and decides whether it lands. Twelve things to know:
   week](#the-chromium-pin-is-checked-every-week) and [The floor Node is checked
   every week](#the-floor-node-is-checked-every-week).
 - **goreleaser itself floats within its major.** Every goreleaser step in
-  `.github/workflows/release.yml` asks for `version: "~> v2"`, because Dependabot
+  `.github/workflows/release.yml` and `release-check.yml` ask for `version: "~> v2"`, because Dependabot
   never bumps a `with:` input, so an exact version would age unwatched. The major
   is held because `.goreleaser.yaml` is a `version: 2` config: v3 is a hand
   migration of that file in the same change, rehearsed with `make snapshot`.
@@ -1684,7 +1706,7 @@ every week](#the-floor-node-is-checked-every-week)).
    to <b>` for the node pin, `build(deps): bump git's node floor from <a> to
    <b>` or `… client floor …` for a floor.
 
-The pull request runs the snapshot job (builds the image's git from the new pin
+The pull request runs `release-check.yml`'s snapshot (builds the image's git from the new pin
 on both platforms and holds it to the pin), and the suite builds the three gits
 on CI (about four minutes) until `main` saves them. A diff to the pin, to
 [`scripts/git.sh`](scripts/git.sh) or to the key changes the git every Gitlet
@@ -1975,7 +1997,7 @@ never hand-edited.
 ## Documentation
 
 The pages under `docs/` are the source of truth, published to
-[docs.crewlet.ai](https://docs.crewlet.ai/engine/latest/) under the engine's own
+[docs.crewlet.com](https://docs.crewlet.com/engine/latest/) under the engine's own
 path and a version: `/engine/latest/` is the newest release (until the first
 release, a redirect to `main`'s pages), `/engine/next/` is `main`, and
 `/engine/vX.Y/` an older release line, with `schema/` and `skills/` published
@@ -1997,7 +2019,7 @@ Links are checked:
   against the dashboard's route resolver, with every pointer at a
   `dashboard-design.md` heading.
 - `internal/docslinks` reads every text file for an absolute
-  `https://docs.crewlet.ai` link, failing on one the site does not build (a
+  `https://docs.crewlet.com` link, failing on one the site does not build (a
   root-shaped path, or a page, schema or skill under `/engine/latest/` or
   `/engine/next/` this tree lacks) and on a page without its trailing slash,
   which the site redirects.
@@ -2008,7 +2030,7 @@ by deleting the gate's view of it.
 A page says each thing once, linking to where a subject is explained, and an
 enumeration is a table or a list. A repeat a test reads stays: grep `_test.go`
 for the page's path before cutting one. Shortening a page keeps every heading's
-text, because code, `examples/`, absolute docs.crewlet.ai links and
+text, because code, `examples/`, absolute docs.crewlet.com links and
 `crewlet-operator` link to its anchors and `internal/docsgate` checks only
 relative markdown links: grep the tree for a heading and its slug before
 changing it. `docs/reference/metrics.md` and `alarms.md` are generated (`make
@@ -2084,8 +2106,9 @@ renders, calls, copies, runs or links:
   writes: it runs as a non-root user with a read-only root filesystem and only a
   data volume, `/tmp` and the user's home writable, so a new place the engine
   writes is a write the pod refuses.
-- **The engine image and the tag.** The `Dockerfile`, `.goreleaser.yaml`,
-  `make image-context` and `.github/workflows/main-image.yml`: the image's
+- **The engine image and the tag.** The `Dockerfile`, `.dockerignore`,
+  `.goreleaser.yaml`, `make image`, `.github/workflows/main-image.yml` and the
+  build job of `.github/workflows/release.yml`: the image's
   entrypoint, user ID and home directory, platforms, tags and labels (it reads
   the commit from `org.opencontainers.image.revision`) and the workflow's own
   path and name, which its release verifies the keyless signature against. A
@@ -2112,7 +2135,7 @@ When it does:
   image has been rebuilt. Its `CONTRIBUTING.md` ("The engine suite") and
   ADR-0002 say how to run them against another engine: `CREWLET_VERSION` for a
   commit, `CREWLET_IMG` for an image built from a checkout of this repository
-  (`make image-context`). Say what you could not run.
+  (`make image`, tagged `crewlet:dev`). Say what you could not run.
 - **Land the pair back to back, this one first.** Its tests read `main`, so its
   pull request is green only once this change is on `main` and the image
   rebuilt; a change that breaks `crewlet-operator` leaves every run of it that

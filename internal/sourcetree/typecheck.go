@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 )
 
@@ -31,6 +32,10 @@ type Listed struct {
 	// test files and XTestGoFiles its external test package's, each a name
 	// in Dir and only what this platform builds.
 	GoFiles, TestGoFiles, XTestGoFiles []string
+
+	// imports, testImports and xtestImports are what each part's files
+	// import, as go list answers them: what the check needs export data of.
+	imports, testImports, xtestImports []string
 }
 
 // Part is which files of a package a [Unit] type-checked.
@@ -50,8 +55,8 @@ const (
 
 // TypeCheck says what a gate type-checks of the module's own source, with the
 // standard library alone: [TypeCheck.Run] asks `go list -export -deps` for the
-// export data of the plain packages everything checked imports, and
-// type-checks each one from source against it.
+// export data of the plain packages what it checks imports, and nothing else,
+// and type-checks each one from source against it.
 type TypeCheck struct {
 	// Fset positions every file the check parses. Required.
 	Fset *token.FileSet
@@ -97,6 +102,9 @@ type listedJSON struct {
 	GoFiles      []string
 	TestGoFiles  []string
 	XTestGoFiles []string
+	Imports      []string
+	TestImports  []string
+	XTestImports []string
 	Error        *struct{ Err string }
 }
 
@@ -116,10 +124,15 @@ func (c TypeCheck) Run(root string, each func(*Unit) error) error {
 	if c.Fset == nil {
 		return errors.New("sourcetree: a TypeCheck positions what it parses in a FileSet, and none was given")
 	}
-	listed, exports, binaries, err := c.list(root)
+	goCmd, err := toolchain()
 	if err != nil {
 		return err
 	}
+	listed, binaries, err := c.list(goCmd, root)
+	if err != nil {
+		return err
+	}
+	exports := exportData{goCmd: goCmd, root: root, files: map[string]string{}}
 	parse := c.Parse
 	if parse == nil {
 		parse = func(filename string) (*ast.File, error) {
@@ -136,9 +149,12 @@ func (c TypeCheck) Run(root string, each func(*Unit) error) error {
 	// ONE IMPORTER FOR THE WHOLE RUN: a package read from export data is
 	// one *types.Package wherever it is imported, so a time.Time the
 	// in-package unit types is the external package's time.Time too.
-	plain := exportImporter(c.Fset, exports)
-	check := func(p *Listed, path string, names []string, imports types.Importer,
+	plain := exportImporter(c.Fset, exports.files)
+	check := func(p *Listed, path string, names, needs []string, imports types.Importer,
 		info *types.Info) (*types.Package, []*ast.File, error) {
+		if err := exports.ensure(needs); err != nil {
+			return nil, nil, err
+		}
 		files := make([]*ast.File, 0, len(names))
 		for _, name := range names {
 			f, err := parse(filepath.Join(p.Dir, name))
@@ -153,12 +169,13 @@ func (c TypeCheck) Run(root string, each func(*Unit) error) error {
 		}
 		return pkg, files, nil
 	}
-	unit := func(p *Listed, part Part, path string, names []string, imports types.Importer) (*types.Package, error) {
+	unit := func(p *Listed, part Part, path string, names, needs []string,
+		imports types.Importer) (*types.Package, error) {
 		if len(names) == 0 {
 			return nil, nil
 		}
 		info := newInfo()
-		pkg, files, err := check(p, path, names, imports, info)
+		pkg, files, err := check(p, path, names, needs, imports, info)
 		if err != nil {
 			return nil, err
 		}
@@ -169,13 +186,14 @@ func (c TypeCheck) Run(root string, each func(*Unit) error) error {
 			continue
 		}
 		if !c.Tests {
-			if _, err := unit(p, Package, p.ImportPath, p.GoFiles, plain); err != nil {
+			if _, err := unit(p, Package, p.ImportPath, p.GoFiles, p.imports, plain); err != nil {
 				return err
 			}
 			continue
 		}
 		withTests := append(append([]string(nil), p.GoFiles...), p.TestGoFiles...)
-		variant, err := unit(p, WithTests, p.ImportPath, withTests, plain)
+		variant, err := unit(p, WithTests, p.ImportPath, withTests,
+			append(append([]string(nil), p.imports...), p.testImports...), plain)
 		if err != nil {
 			return err
 		}
@@ -195,13 +213,15 @@ func (c TypeCheck) Run(root string, each func(*Unit) error) error {
 			again = tb.again
 		}
 		for _, q := range again {
-			pkg, _, err := check(q, q.ImportPath, q.GoFiles, binary, nil)
+			pkg, _, err := check(q, q.ImportPath, q.GoFiles, q.imports, binary, nil)
 			if err != nil {
 				return fmt.Errorf("%w (compiled again for %s's test binary)", err, p.ImportPath)
 			}
 			binary.built[q.ImportPath] = pkg
 		}
-		if _, err := unit(p, External, p.ImportPath+"_test", p.XTestGoFiles, binary); err != nil {
+		// The package under test is one of what the external package
+		// imports, read from export data where the binary links it plain.
+		if _, err := unit(p, External, p.ImportPath+"_test", p.XTestGoFiles, p.xtestImports, binary); err != nil {
 			return err
 		}
 	}
@@ -245,45 +265,83 @@ func exportImporter(fset *token.FileSet, exports map[string]string) types.Import
 	})
 }
 
-// list asks go list for the packages under c.Patterns and everything they
-// import: the module's packages the patterns name, in dependency order; every
-// plain package's export data by import path; and, with c.Tests, the packages
-// each test binary compiles again, by package under test, in dependency order
-// (the package and its external test package left out, but its being compiled
-// again recorded). With c.Tests it asks twice: with -test and no -export, then
-// for the export data of the plain packages that names ([Run]).
-//
-// THE TOOLCHAIN THAT BUILT THIS BINARY, because this binary's go/types may not
-// read another go's export data: the Makefile's (CREWLET_GO), or GOROOT's.
-// Neither found is fatal rather than a guess at PATH's; a plain `go test` sets
-// neither, so the caller names its go in CREWLET_GO.
-func (c TypeCheck) list(root string) ([]*Listed, map[string]string, map[string]*testBinary, error) {
-	goCmd := os.Getenv("CREWLET_GO")
-	if goCmd == "" {
-		goroot := os.Getenv("GOROOT")
-		if goroot == "" {
-			return nil, nil, nil, errors.New("sourcetree: neither CREWLET_GO nor GOROOT names the " +
-				"toolchain that built this test: run it through make, which exports CREWLET_GO, " +
-				"or set CREWLET_GO to the go command that built it")
+// exportData is the export data of every plain package the run has needed so
+// far, by import path, asked of go list only as a unit to check needs it: a
+// gate that judges part of the module builds what that part imports, and
+// never the rest of the module ([TypeCheck.Select]).
+type exportData struct {
+	goCmd, root string
+	files       map[string]string
+}
+
+// ensure asks go list once for the export data of every package in paths it
+// does not hold yet, and of what they import. A package go list could not
+// compile is answered with none, which the importer then names.
+func (e exportData) ensure(paths []string) error {
+	var missing []string
+	for _, path := range paths {
+		path, _, _ = strings.Cut(path, " ") // "q [p.test]" is q compiled again
+		if _, held := e.files[path]; held || path == "unsafe" || path == "C" || slices.Contains(missing, path) {
+			continue
 		}
-		goCmd = filepath.Join(goroot, "bin", "go")
+		missing = append(missing, path)
 	}
+	if len(missing) == 0 {
+		return nil
+	}
+	answer, err := goList(e.goCmd, e.root, append([]string{"-export", "-json=ImportPath,Export"}, missing...))
+	if err != nil {
+		return err
+	}
+	for _, p := range answer {
+		if e.files[p.ImportPath] == "" {
+			e.files[p.ImportPath] = p.Export
+		}
+	}
+	return nil
+}
+
+// toolchain is THE TOOLCHAIN THAT BUILT THIS BINARY, because this binary's
+// go/types may not read another go's export data: the Makefile's
+// (CREWLET_GO), or GOROOT's. Neither found is fatal rather than a guess at
+// PATH's; a plain `go test` sets neither, so the caller names its go in
+// CREWLET_GO.
+func toolchain() (string, error) {
+	if goCmd := os.Getenv("CREWLET_GO"); goCmd != "" {
+		return goCmd, nil
+	}
+	goroot := os.Getenv("GOROOT")
+	if goroot == "" {
+		return "", errors.New("sourcetree: neither CREWLET_GO nor GOROOT names the " +
+			"toolchain that built this test: run it through make, which exports CREWLET_GO, " +
+			"or set CREWLET_GO to the go command that built it")
+	}
+	return filepath.Join(goroot, "bin", "go"), nil
+}
+
+// list asks go list, building nothing, for the packages under c.Patterns and
+// everything they import: the module's packages the patterns name, in
+// dependency order, each with what its parts import; and, with c.Tests, the
+// packages each test binary compiles again, by package under test, in
+// dependency order (the package and its external test package left out, but
+// its being compiled again recorded). Export data is asked for later, of what
+// a checked unit imports alone ([exportData]).
+func (c TypeCheck) list(goCmd, root string) ([]*Listed, map[string]*testBinary, error) {
 	patterns := c.Patterns
 	if len(patterns) == 0 {
 		patterns = []string{"./..."}
 	}
-	fields := "-json=ImportPath,Dir,Export,ForTest,DepOnly,Module,GoFiles,TestGoFiles,XTestGoFiles,Error"
-	first := []string{"-export"}
+	fields := "-json=ImportPath,Dir,ForTest,DepOnly,Module,GoFiles,TestGoFiles,XTestGoFiles," +
+		"Imports,TestImports,XTestImports,Error"
+	var first []string
 	if c.Tests {
 		first = []string{"-test"}
 	}
 	answer, err := goList(goCmd, root, append(append(first, fields), patterns...))
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	var listed []*Listed
-	var plain []string
-	exports := map[string]string{}
 	binaries := map[string]*testBinary{}
 	for _, p := range answer {
 		path, _, recompiled := strings.Cut(p.ImportPath, " ")
@@ -301,20 +359,20 @@ func (c TypeCheck) list(root string) ([]*Listed, map[string]string, map[string]*
 				tb.self = true
 			case p.ForTest + "_test":
 			default:
-				tb.again = append(tb.again, &Listed{ImportPath: path, Dir: p.Dir, GoFiles: p.GoFiles})
+				tb.again = append(tb.again, &Listed{ImportPath: path, Dir: p.Dir, GoFiles: p.GoFiles,
+					imports: p.Imports})
 			}
 			continue
 		case recompiled || strings.HasSuffix(p.ImportPath, ".test"):
 			continue
 		}
-		exports[path] = p.Export
-		plain = append(plain, path)
 		if p.DepOnly || p.Module == nil || !p.Module.Main {
 			continue
 		}
-		l := &Listed{ImportPath: path, Dir: p.Dir, GoFiles: p.GoFiles}
+		l := &Listed{ImportPath: path, Dir: p.Dir, GoFiles: p.GoFiles, imports: p.Imports}
 		if c.Tests {
 			l.TestGoFiles, l.XTestGoFiles = p.TestGoFiles, p.XTestGoFiles
+			l.testImports, l.xtestImports = p.TestImports, p.XTestImports
 		}
 		if len(l.GoFiles)+len(l.TestGoFiles)+len(l.XTestGoFiles) == 0 {
 			// A directory this platform builds nothing of: go list -e
@@ -322,20 +380,11 @@ func (c TypeCheck) list(root string) ([]*Listed, map[string]string, map[string]*
 			continue
 		}
 		if p.Error != nil {
-			return nil, nil, nil, fmt.Errorf("sourcetree: go list could not load %s: %s", path, p.Error.Err)
+			return nil, nil, fmt.Errorf("sourcetree: go list could not load %s: %s", path, p.Error.Err)
 		}
 		listed = append(listed, l)
 	}
-	if c.Tests && len(plain) > 0 {
-		answer, err := goList(goCmd, root, append([]string{"-export", "-json=ImportPath,Export"}, plain...))
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		for _, p := range answer {
-			exports[p.ImportPath] = p.Export
-		}
-	}
-	return listed, exports, binaries, nil
+	return listed, binaries, nil
 }
 
 // goList runs `go list -e -deps` with args, then this binary's build flags,

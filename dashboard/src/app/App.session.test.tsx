@@ -3,8 +3,10 @@
  * learns that, back to wherever it was.
  *
  * This replaced a token dialog raised by the socket's refusal. What it has to
- * get right is invisible in any one screen: a `401` from ANY transport moves
- * the reader, the sign-in screens themselves are never moved (they answer
+ * get right is invisible in any one screen: the engine's `401` from ANY
+ * transport moves the reader, a proxy's moves nobody (an auth proxy's
+ * lapsed sign-in is no session the engine refused, and the frame says who
+ * answered), the sign-in screens themselves are never moved (they answer
  * their own refusals), and the move REPLACES the entry, so Back after signing
  * in does not land on the screen that could not be drawn.
  */
@@ -23,6 +25,15 @@ import {
   sessionRestored,
 } from "~/protocol/index.ts";
 import { settled } from "~/test/settle.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
+import { keepTimerFaults } from "~/test/timerFaults.ts";
+
+/** The engine refusing a browser that holds no session it accepts, under its mark. */
+const nobody = () =>
+  new Response(JSON.stringify({ error: "invalid_token" }), {
+    status: 401,
+    headers: { "Content-Type": "application/json", ...ENGINE_HEADERS },
+  });
 
 // EVERY SCREEN'S CODE IS IN BEFORE A CASE STARTS — the sign-in screens' chunk
 // and every workspace's (`app/lazyScreen.ts`) — because this suite asserts
@@ -70,7 +81,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => {};
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response(JSON.stringify({ error: "invalid_token" }), { status: 401 })),
+    vi.fn(async () => nobody()),
   );
 });
 
@@ -128,7 +139,7 @@ describe("the socket", () => {
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
-        return new Response(JSON.stringify({ error: "invalid_token" }), { status: 401 });
+        return nobody();
       }),
     );
     await mount(hash);
@@ -172,7 +183,7 @@ describe("the socket", () => {
           status === 200 ? { status: "ok", identity: "ready" } : { error: "invalid_token" };
         return new Response(JSON.stringify(body), {
           status,
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...ENGINE_HEADERS },
         });
       }),
     );
@@ -260,6 +271,100 @@ describe("a session the engine does not accept", () => {
   test("a REST 401 on any screen is enough", async () => {
     await mount("#/settings/secrets");
     await waitFor(() => expect(location.hash).toBe(loginFor("#/settings/secrets")));
+  });
+
+  // AN AUTH PROXY WHOSE OWN SIGN-IN LAPSED answers every request 401 itself:
+  // no session the engine refused, and the dashboard's sign-in, whose every
+  // post meets the same 401, cannot satisfy it. The frame stays where it is
+  // and says who answered, in place of the screen. Mutation: read the frame's
+  // or a transport's 401 by its status alone, and the tab goes to the
+  // sign-in; read the frame's unanswered state off status 0 alone, and the
+  // screen sits on placeholders that never resolve.
+  test("a proxy's 401 moves nobody, and the frame says who answered", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("<html>Sign in to the proxy</html>", { status: 401 })),
+    );
+    await mount("#/settings/secrets");
+    await settled(() => vi.mocked(fetch).mock.calls.length);
+    expect(currentSessionNeed()).toBeNull();
+    expect(location.hash).toBe("#/settings/secrets");
+    expect(screen.getByText("The engine hasn’t answered")).toBeDefined();
+    expect(
+      screen.getByText(
+        /^A 401 came back without the engine's JSON, so something in front of it answered\. Crewlet couldn’t reach the engine/,
+      ),
+    ).toBeDefined();
+  });
+
+  // THE ENGINE'S 401 CUT SHORT ON THE WAY came back under its mark, so the
+  // engine was reached and nothing here knows what it said: no sign-in, and
+  // the frame says it could not be read, never that the engine has not
+  // answered or could not be reached. Mutation: say every read nothing of the
+  // engine's answered as unanswered, and the frame says "The engine hasn’t
+  // answered" of one that carried its mark.
+  test("the engine's 401 cut short moves nobody, and the frame says it could not be read", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response('{"error":"invalid_tok', {
+            status: 401,
+            headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+          }),
+      ),
+    );
+    await mount("#/settings/secrets");
+    await settled(() => vi.mocked(fetch).mock.calls.length);
+    expect(currentSessionNeed()).toBeNull();
+    expect(location.hash).toBe("#/settings/secrets");
+    expect(screen.getByText("Who is signed in here could not be read")).toBeDefined();
+    expect(
+      screen.getByText(
+        "A 401 came back but could not be read, so nothing here knows what it said. Try again.",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByText(/hasn’t answered|couldn’t reach|in front of/)).toBeNull();
+  });
+
+  // A SESSION READ THE FRAME'S OWN CODE FAILED ON knows nothing of what came
+  // back: an answer of `null`, which the engine never sends, makes the read
+  // throw, a fault said where every uncaught error is said. The frame says
+  // who is signed in could not be read, with Try again, never that the engine
+  // has not answered or could not be reached, nor that what came back was cut
+  // short or not the engine's. Mutations: make the fault an answer the reader
+  // could not read, or draw the title off the mark alone, and the frame says
+  // the engine hasn't answered; say who answered of a fault, and a sentence
+  // stands before Try again.
+  test("a session read that threw says it could not be read, and nothing of what came back", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).endsWith("/auth/session")
+          ? new Response("null", {
+              status: 200,
+              headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+            })
+          : new Promise<Response>(() => {}),
+      ),
+    );
+    const timers = keepTimerFaults();
+    try {
+      await mount("#/settings/secrets");
+      await settled(() => vi.mocked(fetch).mock.calls.length);
+      expect(currentSessionNeed()).toBeNull();
+      expect(location.hash).toBe("#/settings/secrets");
+      expect(screen.getByText("Who is signed in here could not be read")).toBeDefined();
+      expect(screen.getByText("Try again.")).toBeDefined();
+      expect(
+        screen.queryByText(
+          /hasn’t answered|couldn’t reach|in front of|cut short|could not be done/,
+        ),
+      ).toBeNull();
+      await waitFor(() => expect(timers.thrown).toEqual([expect.any(TypeError)]));
+    } finally {
+      timers.restore();
+    }
   });
 });
 

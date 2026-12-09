@@ -462,6 +462,11 @@ type SessionTake struct {
 	// MaxBytes of payload text, and the rest stay inline.
 	MediaApart bool
 
+	// CountPlain says the take counts the plaintext the archive expands to
+	// ([TakenSession.Plain]): asked only where every node applying the
+	// executor log reads a capture stating it ([SessionPolicy.PlainRead]).
+	CountPlain bool
+
 	// KeepPaceMiB is the store's pace units (objstore.PaceFor) the take's keep
 	// uploads its objects in, its budget's ([takeBound]): a take keeping its
 	// media apart keeps no more apart than that pace holds, every object's
@@ -549,6 +554,12 @@ type TakenSession struct {
 	// prefix's, else 0, as for a file the box rewrote, cut or rewound before
 	// it was taken. Nil from a taker that checks none.
 	RunLines func() int64
+
+	// Plain is the plaintext the archive expands to, as the take's scrub read
+	// it, once Body has been read to its end: what a resume of the session
+	// loads ([SessionCapture.PlainBytes]). Zero where Body was not read
+	// whole; nil from a taker that measures nothing.
+	Plain func() int64
 
 	// ResumeRead says Archive.Version is a release whose resume this build
 	// read, as [CarryCheck.ResumeRead] says of a box's (the executor's

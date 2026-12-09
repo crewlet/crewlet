@@ -10,9 +10,11 @@
 // helper's one Version, and helper.mjs attaches them to the supervisor, which
 // imports nothing of them. internal/browser holds the wire, and the bounds
 // config.json carries for the box beside this package's own knobs
-// ([ScreencastFlowMajor] and its fellows). The split is boxhelper's: what
+// ([OversizeQuality] and its fellows). The split is boxhelper's: what
 // sits behind relay.sock is here, the browser's server (ensure, the tree,
-// the supervisor, serving, the fence, the shim) there.
+// the supervisor, serving, the fence, the shim) there. A person's control,
+// composed beside the live view (internal/browser/boxhelper/control), answers
+// the model's calls in the server's place, as this package answers none.
 //
 // # What attaches
 //
@@ -42,7 +44,10 @@
 // as a page loads, since no DevTools event tells a title a script sets
 // (measured 2026-11-25: target discovery tells the title a page loads with
 // and no later one) and Playwright has none. A user name or password in an
-// address never leaves the box.
+// address never leaves the box. The control beside the live view observes the
+// pages: each opening, each closing, every page closing as a browser is
+// forgotten, and each main frame's commit, a page's first told as it is
+// added, since a popup is added once its first navigation has committed.
 //
 // # The page in view
 //
@@ -65,46 +70,64 @@
 //
 // # The screen
 //
-// A screencast of the page in view, on its own session, only while the
-// relay's newest watch says on; never Playwright's own, whose frames carry no
+// The page in view's screen, on its own session, only while the relay's
+// newest watch says on; never Playwright's screencast, whose frames carry no
 // device size and whose frames in flight it fixes. It stops on a watch of
-// off, on the relay's bye and on its connection's close; the next relay's
-// watch starts it again. Each start, and each change of page, opens with one
-// capture of the page as it is, sent before any frame of the screencast.
+// off, on the relay's bye and on its connection's close, and what it runs
+// stops with it; the next relay's watch starts it again. Each start, and
+// each change of page, opens with one capture of the page as it is, sent
+// whatever it shows.
+//
+// While the page changes the screen takes one capture a slot and runs no
+// screencast: Chromium's screencast copies every frame the compositor draws,
+// sixty a second on a page that moves, whatever its parameters ask, since
+// they act only on the copies. A capture that shows what the one before it
+// did, its bytes and the page's size and scale alike, is not sent, and a
+// screencast stands watch instead: on a still page the compositor draws
+// nothing, so it costs nothing there. It is started with every frame and
+// nothing else, at the quality of the capture that found the page still and
+// bounded by that capture's size, into which it fits the page as the capture
+// was fitted; its first frame, the page as it is, is sent, and every frame
+// is acknowledged to Chromium as it comes. Any later frame unlike the first
+// (its bytes, or the page's size, offset or scale), or a resize, is a
+// change; an alike one is not, since a scaled capture's device emulation,
+// undone as it answers, can draw the still page again once the screencast
+// runs, late where the page's main thread is busy. On a change the
+// screencast is stopped at once and the captures take over,
+// the first sent whatever it shows, until two agree again, so the last
+// picture always arrives. A capture never runs beside its page's
+// screencast, since it makes its page's compositor draw, which that
+// screencast reads as a change, so a capture waits for the answer to its
+// page's last stop. It waits for no other page's: a capture makes no other
+// page draw, and the floor pin answers the stop of a page whose main thread
+// is busy only once it is free, and a crashed page's never (measured
+// 2026-11-28 on both pins). This rests on two things the suite holds each
+// pin to (ADR-0182, Measured): a start over a still page sends one frame,
+// and captures of an unchanged page encode to the same bytes; a build that
+// broke either would keep a still page in the captures, one a slot.
 //
 // One frame is in flight at every rate: the container is the browser's one
-// cell, where a post's round trip is milliseconds against a slot. A slot opens
-// once 1000/fps ms have passed since the last frame sent and none awaits its
-// frame_ack: the newest frame held is sent and the older are acknowledged to
-// Chromium unsent, so no picture is slots old; and a frame sent is
-// acknowledged once its frame_ack has come and the next slot has opened, so
-// what Chromium sends then is what the page shows then.
-//
-// The last picture always arrives. From ScreencastFlowMajor on, the screencast
-// is given its flow pair, one frame in flight and the last frame made meanwhile
-// sent on its acknowledgement: measured on 2026-11-25, every Chrome for Testing
-// build from 154 to 159 and Playwright's 159.0.8154.6 does so, and 153
-// declares neither and keeps three. Below it, once a screencast frame sent
-// has had its slot, frames.quiet_ms with no frame takes one capture, and a
-// still page, its capture taken, takes no more. On either arm a page that
-// resizes takes one capture: measured the same day, after a scaled capture
-// the screencast sent the resized page under its old device size, or not at
-// all, in some runs; with no capture, in none of twelve. A capture is an
-// ordinary frame, of the visual viewport, its metadata from the same layout
-// metrics; it resizes no page, and is scaled only where it must be, for a
-// page past the frame bound or a frame past the byte bound.
+// cell, where a post's round trip is milliseconds against a slot. A slot
+// opens once 1000/fps ms have passed since the last frame sent and none
+// awaits its frame_ack. A capture that sends nothing and starts no
+// screencast, one that failed or that never fits, takes its slot as a frame
+// sent does, so a page whose captures fail is captured no faster; a failed
+// capture is logged once until one succeeds. A capture is an ordinary frame,
+// of the visual viewport, its metadata from the same layout metrics, read
+// afresh for each; it resizes no page, and is scaled, by a clip, only where
+// it must be, for a page past the frame bound or a frame past the byte bound,
+// since a scaled capture runs through device emulation.
 //
 // A frame's header is what the panel maps clicks with: its JPEG's own size,
 // read as the hub reads it (jpeg.mjs mirrors image/jpeg's DecodeConfig within
 // internal/browser's JPEGHeaderBytes), and the page's device size, offset and
-// scale. A frame the hub would refuse is dropped, and one past
-// frames.max_bytes replaced by one capture at frames.oversize_scale and
-// oversize_quality, sent only if it fits; either is acknowledged to Chromium
-// at the next slot, as an older frame is, since acknowledged at once, a page
-// whose every frame passed the bound was measured running Chromium flat out.
-// The screen decodes no pixel and evaluates nothing in a page, and every
-// call it makes is in cdp.mjs's table, which refuses one off it and which the
-// suite holds to each pin.
+// scale. A frame the hub would refuse is dropped, logged. A capture past
+// frames.max_bytes is taken again at frames.oversize_scale and
+// oversize_quality, sent only if it fits; a screencast's first frame past it
+// is dropped, since the capture that would replace it would run beside the
+// screencast. The screen decodes no pixel and evaluates nothing in a page,
+// and every call it makes is in cdp.mjs's table, which refuses one off it and
+// which the suite holds to each pin.
 //
 // # The state and the check-in
 //
@@ -113,11 +136,18 @@
 // supervisor's state), and its tabs: at most state.max_tabs, the page in view
 // among them and alone in front, none in front when no page is in view. A
 // title loses its control characters and is cut to state.title_chars; an
-// address past state.url_bytes is its origin. The whole is fitted to
-// state.max_bytes as the relay will post it, addresses to origins and then
-// titles, each from the last tab. The newest replaces one not yet written.
+// address past state.url_bytes is its origin. Beside them it carries the
+// control's fields: while a person's hold lives, the control's word on it, its
+// job, epoch and phase (internal/browser's StateHold); and what the browser's
+// pages ask (internal/browser/boxhelper/control's "Dialogs and the file
+// chooser"), each dialog and the file chooser only on a tab the state lists.
+// The whole is fitted to state.max_bytes as the relay will post it: dialogs'
+// messages from the last dialog, then addresses to origins and then titles,
+// each from the last tab. The newest replaces one not yet written.
 // The check-in tells the relay whether its own job's shim holds the browser,
-// and since when by the box's clock: after its hello, and as that changes.
+// and since when by the box's clock: after its hello, and as that changes;
+// and what of a person's control the box plays (internal/browser's Play), the
+// control's word, none without one beside the live view.
 //
 // # relay.sock
 //
@@ -130,7 +160,11 @@
 // accepted relay closes the one before, and is sent the newest state and its
 // check-in. A record past its bounds or off its end's types, a watch at a
 // rate the settings do not name, or any other malformed record ends the
-// connection, logged, and the supervisor serves on.
+// connection, logged, and the supervisor serves on. A relay's hold and ended
+// records go to the control, which ends the connection on one off its shape,
+// or a hold of another job than the relay's, as a live view composed without
+// one ends it on any; the control's hold reports go to the relay of their
+// job alone, which the live view lets it send to.
 //
 // # The relay
 //
@@ -148,32 +182,69 @@
 // appends to browser-relay.log, at most relay.log_bytes, past which one line
 // says it stops.
 //
-// It says its job's hello on relay.sock. Refused as another helper's, it
-// exits 69, which no retry in its job changes; on any other refusal, or a
-// socket absent or closed, it connects again at the retry's pace, and
-// meanwhile posts a check-in of its own saying no supervisor answers. After
-// each hello it restates its watch.
+// It says its job's hello on relay.sock. Refused as another helper's, it exits
+// 69, which no retry in its job changes; on any other refusal, or a socket
+// absent or closed, it connects again at the retry's pace, and meanwhile posts
+// a check-in of its own saying no supervisor answers. From each poll's answer
+// it hands its supervisor, in this order, its watch where it changed; the hold
+// it states, which renews it; the commands its hub queued past the relay's
+// cursor (internal/browser's Command), each ended as an ended record, one at
+// or below the cursor a repeat, and a kind this build does not read logged
+// once a hub and handed to nothing; and a hold of epoch 0 where it states
+// none, as a hub of an older build states none: so an end reaches the box in
+// the engine's words before the hold that carried none is let go. An answer
+// whose hold names another job, or whose commands are off their shape, is
+// unread. The cursor becomes the answer's only once every command is written
+// to a link that answered its hello: with none, the commands wait for the next
+// hello, and the hub, which answers at once while commands wait past the
+// cursor, is asked again once one is answered, or at the backoff's pace. After
+// each hello it restates its watch, then the newest hold and the commands no
+// link took, in that same order, the hold for what is left of its time to
+// live since its answer came and not at all once none is: a box whose relay
+// reconnects holds no longer than its hub said, and still gets an end's words
+// before the release that follows them.
+//
+// It posts each hold's report its supervisor sends to the bridge's outcome
+// verb as it came, adding how many hubs' answers stated that hold, which it
+// counts for the newest control.untold epochs since the supervisor never
+// sees a hub: one post out a report, by its id, retried at the verb's backoff
+// until taken or refused for good, a 404 of a node whose build serves no
+// outcome among the retries, and given up at relay.outcome_give_up_ms; one
+// past relay.outcome_bytes is dropped, logged. Its own check-in, no
+// supervisor answering, names no play.
 //
 // It reaches the bridge directly, through HTTP agents of its own that no proxy
 // variable reaches, as the harness does. A request ends at the first of its
 // whole answer, a refusal or reset of its connection, its bound, and an answer
-// past relay.body_bytes, even one under way; one that fails is retried as a 503
-// is, but a poll given up at its bound is asked again at once. One poll is held
-// at a time: the next names each 200's hub and level, so it is held rather than
-// answered at once; the answer's watch is told the supervisor where its rate is
-// one the settings name; and a new hub has the newest state and check-in posted
-// again. A frame is posted with its header less its type and acknowledged once
-// answered, or given up at relay.frame_give_up_ms; one refused as too fast is
-// acknowledged once its Retry-After has passed, and never posted again. States
-// and check-ins are posted newest only, one at a time, relay.post_gap_ms apart
-// under the hub's rate, again until taken or superseded; the backoff is each
-// verb's, so one refused holds back the next of its kind, newer or not, and
-// only one taken or dropped resets it. Of each answer, a 2xx is done; a 401, or
-// a 404 the hub says not_found, ends the relay; a 400, 405, 413 or 415 is
-// dropped, logged by verb, a poll so refused asked again at the retry's pace;
-// and anything else, a 404 of a route another build lacks among it, is retried,
-// doubling from relay.retry_base_ms to relay.retry_ceiling_ms, spread by
-// relay.retry_jitter, never under a Retry-After.
+// past relay.body_bytes, even one under way; one that fails is retried as a
+// 503 is, but a poll given up at its bound is asked again at once. One poll is
+// held at a time: the next names each 200's hub and level, so it is held
+// rather than answered at once, and after, the cursor, only where the hub it
+// names gave one, since a hub of an older build refuses a parameter it does
+// not declare; a poll naming after refused so, 400 invalid_query, as a seat
+// moved to such a hub meets, drops the cursor and asks again without it at the
+// backoff's pace. The answer's watch is told the supervisor where its rate is
+// one the settings name; and a hub it has not heard from, the first included,
+// has the newest state and check-in posted again, each unless that hub
+// answered its post, taking it or refusing it for good. A serving hub's answer
+// names it (internal/browser's HubHeader); one naming none, as every answer of
+// an older bridge does, is no hub's, so against such a bridge each hub the
+// relay hears, the first included, is posted the newest again. A hub of
+// another build is still offered what one before it refused. A frame is posted
+// with its header less its type and acknowledged once answered, or given up at
+// relay.frame_give_up_ms; one refused as too fast is acknowledged once its
+// Retry-After has passed, and never posted again. States and check-ins are
+// posted newest only, one at a time, relay.post_gap_ms apart under the hub's
+// rate, again until taken or superseded, and one the supervisor sends again,
+// as it does after each hello, is posted again whatever a hub answered it
+// before; the backoff is each verb's, so one refused holds back the next of
+// its kind, newer or not, and only one taken or dropped resets it. Of each
+// answer, a 2xx is done; a 401, or a 404 the hub says not_found, ends the
+// relay; a 400, 405, 413 or 415 is dropped, logged by verb, a poll so refused
+// asked again at the retry's pace; and anything else, a 404 of a route another
+// build lacks among it, is retried, doubling from relay.retry_base_ms to
+// relay.retry_ceiling_ms, spread by relay.retry_jitter, never under a
+// Retry-After.
 //
 // It leaves, bye to the supervisor and exit 0, on TERM, INT or HUP, on the
 // ends above, and once its parent's pid, read every relay.parent_ms, differs
@@ -190,6 +261,9 @@
 // relay's run as its job's script starts it against a stand-in bridge and
 // supervisor (boxhelpertest.FakeBridge, Box.Relay, Box.StandIn). The screen's
 // pacing, the table, the state's fitting, the ids and the relay's retries,
-// gaps, TERM and parent check run on the probe's clock. No Go text names a
-// DevTools method (internal/browser).
+// gaps, TERM, parent check and restated holds run on the probe's clock, as
+// does the screen once a relay's connection closes, through the live view's
+// own relay.sock: with the relay gone, nothing reaches relay.sock for a real
+// browser's case to read. No Go text names a DevTools method
+// (internal/browser).
 package live

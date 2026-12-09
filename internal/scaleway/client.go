@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 )
 
 // APIBase is Scaleway's API. Fixed rather than configurable, so a provisioner
@@ -161,15 +162,16 @@ func NewClient(opts ClientOptions) (*Client, error) {
 // OrganizationID is the organization this client addresses.
 func (c *Client) OrganizationID() string { return c.org }
 
-// The console pages where a person settles what only Scaleway can.
+// The console pages where a person settles what only Scaleway can, each a
+// shortcut Ask Crewlet opens too ([outside]).
 const (
-	ApplicationsURL = "https://console.scaleway.com/iam/applications"
-	PoliciesURL     = "https://console.scaleway.com/iam/policies"
-	APIKeysURL      = "https://console.scaleway.com/iam/api-keys"
-	ProjectsURL     = "https://console.scaleway.com/organization/projects"
-	OrganizationURL = "https://console.scaleway.com/organization/settings"
-	SecurityURL     = "https://console.scaleway.com/settings/organization/security"
-	QuotasURL       = "https://console.scaleway.com/organization/quotas"
+	ApplicationsURL = outside.ScalewayApplicationsURL
+	PoliciesURL     = outside.ScalewayPoliciesURL
+	APIKeysURL      = outside.ScalewayAPIKeysURL
+	ProjectsURL     = outside.ScalewayProjectsURL
+	OrganizationURL = outside.ScalewayOrganizationURL
+	SecurityURL     = outside.ScalewaySecurityURL
+	QuotasURL       = outside.ScalewayQuotasURL
 )
 
 // sleep waits for d or until ctx is done.

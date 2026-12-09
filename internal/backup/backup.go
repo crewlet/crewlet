@@ -135,10 +135,36 @@
 // the store lost whose file such a record touched is counted as replaced rather
 // than lost. It needs an eviction and a store loss on one file inside one
 // backup; the collector's daily audit reports the object either way.
+//
+// # Restoring
+//
+// [Verify] reads a backup back and refuses it unless every file is the one the
+// backup wrote (each store copy's and snapshot's SHA-256, each object against
+// the directory's [ObjectIndexName], which the manifest's digest covers) and
+// this build can restore it: a manifest decoded STRICTLY, since a field this
+// build does not know describes something it would leave behind, and no schema
+// version or state log the build does not carry. Every restore step is a method
+// of what it answers ([Verified]), so nothing restores an unverified backup.
+// Which node it goes onto, and in what order, is internal/engine's Restore.
+//
+// A stream comes back by the server's own protocol, as its snapshot was taken:
+// a restore request naming the stream with the manifest's configuration and
+// state VERBATIM, raw JSON, then the snapshot in chunks, each answered with the
+// server's credit or refusal, then an empty message answered with the restored
+// stream. Verbatim because a field this build does not know must survive, and
+// because the instant a node's rows are keyed to is the one the stream's
+// creator stamped into its configuration (statelog.CreatedAtKey): handed back
+// changed, every node refuses the log as recreated. The server rebuilds the
+// stream's duplicate window from its records' operation ids before it answers
+// the restore (nats-server 2.15.3); TestARestoredStreamHoldsWhatWasSnapshotted
+// pins it.
 package backup
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -159,6 +185,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/references"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
@@ -249,6 +276,12 @@ type Manifest struct {
 	// binary than the schema in the copy is not supported, and this is
 	// what lets an operator see that before trying.
 	EngineVersion string `json:"engine_version"`
+
+	// Keys names every key of the taking node's keyring (secrets.keys), each
+	// with a fingerprint ([KeyFingerprint]), never the material: what its sealed
+	// values and signed records may be under, so a restore refuses a node whose
+	// keyring lacks one or holds other material under its id.
+	Keys []KeyRef `json:"keys,omitempty"`
 
 	// Stores describes the database copies, one per estate: the node's own
 	// store and the replicated estate beside it, which every node opens
@@ -637,6 +670,7 @@ func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {
 		TakenAt:       started,
 		NodeID:        s.nodeID,
 		EngineVersion: version.String(),
+		Keys:          keyRefs(s.ring),
 	}
 
 	// EVERY ESTATE THE NODE HOLDS, and none of them is optional. A data
@@ -720,6 +754,7 @@ func (s *Service) Take(ctx context.Context, dir string) (Manifest, error) {
 		if pass, err = s.newObjectPass(ctx, dir, path); err != nil {
 			return Manifest{}, err
 		}
+		defer pass.dropIndex()
 		if err := pass.carryCopy(ctx); err != nil {
 			return Manifest{}, err
 		}
@@ -1053,6 +1088,41 @@ func writeManifest(dir string, manifest Manifest) error {
 		return fmt.Errorf("backup: place %s: %w", final, err)
 	}
 	return nil
+}
+
+// KeyRef is one key a backup's node held: its id and [KeyFingerprint].
+type KeyRef struct {
+	ID          string `json:"id"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+// keyFingerprintLabel keys the fingerprint's HMAC, so it is a value nothing
+// else derives from the key.
+const keyFingerprintLabel = "crewlet backup key fingerprint"
+
+// KeyFingerprint is a non-secret fingerprint of a key's material: an HMAC of a
+// fixed label under the key, so two keyrings are compared without either key
+// leaving its node, and the fingerprint opens nothing.
+func KeyFingerprint(material string) (string, error) {
+	key, err := secrets.DecodeKey(material)
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(keyFingerprintLabel))
+	return hex.EncodeToString(mac.Sum(nil)[:16]), nil
+}
+
+// keyRefs is ring's keys as a manifest names them, sorted by id. A key whose
+// material does not decode (refused at boot) keeps an empty fingerprint.
+func keyRefs(ring recordseal.Keyring) []KeyRef {
+	refs := make([]KeyRef, 0, len(ring.Keys))
+	for _, k := range ring.Keys {
+		fp, _ := KeyFingerprint(k.Material)
+		refs = append(refs, KeyRef{ID: k.ID, Fingerprint: fp})
+	}
+	slices.SortFunc(refs, func(a, b KeyRef) int { return strings.Compare(a.ID, b.ID) })
+	return refs
 }
 
 // storeBytes reports the size of every database copy, or 0 when there is none.

@@ -3,11 +3,11 @@ paths:
   - "{schema,docs,cmd/crewlet}/**"
   - "internal/{api,config,coord,engine,estate,eventfan,executorkeep,hostbox,jira,jsapi,jsinflight,jsprovision,mcp,objstore,observe,org,presence,queue,sandbox,seataccess,statelog,store,confluence,atlassianhost,artifacts,envref}/**"
   - "internal/providers/llm/harness/**"
-  - "{Dockerfile,.goreleaser.yaml,Makefile,.github/workflows/main-image.yml}"
+  - "{Dockerfile,.goreleaser.yaml,Makefile,.github/workflows/main-image.yml,.github/workflows/release.yml}"
   - ".claude/worktrees/*/{schema,docs,cmd/crewlet}/**"
   - ".claude/worktrees/*/internal/{api,config,coord,engine,estate,eventfan,executorkeep,hostbox,jira,jsapi,jsinflight,jsprovision,mcp,objstore,observe,org,presence,queue,sandbox,seataccess,statelog,store,confluence,atlassianhost,artifacts,envref}/**"
   - ".claude/worktrees/*/internal/providers/llm/harness/**"
-  - ".claude/worktrees/*/{Dockerfile,.goreleaser.yaml,Makefile,.github/workflows/main-image.yml}"
+  - ".claude/worktrees/*/{Dockerfile,.goreleaser.yaml,Makefile,.github/workflows/main-image.yml,.github/workflows/release.yml}"
 ---
 
 # crewlet-operator — Update It in the Same Change
@@ -19,13 +19,13 @@ What needs one — anything it renders, calls, copies, runs or links:
 - **A route or an answer it calls** — `/health`, `/ready`, `/fleet`, `/agents`, `/config`, `/secrets` and the pause tools of `/operator/mcp`: path, method, status, error envelope, the fields it reads, the paths a validation error names, who may call it
 - **A decision it copies** — the engine functions its `internal/render/mirror_test.go` fingerprints by file and name, and the harness profiles (`harnessprofile`)
 - **How the engine runs in a pod** — `crewlet run -config`, the `CREWLET_*` variables, ports, probes, the drain and its grace, and where the engine writes: it runs non-root on a read-only root filesystem, with only a data volume, `/tmp` and the home directory writable
-- **The image and the tag** — `Dockerfile`, `.goreleaser.yaml`, `make image-context`, `main-image.yml` (its path and name: its release verifies the signature against them), and any `v*` tag
+- **The image and the tag**: `Dockerfile`, `.dockerignore`, `.goreleaser.yaml`, `make image`, `main-image.yml` (its path and name: its release verifies the signature against them), `release.yml`'s build job (a release image's tags and labels), and any `v*` tag
 - **A page or heading it links** — `https://github.com/crewlet/crewlet/blob/main/docs/<page>.md#<heading>`; its docs gate fails when one goes
 
 Rules:
 - **Look in its tree before you commit, not in your memory** — grep it for what you change and for the engine file you edit. No hit means nothing is needed
 - **Make the change there; a note is not the change** — on a branch of it, by its own conventions (its `CLAUDE.md`, `make check`, `git commit -s`). If it cannot be reached, say exactly what it needs in your summary and the pull request
-- **Prove it against this change, not `main`** — `CREWLET_VERSION` for a commit, `CREWLET_IMG` for an image built with `make image-context` (its `CONTRIBUTING.md`, "The engine suite"). Say what you could not run
+- **Prove it against this change, not `main`** — `CREWLET_VERSION` for a commit, `CREWLET_IMG` for an image built with `make image` (its `CONTRIBUTING.md`, "The engine suite"). Say what you could not run
 - **Deliver on this change's terms** — push and open a pull request there only when you do here, each naming the other; land the pair back to back, this one first
 - **Follow `main` plainly** — its API is `v1alpha1`: the companion change is a rename or reshape with no alias, both-spellings reader or engine-version switch, unless it has shipped a tag carrying the surface
 

@@ -725,6 +725,10 @@ type CoordinatorOptions struct {
 	// per launch ([SessionMeter]). Nil measures nothing.
 	Carries SessionMeter
 
+	// Collects is told each piece this node's reads of its runs' boxes
+	// refused or did not show, and why ([CollectMeter]). Nil counts nothing.
+	Collects CollectMeter
+
 	// Conversations is told, once the executor log has a turn's end, the
 	// verdict its conversation is told ([PendingRun.ConversationNotice],
 	// [ConversationTeller]). Nil tells nobody.
@@ -866,6 +870,8 @@ type Coordinator struct {
 	spoolRoom *spoolRoom
 	// sessionMeter is [CoordinatorOptions.Carries].
 	sessionMeter SessionMeter
+	// collectMeter is [CoordinatorOptions.Collects].
+	collectMeter CollectMeter
 	// conversations is [CoordinatorOptions.Conversations].
 	conversations ConversationTeller
 	// answerBudget is the node's answer budget ([CoordinatorOptions.AnswerBudget]).
@@ -1143,6 +1149,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		sharedPack:    make(chan struct{}, 1),
 		spoolRoom:     newSpoolRoom(opts.Spools),
 		sessionMeter:  opts.Carries,
+		collectMeter:  opts.Collects,
 		conversations: opts.Conversations,
 		answerBudget:  opts.AnswerBudget,
 		relaunchWait:  relaunchAskWait,
@@ -2255,7 +2262,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	}
 	handle := run.Handle()
 	handle.BridgeHolderChanged = away
+	handle.FailureReadBy = failureReadBy(ctx, run, read, ThreadTraitsOf(runner))
 	result, err := runner.Collect(ctx, box, handle, c.answerBudget)
+	countWithheld(c.collectMeter, result.Withheld)
 	if err != nil {
 		return Result{}, false, err
 	}
@@ -2307,6 +2316,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// answer handing the read back box-answered ([boxAnsweredError]).
 	asked := c.asksSummary(runner)
 	reading := c.readMainThread(ctx, run, box, runner, read, at, result, asked)
+	countWithheld(c.collectMeter, reading.Withheld)
 	result.ResumedCount, result.CountProvider, result.NextRequest = reading.Count, reading.Provider, reading.Next
 	if err := c.settleReceipts(ctx, run, reading.Receipts, read); err != nil {
 		return Result{}, false, &boxAnsweredError{err: err, end: at.harnessEnd()}

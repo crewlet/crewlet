@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -30,7 +31,7 @@ func TestAStopEndsTheRunningExecutorAndClosesItsTurnAsStopped(t *testing.T) {
 	stateDir := t.TempDir()
 	// NOTHING WRITES THIS FILE: the run holds until something ends it.
 	release := filepath.Join(t.TempDir(), "never-released")
-	env := map[string]string{codingModeEnv: codingModeHeld, codingReleaseEnv: release}
+	env := map[string]string{standintest.ModeEnv: standintest.ModeHeld, standintest.ReleaseEnv: release}
 	model := newScriptedModel(t)
 	n := &codingNode{node: bootCompany(t, sandboxCompany(t, model, stateDir), model, env),
 		stateDir: stateDir}

@@ -1,0 +1,318 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"testing/iotest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/objstore/collect"
+	"github.com/crewlet/crewlet/internal/objstore/memobj"
+)
+
+// THE STORAGE LIMIT HOLDS AT, OVER AND UNDER A LOWERED LIMIT: a node's store
+// refuses a put once the last count reaches the limit, one that would pass it,
+// and every put once the limit is lowered below what is stored, while a put
+// that fits is stored and counted at once, before the next count names it.
+//
+// Mutation: drop this node's own puts from what is used, or read a limit
+// lowered below the count as room, and a case here names it.
+func TestAStoreIsHeldToTheCompanysStorageLimit(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fleet := coordmemory.NewFleet()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	setLimit := func(limit int64, backups bool) {
+		t.Helper()
+		held, _, err := fleet.OperatorLimits(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held.MaxStorageBytes, held.StorageCountsBackups, held.SetAt = &limit, backups, now
+		if _, ok, err := fleet.SetOperatorLimits(ctx, held); err != nil || !ok {
+			t.Fatalf("premise: set the limit: %v, %v", ok, err)
+		}
+	}
+	count := func(bytes, backups int64, at time.Time) {
+		t.Helper()
+		if err := fleet.RecordStorageCount(ctx, coord.StorageCount{Node: "node-a", Bytes: bytes,
+			BackupBytes: backups, CountedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clock := now
+	room := &storageRoom{records: fleet, now: func() time.Time { return clock }}
+	store, err := objstore.NewStore(memobj.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.LimitRoom(room)
+	put := func(n int) error {
+		_, err := store.Put(ctx, bytes.NewReader(make([]byte, n)), 1<<20, objstore.PutMeta{})
+		return err
+	}
+	left := func() int64 { t.Helper(); return storageLeft(t, room) }
+
+	if err := put(500); err != nil {
+		t.Fatalf("a put with no limit set = %v", err)
+	}
+	count(900, 0, now)
+	setLimit(1000, false)
+	if err := put(101); !errors.Is(err, objstore.ErrStorageLimit) {
+		t.Errorf("a put over what is left = %v, want it refused as a full store", err)
+	}
+	clock = now.Add(time.Second)
+	if err := put(100); err != nil {
+		t.Errorf("a put of exactly what is left = %v, want it stored", err)
+	}
+	// AT THE LIMIT by this node's own put, before any count names it.
+	if err := put(1); !errors.Is(err, objstore.ErrStorageLimit) {
+		t.Errorf("a put at the limit = %v, want it refused", err)
+	}
+	// A COUNT THAT READ THE ROWS AFTER THAT PUT names it: counted once.
+	count(1000, 0, now.Add(2*time.Second))
+	if got := left(); got != 0 {
+		t.Errorf("left after the count = %d, want 0", got)
+	}
+	// THE LIMIT LOWERED BELOW WHAT IS STORED refuses every put, the
+	// smallest included, and deletes nothing.
+	setLimit(400, false)
+	if err := put(0); !errors.Is(err, objstore.ErrStorageLimit) {
+		t.Errorf("a put under a lowered limit = %v, want it refused", err)
+	}
+	// BACKUPS COUNT ONLY WHERE THE LIMITS SAY SO.
+	count(100, 250, now.Add(3*time.Second))
+	if got := left(); got != 300 {
+		t.Errorf("left with backups not counted = %d, want 300", got)
+	}
+	setLimit(400, true)
+	if got := left(); got != 50 {
+		t.Errorf("left with backups counted = %d, want 50", got)
+	}
+}
+
+// storageLeft is what room has left under its limit, as a hold opened now sees
+// it.
+func storageLeft(t *testing.T, room *storageRoom) int64 {
+	t.Helper()
+	h, err := room.Hold(t.Context())
+	if err != nil || h == nil {
+		t.Fatalf("a hold under a limit = %v, %v", h, err)
+	}
+	held := h.(*storageHold)
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	return held.limit - room.used(held.backups)
+}
+
+// limitedFleet is a coordination store holding a storage limit and a count of
+// the company's files.
+func limitedFleet(t *testing.T, limit, counted int64, at time.Time) *coordmemory.Fleet {
+	t.Helper()
+	fleet := coordmemory.NewFleet()
+	if _, ok, err := fleet.SetOperatorLimits(t.Context(), coord.OperatorLimits{MaxStorageBytes: &limit,
+		SetAt: at}); err != nil || !ok {
+		t.Fatalf("premise: set the limit: %v, %v", ok, err)
+	}
+	if err := fleet.RecordStorageCount(t.Context(), coord.StorageCount{Node: "node-a", Bytes: counted,
+		CountedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	return fleet
+}
+
+// PUTS AT ONCE ON ONE NODE STORE NO MORE THAN THE LIMIT LEAVES: each takes its
+// room under the room's lock as its bytes move, so eight 1000-byte puts
+// against 1000 bytes left store one file, and the room ends holding exactly
+// what was stored and nothing taken.
+//
+// Mutation: check the room once before the bytes move and count the put only
+// once it ends, and the eight store 8000 bytes.
+func TestPutsAtOnceOnOneNodeStoreNoMoreThanTheLimit(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	room := &storageRoom{records: limitedFleet(t, 1000, 0, now), now: func() time.Time { return now.Add(time.Second) }}
+	store, err := objstore.NewStore(memobj.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.LimitRoom(room)
+	var (
+		wg     sync.WaitGroup
+		mu     sync.Mutex
+		stored int64
+	)
+	start := make(chan struct{})
+	for range 8 {
+		wg.Go(func() {
+			<-start
+			o, err := store.Put(t.Context(), iotest.OneByteReader(bytes.NewReader(make([]byte, 1000))), 1<<20,
+				objstore.PutMeta{})
+			switch {
+			case err == nil:
+				mu.Lock()
+				stored += o.Size
+				mu.Unlock()
+			case !errors.Is(err, objstore.ErrStorageLimit):
+				t.Errorf("a put past the limit = %v, want a full store", err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if stored > 1000 || room.tookBytes != stored || room.taking != 0 {
+		t.Errorf("puts at once stored %d bytes against 1000 left; the room counts %d stored and %d taking",
+			stored, room.tookBytes, room.taking)
+	}
+}
+
+// A NODE KEEPS NOTHING WHILE NO LIMIT IS SET, the default: ten thousand puts
+// leave the room empty, and lifting a limit lets go of what it kept.
+//
+// Mutation: count every put whether or not a limit holds, and the room keeps
+// ten thousand entries.
+func TestANodeKeepsNothingWhileNoLimitIsSet(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fleet := coordmemory.NewFleet()
+	room := &storageRoom{records: fleet, now: time.Now}
+	store, err := objstore.NewStore(memobj.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.LimitRoom(room)
+	for range 10_000 {
+		if _, err := store.Put(ctx, strings.NewReader("x"), 1, objstore.PutMeta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room.Named(5)
+	if n := len(room.took); n != 0 {
+		t.Fatalf("with no limit the room kept %d puts", n)
+	}
+	limit := int64(1 << 20)
+	if _, ok, err := fleet.SetOperatorLimits(ctx, coord.OperatorLimits{MaxStorageBytes: &limit,
+		SetAt: time.Now()}); err != nil || !ok {
+		t.Fatalf("premise: %v, %v", ok, err)
+	}
+	if _, err := store.Put(ctx, strings.NewReader("x"), 1, objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(room.took); n != 1 {
+		t.Fatalf("under a limit the room kept %d puts, want the one", n)
+	}
+	held, _, err := fleet.OperatorLimits(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.MaxStorageBytes = nil
+	if _, ok, err := fleet.SetOperatorLimits(ctx, held); err != nil || !ok {
+		t.Fatalf("premise: lift the limit: %v, %v", ok, err)
+	}
+	if _, err := store.Put(ctx, strings.NewReader("x"), 1, objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	if n, sum := len(room.took), room.tookBytes; n != 0 || sum != 0 {
+		t.Errorf("the lifted limit left %d puts (%d bytes) kept", n, sum)
+	}
+}
+
+// AN UPLOAD'S RESERVATION COUNTS AGAINST THE LIMIT until it lapses or a record
+// names its bytes, which then count as this node's own until a count does: a
+// put never takes room a reservation holds, and the bytes are never counted by
+// neither. A ledger older than the one held changes nothing.
+//
+// Mutation: leave the ledger out of what is used, take an older ledger over a
+// newer one, or count a lapsed hold, and a step here names it.
+func TestAnUploadsReservationCountsAgainstTheLimit(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	clock := now.Add(time.Second)
+	fleet := limitedFleet(t, 1000, 0, now)
+	room := &storageRoom{records: fleet, now: func() time.Time { return clock }}
+	ledger := func(bytes int64, until time.Time) uint64 {
+		t.Helper()
+		_, rev, err := fleet.UploadLedger(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := fmt.Sprintf(`{"v":1,"holds":[{"upload":"u-1","principal":"p","bytes":%d,"until":%q,`+
+			`"expires":%q,"attempt":1}]}`, bytes, until.Format(time.RFC3339), until.Format(time.RFC3339))
+		wrote, err := fleet.SwapUploadLedger(ctx, []byte(raw), rev)
+		if err != nil || wrote == 0 {
+			t.Fatalf("premise: write the ledger: %d, %v", wrote, err)
+		}
+		return wrote
+	}
+	first := ledger(600, now.Add(time.Hour))
+	if got := storageLeft(t, room); got != 400 {
+		t.Fatalf("left beside a 600-byte reservation = %d, want 400", got)
+	}
+	// A FINALIZE names the 600 bytes, then writes the hold down to none.
+	room.Named(600)
+	second := ledger(0, now.Add(time.Hour))
+	room.Reserved(second, 0, time.Time{})
+	room.Reserved(first, 600, now.Add(time.Hour))
+	room.mu.Lock()
+	used := room.used(false)
+	room.mu.Unlock()
+	if used != 600 {
+		t.Errorf("used once the record named the bytes = %d, want them counted once", used)
+	}
+	// A COUNT THAT READ THE ROWS names them, and lets this node's go.
+	if err := fleet.RecordStorageCount(ctx, coord.StorageCount{Node: "node-a", Bytes: 600,
+		CountedAt: clock.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(2 * time.Second)
+	if got := storageLeft(t, room); got != 400 {
+		t.Errorf("left after the count = %d, want 400", got)
+	}
+	// A HOLD THAT LAPSED counts for nothing.
+	ledger(300, clock.Add(-time.Second))
+	if got := storageLeft(t, room); got != 400 {
+		t.Errorf("left beside a lapsed reservation = %d, want 400", got)
+	}
+}
+
+// A COUNT IS THE BYTES THE ROWS NAME AND EACH NODE'S NEWEST BACKUP, recorded
+// for every node's store to read.
+//
+// Mutation: leave the backups out of the count, and this names it.
+func TestACountRecordsTheFilesAndTheBackups(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fleet := coordmemory.NewFleet()
+	for owner, size := range map[string]int64{"node-a": 70, "node-b": 30} {
+		if err := fleet.PutBackupPoint(ctx, coord.BackupPoint{Owner: owner, At: time.Now(),
+			Streams:  map[string]coord.Position{"CREWLET_TRACKER_LOG": {Stream: "CREWLET_TRACKER_LOG", Generation: 1, Seq: 1}},
+			Verified: true, Bytes: size}); err != nil {
+			t.Fatalf("premise: %v", err)
+		}
+	}
+	e := &Engine{id: "node-a", backends: &Backends{Fleet: fleet}}
+	e.countStorage(ctx, collect.References{&storedSource{bytes: 1234}, &storedSource{bytes: 66}})
+	got, found, err := fleet.StorageCount(ctx)
+	if err != nil || !found || got.Bytes != 1300 || got.BackupBytes != 100 || got.Node != "node-a" {
+		t.Errorf("the count recorded = %+v (found %v, %v), want 1300 bytes and 100 of backups", got, found, err)
+	}
+}
+
+// storedSource is a domain whose required tables name bytes, and nothing else.
+type storedSource struct {
+	namedNothing
+	bytes int64
+}
+
+func (s *storedSource) StoredBytes(context.Context) (int64, bool, error) { return s.bytes, true, nil }

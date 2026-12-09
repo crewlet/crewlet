@@ -271,6 +271,9 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		// another, and every key in it changes.
 		worklet.MoveWorkItemTool: true,
 
+		// AND A WATCH: the item reads `waiting` on every board it is on.
+		worklet.WatchWorkItemTool: true,
+
 		// AND THE RANKED SEARCH IS A READ, declared so: the default arm's
 		// ReadOnly=No with OpenWorld unset reads as a shared write.
 		worklet.SearchWorkItemsTool: false,
@@ -1136,9 +1139,10 @@ func fullDeps(t *testing.T) builtin.Deps {
 			},
 			// THE TWO SEQUENCES AND THE SEARCH.
 			Merges: newFakeTracker().merges,
-			// AND THE MOVE.
-			Moves:  newFakeTracker().moves,
-			Search: newFakeTracker(),
+			// AND THE MOVE, AND THE WATCH.
+			Moves:   newFakeTracker().moves,
+			Watches: newFakeWatcher().as,
+			Search:  newFakeTracker(),
 			// AND THE PROJECT FILES, both halves and the store their
 			// bytes live in — the four file tools register only with all
 			// three.

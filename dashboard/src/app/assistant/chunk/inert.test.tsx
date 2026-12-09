@@ -114,7 +114,7 @@ function cards(): AssistantCard[] {
         subtitle: line(9),
         facts: CORPUS.map((c, i) => ({ label: `Field ${i}`, value: c.text })),
         text: ALL,
-        open: { label: "Open ENG-7", screen: "item", href: "#/worklet/ENG-7" },
+        open: { label: "ENG-7", screen: "item", href: "#/worklet/ENG-7" },
       },
     },
     {

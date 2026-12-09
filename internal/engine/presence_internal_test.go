@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/presence"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/signedask"
 )
 
 // presenceEngine is the slice of an engine its presence wiring reads: its id,
@@ -92,5 +93,64 @@ func TestANodeWithNoBrokerRunsNoPresence(t *testing.T) {
 	}
 	if deps := ArtifactDataToolDeps(e); deps.Store != nil || deps.Turns != nil {
 		t.Fatalf("a node with no router was handed datastore tool deps %+v", deps)
+	}
+}
+
+// A PRESENCE FRAME SEALED ON A CLOCK AN HOUR BEHIND IS SHOWN: the wire
+// newPresenceWire builds believes a frame a peer sealed until its validity and
+// the two hours presence allows two nodes' clocks have passed by the hearing
+// node's own ([presence.FrameClockAllowance]), so a node an hour ahead of its
+// peer shows the peer's people, and one further ahead than the allowance
+// refuses the frame as stale.
+//
+// Mutation: build the wire with no allowance, or one of an hour, and the frame
+// from an hour (or nearly two) behind is refused; with one of three hours, the
+// frame past the allowance is believed.
+func TestAPresenceFrameSealedOnAClockAnHourBehindIsShown(t *testing.T) {
+	t.Parallel()
+	ring := recordseal.OneKey("k1", "the engine presence suite's key material")
+	peer, err := newPresenceWire(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	here, err := newPresenceWire(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
+	room := presence.ArtifactRoom(artifacts.IDFor("a room told across two clocks"))
+	for _, tc := range []struct {
+		name   string
+		behind time.Duration
+		shown  bool
+	}{
+		{"an hour behind", time.Hour, true},
+		{"a second inside the allowance", presence.FrameValidity + presence.FrameClockAllowance - time.Second, true},
+		{"a second past the allowance", presence.FrameValidity + presence.FrameClockAllowance + time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// SEALED AS THE PEER SEALS, by its own clock, which reads
+			// tc.behind behind this node's.
+			sealed := now.Add(-tc.behind)
+			frame, err := peer.Seal(presence.Frame{Kind: presence.FrameState, Node: "node-behind",
+				Room: room, Upsert: []presence.Member{{Session: "dana-session", Seat: "dana",
+					Kind: iam.ActorHuman, Activity: presence.Viewing, At: sealed}},
+				Until: sealed.Add(presence.FrameValidity)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, disposition, err := here.Open(frame, now)
+			switch {
+			case tc.shown && disposition != signedask.Admitted:
+				t.Fatalf("a frame sealed on a clock %v behind opened %s (%v), want admitted: the "+
+					"node hearing it believes it within the %v two clocks are allowed", tc.behind,
+					disposition, err, presence.FrameClockAllowance)
+			case !tc.shown && disposition != signedask.Stale:
+				t.Fatalf("a frame sealed on a clock %v behind opened %s (%v), want stale: past the "+
+					"%v two clocks are allowed nothing believes it", tc.behind, disposition, err,
+					presence.FrameClockAllowance)
+			}
+		})
 	}
 }

@@ -59,7 +59,7 @@ import { fmtDateTime, plural, tsKey } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { throughOf } from "~/lib/attribution.ts";
 import { AuthorCell, Credential } from "~/components/Credential.tsx";
-import { authorityWords } from "~/lib/refusal.ts";
+import { authorityWords, refusalText } from "~/lib/refusal.ts";
 import { isAbort, rest, RestError } from "~/protocol/index.ts";
 import { restErrorCode, useRest } from "~/lib/useRest.ts";
 import type { ConfigReference, LogRefusal, QueryRefusal, SecretRow } from "~/protocol/index.ts";
@@ -72,10 +72,11 @@ import { PageActions } from "~/app/frame/PageActions.tsx";
  * The loader maps every status (`restErrorCode`); what it cannot know is that
  * a 404 on THIS list route is the whole surface being unregistered —
  * `secretsapi.Routes` does that on a process that cannot reach the fleet's
- * coordination store — rather than a record that is not there.
+ * coordination store — rather than a record that is not there. A 404 the
+ * engine did not write says neither ([RestError.unanswered]).
  */
 function refusalCode(err: RestError | null): QueryErrorCode | null {
-  if (err?.status === 404) return "unknown_query";
+  if (err?.status === 404 && !err.unanswered) return "unknown_query";
   return restErrorCode(err);
 }
 
@@ -95,7 +96,7 @@ function refusal(err: unknown): string {
     // signed-in person to find a credential they already held.
     return authorityWords("This", err);
   }
-  return err.detail || err.code || "the engine refused the read";
+  return refusalText(err);
 }
 
 interface Credentials {
@@ -202,7 +203,12 @@ async function readReferences(
     // no active document, so nothing can be pointing at anything, and
     // treating that as a failed check would put a warning in front of
     // every removal on a new install.
-    if (err instanceof RestError && err.status === 404) {
+    // THAT ONE 404 ALONE, `no_active_revision` as the engine writes it: one
+    // something in front of it wrote says nothing of a document
+    // ([RestError.unanswered]), nor does the engine's `no_route` for a node
+    // that does not serve the index, and read as none either told a removal
+    // that nothing pointed at the secret.
+    if (err instanceof RestError && !err.unanswered && err.code === "no_active_revision") {
       return { references: [], unknown: null };
     }
     return { references: null, unknown: refusal(err) };

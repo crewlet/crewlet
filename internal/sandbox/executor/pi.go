@@ -63,6 +63,10 @@ func (Pi) Name() string { return PiName }
 // whole (measured on 1.6.0).
 func (Pi) MCPCallCeiling() time.Duration { return 0 }
 
+// ResidentPeak is measured on 1.6.0 (residentpeak.go): MiB at
+// one turn, then resuming 16, 64, 128 and 256 MiB of session.
+func (Pi) ResidentPeak() ResidentPeak { return measuredPeak("1.6.0", 121, 231, 507, 909, 1511) }
+
 // resumesOnLaunchRoute: measured on 1.6.0, the one release supported
 // ([launchRouted]): created on a
 // models.json provider whose baseUrl was stub A, `--session` on its file with
@@ -659,11 +663,11 @@ const piChargeBytes sandbox.Charge = 1
 // sessionTraits is how a relaunch judges a Pi session, each value the one that
 // never under-counts its next request, since pi compacts at a share of a model
 // window it reads from its own catalogue, which this build does not:
-//   - FirstRequestBox, with no point its box can say ([Runner.ReadBoxPoint]
-//     marks it unread): the relaunch hands the summarized telling;
+//   - in its box (its profile's first_request), with no point its box can say
+//     ([Runner.ReadBoxPoint] marks it unread): the relaunch hands the
+//     summarized telling;
 //   - CallKeyingNone: no reading of the session thins a telling;
 //   - [piChargeBytes].
 func (Pi) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
-		Charge: piChargeBytes}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: piChargeBytes}
 }

@@ -117,6 +117,40 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant.TestATurnReadsAFewPagesFencedAsTheSites",
 		"internal/assistant.TestAProposalAfterOutsideTextIsTainted",
 	}},
+	// A page the person's desktop browser shows, a vendor's site (ADR-0186).
+	"internal/assistant/catalog/browser.go:buildBrowserTools": {vendor, []string{
+		"internal/assistant/catalog.TestABrowserStepNeverTakesAnAddressACredentialOrTheScope",
+	}},
+	// The page in front, the person's own tab on a vendor's site (ADR-0187).
+	"internal/assistant/catalog/browser.go:buildUseTabTool": {vendor, []string{
+		"internal/assistant.TestAPageInFrontTheEngineNeverUsesBindsNothing",
+		"internal/assistant.TestAPageInFrontAskedAfterAPagesTextIsMarkedUntrusted",
+	}},
+	"internal/assistant/browsertabs.go:tabsResult": {vendor, []string{
+		"internal/assistant.TestAValueFromAnotherTabCarriesTheEnginesRecordOfItsRead",
+	}},
+	// The page the person added with the composer's "Browser:" chip (ADR-0187).
+	"internal/assistant/browsercontext.go:browserNowBlock": {vendor, []string{
+		"internal/assistant.TestTheBrowserChipSendsThePageAsTheSitesWordsAndTaintsTheTurn",
+	}},
+	"internal/assistant/service.go:start": {vendor, []string{
+		"internal/assistant.TestTheBrowserChipSendsThePageAsTheSitesWordsAndTaintsTheTurn",
+	}},
+	// A site the person allowed outside a plan step, a vendor's site (ADR-0187).
+	"internal/assistant/catalog/browser.go:openTool": {vendor, []string{
+		"internal/assistant/catalog.TestBrowserOpenOpensOnlyAPublicSite",
+		"internal/assistant.TestASiteAskedAfterAPagesTextIsMarkedUntrusted",
+	}},
+	"internal/assistant/browserlook.go:earlierActsTrust": {vendor, []string{
+		"internal/assistant.TestAnActAfterACancelledActWaitsForARead",
+	}},
+	"internal/assistant/browser.go:refusalTrust": {vendor, []string{
+		"internal/assistant.TestASeatStepsRunIsToldTheVendorsRefusalOnlyAsTheVendors",
+	}},
+	"internal/assistant/browser.go:browserResult": {vendor, []string{
+		"internal/assistant.TestPageTextInTheBrowserCannotTriggerAnEngineWrite",
+		"internal/assistant.TestADownloadedFileReachesTheTurnByNameAndNeverItsBytes",
+	}},
 	"internal/assistant/catalog/research.go:searchWeb": {vendor, []string{
 		"internal/assistant.TestATurnSearchesAFewTimesFencedAsTheSites",
 		"internal/assistant.TestAProposalAfterOutsideTextIsTainted",
@@ -237,6 +271,21 @@ var trustDoors = map[string]trustDoor{
 	// summary call reads them: the record keeps no writer, so the least trust.
 	"internal/assistant/summary.go:summaryRequest": {vendor, []string{
 		"internal/assistant.TestASummaryReadsWhatItsMessagesShowedFencedUnderATokenOfItsOwn",
+	}},
+	// The same messages read back by read_conversation: the person's words on
+	// the surface the engine hosts, and Ask Crewlet's at the least trust, from
+	// the page their turn read where it read one.
+	"internal/assistant/recall.go:recallPage": {either, []string{
+		"internal/assistant.TestARecalledAnswerIsFencedAsWhatItsTurnReadAcrossARecall",
+		"internal/assistant.TestRecalledWordsAreReadAsOutsideText",
+	}},
+	// The line a plan recorded for a browser run, written after the page.
+	"internal/assistant/recall.go:runRecalled": {vendor, []string{
+		"internal/assistant.TestARecalledAnswerIsFencedAsWhatItsTurnReadAcrossARecall",
+	}},
+	// A read back taints its turn at the trust its page fenced it at.
+	"internal/assistant/recall.go:recall": {vendor, []string{
+		"internal/assistant.TestRecalledWordsAreReadAsOutsideText",
 	}},
 }
 

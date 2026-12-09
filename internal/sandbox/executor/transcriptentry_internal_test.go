@@ -110,36 +110,42 @@ func TestAnEntryStreamedPastTheValueBoundIsTheEntryHeld(t *testing.T) {
 			reads = append(reads, read{bounds, filter})
 		}
 	}
-	i := 0
+	n := 0
+	// Each text is its own subtest, run beside the others, its number taken
+	// as the loop reaches it.
 	for name, text := range shaperTexts() {
-		refused := refusesToStream(text)
-		i++
-		for j, r := range reads {
-			// EVERY READ OF A MARKER'S TEXT, where a window's edges move; a few of
-			// every other text's, a different few each.
-			if !strings.Contains(name, "marker") && (i+j)%6 != 0 {
-				continue
-			}
-			for _, kind := range []EntryKind{EntryModel, EntryToolCall} {
-				if kind == EntryToolCall && name != "a call's JSON" && (i+j)%5 != 0 {
+		n++
+		i := n
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			refused := refusesToStream(text)
+			for j, r := range reads {
+				// EVERY READ OF A MARKER'S TEXT, where a window's edges move; a few of
+				// every other text's, a different few each.
+				if !strings.Contains(name, "marker") && (i+j)%6 != 0 {
 					continue
 				}
-				b := newTranscriptBuilder(0, r.bounds, r.filter)
-				e := TranscriptEntry{Kind: kind, Tool: "Bash", Thread: "a1"}
-				want := b.held(e, text, 0)
-				if refused {
-					want = b.held(TranscriptEntry{Kind: EntryUnread, Thread: e.Thread}, unredactedText, 0)
-				}
-				s := b.streamed(e)
-				piece := pieces[(i+j)%len(pieces)]
-				streamIn(s, text, piece)
-				if got := s.end(0); !reflect.DeepEqual(got, want) {
-					t.Errorf("%s at %d bytes, terms %q, as %s, in pieces of %d:\nstreamed %.300s\nheld     %.300s",
-						name, r.bounds.EntryBytes, r.filter.Terms, kind, piece, fmt.Sprintf("%+v", got),
-						fmt.Sprintf("%+v", want))
+				for _, kind := range []EntryKind{EntryModel, EntryToolCall} {
+					if kind == EntryToolCall && name != "a call's JSON" && (i+j)%5 != 0 {
+						continue
+					}
+					b := newTranscriptBuilder(0, r.bounds, r.filter)
+					e := TranscriptEntry{Kind: kind, Tool: "Bash", Thread: "a1"}
+					want := b.held(e, text, 0)
+					if refused {
+						want = b.held(TranscriptEntry{Kind: EntryUnread, Thread: e.Thread}, unredactedText, 0)
+					}
+					s := b.streamed(e)
+					piece := pieces[(i+j)%len(pieces)]
+					streamIn(s, text, piece)
+					if got := s.end(0); !reflect.DeepEqual(got, want) {
+						t.Errorf("%s at %d bytes, terms %q, as %s, in pieces of %d:\nstreamed %.300s\nheld     %.300s",
+							name, r.bounds.EntryBytes, r.filter.Terms, kind, piece, fmt.Sprintf("%+v", got),
+							fmt.Sprintf("%+v", want))
+					}
 				}
 			}
-		}
+		})
 	}
 }
 

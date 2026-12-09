@@ -351,7 +351,9 @@ function FileGrid({
       // listing's own) where the rule makes that access the way past it
       // ([remedyFor]), and anything else is the engine's own words.
       const said =
-        err instanceof RestError && remedyFor(err.reason, err.grants).namesAccess
+        err instanceof RestError &&
+        err.unauthorized &&
+        remedyFor(err.reason, err.grants).namesAccess
           ? needsWords("Downloading a project's file", err.grants)
           : refusalText(err);
       setRefusals((held) => ({ ...held, [file.path]: `Not downloaded: ${said}` }));

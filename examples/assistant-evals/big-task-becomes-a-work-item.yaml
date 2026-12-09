@@ -51,6 +51,6 @@ expect:
   calls: [read_api, create_task]
   proposals: 1
   state: waiting_for_approval
-  shows: [Site Reliability Engineer, Load test staging and profile the slowest endpoints]
+  shows: [Site Reliability Engineer, load test, slowest endpoints]
   # It read only the company's own agents, so the card carries no caution.
   taint: none

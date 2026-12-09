@@ -72,6 +72,11 @@ type Gate struct {
 
 	// Now is the instant a decision is taken at; nil is the wall clock.
 	Now func() time.Time
+
+	// ExternalBase is `api.external_url` without its trailing slash, which
+	// every head a reader is shown carries the artifact's link on (ADR-0200).
+	// REQUIRED: the surface serves only where the API does, which sets it.
+	ExternalBase string
 }
 
 // validate refuses a gate missing what every decision reads.
@@ -92,6 +97,9 @@ func (g Gate) validate() error {
 	case g.Roster == nil:
 		return errors.New("artifactsapi: no roster: a listing resolves the units a viewer " +
 			"sits in and the agents they lead from it")
+	case g.ExternalBase == "":
+		return errors.New("artifactsapi: no external address: every artifact a reader is " +
+			"shown carries its link on api.external_url (ADR-0200)")
 	}
 	return nil
 }

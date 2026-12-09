@@ -56,6 +56,10 @@ type AskView struct {
 	// Choice is the option the answer chose, by id — see [Comment.Choice].
 	Choice string `json:"choice,omitempty"`
 
+	// Deferral is the person's "not yet" that closed it, nil for any other
+	// answer ([Deferral]).
+	Deferral *Deferral `json:"deferral,omitempty"`
+
 	// Decision is the structure the ask carries when it asked somebody to
 	// choose — see decision.go.
 	Decision *decision.Decision `json:"decision,omitempty"`
@@ -132,7 +136,7 @@ func readAskViews(ctx context.Context, tx *sql.Tx, comments []string) (
 					return nil, fmt.Errorf("worklet: decode the answer to %s: %w",
 						view.Comment, err)
 				}
-				view.Choice = answer.Choice
+				view.Choice, view.Deferral = answer.Choice, answer.Deferral
 			}
 		case resolved != 0:
 			view.Resolved = true

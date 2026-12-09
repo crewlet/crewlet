@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -158,26 +159,32 @@ func TestAnEntryIsAnOpeningOfWhatItsWholeTextRedactsTo(t *testing.T) {
 		}
 	}
 
-	wholes := map[string]string{} // each text's redaction, once: a shape is read at four bounds
+	// Each case is its own subtest, run beside the others, and each text's
+	// redaction is read once: a shape is read at four bounds.
+	wholes := map[string]func() string{}
+	for _, c := range cases {
+		if wholes[c.text] == nil {
+			wholes[c.text] = sync.OnceValue(func() string { return redact.Secrets(c.text) })
+		}
+	}
 	for name, c := range cases {
-		got, cut, size := entryOpening(c.text, c.bound)
-		whole, ok := wholes[c.text]
-		if !ok {
-			whole = redact.Secrets(c.text)
-			wholes[c.text] = whole
-		}
-		if want := textcut.Within(whole, c.bound); got != want || size != len(whole) {
-			t.Errorf("%s: the entry is …%q stating %d bytes; the whole redaction opens …%q and is %d", name,
-				got[max(0, len(got)-80):], size, want[max(0, len(want)-80):], len(whole))
-		}
-		if cut != (len(whole) > c.bound) || cut && (len(got) > c.bound || !strings.HasSuffix(got, "…")) {
-			t.Errorf("%s: the entry is %d bytes, cut %v, ending %q; want it cut, marked, within %d where "+
-				"the whole redaction's %d bytes run past it", name, len(got), cut, got[max(0, len(got)-8):],
-				c.bound, len(whole))
-		}
-		if strings.Contains(got, "ghp_") || strings.Contains(got, keyLine[:16]) {
-			t.Errorf("%s: the entry hands out a credential's material: …%q", name, got[max(0, len(got)-80):])
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, cut, size := entryOpening(c.text, c.bound)
+			whole := wholes[c.text]()
+			if want := textcut.Within(whole, c.bound); got != want || size != len(whole) {
+				t.Errorf("%s: the entry is …%q stating %d bytes; the whole redaction opens …%q and is %d", name,
+					got[max(0, len(got)-80):], size, want[max(0, len(want)-80):], len(whole))
+			}
+			if cut != (len(whole) > c.bound) || cut && (len(got) > c.bound || !strings.HasSuffix(got, "…")) {
+				t.Errorf("%s: the entry is %d bytes, cut %v, ending %q; want it cut, marked, within %d where "+
+					"the whole redaction's %d bytes run past it", name, len(got), cut, got[max(0, len(got)-8):],
+					c.bound, len(whole))
+			}
+			if strings.Contains(got, "ghp_") || strings.Contains(got, keyLine[:16]) {
+				t.Errorf("%s: the entry hands out a credential's material: …%q", name, got[max(0, len(got)-80):])
+			}
+		})
 	}
 }
 
@@ -282,20 +289,20 @@ func holdShapes(n int) map[string]string {
 	}
 }
 
-// A STREAM'S END, AND ITS LIVE VIEW, ARE THE END OF ITS WHOLE REDACTION over
-// the hold shapes too: what each shows of a stream read from inside, with
-// [redact.LookBack] before it, is how the whole stream's redaction ends. The
-// live view's shapes hold runs shorter than that context, as every
-// credential but a key's block is; the error stream's run past it.
+// A FAILURE'S TAIL, AND A LIVE VIEW, ARE THE END OF THE WHOLE REDACTION over
+// the hold shapes too: what a failure shows of a stream read from its start,
+// and a live view of one read from inside with [redact.LookBack] before it, is
+// how the whole stream's redaction ends. The live view's shapes hold runs
+// shorter than that context, as every credential but a key's block is; the
+// error stream's run past it.
 func TestAStreamsEndAndItsLiveViewAreTheEndOfItsWholeRedaction(t *testing.T) {
 	t.Parallel()
 	for name, text := range holdShapes(512 << 10) {
 		whole := redact.Secrets(text)
 		for _, keep := range []int{16 << 10, 64 << 10} {
-			data := text[len(text)-(keep+redact.LookBack):]
-			end, _ := streamEnd(sandbox.FileTail{Data: []byte(data), Size: int64(len(text))}, keep)
-			if end = strings.TrimPrefix(end, sandbox.KeepEndMark); !strings.HasSuffix(whole, end) {
-				t.Errorf("%s at %d: the stream's end shows %.120q, which the whole redaction does not end on",
+			end := strings.TrimPrefix(failureTailOf(t, text, keep).shown, sandbox.KeepEndMark)
+			if !strings.HasSuffix(whole, end) {
+				t.Errorf("%s at %d: a failure's tail shows %.120q, which the whole redaction does not end on",
 					name, keep, end)
 			}
 		}

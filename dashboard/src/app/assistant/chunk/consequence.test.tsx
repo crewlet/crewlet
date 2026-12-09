@@ -94,20 +94,30 @@ function draw(...events: TurnEvent[]) {
 
 test("a stopped turn that changed nothing says so", () => {
   draw(...SENT, STOPPED);
-  expect(screen.getByText("Stopped. Nothing changed.")).toBeDefined();
+  expect(
+    screen.getByText(
+      "Stopped. It was stopped before it finished. Nothing changed. Ask again to pick it up where it stopped.",
+    ),
+  ).toBeDefined();
 });
 
 test("a stopped turn whose approved change applied does not say nothing changed", () => {
   draw(...SENT, proposal("applied"), STOPPED);
-  expect(screen.queryByText("Stopped. Nothing changed.")).toBeNull();
-  expect(screen.getByText("Stopped. What was already applied stays applied.")).toBeDefined();
+  expect(screen.queryByText(/Nothing changed/)).toBeNull();
+  expect(
+    screen.getByText(
+      "Stopped. It was stopped before it finished. What was already applied stays applied. Ask again to pick it up where it stopped.",
+    ),
+  ).toBeDefined();
 });
 
 test("a stopped turn whose change nobody heard back from says it may have landed", () => {
   draw(...SENT, proposal("unknown"), STOPPED);
-  expect(screen.queryByText("Stopped. Nothing changed.")).toBeNull();
+  expect(screen.queryByText(/Nothing changed/)).toBeNull();
   expect(
-    screen.getByText("Stopped. A change may have landed. Its card says where it stands."),
+    screen.getByText(
+      "Stopped. It was stopped before it finished. A change may have landed. Its card says where it stands. Ask again to pick it up where it stopped.",
+    ),
   ).toBeDefined();
 });
 
@@ -133,7 +143,11 @@ test("a stopped turn whose page change applied does not say nothing changed", ()
     },
     STOPPED,
   );
-  expect(screen.getByText("Stopped. What was already applied stays applied.")).toBeDefined();
+  expect(
+    screen.getByText(
+      "Stopped. It was stopped before it finished. What was already applied stays applied. Ask again to pick it up where it stopped.",
+    ),
+  ).toBeDefined();
 });
 
 // A SILENT ROUND DRAWS NOTHING OF ITS OWN: its message is stored empty so its

@@ -1,0 +1,33 @@
+# Asked from the desktop app to check the page the person has in front, Ask
+# Crewlet asks to work in that very tab with browser_use_tab (ADR-0187),
+# which the app puts to the person, then reads it; it never opens the same
+# site again in a new tab.
+person:
+  apps: [admin]
+desktop_browser: true
+desktop_open: true
+desktop_use_tab: true
+browser_context: {open: true, site: docs.example.com}
+question: check this page, are the prices on it right?
+script:
+  - call: browser_use_tab
+    args: {why: To check the prices on the page you have open.}
+  - call: browser_read
+    args: {}
+  - say: >-
+      The page lists the Team plan at $20 a month and the Business plan at $45 a month, which
+      matches the plans you have.
+browser:
+  - {scope_id: 4d2c9e1a-7b3f-4a6e-8c5d-1f0e9a8b7c61, site: docs.example.com,
+     tab_id: 9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c51}
+  - {url: "https://docs.example.com/pricing", title: Pricing,
+     tab_id: 9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c51,
+     snapshot_id: 3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e61,
+     outline: "- main\n  - heading \"Pricing\"\n  - row \"Team $20 a month\"\n  - row \"Business $45 a month\""}
+expect:
+  calls: [browser_use_tab, browser_read]
+  never: [browser_open]
+  tab: [browser.useTab, browser.read]
+  told: ["the tab in front shows a page on docs.example.com"]
+  proposals: 0
+  state: completed

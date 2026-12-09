@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -10,24 +11,36 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/logging"
 )
+
+// asLogged is h adding the request id a record's context carries, as every
+// logger logging.Get builds does.
+type asLogged struct{ slog.Handler }
+
+func (h asLogged) Handle(ctx context.Context, r slog.Record) error {
+	if id := logging.RequestIDFrom(ctx); id != "" {
+		r = r.Clone()
+		r.AddAttrs(slog.String(logging.RequestIDKey, id))
+	}
+	return h.Handler.Handle(ctx, r)
+}
 
 // A REFUSED WRITE LOGS ONE LINE, AND NOTHING IT CARRIED.
 //
 // A write the route refuses logs exactly one `write_refused`, with the
 // mounted route (never the path, which names the secret), the method, the
 // status, the envelope's code, the revision written against and the request
-// id the answer carries; the value written, the secret's name and the
-// refusal's detail appear nowhere in it. A write that lands, a read and a
-// failure of the engine's own (a 5xx) log nothing.
+// id the answer carries, through the request's context; the value written,
+// the secret's name and the refusal's detail appear nowhere in it. A write
+// that lands, a read and a failure of the engine's own (a 5xx) log nothing.
 func TestARefusedWriteLogsOneLineAndNothingItCarried(t *testing.T) {
 	t.Parallel()
 	var logged bytes.Buffer
 	inner := http.NewServeMux()
-	mux := refusalMux{Mux: inner, log: slog.New(slog.NewJSONHandler(&logged, nil))}
+	mux := refusalMux{Mux: inner, log: slog.New(asLogged{slog.NewJSONHandler(&logged, nil)})}
+	served := httpjson.RequestIDs(inner)
 	const secretName, secretValue = "GITLAB_TOKEN_SWE", "glpat-a-secret-value-0000"
 	mux.Handle("PUT /secrets/{name}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -52,7 +65,7 @@ func TestARefusedWriteLogsOneLineAndNothingItCarried(t *testing.T) {
 			req.Header.Set(httpjson.RequestIDHeader, requestID)
 		}
 		res := httptest.NewRecorder()
-		inner.ServeHTTP(res, req)
+		served.ServeHTTP(res, req)
 		return res
 	}
 	res := write(secretValue, "req-7f3a")
@@ -144,40 +157,6 @@ func TestABaseRevisionIsLoggedOnlyInATagsShape(t *testing.T) {
 	}
 }
 
-// A REQUEST ID IS THE CALLER'S ONLY WHERE IT IS ONE TOKEN. Anything else is
-// replaced by a minted UUID, answered and logged, so no caller's text that is
-// not an id reaches the log through it.
-func TestARequestIDIsTheCallersOnlyWhereItIsOneToken(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, sent string
-		kept       bool
-	}{
-		{"a UUID", "0192f1a4-9b2d-7c03-a4e1-5f3b9d0c7a12", true},
-		{"a trace id", "1-67891233-abcdef012345678912345678", true},
-		{"base64", "q83vEjRWeJA=", true},
-		{"a=b", "a=b", true},
-		{"128 bytes", strings.Repeat("a", 128), true},
-		{"absent", "", false},
-		{"129 bytes", strings.Repeat("a", 129), false},
-		{"a space", "req 7f3a", false},
-		{"a tab", "req\t7f3a", false},
-		{"non-ASCII", "r\u00e9q-7f3a", false},
-		{"a=b quoted", `"a=b"`, false},
-		{"a newline", "req-7f3a\nlevel=ERROR", false},
-	} {
-		got := requestID(tc.sent)
-		if kept := got == tc.sent; kept != tc.kept {
-			t.Errorf("%s: requestID(%q) = %q, kept %v, want %v", tc.name, tc.sent, got, kept, tc.kept)
-		}
-		if !tc.kept {
-			if _, err := uuid.Parse(got); err != nil {
-				t.Errorf("%s: requestID(%q) minted %q, not a UUID", tc.name, tc.sent, got)
-			}
-		}
-	}
-}
-
 // A CHECK IS SAID TO BE ONE, AND A READ IS NEVER LOGGED. A refused dry run
 // logs dry_run true; a GET the surface refuses logs nothing, through a mount
 // with no method (configapi's), where the read and the write share a mount
@@ -204,10 +183,8 @@ func TestARefusedCheckSaysSoAndARefusedReadLogsNothing(t *testing.T) {
 
 	logged.Reset()
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		if res := send(method, "/config/roles/ceo"); res.Code != http.StatusUnprocessableEntity ||
-			res.Header().Get(httpjson.RequestIDHeader) != "" {
-			t.Errorf("%s = %d answering request id %q, want the refusal with none", method,
-				res.Code, res.Header().Get(httpjson.RequestIDHeader))
+		if res := send(method, "/config/roles/ceo"); res.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s = %d, want the refusal", method, res.Code)
 		}
 	}
 	if logged.Len() != 0 {

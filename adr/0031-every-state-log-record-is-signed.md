@@ -38,6 +38,17 @@
   - `internal/assistant/live.TestAFrameTheFleetDidNotSealIsDropped`
   - `internal/estate.TestADataNodeRunsNothingOfARequestItsBuildCannotReadWhole`
   - `internal/signedask.TestARequestIsTakenOnceUntilItsDeadlinePlusItsChannelsAllowance`
+  - `internal/engine.TestAnAssistantFrameSealedOnAClockAnHourBehindIsShown`
+  - `internal/assistant/live.TestACopyOfAFrameShowsNothingTwiceOrOutOfOrder`
+  - `internal/signedask.TestAOneWayFrameIsBelievedUntilItsExpiryPlusItsChannelsAllowance`
+  - `internal/browser/screen.TestAViewTheFleetDidNotSignIsAnsweredWithNothing`
+  - `internal/browser/screen.TestAFrameTheFleetDidNotSealShowsNothing`
+  - `internal/browser/screen.TestOnlyTheIncarnationTheSeatsLeaseNamesAnswersAView`
+  - `internal/browser/screen.TestANodesOlderWatchOrUnwatchChangesNothing`
+  - `internal/browser/screen.TestAWatchOrAnUnwatchLandingLateNeverUndoesANewerOneOfItsNode`
+  - `internal/browser/screen.TestAFollowerTakesOnlyTheHubItsReplyNamedAndOnlyNewer`
+  - `internal/browser/screen.TestANodeAsksOneLaunchsHolderAtMostOnceAFloor`
+  - `internal/browser/screen.TestAnAskOutlivesTheReaderThatStartedIt`
 - **Cost-when-tried:** both readers shipped handing the frame on, and neither failed as a signature bug. The applier put the framed bytes on `Record.Payload`, which every domain decodes, so every record came back `invalid character 'c' looking for beginning of value` from inside the apply transaction — the position never moved, health read the node as BEHIND rather than broken, and it shed its seats to a peer that would have done the same. The change feed read the same bytes and acknowledged each one under its own rule for a record it cannot decode, so every notification in the company stopped.
 - **Tag-status:** unreleased
 
@@ -327,6 +338,20 @@ under the keyring's AEAD before it is sealed, with the turn as associated
 data, because it carries what the person asked and what their reads returned,
 and a seal hides nothing. The replay that fills a follower's gaps and the Stop
 are instruction channels, listed above.
+
+A frame's validity is the running node's instant, judged on the following
+node's clock, and two machines' clocks stand up to two hours apart before
+`clock_skew` is raised, so a follower whose clock ran more than the validity
+ahead refused every frame and showed the turn only at each keepalive's replay.
+The channel states an allowance for two clocks (`live.FrameClockAllowance`,
+two hours, the option `signedask.NewOneWay` takes as `signedask.New` does), and
+a follower believes a frame until its validity and that allowance have passed
+by its own clock. A copy replayed inside them, which opens on its own turn
+alone, shows nothing twice and nothing out of order: a follower writes a frame
+only as the seq after the last it wrote, which is the frame the running node
+numbered there, and a copy further on makes it ask the running node for what
+it missed, as a lost frame does.
+
 ## Amendment: the embedded broker authenticates its connections
 
 The premise this record opens with — the broker has no authentication of its
@@ -418,3 +443,48 @@ that owns it has weighed what a replay there does. The box read is the first to
 state one (`sandbox.BoxReadClockAllowance`, two hours), weighed in ADR-0065's
 amendment "a box read carries its asker's wait, and its host takes it as it
 arrives".
+
+## Amendment: a watch of a seat's browser is an instruction, and its screen is sealed one way within two clocks' allowance
+
+A person's watch of a seat's browser is asked of the node holding the seat,
+which then has the box's browser show its screen to the fleet and lists the
+person as watching, on the asking node's word
+([ADR-0182](0182-a-seats-browser-screen-leaves-its-box-only-for-its-seats-holder.md)).
+So the watch is an instruction channel, signed in key domains of its own
+(`browser.view.request`, `browser.view.reply`), on one subject per node; a read
+of the browser's state is asked on it too, and takes no lease. What the holder
+broadcasts while watched, the newest frame and state, is shown to people as the
+box's browser, so it is sealed one way, in a domain of its own
+(`browser.frame`), and not encrypted: the pages a watched browser shows cross
+the fleet network in clear, in the broadcast and in a watch's reply. Both
+channels state an allowance for two clocks (`screen.ClockAllowance`, two
+hours), the one-way channel through `signedask.NewOneWay` as a request channel
+states one through `signedask.New`.
+
+What a replay does there: nothing. The holder takes each request once, until
+its deadline and the allowance have passed, and only the process the request
+names takes it: another process of its node, one restarted since the request
+was sent among them, answers `moved` before any hub is asked. So a copy of a
+watch, an unwatch or a read changes nothing at any holder, restarted or not.
+What the allowance admits is a request held back in transit, taken once when it
+lands. A node's watches and unwatches carry the number it drew as it decided
+each, and a hub refuses one older than the node's live lease, or than its
+unwatch for thirty seconds after it (`screen.WatchLapse`), so a late unwatch
+drops only a lease of a watch its node decided before it, and a late watch
+landing once neither holds keeps the screen on, listing its people, for at most
+thirty seconds. A broadcast is believed until its validity, thirty seconds, and
+the allowance have passed, two hours and thirty seconds at most, and a copy
+shows nothing: a follower takes only the hub its newest reply named, and only
+what is newer than it took. Another hub's message, the followed hub's `closed`,
+or a message past a gap in its numbers, copies included, brings the follower's
+next renewal forward, to no sooner than a second after the last began
+(`renewFloor`), so a sustained replay holds it at one ask a second.
+
+The ids the holder keeps through the allowance are bounded by that pace. A node
+asks one launch's holder at most once a second, a watch, a renewal or an unwatch
+alike, across one follower of the launch and the next, and reads it at most once
+in ten seconds, whatever its readers do (`readReuse`): one ask serves every
+reader, and none of them leaving cuts it short. So over the two hours the holder
+keeps an id, one launch and viewer node leave it at most 7,200 ids of watches
+and unwatches and 720 of reads, 7,920 in all, about 0.8 MB at about a hundred
+bytes an id; a follower renewing at its pace, every ten seconds, leaves 720.

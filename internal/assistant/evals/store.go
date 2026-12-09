@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 )
@@ -38,11 +40,21 @@ type Store struct {
 	// failCloses and failConversations are how many of the next closes and
 	// conversation reads fail as a store that could not confirm them.
 	failCloses, failConversations int
+	// failCards is how many of the next card records fail as a store that
+	// could not take them.
+	failCards int
+	// failMoves, when set, fails each plan move whose write it reports, as a
+	// store that could not take it.
+	failMoves func(assistant.Write) bool
 	// afterOpen, when set, is called once a turn's opening has landed,
 	// outside the lock, so a suite can act in the moment after the row says
 	// the turn runs.
 	afterOpen func()
 	onSummary func()
+	// beforeMove, when set, is called with each plan move's write before the
+	// move is decided, outside the lock, so a suite can land another move
+	// between a move's read and its decision.
+	beforeMove func(assistant.Write)
 }
 
 type storedConversation struct {
@@ -54,6 +66,8 @@ type storedConversation struct {
 	// summary and summaryThrough are the conversation's summary record.
 	summary        string
 	summaryThrough int
+	// plans are where the person took each setup plan.
+	plans assistantdomain.Plans
 }
 
 type storedTurn struct{ assistantdomain.Turn }
@@ -182,7 +196,8 @@ func (s *Store) Transcript(_ context.Context, owner, id uuid.UUID) (assistantdom
 	}
 	t := assistantdomain.Transcript{Conversation: c.Conversation,
 		Messages: slices.Clone(c.messages), Steps: slices.Clone(c.steps),
-		Cards: slices.Clone(c.cards), Summary: c.summary, SummaryThrough: c.summaryThrough}
+		Cards: slices.Clone(c.cards), Summary: c.summary, SummaryThrough: c.summaryThrough,
+		Plans: maps.Clone(c.plans)}
 	for _, turn := range c.turns {
 		t.Turns = append(t.Turns, s.turns[turn].Turn)
 	}
@@ -321,6 +336,40 @@ func (s *Store) SummarizeConversation(_ context.Context, w assistant.Write, id u
 	return nil
 }
 
+// MovePlan implements [assistant.Records].
+func (s *Store) MovePlan(_ context.Context, w assistant.Write, conversation, id uuid.UUID,
+	move func(*assistantdomain.PlanState) error) error {
+	s.mu.Lock()
+	before := s.beforeMove
+	s.mu.Unlock()
+	if before != nil {
+		before(w)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failMoves != nil && s.failMoves(w) {
+		return fmt.Errorf("evals: the move of plan %s was not recorded", id)
+	}
+	c, err := s.owned(w.Owner, conversation)
+	if err != nil {
+		return err
+	}
+	// A MOVE DECIDES ON A COPY, as the engine's decides on the plans it
+	// decoded, so one that refuses leaves the stored plan as it was.
+	moved, err := assistantdomain.Moved(plan.CloneState(c.plans[id]), move)
+	if err != nil {
+		return err
+	}
+	if err := s.keep(w, "conversation_planned", id); err != nil {
+		return err
+	}
+	if c.plans == nil {
+		c.plans = assistantdomain.Plans{}
+	}
+	c.plans[id] = moved
+	return nil
+}
+
 // ClearConversation implements [assistant.Records].
 func (s *Store) ClearConversation(_ context.Context, w assistant.Write, id uuid.UUID) (assistant.Written, error) {
 	s.mu.Lock()
@@ -338,6 +387,21 @@ func (s *Store) ClearConversation(_ context.Context, w assistant.Write, id uuid.
 	}
 	delete(s.conversations, id)
 	return assistant.Written{Outcome: "applied", Position: "CREWLET_ASSISTANT_LOG@1:1"}, nil
+}
+
+// FailMoves makes every plan move whose write fn reports fail unrecorded; nil
+// records them all again.
+func (s *Store) FailMoves(fn func(assistant.Write) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failMoves = fn
+}
+
+// BeforeMove makes every plan move call fn with its write before it is decided.
+func (s *Store) BeforeMove(fn func(assistant.Write)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.beforeMove = fn
 }
 
 // OnSummary makes every recorded summary call fn once it is stored.
@@ -391,7 +455,7 @@ func (s *Store) openTurn(w assistant.Write, t assistantdomain.NewTurn) (int, err
 	s.turns[t.Turn] = &storedTurn{Turn: assistantdomain.Turn{ID: t.Turn,
 		Conversation: t.Conversation, Owner: w.Owner, Seq: c.Turns, State: wire.TurnRunning,
 		Node: t.Node, StartedAt: s.now().UTC(), PromptVersion: t.PromptVersion, Model: t.Model,
-		ProviderKey: t.ProviderKey, TraceID: t.TraceID, Page: t.Page}}
+		ProviderKey: t.ProviderKey, TraceID: t.TraceID, Page: t.Page, Browser: t.Browser}}
 	return c.Turns, nil
 }
 
@@ -419,7 +483,7 @@ func (s *Store) RecordMessage(_ context.Context, w assistant.Write, turn uuid.UU
 	c.messages = slices.DeleteFunc(c.messages, func(x assistantdomain.Message) bool { return x.ID == m.ID })
 	c.messages = append(c.messages, assistantdomain.Message{ID: m.ID, Turn: turn, Role: m.Role,
 		Text: m.Text, CreatedAt: s.now().UTC(), Page: m.Page, Apps: slices.Clone(m.Apps),
-		Attachments: slices.Clone(m.Attachments)})
+		Attachments: slices.Clone(m.Attachments), Outside: m.Outside})
 	return nil
 }
 
@@ -443,6 +507,10 @@ func (s *Store) RecordStep(_ context.Context, w assistant.Write, turn uuid.UUID,
 func (s *Store) RecordCard(_ context.Context, w assistant.Write, turn uuid.UUID, card wire.CardEvent, apps []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failCards > 0 {
+		s.failCards--
+		return fmt.Errorf("evals: the card %s was not recorded", card.CardID)
+	}
 	if err := s.keep(w, "card_recorded", card); err != nil {
 		return err
 	}
@@ -524,8 +592,9 @@ func (s *Store) CloseTurn(_ context.Context, w assistant.Write, turn uuid.UUID, 
 }
 
 // ParkedPast implements [assistant.Transcripts]: the parked turns none of
-// whose proposals expires after now, oldest first.
-func (s *Store) ParkedPast(_ context.Context, now time.Time, limit int) ([]assistantdomain.TurnRef, error) {
+// whose proposals holds them at now, oldest first.
+func (s *Store) ParkedPast(_ context.Context, now time.Time, browser assistantdomain.BrowserCutoffs,
+	limit int) ([]assistantdomain.TurnRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var due []*storedTurn
@@ -536,7 +605,9 @@ func (s *Store) ParkedPast(_ context.Context, now time.Time, limit int) ([]assis
 		}
 		live := false
 		for _, p := range s.proposals {
-			live = live || (p.Turn == id && p.ExpiresAt.After(now))
+			if p.Turn == id && holds(p, now, browser) {
+				live = true
+			}
 		}
 		if !live {
 			due = append(due, t)
@@ -551,11 +622,45 @@ func (s *Store) ParkedPast(_ context.Context, now time.Time, limit int) ([]assis
 	return out, nil
 }
 
+// holds reports whether p holds its parked turn at now, as the domain's
+// nomination decides it: proposal.Lapsed's rule, the browser windows as
+// browser says. A settled proposal never holds its turn.
+func holds(p assistantdomain.Proposal, now time.Time, browser assistantdomain.BrowserCutoffs) bool {
+	expired := !p.ExpiresAt.After(now)
+	claimed := p.DecidedAt
+	if claimed.IsZero() {
+		claimed = p.CreatedAt
+	}
+	switch {
+	case p.State.Settled():
+		return false
+	case p.State == wire.ProposalProposed:
+		return !expired
+	case p.Scope == wire.ScopePage &&
+		(p.State == wire.ProposalApproved || p.State == wire.ProposalApplying):
+		return !expired
+	case p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApproved:
+		return p.CreatedAt.After(browser.Unclaimed)
+	case p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApplying && p.Path == browser.HandoffPath:
+		return claimed.After(browser.Handoff)
+	case p.Scope == wire.ScopeBrowser && p.State == wire.ProposalApplying:
+		return claimed.After(browser.Step)
+	}
+	return true
+}
+
 // FailCloses makes the next n closes fail with an outcome nobody can confirm.
 func (s *Store) FailCloses(n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failCloses = n
+}
+
+// FailCards makes the next n card records fail.
+func (s *Store) FailCards(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failCards = n
 }
 
 // FailConversations makes the next n conversation and transcript reads fail
@@ -612,6 +717,37 @@ func (s *Store) ApproveProposal(_ context.Context, w assistant.Write, id uuid.UU
 	p.State, p.DecidedAt = wire.ProposalApproved, s.now().UTC()
 	s.proposals[id] = p
 	return nil
+}
+
+// WithdrawProposal implements [assistant.Records]: a proposal a plan step
+// no longer carries, declined from proposed alone.
+func (s *Store) WithdrawProposal(_ context.Context, w assistant.Write, id uuid.UUID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.keep(w, "proposal_withdrawn", id); err != nil {
+		return err
+	}
+	p, ok := s.proposals[id]
+	switch {
+	case !ok || p.Owner != w.Owner:
+		return fmt.Errorf("%w: proposal %s", assistantdomain.ErrNotFound, id)
+	case p.State != wire.ProposalProposed:
+		return &assistantdomain.AlreadyDecided{State: p.State}
+	}
+	p.State, p.DecidedAt = wire.ProposalDeclined, s.now().UTC()
+	s.proposals[id] = p
+	return nil
+}
+
+// Settle moves proposal id to state as its approval's execution would, for
+// a suite about what a settled proposal means to a later turn.
+func (s *Store) Settle(id uuid.UUID, state wire.ProposalState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.proposals[id]; ok {
+		p.State, p.SettledAt = state, s.now().UTC()
+		s.proposals[id] = p
+	}
 }
 
 // Repark replaces a parked turn's stored loop, for a suite about a loop this

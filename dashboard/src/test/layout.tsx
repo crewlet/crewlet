@@ -319,18 +319,21 @@ export function LayoutClient({
   answers,
   ask,
   org,
+  seats = [],
   children,
 }: {
   answers: Record<string, unknown>;
   /** An answer that depends on the question's parameters, asked before `answers`. */
   ask?: (what: string, params: Record<string, unknown>) => unknown;
   org: Record<string, unknown>;
+  /** The seats' live state the engine pushes, a parked turn's among them. */
+  seats?: unknown[];
   children: ReactNode;
 }) {
   const store = new Store();
   store.applyHealth(healthFrame({ nodes: 1 }));
   store.applyOrg(withDerived(org) as never);
-  store.applySeats([] as never);
+  store.applySeats(seats as never);
   const socket = new LiveSocket(store);
   socket.query = ((what: string, raw?: unknown) => {
     const params = (typeof raw === "string" ? JSON.parse(raw) : (raw ?? {})) as Record<

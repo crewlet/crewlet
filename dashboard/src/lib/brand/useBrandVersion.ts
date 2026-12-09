@@ -9,7 +9,12 @@
  */
 
 import { useMemo } from "react";
-import type { ArtifactActor, BrandDocument, RestError } from "~/protocol/index.ts";
+import {
+  unreadAnswer,
+  type ArtifactActor,
+  type BrandDocument,
+  type RestError,
+} from "~/protocol/index.ts";
 import { useQuery } from "../useQuery.ts";
 import { useRest } from "../useRest.ts";
 import { versionText } from "../artifacts/api.ts";
@@ -40,7 +45,9 @@ export function useBrandVersion(kit: string | null, version: number): BrandVersi
   const manifest = useQuery("artifact_version", { id: kit ?? "", n: version }, { enabled: on });
   const read = useRest(on ? `brand-version:${kit}:${version}` : null, async (signal) => {
     const doc = parseBrandDocument(await versionText(kit!, version, BRAND_ENTRY_PATH, signal));
-    if (!doc) throw new Error(`Version ${version} holds no brand this page can read.`);
+    // AN ANSWER THIS PAGE CANNOT USE, in its own sentence: anything else a
+    // read throws is a fault, never said in its exception's words (`useRest`).
+    if (!doc) throw unreadAnswer(502, `Version ${version} holds no brand this page can read.`);
     return doc;
   });
   const document = read.data;

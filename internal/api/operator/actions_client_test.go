@@ -350,6 +350,7 @@ func fullSurface(t *testing.T) *operator.Server {
 				Dependencies:    func(builtin.Actor) builtin.WorkDepender { return nil },
 				Merges:          func(builtin.Actor) builtin.WorkMerger { return nil },
 				Moves:           func(builtin.Actor) builtin.WorkMover { return nil },
+				Watches:         func(builtin.Actor) builtin.WorkWatcher { return nil },
 				Search:          struct{ builtin.WorkSearcher }{},
 				ViewWriter:      func(builtin.Actor) builtin.ViewWriter { return nil },
 				CatalogueWriter: func(builtin.Actor) builtin.CatalogueWriter { return nil },

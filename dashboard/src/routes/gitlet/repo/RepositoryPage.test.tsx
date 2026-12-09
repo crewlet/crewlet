@@ -115,11 +115,8 @@ function detail(extra: Record<string, unknown> = {}) {
 /** The address the engine answers a repository is cloned from, on the deployment's own address. */
 const CLONE_URL = "https://crewlet.example.com/git/web.git";
 
-const json = (payload: unknown, status = 200) =>
-  new Response(JSON.stringify(payload), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+/** An answer as the engine writes one, under its mark (`test/engineAnswer.ts`). */
+const json = (payload: unknown, status = 200) => engineJson(payload, status);
 
 /** A revision as the engine resolves it: a whole ref as it is, a bare name as a branch. */
 const wholeRef = (rev: string) => (rev.startsWith("refs/") ? rev : `refs/heads/${rev}`);
@@ -3529,6 +3526,23 @@ test("refused checks and drift are said once, the rows drawn without them", asyn
   ).toHaveLength(1);
   const active = await screen.findByRole("table", { name: /^Active branches/ });
   expect(within(active).getByRole("link", { name: "feature" })).toBeTruthy();
+});
+
+// A REFUSAL NAMING NO SENTENCE IS SAID WITHOUT ONE, never as its code: the
+// line read "unavailable: not_found." and "unavailable: query_failed.", a
+// code as a person's words. Mutation: fall back to the refusal's code, and
+// the line names it.
+test("refused checks and drift naming no sentence are said without the code", async () => {
+  const asked = stubEngine();
+  stubQuery(asked, "code_commit_marks", () => engineJson({ error: "not_found" }, 404));
+  stubQuery(asked, "code_tips", () => engineJson({ error: "internal_error" }, 500));
+  mount("#/gitlet/repos/web?tab=branches");
+  // THE LINE DRAWN, in whatever words: a wrong one fails below at once.
+  const line = await screen.findAllByText(/^Checks and how far each branch is from main/);
+  expect(line.map((l) => l.textContent)).toEqual([
+    "Checks and how far each branch is from main are unavailable.",
+  ]);
+  expect(screen.queryByText(/not_found|query_failed|internal_error/)).toBeNull();
 });
 
 // A FILE EDITED IN THE BROWSER IS ONE COMMIT ON THE BRANCH ON SCREEN, at the

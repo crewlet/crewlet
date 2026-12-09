@@ -2,8 +2,10 @@ package setupapi_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -23,6 +26,18 @@ type fakeConsents struct {
 	by       []iam.Actor
 	id       uuid.UUID
 	callback string
+	// held are the kinds whose grant is held; unread answers every read an error.
+	held   map[integration.Kind]bool
+	unread bool
+}
+
+func (f *fakeConsents) ConsentHeld(_ context.Context, kind integration.Kind) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unread {
+		return false, errors.New("the fleet store is away")
+	}
+	return f.held[kind], nil
 }
 
 func (f *fakeConsents) SignInCallback() string { return f.callback }
@@ -117,5 +132,83 @@ func TestAConsentSignInIsStartedReadAndGivenUpThroughSetup(t *testing.T) {
 	if res := unwired.do(t, http.MethodPost, "/setup/integrations/adsense/consent", "{}", nil); res.Code != http.StatusNotImplemented ||
 		!strings.Contains(res.Body.String(), "consent") {
 		t.Errorf("an unwired start = %d %s", res.Code, res.Body)
+	}
+}
+
+// A CONSENT SIGN-IN READS AS THE GRANT THE ENGINE HOLDS: the requirement is
+// present once the grant is held, and its check answers done, so a plan whose
+// required sign-in is held moves on. Mutation: leave Present unset for a
+// consent requirement, and AdSense's sign-in reads missing for ever.
+func TestAConsentSignInReadsAsTheGrantTheEngineHolds(t *testing.T) {
+	t.Parallel()
+	fake := &fakeConsents{id: uuid.New(), held: map[integration.Kind]bool{}}
+	s := newSurface(t)
+	s.setup = newService(t, setupapi.Options{Config: s.config, Secrets: s.vault, Status: s.status,
+		WebhookBase: fixtureWebhookBase, WebhookBaseKey: oneListener, Consents: fake,
+		Now: func() time.Time { return pinned }})
+	s.mux = http.NewServeMux()
+	mount(t, s.mux, s.setup, s.config)
+	s.seed(t)
+	if r := requirementOf(t, s, "adsense", "google_sign_in"); r["present"] != false {
+		t.Fatalf("an unheld grant reads %v, want not present", r)
+	}
+	fake.mu.Lock()
+	fake.held[integration.KindAdSense] = true
+	fake.mu.Unlock()
+	if r := requirementOf(t, s, "adsense", "google_sign_in"); r["present"] != true {
+		t.Fatalf("a held grant reads %v, want present", r)
+	}
+	res := s.do(t, http.MethodGet, "/setup/integrations/adsense/requirements/google_sign_in/check", "", nil)
+	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != "done" {
+		t.Errorf("the sign-in's check = %d %v, want done", res.Code, body)
+	}
+}
+
+// A SIGN-IN THAT CANNOT BE READ IS NEVER "NOBODY SIGNED IN": the check answers
+// unread, so the plan neither calls a held grant missing nor takes a run's
+// word for it. Mutation: judge an unread grant as not present, and this
+// answers missing; as unchecked, and this answers unchecked.
+func TestASignInThatCannotBeReadIsUnread(t *testing.T) {
+	t.Parallel()
+	fake := &fakeConsents{id: uuid.New(), unread: true}
+	s := newSurface(t)
+	s.setup = newService(t, setupapi.Options{Config: s.config, Secrets: s.vault, Status: s.status,
+		WebhookBase: fixtureWebhookBase, WebhookBaseKey: oneListener, Consents: fake,
+		Now: func() time.Time { return pinned }})
+	s.mux = http.NewServeMux()
+	mount(t, s.mux, s.setup, s.config)
+	s.seed(t)
+	res := s.do(t, http.MethodGet, "/setup/integrations/adsense/requirements/google_sign_in/check", "", nil)
+	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != "unread" {
+		t.Errorf("an unread sign-in's check = %d %v, want unread", res.Code, body)
+	}
+}
+
+// A CHECK'S CALLER IS THE GUARD'S ANSWER: one nobody vouched for is 401
+// invalid_token and one this node could not read 503 identity_unavailable,
+// each before the budget. Mutation: read the principal by hand again, and
+// the anonymous caller is answered 403.
+func TestACheckAnswersItsCallerAsTheGuardDoes(t *testing.T) {
+	t.Parallel()
+	s := newSurfaceSeeded(t)
+	for _, c := range []struct {
+		ctx    func(*http.Request) *http.Request
+		status int
+		code   string
+	}{
+		{func(r *http.Request) *http.Request { return r.WithContext(iam.WithAnonymous(r.Context())) },
+			http.StatusUnauthorized, string(httpjson.CodeInvalidToken)},
+		{func(r *http.Request) *http.Request {
+			return r.WithContext(iam.WithUnresolved(r.Context(), errors.New("the store timed out")))
+		}, http.StatusServiceUnavailable, string(httpjson.CodeIdentityUnavailable)},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/setup/integrations/datadog/requirements/api_key/check", nil)
+		req.SetPathValue("kind", "datadog")
+		req.SetPathValue("field", "api_key")
+		rec := httptest.NewRecorder()
+		s.setup.RequirementCheck(rec, c.ctx(req))
+		if got := decode(t, rec); rec.Code != c.status || got["error"] != c.code {
+			t.Errorf("the check answered %d %v, want %d %s", rec.Code, got, c.status, c.code)
+		}
 	}
 }

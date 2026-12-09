@@ -103,7 +103,7 @@ func (s *Service) SpendReset(w http.ResponseWriter, r *http.Request) {
 		refuseWeak(w, err)
 		return
 	}
-	verifier, hashed := s.hash(w, r, adm, in.Password, "reset")
+	verifier, hashed := s.hash(w, r, in.Password, "reset")
 	if !hashed {
 		return
 	}

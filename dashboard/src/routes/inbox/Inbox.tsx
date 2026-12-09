@@ -141,9 +141,12 @@ import {
 } from "./model.ts";
 
 /**
- * The notices and the decisions are asked again on this beat. The notices are
- * pushed as well (`refetchOnInboxOf`), so for them this is the backstop for a
- * push lost to a reconnect; the decisions are not, so for them it is the beat.
+ * The beat the Inbox's reads poll on, each of them asked on the push for the
+ * reader's record as well (`refetchOnInboxOf`). For the notices the beat is
+ * the backstop for a push lost to a reconnect. For the decisions it is also
+ * the beat for what moves them with no notice to the reader: an ask put to
+ * them comes on the push, a parked executor's question does not
+ * (`lib/decisions.ts`).
  */
 const INBOX_POLL_MS = 30_000;
 
@@ -271,16 +274,23 @@ export function Inbox() {
     INBOX_POLL_MS,
     owner,
   );
+  // ON THE PUSH, as the frame's count is (`lib/decisions.ts`): on its poll
+  // alone, Needs you would draw an ask put to the reader up to a beat after
+  // the sidebar's badge counts it.
   const decisions = useQuery("decisions", undefined, {
     enabled: bound,
     pollMs: INBOX_POLL_MS,
+    refetchOnInboxOf: owner,
   });
   // WHAT WAS ANSWERED LATELY, asked whatever runs the tracker: the asks are
   // Worklet's, but an executor's question is answered here on every company,
-  // and the engine lists those it took beside the asks.
+  // and the engine lists those it took beside the asks. ON THE SAME PUSH:
+  // they are the asks `decisions` stopped listing, paired with its
+  // ([pairAnswered]), so one the push takes out of Needs you lands here then.
   const answeredRead = useQuery("answered_decisions", undefined, {
     enabled: bound,
     pollMs: INBOX_POLL_MS,
+    refetchOnInboxOf: owner,
   });
   const [answeredOpen, setAnsweredOpen] = useState(false);
   // UPDATES ARE CLOSED ON EVERY VISIT, and only the reader opens them (or a
@@ -305,10 +315,13 @@ export function Inbox() {
   const [putOffOpen, setPutOffOpen] = useState(false);
   const unwatched = useUnwatched();
   // WHAT AGENT WORK WAITS ON THE READER, My work's own count, so the Inbox
-  // leads with it when an item they hold or a question put to them holds any.
+  // leads with it when an item they hold or a question put to them holds any:
+  // on the push, as My work asks it, since a question an agent puts to them
+  // holds its item on them and lands as a notice (`asked`).
   const mine = useQuery("work_my_work", bound && runs.tracker ? { handle: owner } : undefined, {
     enabled: bound && runs.tracker,
     pollMs: INBOX_POLL_MS,
+    refetchOnInboxOf: owner,
   });
   const holding = holdingLead(mine.data?.holding_agents);
 

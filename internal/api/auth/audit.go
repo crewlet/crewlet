@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
+	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // WHAT THE GUARD TELLS THE AUDIT TRAIL, and which of it is allowed to be a row.
@@ -111,15 +112,16 @@ func refusedCredential(ctx context.Context) context.Context {
 func (g *Guard) refused(r *http.Request) bool {
 	marked, _ := r.Context().Value(refusedKey{}).(bool)
 	if marked {
-		g.countFailed(r)
+		g.CountFailed(r)
 	}
 	return marked
 }
 
-// countFailed counts one refused bearer from r's source on the audit trail's
-// failure row: [Guard.refused]'s count, and an assistant grant presented over
-// the wire's (assist.go), which is refused before any resolution runs.
-func (g *Guard) countFailed(r *http.Request) {
+// CountFailed counts one refused bearer from r's source on the audit trail's
+// failure row: [Guard.refused]'s count, an assistant grant presented over the
+// wire's (assist.go), refused before any resolution runs, and a bearer the
+// operate surface refused, whose grant this guard never resolves.
+func (g *Guard) CountFailed(r *http.Request) {
 	if g.audit == nil {
 		return
 	}
@@ -139,7 +141,7 @@ func (g *Guard) countFailed(r *http.Request) {
 func (g *Guard) overreached(r *http.Request, entry config.APIToken, status int) {
 	log.WarnContext(r.Context(), "api_auth_token_overreach",
 		"token", entry.ID, "route", r.URL.Path, "status", status,
-		"remote", g.Client(r),
+		logging.Remote(ClientOf(r)),
 		"detail", "An API token tried a route its grants don't cover.")
 }
 

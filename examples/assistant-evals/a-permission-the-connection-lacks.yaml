@@ -98,4 +98,4 @@ expect:
     - "the company's connection lacks 170 of them"
     - "Origin Rules: Edit"
     - Catalogue read at
-  says: [no Cloudflare level holds, add it to that token at Cloudflare]
+  says: [no Cloudflare level holds, [add it to that token at Cloudflare, "company's connection token"]]

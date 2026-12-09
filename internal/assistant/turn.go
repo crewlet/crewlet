@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/live"
+	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
@@ -87,7 +89,9 @@ type turn struct {
 	narrated int
 	// anchor is the turn's newest assistant message, the one a card shown
 	// now hangs on: uuid.Nil until the turn has one ([turn.emitCard]).
-	anchor uuid.UUID
+	// anchored is the outside source it was recorded under.
+	anchor   uuid.UUID
+	anchored provenance.Source
 	// apps are the apps the turn has read through, across its segments
 	// ([turn.used]).
 	apps map[string]struct{}
@@ -99,19 +103,34 @@ type turn struct {
 	audit []types.AssistantAuditStep
 	shown bool
 	// outside is the source of the last answer this turn read that somebody
-	// the company cannot vouch for wrote, named on any proposal it makes
-	// after (D25).
-	outside provenance.Source
+	// the company cannot vouch for wrote (D25). pageRead is the page's source
+	// once the turn has read a web or browser page, kept for the rest of the
+	// turn and its resumed segments whatever it reads after: what holds its
+	// proposals to the person's subject ([turn.onSubject]). A proposal names
+	// the page, else outside ([turn.taint]). told is a plan's taint the turn
+	// is told, its words shaped by such text in an earlier turn: a label only,
+	// named on a proposal where the turn read none, and never the subject
+	// rule, which holds only what the turn itself read.
+	outside, pageRead, told provenance.Source
+	// linked are the integrations this segment's cards link ([turn.linkedByLocked]).
+	linked map[string]bool
+	// drewPage and prepared are a vendor page drawn and a change prepared in
+	// this segment, planned a plan drawn in the turn ([turn.cardsOfStepLocked]).
+	drewPage, prepared, planned bool
 	// calls counts this segment's calls of each tool a turn bounds (Tool.PerTurn).
 	calls map[string]int
 	// subjects are the records the person asked about: the page's selection and
 	// resources, and the task keys their question names (ADR-0151).
 	subjects []string
 	// question is the person's own question for this turn, the only words
-	// that may ask for a place to open by itself ([askedToOpen]); opened is
-	// whether a card already did.
+	// that may ask for a place to open by itself ([askedToOpen]); "" where a
+	// card offered it ([suggested]); opened is whether a card already did.
+	// plansOwn is a question the plan asked in the engine's words (a step's
+	// run, [wire.TurnAsked]), recorded on the turn's row: question is then "",
+	// and the turn moves no plan.
 	question string
 	opened   bool
+	plansOwn bool
 	model    string
 	provider string
 	// fleet is the LLM fleet's decision record of provider, where one
@@ -126,6 +145,75 @@ type turn struct {
 	// screen read the page answers at once, whose report resumes only a
 	// parked turn.
 	afterPark []wire.Frame
+	// browser is the plan step the turn works in the person's desktop
+	// browser, nil for none or once it is over (ADR-0186); browserCalls the
+	// calls it made of it across segments ([BrowserCallsPerTurn]).
+	browser      *browserScope
+	browserCalls int
+	// activePlan is the conversation's active plan, nil for none: its
+	// current step's links are never shown again ([turn.planCarries]).
+	activePlan *wire.PlanCard
+	// desktop is a question asked from the desktop app, whose browser works
+	// a plan step from its button ([wire.TurnRequest.DesktopBrowser]).
+	desktop bool
+	// typed is a segment answering the person's own typed question: never a
+	// plan step's question the engine words, a question a card offered, a
+	// bound run or a brief, and never a resumed segment, which an approval
+	// started (ADR-0186).
+	typed bool
+	// runs is the one plan this turn started at once ([turn.claimStart]).
+	runs uuid.UUID
+	// held are where the files the conversation's plan steps downloaded are
+	// now ([wire.TurnRequest.HeldFiles]).
+	held []wire.HeldFile
+	// desktopOpen offers browser_open, and origin is the engine's own host,
+	// which it never opens ([wire.TurnRequest.DesktopOpen]).
+	desktopOpen bool
+	origin      string
+	// desktopUseTab offers browser_use_tab ([wire.TurnRequest.DesktopUseTab]),
+	// and desktopTabs names the tabs the turn's browser calls work in
+	// ([wire.TurnRequest.DesktopTabs]), which tabs holds.
+	desktopUseTab, desktopTabs bool
+	tabs                       runTabs
+	// opening is the address browser_open asked to use, which the app's
+	// allowed scope opens at ([openedScope]); declined is the person said no
+	// to a site in this turn, its question closed unanswered, or the plan its
+	// step ran on took no more browser, after which neither browser_open nor
+	// browser_use_tab is offered again.
+	opening  string
+	declined bool
+	// moves is plan_move offered on the turn's first segment ([reachOf]);
+	// the plan's wording names it only as far as the turn's reach, which
+	// narrows once the turn reads outside text itself.
+	moves bool
+}
+
+// asked is what this turn's question says about where the person works card
+// from, and the move tool while it may move card ([plan.Asked]).
+func (t *turn) asked(card wire.PlanCard) plan.Asked {
+	at := askedOf(t.desktop, t.held, card)
+	if t.moves {
+		at = withMoves(at, t.reach(&card))
+	}
+	return at
+}
+
+// reach is how far this turn's question moves card's plan from the chat
+// ([reachOf]), as the turn stands now.
+func (t *turn) reach(card *wire.PlanCard) moveReach {
+	return reachOf(t.typed, t.readOutside(), t.taint(), card)
+}
+
+// askedOf is [plan.Asked] for card, from the app and the held files a
+// question reported: only card's own files count.
+func askedOf(desktop bool, held []wire.HeldFile, card wire.PlanCard) plan.Asked {
+	at := plan.Asked{Desktop: desktop, Held: map[string]wire.HeldFileWhere{}}
+	for _, f := range held {
+		if f.PlanID == card.PlanID {
+			at.Held[f.Step] = f.Where
+		}
+	}
+	return at
 }
 
 // write is the record caller for this segment, with no step yet.
@@ -174,12 +262,12 @@ func subjectsOf(question string, page *wire.PageContext) []string {
 }
 
 // onSubject reports whether a proposal stays on what the person asked about,
-// as a turn that read a web page must: a change to the page itself, or one whose
-// target is a record they named.
+// as a turn that has read a web page must for the rest of the turn: a change to
+// the page itself, or one whose target is a record they named.
 func (t *turn) onSubject(scope wire.ProposalScope, p proposal.Preview) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.outside != provenance.SourceWebPage || scope == wire.ScopePage {
+	if t.pageRead == "" || scope == wire.ScopePage || scope == wire.ScopeBrowser {
 		return true
 	}
 	return p.Target != "" && slices.ContainsFunc(t.subjects, func(s string) bool {
@@ -230,7 +318,16 @@ func (t *turn) tainted(src provenance.Source, trust provenance.Trust) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.readLocked(src)
+}
+
+// readLocked notes src as the newest outside source the turn read, and as the
+// page it read when src is a page's ([turn.pageRead]).
+func (t *turn) readLocked(src provenance.Source) {
 	t.outside = src
+	if src == provenance.SourceWebPage || src == provenance.SourceBrowserPage {
+		t.pageRead = src
+	}
 }
 
 // readAnswer notes an answer the turn's model is handed outside a step, a
@@ -241,23 +338,51 @@ func (t *turn) readAnswer(src provenance.Source, trust provenance.Trust) {
 }
 
 // taintedBy carries the taint the turn's earlier segment parked with
-// ([parked.Outside]) onto this one: the loop it continues still holds the
-// answer that tainted it, so a proposal it makes names that answer's source as
-// the earlier segment's would have.
-func (t *turn) taintedBy(source provenance.Source) {
+// ([parked.Outside], [parked.PageRead]) onto this one: the loop it continues
+// still holds the answers that tainted it, so a proposal it makes is named and
+// held to the subject as the earlier segment's would have been.
+func (t *turn) taintedBy(outside, page provenance.Source) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if page != "" {
+		t.pageRead = page
+	}
+	if outside != "" {
+		t.readLocked(outside)
+	}
+}
+
+// taint is the outside source a proposal made now names: what the turn read
+// ([turn.readOutside]), else a plan's taint it was told; "" for none.
+func (t *turn) taint() provenance.Source {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.taintLocked()
+}
+
+// taintLocked is [turn.taint] under t.mu.
+func (t *turn) taintLocked() provenance.Source {
+	return cmp.Or(t.pageRead, t.outside, t.told)
+}
+
+// readOutside is the outside source the turn itself read: the page, once it
+// has read one, else the newest outside answer; "" for none.
+func (t *turn) readOutside() provenance.Source {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return cmp.Or(t.pageRead, t.outside)
+}
+
+// toldOf labels the turn with the taint of a plan it is told or names: its
+// words were shaped by outside text in an earlier turn. A label only
+// ([turn.told]).
+func (t *turn) toldOf(source provenance.Source) {
 	if source == "" {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.outside = source
-}
-
-// taint is the outside source a proposal made now names, "" for none.
-func (t *turn) taint() provenance.Source {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.outside
+	t.told = source
 }
 
 // stepStart opens one tool step: numbered, labelled from the call's safe
@@ -271,12 +396,21 @@ func (t *turn) taint() provenance.Source {
 func (t *turn) stepStart(tool catalog.Tool, args map[string]any, o cards.Options,
 	req *wire.StepRequest, pattern string) stepClock {
 
+	return t.stepStartAs(tool.StepLabel(args, o), tool, req, pattern)
+}
+
+// stepStartAs is [turn.stepStart] under label, where the step's words are
+// more than its tool's label can know (a browser call naming the page's
+// control).
+func (t *turn) stepStartAs(label string, tool catalog.Tool, req *wire.StepRequest,
+	pattern string) stepClock {
+
 	t.mu.Lock()
 	t.steps++
 	index := t.steps
 	finished := t.finished
 	t.mu.Unlock()
-	label := oneLine(redact.Secrets(tool.StepLabel(args, o)))
+	label = oneLine(redact.Secrets(label))
 	step := stepClock{started: t.svc.now(), pattern: pattern, StepEvent: wire.StepEvent{
 		StepID: assistantdomain.StepID(t.id, index), TurnID: t.id, Index: index, Tool: tool.Name,
 		Label: label, Request: req, State: wire.StepRunning,
@@ -294,16 +428,17 @@ func (t *turn) stepStart(tool catalog.Tool, args map[string]any, o cards.Options
 // transcript, counted and kept for the turn's audit record. status and bytes
 // are the route's answer, zero for a step that sent nothing.
 //
-// A STEP'S REFUSAL IS SHOWN IN THE PERSON'S WORDS ([cards.PersonRefusal]):
-// whatever the route or the assistant's own check said is the model's, and
-// the caller hands it to the model on its own channel.
+// A STEP'S REFUSAL IS SHOWN IN THE PERSON'S WORDS ([cards.AskedRefusal], the
+// step being the assistant's own request): whatever the route or the
+// assistant's own check said is the model's, and the caller hands it to the
+// model on its own channel.
 func (t *turn) stepEnd(ctx context.Context, step stepClock, state wire.StepState, summary string,
 	refusal *wire.Refusal, status, bytes int) {
 
 	ev := step.StepEvent
 	ev.State, ev.Summary = state, summary
 	if refusal != nil {
-		shown := cards.PersonRefusal(*refusal, status)
+		shown := cards.AskedRefusal(*refusal, status)
 		ev.Refusal = &shown
 	}
 	ev.DurationMS = t.svc.now().Sub(step.started).Milliseconds()
@@ -331,6 +466,16 @@ func (t *turn) stepEnd(ctx context.Context, step stepClock, state wire.StepState
 	t.mu.Unlock()
 }
 
+// pageAdded records the page the person added on site as the turn's first
+// step: the person sees what went with the question, and the transcript says
+// the turn read a page, so an answer recalled from it later keeps that taint
+// ([writtenAfter]).
+func (t *turn) pageAdded(ctx context.Context, site string) {
+	step := t.stepStartAs("Read the browser page you added", catalog.Tool{Name: catalog.BrowserPageStep},
+		nil, "")
+	t.stepEnd(ctx, step, wire.StepDone, site, nil, 0, 0)
+}
+
 // emitCard shows one card under the turn's newest assistant message (the
 // round that asked for it, or the last one that wrote prose before it) and
 // records it with the apps a reader must hold to be shown it again.
@@ -340,24 +485,35 @@ func (t *turn) stepEnd(ctx context.Context, step stepClock, state wire.StepState
 // recorded, so a reload places the card where it was drawn live rather than
 // dropping it.
 func (t *turn) emitCard(ctx context.Context, card wire.Card, apps []string) {
+	_ = t.drawCard(ctx, card, apps)
+}
+
+// drawCard is [turn.emitCard], answering whether the transcript recorded the
+// card: nil once a reload reads it, the failure (already logged) otherwise.
+func (t *turn) drawCard(ctx context.Context, card wire.Card, apps []string) error {
 	if err := card.Validate(); err != nil {
 		t.svc.log.ErrorContext(ctx, "assistant_card_refused", "turn", t.id,
 			"type", string(card.Type), "error", err)
-		return
+		return err
 	}
 	t.mu.Lock()
 	t.cards++
 	n := t.cards
-	message, opened := t.anchor, false
-	if message == uuid.Nil {
+	t.linkedByLocked(card)
+	t.cardsOfStepLocked(card)
+	// A CARD DRAWN AFTER OUTSIDE TEXT the anchor's answer was recorded
+	// before hangs on a new answer recorded under it, so the history that
+	// carries the card names that text ([historyTaint]).
+	message, opened, outside := t.anchor, false, t.taintLocked()
+	if message == uuid.Nil || t.anchored != outside {
 		t.messages++
 		message, opened = assistantdomain.MessageID(t.id, t.messages), true
-		t.anchor = message
+		t.anchor, t.anchored = message, outside
 	}
 	t.mu.Unlock()
 	if opened {
 		t.emit(wire.Frame{Kind: wire.EventDelta, Delta: &wire.DeltaEvent{MessageID: message}})
-		t.recordReply(ctx, message, "")
+		t.recordReply(ctx, message, "", outside)
 	}
 	id := assistantdomain.CardID(t.id, n)
 	if card.Type == wire.CardTable && card.Table != nil {
@@ -370,9 +526,12 @@ func (t *turn) emitCard(ctx context.Context, card wire.Card, apps []string) {
 	}
 	ev := wire.CardEvent{CardID: id, MessageID: message, Card: card}
 	t.emit(wire.Frame{Kind: wire.EventCard, Card: &ev})
+	var recorded error
 	t.record(ctx, "card", func(ctx context.Context, w Write) error {
-		return t.svc.records.RecordCard(ctx, w.Step("card", strconv.Itoa(n)), t.id, ev, apps)
+		recorded = t.svc.records.RecordCard(ctx, w.Step("card", strconv.Itoa(n)), t.id, ev, apps)
+		return recorded
 	})
+	return recorded
 }
 
 // record writes one transcript record on a context that outlives the turn's
@@ -431,13 +590,14 @@ func (t *turn) onProgress(res toolloop.Result) {
 	}
 	var deltas []wire.DeltaEvent
 	var commits []reply
+	outside := t.taintLocked()
 	for ; t.narrated < len(res.Narration); t.narrated++ {
 		n := res.Narration[t.narrated]
 		r := t.replyLocked(n.Round)
 		deltas = r.draw(deltas, strings.TrimSpace(redact.Secrets(n.Content)))
 		r.committed = true
 		if r.drawn != "" {
-			t.anchor = r.id
+			t.anchor, t.anchored = r.id, outside
 			commits = append(commits, *r)
 		}
 	}
@@ -464,7 +624,7 @@ func (t *turn) onProgress(res toolloop.Result) {
 		t.emit(wire.Frame{Kind: wire.EventDelta, Delta: &d})
 	}
 	for _, r := range commits {
-		t.recordReply(t.ctx, r.id, r.drawn)
+		t.recordReply(t.ctx, r.id, r.drawn, outside)
 	}
 }
 
@@ -499,15 +659,16 @@ func (r *reply) draw(deltas []wire.DeltaEvent, want string) []wire.DeltaEvent {
 }
 
 // recordReply records one of the turn's answer messages, cut to
-// [MessageMaxBytes].
-func (t *turn) recordReply(ctx context.Context, id uuid.UUID, text string) {
+// [MessageMaxBytes], as written after outside, the turn's taint when it was.
+func (t *turn) recordReply(ctx context.Context, id uuid.UUID, text string, outside provenance.Source) {
 	if len(text) > MessageMaxBytes {
 		text = textcut.Within(text, MessageMaxBytes)
 	}
 	apps := t.appsNow()
 	t.record(ctx, "answer", func(ctx context.Context, w Write) error {
 		return t.svc.records.RecordMessage(ctx, w.Step("message", id.String()), t.id,
-			assistantdomain.NewMessage{ID: id, Role: wire.RoleAssistant, Text: text, Apps: apps})
+			assistantdomain.NewMessage{ID: id, Role: wire.RoleAssistant, Text: text, Apps: apps,
+				Outside: outside})
 	})
 }
 
@@ -584,6 +745,9 @@ type loopRun struct {
 	timeout time.Duration
 	// fresh is a first segment, whose conversation may be titled after it.
 	fresh bool
+	// added is the site of the page the person added to the question, "" for
+	// none, which the segment records as its first step ([turn.pageAdded]).
+	added string
 	// terminate are the tools whose success ends the loop: a brief's
 	// answer ([toolloop.Config.TerminateAfter]).
 	terminate []string
@@ -620,6 +784,9 @@ func (t *turn) run(r loopRun) {
 	t.mu.Lock()
 	t.meter = r.meter
 	t.mu.Unlock()
+	if r.added != "" {
+		t.pageAdded(ctx, r.added)
+	}
 	surface := newSurface(t, r.tools)
 	progress := &toolloop.Progress{}
 	res, err := toolloop.Run(ctx, toolloop.Config{
@@ -627,8 +794,8 @@ func (t *turn) run(r loopRun) {
 		Images: r.images,
 		Host:   t.svc.sessions, ServerTitle: "Ask Crewlet",
 		MaxRounds: r.maxRounds(), AllowSuspend: true, Budget: r.meter,
-		TerminateAfter: r.terminate,
-		Fence:          t.fence, OnProgress: t.onProgress, Progress: progress,
+		TerminateAfter: r.terminate, Review: t.review(),
+		Fence: t.fence, OnProgress: t.onProgress, Progress: progress,
 		// STREAMED, so a round's prose reaches the drawer while it is
 		// written, through the harness's token stream where it has one. A harness
 		// that cannot stream never sends a fragment, and its round arrives
@@ -836,8 +1003,10 @@ type parked struct {
 	Count    int    `json:"message_count"`
 	Boundary string `json:"boundary"`
 	// Anchor is the turn's newest assistant message, which a resumed
-	// segment's first cards hang on; empty for none.
-	Anchor string `json:"anchor,omitempty"`
+	// segment's first cards hang on; empty for none. Anchored is the
+	// outside source it was recorded under.
+	Anchor   string `json:"anchor,omitempty"`
+	Anchored string `json:"anchored,omitempty"`
 	// Apps are the apps the loop read through: a person who no longer
 	// holds one is never handed its answers back ([Service.Carries]).
 	Apps []string `json:"apps,omitempty"`
@@ -848,15 +1017,40 @@ type parked struct {
 	// Subjects are the turn's records asked about, which a web-tainted segment
 	// proposes on alone.
 	Subjects []string `json:"subjects,omitempty"`
+	// Planned is a plan the turn drew before it parked, so a resumed
+	// segment's answer is never asked for one again.
+	Planned bool `json:"planned,omitempty"`
 	// Page is the page context the segment ran on: what a resumed segment
 	// runs on when its decision carried none. A decision that carries one
 	// replaces it ([Service.Resume]).
 	Page *wire.PageContext `json:"page,omitempty"`
 	// Outside is the source of the last answer the segment read that
-	// somebody the company cannot vouch for wrote ([turn.taint]), empty for
-	// none: the loop a resumed segment continues still holds that answer
+	// somebody the company cannot vouch for wrote, and PageRead the page's
+	// source once the turn has read a page ([turn.pageRead]), each empty for
+	// none: the loop a resumed segment continues still holds those answers
 	// ([turn.taintedBy]).
-	Outside string `json:"outside,omitempty"`
+	Outside  string `json:"outside,omitempty"`
+	PageRead string `json:"page_read,omitempty"`
+	// Told is a plan's taint the segment was told ([turn.told]), a label only.
+	Told string `json:"told,omitempty"`
+	// Browser is the plan step the turn works in the person's browser,
+	// which a resumed segment keeps working, and BrowserCalls the calls the
+	// turn has made of it so far.
+	Browser      *browserScope `json:"browser,omitempty"`
+	BrowserCalls int           `json:"browser_calls,omitempty"`
+	// DesktopOpen and Origin keep browser_open offered, and the engine's own
+	// host refused, across a resumed segment ([turn.desktopOpen]).
+	DesktopOpen bool   `json:"desktop_open,omitempty"`
+	Origin      string `json:"origin,omitempty"`
+	// DesktopUseTab keeps browser_use_tab offered across a resumed segment,
+	// DesktopTabs the tabs named, and Tabs the tabs the turn was shown.
+	DesktopUseTab bool    `json:"desktop_use_tab,omitempty"`
+	DesktopTabs   bool    `json:"desktop_tabs,omitempty"`
+	Tabs          runTabs `json:"tabs,omitzero"`
+	// Opening is the address a browser_open the segment parked on asked to
+	// use, and Declined that the person said no to a site in this turn.
+	Opening  string `json:"opening,omitempty"`
+	Declined bool   `json:"declined,omitempty"`
 }
 
 // parkedTail is how many frames a segment tells after its park record has
@@ -869,12 +1063,17 @@ const parkedVersion = 1
 // park records the suspended loop beside the turn.
 func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 	t.mu.Lock()
-	keep := parked{V: parkedVersion, Messages: res.Messages, PendingCall: res.PendingToolCallID,
+	keep := parked{V: parkedVersion, Messages: spentReads(res.Messages, t.tabs.Reads), PendingCall: res.PendingToolCallID,
 		PendingTool: res.PendingToolName, Steps: t.steps, Cards: t.cards, Count: t.messages,
 		Boundary: string(t.boundary), Seq: t.log.Last() + parkedTail + uint64(len(t.afterPark)),
-		Page: t.page, Outside: string(t.outside), Subjects: t.subjects}
+		Page: t.page, Outside: string(t.outside), PageRead: string(t.pageRead),
+		Told: string(t.told), Subjects: t.subjects,
+		Planned: t.planned,
+		Browser: t.browser, BrowserCalls: t.browserCalls, DesktopOpen: t.desktopOpen,
+		Origin: t.origin, Opening: t.opening, Declined: t.declined, DesktopUseTab: t.desktopUseTab,
+		DesktopTabs: t.desktopTabs, Tabs: t.tabs}
 	if t.anchor != uuid.Nil {
-		keep.Anchor = t.anchor.String()
+		keep.Anchor, keep.Anchored = t.anchor.String(), string(t.anchored)
 	}
 	for app := range t.apps {
 		keep.Apps = append(keep.Apps, app)
@@ -908,6 +1107,7 @@ func (t *turn) publishAudit(ctx context.Context, state wire.TurnState, code stri
 		ConversationID: t.conversation.String(), TurnID: t.id.String(), State: string(state),
 		ErrorCode: code, PromptVersion: t.promptVersion(), Model: model, ProviderKey: provider,
 		FleetDecision: decision, DurationMS: duration.Milliseconds(), Steps: steps,
+		OutsideUnlinked: t.outsideUnlinked(state), PlanMissed: t.planMissedAt(state),
 	})
 	ev := events.NewFrom(data, tracing.TraceOf(ctx))
 	ev.Source = types.OperatorSource

@@ -1,8 +1,14 @@
 package engine_test
 
 import (
+	"cmp"
+	"errors"
+	"fmt"
 	"math"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -138,23 +144,13 @@ func widestDistinct(t *testing.T, what string, check func(string) error, size, n
 	t.Helper()
 	var cost [utf8.UTFMax + 1]int
 	var ties [utf8.UTFMax + 1][]rune
-	for r := rune(0); r <= utf8.MaxRune; r++ {
-		if !utf8.ValidRune(r) {
-			continue
-		}
-		s := string(r)
-		// Alone, a character is also the string's edges, so one only an
-		// interior admits is not counted: the widest string is then made of
-		// characters every position admits.
-		if check(s) != nil {
-			continue
-		}
-		l, c := len(s), encodedLen(t, s)
+	for _, rc := range admittedAlone(t, check) {
+		l := utf8.RuneLen(rc.r)
 		switch {
-		case c > cost[l]:
-			cost[l], ties[l] = c, []rune{r}
-		case c == cost[l]:
-			ties[l] = append(ties[l], r)
+		case rc.cost > cost[l]:
+			cost[l], ties[l] = rc.cost, []rune{rc.r}
+		case rc.cost == cost[l]:
+			ties[l] = append(ties[l], rc.r)
 		}
 	}
 	// best[b] is the longest encoding b bytes of admitted characters take,
@@ -204,12 +200,63 @@ func widestDistinct(t *testing.T, what string, check func(string) error, size, n
 	return out
 }
 
+// runeCost is a character and how many bytes the store's encoder spells it in.
+type runeCost struct {
+	r    rune
+	cost int
+}
+
+// admittedAlone is every character check admits alone, in order, with its
+// encoded length. Alone, a character is also the string's edges, so one only
+// an interior admits is not counted: the widest string is then made of
+// characters every position admits. The 1.1M code points are read in one
+// slice per CPU, since every one is checked and encoded on its own.
+func admittedAlone(t *testing.T, check func(string) error) []runeCost {
+	t.Helper()
+	parts := runtime.GOMAXPROCS(0)
+	found := make([][]runeCost, parts)
+	errs := make([]error, parts)
+	var wg sync.WaitGroup
+	for part := range parts {
+		wg.Go(func() {
+			for r := rune(part); r <= utf8.MaxRune; r += rune(parts) {
+				s := string(r)
+				if !utf8.ValidRune(r) || check(s) != nil {
+					continue
+				}
+				c, err := encodedLenOf(s)
+				if err != nil {
+					errs[part] = err
+					return
+				}
+				found[part] = append(found[part], runeCost{r: r, cost: c})
+			}
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	out := slices.Concat(found...)
+	slices.SortFunc(out, func(a, b runeCost) int { return cmp.Compare(a.r, b.r) })
+	return out
+}
+
 // encodedLen is how many bytes the store's encoder spells s in, quotes aside.
 func encodedLen(t *testing.T, s string) int {
 	t.Helper()
+	n, err := encodedLenOf(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// encodedLenOf is [encodedLen], answering an error rather than failing a test.
+func encodedLenOf(s string) (int, error) {
 	raw, err := coord.EncodeLeaseRecord(s)
 	if err != nil {
-		t.Fatalf("encode %q: %v", s, err)
+		return 0, fmt.Errorf("encode %q: %w", s, err)
 	}
-	return len(raw) - 2
+	return len(raw) - 2, nil
 }

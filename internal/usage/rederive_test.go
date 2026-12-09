@@ -556,9 +556,9 @@ func TestAnOlderDaysPassPublishesOnlyWhatChanged(t *testing.T) {
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := log.sent() - sent; got != 1 {
+	if got := log.sent() - sent; got != 2 {
 		t.Errorf("a second settle on three days back sent %d record(s), want the one seat "+
-			"it changed", got)
+			"it changed and the day's meters", got)
 	}
 	if got := spendOn(t, own, daysBack(noon, 3, 10)); got["seat-2"] != 301 {
 		t.Errorf("three days back holds %v, want seat-2's 301", got)
@@ -598,13 +598,14 @@ func TestARestartOverAFullLogDoesNotReopenItsSkips(t *testing.T) {
 
 	next, lines := publisherOn(t, own, nil, &clock{t: noon.Add(time.Minute)}, log)
 	_ = next.Flush(t.Context())
-	if got := lines.said("usage_publish_refused"); got != 1 {
-		t.Fatalf("the premise: the restarted process said the full log %d time(s), want once", got)
+	// TWO SUBJECTS NEW TO THE LOG: yesterday's seat-2 and yesterday's meters.
+	if got := lines.said("usage_publish_refused"); got != 2 {
+		t.Fatalf("the premise: the restarted process said the full log %d time(s), want twice", got)
 	}
 	sent := log.sent()
 	_ = next.Flush(t.Context())
 	_ = next.Flush(t.Context())
-	if got := lines.said("usage_publish_refused"); got != 1 {
+	if got := lines.said("usage_publish_refused"); got != 2 {
 		t.Errorf("the skip was said %d time(s) over a log still full — the restart's "+
 			"republish of a seat the log already held was taken for a new subject", got)
 	}

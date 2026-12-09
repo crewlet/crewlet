@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -102,7 +103,26 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("X-Rate-Limit", "user-hour-lim:3500;user-hour-rem:3400;")
+	if op, ok := readOf(r); ok {
+		if refused, ok := shapeRefusal(op, r); ok {
+			w.WriteHeader(refused.status)
+			_, _ = io.WriteString(w, refused.body)
+			return
+		}
+	}
 	switch {
+	case r.Method == "GET" && r.URL.Path == "/v1/apps/111/perfPowerMetrics":
+		w.Header().Set("Content-Type", "application/vnd.apple.xcode-metrics+json")
+		_, _ = io.WriteString(w, `{"version": "1.0", "productData": [{"platform": "IOS", "metricCategories": [{"identifier": "LAUNCH"}]}]}`)
+	case r.Method == "GET" && r.URL.Path == "/v1/apps/111/inAppPurchases":
+		_, _ = io.WriteString(w, `{"data": [{"type": "inAppPurchases", "id": "IAP1"}]}`)
+	case r.Method == "GET" && r.URL.Path == "/v2/inAppPurchases/IAP1/offerCodes":
+		_, _ = io.WriteString(w, `{"data": [{"type": "inAppPurchaseOfferCodes", "id": "OC1"}]}`)
+	case r.Method == "GET" && r.URL.Path == "/v1/inAppPurchaseOfferCodes/OC1/oneTimeUseCodes":
+		_, _ = io.WriteString(w, `{"data": [{"type": "inAppPurchaseOfferCodeOneTimeUseCodes", "id": "C1"}]}`)
+	case r.Method == "GET" && r.URL.Path == "/v1/inAppPurchaseOfferCodeOneTimeUseCodes/C1/values":
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = io.WriteString(w, "code,expirationDate\nGIFT-AAAA,2026-12-31\n")
 	case r.Method == "GET" && r.URL.Path == "/v1/certificates":
 		_, _ = io.WriteString(w, `{"data": []}`)
 	case r.Method == "GET" && r.URL.Path == "/v1/users":
@@ -162,20 +182,70 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"data": {"type": "appStoreVersionLocalizations", "id": "L1"}}`)
 	case r.Method == "GET" && r.URL.Path == "/v1/salesReports":
 		s.vendor = r.URL.Query().Get("filter[vendorNumber]")
-		var gz bytes.Buffer
-		zw := gzip.NewWriter(&gz)
-		_, _ = io.WriteString(zw, "Provider\tApple Identifier\tTitle\tCountry Code\tProduct Type Identifier\tUnits\tDeveloper Proceeds\tCurrency of Proceeds\tParent Identifier\n"+
-			"APPLE\t111\tNotes\tUS\t1F\t3\t0.70\tUSD\t\nAPPLE\t111\tNotes\tJP\t1F\t2\t100\tJPY\t\nAPPLE\t222\tOther\tUS\t1F\t9\t1.00\tUSD\t\n"+
-			"APPLE\t111\tNotes\tUS\t1F\t-1\t0.70\tUSD\t\n"+
-			"APPLE\t9001\tNotes Pro\tUS\tIA1\t2\t3.50\tUSD\tNOTES1\nAPPLE\t9002\tOther Plus\tUS\tIAY\t5\t1.00\tUSD\tOTHER1\n")
-		_ = zw.Close()
 		w.Header().Set("Content-Type", "application/a-gzip")
-		_, _ = w.Write(gz.Bytes())
+		_, _ = w.Write(salesReport(r.URL.Query().Get("filter[reportType]")))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"errors": [{"status": "404", "code": "NOT_FOUND", "title": "not found"}]}`)
 	}
 }
+
+// reads are the catalog's reads with their path templates, to find a request's.
+var reads = sync.OnceValue(func() map[*regexp.Regexp]growth.Operation {
+	out := map[*regexp.Regexp]growth.Operation{}
+	for _, op := range appstoreconnect.Catalog().Operations {
+		if op.Method == "GET" {
+			out[templateOf(op.Path)] = op
+		}
+	}
+	return out
+})
+
+// readOf is the read r makes.
+func readOf(r *http.Request) (growth.Operation, bool) {
+	for re, op := range reads() {
+		if r.Method == "GET" && re.MatchString(r.URL.Path) {
+			return op, true
+		}
+	}
+	return growth.Operation{}, false
+}
+
+// salesReport is the team's gzip report of typ, with apps 111's and 222's rows:
+// SALES names an in-app purchase's app by SKU, SUBSCRIPTION each row's app,
+// PRE_ORDER neither, and SUBSCRIBER unzips past the bound.
+func salesReport(typ string) []byte {
+	if typ == "SUBSCRIBER" {
+		return bomb()
+	}
+	text := map[string]string{
+		"SALES": "Provider\tApple Identifier\tTitle\tCountry Code\tProduct Type Identifier\tUnits\tDeveloper Proceeds\tCurrency of Proceeds\tParent Identifier\n" +
+			"APPLE\t111\tNotes\tUS\t1F\t3\t0.70\tUSD\t\nAPPLE\t111\tNotes\tJP\t1F\t2\t100\tJPY\t\nAPPLE\t222\tOther\tUS\t1F\t9\t1.00\tUSD\t\n" +
+			"APPLE\t111\tNotes\tUS\t1F\t-1\t0.70\tUSD\t\n" +
+			"APPLE\t9001\tNotes Pro\tUS\tIA1\t2\t3.50\tUSD\tNOTES1\nAPPLE\t9002\tOther Plus\tUS\tIAY\t5\t1.00\tUSD\tOTHER1\n",
+		"SUBSCRIPTION": "App Name\tApp Apple ID\tSubscription Name\tActive Standard Price Subscriptions\n" +
+			"Notes\t111\tNotes Pro\t40\nOther\t222\tOther Plus\t70\n",
+		"PRE_ORDER": "Title\tApple Identifier\tOrdered\nNotes\t111\t5\nOther\t222\t8\n",
+	}[typ]
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	_, _ = io.WriteString(zw, text)
+	_ = zw.Close()
+	return gz.Bytes()
+}
+
+// bomb is a small gzip report that unzips past 64 MiB.
+var bomb = sync.OnceValue(func() []byte {
+	var gz bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&gz, gzip.BestCompression)
+	_, _ = io.WriteString(zw, "App Name\tApp Apple ID\tSubscriber ID\n")
+	row := []byte(strings.Repeat("Notes\t111\t0\n", 1<<10))
+	for range (65 << 20) / len(row) {
+		_, _ = zw.Write(row)
+	}
+	_ = zw.Close()
+	return gz.Bytes()
+})
 
 func p8(t *testing.T) string {
 	t.Helper()
@@ -274,7 +344,7 @@ func product(t *testing.T, s *store, level string, team bool) (*appstoreconnect.
 }
 
 // agentKeyID is the seat's own key's ID in productLeases.
-const agentKeyID = "7KQ4M2ZX9P"
+const agentKeyID = "TESTKEY001"
 
 // ownKey is Identity answering every seat its own key agentKeyID, sealed at
 // ${K} and checked ready at role in team main; a Sales key with its vendor

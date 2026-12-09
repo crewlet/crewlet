@@ -12,7 +12,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -116,14 +115,14 @@ func (e *Engine) artifactsManageOthers() bool {
 	return c != nil && c.Config != nil && c.Config.Artifacts.AgentsManageOthers
 }
 
-// ArtifactLink is an artifact's dashboard address on `api.external_url`, or
+// ArtifactLink is an artifact's link on `api.external_url` (ADR-0200), or
 // empty where none is set: the one builder of every tool answer's `url`, so a
 // forwarded link works, and of what a decision reads back as the artifact.
 func (e *Engine) ArtifactLink(id artifacts.ID) string {
 	if e.externalBase == "" {
 		return ""
 	}
-	return e.externalBase + auth.PathDashboard + "#/artifacts/" + id.String()
+	return id.Link(e.externalBase)
 }
 
 // currentOrg is the running company's chart, or nil on a node with none.

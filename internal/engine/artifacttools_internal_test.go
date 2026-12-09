@@ -428,13 +428,13 @@ func turnFor(t *testing.T, handle string) *turnctx.Turn {
 	return &turnctx.Turn{RunID: "run-1", Seat: o.Roles[0], Org: o}
 }
 
-// THE LINK IS THE DASHBOARD'S ADDRESS on api.external_url, and nothing where
-// the deployment names none.
-func TestAnArtifactsLinkIsItsDashboardAddress(t *testing.T) {
+// THE LINK IS THE ARTIFACT'S OWN on api.external_url (ADR-0200), and nothing
+// where the deployment names none.
+func TestAnArtifactsLinkIsOnTheCompanysAddress(t *testing.T) {
 	t.Parallel()
 	id := artifacts.IDFor("op")
 	e := &Engine{externalBase: "https://crewlet.example.com"}
-	if got, want := e.ArtifactLink(id), "https://crewlet.example.com/dashboard#/artifacts/"+id.String(); got != want {
+	if got, want := e.ArtifactLink(id), "https://crewlet.example.com/artifact/"+string(id.Label()); got != want {
 		t.Errorf("link = %q, want %q", got, want)
 	}
 	if got := (&Engine{}).ArtifactLink(id); got != "" {

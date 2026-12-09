@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { Callout, CodeBlock } from "@crewlethq/ui";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupPublicView, SetupRequirement } from "~/contract/setup.ts";
+import { refusalText } from "~/lib/refusal.ts";
 
 /** How long typing rests before the block is redrawn. */
 const REDRAW_MS = 250;
@@ -43,8 +44,13 @@ export function useMintFirst(
           ...(seat ? { seat } : {}),
         })
         .then(refresh)
+        // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
         .catch((err: unknown) =>
-          setFailed(err instanceof RestError ? err.detail || err.code : String(err)),
+          setFailed(
+            err instanceof RestError && !err.unanswered
+              ? err.detail || err.sentence
+              : refusalText(err),
+          ),
         );
     }
   }, [sections, refresh]);
@@ -97,11 +103,13 @@ export function LiveBlock({
         })
         .catch((err: unknown) => {
           if (seq !== latest.current) return;
-          const note =
-            err instanceof RestError
-              ? err.detail || err.hint || "The block cannot be drawn from what is typed."
-              : String(err);
-          const at = err instanceof RestError ? String(err.body.field ?? "") : "";
+          // AN ANSWER THE ENGINE DID NOT WRITE ([RestError.unanswered]) names no
+          // field and says nothing of what is typed: it is said as who answered.
+          const turned = err instanceof RestError && !err.unanswered ? err : null;
+          const note = turned
+            ? turned.detail || turned.hint || "The block cannot be drawn from what is typed."
+            : refusalText(err);
+          const at = turned ? String(turned.body.field ?? "") : "";
           if (at) refused.current?.(at, note);
           setDrawn({ note, atField: at !== "" });
         });

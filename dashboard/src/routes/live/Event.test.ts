@@ -11,7 +11,7 @@
 
 import { expect, test } from "vitest";
 
-import { seatHandleOf } from "./Event.tsx";
+import { seatHandleOf } from "~/lib/seats.ts";
 import type { AgentRow, EventRecord } from "~/protocol/index.ts";
 
 const event = (over: Partial<EventRecord>): EventRecord => ({

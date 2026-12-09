@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -253,6 +255,46 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutBoxReading(ctx, past)
 		}})
 
+	uses := coord.SeatBoxUse{Seat: seat}
+	for range coord.MaxSeatBoxUses {
+		uses.Boxes = append(uses.Boxes, coord.BoxUse{CPUMillicores: math.MaxInt64, MemoryMiB: math.MaxInt64, At: widestAt})
+	}
+	add(PositionsWidest{Class: coord.BoxUseClass, Key: coord.BoxUseKey(seat), Bound: coord.SmallValueBytes,
+		Record: uses,
+		Write:  func(ctx context.Context, f coord.Fleet) error { return f.PutSeatBoxUse(ctx, uses) },
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := uses
+			past.Boxes = append(slices.Clone(uses.Boxes), uses.Boxes[0])
+			return f.PutSeatBoxUse(ctx, past)
+		}})
+
+	meter := coord.BoxMeterShard{Shard: 0, Folded: coord.BoxMeterFigures{BoxMS: math.MaxInt64,
+		CPUMilliMS: math.MaxInt64, MemoryMiBMS: math.MaxInt64}}
+	for i := 0; len(meter.Boxes) < coord.MaxBoxMeterBoxes; i++ {
+		if uid := numbered(i, coord.MaxBoxMeterUID); coord.BoxMeterShardOf(uid) == meter.Shard {
+			meter.Boxes = append(meter.Boxes, coord.BoxMeterEntry{UID: uid, BoxMeterFigures: meter.Folded,
+				Sampled: widestAt, Gone: widestAt})
+		}
+	}
+	add(PositionsWidest{Class: coord.BoxMeterClass, Key: coord.BoxMeterKey(meter.Shard),
+		Bound: coord.SmallValueBytes, Record: meter,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.PutBoxMeterShard(ctx, meter)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := meter.Clone()
+			for i := 0; ; i++ {
+				uid := numbered(1_000_000+i, coord.MaxBoxMeterUID)
+				if coord.BoxMeterShardOf(uid) == past.Shard {
+					past.Boxes = append(past.Boxes, coord.BoxMeterEntry{UID: uid})
+					break
+				}
+			}
+			_, _, err := f.PutBoxMeterShard(ctx, past)
+			return err
+		}})
+
 	held := coord.ConversationHold{Seat: seat, Conversation: escaped(coord.MaxConversationIDBytes),
 		Kind: escaped(256), Basis: escaped(256), At: widestAt}
 	add(PositionsWidest{Class: coord.ConversationHoldClass,
@@ -276,6 +318,14 @@ func WidestPositionsRecords() []PositionsWidest {
 		},
 		Past: func(ctx context.Context, f coord.Fleet) error {
 			return f.PutGrantRequest(ctx, "abcdefghik", append([]byte{' '}, request...))
+		}})
+
+	run := []byte(`"` + plain(coord.SmallValueBytes-2) + `"`)
+	add(PositionsWidest{Class: coord.WatchRunClass, Key: coord.WatchRunKey("w-1"),
+		Bound: coord.SmallValueBytes, Record: run,
+		Write: func(ctx context.Context, f coord.Fleet) error { return f.PutWatchRun(ctx, "w-1", run) },
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			return f.PutWatchRun(ctx, "w-2", append([]byte{' '}, run...))
 		}})
 
 	retry := coord.ModelRetry{Key: escaped(coord.MaxModelEntryBytes), Mode: coord.RetryProbe, At: widestAt,
@@ -406,6 +456,99 @@ func WidestPositionsRecords() []PositionsWidest {
 			_, _, err := f.ClaimInsightRecord(ctx, past, anyInsight)
 			return err
 		}})
+
+	mail := coord.PlatformMail{Key: plain(coord.MaxPlatformMailKeyBytes), Template: "a" + plain(63),
+		Sealed: plain(coord.MaxPlatformMailSealedBytes), QueuedAt: widestAt, Deadline: widestAt.Add(time.Hour),
+		NextAt: widestAt, Attempts: math.MaxInt, Answer: 599}
+	add(PositionsWidest{Class: coord.PlatformMailClass, Key: coord.PlatformMailKey(mail.Key),
+		Bound: coord.SmallValueBytes, Record: mail,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.QueuePlatformMail(ctx, mail)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := mail
+			past.Sealed += "a"
+			_, _, err := f.QueuePlatformMail(ctx, past)
+			return err
+		}})
+
+	widestLimit := coord.MaxOperatorLimit
+	widestStorage := coord.MaxStorageLimit
+	// EVERY NOTICE AT ITS WIDEST: the longest kind and severity, an id of
+	// plain bytes and a title and body of escaped ones.
+	widestNotice := func(i int) coord.OperatorNotice {
+		ends := widestAt
+		return coord.OperatorNotice{ID: numbered(i, coord.MaxNoticeIDBytes), Kind: coord.NoticeMaintenance,
+			Severity: coord.NoticeCritical,
+			Title:    escaped(coord.MaxNoticeTitleBytes/6) + plain(coord.MaxNoticeTitleBytes%6),
+			Body:     escaped(coord.MaxNoticeBodyBytes/6) + plain(coord.MaxNoticeBodyBytes%6), EndsAt: &ends}
+	}
+	notices := make([]coord.OperatorNotice, coord.MaxOperatorNotices)
+	for i := range notices {
+		notices[i] = widestNotice(i)
+	}
+	limits := coord.OperatorLimits{MaxPeople: &widestLimit, MaxAgentSeats: &widestLimit,
+		MaxStorageBytes: &widestStorage, StorageCountsBackups: true, SetAt: widestAt, Notices: notices}
+	add(PositionsWidest{Class: coord.OperatorLimitsClass, Key: coord.OperatorLimitsKey(),
+		Bound: coord.SmallValueBytes, Record: limits,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetOperatorLimits(ctx, limits)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past, over := limits, coord.MaxOperatorLimit+1
+			past.MaxPeople = &over
+			_, _, err := f.SetOperatorLimits(ctx, past)
+			return err
+		},
+	})
+	add(PositionsWidest{Class: coord.OperatorLimitsClass, Key: coord.OperatorLimitsKey(),
+		Bound: coord.SmallValueBytes, Record: limits,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetOperatorLimits(ctx, limits)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := limits
+			past.Notices = append(slices.Clone(limits.Notices), widestNotice(coord.MaxOperatorNotices))
+			_, _, err := f.SetOperatorLimits(ctx, past)
+			return err
+		},
+	})
+
+	series := coord.UsageTotalsSeries{
+		Source: coord.UsageTotalsMark{Value: escaped(coord.MaxUsageTotalsSource), MintedAt: widestAt},
+		Epoch:  coord.UsageTotalsMark{Value: plain(coord.MaxUsageTotalsEpoch), MintedAt: widestAt},
+	}
+	// THE EPOCH AT ITS WIDEST is the larger entry: every meter the contract
+	// admits, each at its longest name and largest total.
+	widestEpoch := series.Epoch
+	widestEpoch.Generation, widestEpoch.Sequence = math.MaxUint32, math.MaxUint64
+	widestEpoch.Totals = map[string]int64{}
+	for i := range coord.MaxUsageMeters {
+		widestEpoch.Totals[fmt.Sprintf("m%0*d", coord.MaxUsageMeterName-1, i)] = math.MaxInt64
+	}
+	writeEpoch := func(ctx context.Context, f coord.Fleet, epoch coord.UsageTotalsMark) error {
+		held, err := f.AgreeUsageTotals(ctx, series)
+		if err != nil {
+			return err
+		}
+		epoch.Version = held.Epoch.Version
+		_, _, err = f.SetUsageTotalsEpoch(ctx, epoch)
+		return err
+	}
+	add(PositionsWidest{Class: coord.UsageTotalsClass,
+		Key:   coord.UsageTotalsEntryKey(coord.UsageTotalsEpochEntry),
+		Bound: coord.SmallValueBytes, Record: widestEpoch,
+		Write: func(ctx context.Context, f coord.Fleet) error { return writeEpoch(ctx, f, widestEpoch) },
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := widestEpoch
+			past.Totals = maps.Clone(widestEpoch.Totals)
+			past.Totals["past"] = 1
+			return writeEpoch(ctx, f, past)
+		},
+	})
 
 	identity := coord.GoogleIdentity{Handle: plain(coord.MaxActorBytes), UniqueID: escaped(128),
 		Email: escaped(coord.MaxEmailBytes), Disabled: true, Delegated: true, CreatedAt: widestAt}

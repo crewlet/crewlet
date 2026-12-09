@@ -23,7 +23,7 @@ import type {
 } from "~/contract/backups.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { sentence } from "./format.ts";
-import { authorityWords } from "./refusal.ts";
+import { authorityWords, refusalText } from "./refusal.ts";
 
 /**
  * How long the dashboard waits for a copy, in milliseconds.
@@ -191,18 +191,21 @@ const FLEET_REFUSALS = new Map<string, string>([
 ]);
 
 /**
- * Why a backup was not taken, and whether it is the directory's fault.
+ * Why a backup was not taken, whether it is the directory's fault, and
+ * whether nobody can say it was not taken (`unsure`: no answer, or one the
+ * engine did not write, while the copy may still finish).
  *
  * THE ENGINE NAMES ONLY THE CALLER'S OWN MISTAKE (a 400 carries the detail —
  * a relative path, a directory that is not empty) and keeps every other reason
  * in its log, so this says where to look rather than inventing one.
  */
-export function backupRefusal(err: unknown): { field: boolean; message: string } {
+export function backupRefusal(err: unknown): {
+  field: boolean;
+  message: string;
+  unsure?: boolean;
+} {
   if (!(err instanceof RestError)) {
     return { field: false, message: err instanceof Error ? err.message : String(err) };
-  }
-  if (err.status === 400) {
-    return { field: true, message: err.detail || err.code || "The engine refused this directory." };
   }
   if (err.unauthorized) {
     // THE ACCESS THE REFUSAL NAMED — Admin — or, for nobody signed in, that
@@ -213,6 +216,23 @@ export function backupRefusal(err: unknown): { field: boolean; message: string }
     return {
       field: false,
       message: "No answer in time. The copy may still finish; check the history.",
+      unsure: true,
+    };
+  }
+  // AN ANSWER THE ENGINE DID NOT WRITE ([RestError.unanswered]) says nothing
+  // of the copy, which may still be running: no directory is at fault, and no
+  // engine log holds its reason.
+  if (err.unanswered) {
+    return {
+      field: false,
+      message: `${refusalText(err)} The copy may still finish; check the history.`,
+      unsure: true,
+    };
+  }
+  if (err.status === 400) {
+    return {
+      field: true,
+      message: err.detail || err.sentence || "The engine refused this directory.",
     };
   }
   // ANOTHER BACKUP IS RUNNING on this node: nothing failed and nothing was

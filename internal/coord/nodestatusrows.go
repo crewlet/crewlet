@@ -216,8 +216,10 @@ func (r NodeStatusRecord) ownMeta() map[string]any {
 	out := map[string]any{"at": stamp(r.At)}
 	if r.Runners != nil {
 		out["runners"] = map[string]any{
-			"direct":    r.Runners.Direct.meta(),
-			"container": r.Runners.Container.meta(),
+			"direct":     r.Runners.Direct.meta(),
+			"container":  r.Runners.Container.meta(),
+			"remote":     r.Runners.Remote.meta(),
+			"kubernetes": r.Runners.Kubernetes.meta(),
 		}
 	}
 	if infra := r.Infra.Meta(); infra != nil {
@@ -331,8 +333,10 @@ func decodeOwnRow(node string, raw []byte) (NodeStatusRecord, bool) {
 	r := NodeStatusRecord{Node: node, Epoch: epoch, At: instant(meta["at"])}
 	if runners, ok := meta["runners"].(map[string]any); ok {
 		r.Runners = &RunnerStatus{
-			Direct:    cellFromMeta(runners["direct"]),
-			Container: cellFromMeta(runners["container"]),
+			Direct:     cellFromMeta(runners["direct"]),
+			Container:  cellFromMeta(runners["container"]),
+			Remote:     cellFromMeta(runners["remote"]),
+			Kubernetes: cellFromMeta(runners["kubernetes"]),
 		}
 	}
 	if infra, ok := meta["infra"].(map[string]any); ok {

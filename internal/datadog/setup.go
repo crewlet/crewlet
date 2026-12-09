@@ -3,6 +3,7 @@ package datadog
 import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -138,7 +139,7 @@ func Requirements(in *config.Datadog, resolve func(string) (string, bool)) []set
 			Default:    DefaultWebhookName,
 			Hint:       vendortext.Plain("The webhook Crewlet registers at Datadog."),
 			More: vendortext.Of(vendortext.W("Add \"@webhook-{webhook_name}\" to any monitor whose alerts an agent should see. "+
-				"It is listed on your "), vendortext.W("webhooks page").At("https://app.datadoghq.com/integrations/webhooks"),
+				"It is listed on your "), vendortext.W("webhooks page").At(outside.DatadogWebhooksURL),
 				vendortext.W(".")),
 		},
 		{
@@ -258,11 +259,13 @@ func Guide() setup.Guide {
 		Summary: "Crewlet registers a webhook so alerts reach your agents, and gives each agent its own " +
 			"Datadog account.",
 		Prepare: []setup.Step{
-			{Text: vendortext.Plain("Sign in to Datadog as someone who can manage users and roles.")},
-			{Text: vendortext.Of(vendortext.W("Create a key on your "),
+			{ID: "sign-in-to-datadog", Title: "Sign in to Datadog", Where: "Datadog",
+				Text: vendortext.Plain("Sign in to Datadog as someone who can manage users and roles.")},
+			{ID: "create-the-two-keys", Title: "Create the two keys", Where: "Datadog", Text: vendortext.Of(vendortext.W("Create a key on your "),
 				vendortext.W("API keys page").At(apiKeysURL), vendortext.W(" and one on your "),
 				vendortext.W("application keys page").At(appKeysURL), vendortext.W(".")), Yields: "app_key"},
-			{Text: vendortext.Plain("Paste both here and test them.")},
+			{ID: "paste-both-keys", Title: "Paste both keys", Where: setup.Here, Text: vendortext.Plain("Paste both here and test them."),
+				Asks: []string{"site", "api_key", "app_key"}},
 		},
 	}
 }
@@ -280,6 +283,6 @@ func siteChoices() []setup.Choice {
 
 // Datadog's pages for the two keys the connect form asks.
 const (
-	apiKeysURL = "https://app.datadoghq.com/organization-settings/api-keys"
-	appKeysURL = "https://app.datadoghq.com/organization-settings/application-keys"
+	apiKeysURL = outside.DatadogAPIKeysURL
+	appKeysURL = outside.DatadogAppKeysURL
 )

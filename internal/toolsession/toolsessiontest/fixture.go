@@ -223,6 +223,15 @@ func (f *fixture) connect(relistDelay time.Duration) (*mcp.ClientSession, func()
 				_, _ = req.Session.ListTools(ctx, nil)
 			},
 		})
+	acked, once := make(chan struct{}), sync.Once{}
+	client.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "notifications/subscriptions/acknowledged" {
+				once.Do(func() { close(acked) })
+			}
+			return next(ctx, method, req)
+		}
+	})
 	transport, hangUp := f.served.Dial(t)
 	cs, err := client.Connect(t.Context(), transport, nil)
 	if err != nil {
@@ -232,7 +241,28 @@ func (f *fixture) connect(relistDelay time.Duration) (*mcp.ClientSession, func()
 	if _, err := cs.ListTools(t.Context(), nil); err != nil {
 		t.Fatalf("list the run's tools: %v", err)
 	}
+	// A CLIENT IS TOLD OF A CHANGE ONLY ONCE ITS LISTEN IS ACKNOWLEDGED, on a
+	// revision that tells it on one; Connect sends that listen as it returns.
+	if listens(cs) {
+		select {
+		case <-acked:
+		case <-time.After(answerWait): //fixedwait:liveness
+			t.Fatal("the session never acknowledged the client's listen for list changes")
+		}
+	}
 	return cs, hangUp
+}
+
+// listenRevision is the MCP revision from which a client hears that a list
+// changed only on a subscriptions/listen the server has acknowledged.
+const listenRevision = "2026-07-28"
+
+// listens reports whether cs's session tells it of tool list changes on a
+// listen: the revision negotiated has listens, and the server changes its list.
+func listens(cs *mcp.ClientSession) bool {
+	res := cs.InitializeResult()
+	return res != nil && res.ProtocolVersion >= listenRevision && res.Capabilities != nil &&
+		res.Capabilities.Tools != nil && res.Capabilities.Tools.ListChanged
 }
 
 // call makes one call and waits for its answer, as a harness does on a run that

@@ -96,6 +96,10 @@ type LineageRow struct {
 	// exactly the node that serves a session it has not applied yet. Read
 	// the two together through [Validation.EnrolmentOnly], never this alone.
 	EnrolmentOnly bool
+
+	// IssuerSession is the blind of the issuer's session an issuer's sign-in
+	// opened this one under, which a replacement keeps, or empty.
+	IssuerSession string
 }
 
 // PersonRow is the holder's row.

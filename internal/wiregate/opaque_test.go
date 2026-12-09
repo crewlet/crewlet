@@ -68,6 +68,7 @@ var liveCall = map[string]carried{
 // and its key on the wire.
 var opaqueFields = func() map[string]carried {
 	rows := map[string]carried{
+		"internal/api/browserapi.endHead.refusal":              {reason: "a refusal's envelope as httpjson.Envelope writes every one: its code, sentence and detail, each a scalar or a list of them"},
 		"internal/api/livestate.Envelope.payload":              {types: event()},
 		"internal/store.EventRecord.payload":                   {types: event()},
 		"internal/api/livestate.overlayView.live_calls":        {types: []string{"internal/api/livestate.LiveCall", "internal/api/livestate.leanCall", "internal/api/livestate.withheldCall"}},
@@ -76,6 +77,8 @@ var opaqueFields = func() map[string]carried {
 		"internal/api/queries.Immutable.Answer":                {types: []string{"internal/api/queries.CodePage", "internal/api/queries.CheckLogPage"}},
 		"internal/api/queries.ModelCheck.check":                {types: []string{"internal/api/llmapi.CheckAnswer", "internal/api/llmapi.CheckLine"}},
 		"internal/api/queries.SettingRow.value":                {reason: "a setting's value: a string, a list of them or a bool"},
+		"internal/assistant/wire.PlanChange.args":              {reason: "a change step's write as its own tool's call takes it, held to that tool's schema when the step is bound and again when it is prepared; no client reads inside it"},
+		"internal/assistant/wire.PlanStep.check_spec":          {reason: "a check as internal/check's Spec spells it: a kind, a route and its path values, a field, an integration, a requirement, a probe and its target, a public address and a condition, each a string or a map of strings"},
 		"internal/api/queries.SettingRow.default":              {reason: "a setting's default: a string, a list of them or a bool"},
 		"internal/api/queries.homeBoardAnswer.board":           {reason: "a person's Home board as the dashboard saved it, which the engine never reads inside"},
 		"internal/api/stream.Envelope.data":                    {reason: "built only in internal/api/stream, so the walk reads every value it holds as a root"},
@@ -89,6 +92,7 @@ var opaqueFields = func() map[string]carried {
 		"internal/backup.StreamArtifact.config":                {reason: "nats-server's own stream configuration, as it marshals it"},
 		"internal/backup.StreamArtifact.state":                 {reason: "nats-server's own stream state, as it marshals it"},
 		"internal/worklet.HistoryEntry.fields":                 {types: []string{"internal/worklet.Delta"}},
+		"internal/worklet.Watch.check":                         {types: []string{"internal/check.Spec"}},
 		"internal/api/mcpapi.ApprovalAnswer.revision":          {types: []string{"internal/config.Warning", "internal/api/configapi.checkedWarning", "internal/config.Derived"}},
 		"internal/api/mcpapi.ChangesAnswer.revision":           {types: []string{"internal/config.Warning", "internal/api/configapi.checkedWarning", "internal/config.Derived"}},
 		"internal/api/configapi.Change.from":                   {types: []string{"internal/config.Company"}},

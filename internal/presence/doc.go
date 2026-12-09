@@ -34,6 +34,15 @@
 // the node's: a socket says only what it is doing and where; the seat and kind
 // beside its session are what its node resolved its credential to.
 //
+// The validity is the sending node's instant, judged on the receiving node's
+// clock, so the wire allows the two clocks [FrameClockAllowance] apart. A room
+// remembers a member a peer said left for [FrameValidity] after it heard the
+// leave, by its own clock: the window in which a frame sealed before the leave
+// still honestly arrives, whatever the two clocks read. A copy of an older
+// frame believed after that shows a member it names, one who left included,
+// only until that member's node rebroadcasts, or for [Expiry] once that node
+// is gone (ADR-0038).
+//
 // # How a room stays right
 //
 //   - A NODE LISTENS on a room's subject only while one of its sockets is in

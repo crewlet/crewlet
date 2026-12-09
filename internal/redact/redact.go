@@ -164,6 +164,14 @@
 // Whether a text is refused never turns on how it is cut, and an ordinary text
 // decides no window early.
 //
+// # A text whose pieces say what they stand for
+//
+// [NewPieceStream] is a Stream whose writer is told, of each piece of the
+// redaction, the written bytes it copies or the stretch a marker replaced, so
+// a reader can keep part of a text from the rules it reads past. A plain
+// stream builds none of it. ADR-0073's amendment "a payload-like run is kept
+// from the shape rules" has why and how.
+//
 // # A key's block beside a password
 //
 // The keys' blocks are read beside what the rules claim in the text as written
@@ -1158,8 +1166,64 @@ func keyName(b byte) bool {
 // breaks and all ([rule.next]). Its separator begins within [MaxReach] of the
 // key ([separatorWithin]).
 var passwordRule = sync.OnceValue(func() *keyed {
-	return separated(keyedOn(passwordKeys, passwordClose+`\s*`+passwordSeparator+passwordTrail))
+	k := separated(keyedOn(passwordKeys, passwordClose+`\s*`+passwordSeparator+passwordTrail))
+	k.end = &endFunc{passwordKeyEnd[string], passwordKeyEnd[[]byte]}
+	return k
 })
+
+// passwordKeyEnd is where [passwordRule]'s match at i ends, or -1: its pattern
+// read by hand, where the regular expression set up a machine at every key. Each
+// piece is greedy and none can end where the next begins, so one way is the match.
+func passwordKeyEnd[T textual](text T, i int) int {
+	j := -1
+	for _, word := range passwordKeys {
+		if n, ok := foldedPrefixLen(text[i:], word); ok {
+			j = i + n
+			break
+		}
+	}
+	if j < 0 {
+		return -1
+	}
+	for range 2 { // passwordClose: up to two quotes, each after backslashes
+		k := j
+		for k < len(text) && text[k] == '\\' {
+			k++
+		}
+		if k == len(text) || !strings.ContainsRune("\"'`*_", rune(text[k])) {
+			break
+		}
+		j = k + 1
+	}
+	for j < len(text) && reSpace(text[j]) {
+		j++
+	}
+	switch { // passwordSeparator, each operator before the byte it opens with
+	case j+1 < len(text) && (text[j] == ':' && text[j+1] == '=' || text[j] == '=' && (text[j+1] == '=' || text[j+1] == '>')):
+		j += 2
+	case j < len(text) && (text[j] == ':' || text[j] == '='):
+		j++
+	default:
+		return -1
+	}
+	for j < len(text) { // passwordTrail, its letters in either case under (?i)
+		switch {
+		case reSpace(text[j]):
+			j++
+		case text[j] == '\\' && j+1 < len(text) && strings.ContainsRune("nNrR", rune(text[j+1])):
+			j += 2
+		default:
+			return j
+		}
+	}
+	return j
+}
+
+// reSpace is whether b is what `\s` matches: RE2's ASCII whitespace, which
+// holds no vertical tab.
+func reSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r'
+}
 
 // pendingKey is a password key at the very END of a text with nothing but
 // what closes it and whitespace after it: a [passwordRule] match whose
@@ -2924,6 +2988,9 @@ type keyed struct {
 	// place is no match all the same — what a regular expression cannot say,
 	// since it is about what stands before the match ([quotedElsewhere]).
 	refuses *refusesFunc
+	// end, where it is set, is where anchored's match at a place ends, or -1,
+	// read by hand ([passwordKeyEnd]).
+	end *endFunc
 }
 
 // keyedOn is the pattern that opens with one of words, in any case, followed by
@@ -3029,17 +3096,31 @@ func (k *keyed) next(text string, from int) (start, end int, found bool) {
 
 func keyedNext[T textual](k *keyed, text T, from int) (start, end int, found bool) {
 	for i := keyedBegins(k, text, from); i >= 0; i = keyedBegins(k, text, beyond(text, i)) {
-		if loc := reFindIndex(k.anchored, text[i:]); loc != nil && !keyedRefused(k, text, i) {
-			return i, i + loc[1], true
+		if e := keyedEnd(k, text, i); e >= 0 && !keyedRefused(k, text, i) {
+			return i, e, true
 		}
 	}
 	return 0, 0, false
+}
+
+// keyedEnd is where k.anchored's match at i in text ends, or -1.
+func keyedEnd[T textual](k *keyed, text T, i int) int {
+	if k.end != nil {
+		return callEnd(k.end, text, i)
+	}
+	if loc := reFindIndex(k.anchored, text[i:]); loc != nil {
+		return i + loc[1]
+	}
+	return -1
 }
 
 // matchesAt reports whether k's match begins at i in text, allocating nothing.
 func (k *keyed) matchesAt(text string, i int) bool { return keyedMatchesAt(k, text, i) }
 
 func keyedMatchesAt[T textual](k *keyed, text T, i int) bool {
+	if k.end != nil {
+		return callEnd(k.end, text, i) >= 0 && !keyedRefused(k, text, i)
+	}
 	return reMatch(k.anchored, text[i:]) && !keyedRefused(k, text, i)
 }
 
@@ -3099,17 +3180,24 @@ func beyond[T textual](text T, i int) int {
 // foldedPrefix reports whether text opens with word as (?i) reads it: rune for
 // rune, each of text's in the [unicode.SimpleFold] orbit of word's.
 func foldedPrefix[T textual](text T, word string) bool {
+	_, ok := foldedPrefixLen(text, word)
+	return ok
+}
+
+// foldedPrefixLen is [foldedPrefix] and the bytes of text the word took.
+func foldedPrefixLen[T textual](text T, word string) (int, bool) {
+	n := 0
 	for _, w := range word {
-		if len(text) == 0 {
-			return false
+		if len(text) == n {
+			return 0, false
 		}
-		r, size := tDecodeRune(text)
+		r, size := tDecodeRune(text[n:])
 		if !sameFold(r, w) {
-			return false
+			return 0, false
 		}
-		text = text[size:]
+		n += size
 	}
-	return true
+	return n, true
 }
 
 // sameFold reports whether (?i) reads r as w: whether r is w or another rune
@@ -3244,6 +3332,14 @@ const MaxKeyBlockBytes = 64 << 10
 // key blocks' reach holds every rule's, and every format is far inside it.
 const MaxReach = MaxKeyBlockBytes
 
+// MaxCredentialBytes is the longest real credential of any rule's shape: 16
+// KiB, past the 8 KiB HTTP header a bearer token travels in and an OpenSSH
+// certificate at the largest key OpenSSH takes. A stream started afresh on
+// text already written (the executor's payload break) first reads MaxReach and
+// this much of it, so a credential whose head that text holds is read whole.
+// TestABreaksPrimeHoldsEveryCredentialThatCrossesIt holds every rule to it.
+const MaxCredentialBytes = 16 << 10
+
 // minKeyLine is the shortest base64 run read as a FULL line of a key's body.
 // A key's body is wrapped at 64 characters (PEM as OpenSSL and Go write it,
 // PKCS#8, OpenPGP), 70 (OpenSSH) or 76 (MIME's base64), so a shorter run is a
@@ -3273,7 +3369,13 @@ func Secrets(text string) string {
 	if text == "" {
 		return text
 	}
-	if spans := keySpans(text); len(spans) > 0 {
+	return secretsOver(text, keySpans(text))
+}
+
+// secretsOver is [Secrets] of text, spans being its keys' blocks
+// ([keySpans]), for a caller that has read them already.
+func secretsOver(text string, spans [][2]int) string {
+	if len(spans) > 0 {
 		var b strings.Builder
 		b.Grow(len(text))
 		at := 0

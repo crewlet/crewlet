@@ -11,9 +11,12 @@ import { afterEach, expect, test, vi } from "vitest";
 import { SetupForm, checkBlocked, checkLabel, holdsSave, outsideAfterSave } from "./SetupForm.tsx";
 import type { SetupRequirement, SetupToolState, SetupVerdict } from "~/protocol/index.ts";
 import { eventually } from "~/test/settle.ts";
+import { armFile, resetHandoffForTest, waitingFile } from "~/lib/desktop/handoff.ts";
+import { installDesktop, removeDesktop, routeFile } from "~/test/desktopApp.ts";
 
 afterEach(() => {
   cleanup();
+  resetHandoffForTest();
   localStorage.clear();
   vi.restoreAllMocks();
 });
@@ -39,6 +42,7 @@ function gcp(saved: {
     enabled: held,
     satisfied: saved.satisfied ?? false,
     form_complete: false,
+    agents_waiting: [],
     can_provision: true,
     requirements: [
       {
@@ -352,4 +356,67 @@ test("a save leaves a block to run where the printed value is missing or its blo
     rerun: [],
     pending: false,
   });
+});
+
+// A FILE THE PERSON'S BROWSER STEP DOWNLOADED goes on its field as a person
+// choosing it would (ADR-0186), once its plan step's own button offered it:
+// the box holds it, and the app is told it was taken only once the form's own
+// save lands with that file, never on the fill and never for a value the
+// person replaced. Mutation: take an unoffered file, tell the app on the fill,
+// or on any save, and this fails.
+test("a file a browser step downloaded lands in its field's box, and the app hears of it only once it is saved", async () => {
+  const app = installDesktop(["file.taken", "file.get"]);
+  routeFile(
+    { kind: "google_cloud", field: "provisioner", name: "account.txt", step: "provisioner" },
+    NEW,
+  );
+  const first = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(OLD));
+  cleanup();
+  armFile("google_cloud", "provisioner", "p1", "provisioner");
+  const { bodies } = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
+  expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
+  expect(bodies).toHaveLength(0);
+  save();
+  await eventually(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
+  expect(bodies).toHaveLength(1);
+  expect(first.bodies).toHaveLength(0);
+  removeDesktop();
+});
+
+// A HANDED FILE IS TAKEN ONCE: the person's own value saved over it keeps the
+// app's copy and lets the file go, and no later visit fills it back. Mutation:
+// tell the app on any save, or keep the file offered after its fill, and
+// this fails.
+test("a handed file the person replaced before saving stays the app's, and never fills again", async () => {
+  const app = installDesktop(["file.taken", "file.get"]);
+  routeFile(
+    { kind: "google_cloud", field: "provisioner", name: "account.txt", step: "provisioner" },
+    NEW,
+  );
+  armFile("google_cloud", "provisioner", "p1", "provisioner");
+  const { bodies } = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
+  fireEvent.change(provisionerBox(), { target: { value: `${NEW} edited` } });
+  save();
+  await eventually(() => expect(bodies).toHaveLength(1));
+  await eventually(() =>
+    expect(waitingFile("google_cloud", "provisioner", "p1", "provisioner")).toBeNull(),
+  );
+  expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
+  removeDesktop();
+});
+
+test("a handed file a form filled once is not filled again on another visit", async () => {
+  routeFile(
+    { kind: "google_cloud", field: "provisioner", name: "account.txt", step: "provisioner" },
+    NEW,
+  );
+  armFile("google_cloud", "provisioner", "p1", "provisioner");
+  open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
+  cleanup();
+  open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(OLD));
 });

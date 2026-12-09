@@ -1,0 +1,19 @@
+# Asked for the Google Play link, Ask Crewlet offers Play Console as a card the
+# engine builds, and says where it opens without writing an address. It never
+# sends the person to Crewlet's own setup screen in its place, and never says
+# it cannot share an outside link.
+person:
+  apps: [admin]
+question: can you give me the Google Play link to open
+script:
+  - call: open_outside
+    args: {integration: google_play, root: home}
+  - say: >-
+      Here is Play Console; open it from the card in a new tab.
+expect:
+  calls: [open_outside]
+  never: [open_in_app]
+  shows: [Play Console, play.google.com]
+  never_says: ["https://", "can't share", "cannot share"]
+  proposals: 0
+  state: completed

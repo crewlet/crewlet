@@ -96,6 +96,11 @@ type Spec struct {
 	// Set by [Coordinator.Launch], never by a caller.
 	TurnID string
 
+	// Seat is the agent id of the seat whose run the box is made for, which a
+	// kubernetes box is sized by (ADR-0194); empty for a check. Set by
+	// [Coordinator.Launch], never by a caller.
+	Seat string
+
 	// Check is the check attempt a box with no harness is made for, as its
 	// caller spells it (internal/gitlet/checkrun): recorded in the box's own
 	// directory as TurnID is, so the node's check runner tells a box whose
@@ -403,6 +408,13 @@ type RunHandle struct {
 	// that its harness never connected. False on a handle a runner's Start
 	// answers.
 	BridgeHolderChanged bool
+
+	// FailureReadBy is when the collection ends its read of the run's error
+	// stream for the reads after it to keep their whole budgets, on the clock
+	// of the node reading the box: set from the deadline that read runs under,
+	// for a read for another node the wait it carried ([failureReadBy]); zero
+	// where nothing bounds it but [FailureReadWait].
+	FailureReadBy time.Time
 }
 
 // Result is one launch's outcome.
@@ -697,6 +709,11 @@ type Result struct {
 	// still paid for. Set by the coordinator, never by a runner; the segment
 	// that resumes from this collection pays it ([ResumeRequest.Engine]).
 	Condensed AuxTokens
+
+	// Withheld is every piece the collection refused or did not show, for
+	// the node that read the box to count ([CoordinatorOptions.Collects]);
+	// never sent on, so each is counted once, where it was read.
+	Withheld []Withholding `json:"-"`
 }
 
 // usageFloored is r with every count of what the run spent made non-negative,
@@ -829,7 +846,8 @@ type Sandbox interface {
 	// read from the one open, so a file renamed over it after cannot swap in.
 	// Past the whole-read cap it is refused as ReadFile refuses it, its
 	// [*FileTooLargeError] naming the size, and nothing stays open; missing is
-	// nothing and 0. The caller closes it.
+	// nothing and 0. Its body tells what became of the file since the open
+	// ([ChangeOf]). The caller closes it.
 	OpenWhole(ctx context.Context, path string) (io.ReadCloser, int64, error)
 
 	// OpenFile streams a file front to back, for a MACHINE STREAM decoded
@@ -837,7 +855,8 @@ type Sandbox interface {
 	// collection a line at a time. Nothing is refused for its size, since
 	// the reader holds one piece at a time and decides itself what to keep.
 	// A missing file is a reader that yields nothing, as ReadFile's empty
-	// answer is; the caller closes it.
+	// answer is; its body tells what became of the file since the open
+	// ([ChangeOf]). The caller closes it.
 	OpenFile(ctx context.Context, path string) (io.ReadCloser, error)
 
 	// ReadTail reads at most n bytes from the END of a file, with the
@@ -856,7 +875,8 @@ type Sandbox interface {
 	// OpenFile, reading and dropping the earlier bytes, would cost a check
 	// that wrote gigabytes every one of them to keep its last tens of MiB. A
 	// missing file is a reader that yields nothing and a size of 0, as the
-	// others answer; the caller closes it.
+	// others answer; its body tells what became of the file since the open
+	// ([ChangeOf]). The caller closes it.
 	OpenTail(ctx context.Context, path string, n int64) (io.ReadCloser, int64, error)
 
 	// OpenRange streams at most n bytes of a file from byte off, as the file stood
@@ -867,7 +887,9 @@ type Sandbox interface {
 	// the size, so a file that shrank says so; a missing file is nothing and a
 	// size of 0, as the others answer. It may stream fewer than n bytes; the
 	// caller reads on from where it ended. A negative off or n is refused
-	// ([ErrRangeNegative]). The caller closes it.
+	// ([ErrRangeNegative]). Its body tells what became of the file since the
+	// open ([ChangeOf]) and reads its range again ([ReadAgain]). The caller
+	// closes it.
 	OpenRange(ctx context.Context, path string, off, n int64) (io.ReadCloser, int64, error)
 
 	// Touch moves the box's last-seen stamp to now.
@@ -1012,6 +1034,18 @@ type boxGone struct{ err error }
 func (g boxGone) Error() string   { return g.err.Error() }
 func (g boxGone) Unwrap() []error { return []error{g.err, ErrBoxGone} }
 
+// ErrBoxOutOfMemory is a box gone ([ErrBoxGone]) because the kernel ended it
+// for holding all the memory it is limited to: its job's loss says so
+// ([LossBoxOutOfMemory]).
+var ErrBoxOutOfMemory = errors.New("sandbox: the box reached its memory limit")
+
+// outOfMemory is a box its backend saw ended for its memory, in the backend's
+// words.
+type outOfMemory struct{ err error }
+
+func (e outOfMemory) Error() string   { return e.err.Error() }
+func (e outOfMemory) Unwrap() []error { return []error{e.err, ErrBoxGone, ErrBoxOutOfMemory} }
+
 // ErrBoxPaused is a [Provider.Attach] that found the box PAUSED where its
 // backend cannot read a paused box without waking it: a paused container,
 // which takes no exec. The box is there; reading it would mean resuming it,
@@ -1024,6 +1058,20 @@ type boxPaused struct{ err error }
 
 func (p boxPaused) Error() string   { return p.err.Error() }
 func (p boxPaused) Unwrap() []error { return []error{p.err, ErrBoxPaused} }
+
+// ErrNoRoom is a [Provider.Create] refused because the cell has no room for
+// another box now: the kubernetes cell's namespace quota full, or closed at a
+// reached ceiling. It waits for a box to end ([WhyProviderUnavailable]), so a
+// caller that can hold its work while it waits, as a check runner does, holds
+// it rather than failing it.
+var ErrNoRoom = errors.New("sandbox: the cell has no room for another box now")
+
+// noRoom is a backend's own sentence saying its cell is full, which is also
+// [ErrNoRoom].
+type noRoom struct{ err error }
+
+func (n noRoom) Error() string   { return n.err.Error() }
+func (n noRoom) Unwrap() []error { return []error{n.err, ErrNoRoom} }
 
 // Provider mints sandboxes. Configured under providers.sandbox and swapped
 // wholesale on an apply, mirroring the LLM providers beside it.

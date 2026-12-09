@@ -32,10 +32,10 @@
  *    session it was made from. Not a refusal on its own: the browser may hold
  *    a newer cookie, and after a step-up it does, once the answer that set it
  *    has landed. So the tab waits for its own requests to settle and asks
- *    `GET /auth/session` once: a `401` is nobody and sends the reader to sign
- *    in with nothing dialled, a session somebody else's sign-in left in the
- *    browser hands the tab to them (`LiveSocketOptions.takeSession`), and any
- *    other answer dials again.
+ *    `GET /auth/session` once: the engine's `401` is nobody and sends the
+ *    reader to sign in with nothing dialled, a session somebody else's sign-in
+ *    left in the browser hands the tab to them
+ *    (`LiveSocketOptions.takeSession`), and any other answer dials again.
  *  - 4403 (`CLOSE_FORBIDDEN`): the engine knows who this is and will not serve
  *    them this surface. Reconnecting reaches the same person with the same
  *    access, so the socket STOPS and the page says why.
@@ -51,7 +51,7 @@ import { UNAVAILABLE_RETRY_MS } from "../contract/retry.ts";
 import { MAX_ARTIFACT_ROOMS, QUERY_TIMEOUT_MS } from "../contract/wire.ts";
 import { api } from "./api.ts";
 import { auth } from "./auth.ts";
-import { RestError, retryHintOf, whenRequestsSettle } from "./rest.ts";
+import { readRefusal, RestError, retryHintOf, whenRequestsSettle } from "./rest.ts";
 import { retryAfterMs } from "./retry.ts";
 import {
   needSession,
@@ -121,10 +121,14 @@ const ARTIFACT_JOIN_WHAT = "artifact_join";
  * (`not_found` for both, in the words an artifact nobody holds is answered
  * with, or `artifact_trashed` for an artifact disclosed to the reader and in
  * the trash), after which no push arrives until the listener joins again.
+ * `retrying` is the socket's own word on whether it asks again: true only for
+ * an `unavailable` whose wait it has armed, the join still being made; false
+ * for a decision and for an `unavailable` no wait clears, which nothing asks
+ * again until the socket next opens.
  */
 export interface RoomListener {
   joined?: (answer: ArtifactJoined) => void;
-  refused?: (error: QueryError) => void;
+  refused?: (error: QueryError, retrying: boolean) => void;
   changed?: (push: ArtifactChangedPush) => void;
   data?: (push: ArtifactDataPush) => void;
   presence?: (push: ArtifactPresencePush) => void;
@@ -758,6 +762,7 @@ export class LiveSocket {
             null,
             `a tab is in at most ${MAX_ARTIFACT_ROOMS} artifact rooms at once`,
           ),
+          false,
         );
         return () => {};
       }
@@ -841,9 +846,10 @@ export class LiveSocket {
   /**
    * A join the engine refused, or a room it withdrew (no id). `unavailable` is
    * a node that could not decide, asked again on the frame's `retry_after`
-   * (`unavailableRetryMs`); every other code is a decision, said to the
-   * listeners, which stay registered so a later open of the socket (after a
-   * share is put right) asks again.
+   * (`unavailableRetryMs`) unless that is zero; every other code is a
+   * decision. Either is said to the listeners with whether a retry is armed,
+   * and they stay registered so a later open of the socket (after a share is
+   * put right) asks again.
    */
   private joinRefused(msg: Frame): void {
     let artifact = msg.artifact ?? "";
@@ -859,17 +865,15 @@ export class LiveSocket {
     room.joined = false;
     const code = msg.error || "query_failed";
     const refusal = refusalOf(msg);
-    if (code === "unavailable") {
-      const wait = unavailableRetryMs(refusal);
-      if (wait !== null) {
-        room.retry = setTimeout(() => {
-          room.retry = 0;
-          this.sendJoin(artifact);
-        }, wait);
-      }
+    const wait = code === "unavailable" ? unavailableRetryMs(refusal) : null;
+    if (wait !== null) {
+      room.retry = setTimeout(() => {
+        room.retry = 0;
+        this.sendJoin(artifact);
+      }, wait);
     }
     const error = new QueryError(code, refusal, framedDetail(msg));
-    for (const listener of [...room.listeners]) listener.refused?.(error);
+    for (const listener of [...room.listeners]) listener.refused?.(error, wait !== null);
   }
 
   /** Hands a room's push to its listeners, reading the room off the payload's own `artifact`. */
@@ -1040,9 +1044,9 @@ export class LiveSocket {
    * a session that ended elsewhere — a password change, a sign-out
    * everywhere, an administrator — was a refused handshake, its refusal
    * probe and a refused degraded-mode snapshot before the sign-in, three
-   * `401`s where one says it. A `401` here is that one (`rest.ts` raises the
-   * sign-in need); any other failure says nothing about the session, and
-   * the dial's own handshake decides.
+   * `401`s where one says it. The engine's `401` here is that one (`rest.ts`
+   * raises the sign-in need, [RestError.needsSignIn]); any other failure says
+   * nothing about the session, and the dial's own handshake decides.
    *
    * AND ONLY FOR THE PERSON THIS TAB WAS READ BY (`takeSession`): a sign-in
    * as somebody else in another tab ends this tab's session and moves the
@@ -1054,7 +1058,7 @@ export class LiveSocket {
       const session = await auth.session();
       if (!this.takeSession(session.person)) return;
     } catch (err) {
-      if (err instanceof RestError && err.status === 401) {
+      if (err instanceof RestError && err.needsSignIn) {
         this.authRejected();
         return;
       }
@@ -1074,8 +1078,9 @@ export class LiveSocket {
    * Read who this browser is signed in as, take it, and only then dial.
    *
    * THE READ FIRST, so the dial names the reader the tab has just recorded
-   * and the engine refuses it if the cookie moves before it lands. A `401`
-   * is nobody, the sign-in need every transport raises. ANY OTHER FAILURE
+   * and the engine refuses it if the cookie moves before it lands. The
+   * engine's `401` is nobody, the sign-in need every transport raises
+   * ([RestError.needsSignIn]). ANY OTHER FAILURE
    * DIALS NOTHING and asks again on the backoff: the read says nothing about
    * who this is, and a dial now would be served as whoever holds the cookie
    * to a tab that could not tell them from its next reader. A session the
@@ -1088,7 +1093,7 @@ export class LiveSocket {
       person = (await auth.session()).person;
     } catch (err) {
       this.learning = false;
-      if (err instanceof RestError && err.status === 401) this.authRejected();
+      if (err instanceof RestError && err.needsSignIn) this.authRejected();
       else this.scheduleReconnect();
       return;
     }
@@ -1109,10 +1114,10 @@ export class LiveSocket {
    *
    * So the status is fetched where a browser will hand it over. A plain GET of
    * the same path runs the same guard, with the same cookie, and stops one line
-   * short of the upgrade: 401 is nobody signed in, 426 (Upgrade Required)
-   * means the session was accepted and only the missing header stopped it, a
-   * 403 is somebody refused this surface, and a `503` the engine wrote is a
-   * node that could not decide the handshake yet, which says in its
+   * short of the upgrade: the engine's 401 is nobody signed in, 426 (Upgrade
+   * Required) means the session was accepted and only the missing header
+   * stopped it, a 403 is somebody refused this surface, and a `503` the engine
+   * wrote is a node that could not decide the handshake yet, which says in its
    * `Retry-After` when to dial again (see `redialWhenSaid`). A throw is the
    * network, which is not an auth problem and must not send anybody to sign
    * in.
@@ -1131,24 +1136,30 @@ export class LiveSocket {
       });
       // Not `!res.ok`: 426 is the healthy answer here, and every other failure
       // is the network or a proxy, neither of which the reader fixes by
-      // signing in.
-      if (res.status === 401) this.authRejected();
-      else if (res.status === 409) {
-        const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
-        if (body?.error === READER_CHANGED) readerMoved();
+      // signing in. Each body is read as every refused answer is
+      // (`readRefusal`), and what it says drives this loop, so the dispatch
+      // is the probe's own.
+      // A REFUSAL IS THE ENGINE'S ONLY WITH ITS MARK ([RestError.unanswered]):
+      // a proxy's 401, 403 or 409 is a failure the reconnect loop already
+      // covers, never a sign-in, access withdrawn in the proxy's words or the
+      // tab handed on.
+      if (res.status === 401) {
+        if ((await readRefusal(res)).needsSignIn) this.authRejected();
+      } else if (res.status === 409) {
+        const refusal = await readRefusal(res);
+        if (!refusal.unanswered && refusal.code === READER_CHANGED) readerMoved();
       } else if (res.status === 503) await this.redialWhenSaid(res);
       else if (res.status === 403) {
-        const body = (await res.json().catch(() => null)) as {
-          error?: string;
-          detail?: string;
-        } | null;
+        const refusal = await readRefusal(res);
+        if (refusal.unanswered) return;
         // A SESSION THAT MAY ONLY ENROL A SECOND FACTOR is refused this
         // surface until it has, and its repair is the person's own — the
         // enrolment screen — rather than an administrator's. So it stops
         // the loop as a refusal does, and asks for the enrolment rather
         // than saying access was withdrawn.
-        if (body?.error === "second_factor_enrolment_required") this.enrolmentRequired();
-        else this.accessRefused(body?.detail ?? body?.error ?? "");
+        // THE ENGINE'S WORDS OR NONE: its bare code is no reason a person reads.
+        if (refusal.code === "second_factor_enrolment_required") this.enrolmentRequired();
+        else this.accessRefused(refusal.detail || refusal.sentence);
       }
     } catch {
       // Offline, or a proxy that refuses the request outright. The reconnect
@@ -1298,7 +1309,7 @@ export class LiveSocket {
       case "artifact_presence":
         this.roomPush("presence", msg.data);
         break;
-      // THE CHAT ARM. Six kinds, ONE store method: the frame carries the
+      // THE CHAT ARM. Seven kinds, ONE store method: the frame carries the
       // record's own `op` (`post`, `edit`, `react`, …) and the kind is a
       // routing label the server derived from it, so passing the kind as well
       // would be a second vocabulary for one fact — and the two would
@@ -1314,6 +1325,7 @@ export class LiveSocket {
       case "chat_edited":
       case "chat_deleted":
       case "chat_reacted":
+      case "chat_taken":
       case "chat_room_changed":
       case "chat_membership_changed":
         this.store.applyChatChange(msg.data as never);

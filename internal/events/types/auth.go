@@ -58,12 +58,16 @@ const (
 	// SignInToken is a Tier A token exchanged for a session. The principal
 	// is the TOKEN, acting as itself — never a person.
 	SignInToken SignInMethod = "token"
+
+	// SignInIssuer is a sign-in through the OpenID Connect issuer the node
+	// configures (ADR-0185), an invitation redeemed through it included.
+	SignInIssuer SignInMethod = "issuer"
 )
 
 // Valid reports whether m is a method this build names.
 func (m SignInMethod) Valid() bool {
 	switch m {
-	case SignInPassword, SignInInvite, SignInToken:
+	case SignInPassword, SignInInvite, SignInToken, SignInIssuer:
 		return true
 	}
 	return false
@@ -110,12 +114,21 @@ const (
 	// EndPersonRemoved is the person being removed, which ends every
 	// session they hold along with everything else about them.
 	EndPersonRemoved SessionEndReason = "person_removed"
+
+	// EndIssuerDisabled is the OpenID Connect issuer saying it disabled the
+	// person's account: their revocation epoch moved (ADR-0185).
+	EndIssuerDisabled SessionEndReason = "issuer_disabled"
+
+	// EndIssuerLogout is the issuer's back-channel logout ending the
+	// session: the person signed out at the issuer (ADR-0185).
+	EndIssuerLogout SessionEndReason = "issuer_logout"
 )
 
 // Valid reports whether r is a reason this build names.
 func (r SessionEndReason) Valid() bool {
 	switch r {
-	case EndLogout, EndLogoutAll, EndRevoked, EndPersonRemoved:
+	case EndLogout, EndLogoutAll, EndRevoked, EndPersonRemoved, EndIssuerDisabled,
+		EndIssuerLogout:
 		return true
 	}
 	return false
@@ -159,13 +172,18 @@ const (
 	// failure — it is a browser holding yesterday's session, and counting
 	// it would page somebody for every tab left open over a weekend.
 	FailBearer FailureMethod = "bearer"
+
+	// FailIssuer is a sign-in through the issuer (ADR-0185) that did not
+	// open a session: a flight that did not hold, an ID token refused, or a
+	// subject no person here holds.
+	FailIssuer FailureMethod = "issuer"
 )
 
 // Valid reports whether m is a method this build names.
 func (m FailureMethod) Valid() bool {
 	switch m {
 	case FailPassword, FailSecondFactor, FailInvite, FailReset,
-		FailBearer:
+		FailBearer, FailIssuer:
 		return true
 	}
 	return false
@@ -174,7 +192,7 @@ func (m FailureMethod) Valid() bool {
 // FailureMethods is every method, for a metrics dimension and a test that
 // walks the set.
 var FailureMethods = []FailureMethod{
-	FailPassword, FailSecondFactor, FailInvite, FailReset, FailBearer,
+	FailPassword, FailSecondFactor, FailInvite, FailReset, FailBearer, FailIssuer,
 }
 
 // CredentialKind is what sort of credential a mint or a revocation was about.

@@ -11,11 +11,12 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 )
 
-// pointerLinkRate is the pace the cases hold a leaf's link to, each way: 160
-// KiB a second, about five times the slowest a link is allowed, so a body at
-// its bound takes about fifty seconds to cross back: past a probe's 1.875 s and
-// a read's flat 5 s, far inside what it is given at the slowest pace.
-const pointerLinkRate = 160 << 10
+// pointerLinkRate is the pace the cases hold a leaf's link to, each way: 640
+// KiB a second, about twenty times the slowest a link is allowed, so a body at
+// its bound takes about thirteen seconds to cross back: well past a probe's
+// 1.875 s and a read's flat 5 s (pacing only slows a crossing), far inside
+// what it is given at the slowest pace.
+const pointerLinkRate = 640 << 10
 
 // bodyRoom is how far short of what one key holds a case's body is: a
 // kibibyte, so the body is at its bound and never past it.
@@ -23,7 +24,7 @@ const bodyRoom = 1 << 10
 
 // A RECONCILER ACROSS A SLOW LINK APPLIES A REVISION AT ITS BOUND. A node
 // without `data` reads the pointer and the body across its leaf link: the
-// pointer, small, at the read term, and the body, about fifty seconds here,
+// pointer, small, at the read term, and the body, about thirteen seconds here,
 // given the time its recorded size takes to arrive. When the body rode the
 // pointer, the tick's read of the pointer carried the whole document under a
 // flat five seconds, and failed every tick.

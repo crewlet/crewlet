@@ -291,6 +291,8 @@ func (*namedNothing) Required(statelog.Position) []objstore.Walk { return nil }
 
 func (*namedNothing) Moved(statelog.Position) []objstore.Walk { return nil }
 
+func (*namedNothing) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+
 // A NODE NAMING ANOTHER OBJECT STORE IS REFUSED, NAMING BOTH: a node whose
 // store.objects differs from the one the fleet recorded would split the
 // company's files between the two, with nothing failing. The refusal is TYPED,

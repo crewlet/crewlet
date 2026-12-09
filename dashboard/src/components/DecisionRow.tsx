@@ -59,7 +59,7 @@ import type { DecisionSubject, SeatCondition } from "~/lib/decisions.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { indexOrg, stateWord, type OrgIndex } from "~/lib/seats.ts";
 import { PERIOD_ADJECTIVE } from "~/lib/budget.ts";
-import { possessive, relTime } from "~/lib/format.ts";
+import { fmtCivilDay, possessive, relTime } from "~/lib/format.ts";
 import type { ExecutorRow, FoldInItem, WorkAskRow } from "~/protocol/index.ts";
 import { itemAddress, itemPath, type ItemRef } from "~/lib/work.ts";
 import { QUESTION_WITHHELD, questionWithheld } from "~/lib/access.ts";
@@ -563,8 +563,13 @@ function AnsweredLine({ answer }: { answer: AskAnswer }) {
     <span className="decision-answered" role="status">
       <CheckGlyph size="sm" aria-hidden="true" />
       <span>
-        Answered
-        {answer.kind === "reply" ? (
+        {answer.kind === "later" ? "Put off" : "Answered"}
+        {answer.kind === "later" ? (
+          <>
+            {" until "}
+            <strong>{fmtCivilDay(answer.until)}</strong>
+          </>
+        ) : answer.kind === "reply" ? (
           <Said quoted={renderQuoted(answer.text, CHECKED_WORDS)} />
         ) : (
           <>

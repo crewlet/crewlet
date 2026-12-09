@@ -34,6 +34,7 @@
  * send came to (`applied`), and checks the change's effect itself.
  */
 
+import { refusalText } from "~/lib/refusal.ts";
 import type { ActResult } from "~/protocol/act.ts";
 import { RestError, pathSegment, rest } from "~/protocol/rest.ts";
 import type {
@@ -93,7 +94,10 @@ export async function recheck(
   try {
     return { kind: "checked", check: await askRecheck(id, option, signal) };
   } catch (err) {
-    if (!(err instanceof RestError) || err.status !== 409) throw err;
+    // THE ENGINE'S `409 conflict` ALONE: a gateway's 409 says nothing of the
+    // finding ([RestError.unanswered]), nor does the engine's
+    // `reader_changed`, a 409 any route answers, so each is the failure it is.
+    if (!movedOn(err)) throw err;
   }
   const finding = await read(id);
   if (finding.state !== "open") return { kind: "moved", finding };
@@ -133,7 +137,9 @@ export async function sendFix(send: AdvisorSend, signal?: AbortSignal): Promise<
     if (send.dry_run_path) await rest.request(send.method, send.dry_run_path, options);
     await rest.request(send.method, send.path, options);
   } catch (err) {
-    if (err instanceof RestError && err.status === 412) throw new MovedSinceRecheck();
+    if (err instanceof RestError && err.status === 412 && !err.unanswered) {
+      throw new MovedSinceRecheck();
+    }
     throw err;
   }
 }
@@ -206,9 +212,21 @@ export async function reportApplied(
     });
     return reply.body as AdvisorKeptFinding;
   } catch (err) {
-    if (err instanceof RestError && err.status === 409) throw new RecheckFirst();
+    if (movedOn(err)) throw new RecheckFirst();
     throw err;
   }
+}
+
+/**
+ * Whether the advisor answered that the finding moved: its `409 conflict`,
+ * the engine's own ([RestError.unanswered]) and by its code, never a 409's
+ * status alone, which a gateway writes too and the engine also answers a tab
+ * whose browser changed hands with (`reader_changed`).
+ */
+function movedOn(err: unknown): boolean {
+  return (
+    err instanceof RestError && !err.unanswered && err.status === 409 && err.code === "conflict"
+  );
 }
 
 /** Whether a re-check's answer may still be sent from, at `now`. */
@@ -236,10 +254,13 @@ export function failureWords(err: unknown): string {
   ) {
     return err.message;
   }
+  // AN ANSWER THE ENGINE DID NOT WRITE ([RestError.unanswered]) refuses
+  // nothing, a gateway's 409 included: said as the answer it is.
+  if (err instanceof RestError && err.unanswered) return refusalText(err);
   // A CONFLICT LEFT AFTER THE ONE RE-CHECK IT EARNS ([recheck]) is a finding
   // still moving under the page: said in words, never as the engine's refusal
   // of a move ("a finding that is applied is not applied").
-  if (err instanceof RestError && err.status === 409) {
+  if (movedOn(err)) {
     return "The finding moved while it was being checked. Close this and press Apply again.";
   }
   if (err instanceof RestError) {

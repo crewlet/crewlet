@@ -1,12 +1,16 @@
-// Command partition prints one half of the test-package partition, so that
-// `make test` and `make test-solo` — and the CI job that runs each of them —
-// run exactly the packages they own.
+// Command partition deals the two halves of the test suite into shards, so
+// that `make test` and `make test-solo` (and the CI jobs that run each of
+// them) run exactly the packages, and the tests of each, they own.
 //
 //	go run ./internal/solo/partition parallel   # everything that shares a runner
 //	go run ./internal/solo/partition solo       # everything that needs one to itself
 //	go run ./internal/solo/partition -weights test-weights.tsv parallel
-//	go run ./internal/solo/partition -weights test-weights.tsv -shard 2/4 parallel
-//	go run ./internal/solo/partition merge shard-1.tsv shard-2.tsv > test-weights.tsv
+//	go run ./internal/solo/partition -weights test-weights.tsv -shard 2/4 -p 4 parallel
+//	go run ./internal/solo/partition -weights test-weights.tsv -shard 2/4 -p 4 -units parallel
+//	go run ./internal/solo/partition -weights test-weights.tsv size
+//	go run ./internal/solo/partition check test-weights.tsv
+//	go run ./internal/solo/partition measure PLAN TIMINGS > test-weights.tsv
+//	go run ./internal/solo/partition verify PLAN parallel TIMINGS
 //
 // The rule is one line: a package is solo iff its tests import
 // [github.com/crewlet/crewlet/internal/solo], whose doc says why that is the
@@ -21,77 +25,166 @@
 // $(shell ...), so a listing that failed halfway ran a SUBSET of the suite and
 // reported success.
 //
-// # Weights decide ORDER, never MEMBERSHIP
+// # Weights decide ORDER and PLACE, never MEMBERSHIP
 //
 // `-weights FILE` names each package's weight on a measured run
 // (`importpath<TAB>seconds<TAB>cpu`, what internal/skipgate's -timings writes,
-// with a line per top-level test under each package that this reads strictly
-// and does not deal by), and it changes the ORDER a half is printed in,
-// heaviest first, and nothing else.
+// with a line per top-level test under each package giving that test's share
+// of its binary's wall time, and a `-NAME` line per sharded run, below), and
+// it changes which shard a package or a test runs in and when, and nothing
+// else.
 //
-// THE PARALLEL HALF IS WEIGHED BY CPU, the solo half by wall time. The
+// THE PARALLEL HALF IS DEALT BY CPU, the solo half by wall time. The
 // parallel half's runners are CPU-bound (skipgate's CPU line read 3.2-3.7 of
 // 4 CPUs busy on every race shard), so a package's wall time there measures
 // what shared the machine with it as much as its own work: internal/engine
 // read 804 s beside 1,440 s of other packages, and a deal balancing walls put
 // the most work beside the package that could least afford it, whose shard
 // ran 15.6 minutes while its peers ran 10-12. Balanced by CPU, every shard
-// carries the same work, and the heaviest package's shard carries the least
-// beside it. The solo half runs one package at a time and mostly waits (0.7
-// of 4 CPUs busy), so its shard takes the SUM of its packages' walls, and
-// that is what it is dealt by. `go test` starts package runs strictly in command-line order —
-// cmd/go chains a barrier action between consecutive runs, so run i starts
-// only once run i-1 has — and go list's order is alphabetical. Measured on CI
-// before this existed: internal/search (472s), internal/store (203s) and
-// internal/worklet (412s) started at +752s, +802s and +823s of a 1235s step,
-// and the step ended on those three with the rest of the runner idle.
+// carries the same work. The solo half runs one package at a time and mostly
+// waits (0.7 of 4 CPUs busy), so its shard takes the SUM of its packages'
+// walls, and that is what it is dealt by.
 //
 // Which packages are in the half is go list plus the marker, exactly as without
-// weights: every way a weight can be wrong — missing, zero, stale, naming a
-// package that no longer exists — moves a package earlier or later in the
-// queue, and none of them can drop one. A package the file does not name
-// weighs the median of the half's measured packages, so a new package lands
-// mid-queue rather than first or last; a file naming none of the half weighs
-// every package alike, which is go list's order, and says so on stderr.
-//
-// Order matters to the parallel half only. The solo half runs at -p 1, where
-// cmd/go's one worker links and runs every test binary in turn, so it takes
-// their sum in any order and a weight could not end it sooner.
+// weights: every way a weight can be wrong (missing, zero, stale, naming a
+// package or test that no longer exists) moves a package or test to another
+// shard or later in one, and none of them can drop one. A package the file does
+// not name weighs the median of the half's measured packages, so a new package
+// lands mid-queue rather than first or last; a file naming none of the half
+// weighs every package alike, which is go list's order, and says so on stderr.
 //
 // # Shards: weights decide WHICH RUNNER, never WHETHER
 //
 // `-shard I/N` prints the I-th of N shards of a half, so that ci.yml can run
-// one half on N runners at once. The half is dealt longest first, each package
-// to the shard carrying the least weight so far (ties to the lower shard): the
-// longest-processing-time rule, under which no shard carries more than an even
-// split plus the longest single package. Without weights every package weighs
-// one and the deal is round-robin over go list's order, a split by count.
+// one half on N runners at once, and `-p` is how many units a shard runs at
+// once (the Makefile's PARALLEL_HALF_PACKAGES, or 1 for the solo half). A
+// shard is a list of UNITS, each one `go test`: a whole package, or a piece of
+// one (below). The units are dealt longest first by the half's weight, each to
+// the shard carrying the least so far (ties to the shard with fewer units, then
+// the lower one): the longest-processing-time rule, under which no shard
+// carries more than an even split plus the heaviest unit. Without weights every
+// package weighs one and the deal is round-robin over go list's order.
+//
+// Each shard runs its units longest first by WALL time, whatever the half is
+// dealt by: a unit holds one of the shard's -p slots for its whole wall, and
+// `go test` and internal/skipgate both start runs strictly in the order given,
+// so a long unit started last ends the shard late. Measured on CI before
+// weights existed: internal/search (472 s), internal/store (203 s) and
+// internal/worklet (412 s) started at +752 s, +802 s and +823 s of a 1235 s
+// step, and the step ended on those three with the rest of the runner idle.
 //
 // Membership is still the half's, exactly. Every invocation deals all N shards
-// and prints nothing unless each package of the half is in exactly one, and
-// each shard prints longest first, so the order rule above holds per runner.
-// For the solo half the weights decide the whole wall time: at -p 1 a shard
-// takes the sum of its packages.
+// and prints nothing unless each package of the half is whole in exactly one,
+// or split into pieces in distinct shards whose tests are each in exactly one
+// ([dealtOnce], [admitOnce]).
 //
 // Every runner must deal from the SAME weights file, or two runners can
-// disagree about a package: ci.yml restores the measurement once, in the job
+// disagree about a package: ci.yml fetches the measurement once, in the job
 // that plans the shards, and hands every shard that one file.
 //
-// # Merge: one weights file from N runners
+// # A package heavier than a shard is dealt by test
 //
-// `merge FILE...` joins the -timings files a sharded run's runners wrote into
-// one weights file, each read by the strict reader -weights uses. A package
-// two files name is refused, because the deal gives each package to one shard
-// and two timings of it mean two runners ran it. Lines are written as read,
-// sorted by import path with each package's tests under it, as
-// internal/skipgate writes them.
+// A unit is a floor no shard holding it can end under. So a package that
+// weighs more than a shard's share of the half, or runs longer than a shard is
+// expected to (the half's walls summed, over its shards and their -p slots),
+// is split into as many pieces as that takes, at most one per shard and per
+// measured test. Its tests are dealt among the pieces longest first, by their
+// seconds. A test's seconds are its share of its binary's wall (skipgate), so
+// a serial test weighs all of its run and a parallel one its share, and the
+// package's wall less its tests' sum is its setup (TestMain, shared fixtures,
+// the time between tests), which every piece runs again: a piece weighs that
+// setup plus its tests. A file whose tests sum past their package's wall (one
+// an older skipgate wrote, which timed each test's busy span) is scaled to it.
+//
+// Every piece but one runs `-run` of the tests listed for it, anchored
+// (`^(?:TestA|TestB)$`); the piece with the most tests runs `-skip` of every
+// test listed elsewhere, so a test the weights do not name, added or renamed
+// since they were measured, runs there. Every deal checks that each test runs
+// in exactly one piece, from the patterns as printed, for every known test and
+// for a name no test has. internal/solo's doc refuses -skip as the way a
+// package joins the solo half, because a test it drops passes unseen; here it
+// drops nothing, since it names only tests another piece of the same package
+// runs, and the aggregate jobs prove each ran once ([verify]). A pattern is
+// per `go test` and test names repeat across packages, so each piece is a
+// `go test` of its own, and a pattern stays within [maxPattern].
+//
+// # Units: what a shard runs
+//
+// `-units` prints a shard's units, one per line, each the trailing arguments
+// of one `go test`, TAB-separated (`PACKAGE`, `-run PATTERN PACKAGE` or
+// `-skip PATTERN PACKAGE`), then `# N units`. internal/skipgate reads them from
+// a pipe, whose status make's /bin/sh discards, so the closing line is how it
+// tells a whole list from one a failed partition cut short. Without -units the
+// shard's packages are printed, one per line, for the Makefile's prebuild.
+//
+// # Measure: one measurement, carried forward
+//
+// `measure PLAN TIMINGS` writes the next measurement from the one a run was
+// dealt from and what its shards timed. PLAN is the directory ci.yml's plan
+// job writes: each half's packages (HALF.txt), each shard's units
+// (HALF-I.units) and the measurement they were dealt from (test-weights.tsv).
+// TIMINGS holds one directory per shard, test-timings-RUN-I-of-N, holding
+// that shard's test-timings.tsv: RUN is a half or another suite CI shards,
+// which times only its run line.
+//
+// A package is sampled only when every unit it was dealt timed it; one whose
+// shard failed, was cancelled or handed nothing on keeps its lines as the plan
+// had them, so a red run measures what it did run and loses nothing else. A
+// package dealt in pieces is joined as the one binary it was split from: its
+// tests as timed, its wall their sum plus the pieces' mean setup, its CPU
+// theirs less every setup but one. Each sample moves the measurement half the
+// way to it ([sampleShare] says why), and a test its sampled package no
+// longer ran is dropped. A package in neither half is dropped.
+//
+// Each run timed whole, every shard's file present with its run line and,
+// for a half, every unit's package timed, is summed into `-RUN`: its shards'
+// walls and their binaries' CPU, carried forward the same way, which is how
+// many CPUs a shard keeps busy and how long the whole run is. A test two shards
+// timed is refused, and so is a leg of another plan. The result is read back
+// with the strict reader before it is written, and `check FILE` is that
+// reader's verdict alone.
+//
+// # Size: how many shards
+//
+// `size` prints how many shards each sharded suite runs on (`SUITE N`, one
+// line each: the parallel half, the solo half, the dashboard's unit suite),
+// so ci.yml's plan sizes its matrix from the measurement, not from a count
+// written into the workflow.
+//
+// A run lasts as long as its longest shard, and no shard can end before its
+// longest unit. That unit is the measurement's floor: a package's wall, or,
+// for one dealt by test, its setup plus its longest test, the most any
+// piece of it can be. So every suite is sized to shards of one LENGTH: the
+// longest floor of either half, and never under [minShardSeconds]. Each suite
+// gets the shards its work needs at that length, so all of them end near the
+// floor, together, on the fewest runners that can:
+//
+//   - the parallel half's work is its CPU over the CPUs a shard keeps busy,
+//     read from its `-parallel` line;
+//   - the solo half's is the sum of its walls, as one unit runs at a time;
+//   - the dashboard's is its `-dashboard` line's wall.
+//
+// A suite the measurement does not time (no package of a half, or no run
+// line) gets [maxShards], the most, as the run cannot know it is small. No
+// half gets more shards than packages, so no shard is empty.
+//
+// # Verify: what the shards ran is what the plan dealt
+//
+// `verify PLAN HALF TIMINGS` holds a sharded half against its plan, PLAN and
+// TIMINGS as measure reads them; every shard of the half must have handed its
+// timings on.
+// Every unit's package ran in its shard and nothing else did, every test a
+// piece ran is one its pattern admits, and no test ran in two shards. It names
+// each test the weights did not, which ran once, in its package's catch-all.
 package main
 
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -99,6 +192,8 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -123,6 +218,12 @@ func goCommand() string {
 
 // marker is the package whose import declares "this one runs alone".
 const marker = "github.com/crewlet/crewlet/internal/solo"
+
+// maxPattern is the most bytes a piece's -run or -skip pattern may hold: half
+// of Linux's 128 KiB limit on one argument (MAX_ARG_STRLEN), which the test
+// binary's `-test.skip=PATTERN` is. Past it the lightest listed tests return to
+// the catch-all, which costs balance and never a test.
+const maxPattern = 64 << 10
 
 // pkg is the slice of `go list -json` this needs.
 //
@@ -161,16 +262,13 @@ func partition(pkgs []pkg) (parallel, solo []string) {
 	return parallel, solo
 }
 
-// measurement is one weights file: each package's wall time and CPU, and the
-// seconds of each top-level test under it.
-//
-// tests is read and held to the same rules as packages, and is not dealt by
-// here: the partition deals whole packages, by packages alone. The test lines
-// travel with the file into the merged measurement, which is where a person
-// reads which tests a package's time goes to (the `test-weights` artifact).
+// measurement is one weights file: each package's wall time and CPU, the
+// seconds of each top-level test under it, and each run's own line by the
+// run's name ("" in a shard's timings, the sharded run's in a measurement).
 type measurement struct {
 	packages map[string]weight
 	tests    map[string]map[string]float64
+	runs     map[string]weight
 }
 
 // weight is one package's line: its test binary's wall time, and its share of
@@ -178,7 +276,7 @@ type measurement struct {
 type weight struct{ wall, cpu float64 }
 
 // of is each package's weight of the kind a half is dealt by: CPU for the
-// parallel half and wall time for the solo half ([dealtBy]).
+// parallel half and wall time for the solo half.
 func (m measurement) of(kind string) map[string]float64 {
 	if m.packages == nil {
 		return nil
@@ -210,20 +308,22 @@ func topLevelTest(name string) bool {
 	return false
 }
 
-// readWeights parses a weights file: one `importpath<TAB>seconds<TAB>cpu` line
-// per package (wall time, share of the run's CPU; finite, non-negative) and one
-// `importpath<TAB>Test<TAB>seconds` line per top-level test under it.
+// runName is the name a measurement gives a sharded run's line: the half, or
+// another suite CI shards (`dashboard`).
+var runName = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
+
+// readWeights parses a weights file: `importpath<TAB>seconds<TAB>cpu` per
+// package (finite, non-negative), `importpath<TAB>Test<TAB>seconds` per
+// top-level test under it, and at most one `-NAME<TAB>seconds<TAB>cpu` per
+// run, NAME empty in a shard's timings and [runName] in a measurement.
 //
-// STRICT: the only producer is internal/skipgate's -timings, so any other line
-// is an upstream bug. Blank lines are skipped; a malformed line (a subtest is
-// never written, see [topLevelTest]), a package or test named twice (two runs
-// spliced together), or a test whose package has no line is refused naming it.
-// The rule may change freely: ci.yml keys the kept measurement on a hash of this
-// package's and skipgate's source, so a tighter rule never meets a file it saved.
-//
-// Pure over a reader so the refusals can be stated directly.
+// STRICT, since skipgate's -timings and [measure] are the only producers:
+// blank lines are skipped, and a malformed line (never a subtest, see
+// [topLevelTest]), a package, test or run named twice, or a test whose package
+// has no line is refused naming it. The rule may change freely: ci.yml drops a
+// measurement this reader refuses, with a warning, and main measures afresh.
 func readWeights(r io.Reader, name string) (measurement, error) {
-	m := measurement{packages: map[string]weight{}, tests: map[string]map[string]float64{}}
+	m := measurement{packages: map[string]weight{}, tests: map[string]map[string]float64{}, runs: map[string]weight{}}
 	firstTestLine := map[string]int{}
 	seconds := func(line int, text string) (float64, error) {
 		w, err := strconv.ParseFloat(text, 64)
@@ -245,6 +345,26 @@ func readWeights(r io.Reader, name string) (measurement, error) {
 				name, line, text)
 		}
 		path := fields[0]
+		if run, ok := strings.CutPrefix(path, "-"); ok {
+			if run != "" && !runName.MatchString(run) {
+				return measurement{}, fmt.Errorf("%s:%d: %q names no run: a run's line is `-` in a shard's timings "+
+					"and `-NAME` in a measurement, NAME lower-case letters and digits", name, line, path)
+			}
+			wall, err := seconds(line, fields[1])
+			if err != nil {
+				return measurement{}, err
+			}
+			cpu, err := seconds(line, fields[2])
+			if err != nil {
+				return measurement{}, err
+			}
+			if _, dup := m.runs[run]; dup {
+				return measurement{}, fmt.Errorf("%s:%d: the run %q is named twice; a file times each run once, "+
+					"so this one is two spliced together", name, line, run)
+			}
+			m.runs[run] = weight{wall: wall, cpu: cpu}
+			continue
+		}
 		if !topLevelTest(fields[1]) {
 			wall, err := seconds(line, fields[1])
 			if err != nil {
@@ -340,16 +460,181 @@ func median(xs []float64) float64 {
 // no map iteration reaches it.
 func order(half []string, weights map[string]float64) []string {
 	out := slices.Clone(half)
-	slices.SortStableFunc(out, func(a, b string) int {
-		switch wa, wb := weights[a], weights[b]; {
-		case wa > wb:
-			return -1
-		case wa < wb:
-			return 1
-		}
-		return 0
-	})
+	slices.SortStableFunc(out, func(a, b string) int { return cmp.Compare(weights[b], weights[a]) })
 	return out
+}
+
+// profile is one package of a half as the deal weighs it: its weight of the
+// half's kind, its wall, the setup each of its pieces runs again, and each
+// measured top-level test's seconds, scaled so they sum to at most the wall.
+type profile struct {
+	weight, wall, setup float64
+	tests               map[string]float64
+}
+
+// sumOf adds seconds in name order: every runner deals the same file and must
+// reach the same deal, and a sum in map order differs in its last bits from
+// one process to the next, which moves a tie between two shards' loads.
+func sumOf(seconds map[string]float64) float64 {
+	var sum float64
+	for _, name := range slices.Sorted(maps.Keys(seconds)) {
+		sum += seconds[name]
+	}
+	return sum
+}
+
+// profiles weighs every package of a half, and says how many the measurement
+// did not name; see the package doc.
+func profiles(half []string, m measurement, kind string) (map[string]profile, int) {
+	weights, unmeasured := weigh(half, m.of(kind))
+	walls, _ := weigh(half, m.of("solo"))
+	out := make(map[string]profile, len(half))
+	for _, p := range half {
+		pr := profile{weight: weights[p], wall: walls[p]}
+		if _, measured := m.packages[p]; measured && len(m.tests[p]) > 0 && pr.wall > 0 {
+			sum := sumOf(m.tests[p])
+			scale := 1.0
+			if sum > pr.wall {
+				scale = pr.wall / sum
+			}
+			pr.tests = make(map[string]float64, len(m.tests[p]))
+			for t, s := range m.tests[p] {
+				pr.tests[t] = s * scale
+			}
+			pr.setup = max(0, pr.wall-sum*scale)
+		}
+		out[p] = pr
+	}
+	return out, unmeasured
+}
+
+// unit is one `go test` of a shard: a whole package, or a piece of one.
+type unit struct {
+	pkg string
+	// flag is "" for a whole package, "-run" for a piece running the tests
+	// listed for it, and "-skip" for the catch-all, which runs every test
+	// not listed elsewhere; pattern is its argument, built from tests.
+	flag, pattern string
+	tests         []string
+	// weight is of the half's kind and wall in seconds: what the deal and
+	// each shard's order go by.
+	weight, wall float64
+}
+
+// args is the unit's trailing `go test` arguments.
+func (u unit) args() []string {
+	if u.flag == "" {
+		return []string{u.pkg}
+	}
+	return []string{u.flag, u.pattern, u.pkg}
+}
+
+// anchored is one alternation of whole top-level names, so -run and -skip
+// match those tests and each of their subtests, and nothing else.
+func anchored(names []string) string {
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = regexp.QuoteMeta(n)
+	}
+	return "^(?:" + strings.Join(quoted, "|") + ")$"
+}
+
+// admits reports whether a unit with flag and its compiled pattern runs the
+// top-level test name.
+func admits(flag string, re *regexp.Regexp, name string) bool {
+	switch flag {
+	case "-run":
+		return re.MatchString(name)
+	case "-skip":
+		return !re.MatchString(name)
+	}
+	return true
+}
+
+// piecesOf is how many pieces a package is dealt in: enough that none weighs
+// more than share or runs longer than span, at most n and one per measured
+// test. A package with no measured tests is never split.
+func piecesOf(pr profile, share, span float64, n int) int {
+	if len(pr.tests) == 0 {
+		return 1
+	}
+	k := 1
+	if share > 0 {
+		k = max(k, int(math.Ceil(pr.weight/share-1e-9)))
+	}
+	if span > 0 {
+		k = max(k, int(math.Ceil(pr.wall/span-1e-9)))
+	}
+	return min(k, n, len(pr.tests))
+}
+
+// split deals a package's measured tests into k pieces, longest first, each to
+// the piece carrying the least (ties to fewer tests, then the lower piece).
+// The piece with the most tests is the catch-all, so the fewest are listed;
+// while the listed names outgrow limit bytes ([maxPattern]), the lightest go
+// back to it. It answers nil when no piece is left to list: the package runs
+// whole.
+func split(p string, pr profile, k, limit int) []unit {
+	names := slices.Sorted(maps.Keys(pr.tests))
+	slices.SortStableFunc(names, func(a, b string) int { return cmp.Compare(pr.tests[b], pr.tests[a]) })
+	bins := make([][]string, k)
+	loads := make([]float64, k)
+	for _, t := range names {
+		least := 0
+		for i := 1; i < k; i++ {
+			if loads[i] < loads[least] || (loads[i] == loads[least] && len(bins[i]) < len(bins[least])) {
+				least = i
+			}
+		}
+		bins[least] = append(bins[least], t)
+		loads[least] += pr.tests[t]
+	}
+	catch := 0
+	for i := range bins {
+		if len(bins[i]) > len(bins[catch]) {
+			catch = i
+		}
+	}
+	listed := map[string]int{}
+	size := len(anchored(nil))
+	for i, bin := range bins {
+		if i == catch {
+			continue
+		}
+		for _, t := range bin {
+			listed[t] = i
+			size += len(regexp.QuoteMeta(t)) + 1
+		}
+	}
+	for lightest := len(names) - 1; size > limit && lightest >= 0; lightest-- {
+		t := names[lightest]
+		if i, ok := listed[t]; ok {
+			delete(listed, t)
+			bins[i] = slices.DeleteFunc(bins[i], func(s string) bool { return s == t })
+			bins[catch] = append(bins[catch], t)
+			size -= len(regexp.QuoteMeta(t)) + 1
+		}
+	}
+	if len(listed) == 0 {
+		return nil
+	}
+	piece := func(flag string, own, list []string) unit {
+		var secs float64
+		for _, t := range own {
+			secs += pr.tests[t]
+		}
+		frac := (pr.setup + secs) / pr.wall
+		slices.Sort(list)
+		return unit{pkg: p, flag: flag, pattern: anchored(list), tests: list,
+			weight: pr.weight * frac, wall: pr.wall * frac}
+	}
+	var units []unit
+	for i, bin := range bins {
+		if i != catch && len(bin) > 0 {
+			units = append(units, piece("-run", bin, slices.Clone(bin)))
+		}
+	}
+	return append(units, piece("-skip", bins[catch], slices.Sorted(maps.Keys(listed))))
 }
 
 // shard names one of N shards of a half, numbered from 1 as `-shard I/N` reads.
@@ -369,111 +654,669 @@ func parseShard(s string) (shard, error) {
 	return shard{index, count}, nil
 }
 
-// deal splits a half into n shards by the longest-processing-time rule.
+// deal splits a half into n shards of units, each shard running at most slots
+// of them at once; see the package doc.
 //
-// Packages go out in [order]'s sequence, each to the least loaded shard, so
-// each shard is itself longest first. A tie in load goes to the shard with
-// fewer packages, so zero-weight packages spread rather than pile onto shard 1,
-// then to the lower index, so the answer depends on the list and weights alone.
-func deal(half []string, weights map[string]float64, n int) [][]string {
-	shards := make([][]string, n)
-	loads := make([]float64, n)
+// Units go out heaviest first, each to the least loaded shard that holds no
+// piece of its package, so the answer depends on the list and the weights
+// alone. Each shard is then ordered longest first by wall, stably.
+func deal(half []string, profs map[string]profile, n, slots int) [][]unit {
+	var total, walls float64
+	for _, p := range half {
+		total += profs[p].weight
+		walls += profs[p].wall
+	}
+	share := total / float64(n)
+	span := walls / float64(n*max(slots, 1))
+	weights := make(map[string]float64, len(half))
+	for _, p := range half {
+		weights[p] = profs[p].weight
+	}
+	var units []unit
 	for _, p := range order(half, weights) {
-		least := 0
-		for i := 1; i < n; i++ {
-			if loads[i] < loads[least] || (loads[i] == loads[least] && len(shards[i]) < len(shards[least])) {
+		pr := profs[p]
+		if k := piecesOf(pr, share, span, n); k > 1 {
+			if pieces := split(p, pr, k, maxPattern); pieces != nil {
+				units = append(units, pieces...)
+				continue
+			}
+		}
+		units = append(units, unit{pkg: p, weight: pr.weight, wall: pr.wall})
+	}
+	slices.SortStableFunc(units, func(a, b unit) int { return cmp.Compare(b.weight, a.weight) })
+
+	shards := make([][]unit, n)
+	loads := make([]float64, n)
+	for _, u := range units {
+		least := -1
+		for i := range n {
+			if slices.ContainsFunc(shards[i], func(v unit) bool { return v.pkg == u.pkg }) {
+				continue
+			}
+			if least < 0 || loads[i] < loads[least] || (loads[i] == loads[least] && len(shards[i]) < len(shards[least])) {
 				least = i
 			}
 		}
-		shards[least] = append(shards[least], p)
-		loads[least] += weights[p]
+		if least < 0 {
+			least = 0 // unreachable while a package has at most n pieces; dealtOnce refuses the deal
+		}
+		shards[least] = append(shards[least], u)
+		loads[least] += u.weight
+	}
+	for _, s := range shards {
+		slices.SortStableFunc(s, func(a, b unit) int { return cmp.Compare(b.wall, a.wall) })
 	}
 	return shards
 }
 
-// dealtOnce reports a package of the half that is in no shard or in two, or a
-// shard left empty, which would run nothing and pass.
-func dealtOnce(half []string, shards [][]string) error {
-	seen := make(map[string]int, len(half))
+// dealtOnce reports a deal that could lose or double a package: one of the
+// half in no shard, whole in two shards or beside pieces of itself, or not of
+// the half at all; a split package with two pieces in one shard, a catch-all
+// count other than one, or (where the deal's lists are known) a test listed
+// twice or a catch-all that does not skip exactly what is listed; or an empty
+// shard, which would run nothing and pass.
+func dealtOnce(half []string, shards [][]unit) error {
+	type seen struct {
+		whole, catchAll int
+		shards          map[int]bool
+		listed          map[string]bool
+		skipped         []string
+	}
+	byPkg := map[string]*seen{}
 	for i, s := range shards {
 		if len(s) == 0 {
 			return fmt.Errorf("shard %d/%d is empty: %d packages cannot fill %d shards", i+1, len(shards), len(half), len(shards))
 		}
-		for _, p := range s {
-			if prev, dup := seen[p]; dup {
-				return fmt.Errorf("%s is in shards %d and %d", p, prev, i+1)
+		for _, u := range s {
+			sn := byPkg[u.pkg]
+			if sn == nil {
+				sn = &seen{shards: map[int]bool{}, listed: map[string]bool{}}
+				byPkg[u.pkg] = sn
 			}
-			seen[p] = i + 1
+			if sn.shards[i+1] {
+				return fmt.Errorf("%s is in shard %d twice", u.pkg, i+1)
+			}
+			sn.shards[i+1] = true
+			switch u.flag {
+			case "":
+				sn.whole++
+			case "-skip":
+				sn.catchAll++
+				sn.skipped = u.tests
+			case "-run":
+				for _, t := range u.tests {
+					if sn.listed[t] {
+						return fmt.Errorf("%s %s is listed for two pieces", u.pkg, t)
+					}
+					sn.listed[t] = true
+				}
+			default:
+				return fmt.Errorf("%s has a unit with %q, neither -run nor -skip", u.pkg, u.flag)
+			}
 		}
 	}
+	inHalf := make(map[string]bool, len(half))
 	for _, p := range half {
-		if _, ok := seen[p]; !ok {
+		inHalf[p] = true
+		sn := byPkg[p]
+		switch {
+		case sn == nil:
 			return fmt.Errorf("%s is in no shard", p)
+		case sn.whole > 1:
+			return fmt.Errorf("%s is whole in %d shards", p, sn.whole)
+		case sn.whole == 1 && len(sn.shards) > 1:
+			return fmt.Errorf("%s is whole in one shard and in pieces in others", p)
+		case sn.whole == 0 && sn.catchAll != 1:
+			return fmt.Errorf("%s is dealt by test with %d catch-alls, not one", p, sn.catchAll)
+		case sn.whole == 0 && sn.skipped != nil && !slices.Equal(slices.Sorted(maps.Keys(sn.listed)), slices.Sorted(slices.Values(sn.skipped))):
+			return fmt.Errorf("%s's catch-all skips other tests than its pieces list", p)
 		}
 	}
-	if len(seen) != len(half) {
-		return fmt.Errorf("the shards hold %d packages, the half %d", len(seen), len(half))
+	for p := range byPkg {
+		if !inHalf[p] {
+			return fmt.Errorf("the shards hold %s, which is not in the half", p)
+		}
 	}
 	return nil
 }
 
-// timings is one -timings file, by the name its errors cite.
-type timings struct {
-	name string
-	data []byte
+// admitOnce proves, from the patterns as printed, that every measured test of
+// a split package and a name no test has each run in exactly one of its
+// pieces, the unknown one in the catch-all.
+func admitOnce(shards [][]unit, profs map[string]profile) error {
+	pieces := map[string][]unit{}
+	for _, s := range shards {
+		for _, u := range s {
+			if u.flag != "" {
+				pieces[u.pkg] = append(pieces[u.pkg], u)
+			}
+		}
+	}
+	for _, p := range slices.Sorted(maps.Keys(pieces)) {
+		res := make([]*regexp.Regexp, len(pieces[p]))
+		for i, u := range pieces[p] {
+			re, err := regexp.Compile(u.pattern)
+			if err != nil {
+				return fmt.Errorf("%s: piece %d's pattern does not compile: %w", p, i+1, err)
+			}
+			res[i] = re
+		}
+		unknown := "TestNoMeasurementNamesThis"
+		for n := 2; ; n++ {
+			_, known := profs[p].tests[unknown]
+			if !known && !slices.ContainsFunc(pieces[p], func(u unit) bool { return slices.Contains(u.tests, unknown) }) {
+				break
+			}
+			unknown = "TestNoMeasurementNamesThis" + strconv.Itoa(n)
+		}
+		for _, name := range append(slices.Sorted(maps.Keys(profs[p].tests)), unknown) {
+			var in []int
+			for i, u := range pieces[p] {
+				if admits(u.flag, res[i], name) {
+					in = append(in, i)
+				}
+			}
+			if len(in) != 1 {
+				return fmt.Errorf("%s %s runs in %d of its %d pieces, not one", p, name, len(in), len(pieces[p]))
+			}
+			if name == unknown && pieces[p][in[0]].flag != "-skip" {
+				return fmt.Errorf("%s: a test no measurement names runs in a listed piece, not the catch-all", p)
+			}
+		}
+	}
+	return nil
 }
 
-// merge joins -timings files into one weights file, refusing a package two of
-// them name.
-//
-// Each input is held to [readWeights] whole and its lines are kept as read, so
-// the output is exactly what internal/skipgate wrote: sorted by import path,
-// each package's line before its tests' lines, those in name order. A test
-// line travels with its package, which the reader holds to the same file, so
-// a package two inputs name is the one overlap there is to refuse.
-func merge(inputs []timings) ([]byte, error) {
-	from := map[string]string{}
-	var lines []string
-	for _, in := range inputs {
-		m, err := readWeights(bytes.NewReader(in.data), in.name)
+// printUnits writes a shard's units and the closing line; see the package doc.
+func printUnits(w io.Writer, units []unit) error {
+	var b strings.Builder
+	for _, u := range units {
+		b.WriteString(strings.Join(u.args(), "\t"))
+		b.WriteByte('\n')
+	}
+	fmt.Fprintf(&b, "# %d units\n", len(units))
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// readUnits parses what printUnits wrote, refusing a list without its closing
+// line or with a count that disagrees.
+func readUnits(r io.Reader, name string) ([]unit, error) {
+	var units []unit
+	closed := false
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 1<<20), 1<<20)
+	for line := 1; sc.Scan(); line++ {
+		text := sc.Text()
+		if closed {
+			return nil, fmt.Errorf("%s:%d: a line after the closing one", name, line)
+		}
+		if rest, ok := strings.CutPrefix(text, "# "); ok {
+			n, err := strconv.Atoi(strings.TrimSuffix(rest, " units"))
+			if err != nil || !strings.HasSuffix(rest, " units") || n != len(units) {
+				return nil, fmt.Errorf("%s:%d: %q does not close a list of %d units", name, line, text, len(units))
+			}
+			closed = true
+			continue
+		}
+		f := strings.Split(text, "\t")
+		switch {
+		case len(f) == 1 && f[0] != "":
+			units = append(units, unit{pkg: f[0]})
+		case len(f) == 3 && (f[0] == "-run" || f[0] == "-skip") && f[1] != "" && f[2] != "":
+			units = append(units, unit{pkg: f[2], flag: f[0], pattern: f[1]})
+		default:
+			return nil, fmt.Errorf("%s:%d: %q is neither a package nor -run or -skip, a pattern and a package", name, line, text)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	if !closed {
+		return nil, fmt.Errorf("%s ends without its closing `# N units` line: the partition that wrote it stopped early", name)
+	}
+	return units, nil
+}
+
+// timed is one shard's timing of a package: its line and its tests' lines.
+type timed struct {
+	w     weight
+	tests map[string]float64
+}
+
+// join is a package's sample from the pieces of it its shards timed, joined
+// as the one binary it was split from: its tests as timed, its wall their sum
+// plus the pieces' mean setup, its CPU theirs less every setup but one. One
+// piece is the package whole, as timed.
+func join(pieces []timed) (weight, map[string]float64) {
+	if len(pieces) == 1 {
+		return pieces[0].w, pieces[0].tests
+	}
+	var tests, setup, cpu, setupCPU float64
+	all := map[string]float64{}
+	for _, pt := range pieces {
+		ran := min(sumOf(pt.tests), pt.w.wall)
+		frac := 0.0
+		if pt.w.wall > 0 {
+			frac = (pt.w.wall - ran) / pt.w.wall
+		}
+		tests += ran
+		setup += pt.w.wall - ran
+		cpu += pt.w.cpu * (1 - frac)
+		setupCPU += pt.w.cpu * frac
+		maps.Copy(all, pt.tests)
+	}
+	k := float64(len(pieces))
+	return weight{wall: tests + setup/k, cpu: cpu + setupCPU/k}, all
+}
+
+// sampleShare is how much of the measurement one run's sample of a package
+// makes. A half: a package's CPU moved by a fifth to a quarter between two of
+// main's runs, and a runner's speed moves a whole shard by an eighth, so one
+// sample alone dealt shards meant to be equal 0.74-1.21 of their share (runs
+// 48102425658 and 48151529869); averaged, a run moves the measurement half as
+// far, and a package whose tests change is within an eighth of its new length
+// three runs on.
+const sampleShare = 0.5
+
+// blend is prev moved sampleShare of the way to sample.
+func blend(prev, sample float64) float64 { return prev + sampleShare*(sample-prev) }
+
+func blendWeight(prev, sample weight) weight {
+	return weight{wall: blend(prev.wall, sample.wall), cpu: blend(prev.cpu, sample.cpu)}
+}
+
+// halfNames are the halves a plan deals.
+var halfNames = []string{"parallel", "solo"}
+
+// dealt is what a plan directory holds: each half's packages (HALF.txt), each
+// of its shards' units (HALF-I.units) and the measurement they were dealt
+// from (test-weights.tsv).
+type dealt struct {
+	halves   map[string][]string
+	shards   map[string][][]unit
+	measured measurement
+}
+
+// readPlan reads a plan directory as ci.yml's plan job writes it.
+func readPlan(dir string) (dealt, error) {
+	d := dealt{halves: map[string][]string{}, shards: map[string][][]unit{}}
+	for _, half := range halfNames {
+		listed, err := os.ReadFile(filepath.Join(dir, half+".txt"))
+		if err != nil {
+			return dealt{}, err
+		}
+		d.halves[half] = strings.Fields(string(listed))
+		for i := 1; ; i++ {
+			path := filepath.Join(dir, fmt.Sprintf("%s-%d.units", half, i))
+			f, err := os.Open(path)
+			if os.IsNotExist(err) {
+				break
+			}
+			if err != nil {
+				return dealt{}, err
+			}
+			units, err := readUnits(f, path)
+			_ = f.Close() // read-only
+			if err != nil {
+				return dealt{}, err
+			}
+			d.shards[half] = append(d.shards[half], units)
+		}
+	}
+	path := filepath.Join(dir, "test-weights.tsv")
+	f, err := os.Open(path)
+	if err != nil {
+		return dealt{}, err
+	}
+	defer func() { _ = f.Close() }() // read-only
+	if d.measured, err = readWeights(f, path); err != nil {
+		return dealt{}, err
+	}
+	return d, nil
+}
+
+// leg is the timings one shard handed on: which sharded run, which of its
+// shards and of how many, by its directory's name, and what it timed.
+type leg struct {
+	run       string
+	index, of int
+	path      string
+	m         measurement
+}
+
+// legDir is a shard's timings directory, named as ci.yml names its artifact:
+// test-timings-RUN-I-of-N, so a run whose last shard handed nothing on is
+// told from a run of fewer shards.
+var legDir = regexp.MustCompile(`^test-timings-([a-z][a-z0-9]*)-([1-9][0-9]*)-of-([1-9][0-9]*)$`)
+
+// readLegs reads the test-timings.tsv in each [legDir] under dir, ordered by
+// run, then shard. A shard's file names no run of its own: its directory does.
+func readLegs(dir string) ([]leg, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var legs []leg
+	for _, e := range entries {
+		match := legDir.FindStringSubmatch(e.Name())
+		if match == nil || !e.IsDir() {
+			return nil, fmt.Errorf("%s holds %s, which is no shard's timings directory (test-timings-RUN-I-of-N)", dir, e.Name())
+		}
+		index, err := strconv.Atoi(match[2])
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", e.Name(), err)
+		}
+		of, err := strconv.Atoi(match[3])
+		if err != nil || index > of {
+			return nil, fmt.Errorf("%s names shard %s of %s", e.Name(), match[2], match[3])
+		}
+		path := filepath.Join(dir, e.Name(), "test-timings.tsv")
+		f, err := os.Open(path)
 		if err != nil {
 			return nil, err
 		}
-		for _, p := range slices.Sorted(maps.Keys(m.packages)) {
-			if other, dup := from[p]; dup {
-				return nil, fmt.Errorf("%s is timed by both %s and %s: two runners ran it, "+
-					"so their shards were not dealt from one partition", p, other, in.name)
-			}
-			from[p] = in.name
+		m, err := readWeights(f, path)
+		_ = f.Close() // read-only
+		if err != nil {
+			return nil, err
 		}
-		for line := range strings.Lines(string(in.data)) {
-			if line = strings.TrimSuffix(line, "\n"); line != "" {
-				lines = append(lines, line)
+		for _, run := range slices.Sorted(maps.Keys(m.runs)) {
+			if run != "" {
+				return nil, fmt.Errorf("%s names the run %q: a shard's timings name none, its directory does", path, run)
 			}
 		}
+		legs = append(legs, leg{run: match[1], index: index, of: of, path: path, m: m})
 	}
-	// By path, then the package's own line (no test field) before its tests.
-	key := func(line string) (path, test string) {
-		fields := strings.Split(line, "\t")
-		if topLevelTest(fields[1]) {
-			return fields[0], fields[1]
+	slices.SortFunc(legs, func(a, b leg) int { return cmp.Or(strings.Compare(a.run, b.run), cmp.Compare(a.index, b.index)) })
+	return legs, nil
+}
+
+// runsOf groups legs by run, each run's legs in shard order, and refuses legs
+// of one run that disagree on its shard count, or a half's legs that do not
+// count the plan's shards: either is a leg of another run.
+func runsOf(legs []leg, d dealt) (map[string][]leg, error) {
+	runs := map[string][]leg{}
+	for _, l := range legs {
+		if prev := runs[l.run]; len(prev) > 0 && prev[0].of != l.of {
+			return nil, fmt.Errorf("%s is shard %d of %d and %s of %d: two runs' timings", prev[0].path, prev[0].index, prev[0].of, l.path, l.of)
 		}
-		return fields[0], ""
-	}
-	slices.SortFunc(lines, func(a, b string) int {
-		pa, ta := key(a)
-		pb, tb := key(b)
-		if c := strings.Compare(pa, pb); c != 0 {
-			return c
+		if slices.Contains(halfNames, l.run) {
+			if dealt := len(d.shards[l.run]); l.of != dealt {
+				return nil, fmt.Errorf("%s times shard %d of %d of the %s half, which the plan dealt into %d", l.path, l.index, l.of, l.run, dealt)
+			}
+		} else if len(l.m.packages) > 0 {
+			return nil, fmt.Errorf("%s times packages, and %s is no half of the suite", l.path, l.run)
 		}
-		return strings.Compare(ta, tb)
-	})
-	var out bytes.Buffer
-	for _, line := range lines {
-		out.WriteString(line)
-		out.WriteByte('\n')
+		runs[l.run] = append(runs[l.run], l)
 	}
-	return out.Bytes(), nil
+	return runs, nil
+}
+
+// measured is what [measure] did: how many packages this run sampled, how
+// many it carried forward as the plan had them, and the runs it timed whole.
+type measured struct {
+	sampled, carried int
+	runs             []string
+}
+
+// measure carries the measurement a run was dealt from forward with what its
+// shards timed; see the package doc.
+func measure(d dealt, legs []leg) (measurement, measured, error) {
+	byRun, err := runsOf(legs, d)
+	if err != nil {
+		return measurement{}, measured{}, err
+	}
+	dealtTo := map[string]int{}
+	for _, half := range halfNames {
+		for _, s := range d.shards[half] {
+			for _, u := range s {
+				dealtTo[u.pkg]++
+			}
+		}
+	}
+	pieces := map[string][]timed{}
+	from := map[string]string{}
+	totals := map[string]weight{}
+	for _, run := range slices.Sorted(maps.Keys(byRun)) {
+		rl := byRun[run]
+		whole := len(rl) == rl[0].of
+		var total weight
+		for _, l := range rl {
+			if slices.Contains(halfNames, run) {
+				mine := map[string]bool{}
+				for _, u := range d.shards[run][l.index-1] {
+					mine[u.pkg] = true
+					_, ran := l.m.packages[u.pkg]
+					whole = whole && ran
+				}
+				for _, p := range slices.Sorted(maps.Keys(l.m.packages)) {
+					if !mine[p] {
+						return measurement{}, measured{}, fmt.Errorf("%s times %s, which the plan did not deal its shard", l.path, p)
+					}
+					for _, t := range slices.Sorted(maps.Keys(l.m.tests[p])) {
+						key := p + "\x00" + t
+						if other, dup := from[key]; dup {
+							return measurement{}, measured{}, fmt.Errorf("%s %s is timed by both %s and %s: two shards ran it", p, t, other, l.path)
+						}
+						from[key] = l.path
+					}
+					pieces[p] = append(pieces[p], timed{w: l.m.packages[p], tests: l.m.tests[p]})
+				}
+			}
+			own, ok := l.m.runs[""]
+			whole = whole && ok
+			total = weight{wall: total.wall + own.wall, cpu: total.cpu + own.cpu}
+		}
+		if whole {
+			totals[run] = total
+		}
+	}
+
+	prev := d.measured
+	next := measurement{packages: map[string]weight{}, tests: map[string]map[string]float64{}, runs: map[string]weight{}}
+	var did measured
+	for _, half := range halfNames {
+		for _, p := range d.halves[half] {
+			old, had := prev.packages[p]
+			if n := len(pieces[p]); n == 0 || n != dealtTo[p] {
+				if had {
+					next.packages[p] = old
+					if len(prev.tests[p]) > 0 {
+						next.tests[p] = maps.Clone(prev.tests[p])
+					}
+					did.carried++
+				}
+				continue
+			}
+			w, tests := join(pieces[p])
+			if had {
+				w = blendWeight(old, w)
+			}
+			next.packages[p] = w
+			for t, s := range tests {
+				if o, ok := prev.tests[p][t]; ok {
+					s = blend(o, s)
+				}
+				if next.tests[p] == nil {
+					next.tests[p] = map[string]float64{}
+				}
+				next.tests[p][t] = s
+			}
+			did.sampled++
+		}
+	}
+	for run, w := range prev.runs {
+		if run != "" {
+			next.runs[run] = w
+		}
+	}
+	for _, run := range slices.Sorted(maps.Keys(totals)) {
+		if old, ok := prev.runs[run]; ok {
+			next.runs[run] = blendWeight(old, totals[run])
+		} else {
+			next.runs[run] = totals[run]
+		}
+		did.runs = append(did.runs, run)
+	}
+	return next, did, nil
+}
+
+// writeMeasurement prints m as [readWeights] reads it: each package by import
+// path with its tests under it in name order, then each run by name.
+func writeMeasurement(w io.Writer, m measurement) error {
+	var b strings.Builder
+	secs := func(s float64) string { return strconv.FormatFloat(s, 'f', 3, 64) }
+	for _, p := range slices.Sorted(maps.Keys(m.packages)) {
+		fmt.Fprintf(&b, "%s\t%s\t%s\n", p, secs(m.packages[p].wall), secs(m.packages[p].cpu))
+		for _, t := range slices.Sorted(maps.Keys(m.tests[p])) {
+			fmt.Fprintf(&b, "%s\t%s\t%s\n", p, t, secs(m.tests[p][t]))
+		}
+	}
+	for _, run := range slices.Sorted(maps.Keys(m.runs)) {
+		fmt.Fprintf(&b, "-%s\t%s\t%s\n", run, secs(m.runs[run].wall), secs(m.runs[run].cpu))
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// suiteNames are the sharded suites [size] counts shards for: the two halves
+// and the dashboard's unit suite, which times only its run line.
+var suiteNames = []string{"parallel", "solo", "dashboard"}
+
+// maxShards bounds a suite's shards. Three suites at the bound are 48 legs,
+// which with a run's dozen other jobs is the 60 Linux jobs an organization on
+// GitHub's Team plan runs at once; a run whose measurement sizes them, about
+// 13, 4 and 2 legs, leaves most of that to the other pull requests' runs.
+const maxShards = 16
+
+// minShardSeconds is the shortest a shard is sized to run its tests: a shard
+// spends one to two minutes on its runner, caches and tools before its first
+// test, and at five minutes of tests that is at most a third of its runner.
+const minShardSeconds = 300.0
+
+// size counts each suite's shards from the measurement; see the package doc.
+// It answers the counts and, for stderr, how each was reached.
+func size(halves map[string][]string, m measurement) (map[string]int, string) {
+	length := minShardSeconds
+	loads := map[string]float64{}
+	var why strings.Builder
+	timed := map[string]bool{}
+	for _, half := range halfNames {
+		profs, unmeasured := profiles(halves[half], m, half)
+		timed[half] = unmeasured < len(halves[half])
+		for _, p := range halves[half] {
+			pr := profs[p]
+			loads[half] += pr.weight
+			floor := pr.wall
+			if len(pr.tests) > 0 {
+				floor = pr.setup + slices.Max(slices.Collect(maps.Values(pr.tests)))
+			}
+			length = max(length, floor)
+		}
+	}
+	counts := map[string]int{}
+	shardsOf := func(suite string, work float64, bound int) {
+		n := maxShards
+		if work > 0 {
+			n = int(math.Ceil(work / length))
+			fmt.Fprintf(&why, "partition size: %s: %.0f s of work over shards of %.0f s: %d\n", suite, work, length, n)
+		} else {
+			fmt.Fprintf(&why, "partition size: %s: the measurement does not time it: %d, the most\n", suite, n)
+		}
+		counts[suite] = min(max(n, 1), maxShards, bound)
+	}
+	busy := 0.0
+	if run := m.runs["parallel"]; run.wall > 0 {
+		busy = run.cpu / run.wall
+	}
+	work := 0.0
+	if timed["parallel"] && busy > 0 {
+		work = loads["parallel"] / busy
+	}
+	shardsOf("parallel", work, len(halves["parallel"]))
+	work = 0
+	if timed["solo"] {
+		work = loads["solo"]
+	}
+	shardsOf("solo", work, len(halves["solo"]))
+	shardsOf("dashboard", m.runs["dashboard"].wall, maxShards)
+	return counts, why.String()
+}
+
+// verify holds what each shard timed against the units it was dealt, and
+// answers a summary naming the tests the weights did not; see the package doc.
+func verify(half []string, shards [][]unit, measured measurement, ran []measurement) (string, error) {
+	if len(ran) != len(shards) {
+		return "", fmt.Errorf("the plan dealt %d shards and %d timed what they ran", len(shards), len(ran))
+	}
+	if err := dealtOnce(half, shards); err != nil {
+		return "", fmt.Errorf("the plan's units: %w", err)
+	}
+	where := map[string]int{}
+	var tests, pieces int
+	var unknown []string
+	for i, s := range shards {
+		got := ran[i]
+		dealt := map[string]unit{}
+		for _, u := range s {
+			dealt[u.pkg] = u
+			if u.flag != "" {
+				pieces++
+			}
+		}
+		for _, p := range slices.Sorted(maps.Keys(got.packages)) {
+			if _, ok := dealt[p]; !ok {
+				return "", fmt.Errorf("shard %d ran %s, which the plan did not deal it", i+1, p)
+			}
+		}
+		for _, u := range s {
+			if _, ok := got.packages[u.pkg]; !ok {
+				return "", fmt.Errorf("shard %d was dealt %s (%s) and timed nothing of it", i+1, u.pkg, cmp.Or(u.flag, "whole"))
+			}
+			var re *regexp.Regexp
+			if u.flag != "" {
+				var err error
+				if re, err = regexp.Compile(u.pattern); err != nil {
+					return "", fmt.Errorf("shard %d: %s's pattern does not compile: %w", i+1, u.pkg, err)
+				}
+			}
+			for _, t := range slices.Sorted(maps.Keys(got.tests[u.pkg])) {
+				if !admits(u.flag, re, t) {
+					return "", fmt.Errorf("shard %d ran %s %s, which its %s does not admit", i+1, u.pkg, t, u.flag)
+				}
+				key := u.pkg + "\x00" + t
+				if other, dup := where[key]; dup {
+					return "", fmt.Errorf("%s %s ran in shards %d and %d", u.pkg, t, other, i+1)
+				}
+				where[key] = i + 1
+				tests++
+				if _, known := measured.tests[u.pkg][t]; !known {
+					unknown = append(unknown, fmt.Sprintf("  %s %s (shard %d, %s)", u.pkg, t, i+1, cmp.Or(u.flag, "whole")))
+				}
+			}
+		}
+	}
+	slices.Sort(unknown)
+	summary := fmt.Sprintf("%d packages ran, %d of them in %d pieces dealt by test, across %d shards: "+
+		"%d top-level tests, each in exactly one shard\n", len(half), countSplit(shards), pieces, len(shards), tests)
+	if len(unknown) > 0 {
+		summary += fmt.Sprintf("%d of them ran once though the weights did not name them:\n%s\n", len(unknown), strings.Join(unknown, "\n"))
+	}
+	return summary, nil
+}
+
+// countSplit is how many packages a deal split into pieces.
+func countSplit(shards [][]unit) int {
+	split := map[string]bool{}
+	for _, s := range shards {
+		for _, u := range s {
+			if u.flag != "" {
+				split[u.pkg] = true
+			}
+		}
+	}
+	return len(split)
 }
 
 // list runs `go list -json` over the module and decodes the stream.
@@ -509,6 +1352,31 @@ func list(ctx context.Context) ([]pkg, error) {
 	}
 }
 
+// halves lists the module and partitions it, refusing a partition that
+// would report a pass over nothing.
+func halves(ctx context.Context) (parallel, solo []string, err error) {
+	pkgs, err := list(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	parallel, solo = partition(pkgs)
+	// Three guards, and with list's refusal of a failed `go list` above them
+	// each covers a way a partition reports a pass over nothing. The filter
+	// this replaced had only the first of the three.
+	switch {
+	case len(parallel) == 0:
+		return nil, nil, errors.New("the parallel partition is empty: go list returned no ordinary packages")
+	case len(solo) == 0:
+		return nil, nil, fmt.Errorf("the solo partition is empty: no package imports %s", marker)
+	case len(parallel)+len(solo) != len(pkgs):
+		// Unreachable while partition appends each package exactly once, and
+		// asserted anyway: the one thing neither half's caller can notice is a
+		// package that fell out of both.
+		return nil, nil, fmt.Errorf("partition lost a package: %d + %d != %d listed", len(parallel), len(solo), len(pkgs))
+	}
+	return parallel, solo, nil
+}
+
 // loadWeights reads the -weights file, or answers an empty measurement when
 // none was named.
 func loadWeights(path string) (measurement, error) {
@@ -523,49 +1391,129 @@ func loadWeights(path string) (measurement, error) {
 	return readWeights(f, path)
 }
 
-// runMerge is `partition merge FILE...`: the merged file goes to stdout.
-func runMerge(paths []string) int {
-	inputs := make([]timings, 0, len(paths))
-	for _, p := range paths {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "partition merge: %v\n", err)
-			return 1
-		}
-		inputs = append(inputs, timings{name: p, data: data})
+// runCheck is `partition check FILE`: the strict reader's verdict on a
+// measurement, which ci.yml's plan job asks before dealing from one.
+func runCheck(path string) int {
+	f, err := os.Open(path)
+	if err == nil {
+		_, err = readWeights(f, path)
+		_ = f.Close() // read-only
 	}
-	out, err := merge(inputs)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "partition merge: %v\n", err)
-		return 1
-	}
-	if _, err := os.Stdout.Write(out); err != nil {
-		fmt.Fprintf(os.Stderr, "partition merge: write: %v\n", err)
+		fmt.Fprintf(os.Stderr, "partition check: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
+// runMeasure is `partition measure PLAN TIMINGS`.
+func runMeasure(plan, dir string) int {
+	if err := measureTo(os.Stdout, os.Stderr, plan, dir); err != nil {
+		fmt.Fprintf(os.Stderr, "partition measure: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// measureTo writes the next measurement to out, and what it sampled to log.
+func measureTo(out, log io.Writer, plan, dir string) error {
+	d, err := readPlan(plan)
+	if err != nil {
+		return err
+	}
+	legs, err := readLegs(dir)
+	if err != nil {
+		return err
+	}
+	next, did, err := measure(d, legs)
+	if err != nil {
+		return err
+	}
+	var b bytes.Buffer
+	if err = writeMeasurement(&b, next); err != nil {
+		return err
+	}
+	// The reader is the contract: never hand on a file it refuses.
+	if _, err = readWeights(bytes.NewReader(b.Bytes()), "the measurement"); err != nil {
+		return err
+	}
+	fmt.Fprintf(log, "partition measure: %d packages sampled, %d carried as the plan had them; runs timed whole: %s\n",
+		did.sampled, did.carried, cmp.Or(strings.Join(did.runs, ", "), "none"))
+	_, err = out.Write(b.Bytes())
+	return err
+}
+
+// verifyPlan reads a plan directory and the half's shards' timings from the
+// timings directory, and holds them to each other with [verify].
+func verifyPlan(plan, half, dir string) (string, error) {
+	d, err := readPlan(plan)
+	if err != nil {
+		return "", err
+	}
+	legs, err := readLegs(dir)
+	if err != nil {
+		return "", err
+	}
+	byRun, err := runsOf(legs, d)
+	if err != nil {
+		return "", err
+	}
+	ran := make([]measurement, 0, len(byRun[half]))
+	for i, l := range byRun[half] {
+		if l.index != i+1 {
+			return "", fmt.Errorf("shard %d of the %s half handed on no timings", i+1, half)
+		}
+		ran = append(ran, l.m)
+	}
+	return verify(d.halves[half], d.shards[half], d.measured, ran)
+}
+
 func main() {
 	fs := flag.NewFlagSet("partition", flag.ContinueOnError)
-	weightsPath := fs.String("weights", "", "measured `file` of importpath<TAB>seconds: print the longest first")
+	weightsPath := fs.String("weights", "", "measured `file` of importpath<TAB>seconds: deal and order by it")
 	shardFlag := fs.String("shard", "", "print shard `I/N` of the half, dealt by weight across N runners")
+	slots := fs.Int("p", 1, "the units a shard runs at `at once` (the Makefile's PARALLEL_HALF_PACKAGES; 1 for the solo half)")
+	asUnits := fs.Bool("units", false, "print the shard's units, each one go test's trailing arguments, then `# N units`")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "usage: %s [-weights FILE] [-shard I/N] parallel|solo\n", os.Args[0])
-		fmt.Fprintf(fs.Output(), "       %s merge FILE...\n", os.Args[0])
+		fmt.Fprintf(fs.Output(), "usage: %s [-weights FILE] [-shard I/N] [-p N] [-units] parallel|solo\n", os.Args[0])
+		fmt.Fprintf(fs.Output(), "       %s [-weights FILE] size\n", os.Args[0])
+		fmt.Fprintf(fs.Output(), "       %s check FILE\n", os.Args[0])
+		fmt.Fprintf(fs.Output(), "       %s measure PLAN TIMINGS\n", os.Args[0])
+		fmt.Fprintf(fs.Output(), "       %s verify PLAN parallel|solo TIMINGS\n", os.Args[0])
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
 	}
-	if fs.Arg(0) == "merge" {
-		if fs.NArg() < 2 || *weightsPath != "" || *shardFlag != "" {
+	switch fs.Arg(0) {
+	case "check":
+		if fs.NArg() != 2 || fs.NFlag() > 0 {
 			fs.Usage()
 			os.Exit(2)
 		}
-		os.Exit(runMerge(fs.Args()[1:]))
+		os.Exit(runCheck(fs.Arg(1)))
+	case "measure":
+		if fs.NArg() != 3 || fs.NFlag() > 0 {
+			fs.Usage()
+			os.Exit(2)
+		}
+		os.Exit(runMeasure(fs.Arg(1), fs.Arg(2)))
+	case "verify":
+		if fs.NArg() != 4 || fs.NFlag() > 0 || !slices.Contains(halfNames, fs.Arg(2)) {
+			fs.Usage()
+			os.Exit(2)
+		}
+		summary, err := verifyPlan(fs.Arg(1), fs.Arg(2), fs.Arg(3))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "partition verify: the %s half: %v\n", fs.Arg(2), err)
+			os.Exit(1)
+		}
+		fmt.Printf("the %s half: %s", fs.Arg(2), summary)
+		os.Exit(0)
 	}
-	if fs.NArg() != 1 || (fs.Arg(0) != "parallel" && fs.Arg(0) != "solo") {
+	sizing := fs.Arg(0) == "size"
+	if fs.NArg() != 1 || (!sizing && !slices.Contains(halfNames, fs.Arg(0))) || *slots < 1 ||
+		(sizing && (*shardFlag != "" || *asUnits)) {
 		fs.Usage()
 		os.Exit(2)
 	}
@@ -580,32 +1528,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-
-	pkgs, err := list(context.Background())
+	parallel, solo, err := halves(context.Background())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-
-	parallel, solo := partition(pkgs)
-
-	// Three guards, and with list's refusal of a failed `go list` above them
-	// each covers a way a partition reports a pass over nothing. The filter
-	// this replaced had only the first of the three.
-	switch {
-	case len(parallel) == 0:
-		fmt.Fprintln(os.Stderr, "the parallel partition is empty: go list returned no ordinary packages")
-		os.Exit(1)
-	case len(solo) == 0:
-		fmt.Fprintf(os.Stderr, "the solo partition is empty: no package imports %s\n", marker)
-		os.Exit(1)
-	case len(parallel)+len(solo) != len(pkgs):
-		// Unreachable while partition appends each package exactly once, and
-		// asserted anyway: the one thing neither half's caller can notice is a
-		// package that fell out of both.
-		fmt.Fprintf(os.Stderr, "partition lost a package: %d + %d != %d listed\n",
-			len(parallel), len(solo), len(pkgs))
-		os.Exit(1)
+	if sizing {
+		counts, why := size(map[string][]string{"parallel": parallel, "solo": solo}, measured)
+		fmt.Fprint(os.Stderr, why)
+		for _, suite := range suiteNames {
+			fmt.Printf("%s %d\n", suite, counts[suite])
+		}
+		return
 	}
 
 	half := parallel
@@ -613,10 +1547,9 @@ func main() {
 		half = solo
 	}
 
-	byKind := measured.of(which)
-	weights, unmeasured := weigh(half, byKind)
+	profs, unmeasured := profiles(half, measured, which)
 	switch {
-	case byKind == nil:
+	case measured.packages == nil:
 	case unmeasured == len(half):
 		fmt.Fprintf(os.Stderr, "partition: %s times none of the %d packages in the %s half, so every "+
 			"package weighs the same: go list's order\n", *weightsPath, len(half), which)
@@ -626,25 +1559,40 @@ func main() {
 	}
 
 	// Every shard is dealt and checked, whichever one is printed: the other
-	// runners deal the same file, so a package lost here is lost there too.
-	shards := deal(half, weights, want.count)
+	// runners deal the same file, so a package or test lost here is lost there too.
+	shards := deal(half, profs, want.count, *slots)
 	if err := dealtOnce(half, shards); err != nil {
 		fmt.Fprintf(os.Stderr, "partition: the %s half cannot be dealt into %d shards: %v\n", which, want.count, err)
 		os.Exit(1)
 	}
+	if err := admitOnce(shards, profs); err != nil {
+		fmt.Fprintf(os.Stderr, "partition: the %s half's pieces do not each run every test once: %v\n", which, err)
+		os.Exit(1)
+	}
 	mine := shards[want.index-1]
 	if want.count > 1 {
-		var total, share float64
+		var total, load float64
 		for _, p := range half {
-			total += weights[p]
+			total += profs[p].weight
 		}
-		for _, p := range mine {
-			share += weights[p]
+		var pieces []string
+		for _, u := range mine {
+			load += u.weight
+			if u.flag != "" {
+				pieces = append(pieces, fmt.Sprintf("\n  %s %s %d tests", u.pkg, u.flag, len(u.tests)))
+			}
 		}
-		fmt.Fprintf(os.Stderr, "partition: shard %d/%d of the %s half: %d of %d packages, weighing %.0f of %.0f\n",
-			want.index, want.count, which, len(mine), len(half), share, total)
+		fmt.Fprintf(os.Stderr, "partition: shard %d/%d of the %s half: %d units of %d packages, weighing %.0f of %.0f%s\n",
+			want.index, want.count, which, len(mine), len(half), load, total, strings.Join(pieces, ""))
 	}
-	for _, p := range mine {
-		fmt.Println(p)
+	if *asUnits {
+		if err := printUnits(os.Stdout, mine); err != nil {
+			fmt.Fprintf(os.Stderr, "partition: write: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	for _, u := range mine {
+		fmt.Println(u.pkg)
 	}
 }

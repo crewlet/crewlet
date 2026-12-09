@@ -57,6 +57,10 @@ import type {
   AssistantNoticeCard,
   AssistantOversizeCard,
   AssistantOpenInAppCard,
+  AssistantOpenOutsideCard,
+  AssistantPlanCard,
+  AssistantPlanClaim,
+  AssistantPlanMode,
   AssistantPageContext,
   AssistantPageContextEvent,
   AssistantProposalAnswer,
@@ -108,6 +112,8 @@ export interface AssistantCardBodies {
   entity: AssistantEntityCard;
   proposal: AssistantProposalCard;
   open_in_app: AssistantOpenInAppCard;
+  open_outside: AssistantOpenOutsideCard;
+  plan: AssistantPlanCard;
   error: AssistantErrorCard;
   notice: AssistantNoticeCard;
   oversize: AssistantOversizeCard;
@@ -149,6 +155,8 @@ const CARD_KINDS: Record<AssistantCardKind, true> = {
   entity: true,
   proposal: true,
   open_in_app: true,
+  open_outside: true,
+  plan: true,
   error: true,
   notice: true,
   oversize: true,
@@ -430,6 +438,21 @@ export function isProposalDigest(digest: string): boolean {
  * gives: the one table the drawer's requests are typed by, so a route and its
  * shapes are named together once.
  */
+/**
+ * A move on a plan's step; `step` is empty for a stop and a mode, which names
+ * `mode` and the plan's `revision` the choice was made on.
+ */
+export interface AssistantPlanMove extends AssistantVersioned {
+  step: string;
+  mode?: AssistantPlanMode;
+  revision?: number;
+}
+
+/** The runner's claim on a step's act, or its hand-back: the act, its round and the tab. */
+export interface AssistantPlanClaimMove extends AssistantVersioned, AssistantPlanClaim {
+  step: string;
+}
+
 export interface AssistantRoutes {
   "GET /assistant/conversations": { body: null; answer: AssistantConversationList };
   "POST /assistant/conversations": {
@@ -461,6 +484,52 @@ export interface AssistantRoutes {
     answer: AssistantProposalAnswer;
   };
   "PUT /assistant/actions/{id}": { body: AssistantActionReport; answer: AssistantActionAnswer };
+  /** A plan's latest revision where it stands, each step's state read as the person. */
+  "GET /assistant/cards/{id}/plan": { body: null; answer: AssistantPlanCard };
+  /** A step checked as the person, an optional step skipped, or the plan stopped. */
+  "POST /assistant/cards/{id}/plan/check": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
+  "POST /assistant/cards/{id}/plan/skip": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
+  "POST /assistant/cards/{id}/plan/stop": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
+  /** A done step made current again: what the plan recorded of it and every later step is cleared. */
+  "POST /assistant/cards/{id}/plan/reopen": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
+  /** The person's Continue or Try again on a step: its mark and its runner's claim are cleared. */
+  "POST /assistant/cards/{id}/plan/resume": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
+  /**
+   * A tab takes the runner's act on a step of a plan the person let Ask
+   * Crewlet do; refused where any tab took it in its round since their press.
+   */
+  "POST /assistant/cards/{id}/plan/claim": {
+    body: AssistantPlanClaimMove;
+    answer: AssistantPlanCard;
+  };
+  /** The claim handed back unstarted: an answer was still running in the conversation. */
+  "POST /assistant/cards/{id}/plan/release": {
+    body: AssistantPlanClaimMove;
+    answer: AssistantPlanCard;
+  };
+  /**
+   * How the person works a plan the desktop browser can do: Let Ask Crewlet do
+   * it, or Walk me through it. The first press on either starts the plan.
+   */
+  "POST /assistant/cards/{id}/plan/mode": {
+    body: AssistantPlanMove;
+    answer: AssistantPlanCard;
+  };
   "POST /assistant/audit/conversations/{id}/read": {
     body: AssistantAuditReadRequest;
     answer: AssistantTranscript;

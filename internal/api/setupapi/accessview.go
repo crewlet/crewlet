@@ -2,7 +2,6 @@ package setupapi
 
 import (
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,20 +11,12 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
+// accessSeatRead serves GET /setup/integrations/{kind}/access/seats/{handle}/{lane}
 // for a reader of one agent's access: with its grants, open requests, catalogue
 // count, and the entries `permission` matches.
 func (s *Service) accessSeatRead(w http.ResponseWriter, r *http.Request) {
-	kind, ok := accessKind(w, r)
+	kind, handle, lane, ok := accessSeat(w, r)
 	if !ok {
-		return
-	}
-	lane := seataccess.Lane(r.PathValue("lane"))
-	handle := strings.TrimSpace(r.PathValue("handle"))
-	if !slices.Contains(seataccess.LanesOf(kind), lane) {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, map[string]string{
-			"detail": string(kind) + " grants no lane " + string(lane),
-			"hint":   "one of " + laneList(kind),
-		})
 		return
 	}
 	q, ok := s.accessQuery(w, r, kind)

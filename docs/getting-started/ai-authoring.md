@@ -326,7 +326,7 @@ the [YAML Language Server](https://github.com/redhat-developer/yaml-language-ser
 inline docs from the field docstrings, and typo squiggles:
 
 ```yaml
-# yaml-language-server: $schema=https://docs.crewlet.ai/engine/latest/schema/company.schema.json
+# yaml-language-server: $schema=https://docs.crewlet.com/engine/latest/schema/company.schema.json
 name: "Acme AI"
 ```
 

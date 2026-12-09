@@ -11,8 +11,10 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
 // Result is one read's answer shaped twice: the cards the person sees and the
@@ -74,6 +76,7 @@ func Shape(t Tool, args Args, resp exec.Response, b provenance.Boundary, now tim
 		refusal.Message = redact.Secrets(refusal.Message)
 		refusal.Hint = redact.Secrets(refusal.Hint)
 		refusal.Detail = redact.Secrets(refusal.Detail)
+		refusal.Integration = integrationNamed(args)
 		// THE MODEL READS THE ROUTE'S WHOLE ACCOUNT, the person the engine's
 		// sentence for its kind (cards.PersonRefusal).
 		// Each of the route's sentences is held to [refusalTextBytes], so
@@ -86,8 +89,14 @@ func Shape(t Tool, args Args, resp exec.Response, b provenance.Boundary, now tim
 		if err != nil {
 			return Result{}, err
 		}
-		return Result{Cards: []wire.Card{cards.Error(cards.PersonRefusal(refusal, resp.Status),
-			t.Phrase, cards.Retryable(resp.Status))}, Model: model, Refusal: &refusal}, nil
+		// A REFUSAL OF WHAT THE CALL ITSELF NAMED DRAWS NO CARD: its step says
+		// it, and the model, holding the detail, corrects the call or says so.
+		shown := cards.AskedRefusal(refusal, resp.Status)
+		var drawn []wire.Card
+		if !shown.OwnCall {
+			drawn = []wire.Card{cards.Error(shown, t.Phrase, cards.Retryable(resp.Status))}
+		}
+		return Result{Cards: drawn, Model: model, Refusal: &refusal}, nil
 	}
 	if resp.Truncated {
 		return oversize(t, args, b, o)
@@ -552,4 +561,15 @@ func scrub(v any) any {
 		return out
 	}
 	return v
+}
+
+// integrationNamed is the integration a call's path names by its kind, by its
+// own name, or "" where it names none with agents' access.
+func integrationNamed(args Args) string {
+	path, _ := pathValues(args["path"])
+	kind := integration.Kind(strings.TrimSpace(path["kind"]))
+	if !slices.Contains(seataccess.Kinds(), kind) || seataccess.KindName(kind) == string(kind) {
+		return ""
+	}
+	return seataccess.KindName(kind)
 }

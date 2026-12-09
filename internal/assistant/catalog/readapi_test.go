@@ -210,3 +210,28 @@ func TestAReadSelectsOnlyTheFieldsAsked(t *testing.T) {
 		}
 	}
 }
+
+// A SERIES POINT KEEPS ITS DATE THROUGH A SELECTION: a read that selects only
+// a series' numbers still hands each point the field it is named by, so its
+// card labels the points by their dates and never as "Entry N". Mutation:
+// project the numbers alone, and this fails.
+func TestASeriesPointKeepsItsDateThroughASelection(t *testing.T) {
+	t.Parallel()
+	b := provenance.NewBoundary()
+	read := readAPI(t)
+	args := readArgs("GET /worklet/search")
+	args[catalog.SelectArgument] = []any{"series.*.total_tokens"}
+	answer := []byte(`{"series":[{"at":"2026-10-12","total_tokens":0},{"at":"2026-10-19","total_tokens":3914984}]}`)
+	res, err := catalog.Shape(read, args, exec.Response{Status: 200, Body: answer}, b, evals.Epoch, cards.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := selectedText(t, b, res.Model),
+		`{"series":[{"at":"2026-10-12","total_tokens":0},{"at":"2026-10-19","total_tokens":3914984}]}`; got != want {
+		t.Errorf("the model read %s, want each point with its date", got)
+	}
+	drawn, _ := json.Marshal(res.Cards)
+	if !strings.Contains(string(drawn), "2026-10-19") || strings.Contains(string(drawn), "Entry 1") {
+		t.Errorf("the card is %s, want its points by their dates", drawn)
+	}
+}

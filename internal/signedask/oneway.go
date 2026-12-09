@@ -14,18 +14,19 @@ import (
 // A BROADCAST has no reply and no single receiver, so the request/reply id
 // bindings do not apply; the reason for signing does: admission vouches for a
 // connection, never a frame, and a forged presence frame would put a colleague
-// in a room they are not in.
-//
-// So a one-way frame is sealed with the state log's frame, in a key domain of
-// its own ([OneWay.Domain]), and its body carries the instant it EXPIRES,
-// inside the MAC: a replay is refused once it has passed, and a sender sets
-// the short validity its channel is worth. No id is remembered: every node is
-// meant to hear it, and a repeat says only what the original said, for no
-// longer than the original could.
+// in a room they are not in. So a one-way frame is sealed with the state log's
+// frame, in a key domain of its own ([OneWay.Domain]), and its body carries the
+// instant it EXPIRES, inside the MAC: a sender sets the short validity its
+// channel is worth, and a receiver refuses the frame once that instant and the
+// allowance its channel states for two clocks ([ClockAllowance]) have passed.
+// No id is remembered: every node is meant to hear it, and a repeat says only
+// what the original said, for no longer than the original could.
 
 // Message is a one-way frame's body as the seal binds it.
 type Message interface {
-	// Expires is the instant after which no node may believe the frame.
+	// Expires is the instant, by the sending node's clock, after which no
+	// node may believe the frame, judged on the receiving node's clock
+	// within its channel's allowance for two clocks ([ClockAllowance]).
 	// A FIELD OF THE BODY, so it is under the signature: there is no part
 	// of a frame a sender can set that the MAC does not cover.
 	Expires() time.Time
@@ -40,18 +41,27 @@ type OneWay[M Message] struct {
 	domain string
 	seal   *recordseal.Signer
 	open   *recordseal.Verifier
+
+	// apart is how far this channel lets the sending and the receiving
+	// node's clocks stand apart ([ClockAllowance]); zero unless it was built
+	// with one.
+	apart time.Duration
 }
 
 // NewOneWay builds a node's half of the one-way channel name from the fleet
-// keyring, refusing a keyring that names no active key or holds none, for
-// [New]'s reason.
-func NewOneWay[M Message](name string, ring recordseal.Keyring) (*OneWay[M], error) {
+// keyring, with the choices opts make ([ClockAllowance]), refusing a keyring
+// that names no active key or holds none, and a negative clock allowance, for
+// [New]'s reasons.
+func NewOneWay[M Message](name string, ring recordseal.Keyring, opts ...Option) (*OneWay[M], error) {
 	if name == "" {
 		return nil, errors.New("signedask: a one-way channel needs a name: it is the key " +
 			"domain its frames are sealed under")
 	}
-	w := &OneWay[M]{domain: name}
-	var err error
+	chosen, err := choose(name, opts)
+	if err != nil {
+		return nil, err
+	}
+	w := &OneWay[M]{domain: name, apart: chosen.apart}
 	if w.seal, err = recordseal.NewSigner(name, ring); err != nil {
 		return nil, fmt.Errorf("signedask: %s: seal the frames this node sends: %w", name, err)
 	}
@@ -85,15 +95,17 @@ func (w *OneWay[M]) Seal(m M) ([]byte, error) {
 	return w.seal.Seal(raw), nil
 }
 
-// Open verifies one frame and decodes it, judging its expiry on now.
+// Open verifies one frame and decodes it, judging its expiry on now within the
+// channel's allowance for two clocks.
 //
 // THE DISPOSITION IS ONE OF FIVE, the request's own set ([Disposition]), and
 // err is nil exactly when it is [Admitted]; otherwise err says why the frame
 // must not be believed. The message comes back only where the fleet sealed it:
-// for [Admitted], and for [Stale] (a frame past its expiry), where it is
-// VERIFIED and is handed back only so a log line can say what was refused.
-// [Tampered], [KeyUnknown] and [Undecodable] answer the zero message: a frame
-// nothing vouches for is believed in nothing, not even who it names.
+// for [Admitted], and for [Stale] (a frame past its expiry and its channel's
+// allowance), where it is VERIFIED and is handed back only so a log line can
+// say what was refused. [Tampered], [KeyUnknown] and [Undecodable] answer the
+// zero message: a frame nothing vouches for is believed in nothing, not even
+// who it names.
 func (w *OneWay[M]) Open(sealed []byte, now time.Time) (M, Disposition, error) {
 	var zero M
 	body, verdict := w.open.Open(sealed)
@@ -113,9 +125,9 @@ func (w *OneWay[M]) Open(sealed []byte, now time.Time) (M, Disposition, error) {
 	case expires.IsZero():
 		return m, Stale, errors.New("signedask: the frame names no expiry, so nothing " +
 			"bounds how long a copy of it could be replayed")
-	case !now.Before(expires):
-		return m, Stale, fmt.Errorf("signedask: the frame expired at %s",
-			expires.UTC().Format(time.RFC3339Nano))
+	case !now.Before(expires.Add(w.apart)):
+		return m, Stale, fmt.Errorf("signedask: the frame's expiry %s%s had passed when it "+
+			"arrived", expires.UTC().Format(time.RFC3339Nano), allowed(w.apart))
 	}
 	return m, Admitted, nil
 }

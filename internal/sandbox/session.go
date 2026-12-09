@@ -273,6 +273,14 @@ type SessionPolicy struct {
 	// a node below [KeptStampVersion] and what it says: the sentence a refused
 	// record says why with ([Coordinator.readersBelow]).
 	KeptBelow string
+
+	// PlainRead says every node applying the executor log reads a capture
+	// stating the plaintext its archive expands to
+	// (executordomain.PlainCaptureVersion), read in MediaApart's pass, so a
+	// take counts it ([SessionTake.CountPlain]); while one does not, or the
+	// nodes cannot be read, a capture states none and its launch is weighed
+	// as one whose size is unknown, never deferred on an older applier.
+	PlainRead bool
 }
 
 // kept says a take under p keeps the kept bound: KeptBound, and never without
@@ -288,6 +296,7 @@ func (p SessionPolicy) bound() captureBound { return boundOf(p.kept()) }
 func (p SessionPolicy) Bound(take SessionTake) SessionTake {
 	limit := p.bound().limits()
 	take.MaxBytes, take.MediaApart, take.KeepPaceMiB = limit.archive, p.MediaApart, limit.paceMiB
+	take.CountPlain = p.PlainRead
 	return take
 }
 
@@ -646,6 +655,12 @@ type SessionCapture struct {
 	// on the stamp for Media's reason, within executorkeep.ArchiveMaxBytes.
 	ArchiveBytes int64 `json:"archive_bytes,omitempty"`
 
+	// PlainBytes is the plaintext the archive expands to, as its take's scrub
+	// read it whole ([TakenSession.Plain]): what a resume of the session
+	// loads, within executorkeep.SessionPlainMaxBytes. Zero where the take did
+	// not read it whole or the capture is older than the count.
+	PlainBytes int64 `json:"plain_bytes,omitempty"`
+
 	// MediaCount is how many media objects the take's spool cut apart, every
 	// first, carried or not, at most executorkeep.MediaMaxCount: stamped on
 	// its BEGUN stamp as its keep starts ([Coordinator.stampMediaCount]), since
@@ -724,6 +739,10 @@ func (c SessionCapture) Bounded() error {
 	if c.ArchiveBytes < 0 || c.ArchiveBytes > executorkeep.ArchiveMaxBytes {
 		return fmt.Errorf("sandbox: its archive restores to %d bytes, outside the 0 to %d it may: %w",
 			c.ArchiveBytes, executorkeep.ArchiveMaxBytes, ErrCaptureUnbounded)
+	}
+	if c.PlainBytes < 0 || c.PlainBytes > executorkeep.SessionPlainMaxBytes {
+		return fmt.Errorf("sandbox: its archive expands to %d bytes, outside the 0 to %d it may: %w",
+			c.PlainBytes, executorkeep.SessionPlainMaxBytes, ErrCaptureUnbounded)
 	}
 	if len(c.BridgeOpen) > maxOpenPlaces {
 		return fmt.Errorf("sandbox: it names %d open places, past the %d it may: %w", len(c.BridgeOpen),
@@ -2214,6 +2233,11 @@ func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run Pendin
 	if taken.RunLines != nil {
 		spooled.stamp.RunAfterLines = taken.RunLines()
 	}
+	// AND THE PLAINTEXT IT EXPANDS TO, as the scrub read it whole: what a
+	// launch that continues this capture weighs its run by.
+	if taken.Plain != nil {
+		spooled.stamp.PlainBytes = taken.Plain()
+	}
 	// AND, FOR A CAPTURE NO READ PLACES, ITS POINT RAISED by that count, on
 	// every path: a save, a take, a standby's spool, whose takeover reserves
 	// at it ([SessionCapture.placeAtNewest]).
@@ -3166,13 +3190,16 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 	// THE RELEASE ALONE: a failed Collect leaves it "", which confirms nothing.
 	var result Result
 	if asksMainThread(run, BoxReadLoss, ThreadTraitsOf(runner)) {
-		if collected, err := runner.Collect(ctx, box, run.Handle(), c.answerBudget); err == nil {
+		collected, err := runner.Collect(ctx, box, run.Handle(), c.answerBudget)
+		countWithheld(c.collectMeter, collected.Withheld)
+		if err == nil {
 			result.HarnessVersion = collected.HarnessVersion
 		}
 	}
 	at := readCapture(BoxReadLoss, result, over)
 	asked := c.asksSummary(runner)
 	reading := c.readMainThread(ctx, run, box, runner, BoxReadLoss, at, result, asked)
+	countWithheld(c.collectMeter, reading.Withheld)
 	if err := c.settleReceipts(ctx, run, reading.Receipts, BoxReadLoss); err != nil {
 		return nil, nil, err
 	}
@@ -3193,7 +3220,7 @@ func (c *Coordinator) readLost(ctx context.Context, run PendingRun) (*spooledCap
 // session, in a company that keeps sessions ([Coordinator.capturing]), or for
 // its served notes' receipts ([PendingRun.asksReceipts]), whatever the company
 // keeps; of a run whose job was in a box, by a loss that leaves the box behind
-// ([LossCause.leavesBox]). A job already taken whole ([keptWhole]) is read
+// ([LossCause.LeavesBox]). A job already taken whole ([keptWhole]) is read
 // again only for its receipts: beside a take still being kept, the read stands
 // by for it.
 func (c *Coordinator) capturesLoss(run PendingRun) bool {
@@ -3201,7 +3228,7 @@ func (c *Coordinator) capturesLoss(run PendingRun) bool {
 	if (!c.capturing() && !receipts) || run.SandboxID == "" || !run.lost() || (keptWhole(run) && !receipts) {
 		return false
 	}
-	return run.Lost == nil || run.Lost.Cause.leavesBox()
+	return run.Lost == nil || run.Lost.Cause.LeavesBox()
 }
 
 // keepsSessions reports whether this coordinator records on an executor log: an
@@ -3864,6 +3891,7 @@ func landedFrom(settled SessionCapture, row executorkeep.TurnRow) SessionCapture
 		settled.Object, settled.ObjectHash = row.Object.Key.String(), string(row.Object.Hash)
 		settled.ObjectSize, settled.ContentKey = row.Object.Size, row.ContentKey
 		settled.Media, settled.ArchiveBytes = rowMedia(row.Media, settled.Media), row.ArchiveBytes
+		settled.PlainBytes = row.PlainBytes
 	}
 	settled.ContextTokens = row.ContextTokens
 	return settled

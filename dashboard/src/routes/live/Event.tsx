@@ -37,9 +37,10 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { fmtDateTime, humanize, relTime } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { useAgents } from "~/lib/store-hooks.ts";
+import { seatHandleOf } from "~/lib/seats.ts";
 import { fromPhaseEvent } from "~/lib/phases.ts";
 import { PageActions } from "~/app/frame/PageActions.tsx";
-import type { AgentRow, EventRecord } from "~/protocol/index.ts";
+import type { EventRecord } from "~/protocol/index.ts";
 import { EngineLine } from "~/components/InlineToken.tsx";
 import { PHASE_RECORD_TYPES } from "~/protocol/index.ts";
 
@@ -68,22 +69,6 @@ function eventTitle(event: EventRecord): string {
  * the category and a rail that led with the actor would make a reader
  * re-learn the same record every time it changed frame.
  */
-/**
- * The handle of the seat an event concerns, or "" when no seat this tab knows
- * carries its id.
- *
- * BY THE SEAT'S ID, never its actor. An event's actor is a display name
- * ("Agent PM"), and the seat's page is addressed by its handle — so the
- * actor's link and button went to `#/company/org/seats/Agent PM`, which is no
- * seat's address, on every event a seat published. The id is the store's own
- * `agent_id` tag, and the agents push is what maps it to a handle.
- */
-export function seatHandleOf(event: EventRecord, agents: readonly AgentRow[]): string {
-  const id = event.tags?.agent_id;
-  if (!id) return "";
-  return agents.find((a) => a.agent_id === id)?.handle ?? "";
-}
-
 function eventFacts(event: EventRecord, now: number, handle: string): Fact[] {
   return [
     {

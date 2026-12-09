@@ -386,11 +386,10 @@ func (Codex) threadTraits() sandbox.ThreadTraits {
 	return sandbox.ThreadTraits{Reads: true, Summaries: true}
 }
 
-// sessionTraits is how a relaunch judges a Codex session: by the run's window,
-// whose limit the runner pins and Codex compacts at; its calls keyed by their
-// own call_id, which a resume replays unchanged; a brief at
-// [codexChargeBytes] (each measured, CODEX-MEASURE §16.4).
+// sessionTraits is how a relaunch judges a Codex session: by the run's window
+// (its profile's first_request), whose limit the runner pins and Codex
+// compacts at; its calls keyed by their own call_id, which a resume replays
+// unchanged; a brief at [codexChargeBytes] (each measured, CODEX-MEASURE §16.4).
 func (Codex) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestWindow, CallKeying: sandbox.CallKeyingByCallID,
-		Charge: codexChargeBytes}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingByCallID, Charge: codexChargeBytes}
 }

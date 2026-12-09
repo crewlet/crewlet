@@ -100,6 +100,10 @@ var namedRoutes = []struct {
 	{method: "GET", pattern: "/advisor/snapshot", what: "advisor_snapshot"},
 	{method: "GET", pattern: "/advisor/capacity", what: "advisor_capacity"},
 	{method: "GET", pattern: "/advisor/notices", what: "advisor_notices"},
+	// WHAT WHATEVER RUNS THE ENGINE TELLS EVERY MEMBER, set through the
+	// operate grant on the limits record: not the advisor's, read off a
+	// condition an administrator fixes.
+	{method: "GET", pattern: "/operator-notices", what: "operator_notices"},
 	// THE CHANGE AN ACCESS REQUEST WOULD MAKE, `seat=` and `access=`.
 	{method: "GET", pattern: "/advisor/access", what: "advisor_access"},
 	{method: "GET", pattern: "/advisor/review", what: "go_live_review"},
@@ -118,6 +122,8 @@ var namedRoutes = []struct {
 	// ONE RUNNING RUN'S LIVE OUTPUT, with the job as `launch_id=`: a run is
 	// one execution of a turn and may launch more than one job.
 	{method: "GET", pattern: "/executors/{turn_id}/tail", what: "executor_tail", path: map[string]string{"turn_id": "turn_id"}},
+	// AND THE STATE ITS BROWSER IS IN, with the job as `launch_id=`.
+	{method: "GET", pattern: "/executors/{turn_id}/browser", what: "executor_browser", path: map[string]string{"turn_id": "turn_id"}},
 	{method: "GET", pattern: "/budgets", what: "budgets"},
 	{method: "GET", pattern: "/integrations", what: "integrations"},
 	// WHERE THE COMPANY'S APPS LIVE IN A BROWSER, everybody's where
