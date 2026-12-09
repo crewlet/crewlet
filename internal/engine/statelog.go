@@ -104,8 +104,8 @@ type runningLog struct {
 
 	// evicted is this domain's eviction gate, taken from the write fence so
 	// readiness reads the row the write path reads: two sources for one fact
-	// is how a node whose writes every peer drops still answers reads (D109
-	// (b)). Nil for a domain with no gate: "not evicted".
+	// is how a node whose writes every peer drops still answers reads. Nil
+	// for a domain with no gate: "not evicted".
 	evicted func(ctx context.Context) (bool, error)
 
 	// progress is what a snapshot cannot see: whether the checkpoint moves,
@@ -3638,7 +3638,7 @@ func (s *stateLog) positionGauges(ctx context.Context, row coord.NodePositions,
 
 // deferralGauges publishes how long this node has held what it cannot decode:
 // seconds beside the count, since the age decides whether this node's copy
-// stays in service (D122). On the heartbeat, where [progress] observes when
+// stays in service. On the heartbeat, where [progress] observes when
 // the oldest arrived.
 func (s *stateLog) deferralGauges(now time.Time) {
 	if s.metrics == nil {
