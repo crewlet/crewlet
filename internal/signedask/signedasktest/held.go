@@ -8,7 +8,7 @@ import (
 // Held counts the ids a node's guards hold, by channel, as the engine's
 // ids_held gauge does. Its Meter method is a signedask.Meter a test binds
 // where a guard's owner takes one, Of reads what a channel's guards hold now
-// and Taken what they have taken in all. The zero Held is ready.
+// and Taken how far their count has risen. The zero Held is ready.
 type Held struct {
 	mu sync.Mutex
 	// now and taken are each channel's ids held and ever taken.
@@ -41,7 +41,9 @@ func (h *Held) Of(channel string) int64 {
 	return count(&h.now, channel).Load()
 }
 
-// Taken is how many ids channel's guards have taken, those let go included.
+// Taken is the sum of the rises of channel's count: every id taken, let go
+// or not, except one whose take also dropped a bucket, which moves the count
+// by its net change.
 func (h *Held) Taken(channel string) int64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()

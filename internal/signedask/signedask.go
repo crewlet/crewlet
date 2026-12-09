@@ -641,7 +641,9 @@ type Ledger interface {
 // the node's `crewlet.signedask.ids_held` gauge). Every guard of a channel
 // moves the same count, so it reads their sum. A guard moves it after letting
 // go of its lock, so the function must be safe for concurrent use; moves may
-// land out of order, which a sum does not mind. REQUIRED ([Channel.Guard]).
+// land out of order, which the settled sum does not mind, though a reading
+// between two may be off by a change in flight, below zero included.
+// REQUIRED ([Channel.Guard]).
 type Meter func(channel string) (move func(by int64))
 
 // guardBucket is how much time one bucket of a [Guard] spans. An id is held

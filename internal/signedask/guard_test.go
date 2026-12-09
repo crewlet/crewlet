@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -161,5 +162,45 @@ func TestAGuardWithoutACountIsRefusedWhereItIsBuilt(t *testing.T) {
 			}()
 			build()
 		}()
+	}
+}
+
+// A GUARD DRIVEN FROM MANY GOROUTINES COUNTS EXACTLY: takes, writes the file
+// refuses (each let go again), bucket drops and replays race on one guard,
+// and every move is computed under the guard's lock, so once they are done
+// the count is what the guard holds, and after Close both are zero.
+//
+// Mutation: hold reads held after letting go of the lock: -race reports it,
+// red.
+func TestAGuardDrivenFromManyGoroutinesCountsExactly(t *testing.T) {
+	t.Parallel()
+	c := channel(t, "test.channel", fleetRing)
+	file := signedasktest.NewLedger()
+	held := &signedasktest.Held{}
+	g, err := c.KeptGuard(t.Context(), file, instant, held.Meter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Refuse(errors.New("disk full"))
+	var wg sync.WaitGroup
+	for w := range 8 {
+		wg.Go(func() {
+			for i := range 64 {
+				// EACH WORKER'S CLOCK WALKS ACROSS BUCKETS, so its takes drop
+				// what the others' took into buckets ended by its now.
+				now := instant.Add(time.Duration(i) * guardBucket / 8)
+				id := "w" + strconv.Itoa(w) + "-" + strconv.Itoa(i)
+				_, _ = g.take(t.Context(), id, now.Add(time.Minute), 0, now, i%3 == 0)
+				_, _ = g.take(t.Context(), id, now.Add(time.Minute), 0, now, false)
+			}
+		})
+	}
+	wg.Wait()
+	if n := held.Of("test.channel"); n != int64(g.held) {
+		t.Errorf("after the race the count reads %d and the guard holds %d", n, g.held)
+	}
+	g.Close()
+	if n := held.Of("test.channel"); n != 0 || g.held != 0 {
+		t.Errorf("after Close the count reads %d and the guard holds %d, want 0 and 0", n, g.held)
 	}
 }
