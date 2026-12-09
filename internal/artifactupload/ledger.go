@@ -345,7 +345,7 @@ func (s *Service) releaseAbandoned(ctx context.Context, l *ledger, now time.Time
 		}
 		// A WINDOW THE STORE STILL HOLDS OPEN is a live upload, however late
 		// this node's clock reads it; one it cannot say of is kept too.
-		if open, err := s.windowOpen(ctx, r.ID); err != nil || open {
+		if open, werr := s.windowOpen(ctx, r.ID); werr != nil || open {
 			continue
 		}
 		gone, err := s.res.DeleteUploadRecord(ctx, r.ID, rev)

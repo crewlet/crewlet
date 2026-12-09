@@ -54,8 +54,7 @@ func (s *Service) transfer(ctx context.Context, c artifactsdomain.Call, upload, 
 	}
 	var claimed file
 	_, err = s.updateRecord(ctx, upload, func(r *record) error {
-		switch {
-		case r.State != stateOpen:
+		if r.State != stateOpen {
 			return fmt.Errorf("%w: upload %s is claimed by a publish", ErrUploadConsumed, upload)
 		}
 		i := r.fileAt(p)
