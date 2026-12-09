@@ -6,9 +6,9 @@
  * a z-index on it once put the status pill, the priority bars and the avatar
  * of a group's first row over the group's own name. jsdom lays nothing out,
  * so `elementFromPoint` cannot answer here; what decides it is the paint
- * order, worked out from the cascade the kit's grid sheet and this
- * dashboard's rule give each element (CSS 2.1 Appendix E, for positioned
- * boxes and stacking contexts).
+ * order, worked out from the cascade the design system's tokens, the kit's
+ * grid sheet and this dashboard's rule give each element (CSS 2.1 Appendix
+ * E, for positioned boxes and stacking contexts).
  */
 
 import { readFileSync } from "node:fs";
@@ -26,14 +26,15 @@ afterEach(() => {
 
 const resolve = createRequire(join(process.cwd(), "package.json")).resolve;
 const KIT = dirname(resolve("@crewlethq/ui/styles.css"));
-const TOKENS = new Map(
-  [
-    ...readFileSync(resolve("@crewlethq/tokens/css"), "utf8").matchAll(/(--[\w-]+):\s*([^;]+);/g),
-  ].map(([, name, value]) => [name!, value!.trim()]),
-);
 
-/** The kit's grid sheet and this dashboard's `.cell-edit`, one selector to a rule (jsdom scores a list by its widest member). */
+/**
+ * The design system's tokens, the kit's grid sheet and this dashboard's
+ * `.cell-edit`, one selector to a rule (jsdom scores a list by its widest
+ * member). The tokens are a sheet as a page loads them: the cascade resolves
+ * a z-index's var() at computed time, and one it cannot resolve is `auto`.
+ */
 function installSheets() {
+  const tokens = readFileSync(resolve("@crewlethq/tokens/css"), "utf8");
   const kit = readFileSync(
     join(
       KIT,
@@ -56,29 +57,14 @@ function installSheets() {
       );
   const style = document.createElement("style");
   style.dataset.bandHead = "";
-  style.textContent = split(kit) + "\n" + own;
+  style.textContent = tokens + "\n" + split(kit) + "\n" + own;
   document.head.append(style);
 }
 
-/** A z-index as the cascade leaves it, its var() and calc() resolved. */
+/** A z-index as the cascade leaves it, its calc() worked out. */
 function zOf(element: Element): number | "auto" {
-  let value = getComputedStyle(element).zIndex.trim();
+  const value = getComputedStyle(element).zIndex.trim();
   if (value === "" || value === "auto") return "auto";
-  for (let pass = 0; /var\(/.test(value); pass++) {
-    if (pass > 10) throw new Error(`unresolved z-index: ${value}`);
-    value = value.replace(
-      /var\((--[\w-]+)(?:,\s*([^()]*))?\)/g,
-      (_, name: string, fallback?: string) => {
-        for (let at: Element | null = element; at; at = at.parentElement) {
-          const own = getComputedStyle(at).getPropertyValue(name).trim();
-          if (own) return own;
-        }
-        const resolved = TOKENS.get(name) ?? fallback;
-        if (resolved === undefined) throw new Error(`${name} has no value`);
-        return resolved;
-      },
-    );
-  }
   const arithmetic = value.replace(/calc\(/g, "(");
   if (!/^[\d\s+\-*/().]+$/.test(arithmetic)) throw new Error(`not a number: ${value}`);
   return Function(`return (${arithmetic});`)() as number;
