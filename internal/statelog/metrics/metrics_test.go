@@ -2,7 +2,9 @@ package metrics
 
 import (
 	"math"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -432,21 +434,25 @@ func TestAGaugeSeveralWritersShareReadsTheirSum(t *testing.T) {
 
 // A TALLY MOVES WITHOUT THE RECORDER'S LOCK, which a writer on a hot path
 // (every signed request a guard takes) would otherwise queue on behind every
-// other write and read in the process: here the lock is held throughout, and
-// the moves still land.
+// other write and read in the process. It holds its count and nothing else,
+// so no move can reach the recorder or its lock; asked of its shape, so a
+// handle that grew a way back to the recorder fails here at once rather than
+// deadlocking a test until its timeout.
 //
-// Mutation: Shift takes the recorder's lock: the test never returns, red.
+// Mutation: give Tally a *Recorder to lock in Shift: two fields, red.
 func TestATallyMovesWithoutTheRecordersLock(t *testing.T) {
 	t.Parallel()
+	shape := reflect.TypeFor[Tally]()
+	if shape.NumField() != 1 || shape.Field(0).Type != reflect.TypeFor[atomic.Int64]() {
+		t.Errorf("a Tally is %v, want its count alone (one atomic.Int64)", shape)
+	}
 	rec, err := New()
 	if err != nil {
 		t.Fatal(err)
 	}
 	tally := rec.Tally(StatelogLogBytesPerDay, Attrs{"domain": "tracker"})
-	rec.mu.Lock()
 	tally.Shift(2)
 	tally.Shift(1)
-	rec.mu.Unlock()
 	if n := tally.n.Load(); n != 3 {
 		t.Errorf("the tally reads %d, want 3", n)
 	}
