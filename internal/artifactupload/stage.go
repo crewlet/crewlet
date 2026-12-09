@@ -502,8 +502,8 @@ func (r *run) fail(ctx context.Context, cause error) error {
 	}
 	var freed int64
 	for _, f := range doomed {
-		if err := r.s.objects.Delete(ctx, f.Key); err != nil {
-			log.WarnContext(ctx, "artifact_upload_delete_failed", "key", f.Key.String(), "error", err.Error())
+		if derr := r.s.objects.Delete(ctx, f.Key); derr != nil {
+			log.WarnContext(ctx, "artifact_upload_delete_failed", "key", f.Key.String(), "error", derr.Error())
 			continue
 		}
 		freed += f.Size

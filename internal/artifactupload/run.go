@@ -307,9 +307,9 @@ func (s *Service) claim(ctx context.Context, op, claim, principal, upload string
 		}
 		// THE WINDOW IS THE STORE'S to close, asked by every round that may
 		// move the upload from open to finalizing.
-		switch open, err := s.windowOpen(ctx, upload); {
-		case err != nil:
-			return err
+		switch open, werr := s.windowOpen(ctx, upload); {
+		case werr != nil:
+			return werr
 		case !open:
 			return fmt.Errorf("%w: %s", ErrUploadExpired, upload)
 		}
