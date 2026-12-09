@@ -467,13 +467,13 @@ func TestABoxIsGivenOnlyItsGrants(t *testing.T) {
 			Name: gitlettest.RepoName, Access: gitlet.AccessWrite})
 		box := gitlettest.NewBox(t, c.Fleet, ref)
 		clone := box.Clone(c.BoxURL(0))
-		res := box.Push(c.Ctx, clone, c.BoxURL(0), ":refs/heads/topic")
+		res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), ":refs/heads/topic")
 		if why, refused := res.Rejected("refs/heads/topic"); !refused || !strings.Contains(why, "not_permitted") {
 			t.Errorf("a lead's box given write deleted a branch: %s", res)
 		}
 		box.Git().Run(t, clone, "checkout", "--quiet", "-B", "topic", "origin/topic")
 		box.Git().Run(t, clone, "commit", "--quiet", "--amend", "-m", "rewritten")
-		res = box.PushArgs(c.Ctx, clone, []string{"--force"}, c.BoxURL(0), "topic")
+		res = box.PushOnceArgs(c.Ctx, clone, []string{"--force"}, c.BoxURL(0), "topic")
 		if why, refused := res.Rejected("refs/heads/topic"); !refused || !strings.Contains(why, "not_permitted") {
 			t.Errorf("a lead's box given write force-pushed a branch: %s", res)
 		}
@@ -509,13 +509,13 @@ func TestABoxWorksForWhoeverWokeItsTurn(t *testing.T) {
 	runs.WorkFor(ref, "eve")
 	clone := box.Clone(c.BoxURL(0))
 	box.Commit(clone, map[string]string{"a.txt": "a\n"}, "a")
-	res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:refs/heads/topic")
+	res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:refs/heads/topic")
 	if why, refused := res.Rejected("refs/heads/topic"); !refused || !strings.Contains(why, "not_permitted") ||
 		!strings.Contains(why, "this work is for the seat whose ask started its turn") {
 		t.Errorf("a box working for eve created a branch eve could not: %s", res)
 	}
 	own := gitlet.SeatNamespace(gitlettest.FixtureAlice) + "work"
-	if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+own); res.Err != nil {
+	if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+own); res.Err != nil {
 		t.Errorf("a box working for eve could not push its seat's own branch: %s", res)
 	}
 	refs := c.Rows().Refs
@@ -529,7 +529,7 @@ func TestABoxWorksForWhoeverWokeItsTurn(t *testing.T) {
 	_, free := c.LaunchBox(gitlettest.FixtureAlice, gitlet.AccessWrite)
 	freeClone := free.Clone(c.BoxURL(0))
 	free.Commit(freeClone, map[string]string{"b.txt": "b\n"}, "b")
-	if res := free.Push(c.Ctx, freeClone, c.BoxURL(0), "HEAD:refs/heads/topic"); res.Err != nil {
+	if res := free.PushOnce(c.Ctx, freeClone, c.BoxURL(0), "HEAD:refs/heads/topic"); res.Err != nil {
 		t.Errorf("a box no colleague bounds could not create a branch its seat may: %s", res)
 	}
 
@@ -569,13 +569,13 @@ func TestABoxACredentialsTurnLaunchedPushesOnlyItsSeatsOwnWork(t *testing.T) {
 	runs.MadeFor(ref, ci)
 	clone := box.Clone(c.BoxURL(0))
 	box.Commit(clone, map[string]string{"a.txt": "a\n"}, "a")
-	res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:refs/heads/topic")
+	res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:refs/heads/topic")
 	if why, refused := res.Rejected("refs/heads/topic"); !refused || !strings.Contains(why, "not_permitted") ||
 		!strings.Contains(why, "who may change nothing of this company's code") {
 		t.Errorf("a box working for token:ci created a branch outside its seat's own work: %s", res)
 	}
 	own := gitlet.SeatNamespace(gitlettest.FixtureAlice) + "pipeline"
-	if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+own); res.Err != nil {
+	if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+own); res.Err != nil {
 		t.Errorf("a box working for token:ci could not push its seat's own branch: %s", res)
 	}
 	refs := c.Rows().Refs
@@ -591,7 +591,7 @@ func TestABoxACredentialsTurnLaunchedPushesOnlyItsSeatsOwnWork(t *testing.T) {
 	_, free := c.LaunchBox(gitlettest.FixtureAlice, gitlet.AccessWrite)
 	freeClone := free.Clone(c.BoxURL(0))
 	free.Commit(freeClone, map[string]string{"b.txt": "b\n"}, "b")
-	if res := free.Push(c.Ctx, freeClone, c.BoxURL(0), "HEAD:refs/heads/topic"); res.Err != nil {
+	if res := free.PushOnce(c.Ctx, freeClone, c.BoxURL(0), "HEAD:refs/heads/topic"); res.Err != nil {
 		t.Errorf("a box no credential bounds could not create a branch its seat may: %s", res)
 	}
 
@@ -663,7 +663,7 @@ func TestABoxPushCarriesWhomItsRunWorksFor(t *testing.T) {
 			clone := box.Clone(c.BoxURL(0))
 			box.Commit(clone, map[string]string{"a.txt": "a\n"}, "a")
 			own := gitlet.SeatNamespace(gitlettest.FixtureAlice) + "carried"
-			if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+own); res.Err != nil {
+			if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+own); res.Err != nil {
 				t.Fatalf("the box could not push its seat's own branch: %s", res)
 			}
 			var entry gitlet.PushEntry
@@ -719,7 +719,7 @@ func TestABoxPushForACarrierItsBuildDoesNotKnowIsAskedOfItsCommitter(t *testing.
 	clone := box.Clone(c.BoxURL(0))
 	box.Commit(clone, map[string]string{"a.txt": "a\n"}, "a")
 	own := gitlet.SeatNamespace(gitlettest.FixtureAlice) + "carried"
-	res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+own)
+	res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+own)
 	if _, refused := res.Rejected(own); !refused {
 		t.Errorf("a box's push for a credential naming an app no node here knows: %s, want it refused", res)
 	}
@@ -823,7 +823,7 @@ func TestABoxKeepsTheNameItWasGiven(t *testing.T) {
 		}
 		work := box.Commit(clone, map[string]string{"a.txt": "a\n"}, "a")
 		branch := gitlet.SeatNamespace(gitlettest.FixtureAlice) + "work"
-		if res := box.Push(c.Ctx, clone, old, "HEAD:"+branch); res.Err != nil {
+		if res := box.PushOnce(c.Ctx, clone, old, "HEAD:"+branch); res.Err != nil {
 			t.Fatalf("the box's push to the name its launch gave it, since renamed: %s", res)
 		}
 		if got := c.Rows().Refs[branch]; got != work {
@@ -879,7 +879,7 @@ func TestAStoppedSeatsBoxPushesNothing(t *testing.T) {
 			t.Errorf("a stopped seat's %s answered %d %q", tail, resp.StatusCode, answer)
 		}
 	}
-	if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err == nil {
+	if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err == nil {
 		t.Errorf("a stopped seat's box pushed: %s", res)
 	}
 	for _, tail := range []string{boxFetchAdvert, boxUploadPack} {
@@ -904,7 +904,7 @@ func TestAStoppedSeatsBoxPushesNothing(t *testing.T) {
 		t.Errorf("a fetch on a node that has not read the pauses answered %d", resp.StatusCode)
 	}
 	runs.PausesUnread(false)
-	if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err != nil {
+	if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err != nil {
 		t.Errorf("a seat paused without stopping its running work, then resumed, pushed nothing: %s", res)
 	}
 }
@@ -934,7 +934,7 @@ func TestABoxReadsAtItsRunsFloor(t *testing.T) {
 	_ = box.LsRemote(c.BoxURL(0), 0)
 	clone := box.Clone(c.BoxURL(0))
 	box.Commit(clone, map[string]string{"a.txt": "a\n"}, "a")
-	if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+gitlet.SeatNamespace(gitlettest.FixtureAlice)+"work"); res.Err !=
+	if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+gitlet.SeatNamespace(gitlettest.FixtureAlice)+"work"); res.Err !=
 		nil {
 		t.Fatalf("the box's push: %s", res)
 	}
@@ -1042,7 +1042,7 @@ func TestABoxPushRaisesItsFloorAndIsNotAudited(t *testing.T) {
 	clone := box.Clone(c.BoxURL(0))
 	box.Commit(clone, map[string]string{"a.txt": "a\n"}, "a")
 	branch := gitlet.SeatNamespace(gitlettest.FixtureAlice) + "work"
-	if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err != nil {
+	if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err != nil {
 		t.Fatalf("the box's push: %s", res)
 	}
 	at := boxRow(t, c, branch).Position
@@ -1057,7 +1057,7 @@ func TestABoxPushRaisesItsFloorAndIsNotAudited(t *testing.T) {
 	clone2 := box2.Clone(c.BoxURL(0))
 	box2.Commit(clone2, map[string]string{"b.txt": "b\n"}, "b")
 	runs.OnRaise(func(gitlettest.Raise) error { return errors.New("the coordination store is gone") })
-	if res := box2.Push(c.Ctx, clone2, c.BoxURL(0), "HEAD:"+branch+"2"); res.Err != nil {
+	if res := box2.PushOnce(c.Ctx, clone2, c.BoxURL(0), "HEAD:"+branch+"2"); res.Err != nil {
 		t.Errorf("a push whose floor raise failed was not answered ok: %s", res)
 	}
 	if n := lines.count("code_box_floor_unraised"); n != 1 {
@@ -1097,7 +1097,7 @@ func TestABoxPushHoldsEverySeatBranchItPushes(t *testing.T) {
 	})
 	clone := box.Clone(c.BoxURL(0))
 	box.Commit(clone, map[string]string{"a.txt": "a\n"}, "a")
-	if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+a, "HEAD:"+b); res.Err != nil {
+	if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+a, "HEAD:"+b); res.Err != nil {
 		t.Fatalf("the box's push: %s", res)
 	}
 	runs.OnHold(nil)
@@ -1129,7 +1129,7 @@ func TestABoxPushHoldsEverySeatBranchItPushes(t *testing.T) {
 	} {
 		branch := ns + refusal.reason
 		runs.OnHold(func(gitlettest.HoldCall) error { return refusal.err })
-		if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err == nil {
+		if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err == nil {
 			t.Errorf("a push whose hold the run store refused (%v) answered ok: %s", refusal.err, res)
 		}
 		if _, landed := c.Rows().Refs[branch]; landed {
@@ -1155,7 +1155,7 @@ func TestABoxPushNamesItsRun(t *testing.T) {
 	clone := box.Clone(c.BoxURL(0))
 	box.Commit(clone, map[string]string{"a.txt": "a\n"}, "a")
 	branch := gitlet.SeatNamespace(gitlettest.FixtureAlice) + "work"
-	if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err != nil {
+	if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err != nil {
 		t.Fatalf("the box's push: %s", res)
 	}
 	row := boxRow(t, c, branch)
@@ -1186,7 +1186,7 @@ func TestABoxPushOnAnItemWithALongKeyLands(t *testing.T) {
 	clone := box.Clone(c.BoxURL(0))
 	box.Commit(clone, map[string]string{"a.txt": "a\n"}, "a")
 	branch := gitlet.SeatNamespace(gitlettest.FixtureAlice) + "work"
-	if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err != nil {
+	if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch); res.Err != nil {
 		t.Fatalf("a push of a run on an item with a %d-byte key: %s", len(long), res)
 	}
 	row := boxRow(t, c, branch)
@@ -1229,7 +1229,7 @@ func TestABoxCannotPushTheEnginesCommitter(t *testing.T) {
 			stored, proposed := len(objects(t, c)), len(e.seen("propose"))
 			uploads := c.Fleet.Faults().Hits(gitletfault.HostUpload)
 
-			res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch)
+			res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+branch)
 			want := "(forged_committer: " + forged[:7] + " is committed as Gitlet's engine (" +
 				gitlettest.FixtureCommitterEmail + ")"
 			if reason, rejected := res.Rejected(branch); !rejected || !strings.Contains(reason, want) {
@@ -1256,7 +1256,7 @@ func TestABoxCannotPushTheEnginesCommitter(t *testing.T) {
 
 			// THE CONTROL: a person's push of the same commit lands.
 			person := gitlettest.NewPerson(t, c.Fleet, "ceo")
-			landed := person.Push(c.Ctx, clone, c.URL(0), "HEAD:refs/heads/imported")
+			landed := person.PushOnce(c.Ctx, clone, c.URL(0), "HEAD:refs/heads/imported")
 			if !landed.OK("refs/heads/imported") {
 				t.Errorf("a person's push of the commit the box was refused: %s", landed)
 			}
@@ -1289,7 +1289,7 @@ func TestABoxStoresNoCommitAsTheEngineBesideARefusedUpdate(t *testing.T) {
 	branch := gitlet.SeatNamespace(gitlettest.FixtureAlice) + "work"
 	stored, proposed := len(objects(t, c)), len(e.seen("propose"))
 
-	res := box.Push(c.Ctx, clone, c.BoxURL(0), ordinary+":"+branch, forged+":refs/heads/main")
+	res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), ordinary+":"+branch, forged+":refs/heads/main")
 	if why, refused := res.Rejected("refs/heads/main"); !refused || !strings.Contains(why, "protected_direct") {
 		t.Fatalf("a box's push of main, which takes a person's push alone: %s", res)
 	}
@@ -1307,7 +1307,7 @@ func TestABoxStoresNoCommitAsTheEngineBesideARefusedUpdate(t *testing.T) {
 
 	// THE COMMIT IS STILL NOBODY'S: sent on its own, it is refused again.
 	again := gitlet.SeatNamespace(gitlettest.FixtureAlice) + "again"
-	res = box.Push(c.Ctx, clone, c.BoxURL(0), forged+":"+again)
+	res = box.PushOnce(c.Ctx, clone, c.BoxURL(0), forged+":"+again)
 	if why, refused := res.Rejected(again); !refused || !strings.Contains(why, want) {
 		t.Errorf("the box's push of the engine's commit on its own: %s\nwant %s rejected %s…", res, again, want)
 	}
@@ -1336,7 +1336,7 @@ func TestABoxMayPushBackAnEngineCommitTheRepositoryHolds(t *testing.T) {
 		WrittenFor: types.ForNobody(), OpID: opNow(), Fresh: linear, Ref: branch, ExpectedHead: written.Commit})
 	_, after := c.LaunchBox(gitlettest.FixtureAlice, gitlet.AccessWrite)
 
-	res := after.Push(c.Ctx, checkout, c.BoxURL(0), written.Commit+":"+branch)
+	res := after.PushOnce(c.Ctx, checkout, c.BoxURL(0), written.Commit+":"+branch)
 	if !res.OK(branch) {
 		t.Fatalf("a box pushing back %s at the engine's commit the repository holds: %s", branch, res)
 	}
@@ -1388,7 +1388,7 @@ func TestABoxBringsBackABoundedHistoryOfTheEnginesCommitsAPush(t *testing.T) {
 	_, box := c.LaunchBox(gitlettest.FixtureAlice, gitlet.AccessWrite)
 	branch := gitlet.SeatNamespace(gitlettest.FixtureAlice) + "work"
 
-	res := box.Push(c.Ctx, work, c.BoxURL(0), tip+":"+branch)
+	res := box.PushOnce(c.Ctx, work, c.BoxURL(0), tip+":"+branch)
 	want := fmt.Sprintf("(forged_committer: this push carries more than %d commits committed as Gitlet's "+
 		"engine (%s)", host.MaxEngineCommits, gitlettest.FixtureCommitterEmail)
 	if reason, rejected := res.Rejected(branch); !rejected || !strings.Contains(reason, want) {
@@ -1396,7 +1396,7 @@ func TestABoxBringsBackABoundedHistoryOfTheEnginesCommitsAPush(t *testing.T) {
 			branch, want)
 	}
 	for _, part := range []string{tip + "~" + fmt.Sprint(n/2), tip} {
-		if pushed := box.Push(c.Ctx, work, c.BoxURL(0), part+":"+branch); !pushed.OK(branch) {
+		if pushed := box.PushOnce(c.Ctx, work, c.BoxURL(0), part+":"+branch); !pushed.OK(branch) {
 			t.Fatalf("a box bringing the history back in parts, %s: %s", part, pushed)
 		}
 	}
@@ -1416,7 +1416,7 @@ func TestEveryBoxTransferIsChargedToItsRun(t *testing.T) {
 	from := len(ran())
 	clone := box.Clone(c.BoxURL(0))
 	box.Commit(clone, map[string]string{"a.txt": "a\n"}, "a")
-	if res := box.Push(c.Ctx, clone, c.BoxURL(0), "HEAD:"+gitlet.SeatNamespace(gitlettest.FixtureAlice)+"work"); res.Err !=
+	if res := box.PushOnce(c.Ctx, clone, c.BoxURL(0), "HEAD:"+gitlet.SeatNamespace(gitlettest.FixtureAlice)+"work"); res.Err !=
 		nil {
 		t.Fatalf("the box's push: %s", res)
 	}
