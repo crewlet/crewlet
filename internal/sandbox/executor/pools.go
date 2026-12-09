@@ -63,7 +63,9 @@ const ReadingPoolBytes = readingHeldBytes * limitHeadroomHalves / 2
 // its transcript's live redaction stream's stage windows (about 17 MiB, as
 // internal/redact's package doc states) beside the decoder's answer at its
 // bound; rounded up to 64 MiB. A run of fifty thousand requests holds at most
-// 20.9 MiB (BenchmarkACheckpointHeldBetweenReads).
+// 20.9 MiB (BenchmarkACheckpointHeldBetweenReads). UNMEASURED: a transcript of
+// redaction markers end to end, whose stream the package doc puts at about
+// 56 MiB of windows, so a reading of one could hold past this figure.
 const checkpointHeldBytes = 64 << 20
 
 // largeReadHeldBytes is what the large slot ([CollectionLargeReadsAtOnce])
