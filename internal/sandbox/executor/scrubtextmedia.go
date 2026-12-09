@@ -193,7 +193,9 @@ func (m *mediaTextScrub) feed(b []byte) error {
 		_, err := m.values.Write(b)
 		return err
 	}
-	if len(m.held)+len(b) > textTokenHeldBytes {
+	// Unreached by the lexer, which ends a hold at the byte that decides it;
+	// the refusal holds the figure against a caller that breaks that.
+	if len(m.held) > textTokenHeldBytes || len(b) > textTokenHeldBytes-len(m.held) {
 		return fmt.Errorf("sandbox: a token's scrub would hold %d bytes beside the %d it holds, past the %d "+
 			"a token's class may hold", len(b), len(m.held), textTokenHeldBytes)
 	}
