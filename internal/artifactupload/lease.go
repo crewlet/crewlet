@@ -69,6 +69,16 @@ func (s *Service) holdFinalize(ctx context.Context, record string, busy error) (
 	return l, nil
 }
 
+// stillRunning is the answer while another run holds record's finalize lease
+// ([StillRunning]). ONE RENEWAL INTERVAL OF WAIT: the holder confirms its
+// lease, or loses it, once an interval, so asking sooner finds the same
+// holder, and a whole TTL would hold the caller back past an answer that came
+// in the first interval; a holder that died is gone within the TTL, so a
+// retry asks at most [coord.KeptRenewals] times in vain.
+func (s *Service) stillRunning(record string) error {
+	return &StillRunning{Record: record, RetryAfter: s.ttl / coord.KeptRenewals}
+}
+
 // hold renews the lease every interval until the run ends.
 func (l *finalizeLease) hold(ctx context.Context) {
 	defer close(l.done)

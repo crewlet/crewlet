@@ -36,22 +36,12 @@ var situated = map[Code]func(Detail) string{
 // over the same files names that upload again, so a new upload needs a new key.
 const ReasonKeyReused = "key_reused"
 
-// ReasonStillRunning is the [KeyReason] of an `upload_consumed` whose upload
-// or reservation another run holds while it runs: an earlier attempt of the
-// same publish, or a publish about to claim the upload. Its answer decides
-// the upload, so the same request is sent again once it has.
-const ReasonStillRunning = "still_running"
-
 // uploadConsumedMessage names the step a reason calls for: a new key where the
-// key named the upload, the same request again where a run still holds it.
+// key named the upload.
 func uploadConsumedMessage(detail Detail) string {
-	switch reason, _ := detail[KeyReason].(string); reason {
-	case ReasonKeyReused:
+	if reason, _ := detail[KeyReason].(string); reason == ReasonKeyReused {
 		return "Another publish under this Idempotency-Key already used that upload. A " +
 			"key names one publish: send this one under a new Idempotency-Key."
-	case ReasonStillRunning:
-		return "Another publish of that upload, or an earlier attempt of this one, is still " +
-			"running. Send this request again, unchanged, once it has answered."
 	}
 	return ""
 }

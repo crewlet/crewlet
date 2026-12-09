@@ -44,6 +44,11 @@ func reasonOf(err error) string {
 		policy   *lint.Refusal
 	)
 	switch {
+	case errors.Is(err, ErrStillRunning):
+		// AN OUTCOME NOT YET KNOWN, as a lapsed claim's is: the earlier
+		// attempt may still publish, so it is no refusal, never counted as
+		// one nor judged answered.
+		return "other"
 	case errors.As(err, &mismatch):
 		return "upload_mismatch"
 	case errors.As(err, &missing):

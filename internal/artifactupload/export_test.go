@@ -89,7 +89,7 @@ func heldRun(ctx context.Context, s *Service, c artifactsdomain.Call, req Publis
 	if record == "" {
 		record = stageID(r.principal, r.op, req.Artifact.String())
 	}
-	if err := r.holdRecord(ctx, record, ErrStillRunning); err != nil {
+	if err := r.holdRecord(ctx, record, s.stillRunning(record)); err != nil {
 		return nil, err
 	}
 	r.lease.end()
@@ -109,6 +109,9 @@ func Brings(files map[string]bool, path string) bool {
 
 // ReasonOf is the refusals counter's reason for err.
 func ReasonOf(err error) string { return reasonOf(err) }
+
+// Refused is [refused]: whether err is a definite refusal.
+func Refused(err error) bool { return refused(err) }
 
 // UploadFiles is every file an upload's record holds, as `transport:state`,
 // and each one's recorded content type by path.

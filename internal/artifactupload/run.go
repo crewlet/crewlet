@@ -154,7 +154,7 @@ func (s *Service) newRun(ctx context.Context, c artifactsdomain.Call, op string,
 			r.upload, r.stage = own, own
 			return r, nil
 		}
-		if err := r.holdRecord(ctx, upload, busyOn(own, op)); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
+		if err := r.holdRecord(ctx, upload, r.busyOn(own)); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 			return nil, err
 		}
 		claimed, first, err := r.claimUpload(ctx, upload, p) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
@@ -186,7 +186,7 @@ func (r *run) takeStage(ctx context.Context, what string, id artifacts.ID) error
 		r.stage = existing
 		return nil
 	}
-	if err = r.holdRecord(ctx, stage, ErrStillRunning); err != nil {
+	if err = r.holdRecord(ctx, stage, r.s.stillRunning(stage)); err != nil {
 		return err
 	}
 	if r.stage, r.stageNew, err = r.stageFor(ctx, stage, id); err != nil {
@@ -205,15 +205,15 @@ func (r *run) settled(rec *record) bool {
 	return r.op != "" && rec.State == stateClosed && rec.FinalizeKey == r.op && rec.Outcome != nil
 }
 
-// busyOn is how a run of op is refused while another run holds own's finalize
+// busyOn is how the run is refused while another run holds own's finalize
 // lease, read before it asked: its own operation's earlier run, or a publish
 // about to claim the open upload, is still running ([ErrStillRunning]);
 // another request under its key used it ([ErrKeyReused]); or another publish.
-func busyOn(own *record, op string) error {
+func (r *run) busyOn(own *record) error {
 	switch {
-	case own.FinalizeKey == op || own.State == stateOpen:
-		return fmt.Errorf("%w (upload %s)", ErrStillRunning, own.ID)
-	case keyOf(own.FinalizeKey) == keyOf(op):
+	case own.FinalizeKey == r.op || own.State == stateOpen:
+		return r.s.stillRunning(own.ID)
+	case keyOf(own.FinalizeKey) == keyOf(r.op):
 		return fmt.Errorf("%w: upload %s", ErrKeyReused, own.ID)
 	}
 	return fmt.Errorf("%w: upload %s is claimed by another publish", ErrUploadConsumed, own.ID)

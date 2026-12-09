@@ -184,6 +184,7 @@ func writeFailed(w http.ResponseWriter, r *http.Request, key, verb string, err e
 		mismatch   *artifactupload.UploadMismatch
 		missing    *artifactupload.UploadMissing
 		pending    *artifactupload.UploadsOutstanding
+		running    *artifactupload.StillRunning
 		content    *artifactupload.ContentRefused
 		edit       *edits.Refused
 		policy     *lint.Refusal
@@ -272,9 +273,8 @@ func writeFailed(w http.ResponseWriter, r *http.Request, key, verb string, err e
 	case errors.Is(err, artifactupload.ErrKeyReused):
 		detail[httpjson.KeyReason] = httpjson.ReasonKeyReused
 		fail(http.StatusConflict, httpjson.CodeUploadConsumed)
-	case errors.Is(err, artifactupload.ErrStillRunning):
-		detail[httpjson.KeyReason] = httpjson.ReasonStillRunning
-		fail(http.StatusConflict, httpjson.CodeUploadConsumed)
+	case errors.As(err, &running):
+		httpjson.StillRunning(w, running.RetryAfter, detail)
 	case errors.Is(err, artifactupload.ErrUploadConsumed):
 		fail(http.StatusConflict, httpjson.CodeUploadConsumed)
 	case errors.Is(err, artifactsdomain.ErrLabelTaken):

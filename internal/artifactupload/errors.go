@@ -50,11 +50,12 @@ var (
 
 	// ErrStillRunning reports a publish whose record another run holds
 	// while it runs: an earlier attempt of the same operation, or a publish
-	// about to claim the upload. Its answer decides the upload, so the
-	// request is sent again, unchanged, once it has (409 `upload_consumed`,
-	// reason `still_running`).
-	ErrStillRunning = fmt.Errorf("%w: another publish of it is still running; send this request "+
-		"again once that one has answered", ErrUploadConsumed)
+	// about to claim its upload. That run's answer decides this one, so the
+	// request is sent again, unchanged, once it has ([StillRunning], 409
+	// `still_running`). An outcome not yet known, never a refusal: the
+	// earlier attempt may still publish.
+	ErrStillRunning = errors.New("artifactupload: an earlier attempt of this publish, or a publish " +
+		"claiming its upload, has yet to answer; send this request again, unchanged, once it has")
 
 	// ErrKeyReused reports an upload another request under the same
 	// operation key claimed: a key names one publish, so another publish goes
@@ -195,6 +196,22 @@ func (e *UploadsOutstanding) Error() string {
 		"no publish has finished; finish or abandon them (the earliest is released at %s)",
 		e.Scope, e.Held, e.Limit, unit, e.Until.UTC().Format(time.RFC3339))
 }
+
+// StillRunning is [ErrStillRunning] for one record, with the wait before the
+// request is sent again (409 `still_running`, its Retry-After).
+type StillRunning struct {
+	Record string
+	// RetryAfter is one renewal interval of the holder's finalize lease
+	// ([Service.stillRunning]).
+	RetryAfter time.Duration
+}
+
+func (e *StillRunning) Error() string {
+	return fmt.Sprintf("%v (record %s)", ErrStillRunning, e.Record)
+}
+
+// Unwrap is [ErrStillRunning], so errors.Is meets it.
+func (e *StillRunning) Unwrap() error { return ErrStillRunning }
 
 // TurnQuota is an agent's publish past a per-turn guardrail (`turn_quota`):
 // the turn has done all it should, and the model is told to stop and report.

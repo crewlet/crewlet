@@ -953,16 +953,14 @@ func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 	}
 }
 
-// AN UPLOAD ANOTHER PUBLISH UNDER THE SAME KEY USED IS TOLD THE NEW KEY, AND
-// ONE A RUN STILL HOLDS IS TOLD TO WAIT: an intent under the key over the same
-// files names that upload again, so the code's own remedy, a new upload, is no
-// way past it; and while a run holds it, its answer decides the upload, so a
-// new upload would be a second operation. Each is still `409
+// AN UPLOAD ANOTHER PUBLISH UNDER THE SAME KEY USED IS TOLD THE NEW KEY: an
+// intent under the key over the same files names that upload again, so the
+// code's own remedy, a new upload, is no way past it. It is still `409
 // upload_consumed`, its reason and sentence naming its own next step, while an
 // upload consumed otherwise keeps the code's own.
 //
-// Mutation: drop writeFailed's ErrKeyReused or ErrStillRunning case, or
-// httpjson's situated row for upload_consumed.
+// Mutation: drop writeFailed's ErrKeyReused case, or httpjson's situated row
+// for upload_consumed.
 func TestAnUploadAnotherPublishUnderTheKeyUsedNamesANewKey(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -971,7 +969,6 @@ func TestAnUploadAnotherPublishUnderTheKeyUsedNamesANewKey(t *testing.T) {
 		says   string
 	}{
 		{fmt.Errorf("%w: upload u-1", artifactupload.ErrKeyReused), "key_reused", "new Idempotency-Key"},
-		{fmt.Errorf("%w (upload u-1)", artifactupload.ErrStillRunning), "still_running", "Send this request again"},
 		{fmt.Errorf("%w: upload u-1 is claimed by another publish", artifactupload.ErrUploadConsumed), "",
 			"Begin a new upload"},
 	} {
@@ -989,6 +986,34 @@ func TestAnUploadAnotherPublishUnderTheKeyUsedNamesANewKey(t *testing.T) {
 			t.Errorf("%v: answered %d %s, want 409 upload_consumed, reason %q, saying %q",
 				c.err, w.Code, w.Body, c.reason, c.says)
 		}
+	}
+}
+
+// A PUBLISH AN EARLIER ATTEMPT IS STILL RUNNING IS TOLD TO WAIT, NOT THAT ITS
+// UPLOAD IS USED: the earlier attempt's answer decides this one, so a new
+// upload or a new key would be a second operation beside it. It is `409
+// still_running`, saying to send the same request again, with a Retry-After of
+// the wait the pipeline gives, rounded up to whole seconds.
+//
+// Mutation: answer ErrStillRunning as upload_consumed, or write it with no
+// Retry-After.
+func TestAPublishAnEarlierAttemptStillRunsIsToldToWait(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, true)
+	g.pipeline.err = fmt.Errorf("artifactupload: claim upload u-1 for this publish: %w",
+		&artifactupload.StillRunning{Record: "u-1", RetryAfter: 2500 * time.Millisecond})
+	w := g.do(person("sam"), "POST", at(page, "/versions"), publishV3, append(keyed(), "If-Match", ifMatch2)...)
+	var answer map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
+		t.Fatalf("answered %d %s, not JSON: %v", w.Code, w.Body, err)
+	}
+	message, _ := answer["message"].(string)
+	if w.Code != http.StatusConflict || answer["error"] != "still_running" ||
+		!strings.Contains(message, "Send this request again, unchanged") {
+		t.Errorf("answered %d %s, want 409 still_running saying to send it again", w.Code, w.Body)
+	}
+	if got := w.Header().Get("Retry-After"); got != "3" {
+		t.Errorf("answered Retry-After %q, want the 2.5s wait as 3", got)
 	}
 }
 

@@ -6555,7 +6555,8 @@ A framed version (`html`, `design`) **pins** the stylesheet adopted when it is p
 | `409` | `artifact_trashed` | The artifact is in the trash |
 | `409` | `artifact_purging` | A restore of an artifact whose purge has begun; the purge finishes on its own |
 | `409` | `carried_object_gone` / `upload_missing` | A carried file's bytes are gone, or a declared file has not arrived; `paths` names them |
-| `409` | `upload_consumed` / `upload_expired` | The upload is used, or an uploaded object is too old to name; upload again. With `reason: key_reused`, another publish under the same `Idempotency-Key` used it: send this one under a new key. With `reason: still_running`, another publish of the upload, or an earlier attempt of this one, has yet to answer: send this request again, unchanged, once it has |
+| `409` | `upload_consumed` / `upload_expired` | The upload is used, or an uploaded object is too old to name; upload again. With `reason: key_reused`, another publish under the same `Idempotency-Key` used it: send this one under a new key |
+| `409` | `still_running` | An earlier attempt of this publish, or another publish claiming its upload, has yet to answer, and may still publish: send this request again, unchanged, after the `Retry-After` (one renewal interval of the attempt's lease, a quarter of the seat lease TTL) |
 | `409` | `label_taken` / `source_taken` | Another version holds the label, or another of the owner's artifacts the source address; another label or address avoids it (the tools' class is `exists`) |
 | `409` | `exists` | A create of an artifact or asset already there, most often the same create resent after its operation was forgotten: read it instead |
 | `409` | `labels_full` | Every label the artifact keeps is in use: remove one from a version that no longer needs it (the tools' class is `conflict`) |
