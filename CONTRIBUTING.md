@@ -780,9 +780,9 @@ The prerequisites that legitimately vary by machine:
   installs, never in its place, so everything above holds for the dashboard
   and every other suite.
 
-  The cost: a new Node major reaches CI with no commit behind it, so the
-  `dashboard` check can go red on a day nobody changed anything. Then the fix
-  is `lts/*` in `ci.yml`'s `dashboard gates` job and in
+  The cost: a new Node major reaches CI with no commit behind it, so CI can go
+  red on a day nobody changed anything. Then the fix is `lts/*` in `ci.yml`'s
+  `&setup-node` step, which every job that runs node aliases, and in
   `dependabot-dashboard.yml`'s `build` job, in the same commit (the current LTS
   lags the newest major and is the same zero-maintenance trade), not a
   hand-maintained number.
