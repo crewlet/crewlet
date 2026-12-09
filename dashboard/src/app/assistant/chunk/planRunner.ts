@@ -48,18 +48,20 @@
  * whichever was drawn first, and the step is checked again at the next
  * ([sawDrawn], [noteChecked]).
  *
- * ONE PRESS AT A TIME, AND EACH ANSWER ITS OWN PRESS'S: while the claim of a
- * step's act, or the check before its run, is out, whoever began it, the
- * step offers no press, and the person's press that began it is drawn
- * waiting ([noteOut]). An answer comes back to the press it belongs to: the
- * check, or a refusal, of an act begun before a newer press asked for the
- * step (made elsewhere, or asked in the chat) says nothing of that press
- * ([noteChecked], [noteFailed]), which asks for the act anew, and a refusal
- * of the press's own act stands, though it came back before the engine took
- * the press ([forgetFailed]). Which press is newer is the engine's order: a
- * press seen while an act is out that the act's own answers count came
- * before the act, which answers it, its own press's among them, and only
- * one they do not count is newer ([sawPresses], [notePresses]).
+ * ONE PRESS AT A TIME, AND EACH ANSWER ITS OWN PRESS'S: until a step's act is
+ * under way (its claim, the check before its run, or its question to Ask
+ * Crewlet answered), whoever began it, the step takes no press, and the
+ * person's press that began it, or a change's own, is drawn waiting
+ * ([noteOut]); every other move of the person's on the plan is drawn waiting
+ * while it is out ([noteMove]). An answer comes back to the press it belongs
+ * to: the check, or a refusal, of an act begun before a newer press asked for
+ * the step (made elsewhere, or asked in the chat) says nothing of that press
+ * ([noteChecked], [noteFailed]), which asks for the act anew, and a refusal of
+ * the press's own act stands, though it came back before the engine took the
+ * press ([forgetFailed]). Which press is newer is the engine's order: a press
+ * seen while an act is out that the act's own answers count came before the
+ * act, which answers it, its own press's among them, and only one they do not
+ * count is newer ([sawPresses], [notePresses]).
  *
  * EVERY WATCH HAS AN EXIT: a step whose finished browser run a check since
  * reads missing is run once more by itself, then asked about, and run once
@@ -539,11 +541,12 @@ interface Runs {
    */
   taking: Map<string, { began: number; until: number }>;
   /**
-   * Each step's act whose claim, or whose check before its run, is out: where
-   * in the send order it began, and the person's press that began it, "" for
-   * the runner's own ([noteOut]).
+   * Each step's act not yet under way: where in the send order it began,
+   * and the person's press that began it, "" for the runner's own ([noteOut]).
    */
   out: Map<string, { began: number; press: string }>;
+  /** The person's moves on the plan out now, by [moveKey] ([noteMove]). */
+  moves: Set<string>;
   /**
    * Each step's press count this view follows: seen, or counted by an
    * answer to its own press or act ([notePresses]); null before the plan was
@@ -613,6 +616,7 @@ function runsOf(plan: string): Runs {
       drawn: { version: 0, checks: new Set() },
       taking: new Map(),
       out: new Map(),
+      moves: new Set(),
       presses: null,
       rising: new Map(),
     };
@@ -980,12 +984,13 @@ export function sawDrawn(card: AssistantPlanCard, at: number): void {
 }
 
 /**
- * `step`'s act begun at `began` in the send order ([nextSend]) sent its
- * claim, or the check before its run, which is out until [noteBack]: the
- * step offers no press meanwhile, and `press`, the person's press that began
- * it ("" for the runner's own act), is drawn waiting, so that no second
- * press asks the engine or the app again while the first is out. A later act
- * replaces an earlier.
+ * `step`'s act began at `began` in the send order ([nextSend]), and is out
+ * until it is under way ([noteBack]): what it sends (the press's move, its
+ * claim, the check before its run, its question to Ask Crewlet) is answered,
+ * or the app's question, or a key's save, says what it does. The step takes
+ * no press meanwhile, and `press`, the person's press that began it ("" for
+ * the runner's own act), is drawn waiting, so that no second press asks the
+ * engine, the app or Ask Crewlet again. A later act replaces an earlier.
  */
 export function noteOut(plan: string, step: string, began: number, press = ""): void {
   runsOf(plan).out.set(step, { began, press });
@@ -1011,9 +1016,32 @@ export function noteBack(plan: string, step: string, began: number): void {
   changed();
 }
 
-/** `step`'s act whose claim or check is out, and the press that began it, or undefined ([noteOut]). */
+/** `step`'s act not yet under way, and the press that began it, or undefined ([noteOut]). */
 export function outOn(plan: string, step: string): { began: number; press: string } | undefined {
   return plans.get(plan)?.out.get(step);
+}
+
+const moveKey = (move: string, step: string) => `${move}\u0000${step}`;
+
+/**
+ * The person's `move` on `step` ("" for the plan's own, a stop) is out until
+ * [moveBack]: its press, in every card of the plan, is drawn working, which
+ * takes no press, so no second one goes under an operation key of its own
+ * while it is out ([movingOn]).
+ */
+export function noteMove(plan: string, move: string, step: string): void {
+  runsOf(plan).moves.add(moveKey(move, step));
+  changed();
+}
+
+/** The person's `move` on `step` came back, answered or refused ([noteMove]). */
+export function moveBack(plan: string, move: string, step: string): void {
+  if (plans.get(plan)?.moves.delete(moveKey(move, step))) changed();
+}
+
+/** Whether the person's `move` on `step` is out ([noteMove]). */
+export function movingOn(plan: string, move: string, step: string): boolean {
+  return plans.get(plan)?.moves.has(moveKey(move, step)) ?? false;
 }
 
 /**

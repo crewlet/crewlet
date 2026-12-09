@@ -117,12 +117,15 @@ import {
   holdOf,
   isOneShot,
   leftAuto,
+  moveBack,
+  movingOn,
   nextSend,
   noteAnswered,
   noteBusy,
   noteBack,
   noteChecked,
   noteFailed,
+  noteMove,
   noteOut,
   notePresses,
   noteReread,
@@ -943,10 +946,12 @@ export function Plan({
 
   /**
    * Make move `m` on `step`; `answered` runs once the engine took it, before
-   * it is drawn. True where the engine took it.
+   * it is drawn. True where the engine took it. The move is out, its press
+   * drawn working in every card of the plan, until it comes back ([noteMove]).
    */
   async function move(m: Move, step = "", answered?: () => void): Promise<boolean> {
     const at = send();
+    noteMove(plan.plan_id, m, step);
     const pressed = press();
     setRefused("");
     if (m === "check") setLocal({ step, state: "checking" });
@@ -981,6 +986,7 @@ export function Plan({
       }
       return false;
     } finally {
+      moveBack(plan.plan_id, m, step);
       if (alive.current && m === "check") setLocal(null);
       pressed.end();
     }
@@ -1049,7 +1055,8 @@ export function Plan({
   const askAbout = (step: AssistantPlanStep, act: AssistantPlanStepRequest["act"]) =>
     on.askForPlan?.({ card_id: cardId, step: step.id, act }) ?? Promise.resolve(null);
 
-  function doIt(step: AssistantPlanStep) {
+  /** Fill `step`'s setup field beside the panel and ask Ask Crewlet to fill it: settles once asked. */
+  async function doIt(step: AssistantPlanStep): Promise<void> {
     if (setup === null || !step.field || !step.value) return;
     setLocal({ step: step.id, state: "in_progress" });
     beginFill(setup, step.field);
@@ -1077,10 +1084,10 @@ export function Plan({
       }
     };
     fill();
-    void askAbout(step, "fill").then((refused) => {
-      if (refused && alive.current) setRefused(refused.sentence);
-    });
+    const asked = askAbout(step, "fill");
     if (phone) window.setTimeout(() => !panelOpen.current && control.toggle(), FILL_SHOWN_MS);
+    const refused = await asked;
+    if (refused && alive.current) setRefused(refused.sentence);
   }
 
   /** Offer the file a browser step downloaded for `step` to the page `step` opens. */
@@ -1265,17 +1272,26 @@ export function Plan({
     noteBusy(plan.plan_id, step.id, null);
   }
 
-  /** Do the runner's one-shot action on `step`, begun at `began` in the send order. */
+  /**
+   * Do the runner's one-shot action on `step`, begun at `began` in the send
+   * order. ITS ACT IS OUT UNTIL IT IS UNDER WAY ([noteOut]): the app's
+   * question and a key's save say what they do at once, and the check before
+   * a run, or a question to Ask Crewlet, is out until it is answered, or
+   * handed back for an answer still running ([handBack]).
+   */
   function runAct(step: AssistantPlanStep, act: OneShot, began: number) {
+    const back = () => noteBack(plan.plan_id, step.id, began);
     switch (act.kind) {
       case "browser":
         inBrowser(step, act, began);
+        back();
         return;
       case "check":
         void checkFirst(step, act, began);
         return;
       case "save_key":
         void saveKey(step, act, began);
+        back();
         return;
       // THE RUNNER'S OWN QUESTIONS leave the composer as it is, and move no
       // page: the person's Do it fills the form beside the panel. One the
@@ -1285,12 +1301,12 @@ export function Plan({
       case "prepare":
       case "fill":
       case "ask":
-        void askAbout(step, act.kind === "ask" ? (act.about ?? "ask") : act.kind).then(
-          (refused) => {
-            if (refused?.code === "assistant_turn_running") void handBack(step, act, began);
-            else if (refused) refuseAct(step, act, refused.sentence, began);
-          },
-        );
+        void askAbout(step, act.kind === "ask" ? (act.about ?? "ask") : act.kind)
+          .then((refused) => {
+            if (refused?.code === "assistant_turn_running") return handBack(step, act, began);
+            if (refused) refuseAct(step, act, refused.sentence, began);
+          })
+          .finally(back);
         return;
     }
   }
@@ -1314,16 +1330,14 @@ export function Plan({
    * did, and the act's own run is drawn as it goes, so a first run it claims
    * is taken as a press's is ([takeRun]), never turned back to its check by
    * a gap running out meanwhile. The act begins with the claim, which takes
-   * its place in the send order, and is out until the claim, or the check
-   * the act is, comes back ([noteOut]).
+   * its place in the send order, and is out until it is under way ([runAct]).
    */
   async function leased(step: AssistantPlanStep, act: OneShot) {
     const began = send();
     if (isFirstRun(act)) takeRun(plan.plan_id, step.id, began);
     noteOut(plan.plan_id, step.id, began);
-    const took = await claimed(step, act, began);
-    if (!took || isLeased(act)) noteBack(plan.plan_id, step.id, began);
-    if (took) runAct(step, act, began);
+    if (await claimed(step, act, began)) runAct(step, act, began);
+    else noteBack(plan.plan_id, step.id, began);
   }
 
   /**
@@ -1484,11 +1498,16 @@ export function Plan({
   }
 
   /**
-   * The person's own Prepare or Do it on `step`: a step held for their press
-   * is told it was pressed first, so its change may be prepared.
+   * The person's own `press` (Prepare or Do it) on `step`, whose change
+   * `then` asks of Ask Crewlet: a step held for their press is told it was
+   * pressed first, so its change may be prepared. The press is out, drawn
+   * waiting, until the engine refused it or its question was answered, and
+   * the step takes no press meanwhile ([noteOut]).
    */
-  function pressChange(step: AssistantPlanStep, then: () => void) {
-    afterLift(step, then);
+  function pressChange(step: AssistantPlanStep, press: string, then: () => Promise<void>) {
+    const began = send();
+    noteOut(plan.plan_id, step.id, began, press);
+    void afterLift(step, then).finally(() => noteBack(plan.plan_id, step.id, began));
   }
 
   /**
@@ -1497,7 +1516,7 @@ export function Plan({
    * engine took it, since the engine starts no held step either. The act
    * begins at the press, ahead of the plan drawn where it is not the step's
    * act there, and the press is out, drawn waiting, until the engine refused
-   * it or the act's claim, or the check the act is, came back ([noteOut]).
+   * it or its claim, or its act is under way ([noteOut], [runAct]).
    */
   function resume(step: AssistantPlanStep, act: OneShot, press: string) {
     const began = send();
@@ -1526,14 +1545,15 @@ export function Plan({
         (await claimed(step, act, began, atPress))
       );
     });
-    // THE PRESS IS BACK with its claim, or once the check it starts is
-    // ([checkFirst]), as its act starts, so no frame offers it in between.
+    // THE PRESS IS BACK where the engine refused it or its claim, or as its
+    // act is under way ([runAct]), so no frame offers it in between: with its
+    // claim where the app's question, asked at the press, says what it does.
     const back = (ok: boolean): boolean => {
-      if (!ok || isLeased(act)) noteBack(plan.plan_id, step.id, began);
+      noteBack(plan.plan_id, step.id, began);
       return ok;
     };
     if (atPress) inBrowser(step, act, began, taken.then(back));
-    else void taken.then((ok) => back(ok) && runAct(step, act, began));
+    else void taken.then((ok) => (ok ? runAct(step, act, began) : back(ok)));
   }
 
   /**
@@ -1541,14 +1561,9 @@ export function Plan({
    * the press (the engine's mark, one this view saw, or a revision after the
    * person's choice), once the engine took the press as lifting the hold.
    */
-  function afterLift(step: AssistantPlanStep, then: () => void) {
-    if (!waits(step) && !sawMarkOn(plan.plan_id, step.id)) {
-      then();
-      return;
-    }
-    void move("resume", step.id).then((took) => {
-      if (took && alive.current) then();
-    });
+  async function afterLift(step: AssistantPlanStep, then: () => Promise<void>): Promise<void> {
+    if (!waits(step) && !sawMarkOn(plan.plan_id, step.id)) return then();
+    if ((await move("resume", step.id)) && alive.current) await then();
   }
 
   /** Approve a goal step's change with its screen open, ringing what it changed once applied. */
@@ -1755,8 +1770,8 @@ export function Plan({
   }, [plan.plan_id, acting, readOnce]);
   // A ONE-SHOT ACTION RUNS ONCE, as its step becomes current after the
   // person's press, and again only at a press for that step; never while its
-  // run or its change is under way, nor while the claim of its act, or the
-  // check before its run, is out, whoever began it ([noteOut]).
+  // run or its change is under way, nor while an act on it is not yet under
+  // way, whoever began it ([noteOut]).
   const idle =
     current !== undefined &&
     pressing === 0 &&
@@ -2066,6 +2081,13 @@ export function Plan({
   }, [phase, flush]);
 
   /**
+   * Whether step `s` is being checked: by this card, or by the person's
+   * check out in any card of the plan, which takes no second ([noteMove]).
+   */
+  const checkingOn = (s: AssistantPlanStep): boolean =>
+    (local?.step === s.id && local.state === "checking") || movingOn(plan.plan_id, "check", s.id);
+
+  /**
    * Whether another tab or window of the person's took the act of `s`, the
    * step under way, in its round: a press here is what picks it up. Read off
    * the claim the plan drawn carries, never off this view's runner, which
@@ -2109,14 +2131,14 @@ export function Plan({
       refused || undone || again !== oneShot
         ? ASSISTANT_PLAN_LABEL_RETRY
         : ASSISTANT_PLAN_LABEL_CONTINUE;
-    // ONE PRESS AT A TIME: one whose act's claim or check is out is drawn
+    // ONE PRESS AT A TIME: one whose act is not yet under way is drawn
     // waiting, and takes no second press ([noteOut]).
     const waiting = outOn(plan.plan_id, s.id)?.press;
     return {
       act,
       // A RUN'S SETTLING IS SAID IN ITS BLOCK, which says how it ended.
       busy: busyOf(plan.plan_id, s.id),
-      checking: local?.step === s.id && local.state === "checking",
+      checking: checkingOn(s),
       wayOut: confirmed.step === s.id && watchedLong(confirmed.looks),
       failed: passage([own, stoppedHere(s), ...readsSaidOf(s)]),
       refused,
@@ -2153,7 +2175,7 @@ export function Plan({
     if (s.id !== current?.id || (oneShot?.kind !== "prepare" && oneShot?.kind !== "fill")) {
       return undefined;
     }
-    if (outOn(plan.plan_id, s.id)?.press) return { press: null };
+    if (outOn(plan.plan_id, s.id)?.press === ASSISTANT_PLAN_LABEL_CONTINUE) return { press: null };
     return idle && tookElsewhere(s)
       ? { press: () => resume(s, oneShot, ASSISTANT_PLAN_LABEL_CONTINUE) }
       : undefined;
@@ -2267,7 +2289,10 @@ export function Plan({
                 <StepBody
                   step={s}
                   state={stateOf(s)}
-                  busy={local?.step === s.id && local.state === "checking"}
+                  busy={checkingOn(s)}
+                  starting={outOn(plan.plan_id, s.id) !== undefined}
+                  skipping={movingOn(plan.plan_id, "skip", s.id)}
+                  doingAgain={movingOn(plan.plan_id, "reopen", s.id)}
                   goal={setup === null}
                   current={s.id === current?.id}
                   tainted={tainted(plan, s.id)}
@@ -2281,7 +2306,7 @@ export function Plan({
                   watchEnded={stoppedHere(s) !== undefined}
                   elsewhere={elsewhereOf(s)}
                   act={{
-                    do: () => pressChange(s, () => doIt(s)),
+                    do: () => pressChange(s, ASSISTANT_PLAN_LABEL_DO_IT, () => doIt(s)),
                     show: () => showField(s),
                     open: (link) => {
                       offer(s);
@@ -2292,13 +2317,10 @@ export function Plan({
                     watch: watcher.lookNow,
                     skip: () => void move("skip", s.id),
                     prepare: () =>
-                      pressChange(
-                        s,
-                        () =>
-                          void askAbout(s, "prepare").then((refused) => {
-                            if (refused && alive.current) setRefused(refused.sentence);
-                          }),
-                      ),
+                      pressChange(s, ASSISTANT_PLAN_LABEL_PREPARE, async () => {
+                        const refused = await askAbout(s, "prepare");
+                        if (refused && alive.current) setRefused(refused.sentence);
+                      }),
                     approve: (proposal) => approve(proposal, s),
                     reopen: () => again(s),
                   }}
@@ -2338,7 +2360,12 @@ export function Plan({
               ? "You approve each change and sign in yourself."
               : "One approval per step. Nothing runs without you."}
           </Text>
-          <Button size="small" variant="ghost" onClick={() => void move("stop")}>
+          <Button
+            size="small"
+            variant="ghost"
+            loading={movingOn(plan.plan_id, "stop", "")}
+            onClick={() => void move("stop")}
+          >
             Stop plan
           </Button>
         </div>
@@ -2591,7 +2618,7 @@ interface StepRunner {
   act: RunnerAct;
   /** What it does on the step now ("Saving the key to ..."). */
   busy: string | undefined;
-  /** One of its checks of the step is out. */
+  /** A check of the step is out, its own or the person's, which takes no second. */
   checking: boolean;
   /** Its checks of a key it saved have backed off to a minute: the identity's Open is offered. */
   wayOut: boolean;
@@ -2678,6 +2705,9 @@ function StepBody({
   step,
   state,
   busy,
+  starting,
+  skipping,
+  doingAgain,
   goal,
   current,
   tainted,
@@ -2696,6 +2726,15 @@ function StepBody({
   state: AssistantPlanStepState;
   /** The step's check is running now, at the person's press. */
   busy: boolean;
+  /**
+   * An act on the step is not yet under way, whoever began it: its own
+   * Prepare or Do it is drawn waiting and takes no press ([noteOut]).
+   */
+  starting: boolean;
+  /** The person's Skip of the step is out, drawn waiting ([noteMove]). */
+  skipping: boolean;
+  /** The person's Do it again on the step is out, drawn waiting ([noteMove]). */
+  doingAgain: boolean;
   /** A goal plan's step, rather than a setup's. */
   goal: boolean;
   /** The step under way. */
@@ -2746,7 +2785,7 @@ function StepBody({
     // current, and nothing it did at the vendor or in Crewlet is undone.
     const again = step.state === "done" && step.reopenable && act.reopen && (
       <Actions>
-        <Button size="small" variant="ghost" onClick={act.reopen}>
+        <Button size="small" variant="ghost" loading={doingAgain} onClick={act.reopen}>
           {ASSISTANT_PLAN_LABEL_REOPEN}
         </Button>
       </Actions>
@@ -2806,7 +2845,13 @@ function StepBody({
     <Caption tone="secondary">{unconfirmedLine(step.run!)}</Caption>
   );
   const skip = state === "optional" && (
-    <Button size="small" variant="ghost" disabledReason={inert} onClick={act.skip}>
+    <Button
+      size="small"
+      variant="ghost"
+      loading={skipping}
+      disabledReason={inert}
+      onClick={act.skip}
+    >
       Skip
     </Button>
   );
@@ -2859,7 +2904,7 @@ function StepBody({
                   <Button
                     size="small"
                     variant="primary"
-                    loading={state === "in_progress"}
+                    loading={state === "in_progress" || starting}
                     onClick={act.do}
                   >
                     {ASSISTANT_PLAN_LABEL_DO_IT}
@@ -2876,7 +2921,7 @@ function StepBody({
       const decide =
         prepared === undefined || PREPARE_AGAIN.has(prepared) ? (
           here || (
-            <Button size="small" variant="primary" onClick={act.prepare}>
+            <Button size="small" variant="primary" loading={starting} onClick={act.prepare}>
               {ASSISTANT_PLAN_LABEL_PREPARE}
             </Button>
           )
@@ -3130,7 +3175,7 @@ function RunnerStep({
       )}
       {act.kind === "wait" && act.way === "done" && (
         <ActionRow>
-          <Button size="small" variant="ghost" onClick={acts.check}>
+          <Button size="small" variant="ghost" loading={runner.checking} onClick={acts.check}>
             {ASSISTANT_PLAN_LABEL_DONE}
           </Button>
         </ActionRow>

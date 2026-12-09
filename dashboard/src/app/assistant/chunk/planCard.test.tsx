@@ -3315,6 +3315,291 @@ test("a change's Continue, pressed, is drawn waiting until its claim is back", a
   }
 });
 
+// ONE PRESS AT A TIME ON A CHANGE THE PLAN TAKES UP ITSELF: while the plan's
+// own claim of a change step's Prepare is out, the step's own Prepare is
+// drawn waiting, so no press asks Ask Crewlet beside the plan's own question,
+// which is asked once the claim is back. Mutation: draw a change step's own
+// press while an act on its step is not yet under way.
+test("a change step's own Prepare is drawn waiting while the plan's claim of it is out", async () => {
+  const claimed = gateOpen();
+  let now = prepareNext();
+  call.mockImplementation(async (route: string, body: { act?: string; tab?: string }) => {
+    if (route === "POST /assistant/cards/{id}/plan/claim") {
+      now = {
+        ...now,
+        steps: now.steps.map((s) =>
+          s.id === "cap"
+            ? { ...s, claim: { act: body.act as AssistantPlanAct, tab: body.tab! } }
+            : s,
+        ),
+      };
+      await claimed.wait;
+    }
+    return now;
+  });
+  installDesktop(["browser.begin"]);
+  const using = { ...handlers(), askInBrowser: vi.fn() };
+  const prepare = () =>
+    within(stepItem("Cap the release agent")).getByRole("button", { name: "Prepare" });
+  try {
+    draw(now, { using: using as typeof on });
+    await waitFor(() =>
+      expect(
+        call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/claim"),
+      ).toHaveLength(1),
+    );
+    await act(async () => {});
+    expect(prepare().getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(prepare());
+    await act(async () => {});
+    expect(using.askForPlan).not.toHaveBeenCalled();
+    await act(async () => claimed.open());
+    await waitFor(() => expect(prepare().getAttribute("aria-busy")).toBeNull());
+    expect(using.askForPlan).toHaveBeenCalledExactlyOnceWith({
+      card_id: "plan-1",
+      step: "cap",
+      act: "prepare",
+    });
+  } finally {
+    removeDesktop();
+  }
+});
+
+// ONE PRESS AT A TIME ON A HELD CHANGE: a change step held for the person's
+// press draws its own Prepare, or Do it, working from the press until its
+// question to Ask Crewlet is answered, so a second press sends no second
+// resume and asks no second question, which the engine would turn away for
+// the first's answer still running. Mutation: draw a change step's own press
+// while the press's resume, or its question, is out.
+test.each(["Prepare", "Do it"] as const)(
+  "a held change step's own %s takes no second press until its question is answered",
+  async (label) => {
+    const resumed = gateOpen();
+    const asked = gateOpen();
+    const held: AssistantPlanCard =
+      label === "Prepare"
+        ? {
+            ...prepareNext(),
+            steps: prepareNext().steps.map((s) =>
+              s.id === "cap" ? { ...s, awaits_press: true } : s,
+            ),
+          }
+        : {
+            ...plan,
+            steps: plan.steps.map((s) =>
+              s.id === "enabled" ? { ...s, state: "next" as const, awaits_press: true } : s,
+            ),
+          };
+    call.mockImplementation(async (route: string) => {
+      if (route === "POST /assistant/cards/{id}/plan/resume") await resumed.wait;
+      return held;
+    });
+    const askForPlan = vi.fn(async (_: AssistantPlanStepRequest): Promise<SendRefusal | null> => {
+      await asked.wait;
+      return null;
+    });
+    installDesktop(["browser.begin"]);
+    const using = { ...handlers(), askForPlan, askInBrowser: vi.fn() };
+    const title = label === "Prepare" ? "Cap the release agent" : "Turn Google Play on";
+    const press = () => within(stepItem(title)).getByRole("button", { name: label });
+    const resumes = () =>
+      call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/resume").length;
+    try {
+      draw(held, { using: using as typeof on });
+      fireEvent.click(await within(stepItem(title)).findByRole("button", { name: label }));
+      await act(async () => {});
+      expect(resumes()).toBe(1);
+      expect(press().getAttribute("aria-busy")).toBe("true");
+      fireEvent.click(press());
+      await act(async () => resumed.open());
+      await waitFor(() => expect(askForPlan).toHaveBeenCalledOnce());
+      expect(press().getAttribute("aria-busy")).toBe("true");
+      fireEvent.click(press());
+      await act(async () => asked.open());
+      await act(async () => {});
+      expect(resumes()).toBe(1);
+      expect(askForPlan).toHaveBeenCalledOnce();
+      expect(screen.queryByText("Not done")).toBeNull();
+    } finally {
+      removeDesktop();
+    }
+  },
+);
+
+// ONE PRESS AT A TIME ON A STEP DONE BY HAND: a runner's step that waits on
+// the person's word draws its I've done it working while the check it sent
+// is out, so a second press sends no second check, which the engine would
+// refuse inside its gap and the step say as not done. Mutation: draw the
+// runner's I've done it without its check's working state.
+test("a runner step's I've done it takes no second press while its check is out", async () => {
+  const checked = gateOpen();
+  const card: AssistantPlanCard = {
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    steps: [
+      {
+        reopenable: false,
+        id: "byhand",
+        title: "Do it by hand",
+        where: "GitHub",
+        kind: "outside",
+        state: "next",
+      },
+      ...browserPlan.steps
+        .filter((s) => s.id === "reader")
+        .map((s) => ({ ...s, state: "waiting" as const })),
+    ],
+  };
+  call.mockImplementation(async (route: string) => {
+    if (route === "POST /assistant/cards/{id}/plan/check") await checked.wait;
+    return card;
+  });
+  const checks = () =>
+    call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/check").length;
+  installDesktop(["browser.begin"]);
+  const done = () =>
+    within(stepItem("Do it by hand")).getByRole("button", { name: "I've done it" });
+  try {
+    drawOpen(card, true);
+    fireEvent.click(
+      await within(stepItem("Do it by hand")).findByRole("button", { name: "I've done it" }),
+    );
+    await act(async () => {});
+    expect(checks()).toBe(1);
+    expect(done().getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(done());
+    await act(async () => checked.open());
+    await waitFor(() => expect(done().getAttribute("aria-busy")).toBeNull());
+    expect(checks()).toBe(1);
+  } finally {
+    removeDesktop();
+  }
+});
+
+// ONE OF EACH MOVE AT A TIME, IN EVERY CARD OF THE PLAN: Do it again, Skip
+// and Stop plan are drawn working while the move they sent is out, in the
+// card pressed and in one drawn again after it closed, so no second press
+// sends the move again under an operation key of its own. Mutation: draw the
+// press without its move's working state, or keep that state in the card.
+test.each([
+  { label: "Do it again", move: "reopen", step: "Turn Google Play on" },
+  { label: "Skip", move: "skip", step: "Invite each agent's account" },
+  { label: "Stop plan", move: "stop", step: null },
+])(
+  "$label takes no second press while its move is out, in every card of the plan",
+  async ({ label, move, step }) => {
+    const route = `POST /assistant/cards/{id}/plan/${move}`;
+    const answered = gateOpen();
+    // SKIP IS OFFERED once nothing but the optional step is left.
+    const guided: AssistantPlanCard = {
+      ...plan,
+      mode: "guide",
+      steps:
+        move === "skip"
+          ? plan.steps.map((s) => (s.state === "optional" ? s : { ...s, state: "done" as const }))
+          : plan.steps,
+    };
+    call.mockImplementation(async (r: string) => {
+      if (r === route) await answered.wait;
+      return guided;
+    });
+    const moves = () => call.mock.calls.filter(([r]) => r === route).length;
+    // A FINISHED STEP FOLDS behind its title, which opens it.
+    const press = async () => {
+      if (step === null) return screen.findByRole("button", { name: label });
+      const fold = within(stepItem(step)).queryByRole("button", { name: new RegExp(step) });
+      if (fold?.getAttribute("aria-expanded") === "false") fireEvent.click(fold);
+      return within(stepItem(step)).findByRole("button", { name: label });
+    };
+    draw(guided);
+    fireEvent.click(await press());
+    await act(async () => {});
+    expect(moves()).toBe(1);
+    expect((await press()).getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(await press());
+    cleanup();
+    draw(guided);
+    expect((await press()).getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(await press());
+    await act(async () => {});
+    expect(moves()).toBe(1);
+    await act(async () => answered.open());
+    await act(async () => {});
+    expect((await press()).getAttribute("aria-busy")).toBeNull();
+    expect(moves()).toBe(1);
+  },
+);
+
+// ONE QUESTION AT A TIME: a step Ask Crewlet is asked about offers no press
+// while the question is still being sent, whoever asked it (the plan by
+// itself, or the person's Continue, drawn working meanwhile), so no second
+// press asks it again; once the question is answered, the press asks again.
+// Mutation: hold the act back only until its claim is answered.
+test.each(["the plan's own", "a press's"] as const)(
+  "%s question to Ask Crewlet takes no second press while it is being sent",
+  async (whose) => {
+    const pressed = whose === "a press's";
+    const base = watchPlan("next", "check");
+    let now: AssistantPlanCard = {
+      ...base,
+      proceeded: 1,
+      steps: base.steps.map((s) =>
+        s.id === "works"
+          ? {
+              ...s,
+              kind: "crewlet" as const,
+              watch: undefined,
+              ...(pressed ? { awaits_press: true } : {}),
+            }
+          : s,
+      ),
+    };
+    call.mockImplementation(async (route: string) => {
+      if (route === "POST /assistant/cards/{id}/plan/resume") {
+        now = {
+          ...now,
+          steps: now.steps.map(({ awaits_press: _held, ...s }) =>
+            s.id === "works" ? { ...s, presses: (s.presses ?? 0) + 1 } : s,
+          ),
+        };
+      }
+      return now;
+    });
+    const sent = gateOpen();
+    const askForPlan = vi.fn(async (_: AssistantPlanStepRequest): Promise<SendRefusal | null> => {
+      await sent.wait;
+      return null;
+    });
+    const cont = () =>
+      within(stepItem("The reader works")).queryByRole("button", { name: /Continue|Try again/ });
+    installDesktop(["browser.begin"]);
+    try {
+      drawOpen(now, true, { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on);
+      if (pressed) {
+        fireEvent.click(
+          await within(stepItem("The reader works")).findByRole("button", { name: "Continue" }),
+        );
+      }
+      await waitFor(() => expect(askForPlan).toHaveBeenCalledOnce());
+      await act(async () => {});
+      if (pressed) {
+        expect(cont()!.getAttribute("aria-busy")).toBe("true");
+        fireEvent.click(cont()!);
+      } else {
+        expect(cont()).toBeNull();
+      }
+      await act(async () => {});
+      expect(askForPlan).toHaveBeenCalledOnce();
+      await act(async () => sent.open());
+      await waitFor(() => expect(cont()?.getAttribute("aria-busy")).toBeNull());
+      expect(askForPlan).toHaveBeenCalledOnce();
+    } finally {
+      removeDesktop();
+    }
+  },
+);
+
 // AN ANSWER IS ITS OWN PRESS'S: on a step a revision held for the press,
 // Continue's check is out when the person asks Ask Crewlet in the chat to go
 // on, a press the engine counts. That check's refusal, back after the newer
@@ -10585,6 +10870,44 @@ test("a plan's question turned away for an answer still running is asked again o
   expect(askForPlan).toHaveBeenLastCalledWith({ card_id: "plan-1", step: "cap", act: "prepare" });
   expect(engine.claims()).toHaveLength(2);
   expect(engine.releases()).toHaveLength(1);
+});
+
+// A QUESTION HANDED BACK IS OUT UNTIL ITS CLAIM IS: the plan's own question
+// on a change, turned away for an answer still running, hands its claim
+// back, and the step's own Prepare is drawn waiting until the release is
+// answered, so no press asks Ask Crewlet while the act is neither under way
+// nor handed back. Mutation: hold the act back only until its question is
+// answered.
+test("a plan's question turned away for an answer still running is out until its claim is handed back", async () => {
+  installDesktop(["browser.begin"]);
+  const engine = leaseEngine(prepareNext());
+  const engineCall = call.getMockImplementation()!;
+  const released = gateOpen();
+  const release = "POST /assistant/cards/{id}/plan/release";
+  call.mockImplementation(async (route: string, ...rest: unknown[]) => {
+    if (route === release) await released.wait;
+    return engineCall(route, ...rest);
+  });
+  const askForPlan = vi.fn(async (): Promise<SendRefusal | null> => {
+    holdAnswer(true);
+    return refusal("An answer is still running.", "assistant_turn_running");
+  });
+  const prepare = () =>
+    within(stepItem("Cap the release agent")).getByRole("button", { name: "Prepare" });
+  try {
+    draw(engine.now(), {
+      using: { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on,
+    });
+    await waitFor(() => expect(call.mock.calls.some(([r]) => r === release)).toBe(true));
+    await act(async () => {});
+    expect(askForPlan).toHaveBeenCalledOnce();
+    expect(prepare().getAttribute("aria-busy")).toBe("true");
+    await act(async () => released.open());
+    await waitFor(() => expect(prepare().getAttribute("aria-busy")).toBeNull());
+    expect(engine.releases()).toHaveLength(1);
+  } finally {
+    removeDesktop();
+  }
 });
 
 // A BROWSER STEP TURNED AWAY FOR AN ANSWER STILL RUNNING STARTS AGAIN ONCE IT
