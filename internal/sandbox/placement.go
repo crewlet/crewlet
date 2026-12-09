@@ -43,7 +43,7 @@ const (
 
 	// Kubernetes runs each box as a pod the engine starts itself in a
 	// namespace of the cluster it runs in ([KubeBoxes], ADR-0192), driven
-	// over the remote box protocol served by the helper in the box.
+	// through the API server's pods/exec.
 	Kubernetes Placement = "kubernetes"
 )
 

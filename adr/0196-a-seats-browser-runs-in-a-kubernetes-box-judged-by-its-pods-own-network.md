@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Authority:** `internal/browser`
 - **Enforced-by:**
-  - `internal/sandbox.TestAKubernetesBoxsBrowserGoesThroughEnsureOverTheProtocol`
+  - `internal/sandbox.TestAKubernetesBoxsBrowserGoesThroughEnsureOverExec`
   - `internal/sandbox.TestAKubernetesBoxsNetworkIsItsPodsNeverTheHostChecks`
   - `internal/sandbox.TestALaunchOutsideAContainerBoxNeverRunsAnythingInIt`
   - `internal/sandbox/executor.TestTheRelaysWiringsNameTheEngineHostAsTheBoxReachesIt`
@@ -21,7 +21,7 @@ box.** `role.sandbox.browser` is admitted where every run of the seat lands in
 a container box off its host's network
 ([ADR-0181](0181-a-seats-browser-runs-only-in-a-container-box-off-its-hosts-network.md))
 or in a kubernetes box
-([ADR-0192](0192-an-engine-on-kubernetes-starts-its-boxes-as-pods-itself-and-drives-them-over-the-box-protocol.md)).
+([ADR-0192](0192-an-engine-on-kubernetes-starts-its-boxes-as-pods-itself-and-drives-them-over-exec.md)).
 The rule still names its cells, in config and in the launch alike, and a test
 holds the two lists equal, so a cell added later has no browser until a
 decision admits it. Direct and remote boxes keep none: a launch that lands
@@ -67,15 +67,15 @@ so its shared memory lives in `/tmp`, the box's disk-backed emptyDir counted
 as its ephemeral storage, rather than in the pod's 64 MiB `/dev/shm`.
 
 **Everything else is the container box's.** The helper is written and ensure
-is run over the box protocol, through the pod's helper on 8443, as every file
-and command of a kubernetes box is. The harness drives the browser through the
+is run over the pod's exec, as every file and command of a kubernetes box is
+([ADR-0192](0192-an-engine-on-kubernetes-starts-its-boxes-as-pods-itself-and-drives-them-over-exec.md)). The harness drives the browser through the
 box's own stdio `browser` server. The job's relay posts the screen, and polls
 for a person's hold, to the bridge at the fleet's published address under the
 run's token, as the harness reaches the bridge
 ([ADR-0182](0182-a-seats-browser-screen-leaves-its-box-only-for-its-seats-holder.md),
 [ADR-0191](0191-a-person-takes-a-seats-browser-under-a-lease-and-its-box-holds-the-agent-off.md)).
-So watching a kubernetes box's browser, and taking it over, need no new port,
-protocol route or network policy, and the box protocol is unchanged.
+So watching a kubernetes box's browser, and taking it over, need no port into
+the pod and no network policy of their own.
 
 **The cluster keeps a box's pages off what they must not reach.** A page
 reaches what its pod reaches. Beside the pod's own namespace, the rule

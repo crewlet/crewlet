@@ -3,48 +3,46 @@ package sandbox_test
 import (
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/boxproto"
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/kubeapi"
-	"github.com/crewlet/crewlet/internal/kubeapi/kubeapitest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 const kubeNamespace = "acme-box"
 
-// kubeFixture is a stand-in API server whose box pods each get a real helper
-// (kubetest.Helpers over a direct local backend), and the engine's kubernetes
-// backend pointed at both.
+// kubeFixture is a stand-in cluster whose box pods run each exec's real shell
+// (kubetest), and the engine's kubernetes backend pointed at it.
 type kubeFixture struct {
-	api     *kubeapitest.Server
+	cluster *kubetest.Cluster
 	boxes   *sandbox.KubeBoxes
-	helpers *kubetest.Helpers
 
 	mu sync.Mutex
-	// start decides what a pod does once its Secret exists; nil starts its
-	// helper and marks it ready.
-	start func(pod kubeapi.Pod, secret kubeapi.Secret)
-	// budget is an engine's start budget (a minute where zero).
+	// start decides what a pod does once its Secret exists; nil marks it
+	// ready, as its kubelet does.
+	start func(pod corev1.Pod, secret corev1.Secret)
+	// budget is an engine's start budget (the cell's own where zero).
 	budget time.Duration
 	// uses is the fleet's store every engine of the fixture keeps its boxes'
-	// uses in; what each pod's helper says its box used is on helpers.
+	// uses and counts in.
 	uses *memory.Fleet
 }
 
 func newKube(t *testing.T) *kubeFixture {
 	t.Helper()
-	f := &kubeFixture{api: kubeapitest.New(t), helpers: kubetest.New(), uses: memory.NewFleet()}
-	f.api.OnSecret = func(pod kubeapi.Pod, secret kubeapi.Secret) {
+	f := &kubeFixture{cluster: kubetest.New(t), uses: memory.NewFleet()}
+	f.cluster.OnSecret = func(pod corev1.Pod, secret corev1.Secret) {
 		f.mu.Lock()
 		start := f.start
 		f.mu.Unlock()
@@ -52,7 +50,7 @@ func newKube(t *testing.T) *kubeFixture {
 			start(pod, secret)
 			return
 		}
-		f.serve(t, pod, secret)
+		f.cluster.Ready(pod.Name)
 	}
 	f.boxes = f.engine(t)
 	return f
@@ -71,43 +69,72 @@ func (f *kubeFixture) engineOf(t *testing.T, owner string, uses sandbox.KubeUses
 	boxes, err := sandbox.NewKubeBoxes(sandbox.KubeBoxesOptions{
 		Namespace: kubeNamespace, Image: "registry.example/box@sha256:" + strings.Repeat("a", 64),
 		RuntimeClass: "gvisor", NodeSelector: map[string]string{"pool": "boxes"},
-		Tolerations:   []kubeapi.Toleration{{Key: "boxes", Operator: "Exists", Effect: "NoSchedule"}},
+		Tolerations: []corev1.Toleration{{Key: "boxes", Operator: corev1.TolerationOpExists,
+			Effect: corev1.TaintEffectNoSchedule}},
 		DefaultSize:   sandbox.KubeSize{CPUMillicores: 500, MemoryMiB: 1024},
 		Ceiling:       sandbox.KubeSize{CPUMillicores: 2000, MemoryMiB: 4096},
-		MaxRunSeconds: 3600, Owner: owner, HostGrace: time.Minute, API: f.api.Client(t), Uses: uses,
+		MaxRunSeconds: 3600, Owner: owner, HostGrace: time.Minute, API: f.cluster.API(), Uses: uses,
 	})
 	if err != nil {
 		t.Fatalf("NewKubeBoxes: %v", err)
 	}
-	budget := f.budget
-	if budget == 0 {
-		budget = time.Minute
+	if f.budget != 0 {
+		sandbox.StartKubeBoxesWithin(boxes, f.budget)
 	}
-	sandbox.ReachKubeBoxesAt(boxes, f.helpers.URL, budget)
 	return boxes
 }
 
-// serve starts the pod's helper over a direct local backend of its own.
-func (f *kubeFixture) serve(t *testing.T, pod kubeapi.Pod, secret kubeapi.Secret) {
-	dir := t.TempDir()
-	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: filepath.Join(dir, "state"),
-		Home: filepath.Join(dir, "home")})
-	if err != nil {
-		t.Errorf("NewLocal: %v", err)
-		f.api.SetPod(pod.Metadata.Name, func(p *kubeapi.Pod) { p.Status.Phase = kubeapi.PodFailed })
-		return
+// kubeBox is a box of the fixture's engine for spec, a run's where it names
+// neither a turn nor a check.
+func (f *kubeFixture) kubeBox(t *testing.T, spec sandbox.Spec) sandbox.Sandbox {
+	t.Helper()
+	spec.Placement = sandbox.Kubernetes
+	if spec.TurnID == "" && spec.Check == "" {
+		spec.TurnID = "turn-" + strconv.Itoa(len(f.cluster.Pods()))
 	}
-	f.helpers.Serve(t, f.api, local, pod, secret)
+	box, err := f.boxes.Create(t.Context(), spec)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	return box
 }
 
-// A KUBERNETES BOX IS A POD THE ENGINE STARTS AND DRIVES OVER THE PROTOCOL: it
-// runs commands and holds files at the protocol's home, its pod is written as
-// the contract says (no credential in its spec, the run's environment in its
-// Secret), its node lists it, and its Close deletes the pod and the Secret.
+// kubePoll waits for done, failing the case past ten seconds: a hang detector
+// for what a signal sent to a box's process brings about once delivered.
+func kubePoll(t *testing.T, done func() bool, msg string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline, whose firing only fails the case
+			t.Fatal(msg)
+		}
+		time.Sleep(5 * time.Millisecond) //fixedwait:liveness
+	}
+}
+
+// A KUBERNETES BOX KEEPS THE FILE CONTRACT, its reads and writes execs of the
+// box image's own tools, a read telling what became of its file by path
+// across execs and reading its range again by path, as a remote box's does.
+func TestAKubernetesBoxKeepsTheFileContract(t *testing.T) {
+	t.Parallel()
+	sandboxtest.Box(t, func(t *testing.T) (sandbox.Sandbox, sandboxtest.InPlace) {
+		f := newKube(t)
+		box := f.kubeBox(t, sandbox.Spec{})
+		edit := hostEdits(box.Home(), f.cluster.Home(box.ID()))
+		edit.AgainByPath = true
+		return sandbox.CapReads(box, sandboxtest.ReadCap), edit
+	})
+}
+
+// A KUBERNETES BOX IS A POD THE ENGINE STARTS AND DRIVES OVER EXEC: it runs
+// commands and holds files at the box's home, every exec's argv is the one
+// constant frame (the command and the run's words ride stdin), its pod is
+// written as the contract says (no credential in its spec, the run's
+// environment in its Secret), its node lists it, and Close deletes both.
 //
-// Mutation: put the environment in the pod's spec, drop the deadline or the
-// runtime class, or let Close leave the pod, and this fails.
-func TestAKubernetesBoxIsAPodTheEngineDrivesOverTheProtocol(t *testing.T) {
+// Mutation: put the command in argv, the environment in the pod's spec, drop
+// the deadline or the runtime class, or let Close leave the pod: each fails.
+func TestAKubernetesBoxIsAPodTheEngineDrivesOverExec(t *testing.T) {
 	t.Parallel()
 	f := newKube(t)
 	ctx := t.Context()
@@ -116,21 +143,29 @@ func TestAKubernetesBoxIsAPodTheEngineDrivesOverTheProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if box.Home() != boxproto.Home {
-		t.Errorf("home %q, want the protocol's %q", box.Home(), boxproto.Home)
+	if box.Home() != sandbox.DefaultHome {
+		t.Errorf("home %q, want %q", box.Home(), sandbox.DefaultHome)
 	}
 	res, err := box.Exec(ctx, `printf %s "$API_KEY" > key && cat key`, sandbox.ExecOptions{})
 	if err != nil || res.Stdout != "s3cret-value" {
 		t.Fatalf("Exec = %+v, %v; want the run's environment echoed", res, err)
 	}
-	if err := box.WriteFile(ctx, boxproto.Home+"/note", []byte("hello")); err != nil {
+	if err := box.WriteFile(ctx, sandbox.DefaultHome+"/note", []byte("hello")); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
-	if got, err := box.ReadFile(ctx, boxproto.Home+"/note"); err != nil || string(got) != "hello" {
+	if got, err := box.ReadFile(ctx, sandbox.DefaultHome+"/note"); err != nil || string(got) != "hello" {
 		t.Fatalf("ReadFile = %q, %v", got, err)
 	}
+	execs := f.cluster.Execs()
+	for _, argv := range execs {
+		if words := strings.Join(argv, " "); !slices.Equal(argv, execs[0]) ||
+			strings.Contains(words, "API_KEY") || strings.Contains(words, "note") {
+			t.Fatalf("an exec's argv is %q, want the frame %q every time, naming no command or path", argv,
+				execs[0])
+		}
+	}
 
-	pod, ok := f.api.Pod(box.ID())
+	pod, ok := f.cluster.Pod(box.ID())
 	if !ok {
 		t.Fatalf("no pod named %s", box.ID())
 	}
@@ -141,24 +176,27 @@ func TestAKubernetesBoxIsAPodTheEngineDrivesOverTheProtocol(t *testing.T) {
 	spec := pod.Spec
 	c := spec.Containers[0]
 	switch {
-	case spec.RuntimeClassName != "gvisor" || spec.NodeSelector["pool"] != "boxes" || len(spec.Tolerations) != 1:
-		t.Errorf("placement = %q %v %v", spec.RuntimeClassName, spec.NodeSelector, spec.Tolerations)
+	case spec.RuntimeClassName == nil || *spec.RuntimeClassName != "gvisor" || spec.NodeSelector["pool"] != "boxes" ||
+		len(spec.Tolerations) != 1:
+		t.Errorf("placement = %v %v %v", spec.RuntimeClassName, spec.NodeSelector, spec.Tolerations)
 	case spec.ActiveDeadlineSeconds == nil || *spec.ActiveDeadlineSeconds != 3600:
 		t.Errorf("activeDeadlineSeconds = %v, want 3600", spec.ActiveDeadlineSeconds)
 	case spec.AutomountServiceAccountToken == nil || *spec.AutomountServiceAccountToken:
 		t.Error("the box pod mounts a service account token")
-	case c.Resources.Requests["cpu"] != "500m" || c.Resources.Limits["memory"] != "4096Mi":
+	case spec.ShareProcessNamespace == nil || !*spec.ShareProcessNamespace:
+		t.Error("the box pod shares no process namespace, so nothing reaps what an exec leaves")
+	case c.Resources.Requests.Cpu().MilliValue() != 500 || c.Resources.Limits.Memory().Value() != 4096<<20:
 		t.Errorf("resources = %+v, want the default size requested and the ceiling as limit", c.Resources)
 	case c.SecurityContext == nil || c.SecurityContext.AllowPrivilegeEscalation == nil ||
 		*c.SecurityContext.AllowPrivilegeEscalation:
 		t.Error("the box's container may escalate its privileges")
-	case pod.Metadata.Annotations["crewlet.ai/box-turn"] != "turn-1":
-		t.Errorf("annotations = %v, want the turn named", pod.Metadata.Annotations)
+	case pod.Annotations["crewlet.ai/box-turn"] != "turn-1":
+		t.Errorf("annotations = %v, want the turn named", pod.Annotations)
 	}
-	secret, ok := f.api.Secret(box.ID())
-	if !ok || len(secret.Metadata.OwnerReferences) != 1 || secret.Metadata.OwnerReferences[0].UID != pod.Metadata.UID ||
-		!strings.Contains(string(secret.Data[sandbox.KubeBoxCreate]), "s3cret-value") {
-		t.Errorf("the box's Secret = %+v, want the run's environment, owned by its pod", secret.Metadata)
+	secret, ok := f.cluster.Secret(box.ID())
+	if !ok || len(secret.OwnerReferences) != 1 || secret.OwnerReferences[0].UID != pod.UID ||
+		kubetest.Env(t, secret)["API_KEY"] != "s3cret-value" {
+		t.Errorf("the box's Secret = %+v, want the run's environment, owned by its pod", secret.ObjectMeta)
 	}
 
 	listed, err := f.boxes.RunBoxes(ctx)
@@ -173,10 +211,10 @@ func TestAKubernetesBoxIsAPodTheEngineDrivesOverTheProtocol(t *testing.T) {
 	if err := box.Close(ctx); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if _, ok := f.api.Pod(box.ID()); ok {
+	if _, ok := f.cluster.Pod(box.ID()); ok {
 		t.Error("Close left the box's pod")
 	}
-	if _, ok := f.api.Secret(box.ID()); ok {
+	if _, ok := f.cluster.Secret(box.ID()); ok {
 		t.Error("Close left the box's Secret")
 	}
 	if _, err := f.boxes.Connect(ctx, box.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
@@ -196,25 +234,24 @@ func TestABoxPodCarriesNoFinalizerAndGoesAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if pod, _ := f.api.Pod(box.ID()); len(pod.Metadata.Finalizers) != 0 {
-		t.Fatalf("the pod's finalizers = %v, want none", pod.Metadata.Finalizers)
+	if pod, _ := f.cluster.Pod(box.ID()); len(pod.Finalizers) != 0 {
+		t.Fatalf("the pod's finalizers = %v, want none", pod.Finalizers)
 	}
 	if err := box.Close(ctx); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if _, held := f.api.Pod(box.ID()); held {
+	if _, held := f.cluster.Pod(box.ID()); held {
 		t.Error("the closed box's pod is still held")
 	}
-	if _, held := f.api.Secret(box.ID()); held {
+	if _, held := f.cluster.Secret(box.ID()); held {
 		t.Error("the closed box's Secret is still held")
 	}
 }
 
 // A NEW ENGINE FINDS ITS BOXES AGAIN: a backend with nothing in memory reaches
-// a running box by its id, through the token and certificate its Secret
-// holds, and a box whose pod ended is gone.
+// a running box by its id, and a box whose pod ended is gone.
 //
-// Mutation: cache the client without reading the Secret, or read an ended pod
+// Mutation: reach a box only from the engine's memory, or read an ended pod
 // as running, and this fails.
 func TestANewEngineFindsItsBoxesAgainAndAnEndedPodIsGone(t *testing.T) {
 	t.Parallel()
@@ -235,16 +272,16 @@ func TestANewEngineFindsItsBoxesAgainAndAnEndedPodIsGone(t *testing.T) {
 	if _, err := again.Attach(ctx, "box-000000000000"); !errors.Is(err, sandbox.ErrBoxGone) {
 		t.Errorf("Attach of a box no pod holds = %v, want gone", err)
 	}
-	f.api.SetPod(box.ID(), func(p *kubeapi.Pod) {
-		p.Status.Phase, p.Status.Reason = kubeapi.PodFailed, kubeapi.ReasonDeadlineExceeded
+	f.cluster.SetPod(box.ID(), func(p *corev1.Pod) {
+		p.Status.Phase, p.Status.Reason = corev1.PodFailed, "DeadlineExceeded"
 	})
 	if _, err := again.Attach(ctx, box.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
 		t.Errorf("Attach of a pod its deadline ended = %v, want gone", err)
 	}
-	if _, held := f.api.Pod(box.ID()); held {
+	if _, held := f.cluster.Pod(box.ID()); held {
 		t.Error("the ended pod is still held, want it deleted when the engine saw it ended")
 	}
-	if _, held := f.api.Secret(box.ID()); held {
+	if _, held := f.cluster.Secret(box.ID()); held {
 		t.Error("the ended pod's Secret is still held, want it gone with its pod")
 	}
 	if err := again.Kill(ctx, box.ID()); err != nil {
@@ -265,13 +302,13 @@ func TestANewEngineFindsItsBoxesAgainAndAnEndedPodIsGone(t *testing.T) {
 func TestAQuotaWithNoRoomHoldsTheRun(t *testing.T) {
 	t.Parallel()
 	f := newKube(t)
-	f.api.Quota = 0
+	f.cluster.SetQuota(0)
 	_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-3"})
 	if why, _ := sandbox.WhyOf(err); why != sandbox.WhyProviderUnavailable || !strings.Contains(err.Error(), "no room") ||
 		!errors.Is(err, sandbox.ErrNoRoom) {
 		t.Fatalf("Create past the quota = %v (%s), want a wait for room", err, why)
 	}
-	if pods := f.api.Pods(); len(pods) != 0 {
+	if pods := f.cluster.Pods(); len(pods) != 0 {
 		t.Errorf("a refused create left pods %v", pods)
 	}
 }
@@ -302,13 +339,13 @@ func TestAKubernetesCellIsAskedForRoomWithoutAPodBeingMade(t *testing.T) {
 	if bounded, err := m.Room(ctx, sandbox.Container); bounded || err != nil {
 		t.Errorf("Room of a container cell = %t, %v; want a cell that cannot run out", bounded, err)
 	}
-	f.api.SetQuota(0)
+	f.cluster.SetQuota(0)
 	if _, err := m.Room(ctx, sandbox.Kubernetes); !errors.Is(err, sandbox.ErrNoRoom) {
 		t.Errorf("Room past the quota = %v, want ErrNoRoom", err)
 	}
-	if pods := f.api.Pods(); len(pods) != 0 || f.api.Refused() != 0 || f.api.DryRunsRefused() != 1 {
+	if pods := f.cluster.Pods(); len(pods) != 0 || f.cluster.Refused() != 0 || f.cluster.DryRunsRefused() != 1 {
 		t.Errorf("asking left pods %v and refused %d creates and %d dry runs, want no pod and one dry run",
-			pods, f.api.Refused(), f.api.DryRunsRefused())
+			pods, f.cluster.Refused(), f.cluster.DryRunsRefused())
 	}
 }
 
@@ -321,26 +358,26 @@ func TestAKubernetesCellIsAskedForRoomWithoutAPodBeingMade(t *testing.T) {
 // that could not start as a pod that ended, or keep the pod, and this fails.
 func TestAPodThatCannotStartIsRefusedAndRemoved(t *testing.T) {
 	t.Parallel()
-	for reason, state := range map[string]func(*kubeapi.Pod){
-		"InvalidImageName": func(p *kubeapi.Pod) {
-			p.Status.Containers = []kubeapi.ContainerStatus{{Name: "box",
-				State: kubeapi.ContainerState{Waiting: &kubeapi.ContainerWaiting{Reason: "InvalidImageName"}}}}
+	for reason, state := range map[string]func(*corev1.Pod){
+		"InvalidImageName": func(p *corev1.Pod) {
+			p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "box",
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "InvalidImageName"}}}}
 		},
-		"StartError": func(p *kubeapi.Pod) {
-			p.Status.Phase = kubeapi.PodFailed
-			p.Status.Containers = []kubeapi.ContainerStatus{{Name: "box",
-				State: kubeapi.ContainerState{Terminated: &kubeapi.ContainerTerminated{Reason: "StartError", ExitCode: 128}}}}
+		"StartError": func(p *corev1.Pod) {
+			p.Status.Phase = corev1.PodFailed
+			p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "box", State: corev1.ContainerState{
+				Terminated: &corev1.ContainerStateTerminated{Reason: "StartError", ExitCode: 128}}}}
 		},
 	} {
 		t.Run(reason, func(t *testing.T) {
 			t.Parallel()
 			f := newKube(t)
-			f.start = func(pod kubeapi.Pod, _ kubeapi.Secret) { f.api.SetPod(pod.Metadata.Name, state) }
+			f.start = func(pod corev1.Pod, _ corev1.Secret) { f.cluster.SetPod(pod.Name, state) }
 			_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, Check: "check-1"})
 			if why, _ := sandbox.WhyOf(err); why != sandbox.WhyConfiguration || !strings.Contains(err.Error(), reason) {
 				t.Fatalf("Create = %v (%s), want a configuration refusal naming %s", err, why, reason)
 			}
-			if pods := f.api.Pods(); len(pods) != 0 {
+			if pods := f.cluster.Pods(); len(pods) != 0 {
 				t.Errorf("the refused pod was kept: %v", pods)
 			}
 		})
@@ -371,18 +408,18 @@ func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
 	}{
 		"not ready within the budget": {func(f *kubeFixture) {
 			f.budget = 50 * time.Millisecond
-			f.start = func(kubeapi.Pod, kubeapi.Secret) {}
+			f.start = func(corev1.Pod, corev1.Secret) {}
 		}, sandbox.WhyProviderUnavailable, "not ready within"},
 		"deleted while it starts": {func(f *kubeFixture) {
-			f.start = func(pod kubeapi.Pod, _ kubeapi.Secret) { f.api.Delete(pod.Metadata.Name) }
+			f.start = func(pod corev1.Pod, _ corev1.Secret) { f.cluster.Delete(pod.Name) }
 		}, sandbox.WhyProviderUnavailable, "deleted before it was ready"},
 		"deleted behind an expired watch": {func(f *kubeFixture) {
-			f.start = func(pod kubeapi.Pod, _ kubeapi.Secret) {
-				f.api.ExpireWatches(1)
-				f.api.Delete(pod.Metadata.Name)
+			f.start = func(pod corev1.Pod, _ corev1.Secret) {
+				f.cluster.ExpireWatches(1)
+				f.cluster.Delete(pod.Name)
 			}
 		}, sandbox.WhyProviderUnavailable, "deleted before it was ready"},
-		"its Secret refused": {func(f *kubeFixture) { f.api.RefuseSecrets() },
+		"its Secret refused": {func(f *kubeFixture) { f.cluster.RefuseSecrets() },
 			sandbox.WhyConfiguration, "refused to"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -394,7 +431,7 @@ func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
 			if why, _ := sandbox.WhyOf(err); why != c.why || !strings.Contains(err.Error(), c.said) {
 				t.Fatalf("Create = %v (%s), want %s saying %q", err, why, c.why, c.said)
 			}
-			if pods := f.api.Pods(); len(pods) != 0 {
+			if pods := f.cluster.Pods(); len(pods) != 0 {
 				t.Errorf("the failed start left pods %v", pods)
 			}
 		})
@@ -402,15 +439,15 @@ func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
 	t.Run("ready behind an expired watch", func(t *testing.T) {
 		t.Parallel()
 		f := newKube(t)
-		f.start = func(pod kubeapi.Pod, secret kubeapi.Secret) {
-			f.serve(t, pod, secret)
-			f.api.ExpireWatches(1)
+		f.start = func(pod corev1.Pod, _ corev1.Secret) {
+			f.cluster.Ready(pod.Name)
+			f.cluster.ExpireWatches(1)
 		}
 		box, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-6"})
 		if err != nil {
 			t.Fatalf("Create = %v, want the ready pod found on the read after the watch expired", err)
 		}
-		if n := f.api.Watches(); n != 1 {
+		if n := f.cluster.Watches(); n != 1 {
 			t.Errorf("the start watched %d times, want once: the read after the expired watch found the pod ready", n)
 		}
 		if err := box.Close(t.Context()); err != nil {
@@ -419,39 +456,24 @@ func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
 	})
 }
 
-// ANOTHER NODE'S POD AND ANOTHER POD'S CERTIFICATE ARE REFUSED: a pod labelled
-// for another node is a box gone and off this node's listing, and a helper
-// that answers with any certificate but its own pod's (a pod address reused
-// by another box) is never trusted, nor sent the box's token.
+// ANOTHER NODE'S POD IS NO BOX OF THIS NODE'S: a pod labelled for another
+// node is a box gone, never driven, and off this node's listing.
 //
-// Mutation: drop the owner check from reach, or trust any certificate the
-// pool holds without the pod's name, and this fails.
-func TestAnotherNodesPodAndAnotherPodsCertificateAreRefused(t *testing.T) {
+// Mutation: drop the owner check from reach or from the listing, and this
+// fails.
+func TestAnotherNodesPodIsNoBoxOfThisNodes(t *testing.T) {
 	t.Parallel()
 	f := newKube(t)
 	ctx := t.Context()
-	mine, err := f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-7"})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	other, err := f.boxes.Create(ctx, sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-8"})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	secret, _ := f.api.Secret(mine.ID())
-	bearer := "Bearer " + string(secret.Data[sandbox.KubeBoxToken])
-	f.helpers.Point(mine.ID(), f.helpers.URL(other.ID()))
-	if _, err := f.engine(t).Attach(ctx, mine.ID()); err == nil {
-		t.Fatal("Attach through another pod's helper succeeded, want its certificate refused")
-	}
-	if slices.Contains(f.helpers.Sent(other.ID()), bearer) {
-		t.Error("the box's token was sent to another pod's helper")
-	}
-
-	f.api.SetPod(other.ID(), func(p *kubeapi.Pod) { p.Metadata.Labels["crewlet.ai/box-owner"] = "another-node" })
+	mine := f.kubeBox(t, sandbox.Spec{TurnID: "turn-7"})
+	other := f.kubeBox(t, sandbox.Spec{TurnID: "turn-8"})
+	f.cluster.SetPod(other.ID(), func(p *corev1.Pod) { p.Labels["crewlet.ai/box-owner"] = "another-node" })
+	execs := len(f.cluster.Execs())
 	if _, err := f.engine(t).Attach(ctx, other.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
 		t.Errorf("Attach of another node's pod = %v, want gone", err)
+	}
+	if n := len(f.cluster.Execs()); n != execs {
+		t.Errorf("reaching another node's pod ran %d execs in it, want none", n-execs)
 	}
 	listed, err := f.boxes.RunBoxes(ctx)
 	if err != nil || len(listed) != 1 || listed[0].SandboxID != mine.ID() {
@@ -470,8 +492,8 @@ const (
 
 // standInNode puts a node on box's login PATH that answers ensure's version
 // probe as Node 22 and ensure itself with line, appending to ~/ensured each
-// time ensure runs it. Written through the protocol, since the box's helper
-// keeps the box's home where its command names cannot reach it.
+// time ensure runs it. Written through the box, whose home the stand-in
+// cluster keeps elsewhere on this machine.
 func standInNode(t *testing.T, box sandbox.Sandbox, line string) {
 	t.Helper()
 	ctx := t.Context()
@@ -512,20 +534,20 @@ func boxFile(t *testing.T, box sandbox.Sandbox, rel string) string {
 	return string(raw)
 }
 
-// A KUBERNETES BOX'S BROWSER GOES THROUGH ENSURE OVER THE PROTOCOL: the step
-// writes the helper through the pod's helper with the cell's Chromium sandbox,
-// runs ensure once and reads its answer, ready (the server rooted at the
-// workspace) or withheld for the box's reason. A pod on its node's network is
-// withheld as host_network before the helper is written or ensure runs, at its
-// create and when a new engine reaches it. The box's node is a stand-in on its login PATH; the
-// helper's own cases drive a real one (internal/browser/boxhelper).
+// A KUBERNETES BOX'S BROWSER GOES THROUGH ENSURE OVER EXEC: the step writes
+// the helper into the box with the cell's Chromium sandbox, runs ensure once
+// and reads its answer, ready (the server rooted at the workspace) or
+// withheld for the box's reason. A pod on its node's network is withheld as
+// host_network before the helper is written or ensure runs, at its create
+// and when a new engine reaches it. The box's node is a stand-in on its login
+// PATH; the helper's own cases drive a real one (internal/browser/boxhelper).
 //
 // Mutations, each red: judge a kubernetes box by the host check; drop the
 // pod's hostNetwork at create or at Connect; write the helper's settings as
 // required whatever the launch hands.
-func TestAKubernetesBoxsBrowserGoesThroughEnsureOverTheProtocol(t *testing.T) {
+func TestAKubernetesBoxsBrowserGoesThroughEnsureOverExec(t *testing.T) {
 	t.Parallel()
-	settings := boxhelper.Folder(boxproto.Home) + "/config.json"
+	settings := boxhelper.Folder(sandbox.DefaultHome) + "/config.json"
 	t.Run("ready", func(t *testing.T) {
 		t.Parallel()
 		f := newKube(t)
@@ -536,14 +558,14 @@ func TestAKubernetesBoxsBrowserGoesThroughEnsureOverTheProtocol(t *testing.T) {
 		standInNode(t, box, kubeEnsureReady)
 		out := kubeBrowser(t, box)
 		if out.Record.State != browser.EnsureReady || out.Server == nil ||
-			!slices.Contains(out.Server.Args, boxproto.Home+"/"+sandbox.WorkspaceSubdir) {
+			!slices.Contains(out.Server.Args, sandbox.DefaultHome+"/"+sandbox.WorkspaceSubdir) {
 			t.Fatalf("the browser is %+v, server %+v; want it ready, served at the box's workspace", out.Record,
 				out.Server)
 		}
 		var written struct {
 			Sandbox browser.ChromiumSandbox `json:"sandbox"`
 		}
-		if err := json.Unmarshal([]byte(boxFile(t, box, strings.TrimPrefix(settings, boxproto.Home+"/"))),
+		if err := json.Unmarshal([]byte(boxFile(t, box, strings.TrimPrefix(settings, sandbox.DefaultHome+"/"))),
 			&written); err != nil || written.Sandbox != browser.SandboxWaived {
 			t.Errorf("the helper's settings name Chromium's sandbox %q (%v), want waived", written.Sandbox, err)
 		}
@@ -568,9 +590,9 @@ func TestAKubernetesBoxsBrowserGoesThroughEnsureOverTheProtocol(t *testing.T) {
 	t.Run("on its node's network", func(t *testing.T) {
 		t.Parallel()
 		f := newKube(t)
-		f.start = func(pod kubeapi.Pod, secret kubeapi.Secret) {
-			f.api.SetPod(pod.Metadata.Name, func(p *kubeapi.Pod) { p.Spec.HostNetwork = true })
-			f.serve(t, pod, secret)
+		f.start = func(pod corev1.Pod, _ corev1.Secret) {
+			f.cluster.SetPod(pod.Name, func(p *corev1.Pod) { p.Spec.HostNetwork = true })
+			f.cluster.Ready(pod.Name)
 		}
 		made, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-b3"})
 		if err != nil {
@@ -588,7 +610,7 @@ func TestAKubernetesBoxsBrowserGoesThroughEnsureOverTheProtocol(t *testing.T) {
 				t.Errorf("%s: the browser is %+v, want withheld host_network loopback", name, out.Record)
 			}
 		}
-		if got := boxFile(t, made, strings.TrimPrefix(settings, boxproto.Home+"/")); got != "" {
+		if got := boxFile(t, made, strings.TrimPrefix(settings, sandbox.DefaultHome+"/")); got != "" {
 			t.Errorf("the helper was written into a pod on its node's network: %s", got)
 		}
 		if ran := boxFile(t, made, "ensured"); ran != "" {

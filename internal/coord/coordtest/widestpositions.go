@@ -273,7 +273,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	for i := 0; len(meter.Boxes) < coord.MaxBoxMeterBoxes; i++ {
 		if uid := numbered(i, coord.MaxBoxMeterUID); coord.BoxMeterShardOf(uid) == meter.Shard {
 			meter.Boxes = append(meter.Boxes, coord.BoxMeterEntry{UID: uid, BoxMeterFigures: meter.Folded,
-				Sampled: widestAt, Gone: widestAt})
+				PeakCPUMillicores: math.MaxInt64, PeakMemoryMiB: math.MaxInt64, Sampled: widestAt, Gone: widestAt})
 		}
 	}
 	add(PositionsWidest{Class: coord.BoxMeterClass, Key: coord.BoxMeterKey(meter.Shard),

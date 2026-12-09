@@ -137,7 +137,7 @@
 // its setup ran with, so the box's npm reaches the mirror, token, proxy and CA
 // the run's own npm would; a kept container box holds no environment of its
 // own, so the launch hands it. The supervisor keeps its allowlist. A
-// kubernetes box is written to and runs ensure over the box protocol, as it
+// kubernetes box is written to and runs ensure over its pod's exec, as it
 // runs everything, and its relay reaches the bridge at the fleet's published
 // address, so its browser needs no port of its own.
 //

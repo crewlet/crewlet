@@ -34,10 +34,12 @@ func TestAKubernetesCatalogueRunsAKeyedEntry(t *testing.T) {
 }
 
 // THE BLOCK NAMES WHAT THE API SERVER AND A REVIEWED IMAGE ACCEPT: a namespace
-// that is a DNS label, an image pinned by digest, a runtime class, a default
-// size within its ceiling and a hard time limit. Each refused at its own line.
+// that is a DNS label, an image pinned by digest, a runtime class, node labels
+// and tolerations as the API server spells them, a default size within its
+// ceiling and a hard time limit. Each refused at its own line.
 //
-// Mutation: accept a tag, or a default above the ceiling, and this fails.
+// Mutation: accept a tag, a default above the ceiling, or a node selector the
+// API server would refuse, and this fails.
 func TestAKubernetesBlockIsHeldToWhatTheClusterAccepts(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, from, to, path, says string }{
@@ -51,6 +53,12 @@ func TestAKubernetesBlockIsHeldToWhatTheClusterAccepts(t *testing.T) {
 			"at least"},
 		{"a short hard limit", "max_run_seconds: 3600", "max_run_seconds: 60",
 			"providers.sandbox.kubernetes.max_run_seconds", "600"},
+		{"a node selector key that is no label key", "node_selector: {pool: boxes}",
+			"node_selector: {\"-pool\": boxes}", "providers.sandbox.kubernetes.node_selector.-pool", "label key"},
+		{"a node selector value that is no label value", "node_selector: {pool: boxes}",
+			"node_selector: {pool: \"box pool\"}", "providers.sandbox.kubernetes.node_selector.pool", "label value"},
+		{"a toleration key that is no label key", "key: boxes,", "key: \"boxes/\",",
+			"providers.sandbox.kubernetes.tolerations[0].key", "label key"},
 		{"a toleration naming a value it ignores", "operator: Exists,", "operator: Exists, value: x,",
 			"providers.sandbox.kubernetes.tolerations[0].value", "takes none"},
 		{"finalizers, which no box pod carries", "max_run_seconds: 3600",

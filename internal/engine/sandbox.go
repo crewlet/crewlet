@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/google/uuid"
 
@@ -33,7 +34,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -253,21 +253,15 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 }
 
 // kubeAPI is the client of the cluster the engine runs in, through its pod's
-// own token; a suite stands its own server in.
-var kubeAPI = func() (*kubeapi.Client, error) {
-	in, err := kubeapi.InCluster()
-	if err != nil {
-		return nil, err
-	}
-	return kubeapi.New(in)
-}
+// own service account; a suite stands its own cluster in.
+var kubeAPI = sandbox.NewKubeAPI
 
 // kubeOptions maps the kubernetes block onto the backend's options.
 func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration) sandbox.KubeBoxesOptions {
-	tolerations := make([]kubeapi.Toleration, 0, len(k.Tolerations))
+	tolerations := make([]corev1.Toleration, 0, len(k.Tolerations))
 	for _, t := range k.Tolerations {
-		tolerations = append(tolerations, kubeapi.Toleration{Key: t.Key, Operator: t.Operator, Value: t.Value,
-			Effect: t.Effect})
+		tolerations = append(tolerations, corev1.Toleration{Key: t.Key, Operator: corev1.TolerationOperator(t.Operator),
+			Value: t.Value, Effect: corev1.TaintEffect(t.Effect)})
 	}
 	return sandbox.KubeBoxesOptions{
 		Namespace: k.Namespace, Image: k.Image, RuntimeClass: k.RuntimeClass,

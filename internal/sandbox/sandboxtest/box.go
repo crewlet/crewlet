@@ -146,9 +146,12 @@ func testAReadTellsAFileUntouchedSinceItsOpen(t *testing.T, box sandbox.Sandbox,
 }
 
 // A READ TELLS A FILE GROWN SINCE ITS OPEN, on every open: what it read, to
-// the size the open found, is the start of a file still being written.
+// the size the open found, is the start of a file still being written. So
+// does one grown once the read had read to its end, since "since" runs to the
+// ask, not to the read's end.
 //
-// Mutation: tell an append as no change, or as a change.
+// Mutation: tell an append as no change, or as a change; or tell only what
+// the read itself saw.
 func testAReadTellsAFileGrownSinceItsOpen(t *testing.T, box sandbox.Sandbox, edit InPlace) {
 	path := pathIn(box, "grows.log")
 	for name, open := range opens(box) {
@@ -156,6 +159,20 @@ func testAReadTellsAFileGrownSinceItsOpen(t *testing.T, box sandbox.Sandbox, edi
 		if got := changeAfter(t, open, path, func() { edit.Append(t, path, []byte("more\n")) }); got != sandbox.FileAppended {
 			t.Errorf("%s of a file appended to tells %q, want %q", name, got, sandbox.FileAppended)
 		}
+		write(t, box, path, pattern(1000))
+		r, err := open(t.Context(), path)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := io.ReadAll(r); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		edit.Append(t, path, []byte("more once read\n"))
+		if got, err := sandbox.ChangeOf(r); err != nil || got != sandbox.FileAppended {
+			t.Errorf("%s of a file appended to once read tells %q (%v), want %q", name, got, err,
+				sandbox.FileAppended)
+		}
+		_ = r.Close()
 	}
 }
 
