@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -49,10 +50,12 @@ func (x *fixture) commit(files map[string]string, message string) string {
 	return id
 }
 
-// push pushes refspecs of the work tree to name through the first Gitlet node.
+// push pushes refspecs of the work tree to name through the first Gitlet node,
+// riding out a node that answers 503 (gitlettest.Person.PushThrough): no case
+// here is about the push.
 func (x *fixture) push(name string, refspecs ...string) {
 	x.t.Helper()
-	if res := x.p.PushArgs(x.t.Context(), x.work, []string{"--force"}, x.url(0, name), refspecs...); res.Err != nil {
+	if res := x.p.PushThrough(x.t.Context(), x.work, []string{"--force"}, x.url(0, name), refspecs...); res.Err != nil {
 		x.t.Fatalf("git push %v: %s", refspecs, res)
 	}
 }
@@ -75,7 +78,9 @@ func (x *fixture) repo(name string) string {
 
 // server is a query server over the i-th Gitlet node's cache and pool, o's
 // unset fields filled: the node's own id, cache and pool, a share of its read
-// lane, and no chart.
+// lane, and no chart. Its reads wait a minute on their sync, not production's
+// statelog.ReadBudget, which a loaded runner outlasts: a case whose claim is
+// the budget sets its own (query.SetSyncWait).
 func (x *fixture) server(i int, o query.Options) *query.Server {
 	x.t.Helper()
 	n := x.f.Nodes()[i]
@@ -104,6 +109,7 @@ func (x *fixture) server(i int, o query.Options) *query.Server {
 	if err != nil {
 		x.t.Fatal(err)
 	}
+	query.SetSyncWait(s, time.Minute)
 	return s
 }
 

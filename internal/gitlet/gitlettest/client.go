@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 )
@@ -183,6 +185,32 @@ func (p *Person) PushArgs(ctx context.Context, dir string, opts []string, url st
 	stdout, stderr, err := p.git.TryContext(ctx, dir, nil, args...)
 	return Pushed{Refs: parsePorcelain(stdout), Stdout: stdout, Stderr: stderr, Err: err}
 }
+
+// PushThrough is PushArgs for a case whose claim is not the push itself: a push
+// the node answers 503 (behind, a stalled broker, busy slots) is made again
+// until it is answered otherwise, within a minute, as a person's git would be
+// retried. The same refspecs pushed again land the same tips, so a 503 whose
+// outcome is unknown changes nothing.
+func (p *Person) PushThrough(ctx context.Context, dir string, opts []string, url string, refspecs ...string) Pushed {
+	p.t.Helper()
+	giveUp := time.After(time.Minute) //fixedwait:liveness
+	for {
+		res := p.PushArgs(ctx, dir, opts, url, refspecs...)
+		if res.Err == nil || !answered503.MatchString(res.Stderr) {
+			return res
+		}
+		select {
+		case <-giveUp:
+			return res
+		case <-ctx.Done():
+			return res
+		case <-time.After(100 * time.Millisecond): //fixedwait:liveness
+		}
+	}
+}
+
+// answered503 is git's report of a 503 from the remote.
+var answered503 = regexp.MustCompile(`\b503\b`)
 
 // parsePorcelain reads `git push --porcelain`'s status lines:
 // "<flag>\t<src>:<dst>\t<summary>".
