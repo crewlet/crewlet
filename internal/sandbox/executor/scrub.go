@@ -384,6 +384,17 @@ type scrubber struct {
 	// which each string value's rewrite tells ([payloadScrub]); nil finds
 	// none.
 	media *mediaPlan
+	// definitions says a transcript line's loaded tool definitions the
+	// rewrite renamed are cut out of it ([scrubber.cuttingDefinitions]).
+	definitions bool
+}
+
+// cuttingDefinitions is s cutting, where on says so, every loaded tool
+// definition the rewrite renamed out of its transcript line
+// ([loadedToolsRecord]).
+func (s scrubber) cuttingDefinitions(on bool) scrubber {
+	s.definitions = on
+	return s
 }
 
 // firstReading is s staging its texts through pieces, on its text way first
@@ -1753,7 +1764,10 @@ func measureLines(src io.Reader, s scrubber, plan *tarPlan) (int64, error) {
 	src, done := plan.gate.pieces(src, true)
 	defer done()
 	l := newLineReader(src, s.way(jsonWay))
-	defs := &definitionsReading{}
+	var defs *definitionsReading
+	if s.definitions {
+		defs = &definitionsReading{}
+	}
 	var asJSON rewriteOut
 	var size int64
 	if c := plan.carry; c != nil {
@@ -1893,6 +1907,25 @@ func lineKeptAs(alone bool, jsonErr, textErr error) (text bool, err error) {
 // the second. The package doc's "A definition the scrub renamed is cut out of
 // its line" has the reading of both releases.
 const loadedToolsRecord = "deferred_tools_record"
+
+// definitionsSender is a [carrier] whose harness sends each definition its
+// transcript keeps again, as a tool of a resumed session's every request:
+// Claude Code's alone, so only its take cuts them ([scrubber.definitions]).
+//
+// SCOPED, NEVER EVERY TRANSCRIPT'S: the cut exists because a marked tool name
+// fails the provider's pattern, and only Claude Code sends definitions again.
+// A line that loses one keeps its payloads inline, so a trimmer's take that
+// cut would keep inline what its box counted as media, and the box's count
+// would be no lower bound ([mediaLowAwk]).
+type definitionsSender interface{ sendsDefinitions() }
+
+// takeScrubber is what a take of c's session scrubs it with: values taken
+// out, and the loaded definitions the rewrite renamed cut where c's harness
+// sends them again ([definitionsSender]).
+func takeScrubber(c carrier, values []string) scrubber {
+	_, sends := c.(definitionsSender)
+	return newScrubber(values).cuttingDefinitions(sends)
+}
 
 // providerToolNameMax is the longest name the provider takes for a tool.
 const providerToolNameMax = 128

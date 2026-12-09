@@ -301,7 +301,7 @@ func TestTheSpoolIsHeldToItsRoom(t *testing.T) {
 // after a first element cut, and a case's bytes or its copy go red.
 func TestTheCutTakesTheBytesItCountedWhereverItsElementsLie(t *testing.T) {
 	t.Parallel()
-	s := newScrubber([]string{ltServer})
+	s := newScrubber([]string{ltServer}).cuttingDefinitions(true)
 	for name, tc := range map[string]struct{ all, kept []string }{
 		"first":          {[]string{ltRenamed, ltEcho, ltSend}, []string{ltEcho, ltSend}},
 		"middle":         {[]string{ltEcho, ltRenamed, ltSend}, []string{ltEcho, ltSend}},

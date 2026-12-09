@@ -1223,6 +1223,10 @@ func claudeOnDemand(paths Paths, session string, at packAt) string {
 // ([claudeArchiveFormat]).
 func (ClaudeCode) layout() archiveLayout { return archiveTar }
 
+// sendsDefinitions says a resumed Claude Code session sends each loaded tool
+// definition its transcript keeps again ([definitionsSender]).
+func (ClaudeCode) sendsDefinitions() {}
+
 // charges reports whether member is session's main thread, whose lines after
 // the counted reply the count charges ([carrier.charges], [meterArchive]).
 func (ClaudeCode) charges(session, member string) bool {

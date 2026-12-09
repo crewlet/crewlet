@@ -225,7 +225,7 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	bounds := plainBounds(scrubPlainMax).gatedBy(scrubbing, large).remembering(remembered).
 		spooling(spoolPlace{dir: take.Spool.Dir, take: take.Spool.Take, give: take.Spool.Give,
 			spooled: take.Spool.Spooled}).tallying(tally).counting(plain)
-	scrub := newScrubber(take.Scrub)
+	scrub := takeScrubber(carries, take.Scrub)
 	archive.RunStart = keptRunStart(scrub, archive.RunStart)
 	// WHERE A CHAT FILE'S RUN BEGAN, checked against the raw bytes the scrub
 	// reads, the only place they exist: the kept archive is rewritten.
