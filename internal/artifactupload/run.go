@@ -225,11 +225,11 @@ func (r *run) holdRecord(ctx context.Context, record string, busy error) error {
 	if r.op == "" {
 		return nil
 	}
-	lease, err := r.s.holdFinalize(ctx, record, busy)
+	lease, epoch, err := r.s.holdFinalize(ctx, record, busy)
 	if err != nil {
 		return err
 	}
-	r.lease, r.claim.Epoch = lease, lease.tenure()
+	r.lease, r.claim.Epoch = lease, epoch
 	return nil
 }
 
@@ -358,6 +358,12 @@ func (r *run) claimUpload(ctx context.Context, upload string, p purpose) (claime
 		if serr := r.succeeds(rec); serr != nil {
 			return serr
 		}
+		if r.lease == nil {
+			// A RUN UNDER NO KEY holds no tenure of its own, so it claims
+			// under the record's, and a stale keyed run is still judged by
+			// the epoch a give-back left.
+			r.claim.Epoch = rec.Claim.Epoch
+		}
 		// THE WINDOW IS THE STORE'S to close, asked by every round that may
 		// move the upload from open to finalizing.
 		switch open, werr := s.windowOpen(ctx, upload); {
@@ -376,7 +382,10 @@ func (r *run) claimUpload(ctx context.Context, upload string, p purpose) (claime
 // holds reports whether rec is still this run's claim: finalizing for its
 // operation, by this very run. Every write a run makes to a record it claimed
 // asks it inside the record's compare-and-set (package doc, "Who writes a
-// claimed record").
+// claimed record"). A run stamps its epoch once, before it first writes its
+// claim (holdRecord; claimUpload's round for a run under no key), so Run alone
+// decides today; the whole claimant is compared so a second stamp could not
+// pass.
 func (r *run) holds(rec *record) bool {
 	return rec.State == stateFinalizing && rec.FinalizeKey == r.op && rec.Claim == r.claim
 }

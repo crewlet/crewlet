@@ -41,10 +41,11 @@ type finalizeLease struct {
 }
 
 // holdFinalize claims record's finalize lease for one run, refused as busy
-// while another run holds it, on the store's word. An error is UNKNOWN:
-// nothing is claimed, and the caller is told to try again, never that a run
-// holds it.
-func (s *Service) holdFinalize(ctx context.Context, record string, busy error) (*finalizeLease, error) {
+// while another run holds it, on the store's word, answering the tenure the
+// store granted: the epoch the run's claims record, read before any renewal
+// could clear it. An error is UNKNOWN: nothing is claimed, and the caller is
+// told to try again, never that a run holds it.
+func (s *Service) holdFinalize(ctx context.Context, record string, busy error) (*finalizeLease, int64, error) {
 	l := &finalizeLease{
 		leases: s.leases, mono: s.mono, resource: coord.UploadFinalizeResource(record),
 		owner: s.holder + "/" + uuid.NewString(), ttl: s.ttl, every: s.ttl / coord.KeptRenewals,
@@ -58,15 +59,15 @@ func (s *Service) holdFinalize(ctx context.Context, record string, busy error) (
 	})
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("artifactupload: claim upload %s for this publish: %w", record, err)
+		return nil, 0, fmt.Errorf("artifactupload: claim upload %s for this publish: %w", record, err)
 	case lease == nil:
-		return nil, fmt.Errorf("%w (%s)", busy, refusal)
+		return nil, 0, fmt.Errorf("%w (%s)", busy, refusal)
 	}
 	l.epoch, l.through = lease.Epoch, coord.ExclusiveThrough(asked, l.ttl, l.every)
 	life, end := context.WithCancel(context.WithoutCancel(ctx))
 	l.end = end
 	go l.hold(life)
-	return l, nil
+	return l, lease.Epoch, nil
 }
 
 // stillRunning is the answer while another run holds record's finalize lease
@@ -123,13 +124,6 @@ func (l *finalizeLease) beat(ctx context.Context) bool {
 		return false
 	}
 	return true
-}
-
-// tenure is the lease's epoch: the fencing token a claim records.
-func (l *finalizeLease) tenure() int64 {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.epoch
 }
 
 // fence answers [ErrFinalizeLapsed] unless the run may still count on its

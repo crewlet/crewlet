@@ -146,3 +146,46 @@ func TestARunWhoseClaimARetryTookWritesNothing(t *testing.T) {
 		})
 	}
 }
+
+// AN UNKEYED CLAIM KEEPS THE EPOCH FLOOR: a keyed run gave an upload back at
+// its tenure, and a publish under no key, which holds no tenure of its own,
+// claims it under the record's and gives it back there. A keyed run stalled
+// under an older tenure is still refused by the epoch, not by its own clock
+// alone, which a suspended host stops.
+//
+// Mutation: let an unkeyed claim write its own epoch, 0, and the floor drops.
+func TestAnUnkeyedClaimKeepsTheEpochFloor(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := time.Now().UTC()
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(),
+		now: func() time.Time { return now }}
+	id := artifacts.IDFor("an artifact")
+	given := claimant{Epoch: 7}
+	rec := &record{ID: uuid.NewString(), Principal: "ada", Purpose: purposePublish,
+		Artifact: artifactString(id), Created: now, Expires: now.Add(time.Hour), State: stateOpen,
+		Claim: given}
+	if _, err := s.writeRecord(ctx, rec, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.openWindow(ctx, rec.ID, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	r := &run{s: s, principal: "ada", id: id, claim: claimant{Run: "a run under no key"}}
+	claimed, first, err := r.claimUpload(ctx, rec.ID, purposePublish)
+	if err != nil || !first {
+		t.Fatalf("premise: the unkeyed claim answered first %t, %v", first, err)
+	}
+	if want := (claimant{Run: r.claim.Run, Epoch: given.Epoch}); claimed.Claim != want || !r.holds(claimed) {
+		t.Errorf("the unkeyed claim recorded %+v, held %t; want %+v", claimed.Claim, r.holds(claimed), want)
+	}
+	r.upload, r.stage, r.first = claimed, claimed, true
+	refusal := fmt.Errorf("%w: the head moved", ErrInvalid)
+	if err := r.undo(ctx, refusal, true, true); !errors.Is(err, refusal) {
+		t.Fatalf("premise: the give-back answered %v", err)
+	}
+	back, _, err := s.readRecord(ctx, rec.ID)
+	if err != nil || back == nil || back.State != stateOpen || back.Claim != given {
+		t.Errorf("the unkeyed give-back left %+v, %v; want it open at %+v", back, err, given)
+	}
+}

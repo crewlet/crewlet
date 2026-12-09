@@ -112,20 +112,21 @@
 // stalled past its lease never takes the record from its successor. A stage
 // nobody made counts as tenure 0, so a run past its lease never creates one,
 // and two attempts that both found it missing are ordered the same way: the one
-// whose creation lost takes it up from the other. Every write the run makes to
-// the record after that (the files it stores, its close, the undo of a refusal
-// and the close a landed read answers) asks, inside the record's
-// compare-and-set, whether the record is still finalizing for this run (an undo
-// of an outcome nobody established writes nothing at all). The lease alone
-// cannot answer it: it says who may start writing, and a run whose lease lapsed
-// may still be past its last check. A run whose claim was taken writes nothing,
-// and answers as an outcome it cannot establish (ErrFinalizeLapsed): its
-// version, if it lands, is the retry's answer, and what it stored stays held
-// for that retry's version to name. Two rounds go unasked, accounting after the
-// run's own guarded one: the undo's lowering of Kept by the bytes it just
-// deleted, which only frees what that round dropped, and the close's marking of
-// the files it deleted, on a record its close settled, which no claim writes
-// again.
+// whose creation lost takes it up from the other. A run under no key holds no
+// tenure and claims under the record's, so a give-back's epoch stays the floor.
+// Every write the run makes to the record after that (the files it stores, its
+// close, the undo of a refusal and the close a landed read answers) asks,
+// inside the record's compare-and-set, whether the record is still finalizing
+// for this run (an undo of an outcome nobody established writes nothing at
+// all). The lease alone cannot answer it: it says who may start writing, and a
+// run whose lease lapsed may still be past its last check. A run whose claim
+// was taken writes nothing, and answers as an outcome it cannot establish
+// (ErrFinalizeLapsed): its version, if it lands, is the retry's answer, and
+// what it stored stays held for that retry's version to name. Two rounds go
+// unasked, accounting after the run's own guarded one: the undo's lowering of
+// Kept by the bytes it just deleted, which only frees what that round dropped,
+// and the close's marking of the files it deleted, on a record its close
+// settled, which no claim writes again.
 //
 // A run gives the record back after a refusal only where no other attempt of
 // its operation can still land on it: it claimed the record fresh, or the
