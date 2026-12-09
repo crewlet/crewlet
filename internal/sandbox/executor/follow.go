@@ -94,7 +94,7 @@ func (f *follower) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.LiveR
 		if err := f.events.read(ctx, box, out.Stdout, by, done, f.now); err != nil {
 			return sandbox.LiveRead{}, err
 		}
-		f.spoke = f.spoke || f.events.spoke()
+		f.hear()
 	}
 	if f.spoke {
 		return f.events.reading(read, sandbox.SourceTranscript), nil
@@ -129,7 +129,19 @@ func (f *follower) Advance(ctx context.Context, box sandbox.Sandbox) error {
 		return err
 	}
 	f.events.keepLast = out.keepsLast()
-	return f.events.read(ctx, box, out.Stdout, f.now().Add(liveReadShare), done, f.now)
+	err = f.events.read(ctx, box, out.Stdout, f.now().Add(liveReadShare), done, f.now)
+	f.hear()
+	return err
+}
+
+// hear makes the transcript the account shown once it has had an entry, and
+// lets go of the error stream, which is never read again: a reading kept
+// between reads then holds one stream's redaction, never two
+// (checkpointHeldBytes), however long the error stream ran before.
+func (f *follower) hear() {
+	if !f.spoke && f.events.spoke() {
+		f.spoke, f.errs = true, liveStream{}
+	}
 }
 
 // doneIn reads whether the job is done. DONE MEANS WHOLE: the wrapper writes

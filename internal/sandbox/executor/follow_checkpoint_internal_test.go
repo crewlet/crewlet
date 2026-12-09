@@ -109,6 +109,46 @@ func TestAReadingHoldsNoMoreThanTwiceItsViewOfWhatIsNotFinal(t *testing.T) {
 	}
 }
 
+// A READING LETS GO OF ITS ERROR STREAM ONCE ITS TRANSCRIPT SPEAKS: the
+// error stream is shown only until then, so a reading kept between reads
+// holds the transcript's redaction alone, never the error stream's beside it,
+// whether a viewer's read or a collection's advance hears the first entry.
+//
+// Mutation: keep the error stream once the transcript is the account shown,
+// and the reading holds its redaction for the rest of the run.
+func TestAReadingLetsGoOfItsErrorStreamOnceItsTranscriptSpeaks(t *testing.T) {
+	t.Parallel()
+	for _, heard := range []string{"read", "advance"} {
+		runner, b, p := claudeRun(t, nil)
+		b.Put(p.Stream(), "")
+		b.Put(p.Err(), "starting the run\n")
+		f := runner.Follow(sandbox.RunHandle{}).(*follower)
+		first, err := f.Read(t.Context(), b)
+		if err != nil {
+			t.Fatalf("%s: the first read: %v", heard, err)
+		}
+		if first.Source != sandbox.SourceStderr || f.errs.text.written == nil {
+			t.Fatalf("%s: the first read shows %q; want the error stream, read and held", heard, first.Source)
+		}
+		b.AppendInPlace(p.Stream(), []byte(strings.Join(runEntries(3), "\n")+"\n"))
+		if heard == "read" {
+			_, err = f.Read(t.Context(), b)
+		} else {
+			err = f.Advance(t.Context(), b)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", heard, err)
+		}
+		if !f.spoke || f.errs.began || f.errs.text.written != nil {
+			t.Errorf("%s: after the transcript's first entries the reading holds its error stream "+
+				"(began %v, text kept %v)", heard, f.errs.began, f.errs.text.written != nil)
+		}
+		if next, err := f.Read(t.Context(), b); err != nil || next.Source != sandbox.SourceTranscript {
+			t.Errorf("%s: the next read shows %q (%v); want the transcript", heard, next.Source, err)
+		}
+	}
+}
+
 // stuckStream is a redaction that writes each piece as it comes and makes
 // none of it final: a live stream that trails through a long line.
 type stuckStream struct{ w io.Writer }
