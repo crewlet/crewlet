@@ -462,7 +462,7 @@ func geminiSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
 	name := "session-2026-11-24T00-00-" + session[:8] + ".jsonl"
 	box.Put(PathsFor(box).GeminiChats()+"/"+name, string(bytes.Join(lines, nil)))
 	answering(box, map[string]string{"ls -1 ": name + "\n"})
-	return summaryBox{GeminiCLI{}, box, session, geminiRelease}
+	return summaryBox{GeminiCLI{}, box, session, geminiRelease()}
 }
 
 const qwenSummaryFixture = "testdata/qwen/0.28.4/holdings/compacted.chat.jsonl.gz"
@@ -474,7 +474,7 @@ func qwenSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
 	path := PathsFor(box).QwenDir() + "/projects/-work/chats/" + session + ".jsonl"
 	box.Put(path, string(bytes.Join(edit(fixtureLines([]byte(gunzipped(t, qwenSummaryFixture)))), nil)))
 	answering(box, map[string]string{"/chats/": path + "\n"})
-	return summaryBox{QwenCode{}, box, session, qwenRelease}
+	return summaryBox{QwenCode{}, box, session, qwenRelease()}
 }
 
 func openCodeSummaryBox(t *testing.T, edit func(doc map[string]any)) summaryBox {
@@ -483,7 +483,7 @@ func openCodeSummaryBox(t *testing.T, edit func(doc map[string]any)) summaryBox 
 	edit(doc)
 	box := sandbox.NewFakeSandbox("b")
 	box.Put(PathsFor(box).SessionCapture(), string(gzipOf(t, string(lineOf(t, doc)))))
-	return summaryBox{OpenCode{}, box, "ses_summary", openCodeRelease}
+	return summaryBox{OpenCode{}, box, "ses_summary", openCodeRelease()}
 }
 
 func grokSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
@@ -518,9 +518,9 @@ func kimiSummaryBox(t *testing.T, fixture string, edit func([][]byte) [][]byte) 
 	const session = "session_0f0e0d0c0b0a"
 	box := sandbox.NewFakeSandbox("b")
 	path := PathsFor(box).KimiSessions() + "/work/" + session + "/agents/main/wire.jsonl"
-	box.Put(path, string(bytes.Join(edit(fixtureLines(kimiFixture(t, kimiSupported, fixture))), nil)))
+	box.Put(path, string(bytes.Join(edit(fixtureLines(kimiFixture(t, kimiSupported(), fixture))), nil)))
 	answering(box, map[string]string{"wire.jsonl": path + "\n"})
-	return summaryBox{Kimi{}, box, session, kimiSupported}
+	return summaryBox{Kimi{}, box, session, kimiSupported()}
 }
 
 func hermesSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
@@ -539,7 +539,7 @@ func piSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
 	box := sandbox.NewFakeSandbox("b")
 	box.Put(PathsFor(box).PiSessionFile(session), string(bytes.Join(
 		edit(fixtureLines(piFixture(t, "compacted.session.jsonl"))), nil)))
-	return summaryBox{Pi{}, box, session, piSupported}
+	return summaryBox{Pi{}, box, session, piSupported()}
 }
 
 // A SUMMARY IS KEPT SCRUBBED AND REDACTED: a value the job's capture is
@@ -716,15 +716,15 @@ func TestReceiptsAndTheSummaryTakeOneWalkOfTheRecord(t *testing.T) {
 		}},
 		{name: "kimi code", box: func(t *testing.T) oneWalkBox {
 			const session = "session_6752b286-da65-4fa6-b177-7c428c2282fe"
-			_, compaction := lineWith(t, fixtureLines(kimiFixture(t, kimiSupported, "compacted.wire.jsonl")),
+			_, compaction := lineWith(t, fixtureLines(kimiFixture(t, kimiSupported(), "compacted.wire.jsonl")),
 				"context.apply_compaction")
-			record := append(kimiFixture(t, kimiSupported, "steered.wire.jsonl"), edited(t, compaction,
+			record := append(kimiFixture(t, kimiSupported(), "steered.wire.jsonl"), edited(t, compaction,
 				func(m map[string]any) { m["summary"] = words })...)
 			box := sandbox.NewFakeSandbox("b")
 			file := PathsFor(box).KimiSessions() + "/wd_wk_221ce7ca232a/" + session + "/agents/main/wire.jsonl"
 			box.Put(file, string(record))
 			answering(box, map[string]string{"wire.jsonl": file + "\n"})
-			return oneWalkBox{NewKimi(), box, sandbox.MainThreadAsk{Session: session, Release: kimiSupported,
+			return oneWalkBox{NewKimi(), box, sandbox.MainThreadAsk{Session: session, Release: kimiSupported(),
 				Takes: []sandbox.AskedTake{{Take: kimiSteeredInbox}}}, file, []string{kimiSteeredInbox}}
 		}},
 		{name: "pi", box: func(t *testing.T) oneWalkBox {
@@ -739,7 +739,7 @@ func TestReceiptsAndTheSummaryTakeOneWalkOfTheRecord(t *testing.T) {
 			box := sandbox.NewFakeSandbox("b")
 			file := PathsFor(box).PiSessionFile(session)
 			box.Put(file, string(record))
-			return oneWalkBox{NewPi(), box, sandbox.MainThreadAsk{Session: session, Release: piSupported,
+			return oneWalkBox{NewPi(), box, sandbox.MainThreadAsk{Session: session, Release: piSupported(),
 				Takes: []sandbox.AskedTake{{Take: "inbox-steer-1", Digest: "sha256:not-read"}}}, file,
 				[]string{"inbox-steer-1"}}
 		}},
@@ -793,7 +793,7 @@ func TestReceiptsAndTheSummaryTakeOneWalkOfTheRecord(t *testing.T) {
 			box.Put(PathsFor(box).QwenRunStart(), session+" 0\n")
 			answering(box, map[string]string{"/chats/": file + "\n"})
 			takes := qwenTakes("MARK-R6-START drained note MARK-R6-END")
-			return oneWalkBox{New(QwenCode{}), box, sandbox.MainThreadAsk{Session: session, Release: qwenRelease,
+			return oneWalkBox{New(QwenCode{}), box, sandbox.MainThreadAsk{Session: session, Release: qwenRelease(),
 				Takes: []sandbox.AskedTake{{Take: takes[0].InboxID, Digest: takes[0].Digest}}}, file, []string{"i-1"}}
 		}},
 	} {

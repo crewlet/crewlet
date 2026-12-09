@@ -546,7 +546,7 @@ func TestAPiSessionContinuesOnlyBetweenBoxesOnTheSupportedRelease(t *testing.T) 
 		if ok != tc.ok || ok == (why != "") {
 			t.Errorf("Continues(%q, %q) = %v, %q", tc.box, tc.writer, ok, why)
 		}
-		for _, r := range []string{tc.box, tc.writer, piSupported} {
+		for _, r := range []string{tc.box, tc.writer, piSupported()} {
 			if !ok && r != "" && !strings.Contains(why, "Pi "+r) {
 				t.Errorf("Continues(%q, %q): %q does not name Pi %s", tc.box, tc.writer, why, r)
 			}
@@ -574,7 +574,7 @@ func TestAPiOlderThanTheSupportedReleaseIsRefusedAtTheStart(t *testing.T) {
 		printed string
 		runs    bool
 	}{{"1.5.2", false}, {"1.6.0", true}, {"1.7.0", true}, {"1.6.0-rc.1", false}, {"1.7.0-rc.1", false}} {
-		if releaseOf(tc.printed) == piSupported && tc.printed != piSupported {
+		if releaseOf(tc.printed) == piSupported() && tc.printed != piSupported() {
 			t.Errorf("releaseOf(%q) reads as the supported release", tc.printed)
 		}
 		bin := t.TempDir()
@@ -587,7 +587,7 @@ func TestAPiOlderThanTheSupportedReleaseIsRefusedAtTheStart(t *testing.T) {
 		if runs := err == nil && string(out) == "started\n"; runs != tc.runs {
 			t.Errorf("Pi %s: started %v (%v), want %v", tc.printed, runs, err, tc.runs)
 		}
-		if !tc.runs && (!strings.Contains(stderr.String(), tc.printed) || !strings.Contains(stderr.String(), piSupported)) {
+		if !tc.runs && (!strings.Contains(stderr.String(), tc.printed) || !strings.Contains(stderr.String(), piSupported())) {
 			t.Errorf("Pi %s was refused saying %q", tc.printed, stderr.String())
 		}
 	}

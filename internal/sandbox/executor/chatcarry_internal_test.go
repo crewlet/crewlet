@@ -22,7 +22,7 @@ import (
 func TestTheEngineAndBothGatesReadOneReleaseOffOnePrint(t *testing.T) {
 	t.Parallel()
 	script := releaseRead(`printf '%s' "$P"`) + "\n" +
-		"( " + releaseGate("Gemini CLI", geminiRelease) + "\n) 2> /dev/null && g=starts || g=refused\n" +
+		"( " + releaseGate("Gemini CLI", geminiRelease()) + "\n) 2> /dev/null && g=starts || g=refused\n" +
 		bareReleaseShell("rv") + `printf '%s %s\n' "$g" "$rv"`
 	for _, tc := range []struct {
 		print             string
@@ -52,12 +52,12 @@ func TestTheEngineAndBothGatesReadOneReleaseOffOnePrint(t *testing.T) {
 		}
 		gate, rv, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), " ")
 		release := releaseOf(tc.print)
-		engine, _ := GeminiCLI{}.Continues(release, geminiRelease)
-		if engine != tc.continues || (rv == geminiRelease) != engine {
+		engine, _ := GeminiCLI{}.Continues(release, geminiRelease())
+		if engine != tc.continues || (rv == geminiRelease()) != engine {
 			t.Errorf("%q: the engine reads %q and continues %v, the session gate reads %q; want both %v",
 				tc.print, release, engine, rv, tc.continues)
 		}
-		if starts := gate == "starts"; starts != tc.starts || (release == geminiRelease && !starts) {
+		if starts := gate == "starts"; starts != tc.starts || (release == geminiRelease() && !starts) {
 			t.Errorf("%q: the start gate %s it, want starts %v (the engine reads %q)", tc.print, gate,
 				tc.starts, release)
 		}

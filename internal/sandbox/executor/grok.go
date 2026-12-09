@@ -10,14 +10,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
 	"github.com/BurntSushi/toml"
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -74,17 +72,13 @@ func (Grok) ResidentPeak() ResidentPeak { return measuredPeak("2.0.15", 489, 570
 // (measured on 2.0.15).
 func (Grok) Resumes() bool { return true }
 
-// grokSupported is the one Grok Build release this runner is written for, every
-// behaviour here measured on it: the release the profile's written_for names
-// ([harnessprofile.Release]), so the profile and the runner never name two. An
-// older box, or one whose release cannot be read, is refused before anything
-// runs; a newer one runs a session of its own and never continues one; and a
-// session continues only where its writer and the box both run it exactly
-// ([Grok.Continues], [grokSessionGate]).
-var grokSupported = sync.OnceValue(func() string {
-	p, _ := harnessprofile.Builtin(GrokName)
-	return harnessprofile.Release(p.WrittenFor)
-})
+// grokSupported is the one Grok Build release this runner is written for, its
+// profile's executor floor ([runnerFloor]), every behaviour here measured on
+// it. An older box, or one whose release cannot be read, is refused before
+// anything runs; a newer one runs a session of its own and never continues
+// one; and a session continues only where its writer and the box both run it
+// exactly ([Grok.Continues], [grokSessionGate]).
+func grokSupported() string { return runnerFloor(GrokName) }
 
 // Session is the session a Grok Build run works in ([Harness.Session]): the one
 // it continues, or a new one under a UUID minted for it, which `-s` starts a

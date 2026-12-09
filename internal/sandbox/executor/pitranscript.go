@@ -648,7 +648,7 @@ func (Pi) notesHeld(ctx context.Context, box sandbox.Sandbox, session Session, t
 // it is: on the release its summary was read on, of a session a file is
 // named by.
 func (Pi) summaryWhy(ask sandbox.MainThreadAsk) string {
-	if why := summaryReleaseWhy(ask.Release, piSupported); why != "" {
+	if why := summaryReleaseWhy(ask.Release, piSupported()); why != "" {
 		return why
 	}
 	if !sandbox.ValidSessionID(ask.Session) {
