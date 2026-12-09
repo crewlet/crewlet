@@ -62,8 +62,7 @@ type ServerOptions struct {
 	// ([answerShape.weight]). Nil is a budget of this server's own.
 	Answers *queue.AnswerBudget
 
-	// Held is told how many ids the guard holds ([signedask.Meter]); nil is
-	// told nothing.
+	// Held counts the ids the guard holds ([signedask.Meter]); required.
 	Held signedask.Meter
 }
 

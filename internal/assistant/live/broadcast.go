@@ -252,8 +252,8 @@ type FleetOptions struct {
 	// Answers is the node's answer budget a replay holds its weight of
 	// ([replayWeight]).
 	Answers *queue.AnswerBudget
-	// Held is told how many ids the replay and stop guards hold
-	// ([signedask.Meter]); nil is told nothing.
+	// Held counts the ids the replay and stop guards hold
+	// ([signedask.Meter]); required.
 	Held signedask.Meter
 	Now  func() time.Time
 }

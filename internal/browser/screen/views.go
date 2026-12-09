@@ -75,8 +75,8 @@ type ViewServerOptions struct {
 	// Answers is the node's answer budget, which a reply carrying a frame
 	// or a watch's view holds its weight of.
 	Answers *queue.AnswerBudget
-	// Held is told how many ids the view guard holds ([signedask.Meter]);
-	// nil is told nothing.
+	// Held counts the ids the view guard holds ([signedask.Meter]);
+	// required.
 	Held signedask.Meter
 	// Now is the clock a request's deadline is judged on; nil is the wall
 	// clock.

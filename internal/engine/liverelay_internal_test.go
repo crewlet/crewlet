@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -299,7 +300,7 @@ func newRelayNode(t *testing.T, broker *memory.Broker, self string,
 		func(context.Context) ([]string, error) { return fleet, nil },
 		liveDomains(), n.outOfService,
 		n.engine.liveListening, n.engine.deliverLive, n.engine.liveGap, queue.NewAnswerBudget(nil),
-		wire.Guard(nil))
+		wire.Guard(signedasktest.Uncounted))
 	n.engine.liveRelay.Store(n.relay)
 	stop, err := n.relay.serve(t.Context())
 	if err != nil {
@@ -809,7 +810,7 @@ func TestARelayedAnswerTheFleetDidNotSignNeverReachesASocket(t *testing.T) {
 			var forged atomic.Int32
 			stop, err := forger.Serve(t.Context(), liveRelaySubject("a"), queue.ConcurrentAnswers,
 				func(ctx context.Context, raw []byte) ([]byte, error) {
-					claimed := reader.Admit(ctx, raw, reader.Guard(nil), time.Now()).Request
+					claimed := reader.Admit(ctx, raw, reader.Guard(signedasktest.Uncounted), time.Now()).Request
 					batch, err := json.Marshal(relayedBatch{Seq: claimed.After + 1,
 						liveBatch: liveBatch{Chat: posted("m-forged")}})
 					if err != nil {
@@ -883,7 +884,7 @@ func TestARelayServerAnswersOnlyAnAskTheFleetSigned(t *testing.T) {
 	ctx := t.Context()
 	wire := relayWireFor(t, relayRing)
 	r := newLiveRelay("a", nil, wire, nil, liveDomains(),
-		func(context.Context, ...string) []string { return nil }, nil, nil, nil, nil, wire.Guard(nil))
+		func(context.Context, ...string) []string { return nil }, nil, nil, nil, nil, wire.Guard(signedasktest.Uncounted))
 	first, _ := r.answerNow(ctx, relayAsk{})
 	r.record(liveBatch{Chat: posted("m-1")})
 	now := time.Now()

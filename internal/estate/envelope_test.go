@@ -36,7 +36,7 @@ func mustEnvelopes(ring recordseal.Keyring) *Envelopes {
 
 // guard is a guard over no file, which takes no write: for a case that admits
 // a read.
-func (e *Envelopes) guard() *signedask.Guard { return e.channel.Guard(nil) }
+func (e *Envelopes) guard() *signedask.Guard { return e.channel.Guard(signedasktest.Uncounted) }
 
 // signed is req as a fleet member sends it, with an id, and a deadline and
 // the wait to it of its own, where the case named none.
@@ -414,7 +414,7 @@ func TestAWriteTheNodesFileWillNotKeepRunsNothing(t *testing.T) {
 func serveOver(t *testing.T, f *fleet, node *fakeNode, file signedask.Ledger) queue.Unsubscribe {
 	t.Helper()
 	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Self: node.name,
-		Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes, Taken: file})
+		Held: signedasktest.Uncounted, Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes, Taken: file})
 	if err != nil {
 		t.Fatalf("serve %s: %v", node.name, err)
 	}
@@ -500,7 +500,7 @@ func TestNothingIsBuiltWithoutEnvelopes(t *testing.T) {
 		t.Errorf("a router with no envelopes = %v, want it refused", err)
 	}
 	if _, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-a",
-		Local: &fakeNode{}}); !errors.Is(err, errNoEnvelopes) {
+		Held: signedasktest.Uncounted, Local: &fakeNode{}}); !errors.Is(err, errNoEnvelopes) {
 		t.Errorf("a server with no envelopes = %v, want it refused", err)
 	}
 	if _, err := NewEnvelopes(recordseal.Keyring{}); !errors.Is(err, recordseal.ErrUnsigned) {
@@ -513,7 +513,7 @@ func serveAs(t *testing.T, f *fleet, node *fakeNode, env *Envelopes) {
 	t.Helper()
 	f.nodes[node.name] = node
 	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: node.name, Local: node, Seams: node.seams(), Envelopes: env,
+		Held: signedasktest.Uncounted, Self: node.name, Local: node, Seams: node.seams(), Envelopes: env,
 	})
 	if err != nil {
 		t.Fatalf("serve %s: %v", node.name, err)

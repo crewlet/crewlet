@@ -407,6 +407,7 @@ func (f *SoloFleet) route(t testing.TB) {
 		ids[i] = g.o.ID
 		// ON THE FLEET'S BROKER, so a process's death takes its subjects.
 		if _, err := estate.Serve(f.life.Context(), q, estate.ServerOptions{Taken: signedasktest.NewLedger(), Self: g.o.ID,
+			Held:  signedasktest.Uncounted,
 			Local: soloCopy{data: f.data}, Git: g, Envelopes: soloEnvelopes}); err != nil {
 			t.Fatalf("gitlettest: %s serves the estate: %v", g.o.ID, err)
 		}

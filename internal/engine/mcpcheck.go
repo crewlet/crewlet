@@ -207,7 +207,8 @@ type mcpChecks struct {
 }
 
 // newMCPChecks builds this node's half of the test channel over the fleet
-// keyring every state-log record is signed under, its guard telling held how many ids it holds.
+// keyring every state-log record is signed under, its guard counting the ids
+// it holds where held binds it.
 func newMCPChecks(ring recordseal.Keyring, held signedask.Meter) (*mcpChecks, error) {
 	wire, err := signedask.New[mcpCheckAsk, mcpCheckReply](mcpCheckChannel, ring)
 	if err != nil {

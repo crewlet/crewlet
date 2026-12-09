@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // --- fixture ---------------------------------------------------------------
@@ -83,6 +84,7 @@ func fleet(t *testing.T, h http.Handler, tune func(*Relay)) (entry, holder *node
 		n := &node{}
 		n.verdict.Store(Serve)
 		rl, err := New(Options{
+			Held:   signedasktest.Uncounted,
 			Fabric: muteable{Fabric: q, mute: &n.mute, answered: &n.answered}, Name: "testrelay", Node: id, Owner: id + ":incarnation", Keyring: ring,
 			Admit: func(*http.Request) Verdict {
 				if hold := n.admitting.Load(); hold != nil {
@@ -158,6 +160,7 @@ func bubbledOn(t *testing.T, fabric Fabric, admit func(*http.Request) Verdict, h
 	tune func(*Relay)) *Relay {
 	t.Helper()
 	rl, err := New(Options{
+		Held:   signedasktest.Uncounted,
 		Fabric: fabric, Name: "testrelay", Node: "holder", Owner: "holder:incarnation", Keyring: ring,
 		Admit: admit, Handler: h, Answers: queue.NewAnswerBudget(nil),
 	})
@@ -243,7 +246,7 @@ func newPushedEntry(t *testing.T) *pushedEntry {
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
-	return &pushedEntry{frames: frames, guard: frames.Guard(nil), state: reading}
+	return &pushedEntry{frames: frames, guard: frames.Guard(signedasktest.Uncounted), state: reading}
 }
 
 // answering has the entry answer every push from now on as s has it.
@@ -351,9 +354,10 @@ func forwardInABubble(t *testing.T, c entryCase) forwarded {
 	t.Helper()
 	broker := memory.NewBroker()
 	asksOpens := openChannel(t)
-	asks := &nodeAsks{Fabric: startedOn(t, broker), opens: asksOpens, guard: asksOpens.Guard(nil),
+	asks := &nodeAsks{Fabric: startedOn(t, broker), opens: asksOpens, guard: asksOpens.Guard(signedasktest.Uncounted),
 		refusing: c.refusing}
 	rl, err := New(Options{
+		Held:   signedasktest.Uncounted,
 		Fabric: asks, Name: "testrelay", Node: "entry", Owner: "entry:incarnation", Keyring: ring,
 		Admit: serveAll, Handler: http.NotFoundHandler(), Answers: queue.NewAnswerBudget(nil),
 	})
@@ -361,7 +365,7 @@ func forwardInABubble(t *testing.T, c entryCase) forwarded {
 		t.Fatalf("New: %v", err)
 	}
 	holderOpens := openChannel(t)
-	holder := &holderNode{answer: c.answer, holding: c.holding, opens: holderOpens, guard: holderOpens.Guard(nil)}
+	holder := &holderNode{answer: c.answer, holding: c.holding, opens: holderOpens, guard: holderOpens.Guard(signedasktest.Uncounted)}
 	if c.answer != nil || c.holding {
 		holder.serve(t, broker)
 	}
@@ -2223,7 +2227,7 @@ func TestAPushEndsWithItsExchange(t *testing.T) {
 				entry := newPushedEntry(t)
 				write := make(chan string)
 				rl, err := New(Options{Fabric: entry, Name: "testrelay", Node: "holder", Owner: "holder:incarnation",
-					Keyring: ring, Admit: serveAll, Answers: queue.NewAnswerBudget(nil),
+					Held: signedasktest.Uncounted, Keyring: ring, Admit: serveAll, Answers: queue.NewAnswerBudget(nil),
 					Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						w.WriteHeader(http.StatusOK)
 						http.NewResponseController(w).Flush()

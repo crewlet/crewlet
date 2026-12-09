@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -507,6 +508,7 @@ func TestTheBoxsScreenReachesAPersonsStreamAcrossTheFleet(t *testing.T) {
 		}
 		bridge.SeatReady(seat)
 		stop, err := screen.ServeViews(t.Context(), screen.ViewServerOptions{Node: "node-b", Owner: owner,
+			Held:   signedasktest.Uncounted,
 			Broker: startedQueue(t, broker), Wires: wires, Openings: heldOpenings{bridge: bridge},
 			Answers: queue.NewAnswerBudget(nil)})
 		if err != nil {

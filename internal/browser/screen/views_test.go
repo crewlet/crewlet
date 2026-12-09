@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // The holder's half of a watch: the view server answering only for the
@@ -82,7 +83,7 @@ func (m *answerMeter) holding() int64 {
 func newViewServer(t *testing.T, openings Openings, budget *queue.AnswerBudget) *viewServer {
 	t.Helper()
 	s, err := buildViewServer(ViewServerOptions{Node: "node-b", Owner: viewOwner, Broker: noServer{},
-		Wires: suiteWires(), Openings: openings, Answers: budget})
+		Held: signedasktest.Uncounted, Wires: suiteWires(), Openings: openings, Answers: budget})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -192,7 +192,7 @@ func nodeLogged(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Ser
 		t.Fatal(err)
 	}
 	sp := &spy{Broker: q}
-	f, err := NewFleet(FleetOptions{Node: id, Broker: sp, Roster: roster{"node-a": true,
+	f, err := NewFleet(FleetOptions{Held: signedasktest.Uncounted, Node: id, Broker: sp, Roster: roster{"node-a": true,
 		"node-b": true}, Cipher: keys.cipher, Frames: frames, Replays: replays, Stops: stops,
 		Taken: file, Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {

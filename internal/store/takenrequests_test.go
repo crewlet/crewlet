@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -108,7 +109,7 @@ func TestTheNodeFileHoldsOnlyTheWritesInsideTheirWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, nil)
+	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +156,7 @@ func TestAWriteTheNodeFileRefusesIsUnrecorded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, nil)
+	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +171,7 @@ func TestAWriteTheNodeFileRefusesIsUnrecorded(t *testing.T) {
 	if got.Disposition != signedask.Unrecorded || !strings.Contains(got.Why, "could not keep") {
 		t.Fatalf("a write the closed file refused = %+v, want it unrecorded", got)
 	}
-	if _, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, nil); err == nil ||
+	if _, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, signedasktest.Uncounted); err == nil ||
 		!errors.Is(err, store.ErrNoEstate) {
 		t.Errorf("a guard over a closed file started: %v", err)
 	}
@@ -189,7 +190,7 @@ func TestAScratchNodeFileStartsNoGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, nil); !errors.Is(err, store.ErrScratchLedger) {
+	if _, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, signedasktest.Uncounted); !errors.Is(err, store.ErrScratchLedger) {
 		t.Fatalf("a guard over a scratch node file = %v, want %v", err, store.ErrScratchLedger)
 	}
 	if _, err := store.NewTakenRequests(db).Keep(t.Context(), "test.taken", "w-1", takenAt.Add(time.Minute)); !errors.Is(err, store.ErrScratchLedger) {
@@ -416,7 +417,7 @@ func TestAWriteWhoseAskerLeftTheLineWritesNothing(t *testing.T) {
 		t.Fatal(got.err)
 	}
 	file := store.NewTakenRequests(db)
-	g, err := c.KeptGuard(t.Context(), file, takenAt, nil)
+	g, err := c.KeptGuard(t.Context(), file, takenAt, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +571,7 @@ func TestACommitThatFailsAdmitsNoneOfItsBatch(t *testing.T) {
 	if got := within(t, "the lone first keep", first); got.err != nil {
 		t.Fatal(got.err)
 	}
-	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, nil)
+	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -652,7 +653,7 @@ func TestNoWriteIsAdmittedWhoseIDIsNotOnTheDisk(t *testing.T) {
 			if got := within(t, "the lone first keep", first); got.err != nil {
 				t.Fatal(got.err)
 			}
-			g, err := ch.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, nil)
+			g, err := ch.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, signedasktest.Uncounted)
 			if err != nil {
 				t.Fatal(err)
 			}

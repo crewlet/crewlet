@@ -92,7 +92,7 @@ func TestAPageHoldsItsWeightUntilItsReplyAndOneValueNone(t *testing.T) {
 	reads := weighedReads{meter: meter, mu: &sync.Mutex{}, saw: map[string]int64{}}
 	f := &fleet{broker: memory.NewBroker()}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-a", Local: weighedCopy{reads: reads},
-		Envelopes: fleetEnvelopes, Answers: queue.NewAnswerBudget(meter)})
+		Held: signedasktest.Uncounted, Envelopes: fleetEnvelopes, Answers: queue.NewAnswerBudget(meter)})
 	if err != nil {
 		t.Fatal(err)
 	}

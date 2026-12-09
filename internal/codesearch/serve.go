@@ -84,7 +84,8 @@ const answerWeight = 4 * ReplyHitBytes
 
 // NewServer is node's answerer over its reads, verifying requests with wire,
 // its reads bounded by a seat git-work share of units units
-// (gitlet.GitShare.Units), its guard telling held how many ids it holds.
+// (gitlet.GitShare.Units), its guard counting the ids it holds where held
+// binds it.
 func NewServer(wire *Wire, node string, reads Reads, units int, answers *queue.AnswerBudget,
 	held signedask.Meter) (*Server, error) {
 	if wire == nil || reads == nil || node == "" || units < 1 || answers == nil {

@@ -59,8 +59,8 @@ type Options struct {
 	// weight of while they are opened and answered ([bridgeWeight]).
 	Answers *queue.AnswerBudget
 
-	// Held is told how many ids the relay's guards hold ([signedask.Meter]);
-	// nil is told nothing.
+	// Held counts the ids the relay's guards hold ([signedask.Meter]);
+	// required.
 	Held signedask.Meter
 }
 

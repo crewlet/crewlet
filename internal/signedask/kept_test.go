@@ -21,7 +21,7 @@ func took(t *testing.T, g *Guard, id string, deadline time.Time, apart time.Dura
 // keptGuard is c's guard over file as a node starting at now builds it.
 func keptGuard(t *testing.T, c *Channel[ask, answer], file Ledger, now time.Time) *Guard {
 	t.Helper()
-	g, err := c.KeptGuard(t.Context(), file, now, nil)
+	g, err := c.KeptGuard(t.Context(), file, now, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,13 +115,21 @@ func TestTheFileForgetsAWriteWhenItsWindowEnds(t *testing.T) {
 // so once the file takes writes again the same request is taken: it never ran,
 // so it is no replay.
 //
+// The id it let go of leaves the channel's count too, so a full disk, when an
+// operator reads the gauge, does not raise it by one for every refused write.
+//
 // Mutations: Guard.take ignores the Keep's error (admitted, red), or keeps the
-// id in memory after it (the retry is stale, red).
+// id in memory after it (the retry is stale, red); release forgets the id but
+// not its count (the count reads 1 after the refusal, red).
 func TestAWriteTheFileWillNotKeepRunsNothing(t *testing.T) {
 	t.Parallel()
 	c := channel(t, "test.channel", fleetRing)
 	file := signedasktest.NewLedger()
-	g := keptGuard(t, c, file, instant)
+	held := &signedasktest.Held{}
+	g, err := c.KeptGuard(t.Context(), file, instant, held.Meter)
+	if err != nil {
+		t.Fatal(err)
+	}
 	write := ask{ID: "w-1", Deadline: instant.Add(time.Minute), Do: "remove node-c", Write: true}
 	sent := sealed(t, c, write)
 	file.Refuse(errors.New("disk full"))
@@ -129,9 +137,17 @@ func TestAWriteTheFileWillNotKeepRunsNothing(t *testing.T) {
 	if got.Disposition != Unrecorded || got.ID != write.ID || !strings.Contains(got.Why, "disk full") {
 		t.Fatalf("a write the file refused = %+v, want it unrecorded, naming its id and the cause", got)
 	}
+	if n := held.Of("test.channel"); n != 0 || g.held != 0 {
+		t.Errorf("after a write the file refused the count reads %d and the guard holds %d, want 0 and 0",
+			n, g.held)
+	}
 	file.Refuse(nil)
 	if again := c.Admit(t.Context(), sent, g, instant); again.Disposition != Admitted {
 		t.Errorf("the same write once the file keeps again = %+v, want it admitted", again)
+	}
+	if n := held.Of("test.channel"); n != 1 || g.held != 1 {
+		t.Errorf("after the write was taken the count reads %d and the guard holds %d, want 1 and 1",
+			n, g.held)
 	}
 }
 
@@ -143,7 +159,7 @@ func TestAWriteTheFileWillNotKeepRunsNothing(t *testing.T) {
 func TestAGuardWithoutAFileRunsNoWrite(t *testing.T) {
 	t.Parallel()
 	c := channel(t, "test.channel", fleetRing)
-	g := c.Guard(nil)
+	g := c.Guard(signedasktest.Uncounted)
 	write := ask{ID: "w-1", Deadline: instant.Add(time.Minute), Do: "remove node-c", Write: true}
 	if got := c.Admit(t.Context(), sealed(t, c, write), g, instant); got.Disposition != Unrecorded {
 		t.Errorf("a write at a guard without a file = %+v, want it unrecorded", got)
@@ -161,7 +177,7 @@ func TestAGuardTrustsItsFileOverItsMemory(t *testing.T) {
 	c := channel(t, "test.channel", fleetRing)
 	file := signedasktest.NewLedger()
 	file.Refuse(errors.New("unreadable"))
-	if _, err := c.KeptGuard(t.Context(), file, instant, nil); err == nil ||
+	if _, err := c.KeptGuard(t.Context(), file, instant, signedasktest.Uncounted); err == nil ||
 		!strings.Contains(err.Error(), "signed_request_taken") {
 		t.Fatalf("a guard over a file that refuses = %v, want it refused naming the table", err)
 	}

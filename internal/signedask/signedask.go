@@ -617,7 +617,9 @@ type Guard struct {
 	// write ([Channel.Guard]).
 	file    Ledger
 	channel string
-	meter   Meter
+	// move moves the count of the ids this guard's channel's guards hold, as
+	// its [Meter] bound it when the guard was built.
+	move func(by int64)
 }
 
 // Ledger is the node's own file as a guard keeps the ids of the writes it
@@ -633,12 +635,14 @@ type Ledger interface {
 	Forget(ctx context.Context, channel string, now time.Time) error
 }
 
-// Meter is told each change in how many ids a guard holds, by its channel's
-// name: the node's `crewlet.signedask.ids_held` gauge, which the engine binds
-// to its recorder. Every guard reports its own changes, so the gauge reads the
-// sum of a channel's guards on the node. It runs under the guard's lock, so it
-// sees a guard's changes in order. Nil reports nothing.
-type Meter func(channel string, by int)
+// Meter binds a guard to the count of the ids its channel's guards hold:
+// called once, as the guard is built, with the channel's name, it answers the
+// function the guard moves that count by on every change (the engine binds
+// the node's `crewlet.signedask.ids_held` gauge). Every guard of a channel
+// moves the same count, so it reads their sum. A guard moves it after letting
+// go of its lock, so the function must be safe for concurrent use; moves may
+// land out of order, which a sum does not mind. REQUIRED ([Channel.Guard]).
+type Meter func(channel string) (move func(by int64))
 
 // guardBucket is how much time one bucket of a [Guard] spans. An id is held
 // until the end of the bucket its window ends in, so it outlives its window by
@@ -650,10 +654,23 @@ const guardBucket = 5 * time.Minute
 // Guard is an empty guard for this channel that keeps nothing past a restart,
 // for a channel none of whose requests writes ([Request.Writes]): it refuses a
 // write as [Unrecorded], so a channel wired without its file runs no write at
-// all. It reports the ids it holds to meter.
+// all. It counts the ids it holds where meter binds it.
+//
+// A NIL METER, or one binding nothing, PANICS: an owner that forgot to bind
+// its meter is a wiring fault in code, found the first time anything builds
+// that owner, where a guard counting nothing would hide its ids from the
+// gauge for good, and an error here would be one more every caller handles.
 func (c *Channel[Q, R]) Guard(meter Meter) *Guard {
+	var move func(int64)
+	if meter != nil {
+		move = meter(c.name)
+	}
+	if move == nil {
+		panic("signedask: " + c.name + ": a guard needs a Meter, or the ids it holds go uncounted: " +
+			"bind its owner's Held")
+	}
 	return &Guard{buckets: map[int64]map[uint64]struct{}{}, seed: maphash.MakeSeed(),
-		channel: c.name, meter: meter}
+		channel: c.name, move: move}
 }
 
 // KeptGuard is this channel's guard over the node's own file: every write it
@@ -668,11 +685,11 @@ func (c *Channel[Q, R]) KeptGuard(ctx context.Context, file Ledger, now time.Tim
 	if file == nil {
 		return nil, fmt.Errorf("signedask: %s: a guard that keeps its writes needs the node's file", c.name)
 	}
+	g := c.Guard(meter)
 	if err := file.Forget(ctx, c.name, now); err != nil {
 		return nil, fmt.Errorf("signedask: %s: clear the requests this node took past their window "+
 			"(the node file's signed_request_taken table): %w", c.name, err)
 	}
-	g := c.Guard(meter)
 	g.file = file
 	return g, nil
 }
@@ -684,9 +701,10 @@ func (c *Channel[Q, R]) KeptGuard(ctx context.Context, file Ledger, now time.Tim
 // for the node's life need not close its guard.
 func (g *Guard) Close() {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.report(-g.held)
+	moved := -g.held
 	g.buckets, g.held, g.closed = nil, 0, true
+	g.mu.Unlock()
+	g.count(moved)
 }
 
 // take records one request's id until its deadline plus apart — the last
@@ -759,12 +777,13 @@ func (g *Guard) take(ctx context.Context, id string, deadline time.Time, apart t
 func (g *Guard) hold(id string, until, now time.Time) (dropped bool, why string) {
 	key, end := g.key(id), bucketEnd(until)
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.closed {
+		g.mu.Unlock()
+		// STALE, as a request nobody waits for: its owner stopped serving, so
+		// no answer from here is coming, and the asker asks elsewhere.
 		return false, "this node has stopped taking requests on this channel here"
 	}
 	was := g.held
-	defer func() { g.report(g.held - was) }()
 	replay := false
 	for ends, ids := range g.buckets {
 		if !now.Before(time.Unix(ends, 0)) {
@@ -777,16 +796,21 @@ func (g *Guard) hold(id string, until, now time.Time) (dropped bool, why string)
 			replay = true
 		}
 	}
+	if !replay {
+		ids := g.buckets[end]
+		if ids == nil {
+			ids = map[uint64]struct{}{}
+			g.buckets[end] = ids
+		}
+		ids[key] = struct{}{}
+		g.held++
+	}
+	moved := g.held - was
+	g.mu.Unlock()
+	g.count(moved)
 	if replay {
 		return dropped, fmt.Sprintf("request %s was taken already, so this is a replay of it", id)
 	}
-	ids := g.buckets[end]
-	if ids == nil {
-		ids = map[uint64]struct{}{}
-		g.buckets[end] = ids
-	}
-	ids[key] = struct{}{}
-	g.held++
 	return dropped, ""
 }
 
@@ -795,27 +819,29 @@ func (g *Guard) hold(id string, until, now time.Time) (dropped bool, why string)
 func (g *Guard) release(id string, until time.Time) {
 	key, end := g.key(id), bucketEnd(until)
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	ids := g.buckets[end]
-	if _, held := ids[key]; !held {
-		return
+	_, held := ids[key]
+	if held {
+		delete(ids, key)
+		if len(ids) == 0 {
+			delete(g.buckets, end)
+		}
+		g.held--
 	}
-	delete(ids, key)
-	if len(ids) == 0 {
-		delete(g.buckets, end)
+	g.mu.Unlock()
+	if held {
+		g.count(-1)
 	}
-	g.held--
-	g.report(-1)
 }
 
 // key is id as this guard holds it: 64 bits under its own seed.
 func (g *Guard) key(id string) uint64 { return maphash.String(g.seed, id) }
 
-// report tells the guard's meter its count moved by by. Callers hold the
-// lock, so the meter is told in the order the count moves.
-func (g *Guard) report(by int) {
-	if by != 0 && g.meter != nil {
-		g.meter(g.channel, by)
+// count moves the channel's count by by, after the guard's lock is let go, so
+// no take waits on whatever the count's writer does ([Meter]).
+func (g *Guard) count(by int) {
+	if by != 0 {
+		g.move(int64(by))
 	}
 }
 

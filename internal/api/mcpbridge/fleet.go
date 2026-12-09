@@ -52,8 +52,8 @@ type FleetOptions struct {
 	// hold their weight of (internal/httprelay).
 	Answers *queue.AnswerBudget
 
-	// Held is told how many ids the relay's guards hold
-	// ([signedask.Meter]); nil is told nothing.
+	// Held counts the ids the relay's guards hold ([signedask.Meter]);
+	// required.
 	Held signedask.Meter
 
 	// HolderWait bounds how long a box's call waits for a node that can

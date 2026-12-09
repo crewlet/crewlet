@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // steerRing is the keyring every node of a steer case's fleet holds.
@@ -32,7 +33,7 @@ var steerRing = recordseal.OneKey("k1", "the steer cases' fleet key material")
 // mustSteerDesk is a desk over ring.
 func mustSteerDesk(t *testing.T, ring recordseal.Keyring) *steerDesk {
 	t.Helper()
-	d, err := newSteerDesk("node-steer", ring, nil)
+	d, err := newSteerDesk("node-steer", ring, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,7 @@ func serveAhead(t *testing.T, f *fleet, node *fakeNode, git LocalGit, ahead time
 	t.Helper()
 	f.nodes[node.name] = node
 	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
+		Held: signedasktest.Uncounted,
 		Self: node.name, Local: node, Git: git, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		Now: func() time.Time { return time.Now().Add(ahead) },
 	})

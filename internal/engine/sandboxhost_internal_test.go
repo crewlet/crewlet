@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // hostRing is the keyring every node of a box-read case's fleet holds.
@@ -85,7 +86,7 @@ func hostFleetServing(t *testing.T, held, waiting int) (store sandbox.PendingSto
 		}
 		if n.reads, err = newBoxReads(hostRing, id, q, func() *sandbox.Coordinator {
 			return n.coordinator
-		}, nil); err != nil {
+		}, signedasktest.Uncounted); err != nil {
 			t.Fatalf("newBoxReads: %v", err)
 		}
 		n.reads.budget = flatBudget(2 * time.Second)
@@ -129,7 +130,7 @@ func flatBudget(d time.Duration) func(sandbox.PendingRun, sandbox.BoxRead) time.
 func TestABoxReadWaitsAsLongAsItsKindTakes(t *testing.T) {
 	t.Parallel()
 	store, a, b := hostFleet(t)
-	fresh, err := newBoxReads(hostRing, "node-c", nil, func() *sandbox.Coordinator { return nil }, nil)
+	fresh, err := newBoxReads(hostRing, "node-c", nil, func() *sandbox.Coordinator { return nil }, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +354,7 @@ func TestABoxReadTheFleetDidNotSignReadsNothing(t *testing.T) {
 		recordseal.OneKey("k1", "not the fleet's key material"),
 		recordseal.OneKey("k9", "a key the fleet does not hold"),
 	} {
-		stranger, err := newBoxReads(ring, "node-x", nil, func() *sandbox.Coordinator { return nil }, nil)
+		stranger, err := newBoxReads(ring, "node-x", nil, func() *sandbox.Coordinator { return nil }, signedasktest.Uncounted)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -454,11 +455,11 @@ func TestOnlyTheAskedHostsSignedReplyIsTheAnswer(t *testing.T) {
 			// which serves nothing, and the third party answers for it.
 			run.LaunchNode = "node-z"
 			b.reads.budget = flatBudget(500 * time.Millisecond)
-			fleet, err := newBoxReads(hostRing, "node-c", nil, func() *sandbox.Coordinator { return nil }, nil)
+			fleet, err := newBoxReads(hostRing, "node-c", nil, func() *sandbox.Coordinator { return nil }, signedasktest.Uncounted)
 			if err != nil {
 				t.Fatal(err)
 			}
-			replier, err := newBoxReads(tc.ring, "node-c", nil, func() *sandbox.Coordinator { return nil }, nil)
+			replier, err := newBoxReads(tc.ring, "node-c", nil, func() *sandbox.Coordinator { return nil }, signedasktest.Uncounted)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -466,7 +467,7 @@ func TestOnlyTheAskedHostsSignedReplyIsTheAnswer(t *testing.T) {
 			if err := q.Start(t.Context()); err != nil {
 				t.Fatalf("start queue: %v", err)
 			}
-			taken := fleet.wire.Guard(nil)
+			taken := fleet.wire.Guard(signedasktest.Uncounted)
 			stop, err := q.Serve(t.Context(), topics.SandboxBoxRead, queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
 				admitted := fleet.wire.Admit(ctx, raw, taken, time.Now())
 				if admitted.Disposition != signedask.Admitted {

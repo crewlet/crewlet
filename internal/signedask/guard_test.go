@@ -1,6 +1,7 @@
 package signedask
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,17 +20,20 @@ import (
 func TestAGuardsMemoryReturnsAsItsBucketsEnd(t *testing.T) {
 	t.Parallel()
 	c := channel(t, "test.channel", fleetRing)
-	g := c.Guard(nil)
+	g := c.Guard(signedasktest.Uncounted)
+	// A BUCKET BOUNDARY, so each id's window ends where its bucket does and
+	// the counts below hold wherever instant sits.
+	start := time.Unix(bucketEnd(instant), 0).UTC()
 	for i := range 3 {
-		until := instant.Add(time.Duration(i+1) * guardBucket)
-		if why := took(t, g, "r-"+strconv.Itoa(i), until, 0, instant); why != "" {
+		until := start.Add(time.Duration(i+1) * guardBucket)
+		if why := took(t, g, "r-"+strconv.Itoa(i), until, 0, start); why != "" {
 			t.Fatalf("r-%d = %q, want it taken", i, why)
 		}
 	}
 	if g.held != 3 || len(g.buckets) != 3 {
 		t.Fatalf("the guard holds %d ids in %d buckets, want 3 in 3", g.held, len(g.buckets))
 	}
-	later := instant.Add(2 * guardBucket)
+	later := start.Add(2 * guardBucket)
 	if why := took(t, g, "r-later", later.Add(guardBucket+time.Minute), 0, later); why != "" {
 		t.Fatalf("r-later = %q, want it taken", why)
 	}
@@ -69,35 +73,93 @@ func TestTwoIDsSharingAKeyNeverAdmitAReplay(t *testing.T) {
 	}
 }
 
-// A CHANNEL'S METER IS TOLD EVERY ID ITS GUARDS HOLD: each take adds one, a
-// dropped bucket takes its ids away, and a closed guard withdraws what it held,
-// so the sum of a channel's reports is the ids its guards hold now. A closed
-// guard takes nothing more.
+// ONE ID IS ONE TAKE HOWEVER ITS COPIES' DEADLINES DIFFER: a copy whose
+// window ends in another bucket than the first's is still a replay, because a
+// take probes every live bucket, as the map keyed by id did before buckets.
 //
-// Mutation: report tells the meter nothing: it reads 0, red.
-func TestAChannelsMeterIsToldEveryIDItsGuardsHold(t *testing.T) {
+// Mutation: hold probes only the bucket the copy's window ends in: the second
+// copy is taken, red.
+func TestOneIDIsOneTakeHoweverItsCopiesDeadlinesDiffer(t *testing.T) {
 	t.Parallel()
-	held := map[string]int{}
-	meter := func(channel string, by int) { held[channel] += by }
 	c := channel(t, "test.channel", fleetRing)
-	first, second := c.Guard(meter), c.Guard(meter)
+	g := c.Guard(signedasktest.Uncounted)
+	first, second := instant.Add(time.Minute), instant.Add(guardBucket+2*time.Minute)
+	if bucketEnd(first) == bucketEnd(second) {
+		t.Fatalf("both deadlines end in the bucket ending %d: the case needs two", bucketEnd(first))
+	}
+	if why := took(t, g, "r-1", first, 0, instant); why != "" {
+		t.Fatalf("r-1 = %q, want it taken", why)
+	}
+	if why := took(t, g, "r-1", second, 0, instant); !strings.Contains(why, "taken already") {
+		t.Errorf("a copy of r-1 with a deadline in a later bucket = %q, want it refused as a replay", why)
+	}
+}
+
+// A CHANNEL'S COUNT IS EVERY ID ITS GUARDS HOLD: each take adds one, a dropped
+// bucket takes its ids away, and a closed guard withdraws what it held, so the
+// count is the ids the channel's guards hold now. Each guard binds the count
+// once, as it is built, so a take never looks it up. A closed guard takes
+// nothing more.
+//
+// Mutations: count moves nothing: it reads 0, red. A guard binds its meter on
+// every move rather than once: binds reads more than two, red.
+func TestAChannelsCountIsEveryIDItsGuardsHold(t *testing.T) {
+	t.Parallel()
+	held := &signedasktest.Held{}
+	c := channel(t, "test.channel", fleetRing)
+	first, second := c.Guard(held.Meter), c.Guard(held.Meter)
 	for i := range 3 {
 		took(t, first, "f-"+strconv.Itoa(i), instant.Add(time.Second), 0, instant)
 	}
 	took(t, second, "s-0", instant.Add(2*guardBucket), 0, instant)
-	if n := held["test.channel"]; n != 4 || len(held) != 1 {
-		t.Fatalf("after four takes on two guards the meter reads %v, want test.channel 4", held)
+	if n := held.Of("test.channel"); n != 4 {
+		t.Fatalf("after four takes on two guards the count reads %d, want 4", n)
 	}
-	later := instant.Add(guardBucket)
+	later := time.Unix(bucketEnd(instant.Add(time.Second)), 0)
 	took(t, first, "f-later", later.Add(time.Second), 0, later)
-	if n := held["test.channel"]; n != 2 {
-		t.Errorf("after a take dropped three ids the meter reads %d, want 2", n)
+	if n := held.Of("test.channel"); n != 2 {
+		t.Errorf("after a take dropped three ids the count reads %d, want 2", n)
 	}
 	first.Close()
-	if n := held["test.channel"]; n != 1 {
-		t.Errorf("after a guard holding one id closed the meter reads %d, want 1", n)
+	if n := held.Of("test.channel"); n != 1 {
+		t.Errorf("after a guard holding one id closed the count reads %d, want 1", n)
 	}
 	if why := took(t, first, "f-after", later.Add(time.Minute), 0, later); why == "" {
 		t.Error("a closed guard took a request")
+	}
+	if n := held.Binds("test.channel"); n != 2 {
+		t.Errorf("two guards bound the count %d times, want once each", n)
+	}
+}
+
+// A GUARD WITHOUT A COUNT IS REFUSED WHERE IT IS BUILT: an owner that forgot
+// to bind its meter fails the first time anything builds it, where a guard
+// counting nothing would hide its ids from the gauge for good. A meter that
+// binds nothing is refused alike, and so is a kept guard, before its file is
+// asked anything.
+//
+// Mutation: Guard keeps a nil meter's guard: nothing panics, red.
+func TestAGuardWithoutACountIsRefusedWhereItIsBuilt(t *testing.T) {
+	t.Parallel()
+	c := channel(t, "test.channel", fleetRing)
+	for name, build := range map[string]func(){
+		"a nil meter":             func() { c.Guard(nil) },
+		"a meter binding nothing": func() { c.Guard(func(string) func(int64) { return nil }) },
+		"a kept guard's nil meter": func() {
+			file := signedasktest.NewLedger()
+			file.Refuse(errors.New("the file was asked"))
+			_, _ = c.KeptGuard(t.Context(), file, instant, nil)
+		},
+	} {
+		func() {
+			defer func() {
+				why, _ := recover().(string)
+				if !strings.Contains(why, "test.channel") || !strings.Contains(why, "Held") {
+					t.Errorf("%s built a guard (recovered %q), want a panic naming the channel and Held",
+						name, why)
+				}
+			}()
+			build()
+		}()
 	}
 }
