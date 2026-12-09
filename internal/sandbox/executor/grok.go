@@ -48,6 +48,7 @@ var (
 	_ sessionJudge   = Grok{}
 	_ inPlaceGate    = Grok{}
 	_ storeCounted   = Grok{}
+	_ trimmer        = Grok{}
 )
 
 // NewGrok returns the runner.
@@ -444,20 +445,30 @@ func (Grok) meter(context.Context, io.Reader, string, string, *passBudget) (mete
 // grokCapture is the part of a run's script that packs its session once its
 // harness has exited ([grokPackAt]).
 func grokCapture(paths Paths) string {
-	return grokPackAt(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()})
+	return bareReleaseShell(trimRelVar) + grokPack(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()})
 }
 
+// grokPack is ONE PACK for a run's script and a pack on demand, at the bounds
+// a take keeps ([trimAt]): [grokPackAt].
+func grokPack(paths Paths, at packAt) string { return grokPackAt(paths, at, trimAt) }
+
+// trimRelease is the release Grok Build's trim was measured on ([trimmer]):
+// the one release a session continues on ([grokSupported]).
+func (Grok) trimRelease() string { return grokSupported() }
+
 // grokPackAt packs the session s names into at.staged and moves it over
-// at.dest, its digest kept ([packDigest]): the members [grokArchiveFormat]
-// names, the session's first,
+// at.dest, its digest kept ([packDigest]) and its trim said beside it
+// ([trimMarked]): the members [grokArchiveFormat] names, the session's first,
 // then each subagent its transcripts directory names
 // (`agent-transcripts/<session>/subagents/<child>.jsonl`, measured on
 // 2.0.15), by an id of Grok's own characters, once, where its store is in the
 // box, then the session's transcripts. THE STORE IS COPIED, NEVER TARRED: the
 // helper's snapshot is whole beside a harness still writing it, so a pack
 // beside a working one is the same pack. One the helper refuses, or a box with
-// no node to run it on, packs nothing and says why.
-func grokPackAt(paths Paths, at packAt) string {
+// no node to run it on, packs nothing and says why. Past trim, on the release
+// the trim was measured on ([trimRelVar]), the main store's copy is the
+// helper's cut ([grokTrimmed]).
+func grokPackAt(paths Paths, at packAt, trim trimPoints) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
@@ -484,15 +495,50 @@ func grokPackAt(paths Paths, at packAt) string {
 	line(`  if [ -z "$gn" ]; then`)
 	line(`    echo "crewlet: the session $s was not packed to be continued in another box: this box holds no node of Grok Build's runtime, which reads its store" >&2`)
 	line(`  elif command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
-	line(`    rm -rf %s; ge=; gs=$s; if mkdir -p %s && ( %s ) && gm="$s.jsonl $s" && for gp in %s/*/agent-transcripts/"$s"/subagents/*.jsonl; do [ -f "$gp" ] || continue; gs=${gp##*/}; gs=${gs%%.jsonl}; case $gs in ''|"$s"|*[!0-9A-Za-z_-]*) continue;; esac; case " $gm " in *" $gs "*) continue;; esac; [ -s %s/"$gs"/session.sqlite ] && [ ! -L %s/"$gs" ] || continue; ( %s ) || { ge=1; break; }; gm="$gm $gs.jsonl $gs"; done && [ -z "$ge" ] && ( %s ) && { [ ! -d %s ] || gm="$gm projects"; } && { %s; } && %s && mv -f %s %s; then packed=1; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
+	line(`    rm -rf %s; ge=; gs=$s; if mkdir -p %s && ( %s ) && gm="$s.jsonl $s" && for gp in %s/*/agent-transcripts/"$s"/subagents/*.jsonl; do [ -f "$gp" ] || continue; gs=${gp##*/}; gs=${gs%%.jsonl}; case $gs in ''|"$s"|*[!0-9A-Za-z_-]*) continue;; esac; case " $gm " in *" $gs "*) continue;; esac; [ -s %s/"$gs"/session.sqlite ] && [ ! -L %s/"$gs" ] || continue; ( %s ) || { ge=1; break; }; gm="$gm $gs.jsonl $gs"; done && [ -z "$ge" ] && ( %s ) && { [ ! -d %s ] || gm="$gm projects"; } && %s && { %s; } && %s && %s && %s && mv -f %s %s; then packed=1; %s; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
 		q(at.staged), q(at.staged+"/in"), one, projects, sessions, sessions, one, transcripts, q(at.staged+"/in/projects"),
-		tar, packDigest(paths, "s", at.staged), capture, q(at.dest), errFile)
+		grokTrimStaged(trim, helper, in, at.staged), tar, grokTrimPacked(trim, helper, in, at.staged, capture, tar),
+		packDigest(paths, "s", at.staged), trimUnmark(at.dest), capture, q(at.dest), trimMarked(at.dest), errFile)
 	line(`    rm -rf %s`, q(at.staged))
 	line(`  else`)
 	line(`    echo 'crewlet: this box has no tar and gzip, so the session was not packed to be continued in another box' >&2`)
 	line(`  fi`)
 	line(`fi`)
 	return b.String()
+}
+
+// grokTrimmed is the shell that cuts the staged copy of the main session's
+// store under the shell word in to what a resume reads (the helper's `cut`,
+// on a copy moved over it only once whole) and says so in trw: the staged
+// members' bytes before and after ([trimMarked]). A cut the helper refuses
+// leaves the copy whole, for the take to refuse. Measured on 2.0.15: a store
+// cut so, restored in another home, sent every request the whole one did,
+// through a resume, a compaction asked for and one a turn ran into.
+func grokTrimmed(helper, in, staged string) string {
+	sz := `$(find ` + in + ` -type f -exec cat {} + 2> /dev/null | wc -c | tr -d ' ')`
+	cut := shellword.Quote(staged + "/cut.sqlite")
+	return `{ trz=` + sz + ` && cp ` + in + `/"$s"/session.sqlite ` + cut + ` && ` + helper + ` cut ` + cut +
+		` 2> /dev/null && mv -f ` + cut + ` ` + in + `/"$s"/session.sqlite && trk=` + sz +
+		` && [ "$trk" -lt "$trz" ] && trw="$trz $trk"; rm -f ` + cut + `; }`
+}
+
+// grokTrimStaged is the shell a pack runs once its members are staged under
+// the shell word in and before it tars them: where the release in
+// [trimRelVar] is Grok's and the members are past at.plain bytes, the store's
+// copy is cut ([grokTrimmed]). It sets trw, "" where nothing was cut, and is
+// always true. ONLY PAST A POINT, so every other pack is the one it was.
+func grokTrimStaged(at trimPoints, helper, in, staged string) string {
+	return fmt.Sprintf(`{ trw=; if [ "$%s" = %s ] && [ "$(find %s -type f -exec cat {} + 2> /dev/null | wc -c | tr -d ' ')" -gt %d ] 2> /dev/null; then %s; fi; }`,
+		trimRelVar, shellword.Quote(Grok{}.trimRelease()), in, at.plain, grokTrimmed(helper, in, staged))
+}
+
+// grokTrimPacked is the shell a pack runs once tar has made its archive at
+// the shell word capture: where the store is not cut yet, the release is
+// Grok's and the archive is past at.packed bytes, the store's copy is cut and
+// tar run again. True unless that tar fails.
+func grokTrimPacked(at trimPoints, helper, in, staged, capture, tar string) string {
+	return fmt.Sprintf(`{ [ -n "$trw" ] || [ "$%s" != %s ] || [ "$(wc -c < %s | tr -d ' ')" -le %d ] 2> /dev/null || { %s; [ -z "$trw" ] || %s; }; }`,
+		trimRelVar, shellword.Quote(Grok{}.trimRelease()), capture, at.packed, grokTrimmed(helper, in, staged), tar)
 }
 
 // Pack packs session now ([carrier]), as a run's script does once its harness
@@ -513,7 +559,7 @@ func (Grok) PackSave(paths Paths, rec sessionRecord, staged, dest string) (strin
 // grokOnDemand is a pack the engine makes of session outside the run's own
 // script, at at.
 func grokOnDemand(paths Paths, session string, at packAt) string {
-	return "s=" + shellword.Quote(session) + " packed=\n" + grokNode(paths) + grokPackAt(paths, at) +
+	return "s=" + shellword.Quote(session) + " packed=\n" + grokNode(paths) + grokPack(paths, at) +
 		fmt.Sprintf("[ -s \"$x/session.sqlite\" ] || exit %d\n[ -n \"$packed\" ] || exit %d\n",
 			packNothing, packFailed)
 }

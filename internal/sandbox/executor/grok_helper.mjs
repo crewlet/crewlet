@@ -14,6 +14,9 @@
 //   snapshot <session.sqlite> <out.sqlite>
 //       a consistent copy of a store Grok may still be writing, the session's
 //       archive member (VACUUM INTO, served beside its writer)
+//   cut <copy.sqlite>
+//       the copy, a snapshot's, cut to what a resume reads: the blobs its
+//       root reaches but the messages its conversation no longer lists
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -31,7 +34,7 @@ const writeWhole = (file, text) => {
   fs.renameSync(next, file)
 }
 
-const open = async (store) => {
+const open = async (store, writable = false) => {
   if (!fs.existsSync(store)) refuse(`the session store ${store} is not in the box`)
   let sqlite
   try {
@@ -40,7 +43,7 @@ const open = async (store) => {
     refuse(`this node has no SQLite, so the session cannot be read: ${e.message}`)
   }
   try {
-    return new sqlite.DatabaseSync(store, { readOnly: true })
+    return new sqlite.DatabaseSync(store, { readOnly: !writable })
   } catch (e) {
     return refuse(`the session store ${store} does not open: ${e.message}`)
   }
@@ -259,6 +262,101 @@ async function snapshot(store, out) {
   }
 }
 
+// fields is a protobuf message's length-delimited fields, null where b does
+// not read as one whole: a nested field is often plain bytes.
+function fields(b) {
+  const out = []
+  let i = 0
+  const vi = () => {
+    let x = 0
+    for (let n = 0, shift = 1; n < 10 && i < b.length; n++, shift *= 128) {
+      const c = b[i++]
+      x += (c & 127) * shift
+      if (!(c & 128)) return x
+    }
+    return -1
+  }
+  while (i < b.length) {
+    const key = vi()
+    const wire = key % 8
+    if (key < 8) return null
+    if (wire === 0) {
+      if (vi() < 0) return null
+    } else if (wire === 1 || wire === 5) i += wire === 1 ? 8 : 4
+    else if (wire === 2) {
+      const len = vi()
+      if (len < 0 || i + len > b.length) return null
+      out.push(b.subarray(i, i + len))
+      i += len
+    } else return null
+  }
+  return i === b.length ? out : null
+}
+
+// names is every blob b names: a 32-byte field holding a held blob's id,
+// nested messages read through. A JSON blob names none (measured on 2.0.15:
+// a byte search for every id in every blob found the same ones).
+function names(b, held, out, depth = 0) {
+  if (b[0] === 0x7b || b[0] === 0x5b || depth > 16) return
+  for (const f of fields(b) ?? []) {
+    const id = f.length === 32 ? f.toString('hex') : ''
+    if (held.has(id)) out.push(id)
+    else names(f, held, out, depth + 1)
+  }
+}
+
+// THE CUT (measured on 2.0.15): every root a session's store wrote is kept,
+// and its turns name each message they held, but a resume reads the newest
+// root alone and sends only the conversation it lists, which a compaction
+// replaced with its summary. A copy without the rest, restored in another
+// home, sent every request the whole one did, a later compaction's too.
+async function cut(store) {
+  const db = await open(store, true)
+  const blob = db.prepare('select value from cursorDiskKV where key = ?')
+  const held = new Set(db.prepare("select key from cursorDiskKV where key like 'agentKv:blob:%'").all()
+    .map((r) => r.key.slice('agentKv:blob:'.length)))
+  const get = (id) => {
+    const r = blob.get(`agentKv:blob:${id}`)
+    if (!r) refuse(`the session store names the blob ${id}, which it does not hold`)
+    return Buffer.from(r.value)
+  }
+  const row = db.prepare("select value from ItemTable where key = 'agentHost:sessionManifest'").get()
+  let root
+  try {
+    root = JSON.parse(Buffer.from(row.value).toString('utf8')).latestRootBlobIdHex
+  } catch {
+    refuse('the session store holds no manifest naming its root')
+  }
+  if (!held.has(root)) refuse('the session manifest names no root the store holds')
+  const listed = new Set(rootMessages(get(root)))
+  const keep = new Set()
+  const todo = [root]
+  while (todo.length) {
+    const id = todo.pop()
+    if (keep.has(id)) continue
+    const b = get(id)
+    if (!listed.has(id) && b[0] === 0x7b) {
+      let m
+      try {
+        m = JSON.parse(b.toString('utf8'))
+      } catch {}
+      if (isObject(m) && typeof m.role === 'string') continue
+    }
+    keep.add(id)
+    names(b, held, todo)
+  }
+  for (const id of listed) if (!keep.has(id)) refuse(`the conversation lists the message ${id}, which the store does not hold`)
+  const drop = db.prepare('delete from cursorDiskKV where key = ?')
+  try {
+    db.exec('BEGIN')
+    for (const id of held) if (!keep.has(id)) drop.run(`agentKv:blob:${id}`)
+    db.exec('COMMIT')
+    db.exec('VACUUM')
+  } catch (e) {
+    refuse(`the session store ${store} could not be cut: ${e.message}`)
+  }
+}
+
 const [cmd, ...args] = process.argv.slice(2)
 switch (cmd) {
   case 'export':
@@ -268,6 +366,10 @@ switch (cmd) {
   case 'snapshot':
     if (args.length !== 2) refuse('snapshot takes <session.sqlite> <out.sqlite>')
     await snapshot(args[0], args[1])
+    break
+  case 'cut':
+    if (args.length !== 1) refuse('cut takes <copy.sqlite>')
+    await cut(args[0])
     break
   default:
     refuse(`unknown command ${JSON.stringify(cmd)}`)
