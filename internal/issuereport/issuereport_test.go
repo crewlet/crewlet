@@ -140,7 +140,17 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	return newRigOn(t, memory.NewFleet(), newFakeRelay(t), newClock())
+	now := newClock()
+	return newRigOn(t, newFleet(now), newFakeRelay(t), now)
+}
+
+// newFleet is a fleet store whose stored instants come from now, the rig's
+// clock: on the wall clock a claim would be taken years after the rig's
+// instant and never lapse however far the rig advances.
+func newFleet(now *clock) *memory.Fleet {
+	fleet := memory.NewFleet()
+	fleet.Clock = now.Now
+	return fleet
 }
 
 func newRigOn(t *testing.T, fleet *memory.Fleet, relay *fakeRelay, now *clock,
@@ -1156,8 +1166,8 @@ func TestAnExposedPanicSendsItsSiteAlone(t *testing.T) {
 func TestAFingerprintIsSentOncePerWindowAcrossTheFleet(t *testing.T) {
 	t.Parallel()
 	relay := newFakeRelay(t)
-	fleet := memory.NewFleet()
 	now := newClock()
+	fleet := newFleet(now)
 	nodeA := newRigOn(t, fleet, relay, now)
 	nodeB := newRigOn(t, fleet, relay, now)
 
@@ -1195,8 +1205,8 @@ func TestAFingerprintIsSentOncePerWindowAcrossTheFleet(t *testing.T) {
 func TestRacingNodesSendOnce(t *testing.T) {
 	t.Parallel()
 	relay := newFakeRelay(t)
-	fleet := memory.NewFleet()
 	now := newClock()
+	fleet := newFleet(now)
 	var wg sync.WaitGroup
 	rigs := make([]*rig, 6)
 	for i := range rigs {
@@ -1244,7 +1254,8 @@ func TestAnUnreadableStoreSendsNothing(t *testing.T) {
 }
 
 // A DEAD NODE'S CLAIM LAPSES, and the next occurrence takes it over; while it
-// stands nobody else sends.
+// stands nobody else sends. It stands its lease and the clock allowance from
+// the instant the store took it.
 func TestAStuckClaimLapsesOnItsLease(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -1260,11 +1271,61 @@ func TestAStuckClaimLapsesOnItsLease(t *testing.T) {
 	if got := len(r.relay.received()); got != 0 {
 		t.Fatalf("%d sent past another node's live claim", got)
 	}
-	r.clock.Advance(sendingLease)
+	r.clock.Advance(sendingLease + coord.StoredClockAllowance)
 	r.panicOnce("seat")
 	r.settled(panicFingerprint)
 	if got := len(r.relay.received()); got != 1 {
 		t.Errorf("%d sent after the lease lapsed, want 1", got)
+	}
+}
+
+// A SEND CLAIM IS AGED ON THE INSTANT THE STORE TOOK IT, never on the claiming
+// node's stamp nor as if the reader's clock were the store's: a node up to the
+// allowance ahead never sends a report beside a send still under way, and one
+// up to the allowance behind takes a dead claim over by the lease and twice the
+// allowance.
+func TestASendClaimIsAgedOnTheStoresClock(t *testing.T) {
+	t.Parallel()
+	allow := coord.StoredClockAllowance
+	cases := map[string]struct {
+		// stamped is the claiming node's clock less the store's; reader the
+		// sending node's; elapsed the real time since the store took the claim.
+		stamped, reader, elapsed time.Duration
+		resent                   bool
+	}{
+		"a reader the allowance ahead leaves a send under way": {
+			reader: allow, elapsed: sendingLease - time.Second},
+		"a claimer the allowance behind decides nothing by its stamp": {
+			stamped: -allow, elapsed: sendingLease - time.Second},
+		"a reader the allowance behind takes a dead claim over by the bound": {
+			reader: -allow, elapsed: sendingLease + 2*allow, resent: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := newClock()
+			fleet := newFleet(store)
+			taken := store.Now()
+			if _, _, err := fleet.ClaimIssueReport(context.Background(), coord.IssueReport{
+				Fingerprint: string(panicFingerprint), Class: string(ClassEnginePanicked),
+				Status: coord.IssueReportSending, FirstSent: taken, ClaimedAt: taken.Add(c.stamped),
+			}, func(coord.IssueReport) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+			reader := &clock{now: taken.Add(c.reader + c.elapsed)}
+			store.Advance(c.elapsed)
+			r := newRigOn(t, fleet, newFakeRelay(t), reader)
+			r.panicOnce("seat")
+			want := 0
+			if c.resent {
+				r.settled(panicFingerprint)
+				want = 1
+			}
+			r.idle()
+			if got := len(r.relay.received()); got != want {
+				t.Errorf("%d sent, want %d", got, want)
+			}
+		})
 	}
 }
 

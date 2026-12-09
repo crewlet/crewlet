@@ -316,6 +316,11 @@ func writeFailed(w http.ResponseWriter, r *http.Request, key, verb string, err e
 		// A ROLLING UPGRADE'S UPLOAD, which a node of the build that wrote
 		// it finishes: a retry may land there, so it is a condition.
 		unavailable(w, err, say(err))
+	case errors.Is(err, artifactsdomain.ErrUnasked):
+		// A ROLLING UPGRADE'S WRITE, from a node of the older build: its own
+		// words say the retry that clears it.
+		operator.LogCondition(r.Context(), log, "artifacts_write_unavailable", err, "verb", verb, "op_id", key)
+		unavailable(w, err, say(err))
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		operator.Interrupted(w, r, key, verb, err)
 	default:

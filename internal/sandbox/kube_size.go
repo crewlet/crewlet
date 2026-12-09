@@ -8,14 +8,14 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
-// A KUBERNETES BOX ASKS FOR WHAT ITS SEAT'S BOXES USED (ADR-0194). Its helper
-// reads the box's cgroup accounting and answers it on every poll; the box's
-// most is kept for its seat once it ends, and the seat's next box requests,
+// A KUBERNETES BOX ASKS FOR WHAT ITS SEAT'S BOXES USED (ADR-0194). The box
+// meter raises each box's peaks from the resource metrics API's samples
+// ([KubeBoxes.charge]); the box's peaks are kept for its seat once it ends
+// ([KubeBoxes.retire]), and the seat's next box requests,
 // for each of CPU and memory, the most any of its last boxes used, grown by a
 // margin, rounded up to a step and held within [default_size, ceiling]. The
 // limit stays the ceiling. A check, which belongs to no seat, asks the default.
@@ -43,9 +43,6 @@ const (
 	// does not change with every box.
 	kubeCPUStep    = 100
 	kubeMemoryStep = 128
-	// kubeUseReadBudget bounds the read of a box's use as it is killed: its
-	// helper answers at once, and a kill waits for no more than this.
-	kubeUseReadBudget = 5 * time.Second
 	// kubeUseAhead is how far past this node's clock a use may be dated and
 	// still count: two nodes' clocks differ by up to twice the assumed skew.
 	kubeUseAhead = 2 * objstore.AssumedClockSkew
@@ -101,25 +98,6 @@ func kubeUsesAfter(kept []coord.BoxUse, box coord.BoxUse) []coord.BoxUse {
 	return out[max(0, len(out)-coord.MaxSeatBoxUses):]
 }
 
-// kubeUseOf is what a helper's answer says its box used, in the record's
-// units: memory rounded up to a MiB, and a negative value read as unread.
-func kubeUseOf(u *boxproto.Usage) coord.BoxUse {
-	if u == nil {
-		return coord.BoxUse{}
-	}
-	var out coord.BoxUse
-	if u.MemoryPeakBytes > 0 {
-		out.MemoryMiB = u.MemoryPeakBytes / (1 << 20)
-		if u.MemoryPeakBytes%(1<<20) != 0 {
-			out.MemoryMiB++
-		}
-	}
-	if u.CPUPeakMillicores > 0 {
-		out.CPUMillicores = u.CPUPeakMillicores
-	}
-	return out
-}
-
 // mostOf is the most of two readings of one box, resource by resource.
 func mostOf(a, b coord.BoxUse) coord.BoxUse {
 	return coord.BoxUse{CPUMillicores: max(a.CPUMillicores, b.CPUMillicores), MemoryMiB: max(a.MemoryMiB, b.MemoryMiB)}
@@ -164,17 +142,6 @@ func (k *KubeBoxes) ungrantedLately(seat uuid.UUID) bool {
 		return false
 	}
 	return ok
-}
-
-// saw keeps the most a running box's helper has said it used.
-func (k *KubeBoxes) saw(id string, u *boxproto.Usage) {
-	read := kubeUseOf(u)
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if held, ok := k.remotes[id]; ok {
-		held.used = mostOf(held.used, read)
-		k.remotes[id] = held
-	}
 }
 
 // keepUse keeps what an ended box of seat used for the seat's next boxes. A

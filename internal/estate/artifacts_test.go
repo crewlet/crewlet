@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -28,6 +30,15 @@ type vault struct {
 	mu    sync.Mutex
 	calls []string
 	keys  []string
+	asked []string
+}
+
+// heard records the digest of what a create, publish or adoption asked for,
+// as it reached the data node.
+func (v *vault) heard(asked string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.asked = append(v.asked, asked)
 }
 
 // refused is the artifact whose every write answers a moved head.
@@ -111,6 +122,7 @@ func (v *vault) TrashedBefore(_ context.Context, _ time.Time, limit int) ([]arti
 
 func (v *vault) Create(_ context.Context, c artifactsdomain.Call, in artifactsdomain.CreateInput) (
 	artifactsdomain.Published, error) {
+	v.heard(in.Asked)
 	w := v.wrote("create", c)
 	return artifactsdomain.Published{Artifact: artifacts.IDFor(in.Title), Number: 1, Result: w.Result}, nil
 }
@@ -123,6 +135,7 @@ func (v *vault) Publish(_ context.Context, c artifactsdomain.Call, in artifactsd
 			Live: artifactsdomain.Version{VersionSummary: artifactsdomain.VersionSummary{Number: 9}},
 		}
 	}
+	v.heard(in.Asked)
 	w := v.wrote("publish", c)
 	return artifactsdomain.Published{Artifact: in.Artifact, Number: in.Base + 1, Result: w.Result}, nil
 }
@@ -264,6 +277,7 @@ func (v *vault) AdoptBrand(_ context.Context, c artifactsdomain.Call, in artifac
 			ForegroundColor: "#999999", GroundColor: "#f6f7fb", Ratio: 2.66,
 		}}
 	}
+	v.heard(in.Asked)
 	return v.wrote(fmt.Sprintf("adopt_brand:%d", in.Version), c), nil
 }
 
@@ -370,6 +384,49 @@ func (v *vault) Reopen(_ context.Context, c artifactsdomain.Call, in artifactsdo
 	return v.wrote("reopen:"+in.Thread.String(), c), nil
 }
 
+// A KEYED WRITE CARRIES WHAT IT ASKED ACROSS THE ROUTER: a data node names a
+// keyed create's, publish's or adoption's operation by the digest of its
+// request, so a router that dropped it would have every keyed write from a
+// node without the estate refused as one from an older build.
+//
+// Mutation: drop Asked from the routed inputs' encoding.
+func TestAKeyedWriteCarriesWhatItAskedAcrossTheRouter(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	v := &vault{}
+	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
+		Self: "data-d", Local: v, Envelopes: fleetEnvelopes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.Background()) })
+	f.placement.set(func(p *fakePlacement) { p.nodes = []string{"data-d"} })
+	ctx := t.Context()
+	a := f.client.Artifacts()
+	jane := artifactsdomain.Call{
+		Authority: artifacts.Authority{Actor: iam.Actor{Name: "jane", Kind: iam.ActorHuman},
+			Role: artifacts.RoleOwner, Origin: artifacts.OriginDashboard},
+		OpKey: statelog.NewOpID(time.Now(), ""),
+	}
+	want := []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)}
+	if _, err := a.Create(ctx, jane, artifactsdomain.CreateInput{Title: "made", Asked: want[0]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Publish(ctx, jane, artifactsdomain.PublishInput{Artifact: artifacts.IDFor("made"), Base: 1,
+		Asked: want[1]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.AdoptBrand(ctx, jane, artifactsdomain.BrandAdoptInput{Version: 7, Asked: want[2]}); err != nil {
+		t.Fatal(err)
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !slices.Equal(v.asked, want) {
+		t.Errorf("the data node heard the writes ask %q, want %q", v.asked, want)
+	}
+}
+
 // EVERY ARTIFACTS OPERATION CROSSES WHOLE: a node holding no data reaches a
 // data node's artifacts estate with every argument (the call's authority and
 // key included), every answer (a head's shares, a read's position, the held
@@ -382,7 +439,7 @@ func TestEveryArtifactsOperationCrossesWhole(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
 	v := &vault{}
-	stop, err := Serve(t.Context(), f.start(t), ServerOptions{
+	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
 		Self: "data-d", Local: v, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {

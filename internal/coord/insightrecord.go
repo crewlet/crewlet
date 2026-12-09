@@ -59,6 +59,10 @@ type InsightRecord struct {
 	// status code, 0 where it did not answer.
 	ClaimedAt time.Time `json:"claimed_at,omitzero"`
 	Answer    int       `json:"answer,omitempty"`
+	// StoredAt is the instant the store took the record's newest write, on
+	// the store's clock ([StoodFor]): a `sending` record's claim, which a
+	// stale send is counted from. Filled by every read, never written.
+	StoredAt time.Time `json:"-"`
 	// Payload is the sealed record as it is, or was, sent.
 	Payload json.RawMessage `json:"payload,omitempty"`
 	// Version is the store's version of the record as it was read. Not on the wire.

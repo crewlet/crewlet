@@ -103,7 +103,13 @@ func (f *follower) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.LiveR
 	if f.errs.size > 0 {
 		source = sandbox.SourceStderr
 	}
-	return f.errs.reading(read, source), nil
+	read = f.errs.reading(read, source)
+	if out.Events {
+		// THE TRANSCRIPT NOT YET READ may still take the view over, so a
+		// reading is behind until both streams are read.
+		read.Behind += f.events.behind()
+	}
+	return read, nil
 }
 
 // liveStream is where a reading is in one of a box's streams.
@@ -330,11 +336,16 @@ func (s *liveStream) reading(read sandbox.LiveRead, source sandbox.OutputSource)
 	read.Origin, read.Source = s.origin(), source
 	read.Text, read.Skipped = s.text.take()
 	read.Held = s.text.held + len(s.lines.held)
-	read.Behind = max(s.size-s.pos, 0)
-	if !s.began {
-		read.Behind = s.size
-	}
+	read.Behind = s.behind()
 	return read
+}
+
+// behind is how many bytes of the stream the reading has not read yet.
+func (s *liveStream) behind() int64 {
+	if !s.began {
+		return s.size
+	}
+	return max(s.size-s.pos, 0)
 }
 
 // liveText is a stream's text as its redaction makes it final: what a live

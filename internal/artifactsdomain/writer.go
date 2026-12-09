@@ -67,7 +67,7 @@ type CreateInput struct {
 	// SourceKey is the optional republish-in-place address.
 	SourceKey string
 
-	// First is the first version; its Artifact and Base are ignored.
+	// First is the first version; its Artifact, Base and Asked are ignored.
 	First PublishInput
 
 	// Shares are granted with the create, such as the requester as editor
@@ -78,6 +78,12 @@ type CreateInput struct {
 	// level: a live folder the caller's decision already admitted filing
 	// into (contributor on it).
 	Folder string
+
+	// Asked is the digest of what the caller's request ASKED for
+	// (artifactupload's asked digest), which a keyed write's operation id
+	// is derived from in place of this input ([Writer.askedOperation]).
+	// Required under a key, ignored without one.
+	Asked string
 }
 
 // PublishInput is one new version of an artifact.
@@ -113,6 +119,12 @@ type PublishInput struct {
 	// framed version so marked pins no stylesheet. Every other framed
 	// version pins the one adopted when it is published.
 	BrandOff bool
+
+	// Asked is the digest of what the caller's request ASKED for
+	// (artifactupload's asked digest), which a keyed write's operation id
+	// is derived from in place of this input ([Writer.askedOperation]).
+	// Required under a key, ignored without one.
+	Asked string
 }
 
 // Published is a version a write landed.
@@ -227,20 +239,45 @@ func assetIDOf(opID string) uuid.UUID { return uuid.NewSHA1(AssetNamespace, []by
 // the ledger with nothing of the second written. AND IT CARRIES THE KEY'S OWN
 // INSTANT, which the ledger vouches for a retry by.
 func (w *Writer) operation(c Call, verb, object string, content any) (string, error) {
-	key := strings.TrimSpace(c.OpKey)
-	if key == "" {
+	if strings.TrimSpace(c.OpKey) == "" {
 		return statelog.NewOpID(time.Now(), verb), nil
-	}
-	if err := statelog.CheckCallerOpID(key); err != nil {
-		return "", fmt.Errorf("%w: the operation key: %w", ErrInvalid, err)
 	}
 	said, err := json.Marshal(content)
 	if err != nil {
 		return "", fmt.Errorf("artifactsdomain: digest what a %s says: %w", verb, err)
 	}
 	sum := sha256.Sum256(said)
+	return keyedOperation(c, verb, object, hex.EncodeToString(sum[:]))
+}
+
+// askedOperation is [Writer.operation] for a write whose input its caller
+// composes (a create, a publish, a brand's adoption): keyed, it is named by
+// asked, the digest of the request, never by the input (package doc, "A keyed
+// write is named by what its request asked"); keyed without asked, it is
+// [ErrUnasked].
+func (w *Writer) askedOperation(c Call, verb, object, asked string) (string, error) {
+	switch {
+	case strings.TrimSpace(c.OpKey) == "":
+		return statelog.NewOpID(time.Now(), verb), nil
+	case asked == "":
+		return "", ErrUnasked
+	}
+	if raw, err := hex.DecodeString(asked); err != nil || len(raw) != sha256.Size {
+		return "", fmt.Errorf("%w: the request's digest (Asked) is %q, not %d hex digits",
+			ErrInvalid, asked, 2*sha256.Size)
+	}
+	return keyedOperation(c, verb, object, asked)
+}
+
+// keyedOperation is the id of a write under the call's key, derived from the
+// verb, the object and the digest of what it says, at the key's own instant.
+func keyedOperation(c Call, verb, object, digest string) (string, error) {
+	key := strings.TrimSpace(c.OpKey)
+	if err := statelog.CheckCallerOpID(key); err != nil {
+		return "", fmt.Errorf("%w: the operation key: %w", ErrInvalid, err)
+	}
 	at, _ := statelog.OpMintedAt(key)
-	return statelog.DeriveOpID(at, verb, key, object, hex.EncodeToString(sum[:])), nil
+	return statelog.DeriveOpID(at, verb, key, object, digest), nil
 }
 
 // validCall refuses a caller the records could not name.

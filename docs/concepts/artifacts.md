@@ -75,6 +75,14 @@ a version declares it, a **datastore**.
 
 - **Its id is derived, never random**: a function of the creating operation, so
   a retry after an unknown outcome names the artifact the first attempt made.
+- **A keyed write is one operation per request**: a create, a publish or a
+  brand's adoption under an `Idempotency-Key` is named by the key and what the
+  request asked, never by what the engine composed from it, so its retry is
+  answered with what the first attempt landed and makes no second artifact,
+  version or adoption. Another request under the same key is another
+  operation. In a rolling upgrade, a data node refuses a keyed one sent by a
+  node of the older build `503 unavailable`: send it again; it succeeds once
+  every node taking requests runs the new build.
 - **Its label is its id**: a DNS host label, the id's sixteen bytes in
   lowercase Crockford base32, 26 characters. It is not a secret (the view
   ticket is) and never changes, so per-artifact browser storage survives a

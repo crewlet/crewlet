@@ -46,6 +46,8 @@ func CapReads(box Sandbox, n int) Sandbox {
 		b.readCap = n
 	case *remoteBox:
 		b.readCap = n
+	case *kubeBox:
+		b.readCap = n
 	default:
 		panic(fmt.Sprintf("CapReads: %T is not a local or remote box", box))
 	}
@@ -67,6 +69,8 @@ func ReadLimit(box Sandbox) int {
 		return readLimit(b.readCap)
 	case *remoteBox:
 		return readLimit(b.readCap)
+	case *kubeBox:
+		return readLimit(b.readCap)
 	case *FakeSandbox:
 		return b.ReadCap()
 	}
@@ -87,9 +91,6 @@ func BoxServiceProxy(s *BoxService, req *http.Request) (*url.URL, error) {
 	return s.client.Transport.(*http.Transport).Proxy(req)
 }
 
-// ReachKubeBoxesAt points k at each pod's helper through url, and bounds a
-// pod's start by budget, for a suite whose helpers listen on loopback.
-func ReachKubeBoxesAt(k *KubeBoxes, url func(pod string) string, budget time.Duration) {
-	k.ReachHelpersAt(url)
-	k.startBudget = budget
-}
+// StartKubeBoxesWithin bounds a pod's start by budget, for a case whose pod
+// never becomes ready.
+func StartKubeBoxesWithin(k *KubeBoxes, budget time.Duration) { k.startBudget = budget }

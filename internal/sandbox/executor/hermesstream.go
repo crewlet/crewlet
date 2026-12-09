@@ -263,6 +263,7 @@ func (d *hermesEvents) Result() sandbox.Result {
 			"answer is read to)", humanSize(int64(d.answerDropped)), humanSize(int64(d.bound()))))
 	}
 	res.Success = d.done && d.exitCode == 0 && d.failure == "" && d.answer != "" && !d.roundCapped()
+	res.ResumeRefused = !res.Success && len(d.requests) == 0 && d.failure == hermesDisconnected
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if !res.Success {
 		switch {
@@ -277,6 +278,16 @@ func (d *hermesEvents) Result() sandbox.Result {
 	}
 	return res
 }
+
+// hermesDisconnected is the error Hermes 0.23.3's client ends a run with where
+// it lost the gateway with the turn's outcome unknown (DISCONNECTED,
+// hermes_cli/gateway_client.py:52). Before any model request it is a resume the
+// harness refused: the gateway's `session.resume` answer carries the whole
+// history in one frame, and the client drops one past its 8 MiB bound
+// (gateway_client.py:330), so the session fails so on every launch (measured:
+// exit 1, no request, [hermesEvents.Result]'s ResumeRefused).
+const hermesDisconnected = "Gateway disconnected; turn outcome is unknown. Resume the printed session ID " +
+	"to check whether it completed or was interrupted; do not resend the work."
 
 // exitWords is a failed result's own text, said as its failure where Hermes
 // put its reason there (a refused key or a spent plan is its answer's text),

@@ -136,6 +136,38 @@ func TestAReadingBehindWhenItsJobEndsStillFinishes(t *testing.T) {
 	}
 }
 
+// A READING SHOWING THE ERROR STREAM IS BEHIND BY THE TRANSCRIPT IT HAS NOT
+// READ: until the event stream is read to its end, an entry in it may still
+// take the view over, so the reading is not caught up while either stream
+// has bytes it has not read.
+//
+// Mutation: say only the error stream's bytes, and the first read is caught
+// up while most of the transcript is unread.
+func TestAReadingShowingTheErrorStreamIsBehindByTheUnreadTranscript(t *testing.T) {
+	t.Parallel()
+	f, b, p := steppedReading(t)
+	events := strings.Repeat(`{"type":"crewlet.noise"}`+"\n", 6000)
+	b.Put(f.harness.Output(p).Stdout, events)
+	b.Put(p.Err(), "starting the run\n")
+	first, err := f.Read(t.Context(), b)
+	if err != nil {
+		t.Fatalf("the first read: %v", err)
+	}
+	if first.Source == sandbox.SourceTranscript || first.Behind <= int64(len("starting the run\n")) {
+		t.Fatalf("the first read shows %q, %d bytes behind; want the error stream, behind by the "+
+			"unread transcript too", first.Source, first.Behind)
+	}
+	most := len(events)/failureReadPiece + 2
+	for reads := 1; first.Behind > 0; reads++ {
+		if reads > most {
+			t.Fatalf("still %d bytes behind after %d reads of streams that no longer grow", first.Behind, reads)
+		}
+		if first, err = f.Read(t.Context(), b); err != nil {
+			t.Fatalf("read %d: %v", reads+1, err)
+		}
+	}
+}
+
 // A NEW FILE AT THE PATH IS A NEW STREAM, read from its first byte under an
 // origin of its own and never joined to the one before: one written anew at
 // the path, one cut in place and written again shorter, and one changed while

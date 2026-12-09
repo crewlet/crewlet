@@ -105,9 +105,9 @@
 // own count back once a refusal shows nothing landed. Whatever a run does
 // not own stays reserved until its hold lapses, deleted by nothing here; only
 // the collector judges it, and it deletes only what no version names. The
-// record answers this rather than the domain: the operation an attempt wrote
-// under derives from what it said, which an attempt that ended unanswered, or
-// a node that died, leaves nobody to ask by.
+// record answers this rather than the domain, which tells whether an operation
+// landed only to the write that makes it, and an attempt that ended
+// unanswered, or a node that died, made none since.
 //
 // So a refused publish deletes the generated objects it owns and releases
 // their hold, drops any other generated file from the record while keeping
@@ -118,9 +118,18 @@
 // streamed bytes deleted, unless it holds bytes a write of unknown outcome may
 // name; a direct upload never is. An outcome nobody could establish leaves
 // everything as it is: a retry under the same operation key continues the
-// same reservation, reuses the objects its first attempt stored, and is
-// answered with what the first one landed, so a retried publish never makes a
-// second version.
+// same reservation and reuses the objects its first attempt stored.
+//
+// # A keyed write is named by what it asked
+//
+// A keyed create, publish or brand adoption hands the domain the digest of
+// its request (asked), and the domain names the write's operation by it, never
+// by the input the run composed: a retry composes again around objects it
+// stores afresh and against rows the first attempt moved (a file now carried,
+// a head a forced publish lands over), so named by its input it was another
+// operation, a second artifact, version or adoption. Named by what it asked,
+// the state log answers it with what the first landed. A publish based on a
+// head the first attempt moved is refused as moved before it composes.
 //
 // A full object store is a refusal like any other ([StoreFull], reason
 // store_full, 507 on the surfaces that map it), never a failure held for a
