@@ -91,3 +91,7 @@ func UploadFiles(ctx context.Context, s *Service, upload string) ([]string, map[
 	}
 	return files, types, nil
 }
+
+// ClaimLease is how long a run's claim on its record holds off another run of
+// its operation.
+const ClaimLease = claimLease

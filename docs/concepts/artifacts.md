@@ -78,11 +78,12 @@ a version declares it, a **datastore**.
 - **A keyed write is one operation per request**: a create, a publish or a
   brand's adoption under an `Idempotency-Key` is named by the key and what the
   request asked, never by what the engine composed from it, so its retry makes
-  no second artifact, version or adoption. A create, an adoption and a forced
-  publish retried after an unknown outcome are answered with what the first
-  attempt landed; a publish based on a head that attempt moved is still refused
-  `version_moved`
-  ([crewlet/crewlet#2423](https://github.com/crewlet/crewlet/issues/2423)).
+  no second artifact, version or adoption. A create, an adoption or a publish
+  retried after an unknown outcome is answered with what the first attempt
+  landed, a publish even once that version moved the head past its base (a
+  version since retired by retention is answered with its number and id, and
+  no files). Until every data node serves the read that finds it, such a
+  publish retry is answered `503 unavailable`, never `version_moved`.
   Another request under the same key is another operation, but a key names one
   publish: an upload begun under it over the same files is the first's, and
   another publish naming it is refused `409 upload_consumed` (reason

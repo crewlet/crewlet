@@ -45,6 +45,10 @@ type Reads interface {
 	// artifacts.version_carried), never carried on short.
 	CarriedVersion(ctx context.Context, id artifacts.ID, number int) (artifactsdomain.Version, error)
 	HeldObjects(ctx context.Context, id artifacts.ID, hashes []objstore.Hash) (map[objstore.Hash]objstore.Object, error)
+	// Landed is what a publish operation landed on an artifact, read at
+	// fresh: a keyed retry asks it before refusing a moved head (estate's
+	// artifacts.landed).
+	Landed(ctx context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (artifactsdomain.Landed, error)
 	Usage(ctx context.Context) (artifactsdomain.Usage, error)
 
 	// Brand is the company's adopted brand, false when none is adopted:
