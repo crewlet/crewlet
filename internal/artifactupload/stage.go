@@ -444,11 +444,19 @@ func (r *run) owns(f file) bool {
 // reserved as the record's Kept. An outcome nobody could establish leaves
 // everything for the retry of the same operation.
 func (r *run) fail(ctx context.Context, cause error) error {
+	return r.undo(ctx, cause, refused(cause), r.first)
+}
+
+// undo is [run.fail] told whether cause settled the run's outcome and whether
+// it settled its operation's: settled, what the run staged is undone, and the
+// record given back only where no other attempt can still land on it
+// (giveBack); not, all of it is kept for a retry.
+func (r *run) undo(ctx context.Context, cause error, settled, giveBack bool) error {
 	if r.stage == nil || r.stageNew {
 		return cause
 	}
 	ctx = context.WithoutCancel(ctx)
-	if !refused(cause) {
+	if !settled {
 		// AN OUTCOME NOBODY COULD ESTABLISH keeps everything for the retry,
 		// which takes the record up once this run's lease is given back.
 		return cause
@@ -472,7 +480,7 @@ func (r *run) fail(ctx context.Context, cause error) error {
 				doomed = append(doomed, f)
 				rec.Kept += f.Size
 				return true
-			case !r.first:
+			case !giveBack:
 				return false
 			}
 			// DROPPED, NOT MARKED: the record is given back for another
@@ -483,7 +491,7 @@ func (r *run) fail(ctx context.Context, cause error) error {
 			return true
 		})
 		switch {
-		case !r.first:
+		case !giveBack:
 		case rec.Purpose == purposeStage:
 			rec.State = stateClosed
 		default:

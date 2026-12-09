@@ -246,7 +246,9 @@ func stageID(principal, op, what string) string {
 // stageFor is the run's reservation, stage, as a retry finds it again: the
 // one a first attempt made (taken over by this attempt, or closed with its
 // outcome), else a new one, not yet written, which [run.stageProduced] writes
-// before its first byte, claimed by claim. The caller holds stage's finalize
+// before its first byte, claimed by claim. One a refusal closed, with no
+// outcome, is taken up again like one left finalizing: a refusal settles the
+// operation's attempt, never the operation. The caller holds stage's finalize
 // lease.
 func (s *Service) stageFor(ctx context.Context, c artifactsdomain.Call, op, claim, principal, stage string,
 	id artifacts.ID) (*record, bool, error) {
@@ -260,10 +262,17 @@ func (s *Service) stageFor(ctx context.Context, c artifactsdomain.Call, op, clai
 		return &record{ID: stage, Principal: principal, Purpose: purposeStage,
 			Artifact: artifactString(id), TurnID: c.TurnID, Created: s.now(),
 			Expires: s.now(), State: stateFinalizing, FinalizeKey: op, Claim: claim}, true, nil
-	case existing.State == stateClosed:
+	case existing.State == stateClosed && existing.Outcome != nil:
 		return existing, false, nil
 	}
-	taken, err := s.updateRecord(ctx, stage, func(rec *record) error { takeOver(rec, claim); return nil })
+	taken, err := s.updateRecord(ctx, stage, func(rec *record) error {
+		if rec.State == stateClosed && rec.Outcome != nil {
+			return nil
+		}
+		rec.State = stateFinalizing
+		takeOver(rec, claim)
+		return nil
+	})
 	if err != nil {
 		return nil, false, err
 	}
@@ -282,8 +291,9 @@ func takeOver(rec *record, claim string) {
 }
 
 // claim takes the caller's upload for one finalize as the run claim: open and
-// in its window, first reporting so, or already claimed by this very
-// operation, op (its retry).
+// in its window, or already claimed by this very operation, op (its retry).
+// first reports the upload taken open, by the operation's first attempt to
+// reach a finalize on it.
 func (s *Service) claim(ctx context.Context, op, claim, principal, upload string,
 	p purpose, id artifacts.ID) (claimed *record, first bool, err error) {
 
@@ -442,14 +452,7 @@ func (r *run) compose(ctx context.Context, mode manifest.Mode, specs []FileSpec,
 	if err != nil {
 		return artifactsdomain.PublishInput{}, err
 	}
-	r.counts = &FileCounts{}
-	for _, e := range m.Files {
-		if e.Carried {
-			r.counts.Carried++
-		} else {
-			r.counts.Stored++
-		}
-	}
+	r.counts = countsOf(m)
 	return artifactsdomain.PublishInput{
 		Contract: resolved, Capabilities: caps, Manifest: m, Uploaded: uploaded, SearchText: search,
 		BrandOff: brandOff,

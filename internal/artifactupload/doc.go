@@ -103,22 +103,27 @@
 // A claim names its operation (record.FinalizeKey) and the one run holding it
 // (record.Claim), so two attempts of one operation are told apart. A run
 // claims a record fresh (an open upload, or a stage nobody made) or takes the
-// claim up from an earlier attempt of its operation, once that attempt's lease
-// is gone; and every write the run makes to the record after that (the files
-// it stores, its close, its undo) asks, inside the record's compare-and-set,
-// whether the record is still finalizing for this run. The lease alone cannot
-// answer it: it says who may start writing, and a run whose lease lapsed may
-// still be past its last check. A run whose claim was taken writes nothing,
-// and answers as an outcome it cannot establish (ErrFinalizeLapsed): its
-// version, if it lands, is the retry's answer, and what it stored stays held
-// for that retry's version to name.
+// claim up from an earlier attempt of its operation, once that attempt's
+// lease is gone; and every write the run makes to the record after that (the
+// files it stores, its close, the undo of a refusal and the close a landed
+// read answers) asks, inside the record's compare-and-set, whether the record
+// is still finalizing for this run (an undo of an outcome nobody established
+// writes nothing at all). The lease alone cannot answer it: it says who may
+// start writing, and a run whose lease lapsed may still be past its last
+// check. A run whose claim was taken writes nothing, and answers as an
+// outcome it cannot establish (ErrFinalizeLapsed): its version, if it lands,
+// is the retry's answer, and what it stored stays held for that retry's
+// version to name.
 //
-// Only a run that claimed the record fresh gives it back after a refusal: no
-// other attempt of its operation reached a finalize on it. A run that took
-// the claim up undoes what it staged itself and keeps the claim, since the
-// earlier attempt, of unknown outcome, may still land; a later retry of the
-// operation takes it up again. So a refusal never reopens an upload another
-// attempt's version may yet name.
+// A run gives the record back after a refusal only where no other attempt of
+// its operation can still land on it: it claimed the record fresh, or the
+// refusal binds every attempt (the log refused the operation, or a version not
+// the operation's moved the head past its base). A run that took the claim up
+// and met any other refusal undoes what it staged itself and keeps the claim,
+// since the earlier attempt, of unknown outcome, may still land; a later retry
+// of the operation takes it up again. So a refusal never reopens an upload
+// another attempt's version may yet name. A stage a refusal closed is taken
+// up by the operation's next retry like one left finalizing.
 //
 // # A refused publish leaves nothing behind
 //
@@ -156,8 +161,7 @@
 // stores afresh and against rows the first attempt moved (a file now carried,
 // a head a forced publish lands over), so named by its input it was another
 // operation, a second artifact, version or adoption. Named by what it asked,
-// the state log answers it with what the first landed. A publish based on a
-// head the first attempt moved is still refused as moved before it composes.
+// the state log answers it with what the first landed.
 //
 // The run's own records are named the same way ([operationOf]): its stage,
 // the claim it holds on an upload (record.FinalizeKey) and its charge against
@@ -188,6 +192,34 @@
 // version or adoption, and one naming an upload the first attempt claimed is
 // refused upload_consumed while the upload's record lives. Its caller reads
 // what landed before sending it again.
+//
+// # A retry whose first attempt landed
+//
+// A publish not forced is refused as moved before it composes when the head
+// is past its base, and a keyed one's own first attempt may be what moved it:
+// landed, its answer lost before its run closed its record. So every keyed
+// publish not forced whose head is past its base first asks whether its
+// operation landed ([artifactsdomain.PublishOpID], estate's artifacts.landed)
+// at the log's end: one barrier on the conflict path, which is the rare one.
+// No claim proves a first attempt: a refusal reopens an upload, and an upload
+// whose record aged out is made again open under the same id.
+//
+// Landed, it is answered with that version, writing nothing, its file counts
+// read from the version's manifest and no warnings, and its record is closed
+// with that answer, so every later retry is answered the same. A version
+// retention retired since is answered with its number and version id, no
+// manifest and no counts. An operation the log refused is answered with that
+// refusal, as its first attempt would have been. Not landed, the 412 is true
+// and stays true: heads only move forward, the read saw every record appended
+// before it, and an attempt of the operation appended later is decided at the
+// log's end, where the head is past the base, and refused as moved (the
+// applier's head_moved). A read that fails (no reachable data node serves it,
+// or its barrier is refused) answers 503, never "not landed", as a keyed
+// write already is in a fleet whose data nodes predate it. A run that took
+// its upload open wrote nothing on it and gives it back, as every run does on
+// the log's refusal or on a 412 the read confirmed, so a rebase under a new
+// key can claim it; one that re-took its operation's claim and whose read
+// failed keeps it, an earlier attempt's outcome unknown.
 //
 // A full object store is a refusal like any other ([StoreFull], reason
 // store_full, 507 on the surfaces that map it), never a failure held for a

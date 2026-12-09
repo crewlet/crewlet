@@ -59,6 +59,10 @@ type Reads interface {
 	// artifacts.version_carried), never carried on short.
 	CarriedVersion(ctx context.Context, id artifacts.ID, number int) (artifactsdomain.Version, error)
 	HeldObjects(ctx context.Context, id artifacts.ID, hashes []objstore.Hash) (map[objstore.Hash]objstore.Object, error)
+	// Landed is what a publish operation landed on an artifact, read at
+	// fresh: a keyed retry asks it before refusing a moved head (estate's
+	// artifacts.landed).
+	Landed(ctx context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (artifactsdomain.Landed, error)
 	Usage(ctx context.Context) (artifactsdomain.Usage, error)
 
 	// Brand is the company's adopted brand, false when none is adopted:
@@ -282,12 +286,29 @@ const MaxWarningBytes = 512
 // the linter's warnings (its refusals are errors and never reach here), and
 // where the version's files came from.
 type Report struct {
+	// Warnings are the linter's, as this run found them: none on a retry
+	// answered with what its first attempt landed, whose lint was that
+	// attempt's lost answer.
 	Warnings []lint.Finding `json:"warnings,omitempty"`
 
-	// Files counts the version's files by where their bytes came from; nil
-	// where the pipeline did not compose the manifest (a rollback, whose
-	// files the domain copies from the version it restores).
+	// Files counts the version's files by where their bytes came from, read
+	// from the manifest that landed; nil where the pipeline holds none (a
+	// rollback, whose files the domain copies from the version it restores,
+	// and a retry answered with a version retention has retired).
 	Files *FileCounts `json:"files,omitempty"`
+}
+
+// countsOf is m's files counted by where their bytes came from.
+func countsOf(m artifacts.Manifest) *FileCounts {
+	c := &FileCounts{}
+	for _, e := range m.Files {
+		if e.Carried {
+			c.Carried++
+		} else {
+			c.Stored++
+		}
+	}
+	return c
 }
 
 // FileCounts is one version's files by where their bytes came from.

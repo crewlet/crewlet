@@ -1,10 +1,13 @@
 package artifactupload_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,34 +121,19 @@ func TestAnUploadRecordsTheTypeAFileIsServedAs(t *testing.T) {
 	}
 }
 
-// A RETRY REFUSED AS MOVED LEAVES WHAT AN EARLIER ATTEMPT LANDED: a publish
-// whose version landed and whose answer was lost is retried under its
-// operation key, the head has moved past its base, and the retry is refused
-// as moved before it stages a byte. The generated and the uploaded file the
-// landed version names stay stored and reserved through what may follow: the
-// upload's window closing and a ledger change asking to release it early, or
-// another publish of it, which the upload the retry keeps claimed refuses.
+// A RETRY ANSWERED WITH WHAT ITS FIRST ATTEMPT LANDED LEAVES IT STORED: a
+// publish whose version landed and whose answer was lost is retried under its
+// operation key, the head its own version moved past its base, and the retry
+// is answered with that version before it stages a byte. The generated and
+// the uploaded file the landed version names stay stored and reserved through
+// what may follow on the upload the answer closed: its window closing and a
+// ledger change releasing it early.
 //
-// Mutation: let fail delete another attempt's generated files, or give the
-// upload back on the retry's refusal and let releaseAbandoned or the next
-// publish's close delete what it names, and the landed version names an
-// object the store no longer holds.
-func TestARetryRefusedAsMovedLeavesWhatAnEarlierAttemptLanded(t *testing.T) {
+// Mutation: let close delete an offered file or one the landed version names,
+// drop takeOver's marks, or let releaseAbandoned delete an offered file, and
+// the landed version names an object the store no longer holds.
+func TestARetryAnsweredWithWhatItsFirstAttemptLandedLeavesItStored(t *testing.T) {
 	t.Parallel()
-	again := func(names bool) func(h *harness, id artifacts.ID, up string) {
-		return func(h *harness, id artifacts.ID, up string) {
-			req := artifactupload.PublishRequest{Artifact: id, Base: 2, Mode: manifest.ModePatch, Upload: up,
-				Files: []artifactupload.FileSpec{{Path: "b.txt", Upload: true}}}
-			if names {
-				req.Files = append(req.Files, artifactupload.FileSpec{Path: "a.txt", Upload: true})
-			}
-			if _, _, err := h.svc.Publish(h.t.Context(), h.person("ada", h.opKey("again")), req); !errors.Is(err,
-				artifactupload.ErrUploadConsumed) {
-				h.t.Errorf("another publish of the upload the retry keeps claimed answered %v, want it "+
-					"refused as used", err)
-			}
-		}
-	}
 	released := func(h *harness, id artifacts.ID, _ string) {
 		h.clock.advance(objstore.MaxPresignTerm + time.Minute)
 		h.upload(h.person("ada", h.opKey("next")), id, map[string]string{"c.txt": "next"})
@@ -155,15 +143,12 @@ func TestARetryRefusedAsMovedLeavesWhatAnEarlierAttemptLanded(t *testing.T) {
 		// inline and upload are the files the publish names: inline notes,
 		// an uploaded file, or both.
 		inline, upload bool
-		// then is what follows the refusal on the upload.
+		// then is what follows the answer on the upload it closed.
 		then func(h *harness, id artifacts.ID, up string)
 	}{
 		{"inline", true, false, func(*harness, artifacts.ID, string) {}},
 		{"with an upload, released once its window closes", true, true, released},
 		{"an upload alone, released once its window closes", false, true, released},
-		{"with an upload, published again with its file", true, true, again(true)},
-		{"with an upload, published again without its file", true, true, again(false)},
-		{"an upload alone, published again without its file", false, true, again(false)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -182,10 +167,8 @@ func TestARetryRefusedAsMovedLeavesWhatAnEarlierAttemptLanded(t *testing.T) {
 			if _, _, err := h.svc.Publish(t.Context(), k, req); err == nil {
 				t.Fatal("premise: the first attempt's answer was not lost")
 			}
-			_, _, err := h.svc.Publish(t.Context(), k, req)
-			var moved *artifactsdomain.VersionMoved
-			if !errors.As(err, &moved) {
-				t.Fatalf("the retry answered %v, want it refused as moved", err)
+			if got, _, err := h.svc.Publish(t.Context(), k, req); err != nil || got.Number != 2 {
+				t.Fatalf("the retry answered version %d, %v; want the landed version 2", got.Number, err)
 			}
 			c.then(h, created.Artifact, req.Upload)
 			if gone := h.gone(); len(gone) > 0 {
@@ -442,57 +425,80 @@ func TestARefusalTakesBackOnlyItsOwnAssetOffer(t *testing.T) {
 	}
 }
 
-// ONLY A STORED FILE COUNTS AN UNANSWERED WRITE'S OFFER: an upload declares
-// two files and sends one, a publish naming that one goes unanswered (its
-// request never reached the domain), and its retry takes the upload up and
-// lands. No version can name bytes that never landed, so the retry's close
-// releases the unsent file's reservation rather than keep it for the hold to
-// lapse.
+// ONLY A STORED FILE COUNTS AN UNANSWERED WRITE'S OFFER: an upload's second
+// file is sent after a publish of its first went unanswered (its request never
+// reached the domain), another publish moved the head, and its retry was
+// refused as moved. No version can name bytes that had not landed, so a later
+// publish of the upload that does not name the second file deletes it and
+// releases its hold.
 //
 // Mutation: let takeOver count the offer against every held file, pending
-// ones included, and the unsent file's bytes stay held.
+// ones included, and the second file stays stored and held.
 func TestOnlyAStoredFileCountsAnUnansweredWritesOffer(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{loseRequest: true})
 	created := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": "<p>v1</p>"})
 	c := h.person("ada", h.opKey("upload"))
-	files := map[string]string{"a.txt": "uploaded", "b.txt": "never sent"}
+	files := map[string]string{"a.txt": "uploaded", "b.txt": "sent after"}
 	intent, err := h.svc.Intend(t.Context(), c, created.Artifact, declare(files))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.Transfer(t.Context(), c, intent.Upload, "a.txt", strings.NewReader(files["a.txt"]),
-		-1); err != nil {
-		t.Fatal(err)
+	send := func(p string) {
+		t.Helper()
+		if err := h.svc.Transfer(t.Context(), c, intent.Upload, p, strings.NewReader(files[p]), -1); err != nil {
+			t.Fatalf("transfer %s: %v", p, err)
+		}
 	}
+	send("a.txt")
 	req := artifactupload.PublishRequest{Artifact: created.Artifact, Base: 1, Mode: manifest.ModePatch,
 		Upload: intent.Upload, Files: []artifactupload.FileSpec{{Path: "a.txt", Upload: true}}}
 	k := h.person("ada", h.opKey("lost"))
 	if _, _, err := h.svc.Publish(t.Context(), k, req); err == nil {
 		t.Fatal("premise: the first attempt's request was not lost")
 	}
-	if got, _, err := h.svc.Publish(t.Context(), k, req); err != nil || got.Number != 2 {
-		t.Fatalf("the retry answered version %d, %v; want it landed", got.Number, err)
+	if _, _, err := h.svc.Publish(t.Context(), h.person("ada", h.opKey("other")),
+		artifactupload.PublishRequest{Artifact: created.Artifact, Base: 1, Mode: manifest.ModePatch,
+			Files: []artifactupload.FileSpec{{Path: "other.txt", Inline: []byte("the head moves")}},
+		}); err != nil {
+		t.Fatalf("move the head: %v", err)
 	}
-	if held := h.held(); held != 0 {
-		t.Errorf("the reservations hold %d bytes once the retry closed the upload, want none", held)
+	var moved *artifactsdomain.VersionMoved
+	if _, _, err := h.svc.Publish(t.Context(), k, req); !errors.As(err, &moved) {
+		t.Fatalf("the retry answered %v, want it refused as moved", err)
+	}
+	send("b.txt")
+	raw, err := artifactupload.UploadKey(t.Context(), h.svc, intent.Upload, "b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := objstore.ParseKey(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Base = 2
+	if _, _, err := h.svc.Publish(t.Context(), h.person("ada", h.opKey("again")), req); err != nil {
+		t.Fatalf("publish the reopened upload again: %v", err)
+	}
+	if _, ok := h.stored()[second]; ok {
+		t.Error("the second file, stored after the unanswered write, is still stored after a publish " +
+			"that does not name it")
 	}
 	if gone := h.gone(); len(gone) > 0 {
 		t.Errorf("rows name %v, which the store no longer holds", gone)
 	}
 }
 
-// A RETRY OF A REFUSED PUBLISH LEAVES WHAT AN UNANSWERED ATTEMPT LANDED: a
-// keyed publish is refused (its label taken), which closes its reservation
-// with no outcome, so the next attempt under its key takes no claim and
-// counts no offer. That attempt lands and its answer is lost; the one after
-// is refused as moved, and its refusal deletes only the objects it staged
-// itself, never the landed version's notes.
+// A REFUSED REQUEST UNDER A KEY LEAVES ANOTHER'S LANDED VERSION ANSWERED: a
+// keyed publish is refused (its label taken), which closes its own
+// reservation with no outcome. Another request under the key, another
+// operation, lands and its answer is lost; its retry is answered with what it
+// landed, from that operation's reservation and never the refused one's, and
+// the landed version's notes stay stored.
 //
-// Mutation: let owns take any generated file for the run's, not only one in
-// run.staged, and the landed version names an object the store no longer
-// holds.
-func TestARetryOfARefusedPublishLeavesWhatAnUnansweredAttemptLanded(t *testing.T) {
+// Mutation: refuse the retry's moved head without asking what its operation
+// landed.
+func TestARefusedRequestUnderAKeyLeavesAnothersLandedVersionAnswered(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{loseAnswer: true})
 	ada := h.person("ada", h.opKey("create"))
@@ -516,9 +522,8 @@ func TestARetryOfARefusedPublishLeavesWhatAnUnansweredAttemptLanded(t *testing.T
 	if err := attempt("next", "landed notes"); err == nil {
 		t.Fatal("premise: the second attempt's answer was not lost")
 	}
-	var moved *artifactsdomain.VersionMoved
-	if err := attempt("next", "landed notes"); !errors.As(err, &moved) {
-		t.Fatalf("the third attempt answered %v, want it refused as moved", err)
+	if err := attempt("next", "landed notes"); err != nil {
+		t.Fatalf("the third attempt answered %v, want the landed version", err)
 	}
 	if gone := h.gone(); len(gone) > 0 {
 		t.Errorf("rows name %v, which the store no longer holds", gone)
@@ -528,5 +533,101 @@ func TestARetryOfARefusedPublishLeavesWhatAnUnansweredAttemptLanded(t *testing.T
 	}
 	if unnamed, held := h.unnamedBytes(), h.held(); unnamed > held {
 		t.Errorf("the store holds %d bytes nothing names and the reservations hold %d", unnamed, held)
+	}
+}
+
+// heldPut stores the first put it is handed, then holds it until released: an
+// attempt whose object is stored and whose record still calls it pending.
+type heldPut struct {
+	objstore.Backend
+	once             sync.Once
+	stored, released chan struct{}
+}
+
+func (b *heldPut) Put(ctx context.Context, name string, r io.Reader, m objstore.PutMeta) error {
+	err := b.Backend.Put(ctx, name, r, m)
+	b.once.Do(func() {
+		close(b.stored)
+		<-b.released
+	})
+	return err
+}
+
+// A REFUSAL DELETES ONLY WHAT ITS OWN RUN STAGED: a keyed publish stores its
+// notes and stalls before its record calls them stored, past its claim's
+// lease, so a retry takes the claim up and finds them pending, never offered.
+// The retry is refused (the store full for its own copy) and deletes only the
+// object it minted; the stalled attempt, its claim taken, answers its lapse,
+// and the notes it stored stay stored and held for the operation's next
+// retry, which lands.
+//
+// Mutation: let owns take any generated file for the run's, not only one in
+// run.staged, and the stalled attempt's notes are deleted under its hold.
+func TestARefusalDeletesOnlyWhatItsOwnRunStaged(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, options{fillable: true})
+	ctx := t.Context()
+	id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+	gate := &heldPut{Backend: h.backend, stored: make(chan struct{}), released: make(chan struct{})}
+	objects, err := objstore.NewStoreAt(gate, h.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leases := newRenewals(h, h.clock.Now().Add(caseTTL), unanswered)
+	deps := h.deps
+	deps.Objects, deps.Leases, deps.FinalizeTTL = objects, leases, caseTTL
+	stalled, err := artifactupload.New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := h.person("ada", h.opKey("publish"))
+	req := artifactupload.PublishRequest{Artifact: id, Base: 1, Mode: manifest.ModePatch,
+		Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("stalled notes")}}}
+	before := h.stored()
+	first := make(chan error, 1)
+	go func() {
+		_, _, err := stalled.Publish(context.WithoutCancel(ctx), k, req)
+		first <- err
+	}()
+	select {
+	case <-gate.stored:
+	case err := <-first:
+		t.Fatalf("premise: the first attempt answered %v before storing its notes", err)
+	}
+	var notes []objstore.Key
+	for key := range h.stored() {
+		if _, ok := before[key]; !ok {
+			notes = append(notes, key)
+		}
+	}
+	h.clock.advance(caseTTL)
+	<-leases.settled
+	h.fillable.full.Store(true)
+	_, _, retried := h.svc.Publish(ctx, k, req)
+	h.fillable.full.Store(false)
+	close(gate.released)
+	lapsed := <-first
+	var full *artifactupload.StoreFull
+	if !errors.As(retried, &full) {
+		t.Fatalf("premise: the retry answered %v, want the store full", retried)
+	}
+	if !errors.Is(lapsed, artifactupload.ErrFinalizeLapsed) {
+		t.Fatalf("premise: the stalled attempt answered %v, want its claim lapsed", lapsed)
+	}
+	stored := h.stored()
+	if len(notes) != 1 {
+		t.Fatalf("premise: the stalled attempt stored %v, want its notes alone", notes)
+	}
+	if _, ok := stored[notes[0]]; !ok {
+		t.Error("the retry's refusal deleted the notes the stalled attempt stored")
+	}
+	if got, _, err := h.svc.Publish(ctx, k, req); err != nil || got.Number != 2 {
+		t.Fatalf("the next retry answered version %d, %v; want it landed", got.Number, err)
+	}
+	if got := h.file(h.version(id, 2), "notes.txt"); got != "stalled notes" {
+		t.Errorf("the landed version's notes read %q", got)
+	}
+	if gone := h.gone(); len(gone) > 0 {
+		t.Errorf("rows name %v, which the store no longer holds", gone)
 	}
 }

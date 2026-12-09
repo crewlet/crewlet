@@ -78,11 +78,14 @@ a version declares it, a **datastore**.
 - **A keyed write is one operation per request**: a create, a publish or a
   brand's adoption under an `Idempotency-Key` is named by the key and what the
   request asked, never by what the engine composed from it, so its retry makes
-  no second artifact, version or adoption. A create, an adoption and a forced
-  publish retried after an unknown outcome are answered with what the first
-  attempt landed; a publish based on a head that attempt moved is still refused
-  `version_moved`
-  ([crewlet/crewlet#2423](https://github.com/crewlet/crewlet/issues/2423)).
+  no second artifact, version or adoption. A create, an adoption or a publish
+  retried after an unknown outcome is answered with what the first attempt
+  landed, a publish even once that version moved the head past its base (a
+  version since retired by retention is answered with its number and id, and
+  no files), and one the log refused with that refusal. Every keyed publish
+  not forced whose head is past its base asks what its operation landed; while
+  no reachable data node serves that read, it is answered `503 unavailable`,
+  never `version_moved`, and an upload it claimed open is given back.
   Another request under the same key is another operation, but a key names one
   publish: an upload begun under it over the same files is the first's, and
   another publish naming it is refused `409 upload_consumed` (reason
@@ -213,9 +216,11 @@ objects. Only then does a byte move.
   is the same keyed operation and is answered with the retry's version. Once a
   retry takes an upload up, the attempt before it writes nothing more on the
   upload's record, and a refused retry keeps the upload claimed rather than
-  give it back, since that attempt may still land a version naming its files:
-  only a publish that claimed the upload open gives it back on a refusal, for
-  another publish under a new key.
+  give it back, since that attempt may still land a version naming its files.
+  The upload is given back on a refusal, for another publish under a new key,
+  only where no attempt can land on it any more: by a publish that claimed it
+  open, on the log's refusal of the operation, or on a `412 version_moved`
+  whose read found nothing of the operation landed.
   An upload's record is read only by a build of its own format, so a rolling
   upgrade that changes it answers an upload begun on the other build `503
   unavailable`, never finishing one twice: a retry finishes it on a node of

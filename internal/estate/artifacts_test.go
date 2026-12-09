@@ -76,6 +76,15 @@ func (v *vault) Version(_ context.Context, id artifacts.ID, number int) (artifac
 	return artifactsdomain.Version{VersionSummary: artifactsdomain.VersionSummary{Artifact: id, Number: number}}, nil
 }
 
+// Landed answers the operation found, at a position and version named by the
+// freshness it was asked at, so a crossing that drops either shows.
+func (v *vault) Landed(_ context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (
+	artifactsdomain.Landed, error) {
+	v4 := artifactsdomain.VersionSummary{Artifact: id, Number: 4, Label: string(fresh.Level)}
+	return artifactsdomain.Landed{Found: opID != "", Version: artifactsdomain.Version{VersionSummary: v4},
+		Position: statelog.Position{Stream: artifactsdomain.Domain{}.Stream().Name, Generation: 1, Seq: 9}}, nil
+}
+
 func (v *vault) Versions(_ context.Context, _ artifacts.ID, cursor string, limit int) (
 	artifactsdomain.VersionPage, error) {
 	return artifactsdomain.VersionPage{After: fmt.Sprintf("%s+%d", cursor, limit)}, nil
@@ -473,6 +482,39 @@ func TestAKeyedWriteNoDataNodeOfItsBuildServesRunsNowhere(t *testing.T) {
 	}
 }
 
+// A LANDED READ NO DATA NODE OF ITS BUILD SERVES IS UNSERVED, NEVER "NOT
+// LANDED": a data node of a build that does not declare artifacts.landed
+// answers it unserved, so where every data node is one the asker is told the
+// walk nobody served, which every surface answers 503, and a keyed retry is
+// never refused as moved by a version it landed itself.
+//
+// Mutation: answer an unserved landed read as not found.
+func TestALandedReadNoDataNodeServesIsUnserved(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	older := &fakeNode{name: "data-d", units: chartOf("data-d"), olderBuild: func(r request) request {
+		// AN OPERATION THE OLDER BUILD DOES NOT DECLARE.
+		if r.Op == opArtifactLanded.spec.name {
+			r.Op += ".undeclared"
+		}
+		return r
+	}}
+	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: older}, ServerOptions{
+		Taken: signedasktest.NewLedger(), Self: "data-d", Local: &vault{}, Envelopes: fleetEnvelopes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.Background()) })
+	f.placement.set(func(p *fakePlacement) { p.nodes = []string{"data-d"} })
+	got, err := f.client.Artifacts().Landed(t.Context(), artifacts.IDFor("made"), "op-1",
+		statelog.Freshness{Level: statelog.ReadLinearizable})
+	if !servedByNobody(err) || got.Found {
+		t.Fatalf("a landed read only older data nodes were asked answered (%+v, %v), want it "+
+			"served by nobody", got, err)
+	}
+}
+
 // EVERY ARTIFACTS OPERATION CROSSES WHOLE: a node holding no data reaches a
 // data node's artifacts estate with every argument (the call's authority and
 // key included), every answer (a head's shares, a read's position, the held
@@ -517,6 +559,11 @@ func TestEveryArtifactsOperationCrossesWhole(t *testing.T) {
 	}
 	if ver, err := a.Version(ctx, id, 4); err != nil || ver.Number != 4 || ver.Artifact != id {
 		t.Errorf("version = (%+v, %v)", ver, err)
+	}
+	if got, err := a.Landed(ctx, id, "op-1", statelog.Freshness{Level: statelog.ReadLinearizable}); err != nil ||
+		!got.Found || got.Version.Number != 4 || got.Version.Artifact != id ||
+		got.Version.Label != string(statelog.ReadLinearizable) || got.Position.Seq != 9 {
+		t.Errorf("landed = (%+v, %v)", got, err)
 	}
 	if page, err := a.Versions(ctx, id, "c", 5); err != nil || page.After != "c+5" {
 		t.Errorf("versions = (%+v, %v)", page, err)

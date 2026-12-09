@@ -266,7 +266,7 @@ func (w hookedWrites) Publish(ctx context.Context, c artifactsdomain.Call, in ar
 // what the retry finishes with. The lapsed run leaves the record and the hold
 // as the retry has them, and answers its lapse, not the refusal.
 //
-// Mutation: drop the claim check from run.fail's undo.
+// Mutation: drop the claim check from run.undo.
 func TestALapsedRunUndoesNothingOnARefusal(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{})

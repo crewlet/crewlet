@@ -304,6 +304,25 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	}
 	base := head.HeadNumber
 	if !req.Force && req.Base != head.HeadNumber {
+		// A KEYED RETRY WHOSE FIRST ATTEMPT LANDED moved the head itself, and
+		// is answered with what it landed. A read that fails is unanswered
+		// (503); a run that took its upload open wrote nothing on it, and a
+		// refusal the log decided binds every attempt, so either gives it
+		// back (package doc, "A retry whose first attempt landed").
+		passed := r.first
+		if c.OpKey != "" && head.HeadNumber > req.Base {
+			done, landed, readErr := s.landed(ctx, c, r, req.Artifact, sent(c, digest))
+			switch {
+			case readErr != nil:
+				decided := r.first || refused(readErr)
+				return artifactsdomain.Published{}, Report{}, r.undo(ctx, readErr, decided, decided)
+			case landed:
+				return done, r.report(), nil
+			}
+			// NOT LANDED by a head already past the base: no attempt of the
+			// operation can land on it now, so the refusal gives back.
+			passed = true
+		}
 		// REFUSED BEFORE A BYTE IS WRITTEN: the domain would refuse the
 		// record the same way, and an edit aimed at another version is
 		// never re-aimed at the head.
@@ -311,7 +330,8 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 		if err != nil {
 			return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
 		}
-		return artifactsdomain.Published{}, Report{}, r.fail(ctx, &artifactsdomain.VersionMoved{Head: head, Live: live})
+		moved := &artifactsdomain.VersionMoved{Head: head, Live: live}
+		return artifactsdomain.Published{}, Report{}, r.undo(ctx, moved, true, passed)
 	}
 	r.headContract, r.headCaps = head.Contract, head.Capabilities
 	if r.base, err = s.reads.CarriedVersion(ctx, req.Artifact, base); err != nil {
@@ -336,6 +356,31 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	}
 	r.close(ctx, published, in.Manifest)
 	return published, r.report(), nil
+}
+
+// landed answers a keyed publish whose operation already applied with what it
+// landed, closing the run's record with that answer so a later retry is
+// answered the same from it; false where the operation landed nothing. Read
+// at the log's end, so "nothing" is final (package doc).
+func (s *Service) landed(ctx context.Context, c artifactsdomain.Call, r *run, id artifacts.ID,
+	asked string) (artifactsdomain.Published, bool, error) {
+
+	opID, err := artifactsdomain.PublishOpID(c, artifactsdomain.PublishInput{Artifact: id, Asked: asked})
+	if err != nil {
+		return artifactsdomain.Published{}, false, err
+	}
+	got, err := s.reads.Landed(ctx, id, opID, statelog.Freshness{Level: statelog.ReadLinearizable})
+	if err != nil || !got.Found {
+		return artifactsdomain.Published{}, false, err
+	}
+	published := artifactsdomain.Published{Artifact: id, Number: got.Version.Number,
+		VersionID: got.Version.VersionID, Result: statelog.Result{Outcome: statelog.OutcomeApplied,
+			Position: got.Position, OpID: opID, Version: got.Position.Packed(), Collapsed: true}}
+	if len(got.Version.Manifest.Files) > 0 {
+		r.counts = countsOf(got.Version.Manifest)
+	}
+	r.close(ctx, published, got.Version.Manifest)
+	return published, true, nil
 }
 
 // headFor is the artifact's head as a publish based on base decides against.

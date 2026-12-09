@@ -421,6 +421,10 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the budget the waiter recounts",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.BoxBudget() },
 	}},
+	"MemoryWaits": {{
+		name: "the launches waiting for the box line, read for an alarm",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.MemoryWaits() },
+	}},
 	"BoxPass": {{
 		// A pass reclaims a paused box only through the pause reaper's own
 		// flip (reapPause), so a refused flip leaves the run as it was.

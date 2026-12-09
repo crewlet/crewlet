@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -33,7 +34,10 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest, prior Pri
 	if prior.SandboxID != "" && prior.ReachableFrom(c.node) {
 		own = prior.SandboxID
 	}
+	waited := false
 	waiting := func() {
+		waited = true
+		c.memoryWaits.add(req.Turn.TurnID, req.Turn.AgentHandle, c.now())
 		log.InfoContext(ctx, "sandbox_launch_waits_for_memory", "turn_id", req.Turn.TurnID,
 			"agent", req.Turn.AgentHandle, "harness", req.Spec.Harness, "weight", req.BoxWeight,
 			"held", c.boxBudget.Held(), "line", c.boxBudget.Line(),
@@ -43,10 +47,71 @@ func (c *Coordinator) admitBox(ctx context.Context, req LaunchRequest, prior Pri
 		c.makeRoom(ctx, nil)
 	}
 	admission, err := c.boxBudget.Admit(ctx, own, req.BoxWeight, waiting)
+	if waited {
+		c.memoryWaits.done(req.Turn.TurnID)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: waiting for the node's memory for the run's box: %w", err)
 	}
 	return admission, nil
+}
+
+// MemoryWaits is what this node says of the launches waiting for its box line
+// now: how many, and the one waiting longest. From this coordinator's memory,
+// each counted from the moment its row is marked waiting until its admission
+// returns, granted or given up; internal/engine raises `box_memory_held` on it.
+func (c *Coordinator) MemoryWaits() MemoryWaits { return c.memoryWaits.read() }
+
+// MemoryWaits is the launches waiting for the node's box line
+// ([Coordinator.MemoryWaits]).
+type MemoryWaits struct {
+	// Launches is how many wait; Seat is the seat of the one waiting longest
+	// and Since when it began, on this coordinator's clock. Zero where none
+	// waits.
+	Launches int
+	Seat     string
+	Since    time.Time
+}
+
+// memoryWaits is the launches waiting now, by turn.
+type memoryWaits struct {
+	mu    sync.Mutex
+	turns map[string]memoryWait
+}
+
+// memoryWait is one waiting launch: its seat, and since when.
+type memoryWait struct {
+	seat  string
+	since time.Time
+}
+
+func (w *memoryWaits) add(turn, seat string, since time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.turns == nil {
+		w.turns = map[string]memoryWait{}
+	}
+	w.turns[turn] = memoryWait{seat: seat, since: since}
+}
+
+func (w *memoryWaits) done(turn string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.turns, turn)
+}
+
+// read is the count and the longest wait, ties to the lower seat.
+func (w *memoryWaits) read() MemoryWaits {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out MemoryWaits
+	for _, m := range w.turns {
+		out.Launches++
+		if out.Launches == 1 || m.since.Before(out.Since) || (m.since.Equal(out.Since) && m.seat < out.Seat) {
+			out.Seat, out.Since = m.seat, m.since
+		}
+	}
+	return out
 }
 
 // markMemoryWait records on the launch's row that it waits for the node's
