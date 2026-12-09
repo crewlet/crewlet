@@ -111,12 +111,12 @@ jobs:
     # every job at once, and CI's environment would change with no commit.
     runs-on: &linux ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # go.mod's own toolchain, installed exactly, and no GOTOOLCHAIN of this
       # file's: setup-go exports GOTOOLCHAIN=local to every later step, so a
       # workflow-level `auto` was overridden and never reached a Go command.
       - &setup-go
-        uses: actions/setup-go@v7.1.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # The caches are the steps below; see THE GO CACHES above.
@@ -153,7 +153,7 @@ jobs:
       - &gomod-restore
         name: restore the module cache
         id: gomod
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOMODCACHE }}
           key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
@@ -164,7 +164,7 @@ jobs:
       # a leg main has never saved (a new shard) takes its job's newest.
       - &gobuild-restore
         name: restore this job's build cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOCACHE }}
           key: gobuild-${{ runner.os }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.sha }}
@@ -187,7 +187,7 @@ jobs:
       - run: go mod download
       - name: save the module cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gomod.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOMODCACHE }}
           key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
@@ -267,7 +267,7 @@ jobs:
       # so node comes first: `latest`, for the reason the `dashboard gates` job
       # gives; every job that runs node aliases this step.
       - &setup-node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: latest
       - name: the Playwright tree's recipe's own suite
@@ -301,7 +301,7 @@ jobs:
       - &gobuild-save
         name: save this job's build cache
         if: ${{ success() && env.GOCACHE != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOCACHE }}
           key: gobuild-${{ runner.os }}-${{ github.job }}-${{ strategy.job-index }}-${{ github.sha }}
@@ -341,7 +341,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: *linux
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Not shallow: the default single-commit fetch has neither the base
           # commit nor the branch's own history, so there would be no range
@@ -394,7 +394,7 @@ jobs:
     name: dashboard gates
     runs-on: *linux
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # `latest` is the newest entry in Node's release index, a prerelease such
       # as a new major's alpha included, resolved by setup-node at run time,
       # and NOTHING IN THE TREE NAMES A VERSION — deliberately, because
@@ -429,7 +429,7 @@ jobs:
       - &npm-restore
         name: restore npm's cache
         id: npm
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.NPM_CACHE }}
           key: npm-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json') }}
@@ -442,7 +442,7 @@ jobs:
         working-directory: dashboard
       - name: save npm's cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.npm.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.NPM_CACHE }}
           key: npm-${{ runner.os }}-${{ hashFiles('dashboard/package-lock.json') }}
@@ -498,7 +498,7 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.dashboard) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-node
       - *npm-locate
       - *npm-restore
@@ -514,7 +514,7 @@ jobs:
           { time npm test -- --shard="${{ matrix.shard }}/${{ strategy.job-total }}" 2>&3; } 2> "$RUNNER_TEMP/npm-time"
           awk '{ printf "-\t%s\t%.3f\n", $1, $2 + $3 }' "$RUNNER_TEMP/npm-time" > "$RUNNER_TEMP/test-timings.tsv"
       - name: hand on how long this shard ran
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-timings-dashboard-${{ matrix.shard }}-of-${{ strategy.job-total }}
           path: ${{ runner.temp }}/test-timings.tsv
@@ -588,7 +588,7 @@ jobs:
       dashboard: ${{ steps.legs.outputs.dashboard }}
       cross: ${{ steps.legs.outputs.cross }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
       - *gomod-restore
@@ -668,7 +668,7 @@ jobs:
       # Kept for the thirty days a run can be re-run in, and overwritten by a
       # re-run of this job: a shard re-run alone must deal from this same file.
       - name: hand the shards the weights they deal by
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-plan
           path: ${{ runner.temp }}/plan
@@ -695,7 +695,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.race) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
       - *gomod-restore
@@ -704,7 +704,7 @@ jobs:
       # never saves: that job is the key's one saver (THE BUDGET, at the top).
       - &suite-build-restore
         name: restore the suite's build cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOCACHE }}
           key: gobuild-${{ runner.os }}-suitebuild-0-${{ github.sha }}
@@ -712,7 +712,7 @@ jobs:
             gobuild-${{ runner.os }}-suitebuild-0-
       - &plan-download
         name: the weights the plan dealt by
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-plan
           path: ${{ runner.temp }}/plan
@@ -745,7 +745,7 @@ jobs:
       - &git-restore
         name: restore the pinned gits main built
         id: git
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CREWLET_GIT_CACHE }}
           key: git-${{ runner.os }}-${{ runner.arch }}-${{ env.CREWLET_GIT_CACHE_OS }}-${{ hashFiles('scripts/git-pin.env', 'scripts/git.sh') }}
@@ -821,7 +821,7 @@ jobs:
       - &chromium-restore
         name: restore the pinned Chromiums main fetched
         id: chromium
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CREWLET_CHROMIUM_CACHE }}
           key: chromium-${{ runner.os }}-${{ runner.arch }}-l${{ steps.chromium-key.outputs.layout }}.${{ steps.chromium-key.outputs.pins }}
@@ -840,7 +840,7 @@ jobs:
         run: echo "CREWLET_SSHDTEST_CACHE=$HOME/.cache/crewlet/sshdtest" >> "$GITHUB_ENV"
       - name: restore the sshd test images main built
         id: sshdtest
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CREWLET_SSHDTEST_CACHE }}
           key: sshdtest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/ssh/sshdtest/sshdtest.go', 'internal/imagetest/imagetest.go') }}
@@ -861,7 +861,7 @@ jobs:
       - &node-restore
         name: restore the floor Node main fetched
         id: node
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CREWLET_NODE_CACHE }}
           key: node-${{ runner.os }}-${{ runner.arch }}-l${{ steps.node-key.outputs.layout }}.${{ steps.node-key.outputs.pins }}
@@ -886,7 +886,7 @@ jobs:
       - &playwright-tree-restore
         name: restore the Playwright tree main installed
         id: playwright-tree
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CREWLET_PLAYWRIGHT_TREE_CACHE }}
           key: playwright-tree-${{ runner.os }}-l${{ steps.playwright-tree-key.outputs.layout }}.${{ hashFiles('internal/browser/boxhelper/tree/package.json', 'internal/browser/boxhelper/tree/package-lock.json', 'internal/browser/boxhelper/tree/installed.sha256') }}
@@ -967,7 +967,7 @@ jobs:
       - &git-save
         name: save the pinned gits
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.git.outputs.cache-hit != 'true' && strategy.job-index == 0
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CREWLET_GIT_CACHE }}
           key: git-${{ runner.os }}-${{ runner.arch }}-${{ env.CREWLET_GIT_CACHE_OS }}-${{ hashFiles('scripts/git-pin.env', 'scripts/git.sh') }}
@@ -976,21 +976,21 @@ jobs:
       # bring.
       - name: save the pinned Chromiums
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.chromium.outputs.cache-hit != 'true' && strategy.job-index == 0
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CREWLET_CHROMIUM_CACHE }}
           key: chromium-${{ runner.os }}-${{ runner.arch }}-l${{ steps.chromium-key.outputs.layout }}.${{ steps.chromium-key.outputs.pins }}
       # The floor Node, by the same rule.
       - name: save the floor Node
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.node.outputs.cache-hit != 'true' && strategy.job-index == 0
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CREWLET_NODE_CACHE }}
           key: node-${{ runner.os }}-${{ runner.arch }}-l${{ steps.node-key.outputs.layout }}.${{ steps.node-key.outputs.pins }}
       # The Playwright tree, by the same rule.
       - name: save the Playwright tree
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.playwright-tree.outputs.cache-hit != 'true' && strategy.job-index == 0
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CREWLET_PLAYWRIGHT_TREE_CACHE }}
           key: playwright-tree-${{ runner.os }}-l${{ steps.playwright-tree-key.outputs.layout }}.${{ hashFiles('internal/browser/boxhelper/tree/package.json', 'internal/browser/boxhelper/tree/package-lock.json', 'internal/browser/boxhelper/tree/installed.sha256') }}
@@ -1003,7 +1003,7 @@ jobs:
           if [ -f "$CREWLET_SSHDTEST_CACHE/complete" ]; then echo "complete=true" >> "$GITHUB_OUTPUT"; fi
       - name: save the sshd test images
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sshdtest.outputs.cache-hit != 'true' && steps.sshdtest-complete.outputs.complete == 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CREWLET_SSHDTEST_CACHE }}
           key: sshdtest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/ssh/sshdtest/sshdtest.go', 'internal/imagetest/imagetest.go') }}
@@ -1015,7 +1015,7 @@ jobs:
       - &timings-upload
         name: hand on what this shard ran
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-timings-${{ env.HALF }}-${{ matrix.shard }}-of-${{ matrix.of }}
           path: ${{ runner.temp }}/test-timings.tsv
@@ -1039,7 +1039,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.e2e) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
       - *gomod-restore
@@ -1073,7 +1073,7 @@ jobs:
         run: echo "CREWLET_BROWSERBOX_CACHE=$HOME/.cache/crewlet/browserbox" >> "$GITHUB_ENV"
       - name: restore the browser box image main built
         id: browserbox
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CREWLET_BROWSERBOX_CACHE }}
           key: browserbox-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/e2e/browserbox_test.go', 'internal/browser/boxhelper/tree/installed.sha256', 'scripts/node-pin.env', 'internal/imagetest/imagetest.go') }}
@@ -1087,7 +1087,7 @@ jobs:
           if compgen -G "$CREWLET_BROWSERBOX_CACHE/*.tar" >/dev/null; then echo "complete=true" >> "$GITHUB_OUTPUT"; fi
       - name: save the browser box image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.browserbox.outputs.cache-hit != 'true' && steps.browserbox-complete.outputs.complete == 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.CREWLET_BROWSERBOX_CACHE }}
           key: browserbox-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/e2e/browserbox_test.go', 'internal/browser/boxhelper/tree/installed.sha256', 'scripts/node-pin.env', 'internal/imagetest/imagetest.go') }}
@@ -1124,7 +1124,7 @@ jobs:
       - *plan-download
       - &timings-download
         name: collect what every shard ran
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: test-timings-${{ env.HALF }}-*
           path: ${{ runner.temp }}/timings
@@ -1158,7 +1158,7 @@ jobs:
       # The partition the plan built, so this job needs no toolchain.
       - *plan-download
       - name: collect every shard's timings
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: test-timings-*
           path: ${{ runner.temp }}/timings
@@ -1167,7 +1167,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/timings"
           chmod +x "$RUNNER_TEMP/plan/partition"
           "$RUNNER_TEMP/plan/partition" measure "$RUNNER_TEMP/plan" "$RUNNER_TEMP/timings" > "$RUNNER_TEMP/test-weights.tsv"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-weights
           path: ${{ runner.temp }}/test-weights.tsv
@@ -1187,7 +1187,7 @@ jobs:
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
       - *gomod-restore
@@ -1251,7 +1251,7 @@ jobs:
     name: macOS
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
       - *gobuild-restore
@@ -1310,7 +1310,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.cross) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
       - *gomod-restore
@@ -1359,7 +1359,7 @@ jobs:
     name: golangci-lint
     runs-on: *linux
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
       - *go-caches
       - *gomod-restore
@@ -1369,7 +1369,7 @@ jobs:
       # this job warm too, and this job saves no build cache (THE BUDGET, at
       # the top).
       - name: restore build + vet's build cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOCACHE }}
           key: gobuild-${{ runner.os }}-build-0-${{ github.sha }}
@@ -1391,7 +1391,7 @@ jobs:
       - name: locate the linter's analysis cache
         run: echo "GOLANGCI_LINT_CACHE=$HOME/.cache/golangci-lint" >> "$GITHUB_ENV"
       - name: restore the linter's analysis cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOLANGCI_LINT_CACHE }}
           key: golangci-lint-${{ runner.os }}-${{ github.sha }}
@@ -1419,14 +1419,14 @@ jobs:
       # The analysis cache is the one restored above, not the action's
       # (`skip-cache`), and the build cache is `build + vet`'s, which loading
       # the packages reads.
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: latest
           skip-cache: true
           # No working-directory: the module is the repository.
       - name: save the linter's analysis cache
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GOLANGCI_LINT_CACHE }}
           key: golangci-lint-${{ runner.os }}-${{ github.sha }}
