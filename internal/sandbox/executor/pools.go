@@ -58,14 +58,15 @@ const readingHeldBytes = checkpointHeldBytes + 3*sandbox.LiveHoldBytes + sandbox
 const ReadingPoolBytes = readingHeldBytes * limitHeadroomHalves / 2
 
 // checkpointHeldBytes is what one run's reading holds between its reads at
-// its worst, measured (BenchmarkACheckpointAtItsBounds): 62.7 MiB for a Claude
-// Code run whose last message is near [sandbox.MaxFileBytes] and unanswered,
-// its transcript's live redaction stream's stage windows (about 17 MiB, as
-// internal/redact's package doc states) beside the decoder's answer at its
-// bound; rounded up to 64 MiB. A run of fifty thousand requests holds at most
-// 20.9 MiB (BenchmarkACheckpointHeldBetweenReads). UNMEASURED: a transcript of
-// redaction markers end to end, whose stream the package doc puts at about
-// 56 MiB of windows, so a reading of one could hold past this figure.
+// its worst: its one redaction stream (the error stream's goes once the
+// transcript speaks) at the ceiling internal/redact's package doc states,
+// about 56 MiB of windows and edits where a text is markers end to end, beside
+// its view's text not yet final ([writtenText], 1 MiB) and its decoder;
+// rounded up. Measured (BenchmarkACheckpointAtItsBounds), the most is 30.5 MiB,
+// a last message near [sandbox.MaxFileBytes] of keys end to end; an error
+// stream as long, 22.6 MiB; fifty thousand requests, 20.9 MiB
+// (BenchmarkACheckpointHeldBetweenReads). The ceiling, not the measure: no
+// shape here reached it, and nothing shows none can.
 const checkpointHeldBytes = 64 << 20
 
 // largeReadHeldBytes is what the large slot ([CollectionLargeReadsAtOnce])

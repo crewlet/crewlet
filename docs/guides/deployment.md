@@ -1138,11 +1138,11 @@ engine's own share (or Gitlet's one transfer), at least one and at most one
 for each turn it runs at once (`node.max_concurrent`), the collections it can
 take at once: 7 on a 4 GiB node at the defaults, one per turn from about
 8 GiB. Every node keeps at least one. Each is counted at 65.75 MiB, about 110 MiB of the runtime's line with
-the heap's room and the limit's tenth: what a reading was measured to hold
-between reads at its worst, 62.7 MiB for a run whose last message is near the
-32 MiB a stream line may hold (its transcript's redaction and the message
-itself), and the text its views keep. A long run of ordinary requests holds
-at most about 21 MiB. Past the count the reading least recently advanced is
+the heap's room and the limit's tenth: the most its redaction stream may hold
+between reads, about 56 MiB where a text is redaction markers end to end,
+beside the text its views keep. Measured, a reading holds at most 30.5 MiB,
+for a run whose last message is near the 32 MiB a stream line may hold, and a
+long run of ordinary requests about 21 MiB. Past the count the reading least recently advanced is
 let go, counted on `crewlet.executor.readings.dropped` and logged as
 `sandbox_reading_dropped`, and that run's collection reads its event stream
 from the first byte, as it would with no reading: slower, never wrong.
