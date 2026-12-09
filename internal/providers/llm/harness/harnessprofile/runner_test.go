@@ -29,20 +29,21 @@ func TestAnOverrideCannotSetTheExecutorBlock(t *testing.T) {
 	}
 }
 
-// AN EXECUTOR BLOCK SAYS IT IS A RUNNER AND HOW A CONTINUED SESSION OF IT IS
-// JUDGED, and the blocks are read in the table's order, whatever its names sort
-// to. Every other fact of a block is optional: a runner whose harness refuses no
-// root flag, roots no temporary directory of its own and states no floor says
-// nothing more. The first request is never left to a default: the relaunch and
+// AN EXECUTOR BLOCK SAYS IT IS A RUNNER, HOW A CONTINUED SESSION OF IT IS
+// JUDGED AND WHICH RELEASES IT DRIVES (one floor or one series, never both),
+// and the blocks are read in the table's order, whatever its names sort to.
+// Every other fact of a block is optional: a runner whose harness refuses no
+// root flag and roots no temporary directory of its own says nothing more. The first request is never left to a default: the relaunch and
 // the issue report both read it, and neither has one to fall back on.
 //
-// Mutation: read the blocks in sorted order, take a block with runner unset or
-// first_request unset, or refuse one saying nothing but those, and a case goes
-// red.
+// Mutation: read the blocks in sorted order, take a block with runner unset,
+// first_request unset, neither or both of floor and series, or either not a
+// release, or refuse one saying nothing but those, and a case goes red.
 func TestAnExecutorBlockSaysItIsARunner(t *testing.T) {
 	t.Parallel()
 	got, err := decodeExecutors([]byte("zed:\n  executor: {runner: true, first_request: box, floor: 1.0.0}\n" +
-		"plain:\n  binary: p\nalpha:\n  executor: {runner: true, first_request: window, temp_env: A_TMP}\n"))
+		"plain:\n  binary: p\nalpha:\n  executor: {runner: true, first_request: window, series: \"3.1\", " +
+		"temp_env: A_TMP}\n"))
 	if err != nil {
 		t.Fatalf("a table of two runners: %v", err)
 	}
@@ -54,14 +55,25 @@ func TestAnExecutorBlockSaysItIsARunner(t *testing.T) {
 		got[0].block.FirstRequest != FirstRequestBox || got[1].block.FirstRequest != FirstRequestWindow {
 		t.Errorf("the runners read as %+v, want zed then alpha, each first request and alpha's temp variable kept", got)
 	}
-	if _, err := decodeExecutors([]byte("x:\n  executor: {first_request: box, temp_env: X_TMP}\n")); err == nil {
-		t.Error("a block with runner unset was taken")
+	if got[0].block.Floor != "1.0.0" || got[1].block.Series != "3.1" {
+		t.Errorf("zed's floor reads %q and alpha's series %q, want 1.0.0 and 3.1", got[0].block.Floor,
+			got[1].block.Series)
 	}
-	if _, err := decodeExecutors([]byte("x:\n  executor: {runner: true}\n")); err == nil {
-		t.Error("a block with first_request unset was taken")
+	for why, block := range map[string]string{
+		"runner unset":             "{first_request: box, floor: 1.0.0}",
+		"first_request unset":      "{runner: true, floor: 1.0.0}",
+		"neither floor nor series": "{runner: true, first_request: box}",
+		"both floor and series":    "{runner: true, first_request: box, floor: 1.0.0, series: \"1.0\"}",
+		"a floor of two parts":     "{runner: true, first_request: box, floor: \"1.0\"}",
+		"a pre-release floor":      "{runner: true, first_request: box, floor: 1.0.0-rc.1}",
+		"a series of three parts":  "{runner: true, first_request: box, series: 1.0.0}",
+	} {
+		if _, err := decodeExecutors([]byte("x:\n  executor: " + block + "\n")); err == nil {
+			t.Errorf("a block with %s was taken", why)
+		}
 	}
-	if got, err := decodeExecutors([]byte("x:\n  executor: {runner: true, first_request: box}\n")); err != nil ||
-		len(got) != 1 || !reflect.DeepEqual(got[0].block, Executor{Runner: true, FirstRequest: FirstRequestBox}) {
+	if got, err := decodeExecutors([]byte("x:\n  executor: {runner: true, first_request: box, floor: 1.0.0}\n")); err != nil ||
+		len(got) != 1 || !reflect.DeepEqual(got[0].block, Executor{Runner: true, FirstRequest: FirstRequestBox, Floor: "1.0.0"}) {
 		t.Errorf("a runner saying nothing more reads as %+v, %v; want it, with every other fact unset", got, err)
 	}
 	for _, name := range ExecutorRunners() {
@@ -72,6 +84,32 @@ func TestAnExecutorBlockSaysItIsARunner(t *testing.T) {
 	for _, name := range []string{"claude-code", "codex", "opencode"} {
 		if runners := ExecutorRunners(); !slices.Contains(runners, name) {
 			t.Errorf("the built-in runners are %v, without %s", runners, name)
+		}
+	}
+}
+
+// EVERY RUNNER'S written_for NAMES THE RELEASES ITS BLOCK SAYS IT DRIVES: its
+// floor, or its series as `S.x`. The doctor prints written_for beside the
+// installed release, and a box image is pinned by it, so a floor moved without
+// it would send both to a release the runner refuses.
+//
+// Mutation: move a built-in floor to a release its written_for does not name,
+// and this is red.
+func TestEveryRunnersWrittenForNamesTheReleasesItDrives(t *testing.T) {
+	t.Parallel()
+	for _, name := range ExecutorRunners() {
+		block, _ := ExecutorOf(name)
+		p, ok := Builtin(name)
+		if !ok {
+			t.Fatalf("the runner %s has no built-in profile", name)
+		}
+		want := block.Floor
+		if want == "" {
+			want = block.Series + ".x"
+		}
+		named := regexp.MustCompile(`(^|[^0-9.])` + regexp.QuoteMeta(want) + `([^0-9]|$)`)
+		if !named.MatchString(p.WrittenFor) {
+			t.Errorf("%s: written_for %q does not name %s, the releases its runner drives", name, p.WrittenFor, want)
 		}
 	}
 }
