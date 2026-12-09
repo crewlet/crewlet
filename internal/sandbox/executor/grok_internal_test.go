@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -293,7 +294,7 @@ func TestTheGrokHelperExportsAStoreAsItsRecord(t *testing.T) {
 	run := func(args ...string) (int, string) {
 		cmd := exec.Command(node, append([]string{"--no-warnings", "grok_helper.mjs"}, args...)...) //nolint:gosec // the suite's own helper
 		out, err := cmd.CombinedOutput()
-		if exit, ok := err.(*exec.ExitError); ok {
+		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
 			return exit.ExitCode(), string(out)
 		}
 		if err != nil {

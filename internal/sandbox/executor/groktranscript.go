@@ -68,7 +68,3 @@ func grokRecordMember(name string) (string, bool) {
 	}
 	return session, true
 }
-
-// grokQueryOpen opens the tags Grok wraps a person's prompt in, which the
-// helper takes off ([grok_helper.mjs]): the longest prefix a join keeps.
-const grokQueryOpen = "<user_query>\n"

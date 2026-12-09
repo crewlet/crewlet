@@ -137,8 +137,7 @@ func (d *grokEvents) Entries(end bool) []string {
 // that made a call, so it takes the answer back.
 func (d *grokEvents) Skipped(line LongLine) {
 	n, bound := line.Size, line.Bound
-	switch lineType(line) {
-	case "":
+	if lineType(line) == "" {
 		d.undecided++
 	}
 	if d.marked {
