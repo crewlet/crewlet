@@ -427,6 +427,52 @@ func TestAKeyedWriteCarriesWhatItAskedAcrossTheRouter(t *testing.T) {
 	}
 }
 
+// A KEYED WRITE NO DATA NODE OF ITS BUILD SERVES RUNS NOWHERE: a data node of
+// the older build of a rolling upgrade does not declare the digest a keyed
+// publish sends and refuses it unread, so where every data node is one the
+// write is refused as the fleet's builds differing, wrapping the walk nobody
+// served, which every surface answers 503; an unkeyed publish, which sends no
+// digest, runs there.
+func TestAKeyedWriteNoDataNodeOfItsBuildServesRunsNowhere(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	v := &vault{}
+	older := &fakeNode{name: "data-d", units: chartOf("data-d"), undeclared: []string{"args.Input.Asked"}}
+	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: older}, ServerOptions{
+		Taken: signedasktest.NewLedger(), Self: "data-d", Local: v, Envelopes: fleetEnvelopes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.Background()) })
+	f.placement.set(func(p *fakePlacement) { p.nodes = []string{"data-d"} })
+	jane := artifactsdomain.Call{
+		Authority: artifacts.Authority{Actor: iam.Actor{Name: "jane", Kind: iam.ActorHuman},
+			Role: artifacts.RoleOwner, Origin: artifacts.OriginDashboard},
+		OpKey: statelog.NewOpID(time.Now(), ""),
+	}
+	a := f.client.Artifacts()
+	_, err = a.Publish(t.Context(), jane, artifactsdomain.PublishInput{Artifact: artifacts.IDFor("made"), Base: 1,
+		Asked: strings.Repeat("a", 64)})
+	var unknownKeys *ErrUnknownKeys
+	if !errors.As(err, &unknownKeys) || unknownKeys.Unserved == nil {
+		t.Fatalf("a keyed publish only older data nodes were asked answered %v, want it refused unread by "+
+			"every one", err)
+	}
+	v.mu.Lock()
+	ran := len(v.asked)
+	v.mu.Unlock()
+	if ran != 0 {
+		t.Fatalf("the older data node ran the keyed publish")
+	}
+	unkeyed := jane
+	unkeyed.OpKey = ""
+	if _, err := a.Publish(t.Context(), unkeyed, artifactsdomain.PublishInput{Artifact: artifacts.IDFor("made"),
+		Base: 1}); err != nil {
+		t.Fatalf("an unkeyed publish, which sends no digest, answered %v from the older data node", err)
+	}
+}
+
 // EVERY ARTIFACTS OPERATION CROSSES WHOLE: a node holding no data reaches a
 // data node's artifacts estate with every argument (the call's authority and
 // key included), every answer (a head's shares, a read's position, the held
