@@ -466,7 +466,8 @@ func (e *estate) SessionsToSignOut(_ context.Context, person, under string, _ ti
 	}
 	var out []iamdomain.SessionRecord
 	for i, start := range e.starts {
-		closed := slices.ContainsFunc(e.closes, func(c closedSession) bool { return c.lineage == start.Lineage })
+		closed := !e.listsClosed &&
+			slices.ContainsFunc(e.closes, func(c closedSession) bool { return c.lineage == start.Lineage })
 		if closed || (person != "" && start.Person != person) ||
 			(under != "" && start.IssuerSession != under) || (under == "" && uint64(i) >= end) {
 			continue
@@ -663,6 +664,36 @@ func TestABackChannelLogoutOnANodeBehindIsFinishedOnceItCatchesUp(t *testing.T) 
 	}
 }
 
+// A LOGOUT THAT FINDS ITS SESSION ENDED SINCE IT WAS LISTED IS DONE: a second
+// logout naming a session, read on rows that still list it, has its close
+// refused as ended ([iamdomain.ErrSessionEnded]), announces nothing, and is
+// finished in its request, as the first logout announced the ending. Mutation:
+// take the refusal for a failed close, and the logout is followed up and asked
+// again; announce it, and the session is announced ended twice.
+func TestALogoutWhoseSessionEndedSinceItWasListedIsDone(t *testing.T) {
+	r := issuerNoticeRig(t, nil, nil)
+	lineages, sids := r.issuerSignIns(t, 1)
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, sids[0], nil)); rec.Code != http.StatusOK {
+		t.Fatalf("the first logout answered %d (%s), want 200", rec.Code, rec.Body)
+	}
+	r.estate.mu.Lock()
+	r.estate.listsClosed = true
+	r.estate.mu.Unlock()
+	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, sids[0], nil)); rec.Code != http.StatusOK {
+		t.Fatalf("the second logout answered %d (%s), want 200", rec.Code, rec.Body)
+	}
+	r.awaitFollowUps(t)
+	r.estate.mu.Lock()
+	calls := r.estate.closeCalls
+	r.estate.mu.Unlock()
+	if got := r.closedLineages(); !slices.Equal(got, lineages) || calls != 2 {
+		t.Errorf("closed %v in %d asks, want %v once and one ask a logout", got, calls, lineages)
+	}
+	if ended := r.sessionsEnded(); len(ended) != 1 {
+		t.Errorf("announced %+v, want the session's ending once", ended)
+	}
+}
+
 // awaitFollowUps stops the surface, which waits for its logout follow-ups:
 // within a deadline, past which Stop cancels them and the case's own
 // assertions fail rather than hang.
@@ -783,6 +814,9 @@ func TestLogoutFollowUpsAreCapped(t *testing.T) {
 	r.awaitFollowUps(t)
 	if got := r.closedLineages(); len(got) != 1 {
 		t.Errorf("closed %v once caught up, want the one session the logouts name", got)
+	}
+	if ended := r.sessionsEnded(); len(ended) != 1 {
+		t.Errorf("announced %+v once caught up, want the one session's ending once", ended)
 	}
 	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, past); rec.Code != http.StatusOK {
 		t.Errorf("the logout past the cap delivered again answered %d (%s), want 200: its claim was kept", rec.Code, rec.Body)

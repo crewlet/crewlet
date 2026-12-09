@@ -273,8 +273,8 @@ func (s *Service) endHeld(r *http.Request, presented session.Validation) {
 	// session BEGAN, and a session subject's ledger rows go after an hour —
 	// so the sign-out of any session older than that carried an id the
 	// ledger could not vouch for, and was answered `unknown` without being
-	// published. A second sign-out is a second close of a closed session,
-	// which changes nothing.
+	// published. A second sign-out finds the session ended
+	// ([iamdomain.ErrSessionEnded]) and announces nothing.
 	opID := statelog.NewOpID(s.now(), "logout")
 	closed, err := s.signingOut(r, lineage).CloseSession(r.Context(), lineage,
 		bearer.Person, "signed out", opID)
@@ -284,6 +284,8 @@ func (s *Service) endHeld(r *http.Request, presented session.Validation) {
 		log.InfoContext(r.Context(), "api_sign_out_person_removed",
 			"lineage", lineage)
 		return
+	case errors.Is(err, iamdomain.ErrSessionEnded):
+		// ALREADY ENDED, and whatever ended it announced it.
 	case err != nil:
 		log.WarnContext(r.Context(), "api_sign_out_record_failed",
 			"error", err, "lineage", lineage, "op_id", opID)
@@ -513,9 +515,10 @@ func (s *Service) LogoutOne(w http.ResponseWriter, r *http.Request) {
 	closed, err := s.behalf(principal).CloseSession(r.Context(), lineage, owner,
 		"signed out from another session", opID)
 	switch {
-	case removed(err):
-		// ITS PERSON WAS REMOVED, and the session with them: what the
-		// caller asked for is so, and there is nothing to announce.
+	case removed(err), errors.Is(err, iamdomain.ErrSessionEnded):
+		// ITS PERSON WAS REMOVED, and the session with them, or it ended
+		// since it was read live: what the caller asked for is so, and
+		// whatever ended it announced it.
 		s.clearIfPresented(w, r, lineage)
 		httpjson.Write(w, http.StatusOK, map[string]string{"status": "ended"})
 		return
