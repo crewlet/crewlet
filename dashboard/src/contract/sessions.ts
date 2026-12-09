@@ -138,8 +138,7 @@ export const SESSION_LOSS_WORDS: Record<SessionLoss, string> = {
     "the seat now runs another harness, which cannot continue a session this one wrote",
   budget_floor: "the seat's budget windows cannot carry what its session sends again",
   entry_changed: "the launch runs under another providers.llm entry than its session ran under",
-  node_memory:
-    "resuming it would take more of the node's memory than the node keeps for its runs",
+  node_memory: "resuming it would take more of the node's memory than the node keeps for its runs",
 };
 
 /** How a loss this build does not name is said (`executorkeep.UnnamedLossWords`). */
