@@ -96,6 +96,11 @@ func NewServer(wire *Wire, node string, reads Reads, units int, answers *queue.A
 		units: units, scatter: semaphore.NewWeighted(int64(ScatterReads(units))), answers: answers}, nil
 }
 
+// Close forgets the ids the server's guard holds and takes no request more,
+// for an engine that withdraws this answerer while the node runs on (a failed
+// start, retried, builds another): its ids would stay counted otherwise.
+func (s *Server) Close() { s.taken.Close() }
+
 // Answer answers one sealed request: queue.AnswerFunc's shape, the function
 // the engine registers on topics.CodeSearch.
 //

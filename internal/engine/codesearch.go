@@ -24,7 +24,10 @@ import (
 // serveCodeSearch makes this node an answerer of topics.CodeSearch over its
 // git reads, bounded by its seat git-work share of units units, and answers
 // what withdraws it — and, on a node with no broker, keeps the answerer as the
-// one its own searches are handed to, its fleet being itself.
+// one its own searches are handed to, its fleet being itself. The withdrawal
+// closes the answerer ([codesearch.Server.Close]), after it stops answering:
+// a failed start, retried, serves another, and the first one's ids would
+// otherwise stay in the ids_held count for as long as the node runs.
 func (e *Engine) serveCodeSearch(ctx context.Context, nodeID string, reads codesearch.Reads,
 	units int) (queue.Unsubscribe, error) {
 	srv, err := codesearch.NewServer(e.codeSearchWire, nodeID, reads, units, e.answerBudget, idsHeld(e.metrics))
@@ -35,10 +38,19 @@ func (e *Engine) serveCodeSearch(ctx context.Context, nodeID string, reads codes
 		e.codeSearchLocal.Store(srv)
 		return func(context.Context) error {
 			e.codeSearchLocal.CompareAndSwap(srv, nil)
+			srv.Close()
 			return nil
 		}, nil
 	}
-	return e.backends.Queue.Serve(ctx, topics.CodeSearch, queue.ConcurrentAnswers, srv.Answer)
+	stop, err := e.backends.Queue.Serve(ctx, topics.CodeSearch, queue.ConcurrentAnswers, srv.Answer)
+	if err != nil {
+		srv.Close()
+		return nil, err
+	}
+	return func(ctx context.Context) error {
+		defer srv.Close()
+		return stop(ctx)
+	}, nil
 }
 
 // errNoCodeSearch is a search asked of a node that cannot ask one: its
