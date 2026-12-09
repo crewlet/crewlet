@@ -604,9 +604,11 @@ func (c *countedClaims) TryAcquire(ctx context.Context, resource string, opts co
 // naming its id is told there is no such upload and never claims its finalize
 // lease, which would refuse the owner's publish while it lived. A publish of
 // the owner's under another key, beside one holding the upload, is told the
-// upload is another publish's, not that its own is still running.
+// upload is another publish's, not that its own is still running, and another
+// request under the holder's own key is told a key names one publish.
 //
-// Mutation: take the finalize lease in newRun before ownRecord.
+// Mutation: take the finalize lease in newRun before ownRecord, or drop
+// busyOn's case for a reused key.
 func TestAnUploadIsTheCallersOwnBeforeItsLeaseIsTaken(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{})
@@ -636,6 +638,12 @@ func TestAnUploadIsTheCallersOwnBeforeItsLeaseIsTaken(t *testing.T) {
 	_, _, err = node.Publish(t.Context(), h.person("ada", h.opKey("another")), req)
 	if !errors.Is(err, artifactupload.ErrUploadConsumed) || !strings.Contains(err.Error(), "another publish") {
 		t.Errorf("a publish under another key beside the one holding the upload answered %v", err)
+	}
+	reused := req
+	reused.Label = "another"
+	if _, _, err = node.Publish(t.Context(), c, reused); !errors.Is(err, artifactupload.ErrKeyReused) {
+		t.Errorf("another request under the key beside the one holding the upload answered %v, want the "+
+			"key reused", err)
 	}
 	if err := release(); err != nil {
 		t.Fatalf("the owner's publish answered %v", err)
