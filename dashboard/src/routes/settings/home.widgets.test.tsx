@@ -10,7 +10,7 @@
  */
 
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ComponentType } from "react";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
@@ -18,6 +18,7 @@ import { SessionReading } from "~/lib/frameSession.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type { FleetActivation, FleetNode } from "~/protocol/types.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import { widgets } from "./home.widgets.tsx";
 
 class InertWebSocket {
@@ -131,6 +132,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   location.hash = "#/";
+  vi.unstubAllGlobals();
 });
 
 describe("the Nodes widget", () => {
@@ -221,5 +223,55 @@ describe("the Models widget", () => {
       },
     });
     expect(await screen.findByText("1 model, each ready and in use.")).toBeTruthy();
+  });
+});
+
+describe("the Secrets widget", () => {
+  const row = (name: string) => ({
+    name,
+    key_id: "k1",
+    updated_at: "2026-10-26T08:00:00Z",
+    updated_by: "ops",
+    source: "api",
+    write_only: false,
+  });
+
+  /** The secret store holding two names, and the reference index answering `index()`. */
+  function stubSecrets(index: () => Response): () => number {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const path = new URL(String(input), "http://engine.test").pathname;
+        asked.push(path);
+        if (path === "/secrets") {
+          return Promise.resolve(engineJson({ secrets: [row("USED"), row("SPARE")] }, 200));
+        }
+        if (path === "/config/references") return Promise.resolve(index());
+        return new Promise<Response>(() => {});
+      }),
+    );
+    return () => asked.filter((path) => path === "/config/references").length;
+  }
+
+  /** The "Not used" card's figure, and the names it lists. */
+  const unused = (container: HTMLElement) => ({
+    figure: [...container.querySelectorAll<HTMLElement>(".crewlet-statcard")]
+      .find((card) => card.textContent?.includes("Not used"))
+      ?.querySelector(".crewlet-statcard__number")?.textContent,
+    names: [...container.querySelectorAll(".home-admin-list .crewlet-list__content")].map(
+      (item) => item.textContent,
+    ),
+  });
+
+  // A DEPLOYMENT WITH NO DOCUMENT YET has nothing reading any secret, as the
+  // Secrets screen says: the engine's `no_active_revision` 404 is an answer,
+  // never an index nobody could read. Mutation: read every refusal of the
+  // index as unknown, and the card says it could not check.
+  test("counts every secret unused where no company is configured yet", async () => {
+    stubSecrets(() => engineJson({ error: "no_active_revision" }, 404));
+    const view = mountAnswering("settings.secrets", {});
+    await screen.findByText("sealed in the fleet");
+    expect(unused(view.container)).toEqual({ figure: "2", names: ["USED", "SPARE"] });
   });
 });

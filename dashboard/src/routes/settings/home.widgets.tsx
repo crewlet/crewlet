@@ -31,6 +31,7 @@ import { useNow } from "~/lib/clock.ts";
 import { plural, relTime } from "~/lib/format.ts";
 import { configStanding, offRevision } from "~/lib/configStanding.ts";
 import { standingCaption } from "./standingWords.ts";
+import { readReferenceIndex } from "./secretReferences.ts";
 import { STATE as SERVER_STATE } from "~/routes/settings/mcp-tools/words.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useRest } from "~/lib/useRest.ts";
@@ -371,21 +372,16 @@ interface SecretsRead {
 
 /**
  * The secret store's NAMES and the configuration's references to them, as
- * the Secrets screen reads the pair: `/secrets` lists names and dates only,
- * and a 404 on `/config/references` is a deployment with no document yet.
+ * the Secrets screen reads the pair ([readReferenceIndex]): `/secrets` lists
+ * names and dates only.
  */
 async function readSecrets(signal: AbortSignal): Promise<SecretsRead> {
   const list = (await rest.get("/secrets", signal)) as { secrets?: SecretRow[] } | null;
-  let used: Set<string> | null = null;
-  try {
-    const refs = (await rest.get("/config/references", signal)) as {
-      references?: { name: string }[];
-    } | null;
-    used = new Set((refs?.references ?? []).map((r) => r.name));
-  } catch {
-    used = null;
-  }
-  return { rows: list?.secrets ?? [], used };
+  const index = await readReferenceIndex(signal);
+  return {
+    rows: list?.secrets ?? [],
+    used: "refused" in index ? null : new Set(index.references.map((r) => r.name)),
+  };
 }
 
 function Secrets() {

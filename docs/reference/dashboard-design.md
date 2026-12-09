@@ -4899,8 +4899,10 @@ five are all the listing can carry; any other is said as one this build does
 not know, never guessed.
 Three tiles count the credentials, the names **read by nothing** (no field in
 the active configuration points at them: a forgotten `${VAR}` or an unneeded
-credential; not known, never 0, when the reference check did not answer) and the
-distinct key ids. The peek says each property once: its header carries the name,
+credential; every name, on a node with no company configured yet; not known,
+never 0, when the reference check did not answer; and Settings' Secrets widget
+on Home counts them alike) and the distinct key ids. The peek says each
+property once: its header carries the name,
 **Where it came from** carries Source, Key id, Set by and Updated.
 **It never asks for a value**: no reveal, and a rotation asks for the new
 credential. **The name is the table's one flexible column and is never cut** (a
