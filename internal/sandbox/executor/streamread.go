@@ -84,7 +84,6 @@ func (d *codexEvents) transcriptOf() *transcriptLines    { return &d.transcript 
 func (d *claudeEvents) transcriptOf() *transcriptLines   { return &d.transcript }
 func (d *geminiEvents) transcriptOf() *transcriptLines   { return &d.transcript }
 func (d *grokEvents) transcriptOf() *transcriptLines     { return &d.transcript }
-func (d *cursorEvents) transcriptOf() *transcriptLines   { return &d.transcript }
 func (d *copilotEvents) transcriptOf() *transcriptLines  { return &d.transcript }
 func (d *kimiEvents) transcriptOf() *transcriptLines     { return &d.transcript }
 func (d *museEvents) transcriptOf() *transcriptLines     { return &d.transcript }

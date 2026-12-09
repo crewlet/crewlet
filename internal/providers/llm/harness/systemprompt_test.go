@@ -174,9 +174,6 @@ func TestEveryProfileWithASystemPromptChannelNamesASubstitutionWeMake(t *testing
 		// the engine's from an AGENTS.md in the call's directory
 		// (append_system_prompt).
 		"copilot": "",
-		// 2026.09.10 and 2026.10.22: Cursor's own service assembles the
-		// system prompt, and the run request carries none.
-		"cursor-agent": "",
 		// OpenCode 2.3.2: no flag and no variable, but a DISCOVERED
 		// AGENT — `agents/<name>.md` in its configuration directory, which
 		// the profile points inside the per-call directory, its body

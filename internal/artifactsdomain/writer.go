@@ -81,7 +81,7 @@ type CreateInput struct {
 
 	// Asked is the digest of what the caller's request ASKED for
 	// (artifactupload's asked digest), which a keyed write's operation id
-	// is derived from in place of this input ([Writer.askedOperation]).
+	// is derived from in place of this input ([askedOperation]).
 	// Required under a key, ignored without one.
 	Asked string
 }
@@ -122,7 +122,7 @@ type PublishInput struct {
 
 	// Asked is the digest of what the caller's request ASKED for
 	// (artifactupload's asked digest), which a keyed write's operation id
-	// is derived from in place of this input ([Writer.askedOperation]).
+	// is derived from in place of this input ([askedOperation]).
 	// Required under a key, ignored without one.
 	Asked string
 }
@@ -261,7 +261,7 @@ func (w *Writer) operation(c Call, verb, object string, content any) (string, er
 // [ErrUnasked]. The key is held to its form first, so a malformed one is
 // refused as invalid whatever else the call carries, and asked is taken in one
 // spelling only, lowercase hex, so one digest never names two operations.
-func (w *Writer) askedOperation(c Call, verb, object, asked string) (string, error) {
+func askedOperation(c Call, verb, object, asked string) (string, error) {
 	key := strings.TrimSpace(c.OpKey)
 	if key == "" {
 		return statelog.NewOpID(time.Now(), verb), nil
@@ -277,6 +277,18 @@ func (w *Writer) askedOperation(c Call, verb, object, asked string) (string, err
 			ErrInvalid, asked, 2*sha256.Size)
 	}
 	return keyedOperation(key, verb, object, asked), nil
+}
+
+// PublishOpID is the operation a publish of in under c is written under: the
+// one derivation [Writer.Publish] writes by and a caller asking whether a
+// keyed publish landed ([Reader.Landed]) names it by. A rollback
+// (in.RestoredFrom) is its own verb. Keyless, a fresh id.
+func PublishOpID(c Call, in PublishInput) (string, error) {
+	op := OpPublish
+	if in.RestoredFrom != 0 {
+		op = OpRestoreVersion
+	}
+	return askedOperation(c, string(op), in.Artifact.String(), in.Asked)
 }
 
 // checkKey refuses an operation key a caller could not have minted.
@@ -462,6 +474,24 @@ func (w *Writer) refused(ctx context.Context, id string, e HistoryEntry) error {
 func (w *Writer) refusal(ctx context.Context, id string, reason Refusal, s HistorySummary,
 	number int) error {
 
+	if reason != RefusedHeadMoved {
+		return refusalTx(ctx, nil, id, reason, s, number)
+	}
+	var refused error
+	if err := w.db.Read(ctx, func(tx *sql.Tx) error {
+		refused = refusalTx(ctx, tx, id, reason, s, number)
+		return nil
+	}); err != nil {
+		return err
+	}
+	return refused
+}
+
+// refusalTx is [Writer.refusal] read in tx, which only a head_moved refusal
+// reads: the live head its 412 names.
+func refusalTx(ctx context.Context, tx *sql.Tx, id string, reason Refusal, s HistorySummary,
+	number int) error {
+
 	switch reason {
 	case RefusedNotFound:
 		return fmt.Errorf("%w: %s", ErrNotFound, id)
@@ -473,14 +503,7 @@ func (w *Writer) refusal(ctx context.Context, id string, reason Refusal, s Histo
 	case RefusedPurged:
 		return fmt.Errorf("%w: %s", ErrPurged, id)
 	case RefusedHeadMoved:
-		var moved error
-		if err := w.db.Read(ctx, func(tx *sql.Tx) error {
-			moved = versionMovedTx(ctx, tx, id)
-			return nil
-		}); err != nil {
-			return err
-		}
-		return moved
+		return versionMovedTx(ctx, tx, id)
 	case RefusedCarriedObjectGone:
 		return &CarriedObjectGone{Paths: s.Paths}
 	case RefusedQuotaArtifacts, RefusedQuotaBytes:

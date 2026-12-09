@@ -326,16 +326,16 @@ func TestATakeReadsItsPacksTrimOnlyBesideItsOwnArchive(t *testing.T) {
 		"past its bound":             {NewCodex(), codexCarryRelease, strings.Repeat(" ", trimMarkMaxBytes) + word, sandbox.ArchiveTrim{}},
 		"another release":            {NewCodex(), "0.172.0", word, sandbox.ArchiveTrim{}},
 		"a harness that never trims": {NewClaudeCode(), codexCarryRelease, word, sandbox.ArchiveTrim{}},
-		"a chat file's start":        {NewGeminiCLI(), geminiRelease, chat("19 123 4567"), restated},
-		"a chat file's start alone":  {NewQwenCode(), qwenRelease, word, trimmed},
-		"a start of two fields":      {NewGeminiCLI(), geminiRelease, chat("19 123"), sandbox.ArchiveTrim{}},
-		"a start of four fields":     {NewGeminiCLI(), geminiRelease, chat("19 123 4567 8"), sandbox.ArchiveTrim{}},
-		"a start of no lines":        {NewGeminiCLI(), geminiRelease, chat("0 123 4567"), sandbox.ArchiveTrim{}},
-		"a padded start":             {NewGeminiCLI(), geminiRelease, chat("019 123 4567"), sandbox.ArchiveTrim{}},
-		"a start of fewer bytes":     {NewGeminiCLI(), geminiRelease, chat("19 123 18"), sandbox.ArchiveTrim{}},
-		"a start past what was kept": {NewGeminiCLI(), geminiRelease, chat(fmt.Sprintf("19 123 %d", 40<<20+1)),
+		"a chat file's start":        {NewGeminiCLI(), geminiRelease(), chat("19 123 4567"), restated},
+		"a chat file's start alone":  {NewQwenCode(), qwenRelease(), word, trimmed},
+		"a start of two fields":      {NewGeminiCLI(), geminiRelease(), chat("19 123"), sandbox.ArchiveTrim{}},
+		"a start of four fields":     {NewGeminiCLI(), geminiRelease(), chat("19 123 4567 8"), sandbox.ArchiveTrim{}},
+		"a start of no lines":        {NewGeminiCLI(), geminiRelease(), chat("0 123 4567"), sandbox.ArchiveTrim{}},
+		"a padded start":             {NewGeminiCLI(), geminiRelease(), chat("019 123 4567"), sandbox.ArchiveTrim{}},
+		"a start of fewer bytes":     {NewGeminiCLI(), geminiRelease(), chat("19 123 18"), sandbox.ArchiveTrim{}},
+		"a start past what was kept": {NewGeminiCLI(), geminiRelease(), chat(fmt.Sprintf("19 123 %d", 40<<20+1)),
 			sandbox.ArchiveTrim{}},
-		"a start past the CRC":      {NewGeminiCLI(), geminiRelease, chat("19 4294967296 4567"), sandbox.ArchiveTrim{}},
+		"a start past the CRC":      {NewGeminiCLI(), geminiRelease(), chat("19 4294967296 4567"), sandbox.ArchiveTrim{}},
 		"hermes on its release":     {NewHermes(), hermesFloor(), word, trimmed},
 		"hermes on another release": {NewHermes(), "0.23.4", word, sandbox.ArchiveTrim{}},
 		"grok's own archive":        {NewGrok(), grokSupported(), word, trimmed},
@@ -403,14 +403,13 @@ func TestATrimmedCodexTakeIsSaidSoAndStillBounded(t *testing.T) {
 }
 
 // THE HARNESSES NO CUT FITS ARE NO TRIMMERS: Claude Code (its own trim, and
-// subagent threads a resume continues), Kimi Code (a replay that folds every
-// record before its compaction) and Cursor Agent (no compacted chat carried)
-// pack whole past the bound; a trim for one needs its own measurement first.
+// subagent threads a resume continues) and Kimi Code (a replay that folds
+// every record before its compaction) pack whole past the bound; a trim for one needs its own measurement first.
 //
 // Mutation: make one of them a trimmer, and the case goes red.
 func TestTheHarnessesNoCutFitsAreNoTrimmers(t *testing.T) {
 	t.Parallel()
-	for _, h := range []Harness{ClaudeCode{}, Kimi{}, CursorAgent{}} {
+	for _, h := range []Harness{ClaudeCode{}, Kimi{}} {
 		if _, ok := h.(trimmer); ok {
 			t.Errorf("%s trims, though no cut of its record leaves out only what its resume skips", h.Name())
 		}

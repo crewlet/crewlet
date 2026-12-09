@@ -174,7 +174,7 @@ func (w *Writer) AdoptBrand(ctx context.Context, c Call, in BrandAdoptInput) (Wr
 		return Written{}, err
 	}
 	kit := in.Kit.String()
-	opID, err := w.askedOperation(c, string(OpAdopt), kit+"/"+strconv.Itoa(in.Version), in.Asked)
+	opID, err := askedOperation(c, string(OpAdopt), kit+"/"+strconv.Itoa(in.Version), in.Asked)
 	if err != nil {
 		return Written{}, err
 	}

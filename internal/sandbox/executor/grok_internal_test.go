@@ -435,15 +435,6 @@ func TestABoxRunsGrok2015OrNewer(t *testing.T) {
 	}
 }
 
-// GROK IS WRITTEN FOR THE RELEASE ITS PROFILE NAMES, the one every behaviour
-// here was measured on.
-func TestGrokIsWrittenForTheReleaseItsProfileNames(t *testing.T) {
-	t.Parallel()
-	if got := grokSupported(); got != "2.0.15" {
-		t.Errorf("grokSupported = %q, want 2.0.15", got)
-	}
-}
-
 // A GROK RUN DENIES ONLY TOOLS 2.0.15 OFFERS IT, each by a name its
 // --disallowed-tools takes: no dead name (the harness profile's measured list
 // of what 2.0.15 offers).

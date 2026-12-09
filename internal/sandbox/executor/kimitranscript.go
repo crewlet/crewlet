@@ -198,7 +198,7 @@ func (Kimi) notesHeld(ctx context.Context, box sandbox.Sandbox, session Session,
 // wire.jsonl is the one walk that reads it, on the release its summary was
 // read on.
 func (Kimi) recordSummary(ask sandbox.MainThreadAsk) bool {
-	return summaryReleaseWhy(ask.Release, kimiSupported) == ""
+	return summaryReleaseWhy(ask.Release, kimiSupported()) == ""
 }
 
 // kimiMainWire opens the main agent's wire.jsonl of session in box, under any
@@ -234,7 +234,7 @@ func (k Kimi) readMainThread(ctx context.Context, box sandbox.Sandbox, _ Paths,
 	if !ask.Summary {
 		return sandbox.MainThreadReading{}
 	}
-	if why := summaryReleaseWhy(ask.Release, kimiSupported); why != "" {
+	if why := summaryReleaseWhy(ask.Release, kimiSupported()); why != "" {
 		return sandbox.MainThreadReading{Summary: summaryUnread(why)}
 	}
 	var large passBudget

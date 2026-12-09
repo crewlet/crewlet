@@ -2,6 +2,9 @@ package executor
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -9,24 +12,19 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
 // TestEveryRunnerDeclaresAPeakUpToTheKeptSession holds each runner's
 // declaration to what the node budget reads off it: a measured release with
 // points from a run that resumes nothing to the largest session a take keeps,
-// on the grid a stand-in's curve is taken across, or a stand-in saying why.
+// on the measuring grid.
 func TestEveryRunnerDeclaresAPeakUpToTheKeptSession(t *testing.T) {
 	t.Parallel()
 	grid := measuredPeak("", 0, 0, 0, 0, 0).Points
 	for _, h := range Registered() {
 		p := h.ResidentPeak()
-		if p.StandIn != "" {
-			if p.Release != "" || p.Points != nil {
-				t.Errorf("%s: a stand-in declares a release %q or points %v of its own", h.Name(), p.Release, p.Points)
-			}
-			continue
-		}
 		if p.Release == "" {
 			t.Errorf("%s: measured points name no release", h.Name())
 		}
@@ -49,32 +47,85 @@ func TestEveryRunnerDeclaresAPeakUpToTheKeptSession(t *testing.T) {
 	}
 }
 
-// TestAStandInIsNeverLighterThanAMeasuredHarness: a harness nobody measured
-// is reckoned at least as heavy as each measured one, at every session size.
-func TestAStandInIsNeverLighterThanAMeasuredHarness(t *testing.T) {
+// EVERY PEAK WAS MEASURED ON A RELEASE ITS RUNNER DRIVES, as its profile's
+// executor block names them: exactly the floor of a runner that drives one
+// release, and for one that drives a series (Claude Code) a release of that
+// series at or past every floor its own gates hold a run to, on which a run
+// does all it does here. A floor or series moved past the curve turns this red
+// until the curve is measured again.
+//
+// Mutation: declare Grok's curve on 2.0.14, Claude Code's on 2.1.300 (under
+// its carry floor) or 2.2.0, or raise claudeCarryFloor to 2.1.331, and this is
+// red.
+func TestEveryPeakWasMeasuredOnAReleaseItsRunnerDrives(t *testing.T) {
 	t.Parallel()
-	var standIns, measured []*Runner
+	gated := map[string]string{ClaudeCodeName: highestGateFloor(t, "claude")}
 	for _, h := range Registered() {
-		if h.ResidentPeak().StandIn != "" {
-			standIns = append(standIns, New(h))
-		} else {
-			measured = append(measured, New(h))
+		block, ok := harnessprofile.ExecutorOf(h.Name())
+		release := h.ResidentPeak().Release
+		switch {
+		case !ok:
+			t.Errorf("%s: no executor block in its profile names the releases it drives", h.Name())
+		case block.Floor != "" && release != block.Floor:
+			t.Errorf("%s: its peak was measured on %q, and its runner drives %s alone: measure it there",
+				h.Name(), release, block.Floor)
+		case block.Series == "":
+		case gated[h.Name()] == "":
+			t.Errorf("%s drives the %s series and names no gates' floor to hold its peak's release to",
+				h.Name(), block.Series)
+		case !strings.HasPrefix(release, block.Series+".") || !releaseAtLeast(release, gated[h.Name()]):
+			t.Errorf("%s: its peak was measured on %q, outside the %s series at or past %s, its gates' "+
+				"highest floor: measure it there", h.Name(), release, block.Series, gated[h.Name()])
 		}
 	}
-	if len(standIns) == 0 || len(measured) == 0 {
-		t.Fatalf("%d stand-ins and %d measured runners: the case holds nothing", len(standIns), len(measured))
+}
+
+// highestGateFloor is the highest release a const named …Floor holds in the
+// runner's own files (those named prefix…, tests aside): the release past
+// which every gate of a series runner is open.
+func highestGateFloor(t *testing.T, prefix string) string {
+	t.Helper()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, s := range standIns {
-		got := s.ResidentPeak()
-		for _, m := range measured {
-			for _, at := range []int64{0, 1 << 20, 40 << 20, 100 << 20, 200 << 20, executorkeep.SessionPlainMaxBytes} {
-				if g, w := got.At(at), m.ResidentPeak().At(at); g < w {
-					t.Errorf("stand-in %s holds %d MiB at %d MiB of session, lighter than %s's %d MiB",
-						s.harness.Name(), g>>20, at>>20, m.harness.Name(), w>>20)
+	highest := ""
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				v := spec.(*ast.ValueSpec)
+				for i, id := range v.Names {
+					if i >= len(v.Values) || !strings.HasSuffix(id.Name, "Floor") {
+						continue
+					}
+					lit, ok := v.Values[i].(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						continue
+					}
+					if floor, _ := strconv.Unquote(lit.Value); harnessprofile.Release(floor) == floor &&
+						(highest == "" || !releaseAtLeast(highest, floor)) {
+						highest = floor
+					}
 				}
 			}
 		}
 	}
+	if highest == "" {
+		t.Fatalf("no file named %s… declares a release floor", prefix)
+	}
+	return highest
 }
 
 // TestAPeakNeverFallsAsTheSessionGrows: the curve read between and at the
@@ -108,10 +159,9 @@ func TestAPeakNeverFallsAsTheSessionGrows(t *testing.T) {
 
 // TestTheConceptPageListsEachRunnersDeclaredMemory: code-sandbox.md's table is
 // what a person sizes a node by, so each row is the runner's declaration, its
-// release (or "stand-in") and its MiB at each measured session.
+// release and its MiB at each measured session.
 //
-// Mutation: change one declared point, or mark a measured runner a stand-in,
-// and it goes red.
+// Mutation: change one declared point, and it goes red.
 func TestTheConceptPageListsEachRunnersDeclaredMemory(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "code-sandbox.md"))
@@ -125,9 +175,6 @@ func TestTheConceptPageListsEachRunnersDeclaredMemory(t *testing.T) {
 	for _, name := range Names() {
 		p := New(harnessNamed(name)).ResidentPeak()
 		want := []string{fmt.Sprintf("[%s](#%s)", runnerSections[name], anchorOf(runnerSections[name])), p.Release}
-		if p.StandIn != "" {
-			want[1] = "stand-in"
-		}
 		for _, pt := range p.Points {
 			want = append(want, strconv.FormatInt(pt.Resident>>20, 10))
 		}
@@ -212,6 +259,49 @@ func TestACountedSessionIsWeighedAtItsSizeHeldToWhatItsHarnessResumes(t *testing
 	for plain, want := range map[int64]int64{0: 400, 5: 200, 10: 300, 20: 400, 30: 400} {
 		if got := p.Resuming(plain); got != want {
 			t.Errorf("a session of %d bytes is weighed at %d, want %d", plain, got, want)
+		}
+	}
+}
+
+// THE LARGEST SESSION A BUDGET HOLDS IS THE CURVE SOLVED FOR IT: the largest
+// session whose run [ResidentPeak.At] weighs within the budget, and none larger,
+// held to what the harness resumes. `box_line_short` names it as the largest
+// session a node resumes.
+//
+// Mutations, each red: round down past what At keeps within, read the points
+// rather than their envelope, or answer past what the harness resumes.
+func TestTheLargestSessionWithinABudgetIsTheCurveSolvedForIt(t *testing.T) {
+	t.Parallel()
+	p := ResidentPeak{Points: []PeakPoint{{0, 100}, {10, 300}, {20, 200}, {40, 500}}, ResumesUpTo: 35}
+	for _, c := range []struct{ budget, want int64 }{
+		{99, 0}, {100, 0}, {200, 5}, {299, 9}, {300, 20}, {400, 30}, {500, 35}, {900, 35},
+	} {
+		if got := p.LargestWithin(c.budget); got != c.want {
+			t.Errorf("LargestWithin(%d) = %d, want %d", c.budget, got, c.want)
+		}
+	}
+	if got := (ResidentPeak{Points: []PeakPoint{{0, 100}, {100, 110}}}).LargestWithin(105); got != 59 {
+		t.Errorf("on a segment rising a byte every ten, LargestWithin(105) = %d, want 59", got)
+	}
+	for _, h := range Registered() {
+		r := New(h).ResidentPeak()
+		for _, budget := range []int64{r.Base(), 512 << 20, 1 << 30, 2 << 30, 4 << 30} {
+			s := r.LargestWithin(budget)
+			if budget < r.Base() {
+				if s != 0 {
+					t.Errorf("%s: within %d bytes, under its one-turn peak, it names a session of %d", h.Name(),
+						budget, s)
+				}
+				continue
+			}
+			if r.At(s) > budget {
+				t.Errorf("%s: within %d bytes it names a session of %d, which it weighs at %d", h.Name(),
+					budget, s, r.At(s))
+			}
+			if s < r.ResumeBound() && r.At(s+1) <= budget {
+				t.Errorf("%s: within %d bytes it names a session of %d, yet one a byte larger fits", h.Name(),
+					budget, s)
+			}
 		}
 	}
 }

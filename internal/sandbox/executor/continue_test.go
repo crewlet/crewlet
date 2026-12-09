@@ -865,7 +865,7 @@ func TestTheContextASessionCarriesIsReadOffItsArchive(t *testing.T) {
 // session its own harness wrote, in the one format it packs, by a release whose
 // sessions another box continues: what every reader of whether a session
 // continues asks before the box's own release is asked. A runner of one
-// release (Kimi Code, Copilot, Muse Code, Grok Build, Cursor Agent) restores
+// release (Kimi Code, Copilot, Muse Code, Grok Build) restores
 // a session that release wrote, judged of the writer alone.
 //
 // Mutation: drop the writer's floor or the one release Gemini CLI and Qwen
@@ -921,11 +921,6 @@ func TestARunnerRestoresOnlyWhatItCouldContinue(t *testing.T) {
 			Format: executor.GrokArchiveFormat, Version: "2.0.15"}, true, ""},
 		"grok, another release's writer": {executor.NewGrok(), sandbox.SessionArchive{Harness: executor.GrokName,
 			Format: executor.GrokArchiveFormat, Version: "2.0.16"}, false, "only a session 2.0.15 wrote"},
-		"cursor's own": {executor.NewCursorAgent(), sandbox.SessionArchive{Harness: executor.CursorAgentName,
-			Format: executor.CursorAgentArchiveFormat, Version: "2026.11.22"}, true, ""},
-		"cursor, another release's writer": {executor.NewCursorAgent(), sandbox.SessionArchive{
-			Harness: executor.CursorAgentName, Format: executor.CursorAgentArchiveFormat, Version: "2026.11.23"},
-			false, "written by Cursor Agent 2026.11.23"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

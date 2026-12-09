@@ -1230,11 +1230,11 @@
 //     list kept beside them. Copilot 1.0.114 with auto-update on runs a newer
 //     cached package (measured). No pin a request moves (a model, an
 //     endpoint) picks a release.
-//   - No release changes under a session: Claude Code and Cursor Agent update
-//     themselves in the background by default, so every Claude Code run pins
+//   - No release changes under a session: Claude Code updates itself in the
+//     background by default, so every Claude Code run pins
 //     DISABLE_AUTOUPDATER=1 in the wrapper ([claudeSessionLayout]) and its
 //     settings pin ([claudeSettingsPin]), a managed settings file still
-//     winning, and every Cursor run passes --disable-auto-update.
+//     winning.
 //
 // # A run ends on request
 //

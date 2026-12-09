@@ -10,12 +10,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -70,16 +68,13 @@ func (Muse) ResidentPeak() ResidentPeak { return measuredPeak("1.4.25", 318, 572
 // on an id its data directory holds resumes it (measured on 1.4.25).
 func (Muse) Resumes() bool { return true }
 
-// museSupported is the one Muse Code release this runner is written for, every
-// behaviour here measured on it: the release the profile's written_for names
-// ([harnessprofile.Release]), so the profile and the runner never name two. An
-// older box is refused before anything runs; a newer one runs a session of its
-// own and never continues one; and a session continues only where its writer
-// and the box both run it exactly ([Muse.Continues], [museSessionGate]).
-var museSupported = sync.OnceValue(func() string {
-	p, _ := harnessprofile.Builtin(MuseName)
-	return harnessprofile.Release(p.WrittenFor)
-})
+// museSupported is the one Muse Code release this runner is written for, its
+// profile's executor floor ([runnerFloor]), every behaviour here measured on
+// it. An older box is refused before anything runs; a newer one runs a
+// session of its own and never continues one; and a session continues only
+// where its writer and the box both run it exactly ([Muse.Continues],
+// [museSessionGate]).
+func museSupported() string { return runnerFloor(MuseName) }
 
 // museDeferral is how many tools, across a run's MCP servers, make Muse Code
 // send none of them and offer each only through its tool_search, the bridge's

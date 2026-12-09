@@ -59,7 +59,7 @@ func ClaimUpload(ctx context.Context, s *Service, c artifactsdomain.Call, req Pu
 	if err != nil {
 		return err
 	}
-	_, err = s.claim(ctx, operationOf(c, digest), c.Authority.Actor.Name, req.Upload, purposePublish, req.Artifact)
+	_, _, err = s.claim(ctx, operationOf(c, digest), c.Authority.Actor.Name, req.Upload, purposePublish, req.Artifact)
 	return err
 }
 
@@ -91,3 +91,7 @@ func UploadFiles(ctx context.Context, s *Service, upload string) ([]string, map[
 	}
 	return files, types, nil
 }
+
+// ClaimLease is how long a run's claim on its record holds off another run of
+// its operation.
+const ClaimLease = claimLease

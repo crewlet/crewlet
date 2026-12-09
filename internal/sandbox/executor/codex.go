@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -77,13 +76,10 @@ func (Codex) Session(req sandbox.RunRequest) Session {
 	return Session{}
 }
 
-// codexFloor is the oldest Codex release the runner drives, its built-in
-// profile's executor floor (harnessprofile.Executor.Floor), which the doctor
-// reads too: the release every figure the runner rests on was measured on.
-func codexFloor() string {
-	runner, _ := harnessprofile.ExecutorOf(CodexName)
-	return runner.Floor
-}
+// codexFloor is the one Codex release the runner drives, its profile's
+// executor floor ([runnerFloor]): the release every figure the runner rests on
+// was measured on.
+func codexFloor() string { return runnerFloor(CodexName) }
 
 // codexListenWait bounds the wait for a run's app-server to listen on its
 // socket: SIXTY SECONDS, OpenCode's bound for its own server on the same busy

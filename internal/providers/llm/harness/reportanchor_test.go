@@ -34,7 +34,7 @@ func spentInBerlin(t *testing.T) string {
 //
 // A healthy run says the model's prose and every tool call's arguments, and the
 // shipped sentinels include generic phrases a model writes as readily as a
-// vendor prints them ("rate limit", "quota", "Usage limit reached"). Matched
+// vendor prints them ("rate limit", "Usage limit reached"). Matched
 // anywhere, the answer was thrown away as a spent plan and the entry sat out for
 // every seat on the node. On a run the harness did not report failed, a sentinel
 // counts only where it opens what was said.
@@ -59,11 +59,6 @@ func TestAnAnswerThatMentionsALimitIsAnAnswer(t *testing.T) {
 			stdout: claudeResult("Here is the banner copy for the quota feature.\n\n" +
 				"Usage limit reached. Upgrade your plan to keep going."),
 			want: "Usage limit reached",
-		},
-		"cursor-agent, on a Kubernetes ResourceQuota": {
-			agent:  "cursor-agent",
-			stdout: `{"result":"Add a ResourceQuota so the namespace cannot exceed its quota of 4 CPUs."}`,
-			want:   "quota",
 		},
 		"codex, on a client's retry policy": {
 			agent: "codex",
@@ -117,10 +112,6 @@ func TestTheVendorsOwnReportStillSitsTheEntryOut(t *testing.T) {
 		"copilot's report on stderr": {
 			agent: "copilot",
 			env:   map[string]string{"FAKE_EXIT": "1", "FAKE_STDERR": "Error: you have hit the rate limit for this model\n"},
-		},
-		"cursor-agent's report in a failed run": {
-			agent: "cursor-agent",
-			env:   map[string]string{"FAKE_EXIT": "1", "FAKE_STDOUT": `{"result":"Error: your usage limit for this month has been reached"}`},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

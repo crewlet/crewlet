@@ -245,9 +245,7 @@ A run starting a session of its own is also told what each of its round's
 successful writes returned (the key of what it created, a message's id), up to a
 line each ([Prior-work ledger](turn-engine.md#prior-work-ledger-across-self_iterate-rounds)).
 What its box had not committed and pushed went with that box, and a new box's
-checkout is at its branch's head, so what was pushed is already there. Cursor
-Agent's sessions are handed no summary: no summary read of its chat store is
-measured ([Cursor Agent](code-sandbox.md#cursor-agent)).
+checkout is at its branch's head, so what was pushed is already there.
 
 ---
 

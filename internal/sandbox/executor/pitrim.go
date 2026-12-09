@@ -8,7 +8,7 @@ import (
 
 // trimRelease is the release Pi's trim was measured on ([trimmer]): the one
 // release a session continues on ([piSupported]).
-func (Pi) trimRelease() string { return piSupported }
+func (Pi) trimRelease() string { return piSupported() }
 
 // piTrimAwk is the cut [Pi.trimRecord] runs over the session file twice: the
 // first pass reads each line's own id and the newest compaction's

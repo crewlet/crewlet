@@ -50,20 +50,20 @@ func (QwenCode) VersionCommand() string { return "qwen --version" }
 // box can be continued by release box: both [qwenRelease] ([carrier],
 // [exactCarry]).
 func (QwenCode) Continues(box, writer string) (bool, string) {
-	return exactCarry("Qwen Code", qwenRelease, box, writer)
+	return exactCarry("Qwen Code", qwenRelease(), box, writer)
 }
 
 // ContinuesWriter is [QwenCode.Continues] judged of the writer alone
 // ([carrier]): only a session [qwenRelease] wrote.
 func (QwenCode) ContinuesWriter(writer string) (bool, string) {
-	return exactWriter("Qwen Code", qwenRelease, writer)
+	return exactWriter("Qwen Code", qwenRelease(), writer)
 }
 
 // continuesInPlace reports whether a box whose Qwen Code is release box
 // continues a session at all, the copy it holds as much as one carried to it
 // ([inPlaceGate]): only on [qwenRelease].
 func (QwenCode) continuesInPlace(box string) (bool, string) {
-	return exactInPlace("Qwen Code", qwenRelease, box)
+	return exactInPlace("Qwen Code", qwenRelease(), box)
 }
 
 // Pack packs session now, as a run's script packs it once the harness exits
@@ -141,7 +141,7 @@ func qwenGate(paths Paths, fresh []freshCopy) chatGate {
 		locate:  qwenHeld(paths),
 		restore: restore,
 		cut:     qwenUnansweredCut,
-		release: qwenRelease,
+		release: qwenRelease(),
 		fresh:   fresh,
 	}
 }

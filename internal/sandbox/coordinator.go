@@ -899,6 +899,9 @@ type Coordinator struct {
 	boxBudget  *BoxBudget
 	boxStart   sync.Mutex
 	boxStarted bool
+	// memoryWaits is each launch waiting for the box line now, by turn
+	// ([Coordinator.MemoryWaits]).
+	memoryWaits memoryWaits
 
 	// mainThreadWait bounds reading a job's main thread at its collection
 	// ([MainThreadReadWait], [Coordinator.readMainThread]); verdictWait and

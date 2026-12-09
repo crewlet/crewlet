@@ -100,8 +100,7 @@
 // stores afresh and against rows the first attempt moved (a file now carried,
 // a head a forced publish lands over), so named by its input it was another
 // operation, a second artifact, version or adoption. Named by what it asked,
-// the state log answers it with what the first landed. A publish based on a
-// head the first attempt moved is still refused as moved before it composes.
+// the state log answers it with what the first landed.
 //
 // The run's own records are named the same way ([operationOf]): its stage,
 // the claim it holds on an upload (record.FinalizeKey) and its charge against
@@ -132,6 +131,33 @@
 // version or adoption, and one naming an upload the first attempt claimed is
 // refused upload_consumed while the upload's record lives. Its caller reads
 // what landed before sending it again.
+//
+// # A retry whose first attempt landed
+//
+// A publish not forced is refused as moved before it composes when the head
+// is past its base, and a keyed one's own first attempt may be what moved it:
+// landed, its answer lost before its run closed its record. So every keyed
+// publish not forced whose head is past its base first asks whether its
+// operation landed ([artifactsdomain.PublishOpID], estate's artifacts.landed)
+// at the log's end: one barrier on the conflict path, which is the rare one.
+// No claim proves a first attempt: a refusal reopens an upload, and an upload
+// whose record aged out is made again open under the same id.
+//
+// Landed, it is answered with that version, writing nothing, its file counts
+// read from the version's manifest and no warnings, and its record is closed
+// with that answer, so every later retry is answered the same. A version
+// retention retired since is answered with its number and version id, no
+// manifest and no counts. An operation the log refused is answered with that
+// refusal, as its first attempt would have been. Not landed, the 412 is true
+// and stays true: heads only move forward, the read saw every record appended
+// before it, and an attempt of the operation appended later is decided at the
+// log's end, where the head is past the base, and refused as moved (the
+// applier's head_moved). A read that fails (no reachable data node serves it,
+// or its barrier is refused) answers 503, never "not landed", as a keyed
+// write already is in a fleet whose data nodes predate it. A run that took
+// its upload open wrote nothing on it and gives it back, so a rebase under a
+// new key can claim it; one that re-took its operation's claim keeps it, an
+// earlier attempt's outcome unknown.
 //
 // A full object store is a refusal like any other ([StoreFull], reason
 // store_full, 507 on the surfaces that map it), never a failure held for a

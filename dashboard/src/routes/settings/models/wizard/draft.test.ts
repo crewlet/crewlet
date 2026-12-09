@@ -421,12 +421,7 @@ describe("the examples", () => {
       "Paste the key",
     ],
     [{ harness: "codex" }, "gpt-5.5", "In the harness's own naming.", "sk-…"],
-    [
-      { harness: "cursor-agent" },
-      "The model's id",
-      "In the harness's own naming.",
-      "Paste the key",
-    ],
+    [{ harness: "muse-code" }, "The model's id", "In the harness's own naming.", "Paste the key"],
   ])("follow %o", (patch, placeholder, naming, key) => {
     expect(ex(patch)).toEqual([placeholder, naming, key]);
   });
