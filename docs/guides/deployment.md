@@ -1131,6 +1131,11 @@ take was refused keeps its weight until `pause_ttl_seconds`, which is how long
 a launch behind it can wait. A session too heavy for the whole line starts
 fresh instead ([A launch waits for its node's memory](../concepts/code-sandbox.md#a-launch-waits-for-its-nodes-memory)).
 `crewlet.executor.box_memory.wait` and `.held_bytes` show how full the line runs.
+A launch waiting past ten minutes raises `box_memory_held`, naming the seat
+waiting longest; a node whose launches keep waiting is the Advisor's
+`sandbox.box_memory_held`. A harness whose largest resumed session the line
+cannot hold raises `box_line_short`, naming the largest session the line
+resumes and the memory to add ([Alarms](../reference/alarms.md)).
 
 A node whose memory cannot hold the engine's lines and one run (or the set line)
 does not start: its error names its memory, what the engine keeps, the runs and
