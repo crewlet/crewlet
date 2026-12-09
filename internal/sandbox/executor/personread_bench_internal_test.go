@@ -324,13 +324,17 @@ func personBenchCarriers() []personBenchCarrier {
 				return `{"type":"message","id":"e1",` + stamp + `,"message":{"role":"assistant","content":` +
 					`[{"type":"text","text":` + q + `}]}}`
 			}},
-		{name: GrokName, bound: maxLineBytes, lineMax: maxLineBytes, archive: member("sessions/g1/chat_history.jsonl"),
-			result: func(q string) string { return `{"type":"tool_result","tool_call_id":"c1","content":` + q + `}` },
-			call: func(q string) string {
-				return `{"type":"assistant","content":"","tool_calls":[{"id":"c1","name":"bash","arguments":` +
-					benchStringOf(`{"command":`+q+`}`) + `}]}`
+		{name: GrokName, bound: maxLineBytes, lineMax: maxLineBytes,
+			archive: member(ctSession + ".jsonl"),
+			result: func(q string) string {
+				return `{"tool":{"toolCallId":"c1","toolName":"Shell","content":[{"text":{"text":` + q +
+					`}}],"isError":false}}`
 			},
-			words: func(q string) string { return `{"type":"assistant","content":` + q + `}` }},
+			call: func(q string) string {
+				return `{"assistant":{"content":[{"toolCall":{"toolCallId":"c1","toolName":"Shell","argsJson":` +
+					benchStringOf(`{"command":`+q+`}`) + `}}]}}`
+			},
+			words: func(q string) string { return `{"assistant":{"content":[{"text":{"text":` + q + `}}]}}` }},
 		{name: MuseName, bound: maxLineBytes, lineMax: maxLineBytes, archive: member("2026/01/01/s/session.jsonl"),
 			result: func(q string) string {
 				return `{"payload_type":"runtime.session","recorded_at":1,"payload":{"event":` +
