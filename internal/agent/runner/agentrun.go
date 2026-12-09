@@ -265,10 +265,10 @@ type Continuation struct {
 	// on the new job, so that job is not carried on again for it.
 	SignInReplaced bool
 
-	// RequestRefused is a launch carrying on a round whose job's continued
-	// session its provider refused ([Refused]): recorded on the new job, so
-	// that job is not carried on again for it.
-	RequestRefused bool
+	// SessionRefused is a launch carrying on a round whose job's continued
+	// session was refused, by its provider or its harness ([Refused]):
+	// recorded on the new job, so that job is not carried on again for it.
+	SessionRefused bool
 
 	// LimitedBeforeWork is a launch carrying on a round whose job met its
 	// model's usage limit before any work ([Limited]).
@@ -1273,7 +1273,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 		Continue: &Continuation{
 			SessionID: inPlaceSession, Brief: continued,
 			SignInReplaced:    isRotated(carry),
-			RequestRefused:    isRefused(carry),
+			SessionRefused:    isRefused(carry),
 			LimitedBeforeWork: isLimited(carry),
 			// WHAT THAT SESSION SENDS FIRST, as its newest capture measured
 			// it whether the turn kept it or not, or as the read that

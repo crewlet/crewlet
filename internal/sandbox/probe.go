@@ -97,8 +97,8 @@ func ProbeRemote(ctx context.Context, p Provider) CellProbe {
 }
 
 // ProbeKubernetes asks the Kubernetes API for this node's box pods, which
-// needs the engine's token, the API server's answer and its right to list
-// pods in the boxes namespace.
+// needs the engine's service account, the API server's answer and its right
+// to list pods in the boxes namespace.
 func ProbeKubernetes(ctx context.Context, p Provider) CellProbe {
 	boxes, ok := p.(*KubeBoxes)
 	if !ok {

@@ -519,6 +519,10 @@ type DB struct {
 	// handle a caller can reach. See writequeue.go.
 	writes *writeQueue
 
+	// taken is the line a signed write's id joins to be kept in this file,
+	// committed with the ids that joined beside it. See takenrequests.go.
+	taken takenCommits
+
 	// opened is the Options a node's handle was opened with, kept so its
 	// replicated estate — reopened after an adoption's install included — is
 	// opened with the SAME wrapper, lock wait and paths. A

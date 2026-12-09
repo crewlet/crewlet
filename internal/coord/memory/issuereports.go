@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 )
@@ -64,7 +65,10 @@ func (f *Fleet) ClaimIssueReport(_ context.Context, want coord.IssueReport,
 	if held, ok := f.issueReports.records[want.Fingerprint]; ok && !open(held) {
 		return held, false, nil
 	}
-	return f.issueReports.storeLocked(f, want.Fingerprint, want), true, nil
+	want.StoredAt = f.storedNow()
+	stored := f.issueReports.storeLocked(f, want.Fingerprint, want)
+	stored.StoredAt = time.Time{} // a write's answer, as the KV's, is told no stored instant
+	return stored, true, nil
 }
 
 // SettleIssueReport writes r at the version it names.
@@ -81,5 +85,8 @@ func (f *Fleet) SettleIssueReport(_ context.Context, r coord.IssueReport) (coord
 	if !ok || r.Version == 0 || held.Version != r.Version {
 		return coord.IssueReport{}, false, nil
 	}
-	return f.issueReports.storeLocked(f, r.Fingerprint, r), true, nil
+	r.StoredAt = f.storedNow()
+	stored := f.issueReports.storeLocked(f, r.Fingerprint, r)
+	stored.StoredAt = time.Time{} // a write's answer, as the KV's, is told no stored instant
+	return stored, true, nil
 }

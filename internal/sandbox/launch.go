@@ -267,7 +267,7 @@ type LaunchRequest struct {
 
 	// Continue is set when this job CONTINUES the job before it (parked on
 	// a question now answered, lost with its host ([PendingRun.Lost]),
-	// refused in its session ([FollowUpRequestRefused]), or on a sign-in
+	// refused in its session ([FollowUpSessionRefused]), or on a sign-in
 	// replaced mid-run): the same round, carried on, whose earlier bridged
 	// calls stay the round's ([PendingRun.Continues]). Nil otherwise.
 	//

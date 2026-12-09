@@ -46,22 +46,23 @@ type LiveRead struct {
 	// over everything written before them, which no later write can
 	// change.
 	Text string
-	// Front is whether the reading began after the account's own start:
-	// what came before it was never read.
-	Front bool
+	// Skipped is how much text this read settled before Text that it does
+	// not carry: past what a host keeps of a reading ([LiveHoldBytes]), so
+	// offsets still count every settled byte.
+	Skipped int64
+	// Behind is how many bytes of the account's stream the reading has not
+	// read yet: nonzero while it catches up, a read stopping on time.
+	Behind int64
 	// Held is how many bytes are written but not settled yet — a line not
 	// finished, a private key whose END may still come, a password whose
 	// value is on a later line.
 	Held int
 	// Finished is whether the job has written its done marker: the wrapper
-	// returned, so the stream will not grow again.
+	// returned, so the stream will not grow again, though a reading still
+	// Behind it has more of it to show.
 	Finished bool
 	// AsOf is when the box was read.
 	AsOf time.Time
-	// Spent is every token the job's model calls have reported since the
-	// reading began, for a caller that stops a run at a cap while it works.
-	// Zero for a harness whose stream reports none until it ends.
-	Spent int
 }
 
 // LiveReuse is how long one read of a box answers everybody watching it.
@@ -92,10 +93,10 @@ const liveIdle = 30 * time.Second
 // memory.
 const liveSweep = liveIdle / 3
 
-// liveHold is how much of a reading's settled text the host keeps: twice what
+// LiveHoldBytes is how much of a reading's settled text the host keeps: twice what
 // a viewer holds, since a viewer up to [MaxRunTextBytes] behind is answered
 // from it and its digest covers the [MaxRunTextBytes] before its offset.
-const liveHold = 2 * MaxRunTextBytes
+const LiveHoldBytes = 2 * MaxRunTextBytes
 
 // LiveFeeds is one node's live readings, keyed by the launch they read.
 type LiveFeeds struct {
@@ -388,13 +389,13 @@ func (f *liveFeed) readBox(ctx context.Context) (LiveRead, error) {
 type liveSnapshot struct {
 	origin string
 	source OutputSource
-	front  bool
+	behind int64
 	held   int
 	done   bool
 	asOf   time.Time
 
 	// end is how many bytes this origin has settled, and text the last of
-	// them — at least [liveHold] of them, starting on a line — from base.
+	// them — at least [LiveHoldBytes] of them, starting on a line — from base.
 	end  int64
 	base int64
 	text string
@@ -405,14 +406,25 @@ func (s *liveSnapshot) apply(read LiveRead) {
 	if read.Origin != s.origin {
 		*s = liveSnapshot{origin: read.Origin}
 	}
-	s.source, s.front, s.held, s.done, s.asOf = read.Source, read.Front, read.Held, read.Finished, read.AsOf
+	s.source, s.behind, s.held, s.done, s.asOf = read.Source, read.Behind, read.Held, read.Finished, read.AsOf
+	if read.Skipped > 0 {
+		// What the host would have trimmed anyway: kept from a line on.
+		text := read.Text
+		if i := strings.IndexByte(text, '\n'); i >= 0 {
+			text = text[i+1:]
+		}
+		skipped := read.Skipped + int64(len(read.Text)-len(text))
+		s.end += skipped
+		s.base, s.text = s.end, ""
+		read.Text = text
+	}
 	s.text += read.Text
 	s.end += int64(len(read.Text))
-	if len(s.text) > liveHold+MaxRunTextBytes {
+	if len(s.text) > LiveHoldBytes+MaxRunTextBytes {
 		// Trimmed in steps, not on every read, and on a line where there is
 		// one; a line longer than the whole hold is cut on a character,
 		// which a reset window marks as the part it is.
-		cut := len(s.text) - liveHold
+		cut := len(s.text) - LiveHoldBytes
 		if i := strings.LastIndexByte(s.text[:cut], '\n'); i >= 0 {
 			cut = i + 1
 		}
@@ -443,7 +455,7 @@ func (s liveSnapshot) digestAt(at int64) (string, bool) {
 func (s liveSnapshot) cursored(c TailCursor) Output {
 	out := Output{
 		Source: s.source, AsOf: s.asOf, Finished: s.done,
-		Epoch: s.origin, End: s.end, Front: s.front, Held: s.held,
+		Epoch: s.origin, End: s.end, Behind: s.behind, Held: s.held,
 	}
 	out.Digest, _ = s.digestAt(s.end)
 	if digest, ok := s.digestAt(c.Offset); ok && c.Epoch == s.origin && c.Digest == digest &&
@@ -456,6 +468,6 @@ func (s liveSnapshot) cursored(c TailCursor) Output {
 	text, at := KeepEnd(s.text, MaxRunTextBytes)
 	start := s.base + int64(at)
 	out.Text, out.Start = text, start
-	out.Cut = start > 0 || s.front
+	out.Cut = start > 0
 	return out
 }

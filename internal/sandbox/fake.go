@@ -389,10 +389,11 @@ func (s *FakeSandbox) OpenRange(ctx context.Context, p string, off, n int64) (io
 // range again ([ReadAgain]).
 func (s *FakeSandbox) body(p string, whole []byte, from, n int64) io.ReadCloser {
 	s.mu.Lock()
+	_, there := s.files[path.Clean(p)]
 	inode, edits := s.inodes[path.Clean(p)], s.edits[path.Clean(p)]
 	s.mu.Unlock()
-	return fakeBody{Reader: s.streaming(p, whole[from:from+n]), box: s, path: path.Clean(p), inode: inode,
-		edits: edits, opened: whole, from: from, n: n}
+	return fakeBody{Reader: s.streaming(p, whole[from:from+n]), box: s, path: path.Clean(p), absent: !there,
+		inode: inode, edits: edits, opened: whole, from: from, n: n}
 }
 
 // Delivered is how many bytes of its files the box's reads have handed out —
@@ -1025,19 +1026,19 @@ type FakeRunner struct {
 	source  OutputSource
 	reads   int
 	waiting int
-	// spent is what the job reports having spent, read by every live
-	// reading. See [FakeRunner.Spend].
-	spent int
+	// behind is how far every live reading says it has to go. See
+	// [FakeRunner.Behind].
+	behind int64
 }
 
 var _ Runner = (*FakeRunner)(nil)
 
-// Spend is the job reporting it has spent n tokens in all, as a live reading
-// of a real job's stream reports.
-func (r *FakeRunner) Spend(n int) {
+// Behind has every live reading say it has n bytes of the stream still to
+// read, as a real reading catching up does.
+func (r *FakeRunner) Behind(n int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.spent = n
+	r.behind = n
 }
 
 // fakePlay is one job a [FakeRunner.Player] plays: the request it was started
@@ -1449,7 +1450,7 @@ func (f *fakeReading) Read(ctx context.Context, _ Sandbox) (LiveRead, error) {
 	}
 	text := r.account[f.at:]
 	f.at = len(r.account)
-	return LiveRead{Origin: origin, Source: source, Text: text, Finished: r.done, Spent: r.spent}, nil
+	return LiveRead{Origin: origin, Source: source, Text: text, Finished: r.done, Behind: r.behind}, nil
 }
 
 // Finish makes the next Poll report done and the next Collect return result.

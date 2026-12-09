@@ -67,9 +67,10 @@ func NewPoisonedStream(w io.Writer) *Stream {
 // across its window, drawn from r: a token's run through long base64 and
 // base64url, a Google token's dots and an SSH certificate's padding, an AWS
 // secret's value and its separator's spaces, a password's value through
-// escaped breaks and backslashes, chains of keys, keys' blocks forward and back
-// and on one line, a token's run inside a block, values below keys at
-// [MaxReach] and a byte past it, and the words and punctuation between them.
+// escaped breaks and backslashes, a token run into a key, chains of keys,
+// keys' blocks forward and back and on one line, a token's run inside a
+// block, values below keys at [MaxReach] and a byte past it, and the words
+// and punctuation between them.
 // Its lengths run around a reach and around a stage's advance, so what a
 // window decides falls on every side of where it ends.
 func streamText(r *rand.Rand, size int) string {
@@ -119,6 +120,10 @@ func streamText(r *rand.Rand, size int) string {
 		func() string { return "crewlet_rt1.Tq0d_8-x.subj.1792927401." + run(b64url, 43) },
 		func() string { return "ghp_" + run("abcdefABCDEF0123456789", 36+r.IntN(long()+1)) },
 		func() string { return "pwd=" + run(b64, long()) },
+		func() string {
+			return pick("sk-", "ya29.", "ssh-ed25519-cert-v01@openssh.com ", "ghp_") + run(b64url, long()) +
+				pick("password", "Pwd_", "aws_session_token", "AWS_SECRET_ACCESS_KEY") + pick("=", ": ", " ", "==") + run(b64, 40)
+		},
 		func() string {
 			return "password: " + run(b64, 10) + `\n` + run(b64, long()) + strings.Repeat(`\`, r.IntN(3)*long()) + pick(`\n"`, `\nabc`, " ", "")
 		},

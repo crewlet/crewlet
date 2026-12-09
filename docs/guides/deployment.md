@@ -223,6 +223,13 @@ hours of each other:
 - A held call answered by an administrator lapses a day after it was held, by
   the clock of the node deciding the answer: a policy's edge, moved by up to
   the two hours.
+- An [operating insight's](operating-insights.md) or an
+  [engine issue report's](engine-issue-reports.md#how-often) send whose node
+  stopped before it settled is given up, or taken over, once an hour and two
+  have passed since the coordination store took its claim, by the clock of the
+  node reading it. A node whose clock runs further ahead of the store's than
+  the two hours can read a send still under way as stopped: an insight is then
+  shown failed although it went, and a report may go twice.
 - A [joining node](retention.md#the-join-runbook) waits on every node whose
   positions-register row names an artefact and was taken by the coordination
   store within the last forty seconds and two hours, by the joining node's

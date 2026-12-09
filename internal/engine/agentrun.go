@@ -1241,8 +1241,8 @@ func sandboxContinuation(c *runner.Continuation) *sandbox.Continuation {
 	switch {
 	case c.SignInReplaced:
 		out.Reason = sandbox.FollowUpSignInReplaced
-	case c.RequestRefused:
-		out.Reason = sandbox.FollowUpRequestRefused
+	case c.SessionRefused:
+		out.Reason = sandbox.FollowUpSessionRefused
 	case c.LimitedBeforeWork:
 		out.Reason = sandbox.FollowUpLimitedBeforeWork
 	}

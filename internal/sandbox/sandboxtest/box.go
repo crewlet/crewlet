@@ -60,6 +60,7 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 		"AReadIsOfTheFileItsOpenSized":              testAReadIsOfTheFileItsOpenSized,
 		"AReadTellsAFileCutSinceItsOpen":            testAReadTellsAFileCutSinceItsOpen,
 		"ARangeIsReadAgainFromTheFileItsOpenOpened": testARangeIsReadAgainFromTheFileItsOpenOpened,
+		"EveryReadNamesTheFileItOpened":             testEveryReadNamesTheFileItOpened,
 	} {
 		t.Run(name, func(t *testing.T) {
 			box, edit := fresh(t)
@@ -145,9 +146,12 @@ func testAReadTellsAFileUntouchedSinceItsOpen(t *testing.T, box sandbox.Sandbox,
 }
 
 // A READ TELLS A FILE GROWN SINCE ITS OPEN, on every open: what it read, to
-// the size the open found, is the start of a file still being written.
+// the size the open found, is the start of a file still being written. So
+// does one grown once the read had read to its end, since "since" runs to the
+// ask, not to the read's end.
 //
-// Mutation: tell an append as no change, or as a change.
+// Mutation: tell an append as no change, or as a change; or tell only what
+// the read itself saw.
 func testAReadTellsAFileGrownSinceItsOpen(t *testing.T, box sandbox.Sandbox, edit InPlace) {
 	path := pathIn(box, "grows.log")
 	for name, open := range opens(box) {
@@ -155,6 +159,20 @@ func testAReadTellsAFileGrownSinceItsOpen(t *testing.T, box sandbox.Sandbox, edi
 		if got := changeAfter(t, open, path, func() { edit.Append(t, path, []byte("more\n")) }); got != sandbox.FileAppended {
 			t.Errorf("%s of a file appended to tells %q, want %q", name, got, sandbox.FileAppended)
 		}
+		write(t, box, path, pattern(1000))
+		r, err := open(t.Context(), path)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := io.ReadAll(r); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		edit.Append(t, path, []byte("more once read\n"))
+		if got, err := sandbox.ChangeOf(r); err != nil || got != sandbox.FileAppended {
+			t.Errorf("%s of a file appended to once read tells %q (%v), want %q", name, got, err,
+				sandbox.FileAppended)
+		}
+		_ = r.Close()
 	}
 }
 
@@ -937,5 +955,54 @@ func testAStreamThatFailsLeavesTheFileAsItWas(t *testing.T, box sandbox.Sandbox,
 	}
 	if got, err := box.ReadFile(t.Context(), path); err != nil || !bytes.Equal(got, before) {
 		t.Errorf("after the failed write the file holds %d bytes, %v; want the %q it held", len(got), err, before)
+	}
+}
+
+// identityAt is the file an open of path names ([sandbox.IdentityOf]).
+func identityAt(t *testing.T, open func(context.Context, string) (io.ReadCloser, error), name, path string) sandbox.FileIdentity {
+	t.Helper()
+	r, err := open(t.Context(), path)
+	if err != nil {
+		t.Fatalf("%s %s: %v", name, path, err)
+	}
+	defer func() { _ = r.Close() }()
+	id, named := sandbox.IdentityOf(r)
+	if !named {
+		t.Fatalf("%s of %s names no file: a reader following it could not tell another file at the path", name, path)
+	}
+	return id
+}
+
+// EVERY READ NAMES THE FILE IT OPENED, on every open, which is how a reading
+// that follows a stream across opens tells a new file at the path from the
+// one it began on: two opens of a file left alone name one file, unchanged; an
+// append in place keeps the file, appended; a cut in place keeps the file,
+// changed; a file written anew at the path is another; a missing one, absent.
+//
+// Mutation: name a file by its path, or leave its size out of what is named.
+func testEveryReadNamesTheFileItOpened(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	path := pathIn(box, "named.log")
+	for name, open := range opens(box) {
+		if id := identityAt(t, open, name, pathIn(box, "never-written.log")); !id.Absent {
+			t.Errorf("%s of a missing file names %v, want it absent", name, id)
+		}
+		write(t, box, path, pattern(1000))
+		first := identityAt(t, open, name, path)
+		if again := identityAt(t, open, name, path); !first.SameFile(again) || first.Change(again) != sandbox.FileUnchanged {
+			t.Errorf("%s twice of a file left alone names %v then %v, want one file, unchanged", name, first, again)
+		}
+		edit.Append(t, path, []byte("more\n"))
+		grown := identityAt(t, open, name, path)
+		if !first.SameFile(grown) || first.Change(grown) != sandbox.FileAppended {
+			t.Errorf("%s of a file appended to in place names %v after %v, want the file, appended", name, grown, first)
+		}
+		edit.Truncate(t, path, 10)
+		if cut := identityAt(t, open, name, path); !grown.SameFile(cut) || grown.Change(cut) != sandbox.FileChanged {
+			t.Errorf("%s of a file cut in place names %v after %v, want the file, changed", name, cut, grown)
+		}
+		write(t, box, path, pattern(1000))
+		if anew := identityAt(t, open, name, path); first.SameFile(anew) {
+			t.Errorf("%s of a file written anew at the path names %v, the file before it (%v)", name, anew, first)
+		}
 	}
 }

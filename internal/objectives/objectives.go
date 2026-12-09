@@ -314,7 +314,8 @@ var catalogue = []Objective{
 		Where: "the sandbox's publish of a collected launch (`internal/sandbox`), for every launch that had " +
 			"a session to continue: its turn's or its conversation's newest",
 		GoodEvent: "it continued that session, or did not for a deliberate reason (a session out of its " +
-			"model's context or refused by its provider, another harness or entry, the seat's budget floor)",
+			"model's context, refused by its provider or its resume refused by its harness, another harness " +
+			"or entry, the seat's budget floor)",
 		Target: TargetSessionCarry,
 		Reason: "a session not continued costs the conversation its working memory, and the run starts over " +
 			"or from an older point",

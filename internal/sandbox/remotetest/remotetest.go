@@ -2,7 +2,7 @@
 // (internal/boxproto) served over any sandbox backend, so the engine's remote
 // backend is certified by the same suites as its own boxes, and a service's
 // author reads one complete implementation of every route. The routes of one
-// box are internal/boxserve's, shared with the helper inside a kubernetes box.
+// box are internal/boxserve's.
 //
 // It is a reference, not a product: it keeps its boxes in memory, maps the
 // protocol's fixed home onto the backing box's own, and removes a box whose

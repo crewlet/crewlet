@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/google/uuid"
 
@@ -33,7 +34,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/kubeapi"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/panics"
@@ -253,21 +253,15 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 }
 
 // kubeAPI is the client of the cluster the engine runs in, through its pod's
-// own token; a suite stands its own server in.
-var kubeAPI = func() (*kubeapi.Client, error) {
-	in, err := kubeapi.InCluster()
-	if err != nil {
-		return nil, err
-	}
-	return kubeapi.New(in)
-}
+// own service account; a suite stands its own cluster in.
+var kubeAPI = sandbox.NewKubeAPI
 
 // kubeOptions maps the kubernetes block onto the backend's options.
 func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration) sandbox.KubeBoxesOptions {
-	tolerations := make([]kubeapi.Toleration, 0, len(k.Tolerations))
+	tolerations := make([]corev1.Toleration, 0, len(k.Tolerations))
 	for _, t := range k.Tolerations {
-		tolerations = append(tolerations, kubeapi.Toleration{Key: t.Key, Operator: t.Operator, Value: t.Value,
-			Effect: t.Effect})
+		tolerations = append(tolerations, corev1.Toleration{Key: t.Key, Operator: corev1.TolerationOperator(t.Operator),
+			Value: t.Value, Effect: corev1.TaintEffect(t.Effect)})
 	}
 	return sandbox.KubeBoxesOptions{
 		Namespace: k.Namespace, Image: k.Image, RuntimeClass: k.RuntimeClass,
@@ -1163,9 +1157,10 @@ type resumeInput struct {
 	// carries its round on once with the new one ([Engine.signInReplaced]).
 	Rotated *runner.Rotated
 
-	// Refused is set by the resume itself too: the run's provider refused
-	// the request it made in a session it continued, so the turn carries its
-	// round on once in a fresh session ([Engine.requestRefused]).
+	// Refused is set by the resume itself too: the session the run continued
+	// was refused, its request by its provider or its resume by its harness,
+	// so the turn carries its round on once in a fresh session
+	// ([sessionRefused]).
 	Refused *runner.Refused
 
 	// Limited is set by the resume too: the run met its model's limit before
@@ -1250,7 +1245,7 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// the turn's next run is — see [Engine.noteRunEnded].
 	spent := e.noteRunEnded(ctx, company, in.Run, in.Ended)
 	in.Rotated = e.signInReplaced(ctx, company, in)
-	in.Refused = requestRefused(ctx, in)
+	in.Refused = sessionRefused(ctx, in)
 	in.Limited = limitedBeforeWork(ctx, in, spent)
 	// A COMPLETION'S MODELS ARE ASKED HERE, its job collected and charged and
 	// its box asleep, and before anything of its turn runs: a limit its
@@ -1773,9 +1768,9 @@ func runnerResume(in resumeInput, steered []steer.Read, seal *sandbox.CallSeal,
 		// A REFUSAL ON A REPLACED SIGN-IN CARRIES THE ROUND ON, once. See
 		// [Engine.signInReplaced].
 		Rotated: in.Rotated,
-		// A CONTINUED SESSION ITS PROVIDER REFUSED CARRIES THE ROUND ON, once,
-		// in a fresh one; a refusal past that is the round's ending. See
-		// [requestRefused].
+		// A CONTINUED SESSION REFUSED CARRIES THE ROUND ON, once, in a fresh
+		// one; a provider's refusal past that is the round's ending. See
+		// [sessionRefused].
 		Refused:        in.Refused,
 		RequestRefused: refusedSaid(in),
 		// A LIMIT MET BEFORE ANY WORK CARRIES THE ROUND ON, once, on the next
@@ -4451,32 +4446,41 @@ func underlay(env, defaults map[string]string) map[string]string {
 	return env
 }
 
-// requestRefused decides whether a collected run is carried on because its
-// provider refused the request it made (sandbox.RunEnding.Refused) IN A SESSION
-// IT CONTINUED: that session is retired at the collection, so the round is
-// relaunched once in a session of its own, which holds nothing of what was
-// refused.
+// sessionRefused decides whether a collected run is carried on because the
+// session it CONTINUED was refused: its provider refused the request it made
+// (sandbox.RunEnding.Refused), or its harness refused to resume it
+// (sandbox.RunEnding.ResumeRefused). That session is retired at the
+// collection, so the round is relaunched once in a session of its own, which
+// holds nothing of what was refused.
 //
-// ALL OF IT MUST HOLD: a completion; a refused ending; a job that is not itself
-// such a relaunch (once per round); and a session its box said it continued. A
-// job refused in a session it started has nothing a fresh one would leave
-// behind, and is collected ([refusedSaid]).
-func requestRefused(ctx context.Context, in resumeInput) *runner.Refused {
+// ALL OF IT MUST HOLD: a completion; a refused ending; and a job not itself
+// such a relaunch, whatever refused it (once per round). A provider's refusal
+// also needs a session its box said it continued (one it started leaves a
+// fresh one nothing to drop; [refusedSaid]); a refused resume's collection
+// judged that already (internal/sandbox's resumeRefused).
+func sessionRefused(ctx context.Context, in resumeInput) *runner.Refused {
 	run := in.Run
-	if in.Asked != nil || in.Lost != nil || !in.Ended.Refused ||
-		run.Launch.FollowUp == sandbox.FollowUpRequestRefused ||
-		run.Launch.SessionStart != sandbox.SessionStartContinued {
+	if in.Asked != nil || in.Lost != nil || run.Launch.FollowUp == sandbox.FollowUpSessionRefused {
+		return nil
+	}
+	refused := &runner.Refused{BoxKept: run.SandboxID != ""}
+	switch {
+	case in.Ended.Refused && run.Launch.SessionStart == sandbox.SessionStartContinued:
+		refused.Cause, refused.Said = executorkeep.LossRequestRefused, refusedMessage(in.Ended)
+	case in.Ended.ResumeRefused:
+		refused.Cause = executorkeep.LossResumeRefused
+	default:
 		return nil
 	}
 	log.InfoContext(ctx, "run_relaunched_fresh_session", "turn_id", run.TurnID, "seat", run.AgentHandle,
 		"provider_key", run.Launch.ProviderKey, "launch_id", run.LaunchID, "session", run.SessionRan(),
-		"detail", "the provider refused the request the run made in a session it continued; the "+
-			"session is retired and the round is carried on once in a fresh one")
-	return &runner.Refused{Said: refusedMessage(in.Ended), BoxKept: run.SandboxID != ""}
+		"cause", string(refused.Cause), "detail", "the session the run continued was refused ("+
+			refused.Cause.Words()+"); it is retired and the round is carried on once in a fresh one")
+	return refused
 }
 
 // refusedSaid is the provider's message where the collected run ended refused
-// and its round is NOT carried on ([requestRefused]): what ends the turn.
+// and its round is NOT carried on ([sessionRefused]): what ends the turn.
 func refusedSaid(in resumeInput) string {
 	if in.Asked != nil || in.Lost != nil || !in.Ended.Refused || in.Refused != nil {
 		return ""

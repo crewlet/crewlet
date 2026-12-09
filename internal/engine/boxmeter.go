@@ -74,12 +74,18 @@ func (e *Engine) stopBoxMeter() {
 // meterBoxes is one pass: the current manager's kubernetes backend metered,
 // where this node holds the duty. It reports whether the pass failed.
 func (e *Engine) meterBoxes(ctx context.Context, claim schedule.DutyFunc) bool {
-	return meterManager(ctx, e.sandboxManager(), claim)
+	var roster sandbox.NodeRoster
+	if e.backends != nil && e.backends.Coord != nil {
+		roster = nodeRoster{coord: e.backends.Coord}
+	}
+	return meterManager(ctx, e.sandboxManager(), claim, roster)
 }
 
 // meterManager meters manager's kubernetes backend, where it has one and
-// claim says this node holds the duty, and reports whether the pass failed.
-func meterManager(ctx context.Context, manager *sandbox.Manager, claim schedule.DutyFunc) bool {
+// claim says this node holds the duty, sweeping the boxes of nodes roster
+// says left the fleet, and reports whether the pass failed.
+func meterManager(ctx context.Context, manager *sandbox.Manager, claim schedule.DutyFunc,
+	roster sandbox.NodeRoster) bool {
 	if manager == nil {
 		return false
 	}
@@ -102,7 +108,7 @@ func meterManager(ctx context.Context, manager *sandbox.Manager, claim schedule.
 			return false
 		}
 	}
-	err = boxes.Meter(ctx)
+	err = boxes.Meter(ctx, roster)
 	if err != nil && ctx.Err() == nil {
 		log.WarnContext(ctx, "box_meter_pass_failed", "error", err.Error(), "detail", "the next pass counts "+
 			"what this one missed: box time from each pod's record, CPU and memory from the next sample; the "+

@@ -9,12 +9,12 @@ import (
 )
 
 // countReadBytes is the most one read of a live count takes of its stream
-// ([counter.Read]): [liveBacklog], the most a display read catches up. A
-// stream grows by tens of KiB an event, so a tick's growth at the fastest
-// measured pace is a few MiB at most and a running count keeps up; a backlog
-// (a node restarted, a run first watched late) is taken 8 MiB a tick, never
-// skipped, and no read holds a slot for longer than one that size takes.
-const countReadBytes = liveBacklog
+// ([counter.Read]). A stream grows by tens of KiB an event, so a tick's growth
+// at the fastest measured pace is a few MiB at most and a running count keeps
+// up; a backlog (a node restarted, a run first watched late) is taken 8 MiB a
+// tick, never skipped, and no read holds a slot for longer than one that size
+// takes.
+const countReadBytes = 8 << 20
 
 // Count implements [sandbox.Runner]: a reading of the job's event stream from
 // its first byte, through a decoder of the harness's own kept for the reading's
