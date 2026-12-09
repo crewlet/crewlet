@@ -865,9 +865,9 @@ func members(node any) []any {
 // model's words ([extracted.located]).
 //
 // A resolved-but-empty path does NOT stop the walk: `text_paths` is a list so
-// a vendor that moved a field needs no override, and cursor-agent's
-// `[["result"], ["response"]]` relies on an empty `result` falling through.
-// The first NON-EMPTY hit wins; an all-empty walk still reports located.
+// a vendor that moved a field needs no override, and an empty first path falls
+// through to the next. The first NON-EMPTY hit wins; an all-empty walk still
+// reports located.
 func firstString(doc map[string]any, paths []harnessprofile.Path) (string, bool) {
 	located := false
 	for _, path := range paths {

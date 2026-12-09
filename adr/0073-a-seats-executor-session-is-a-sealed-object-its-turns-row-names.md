@@ -6784,8 +6784,7 @@ bound, which for text binds before the archive's.
 trim rewrites its transcript, and its subagent threads stay whole: 2.1.310
 continues a subagent spawned before the newest compaction after a resume, by its
 id, from its thread's file (measured). Kimi Code's replay folds every record
-before its compaction into the state it resumes. Cursor Agent carries no chat a
-compaction summarized. Each packs whole past the bound.
+before its compaction into the state it resumes. Each packs whole past the bound.
 
 **Mid-upgrade.** A capture carrying `trimmed` is stamped `trimmedVersion`, which
 an older build retains until it can apply it. An older build's pack trims nothing and its take

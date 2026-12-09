@@ -403,14 +403,13 @@ func TestATrimmedCodexTakeIsSaidSoAndStillBounded(t *testing.T) {
 }
 
 // THE HARNESSES NO CUT FITS ARE NO TRIMMERS: Claude Code (its own trim, and
-// subagent threads a resume continues), Kimi Code (a replay that folds every
-// record before its compaction) and Cursor Agent (no compacted chat carried)
-// pack whole past the bound; a trim for one needs its own measurement first.
+// subagent threads a resume continues) and Kimi Code (a replay that folds
+// every record before its compaction) pack whole past the bound; a trim for one needs its own measurement first.
 //
 // Mutation: make one of them a trimmer, and the case goes red.
 func TestTheHarnessesNoCutFitsAreNoTrimmers(t *testing.T) {
 	t.Parallel()
-	for _, h := range []Harness{ClaudeCode{}, Kimi{}, CursorAgent{}} {
+	for _, h := range []Harness{ClaudeCode{}, Kimi{}} {
 		if _, ok := h.(trimmer); ok {
 			t.Errorf("%s trims, though no cut of its record leaves out only what its resume skips", h.Name())
 		}

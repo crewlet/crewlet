@@ -217,7 +217,7 @@ func (p *Providers) validate(path Path) error {
 // `crewlet` MCP server ([ToolServerName]); any harness can serve one.
 type LLMProvider struct {
 	// Harness is which harness to drive. Empty drives Claude Code.
-	Harness Harness `yaml:"harness,omitempty" json:"harness,omitempty" js:"enum=claude-code|codex|gemini-cli|qwen-code|opencode|cursor-agent|copilot|grok|muse-code|kimi-code|hermes|pi|custom" desc:"Which harness to drive (default claude-code)."`
+	Harness Harness `yaml:"harness,omitempty" json:"harness,omitempty" js:"enum=claude-code|codex|gemini-cli|qwen-code|opencode|copilot|grok|muse-code|kimi-code|hermes|pi|custom" desc:"Which harness to drive (default claude-code)."`
 
 	// Model is handed to the harness's model flag, in that harness's own grammar:
 	// an alias or id for Claude Code (`sonnet`, `claude-opus-5-5`), an
@@ -318,25 +318,24 @@ type Harness string
 // The harnesses the engine knows how to drive. `custom` ships no defaults
 // at all — supply everything under Overrides.
 const (
-	HarnessClaudeCode  Harness = "claude-code"
-	HarnessCodex       Harness = "codex"
-	HarnessGeminiCLI   Harness = "gemini-cli"
-	HarnessQwenCode    Harness = "qwen-code"
-	HarnessOpenCode    Harness = "opencode"
-	HarnessCursorAgent Harness = "cursor-agent"
-	HarnessCopilot     Harness = "copilot"
-	HarnessGrok        Harness = "grok"
-	HarnessMuseCode    Harness = "muse-code"
-	HarnessKimiCode    Harness = "kimi-code"
-	HarnessHermes      Harness = "hermes"
-	HarnessPi          Harness = "pi"
-	HarnessCustom      Harness = "custom"
+	HarnessClaudeCode Harness = "claude-code"
+	HarnessCodex      Harness = "codex"
+	HarnessGeminiCLI  Harness = "gemini-cli"
+	HarnessQwenCode   Harness = "qwen-code"
+	HarnessOpenCode   Harness = "opencode"
+	HarnessCopilot    Harness = "copilot"
+	HarnessGrok       Harness = "grok"
+	HarnessMuseCode   Harness = "muse-code"
+	HarnessKimiCode   Harness = "kimi-code"
+	HarnessHermes     Harness = "hermes"
+	HarnessPi         Harness = "pi"
+	HarnessCustom     Harness = "custom"
 )
 
 // Harnesses is the closed set.
 var Harnesses = []Harness{
 	HarnessClaudeCode, HarnessCodex, HarnessGeminiCLI, HarnessQwenCode,
-	HarnessOpenCode, HarnessCursorAgent, HarnessCopilot, HarnessGrok, HarnessMuseCode,
+	HarnessOpenCode, HarnessCopilot, HarnessGrok, HarnessMuseCode,
 	HarnessKimiCode, HarnessHermes, HarnessPi, HarnessCustom,
 }
 

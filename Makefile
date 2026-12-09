@@ -869,8 +869,8 @@ lint: ## run golangci-lint (ci: golangci-lint)
 # stand-in of the server's events — and of its Kimi Code driver
 # (kimi_driver_internal_test.go), against a stand-in of Kimi Code's server —
 # and of Pi's extension (pi_extension_internal_test.go), against a stand-in of
-# pi's extension API — and of its Cursor Agent helper
-# (cursorcarry_internal_test.go), on real chat stores of the release — and
+# pi's extension API — and of Grok Build's helper (grok_internal_test.go,
+# grok_trim_internal_test.go), on session stores of the release — and
 # the box helper's relay (relay_test.go), which a run's script starts against
 # a stand-in bridge; internal/browser/boxhelper, its live view and a person's
 # control beside it, which run the box helper under this node and the floor's,
@@ -1045,7 +1045,7 @@ require-node: ## fail unless node is on PATH (the e2e client replay, the OpenCod
 	  echo "  internal/e2e's client replay runs the dashboard's own protocol"; \
 	  echo "  module over the frames a real engine produced,"; \
 	  echo "  internal/sandbox/executor runs the OpenCode plugins and"; \
-	  echo "  the Kimi Code driver, Pi extension and Cursor Agent helper the"; \
+	  echo "  the Kimi Code driver, Pi extension and Grok Build helper the"; \
 	  echo "  engine embeds, and the box helper's relay,"; \
 	  echo "  internal/browser/boxhelper runs the box"; \
 	  echo "  helper's modules under node, each box installing its Playwright"; \

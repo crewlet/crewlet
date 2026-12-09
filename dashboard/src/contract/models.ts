@@ -41,7 +41,6 @@ export const HARNESS_PRODUCTS: Readonly<Record<string, string>> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   copilot: "GitHub Copilot",
-  "cursor-agent": "Cursor",
   "gemini-cli": "Gemini CLI",
   grok: "Grok",
   hermes: "Hermes",
