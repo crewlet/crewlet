@@ -745,8 +745,10 @@ func TestTheClearBeforeEveryRunRemovesEveryPacksStagingDirectory(t *testing.T) {
 // heldTake is a box a take reads through, held at one step (its pack's login
 // shell where pack is set, or its at-th open of an archive), closing held there
 // and going on once resume is closed, so a case orders two takes, or lands an
-// archive, between steps. A Claude Code take's second open is its scrub's
-// second pass, by path; an OpenCode take's first is its one pass.
+// archive, between steps. A read's first open is of the job's capture, which
+// sizes it as it opens it, or finds none; then a take opens its pack's
+// archive, an OpenCode take's one pass, and a Claude Code take opens it again
+// by path for its scrub's second.
 type heldTake struct {
 	sandbox.Sandbox
 	pack         bool
@@ -861,7 +863,7 @@ type overJob struct {
 // overJobs are [overJob] on either harness.
 func overJobs() []overJob {
 	return []overJob{
-		{name: "Claude Code", at: 2,
+		{name: "Claude Code", at: 3,
 			job: func(t *testing.T) (*executor.Runner, sandbox.Sandbox, string, func()) {
 				runner, b := sessionBox(t, "2.1.310")
 				_, ran := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x"})
@@ -883,7 +885,7 @@ func overJobs() []overJob {
 				}
 				return strings.Contains(transcript, wentOnMark)
 			}},
-		{name: "OpenCode", at: 1,
+		{name: "OpenCode", at: 2,
 			job: func(t *testing.T) (*executor.Runner, sandbox.Sandbox, string, func()) {
 				runner, b := openCodeBox(t, t.TempDir())
 				dir := t.TempDir()
