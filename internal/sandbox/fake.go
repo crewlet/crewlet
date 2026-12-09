@@ -859,6 +859,12 @@ type FakeRunner struct {
 	// launch.
 	Fresh bool
 
+	// Refuses is what [FakeRunner.RefusesResume] answers, and RefusedSaid what
+	// [FakeRunner.FellBackRefused] reads off any box: the harness this fake
+	// stands in for refuses a session at its script. Set them before the
+	// first launch.
+	Refuses, RefusedSaid bool
+
 	// Exports is what [FakeRunner.ExportsTelemetry] answers: the harness this
 	// fake stands in for exports its run's OTLP to the engine's receiver.
 	// Set it before the first launch.
@@ -2099,6 +2105,22 @@ func (r *FakeRunner) StartsFresh() bool {
 	defer r.mu.Unlock()
 	return r.Fresh
 }
+
+// RefusesResume implements [ResumeRefuser].
+func (r *FakeRunner) RefusesResume() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.Refuses
+}
+
+// FellBackRefused implements [ResumeRefuser].
+func (r *FakeRunner) FellBackRefused(context.Context, Sandbox) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.RefusedSaid, nil
+}
+
+var _ ResumeRefuser = (*FakeRunner)(nil)
 
 // ExportsTelemetry answers [FakeRunner.Exports].
 func (r *FakeRunner) ExportsTelemetry() bool {

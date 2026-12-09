@@ -538,6 +538,30 @@ func (r *Runner) RestoresUnder(archive sandbox.SessionArchive, entry string) san
 // send a resumed session's calls on its launch's route ([launchRouted]).
 func (r *Runner) ResumesOnLaunchRoute() bool { return ResumesOnLaunchRoute(r.harness.Name()) }
 
+// RefusesResume reports whether this runner's script starts a session of its
+// own where its harness would not load the one continued: it declares the
+// most history its harness resumes ([ResidentPeak.ResumesUpTo]), which the
+// script checks the session against (Hermes Agent's session gate).
+func (r *Runner) RefusesResume() bool { return r.harness.ResidentPeak().ResumesUpTo > 0 }
+
+// FellBackRefused is the box's word that its script refused the session the
+// run continued: the record's `refused` line ([parseSessionRecord]), which the
+// script writes before its harness starts. A record the box refuses to hand
+// over is an error, as one it could not be asked for is: no word.
+func (r *Runner) FellBackRefused(ctx context.Context, box sandbox.Sandbox) (bool, error) {
+	recorded, refusal, err := readWhole(ctx, box, PathsFor(box).SessionRecord(),
+		"the record of the session its harness runs in")
+	switch {
+	case err != nil:
+		return false, fmt.Errorf("executor: reading the record of the run's session: %w", err)
+	case refusal != "":
+		return false, errors.New("executor: " + refusal)
+	}
+	return parseSessionRecord(recorded).refused, nil
+}
+
+var _ sandbox.ResumeRefuser = (*Runner)(nil)
+
 // restores reports whether this runner restores archive at all, whatever
 // entry a launch runs under: written by its own harness, in the one format it
 // packs, by a release whose sessions another box continues — everything

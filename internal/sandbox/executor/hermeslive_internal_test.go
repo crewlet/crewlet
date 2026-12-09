@@ -325,3 +325,66 @@ func TestARunnerDeclaringTheMostHistoryItResumesHoldsItsRunsToIt(t *testing.T) {
 			"measured, so it declares none and checks nothing", grok)
 	}
 }
+
+// A HERMES RUN THAT STARTS FRESH READS THE BRIEF TOLD UNDER ITS OWN VERDICT:
+// the fresh brief told under resume_refused where its gate refused the session
+// its client cannot load, and the one told under restore_failed where the
+// session's archive did not restore, each beside the other; a run handed no
+// refused telling reads the fresh brief either way, and one that continues
+// its session reads neither.
+//
+// Mutation: hand the refused brief whatever the verdict, or the fresh brief
+// whatever it, and a case goes red.
+func TestAFreshHermesRunReadsTheBriefToldUnderItsOwnVerdict(t *testing.T) {
+	t.Parallel()
+	req := sandbox.RunRequest{Model: "stub-model"}
+	const fresh, refused = "TOLD UNDER restore_failed", "TOLD UNDER resume_refused"
+	unrestorable := func(home string) string {
+		return fmt.Sprintf("printf 'not an archive' > %s\n", shellword.Quote(Paths{Home: home}.SessionCarried())) +
+			hermesCarryRun(Paths{Home: home})
+	}
+	for name, tc := range map[string]struct {
+		content     int
+		carry       func(home string) string
+		withRefused bool
+		reads       string
+	}{
+		"refused, both told":         {content: hermesResumeHistoryBytes, withRefused: true, reads: refused},
+		"refused, none told refused": {content: hermesResumeHistoryBytes, reads: fresh},
+		"its archive not restored":   {content: 6 << 20, carry: unrestorable, withRefused: true, reads: fresh},
+		"continued":                  {content: 6 << 20, withRefused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			p := Paths{Home: home}
+			if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			briefs := map[string]string{p.FreshBrief(): fresh}
+			if tc.withRefused {
+				briefs[p.RefusedBrief()] = refused
+			}
+			for at, text := range briefs {
+				if err := os.WriteFile(at, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			carry := hermesCarryRun(p)
+			if tc.carry != nil {
+				carry = tc.carry(home)
+			}
+			read := filepath.Join(home, "read-brief")
+			row := hermesSteeredRow(t, 100, map[string]any{"content": strings.Repeat("x", tc.content)})
+			got := hermesGateWith(t, home, hermesFloor(), hermesFixtureRoute, req,
+				hermesSteeredWith(t, home, req, row), carry, "cat > "+shellword.Quote(read)+"\n")
+			raw, err := os.ReadFile(read)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(raw) != tc.reads {
+				t.Errorf("the run read %q (gate %q), want %q", raw, got, tc.reads)
+			}
+		})
+	}
+}
