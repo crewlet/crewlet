@@ -141,6 +141,10 @@
 // a session or a PDF, a few where passwords are dense. Tests hold each. A live
 // stream also holds its text past the settled point, [liveHeldBytes] at most.
 //
+// A STREAM KEPT BETWEEN WRITES PARKS ([Stream.Park]): each stage keeps only
+// what it holds ([Stream.Retained]), and its buffers serve the next write
+// from a bounded free list ([StageBuffers]).
+//
 // A WINDOW DECIDED EARLY IS CHECKED, AND A STREAM THAT FINDS IT READ A CLAIM
 // OTHERWISE REFUSES ([ErrDecidedEarly]). Every token's and AWS secret's claim,
 // and every run's end but one, is known within the lag, so a window decided

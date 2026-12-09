@@ -5,11 +5,12 @@ import (
 	"unsafe"
 )
 
-// StreamHeldBytes is the most a [Stream] holds: its stages' windows as text
-// and as entries ([streamBound]), and for a moment the keys' stage's buffer it
-// outgrows beside the new one ([keysBytes]). Derived from the code, as
-// TestAStreamHoldsNoMoreThanItsStagesWindows holds every stream to it, so a
-// caller counting a stream's memory follows the table as it grows.
+// StreamHeldBytes is the most a [Stream] holds while it writes: its stages'
+// windows as text and as entries ([streamBound]), and for a moment the keys'
+// stage's buffer it outgrows beside the new one ([keysBytes]). Derived from
+// the code, as TestAStreamHoldsNoMoreThanItsStagesWindows holds every stream
+// to it, so a caller counting a stream's memory follows the table as it
+// grows. A parked stream holds less ([Stream.Retained]).
 func StreamHeldBytes() int {
 	text, entries := streamBound()
 	return text + entries + keysBytes

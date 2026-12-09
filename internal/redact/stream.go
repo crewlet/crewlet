@@ -144,6 +144,9 @@ type Stream struct {
 	// [NewMatchStream]), nil in any other stream, which never builds what a
 	// piece stream does.
 	pieces MatchWriter
+	// set is the stage buffers it writes through from [Stream.Resume] to
+	// [Stream.Park], nil where its stages own theirs.
+	set *StageSet
 }
 
 // live is what a live stream keeps beside its stages: the text past the
@@ -227,6 +230,9 @@ func (s *Stream) Write(p []byte) (int, error) {
 		s.p.keys.observe = s.observe
 		for _, f := range s.p.feeds() {
 			f.poison = s.poison
+		}
+		if s.set != nil {
+			s.p.lend(s.set)
 		}
 		if l := s.live; l != nil {
 			// What Flush wrote of the head is the start of what the
@@ -394,6 +400,7 @@ func (s *Stream) Close() error {
 		return s.err
 	}
 	s.closed = true
+	defer s.Park()
 	if s.live != nil {
 		s.live.view.text = nil
 	}
