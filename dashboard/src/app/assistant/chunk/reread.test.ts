@@ -4,14 +4,17 @@
  * out, quietly, and no sooner; a newer read, the conversation's own stream or
  * leaving the conversation drops it, and this tab's own question on its way is
  * left to its stream; and a refusal naming none is said in the engine's words,
- * the conversation kept as drawn, until a read answers.
+ * the conversation kept as drawn, until a read answers. A decision answered
+ * after its conversation was left or deleted, or refused after it was left,
+ * follows nothing.
  */
 
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { afterMicrotasks, eventually } from "~/test/settle.ts";
+import type { AssistantProposalCard } from "~/contract/assistant.ts";
 
-const { call, openTurnStream, reads, posts } = vi.hoisted(() => {
+const { call, openTurnStream, reads, posts, decisions } = vi.hoisted(() => {
   /** A read of the conversation the session asked, held until a case answers it. */
   interface Held {
     answer: (transcript: unknown) => void;
@@ -20,9 +23,12 @@ const { call, openTurnStream, reads, posts } = vi.hoisted(() => {
   const reads: { held: Held[]; asked: (() => void)[] } = { held: [], asked: [] };
   /** What each question the session sends is answered, in turn: a turn id (or one to come), or an error thrown. */
   const posts: { answers: (string | Error | Promise<string>)[] } = { answers: [] };
+  /** What each decision the session sends is answered, in turn. */
+  const decisions: { answers: Promise<unknown>[] } = { answers: [] };
   return {
     reads,
     posts,
+    decisions,
     call: vi.fn(async (route: string, ..._rest: unknown[]) => {
       if (route === "GET /assistant/conversations/{id}") {
         return new Promise((answer, refuse) => {
@@ -34,6 +40,11 @@ const { call, openTurnStream, reads, posts } = vi.hoisted(() => {
         const next = await (posts.answers.shift() ?? "turn");
         if (next instanceof Error) throw next;
         return { turn_id: next, stream_url: `/assistant/stream?turn=${next}`, after_seq: 0 };
+      }
+      if (route.startsWith("POST /assistant/proposals/{id}/")) {
+        const next = decisions.answers.shift();
+        if (next === undefined) throw new Error("no answer for the decision");
+        return next;
       }
       throw new Error(`no answer for ${route}`);
     }),
@@ -48,8 +59,10 @@ vi.mock("~/protocol/assistant.ts", async (importOriginal) => ({
 }));
 
 const {
+  approve,
   ask,
   conversation,
+  decline,
   newConversation,
   openConversation,
   resetSessionForTest,
@@ -65,6 +78,10 @@ const MOVED = "1b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e";
 const LATER = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a";
 /** The turn the person's own question starts. */
 const QUESTION = "2c3d4e5f-6a7b-4c8d-8e9f-0a1b2c3d4e5f";
+/** Another conversation of the person's. */
+const OTHER = "4e5f6a7b-8c9d-4e0f-9a1b-2c3d4e5f6a7b";
+/** The turn a decision on a card resumes. */
+const RESUMED = "5f6a7b8c-9d0e-4f1a-8b2c-3d4e5f6a7b8c";
 const GET = "GET /assistant/conversations/{id}";
 
 /** The conversation as the engine answers it: one question per turn, none open. */
@@ -148,6 +165,7 @@ afterEach(() => {
   reads.held.length = 0;
   reads.asked.length = 0;
   posts.answers.length = 0;
+  decisions.answers.length = 0;
   sessionStorage.clear();
 });
 
@@ -411,4 +429,112 @@ test("an opening left before the engine's wait is out reads nothing more, and re
   await vi.advanceTimersByTimeAsync(30_000);
   expect(readCount()).toBe(3);
   expect(conversation().id).toBe(CONVERSATION);
+});
+
+// A DECISION'S TURN IS ITS OWN CONVERSATION'S: one answered after the person
+// left for another is told for its own, and its stream is left for that one
+// to read once drawn again, never followed in place of the conversation now
+// opening, whose read due it would drop. Mutations: follow the answer's turn
+// whatever is shown, or tell it for the conversation shown, and this fails.
+test.each([
+  ["an approval", "approve"],
+  ["a decline", "decline"],
+] as const)(
+  "%s answered after its conversation was left is told for it, and follows nothing in the one opened meanwhile",
+  async (_, decision) => {
+    await shown();
+    let answer!: (decided: unknown) => void;
+    decisions.answers.push(new Promise((resolve) => (answer = resolve)));
+    const card = { proposal_id: "p1", digest: `sha256:${"a".repeat(64)}` } as AssistantProposalCard;
+    const deciding = (decision === "approve" ? approve : decline)(card);
+    const told: unknown[] = [];
+    const tab = new BroadcastChannel("crewlet-assistant-conversations");
+    tab.onmessage = (event: MessageEvent<unknown>) => told.push(event.data);
+    try {
+      const opening = openConversation(OTHER);
+      await refuse(2, unavailable(2));
+      answer({
+        proposal: { id: "p1", state: decision === "approve" ? "approved" : "declined" },
+        turn_id: RESUMED,
+        stream_url: `/assistant/stream?turn=${RESUMED}`,
+        after_seq: 0,
+      });
+      await deciding;
+      expect(openTurnStream).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(readCount()).toBe(3);
+      (await read(3)).answer({
+        ...transcript(FIRST),
+        conversation: { id: OTHER, title: "Hiring" },
+      });
+      await opening;
+      expect(conversation().id).toBe(OTHER);
+      expect(conversation().opening).toBeNull();
+      expect(openTurnStream).not.toHaveBeenCalled();
+      await eventually(() =>
+        expect(told).toEqual([{ kind: "moved", conversation: CONVERSATION, turn: RESUMED }]),
+      );
+    } finally {
+      tab.close();
+    }
+  },
+);
+
+// A DELETED CONVERSATION HAS NO TURN TO FOLLOW, as a reconnect already holds:
+// a decision answered after another tab deleted it opens no stream under the
+// notice that says so. Mutation: follow the answer's turn whether or not its
+// conversation was deleted, and this fails.
+test("a decision answered after another tab deleted its conversation follows nothing", async () => {
+  await shown();
+  let answer!: (decided: unknown) => void;
+  decisions.answers.push(new Promise((resolve) => (answer = resolve)));
+  const card = { proposal_id: "p1", digest: `sha256:${"a".repeat(64)}` } as AssistantProposalCard;
+  const deciding = approve(card);
+  anotherTabDeleted();
+  await eventually(() => expect(conversation().deleted).toBe(true));
+  answer({
+    proposal: { id: "p1", state: "approved" },
+    turn_id: RESUMED,
+    stream_url: `/assistant/stream?turn=${RESUMED}`,
+    after_seq: 0,
+  });
+  await deciding;
+  expect(openTurnStream).not.toHaveBeenCalled();
+});
+
+// A REFUSED DECISION'S TURN IS ITS OWN CONVERSATION'S TOO: no stream comes
+// with the refusal, and the turn is read again only where that conversation
+// is still shown, never as the conversation opened in its place, whose
+// stream it would dial again. Mutation: read again whatever turn is shown.
+test("a decision the engine refused, answered after its conversation was left, reads nothing again in the one opened meanwhile", async () => {
+  await shown();
+  let refuseDecision!: (err: unknown) => void;
+  decisions.answers.push(new Promise((_, reject) => (refuseDecision = reject)));
+  const card = { proposal_id: "p1", digest: `sha256:${"a".repeat(64)}` } as AssistantProposalCard;
+  const deciding = approve(card);
+  const opened = openConversation(OTHER);
+  (await read(2)).answer({
+    ...transcript(LATER),
+    conversation: { id: OTHER, title: "Hiring" },
+    open_turn: {
+      turn_id: LATER,
+      state: "running",
+      stream_url: `/assistant/stream?turn=${LATER}`,
+      after_seq: 0,
+    },
+    turns: [{ turn_id: LATER, state: "running" }],
+  });
+  await opened;
+  expect(conversation().id).toBe(OTHER);
+  expect(openTurnStream).toHaveBeenCalledTimes(1);
+  refuseDecision(
+    new RestError(
+      409,
+      { error: "proposal_stale", message: "The record this change was prepared against moved." },
+      null,
+      true,
+    ),
+  );
+  await deciding;
+  expect(openTurnStream).toHaveBeenCalledTimes(1);
 });

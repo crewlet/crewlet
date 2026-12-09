@@ -1574,30 +1574,48 @@ function decisionKey(keys: Map<string, string>, id: string): string {
   return key;
 }
 
-/** A decision's answer: the proposal at its state now, and the resumed turn's stream. */
-function decided(proposal: AssistantProposalCard, answer: AssistantProposalAnswer): void {
+/**
+ * A decision's answer for a card drawn in `conversation`: the proposal at its
+ * state now, told for that conversation, and the resumed turn's stream,
+ * FOLLOWED ONLY WHILE THAT CONVERSATION IS SHOWN, and not deleted ([rejoin]).
+ * One left before the answer came reads its running turn when it is opened
+ * again ([shown]); followed here, it would be read in place of the shown
+ * conversation's stream, and drop the read that one has due ([follow]).
+ */
+function decided(
+  proposal: AssistantProposalCard,
+  answer: AssistantProposalAnswer,
+  conversation: string | null,
+): void {
   proposalMoved(proposal, answer.proposal.state);
-  if (view.id !== null) tell({ kind: "moved", conversation: view.id, turn: answer.turn_id });
+  if (conversation !== null) tell({ kind: "moved", conversation, turn: answer.turn_id });
   dispatch({
     type: "approval_settled",
     proposalId: proposal.proposal_id,
     state: answer.proposal.state,
   });
-  if (answer.stream_url) {
-    const after = answer.after_seq ? assistantEventId(answer.turn_id, answer.after_seq) : undefined;
-    // A CARD OF AN EARLIER TURN, superseded by the question now running:
-    // its receipt is read beside that turn, never in place of it.
-    const current = openTurn(view);
-    if (current && current.id !== "" && current.id !== answer.turn_id) {
-      followAside(answer.turn_id, answer.stream_url, after);
-    } else {
-      follow(answer.turn_id, answer.stream_url, after);
-    }
+  const here = conversation !== null && view.id === conversation && !view.deleted;
+  if (!answer.stream_url || !here) return;
+  const after = answer.after_seq ? assistantEventId(answer.turn_id, answer.after_seq) : undefined;
+  // A CARD OF AN EARLIER TURN, superseded by the question now running:
+  // its receipt is read beside that turn, never in place of it.
+  const current = openTurn(view);
+  if (current && current.id !== "" && current.id !== answer.turn_id) {
+    followAside(answer.turn_id, answer.stream_url, after);
+  } else {
+    follow(answer.turn_id, answer.stream_url, after);
   }
 }
 
-/** What a refused or unanswered decision came to, on its card. */
-function undecided(proposal: AssistantProposalCard, err: unknown): void {
+/**
+ * What a refused or unanswered decision for a card drawn in `conversation`
+ * came to, on its card.
+ */
+function undecided(
+  proposal: AssistantProposalCard,
+  err: unknown,
+  conversation: string | null,
+): void {
   const proposalId = proposal.proposal_id;
   if (err instanceof RestError) {
     // THE ENGINE SAYS THE CARD IS AT ANOTHER STATE NOW: it expired, or the
@@ -1611,9 +1629,10 @@ function undecided(proposal: AssistantProposalCard, err: unknown): void {
     }
     // THE ENGINE ANSWERED, AND A REFUSED DECISION RESUMES THE TURN with that
     // result (an expired or moved change is told to the model), but no stream
-    // comes with a refusal: the turn is read again, or the drawer would show
-    // it working until the page is reloaded.
-    rejoin();
+    // comes with a refusal: the turn is read again where its conversation is
+    // still shown ([decided]), or the drawer would show it working until the
+    // page is reloaded.
+    if (view.id === conversation) rejoin();
     return;
   }
   dispatch({ type: "approval_failed", proposalId, ...decisionFailure(err) });
@@ -1655,16 +1674,17 @@ export function decisionFailure(err: unknown): { refusal: DecisionRefusal; unkno
 export async function approve(proposal: AssistantProposalCard): Promise<void> {
   const id = proposal.proposal_id;
   const opKey = decisionKey(approvals, id);
+  const conversation = view.id;
   dispatch({ type: "approve", proposalId: id });
   try {
     const answer = await call("POST /assistant/proposals/{id}/approve", decisionBody(proposal), {
       id,
       opKey,
     });
-    decided(proposal, answer);
+    decided(proposal, answer, conversation);
   } catch (err) {
     if (isAbort(err)) return;
-    undecided(proposal, err);
+    undecided(proposal, err, conversation);
   }
 }
 
@@ -1686,15 +1706,16 @@ function decisionBody(proposal: AssistantProposalCard): AssistantProposalDecisio
 export async function decline(proposal: AssistantProposalCard): Promise<void> {
   const id = proposal.proposal_id;
   const opKey = decisionKey(declines, id);
+  const conversation = view.id;
   try {
     const answer = await call("POST /assistant/proposals/{id}/decline", decisionBody(proposal), {
       id,
       opKey,
     });
-    decided(proposal, answer);
+    decided(proposal, answer, conversation);
   } catch (err) {
     if (isAbort(err)) return;
-    undecided(proposal, err);
+    undecided(proposal, err, conversation);
   }
 }
 
