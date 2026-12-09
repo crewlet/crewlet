@@ -5586,6 +5586,10 @@ assistant and this route. A refusal is classed by **what it is about** and
   attempt), `notes_full` (the notes a running turn holds unread),
   `notes_spent` (the notes a turn takes, which must not invite one either)
   and `budget_exhausted` (a token window).
+- **An earlier attempt of the same operation still running** is
+  `still_running` (`409`, with a `Retry-After`) on this route and `unavailable`
+  for a tool. It is not a refusal, since the earlier attempt's answer decides
+  it: send the same request again after the wait.
 
 A refusal of one of [Gitlet's](../concepts/gitlet.md) writes also names
 Gitlet's own word for it in **`refusal`** (`head_moved`, `target_moving`,
