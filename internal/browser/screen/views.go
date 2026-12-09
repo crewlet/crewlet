@@ -22,9 +22,12 @@ import (
 
 // The weights a view reply holds of the node's answer budget
 // ([queue.AnswerBudget]) from its read until it is written, each derived at
-// its worst rather than measured, as the tail's is; a read's reply, or one
+// its worst rather than measured, as the tail's is. A read's reply, or one
 // carrying neither a view a watch asked for nor a frame, holds none: its view
-// has no tabs or dialogs, and its fields and watchers stay under 16 KiB.
+// has no tabs or dialogs, so it seals under 32 KiB, 24 KiB of that the 64
+// watchers' names of 64 bytes, each byte escaped at worst six-fold, and the
+// [queue.ConcurrentAnswers] the server builds at once, four copies each, hold
+// under 8 MiB.
 const (
 	// frameReplyWeight is a reply carrying a frame: [browser.MaxFrameBytes]
 	// nine times, its JPEG as base64 (4/3) beside a view whose state
