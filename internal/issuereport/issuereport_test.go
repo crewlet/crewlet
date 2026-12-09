@@ -140,9 +140,16 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	now := newClock()
+	return newRigOn(t, newFleet(now), newFakeRelay(t), now)
+}
+
+// newFleet is a fleet store whose stored instants come from now, the rig's
+// clock: on the wall clock a claim would be taken years after the rig's
+// instant and never lapse however far the rig advances.
+func newFleet(now *clock) *memory.Fleet {
 	fleet := memory.NewFleet()
 	fleet.Clock = now.Now
-	return newRigOn(t, fleet, newFakeRelay(t), now)
+	return fleet
 }
 
 func newRigOn(t *testing.T, fleet *memory.Fleet, relay *fakeRelay, now *clock,
@@ -1135,8 +1142,8 @@ func TestAnExposedPanicSendsItsSiteAlone(t *testing.T) {
 func TestAFingerprintIsSentOncePerWindowAcrossTheFleet(t *testing.T) {
 	t.Parallel()
 	relay := newFakeRelay(t)
-	fleet := memory.NewFleet()
 	now := newClock()
+	fleet := newFleet(now)
 	nodeA := newRigOn(t, fleet, relay, now)
 	nodeB := newRigOn(t, fleet, relay, now)
 
@@ -1174,8 +1181,8 @@ func TestAFingerprintIsSentOncePerWindowAcrossTheFleet(t *testing.T) {
 func TestRacingNodesSendOnce(t *testing.T) {
 	t.Parallel()
 	relay := newFakeRelay(t)
-	fleet := memory.NewFleet()
 	now := newClock()
+	fleet := newFleet(now)
 	var wg sync.WaitGroup
 	rigs := make([]*rig, 6)
 	for i := range rigs {
@@ -1272,8 +1279,8 @@ func TestASendClaimIsAgedOnTheStoresClock(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			store, fleet := newClock(), memory.NewFleet()
-			fleet.Clock = store.Now
+			store := newClock()
+			fleet := newFleet(store)
 			taken := store.Now()
 			if _, _, err := fleet.ClaimIssueReport(context.Background(), coord.IssueReport{
 				Fingerprint: string(panicFingerprint), Class: string(ClassEnginePanicked),
