@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -43,6 +44,9 @@ type series struct {
 	n      uint64
 	value  float64 // gauge
 	total  uint64  // counter
+	// tally is a gauge's writers' handle ([Recorder.Tally]), which its
+	// readings read in place of value; nil for a gauge written by Set.
+	tally *Tally
 }
 
 // New builds a recorder over the catalogue, refusing a malformed one.
@@ -143,22 +147,41 @@ func (r *Recorder) Set(name string, v float64, attrs Attrs) {
 	r.record(name, KindGauge, v, attrs)
 }
 
-// Shift moves a gauge by by, for a count several writers each hold a share
-// of: their moves sum into one reading under the recorder's lock, where each
-// [Recorder.Set] of its own share would overwrite the others'.
-func (r *Recorder) Shift(name string, by float64, attrs Attrs) {
+// Tally is one gauge series its writers move by atomic adds, never taking
+// the recorder's lock: a count several writers each hold a share of, moved on
+// a hot path (the ids a signed channel's guards hold). Its readers read it
+// when the recorder is read ([Recorder.Read], [Recorder.ReadWindow]), so the
+// windowed peak is the highest reading either took, not every value between.
+// A nil Tally counts nothing.
+type Tally struct{ n atomic.Int64 }
+
+// Shift moves the count by by.
+func (t *Tally) Shift(by int64) {
+	if t != nil {
+		t.n.Add(by)
+	}
+}
+
+// Tally answers the handle of gauge name at attrs, the same one for every
+// caller naming the same series, so their shares sum into one reading. It is
+// looked up once per writer, under the lock; every move after is lock-free.
+// A nil Recorder, an unknown name and a non-gauge answer nil, which counts
+// nothing, as every other write path drops what it does not know.
+func (r *Recorder) Tally(name string, attrs Attrs) *Tally {
 	if r == nil {
-		return
+		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	inst, known := r.byName[name]
 	if !known || inst.Kind != KindGauge {
-		return
+		return nil
 	}
 	s := r.seriesFor(inst, attrs)
-	s.value += by
-	r.window.Max(seriesKey(inst.Name, inst.Attributes, attrs), s.value)
+	if s.tally == nil {
+		s.tally = &Tally{}
+	}
+	return s.tally
 }
 
 // Unset withdraws a gauge's series from both readers, for a measurement that
@@ -167,8 +190,10 @@ func (r *Recorder) Shift(name string, by float64, attrs Attrs) {
 // unmeasured; a vanished series reads as "no data" on a collector's panel.
 //
 // Only a gauge can be unset: a counter or histogram is a history, and
-// withdrawing it would rewrite what happened. An unknown name, a non-gauge and
-// a series never written are no-ops.
+// withdrawing it would rewrite what happened. Nor can a tallied gauge, whose
+// writers hold its handle ([Recorder.Tally]) and would count on into one no
+// reader sees. An unknown name, a non-gauge and a series never written are
+// no-ops.
 func (r *Recorder) Unset(name string, attrs Attrs) {
 	if r == nil {
 		return
@@ -180,6 +205,9 @@ func (r *Recorder) Unset(name string, attrs Attrs) {
 		return
 	}
 	key := seriesKey(inst.Name, inst.Attributes, attrs)
+	if s, ok := r.series[key]; ok && s.tally != nil {
+		return
+	}
 	delete(r.series, key)
 	r.window.Forget(key)
 }
@@ -317,6 +345,7 @@ func (r *Recorder) ReadWindow() []Snapshot {
 		case KindGauge:
 			// A gauge's windowed reading is its peak: its current value
 			// is not a fact about the window.
+			r.foldTally(key, s)
 			snap.Value = r.window.Peak(key)
 		case KindHistogram:
 			// The bins, not a max, so [Snapshot.Quantile] gives a windowed
@@ -336,7 +365,8 @@ func (r *Recorder) Read() []Snapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make([]Snapshot, 0, len(r.series))
-	for _, s := range r.series {
+	for key, s := range r.series {
+		r.foldTally(key, s)
 		out = append(out, Snapshot{
 			Name: s.inst.Name, Kind: s.inst.Kind, Unit: s.inst.Unit,
 			Attrs: cloneAttrs(s.attrs),
@@ -347,6 +377,16 @@ func (r *Recorder) Read() []Snapshot {
 	}
 	sortSnapshots(out)
 	return out
+}
+
+// foldTally takes a tallied gauge's reading into its value and the window's
+// peak, for either reader. Callers hold the lock.
+func (r *Recorder) foldTally(key string, s *series) {
+	if s.tally == nil {
+		return
+	}
+	s.value = float64(s.tally.n.Load())
+	r.window.Max(key, s.value)
 }
 
 // sortSnapshots puts a reading in name and attribute order, so two captures

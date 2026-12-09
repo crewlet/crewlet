@@ -387,12 +387,14 @@ func TestAnUnsetGaugeIsAbsentFromBothReaders(t *testing.T) {
 	}
 }
 
-// A GAUGE SEVERAL WRITERS SHARE READS THEIR SUM ([Recorder.Shift]): each
-// writer moves it by its own change, so a writer that ends takes away only its
-// share, and the windowed reading keeps the peak the sum reached. A counter is
-// not moved, since it only ever rises.
+// A GAUGE SEVERAL WRITERS SHARE READS THEIR SUM ([Recorder.Tally]): each
+// writer's handle is the series' one, so their moves add up and a writer that
+// ends takes away only its share; the windowed reading keeps the highest sum a
+// reader took. A counter has no tally, since it only ever rises, and a
+// tallied gauge outlives an Unset its writers would count on past.
 //
-// Mutation: Shift sets the gauge to by instead of adding it: 4, red.
+// Mutation: Tally answers a new handle per caller: the second writer's 4 is
+// all a reading sees, red.
 func TestAGaugeSeveralWritersShareReadsTheirSum(t *testing.T) {
 	t.Parallel()
 	rec, err := New()
@@ -400,29 +402,53 @@ func TestAGaugeSeveralWritersShareReadsTheirSum(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := Attrs{"domain": "tracker"}
-	rec.Shift(StatelogLogBytesPerDay, 3, at)
-	rec.Shift(StatelogLogBytesPerDay, 4, at)
-	rec.Shift(StatelogLogBytesPerDay, -2, at)
-	rec.Shift(StatelogBarrierAppends, 5, Attrs{"domain": "tracker"})
+	first, second := rec.Tally(StatelogLogBytesPerDay, at), rec.Tally(StatelogLogBytesPerDay, at)
+	first.Shift(3)
+	second.Shift(4)
+	rec.Read()
+	second.Shift(-2)
+	rec.Unset(StatelogLogBytesPerDay, at)
+	if c := rec.Tally(StatelogBarrierAppends, at); c != nil {
+		t.Errorf("a counter answered a tally: %p", c)
+	}
 	for name, read := range map[string][]Snapshot{
 		"cumulative": rec.Read(), "windowed": rec.ReadWindow(),
 	} {
 		want := map[string]float64{"cumulative": 5, "windowed": 7}[name]
 		found := false
 		for _, s := range read {
-			switch s.Name {
-			case StatelogLogBytesPerDay:
+			if s.Name == StatelogLogBytesPerDay {
 				found = true
 				if s.Value != want {
 					t.Errorf("the %s reading is %v, want %v", name, s.Value, want)
 				}
-			case StatelogBarrierAppends:
-				t.Errorf("the %s reader carries a counter that was shifted: %+v", name, s)
 			}
 		}
 		if !found {
-			t.Errorf("the %s reader carries no shifted gauge", name)
+			t.Errorf("the %s reader carries no tallied gauge", name)
 		}
+	}
+}
+
+// A TALLY MOVES WITHOUT THE RECORDER'S LOCK, which a writer on a hot path
+// (every signed request a guard takes) would otherwise queue on behind every
+// other write and read in the process: here the lock is held throughout, and
+// the moves still land.
+//
+// Mutation: Shift takes the recorder's lock: the test never returns, red.
+func TestATallyMovesWithoutTheRecordersLock(t *testing.T) {
+	t.Parallel()
+	rec, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tally := rec.Tally(StatelogLogBytesPerDay, Attrs{"domain": "tracker"})
+	rec.mu.Lock()
+	tally.Shift(2)
+	tally.Shift(1)
+	rec.mu.Unlock()
+	if n := tally.n.Load(); n != 3 {
+		t.Errorf("the tally reads %d, want 3", n)
 	}
 }
 
@@ -437,6 +463,6 @@ func TestANilRecorderRecordsNothing(t *testing.T) {
 	r.Observe(WorkPickups, time.Second, nil)
 	r.ObserveValue(WorkPickups, 1, nil)
 	r.Set(WorkPickups, 1, nil)
-	r.Shift(WorkPickups, 1, nil)
+	r.Tally(WorkPickups, nil).Shift(1)
 	r.Unset(WorkPickups, nil)
 }
