@@ -1,9 +1,14 @@
 /**
  * [laidOut], in a real browser: it returns once a page has done reacting to
- * what changed it, however many frames that takes, and never before.
+ * what changed it, however many frames that takes, and never before; on a
+ * page that never stops changing, it gives up at the suite's wait bound.
  */
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { WAIT_BOUND_MS } from "./bounds.ts";
 import { laidOut } from "./laidOut.ts";
+
+/** Resolves in the next frame, after every callback asked for before this one. */
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 // A PAGE THAT ANSWERS ITS OWN LAYOUT A FRAME LATER, hop after hop, as the
 // kit's packed grid places what a ResizeObserver reports in the next frame.
@@ -58,4 +63,45 @@ test("a page whose box is still moving is laid out once it stops", async () => {
   });
   await laidOut();
   expect(box.getBoundingClientRect().width).toBe(300);
+});
+
+// A PAGE THAT CHANGES IN EVERY FRAME never settles: [laidOut] gives up at the
+// suite's wait bound and says why, rather than hang until the case's bound
+// fails it in the runner's words. Only the clock its bound reads is faked,
+// moved exactly once laidOut's first frame has armed the bound: laidOut still
+// waits at the bound and has given up a millisecond past it. One frame shows
+// each, since laidOut asks for its next frame before the case asks for its
+// own, and a frame's callbacks run in the order asked for. Mutations: never
+// give up, or give up at half the bound, and the case fails.
+test("a page that changes in every frame is given up on at the wait bound, in laidOut's own words", async () => {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const box = document.createElement("div");
+  document.body.append(box);
+  let redrawing = true;
+  onTestFinished(() => {
+    redrawing = false;
+    box.remove();
+  });
+  let frames = 0;
+  requestAnimationFrame(function redraw() {
+    box.dataset.frame = String(++frames);
+    if (redrawing) requestAnimationFrame(redraw);
+  });
+  let outcome: unknown = "waiting";
+  laidOut().then(
+    () => (outcome = "laid out"),
+    (error: unknown) => (outcome = error),
+  );
+  await nextFrame();
+  vi.advanceTimersByTime(WAIT_BOUND_MS);
+  await nextFrame();
+  expect(outcome).toBe("waiting");
+  vi.advanceTimersByTime(1);
+  await nextFrame();
+  expect(outcome).toBeInstanceOf(Error);
+  expect((outcome as Error).message).toMatch(/^laidOut: the page still changed or moved/);
+  expect((outcome as Error).message).toContain(`after ${WAIT_BOUND_MS} ms (WAIT_BOUND_MS)`);
 });
