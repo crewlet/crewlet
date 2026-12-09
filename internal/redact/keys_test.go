@@ -2068,7 +2068,7 @@ func TestAnEndReadsBackAcrossPasswordPrompts(t *testing.T) {
 		"a prompt beside a value a prompt above it named": "u1SU1Lf= fAt0gun+\nPassword:\nSEKRIT2x9  # rotate the password:\n" +
 			"pwd=Ab12cdEF34gh\n" + end + "\n",
 		"a key's piece and a prompt whose key is the value of a key before it": "ffAt0gun passwd:Pwd:\n" + end + "\n",
-		"a key's piece and a prompt whose key a token takes":                   "ffAt0gun sk-" + strings.Repeat("q", 17) + "Pwd:\n" + end + "\n",
+		"a key's piece and a prompt a token ran into":                          "ffAt0gun sk-" + strings.Repeat("q", 17) + "Pwd:\n" + end + "\n",
 	} {
 		once := redact.Secrets(text)
 		if twice := redact.Secrets(once); twice != once {
