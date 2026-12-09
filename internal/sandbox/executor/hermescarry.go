@@ -289,7 +289,11 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	line(`  %s`, keep)
 	line(`  printf '%%s%%s\n' %s "$w" >&2`, q("crewlet: this run was asked to continue the Hermes session "+
 		session.ID+", and starts a new session instead: "))
-	line(`  [ ! -s %s ] || exec < %s`, q(paths.FreshBrief()), q(paths.FreshBrief()))
+	// THE FRESH BRIEF TOLD UNDER THE VERDICT THIS GATE STAMPS: resume_refused's
+	// where it refused the session, restore_failed's otherwise
+	// ([sandbox.RunRequest.RefusedBrief]).
+	line(`  if [ -n "$refused" ] && [ -s %[1]s ]; then exec < %[1]s; elif [ -s %[2]s ]; then exec < %[2]s; fi`,
+		q(paths.RefusedBrief()), q(paths.FreshBrief()))
 	overlay := paths.HermesOverlayStaged()
 	if rewired {
 		line(`  rm -f %s`, q(paths.HermesOverlayStaged()))

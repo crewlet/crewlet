@@ -1453,6 +1453,30 @@ type LaunchDecision struct {
 	// the box's point did not prove the session reaches its first request
 	// whole, so its guard arms nothing.
 	Summarized bool
+
+	// Refusal reads the box's word on whether its script started a session of
+	// its own because its harness would not load the one continued, so the
+	// run's record states the brief it then read. Nil where the run carries no
+	// [RunRequest.RefusedBrief].
+	Refusal *BoxRefusal
+}
+
+// BoxRefusal is where a launch's box says whether its script refused the
+// session the run continues ([LaunchDecision.Refusal]).
+type BoxRefusal struct {
+	box     Sandbox
+	refuser ResumeRefuser
+}
+
+// NewBoxRefusal is box's word as refuser reads it.
+func NewBoxRefusal(box Sandbox, refuser ResumeRefuser) *BoxRefusal {
+	return &BoxRefusal{box: box, refuser: refuser}
+}
+
+// Refused is the box's word ([ResumeRefuser.FellBackRefused]): one read of the
+// job's record, under ctx.
+func (r *BoxRefusal) Refused(ctx context.Context) (bool, error) {
+	return r.refuser.FellBackRefused(ctx, r.box)
 }
 
 // continuedLaunch is how one launch continues the turn's session, if it does:
@@ -1467,8 +1491,11 @@ type continuedLaunch struct {
 	handover, freshHandover SummaryHandover
 
 	brief, fresh, session string
-	carried               *CarriedSession
-	kind                  BriefKind
+	// refused is fresh told under resume_refused, for a box whose runner
+	// refuses a session at its script ([RunRequest.RefusedBrief]).
+	refused string
+	carried *CarriedSession
+	kind    BriefKind
 	// told is what brief told of the round the launch carries on
 	// ([BriefTold]): the fresh brief's where it continues no session.
 	told BriefTold
@@ -1590,7 +1617,7 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 			refused = []refusal{{executorkeep.LossHarnessChanged, "the run's harness continues no earlier session"}}
 		}
 		launch.notContinued = c.notContinued(ctx, req, opened, refused, startsItsOwn)
-		return launch.toldFresh(req, opened)
+		return launch.toldFresh(req, opened, runner)
 	}
 	if want := req.Session; want != nil {
 		var (
@@ -1625,7 +1652,7 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 			// THE CALLER'S VERDICT STANDS: the session it chose is continued,
 			// an older one where it says so.
 			launch.notContinued, launch.handover = req.NotContinued, want.Handover
-			return launch.toldFresh(req, opened)
+			return launch.toldFresh(req, opened, runner)
 		}
 		refused = append(refused, refusal{loss, why})
 	}
@@ -1668,15 +1695,16 @@ func (c *Coordinator) continueSession(ctx context.Context, req LaunchRequest, op
 	if readPassedOver && outcome == continuesBoxCopy {
 		c.exactUnused(ctx, req, copyWentPastUnused)
 	}
-	return launch.toldFresh(req, opened)
+	return launch.toldFresh(req, opened, runner)
 }
 
 // toldFresh is l with its fresh brief told under the verdict a run reading it
 // would have ([toldFresh]): l's own where it continues no session, so the brief
 // names the loss the launch decided after it was built; restore_failed's of
-// the session it continues where its box falls back from it ([fellBack]), the
-// one loss that fallback stamps.
-func (l continuedLaunch) toldFresh(req LaunchRequest, opened PendingRun) continuedLaunch {
+// the session it continues where its box falls back from it ([fellBack]), and
+// beside it resume_refused's where runner's script refuses a session too
+// ([ResumeRefuser]): the box hands the one its verdict stamps.
+func (l continuedLaunch) toldFresh(req LaunchRequest, opened PendingRun, runner Runner) continuedLaunch {
 	if !l.kind.Continues() {
 		told := toldFresh(req, l.notContinued)
 		l.brief, l.handover = told.Text, told.Handover
@@ -1684,6 +1712,9 @@ func (l continuedLaunch) toldFresh(req LaunchRequest, opened PendingRun) continu
 	}
 	told := toldFresh(req, fellBack(l.kind, opened.Base, false, ""))
 	l.fresh, l.freshHandover = told.Text, told.Handover
+	if refuser(runner) != nil && req.RefusedFor != nil {
+		l.refused = req.RefusedFor(fellBack(l.kind, opened.Base, true, "")).Text
+	}
 	return l
 }
 

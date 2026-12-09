@@ -704,9 +704,13 @@ func withLost(lead, section string) string {
 // none again. The launch tells it on its own goroutine and the box's word
 // arrives on another, so it is held under a lock.
 type toldFresh struct {
-	mu      sync.Mutex
-	first   prompts.Prompt
-	last    prompts.Prompt
+	mu    sync.Mutex
+	first prompts.Prompt
+	last  prompts.Prompt
+	// refused is the brief told under a box's refusal of the session it
+	// continues ([AgentRunRequest.RefusedFor]): never the one told last, which
+	// the box hands on any other verdict.
+	refused prompts.Prompt
 	retold  bool
 	tell    func(section string) prompts.Prompt
 	section func(*executorkeep.NotContinued) (string, sandbox.SummaryHandover)
@@ -732,6 +736,46 @@ func (t *toldFresh) under(verdict *executorkeep.NotContinued) sandbox.FreshBrief
 	defer t.mu.Unlock()
 	t.last, t.retold = p, p.Text != t.first.Text
 	return sandbox.FreshBrief{Text: p.Text, Handover: handover}
+}
+
+// refusedUnder is the brief told under verdict, kept as the one a box that
+// refuses its session hands ([AgentRunRequest.RefusedFor]).
+func (t *toldFresh) refusedUnder(verdict *executorkeep.NotContinued) sandbox.FreshBrief {
+	text, handover := t.section(verdict)
+	p := t.tell(text)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.refused = p
+	return sandbox.FreshBrief{Text: p.Text, Handover: handover}
+}
+
+// handedOnFallBack is the brief a run whose box started a session of its own
+// read: the one told under its refusal where refusal, the box's word, says it
+// refused, else the one told last. A WORD NOT READ within
+// [startedRefusalBudget] is the brief told last, restore_failed's, which is
+// what the box hands on every verdict but that one: the record may then state
+// the restore's words where the run read the refusal's, and says so in the log.
+func (t *toldFresh) handedOnFallBack(ctx context.Context, refusal RefusalReader) prompts.Prompt {
+	t.mu.Lock()
+	last, refused := t.last, t.refused
+	t.mu.Unlock()
+	if refusal == nil || refused.Text == "" {
+		return last
+	}
+	readCtx, cancel := context.WithTimeout(ctx, startedRefusalBudget)
+	defer cancel()
+	said, err := refusal.Refused(readCtx)
+	if err != nil {
+		log.WarnContext(ctx, "agent_run_refusal_unread", "error", err.Error(),
+			"detail", "the box started a session of its own and its word on whether it refused the session "+
+				"continued could not be read, so the run's prompt record states the fresh brief told under "+
+				"restore_failed; where the box refused, its run read the one told under resume_refused")
+		return last
+	}
+	if said {
+		return refused
+	}
+	return last
 }
 
 // now is the brief told last, and whether it differs from the first.
@@ -2078,7 +2122,9 @@ func (l *launchDecided) get() SessionDecision {
 // import OpenCode refused) runs a model that has read no skill, so its guard is
 // put right before the first call: EMPTY, never the continued session's, which
 // would admit a call on a skill the model never read. The prompt handed was the
-// fresh brief, which the phase's record then states ([emitter.prompted]).
+// fresh brief, told under the verdict its box stamped (the refusal's where the
+// box says so, [toldFresh.handedOnFallBack]), which the phase's record then
+// states ([emitter.prompted]).
 
 // The parked state the launch records keeps the chosen session's skills; later
 // rebuilds of the guard also read what the box said ([Resume.Continued]) and
@@ -2099,7 +2145,8 @@ func (r *Runner) sessionStarted(ctx context.Context, emit emitter, round int, sy
 	// launching segment parked, and the frame is owed to the record anyway.
 	base := context.WithoutCancel(ctx)
 	return func(continued bool) {
-		if d := decided.get(); !d.Continues || continued {
+		d := decided.get()
+		if !d.Continues || continued {
 			return
 		}
 		r.armSession(surface, nil, nil)
@@ -2107,7 +2154,7 @@ func (r *Runner) sessionStarted(ctx context.Context, emit emitter, round int, sy
 		r.sent.Go(func() {
 			ctx, cancel := context.WithTimeout(base, startedFrameBudget)
 			defer cancel()
-			handed, _ := b.fresh.now()
+			handed := b.fresh.handedOnFallBack(ctx, d.Refusal)
 			emit.prompted(ctx, phase.Execute, round, system, handed, caps)
 		})
 	}
@@ -2122,6 +2169,12 @@ func (r *Runner) sessionStarted(ctx context.Context, emit emitter, round int, sy
 // started its own session (`harness_session_continued`,
 // `session_not_continued`).
 const startedFrameBudget = 5 * time.Second
+
+// startedRefusalBudget bounds the read of the box's word on a refusal that
+// frame waits for ([toldFresh.handedOnFallBack]): HALF the frame's budget, one
+// read of a small file in the box, answered in milliseconds when healthy as the
+// publish is, so a read that runs out still leaves the publish its half.
+const startedRefusalBudget = startedFrameBudget / 2
 
 // armSession re-arms the run's guard with exactly the skills in loaded and those
 // calls loaded ([skills.Guard.Replace], [Runner.observeLoads]): the bodies the
