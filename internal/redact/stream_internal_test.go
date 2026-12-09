@@ -454,13 +454,13 @@ func (p *pipeline) held() streamHeld {
 		case *ruleStage:
 			h.text += cap(st.in.buf) + len(st.run.head) + len(st.run.w.pending)
 			h.stageText = max(h.stageText, cap(st.in.buf))
-			h.entries += 16*len(st.prior) + 32*cap(st.outEdits)
+			h.entries += 16*len(st.prior) + capBytes(st.outEdits)
 			if st.handed != nil && !rooms[st.handed] {
 				rooms[st.handed] = true
-				h.rooms += 32 * cap(*st.handed)
+				h.rooms += capBytes(*st.handed)
 			}
 			if st.raw != nil {
-				h.entries += 32*len(st.raw.edits) + 16*len(st.src.tokens) + 96*len(st.src.words)
+				h.entries += sizeOf[edit]()*len(st.raw.edits) + 16*len(st.src.tokens) + 96*len(st.src.words)
 				h.stageEdits = max(h.stageEdits, len(st.raw.edits))
 			}
 			if st.to != nil {
@@ -544,8 +544,8 @@ func TestAStreamHoldsNoMoreThanItsStagesWindows(t *testing.T) {
 			t.Errorf("%s: a stage held %d bytes of its input, past the %d of its window", name, most.stageText, streamWindow())
 		case most.stageEdits > boundEdits:
 			t.Errorf("%s: a stage kept %d edits, past the %d markers that fit past where it resumes", name, most.stageEdits, boundEdits)
-		case most.rooms > 32*handedEdits():
-			t.Errorf("%s: the claims stages kept %d KiB of room for the edits they hand on, past the %d KiB of the one room they share", name, most.rooms>>10, 32*handedEdits()>>10)
+		case most.rooms > sizeOf[edit]()*handedEdits():
+			t.Errorf("%s: the claims stages kept %d KiB of room for the edits they hand on, past the %d KiB of the one room they share", name, most.rooms>>10, sizeOf[edit]()*handedEdits()>>10)
 		case most.text > boundText || most.entries > boundEntries:
 			t.Errorf("%s: the stages held %d bytes of text and %d of entries, past the %d and %d derived", name, most.text, most.entries, boundText, boundEntries)
 		}
