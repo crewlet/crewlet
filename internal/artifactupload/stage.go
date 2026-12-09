@@ -443,7 +443,7 @@ func (r *run) fail(ctx context.Context, cause error) error {
 		// whose claim lapsed may have a retry composing on this record, so
 		// it reopens, deletes and releases nothing. The refusal is told, not
 		// wrapped: whether the publish landed is the retry's to answer.
-		return fmt.Errorf("%w (the refusal it met: %v)", err, cause)
+		return fmt.Errorf("%w (the refusal it met: %s)", err, cause.Error())
 	}
 	var deleted []objstore.Key
 	for _, f := range r.stage.Files {
