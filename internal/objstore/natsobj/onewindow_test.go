@@ -36,6 +36,11 @@ import (
 // itself as the request was sent and before the request or its answer; that
 // must cross the floor within what the term leaves after its round trip.
 //
+// THE BROKER ANSWERS IT, as every request the term bounds ([jsapi.RequestTerm]):
+// a stream's info, asked of the member's JetStream. An answer a client of the
+// case's made later than the link's turnaround met the next holder's piece on
+// its way back, a piece each way (#2422).
+//
 // Mutation: let a get, a put or a replay pull out without taking the window,
 // or give each direction a window of its own, and this goes red.
 func TestARequestBehindAnUploadAndADownloadIsAnsweredInsideItsTerm(t *testing.T) {
@@ -58,16 +63,12 @@ func TestARequestBehindAnUploadAndADownloadIsAnsweredInsideItsTerm(t *testing.T)
 
 	pieces := "$O." + natsobj.Bucket + ".C.>"
 	leaving := watchInOrder(t, memberConn(t, across.LeafBroker), pieces)
-	up := watchInOrder(t, memberConn(t, across.MemberBroker), pieces, "probe", "mark.up.*")
+	// THE REQUEST AS THE MEMBER SEES IT, its domain's form mapped to the
+	// subject the member's JetStream serves.
+	const info = "$JS.API.STREAM.INFO.REPLAY"
+	up := watchInOrder(t, memberConn(t, across.MemberBroker), pieces, info, "mark.up.*")
 	down := watchInOrder(t, memberConn(t, across.LeafBroker), "_INBOX.>", "mark.down.*")
-	responder := memberConn(t, across.MemberBroker)
-	answer := func(m *nats.Msg) { _ = m.Respond(append([]byte("answer:"), m.Data...)) }
-	if _, err := responder.Subscribe("probe", answer); err != nil {
-		t.Fatal(err)
-	}
-	if err := responder.Flush(); err != nil {
-		t.Fatal(err)
-	}
+	asker := memberConn(t, across.LeafBroker)
 
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -116,16 +117,27 @@ func TestARequestBehindAnUploadAndADownloadIsAnsweredInsideItsTerm(t *testing.T)
 	// the node has coming back, the worst instant for a request behind both.
 	for i, seen := 0, len(leaving.all()); i < 3; i, seen = i+1, len(leaving.all()) {
 		leaving.awaitPast(t, seen)
-		markUp, markDown, q := fmt.Sprintf("mark.up.%d", i), fmt.Sprintf("mark.down.%d", i), fmt.Sprintf("probe-%d", i)
+		markUp, markDown := fmt.Sprintf("mark.up.%d", i), fmt.Sprintf("mark.down.%d", i)
 		marker(across.MemberBroker, markUp)
 		marker(across.LeafBroker, markDown)
+		reply := nats.NewInbox()
 		// A LIVENESS BOUND, deciding nothing: the claim is the order below.
-		if _, err := memberConn(t, across.LeafBroker).Request("probe", []byte(q), objstore.Stall); err != nil {
+		answered, err := asker.SubscribeSync(reply)
+		if err == nil {
+			err = asker.PublishRequest("$JS."+jsapi.Domain+".API.STREAM.INFO.REPLAY", reply, nil)
+		}
+		if err == nil {
+			_, err = answered.NextMsg(objstore.Stall)
+		}
+		if err != nil {
 			t.Fatalf("a request sent among an upload, a download and a replay on a link at the floor was "+
 				"not answered within %v: %v", objstore.Stall, err)
 		}
-		upAhead := up.between(t, markUp, func(m *nats.Msg) bool { return m.Subject == "probe" && string(m.Data) == q })
-		downAhead := down.between(t, markDown, func(m *nats.Msg) bool { return string(m.Data) == "answer:"+q })
+		_ = answered.Unsubscribe()
+		// THE REQUESTS GO ONE AT A TIME, so the first to arrive after the
+		// marker is this one.
+		upAhead := up.between(t, markUp, func(m *nats.Msg) bool { return m.Subject == info })
+		downAhead := down.between(t, markDown, func(m *nats.Msg) bool { return m.Subject == reply })
 		ahead := upAhead + downAhead
 		c := time.Duration(int64(ahead) * int64(objstore.MiBPace) / objstore.MiB)
 		t.Logf("request %d: %d bytes ahead, %d toward the member and %d back, %v at the floor", i, ahead,
