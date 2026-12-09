@@ -15,31 +15,18 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// The live reading of a running job ([Runner.Follow]), of Collect's accounts:
-// the transcript, or the error stream until the transcript has an entry. Each
-// stream is read FROM ITS FIRST BYTE, the event stream through the decoder the
-// record is collected with, and each through one live redaction stream kept for
-// the reading's life ([redact.NewLiveStream]): a read shows only what that
-// stream made final, so the text is append-only (what lets the run's owner send
-// a viewer only what it lacks, internal/sandbox's livefeed.go) and is the end of
-// the whole text's redaction however the reads fell. The live transcript is the
-// collected one with a final line break.
-//
-// A READ STOPS ON TIME ([liveReadShare]), never with an error, and the next
-// resumes at its offset, inside a line or not: a box file is read from an
-// offset ([sandbox.Sandbox.OpenRange]), so nothing is transferred twice, and a
-// reading that is catching up says how far it has to go ([sandbox.LiveRead.Behind]).
-//
-// A STREAM IS FOLLOWED BY IDENTITY, NEVER BY PATH: each resume compares the
-// file it opened with the one the reading began on ([sandbox.FileIdentity]),
-// one mechanism on every backend, since a remote box's read is a request and
-// holds no file between reads. Another file at the path, or this one rewritten
-// or cut ([sandbox.FileIdentity.Change]), or changed while it was read
-// ([sandbox.ChangeOf]), is a new stream, read from its first byte under an
-// origin of its own, never joined to the old one. A file rewritten in place
-// past the reading's place between two reads reads as appended, as every
-// reader of a box's file reads it; each job's streams are new files (the box's
-// clear before each job unlinks the last one's).
+// The live reading of a running job ([Runner.Follow]): the transcript, or the
+// error stream until the transcript has an entry, each read FROM ITS FIRST BYTE
+// through one live redaction stream kept for the reading's life
+// ([redact.NewLiveStream]), so its text is append-only and is the whole text's
+// redaction however the reads fell. A read STOPS ON TIME ([liveReadShare]) and
+// the next resumes at its offset ([sandbox.Sandbox.OpenRange]), saying how far
+// it has to go ([sandbox.LiveRead.Behind]). A stream is followed BY IDENTITY,
+// never by path ([sandbox.FileIdentity]): another file at the path, or this one
+// cut or changed while read, is a new stream under its own origin, never joined
+// to the old; a rewrite in place past the reading's place reads as appended, as
+// every reader of a box's file reads it. The argument is in
+// docs/concepts/code-sandbox.md, "Watching a run live".
 
 // liveReadShare is how long one read of a live reading reads its streams
 // before it stops on time: what a tail's answer waits for the box
@@ -195,23 +182,23 @@ func (s *liveStream) read(ctx context.Context, box sandbox.Sandbox, path string,
 	buf := make([]byte, min(failureReadPiece, max(size-s.pos, 1)))
 	src := io.LimitReader(body, size-s.pos)
 	for s.pos < size && !s.text.declined {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("executor: reading the %s: %w", s.account, err)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return fmt.Errorf("executor: reading the %s: %w", s.account, ctxErr)
 		}
 		if !now().Before(by) {
 			// ON TIME, never an error: the next read resumes here.
 			return nil
 		}
-		n, err := src.Read(buf)
+		n, readErr := src.Read(buf)
 		if n > 0 {
 			s.feed(buf[:n])
 			s.pos += int64(n)
 		}
-		if errors.Is(err, io.EOF) {
+		if errors.Is(readErr, io.EOF) {
 			break
 		}
-		if err != nil {
-			return fmt.Errorf("executor: reading the %s: %w", s.account, err)
+		if readErr != nil {
+			return fmt.Errorf("executor: reading the %s: %w", s.account, readErr)
 		}
 	}
 	if s.text.declined {

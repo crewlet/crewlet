@@ -253,8 +253,10 @@ func absentFile() io.ReadCloser { return absentBody{bytes.NewReader(nil)} }
 // append whatever it wrote, as a host's size is all a host can tell.
 type fakeBody struct {
 	io.Reader
-	box    *FakeSandbox
-	path   string
+	box  *FakeSandbox
+	path string
+	// absent is the file not there at the open, read as nothing.
+	absent bool
 	inode  uint64
 	edits  uint64
 	opened []byte
@@ -284,6 +286,9 @@ func (f fakeBody) Change() (FileChange, error) {
 // inode names the file, and its count of edits in place stands for both
 // times, so an edit since is a change by the size it leaves.
 func (f fakeBody) Identity() FileIdentity {
+	if f.absent {
+		return FileIdentity{Absent: true}
+	}
 	edits := int64(f.edits)
 	return FileIdentity{Ino: f.inode, Size: int64(len(f.opened)), Mtime: edits, Ctime: edits, Nlink: 1}
 }

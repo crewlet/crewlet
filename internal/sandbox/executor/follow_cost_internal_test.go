@@ -28,27 +28,34 @@ func (d *presetEntries) Entries(bool) []string {
 	return out
 }
 
-// lastEntry is a decoder that makes one entry, entry, of the stream's last
-// line alone: the same text as many entries make, in one.
-type lastEntry struct {
+// chunkEntry is a decoder that makes one entry of all a read's lines make,
+// the entries text holds joined (ends[i] is where entry i ends in it): the
+// same text, written in the same pieces, as the entries one at a time.
+type chunkEntry struct {
 	presetEntries
-	lines int
-	entry string
+	text string
+	ends []int
 }
 
-func (d *lastEntry) Entries(bool) []string {
-	if d.seen < d.lines || d.given > 0 {
+func (d *chunkEntry) Entries(bool) []string {
+	if d.seen == d.given {
 		return nil
 	}
-	d.given = 1
-	return []string{d.entry}
+	from := 0
+	if d.given > 0 {
+		from = d.ends[d.given-1] + 1
+	}
+	d.given = d.seen
+	return []string{d.text[from:d.ends[d.seen-1]]}
 }
 
 // A LIVE READ ADDS ITS ENTRIES ONCE: the text a read's entries join is
 // written to its redaction in one piece, so a read of a stream of tens of
 // thousands of short events costs no more allocations, and no more bytes but a
-// few copies of its stream and text, than a read of the same stream whose text
-// is one entry, and the transcript holds every entry, in order.
+// few copies of its stream and text, than a read of the same stream whose
+// lines each read makes one entry of, and the transcript holds every entry, in
+// order. The two make the same writes, so what a write costs, the race
+// detector's share included, is on both sides.
 //
 // Not parallel: the counts are the process's ([allocationsOf]).
 //
@@ -81,18 +88,23 @@ func TestALiveReadAddsItsEntriesOnce(t *testing.T) {
 		t.Fatalf("the transcript holds %d lines, %.20q first; want all %d entries in order",
 			len(lines), lines[0], many)
 	}
-	oneObjects, oneBytes, one := read(func() Decoder {
-		return &lastEntry{lines: many, entry: strings.TrimSuffix(text, "\n")}
-	})
+	joined, ends := strings.Join(entries, "\n"), make([]int, many)
+	for i, at := 0, 0; i < many; i++ {
+		at += len(entries[i])
+		ends[i] = at
+		at++
+	}
+	oneObjects, oneBytes, one := read(func() Decoder { return &chunkEntry{text: joined, ends: ends} })
 	if one != text {
-		t.Fatalf("the one entry reads %d bytes; the case needs the many entries' text, %d", len(one), len(text))
+		t.Fatalf("the read's own entries read %d bytes; the case needs the many entries' text, %d", len(one),
+			len(text))
 	}
 	if objects > oneObjects+listSlack {
-		t.Errorf("a read of %d entries costs %d allocations, and of their text as one %d", many, objects,
-			oneObjects)
+		t.Errorf("a read of %d entries costs %d allocations, and of each read's lines as one entry %d", many,
+			objects, oneObjects)
 	}
 	if limit := oneBytes + listCopies*uint64(3*many+len(text)); bytes > limit {
-		t.Errorf("a read of %d entries, %d bytes of text, costs %d bytes allocated, more than a read of it "+
-			"as one entry (%d) and %d copies of its stream and text", many, len(text), bytes, oneBytes, listCopies)
+		t.Errorf("a read of %d entries, %d bytes of text, costs %d bytes allocated, more than a read of "+
+			"each read's lines as one entry (%d) and %d copies of its stream and text", many, len(text), bytes, oneBytes, listCopies)
 	}
 }

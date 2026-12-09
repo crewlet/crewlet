@@ -110,11 +110,21 @@ func followWhole(t *testing.T, text string) string {
 		shown.WriteString(got.Text)
 	}
 	b.Put(p.Done(), "0")
-	got, err := reading.Read(t.Context(), b)
-	if err != nil {
-		t.Fatalf("Read: %v", err)
+	// A READ STOPS ON TIME, so a slow machine's reading is still behind when
+	// the job is done: read on until it has caught up.
+	for {
+		got, err := reading.Read(t.Context(), b)
+		if err != nil {
+			t.Fatalf("Read: %v", err)
+		}
+		shown.WriteString(got.Text)
+		if got.Behind == 0 {
+			if !got.Finished {
+				t.Fatalf("a reading caught up on a done job answers %+v; want it finished", got)
+			}
+			return shown.String()
+		}
 	}
-	return shown.String() + got.Text
 }
 
 // A LIVE VIEW IS THE WHOLE STREAM'S REDACTION, a line decided far before it

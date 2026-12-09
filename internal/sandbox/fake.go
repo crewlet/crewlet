@@ -389,10 +389,11 @@ func (s *FakeSandbox) OpenRange(ctx context.Context, p string, off, n int64) (io
 // range again ([ReadAgain]).
 func (s *FakeSandbox) body(p string, whole []byte, from, n int64) io.ReadCloser {
 	s.mu.Lock()
+	_, there := s.files[path.Clean(p)]
 	inode, edits := s.inodes[path.Clean(p)], s.edits[path.Clean(p)]
 	s.mu.Unlock()
-	return fakeBody{Reader: s.streaming(p, whole[from:from+n]), box: s, path: path.Clean(p), inode: inode,
-		edits: edits, opened: whole, from: from, n: n}
+	return fakeBody{Reader: s.streaming(p, whole[from:from+n]), box: s, path: path.Clean(p), absent: !there,
+		inode: inode, edits: edits, opened: whole, from: from, n: n}
 }
 
 // Delivered is how many bytes of its files the box's reads have handed out —
