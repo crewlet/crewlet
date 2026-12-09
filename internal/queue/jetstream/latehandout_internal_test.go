@@ -94,7 +94,7 @@ func lateHandout(t *testing.T,
 		t.Fatalf("subscribe: %v", err)
 	}
 	member := inspector(q)
-	mend := stallPull(t, q, attachmentOf(t, q, topic), topic, link, func() {
+	mend := stallPull(t, q, attachmentOf(t, q, topic), topic, link, 1, func() {
 		if err := member.Publish(ctx, topic, &events.Event{ID: uuid.New(), Type: "e1",
 			Timestamp: time.Now().UTC(), Source: "late-handout"}); err != nil {
 			t.Fatalf("Publish: %v", err)
@@ -112,10 +112,12 @@ func lateHandout(t *testing.T,
 
 // stallPull holds link over the pull a's loop has open at the member: publish
 // runs with the link held, and stallPull returns once the member has handed
-// out what it published and the loop has given that pull up. The func it
-// returns mends the link, as the test's cleanup does.
+// out what it published and the loop has come round tops more times, the
+// first giving that pull up and each after it a pull sent into the held link,
+// which the member answers once mended. The func it returns mends the link,
+// as the test's cleanup does.
 func stallPull(t *testing.T, q *Queue, a *attachment, topic string, link *linktest.Link,
-	publish func()) func() {
+	tops uint64, publish func()) func() {
 
 	t.Helper()
 	ctx := t.Context()
@@ -166,8 +168,8 @@ func stallPull(t *testing.T, q *Queue, a *attachment, topic string, link *linkte
 		if err != nil {
 			return nil, err
 		}
-		if l.Cycles <= cycle {
-			return []string{fmt.Sprintf("the loop still at cycle %d", l.Cycles)}, nil
+		if l.Cycles < cycle+tops {
+			return []string{fmt.Sprintf("the loop at cycle %d, short of %d", l.Cycles, cycle+tops)}, nil
 		}
 		return nil, nil
 	})
