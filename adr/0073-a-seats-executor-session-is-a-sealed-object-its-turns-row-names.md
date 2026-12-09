@@ -7081,10 +7081,12 @@ torn tail, leaves the run as the value pass wrote it: the in-run part stays,
 and it is not counted as a payload. A shape rule's marker whose match begins
 at the start of a well-formed run of 1 MiB or more is kept as media in clear
 where the plain path redacts it: `"d":"sk-<1 MiB of base64url>"` in either
-way, the `sk-` key's match beginning at the run's start; and in a unit kept as
-text, `"SecretAccessKey":"sk-<…>"` too, whose AWS secret's rule writes no
-marker, its value ending at the `-`. The JSON way redacts a value under that
-key whole, as a credential's
+way, the `sk-` key's match beginning at the run's start. And in a unit kept as
+text, a credential key's value is not taken out whole, as the JSON way takes
+it (`credentialNames`), nor was it before: a run of 1 MiB or more under any
+credential key is kept as media unless a shape rule's match begins before it.
+`"SecretAccessKey":"sk-<…>"` is one, its AWS secret's rule writing no marker,
+its value ending at the `-`
 (`executor.TestAShapeMarkerAtARunsStartIsKeptAsMediaInClear`). And a run whose
 copy would pass what a redaction stream itself holds is cut: the shape pass
 hands a run back only once it has decided it, and a stage reading a match
