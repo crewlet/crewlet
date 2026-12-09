@@ -24,9 +24,9 @@ func TestEveryCarrierRefusesABoxThatNamedNoReleaseAndJudgesAWriterAlone(t *testi
 		writers []string
 	}{
 		{"claude-code", ClaudeCode{}, "2.1.322", []string{"2.1.310", "2.1.300", "2.1.299", ""}},
-		{"opencode", OpenCode{}, openCodeRelease, []string{openCodeRelease, "2.3.1", "2.3.3", ""}},
+		{"opencode", OpenCode{}, openCodeRelease(), []string{openCodeRelease(), "2.3.1", "2.3.3", ""}},
 		{"codex", Codex{}, codexCarryRelease, []string{codexCarryRelease, "0.170.0", "0.172.0", ""}},
-		{"pi", Pi{}, piSupported, []string{piSupported, "1.5.9", "1.6.1", ""}},
+		{"pi", Pi{}, piSupported(), []string{piSupported(), "1.5.9", "1.6.1", ""}},
 	} {
 		for _, box := range []string{"", "nightly", "1.2"} {
 			if ok, why := c.carrier.Continues(box, c.writers[0]); ok || !strings.Contains(why, "named no release") {
@@ -64,13 +64,13 @@ func TestAnUnreadWriterContinuesInNoBox(t *testing.T) {
 		boxes   []string
 	}{
 		{"claude-code", ClaudeCode{}, []string{"2.1.310", "2.1.322", "9.0.0"}},
-		{"opencode", OpenCode{}, []string{openCodeRelease, "2.3.3", "9.0.0"}},
+		{"opencode", OpenCode{}, []string{openCodeRelease(), "2.3.3", "9.0.0"}},
 		{"codex", Codex{}, []string{codexCarryRelease}},
 		{"copilot", Copilot{}, []string{copilotFloor()}},
-		{"kimi-code", Kimi{}, []string{kimiSupported}},
+		{"kimi-code", Kimi{}, []string{kimiSupported()}},
 		{"muse-code", Muse{}, []string{museSupported()}},
 		{"hermes", Hermes{}, []string{hermesFloor()}},
-		{"pi", Pi{}, []string{piSupported}},
+		{"pi", Pi{}, []string{piSupported()}},
 		{"grok", Grok{}, []string{grokSupported()}},
 	} {
 		if ok, why := c.carrier.ContinuesWriter(""); ok || why == "" {
@@ -109,11 +109,11 @@ func TestSingleReleaseCarriersContinueOnlyTheirOneReleasesWriter(t *testing.T) {
 		carrier   carrier
 		supported string
 	}{
-		{"kimi-code", Kimi{}, kimiSupported},
+		{"kimi-code", Kimi{}, kimiSupported()},
 		{"copilot", Copilot{}, copilotFloor()},
 		{"muse-code", Muse{}, museSupported()},
 		{"hermes", Hermes{}, hermesFloor()},
-		{"pi", Pi{}, piSupported},
+		{"pi", Pi{}, piSupported()},
 		{"grok", Grok{}, grokSupported()},
 	} {
 		for writer, want := range map[string]bool{c.supported: true, "9.9.9": false, "0.0.1": false, "": false} {
@@ -172,7 +172,7 @@ func TestAReleaseNamesItsThreeNumbersAndNoMore(t *testing.T) {
 		writer  string
 	}{
 		"claude-code": {ClaudeCode{}, "2.1.310.1"},
-		"opencode":    {OpenCode{}, openCodeRelease + ".1"},
+		"opencode":    {OpenCode{}, openCodeRelease() + ".1"},
 		"copilot":     {Copilot{}, copilotFloor() + ".1"},
 	} {
 		if ok, why := c.carrier.ContinuesWriter(c.writer); ok || why == "" {

@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -80,13 +79,10 @@ func (Hermes) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// hermesFloor is the one Hermes release the runner drives, its built-in
-// profile's executor floor (harnessprofile.Executor.Floor), which the doctor
-// reads too: the release every figure the runner rests on was measured on.
-func hermesFloor() string {
-	runner, _ := harnessprofile.ExecutorOf(HermesName)
-	return runner.Floor
-}
+// hermesFloor is the one Hermes release the runner drives, its profile's
+// executor floor ([runnerFloor]): the release every figure the runner rests on
+// was measured on.
+func hermesFloor() string { return runnerFloor(HermesName) }
 
 // hermesGatewayStop bounds the wait for Hermes's gateway to go once the script
 // sends its process group SIGTERM ([hermesStopGateway]): TEN SECONDS. The
@@ -359,7 +355,7 @@ var hermesRouting = routes(roleEndpoint,
 
 // hermesTokenPlanRouting is two more such variables, named like credentials
 // (a TOKEN component), so under env_sign_in they sign Hermes in: their values
-// are the entry's sign-in ([harnessprofile.IsCredentialName]), never its route.
+// are the entry's sign-in (harnessprofile.IsCredentialName), never its route.
 var hermesTokenPlanRouting = routes(roleSigns, "ALIBABA_TOKEN_PLAN_BASE_URL", "ALIBABA_TOKEN_PLAN_CN_BASE_URL")
 
 // routing answers [router] with [hermesRouting] and [hermesTokenPlanRouting].

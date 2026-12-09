@@ -181,7 +181,7 @@ func TestATrimmedGeminiPackKeepsWhatItsResumeLoads(t *testing.T) {
 	t.Parallel()
 	gemini := func(record []byte) int { return geminiNewestCompression(t, record) }
 	chatTrimCases(t, []chatTrimCase{{geminiTrimHarness, geminiPreambleSession, gemini},
-		{geminiTrimHarness, "session-compressed.jsonl", gemini}}, geminiRelease)
+		{geminiTrimHarness, "session-compressed.jsonl", gemini}}, geminiRelease())
 }
 
 // A TRIMMED QWEN CODE PACK KEEPS WHAT ITS LOAD LOADS FROM ITS RUN'S START, as
@@ -194,7 +194,7 @@ func TestATrimmedGeminiPackKeepsWhatItsResumeLoads(t *testing.T) {
 func TestATrimmedQwenPackKeepsWhatItsResumeLoads(t *testing.T) {
 	t.Parallel()
 	chatTrimCases(t, []chatTrimCase{{qwenTrimHarness, "chat-compacted-thrice.jsonl", qwenNewestCompaction},
-		{qwenTrimHarness, "chat-compact.jsonl", qwenNewestCompaction}}, qwenRelease)
+		{qwenTrimHarness, "chat-compact.jsonl", qwenNewestCompaction}}, qwenRelease())
 }
 
 // chatTrimCases packs each case's fixture from every run start that cuts it
@@ -242,7 +242,7 @@ func TestAChatPackIsNeverCutPastItsRunsStart(t *testing.T) {
 			t.Run(c.h.name+" from "+start, func(t *testing.T) {
 				t.Parallel()
 				record := chatTrimFixture(t, c.h, c.fixture)
-				release := map[string]string{"gemini": geminiRelease, "qwen": qwenRelease}[c.h.name]
+				release := map[string]string{"gemini": geminiRelease(), "qwen": qwenRelease()}[c.h.name]
 				got, _, mark := chatPackRun(t, c.h, record, release, start, trimEverything)
 				if got != string(record) || mark != "" {
 					t.Errorf("the pack kept %d of %d bytes and said %q, want it whole and unsaid", len(got),
@@ -279,7 +279,7 @@ func TestAGeminiSyncLeftOpenIsNoBoundary(t *testing.T) {
 			}
 			start := len(chatLinesOf(open))
 			want, _ := chatCutOf(open, boundary, start)
-			if got, _, _ := chatPackRun(t, geminiTrimHarness, open, geminiRelease, strconv.Itoa(start),
+			if got, _, _ := chatPackRun(t, geminiTrimHarness, open, geminiRelease(), strconv.Itoa(start),
 				trimEverything); got != string(want) {
 				t.Errorf("the pack kept %d lines, want %d: cut at the older compression",
 					strings.Count(got, "\n"), strings.Count(string(want), "\n"))
@@ -320,7 +320,7 @@ func TestAChatPackWithNothingToTrimAtIsPackedWhole(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			release := map[string]string{"gemini": geminiRelease, "qwen": qwenRelease}[c.h.name]
+			release := map[string]string{"gemini": geminiRelease(), "qwen": qwenRelease()}[c.h.name]
 			start := strconv.Itoa(len(chatLinesOf(c.record)))
 			got, _, mark := chatPackRun(t, c.h, c.record, release, start, trimEverything)
 			if got != string(c.record) || mark != "" {
@@ -341,8 +341,8 @@ func TestOnlyTheMeasuredChatReleasesAreTrimmed(t *testing.T) {
 	for _, c := range []struct {
 		h                chatTrimHarness
 		fixture, release string
-	}{{geminiTrimHarness, geminiPreambleSession, geminiRelease}, {qwenTrimHarness, "chat-compacted-thrice.jsonl",
-		qwenRelease}} {
+	}{{geminiTrimHarness, geminiPreambleSession, geminiRelease()}, {qwenTrimHarness, "chat-compacted-thrice.jsonl",
+		qwenRelease()}} {
 		record := chatTrimFixture(t, c.h, c.fixture)
 		start := strconv.Itoa(len(chatLinesOf(record)))
 		for _, run := range []struct {
@@ -424,7 +424,7 @@ func TestEveryChatPackTrimsAtTheTakesBoundsFromItsRunsStart(t *testing.T) {
 		"not known": {"continued yes\nwhy \n", "\n" + trimStartVar + "=\n"},
 	} {
 		box := sandbox.NewFakeSandbox("box-1")
-		box.Put(PathsFor(box).SessionRecord(), "id "+session+"\n"+c.record+"release "+geminiRelease+"\n")
+		box.Put(PathsFor(box).SessionRecord(), "id "+session+"\n"+c.record+"release "+geminiRelease()+"\n")
 		box.ExecFunc = func(_ context.Context, _ string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			return sandbox.ExecResult{ExitCode: packNothing}, nil
 		}
@@ -456,7 +456,7 @@ func TestATrimmedChatTakeFindsItsRunStartInTheCutCopy(t *testing.T) {
 		return strconv.Itoa(lines) + " " + sum.String()
 	}
 	from := fromOf(start)
-	_, archive, mark := chatPackRun(t, geminiTrimHarness, record, geminiRelease, strconv.Itoa(start), trimEverything)
+	_, archive, mark := chatPackRun(t, geminiTrimHarness, record, geminiRelease(), strconv.Itoa(start), trimEverything)
 	restated := parseTrimMark(mark, int64(len(archive))).Prefix
 	if restated.Lines != start-92+1 {
 		t.Fatalf("the pack restated %+v, want the cut copy's %d lines", restated, start-92+1)
@@ -480,7 +480,7 @@ func TestATrimmedChatTakeFindsItsRunStartInTheCutCopy(t *testing.T) {
 			if c.from != "" {
 				rec += "from " + c.from + "\n"
 			}
-			box.Put(paths.SessionRecord(), rec+"release "+geminiRelease+"\n")
+			box.Put(paths.SessionRecord(), rec+"release "+geminiRelease()+"\n")
 			box.Put(paths.SessionCapture(), string(archive))
 			if c.mark != "" {
 				box.Put(trimMarkOf(paths.SessionCapture()), c.mark)

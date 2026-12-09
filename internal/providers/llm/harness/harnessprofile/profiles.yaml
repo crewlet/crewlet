@@ -18,6 +18,7 @@ claude-code:
   executor:
     runner: true
     first_request: window
+    series: "2.1"
     refuses_root: "--permission-mode bypassPermissions"
     temp_env: CLAUDE_CODE_TMPDIR
   binary: claude
@@ -1226,6 +1227,7 @@ gemini-cli:
   executor:
     runner: true
     first_request: box
+    floor: "0.70.0"
   binary: gemini
   written_for: "Gemini CLI 0.70.x, measured on 0.70.0 (`gemini --version`)"
   version_args: ["--version"]
@@ -1565,6 +1567,7 @@ qwen-code:
   executor:
     runner: true
     first_request: box
+    floor: "0.28.4"
   binary: qwen
   written_for: "Qwen Code 0.28.x, measured on 0.28.4 (`qwen --version`)"
   version_args: ["--version"]
@@ -1901,6 +1904,7 @@ opencode:
   executor:
     runner: true
     first_request: box
+    floor: "2.3.2"
   binary: opencode
   # OPENCODE 2 ONLY — the `@opencode/cli` package. 1.x (npm's `opencode-ai`)
   # cannot run this profile and is not meant to: it rejects `--standalone`
@@ -2372,6 +2376,7 @@ copilot:
   executor:
     runner: true
     first_request: box
+    floor: "1.0.114"
   binary: copilot
   written_for: "GitHub Copilot CLI 1.0.114 (`copilot --version`)"
   version_args: ["--version"]
@@ -2740,6 +2745,7 @@ grok:
   executor:
     runner: true
     first_request: box
+    floor: "2.0.15"
   binary: grok
   # xAI'S OWN HARNESS (installed from x.ai/cli/unified, whose 2.0 runs Cursor's
   # agent harness underneath), NOT the same-named community package on npm.
@@ -3032,6 +3038,7 @@ muse-code:
   executor:
     runner: true
     first_request: box
+    floor: "1.4.25"
   binary: muse
   # Meta's own family, and the field is an open set for exactly this case:
   # writing `openai` because Meta's Model API also speaks chat-completions
@@ -3431,6 +3438,7 @@ kimi-code:
   executor:
     runner: true
     first_request: box
+    floor: "2.7.2"
   binary: kimi
   # MOONSHOT'S OWN HARNESS, `@moonshot-ai/kimi-code` — NOT the unscoped `kimi-code`
   # package on npm, which is a community wrapper that starts an
@@ -4495,6 +4503,7 @@ pi:
   executor:
     runner: true
     first_request: box
+    floor: "1.6.0"
   binary: pi
   # `@earendil-works/pi-coding-agent`. The project moved from Mario Zechner's
   # `@mariozechner` scope to Earendil Works, so the older package name is a

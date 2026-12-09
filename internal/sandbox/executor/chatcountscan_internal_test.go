@@ -39,12 +39,12 @@ func chatCountHarnesses(t *testing.T) []chatCountHarness {
 			whole:    func() countWhole { return new(qwenCountingWhole) },
 			fixtures: chatFixtures(t, "qwen/0.28.4", "chat-*.jsonl"), base: qwenCountBase,
 			variants: qwenCountVariants(), twices: qwenCountTwices(), member: qwenChatMember,
-			memberName: qwenMember.Name, release: qwenRelease},
+			memberName: qwenMember.Name, release: qwenRelease()},
 		{name: "gemini", walk: func() chatCounter { return newGeminiCounting() },
 			whole:    func() countWhole { return newGeminiCountingWhole() },
 			fixtures: chatFixtures(t, "gemini/0.70.0", "session-*.jsonl"), base: geminiCountBase,
 			variants: geminiCountVariants(), twices: geminiCountTwices(), member: geminiChatMember,
-			memberName: geminiMember.Name, release: geminiRelease},
+			memberName: geminiMember.Name, release: geminiRelease()},
 	}
 }
 
@@ -673,7 +673,7 @@ func TestAGeminiCountPastItsBaseHoldsTheLargeSlot(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			marks, err = countChat(geminiRelease, geminiRelease, func() error {
+			marks, err = countChat(geminiRelease(), geminiRelease(), func() error {
 				return chatFileLines(ctx, strings.NewReader(records(geminiCountBaseIDs+1)), c, new(passBudget))
 			})
 		}()

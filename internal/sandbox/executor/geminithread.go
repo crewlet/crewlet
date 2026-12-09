@@ -49,7 +49,7 @@ func (g GeminiCLI) readMainThread(ctx context.Context, box sandbox.Sandbox, path
 	var reading sandbox.MainThreadReading
 	summarize := false
 	if ask.Summary {
-		if why := summaryReleaseWhy(ask.Release, geminiRelease); why != "" {
+		if why := summaryReleaseWhy(ask.Release, geminiRelease()); why != "" {
 			reading.Summary = summaryUnread(why)
 		} else {
 			summarize = true
@@ -66,7 +66,7 @@ func (g GeminiCLI) readMainThread(ctx context.Context, box sandbox.Sandbox, path
 		if summarize {
 			counter.summarize(newSummaryClaim(ctx, &large))
 		}
-		count, err := chatCopyCount(ctx, box, file, counter, ask.Release, geminiRelease, &large)
+		count, err := chatCopyCount(ctx, box, file, counter, ask.Release, geminiRelease(), &large)
 		if ask.Count {
 			reading.Count = count
 		}

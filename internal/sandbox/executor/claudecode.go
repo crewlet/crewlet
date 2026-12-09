@@ -56,8 +56,12 @@ func (ClaudeCode) Name() string { return ClaudeCodeName }
 // answered whole under a 1050-second bound).
 func (ClaudeCode) MCPCallCeiling() time.Duration { return 0 }
 
-// ResidentPeak is measured on 2.1.330 (residentpeak.go): MiB at
-// one turn, then resuming 16, 64, 128 and 256 MiB of session.
+// ResidentPeak is measured on 2.1.330 (residentpeak.go): MiB at one turn, then
+// resuming 16, 64, 128 and 256 MiB of session. SERIES-WIDE, as the runner is
+// (its profile's executor series): Claude Code ships too often to pin one
+// release for a figure alone, so the curve is held to a release of the series
+// past every gate's floor, which runs all a run here does
+// (TestEveryPeakWasMeasuredOnAReleaseItsRunnerDrives).
 func (ClaudeCode) ResidentPeak() ResidentPeak {
 	return measuredPeak("2.1.330", 216, 514, 857, 1747, 2737)
 }

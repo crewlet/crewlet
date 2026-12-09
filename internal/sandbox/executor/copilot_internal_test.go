@@ -1600,7 +1600,7 @@ func TestACopilotSessionPacksAndRestoresItsOwnFilesAlone(t *testing.T) {
 
 // A COPILOT BOX CONTINUES EVEN ITS OWN COPY ONLY ON THE RELEASE SUPPORTED:
 // a box that holds the session, nothing carried, continues it only where its
-// Copilot is exactly the profile's written_for release (1.0.114); a newer,
+// Copilot is exactly the profile's executor floor (1.0.114); a newer,
 // older, pre-release or unreadable one starts the fresh session, saying why,
 // and the engine's own check answers the same.
 //
@@ -1638,7 +1638,7 @@ func TestACopilotBoxContinuesItsOwnCopyOnlyOnTheReleaseSupported(t *testing.T) {
 		}
 	}
 	if copilotFloor() == "" {
-		t.Error("the copilot profile's written_for names no release")
+		t.Error("the copilot profile states no executor floor")
 	}
 }
 
