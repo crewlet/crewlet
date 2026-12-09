@@ -64,9 +64,9 @@ CMD ["sh", "-c", "ssh-keygen -A >/dev/null && while :; do /usr/sbin/sshd -D -e; 
 const aptRetries = 5
 
 // CacheEnv names a directory that keeps the test images between runs, a tar
-// each: CI restores it before the suite and saves it after (ci.yml's `test`
-// job says why images rather than apt's archives). Unset, as on a workstation,
-// an image the runtime does not hold is built.
+// each: CI restores it before the suite and saves it after (`go doc
+// ./internal/imagetest` says why images rather than apt's archives). Unset, as
+// on a workstation, an image the runtime does not hold is built.
 const CacheEnv = "CREWLET_SSHDTEST_CACHE"
 
 // completeFile, in the cache directory, says it holds a tar of every image of
