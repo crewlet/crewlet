@@ -112,8 +112,10 @@ func lateHandout(t *testing.T,
 
 // stallPull holds link over the pull a's loop has open at the member: publish
 // runs with the link held, and stallPull returns once the member has handed
-// out what it published and the loop has given that pull up. The func it
-// returns mends the link, as the test's cleanup does.
+// out what it published and the loop has sent its next pull into the held
+// link, having given the first up: the member, mended, answers that pull with
+// what it holds next. The func it returns mends the link, as the test's
+// cleanup does.
 func stallPull(t *testing.T, q *Queue, a *attachment, topic string, link *linktest.Link,
 	publish func()) func() {
 
@@ -126,7 +128,6 @@ func stallPull(t *testing.T, q *Queue, a *attachment, topic string, link *linkte
 	}
 
 	// THE LOOP'S PULL IS OPEN AT THE MEMBER, past an open top.
-	var cycle uint64
 	heldPullStep(t, "the loop's pull to be open at the member", func() ([]string, error) {
 		l, err := loopOf(q, a)
 		if err != nil {
@@ -142,9 +143,9 @@ func stallPull(t *testing.T, q *Queue, a *attachment, topic string, link *linkte
 		if info.NumWaiting < 1 {
 			return []string{"no pull waiting at the member"}, nil
 		}
-		cycle = l.Cycles
 		return nil, nil
 	})
+	sentOpen := pullsSent(t, a)
 	link.Blackhole(server.DEFAULT_GLOBAL_ACCOUNT)
 	mend := sync.OnceFunc(func() { link.Mend(server.DEFAULT_GLOBAL_ACCOUNT) })
 	t.Cleanup(mend)
@@ -160,18 +161,29 @@ func stallPull(t *testing.T, q *Queue, a *attachment, topic string, link *linkte
 		}
 		return nil, nil
 	})
-	// THE LOOP GAVE THAT PULL UP: it has come round since, with nothing.
-	heldPullStep(t, "the loop to give the pull up", func() ([]string, error) {
-		l, err := loopOf(q, a)
-		if err != nil {
-			return nil, err
-		}
-		if l.Cycles <= cycle {
-			return []string{fmt.Sprintf("the loop still at cycle %d", l.Cycles)}, nil
+	// THE LOOP GAVE THAT PULL UP AND SENT ITS NEXT INTO THE HELD LINK: a
+	// pull is sent only once none the member may still serve stands
+	// ([puller.ask]). Read off the pull, never the loop's tops, which say
+	// nothing of whether a take sent one.
+	heldPullStep(t, "the loop to send its next pull into the held link", func() ([]string, error) {
+		if sent := pullsSent(t, a); sent <= sentOpen {
+			return []string{fmt.Sprintf("%d pulls sent, the one open at the hold among them", sent)}, nil
 		}
 		return nil, nil
 	})
 	return mend
+}
+
+// pullsSent is how many pulls a's topic mailbox has sent.
+func pullsSent(t *testing.T, a *attachment) uint64 {
+	t.Helper()
+	box, ok := a.cons.(standingMailbox)
+	if !ok {
+		t.Fatalf("the attachment reads %T, not a standing pull", a.cons)
+	}
+	box.p.mu.Lock()
+	defer box.p.mu.Unlock()
+	return box.p.sent
 }
 
 // EVERY STANDING PULL HAS ONE OWNER AND ONE END: an attachment while it reads,

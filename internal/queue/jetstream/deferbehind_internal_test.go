@@ -103,6 +103,8 @@ func deferAcrossStall(t *testing.T, defers, calls int) ([]string, int) {
 	}
 	a := attachmentOf(t, q, topic)
 	member := inspector(q)
+	// The member, mended, answers the pull stallPull saw go into the held
+	// link with e2, as e1 crosses back.
 	mend := stallPull(t, q, a, topic, link, func() {
 		for _, label := range []string{"e1", "e2"} {
 			if err := member.Publish(ctx, topic, &events.Event{ID: uuid.New(), Type: label,
