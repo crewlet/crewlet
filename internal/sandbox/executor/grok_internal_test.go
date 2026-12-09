@@ -326,14 +326,18 @@ func TestTheGrokHelperExportsAStoreAsItsRecord(t *testing.T) {
 	}
 }
 
-// A GROK SESSION CARRIES TO ANOTHER BOX'S HOME WITH ITS SUBAGENTS: the pack
-// is the record first, then the session's directory, its store a copy and no
-// lock or link in it, then each subagent its transcripts name; the other
-// box's gate restores each directory under its own sessions and continues the
-// session (2.0.15 resumed such a copy in another home, measured).
+// A GROK SESSION CARRIES TO ANOTHER BOX'S HOME WITH ITS SUBAGENTS AND
+// TRANSCRIPTS: the pack is the record first, then the session's directory,
+// its store a copy and no lock or link in it, then each subagent its
+// transcripts name, then those transcripts; the other box's gate restores
+// each directory under its own sessions, the transcripts in place of the
+// box's own, where a summary names them and the next pack finds the
+// subagents, and continues the session (2.0.15 resumed such a copy in another
+// home, measured).
 //
 // Mutations, each red: drop the subagents' loop; pack a lock; restore the
-// session under the writer's path.
+// session under the writer's path; leave the transcripts out or the box's own
+// in place.
 func TestAGrokSessionCarriesToAnotherBoxsHome(t *testing.T) {
 	t.Parallel()
 	rt := grokNodeRuntime(t)
@@ -342,6 +346,12 @@ func TestAGrokSessionCarriesToAnotherBoxsHome(t *testing.T) {
 	untar(t, grokFixture(t, "subagent-fg.session.tgz"), from.GrokSessions())
 	writeHere(t, filepath.Join(from.GrokSessions(), session, "usage.json.lock"))
 	writeHere(t, filepath.Join(from.GrokProjects(), "tmp-a", "agent-transcripts", session, "subagents", child+".jsonl"))
+	transcript := filepath.Join("tmp-a", "agent-transcripts", session, session+".jsonl")
+	if err := os.WriteFile(filepath.Join(from.GrokProjects(), transcript), []byte("the whole conversation\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(to.GrokProjects(), "tmp-b", "agent-transcripts", session, session+".jsonl")
+	writeHere(t, stale)
 	if err := os.Symlink("/etc/hostname", filepath.Join(from.GrokSessions(), session, "linked")); err != nil {
 		t.Fatal(err)
 	}
@@ -359,9 +369,10 @@ func TestAGrokSessionCarriesToAnotherBoxsHome(t *testing.T) {
 	if err != nil || len(members) == 0 || members[0] != session+".jsonl" ||
 		!slices.Contains(members, session+"/session.sqlite") || !slices.Contains(members, session+"/meta.json") ||
 		!slices.Contains(members, child+".jsonl") || !slices.Contains(members, child+"/session.sqlite") ||
+		!slices.Contains(members, "projects/"+filepath.ToSlash(transcript)) ||
 		strings.Contains(string(list), ".lock") || strings.Contains(string(list), "linked") {
-		t.Fatalf("the archive lists %q (%v), want the record first, the store, the subagent, no lock or link",
-			list, err)
+		t.Fatalf("the archive lists %q (%v), want the record first, the store, the subagent, its transcripts, "+
+			"no lock or link", list, err)
 	}
 	writeHere(t, to.SessionCarried())
 	archive, _ := os.ReadFile(from.WorkDir() + "/held")
@@ -376,6 +387,16 @@ func TestAGrokSessionCarriesToAnotherBoxsHome(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(to.GrokSessions(), name)); err != nil {
 			t.Errorf("%s is not under the continuing box's sessions: %v", name, err)
 		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(to.GrokProjects(), transcript)); string(got) != "the whole conversation\n" {
+		t.Errorf("the continuing box's transcript is %q, want the carried one", got)
+	}
+	if _, err := os.Stat(filepath.Join(to.GrokProjects(), "tmp-a", "agent-transcripts", session, "subagents",
+		child+".jsonl")); err != nil {
+		t.Errorf("the subagent's transcript is not restored, so the next pack would not find it: %v", err)
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Errorf("the box's own transcript of the session stayed beside the carried one")
 	}
 }
 

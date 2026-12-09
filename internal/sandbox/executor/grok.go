@@ -288,7 +288,7 @@ func grokSessionGate(session Session, paths Paths, rewired bool) string {
 	staged := paths.SessionStaging()
 	carried := q(paths.SessionCarried())
 	in := staged + "/in"
-	sessions := q(paths.GrokSessions())
+	sessions, projects := q(paths.GrokSessions()), q(paths.GrokProjects())
 	restore := strings.Join([]string{
 		"rm -rf " + q(staged),
 		"mkdir -p " + q(in) + " " + sessions,
@@ -304,8 +304,14 @@ func grokSessionGate(session Session, paths Paths, rewired bool) string {
 		`mv "$y" ` + sessions + `/"$s"`,
 		`ge=`,
 		`for gc in ` + q(in) + `/*; do [ -d "$gc" ] || continue; gn=${gc##*/}; ` +
-			`case $gn in .*|*[!0-9A-Za-z_-]*) ge=1; break;; esac; ` +
+			`case $gn in projects) continue;; .*|*[!0-9A-Za-z_-]*) ge=1; break;; esac; ` +
 			`{ rm -rf ` + sessions + `/"$gn" && mv "$gc" ` + sessions + `/"$gn"; } || { ge=1; break; }; done`,
+		// THE SESSION'S TRANSCRIPTS replace the box's, each under the slug
+		// it was filed by, where a compaction's summary names it.
+		`rm -rf ` + projects + `/*/agent-transcripts/"$s"`,
+		`for gt in ` + q(in) + `/projects/*/agent-transcripts/"$s"; do [ -d "$gt" ] || continue; ` +
+			`gl=${gt%/agent-transcripts/*}; gl=${gl##*/}; { mkdir -p ` + projects + `/"$gl"/agent-transcripts && ` +
+			`mv "$gt" ` + projects + `/"$gl"/agent-transcripts/"$s"; } || { ge=1; break; }; done`,
 		`[ -z "$ge" ]`,
 	}, " && ")
 	line(`s=%s sf=-r k=yes w= h= d=`, q(session.ID))
@@ -356,16 +362,16 @@ func grokSessionGate(session Session, paths Paths, rewired bool) string {
 }
 
 // grokArchiveFormat is the layout a Grok Build run packs its session in
-// ([grokPackAt]) and the one it restores ([grokSessionGate]): one gzipped tar
-// whose first member is `<session>.jsonl`, the session's record as the helper
-// exports it, which the transcript reads; then `<session>/`, its directory as
-// [Paths.GrokSessions] keeps it, its store a consistent copy (`session.sqlite`,
-// the helper's snapshot) beside every other regular file but the harness's
-// locks and the store's journal; then, alike, each subagent's record and
-// directory. A resume needs no file outside its directory, its meta.json
-// among them (measured on 2.0.15: a store without it is "No session found").
-// A layout an older reader cannot read is a new format, and no reader of an
-// earlier one remains.
+// ([grokPackAt]) and restores ([grokSessionGate]): one gzipped tar, first
+// `<session>.jsonl`, the record the helper exports, which the transcript
+// reads; then `<session>/`, its directory, its store the helper's snapshot
+// beside every other regular file but locks and the store's journal; then
+// each subagent's record and directory alike; then
+// `projects/<slug>/agent-transcripts/<session>/`, which a compaction's summary
+// names to the model and the next pack finds the subagents by. A resume needs
+// no other file, its meta.json among them (measured on 2.0.15: a store
+// without it is "No session found"). A layout an older reader cannot read is a
+// new format, and no reader of an earlier one remains.
 const grokArchiveFormat = 3
 
 // ArchiveFormat is the layout a Grok Build run packs its session in ([carrier]).
@@ -443,18 +449,20 @@ func grokCapture(paths Paths) string {
 
 // grokPackAt packs the session s names into at.staged and moves it over
 // at.dest, its digest kept ([packDigest]): the members [grokArchiveFormat]
-// names, the session's first, then each subagent its transcripts directory
-// names (`agent-transcripts/<session>/subagents/<child>.jsonl`, measured on
+// names, the session's first,
+// then each subagent its transcripts directory names
+// (`agent-transcripts/<session>/subagents/<child>.jsonl`, measured on
 // 2.0.15), by an id of Grok's own characters, once, where its store is in the
-// box. THE STORE IS COPIED, NEVER TARRED: the helper's snapshot is whole
-// beside a harness still writing it, so a pack beside a working one is the
-// same pack. One the helper refuses, or a box with no node to run it on,
-// packs nothing and says why.
+// box, then the session's transcripts. THE STORE IS COPIED, NEVER TARRED: the
+// helper's snapshot is whole beside a harness still writing it, so a pack
+// beside a working one is the same pack. One the helper refuses, or a box with
+// no node to run it on, packs nothing and says why.
 func grokPackAt(paths Paths, at packAt) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
 	sessions, in, errFile := q(paths.GrokSessions()), q(at.staged+"/in"), q(at.staged+"/error")
+	projects, capture := q(paths.GrokProjects()), q(at.staged+"/capture")
 	helper := `"$gn" --no-warnings ` + q(paths.GrokHelper())
 	// ONE SESSION's members, gs its id: the record, the store's copy, then
 	// every other regular file directly in it or one level down.
@@ -463,15 +471,22 @@ func grokPackAt(paths Paths, at packAt) string {
 		` && ( cd ` + sessions + `/"$gs" && find . -maxdepth 2 -type f ! -name '*.lock' ! -name 'session.sqlite*' ) > ` + q(at.staged+"/files") +
 		` && while IFS= read -r gf; do gf=${gf#./}; case $gf in */*) mkdir -p ` + in + `/"$gs/${gf%/*}" || exit 1;; esac; ` +
 		`cp ` + sessions + `/"$gs/$gf" ` + in + `/"$gs/$gf" || exit 1; done < ` + q(at.staged+"/files") + `; }`
+	// THE SESSION'S TRANSCRIPTS, each working directory's, their regular
+	// files alone, under the slug Grok filed them by.
+	transcripts := `for gt in ` + projects + `/*/agent-transcripts/"$s"; do [ -d "$gt" ] && [ ! -L "$gt" ] || continue; ` +
+		`gl=${gt%/agent-transcripts/*}; gl=projects/${gl##*/}/agent-transcripts/$s; ` +
+		`( cd "$gt" && find . -type f ) > ` + q(at.staged+"/files") + ` && while IFS= read -r gf; do gf=${gf#./}; ` +
+		`mkdir -p ` + in + `/"$gl/$(dirname "$gf")" && cp "$gt/$gf" ` + in + `/"$gl/$gf" || exit 1; done < ` + q(at.staged+"/files") +
+		` || exit 1; done`
+	tar := `tar -czf ` + capture + ` -C ` + in + ` $gm < /dev/null > /dev/null 2>> ` + errFile
 	line(`x=%s/"$s"`, sessions)
 	line(`if [ -s "$x/session.sqlite" ] && [ ! -L "$x" ]; then`)
 	line(`  if [ -z "$gn" ]; then`)
 	line(`    echo "crewlet: the session $s was not packed to be continued in another box: this box holds no node of Grok Build's runtime, which reads its store" >&2`)
 	line(`  elif command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
-	line(`    rm -rf %s; ge=; gs=$s; if mkdir -p %s && ( %s ) && gm="$s.jsonl $s" && for gp in %s/*/agent-transcripts/"$s"/subagents/*.jsonl; do [ -f "$gp" ] || continue; gs=${gp##*/}; gs=${gs%%.jsonl}; case $gs in ''|"$s"|*[!0-9A-Za-z_-]*) continue;; esac; case " $gm " in *" $gs "*) continue;; esac; [ -s %s/"$gs"/session.sqlite ] && [ ! -L %s/"$gs" ] || continue; ( %s ) || { ge=1; break; }; gm="$gm $gs.jsonl $gs"; done && [ -z "$ge" ] && { tar -czf %s -C %s $gm < /dev/null > /dev/null 2>> %s; } && %s && mv -f %s %s; then packed=1; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
-		q(at.staged), q(at.staged+"/in"), one, q(paths.GrokProjects()), sessions, sessions, one,
-		q(at.staged+"/capture"), in, errFile, packDigest(paths, "s", at.staged), q(at.staged+"/capture"),
-		q(at.dest), errFile)
+	line(`    rm -rf %s; ge=; gs=$s; if mkdir -p %s && ( %s ) && gm="$s.jsonl $s" && for gp in %s/*/agent-transcripts/"$s"/subagents/*.jsonl; do [ -f "$gp" ] || continue; gs=${gp##*/}; gs=${gs%%.jsonl}; case $gs in ''|"$s"|*[!0-9A-Za-z_-]*) continue;; esac; case " $gm " in *" $gs "*) continue;; esac; [ -s %s/"$gs"/session.sqlite ] && [ ! -L %s/"$gs" ] || continue; ( %s ) || { ge=1; break; }; gm="$gm $gs.jsonl $gs"; done && [ -z "$ge" ] && ( %s ) && { [ ! -d %s ] || gm="$gm projects"; } && { %s; } && %s && mv -f %s %s; then packed=1; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
+		q(at.staged), q(at.staged+"/in"), one, projects, sessions, sessions, one, transcripts, q(at.staged+"/in/projects"),
+		tar, packDigest(paths, "s", at.staged), capture, q(at.dest), errFile)
 	line(`    rm -rf %s`, q(at.staged))
 	line(`  else`)
 	line(`    echo 'crewlet: this box has no tar and gzip, so the session was not packed to be continued in another box' >&2`)
