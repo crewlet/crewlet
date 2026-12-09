@@ -900,7 +900,8 @@ func TestADesignLayoutReachesThePipeline(t *testing.T) {
 // EVERY REFUSAL OF THE PIPELINE AND THE DOMAIN HAS ITS OWN ANSWER, so a client
 // branches on a code, and none of them reads as the node failing: a keyed
 // write that reached only data nodes of the older build, which refuse the
-// digest of its request unread, is 503 too, never a 500.
+// digest of its request unread, is 503 too, never a 500, and so is a publish
+// retry whose landed read no data node serves, never a 412.
 func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -934,6 +935,8 @@ func TestEveryRefusalOfAPublishHasItsOwnAnswer(t *testing.T) {
 		{statelog.ErrUnavailable, 503, "unavailable"},
 		{&estaterouter.ErrUnknownKeys{Op: "artifacts.publish", Keys: []string{"args.Input.Asked"},
 			Nodes: []string{"data-a"}, Unserved: &estaterouter.ErrUnserved{Detail: "data-a"}}, 503, "unavailable"},
+		{&estaterouter.ErrUnserved{Detail: `data-a does not know the operation "artifacts.landed"`}, 503,
+			"unavailable"},
 	} {
 		g := newRig(t, true)
 		g.pipeline.err = c.err

@@ -42,6 +42,11 @@ type run struct {
 	// upload is the caller's upload, claimed by this run; nil for none.
 	upload *record
 
+	// first reports a run that claimed its upload open: it holds no attempt
+	// of its operation's work on it, so a landed read that fails gives the
+	// upload back (package doc, "A retry whose first attempt landed").
+	first bool
+
 	// stage is the record the objects this run writes are reserved under:
 	// the upload's, or the run's own, created on first use.
 	stage    *record
@@ -129,11 +134,11 @@ func (s *Service) newRun(ctx context.Context, c artifactsdomain.Call, op string,
 		files: map[string]*pending{}, removes: map[string]bool{}, vendored: map[string]bool{},
 		versions: map[int]artifactsdomain.Version{}}
 	if upload != "" {
-		claimed, err := s.claim(ctx, op, principal, upload, p, id) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
+		claimed, first, err := s.claim(ctx, op, principal, upload, p, id) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
 		if err != nil {
 			return nil, err
 		}
-		r.upload, r.stage = claimed, claimed
+		r.upload, r.stage, r.first = claimed, claimed, first
 		return r, nil
 	}
 	if c.OpKey == "" {
@@ -204,14 +209,16 @@ func (s *Service) takeClaim(rec *record) error {
 }
 
 // claim takes the caller's upload for one finalize: open and in its window, or
-// already claimed by this very operation, op (its retry).
+// already claimed by this very operation, op (its retry). first reports the
+// upload taken open, by the operation's first attempt to reach a finalize.
 func (s *Service) claim(ctx context.Context, op, principal, upload string,
-	p purpose, id artifacts.ID) (*record, error) {
+	p purpose, id artifacts.ID) (claimed *record, first bool, err error) {
 
-	if _, err := s.ownRecord(ctx, principal, upload); err != nil {
-		return nil, err
+	if _, err = s.ownRecord(ctx, principal, upload); err != nil {
+		return nil, false, err
 	}
-	return s.updateRecord(ctx, upload, func(r *record) error {
+	claimed, err = s.updateRecord(ctx, upload, func(r *record) error {
+		first = false
 		switch {
 		case r.Purpose != p || r.Artifact != artifactString(id):
 			return fmt.Errorf("%w: upload %s is not one for this %s", ErrInvalid, upload, p)
@@ -227,8 +234,10 @@ func (s *Service) claim(ctx context.Context, op, principal, upload string,
 			return fmt.Errorf("%w: %s", ErrUploadExpired, upload)
 		}
 		r.State, r.FinalizeKey, r.Claimed = stateFinalizing, op, s.now()
+		first = true
 		return nil
 	})
+	return claimed, first, err
 }
 
 // answered is the outcome a retry of a publish that already closed its upload
@@ -339,14 +348,7 @@ func (r *run) compose(ctx context.Context, mode manifest.Mode, specs []FileSpec,
 	if err != nil {
 		return artifactsdomain.PublishInput{}, err
 	}
-	r.counts = &FileCounts{}
-	for _, e := range m.Files {
-		if e.Carried {
-			r.counts.Carried++
-		} else {
-			r.counts.Stored++
-		}
-	}
+	r.counts = countsOf(m)
 	return artifactsdomain.PublishInput{
 		Contract: resolved, Capabilities: caps, Manifest: m, Uploaded: uploaded, SearchText: search,
 		BrandOff: brandOff,

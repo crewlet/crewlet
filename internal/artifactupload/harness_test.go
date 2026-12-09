@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -140,6 +141,15 @@ type harness struct {
 	// adopted is the company's adopted brand the domain answers, nil for
 	// none: what a brand copy and a deck begun in the brand read.
 	adopted *artifactsdomain.Adoption
+
+	// landedAsks is every landed read the pipeline made, as it asked it.
+	landedAsks []landedAsk
+}
+
+// landedAsk is one landed read: the operation and the level it was asked at.
+type landedAsk struct {
+	opID  string
+	level statelog.ReadLevel
 }
 
 // brandReads is the domain's reader answering the case's adopted brand: an
@@ -156,6 +166,24 @@ type brandReads struct {
 func (r brandReads) CarriedVersion(ctx context.Context, id artifacts.ID, number int) (
 	artifactsdomain.Version, error) {
 	return r.Version(ctx, id, number)
+}
+
+// Landed records the ask and reads the domain's own copy, which in process is
+// the log's end: the harness's reader holds no read index, so a linearizable
+// read is answered at the level that copy serves.
+func (r brandReads) Landed(ctx context.Context, id artifacts.ID, opID string, fresh statelog.Freshness) (
+	artifactsdomain.Landed, error) {
+	r.h.mu.Lock()
+	r.h.landedAsks = append(r.h.landedAsks, landedAsk{opID: opID, level: fresh.Level})
+	r.h.mu.Unlock()
+	return r.Reader.Landed(ctx, id, opID, statelog.Freshness{Level: statelog.ReadStale})
+}
+
+// asks is every landed read the pipeline made so far.
+func (h *harness) asks() []landedAsk {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.landedAsks)
 }
 
 func (r brandReads) Brand(context.Context, statelog.Freshness) (artifactsdomain.Adoption, bool, error) {
