@@ -561,11 +561,15 @@ func (v *valueStream) Write(p []byte) (int, error) {
 	for len(p) > 0 {
 		if len(v.held) == 0 && len(p) >= 2*long {
 			at, err := v.step(p, len(p), false)
-			v.gather(p[at:])
+			if err == nil {
+				err = v.gather(p[at:])
+			}
 			return v.result(n, err)
 		}
 		k := min(len(p), 3*long-len(v.held))
-		v.gather(p[:k])
+		if err := v.gather(p[:k]); err != nil {
+			return v.result(n, err)
+		}
 		if len(v.held) < 2*long {
 			return n, nil
 		}
@@ -585,14 +589,24 @@ func (v *valueStream) Write(p []byte) (int, error) {
 
 // gather appends b to what the stream holds, growing it as a slice grows but
 // never past three times the longest value: a text far shorter than its
-// longest value holds no more than itself.
-func (v *valueStream) gather(b []byte) {
+// longest value holds no more than itself. A piece that would carry it past
+// that is refused, never held. Write cannot reach the refusal (it gathers at
+// most what fills the three, and a step leaves at most one value's length
+// undecided); it holds the figure the "values" term counts against a caller
+// that breaks that.
+func (v *valueStream) gather(b []byte) error {
+	most := 3 * v.values.longest
+	if len(v.held) > most || len(b) > most-len(v.held) {
+		return fmt.Errorf("sandbox: the value pass was handed %d bytes beside the %d it holds, past the %d, "+
+			"three times the longest value, it may hold", len(b), len(v.held), most)
+	}
 	if need := len(v.held) + len(b); need > cap(v.held) {
-		grown := make([]byte, len(v.held), min(max(need, 2*cap(v.held)), 3*v.values.longest))
+		grown := make([]byte, len(v.held), min(max(need, 2*cap(v.held)), most))
 		copy(grown, v.held)
 		v.held = grown
 	}
 	v.held = append(v.held, b...)
+	return nil
 }
 
 // Close decides every place still held, as the text's end decides them, and

@@ -2,6 +2,8 @@ package executor
 
 import (
 	"bytes"
+	"io"
+	"math"
 	"strings"
 	"testing"
 
@@ -220,5 +222,31 @@ func TestAShapeMarkerAtARunsStartIsKeptAsMediaInClear(t *testing.T) {
 				t.Errorf("the run under the key is not redacted whole (%d members)", len(members))
 			}
 		})
+	}
+}
+
+// A TOKEN'S HOLD REFUSES A PIECE THAT WOULD CARRY IT PAST ITS FIGURE, never
+// holding it: [textTokenHeldBytes] is what the room counts, so a caller
+// handing more fails the scrub rather than outgrowing it. The lexer itself
+// never hands such a piece ([mediaTextScrub.feed]).
+//
+// Mutation: drop the refusal, and the piece is held past the figure.
+func TestATokensHoldRefusesAPiecePastItsFigure(t *testing.T) {
+	t.Parallel()
+	m := newScrubber(nil).finding(&mediaPlan{on: true, allowance: math.MaxInt64}).mediaText(io.Discard)
+	m.holding = true
+	if err := m.feed(bytes.Repeat([]byte("A"), textTokenHeldBytes-1)); err != nil {
+		t.Fatalf("the premise: a piece one byte short of the figure was refused: %v", err)
+	}
+	if err := m.feed([]byte("AB")); err == nil {
+		t.Errorf("a piece of 2 bytes beside %d held was taken, past the %d a token may hold",
+			textTokenHeldBytes-1, textTokenHeldBytes)
+	}
+	if len(m.held) != textTokenHeldBytes-1 || cap(m.held) > textTokenHeldBytes {
+		t.Errorf("the refused piece left %d bytes held in %d of room, want %d within %d", len(m.held),
+			cap(m.held), textTokenHeldBytes-1, textTokenHeldBytes)
+	}
+	if err := m.feed([]byte("A")); err != nil {
+		t.Errorf("a piece that fills the hold to its figure exactly was refused: %v", err)
 	}
 }
