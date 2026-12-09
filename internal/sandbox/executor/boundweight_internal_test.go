@@ -6,12 +6,13 @@ import (
 )
 
 // atBoundAtOnce is how many of this package's at-the-bound cases build and
-// read their bodies at once: each holds a few lines of [maxLineBytes] (the
-// lines, their archive, the joined record) or a medium of up to 100 MiB and its
-// copies, and the race detector's shadow takes the heap to about twice over in
-// RSS. Four harnesses' six cases each, built side by side, held about 768 MB
-// live and took the package's race binary past 8 GiB (#2474); two at a time
-// keep its at-bound bodies under a gibibyte, whatever -parallel is.
+// read their bodies at once. Each alone under -race on a 4-CPU slot peaks at
+// most 815 MiB of RSS past the test binary's own 115 (a chat line's 40 MiB
+// stages; one line-bound case, 806), and the whole package at two peaks at
+// 6,731 MiB where main's is killed at the 9 GB cap, 8,960 (#2474). Two leave
+// that cap about two cases' room and a third one; CI's 16 GB runner has room
+// for either. The longest gated test, 312 s at one, stays off the package's
+// critical path at two.
 const atBoundAtOnce = 2
 
 // atBound is the weight every at-the-bound case of this package holds while it
