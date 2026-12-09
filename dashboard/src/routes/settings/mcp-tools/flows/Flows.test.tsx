@@ -3,12 +3,14 @@
  * back until the engine has said what it would meet.
  */
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { Router } from "~/app/router.tsx";
 import { TestClient } from "~/test/client.tsx";
 import { afterMicrotasks } from "~/test/settle.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
+import { readEntity } from "~/protocol/configWrite.ts";
 import type { McpCheckAnswer, McpServerAnswer } from "~/contract/mcp.ts";
 import { removeServer, restartServer, setEnabled, storeValue, testServer } from "../api.ts";
 import type { McpData } from "../data.ts";
@@ -134,6 +136,11 @@ vi.mock("~/protocol/configWrite.ts", async (actual) => ({
     entity: { name: "linear" },
     etag: '"entry-r1"',
   })),
+  readEntity: vi.fn(async () => ({
+    kind: "entity",
+    entity: { name: "linear" },
+    etag: '"entry-r1"',
+  })),
 }));
 
 function Host({ data }: { data: McpData }) {
@@ -163,6 +170,8 @@ beforeEach(() => vi.clearAllMocks());
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
   location.hash = "";
 });
 
@@ -201,6 +210,45 @@ test("a removal waits on its dry run, asks to clear what names the server, and s
     "linear",
     { clear: true, deleteSecrets: ["LINEAR_TOKEN"] },
     expect.objectContaining({ etag: '"entry-r1"', dryRun: false }),
+  );
+});
+
+// THE REMOVAL'S READ IS THE DIALOG'S OWN, made as it opens: one the engine
+// refused naming a wait is made again once that ends ([readEntity]), and the
+// dry run runs on the entry it answered. Mutation: read the entry once, as a
+// press does, and the dialog says the removal can't be checked.
+test("a removal reads its entry again after the wait the engine named", async () => {
+  const actual = await vi.importActual<typeof import("~/protocol/configWrite.ts")>(
+    "~/protocol/configWrite.ts",
+  );
+  vi.mocked(readEntity).mockImplementationOnce(actual.readEntity);
+  let refuse = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      if (new URL(String(input), location.href).pathname !== "/config/mcp-servers/linear") {
+        return new Promise<Response>(() => {});
+      }
+      if (!refuse) {
+        return Promise.resolve(engineJson({ name: "linear" }, 200, { ETag: '"entry-r2"' }));
+      }
+      refuse = false;
+      return Promise.resolve(
+        engineJson({ error: "unavailable", detail: "catching up" }, 503, { "Retry-After": "2" }),
+      );
+    }),
+  );
+  vi.useFakeTimers();
+  mountAt("#/settings/mcp-tools?flow=remove&server=linear");
+  await settle();
+  expect(removeServer).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await settle();
+  expect(removeServer).toHaveBeenCalledWith(
+    "linear",
+    { clear: true, deleteSecrets: [] },
+    expect.objectContaining({ etag: '"entry-r2"', dryRun: true }),
+    expect.anything(),
   );
 });
 

@@ -6,7 +6,13 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { TreeInput } from "@crewlethq/ui";
 import { baseName } from "~/lib/code.ts";
 import { codeRest } from "~/lib/useCodeQuery.ts";
-import { QueryError, queryErrorCode, type CodeTreeEntry } from "~/protocol/index.ts";
+import {
+  QueryError,
+  queryErrorCode,
+  questionWaitMs,
+  readThroughWaits,
+  type CodeTreeEntry,
+} from "~/protocol/index.ts";
 import { sortEntries } from "./entries.ts";
 import { REFUSED_CODES, refusalSentence } from "./marks.ts";
 
@@ -96,13 +102,20 @@ const READING: Level = {
   pageFailed: false,
 };
 
+/**
+ * Read what the queue holds, [TREE_READS_AT_ONCE] at a time. A directory's
+ * FIRST page is read again after a wait the engine named for it, the
+ * directory loading meanwhile, since a refusal drawn in its place offers
+ * nothing to press; a later page is Load more's, whose failure is said
+ * beside that press ([questionWaitMs]).
+ */
 function pump(k: Kept): void {
   while (k.flying < TREE_READS_AT_ONCE && k.queue.length > 0) {
     const { dir, cursor } = k.queue.shift()!;
     const generation = k.generation;
     k.flying++;
-    codeRest
-      .query(
+    const read = (signal: AbortSignal) =>
+      codeRest.query(
         "code_tree",
         {
           name: k.repo,
@@ -110,8 +123,10 @@ function pump(k: Kept): void {
           ...(dir ? { path: dir } : {}),
           ...(cursor ? { cursor } : {}),
         },
-        k.controller.signal,
-      )
+        signal,
+      );
+    const signal = k.controller.signal;
+    (cursor ? read(signal) : readThroughWaits(read, signal, questionWaitMs))
       .then(
         (answer) => {
           if (generation !== k.generation) return;

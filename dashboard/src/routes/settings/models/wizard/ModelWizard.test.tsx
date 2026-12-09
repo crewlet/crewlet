@@ -42,7 +42,7 @@ vi.mock("../api.ts", () => ({
 }));
 const checkModel = vi.hoisted(() => vi.fn());
 vi.mock("../useCheckModel.ts", () => ({ useCheckModel: () => checkModel }));
-vi.mock("~/protocol/configWrite.ts", () => ({ getConfig: vi.fn() }));
+vi.mock("~/protocol/configWrite.ts", () => ({ getConfig: vi.fn(), readConfig: vi.fn() }));
 
 const answers: Record<string, unknown> = {};
 vi.mock("~/lib/useQuery.ts", () => ({
@@ -56,7 +56,15 @@ vi.mock("~/lib/useQuery.ts", () => ({
 }));
 
 const api = await import("../api.ts");
-const { getConfig } = await import("~/protocol/configWrite.ts");
+const { getConfig, readConfig } = await import("~/protocol/configWrite.ts");
+
+/**
+ * The document as both of its reads answer it: a press's and the screen's are
+ * one read here, and a case that tells them apart asks which was made.
+ */
+function documentReads(answer: () => ReturnType<typeof getConfig>) {
+  for (const read of [getConfig, readConfig]) vi.mocked(read).mockImplementation(answer);
+}
 
 const DOC = {
   name: "Acme",
@@ -166,7 +174,7 @@ beforeEach(() => {
       },
     ],
   };
-  vi.mocked(getConfig).mockImplementation(async () => {
+  documentReads(async () => {
     calls.push("read");
     return { kind: "document", document: structuredClone(DOC), etag: '"rev-1"' };
   });
@@ -294,6 +302,33 @@ test("Finish and save from the Model step saves with the defaults of the steps l
   expect(entry.max_concurrent).toBeUndefined();
   expect(entry.timeout_seconds).toBeUndefined();
   expect(location.hash).toContain("settings/models/sonnet-key");
+});
+
+/**
+ * REVIEW'S CHECK AS REVIEW OPENS IS THE SCREEN'S READ, which waits out a wait
+ * the engine named ([readConfig]); Finish's press reads once, its refusal the
+ * press's to say. Mutation: read once as Review opens, and a refusal naming a
+ * wait is said on Review and never asked again.
+ */
+test("Review opening reads the document for the screen, and Finish's press reads it once", async () => {
+  show();
+  await walkToReview();
+  expect(vi.mocked(readConfig)).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(getConfig)).not.toHaveBeenCalled();
+  cleanup();
+  vi.clearAllMocks();
+  show();
+  fireEvent.change(screen.getByRole("textbox", { name: /Name/ }), {
+    target: { value: "sonnet-key" },
+  });
+  press("Continue");
+  fireEvent.change(keyField(), { target: { value: "sk-ant-api03-new" } });
+  press("Continue");
+  fireEvent.click(screen.getByRole("radio", { name: /Sonnet/ }));
+  press("Finish and save");
+  await waitFor(() => expect(calls.at(-1)).toMatch(/^write:/));
+  expect(vi.mocked(getConfig)).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(readConfig)).not.toHaveBeenCalled();
 });
 
 test("Finish and save tests the credential, then stores it with its draft before the document that names it", async () => {
@@ -515,7 +550,7 @@ function splitData(): ModelsData {
 }
 
 test("Acme's coding split survives an edit of default for its key", async () => {
-  vi.mocked(getConfig).mockImplementation(async () => {
+  documentReads(async () => {
     calls.push("read");
     return { kind: "document", document: structuredClone(SPLIT_DOC), etag: '"rev-1"' };
   });
@@ -1273,7 +1308,7 @@ test("a reload asks before it throws a typed draft away, and not before anything
 test("with no sandbox, Finish and save sets up this host, then tests and saves the first coding model", async () => {
   const doc = structuredClone(DOC) as Record<string, any>;
   delete doc.providers.sandbox;
-  vi.mocked(getConfig).mockImplementation(async () => {
+  documentReads(async () => {
     calls.push("read");
     return { kind: "document", document: structuredClone(doc), etag: '"rev-1"' };
   });
@@ -1376,7 +1411,7 @@ const savedDoc = () =>
 // A COMPANY'S FIRST MODEL PINS NOBODY: it joins the default fleet, and every
 // seat job and both helpers run there, in the one revision that adds it.
 test("a company's first model joins the default fleet, with every seat and helper on it", async () => {
-  vi.mocked(getConfig).mockImplementation(async () => ({
+  documentReads(async () => ({
     kind: "document",
     document: structuredClone(NO_MODEL),
     etag: '"rev-1"',
@@ -1495,7 +1530,7 @@ test.each([
 // ONE REVISION: the model and its place in the default fleet are written together,
 // and nobody is moved onto it but a first model's seats.
 test("a ticked box writes the model and its default-fleet membership as one revision", async () => {
-  vi.mocked(getConfig).mockImplementation(async () => ({
+  documentReads(async () => ({
     kind: "document",
     document: {
       ...structuredClone(DOC),

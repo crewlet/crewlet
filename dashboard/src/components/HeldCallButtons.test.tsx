@@ -1,9 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ToastProvider } from "@crewlethq/ui";
 
 import { HeldCallButtons } from "./HeldCallButtons.tsx";
 import { answerHeldCall, readHeldCall } from "~/lib/heldCall.ts";
+import { RestError } from "~/protocol/rest.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
 
 vi.mock("~/lib/heldCall.ts", async (actual) => ({
   ...(await actual<typeof import("~/lib/heldCall.ts")>()),
@@ -21,7 +23,10 @@ vi.mock("~/lib/useWriteAccess.ts", () => ({
   useAnswerHold: () => "Only the seat's lead answers this.",
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 // AN OPERATE CALL IS ALLOWED ONCE ONLY AFTER IT IS READ WHOLE: it offers no
 // Always allow, its approvers are decided by the engine rather than held here,
@@ -36,7 +41,7 @@ test("an operate call is allowed once only after it is read whole", async () => 
   const review = screen.getByText("Review and allow once").closest("button");
   expect(review?.disabled || review?.getAttribute("aria-disabled") === "true").toBe(false);
   fireEvent.click(review as HTMLButtonElement);
-  await waitFor(() => expect(readHeldCall).toHaveBeenCalledWith("h1"));
+  await waitFor(() => expect(readHeldCall).toHaveBeenCalledWith("h1", expect.any(AbortSignal)));
   await screen.findByText(/echo two/);
   fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
   await waitFor(() => expect(answerHeldCall).toHaveBeenCalledWith("h1", "once", "ab".repeat(32)));
@@ -88,4 +93,30 @@ test("a merge's review reads as the merge, and Allow once names what was shown",
   expect(dialog.querySelector("a, strong, pre")).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "Allow once" }));
   await waitFor(() => expect(answerHeldCall).toHaveBeenCalledWith("h3", "once", "cd".repeat(32)));
+});
+
+// A CALL REFUSED FOR NOW is read again once the wait the engine named is out,
+// the dialog still reading meanwhile; read once, it said the refusal and Allow
+// once stayed off until it was closed and opened again. Mutation: read it once.
+test("a call the engine refused naming a wait is read again once it is out", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.mocked(readHeldCall).mockClear();
+  vi.mocked(readHeldCall).mockRejectedValueOnce(
+    new RestError(503, { error: "unavailable", message: "Not yet." }, 2, true),
+  );
+  render(
+    <ToastProvider>
+      <HeldCallButtons id="h1" seat="sre" fixed approvers="ssh" />
+    </ToastProvider>,
+  );
+  fireEvent.click(screen.getByText("Review and allow once").closest("button") as HTMLElement);
+  await afterMicrotasks();
+  expect(screen.getByText("Reading the call.")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
+  expect(readHeldCall).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Reading the call.")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await afterMicrotasks();
+  expect(readHeldCall).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/echo two/)).toBeTruthy();
 });

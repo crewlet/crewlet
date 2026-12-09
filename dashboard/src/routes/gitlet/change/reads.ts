@@ -48,6 +48,8 @@ import { usePaged, type Paged } from "~/lib/usePaged.ts";
 import {
   isAbort,
   QueryError,
+  questionWaitMs,
+  readThroughWaits,
   type CodeChangeAnswer,
   type CodeCheckRow,
   type CodeChangeDetail,
@@ -376,10 +378,10 @@ export function usePagedFindingPaths(
     {},
     partMovedBy(change, "finding_paths"),
   );
-  const { more, paging, pageError, next } = paged;
+  const { more, paging, pageError, follow } = paged;
   useEffect(() => {
-    if (more && !paging && pageError === null) next();
-  }, [more, paging, pageError, next]);
+    if (more && !paging && pageError === null) follow();
+  }, [more, paging, pageError, follow]);
   return paged;
 }
 
@@ -399,10 +401,10 @@ export function usePagedViewed(change: CodeChangeDetail): Paged<CodeViewedRow, C
     { limit: VIEWED_PAGE },
     partMovedBy(change, "viewed"),
   );
-  const { more, paging, pageError, next } = paged;
+  const { more, paging, pageError, follow } = paged;
   useEffect(() => {
-    if (more && !paging && pageError === null) next();
-  }, [more, paging, pageError, next]);
+    if (more && !paging && pageError === null) follow();
+  }, [more, paging, pageError, follow]);
   return paged;
 }
 
@@ -460,17 +462,22 @@ export function useStandingFindings(change: CodeChangeDetail, handle: string): S
       let cursor: string | undefined;
       try {
         for (;;) {
-          const page = await codeRest.query(
-            "code_change",
-            {
-              name: repo,
-              change: number,
-              part: "standing",
-              limit: CHANGE_PART_PAGE,
-              ...(cursor ? { cursor } : {}),
-            },
-            abort.signal,
-          );
+          // A PAGE THE ENGINE NAMED A WAIT FOR is read again once it is out,
+          // the dialog still reading meanwhile ([questionWaitMs]).
+          const asked = cursor;
+          const read = (signal: AbortSignal) =>
+            codeRest.query(
+              "code_change",
+              {
+                name: repo,
+                change: number,
+                part: "standing",
+                limit: CHANGE_PART_PAGE,
+                ...(asked ? { cursor: asked } : {}),
+              },
+              signal,
+            );
+          const page = await readThroughWaits(read, abort.signal, questionWaitMs);
           findings.push(...(page.findings ?? []));
           if (!page.next) break;
           // A CURSOR THAT DOES NOT MOVE is no engine's of this build: said,

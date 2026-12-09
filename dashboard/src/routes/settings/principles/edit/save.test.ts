@@ -264,6 +264,35 @@ describe("the charter's route", () => {
     });
   });
 
+  // THE PAGE'S READ WAITS OUT A WAIT THE ENGINE NAMED and reads again, so an
+  // edit opens on the engine's charter; a save, through the transport it
+  // reads with, reads once, its refusal the save's to say. Mutation: make the
+  // page's read once, or read the save's through the wait, and this fails.
+  test("the page's read is made again after the wait the engine named, a save's once", async () => {
+    vi.useFakeTimers();
+    try {
+      let refuse = true;
+      const calls = stub(() => {
+        if (!refuse) return json(CHARTER, 200, { ETag: '"charter-1"' });
+        refuse = false;
+        return json({ error: "unavailable", detail: "catching up" }, 503, { "Retry-After": "2" });
+      });
+      const read = readCharter(signal);
+      await vi.advanceTimersByTimeAsync(2_000 - 1);
+      expect(calls).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await read).toMatchObject({ kind: "charter", etag: '"charter-1"' });
+      expect(calls).toHaveLength(2);
+      refuse = true;
+      const saving = savePart({ part: "mission", base: "Ship it", draft: "Ship it well" }, signal);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await saving).toMatchObject({ kind: "refused" });
+      expect(calls).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a read of no company is none", async () => {
     stub(() => json({ error: "no_active_revision" }, 404));
     expect(await readCharter(signal)).toEqual({ kind: "none" });

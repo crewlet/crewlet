@@ -7,17 +7,19 @@
  * `protocol/act.ts`, and every screen that makes one goes through here:
  *
  *  - [getConfig] reads the active document and the entity tag that names its
- *    revision;
+ *    revision, for a press, and [readConfig] the same for a screen that draws
+ *    it (a dialog opening on it, a section);
  *  - [dryRunPatch] validates a merge patch against that revision and stores
  *    nothing;
  *  - [savePatch] stores it, carrying the audit `_summary` every revision needs;
  *  - [getEntity] reads one addressable entity (a seat, a unit, a provider, an
- *    MCP server) with the tag of its revision, [dryRunEntity] checks a
- *    replacement of it, and [putEntity] stores one — each with the same
- *    validation of the whole document behind it;
+ *    MCP server) with the tag of its revision, [readEntity] the same for a
+ *    screen, [dryRunEntity] checks a replacement of it, and [putEntity]
+ *    stores one — each with the same validation of the whole document behind
+ *    it;
  *  - [dryRunCreate] and [createEntity] ADD an MCP server or a provider: the
  *    same PUT at the new entity's own address, create-only;
- *  - [getConfigText], [dryRunDocument] and [saveDocument] read, check and
+ *  - [readConfigText], [dryRunDocument] and [saveDocument] read, check and
  *    replace the WHOLE document as the YAML a person edits;
  *  - [reloadConfig] re-publishes the active document unchanged and
  *    [revertRevision] re-activates an earlier one, each as a new revision.
@@ -26,6 +28,12 @@
  * save in between is a `conflict` to re-read rather than an overwrite. And
  * every answer is a VALUE — a success, or one of the refusals
  * `configAnswer.ts` reads — never a throw, except the caller's own abort.
+ *
+ * A SCREEN'S READ (`read…`) WAITS OUT A WAIT THE ENGINE NAMED on a `503`
+ * refusing it and reads again ([readThroughWaits]), as the REST loader asks
+ * again, so no screen draws such a refusal as its answer. A press's (`get…`)
+ * is made once: its refusal is the press's to say, and the person's to
+ * press again on.
  *
  * `configTransport` is the same requests at their lowest level, for the org
  * builder, whose model builds its own requests and settles its own unknown
@@ -43,7 +51,9 @@ import {
   pathSegment,
   rest,
   RestError,
+  readThroughWaits,
   type QueryValue,
+  type RequestOptions,
   type RestResponse,
 } from "./rest.ts";
 import type { CompanyDocument, ConfigWarning, Derived } from "./types.ts";
@@ -167,9 +177,33 @@ export type ConfigCheckOutcome =
     }
   | ConfigRefusal;
 
-/** Read the active company document and the tag naming its revision. */
+/**
+ * A GET of `path` for a screen that draws what it reads: made again after a
+ * wait the engine named on a `503` refusing it ([readThroughWaits]), and
+ * answered as a value as every read here is ([answerOf]).
+ */
+function screenRead(
+  path: string,
+  options: Omit<RequestOptions, "signal">,
+  signal: AbortSignal,
+): Promise<ConfigAnswer> {
+  return answerOf(
+    readThroughWaits((s) => rest.request("GET", path, { ...options, signal: s }), signal),
+  );
+}
+
+/** Read the active company document and the tag naming its revision, for a press. */
 export async function getConfig(signal?: AbortSignal): Promise<ConfigRead> {
-  const answer = await configTransport.current(signal);
+  return documentOf(await configTransport.current(signal));
+}
+
+/** [getConfig] for a screen that draws the document ([screenRead]). */
+export async function readConfig(signal: AbortSignal): Promise<ConfigRead> {
+  return documentOf(await screenRead("/config", {}, signal));
+}
+
+/** What a read of the document answered. */
+function documentOf(answer: ConfigAnswer): ConfigRead {
   if (answer.status === 200 && isRecord(answer.body) && answer.etag) {
     return {
       kind: "document",
@@ -268,23 +302,38 @@ export type EntityRead =
   | ConfigRefusal;
 
 /**
- * Read one entity of the active revision, with its own tag: the pair
- * [putEntity], [dryRunEntity] and a removal take back.
+ * Read one entity of the active revision, with its own tag, for a press: the
+ * pair [putEntity], [dryRunEntity] and a removal take back.
  */
 export async function getEntity(
   kind: EntityPath,
   id: string,
   signal: AbortSignal,
 ): Promise<EntityRead> {
-  const answer = await answerOf(
-    rest.request("GET", `/config/${pathSegment(kind)}/${pathSegment(id)}`, { signal }),
+  return entityOf(
+    await answerOf(
+      rest.request("GET", `/config/${pathSegment(kind)}/${pathSegment(id)}`, { signal }),
+    ),
   );
+}
+
+/** [getEntity] for a screen that draws the entity ([screenRead]). */
+export async function readEntity(
+  kind: EntityPath,
+  id: string,
+  signal: AbortSignal,
+): Promise<EntityRead> {
+  return entityOf(await screenRead(`/config/${pathSegment(kind)}/${pathSegment(id)}`, {}, signal));
+}
+
+/** What a read of an entity answered. */
+function entityOf(answer: ConfigAnswer): EntityRead {
   if (answer.status === 200 && isRecord(answer.body) && answer.etag) {
     return { kind: "entity", entity: answer.body, etag: answer.etag };
   }
   if (answer.status === 404 && engineWrote(answer)) return { kind: "missing" };
   if (answer.status >= 200 && answer.status < 300) {
-    // The same reading as [getConfig]'s: a success no write can be
+    // The same reading as [documentOf]'s: a success no write can be
     // conditional on is refused rather than taken as the entity.
     return {
       kind: "problems",
@@ -472,19 +521,18 @@ export type ConfigTextRead =
   | ConfigRefusal;
 
 /**
- * Read the active company document as YAML with the tag naming its revision:
- * the pair [dryRunDocument] and [saveDocument] take back.
+ * Read the active company document as YAML with the tag naming its revision,
+ * for the screen that edits it ([screenRead]): the pair [dryRunDocument] and
+ * [saveDocument] take back.
  */
-export async function getConfigText(signal: AbortSignal): Promise<ConfigTextRead> {
-  const answer = await answerOf(
-    rest.request("GET", "/config", { query: { format: "yaml" }, read: "text", signal }),
-  );
+export async function readConfigText(signal: AbortSignal): Promise<ConfigTextRead> {
+  const answer = await screenRead("/config", { query: { format: "yaml" }, read: "text" }, signal);
   if (answer.status === 200 && typeof answer.body === "string" && answer.etag) {
     return { kind: "text", text: answer.body, etag: answer.etag };
   }
   if (answer.status === 404 && engineWrote(answer)) return { kind: "none" };
   if (answer.status >= 200 && answer.status < 300) {
-    // [getConfig]'s reading: a success no write can be conditional on.
+    // [documentOf]'s reading: a success no write can be conditional on.
     return {
       kind: "problems",
       problems: [

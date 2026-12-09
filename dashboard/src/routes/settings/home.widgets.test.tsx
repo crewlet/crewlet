@@ -9,7 +9,7 @@
  * epoch was missing everywhere.
  */
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ComponentType } from "react";
 import { Router } from "~/app/router.tsx";
@@ -19,6 +19,7 @@ import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type { FleetActivation, FleetNode } from "~/protocol/types.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
 import { widgets } from "./home.widgets.tsx";
 
 class InertWebSocket {
@@ -132,6 +133,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   location.hash = "#/";
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -273,5 +275,31 @@ describe("the Secrets widget", () => {
     const view = mountAnswering("settings.secrets", {});
     await screen.findByText("sealed in the fleet");
     expect(unused(view.container)).toEqual({ figure: "2", names: ["USED", "SPARE"] });
+  });
+
+  // A WAIT THE ENGINE NAMED on the index is waited out with the pair, and
+  // "Not used" is counted once it answers, never said as unchecked meanwhile.
+  // Mutation: catch that refusal as the index's answer and the card says it
+  // could not check, and nothing asks again until the minute's poll.
+  test("reads the reference index again after the wait the engine named", async () => {
+    vi.useFakeTimers();
+    let refuse = true;
+    const asked = stubSecrets(() => {
+      if (!refuse) return engineJson({ references: [{ path: "a.token", name: "USED" }] }, 200);
+      refuse = false;
+      return engineJson({ error: "unavailable", detail: "catching up" }, 503, {
+        "Retry-After": "2",
+      });
+    });
+    const view = mountAnswering("settings.secrets", {});
+    await afterMicrotasks();
+    expect(asked()).toBe(1);
+    expect(screen.queryByText("could not check")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(2_000 - 1));
+    expect(asked()).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    await afterMicrotasks();
+    expect(asked()).toBe(2);
+    expect(unused(view.container)).toEqual({ figure: "1", names: ["SPARE"] });
   });
 });

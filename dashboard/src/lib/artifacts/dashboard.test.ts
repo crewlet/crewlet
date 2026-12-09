@@ -8,11 +8,12 @@
 
 import { expect, test } from "vitest";
 import { toCsv } from "@crewlethq/ui";
-import type { DashboardBoardDataset, DashboardRow } from "~/protocol/index.ts";
+import { RestError, type DashboardBoardDataset, type DashboardRow } from "~/protocol/index.ts";
 import {
   compareValues,
   csvOf,
   datasetStatus,
+  datasetWaitMs,
   definitionWords,
   exportName,
   fold,
@@ -351,4 +352,20 @@ test("an absent value and a priority of none are written as nothing, which a tab
   expect(cellText({ key: "t", type: "text" }, "")).toBe("");
   expect(cellText({ key: "p", type: "text", words: "tracker_priority" }, "none")).toBe("");
   expect(cellText({ key: "p", type: "text", words: "tracker_priority" }, "high")).toBe("High");
+});
+
+// EVERY READER OF A DATASET'S ROWS WAITS ONE RULE: the engine's read budget's
+// wait, a second at least, or the wait its 503 named; a gateway's 429 and any
+// other failure name none. Mutation: wait out the budget alone, or read a
+// gateway's 429 as the budget, and this fails.
+test("a dataset read is asked again after the budget's wait or the wait a 503 named, and no other", () => {
+  const engine = (status: number, error: string, seconds: number | null) =>
+    new RestError(status, { error, message: "No." }, seconds, true);
+  expect(datasetWaitMs(engine(429, "read_budget", 3))).toBe(3_000);
+  expect(datasetWaitMs(engine(429, "read_budget", null))).toBe(1_000);
+  expect(datasetWaitMs(engine(503, "unavailable", 2))).toBe(2_000);
+  expect(datasetWaitMs(engine(503, "unavailable", 0))).toBeNull();
+  expect(datasetWaitMs(engine(500, "internal_error", null))).toBeNull();
+  expect(datasetWaitMs(new RestError(429, { error: "read_budget" }, 3, false))).toBeNull();
+  expect(datasetWaitMs(new Error("offline"))).toBeNull();
 });

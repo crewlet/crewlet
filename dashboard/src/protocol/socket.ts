@@ -255,6 +255,19 @@ export function unavailableRetryMs(refusal: QueryRefusal | LogRefusal | null): n
 }
 
 /**
+ * The wait before a question `err` refused is asked again, in milliseconds,
+ * or `null` where it is not: an `unavailable` answer's ({@link
+ * unavailableRetryMs}), whether a frame said it or a code read over REST
+ * (`codeRest`, which refuses as a {@link QueryError}). Every other refusal is
+ * a decision, and a failure that is no refusal names no wait.
+ */
+export function questionWaitMs(err: unknown): number | null {
+  return err instanceof QueryError && err.message === "unavailable"
+    ? unavailableRetryMs(err.refusal)
+    : null;
+}
+
+/**
  * The {@link QueryErrorCode}s whose frame carries the engine's own sentence in
  * `detail`: a refusal written for the reader, which a screen shows rather than
  * a line of its own. Every other code's text stays in the engine's log.

@@ -52,7 +52,7 @@ import {
   unsettledSentence,
   type ConfigRefusal,
 } from "~/protocol/configAnswer.ts";
-import { getConfig } from "~/protocol/configWrite.ts";
+import { getConfig, readConfig } from "~/protocol/configWrite.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import type { CompanyDocument, ConfigProblem } from "~/protocol/types.ts";
 import type { CheckLine } from "~/protocol/models.ts";
@@ -547,8 +547,10 @@ export function ModelWizard({
   /**
    * Review's check: the test call where a credential is pasted (or `withTest`
    * asks for one), then the whole next document's dry run. The prepared write, or null.
+   * Review opening it reads the document for the screen ([readConfig]); Finish's
+   * press (`pressed`) reads it once, its refusal the press's to say.
    */
-  async function runCheck(withTest = false): Promise<Prepared | null> {
+  async function runCheck(withTest = false, pressed = false): Promise<Prepared | null> {
     inflight.current?.abort();
     const ctrl = new AbortController();
     inflight.current = ctrl;
@@ -574,7 +576,7 @@ export function ModelWizard({
         }
       }
       setCheck({ kind: "checking", what: "document" });
-      const read = await getConfig(ctrl.signal);
+      const read = await (pressed ? getConfig : readConfig)(ctrl.signal);
       if (read.kind !== "document") {
         setCheck({
           kind: "blocked",
@@ -760,7 +762,7 @@ export function ModelWizard({
         step === "review" && check.kind === "ready" && prepared && (original || device || tested)
           ? prepared
           : null;
-      const ready = checked ?? (await runCheck(!device));
+      const ready = checked ?? (await runCheck(!device, true));
       if (!ready && inflight.current?.signal.aborted) return;
       const saved = ready ? await save(ready) : false;
       if (!saved && !lifetime().aborted) setFinish({ kind: "failed" });

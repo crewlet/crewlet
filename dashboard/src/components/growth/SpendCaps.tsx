@@ -10,7 +10,7 @@
  * request to spend, and the table says so rather than leave a gap.
  */
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Button,
   Callout,
@@ -30,7 +30,7 @@ import { Modal } from "~/components/Modal.tsx";
 import "~/styles/growth.css";
 import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
 import type { GrowthSpend } from "~/contract/growth.ts";
-import { getConfig } from "~/protocol/configWrite.ts";
+import { readConfig } from "~/protocol/configWrite.ts";
 import { AccountList } from "./AccountList.tsx";
 import {
   capsPlan,
@@ -67,30 +67,30 @@ export function SpendCapsSection({
 }) {
   const [spend, setSpend] = useState<GrowthSpend | null>(null);
   const [failed, setFailed] = useState("");
-  const read = useCallback(
-    (signal?: AbortSignal) => {
-      getConfig(signal).then(
-        (answer) => {
-          if (signal?.aborted) return;
-          if (answer.kind === "document") setSpend(spendOf(answer.document, kind));
-          else
-            setFailed(
-              "The company's settings could not be read, so its spending caps are not shown.",
-            );
-        },
-        () =>
-          !signal?.aborted &&
+  // ONE READ AT A TIME, through any wait the engine names ([readConfig]): a
+  // newer one, or the tab leaving, ends the last.
+  const reading = useRef<AbortController | null>(null);
+  const read = useCallback(() => {
+    reading.current?.abort();
+    const ctl = new AbortController();
+    reading.current = ctl;
+    readConfig(ctl.signal).then(
+      (answer) => {
+        if (ctl.signal.aborted) return;
+        if (answer.kind === "document") setSpend(spendOf(answer.document, kind));
+        else
           setFailed(
             "The company's settings could not be read, so its spending caps are not shown.",
-          ),
-      );
-    },
-    [kind],
-  );
+          );
+      },
+      () =>
+        !ctl.signal.aborted &&
+        setFailed("The company's settings could not be read, so its spending caps are not shown."),
+    );
+  }, [kind]);
   useEffect(() => {
-    const controller = new AbortController();
-    read(controller.signal);
-    return () => controller.abort();
+    read();
+    return () => reading.current?.abort();
   }, [read]);
   return (
     <Section spacing="tight" title="Spending caps">

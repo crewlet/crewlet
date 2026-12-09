@@ -17,6 +17,7 @@ import { releaseRequestOf } from "~/lib/delegation.ts";
 import { answerHeldCall, heldAnswerWords, readHeldCall, type HeldAnswer } from "~/lib/heldCall.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useAnswerHold } from "~/lib/useWriteAccess.ts";
+import { readThroughWaits } from "~/protocol/rest.ts";
 import { GrowthDecisionReview, isGrowthAct } from "./growth/GrowthDecisionReview.tsx";
 import { HeldCallWhole } from "./HeldCallWhole.tsx";
 
@@ -161,15 +162,15 @@ function HeldCallReview({
 }) {
   const [whole, setWhole] = useState<McpHeldWhole | null>(null);
   const [failed, setFailed] = useState<string>("");
+  // READ AGAIN AFTER A WAIT THE ENGINE NAMED for it ([readThroughWaits]), the
+  // dialog still reading meanwhile; closed, it reads nothing more.
   useEffect(() => {
-    let live = true;
-    readHeldCall(id).then(
-      (read) => live && setWhole(read),
-      (err: unknown) => live && setFailed(refusalText(err)),
+    const ctl = new AbortController();
+    readThroughWaits((signal) => readHeldCall(id, signal), ctl.signal).then(
+      (read) => !ctl.signal.aborted && setWhole(read),
+      (err: unknown) => !ctl.signal.aborted && setFailed(refusalText(err)),
     );
-    return () => {
-      live = false;
-    };
+    return () => ctl.abort();
   }, [id]);
   const request = whole ? releaseRequestOf(act, whole.arguments) : null;
   return (

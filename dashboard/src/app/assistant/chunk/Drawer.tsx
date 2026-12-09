@@ -36,6 +36,7 @@ import {
   TrashGlyph,
 } from "@crewlethq/icons/glyphs";
 import { relTime } from "~/lib/format.ts";
+import { isAbort } from "~/protocol/rest.ts";
 import { useNow } from "~/lib/clock.ts";
 import { matchesRow } from "../../keymap.ts";
 import { emit } from "../bus.ts";
@@ -127,6 +128,10 @@ export function Drawer(props: DrawerProps) {
 function Panel({ unavailable, onClose, initialFocus, shape }: DrawerProps) {
   const { askDelete, askRename, resetPage, view, deletable, composer } = useAskGestures();
   const [recents, setRecents] = useState<Recent[] | null>(null);
+  // THE MENU'S READ, ended as the menu closes or the panel goes, and with it
+  // a wait the engine named for it ([recentConversations]).
+  const recentsRead = useRef<AbortController | null>(null);
+  useEffect(() => () => recentsRead.current?.abort(), []);
   // THE SHELL'S ONE CLOCK, as every relative time on screen reads it.
   const now = useNow();
 
@@ -246,11 +251,16 @@ function Panel({ unavailable, onClose, initialFocus, shape }: DrawerProps) {
               header="Your recent conversations"
               items={menu}
               onOpenChange={(open) => {
-                if (open) {
-                  void recentConversations()
-                    .then(setRecents)
-                    .catch(() => setRecents([]));
-                }
+                recentsRead.current?.abort();
+                recentsRead.current = null;
+                if (!open) return;
+                const read = new AbortController();
+                recentsRead.current = read;
+                void recentConversations(read.signal)
+                  .then(setRecents)
+                  .catch((err: unknown) => {
+                    if (!isAbort(err)) setRecents([]);
+                  });
               }}
               renderTrigger={(trigger) => (
                 <IconButton

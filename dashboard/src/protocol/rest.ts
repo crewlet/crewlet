@@ -479,6 +479,50 @@ export function engineWaitMs(err: unknown): number | null {
 }
 
 /**
+ * `read`, made again after the wait the engine named on a refusal of it
+ * ([engineWaitMs], or `waitOf` for a route with a budget of its own), as
+ * often as it names one, until it answers or is refused naming none: the
+ * REST loader's retry, for a reader outside it that holds what it draws
+ * through the wait. Any other refusal, and a failure nobody answered, is
+ * the reader's at once. `signal` ends a wait as it ends a read, rejecting
+ * as an abort.
+ */
+export async function readThroughWaits<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  signal: AbortSignal,
+  waitOf: (err: unknown) => number | null = engineWaitMs,
+): Promise<T> {
+  for (;;) {
+    try {
+      return await read(signal);
+    } catch (err) {
+      const wait = waitOf(err);
+      if (wait === null || signal.aborted) throw err;
+      await waitOut(wait, signal);
+    }
+  }
+}
+
+/** Resolves once `ms` is out, or rejects with `signal`'s reason once it aborts. */
+function waitOut(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((done, stop) => {
+    if (signal.aborted) {
+      stop(signal.reason);
+      return;
+    }
+    const end = () => {
+      clearTimeout(timer);
+      stop(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", end);
+      done();
+    }, ms);
+    signal.addEventListener("abort", end, { once: true });
+  });
+}
+
+/**
  * A request that never reached the engine: DNS, a dropped connection. Status
  * 0, so a caller testing `status === 409` cannot mistake it for an answer,
  * and no code, which is the engine's to write ([unreadAnswer]).

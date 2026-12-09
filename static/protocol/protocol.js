@@ -1959,6 +1959,42 @@ function engineWaitMs(err) {
 	return err instanceof RestError && err.retryHint !== null ? retryAfterMs(err.retryHint) : null;
 }
 /**
+* `read`, made again after the wait the engine named on a refusal of it
+* ([engineWaitMs], or `waitOf` for a route with a budget of its own), as
+* often as it names one, until it answers or is refused naming none: the
+* REST loader's retry, for a reader outside it that holds what it draws
+* through the wait. Any other refusal, and a failure nobody answered, is
+* the reader's at once. `signal` ends a wait as it ends a read, rejecting
+* as an abort.
+*/
+async function readThroughWaits(read, signal, waitOf = engineWaitMs) {
+	for (;;) try {
+		return await read(signal);
+	} catch (err) {
+		const wait = waitOf(err);
+		if (wait === null || signal.aborted) throw err;
+		await waitOut(wait, signal);
+	}
+}
+/** Resolves once `ms` is out, or rejects with `signal`'s reason once it aborts. */
+function waitOut(ms, signal) {
+	return new Promise((done, stop) => {
+		if (signal.aborted) {
+			stop(signal.reason);
+			return;
+		}
+		const end = () => {
+			clearTimeout(timer);
+			stop(signal.reason);
+		};
+		const timer = setTimeout(() => {
+			signal.removeEventListener("abort", end);
+			done();
+		}, ms);
+		signal.addEventListener("abort", end, { once: true });
+	});
+}
+/**
 * A request that never reached the engine: DNS, a dropped connection. Status
 * 0, so a caller testing `status === 409` cannot mistake it for an answer,
 * and no code, which is the engine's to write ([unreadAnswer]).
@@ -2547,12 +2583,18 @@ var auth = {
 		headers: { Authorization: `Bearer ${token}` },
 		forReader: false
 	})).body,
-	/** Render an invitation without spending it. */
-	viewInvite: async (id, secret) => (await rest.request("GET", `/auth/invite/${pathSegment(id)}`, { headers: { [INVITE_SECRET_HEADER]: secret } })).body,
+	/** Render an invitation without spending it; `signal` ends the read. */
+	viewInvite: async (id, secret, signal) => (await rest.request("GET", `/auth/invite/${pathSegment(id)}`, {
+		headers: { [INVITE_SECRET_HEADER]: secret },
+		signal
+	})).body,
 	/** Redeem an invitation, which creates the person and signs them in. */
 	redeemInvite: async (id, body) => await rest.post(`/auth/invite/${pathSegment(id)}`, body),
-	/** Say whose password a reset link sets, without spending it. */
-	viewReset: async (id, secret) => (await rest.request("GET", `/auth/reset/${pathSegment(id)}`, { headers: { [RESET_SECRET_HEADER]: secret } })).body,
+	/** Say whose password a reset link sets, without spending it; `signal` ends the read. */
+	viewReset: async (id, secret, signal) => (await rest.request("GET", `/auth/reset/${pathSegment(id)}`, {
+		headers: { [RESET_SECRET_HEADER]: secret },
+		signal
+	})).body,
 	/**
 	* Set a new password from a reset link, once. It ends every session the
 	* person held and signs nobody in: the person signs in next.
@@ -2799,6 +2841,16 @@ function isLogRefusal(refusal) {
 function unavailableRetryMs(refusal) {
 	if (refusal === null || !isLogRefusal(refusal)) return UNAVAILABLE_RETRY_MS;
 	return retryAfterMs(refusal.retryAfter);
+}
+/**
+* The wait before a question `err` refused is asked again, in milliseconds,
+* or `null` where it is not: an `unavailable` answer's ({@link
+* unavailableRetryMs}), whether a frame said it or a code read over REST
+* (`codeRest`, which refuses as a {@link QueryError}). Every other refusal is
+* a decision, and a failure that is no refusal names no wait.
+*/
+function questionWaitMs(err) {
+	return err instanceof QueryError && err.message === "unavailable" ? unavailableRetryMs(err.refusal) : null;
 }
 /**
 * The {@link QueryErrorCode}s whose frame carries the engine's own sentence in
@@ -5743,4 +5795,4 @@ function refusalOf(tool, opId, err, floors) {
 		opId
 	};
 }
-export { BROKER_FINDING_KINDS, BROKER_KINDS, BROKER_REMOVE_TIMEOUT_MS, DETAILED_QUERY_ERRORS, LiveSocket, PHASE_RECORD_TYPES, QueryError, REQUEST_TIMEOUT_MS, RestError, SESSION_KEEPALIVE_MS, SessionFloors, SessionKeepAlive, Store, act, api, auth, confirmStepUp, currentSessionNeed, domainsOf, engineWaitMs, isAbort, isLogRefusal, keepsOperation, lastAnsweredAt, layoutOpID, needSession, newActOpID, newGateOpID, onSessionNeed, onStepUpAsked, pathSegment, queryErrorCode, readFault, refusedGrants, rest, retryAfterMs, retryAfterSeconds, sessionNeedsEnrolment, sessionRestored, setStepUpConfirmer, setTabReader, stepUpAsked, throttledWaitMs, unavailableRetryMs, unreadAnswer, whenRequestsSettle };
+export { BROKER_FINDING_KINDS, BROKER_KINDS, BROKER_REMOVE_TIMEOUT_MS, DETAILED_QUERY_ERRORS, LiveSocket, PHASE_RECORD_TYPES, QueryError, REQUEST_TIMEOUT_MS, RestError, SESSION_KEEPALIVE_MS, SessionFloors, SessionKeepAlive, Store, act, api, auth, confirmStepUp, currentSessionNeed, domainsOf, engineWaitMs, isAbort, isLogRefusal, keepsOperation, lastAnsweredAt, layoutOpID, needSession, newActOpID, newGateOpID, onSessionNeed, onStepUpAsked, pathSegment, queryErrorCode, questionWaitMs, readFault, readThroughWaits, refusedGrants, rest, retryAfterMs, retryAfterSeconds, sessionNeedsEnrolment, sessionRestored, setStepUpConfirmer, setTabReader, stepUpAsked, throttledWaitMs, unavailableRetryMs, unreadAnswer, whenRequestsSettle };

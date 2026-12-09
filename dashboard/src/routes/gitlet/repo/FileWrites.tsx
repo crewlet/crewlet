@@ -50,7 +50,13 @@ import { fmtBytes } from "~/lib/format.ts";
 import { branchWriteHeld, commitFormHeld } from "~/lib/repoWrites.ts";
 import { useAct } from "~/lib/useAct.ts";
 import { useViewer } from "~/lib/viewer.ts";
-import type { CodeBlobAnswer, CodeGitAnswer, CodeRepoDetail } from "~/protocol/index.ts";
+import {
+  questionWaitMs,
+  readThroughWaits,
+  type CodeBlobAnswer,
+  type CodeGitAnswer,
+  type CodeRepoDetail,
+} from "~/protocol/index.ts";
 import { readWhole } from "./blobs.ts";
 
 /**
@@ -304,10 +310,13 @@ function CommitDialog({
   const [content, setContent] = useState("");
   const [failed, setFailed] = useState(false);
   const [message, setMessage] = useState("");
+  // THE FILE IS READ AGAIN after a wait the engine named for it, the editor
+  // loading meanwhile; any other failure is said ([questionWaitMs]).
   useEffect(() => {
     if (!existing) return;
     const abort = new AbortController();
-    readWhole(repo.name, path, head, abort.signal, EDIT_MAX_BYTES).then(
+    const read = (signal: AbortSignal) => readWhole(repo.name, path, head, signal, EDIT_MAX_BYTES);
+    readThroughWaits(read, abort.signal, questionWaitMs).then(
       (text) => {
         setOriginal(text);
         setContent(text);

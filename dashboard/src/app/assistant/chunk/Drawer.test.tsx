@@ -92,6 +92,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   threadRenders.throws = false;
 });
@@ -1094,6 +1095,54 @@ test("the history marks the open conversation and shows when each was last used"
   expect(answers[1]!.textContent).not.toContain(relTime(open.updated_at, now));
   const remove = screen.getByRole("menuitem", { name: /Delete this conversation/ });
   expect(remove.closest("[role='group']")).toBeNull();
+});
+
+// THE RECENT CONVERSATIONS REFUSED FOR NOW are read again once the wait the
+// engine named is out, the menu still open on them meanwhile; read once, the
+// menu stayed empty until it was opened again. Mutation: read them once.
+test("the recent conversations the engine refused naming a wait are read again once it is out", async () => {
+  let lists = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (new URL(url).pathname !== "/assistant/conversations") {
+        return json({ error: "not_found" }, 404);
+      }
+      lists++;
+      if (lists > 1) {
+        const at = new Date().toISOString();
+        return json({
+          conversations: [
+            {
+              id: "c1",
+              title: "Hiring plan",
+              created_at: at,
+              updated_at: at,
+              last_activity_at: at,
+            },
+          ],
+        });
+      }
+      return new Response(JSON.stringify({ error: "unavailable", message: "Not yet." }), {
+        status: 503,
+        headers: { "Content-Type": "application/json", "Retry-After": "2", ...ENGINE_HEADERS },
+      });
+    }),
+  );
+  mount();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
+  });
+  await afterMicrotasks();
+  expect(lists).toBe(1);
+  expect(screen.queryByText("Hiring plan")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
+  expect(lists).toBe(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await afterMicrotasks();
+  expect(lists).toBe(2);
+  expect(screen.getByText("Hiring plan")).toBeDefined();
 });
 
 // AN ANSWER THAT ENDS BETWEEN TWO TICKS HAS JUST HAPPENED. The drawer kept a

@@ -42,7 +42,14 @@ import type {
 } from "~/contract/mcp.ts";
 import { answerOf, getEntity, outcomeOf, putEntity } from "~/protocol/configWrite.ts";
 import type { ConfigWriteOutcome } from "~/protocol/configWrite.ts";
-import { isAbort, pathSegment, rest, RestError, type RestResponse } from "~/protocol/rest.ts";
+import {
+  isAbort,
+  pathSegment,
+  readThroughWaits,
+  rest,
+  RestError,
+  type RestResponse,
+} from "~/protocol/rest.ts";
 import { accessEntity, type Access } from "./GrantPicker.tsx";
 import { refusalText } from "~/lib/refusal.ts";
 
@@ -373,9 +380,18 @@ export async function startSignIn(name: string): Promise<McpAnswer<McpSignIn>> {
   return settle(rest.request("POST", `/mcp-servers/${pathSegment(name)}/oauth`, { body: {} }));
 }
 
-/** `GET /mcp-sign-ins/{id}`: where a sign-in is, without its address. */
+/**
+ * `GET /mcp-sign-ins/{id}`: where a sign-in is, without its address. A read
+ * the engine refused naming a wait is made again once that is out
+ * ([readThroughWaits]), and answered then.
+ */
 export async function readSignIn(id: string, signal: AbortSignal): Promise<McpAnswer<McpSignIn>> {
-  return settle(rest.request("GET", `/mcp-sign-ins/${pathSegment(id)}`, { signal }));
+  return settle(
+    readThroughWaits(
+      (s) => rest.request("GET", `/mcp-sign-ins/${pathSegment(id)}`, { signal: s }),
+      signal,
+    ),
+  );
 }
 
 /**

@@ -6,11 +6,13 @@
  * from the bytes. Nothing is loaded from an address a slide names.
  *
  * Everything is let go when the version changes or the deck is closed: every
- * object URL is revoked and every face removed from the document.
+ * object URL is revoked and every face removed from the document. A face the
+ * engine refused naming a wait is read again once that is out
+ * ([readThroughWaits]), as a picture is.
  */
 
 import { useEffect, useMemo } from "react";
-import type { ArtifactDeck, SlideNode } from "~/protocol/index.ts";
+import { readThroughWaits, type ArtifactDeck, type SlideNode } from "~/protocol/index.ts";
 import { versionFile } from "./api.ts";
 import { useVersionImages } from "./versionImages.ts";
 
@@ -44,7 +46,7 @@ export function useDeckAssets(
     const ctl = new AbortController();
     const added: FontFace[] = [];
     for (const face of faces) {
-      void versionFile(id, version, face.src, ctl.signal)
+      void readThroughWaits((signal) => versionFile(id, version, face.src, signal), ctl.signal)
         .then((blob) => blob.arrayBuffer())
         .then((bytes) => new FontFace(face.family, bytes).load())
         .then((loaded) => {

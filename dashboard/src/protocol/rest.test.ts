@@ -22,6 +22,7 @@ import {
   DOWNLOAD_TIMEOUT_MS,
   engineWaitMs,
   openStream,
+  readThroughWaits,
   retryHintOf,
   streamRefusal,
 } from "./rest.ts";
@@ -1379,3 +1380,69 @@ test("a refusal names a wait only where the engine wrote a 503 naming one, bound
   expect(engineWaitMs(new RestError(0, {})), "nothing heard").toBeNull();
   expect(engineWaitMs(new Error("Not now.")), "no refusal").toBeNull();
 });
+
+// THE ENGINE'S WAIT IS WAITED OUT, exactly, and the read made again, as
+// often as it names one; one naming none, a gateway's and a failure nobody
+// answered are the reader's at once, asked nothing more. Mutations: read
+// again at once, or on a refusal naming none, and this fails.
+test("a read the engine refused naming a wait is made again once that is out, and only then", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const refusals = [refused(2), refused(1)];
+    const read = vi.fn(async () => {
+      const next = refusals.shift();
+      if (next) throw next;
+      return "answered";
+    });
+    const settled = vi.fn();
+    void readThroughWaits(read, new AbortController().signal).then(settled);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(read).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(settled).toHaveBeenCalledWith("answered");
+
+    for (const [err, why] of [
+      [refused(null), "no wait repairs it"],
+      [new RestError(503, { error: "unavailable" }, 2), "a gateway's"],
+      [new RestError(0, {}), "nothing heard"],
+    ] as const) {
+      const once = vi.fn(async () => {
+        throw err;
+      });
+      await expect(readThroughWaits(once, new AbortController().signal), why).rejects.toBe(err);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(once, why).toHaveBeenCalledTimes(1);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// THE READER LEFT, its wait goes with it: the signal that ends its read ends
+// the wait too, as an abort, and nothing is read after it. Mutation: let the
+// wait run out whatever the signal says, and this fails.
+test("a read whose reader left during the engine's wait is not made again, and ends as an abort", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const read = vi.fn(async () => {
+      throw refused(2);
+    });
+    const reader = new AbortController();
+    const ended = readThroughWaits(read, reader.signal).catch((err: unknown) => err);
+    await vi.advanceTimersByTimeAsync(1_000);
+    reader.abort();
+    expect(isAbort(await ended)).toBe(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+/** The engine's `503`, naming a wait of `seconds`, or none. */
+function refused(seconds: number | null) {
+  return new RestError(503, { error: "unavailable", message: "Not now." }, seconds, true);
+}

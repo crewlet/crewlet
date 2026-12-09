@@ -27,6 +27,7 @@ import { emptyCapWords } from "./ScheduleControls.tsx";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   location.hash = "";
 });
@@ -120,6 +121,39 @@ test("a pause just saved holds Run now with the reason, and the page is read aga
   expect(asked.filter((q) => q === "schedules").length).toBeGreaterThan(before);
   expect(screen.getByText(/Nothing while it is paused/)).toBeTruthy();
   expect(runNow().getAttribute("aria-disabled")).toBe("true");
+});
+
+// AN EDIT'S READ IS THE DIALOG'S OWN, made as it opens: one the engine
+// refused naming a wait is made again once that ends ([readEntity]), and the
+// form opens on what it answered. Mutation: read the seat once, as a press
+// does, and the dialog holds Save on the refusal for good.
+test("an edit reads its schedule again after the wait the engine named", async () => {
+  let refuse = true;
+  const calls = stubEngine((call) => {
+    if (!call.path.startsWith("/config/roles/pm")) return validAnswer();
+    if (!refuse) {
+      return engineAnswer({ name: "PM", handle: "pm", schedules: [SCHEDULE] }, 200, {
+        ETag: '"r1"',
+      });
+    }
+    refuse = false;
+    return engineAnswer({ error: "unavailable", detail: "catching up" }, 503, {
+      "Retry-After": "2",
+    });
+  });
+  await mountPage(() => [row()]);
+  vi.useFakeTimers();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Edit/ }));
+  });
+  await act(afterMicrotasks);
+  const save = () => screen.getByRole("button", { name: "Save" });
+  expect(heldReason(save())).toContain("Reading the schedule…");
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  await act(afterMicrotasks);
+  expect(calls.filter((c) => c.path.startsWith("/config/roles/pm"))).toHaveLength(2);
+  expect(save().getAttribute("aria-disabled")).not.toBe("true");
+  expect(screen.getByDisplayValue("Run the standup.")).toBeTruthy();
 });
 
 // AN EMPTY TIME LIMIT IS THE ENGINE'S DEFAULT, read from the schedules answer:

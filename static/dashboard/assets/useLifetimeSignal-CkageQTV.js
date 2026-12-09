@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime-XKyaHtl9.js";import{i as t}from"./react-C1iE8mnY.js";var n=e(t(),1);function r(){let e=(0,n.useRef)(null);return(0,n.useEffect)(()=>{let t=new AbortController;return e.current=t,()=>t.abort()},[]),(0,n.useCallback)(()=>e.current?.signal??AbortSignal.abort(),[])}export{r as t};

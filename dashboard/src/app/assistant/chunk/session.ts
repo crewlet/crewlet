@@ -71,7 +71,13 @@ import {
 } from "~/protocol/assistantWire.ts";
 import { newActOpID } from "~/protocol/act.ts";
 import { askedIn, planCards, planFrame, proposalMoved } from "./planFill.ts";
-import { engineWaitMs, isAbort, pathSegment, RestError } from "~/protocol/rest.ts";
+import {
+  engineWaitMs,
+  isAbort,
+  pathSegment,
+  readThroughWaits,
+  RestError,
+} from "~/protocol/rest.ts";
 import { rereadViewer } from "~/lib/viewer.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { EVERY_QUESTION, session as floors, type SessionDomain } from "~/protocol/session.ts";
@@ -1538,9 +1544,15 @@ export async function deleteConversation(id: string): Promise<void> {
   tell({ kind: "deleted", conversation: id });
 }
 
-/** The person's recent conversations, newest first. */
-export async function recentConversations(limit = 4) {
-  return (await call("GET /assistant/conversations", null, { query: { limit } })).conversations;
+/**
+ * The person's recent conversations, newest first. A read the engine refused
+ * naming a wait is made again once that is out ([readThroughWaits]), until
+ * `signal` ends it.
+ */
+export async function recentConversations(signal: AbortSignal, limit = 4) {
+  const read = (s: AbortSignal) =>
+    call("GET /assistant/conversations", null, { query: { limit }, signal: s });
+  return (await readThroughWaits(read, signal)).conversations;
 }
 
 /**

@@ -18,14 +18,21 @@
  * the page has not loaded never resolves to a face of the same name the
  * reader's system holds. Nothing is loaded from an address a document names.
  * Every object URL is revoked and every face removed when the brand changes
- * or the screen closes.
+ * or the screen closes. Each logo is shown as it is read, and a file the
+ * engine refused naming a wait (a logo, a face, the adopted mark) is read
+ * again once that is out ([readThroughWaits]), as every screen's read is.
  */
 
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "../useQuery.ts";
 import { versionFile } from "../artifacts/api.ts";
 import { imageType } from "../artifacts/versionImages.ts";
-import type { BrandDocument, LogRefusal, QueryRefusal } from "~/protocol/index.ts";
+import {
+  readThroughWaits,
+  type BrandDocument,
+  type LogRefusal,
+  type QueryRefusal,
+} from "~/protocol/index.ts";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import { brandFile } from "./api.ts";
 import {
@@ -239,31 +246,26 @@ export function useBrandAssets(
     if (!source || !logos) return undefined;
     const ctl = new AbortController();
     const made: string[] = [];
-    void Promise.all(
-      BRAND_LOGO_SLOTS.map(async ({ slot }) => {
-        const path = source.document.logos[slot];
-        const file = path ? source.files.get(path) : undefined;
-        if (!file || !LOGO_TYPES.has(file.type)) return null;
-        try {
-          const blob = await source.read(file, ctl.signal);
+    for (const { slot } of BRAND_LOGO_SLOTS) {
+      const path = source.document.logos[slot];
+      const file = path ? source.files.get(path) : undefined;
+      if (!file || !LOGO_TYPES.has(file.type)) continue;
+      readThroughWaits((signal) => source.read(file, signal), ctl.signal).then(
+        (blob) => {
           // A READ THAT OUTLIVED THE SCREEN makes no URL: the adopted brand's
           // reads are shared and ignore the signal, and a URL made after the
           // cleanup ran would never be revoked.
-          if (ctl.signal.aborted) return null;
+          if (ctl.signal.aborted) return;
           const typed = new Blob([blob], { type: file.type });
           const url = URL.createObjectURL(typed);
           made.push(url);
-          return [slot, { url, blob: typed }] as const;
-        } catch {
-          return null;
-        }
-      }),
-    ).then((entries) => {
-      if (ctl.signal.aborted) return;
-      setLogoFiles(
-        new Map(entries.filter((e): e is readonly [BrandLogoSlot, LoadedLogo] => e !== null)),
+          setLogoFiles((was) => new Map(was).set(slot, { url, blob: typed }));
+        },
+        () => {
+          // A LOGO THAT FAILED is drawn as none.
+        },
       );
-    });
+    }
     return () => {
       ctl.abort();
       for (const url of made) URL.revokeObjectURL(url);
@@ -288,7 +290,8 @@ export function useBrandAssets(
           const file = source.files.get(entry.path);
           if (!file) return false;
           try {
-            const bytes = await (await source.read(file, ctl.signal)).arrayBuffer();
+            const read = (signal: AbortSignal) => source.read(file, signal);
+            const bytes = await (await readThroughWaits(read, ctl.signal)).arrayBuffer();
             const loaded = await new FontFace(family, bytes, {
               weight: String(entry.weight),
               style: entry.style,
@@ -359,11 +362,11 @@ export function useAdoptedMark(): { adoption: Adoption | null | undefined; mark:
   const [mark, setMark] = useState<string | null>(null);
   useEffect(() => {
     if (hash === "") return undefined;
-    let live = true;
+    const ctl = new AbortController();
     let made = "";
-    adoptedBlob(hash)
+    readThroughWaits(() => adoptedBlob(hash), ctl.signal)
       .then((blob) => {
-        if (!live) return;
+        if (ctl.signal.aborted) return;
         made = URL.createObjectURL(new Blob([blob], { type }));
         setMark(made);
       })
@@ -372,7 +375,7 @@ export function useAdoptedMark(): { adoption: Adoption | null | undefined; mark:
         // what the chip draws with no mark.
       });
     return () => {
-      live = false;
+      ctl.abort();
       if (made) URL.revokeObjectURL(made);
       setMark(null);
     };

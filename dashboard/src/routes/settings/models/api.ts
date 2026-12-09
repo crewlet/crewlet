@@ -33,7 +33,13 @@ import {
   type ConfigWriteOutcome,
 } from "~/protocol/configWrite.ts";
 import { isAbort, pathSegment, rest, RestError, type RestResponse } from "~/protocol/rest.ts";
-import { isLogRefusal, QueryError, queryErrorCode, unavailableRetryMs } from "~/protocol/index.ts";
+import {
+  isLogRefusal,
+  QueryError,
+  queryErrorCode,
+  readThroughWaits,
+  unavailableRetryMs,
+} from "~/protocol/index.ts";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import { MODEL_CREDENTIAL_BUDGET_SECONDS, MODEL_RETRY_BUDGET_SECONDS } from "~/contract/models.ts";
 import type { RemovalSecrets, SecretDeletion } from "~/contract/config.ts";
@@ -396,19 +402,19 @@ export function referencesOf(body: unknown): ModelReference[] {
  * `GET /config/llm-providers/{key}/references`: every written reference to the
  * model, read with no write asked, from which a removal draws its list. Asked
  * as a dry run with no repoint, the list came back as a 422 that every
- * browser logs as a failed request.
+ * browser logs as a failed request. Read for the screen that draws the list,
+ * so a read the engine refused naming a wait is made again once that is out
+ * ([readThroughWaits]), until `signal` ends it.
  */
 export async function modelReferences(
   key: string,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<
   { references: ModelReference[]; values: RemovalSecrets } | { refused: ConfigCheckOutcome }
 > {
-  const answer = await answerOf(
-    rest.request("GET", `/config/llm-providers/${pathSegment(key)}/references`, {
-      ...(signal ? { signal } : {}),
-    }),
-  );
+  const read = (s: AbortSignal) =>
+    rest.request("GET", `/config/llm-providers/${pathSegment(key)}/references`, { signal: s });
+  const answer = await answerOf(readThroughWaits(read, signal));
   if (answer.status === 200)
     return {
       references: referencesOf(answer.body),

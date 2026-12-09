@@ -59,7 +59,7 @@ import {
 import { handleLabel, useOrgIndex, type Seat } from "~/lib/seats.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { SettingWrite } from "~/lib/useSettingWrite.ts";
-import { getConfig } from "~/protocol/configWrite.ts";
+import { readConfig } from "~/protocol/configWrite.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import type { DelegatedRepository } from "~/contract/delegated.ts";
 import type { CompanyDocument } from "~/protocol/types.ts";
@@ -113,7 +113,7 @@ export function DelegatedRuleDialog({
     const controller = new AbortController();
     void (async () => {
       try {
-        const read = await getConfig(controller.signal);
+        const read = await readConfig(controller.signal);
         if (read.kind !== "document") {
           setFilled({ kind: "refused", ...configRefusalWords(read, RULES_REREAD) });
           return;

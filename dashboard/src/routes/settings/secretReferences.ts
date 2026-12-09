@@ -4,12 +4,14 @@
  * for the check beside each row, and Settings' Home widget for its "Not used"
  * count, each as one pair through the REST loader, so they read it one way.
  *
- * THREE-VALUED: the references, none, or the index refused. The pair's own
- * abort is the loader's to recognise ([useRest]), so it is thrown to it,
- * never said as an index nobody could read.
+ * THREE-VALUED: the references, none, or the index refused. A refusal the
+ * loader acts on is thrown to it instead: the pair's own abort, and a refusal
+ * naming a wait, which it reads the pair again after ([useRest]); caught
+ * here, it would be said as an index nobody could read, and never asked
+ * again.
  */
 
-import { isAbort, rest, RestError } from "~/protocol/index.ts";
+import { engineWaitMs, isAbort, rest, RestError } from "~/protocol/index.ts";
 import type { ConfigReference } from "~/protocol/index.ts";
 
 /** What the index answered: the fields naming each credential, or the refusal that said why not. */
@@ -24,7 +26,7 @@ export async function readReferenceIndex(signal: AbortSignal): Promise<Reference
     } | null;
     return { references: body?.references ?? [] };
   } catch (err) {
-    if (isAbort(err)) throw err;
+    if (isAbort(err) || engineWaitMs(err) !== null) throw err;
     // A DEPLOYMENT WITH NO DOCUMENT YET has nothing pointing at anything:
     // the engine's `no_active_revision` 404 ALONE. One something in front of
     // it wrote says nothing of a document ([RestError.unanswered]), nor does

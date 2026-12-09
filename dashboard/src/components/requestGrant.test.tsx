@@ -12,6 +12,8 @@ import { useViewer, type ViewerState } from "~/lib/viewer.ts";
 import { withDerived } from "~/test/org.ts";
 import { ACT_ERRORS } from "~/contract/errors.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
+import { RestError } from "~/protocol/rest.ts";
 
 vi.mock("~/lib/store-hooks.ts", () => ({
   useConnection: vi.fn(),
@@ -126,6 +128,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   get.mockReset();
   put.mockReset();
@@ -239,4 +242,31 @@ test("a grant for one change shows its target, what else it allows and its bound
   const caution = screen.getByText(/lifecycle rules, which can delete objects/);
   expect(caution.textContent).toContain("for at most 4 hours, never permanently");
   expect(caution.textContent).toContain("asks you to sign in again");
+});
+
+// A REQUEST REFUSED FOR NOW is read again once the wait the engine named is
+// out, the dialog still reading meanwhile; read once, the dialog said the
+// request can't be granted, with nothing to press but Cancel. Mutation: read
+// it once.
+test("a request the engine refused naming a wait is read again once it is out", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let refused = 0;
+  get.mockImplementation(async (path: string) => {
+    if (!path.startsWith("/setup/access/requests/")) return ACCESS;
+    if (refused++ === 0) {
+      throw new RestError(503, { error: "unavailable", message: "Not yet." }, 2, true);
+    }
+    return REQUEST;
+  });
+  mount();
+  fireEvent.click(screen.getByRole("button", { name: /Grant for this change/ }));
+  await afterMicrotasks();
+  expect(screen.getByText("Reading the request…")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
+  expect(refused).toBe(1);
+  expect(screen.queryByText("This request can't be granted now")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await afterMicrotasks();
+  expect(refused).toBe(2);
+  expect(screen.getByText("Origin Rules: Edit (Origin Write)")).toBeTruthy();
 });

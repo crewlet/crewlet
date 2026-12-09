@@ -5,7 +5,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { baseName } from "~/lib/code.ts";
 import { codeRest } from "~/lib/useCodeQuery.ts";
-import type { CodeLogCommit, CodeTreeCommit, CodeTreeEntry } from "~/protocol/index.ts";
+import {
+  questionWaitMs,
+  readThroughWaits,
+  type CodeLogCommit,
+  type CodeTreeCommit,
+  type CodeTreeEntry,
+} from "~/protocol/index.ts";
 import { failureOf, type MarksFailure } from "./marks.ts";
 
 /** Directories first, then by name case-folded; entries that tie keep git's order. */
@@ -75,30 +81,32 @@ export function useTreeCommits(
     const abort = new AbortController();
     flight.current = abort;
     setHeld((h) => ({ ...(h.key === key ? h : fresh(key)), asking: true }));
-    codeRest
-      .query(
+    // A PAGE THE ENGINE NAMED A WAIT FOR is read again once it is out, the
+    // walk asking meanwhile; any other failure stops it ([questionWaitMs]).
+    const read = (signal: AbortSignal) =>
+      codeRest.query(
         "code_tree_commits",
         { name: repo, ref: commit, ...(path ? { path } : {}), ...(cursor ? { cursor } : {}) },
-        abort.signal,
-      )
-      .then(
-        (answer) => {
-          if (abort.signal.aborted) return;
-          const page = answer.tree_commits;
-          setHeld((h) => {
-            if (h.key !== key) return h;
-            const entries = new Map(h.entries);
-            for (const e of page?.entries ?? []) entries.set(e.path, e);
-            const commits = new Map(h.commits);
-            for (const c of page?.commits ?? []) commits.set(c.oid, c);
-            return { ...h, entries, commits, next: answer.next ?? "", asking: false };
-          });
-        },
-        (err: unknown) => {
-          if (abort.signal.aborted) return;
-          setHeld((h) => (h.key === key ? { ...h, asking: false, failed: failureOf(err) } : h));
-        },
+        signal,
       );
+    readThroughWaits(read, abort.signal, questionWaitMs).then(
+      (answer) => {
+        if (abort.signal.aborted) return;
+        const page = answer.tree_commits;
+        setHeld((h) => {
+          if (h.key !== key) return h;
+          const entries = new Map(h.entries);
+          for (const e of page?.entries ?? []) entries.set(e.path, e);
+          const commits = new Map(h.commits);
+          for (const c of page?.commits ?? []) commits.set(c.oid, c);
+          return { ...h, entries, commits, next: answer.next ?? "", asking: false };
+        });
+      },
+      (err: unknown) => {
+        if (abort.signal.aborted) return;
+        setHeld((h) => (h.key === key ? { ...h, asking: false, failed: failureOf(err) } : h));
+      },
+    );
   }, [due, key, repo, commit, path, cursor]);
 
   // ANOTHER DIRECTORY, OR LEAVING, lets the page on its way go.

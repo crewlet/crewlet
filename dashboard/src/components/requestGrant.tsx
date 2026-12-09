@@ -2,13 +2,15 @@
  * An agent's grant request answered from its question (ADR-0118): shows the grant
  * from the stored request, and Grant sends one write, the answer, which the engine
  * saves the grant for first. The transport confirms a stale sign-in and resends.
+ * A read the engine refused naming a wait is made again once that is out
+ * ([readThroughWaits]), the dialog still reading meanwhile.
  */
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Callout, DescriptionList, Link, Stack, Text } from "@crewlethq/ui";
 import type { AccessAnswer, AccessGrantRequest } from "~/contract/access.ts";
 import { Modal } from "./Modal.tsx";
-import { pathSegment, rest } from "~/protocol/rest.ts";
+import { pathSegment, readThroughWaits, rest } from "~/protocol/rest.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import {
   grantCaution,
@@ -50,14 +52,14 @@ export function RequestGrantDialog({
     const ctl = new AbortController();
     void (async () => {
       try {
-        const request = (await rest.get(
-          `/setup/access/requests/${pathSegment(option.id)}`,
+        const request = (await readThroughWaits(
+          (signal) => rest.get(`/setup/access/requests/${pathSegment(option.id)}`, signal),
           ctl.signal,
         )) as AccessGrantRequest;
         // The Agents tab's route, read only to draw the grant; paths written out
         // for the dev server's proxy gate.
-        const answer = (await rest.get(
-          `/setup/integrations/${pathSegment(request.kind)}/access`,
+        const answer = (await readThroughWaits(
+          (signal) => rest.get(`/setup/integrations/${pathSegment(request.kind)}/access`, signal),
           ctl.signal,
         )) as AccessAnswer;
         setRead({ state: "read", request, answer });

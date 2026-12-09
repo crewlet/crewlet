@@ -10,6 +10,7 @@ import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { Router } from "~/app/router.tsx";
 import { TestClient } from "~/test/client.tsx";
 import { afterMicrotasks } from "~/test/settle.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import type { McpServerAnswer, McpSignIn } from "~/contract/mcp.ts";
 import { readSignIn, signOut, startSignIn, storeValue } from "../api.ts";
 import type { McpData } from "../data.ts";
@@ -114,7 +115,8 @@ const signedIn = (status: McpSignIn["status"], detail = "") => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  // THE POLL'S CLOCK, and the wait a refusal names: both are timeouts.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   asked = [];
 });
 
@@ -122,6 +124,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   location.hash = "";
 });
 
@@ -161,6 +164,44 @@ test("a sign-in opens its tab on the click, sends it to the vendor, and waits fo
   await act(async () => vi.advanceTimersByTimeAsync(SIGN_IN_POLL_MS));
   expect(screen.getByText("Linear is connected")).toBeDefined();
   expect(readSignIn).toHaveBeenCalledWith(pending.id, expect.anything());
+});
+
+// A READ OF THE SIGN-IN THE ENGINE REFUSED NAMING A WAIT is made again once
+// that ends ([readSignIn]), and the poll asks nothing while one is out: the
+// dialog waits for the engine's approval rather than saying the refusal.
+// Mutation: read it once, as a press does, and the dialog says the sign-in
+// failed; or poll on a fixed tick, and it asks inside the wait.
+test("a sign-in read the engine refused naming a wait is read again after it", async () => {
+  openedTab();
+  const actual = await vi.importActual<typeof import("../api.ts")>("../api.ts");
+  vi.mocked(readSignIn).mockImplementation(actual.readSignIn);
+  let refuse = true;
+  const reads = vi.fn((input: RequestInfo | URL) => {
+    if (new URL(String(input), location.href).pathname !== `/mcp-sign-ins/${pending.id}`) {
+      return new Promise<Response>(() => {});
+    }
+    if (!refuse) return Promise.resolve(engineJson({ ...pending, status: "approved" }, 200));
+    refuse = false;
+    return Promise.resolve(
+      engineJson({ error: "unavailable", detail: "catching up" }, 503, { "Retry-After": "3" }),
+    );
+  });
+  vi.stubGlobal("fetch", reads);
+  mountAt(
+    "#/settings/mcp-tools?flow=signin&server=linear",
+    withOAuth(mcpData("admin"), "linear", { ...LINEAR_OAUTH, status: "needs_sign_in" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Continue to Linear" }));
+  await afterMicrotasks();
+  await act(async () => vi.advanceTimersByTimeAsync(SIGN_IN_POLL_MS));
+  expect(reads).toHaveBeenCalledTimes(1);
+  await act(async () => vi.advanceTimersByTimeAsync(3_000 - 1));
+  expect(reads).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Waiting for Linear to confirm the sign-in.")).toBeDefined();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  await afterMicrotasks();
+  expect(reads).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Linear is connected")).toBeDefined();
 });
 
 // A TAB THE BROWSER HOLDS BACK is offered as a link to the same consent page,

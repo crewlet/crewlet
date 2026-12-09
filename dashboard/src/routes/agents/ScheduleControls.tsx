@@ -58,7 +58,7 @@ import {
   type OrgTarget,
 } from "~/lib/useWriteAccess.ts";
 import { useQuery } from "~/lib/useQuery.ts";
-import { getEntity } from "~/protocol/configWrite.ts";
+import { readEntity } from "~/protocol/configWrite.ts";
 import { brings, ConfigWarnings } from "~/components/ConfigWarnings.tsx";
 import { isAbort } from "~/protocol/rest.ts";
 import type { ScheduleRow } from "~/protocol/index.ts";
@@ -523,7 +523,7 @@ export function ScheduleDialog({
     if (!editing) return;
     const controller = new AbortController();
     const at = ownerOf(editing);
-    void getEntity(entityPath(at), at.id, controller.signal).then(
+    void readEntity(entityPath(at), at.id, controller.signal).then(
       (read) => {
         if (read.kind !== "entity") {
           setReading({ refused: scheduleRefusalWords(read, at).message });

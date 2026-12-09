@@ -3,8 +3,11 @@
  * says of the turn in it.
  */
 
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { grouped, groupOf, type HistoryRow } from "./history.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
+import { grouped, groupOf, useHistory, type HistoryRow } from "./history.ts";
 import { rowState } from "./AskPage.tsx";
 import { EMPTY, stoppable, type ConversationView, type TurnView } from "./turn.ts";
 
@@ -15,7 +18,10 @@ beforeEach(() => {
   vi.stubEnv("TZ", "UTC");
 });
 afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 const row = (id: string, ago: number, state?: string): HistoryRow =>
@@ -115,4 +121,51 @@ test("Stop is offered while a browser run works and not while it asks the person
   expect(stoppable(turn("awaiting_approval"))).toBe(false);
   expect(stoppable(turn("working"))).toBe(true);
   expect(stoppable(null)).toBe(false);
+});
+
+/** The engine's list of conversations: refused for now naming `wait` seconds, then answered. */
+function listRefusedFor(wait: number) {
+  const asked: URL[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      asked.push(url);
+      if (asked.length > 1) return engineJson({ conversations: [row("a", 60_000)] }, 200);
+      return engineJson({ error: "unavailable", message: "Not yet." }, 503, {
+        "Retry-After": String(wait),
+      });
+    }),
+  );
+  return asked;
+}
+
+// THE LIST REFUSED FOR NOW is read again once the wait the engine named is out,
+// and not before, still loading meanwhile; read once, the page said it could
+// not read the list while the engine had said when it could. Mutation: read once.
+test("the list the engine refused naming a wait is read again once it is out", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const asked = listRefusedFor(2);
+  const history = renderHook(() => useHistory("", ""));
+  await afterMicrotasks();
+  expect(history.result.current).toMatchObject({ rows: null, failed: null, loading: true });
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
+  expect(asked).toHaveLength(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await afterMicrotasks();
+  expect(asked).toHaveLength(2);
+  expect(history.result.current.rows?.map((r) => r.id)).toEqual(["a"]);
+  expect(history.result.current).toMatchObject({ failed: null, loading: false });
+});
+
+// A PAGE LEFT DURING THE WAIT reads nothing more. Mutation: wait on a timer the
+// leaving does not end, and this fails.
+test("the list whose page was left during the engine's wait is not read again", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const asked = listRefusedFor(2);
+  const history = renderHook(() => useHistory("", ""));
+  await afterMicrotasks();
+  history.unmount();
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(asked).toHaveLength(1);
 });
