@@ -154,6 +154,17 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
+	// THE FIRST RECOVERY CODES RIDE THE SAME WRITE, minted once outside the
+	// apply as the id is: a session that follows a restricted one may never
+	// ask for them on its own (an issuer's cannot change a proof).
+	codes, verifiers, err := credential.NewRecoveryCodes()
+	if err != nil {
+		log.ErrorContext(r.Context(), "api_recovery_mint_failed", "error", err)
+		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
+		return
+	}
+	codesID := uuid.New().String()
+	var issued bool
 	const reason = "set up two-step verification"
 	// A FRESH OPERATION PER ENROLMENT, in the grammar the ledger vouches for
 	// a retry by: this request is the whole of it, and an attempt asked
@@ -169,8 +180,14 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 			if restricted && holdsFactor(held) {
 				return nil, errFactorHeld
 			}
-			return append(without(held, iamdomain.MethodTOTP),
-				totpCredential(id, sealed, step)), nil
+			out := append(without(held, iamdomain.MethodTOTP), totpCredential(id, sealed, step))
+			// CODES ONLY WHERE NONE ARE HELD: replacing an app keeps the
+			// set a person already saved.
+			_, kept := firstCredential(held, iamdomain.MethodRecovery)
+			if issued = !kept; issued {
+				out = append(without(out, iamdomain.MethodRecovery), recoveryCredential(codesID, verifiers))
+			}
+			return out, nil
 		},
 		OpID:   opID,
 		Reason: reason,
@@ -212,12 +229,21 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 		By:         iam.ActorFor(principal).Name,
 		OperatorID: iam.ActorFor(principal).OperatorID, Reason: reason,
 	})
-	log.InfoContext(r.Context(), "api_totp_enrolled", "person", person)
+	answer := totpEnrolled{Status: "enrolled"}
+	if issued {
+		s.audit.Emit(r.Context(), types.IAMCredentialMinted{
+			Credential: codesID, Kind: types.CredentialRecovery, Owner: person,
+			By:         iam.ActorFor(principal).Name,
+			OperatorID: iam.ActorFor(principal).OperatorID, Reason: reason,
+		})
+		answer.RecoveryCodes = codes
+	}
+	log.InfoContext(r.Context(), "api_totp_enrolled", "person", person, "recovery_codes", issued)
 	if restricted {
-		s.completeEnrolment(w, r, principal, replaced)
+		s.completeEnrolment(w, r, principal, replaced, answer)
 		return
 	}
-	httpjson.Write(w, http.StatusOK, totpEnrolled{Status: "enrolled"})
+	httpjson.Write(w, http.StatusOK, answer)
 }
 
 // errFactorHeld refuses an enrolment-only session's enrolment over a second
@@ -255,6 +281,10 @@ type totpEnrolled struct {
 	// its cookie on this response replacing it. See
 	// [Service.completeEnrolment].
 	Session *loginResponse `json:"session,omitempty"`
+
+	// RecoveryCodes are the first set, IN THE CLEAR and answered this once,
+	// present where the person held none: [totpRecoveryResponse]'s rules.
+	RecoveryCodes []string `json:"recovery_codes,omitempty"`
 }
 
 // enrolmentSession is the session this request presented when it is one that
@@ -301,7 +331,7 @@ func (s *Service) enrolmentSession(w http.ResponseWriter, r *http.Request,
 // is proved when the password was, never now. Dated now, it would restart the
 // step-up window and hand a restricted cookie recovery codes and reveals.
 func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request,
-	principal iam.Principal, replaced session.Validation) {
+	principal iam.Principal, replaced session.Validation, enrolled totpEnrolled) {
 
 	proved := replaced.Session.ProvedAt
 	method := types.SignInPassword
@@ -323,7 +353,8 @@ func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	httpjson.Write(w, http.StatusOK, totpEnrolled{Status: "enrolled", Session: &answer})
+	enrolled.Session = &answer
+	httpjson.Write(w, http.StatusOK, enrolled)
 }
 
 // RegenerateRecovery issues a fresh set of single-use codes, retiring the old.

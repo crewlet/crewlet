@@ -6969,6 +6969,8 @@ export interface SecondFactorEnrolled {
   status: "enrolled";
   /** The whole session that replaced an enrolment-only one, or absent. */
   session?: SignedIn;
+  /** The first recovery codes, readable this once, where the person held none. */
+  recovery_codes?: string[];
 }
 
 /** The one and only time a set of recovery codes is readable. */
