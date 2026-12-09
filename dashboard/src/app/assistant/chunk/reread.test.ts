@@ -1,10 +1,10 @@
 /**
- * The open conversation read again as another tab moved it: a read the engine
- * refused naming a wait is made again once the wait is out, quietly, and no
- * sooner; a newer read, the conversation's own stream or leaving the
- * conversation drops it, and this tab's own question on its way is left to
- * its stream; and a refusal naming none is said in the engine's words, the
- * conversation kept as drawn, until a read answers.
+ * A conversation read from the engine, as it is opened or as another tab moved
+ * it: a read the engine refused naming a wait is made again once the wait is
+ * out, quietly, and no sooner; a newer read, the conversation's own stream or
+ * leaving the conversation drops it, and this tab's own question on its way is
+ * left to its stream; and a refusal naming none is said in the engine's words,
+ * the conversation kept as drawn, until a read answers.
  */
 
 import { cleanup, renderHook } from "@testing-library/react";
@@ -334,4 +334,81 @@ test("a message refused for an answer still running waits through the read made 
   (await read(3)).answer(transcript(FIRST, MOVED));
   await afterMicrotasks();
   expect(posted()).toBe(2);
+});
+
+// AN OPENING THE ENGINE REFUSED NAMING A WAIT is read again once the wait is
+// out, and no sooner, the conversation drawn as opening meanwhile with
+// nothing said; the opening settles as the read made again lands. Mutation:
+// say the refusal at once, as before, or read again at once, and this fails.
+test("a conversation opened that the engine refused naming a wait is read again once the wait is out, drawn as opening meanwhile", async () => {
+  let settled = false;
+  const opened = openConversation(CONVERSATION).then(() => (settled = true));
+  await refuse(1, unavailable(2));
+  expect(conversation().opening).toEqual({ id: CONVERSATION, state: "reading", sentence: null });
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(readCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(readCount()).toBe(2);
+  expect(conversation().opening?.state).toBe("reading");
+  expect(settled).toBe(false);
+  (await read(2)).answer(transcript(FIRST));
+  await opened;
+  expect(conversation().opening).toBeNull();
+  expect(conversation().id).toBe(CONVERSATION);
+  expect(conversation().turns.map((t) => t.id)).toEqual([FIRST]);
+});
+
+// NO WAIT REPAIRS IT, and a read made again may find the conversation gone:
+// either is said at once, in the engine's words, and the opening rejects, so
+// a tab that restored it after a reload starts afresh on one that is gone.
+// Nothing asks again on a timer. Mutation: wait out a refusal naming none.
+test("a conversation opened that the engine refused naming no wait, or found gone, says so at once and asks nothing on a timer", async () => {
+  const full = "This node's state log is full. An administrator frees room before it takes more.";
+  const failed = expect(openConversation(CONVERSATION)).rejects.toBeInstanceOf(RestError);
+  await refuse(1, unavailable(null, full));
+  expect(conversation().opening).toEqual({ id: CONVERSATION, state: "failed", sentence: full });
+  await failed;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(readCount()).toBe(1);
+
+  const gone = expect(openConversation(CONVERSATION)).rejects.toBeInstanceOf(RestError);
+  await refuse(2, unavailable(2));
+  await vi.advanceTimersByTimeAsync(2_000);
+  await refuse(
+    3,
+    new RestError(404, { error: "not_found", message: "No such record." }, null, true),
+  );
+  expect(conversation().opening).toEqual({ id: CONVERSATION, state: "missing", sentence: null });
+  await gone;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(readCount()).toBe(3);
+});
+
+// AN OPENING LEFT BEFORE ITS WAIT IS OUT reads nothing more: a new
+// conversation started, or the conversation opened again (Try again, or from
+// Conversations), drops the read it had due, and the opening it left
+// resolves, saying nothing. Mutation: read again at the old wait whatever
+// left it, and this fails.
+test("an opening left before the engine's wait is out reads nothing more, and resolves", async () => {
+  let left = false;
+  void openConversation(CONVERSATION).then(() => (left = true));
+  await refuse(1, unavailable(2));
+  newConversation();
+  await afterMicrotasks();
+  expect(left).toBe(true);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(readCount()).toBe(1);
+
+  let replaced = false;
+  void openConversation(CONVERSATION).then(() => (replaced = true));
+  await refuse(2, unavailable(2));
+  const again = openConversation(CONVERSATION);
+  await afterMicrotasks();
+  expect(replaced).toBe(true);
+  expect(readCount()).toBe(3);
+  (await read(3)).answer(transcript(FIRST));
+  await again;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(readCount()).toBe(3);
+  expect(conversation().id).toBe(CONVERSATION);
 });

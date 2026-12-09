@@ -1390,7 +1390,10 @@ export function newConversation(): void {
 
 /**
  * Open a conversation from the engine's transcript, and rejoin a turn still
- * running in it. The view says it is opening, then why it failed; the promise rejects.
+ * running in it. The view says it is opening, then why it failed; the promise
+ * rejects. A read the engine refused naming a wait is made again once that is
+ * out ([readAgainAt]), the conversation still drawn as opening, as a reread
+ * is ([rereadFailed]); left before then, the promise resolves.
  */
 export async function openConversation(id: string): Promise<void> {
   parkPending();
@@ -1398,17 +1401,23 @@ export async function openConversation(id: string): Promise<void> {
   const mine = supersede();
   closeStreams();
   dispatch({ type: "opening", id });
-  let transcript: AssistantTranscript;
-  try {
-    transcript = await call("GET /assistant/conversations/{id}", null, { id });
-  } catch (err) {
-    if (mine === generation && !isAbort(err)) {
-      dispatch({ type: "open_failed", id, ...openFailure(err) });
+  for (;;) {
+    let transcript: AssistantTranscript;
+    try {
+      transcript = await call("GET /assistant/conversations/{id}", null, { id });
+    } catch (err) {
+      if (mine !== generation || isAbort(err)) throw err;
+      const wait = engineWaitMs(err);
+      if (wait === null) {
+        dispatch({ type: "open_failed", id, ...openFailure(err) });
+        throw err;
+      }
+      if (await readAgainAt(wait)) continue;
+      return;
     }
-    throw err;
+    if (mine === generation) shown(transcript);
+    return;
   }
-  if (mine !== generation) return;
-  shown(transcript);
 }
 
 /** A transcript read from the engine, drawn as the conversation, its running turn followed. */
