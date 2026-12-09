@@ -40,10 +40,11 @@ const (
 const (
 	// StatusHeartbeat is an idle heartbeat (`100`), sent while the
 	// consumer holds a pull asked with one and has nothing to deliver.
-	StatusHeartbeat = "100"
-	statusNoMsgs    = "404"
-	statusTimeout   = "408"
-	statusConflict  = "409"
+	StatusHeartbeat    = "100"
+	statusNoMsgs       = "404"
+	statusTimeout      = "408"
+	statusConflict     = "409"
+	statusNoResponders = "503"
 )
 
 // PullStatus reads a delivery as a status: empty for a record, and for a
@@ -98,6 +99,13 @@ func batchCompleted(msg *nats.Msg) bool {
 // ErrPullRefused is a pull the server ended as a failure rather than by
 // running out of time or filling a bound.
 var ErrPullRefused = errors.New("jsapi: pull refused")
+
+// ErrPullUnserved is a pull nobody serving the consumer received (`503`): its
+// leader not yet elected, its interest not yet across the route the pull
+// took, or the consumer gone. A [Refused] event's refusal wraps it beside
+// [ErrPullRefused], and it wraps [nats.ErrNoResponders], so a reader that
+// reads that error as a request nobody answered still does.
+var ErrPullUnserved = fmt.Errorf("jsapi: nobody serves the consumer's pulls: %w", nats.ErrNoResponders)
 
 // ErrDeliveryLost is a delivery whose consumer counted one before it that
 // never reached the reader: a reader that went on past it would take the next
@@ -284,11 +292,7 @@ func (p *Pulls) ask(n, maxBytes int, expires, heartbeat time.Duration, toEnd boo
 // THE CONSUMER'S OWN COUNT GUARDS EVERY DELIVERY: one it counted that never
 // arrived fails the read at the delivery after it ([ErrDeliveryLost]).
 func (p *Pulls) Next(ctx context.Context) (Event, error) {
-	msg, err := p.sub.NextMsgWithContext(ctx)
-	if err != nil {
-		return Event{}, err
-	}
-	return p.read(msg)
+	return p.word(p.sub.NextMsgWithContext(ctx))
 }
 
 // Ready is the next word already on the reader's inbox, as [Pulls.Next] reads
@@ -304,14 +308,31 @@ func (p *Pulls) Ready() (Event, bool, error) {
 	// subscription first, and otherwise answers its timeout at once
 	// (nats.go's Subscription.NextMsg).
 	msg, err := p.sub.NextMsg(0)
-	switch {
-	case errors.Is(err, nats.ErrTimeout):
+	if errors.Is(err, nats.ErrTimeout) {
 		return Event{}, false, nil
-	case err != nil:
-		return Event{}, false, err
 	}
-	ev, err := p.read(msg)
+	ev, err := p.word(msg, err)
 	return ev, err == nil, err
+}
+
+// word is what the inbox handed over, msg or err, as an [Event].
+//
+// A `503` ARRIVES AS AN ERROR: the client takes a status-only `503` off a
+// subscription as [nats.ErrNoResponders] and drops the message
+// (nats.go's processNextMsgDelivered), so [PullStatus] never sees it. It is
+// still the server ending the pull, the [Refused] end this file names for it,
+// and a reader handed it as its own failure refuses work a fresh consumer
+// would do (crewlet/crewlet#2037).
+func (p *Pulls) word(msg *nats.Msg, err error) (Event, error) {
+	switch {
+	case errors.Is(err, nats.ErrNoResponders):
+		p.open = openPull{}
+		return Event{Kind: Refused, Code: statusNoResponders, Ended: true,
+			refusal: fmt.Errorf("%w: %w", ErrPullRefused, ErrPullUnserved)}, nil
+	case err != nil:
+		return Event{}, err
+	}
+	return p.read(msg)
 }
 
 // read is msg, the next word on the reader's inbox, as an [Event], counted
