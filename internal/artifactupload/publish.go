@@ -204,11 +204,11 @@ func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req Create
 	}); err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
-	if err := s.turns.publish(c.TurnID, "", c.OpKey); err != nil {
-		return artifactsdomain.Published{}, Report{}, err
-	}
 	digest, err := askedOfCreate(askedReq)
 	if err != nil {
+		return artifactsdomain.Published{}, Report{}, err
+	}
+	if err = s.turns.publish(c.TurnID, "", operationOf(c, digest)); err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
 	r, err := s.newRun(ctx, c, operationOf(c, digest), req.Kind, artifacts.ID{}, req.Upload, purposeCreate)
@@ -263,11 +263,11 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	if err := checkStrings(c.Authority.Actor.Kind, map[string]string{"the label": req.Label}); err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
-	if err := s.turns.publish(c.TurnID, req.Artifact.String(), c.OpKey); err != nil {
-		return artifactsdomain.Published{}, Report{}, err
-	}
 	digest, err := askedOfPublish(req)
 	if err != nil {
+		return artifactsdomain.Published{}, Report{}, err
+	}
+	if err = s.turns.publish(c.TurnID, req.Artifact.String(), operationOf(c, digest)); err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
 	if req.RestoreFrom != 0 {

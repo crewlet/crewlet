@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -265,6 +266,67 @@ func TestAnotherRequestUnderAKeyIsAnotherOperation(t *testing.T) {
 				"refused as claimed", got.Number, err)
 		}
 	})
+}
+
+// A TURN IS CHARGED FOR EACH KEYED OPERATION, BY WHAT IT ASKED: requests that
+// differ under one operation key each land their own artifact or version, so
+// each counts against the turn's bounds, in all and on one artifact; a retry
+// of one of them is answered with what it landed and charged nothing.
+//
+// Mutation: charge a publish by its operation key alone (turnGuard.publish).
+func TestATurnIsChargedForEachRequestUnderAKey(t *testing.T) {
+	t.Parallel()
+	t.Run("on one artifact", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, options{})
+		id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+		k := h.agent("bot", "turn-1", h.opKey("publish"))
+		publish := func(base, n int) (artifactsdomain.Published, error) {
+			got, _, err := h.svc.Publish(t.Context(), k, artifactupload.PublishRequest{Artifact: id, Base: base,
+				Mode: manifest.ModePatch, Files: []artifactupload.FileSpec{{Path: "n.txt",
+					Inline: []byte(strconv.Itoa(n))}}})
+			return got, err
+		}
+		charged(t, artifacts.TurnPublishesPerArtifact, "publishes_on_artifact", func(n int) (string, error) {
+			got, err := publish(n+1, n)
+			return "version " + strconv.Itoa(got.Number), err
+		})
+	})
+	t.Run("in all", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, options{})
+		k := h.agent("bot", "turn-1", h.opKey("create"))
+		charged(t, artifacts.TurnPublishes, "publishes", func(n int) (string, error) {
+			got, _, err := h.svc.Create(t.Context(), k, artifactupload.CreateRequest{Kind: artifacts.KindHTML,
+				Title: "Page " + strconv.Itoa(n), Owner: "bot", OwnerKind: k.Authority.Actor.Kind,
+				Entry: "index.html", Files: []artifactupload.FileSpec{{Path: "index.html", Inline: []byte(page)}}})
+			return "artifact " + got.Artifact.String(), err
+		})
+	})
+}
+
+// charged sends limit different requests under one key through send (its
+// n-th, answering what identifies what it landed), each landing; the last
+// again, answered as before; then one more, refused as quota what.
+func charged(t *testing.T, limit int64, what string, send func(n int) (string, error)) {
+	t.Helper()
+	var last string
+	for n := range int(limit) {
+		got, err := send(n)
+		if err != nil {
+			t.Fatalf("request %d under the key: %v", n, err)
+		}
+		last = got
+	}
+	if got, err := send(int(limit) - 1); err != nil || got != last {
+		t.Fatalf("a retry of the last request answered %s, %v; want what it landed, %s, charged nothing",
+			got, err, last)
+	}
+	_, err := send(int(limit))
+	var quota *artifactupload.TurnQuota
+	if !errors.As(err, &quota) || quota.What != what {
+		t.Errorf("request %d under the key in the turn answered %v, want it refused as %s", limit, err, what)
+	}
 }
 
 // heardAsked is the domain's writes, keeping the digest each write sent.
