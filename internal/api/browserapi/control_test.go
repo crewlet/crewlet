@@ -32,14 +32,16 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// controls is a memory store's control class, counting renewals, failing
-// each call as a case has it fail, and each run's sealed anchor by turn: a
-// run no case anchored opens unverified, as a record whose seal does not
-// verify. Its clock stands still, so no tenure lapses during a case however
-// slowly a loaded machine runs it.
+// controls is a memory store's control class, counting renewals and the
+// reports made of an anchor that names no seat, failing each call as a case
+// has it fail, and each run's sealed anchor by turn: a run no case anchored
+// opens unverified, as a record whose seal does not verify. Its clock stands
+// still, so no tenure lapses during a case however slowly a loaded machine
+// runs it.
 type controls struct {
 	*coordmemory.Backend
 	renewals atomic.Int64
+	reports  atomic.Int64
 
 	mu      sync.Mutex
 	anchors map[string]builtin.RunSeat
@@ -118,13 +120,17 @@ func (c *controls) BrowserControl(ctx context.Context, launch uuid.UUID) (coord.
 	return call(c, "read", func() (coord.BrowserControl, bool, error) { return c.Backend.BrowserControl(ctx, launch) })
 }
 
-func (c *controls) RunSeat(run sandbox.PendingRun) builtin.RunSeat {
+func (c *controls) RunSeat(run sandbox.PendingRun) (builtin.RunSeat, func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if seat, ok := c.anchors[run.TurnID]; ok {
-		return seat
+	seat, ok := c.anchors[run.TurnID]
+	if !ok {
+		seat = builtin.RunSeat{Unverified: steer.ErrSeatUnverified}
 	}
-	return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}
+	if seat.Unverified == nil {
+		return seat, func() {}
+	}
+	return seat, func() { c.reports.Add(1) }
 }
 
 // views answers each launch's view as a case set it, else a ready browser
@@ -364,10 +370,12 @@ func TestOnlyAPersonSignedInThroughTheirOwnBrowserTakesABrowser(t *testing.T) {
 // names a seat its anchor does not moves no decision: the anchor's seat's lead
 // takes it, the plain handle's is refused; and an anchor that does not open
 // decides nothing, 503 with no Retry-After, since no wait opens it, the store
-// untouched; one sealed under a key the node does not hold names the fix.
+// untouched, and is reported once, by the take; one sealed under a key the
+// node does not hold names the fix.
 //
-// Mutation: decide on the record's AgentHandle, and ana takes ops's browser;
-// name the holder's wait on an unopened anchor, and a caller polls forever.
+// Mutations: decide on the record's AgentHandle, and ana takes ops's browser;
+// name the holder's wait on an unopened anchor, and a caller polls forever;
+// report nothing for a take refused on the anchor, and nobody hears why.
 func TestControlIsDecidedOnTheRunsSealedAnchor(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t, &watches{})
@@ -397,8 +405,12 @@ func TestControlIsDecidedOnTheRunsSealedAnchor(t *testing.T) {
 			s.controls.anchors[unsealed.String()] = *c.anchor
 		}
 		s.controls.mu.Unlock()
+		reported := s.controls.reports.Load()
 		status, header, body := s.answer(t, ana, http.MethodPut, unsealed, "",
 			map[string]any{"launch_id": other, "take": uuid.New()})
+		if n := s.controls.reports.Load() - reported; n != 1 {
+			t.Errorf("%s was reported %d times by the take it refused, want once", c.name, n)
+		}
 		if detail, _ := body["detail"].(string); status != http.StatusServiceUnavailable ||
 			body["error"] != "unavailable" || !strings.Contains(detail, c.says) {
 			t.Errorf("%s answered %d %v, want 503 unavailable saying %q", c.name, status, body, c.says)

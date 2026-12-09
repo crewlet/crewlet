@@ -300,7 +300,9 @@ type engineControls struct {
 	engine *engine.Engine
 }
 
-func (c engineControls) RunSeat(run sandbox.PendingRun) builtin.RunSeat { return c.engine.RunSeat(run) }
+func (c engineControls) RunSeat(run sandbox.PendingRun) (builtin.RunSeat, func()) {
+	return c.engine.RunSeat(run)
+}
 
 // GrowthCards is the engine's growth products, which word each held act's card.
 func (r engineRuntime) GrowthCards() mcpapi.GrowthCards { return r.engine.GrowthCards() }

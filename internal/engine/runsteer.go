@@ -398,55 +398,67 @@ func (s *runSteers) anchor(turnID, agentID, handle string) []byte {
 // AN ANCHOR UNDER A KEY THIS NODE DOES NOT HOLD IS THE OPERATOR'S TO FIX, a
 // condition no wait clears ([steer.ErrSeatKeyUnknown]): the keys held and the
 // advice go to the log, where the keyring's administrator reads them, and
-// nothing a steerer reads names them.
-func (s *runSteers) openSeat(run sandbox.PendingRun) builtin.RunSeat {
+// nothing a steerer reads names them. report logs why, called by a gesture
+// refused on the anchor and never by a read, which may ask at every read.
+func (s *runSteers) openSeat(run sandbox.PendingRun) (seat builtin.RunSeat, report func()) {
 	if len(run.Steer.Seat) == 0 {
-		return builtin.RunSeat{Unverified: steer.ErrSeatUnnamed}
+		return builtin.RunSeat{Unverified: steer.ErrSeatUnnamed}, reportNothing
 	}
 	body, verdict := s.seat.verifier.Open(run.Steer.Seat)
 	switch verdict {
 	case recordseal.Verified:
 	case recordseal.KeyUnknown:
-		log.Warn("steer_seat_key_unknown", "turn_id", run.TurnID,
-			"held_keys", s.seat.verifier.KeyIDs(),
-			"detail", "the seat its run's record names is sealed under a key this node does not "+
-				"hold, so no authority is decided on it and nothing is filed; add the key the "+
-				"fleet signs with to this node's secrets.keys")
-		return builtin.RunSeat{Unverified: steer.ErrSeatKeyUnknown}
+		return builtin.RunSeat{Unverified: steer.ErrSeatKeyUnknown}, func() {
+			log.Warn("steer_seat_key_unknown", "turn_id", run.TurnID,
+				"held_keys", s.seat.verifier.KeyIDs(),
+				"detail", "the seat its run's record names is sealed under a key this node does not "+
+					"hold, so no authority is decided on it and nothing is filed; add the key the "+
+					"fleet signs with to this node's secrets.keys")
+		}
 	default:
-		log.Error("steer_seat_unverified", "turn_id", run.TurnID,
-			"detail", "the seat its run's record names does not verify under the key it names; "+
-				"no authority is decided on it")
-		return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}
+		return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}, func() {
+			log.Error("steer_seat_unverified", "turn_id", run.TurnID,
+				"detail", "the seat its run's record names does not verify under the key it names; "+
+					"no authority is decided on it")
+		}
 	}
 	var sealed seatSealBody
 	if err := json.Unmarshal(body, &sealed); err != nil || sealed.TurnID != run.TurnID {
-		log.Error("steer_seat_unverified", "turn_id", run.TurnID,
-			"detail", "the seat its run's record names was sealed for another turn; no authority "+
-				"is decided on it")
-		return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}
+		return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}, func() {
+			log.Error("steer_seat_unverified", "turn_id", run.TurnID,
+				"detail", "the seat its run's record names was sealed for another turn; no authority "+
+					"is decided on it")
+		}
 	}
-	return builtin.RunSeat{Agent: sealed.AgentID, Handle: sealed.Handle}
+	return builtin.RunSeat{Agent: sealed.AgentID, Handle: sealed.Handle}, reportNothing
 }
+
+// reportNothing is the report of an anchor that opened, or of a record naming
+// no seat, whose refusal says so itself ([steer.ErrSeatUnnamed]).
+func reportNothing() {}
 
 // RunSeat is the seat run's record names, opened under its seal: the anchor a
 // person's authority over the run is decided on, as a steer is (a take of its
-// browser among them, internal/api/browserapi). Unverified, deciding nothing,
-// on an engine assembled without its run steers.
-func (e *Engine) RunSeat(run sandbox.PendingRun) builtin.RunSeat {
+// browser among them, internal/api/browserapi), and report, which logs why it
+// names none for a gesture refused on it ([runSteers.openSeat]). Unverified,
+// deciding and reporting nothing, on an engine assembled without its steers.
+func (e *Engine) RunSeat(run sandbox.PendingRun) (seat builtin.RunSeat, report func()) {
 	if e.runSteers == nil {
-		return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}
+		return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}, reportNothing
 	}
 	return e.runSteers.openSeat(run)
 }
 
-// Seat is the seat a turn's run record names — see [builtin.RunSteers].
+// Seat is the seat a turn's run record names — see [builtin.RunSteers]. A
+// steer's gesture asks it, so an anchor naming none is reported as it opens.
 func (s *runSteers) Seat(ctx context.Context, turnID string) (builtin.RunSeat, bool, error) {
 	run, found, err := s.store.Get(ctx, turnID)
 	if err != nil || !found {
 		return builtin.RunSeat{}, false, err
 	}
-	return s.openSeat(run), true, nil
+	seat, report := s.openSeat(run)
+	report()
+	return seat, true, nil
 }
 
 // File seals a person's note and files it on the turn's run record — see

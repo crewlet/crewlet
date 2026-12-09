@@ -250,8 +250,8 @@ func anyControls() browserapi.Controls {
 	return unanchoredControls{BrowserControls: coordmemory.New()}
 }
 
-func (unanchoredControls) RunSeat(sandbox.PendingRun) builtin.RunSeat {
-	return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}
+func (unanchoredControls) RunSeat(sandbox.PendingRun) (builtin.RunSeat, func()) {
+	return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}, func() {}
 }
 
 func (f *fakeRuntime) SeatPauses() queries.SeatPauseLister { return nil }

@@ -500,7 +500,7 @@ func newSurfaceViewing(t *testing.T, w browserapi.Watches, r *runs, read browser
 	sources := queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: s.runs, Chart: company}
 	s.svc, err = browserapi.New(browserapi.Options{Clock: fleettime.New(nil, nil), Watches: w, Decide: sources.MayWatchBrowser,
 		Recheck: sources.WatchDecision, Holds: held, Credentials: guard,
-		Guard: authz.ContextGuard(company, fleettime.New(nil, nil)), CrossSite: auth.NewCSRF(&b), Audit: s.audit,
+		Chart: company, CrossSite: auth.NewCSRF(&b), Audit: s.audit,
 		Controls: s.controls, Runs: s.runs, Views: read, Company: func() *org.Organization { return nil }})
 	if err != nil {
 		t.Fatal(err)

@@ -399,17 +399,17 @@ func takenAndHeard(t *testing.T, f *twoNodes) uuid.UUID {
 }
 
 // EVERY CHANGE A GESTURE STORES IS TOLD TO THE NODE'S VIEWS, AND NOTHING ELSE
-// IS. A gesture that stored a change, a take answered taken or an end answered
-// ended (a release, a revocation, a take let go), tells the views of its
-// launch once and last: the store holding the change, every record it
-// publishes published. A take kept or held, one the view refuses, a renewal, a
-// repeated release and a gesture the store did not answer tell nothing, so a
-// gesture asked again has the node ask the holder no more than its changes do.
+// IS. A gesture that stored a change (a take answered taken, an end answered
+// ended: a release, a revocation, a take let go) tells the views of its launch
+// once and last, the store holding it and every record it publishes published.
+// A take kept or held, one its admission or the view refuses, a renewal, one
+// refused on a seal naming no seat, a repeated release and a gesture the store
+// did not answer tell nothing: the holder is asked afresh only for a change.
 //
-// Mutations, each red: tell the views before the store answers or the record;
-// tell them of a take kept, or of an end the store did not answer ended; tell
-// nothing of a release, a revocation or a take let go, or of a take let go only
-// where the store answered its end.
+// Mutations, each red: tell the views before the store answers or the record,
+// or of a take kept, a gesture refused or an end the store did not answer
+// ended; tell nothing of a release, a revocation or a take let go, or of a take
+// let go only where the store answered its end.
 func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t, &watches{})
@@ -547,6 +547,51 @@ func TestEveryChangeAGestureStoresIsToldToTheViewsAndNothingElse(t *testing.T) {
 	tells("a renewal the verb refuses whose end the store does not answer")
 	status("the fifth take's release", s.release(t, ana, turn, launch, fifth, 8), http.StatusNoContent)
 	tells("the fifth take's release", ended(8, coord.ControlReleased))
+
+	unadmitted := func(gesture string, run uuid.UUID, want int) {
+		t.Helper()
+		status(gesture, statusOf(s.take(t, ana, run, launch, uuid.New())), want)
+		tells(gesture)
+	}
+	s.chart.lead("ana", "")
+	unadmitted("a take by a person who leads nobody", turn, http.StatusForbidden)
+	s.chart.lead("ana", "ops")
+	unadmitted("a take the verb refuses on the run's seat", turn, http.StatusForbidden)
+	s.chart.lead("ana", "swe")
+	s.runs.mu.Lock()
+	s.runs.unread = errors.New("the fleet's store is unreachable")
+	s.runs.mu.Unlock()
+	unadmitted("a take whose run's record cannot be read", turn, http.StatusServiceUnavailable)
+	s.runs.mu.Lock()
+	s.runs.unread = nil
+	s.runs.mu.Unlock()
+	unadmitted("a take of a run no record names", uuid.New(), http.StatusConflict)
+	unsealed, _ := s.run("swe")
+	s.controls.mu.Lock()
+	delete(s.controls.anchors, unsealed.String())
+	s.controls.mu.Unlock()
+	unadmitted("a take whose run's seal vouches for no seat", unsealed, http.StatusServiceUnavailable)
+
+	// Ana's take of another job, made on another node: this one keeps no seat
+	// for its run, so her renewal here reads its record.
+	elsewhere, job := s.run("swe")
+	record, _, _ := s.runs.Get(t.Context(), elsewhere.String())
+	stored, _ := s.tenure(t, launch)
+	hers, _ := stored.Of(8)
+	owner := hers.Owner
+	owner.Take = uuid.New()
+	theirs, outcome, err := s.controls.Backend.TakeBrowserControl(t.Context(), coord.BrowserControlTake{
+		Launch: job, Turn: elsewhere, Seat: uuid.MustParse(record.AgentID), Owner: owner,
+		Holder: coord.BrowserControlHolder{Seat: "ana"}}, coord.BrowserControlTTL)
+	if err != nil || outcome != coord.ControlTaken || theirs.Current == nil {
+		t.Fatalf("ana's take on another node answered %s, %v", outcome, err)
+	}
+	s.controls.mu.Lock()
+	delete(s.controls.anchors, elsewhere.String())
+	s.controls.mu.Unlock()
+	status("a renewal of a take another node made, its run's seal vouching for no seat",
+		statusOf(s.renew(t, ana, elsewhere, job, owner.Take, theirs.Current.Epoch)), http.StatusServiceUnavailable)
+	tells("a renewal of a take another node made, its run's seal vouching for no seat")
 
 	s.views.mu.Lock()
 	s.views.by[launch] = screen.Status{Outcome: screen.OutcomeOwnerSilent}

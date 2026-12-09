@@ -94,7 +94,7 @@ func TestTheNodesRuntimeAnswersTheEnginesExecutorReaders(t *testing.T) {
 	if _, found, err := controls.BrowserControl(t.Context(), launch); err != nil || found {
 		t.Errorf("the runtime's controls read a launch nobody took as found %v, %v", found, err)
 	}
-	if seat := controls.RunSeat(sandbox.PendingRun{TurnID: "turn-nobody-ran"}); !errors.Is(seat.Unverified,
+	if seat, _ := controls.RunSeat(sandbox.PendingRun{TurnID: "turn-nobody-ran"}); !errors.Is(seat.Unverified,
 		steer.ErrSeatUnnamed) {
 		t.Errorf("the runtime opened a record naming no seat as %+v, want it unnamed", seat)
 	}

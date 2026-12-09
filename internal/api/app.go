@@ -998,8 +998,7 @@ func New(opts Options) (*App, error) {
 	if watches := opts.Runtime.BrowserWatches(); watches != nil {
 		o := browserapi.Options{Watches: watches, Decide: sources.MayWatchBrowser,
 			Recheck: sources.WatchDecision, Holds: a.stream, Credentials: a.guard,
-			Guard: authz.ContextGuard(sources.Chart, opts.FleetTime), Clock: opts.FleetTime, CrossSite: a.csrf,
-			Audit: opts.Audit, Now: now}
+			Chart: sources.Chart, Clock: opts.FleetTime, CrossSite: a.csrf, Audit: opts.Audit, Now: now}
 		if controls := opts.Runtime.BrowserControls(); controls != nil {
 			o.Controls, o.Runs, o.Views = controls, sources.Sandbox, opts.Runtime.BrowserViews()
 			o.Company = func() *org.Organization {
