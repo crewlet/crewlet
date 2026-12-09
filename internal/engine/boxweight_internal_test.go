@@ -12,20 +12,17 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
-// A LAUNCH IS WEIGHED AT THE SESSION IT RESUMES, against the node's box line
-// (D1040, D1045): its harness's curve at the session's counted plaintext, its
-// one-turn base where it resumes none. A counted session heavier than the
-// whole line is not continued, said as node_memory; one nobody counted is
-// weighed at the largest its harness resumes, held to the line, and never
-// dropped for it. A cell that holds none of the node's memory, or a node
-// keeping no line, weighs nothing.
-//
-// Claude Code's curve (MiB): 216 at none, 514 at 16 MiB, 1,747 at 128 and
-// 2,737 at 256, against a 2 GiB line.
+// A LAUNCH IS WEIGHED AT THE SESSION IT RESUMES, against the node's box
+// line: its harness's curve at the session's counted plaintext, else its
+// one-turn base. A counted session heavier than the line is not continued
+// (node_memory); an uncounted one weighs the most its harness resumes, held
+// to the line, never dropped. A cell holding none of the node's memory, or a
+// node keeping no line, weighs nothing. Claude Code's curve (MiB): 216 at
+// none, 514 at 16 MiB, 2,737 at 256; the line is 2 GiB.
 //
 // Mutations, each red: weigh at the base alone, drop an uncounted session,
-// keep a session heavier than the line, hold no weight to the line, or weigh a
-// kubernetes box.
+// keep a session heavier than the line, hold no weight to the line, or weigh
+// a kubernetes box.
 func TestALaunchIsWeighedAtTheSessionItResumes(t *testing.T) {
 	t.Parallel()
 	const line = 2 << 30

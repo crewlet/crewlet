@@ -10,7 +10,7 @@ import (
 
 // admitting starts an admission of weight that has to wait, returning the
 // channel its admission lands on once it is in the queue.
-func admitting(t *testing.T, ctx context.Context, b *sandbox.BoxBudget, weight int64) <-chan *sandbox.BoxAdmission {
+func admitting(ctx context.Context, t *testing.T, b *sandbox.BoxBudget, weight int64) <-chan *sandbox.BoxAdmission {
 	t.Helper()
 	queued, done := make(chan struct{}), make(chan *sandbox.BoxAdmission, 1)
 	go func() {
@@ -30,7 +30,7 @@ func admitting(t *testing.T, ctx context.Context, b *sandbox.BoxBudget, weight i
 }
 
 // A RUN THAT DOES NOT FIT WAITS IN ARRIVAL ORDER, AND A HEAVY ONE IS NEVER
-// PASSED (D1046): a light launch arriving behind a heavy one waits behind it
+// PASSED: a light launch arriving behind a heavy one waits behind it
 // even where it would fit beside what is held, or in room given back too small
 // for the heavy one, and both go in, in order, once there is room for it.
 //
@@ -50,8 +50,8 @@ func TestARunThatDoesNotFitWaitsInOrderAndAHeavyOneIsNeverPassed(t *testing.T) {
 		t.Fatal(err)
 	}
 	small.Bind("box-2")
-	heavy := admitting(t, ctx, b, 8)
-	light := admitting(t, ctx, b, 2)
+	heavy := admitting(ctx, t, b, 8)
+	light := admitting(ctx, t, b, 2)
 	b.Release("box-2")
 	if short := b.Short(); short != 4 || b.Held() != 6 {
 		t.Errorf("with room for the light launch alone the head is %d short and %d held, want 4 and 6",
@@ -84,8 +84,8 @@ func TestAWaiterThatGivesUpLetsThoseBehindItIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	gaveUp, cancel := context.WithCancel(t.Context())
-	heavy := admitting(t, gaveUp, b, 8)
-	light := admitting(t, t.Context(), b, 4)
+	heavy := admitting(gaveUp, t, b, 8)
+	light := admitting(t.Context(), t, b, 4)
 	cancel()
 	if a := <-heavy; a != nil {
 		t.Fatalf("a cancelled admission was handed %v", a)
@@ -99,7 +99,7 @@ func TestAWaiterThatGivesUpLetsThoseBehindItIn(t *testing.T) {
 	}
 }
 
-// WHAT RUNS HOLD IS DERIVED FROM THE NODE'S RUNS (D1091): a run whose box went
+// WHAT RUNS HOLD IS DERIVED FROM THE NODE'S RUNS: a run whose box went
 // without a release is healed by the next recount, the correction counted, and
 // the launch waiting on it let in; a recount that agrees corrects nothing.
 //
@@ -112,7 +112,7 @@ func TestARecountHealsARunWhoseBoxWentWithoutARelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Bind("box-lost")
-	waiting := admitting(t, t.Context(), b, 5)
+	waiting := admitting(t.Context(), t, b, 5)
 	if got := b.Recount(b.Mark(), map[string]int64{"box-lost": 7}); got != 0 {
 		t.Errorf("a recount that agrees corrected %d", got)
 	}

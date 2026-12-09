@@ -35,7 +35,7 @@ func TestALaunchHoldsItsWeightOnItsBoxUntilTheBoxIsGone(t *testing.T) {
 }
 
 // A WAITING LAUNCH RECLAIMS ONLY PAUSED BOXES WHOSE SESSION IS KEPT, the
-// longest paused first and no more than it needs (D1091): each through the
+// longest paused first and no more than it needs: each through the
 // pause reaper's own flip, so the run is reseeded and its answer continues the
 // kept session in a fresh box. A paused box whose take was refused holds the
 // only copy of its job's work and keeps its weight, however long it has been
@@ -67,14 +67,14 @@ func TestAWaitingLaunchReclaimsOnlyPausedBoxesWhoseSessionIsKept(t *testing.T) {
 		a.Bind(run.SandboxID)
 		runs = append(runs, run)
 	}
-	queued, admitted := make(chan struct{}), make(chan *BoxAdmission, 1)
+	queued, granted := make(chan struct{}), make(chan *BoxAdmission, 1)
 	go func() {
 		a, _ := budget.Admit(t.Context(), "", 4, func() { close(queued) })
-		admitted <- a
+		granted <- a
 	}()
 	<-queued
 	rig.coordinator.makeRoom(t.Context(), runs)
-	if a := <-admitted; a == nil || a.Weight() != 4 {
+	if a := <-granted; a == nil || a.Weight() != 4 {
 		t.Fatalf("the waiting launch was handed %v, want its 4", a)
 	}
 	killed := rig.provider.KilledIDs()
@@ -91,7 +91,7 @@ func TestAWaitingLaunchReclaimsOnlyPausedBoxesWhoseSessionIsKept(t *testing.T) {
 	}
 }
 
-// A PASS HEALS A BOX TORN DOWN WITHOUT ITS RELEASE (D1091): the budget is
+// A PASS HEALS A BOX TORN DOWN WITHOUT ITS RELEASE: the budget is
 // recounted from the runs the pass listed, so a weight no row names is given
 // back and a waiting launch let in, rather than the line held for good.
 //
@@ -110,10 +110,10 @@ func TestAPassHealsABoxTornDownWithoutItsRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone.Bind("box-gone")
-	queued, admitted := make(chan struct{}), make(chan *BoxAdmission, 1)
+	queued, granted := make(chan struct{}), make(chan *BoxAdmission, 1)
 	go func() {
 		a, _ := budget.Admit(t.Context(), "", 7, func() { close(queued) })
-		admitted <- a
+		granted <- a
 	}()
 	<-queued
 	mark := budget.Mark()
@@ -122,7 +122,7 @@ func TestAPassHealsABoxTornDownWithoutItsRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	rig.coordinator.BoxPass(t.Context(), mark, runs)
-	if a := <-admitted; a == nil {
+	if a := <-granted; a == nil {
 		t.Fatal("the launch waiting on a box nothing names was not let in")
 	}
 	if budget.Holds("box-gone") != 0 || budget.Holds(run.SandboxID) != 3 {
