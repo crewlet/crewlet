@@ -255,6 +255,7 @@ var sentinels = []sentinel{
 	{"artifactsdomain.ErrPurging", artifactsdomain.ErrPurging},
 	{"artifactsdomain.ErrSourceTaken", artifactsdomain.ErrSourceTaken},
 	{"artifactsdomain.ErrTrashed", artifactsdomain.ErrTrashed},
+	{"artifactsdomain.ErrUnasked", artifactsdomain.ErrUnasked},
 	{"artifactsdomain.ErrUploadStale", artifactsdomain.ErrUploadStale},
 
 	{"artifacts.ErrInvalidAudience", artifacts.ErrInvalidAudience},

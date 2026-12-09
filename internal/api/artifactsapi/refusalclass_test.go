@@ -78,6 +78,9 @@ func TestEveryArtifactRefusalIsOneClassOnBothSurfaces(t *testing.T) {
 			"caller's request"},
 		"ErrFutureVersion": {why: "a record a newer build wrote, which the framework defers " +
 			"rather than refuses"},
+		"ErrUnasked": {why: "a rolling upgrade's condition, the state log's unavailability on " +
+			"every surface, never a refusal with a class (TestAKeyedWriteFromAnOlderBuildIsTold" +
+			"TheUpgradeClearsIt)"},
 	}
 	declared := declaredErrors(t, filepath.Join(sourcetree.Root(t), "internal", "artifactsdomain"))
 	if len(declared) < 10 {
