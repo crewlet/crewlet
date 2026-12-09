@@ -34,7 +34,7 @@ func keptDoubt(requests, undecided string) string {
 // as none, or take a file of any size, and a step goes red.
 func TestAKeptCounterIsReadWholeAndNeverLowered(t *testing.T) {
 	t.Parallel()
-	runner := executor.New(executor.WithKeptCounter(executor.Grok{}, keptName))
+	runner := executor.New(executor.WithKeptCounter(executor.ClaudeCode{}, keptName))
 	b := box(t, runner)
 	at := paths(b).WorkDir() + "/" + keptName
 	c := runner.Count(sandbox.RunHandle{TurnCap: 100})
@@ -89,7 +89,7 @@ func TestAKeptCounterIsReadWholeAndNeverLowered(t *testing.T) {
 // and a check goes red.
 func TestARunCountedOffAKeptCounterIsHeldToTheLargest(t *testing.T) {
 	t.Parallel()
-	runner := executor.New(executor.WithKeptCounter(executor.Grok{}, keptName))
+	runner := executor.New(executor.WithKeptCounter(executor.ClaudeCode{}, keptName))
 	for _, c := range []struct {
 		name           string
 		streamed, kept int
@@ -101,7 +101,7 @@ func TestARunCountedOffAKeptCounterIsHeldToTheLargest(t *testing.T) {
 		b := box(t, runner)
 		p := paths(b)
 		b.Put(p.WorkDir()+"/"+keptName, keptLine(strconv.Itoa(c.kept)))
-		b.Put(executor.Grok{}.Output(p).Stdout, requestStreams[executor.GrokName](c.streamed))
+		b.Put(executor.ClaudeCode{}.Output(p).Stdout, requestStreams[executor.ClaudeCodeName](c.streamed))
 		if got, err := runner.Count(sandbox.RunHandle{}).Read(t.Context(), b); err != nil || got.Requests != c.want {
 			t.Errorf("%s: the live count reads %+v (%v), want %d", c.name, got, err, c.want)
 		}
@@ -118,7 +118,7 @@ func TestARunCountedOffAKeptCounterIsHeldToTheLargest(t *testing.T) {
 
 	b := box(t, runner)
 	p := paths(b)
-	b.Put(executor.Grok{}.Output(p).Stdout, requestStreams[executor.GrokName](2))
+	b.Put(executor.ClaudeCode{}.Output(p).Stdout, requestStreams[executor.ClaudeCodeName](2))
 	got, err := runner.Count(sandbox.RunHandle{TurnCap: 2}).Read(t.Context(), b)
 	if err != nil || got.Requests != 2 || got.Undecided == 0 || !got.PastCap(2) {
 		t.Errorf("never started, live: %+v (%v); want its 2 requests with one undecided, past a cap of 2", got, err)

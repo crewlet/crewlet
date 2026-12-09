@@ -1086,9 +1086,6 @@
   - `internal/sandbox/executor.TestAPiPackWithNothingToTrimAtIsPackedWhole`
   - `internal/sandbox/executor.TestOnlyTheMeasuredPiReleaseIsTrimmed`
   - `internal/sandbox/executor.TestEveryPiPackTrimsAtTheTakesBounds`
-  - `internal/sandbox/executor.TestATrimmedGrokPackLeavesOutOnlyWhatNoResumeReads`
-  - `internal/sandbox/executor.TestAGrokPackBelowThePointsOrOnAnotherReleaseIsWhole`
-  - `internal/sandbox/executor.TestEveryGrokPackTrimsAtTheTakesBounds`
   - `internal/sandbox/executor.TestATrimmedHermesDumpKeepsWhatItsResumeLoads`
   - `internal/sandbox/executor.TestAHermesTrimLeavesOutOnlyInactiveRowsBelowTheNewestSummary`
   - `internal/sandbox/executor.TestAHermesTrimSlimsOnlySettledResultsItReads`
@@ -6710,12 +6707,8 @@ run began after where that is older, since a reading of the run's calls
 cuts nothing, and one that began its session is cut at the keep point, since
 that reading counts no call before the newest compaction (measured: either cut
 sent the request the whole did, byte for byte).
-Grok Build 1.0.92 rewrites its record at each compaction itself, so its pack
-cuts no line: it leaves out each session's `compaction_requests/` and
-`compaction_checkpoints/`, which neither a resume nor a later compaction reads,
-and keeps `updates.jsonl`, which both read, and the segments the summary points
-the model at (measured: every request of the next three launches the same, byte
-for byte).
+Grok Build 2.0.15 keeps its session in a store whose every part a resume may
+read, so its pack cuts nothing (what a resume never reads was not measured).
 Pi 1.6.0 keeps its header, everything from its newest compaction's first kept
 entry on and, before it, its model, thinking level and system-message lines and
 a router model's state, each re-linked onto the one kept before it: its resume

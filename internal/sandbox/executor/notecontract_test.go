@@ -115,7 +115,7 @@ var noteFixtures = map[string]noteFixture{
 		wakeRead: executor.GrokWakeRead,
 		confirms: executor.GrokConfirmsATake,
 		reaches:  grokReachesTheBridgesTool,
-		// Not measured on 1.0.92: a later reply is required.
+		// Not measured on 1.0: a later reply is required.
 		trailing: trailingNote{held: executor.GrokTrailingNoteHeld},
 	},
 	executor.MuseName: {

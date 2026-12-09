@@ -69,7 +69,7 @@ func (j *textJoin) start(b *transcriptBuilder, e TranscriptEntry, shaped bool, r
 
 // joinOpeningBytes is the most of a join's opening it keeps past the bound:
 // the longest prefix a reader tells a text by.
-const joinOpeningBytes = max(len(grokUserInfoOpen), len(grokQueryOpen))
+const joinOpeningBytes = len(grokQueryOpen)
 
 // partStart starts the next part.
 func (j *textJoin) partStart() {

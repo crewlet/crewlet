@@ -74,12 +74,15 @@ type cursorReading struct {
 	// Each message as written last: whether it is one (an object, not null),
 	// and its words; an assistant's calls, a tool's call and failure.
 	user, assistant, tool bool
-	brief, words, result  textJoin
-	calls                 callList
-	callID                string
-	failed                bool
-	name, input           valueText
-	s                     entryShape
+	// hook is a Grok Build record's line of a hook's answer (grok_helper.mjs):
+	// its words are notes, never a brief.
+	hook                 bool
+	brief, words, result textJoin
+	calls                callList
+	callID               string
+	failed               bool
+	name, input          valueText
+	s                    entryShape
 }
 
 // newCursorReading is a person's reading into b of the members lines reads.
@@ -95,7 +98,7 @@ var cursorParts = joinRule{anyKind: true, sep: "\n\n", dropBlank: true}
 
 // start starts the record the next line holds.
 func (r *cursorReading) start() {
-	r.mistyped, r.user, r.assistant, r.tool = false, false, false, false
+	r.mistyped, r.user, r.assistant, r.tool, r.hook = false, false, false, false, false
 	r.userStart()
 	r.assistantStart()
 	r.toolStart()
@@ -144,6 +147,10 @@ func (r *cursorReading) record() error {
 			r.toolStart()
 			r.tool = k == jsonscan.ObjectStart
 			ok, err = r.toolMessage(k)
+		case "hook":
+			var event string
+			event, ok, err = r.wordField(k)
+			r.hook = event != ""
 		default:
 			return r.scan.Skip()
 		}
@@ -304,6 +311,12 @@ func (r *cursorReading) commit() error {
 	}
 	s.reset(b.seen)
 	switch {
+	case r.user && r.hook:
+		// A HOOK'S WORDS ARE THE NOTES, LATE CALLS AND WAKES THEY CARRY, each
+		// under an engine heading; past the value bound they carry none.
+		if text, held := r.brief.text(); held && opensWithHeading(text) {
+			b.proseInto(s, EntryBrief, text)
+		}
 	case r.user:
 		if r.brief.said() {
 			s.add(b, textAs(b, &r.brief, s, EntryBrief), time.Time{})

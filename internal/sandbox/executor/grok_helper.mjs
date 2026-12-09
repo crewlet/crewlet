@@ -1,0 +1,274 @@
+// The Grok Build run's helper (grok.go), run on the node Grok Build's own
+// runtime ships (`<runtime>/<build>/node/bin/node`). Every command fails
+// closed: a store it cannot read is refused with a reason on stderr, exit 3.
+//
+//   export <session.sqlite> <out.jsonl>
+//       the session's conversation, one message a line in Cursor's own
+//       ConversationHistory shape ({user}, {assistant}, {tool}), which the
+//       engine's transcript reads: the session's record, which the run's
+//       answer, its transcript and its hooks' receipts are read from. Each
+//       answer a hook of the home's settings handed the model with a take's
+//       token at its end is a line of its own after the message that carried
+//       it, {user, hook: <event>, take: <token>}, out of that message's words,
+//       its words without the token
+//   snapshot <session.sqlite> <out.sqlite>
+//       a consistent copy of a store Grok may still be writing, the session's
+//       archive member (VACUUM INTO, served beside its writer)
+import fs from 'node:fs'
+import path from 'node:path'
+
+const refuse = (why) => {
+  process.stderr.write(`crewlet: ${why}\n`)
+  process.exit(3)
+}
+
+// writeWhole writes text beside file and moves it over file, so a reader
+// never sees half of it.
+const writeWhole = (file, text) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const next = `${file}.crewlet-next`
+  fs.writeFileSync(next, text, { mode: 0o600 })
+  fs.renameSync(next, file)
+}
+
+const open = async (store) => {
+  if (!fs.existsSync(store)) refuse(`the session store ${store} is not in the box`)
+  let sqlite
+  try {
+    sqlite = await import('node:sqlite')
+  } catch (e) {
+    refuse(`this node has no SQLite, so the session cannot be read: ${e.message}`)
+  }
+  try {
+    return new sqlite.DatabaseSync(store, { readOnly: true })
+  } catch (e) {
+    return refuse(`the session store ${store} does not open: ${e.message}`)
+  }
+}
+
+// The store keeps the conversation as content-addressed blobs (Cursor's
+// layout, which Grok Build 2.0 runs): the session manifest names the latest
+// root blob, a protobuf whose field 1 lists, in order, the ids of the
+// conversation's messages, each a JSON blob. The root's other fields (its
+// turns, token accounting, mode) hold nothing the record is read for.
+function varint(b, i) {
+  let x = 0
+  let shift = 1
+  for (let n = 0; n < 10; n++) {
+    if (i >= b.length) refuse('the session store holds a truncated root record')
+    const c = b[i++]
+    x += (c & 127) * shift
+    if (!(c & 128)) return [x, i]
+    shift *= 128
+  }
+  return refuse('the session store holds a root record no protobuf reader reads')
+}
+
+function rootMessages(root) {
+  const ids = []
+  let i = 0
+  while (i < root.length) {
+    let key
+    ;[key, i] = varint(root, i)
+    const field = Math.floor(key / 8)
+    const wire = key % 8
+    if (wire === 0) {
+      ;[, i] = varint(root, i)
+    } else if (wire === 1 || wire === 5) {
+      i += wire === 1 ? 8 : 4
+    } else if (wire === 2) {
+      let len
+      ;[len, i] = varint(root, i)
+      if (i + len > root.length) refuse('the session store holds a truncated root record')
+      if (field === 1) {
+        if (len !== 32) refuse(`the session's root names a message by a ${len}-byte id, not a sha256`)
+        ids.push(root.subarray(i, i + len).toString('hex'))
+      }
+      i += len
+    } else {
+      refuse(`the session's root record holds a field of wire type ${wire}, which no reader here reads`)
+    }
+    if (i > root.length) refuse('the session store holds a truncated root record')
+  }
+  return ids
+}
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+const text = (t) => ({ text: { text: t } })
+
+// THE RECORD IS READ, NEVER HANDED BACK, so a part of a kind it does not
+// carry (an image, a provider's own) is left out rather than refused.
+// A PERSON'S PROMPT is read as written: Grok's <user_query> frame comes off,
+// and a reminder of Grok's own beside it ("This session was reopened") stays
+// out, as no one wrote it to the model.
+const queryOpen = '<user_query>\n'
+const queryClose = '\n</user_query>'
+function userWords(t) {
+  if (t.startsWith('<system_reminder>')) return null
+  if (t.startsWith(queryOpen) && t.endsWith(queryClose)) return t.slice(queryOpen.length, -queryClose.length)
+  return t
+}
+
+function userContent(content) {
+  const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
+  return parts
+    .filter((p) => isObject(p) && p.type === 'text' && typeof p.text === 'string')
+    .map((p) => userWords(p.text))
+    .filter((t) => t !== null)
+    .map(text)
+}
+
+// A CALL TO AN MCP SERVER'S TOOL is named as the stream names it,
+// `<server>__<tool>`, with the tool's own arguments (measured on 2.0.15).
+function toolCall(p) {
+  let name = p.toolName
+  let args = p.args ?? {}
+  if (name === 'CallMcpTool' && isObject(args) && typeof args.server === 'string' && typeof args.toolName === 'string') {
+    name = `${args.server}__${args.toolName}`
+    args = args.arguments ?? {}
+  }
+  return { toolCall: { toolCallId: p.toolCallId, toolName: name, argsJson: JSON.stringify(args) } }
+}
+
+function assistantContent(content) {
+  if (typeof content === 'string') return [text(content)]
+  if (!Array.isArray(content)) return []
+  const out = []
+  for (const p of content) {
+    if (!isObject(p)) continue
+    if (p.type === 'text' && typeof p.text === 'string') out.push(text(p.text))
+    else if (p.type === 'reasoning' && typeof p.text === 'string') out.push({ reasoning: { text: p.text } })
+    else if (p.type === 'tool-call' && typeof p.toolCallId === 'string' && typeof p.toolName === 'string') out.push(toolCall(p))
+  }
+  return out
+}
+
+// A HOOK'S ANSWER AS 2.0.15 HANDS IT ON (measured): a PostToolUse or
+// PostToolUseFailure answer at the end of the call's result, as a system
+// reminder naming the hook, and a Stop block as a prompt of the stop hook's
+// feedback, one answer a hook after "- ". Only an answer ending with a take's
+// token, a note hook's, is taken out; any other stays where Grok put it.
+const tokenAtEnd = /\[crewlet take [0-9a-f-]{36}\]\s*$/
+const reminder = /\n{0,2}<system_reminder>\nContext from (PostToolUse|PostToolUseFailure) hook 'user:[^'\n]*':\n([\s\S]*?)\n<\/system_reminder>/g
+const stopHead = '<user_query>\nStop hook feedback:\n- '
+const stopTail = '\n\n</user_query>'
+
+const hookLine = (event, answer) => {
+  const take = answer.match(tokenAtEnd)
+  const words = take ? answer.slice(0, take.index).trimEnd() : answer
+  const line = { user: { content: [text(words)] }, hook: event }
+  if (take) line.take = take[0].trim()
+  return JSON.stringify(line)
+}
+
+function takeHooks(result, hooks) {
+  return result.replace(reminder, (whole, event, answer) => {
+    if (!tokenAtEnd.test(answer)) return whole
+    hooks.push(hookLine(event, answer))
+    return ''
+  })
+}
+
+function stopAnswers(content) {
+  if (!Array.isArray(content) || content.length !== 1) return null
+  const t = content[0]?.text
+  if (typeof t !== 'string' || !t.startsWith(stopHead)) return null
+  let body = t.slice(stopHead.length)
+  if (body.endsWith(stopTail)) body = body.slice(0, -stopTail.length)
+  return body.split('\n- ')
+}
+
+function toolMessages(content, hooks) {
+  if (!Array.isArray(content)) return []
+  return content
+    .filter((p) => isObject(p) && p.type === 'tool-result' && typeof p.toolCallId === 'string')
+    .map((p) => {
+      const result = takeHooks(typeof p.result === 'string' ? p.result : JSON.stringify(p.result ?? ''), hooks)
+      const tool = { toolCallId: p.toolCallId, toolName: String(p.toolName ?? ''), content: [text(result)] }
+      if (p.isError === true) tool.isError = true
+      return { tool }
+    })
+}
+
+async function exportSession(store, out) {
+  const db = await open(store)
+  const row = db.prepare("select value from ItemTable where key = 'agentHost:sessionManifest'").get()
+  if (!row) refuse('the session store holds no session manifest')
+  let manifest
+  try {
+    manifest = JSON.parse(Buffer.from(row.value).toString('utf8'))
+  } catch (e) {
+    refuse(`the session's manifest does not read: ${e.message}`)
+  }
+  const root = manifest?.latestRootBlobIdHex
+  if (typeof root !== 'string' || !/^[0-9a-f]{64}$/.test(root)) refuse('the session manifest names no root')
+  const blob = db.prepare('select value from cursorDiskKV where key = ?')
+  const get = (id) => {
+    const r = blob.get(`agentKv:blob:${id}`)
+    if (!r) refuse(`the session store names the blob ${id}, which it does not hold`)
+    return Buffer.from(r.value)
+  }
+  const lines = []
+  rootMessages(get(root)).forEach((id, at) => {
+    let m
+    try {
+      m = JSON.parse(get(id).toString('utf8'))
+    } catch {
+      refuse(`message ${at} is a blob of a kind no reader here reads (not a JSON message)`)
+    }
+    if (!isObject(m)) refuse(`message ${at} is no JSON object`)
+    switch (m.role) {
+      // THE SYSTEM PROMPT AND GROK'S ACCOUNT OF THE BOX (<user_info>), written
+      // afresh on every start, are no turn of the conversation.
+      case 'system':
+        return
+      case 'user': {
+        if (typeof m.content === 'string' && m.content.startsWith('<user_info>')) return
+        const stop = stopAnswers(m.content)
+        if (stop && stop.some((a) => tokenAtEnd.test(a))) {
+          for (const a of stop) lines.push(hookLine('Stop', a))
+          return
+        }
+        const words = userContent(m.content)
+        if (words.length) lines.push(JSON.stringify({ user: { content: words } }))
+        return
+      }
+      case 'assistant':
+        lines.push(JSON.stringify({ assistant: { content: assistantContent(m.content) } }))
+        return
+      case 'tool': {
+        const hooks = []
+        for (const t of toolMessages(m.content, hooks)) lines.push(JSON.stringify(t))
+        lines.push(...hooks)
+        return
+      }
+    }
+    refuse(`message ${at} has the role ${JSON.stringify(m.role)}, which no reader here reads`)
+  })
+  writeWhole(out, lines.length ? `${lines.join('\n')}\n` : '')
+}
+
+async function snapshot(store, out) {
+  const db = await open(store)
+  fs.mkdirSync(path.dirname(out), { recursive: true })
+  fs.rmSync(out, { force: true })
+  try {
+    db.exec(`VACUUM INTO '${out.replaceAll("'", "''")}'`)
+  } catch (e) {
+    refuse(`the session store ${store} could not be copied: ${e.message}`)
+  }
+}
+
+const [cmd, ...args] = process.argv.slice(2)
+switch (cmd) {
+  case 'export':
+    if (args.length !== 2) refuse('export takes <session.sqlite> <out.jsonl>')
+    await exportSession(args[0], args[1])
+    break
+  case 'snapshot':
+    if (args.length !== 2) refuse('snapshot takes <session.sqlite> <out.sqlite>')
+    await snapshot(args[0], args[1])
+    break
+  default:
+    refuse(`unknown command ${JSON.stringify(cmd)}`)
+}

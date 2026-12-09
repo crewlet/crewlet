@@ -2,7 +2,7 @@ package executor
 
 import (
 	"context"
-	"encoding/json"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -28,17 +28,16 @@ func init() { Register(Grok{}) }
 const GrokName = "grok"
 
 // Grok drives xAI's Grok Build headless (`grok --prompt-file
-// --output-format streaming-json`), measured on 1.0.92.
+// --output-format streaming-json`), measured on 2.0.15, which runs Cursor's
+// agent harness underneath (docs/concepts/code-sandbox.md, "Grok Build").
 //
-// A run loads what a person's Grok loads from its home and repository, its
-// sign-in in its shell as in a person's session; the box is the boundary. Its
-// model is reached by XAI_API_KEY or the login a local box is seeded with
-// (`.grok/auth.json`). Its settings are the box's with its own tables laid in
-// ([grokMergeConfig]), and its standing instructions are an agent file's body
-// ([grokAgentFile]). Its session is a directory, packed with its subagents'
-// and restored by its script ([grokSessionGate], [grokPack]). Every run is
-// `--always-approve`: a headless run cannot ask. Its end on request is
-// end.go's protocol: SIGTERM ends it with 143, its session kept.
+// A run loads what a person's Grok loads, its sign-in in its shell; the box
+// is the boundary. Its settings are the box's with its own tables laid in
+// ([grokMergeConfig]), its standing instructions a rule file they name
+// ([grokConfig]). Its session is a store under agent-host/sessions, packed
+// with its subagents' and restored by its script ([grokSessionGate],
+// [grokPackAt]), read through grok_helper.mjs. Every run is
+// `--always-approve`; SIGTERM ends it with 143, its session kept (end.go).
 type Grok struct{}
 
 var (
@@ -48,7 +47,7 @@ var (
 	_ artifactHolder = Grok{}
 	_ sessionJudge   = Grok{}
 	_ inPlaceGate    = Grok{}
-	_ trimmer        = Grok{}
+	_ storeCounted   = Grok{}
 )
 
 // NewGrok returns the runner.
@@ -58,17 +57,21 @@ func NewGrok() *Runner { return New(Grok{}) }
 func (Grok) Name() string { return GrokName }
 
 // MCPCallCeiling is none: `tool_timeout_sec` carries the bridge's own bound
-// ([grokConfig]), honoured whatever progress flows, and a 1040-second call
-// under a 1050-second one was answered whole (measured on 1.0.92).
+// ([grokConfig]), which 2.0.15 honours: a 3-second bound cut a 6-second call
+// off, and with none an 8-second call finished (measured).
 func (Grok) MCPCallCeiling() time.Duration { return 0 }
 
-// ResidentPeak is measured on 1.0.92 (residentpeak.go): MiB at
-// one turn, then resuming 16, 64, 128 and 256 MiB of session.
-func (Grok) ResidentPeak() ResidentPeak { return measuredPeak("1.0.92", 129, 191, 339, 535, 952) }
+// ResidentPeak is a stand-in: Grok Build 2.0.15's curve is measured as its
+// box's whole memory, its agent-host daemon's beside the process the run
+// starts, and that measurement is cli-history-5's (#1771).
+func (Grok) ResidentPeak() ResidentPeak {
+	return ResidentPeak{StandIn: "Grok Build 2.0.15 runs a daemon beside the process a run starts, so its curve " +
+		"is the box's whole memory, which has not been measured on that release"}
+}
 
 // Resumes says Grok Build continues a session it ran: `-r` on an id its
-// sessions directory holds under the run's directory resumes it (measured on
-// 1.0.92).
+// sessions directory holds resumes it, whatever directory the run starts in
+// (measured on 2.0.15).
 func (Grok) Resumes() bool { return true }
 
 // grokSupported is the one Grok Build release this runner is written for, every
@@ -101,27 +104,24 @@ func (Grok) Command(req sandbox.RunRequest, session Session, paths Paths, _ stri
 	return "sh -c " + shellword.Quote(grokScript(req, session, paths, sandbox.JobStopGrace))
 }
 
-// grokDenied is every tool of Grok Build 1.0.92 a run removes by name: those a
-// headless run cannot use (ask_user_question, the plan-mode pair) or whose
-// calls drop what the run's hooks hand over (workflow); and the scheduler's
-// three. Measured on 1.0.92, a scheduled job fires inside a live run, its lines
-// land untagged in the run's one stream so its text can replace the run's
-// answer, and its turn is a sibling session the run's record does not hold.
-// Every other tool stays, spawn_subagent included ([grokPack]). A DENY LIST:
-// 1.0.92 applies none of a `--tools` list that names a tool the build lacks
-// (measured); the names stay current because a run refuses every release
-// older than [grokSupported].
-var grokDenied = []string{
-	"ask_user_question", "enter_plan_mode", "exit_plan_mode", "workflow",
-	"scheduler_create", "scheduler_delete", "scheduler_list",
-}
+// grokDenied is every tool of Grok Build 2.0.15 a run removes by name, each one
+// 2.0.15 offers a run and takes as a `--disallowed-tools` name (measured):
+// SwitchMode, which moves the run into plan mode, where it writes nothing and
+// waits on an approval a headless run cannot give; Execute, the workflow
+// realm, whose background runs outlive the turn and whose calls skip the
+// run's hooks; and AskQuestion, which a headless run only answers with "No
+// user is available". Every other tool stays, Task's subagents included
+// ([grokPackAt]). TestGrokDeniesOnlyToolsItIsOffered holds each name to the
+// tools the fixture records 2.0.15 offering.
+var grokDenied = []string{"AskQuestion", "SwitchMode", "Execute"}
 
 // grokWebTools are Grok Build's own web tools, removed where the entry denies
-// web ([sandbox.RunRequest.WebDenied]).
-var grokWebTools = []string{"web_search", "web_fetch"}
+// web ([sandbox.RunRequest.WebDenied]): `--disable-web-search`, after which
+// 2.0.15 offered a run no web tool (measured), and it ships no fetch.
+const grokWebOff = "--disable-web-search"
 
-// grokRouting is every variable measured on 1.0.92 to move or sign a Grok
-// run's requests, which reaches `grok` as the box or the entry sets it
+// grokRouting is every variable measured to move or sign a Grok run's
+// requests, which reaches `grok` as the box or the entry sets it
 // (TestAGrokRunsRequestsGoWhereAPersonsWould).
 var grokRouting = slices.Concat(routes(roleEndpoint, "GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL"),
 	routes(roleSigns, "GROK_CODE_XAI_API_KEY", "GROK_AUTH_PROVIDER_COMMAND"))
@@ -131,25 +131,23 @@ func (Grok) routing() []routeVar { return grokRouting }
 
 // grokScript is a Grok Build run's script, giving its harness stop to go once
 // asked to end: the end protocol (end.go); the release read and held to
-// [grokSupported]; the session named, restored where it was carried, handed
-// this launch's standing instructions where it continues, and recorded
-// ([grokSessionGate], [Paths.SessionRecord]); the harness run in the box home
-// under the end protocol ([launchHarness]); and its session packed
+// [grokSupported]; the session named, restored where it was carried, and
+// recorded ([grokSessionGate], [Paths.SessionRecord]); the harness run in the
+// box home under the end protocol ([launchHarness]); and, once it exits, its
+// main record added to the stream ([grokMainRecord]) and its session packed
 // ([grokCapture]), exiting with the harness's status.
 //
 // THE BRIEF IS A FILE: `--prompt-file` reads it byte for byte.
 func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.Duration) string {
 	q := shellword.Quote
-	denied := grokDenied
-	if req.WebDenied {
-		denied = append(append([]string(nil), denied...), grokWebTools...)
-	}
 	parts := []string{
 		"grok", "--output-format", "streaming-json",
-		// No run asks: a headless one that would is cancelled whole.
+		// No run asks: a headless one that would is refused the call.
 		"--always-approve", "--no-auto-update",
-		"--agent", q(paths.GrokAgent()),
-		"--disallowed-tools", q(strings.Join(denied, ",")),
+		"--disallowed-tools", q(strings.Join(grokDenied, ",")),
+	}
+	if req.WebDenied {
+		parts = append(parts, grokWebOff)
 	}
 	if req.Model != "" {
 		parts = append(parts, "-m", q(req.Model))
@@ -158,8 +156,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		parts = append(parts, "--reasoning-effort", q(req.Effort))
 	}
 	// THE TURN CAP AS GROK'S OWN: past it a `max_turns_reached` event, then
-	// exit 1 ([grokEvents.Result]). Each agent's own: a subagent stops at its
-	// cap and its parent goes on (measured on 1.0.92).
+	// exit 1 ([grokEvents.Result]), measured on 2.0.15.
 	if req.Limits.MaxTurns > 0 {
 		parts = append(parts, "--max-turns", strconv.Itoa(req.Limits.MaxTurns))
 	}
@@ -181,14 +178,12 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	if req.Steer.Set() || req.SkillLoads.Set() {
 		line(`printf '%%s\n' "$s" > %s || echo 'crewlet: the session could not be named to the note hooks, so the run takes no notes and reports no skill load' >&2`,
 			q(paths.GrokThread()))
-	}
-	// THE NOTE HELPER EXECUTABLE, which every hook runs by its path: the box
-	// writes it as a plain file ([writeNoteHelper]).
-	if req.Steer.Set() || req.SkillLoads.Set() {
+		// THE NOTE HELPER EXECUTABLE, which every hook runs by its path: the
+		// box writes it as a plain file ([writeNoteHelper]).
 		line(`chmod 0755 %s || echo 'crewlet: the note helper could not be made executable, so the run takes no notes and reports no skill load' >&2`,
 			q(paths.GrokNoteHelper()))
 	}
-	// IN THE BOX HOME, whose key its sessions are filed under ([Paths.GrokSessionsKey]).
+	// IN THE BOX HOME, the run's working directory.
 	line(`cd %s || { echo 'crewlet: the box home could not be entered' >&2; exit 1; }`, q(paths.Home))
 	// THE GUARD, in the run's directory and environment, before Grok starts: a
 	// refused run puts the box's settings back as an ended one does.
@@ -209,10 +204,11 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	line(`mkdir -p %s || exit 1`, q(paths.GrokHome()))
 	b.WriteString(home.gate())
 	b.WriteString(grokNestedOff())
-	// WHERE THE RUN BEGINS IN ITS SESSION, for its side requests' count ([grokRunStart]).
+	// WHERE THE RUN BEGINS IN ITS SESSION, for its request count ([grokRunStart]).
 	b.WriteString(grokRunStart(paths))
 	b.WriteString(launchHarness(strings.Join(parts, " "), paths))
 	line(`grokput; trap - EXIT TERM INT HUP`)
+	b.WriteString(grokNode(paths))
 	b.WriteString(grokMainRecord(paths))
 	b.WriteString(grokCapture(paths))
 	line(`exit "$code"`)
@@ -222,7 +218,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 // grokRestoreConfig is the part of a run's script that puts the box's own
 // ~/.grok/config.toml back once its harness has exited ([grokBoxConfig]): the
 // file kept, or none where it is empty, and the kept copy then removed, so no
-// bridge of the run's stays in the box's settings and an edit to them between
+// table of the run's stays in the box's settings and an edit to them between
 // runs stands. A run cut off before it leaves the kept copy, which the next
 // run starts from.
 func grokRestoreConfig(paths Paths) string {
@@ -231,25 +227,39 @@ func grokRestoreConfig(paths Paths) string {
 `, q(paths.GrokConfigBox()), q(paths.GrokConfig()+".next"), q(paths.GrokConfig()), q(paths.GrokConfigOurs()))
 }
 
+// grokNode is the part of a run's script, and of a pack made on demand, that
+// finds, as gn, the node Grok Build's runtime ships, which its helper runs on
+// (grok_helper.mjs): where GROK_AGENT_HOST_RUNTIME_DIR names a runtime
+// unpacked ahead (an image's), or else under ~/.grok/runtime, where a home's
+// first run unpacks one (`<runtime>/<build>/node/bin/node`, node 22 with its
+// SQLite, measured on 2.0.15). "" where neither holds one.
+func grokNode(paths Paths) string {
+	return fmt.Sprintf(`gn=; for gq in "${GROK_AGENT_HOST_RUNTIME_DIR:-%s/runtime}"/*/node/bin/node; do [ -x "$gq" ] && { gn=$gq; break; }; done
+`, paths.GrokHome())
+}
+
 // grokMainRecord is the part of a run's script that adds to its stream, once
 // its harness has exited, the mark ([grokRecordMark]) and the main session's
-// record lines its answer is read from ([grokEvents.record]): each request
-// and each prompt. The stream's lines carry no agent, so a subagent's words
-// there can stand last (measured on 1.0.92); the record is the main agent's
-// alone. Nothing where the session left no record; the mark on a line of its
-// own, after a stream a killed harness left mid-line.
+// record lines its answer is read from ([grokEvents.record]): each message but
+// a tool's result, exported by the helper. The stream's lines carry no agent, so a
+// background subagent's words there can stand last (measured on 2.0.15); the
+// record is the main agent's alone. Nothing where the session left no store
+// or no node reads it; the mark on a line of its own, after a stream a killed
+// harness left mid-line.
 func grokMainRecord(paths Paths) string {
+	q := shellword.Quote
 	return fmt.Sprintf(`x=%s/"$s"
-if [ -f "$x/chat_history.jsonl" ] && [ ! -L "$x" ]; then printf '\n%%s\n' %s; grep -F -e '"type":"assistant"' -e '"prompt_index"' "$x/chat_history.jsonl" 2> /dev/null; fi
-`, shellword.Quote(paths.GrokSessionsKey()), shellword.Quote(`{"type":"`+grokRecordMark+`"}`))
+if [ -n "$gn" ] && [ -s "$x/session.sqlite" ] && [ ! -L "$x" ] && "$gn" --no-warnings %s export "$x/session.sqlite" %s 2> /dev/null; then printf '\n%%s\n' %s; grep -v '^{"tool":' %s 2> /dev/null; fi
+`, q(paths.GrokSessions()), q(paths.GrokHelper()), q(paths.GrokRecord()), q(`{"type":"`+grokRecordMark+`"}`),
+		q(paths.GrokRecord()))
 }
 
 // grokRelease opens every Grok Build run's script: `grok --version` read once
-// as v (`grok 1.0.92 (b06756fd6256)`), its second word as r, the numbers that
-// open r as n, and `at MAJOR MINOR PATCH`, true where n is that release or
-// newer. A suffix after the numbers is a pre-release's, older than its release,
-// so `at` holds n with one to the next release down. n is empty where r opens
-// with no MAJOR.MINOR.PATCH.
+// as v (`grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]`), its second
+// word as r, the numbers that open r as n, and `at MAJOR MINOR PATCH`, true
+// where n is that release or newer. A suffix after the numbers is a
+// pre-release's, older than its release, so `at` holds n with one to the next
+// release down. n is empty where r opens with no MAJOR.MINOR.PATCH.
 const grokRelease = `v=$(grok --version < /dev/null 2> /dev/null | head -n 1); r=${v#grok }; r=${r%% *}
 n=${r%%[!0-9.]*}; a=${n%%.*}; t=${n#*.}; b=${t%%.*}; c=${t#*.}
 case "$n" in [0-9]*.[0-9]*.[0-9]*) ;; *) n= ;; esac
@@ -262,12 +272,12 @@ at() { [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "$2" ] || { [ "$
 // continues (sf), whether it continues the one asked (k) and, where it could
 // not, why (w). As [museSessionGate]: the box's copy is continued unless a
 // carried archive holds what it does not (a digest not in
-// [Paths.SessionDigests]); that archive is restored under THIS box's key
-// ([Paths.GrokSessionsKey]: 1.0.92 resumes a session in the directory its key
-// names, measured) once it holds the session's record and no link, its digest
-// recorded; the session held, its record is handed this launch's standing
-// instructions ([grokRenewRules]); neither held nor restored, or not renewed,
-// the minted session starts and says why, on the brief a new session is handed.
+// [Paths.SessionDigests]); that archive is restored into [Paths.GrokSessions]
+// once it holds the session's store and no link, its digest recorded; neither
+// held nor restored, the minted session starts and says why, on the brief a
+// new session is handed. The standing instructions need no renewal: 2.0.15
+// reads its rule files afresh on every launch, a resumed session's too
+// ([grokRuleFile]).
 func grokSessionGate(session Session, paths Paths, rewired bool) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -279,34 +289,28 @@ func grokSessionGate(session Session, paths Paths, rewired bool) string {
 	staged := paths.SessionStaging()
 	carried := q(paths.SessionCarried())
 	in := staged + "/in"
-	key, sessions := q(paths.GrokSessionsKey()), q(paths.GrokSessions())
+	sessions := q(paths.GrokSessions())
 	restore := strings.Join([]string{
 		"rm -rf " + q(staged),
-		"mkdir -p " + q(in) + " " + key,
+		"mkdir -p " + q(in) + " " + sessions,
 		"tar -xzf " + carried + " -C " + q(in) + " < /dev/null > /dev/null 2>&1",
-		// THE MAIN SESSION'S GROUP is its first member's, the writer's key.
-		`mg=$(tar -tzf ` + carried + ` 2> /dev/null | head -n 1)`, `mg=${mg%%/*}`,
-		`case $mg in ''|.|..|*[!0-9A-Za-z%._~-]*) false;; esac`,
-		`y=` + q(in) + `/"$mg/$s"`,
-		`[ -d "$y" ]`, `[ ! -L "$y" ]`, `[ -f "$y/chat_history.jsonl" ]`,
+		`y=` + q(in) + `/"$s"`,
+		`[ -d "$y" ]`, `[ ! -L "$y" ]`, `[ -s "$y/session.sqlite" ]`, `[ -f "$y/meta.json" ]`,
 		// NO LINK ANYWHERE IN IT: the session's files are moved into the home
 		// and written by the harness, so one could reach past it.
 		`[ -z "$(find ` + q(in) + ` -type l 2> /dev/null)" ]`,
 		// THE BOX'S OWN COPY GOES only now, once the archive is known to hold
-		// a conversation; then each subagent's session it carries ([grokPack]),
-		// under this box's key where it was filed beside the main one, else
-		// under its own group.
-		`rm -rf ` + key + `/"$s"`,
-		`mv "$y" ` + key + `/"$s"`,
+		// a session; then each subagent's session it carries ([grokPackAt]).
+		`rm -rf ` + sessions + `/"$s"`,
+		`mv "$y" ` + sessions + `/"$s"`,
 		`ge=`,
-		`for gc in ` + q(in) + `/*/*; do [ -d "$gc" ] || continue; gn=${gc##*/}; cg=${gc%/*}; cg=${cg##*/}; ` +
-			`case $cg/$gn in .*|*/.*|*[!0-9A-Za-z%._~/-]*) ge=1; break;; esac; ` +
-			`if [ "$cg" = "$mg" ]; then gt=` + key + `; else gt=` + sessions + `/"$cg"; fi; ` +
-			`{ mkdir -p "$gt" && rm -rf "$gt/$gn" && mv "$gc" "$gt/$gn"; } || { ge=1; break; }; done`,
+		`for gc in ` + q(in) + `/*; do [ -d "$gc" ] || continue; gn=${gc##*/}; ` +
+			`case $gn in .*|*[!0-9A-Za-z_-]*) ge=1; break;; esac; ` +
+			`{ rm -rf ` + sessions + `/"$gn" && mv "$gc" ` + sessions + `/"$gn"; } || { ge=1; break; }; done`,
 		`[ -z "$ge" ]`,
 	}, " && ")
 	line(`s=%s sf=-r k=yes w= h= d=`, q(session.ID))
-	line(`x=%s/"$s"; [ -s "$x/chat_history.jsonl" ] && [ ! -L "$x" ] && h=1`, key)
+	line(`x=%s/"$s"; [ -s "$x/session.sqlite" ] && [ -f "$x/meta.json" ] && [ ! -L "$x" ] && h=1`, sessions)
 	// A SESSION CONTINUES ON THE SUPPORTED RELEASE ALONE, read bare as the
 	// engine reads it ([releaseOf]): any other, or none that reads, starts a
 	// session of its own, saying so as [Grok.continuesInPlace] does.
@@ -327,11 +331,10 @@ func grokSessionGate(session Session, paths Paths, rewired bool) string {
 	line(`  fi`)
 	line(`  rm -rf %s`, q(staged))
 	line(`fi`)
-	b.WriteString(grokRenewRules(paths))
 	line(`rm -f %s`, carried)
 	line(`if [ -z "$w" ]; then`)
 	if rewired {
-		line(`  rm -f %s %s %s`, q(paths.GrokConfigFresh()), q(paths.GrokTakeConfigFresh()), q(paths.GrokAgentFresh()))
+		line(`  rm -rf %s %s %s`, q(paths.GrokConfigFresh()), q(paths.GrokTakeConfigFresh()), q(paths.GrokRulesFresh()))
 	} else {
 		line(`  :`)
 	}
@@ -343,8 +346,9 @@ func grokSessionGate(session Session, paths Paths, rewired bool) string {
 	if rewired {
 		// THE NEW SESSION WIRED TO ITS OWN TOKEN, or not started:
 		// [claudeSessionGate]'s reason.
-		line(`  { mv -f %s %s && mv -f %s %s; } || { echo 'crewlet: the new session could not be wired to the tools of its seat, so the run does not start' >&2; exit 1; }`,
-			q(paths.GrokConfigFresh()), q(paths.GrokConfig()), q(paths.GrokAgentFresh()), q(paths.GrokAgent()))
+		line(`  { mv -f %s %s && rm -rf %s && mv -f %s %s; } || { echo 'crewlet: the new session could not be wired to the tools of its seat, so the run does not start' >&2; exit 1; }`,
+			q(paths.GrokConfigFresh()), q(paths.GrokConfig()), q(paths.GrokRules()), q(paths.GrokRulesFresh()),
+			q(paths.GrokRules()))
 		line(`  if [ -f %s ]; then mv -f %s %s || { echo 'crewlet: the new session could not be wired to its notes, so the run does not start' >&2; exit 1; }; fi`,
 			q(paths.GrokTakeConfigFresh()), q(paths.GrokTakeConfigFresh()), q(paths.GrokTakeConfig()))
 	}
@@ -352,63 +356,24 @@ func grokSessionGate(session Session, paths Paths, rewired bool) string {
 	return b.String()
 }
 
-// grokRulesOpen and grokRulesClose enclose a run's standing instructions at
-// the end of Grok Build's system prompt ([grokAgentFile]): the bounds a
-// continuing run's script replaces them within ([grokRenewRules]).
-const (
-	grokRulesOpen  = "<crewlet_seat_instructions>"
-	grokRulesClose = "</crewlet_seat_instructions>"
-)
-
-// grokRenewRules is the part of a continuing run's gate that hands the session
-// it holds this launch's standing instructions, or says why it cannot (w):
-// 1.0.92 resumes a session on the system message its record's first line
-// holds, `{"type":"system","content":…}`, whatever the launch's agent file says
-// (measured), so that line's content is replaced from [grokRulesOpen] on with
-// [Paths.GrokRules], this launch's, already a JSON string's content. A line
-// with no such bounds, or a record that cannot be rewritten, would resume on
-// an earlier launch's instructions, naming servers this run does not have, so
-// the gate starts the minted session instead.
-func grokRenewRules(paths Paths) string {
-	q := shellword.Quote
-	record := `"$x/chat_history.jsonl"`
-	return fmt.Sprintf(`if [ -z "$w" ]; then
-  x=%[1]s/"$s"; o=%[2]s
-  if ! head -n 1 %[3]s | grep -q '^{"type":"system","content":".*%[4]s'; then w=%[7]s
-  elif ! { u=$(cat %[6]s) && [ -n "$u" ] && { head -n 1 %[3]s | sed 's/%[4]s.*$//' | tr -d '\n'; printf '%%s%%s"}\n' %[5]s "$u"; tail -n +2 %[3]s; } > "$o" && mv -f "$o" %[3]s; }; then rm -f "$o"; w=%[8]s
-  fi
-fi
-`, q(paths.GrokSessionsKey()), q(paths.WorkDir()+"/grok-renewed.jsonl"), record, grokRulesOpen, q(grokRulesOpen),
-		q(paths.GrokRules()), q(grokRulesMissing), q(grokRulesUnwritten))
-}
-
-// The reasons a continued session is not renewed ([grokRenewRules]), which its
-// run says as it starts a session of its own.
-const (
-	grokRulesMissing = "its record's first line holds no standing instructions of this runner's to replace " +
-		"with this launch's"
-	grokRulesUnwritten = "its record could not be rewritten with this launch's standing instructions"
-)
-
 // grokArchiveFormat is the layout a Grok Build run packs its session in
-// ([grokPack]) and the one it restores ([grokSessionGate]): one gzipped tar of
-// members named from [Paths.GrokSessions] down, the session's directory,
-// `<key>/<session>/`, its record (chat_history.jsonl) first and every other
-// regular file under it but the harness's locks (`*.lock`), its `terminal/`
-// call logs included, past the bound those of [grokTrimmedDirs] left out; then,
-// alike, each subagent's session directory its updates.jsonl names
-// (`subagent_spawned`), under the key of the directory it was started in. The
-// restore puts the session, and each subagent's filed beside it, under its own
-// box's key. A resume needs no file outside it, and one from such an archive
-// continues (measured on 1.0.92). A layout an older reader cannot read is a new
-// format.
-const grokArchiveFormat = 2
+// ([grokPackAt]) and the one it restores ([grokSessionGate]): one gzipped tar
+// whose first member is `<session>.jsonl`, the session's record as the helper
+// exports it, which the transcript reads; then `<session>/`, its directory as
+// [Paths.GrokSessions] keeps it, its store a consistent copy (`session.sqlite`,
+// the helper's snapshot) beside every other regular file but the harness's
+// locks and the store's journal; then, alike, each subagent's record and
+// directory. A resume needs no file outside its directory, its meta.json
+// among them (measured on 2.0.15: a store without it is "No session found").
+// A layout an older reader cannot read is a new format, and no reader of an
+// earlier one remains.
+const grokArchiveFormat = 3
 
 // ArchiveFormat is the layout a Grok Build run packs its session in ([carrier]).
 func (Grok) ArchiveFormat() int { return grokArchiveFormat }
 
-// VersionCommand prints a box's Grok Build release ([carrier]), `grok 1.0.92
-// (b06756fd6256)`, read bare as [releaseOf] reads it.
+// VersionCommand prints a box's Grok Build release ([carrier]), `grok 2.0.15
+// (f5c6f2a85b5a, public 1.0.106) [unified]`, read bare as [releaseOf] reads it.
 func (Grok) VersionCommand() string { return "grok --version" }
 
 // layout is a Grok Build archive's: a gzipped tar of the session's files.
@@ -472,60 +437,42 @@ func (Grok) meter(context.Context, io.Reader, string, string, *passBudget) (mete
 }
 
 // grokCapture is the part of a run's script that packs its session once its
-// harness has exited ([grokPack]), trimmed by the box's bare release
-// ([trimRelVar], read off v as [releaseOf] reads it).
+// harness has exited ([grokPackAt]).
 func grokCapture(paths Paths) string {
-	return bareReleaseShell(trimRelVar) + grokPack(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()})
+	return grokPackAt(paths, packAt{staged: paths.SessionStaging(), dest: paths.SessionCapture()})
 }
 
-// grokPack is ONE PACK, the run's end's, a pack on demand's and a save's, at
-// the bounds a take keeps ([trimAt]): [grokPackAt].
-func grokPack(paths Paths, at packAt) string { return grokPackAt(paths, at, trimAt) }
-
 // grokPackAt packs the session s names into at.staged and moves it over
-// at.dest, its digest kept ([packDigest]) and its trim past trim said beside it
-// ([grokTrimTar], [trimMarked]): the members [grokArchiveFormat] names, its
-// record first, each named on tar's command line so no lock or link is
-// packed. A pack beside a working harness is held to [claudeHeldTar]'s rule,
-// which reads the first member as the session's transcript.
-func grokPackAt(paths Paths, at packAt, trim trimPoints) string {
+// at.dest, its digest kept ([packDigest]): the members [grokArchiveFormat]
+// names, the session's first, then each subagent its transcripts directory
+// names (`agent-transcripts/<session>/subagents/<child>.jsonl`, measured on
+// 2.0.15), by an id of Grok's own characters, once, where its store is in the
+// box. THE STORE IS COPIED, NEVER TARRED: the helper's snapshot is whole
+// beside a harness still writing it, so a pack beside a working one is the
+// same pack. One the helper refuses, or a box with no node to run it on,
+// packs nothing and says why.
+func grokPackAt(paths Paths, at packAt) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
-	sessions := paths.GrokSessions()
-	line(`x=%s/"$s"`, q(paths.GrokSessionsKey()))
-	line(`if [ -s "$x/chat_history.jsonl" ] && [ ! -L "$x" ]; then`)
-	line(`  if command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
-	// THE FILES, ONE PER LINE, as find names them under the sessions directory:
-	// its names are Grok's own (a key, the session id, its files,
-	// `terminal/call_<id>.log`). Split on newlines alone, unglobbed, then IFS
-	// back to the shell's default. Each subagent the record's updates name
-	// follows, by an id of Grok's own characters, once, from the main
-	// session's key or else the key of the directory it was started in, and
-	// only where its directory holds a record.
-	list := fmt.Sprintf(`g=%[3]s && { l=$(cd %[1]s && find "$g/$s" -type f ! -name '*.lock' ! -path "$g/$s/chat_history.jsonl" 2> /dev/null) || `+
-		`{ echo "the session's files could not be listed" > %[2]s; false; }; } && `+
-		`{ gs=; [ ! -f "$x/updates.jsonl" ] || gs=$(sed -n 's/.*"sessionUpdate":"subagent_spawned".*"child_session_id":"\([^"]*\)".*/\1/p' "$x/updates.jsonl" 2> /dev/null) || `+
-		`{ echo "the session's subagents could not be listed" > %[2]s; false; }; } && set -- "$g/$s/chat_history.jsonl" && `+
-		`IFS=$(printf '\n.') && IFS=${IFS%%.} && set -f && for y in $l; do set -- "$@" "$y"; done && `+
-		`ge= && gu= && for gc in $gs; do case $gc in ''|"$s"|*[!0-9A-Za-z_-]*) continue;; esac; `+
-		`case $gu in *"/$gc/"*) continue;; esac; gu="$gu/$gc/"; `+
-		`if [ -d %[1]s/"$g/$gc" ]; then gd="$g/$gc"; else gd=$(cd %[1]s && find . -mindepth 2 -maxdepth 2 -type d -name "$gc" 2> /dev/null | head -n 1); gd=${gd#./}; fi; `+
-		`[ -n "$gd" ] && [ -f %[1]s/"$gd/chat_history.jsonl" ] && [ ! -L %[1]s/"$gd" ] || continue; `+
-		`gm=$(cd %[1]s && find "$gd" -type f ! -name '*.lock' ! -path "$gd/chat_history.jsonl" 2> /dev/null) || `+
-		`{ echo "the files of the session's subagent $gc could not be listed" > %[2]s; ge=1; break; }; `+
-		`set -- "$@" "$gd/chat_history.jsonl"; for y in $gm; do set -- "$@" "$y"; done; done && [ -z "$ge" ] && `+
-		`set +f && IFS=$(printf ' \t\n.') && IFS=${IFS%%.}`,
-		q(sessions), q(at.staged+"/error"), q(grokPathKey(paths.Home)))
-	tar := fmt.Sprintf(`{ tar -czf %s -C %s "$@" < /dev/null > /dev/null 2> %s; t=$?; [ "$t" = 0 ] || { [ "$t" = 1 ] && grep -q 'changed as we read it' %s; }; }`,
-		q(at.staged+"/capture"), q(sessions), q(at.staged+"/error"), q(at.staged+"/error"))
-	if at.working {
-		tar = claudeHeldTar(sessions, at.staged)
-	}
-	tar = grokTrimTar(trim, q(sessions), q(at.staged+"/capture"), tar)
-	line(`    rm -rf %s; if mkdir -p %s && %s && %s && %s && %s && mv -f %s %s; then packed=1; %s; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
-		q(at.staged), q(at.staged), list, tar, packDigest(paths, "s", at.staged), trimUnmark(at.dest),
-		q(at.staged+"/capture"), q(at.dest), trimMarked(at.dest), q(at.staged+"/error"))
+	sessions, in, errFile := q(paths.GrokSessions()), q(at.staged+"/in"), q(at.staged+"/error")
+	helper := `"$gn" --no-warnings ` + q(paths.GrokHelper())
+	// ONE SESSION's members, gs its id: the record, the store's copy, then
+	// every other regular file directly in it or one level down.
+	one := `{ mkdir -p ` + in + `/"$gs" && ` + helper + ` export ` + sessions + `/"$gs"/session.sqlite ` + in + `/"$gs".jsonl 2>> ` + errFile +
+		` && ` + helper + ` snapshot ` + sessions + `/"$gs"/session.sqlite ` + in + `/"$gs"/session.sqlite 2>> ` + errFile +
+		` && ( cd ` + sessions + `/"$gs" && find . -maxdepth 2 -type f ! -name '*.lock' ! -name 'session.sqlite*' ) > ` + q(at.staged+"/files") +
+		` && while IFS= read -r gf; do gf=${gf#./}; case $gf in */*) mkdir -p ` + in + `/"$gs/${gf%/*}" || exit 1;; esac; ` +
+		`cp ` + sessions + `/"$gs/$gf" ` + in + `/"$gs/$gf" || exit 1; done < ` + q(at.staged+"/files") + `; }`
+	line(`x=%s/"$s"`, sessions)
+	line(`if [ -s "$x/session.sqlite" ] && [ ! -L "$x" ]; then`)
+	line(`  if [ -z "$gn" ]; then`)
+	line(`    echo "crewlet: the session $s was not packed to be continued in another box: this box holds no node of Grok Build's runtime, which reads its store" >&2`)
+	line(`  elif command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
+	line(`    rm -rf %s; ge=; gs=$s; if mkdir -p %s && ( %s ) && gm="$s.jsonl $s" && for gp in %s/*/agent-transcripts/"$s"/subagents/*.jsonl; do [ -f "$gp" ] || continue; gs=${gp##*/}; gs=${gs%%.jsonl}; case $gs in ''|"$s"|*[!0-9A-Za-z_-]*) continue;; esac; case " $gm " in *" $gs "*) continue;; esac; [ -s %s/"$gs"/session.sqlite ] && [ ! -L %s/"$gs" ] || continue; ( %s ) || { ge=1; break; }; gm="$gm $gs.jsonl $gs"; done && [ -z "$ge" ] && { tar -czf %s -C %s $gm < /dev/null > /dev/null 2>> %s; } && %s && mv -f %s %s; then packed=1; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
+		q(at.staged), q(at.staged+"/in"), one, q(paths.GrokProjects()), sessions, sessions, one,
+		q(at.staged+"/capture"), in, errFile, packDigest(paths, "s", at.staged), q(at.staged+"/capture"),
+		q(at.dest), errFile)
 	line(`    rm -rf %s`, q(at.staged))
 	line(`  else`)
 	line(`    echo 'crewlet: this box has no tar and gzip, so the session was not packed to be continued in another box' >&2`)
@@ -536,36 +483,35 @@ func grokPackAt(paths Paths, at packAt, trim trimPoints) string {
 
 // Pack packs session now ([carrier]), as a run's script does once its harness
 // exits, into staged and over dest: [packNothing] where the box holds no
-// record of it, [packFailed] where no archive was made. Held to the rule of a
-// pack beside a working harness where working says so.
-func (Grok) Pack(paths Paths, session, staged, dest string, working bool) string {
-	return grokOnDemand(paths, session, packAt{staged: staged, dest: dest, working: working})
+// store of it, [packFailed] where no archive was made. A pack beside a
+// working harness is the same pack ([grokPackAt]).
+func (Grok) Pack(paths Paths, session, staged, dest string, _ bool) string {
+	return grokOnDemand(paths, session, packAt{staged: staged, dest: dest})
 }
 
 // PackSave packs a save of rec's session beside a harness that may still be
-// working ([saver]), held to the rule of a pack beside a working harness: a
-// file rewritten as it packs refuses that save, which the next one retries.
+// working ([saver]): the helper's copy of its store is whole as it stands.
 // The record refuses no save.
 func (Grok) PackSave(paths Paths, rec sessionRecord, staged, dest string) (string, error) {
-	return grokOnDemand(paths, rec.id, packAt{staged: staged, dest: dest, working: true}), nil
+	return grokOnDemand(paths, rec.id, packAt{staged: staged, dest: dest}), nil
 }
 
 // grokOnDemand is a pack the engine makes of session outside the run's own
 // script, at at.
 func grokOnDemand(paths Paths, session string, at packAt) string {
-	return "s=" + shellword.Quote(session) + " packed=\n" + grokPack(paths, at) +
-		fmt.Sprintf("[ -s \"$x/chat_history.jsonl\" ] || exit %d\n[ -n \"$packed\" ] || exit %d\n",
+	return "s=" + shellword.Quote(session) + " packed=\n" + grokNode(paths) + grokPackAt(paths, at) +
+		fmt.Sprintf("[ -s \"$x/session.sqlite\" ] || exit %d\n[ -n \"$packed\" ] || exit %d\n",
 			packNothing, packFailed)
 }
 
 // grokSwitchesOff is every variable that would take a Grok Build run from what
 // its runner drives and reads, removed whatever set it: GROK_HOME moves its
 // settings and sessions away from the paths this runner writes, packs and
-// seeds ([Paths.GrokHome]); GROK_CONFIG and GROK_CONFIG_PATH move or lay
-// settings over the file that holds the run's bridge and hooks; and
+// seeds ([Paths.GrokHome]); GROK_CONFIG and GROK_CONFIG_PATH lay settings
+// over the file that holds the run's bridge and hooks; and
 // GROK_AUTO_PERMISSION_MODE and GROK_LEADER_SOCKET change who decides a call,
 // which a headless run cannot ask, and which process runs it (the harness's
-// user guide).
+// user guide, 2.0.15).
 var grokSwitchesOff = []string{"GROK_HOME", "GROK_CONFIG", "GROK_CONFIG_PATH", "GROK_AUTO_PERMISSION_MODE",
 	"GROK_LEADER_SOCKET"}
 
@@ -578,9 +524,9 @@ func (Grok) Output(paths Paths) Output {
 // Pins is what the runner needs of a run, over whatever the seat's env, the
 // image or a profile set: no update, since a session continues only on the
 // release that wrote it ([grokSupported]); and no turn summary, a model
-// request after the answer whose spend the stream states nowhere (each
-// measured on 1.0.92). Grok keeps every other default, its fetch's among them:
-// a web-denied run removes the web tools by name ([grokWebTools]).
+// request after the answer whose spend the stream states nowhere (measured on
+// 1.0; 2.0.15 still reads the switch, and its runs measured made no such
+// request with it off).
 func (Grok) Pins(context.Context, sandbox.RunRequest, Paths) []Pinned {
 	return []Pinned{{Name: "GROK_DISABLE_AUTOUPDATER", Value: "1"}, {Name: "GROK_TURN_SUMMARY", Value: "0"}}
 }
@@ -593,9 +539,9 @@ func (Grok) Events() Decoder { return &grokEvents{} }
 func (Grok) Parse(stdout []byte) sandbox.Result { return decodeAll(&grokEvents{}, stdout) }
 
 // grokServerName is name with its session's nonce ([sessionNonce]), which no
-// file a repository or image holds can name beforehand (a repository's
-// `.grok/config.toml` naming a server replaces it, measured on 1.0.92), as
-// Grok Build names a server's tools (`<server>__<tool>`), and false for a
+// file a repository or image holds can name beforehand, so none stands in for
+// it, as Grok Build names a server's tools (`<server>__<tool>`, measured on
+// 2.0.15), and false for a
 // name it would skip: one that opens with neither a letter nor `_`, holds
 // anything but letters, digits, `-` and `_`, or holds `__`, which would split
 // the catalogue key twice.
@@ -629,8 +575,8 @@ func grokNames(servers map[string]sandbox.MCPServer, nonce string) []string {
 }
 
 // grokToolsInstruction is what a Grok Build run is told of its MCP servers:
-// 1.0.92 offers no server's tool by name, only search_tool and use_tool, and
-// tells its model no more than that a server connected (measured).
+// 2.0.15 offers no server's tool by name, only GetMcpTools and CallMcpTool,
+// and tells its model no more than that a server connected (measured).
 func grokToolsInstruction(servers []string) string {
 	if len(servers) == 0 {
 		return ""
@@ -640,9 +586,10 @@ func grokToolsInstruction(servers []string) string {
 		named = append(named, "`"+s+"`")
 	}
 	return "## Your seat's tools\n\nYour seat's tools are on the MCP server" + plural(len(named)) + " " +
-		strings.Join(named, ", ") + ". Grok Build reaches them through two tools of its own: call `search_tool` " +
-		"to find one and read its input, then `use_tool` with its name as `<server>__<tool>` (for instance `" +
-		servers[0] + "__<tool>`)."
+		strings.Join(named, ", ") + ". Grok Build reaches them through two tools of its own: call `GetMcpTools` " +
+		"with the server to read its tools and their input, then `CallMcpTool` with the server, the tool's name " +
+		"and its arguments (for instance `{\"server\": \"" + servers[0] + "\", \"toolName\": \"<tool>\", " +
+		"\"arguments\": {...}}`)."
 }
 
 // plural is "s" for more than one.
@@ -683,13 +630,13 @@ func grokTOMLList(values []string) string {
 }
 
 // grokConfig is the run's own tables of its ~/.grok/config.toml, which
-// [grokMergeConfig] lays into the box's: the key 1.0.92 adds on a home's first
-// call, so no call rewrites the file; each of the run's MCP servers under its
-// name with the run's nonce; and the note hooks ([grokHooks]).
-func grokConfig(servers map[string]sandbox.MCPServer, nonce string, hooks string) (string, error) {
+// [grokMergeConfig] lays into the box's: its rules directory, which holds the
+// run's standing instructions ([grokRuleFile]); each of the run's MCP servers
+// under its name with the run's nonce; and the note hooks ([grokHooks]).
+func grokConfig(servers map[string]sandbox.MCPServer, nonce, rules, hooks string) (string, error) {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line("[marketplace]\ndefault_skills_installs_purged = true\n")
+	line("[paths]\nextra_rule_dirs = %s\n", grokTOMLList([]string{rules}))
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		full, ok := grokServerName(name, nonce)
 		if !ok {
@@ -759,7 +706,8 @@ func grokBoxConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) ([]byt
 	if len(read) == 1 {
 		return read[0], nil
 	}
-	own, err := grokLeftOut(read[0], read[1], strings.Fields(string(read[2])), paths.GrokNoteHelper())
+	own, err := grokLeftOut(read[0], read[1], strings.Fields(string(read[2])),
+		[]string{paths.GrokRules(), paths.GrokRulesFresh()}, paths.GrokNoteHelper())
 	if err != nil {
 		return nil, err
 	}
@@ -789,10 +737,11 @@ func (Grok) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) error {
 // grokLeftOut is the box's ~/.grok/config.toml live, as a run cut off before
 // its script put the box's own back left it, less that run's tables: each
 // server it recorded (names) given back the box's own of that name kept, or
-// removed, and each hook running the note helper (helper) removed, an event
-// left with none removed too. Every other key stands as live holds it, an
-// edit made since included; nothing where live is gone.
-func grokLeftOut(kept, live []byte, names []string, helper string) ([]byte, error) {
+// removed; each of its rules directories (rules) out of paths.extra_rule_dirs;
+// and each hook running the note helper (helper) removed, an event left with
+// none removed too. Every other key stands as live holds it, an edit made
+// since included; nothing where live is gone.
+func grokLeftOut(kept, live []byte, names, rules []string, helper string) ([]byte, error) {
 	if strings.TrimSpace(string(live)) == "" {
 		return nil, nil
 	}
@@ -816,6 +765,21 @@ func grokLeftOut(kept, live []byte, names []string, helper string) ([]byte, erro
 		}
 		if _, had := own["mcp_servers"]; len(servers) == 0 && !had {
 			delete(settings, "mcp_servers")
+		}
+	}
+	if table, ok := settings["paths"].(map[string]any); ok {
+		if dirs, ok := table["extra_rule_dirs"].([]any); ok {
+			table["extra_rule_dirs"] = slices.DeleteFunc(dirs, func(d any) bool {
+				dir, _ := d.(string)
+				return slices.Contains(rules, dir)
+			})
+			theirs, _ := own["paths"].(map[string]any)
+			if _, had := theirs["extra_rule_dirs"]; len(table["extra_rule_dirs"].([]any)) == 0 && !had {
+				delete(table, "extra_rule_dirs")
+			}
+		}
+		if _, had := own["paths"]; len(table) == 0 && !had {
+			delete(settings, "paths")
 		}
 	}
 	if hooks, ok := settings["hooks"].(map[string]any); ok {
@@ -852,11 +816,10 @@ func grokLeftOut(kept, live []byte, names []string, helper string) ([]byte, erro
 // grokMergeConfig is a run's ~/.grok/config.toml: the box's own settings (boxOwn,
 // [grokBoxConfig]) with the run's tables (own, [grokConfig]) laid in, and the
 // ids Grok gives the run's hooks ([Paths.GrokHookIDs]). Each of its servers
-// under its own name; its hooks after the box's own in each event, whatever
-// their spelling, so an id the box's disabled-hooks names keeps naming the
-// box's hook ([grokGuard]); the marketplace key where the box set none. Every
-// other key stays as the box wrote it; comments and layout do not, as none
-// survive Grok's own saves either.
+// under its own name; its rules directory after the box's own extra ones;
+// its hooks after the box's own in each event, whatever their spelling, so an
+// id the box's disabled-hooks names keeps naming the box's hook ([grokGuard]).
+// Every other key stays as the box wrote it; comments and layout do not.
 func grokMergeConfig(boxOwn []byte, own string) ([]byte, []string, error) {
 	var ids []string
 	merged := map[string]any{}
@@ -881,20 +844,27 @@ func grokMergeConfig(boxOwn []byte, own string) ([]byte, []string, error) {
 		}
 		return t, nil
 	}
-	for _, key := range []string{"mcp_servers", "marketplace"} {
-		from, _ := ours[key].(map[string]any)
-		if len(from) == 0 {
-			continue
-		}
-		into, err := table(merged, key)
+	if from, _ := ours["mcp_servers"].(map[string]any); len(from) > 0 {
+		into, err := table(merged, "mcp_servers")
 		if err != nil {
 			return nil, nil, err
 		}
-		for k, v := range from {
-			if _, set := into[k]; key == "mcp_servers" || !set {
-				into[k] = v
+		maps.Copy(into, from)
+	}
+	if from, _ := ours["paths"].(map[string]any); len(from) > 0 {
+		into, err := table(merged, "paths")
+		if err != nil {
+			return nil, nil, err
+		}
+		var dirs []any
+		if v, set := into["extra_rule_dirs"]; set {
+			if dirs, _ = v.([]any); dirs == nil {
+				return nil, nil, errors.New("executor: the box's Grok Build settings hold paths.extra_rule_dirs " +
+					"as no list; make it a list of directories")
 			}
 		}
+		theirs, _ := from["extra_rule_dirs"].([]any)
+		into["extra_rule_dirs"] = append(slices.Clone(dirs), theirs...)
 	}
 	if from, _ := ours["hooks"].(map[string]any); len(from) > 0 {
 		into, err := table(merged, "hooks")
@@ -933,8 +903,8 @@ func grokMergeConfig(boxOwn []byte, own string) ([]byte, []string, error) {
 	return []byte(b.String()), ids, nil
 }
 
-// grokSnake is a hook event as Grok Build 1.0.92 names it in a hook's id:
-// snake case (`PostToolUse` as `post_tool_use`; measured).
+// grokSnake is a hook event as Grok Build names it in a hook's id: snake case
+// (`PostToolUse` as `post_tool_use`; measured on 2.0.15).
 func grokSnake(event string) string {
 	var b strings.Builder
 	for i, r := range event {
@@ -970,38 +940,34 @@ func grokHookList(v any) ([]map[string]any, bool) {
 	return nil, false
 }
 
-// grokAgentFile is the run's agent file ([Paths.GrokAgent]): a name of its own
-// and, as its body, the run's standing instructions between [grokRulesOpen]
-// and [grokRulesClose], which 1.0.92 appends to the very end of its own system
-// prompt, leaving that prompt whole but its default agent's browser
-// verification (measured). A file, never argv, for the reason Claude Code's
-// are one.
-func grokAgentFile(system string) []byte {
-	return []byte("---\nname: crewlet-agent\ndescription: The Crewlet seat this run serves.\n---\n" +
-		grokRulesOpen + "\n" + system + "\n" + grokRulesClose + "\n")
-}
+// grokRuleName is the file a run's standing instructions are handed in, in its
+// rules directory ([Paths.GrokRules]), which the run's settings name in
+// paths.extra_rule_dirs: 2.0.15 reads every `*.md` directly in such a
+// directory on EVERY launch, a resumed session's included, and hands it the
+// model as a user rule (measured: a session resumed twice was handed each
+// launch's own file, and none once it was gone), where `--rules` is kept as
+// the session first had it and the agent files `--agent` named are refused.
+const grokRuleName = "crewlet-seat.md"
 
-// grokRulesJSON is a continuing run's renewed standing instructions as
-// [grokRenewRules] splices them: the rest of the agent file's body after
-// [grokRulesOpen], as the content of a JSON string, without its quotes.
-func grokRulesJSON(system string) ([]byte, error) {
-	raw, err := json.Marshal("\n" + system + "\n" + grokRulesClose)
-	if err != nil {
-		return nil, err
-	}
-	return raw[1 : len(raw)-1], nil
-}
+// grokRuleFile is the run's rule file: its standing instructions as written.
+func grokRuleFile(system string) []byte { return []byte(system + "\n") }
+
+// grokHelperScript is grok_helper.mjs, embedded so the box runs the helper
+// this build tests.
+//
+//go:embed grok_helper.mjs
+var grokHelperScript []byte
 
 // WriteConfig writes what a Grok Build run reads beside what its box already
-// holds, which Grok loads as a person's would: its settings, the box's own with
-// the run's tables laid in ([grokMergeConfig]), with a fresh session's beside
-// them ([freshSessionWiring]), each naming its servers for its session; its
-// agent files and the renewal a continued session is handed; its skills; its
-// take config where it is wired to its notes or its skills' loads; the note
-// helper and its checkouts' launch config ([Grok.checkoutHome]); and, once the
-// box's Grok runs the run's servers as they are written ([grokServersHeld]),
-// its brief, and the brief a new session is handed in a continued one's
-// place, each as words ([briefNotACommand]).
+// holds, which Grok loads as a person's would: its helper; its settings, the
+// box's own with the run's tables laid in ([grokMergeConfig]), with a fresh
+// session's beside them ([freshSessionWiring]), each naming its servers and
+// rules for its session; its rule files; its skills; its take config where it
+// is wired to its notes or its skills' loads; the note helper and its
+// checkouts' launch config ([Grok.checkoutHome]); and, once the box's Grok
+// runs the run's servers as they are written ([grokServersHeld]), its brief,
+// and the brief a new session is handed in a continued one's place, each as
+// words ([briefNotACommand]).
 func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, session Session,
 	paths Paths) (string, error) {
 	if session.ID == "" || (session.Continues && session.Fresh == "") {
@@ -1010,17 +976,12 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err := grokSkillsHidden(ctx, box, req.Skills, paths); err != nil {
 		return "", err
 	}
+	if err := box.WriteFile(ctx, paths.GrokHelper(), grokHelperScript); err != nil {
+		return "", fmt.Errorf("executor: writing the Grok Build run's helper: %w", err)
+	}
 	nonce := sessionNonce(session.ID)
-	system := g.system(req, req.MCPServers, nonce)
-	if err := box.WriteFile(ctx, paths.GrokAgent(), grokAgentFile(system)); err != nil {
-		return "", fmt.Errorf("executor: writing Grok Build's agent file: %w", err)
-	}
-	rules, err := grokRulesJSON(system)
-	if err != nil {
+	if err := writeGrokRules(ctx, box, paths.GrokRules(), g.system(req, req.MCPServers, nonce)); err != nil {
 		return "", err
-	}
-	if err = box.WriteFile(ctx, paths.GrokRules(), rules); err != nil {
-		return "", fmt.Errorf("executor: writing the standing instructions a continued session is handed: %w", err)
 	}
 	notes, loads := req.Steer.Set(), req.SkillLoads.Set()
 	boxOwn, err := grokBoxConfig(ctx, box, paths)
@@ -1056,7 +1017,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
 	contract := grokHooks(paths, notes, loads, req.Skills)
-	own, err := grokConfig(req.MCPServers, nonce, contract+grokNestedHook(paths, nested))
+	own, err := grokConfig(req.MCPServers, nonce, paths.GrokRules(), contract+grokNestedHook(paths, nested))
 	if err != nil {
 		return "", err
 	}
@@ -1066,7 +1027,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	}
 	// THE CONTRACT HOOKS' IDS APART FROM THE NESTED HOOK'S: only the former's
 	// loss refuses a run ([grokGuard]).
-	ownContract, err := grokConfig(req.MCPServers, nonce, contract)
+	ownContract, err := grokConfig(req.MCPServers, nonce, paths.GrokRules(), contract)
 	if err != nil {
 		return "", err
 	}
@@ -1102,11 +1063,12 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if f := freshSessionWiring(req, session); f != nil {
 		freshNonce := sessionNonce(session.Fresh)
 		freshNames = grokNames(f.MCPServers, freshNonce)
-		agent := grokAgentFile(g.system(req, f.MCPServers, freshNonce))
-		if err = box.WriteFile(ctx, paths.GrokAgentFresh(), agent); err != nil {
-			return "", fmt.Errorf("executor: writing Grok Build's agent file for a new session: %w", err)
+		if err = writeGrokRules(ctx, box, paths.GrokRulesFresh(), g.system(req, f.MCPServers, freshNonce)); err != nil {
+			return "", err
 		}
-		freshOwn, ferr := grokConfig(f.MCPServers, freshNonce,
+		// THE FRESH SESSION'S SETTINGS NAME THE RULES DIRECTORY ITS FILE IS
+		// MOVED INTO ([grokSessionGate]), the run's own.
+		freshOwn, ferr := grokConfig(f.MCPServers, freshNonce, paths.GrokRules(),
 			grokHooks(paths, notes, loads, req.Skills)+grokNestedHook(paths, nested))
 		if ferr != nil {
 			return "", ferr
@@ -1142,6 +1104,18 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	return paths.GrokConfig(), nil
 }
 
+// writeGrokRules writes dir, a rules directory, holding the rule file of
+// system alone ([grokRuleFile]), an earlier run's files gone.
+func writeGrokRules(ctx context.Context, box sandbox.Sandbox, dir, system string) error {
+	if err := execOK(ctx, box, "rm -rf "+shellword.Quote(dir), "removing an earlier run's standing instructions"); err != nil {
+		return err
+	}
+	if err := box.WriteFile(ctx, dir+"/"+grokRuleName, grokRuleFile(system)); err != nil {
+		return fmt.Errorf("executor: writing the run's standing instructions: %w", err)
+	}
+	return nil
+}
+
 // system is a session's standing instructions: the request's, the tool
 // instruction naming servers under nonce ([grokToolsInstruction]), and the
 // note instruction where the run takes notes.
@@ -1155,9 +1129,8 @@ func (g Grok) system(req sandbox.RunRequest, servers map[string]sandbox.MCPServe
 }
 
 // readsCommands marks Grok Build as running a brief that begins with `/` as one
-// of its commands: `/session-info` answered with the session's details and
-// `/compact` compacted, whatever white space came first, through
-// `--prompt-file` (measured on 1.0.92).
+// of its commands: `/compact` compacted the session through `--prompt-file`
+// (measured on 2.0.15).
 func (Grok) readsCommands() {}
 
 // writeGrokSkills writes each of a run's skills as `<skills>/<listed
@@ -1185,16 +1158,23 @@ func writeGrokSkills(ctx context.Context, box sandbox.Sandbox, skills []sandbox.
 }
 
 // artifactFiles is the files a Grok Build run leaves in its box of its own
-// beside its sessions, which a later run must not find ([artifactHolder]): its
-// agent files, renewal, a fresh session's settings, the note helper, its
-// configs, its hooks' ids, the session it names, and its checkouts' launch
-// config and sections ([Grok.checkoutHome]). Never ~/.grok/config.toml, the
-// box's own settings, which the run puts back ([grokRestoreConfig]), nor the
-// copy kept of them while a run runs, nor its sessions and login.
+// beside its sessions, which a later run must not find ([artifactHolder]): a
+// fresh session's settings, its take configs, the session it names, the note
+// helper, its hooks' ids, its record and its checkouts' launch config and
+// sections ([Grok.checkoutHome]). Never ~/.grok/config.toml, the box's own
+// settings, which the run puts back ([grokRestoreConfig]), nor the copy kept
+// of them while a run runs, nor its sessions and login.
 func (Grok) artifactFiles(p Paths) []string {
-	return []string{p.GrokAgent(), p.GrokAgentFresh(), p.GrokRules(), p.GrokConfigFresh(), p.GrokTakeConfig(),
-		p.GrokTakeConfigFresh(), p.GrokThread(), p.GrokNoteHelper(), p.GrokHookIDs(), p.GrokNestedHookID(),
-		p.GrokCheckoutLaunch(), p.GrokCheckoutSections(), p.GrokRunStart(), p.GrokRunStart() + ".next"}
+	return []string{p.GrokConfigFresh(), p.GrokTakeConfig(), p.GrokTakeConfigFresh(), p.GrokThread(),
+		p.GrokNoteHelper(), p.GrokHookIDs(), p.GrokNestedHookID(), p.GrokRecord(), p.GrokCheckoutLaunch(),
+		p.GrokCheckoutSections()}
+}
+
+// artifactDirs is the directories a Grok Build run leaves in its box of its
+// own, removed whole: its rules directories, whose file names an earlier
+// launch's servers, and where it began in its session.
+func (Grok) artifactDirs(p Paths) []string {
+	return []string{p.GrokRules(), p.GrokRulesFresh(), p.GrokRunStart()}
 }
 
 // grokChargeBytes is the fewest bytes a Grok Build session's brief is counted
@@ -1204,7 +1184,7 @@ const grokChargeBytes sandbox.Charge = 1
 
 // sessionTraits is how a relaunch judges a Grok Build session, each value the
 // one that never under-counts its next request, since Grok compacts at a window
-// its record does not hold (measured on 1.0.92): in its box (its profile's
+// its store does not state (measured on 2.0.15): in its box (its profile's
 // first_request), with no point its box can say; CallKeyingNone; [grokChargeBytes].
 func (Grok) sessionTraits() sandbox.SessionTraits {
 	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: grokChargeBytes}

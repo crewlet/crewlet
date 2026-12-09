@@ -231,17 +231,6 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 			note:    `{"type":"user","id":"u1","content":[{"text":"one"}]}`,
 			receipt: `{"type":"gemini","id":"m1","content":"ok"}`,
 			head:    `{"type":"gemini","id":"m2","content":"at the bound","pad":"`},
-		{name: GrokName, walk: Grok{}, whole: wholeGrok{}, members: grokMembers,
-			held: func(ctx context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
-				return notesBenchTokens(grokHeld(ctx, r, nil))
-			},
-			oracle: func(_ context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
-				return notesBenchTokens(grokHeldWhole(r))
-			},
-			note: grokHookLine(grokHookHeads[0], "## A note from ada\n\nUse main.\n\n", claudeTakeToken(notesBenchTake),
-				grokReminderTail, "system_reminder"),
-			receipt: `{"type":"assistant","content":"ok"}`,
-			head:    `{"type":"tool_result","tool_call_id":"c1","content":"at the bound","pad":"`},
 		{name: MuseName, walk: Muse{}, whole: wholeMuse{}, members: museMembers,
 			held: func(ctx context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
 				return notesBenchTokens(museHeld(ctx, r, museHooksDigest, map[string]bool{
