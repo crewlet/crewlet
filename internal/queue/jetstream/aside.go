@@ -161,14 +161,41 @@ func (a *attachment) setBack(ctx context.Context, items []delivery, reason strin
 		}
 		fetched = append(fetched, d)
 	}
-	if len(readmitted) > 0 {
-		a.asideMu.Lock()
-		a.readmitted = bySeq(a.readmitted, readmitted)
-		a.asideMu.Unlock()
-	}
+	a.keepForNextDrain(readmitted)
 	if len(fetched) > 0 {
 		a.handBackUndispatched(ctx, fetched, reason)
 	}
+}
+
+// keepForNextDrain readmits items: the next drain takes them after the lane
+// and before the topic, their deliveries unspent, kept in progress meanwhile
+// ([attachment.keepHeld]).
+func (a *attachment) keepForNextDrain(items []delivery) {
+	if len(items) == 0 {
+		return
+	}
+	a.asideMu.Lock()
+	defer a.asideMu.Unlock()
+	a.readmitted = bySeq(a.readmitted, items)
+}
+
+// keepPastFailedRead is what a drain a read the broker did not answer ended does
+// with what it held: renewed at once, having waited out that read
+// ([Queue.unansweredRead]), and kept for the next drain. Never a Nak, which
+// spends a delivery of each, so a slow stretch would dead-letter healthy mail.
+func (a *attachment) keepPastFailedRead(items []delivery) {
+	failed := 0
+	var last error
+	for _, d := range items {
+		if err := d.msg.InProgress(); err != nil {
+			failed, last = failed+1, err
+		}
+	}
+	if failed > 0 {
+		a.log.Warn("aside_progress_failed", "deliveries", failed, "error", last.Error(),
+			"detail", "a held delivery whose ack window lapses is redelivered, at one delivery")
+	}
+	a.keepForNextDrain(items)
 }
 
 // handBackAside hands back everything a holds aside or readmitted once its

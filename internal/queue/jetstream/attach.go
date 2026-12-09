@@ -30,24 +30,14 @@ import (
 // holds no mail.
 const defaultFetchWait = time.Second
 
-// drainWait is the fetch window used when collecting the tail of a batch that
-// is already locally available.
-//
-// Load-bearing at the shipped default: with `notification_coalesce_window_seconds`
-// at 0 the linger deadline has passed by the first tail fetch, so this window is
-// the whole busy-case coalescing mechanism; what piled up while the previous
-// handler ran must come back inside it, or the seat runs a second turn.
-//
-// 50 ms because the fetch collects what the server already has, two orders of
-// magnitude above a round trip to a same-process or same-datacentre broker. A
-// far broker whose backlog it truncates should raise the linger window.
-// Never longer than the idle poll, which an operator shortened for responsiveness.
-const drainWait = 50 * time.Millisecond
-
-// drainFetchWait is the tail window this queue actually uses.
-func (q *Queue) drainFetchWait() time.Duration {
-	return min(drainWait, q.fetchWait())
-}
+// unansweredRead bounds a read of what a consumer holds now ([puller.ask]): a
+// third of the subscription's ack window, 10 minutes at [DefaultAckWait], the
+// cadence [attachment.keepHeld] renews held deliveries at. A drain holds
+// deliveries while it reads, so a whole window would lapse them and spend a
+// delivery each; a second, the old grace, was a guess on the client's clock
+// that read a stalled broker's lane as empty and reordered a drain (lane.go in
+// internal/queue). Reaching it fails the read, and the drain ends.
+func (q *Queue) unansweredRead() time.Duration { return q.ackWait() / 3 }
 
 // defaultNakDelay spaces out the FIRST redelivery of a failing message. Not
 // zero: an immediately-redelivered failure spins the loop at full speed
@@ -824,7 +814,8 @@ func (q *Queue) Subscribe(ctx context.Context, topic, group string, h queue.Hand
 // A READMITTED DELIVERY FIRST ([queue.OutcomeAside]): it was fetched before
 // anything waiting now. Then THE LANE, one message at a time like the rest: a
 // message it held is this round's delivery, and the topic is read only when
-// the lane had nothing. A cycle the broker answered with nothing sends what the
+// the lane had nothing, never after a lane read the broker did not answer
+// ([errUnanswered]). A cycle the broker answered with nothing sends what the
 // loop owes ([attachment.sendSpaced]), which a delivery taken sends first
 // (dispatchOne); one whose fetch failed or was never sent keeps it owed. Each
 // take is a literal handed straight to its fetch, the shape
@@ -837,11 +828,14 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 	}); took {
 		return
 	}
-	if err := a.fetchLane(1, func(msg mail) {
+	if err := a.fetchLane(readLane, 1, func(msg mail) {
 		took = true
 		a.dispatchOne(ctx, msg, false, h)
 	}); err != nil {
 		a.logLaneFetchErr(ctx, err)
+		if errors.Is(err, errUnanswered) {
+			return
+		}
 	}
 	if took {
 		return
@@ -859,18 +853,41 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 	}
 }
 
-// fetchLane takes what the priority lane holds RIGHT NOW, up to n, and hands
-// each to take; on a topic with no lane it does nothing.
+// fetchLane takes what the priority lane holds now, up to n, and hands each to
+// take ([attachment.readNow]); on a topic with no lane it does nothing.
 //
-// Without waiting: the lane is asked first on every cycle and is almost always
-// empty, so a wait would be added to every delivery the topic makes. An event
-// landing just after is taken next cycle, at most one poll away
-// ([Queue.fetchWait]).
-func (a *attachment) fetchLane(n int, take func(mail)) error {
+// Without waiting for arrivals: the lane is asked first on every cycle and is
+// almost always empty, so a wait would be added to every delivery the topic
+// makes. One landing after the broker answered is taken by the next read.
+func (a *attachment) fetchLane(read drainRead, n int, take func(mail)) error {
 	if a.lane == nil || n < 1 {
 		return nil
 	}
-	msgs, _, err := a.lane.take(a.fetching, n, 0)
+	return a.readNow(read, a.lane, n, take)
+}
+
+// drainRead names a read of what a mailbox holds now, for [Config.readFault].
+type drainRead string
+
+const (
+	// readLane is the lane's read at the top of a cycle.
+	readLane drainRead = "lane"
+	// readLaneBetween is the lane's read before a drain's next partition.
+	readLaneBetween drainRead = "lane between partitions"
+	// readTail is the topic's read that ends a drain's collection.
+	readTail drainRead = "tail"
+)
+
+// readNow takes what box holds now, up to n, and hands each to take: one read
+// ended by the broker's answer, or failing with [errUnanswered] once its bound
+// passes without one ([Queue.unansweredRead]).
+func (a *attachment) readNow(read drainRead, box mailbox, n int, take func(mail)) error {
+	if fault := a.q.cfg.readFault; fault != nil {
+		if err := fault(read); err != nil {
+			return err
+		}
+	}
+	msgs, _, err := box.take(a.fetching, n, 0)
 	for _, msg := range msgs {
 		take(msg)
 	}
@@ -878,15 +895,21 @@ func (a *attachment) fetchLane(n int, take func(mail)) error {
 }
 
 // logLaneFetchErr reports a priority lane that could not be read, and does
-// not sleep: the topic is read next either way, and a lane that failed is
-// asked again on the next cycle. A stop is not a failure.
+// not sleep. A lane the broker refused is asked again on the next cycle, the
+// topic read meanwhile; one it did not answer ends the cycle (lane.go in
+// internal/queue). A stop is not a failure.
 func (a *attachment) logLaneFetchErr(ctx context.Context, err error) {
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return
 	}
-	a.log.Warn("lane_fetch_failed", "error", err.Error(),
-		"detail", "the priority lane could not be read on this cycle; the topic's own "+
-			"mail is read as usual and the lane is asked again on the next one")
+	detail := "the priority lane could not be read on this cycle; the topic's own " +
+		"mail is read as usual and the lane is asked again on the next one"
+	if errors.Is(err, errUnanswered) {
+		detail = "the broker did not answer the priority lane's read within a third of " +
+			"the ack window; the cycle ends, and what it held waits, unspent, for the " +
+			"next, which reads the lane first"
+	}
+	a.log.Warn("lane_fetch_failed", "error", err.Error(), "detail", detail)
 }
 
 func (a *attachment) logFetchErr(ctx context.Context, err error) {
