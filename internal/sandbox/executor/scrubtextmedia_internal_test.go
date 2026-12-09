@@ -29,13 +29,12 @@ func invalidUnits(t *testing.T, payload string) map[string][]byte {
 	}
 }
 
-// A UNIT KEPT AS TEXT KEEPS ITS PAYLOADS APART (D978's (d)): a line, or a
-// `.json` file, that no JSON reader reads (a NaN, a missing comma, a value
-// with more after it, a line torn after the payload's string) still has its
-// payload lexed as a complete string token, kept in a gzip member of its own,
-// and the session opened from the spliced body reads back byte for byte as
-// the archive the take digested, which reads as a take keeping no media apart
-// keeps it.
+// A UNIT KEPT AS TEXT KEEPS ITS PAYLOADS APART: a line, or a `.json` file,
+// that no JSON reader reads (a NaN, a missing comma, a value with more after
+// it, a line torn after the payload's string) still has its payload lexed as
+// a complete string token, kept in a gzip member of its own, and the session
+// opened from the spliced body reads back byte for byte as the archive the
+// take digested, which reads as a take keeping no media apart keeps it.
 //
 // Mutation: scrub a unit kept as text alone as any text ([scrubber.alone] as
 // [scrubber.text]), place its payload a byte off, or measure it as it came
@@ -107,7 +106,8 @@ func TestAPayloadOfAUnitKeptAsTextIsKeptFromTheShapeRulesWhole(t *testing.T) {
 // payload names it a password's value, and a value the engine put in the box
 // taken out across its opening quote takes its text with it; each is kept as
 // a take keeping no media apart keeps it, or as the value's marker alone,
-// and neither is kept apart (D994's "parity by redaction").
+// and neither is kept apart: what the take keeps matches what redaction alone
+// would.
 //
 // Mutation: undo a marker whose match began before the run, or keep a run
 // whose opening quote a value straddles, and the payload is kept.
@@ -176,6 +176,48 @@ func TestARunPastItsMebibyteEndsAsTheValuePassWroteIt(t *testing.T) {
 			if plain := mediaPlain(t, whole); !strings.Contains(plain, "\n"+tc.want+"\n") {
 				t.Errorf("the run is not kept as the value pass wrote it, then shaped: %.120q",
 					plain[max(0, strings.Index(plain, "\n"+head)+len(head)+len(kept)-40):])
+			}
+		})
+	}
+}
+
+// A SHAPE MARKER AT A RUN'S START IS KEPT AS MEDIA IN CLEAR: a well-formed
+// run of a mebibyte spelling at its start what a token's rule reads (an `sk-`
+// key's) is kept apart as it came, where the plain path redacts it: in either
+// way under a key no rule names, and in a unit kept as text under an AWS
+// secret's key too, whose rule takes no value at the `-`; the JSON way
+// redacts the value under that key as a credential's. ADR-0073's residual
+// names the case; this holds it as it stands, so a change is decided, not
+// drifted into.
+//
+// Mutation: apply the shape rules within a payload, and a run is not kept.
+func TestAShapeMarkerAtARunsStartIsKeptAsMediaInClear(t *testing.T) {
+	t.Parallel()
+	url := strings.NewReplacer("+", "-", "/", "_").Replace(mediaPayload(90, mediaMinBytes+8))
+	run := "s" + "k-" + url[3:]
+	for _, tc := range []struct {
+		name, key, nan string
+		kept           bool
+	}{
+		{"the JSON way, a key no rule names", "d", "", true},
+		{"the text way, a key no rule names", "d", `"cost":NaN,`, true},
+		{"the JSON way, an AWS secret's key", "SecretAccessKey", "", false},
+		{"the text way, an AWS secret's key", "SecretAccessKey", `"cost":NaN,`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			unit := `"` + tc.key + `":"` + run + `"`
+			if !strings.Contains(redact.Secrets(unit), redact.Marker) {
+				t.Fatal("the premise: the plain path redacts the run")
+			}
+			line := `{"type":"user",` + tc.nan + unit + `}`
+			whole, _ := mediaTake(t, archiveTar, claudeArchive(t, line), newScrubber(nil), executorkeep.SessionMaxBytes)
+			members := gzipMembers(t, whole)
+			switch kept := len(members) == 3 && mediaPlain(t, members[1]) == run; {
+			case kept != tc.kept:
+				t.Errorf("the run kept apart as it came is %v, want %v (%d members)", kept, tc.kept, len(members))
+			case !kept && (len(members) != 1 || strings.Contains(mediaPlain(t, members[0]), run[:64])):
+				t.Errorf("the run under the key is not redacted whole (%d members)", len(members))
 			}
 		})
 	}
