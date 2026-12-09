@@ -9,6 +9,8 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 )
 
 // hostPort is a host's API address, bound once for the whole case and served
@@ -134,7 +136,7 @@ func TestAHeldHostPortIsNeverFreeBetweenTheNodesThatServeIt(t *testing.T) {
 		_ = srv.Listener.Close()
 		srv.Listener = port.serve(t)
 		srv.Start()
-		res, err := http.Get(srv.URL)
+		res, err := httpxtest.Pool(t).Get(srv.URL)
 		if err != nil {
 			t.Fatalf("the %s node's server at %s: %v", node, port.addr(), err)
 		}
