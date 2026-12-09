@@ -208,6 +208,14 @@ func mediaLowIn(dir, files string) string {
 	return "cd " + dir + " && " + awk
 }
 
+// mediaLowFound is the shell command printing [mediaLowAwk]'s count of the
+// regular files found under members (shell words) relative to the shell word
+// dir: a link is no file tar packed, and a directory member is its files.
+func mediaLowFound(dir, members string) string {
+	return `( tf=$(cd ` + dir + ` && find ` + members + ` -type f) && IFS=$(printf '\n.') && IFS=${IFS%.} && set -f && ` +
+		`set -- $tf && ` + mediaLowIn(dir, `"$@"`) + ` )`
+}
+
 // wholeAside is the shell a pack runs once its cut is made and before it
 // packs the cut copy over staged/capture: where twk says the archive it cut
 // is kept, it moves it aside to staged/whole. Always true.

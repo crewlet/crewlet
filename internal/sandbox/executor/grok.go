@@ -536,10 +536,8 @@ func grokTrimStaged(at trimPoints, helper, in, staged string) string {
 // reads it whole ([wholeCheck], its count over every member staged under in).
 // True unless that tar fails.
 func grokTrimPacked(at trimPoints, helper, in, staged, capture, tar string) string {
-	count := `( gw=$(cd ` + in + ` && find $gm -type f) && IFS=$(printf '\n.') && IFS=${IFS%.} && set -f && set -- $gw && ` +
-		mediaLowIn(in, `"$@"`) + ` )`
 	return fmt.Sprintf(`{ [ -n "$trw" ] || [ "$%s" != %s ] || [ "$(wc -c < %s | tr -d ' ')" -le %d ] 2> /dev/null || { %s; %s; [ -z "$trw" ] || { %s; %s; }; }; }`,
-		trimRelVar, shellword.Quote(Grok{}.trimRelease()), capture, at.packed, wholeCheck(at, capture, count),
+		trimRelVar, shellword.Quote(Grok{}.trimRelease()), capture, at.packed, wholeCheck(at, capture, mediaLowFound(in, "$gm")),
 		grokTrimmed(helper, in, staged), wholeAside(staged), wholeRepack(staged, tar))
 }
 

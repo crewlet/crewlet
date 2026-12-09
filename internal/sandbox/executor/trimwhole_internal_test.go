@@ -116,16 +116,27 @@ func trimWholeRun(t *testing.T, awk boxAwk, record []byte, at trimPoints, pre st
 // trimmed one by its cksum and `whole`; and none, its word saying why, where
 // the text the box cannot count as media is past the room, the archive past
 // the kept bound, the cut at the plaintext point, or the box's count failed.
+// What it counts and cuts is what its tar packed, never a payload its harness
+// wrote after.
 //
 // Mutation: keep the archive whatever its text, read the bound by the
-// archive's size alone, keep it past a plaintext cut, or take a failed count
-// as zero, and a case goes red.
+// archive's size alone, keep it past a plaintext cut, take a failed count as
+// zero, or count or cut the live record, and a case goes red.
 func TestATrimmersPackKeepsTheArchiveItCutWhereItsTextFits(t *testing.T) {
 	t.Parallel()
 	payload := mediaPayload(61, mediaMinBytes+64)
 	media := []byte(`{"type":"read","data":"` + payload + `"}` + "\n" + `{"n":2}` + "\n")
 	text := []byte(`{"text":"` + strings.Repeat("words ", 4<<10) + `"}` + "\n" + `{"n":2}` + "\n")
 	roomy := trimPoints{plain: 1 << 40, packed: 1, kept: 1 << 40, room: 64 << 10}
+	// A HARNESS STILL WRITING appends a payload once tar has packed its
+	// record: 2 MiB of text is past the room, and less the payload within it.
+	late := filepath.Join(t.TempDir(), "late.jsonl")
+	if err := os.WriteFile(late, media[:len(media)-len(`{"n":2}`+"\n")], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	afterTar := `tar() { command tar "$@" || return; [ -n "$tl" ] || { tl=1; cat ` + shellword.Quote(late) + ` >> ` +
+		trimTarMember + `; }; }`
+	long := []byte(`{"text":"` + strings.Repeat("words ", 2<<20/6) + `"}` + "\n" + `{"n":2}` + "\n")
 	cases := map[string]struct {
 		record []byte
 		at     trimPoints
@@ -139,6 +150,8 @@ func TestATrimmersPackKeepsTheArchiveItCutWhereItsTextFits(t *testing.T) {
 		"cut at the plaintext point": {media, trimPoints{plain: 1, packed: 1, kept: 1 << 40, room: 64 << 10}, "",
 			sandbox.WholePlain},
 		"its count failed": {media, roomy, `awk() { return 2; }`, sandbox.WholeCounter},
+		"a payload written after its tar": {long, trimPoints{plain: 1 << 40, packed: 1, kept: 1 << 40, room: 7 << 20},
+			afterTar, sandbox.WholeText},
 	}
 	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
 		for name, c := range cases {

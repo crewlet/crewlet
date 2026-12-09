@@ -148,24 +148,30 @@ func trimPacked(t recordTrimmer, at trimPoints, member, staged, repack string) s
 // trimTar is the tar of a pack that tars its members in place under root
 // (a shell word) into staged/capture, its positional parameters the members,
 // the first its record, rel: tar, the pack's own, unless the release in
-// [trimRelVar] is t's and the record is past at.plain bytes. Then, and where
-// tar's archive is past at.packed, the record's whole lines are copied under
-// staged/in, cut ([trimCut]) and tarred under the same name beside the other
-// members. ONLY PAST A POINT, so every other pack is the one it was; the copy is
-// whole lines of a record its harness only appends to. A copy or a tar that
+// [trimRelVar] is t's and the record is past at.plain bytes. Then the record's
+// whole lines are copied under staged/in, cut ([trimCut]) and tarred under the
+// same name beside the other members; and where tar's archive is past
+// at.packed, it is unpacked under staged/in, counted ([wholeCheck]), its
+// record's whole lines cut and every member tarred again from there: what tar
+// packed, never the tree its harness may still be writing. ONLY PAST A POINT,
+// so every other pack is the one it was. A copy, an unpacking or a tar that
 // fails is packed as tar packs it, untrimmed. True where an archive was made.
 func trimTar(t recordTrimmer, at trimPoints, root, rel, staged, tar string) string {
 	q := shellword.Quote
-	record, member, capture := root+"/"+rel, q(staged+"/in")+"/"+rel, q(staged+"/capture")
+	in, capture, errs := q(staged+"/in"), q(staged+"/capture"), q(staged+"/error")
+	record, member := root+"/"+rel, in+"/"+rel
 	stage := fmt.Sprintf(`trn=$(wc -l < %[1]s | tr -d ' ') && [ "$trn" -gt 0 ] && mkdir -p "$(dirname %[2]s)" && head -n "$trn" %[1]s > %[2]s`,
 		record, member)
 	cut := fmt.Sprintf(`( shift; tar -czf %[1]s -C %[2]s %[3]s ${1+-C} ${1+%[4]s} "$@" < /dev/null > /dev/null 2>> %[5]s )`,
-		capture, q(staged+"/in"), rel, root, q(staged+"/error"))
+		capture, in, rel, root, errs)
 	retar := cut + ` || { trw=; ` + tar + `; }`
+	unpack := fmt.Sprintf(`rm -rf %[1]s && mkdir %[1]s && tar -xzf %[2]s -C %[1]s < /dev/null > /dev/null && trn=$(wc -l < %[3]s | tr -d ' ') && [ "$trn" -gt 0 ] && `+
+		`{ [ -z "$(tail -c 1 %[3]s)" ] || { head -n "$trn" %[3]s > %[3]s.w && mv -f %[3]s.w %[3]s; }; }`, in, capture, member)
+	repack := fmt.Sprintf(`tar -czf %s -C %s "$@" < /dev/null > /dev/null 2>> %s`, capture, in, errs)
 	ours := fmt.Sprintf(`[ "$%s" = %s ]`, trimRelVar, q(t.trimRelease()))
-	return fmt.Sprintf(`{ trw= twk= twy=%[10]s; if %[1]s && [ "$(wc -c < %[2]s | tr -d ' ')" -gt %[3]d ] 2> /dev/null && { %[4]s; } 2> /dev/null; then %[5]s; %[6]s; else %[7]s; fi; } && { [ -n "$trw" ] || ! %[1]s || [ "$(wc -c < %[8]s | tr -d ' ')" -le %[9]d ] 2> /dev/null || { %[11]s; { %[4]s; } 2> /dev/null && %[5]s; [ -z "$trw" ] || { %[12]s; %[13]s || { trw=; %[7]s; }; }; }; }`,
+	return fmt.Sprintf(`{ trw= twk= twy=%[10]s; if %[1]s && [ "$(wc -c < %[2]s | tr -d ' ')" -gt %[3]d ] 2> /dev/null && { %[4]s; } 2> /dev/null; then %[5]s; %[6]s; else %[7]s; fi; } && { [ -n "$trw" ] || ! %[1]s || [ "$(wc -c < %[8]s | tr -d ' ')" -le %[9]d ] 2> /dev/null || { { %[14]s; } 2> /dev/null && { %[11]s; %[5]s; }; [ -z "$trw" ] || { %[12]s; %[13]s || { trw=; %[7]s; }; }; }; }`,
 		ours, record, at.plain, stage, trimCut(t, member), retar, tar, capture, at.packed, sandbox.WholePlain,
-		wholeCheck(at, capture, `(`+mediaLowIn(root, `"$@"`)+`)`), wholeAside(staged), wholeRepack(staged, cut))
+		wholeCheck(at, capture, mediaLowFound(in, `"$@"`)), wholeAside(staged), wholeRepack(staged, repack), unpack)
 }
 
 // trimMarkOf is where a pack leaves its word that the archive at archive was

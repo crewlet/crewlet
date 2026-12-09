@@ -7140,7 +7140,9 @@ the scrub makes of what it reads, 23/5 (`redact.GrowthBound`, derived from the
 rules and their markers, handed to the box as exact integers), `counted` an
 awk lower bound on the bytes a take keeps apart (`mediaLowAwk`: every complete
 JSON string the take classes as a payload, never a key or a torn string, the
-first `keptApartFloor` of them), and `markers` room for two markers for each
+first `keptApartFloor` of them, read from U's own members unpacked, never the
+tree a harness may still be writing, which T is cut from too), and `markers`
+room for two markers for each
 counted string: a token is kept apart or redacted whole, with at most a
 payload's prefix and its own marker (the amendment before this one), and a
 match decided before it may end inside it. The room is `wholeTextRoom`,
