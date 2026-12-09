@@ -31,11 +31,11 @@ func admitting(t *testing.T, ctx context.Context, b *sandbox.BoxBudget, weight i
 
 // A RUN THAT DOES NOT FIT WAITS IN ARRIVAL ORDER, AND A HEAVY ONE IS NEVER
 // PASSED (D1046): a light launch arriving behind a heavy one waits behind it
-// even where it would fit beside what is held, and both go in, in order, as
-// room is given back.
+// even where it would fit beside what is held, or in room given back too small
+// for the heavy one, and both go in, in order, once there is room for it.
 //
-// Mutations, each red: admit a waiter that fits past one that does not; drop
-// the queue's order; let a launch in past the line.
+// Mutations, each red: admit an arrival that fits past a waiter; grant a
+// waiter behind a head that does not fit; let a launch in past the line.
 func TestARunThatDoesNotFitWaitsInOrderAndAHeavyOneIsNeverPassed(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -45,10 +45,17 @@ func TestARunThatDoesNotFitWaitsInOrderAndAHeavyOneIsNeverPassed(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.Bind("box-1")
+	small, err := b.Admit(ctx, "", 2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	small.Bind("box-2")
 	heavy := admitting(t, ctx, b, 8)
 	light := admitting(t, ctx, b, 2)
-	if short := b.Short(); short != 4 {
-		t.Errorf("the head is %d short, want 4", short)
+	b.Release("box-2")
+	if short := b.Short(); short != 4 || b.Held() != 6 {
+		t.Errorf("with room for the light launch alone the head is %d short and %d held, want 4 and 6",
+			short, b.Held())
 	}
 	b.Release("box-1")
 	if a := <-heavy; a == nil || a.Weight() != 8 {
