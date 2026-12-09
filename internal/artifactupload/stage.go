@@ -173,9 +173,17 @@ func (r *run) markStored(ctx context.Context, fresh []file) error {
 }
 
 // recordFresh writes the files about to be stored into the stage's record,
-// creating it on first use.
+// creating it on first use: claimed as [run.succeeds] allows, a missing
+// record being tenure 0, so a run past its lease creates nothing. One another
+// attempt of the operation created first is taken over in the same round
+// that records the files ([run.takeOver], the tenure ordering the two), and
+// one that attempt already closed with its outcome is the retry's to answer.
 func (r *run) recordFresh(ctx context.Context, fresh []file, until time.Time) error {
+	lost := false
 	if r.stageNew {
+		if err := r.succeeds(&record{ID: r.stage.ID}); err != nil {
+			return err
+		}
 		r.stage.Files = append(r.stage.Files, fresh...)
 		if until.After(r.stage.Expires) {
 			r.stage.Expires = until
@@ -184,15 +192,28 @@ func (r *run) recordFresh(ctx context.Context, fresh []file, until time.Time) er
 		if err != nil {
 			return err
 		}
-		if wrote == 0 {
-			return fmt.Errorf("%w: another attempt of this publish is running", ErrUploadConsumed)
-		}
 		r.stageNew = false
-		return nil
+		if wrote != 0 {
+			return nil
+		}
+		lost = true
 	}
 	updated, err := r.s.updateRecord(ctx, r.stage.ID, func(rec *record) error {
-		if !r.holds(rec) {
+		switch {
+		case !lost:
+			if !r.holds(rec) {
+				return claimTaken(rec.ID)
+			}
+		case rec.State == stateClosed && rec.Outcome != nil:
 			return claimTaken(rec.ID)
+		default:
+			if terr := r.takeOver(rec); terr != nil {
+				return terr
+			}
+			rec.State = stateFinalizing
+			if until.After(rec.Expires) {
+				rec.Expires = until
+			}
 		}
 		rec.Files = append(rec.Files, fresh...)
 		return nil

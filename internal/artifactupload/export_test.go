@@ -97,6 +97,20 @@ func heldRun(ctx context.Context, s *Service, c artifactsdomain.Call, req Publis
 	return r, nil
 }
 
+// PublishStage is the reservation req's publish under c's key keeps for the
+// objects it stores itself.
+func PublishStage(c artifactsdomain.Call, req PublishRequest) (string, error) {
+	digest, err := askedOfPublish(req)
+	if err != nil {
+		return "", err
+	}
+	principal, err := principalOf(c)
+	if err != nil {
+		return "", err
+	}
+	return stageID(principal, operationOf(c, digest), req.Artifact.String()), nil
+}
+
 // Brings is [run.brings] over a version whose files are new (true) or carried
 // (false) from the version before.
 func Brings(files map[string]bool, path string) bool {

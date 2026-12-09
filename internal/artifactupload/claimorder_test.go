@@ -222,3 +222,124 @@ func TestARunPastItsLeaseNeverTakesARecordUp(t *testing.T) {
 		t.Errorf("the next retry answered version %d, %v; want it landed", got.Number, err)
 	}
 }
+
+// heldCreation is reservations with the first record a run creates held, once
+// written, until released: a run that made its stage and has yet to store a
+// byte under it.
+type heldCreation struct {
+	artifactupload.Reservations
+	once              sync.Once
+	created, released chan struct{}
+}
+
+func (r *heldCreation) SwapUploadRecord(ctx context.Context, upload string, value []byte, revision uint64) (
+	uint64, error) {
+	wrote, err := r.Reservations.SwapUploadRecord(ctx, upload, value, revision)
+	if revision == 0 && wrote != 0 {
+		r.once.Do(func() {
+			close(r.created)
+			<-r.released
+		})
+	}
+	return wrote, err
+}
+
+// pausedAt starts publish and answers once it reads the version it carries
+// on, its stage decided and not yet written, with a resume that lets it go on
+// and the channel its answer arrives on.
+func pausedAt(t *testing.T, h *harness, publish func() error) (resume func(), done <-chan error) {
+	t.Helper()
+	entered, cont, answered := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	h.during(func() { close(entered); <-cont })
+	go func() { answered <- publish() }()
+	select {
+	case <-entered:
+	case err := <-answered:
+		t.Fatalf("premise: the publish answered %v before it decided its stage", err)
+	}
+	return func() { close(cont) }, answered
+}
+
+// A STAGE NOBODY MADE IS CLAIMED BY TENURE TOO: two attempts of a publish
+// naming no upload both find its reservation missing, the earlier one's lease
+// lapsing first. Past its lease, the earlier one creates nothing; inside its
+// window on its own clock (a suspended host), it creates the stage first, and
+// the later one's creation loses and takes the stage up under its later
+// tenure. Either way the later one lands and the earlier one answers an
+// outcome it cannot establish.
+//
+// Mutation: let the creation skip run.succeeds, and the lapsed attempt makes
+// the stage; refuse a lost creation instead of taking it up, and the attempt
+// holding the live lease fails.
+func TestAStageNobodyMadeIsClaimedByTenureToo(t *testing.T) {
+	t.Parallel()
+	for name, suspended := range map[string]bool{"past its lease": false, "on a suspended host": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, options{})
+			ctx := t.Context()
+			id := h.create(h.person("ada", h.opKey("create")), map[string]string{"index.html": page}).Artifact
+			c := h.person("ada", h.opKey("publish"))
+			req := artifactupload.PublishRequest{Artifact: id, Base: 1, Mode: manifest.ModePatch,
+				Files: []artifactupload.FileSpec{{Path: "notes.txt", Inline: []byte("first notes")}}}
+			stage, err := artifactupload.PublishStage(c, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := &heldCreation{Reservations: h.deps.Reservations, created: make(chan struct{}),
+				released: make(chan struct{})}
+			deps := h.deps
+			deps.Reservations = held
+			deps.Leases, deps.FinalizeTTL = newRenewals(h, h.clock.Now().Add(caseTTL), unanswered), caseTTL
+			if suspended {
+				frozen := h.clock.Now()
+				deps.Monotonic = func() time.Time { return frozen }
+			} else {
+				close(held.released)
+			}
+			node, err := artifactupload.New(deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			publish := func(s *artifactupload.Service) func() error {
+				return func() error {
+					_, _, err := s.Publish(context.WithoutCancel(ctx), c, req)
+					return err
+				}
+			}
+			resumeEarlier, earlier := pausedAt(t, h, publish(node))
+			h.clock.advance(caseTTL)
+			resumeLater, later := pausedAt(t, h, publish(h.svc))
+			resumeEarlier()
+			if suspended {
+				select {
+				case <-held.created:
+				case err := <-earlier:
+					t.Fatalf("premise: the earlier attempt answered %v before it made the stage", err)
+				}
+				resumeLater()
+				if err := <-later; err != nil {
+					t.Errorf("the attempt whose creation lost to an earlier tenure answered %v, want it landed", err)
+				}
+				close(held.released)
+				if err := <-earlier; !errors.Is(err, artifactupload.ErrFinalizeLapsed) {
+					t.Errorf("the earlier attempt answered %v, want its claim lapsed", err)
+				}
+			} else {
+				if err := <-earlier; !errors.Is(err, artifactupload.ErrFinalizeLapsed) {
+					t.Errorf("the attempt past its lease answered %v, want its claim lapsed", err)
+				}
+				if raw, _, err := h.fleet.UploadRecord(ctx, stage); err != nil || raw != nil {
+					t.Errorf("the attempt past its lease made the stage (%v):\n%s", err, raw)
+				}
+				resumeLater()
+				if err := <-later; err != nil {
+					t.Errorf("the attempt holding the live lease answered %v, want it landed", err)
+				}
+			}
+			if got := h.file(h.version(id, 2), "notes.txt"); got != "first notes" {
+				t.Errorf("the landed version's notes read %q", got)
+			}
+		})
+	}
+}
