@@ -231,6 +231,9 @@ type EndRead struct {
 	// Next is the harness's own estimate of the copy's next request, off the
 	// same read ([Result.NextRequest]); zero where the read made none.
 	Next NextRequest
+	// FellBackRefused is the box's word that it started a session of its own
+	// because its harness would not load the one chosen ([Result.FellBackRefused]).
+	FellBackRefused bool
 }
 
 // NextRequest is what l, a job's record, says the copy its box holds sends

@@ -853,7 +853,7 @@ func worstRow(t *testing.T) PendingRun {
 		TurnCap: math.MaxInt, Brief: BriefKind(plain(32)), NotContinued: worstVerdict(),
 		Handover: SummaryHandover(plain(32)), FreshHandover: SummaryHandover(plain(32)),
 		BriefOmitted: omitted, FreshOmitted: omitted, BriefLateOmitted: lateOmitted, FreshLateOmitted: lateOmitted,
-		LeadMarks: marks, FreshSessionID: plain(128), SessionStart: SessionStart(plain(32)), BridgeConnected: true,
+		LeadMarks: marks, FreshSessionID: plain(128), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(),

@@ -226,7 +226,8 @@ func anchorOf(title string) string {
 // TestAHarnessIsWeighedAtTheLargestSessionItResumes: a harness that resumes
 // no session past a limit below the kept bound is weighed, at its most, at
 // that limit; one that resumed every size measured, at the kept bound. Hermes
-// declares its gateway frame as its limit (#2396).
+// declares the history its gate lets a resume load, under its client's frame
+// (#2396).
 //
 // Mutation: weigh MostResumed at the kept bound whatever the limit, or drop
 // Hermes's limit, and it goes red.
@@ -241,9 +242,11 @@ func TestAHarnessIsWeighedAtTheLargestSessionItResumes(t *testing.T) {
 		t.Errorf("a harness resuming up to 20 bytes is weighed at %d at its most, want 400", got)
 	}
 	hermes := New(Hermes{}).ResidentPeak()
-	if hermes.ResumesUpTo != hermesResumeFrameBytes || hermes.MostResumed() != hermes.At(hermesResumeFrameBytes) {
-		t.Errorf("Hermes resumes up to %d and is weighed at %d at its most, want its frame %d at %d",
-			hermes.ResumesUpTo, hermes.MostResumed(), hermesResumeFrameBytes, hermes.At(hermesResumeFrameBytes))
+	if hermes.ResumesUpTo != hermesResumeHistoryBytes || hermes.ResumesUpTo >= hermesResumeFrameBytes ||
+		hermes.MostResumed() != hermes.At(hermesResumeHistoryBytes) {
+		t.Errorf("Hermes resumes up to %d and is weighed at %d at its most, want %d, under its frame's %d, at %d",
+			hermes.ResumesUpTo, hermes.MostResumed(), hermesResumeHistoryBytes, hermesResumeFrameBytes,
+			hermes.At(hermesResumeHistoryBytes))
 	}
 }
 

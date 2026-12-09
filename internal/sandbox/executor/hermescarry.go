@@ -214,7 +214,8 @@ func (Hermes) trimRecord(src, dst string) string {
 // not (a digest not among [Paths.SessionDigests]) or Hermes was cut off in it
 // ([Session.Replaces]), when the archive is RESTORED ([hermesRestore]); only
 // under the launch and model route Hermes froze with it ([hermesPolicy],
-// `route`), and once it holds the run's own standing instructions (`renew`).
+// `route`), once it holds the run's own standing instructions (`renew`), and
+// while its client can load its history (`live`); refused is yes where not.
 func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rewired bool) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -223,13 +224,13 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	// first launch was cut off still continues under it.
 	keep := fmt.Sprintf(`printf '%%s%%s\n' %s "$PWD" > %s-"$sid"`, q(hermesPolicy(req)), q(paths.WorkDir()+"/hermes-policy"))
 	if !session.Continues {
-		line(`sid=%s k=no w=`, q(session.ID))
+		line(`sid=%s k=no w= refused=`, q(session.ID))
 		line(`%s`, keep)
 		b.WriteString(hermesInstallOverlay(paths, paths.HermesOverlayStaged(), directHosts(req), hermesGuarded(req)))
 		return b.String()
 	}
 	carried := q(paths.SessionCarried())
-	line(`sid=%s k=yes w= h= d=`, q(session.ID))
+	line(`sid=%s k=yes w= refused= h= d=`, q(session.ID))
 	line(`if grep -q "^$sid " %s 2> /dev/null && [ -s %s ]; then h=1; fi`, q(paths.HermesSessions()), q(paths.HermesStateDB()))
 	line(`if [ -s %s ]; then d=$(cksum < %s 2> /dev/null) || d=; fi`, carried, carried)
 	if session.Replaces {
@@ -265,6 +266,19 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	// with the session (measured on 0.23.3: the resume then carries them).
 	line(`if [ -z "$w" ] && [ "$(hcarry renew %s "$sid" %s)" != 'crewlet-carry ok' ]; then w='its standing instructions could not be renewed to this run'"'"'s'; fi`,
 		q(paths.HermesStateDB()), q(paths.HermesSystem()))
+	// A HISTORY ITS CLIENT CANNOT LOAD starts fresh on the fresh brief, which
+	// hands the summary: 0.23.3's gateway answers a resume with every live row
+	// in one frame its client caps at 8 MiB, and never drops a live row to fit
+	// it. Hermes's own compaction (session.mutate compress,
+	// gateway/session_mutation_compress.py) is not run instead: only a client
+	// attaching past the CLI reaches it, and it is a model call the engine does
+	// not record, sent the whole live history, past most models' windows at this
+	// size. Counted never low (`live`); a history it cannot count is resumed,
+	// and a resume Hermes refuses retires it ([sandbox.Result.ResumeRefused]).
+	if bound := (Hermes{}).ResidentPeak().ResumesUpTo; bound > 0 {
+		line(`if [ -z "$w" ]; then hl=$(hcarry live %s "$sid" %d); case "$hl" in 'crewlet-carry over '[0-9]*) refused=yes w="its history is ${hl#crewlet-carry over } bytes as Hermes resumes it, past the %d its client is let load in one frame, and Hermes drops no live row to fit it";; esac; fi`,
+			q(paths.HermesStateDB()), bound, bound)
+	}
 	line(`if [ -z "$w" ]; then`)
 	if rewired {
 		line(`  rm -f %s`, q(paths.HermesOverlayFresh()))

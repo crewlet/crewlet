@@ -45,21 +45,27 @@ func (Hermes) Name() string { return HermesName }
 // progress token, so the bridge's progress keeps the response from it.
 func (Hermes) MCPCallCeiling() time.Duration { return 0 }
 
-// hermesResumeFrameBytes is the most history a Hermes resume carries: the
-// largest frame its client takes from its gateway, and a `session.resume`
-// answer carries the whole history (0.23.3's hermes_cli/gateway_client.py,
-// connect_gateway's max_size). Measured: 7 MiB of history resumed, and 8 MiB
-// ended the run "Gateway disconnected" with no model request (#2396).
+// hermesResumeFrameBytes is the largest frame a Hermes client takes from its
+// gateway, and a `session.resume` answer carries the session's history in one
+// (0.23.3's hermes_cli/gateway_client.py, connect_gateway's max_size).
 const hermesResumeFrameBytes = 8 << 20
+
+// hermesResumeHistoryBytes is the most history a Hermes resume is let carry
+// ([hermesSessionGate]): the frame less 1 MiB for the answer's other fields
+// (its todo plan, the launch's banner inventory, its pending requests) and the
+// measure's slack. Measured: 7 MiB of history resumed, the most #2396 saw
+// resume, and 8 MiB ended the run "Gateway disconnected" with no request.
+const hermesResumeHistoryBytes = hermesResumeFrameBytes - 1<<20
 
 // ResidentPeak is measured on 0.23.3 (residentpeak.go), in a container from
 // its image, the gateway and the client together: MiB at one turn, then
-// resuming 16, 64, 128 and 256 MiB of session. Past [hermesResumeFrameBytes]
-// the gateway loads the session and the client drops it, so the larger points
-// are what such a launch holds before it fails; 16 MiB's is 6 and 7 MiB's 454.
+// resuming 16, 64, 128 and 256 MiB of session. No run resumes more history
+// than [hermesResumeHistoryBytes] ([hermesSessionGate]), so a run is weighed
+// at the curve there at its most ([ResidentPeak.MostResumed]); 16 MiB's is 6
+// and 7 MiB's 454.
 func (Hermes) ResidentPeak() ResidentPeak {
 	p := measuredPeak("0.23.3", 409, 454, 860, 1447, 2301)
-	p.ResumesUpTo = hermesResumeFrameBytes
+	p.ResumesUpTo = hermesResumeHistoryBytes
 	return p
 }
 
@@ -185,7 +191,8 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesSystemWithCheckouts(paths))
 	b.WriteString(hermesSessionGate(req, session, paths, req.FreshWiring != nil))
 	b.WriteString(hermesGuard(req))
-	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$sid" "$k" "$w" "$v" > %s`, q(paths.SessionRecord()))
+	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$v" > %s`,
+		q(paths.SessionRecord()))
 	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
 	line(`[ -z "$endasked" ] || endbefore`)
 	// THE BRIEF KEPT, so the relaunch after a discard hands the same words.
