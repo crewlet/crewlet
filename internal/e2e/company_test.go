@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -39,7 +40,7 @@ import (
 // There are TWO entries because the executor is its harness's own run in a box,
 // which `custom` cannot take. Every seat names the chain `[scripted, coder]`:
 // the head takes every host phase, `coder` (Claude Code) takes the executor's
-// launch in a real `direct` box whose `claude` is this binary ([harnessEnv]),
+// launch in a real `direct` box whose `claude` is this binary ([standintest.HarnessEnv]),
 // asking the SAME scripted model. The three `%s` are filled by [goldenCompany].
 const companyDoc = `
 name: Nimbus
@@ -290,7 +291,10 @@ func startWith(t *testing.T, amend func(doc string) string) *node {
 // nodeSpec is what a case may vary about the node it stands up. The zero value
 // is the golden company on the harness's own environment.
 type nodeSpec struct {
-	// company amends the golden company document.
+	// doc is the company document over the node's model, in place of the
+	// golden one, for a case whose company shares nothing with it.
+	doc func(model *scriptedModel) string
+	// company amends the golden company document, or doc's.
 	company func(doc string) string
 	// boot amends the operator's half of the configuration, for the cases
 	// that need it — the sign-in a person's browser uses ([withSignIn]), or
@@ -302,6 +306,10 @@ type nodeSpec struct {
 	// env is what the node's `${VAR}` references resolve to beyond the
 	// harness's own ([nodeEnvironment]).
 	env map[string]string
+	// listener is what the node's API and bridge are served on, bound by a
+	// case that names its address in env before the node boots; nil binds
+	// one on loopback ([bridgeListener]).
+	listener net.Listener
 }
 
 // nodeEnvironment is the environment a node in this package resolves its
@@ -328,6 +336,9 @@ func startNode(t *testing.T, spec nodeSpec) *node {
 	model := newScriptedModel(t)
 
 	doc := goldenCompany(model)
+	if spec.doc != nil {
+		doc = spec.doc(model)
+	}
 	if spec.company != nil {
 		doc = spec.company(doc)
 	}
@@ -349,7 +360,10 @@ func startNode(t *testing.T, spec nodeSpec) *node {
 	}
 	seedStore(t, &boot)
 
-	ln := bridgeListener(t, "")
+	ln := spec.listener
+	if ln == nil {
+		ln = bridgeListener(t, "")
+	}
 	e, chatLive, engineStops, err := newEngine(t.Context(), engine.Options{
 		Bootstrap: &boot, Company: cfg, ActivatedAt: harnessActivation,
 		Environment: nodeEnvironment(spec.env), SandboxPollInterval: runPollInterval,
@@ -691,7 +705,7 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	offered := req.offers()
+	offered := requestOffers(req)
 	// ONE RECORD PER REQUEST, WRITTEN WHERE THE PHASE IS KNOWN — see
 	// [scriptedModel.sawRequest] for what pairing them separately cost.
 	saw := func(phase string) { m.sawRequest(phase, req) }
@@ -859,7 +873,7 @@ func auxiliaryAnswer(pass string) string {
 // phase is what the record is BUILT WITH: take one snapshot and decide inside it.
 func (m *scriptedModel) sawRequest(phase string, req modelRequest) {
 	tools := strings.Join(slices.Sorted(slices.Values(req.Tools)), "+")
-	results := req.toolResults()
+	results := requestToolResults(req)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, phase)
@@ -939,7 +953,7 @@ func (m *scriptedModel) skillsListed() [][]string {
 //
 // What a tool ANSWERED is only visible here: it rides the conversation — the
 // harness's own run, or the transcript a later run is started with
-// ([modelRequest.toolResults]) — never the system prompt, so a test asserting
+// ([requestToolResults]), never the system prompt, so a test asserting
 // that a tool's output reached the model has nowhere else to read it.
 func (m *scriptedModel) toolResults() []string {
 	m.mu.Lock()

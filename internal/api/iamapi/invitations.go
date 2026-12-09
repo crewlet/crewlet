@@ -1,6 +1,7 @@
 package iamapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -188,5 +189,21 @@ func (s *Service) DeleteInvitation(w http.ResponseWriter, r *http.Request) {
 			OperatorID: callerOperator(r.Context()), Reason: reason,
 		})
 	}
+	if err == nil && landed(cancelled) {
+		s.withdrawMail(r.Context(), id)
+	}
 	s.answerWrite(w, r, op.key, cancelled, err, map[string]any{"id": id})
+}
+
+// withdrawMail takes a cancelled invitation's mail off the queue where this
+// node sets a mail hook, so a link that no longer opens is not sent. A mail
+// the hook already took is past recall; a withdrawal that fails is logged,
+// and the link it carries answers 410 like any cancelled one.
+func (s *Service) withdrawMail(ctx context.Context, id string) {
+	if s.mail == nil {
+		return
+	}
+	if err := s.mail.WithdrawInvitation(ctx, id); err != nil {
+		log.WarnContext(ctx, "iam_invitation_mail_kept", "invitation", id, "error", err.Error())
+	}
 }

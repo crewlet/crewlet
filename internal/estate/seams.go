@@ -1033,6 +1033,17 @@ func (c Chat) Unreact(ctx context.Context, actor chatlet.Actor, channelID, messa
 	return out, err
 }
 
+// TakeReceipt records on handle's receipt for a message that its running turn
+// took it, as the engine ([chatlet.Store.TakeReceipt]).
+func (c Chat) TakeReceipt(ctx context.Context, actor chatlet.Actor, channelID, messageID, handle string,
+	as chatlet.Taken) (chatlet.Written, error) {
+	out, err := call(ctx, c.r, opChatTake, nil, chatTakeArgs{
+		Actor: actor, ChannelID: channelID, MessageID: messageID, Handle: handle, As: as,
+	})
+	c.settled(out)
+	return out, err
+}
+
 // SetRetention states how long a room keeps what is said in it: days, or nil
 // for the company's default.
 func (c Chat) SetRetention(ctx context.Context, actor chatlet.Actor, channelID string,
@@ -1312,6 +1323,12 @@ func (u Usage) TurnLedger(ctx context.Context, q usage.SpendQuery) ([]usage.Turn
 // dropped over a range of company days, on every node.
 func (u Usage) ToolsElided(ctx context.Context, from, to string) (int64, error) {
 	return call(ctx, u.r, opUsageToolsElided, nil, readsElidedArgs{From: from, To: to})
+}
+
+// MeterTotals answers every node-day's meters summed, with the usage log
+// position the answering copy had applied.
+func (u Usage) MeterTotals(ctx context.Context) (usage.Totals, error) {
+	return call(ctx, u.r, opUsageMeterTotals, nil, struct{}{})
 }
 
 // RepoReadersAnswer is one page of a repository's readers, summed across every

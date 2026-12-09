@@ -75,7 +75,7 @@ export const DICTATION_HELD: Record<DictationReason, string> = {
 };
 
 /** Where an administrator reads how to turn dictation on or repair it. */
-export const DICTATION_GUIDE = "https://docs.crewlet.ai/engine/latest/guides/dictation/";
+export const DICTATION_GUIDE = "https://docs.crewlet.com/engine/latest/guides/dictation/";
 
 const LABELS = { unavailable: "Dictation is not available right now" };
 

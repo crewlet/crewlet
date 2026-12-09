@@ -65,7 +65,6 @@ func newRelay(t *testing.T, recognizer speech.Streamer, limits dictation.Limits)
 		Placement: func() (map[string]bool, error) { return map[string]bool{}, nil },
 		Chart:     authz.NoChart{},
 		Holders:   noHolders{},
-		SeatOf:    func(string) (stream.SeatState, bool) { return stream.SeatState{Human: true}, true },
 	})
 	if err != nil {
 		t.Fatal(err)

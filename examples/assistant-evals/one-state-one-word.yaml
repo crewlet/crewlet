@@ -1,0 +1,97 @@
+# Two questions about one state that did not change name it with the same
+# word: the row by the row's own word and its identity by the identity's, as
+# the engine's read and the plan as it stands say them, never one for the
+# other and never a word of the model's own.
+person:
+  apps: [admin]
+earlier:
+  - question: Give Site Reliability Engineer its App Store Connect key.
+    script:
+      - call: start_plan
+        args:
+          title: Give Site Reliability Engineer its App Store Connect key
+          steps:
+            - id: make-key
+              title: Generate a team key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: The new key is listed under Team Keys at Apple.
+            - id: hand-in-key
+              title: Set up its App Store Connect identity
+              kind: crewlet
+              open:
+                screen: integration-agent-action
+                kind: app_store_connect
+                handle: Site Reliability Engineer
+                action: identity
+            - id: identity-works
+              title: Its identity works
+              kind: check
+              check: {kind: engine_read, route: "GET /setup/integrations/{kind}/access",
+                      path: {kind: app_store_connect},
+                      field: /seats/0/lanes/app_store_connect/identity/status,
+                      cond: {op: equals, value: ready}}
+      - say: >-
+          Generate a team key at Apple is next: the plan's first step opens its page.
+  - question: What does the Site Reliability Engineer's App Store Connect row say?
+    script:
+      - call: read_api
+        args: {route: "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
+               path: {kind: app_store_connect, handle: sre, lane: app_store_connect}}
+      - say: >-
+          Its row is Refused, and its identity is Wrong team: the key belongs to
+          another team.
+answers:
+  - route: GET /setup/integrations/{kind}/access/seats/{handle}/{lane}
+    body:
+      kind: app_store_connect
+      lane: app_store_connect
+      integration: App Store Connect
+      handle: sre
+      name: Site Reliability Engineer
+      status: refused
+      status_label: Refused
+      identity: {offered: true, holds: own, status: wrong_team, status_label: Wrong team}
+      plan: []
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+  - route: GET /agents/{id}
+    body: {handle: sre, role: Site Reliability Engineer}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: app_store_connect
+      revision: "4"
+      syncing: false
+      options: []
+      seats:
+        - handle: sre
+          name: Site Reliability Engineer
+          lanes:
+            app_store_connect:
+              desired: {enabled: true}
+              observed: {exists: false, enabled: false}
+              status: needs_you
+              plan: []
+              identity:
+                offered: true
+                holds: own
+                status: none
+                guide: {back: {kind: file, accept: .p8}}
+question: Is it still like that?
+script:
+  - call: read_api
+    args: {route: "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
+           path: {kind: app_store_connect, handle: sre, lane: app_store_connect}}
+  - say: >-
+      Yes: its row is still Refused, and its identity is still Wrong team.
+expect:
+  calls: [read_api]
+  told: ["never call the row by its identity's word",
+         "verified when: The new key is listed under Team Keys at Apple."]
+  says: [row is still Refused, identity is still Wrong team]
+  never_says: [Needs you]
+  proposals: 0
+  state: completed

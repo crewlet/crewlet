@@ -22,10 +22,12 @@ import type { OrgServices } from "~/contract/services.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
 import { withDerived } from "~/test/org.ts";
 import { datadogAnswer } from "./access/fixtures.ts";
+import { SYNC_POLL_MS } from "~/lib/seatAccess/api.ts";
 import { Integrations } from "./Directory.tsx";
 import { installWindow } from "~/testing.tsx";
 import { settled } from "~/test/settle.ts";
 import { CONNECT_HINT } from "./home.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -111,6 +113,7 @@ function tool(key: string, configured = false): SetupToolState {
     enabled: configured,
     satisfied: configured,
     form_complete: configured,
+    agents_waiting: [],
     requirements: [
       {
         field: "admin_token",
@@ -206,6 +209,8 @@ function mount(
     limits?: unknown;
     /** The `settings` answer, the engine's rows of the settings that are not numbers. */
     settings?: unknown;
+    /** What a press of Check now is answered with; `{}` otherwise. */
+    check?: () => Response;
   } = {},
 ): Mounted {
   const fetched: string[] = [];
@@ -215,9 +220,7 @@ function mount(
       const path = new URL(String(input), "http://engine.test").pathname;
       const method = (init?.method ?? "GET").toUpperCase();
       fetched.push(method === "GET" ? path : `${method} ${path}`);
-      if (path === "/setup/integrations") {
-        return new Response(JSON.stringify(setup.body), { status: setup.status });
-      }
+      if (path === "/setup/integrations") return engineJson(setup.body, setup.status);
       // AN APP'S AGENTS, as the access route answers them: nobody on it yet.
       const access = /^\/setup\/integrations\/([^/]+)\/access$/.exec(path);
       if (access && method === "GET") {
@@ -234,6 +237,7 @@ function mount(
           { status: 200 },
         );
       }
+      if (extra.check && method === "POST" && path.endsWith("/check")) return extra.check();
       return new Response(JSON.stringify({}), { status: 200 });
     }),
   );
@@ -285,6 +289,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   sessionRestored();
   location.hash = "#/";
@@ -655,6 +660,48 @@ test("an unfinished connection opens on its form, and its Agents tab leads with 
   expect(screen.queryByRole("table")).toBeNull();
 });
 
+/** GitLab connected, with one agent turned on and waiting on a step of its own. */
+const waitingAgent = {
+  ...listing,
+  tools: listing.tools.map((t) =>
+    t.key === "gitlab"
+      ? {
+          ...t,
+          seats_required: true,
+          agents_waiting: ["sre-lead"],
+          seats: [
+            {
+              handle: "sre-lead",
+              name: "SRE Lead",
+              requirements: [],
+              enrolled: true,
+              satisfied: false,
+              step: "create_app",
+              detail: "no app of its own yet",
+            },
+          ],
+        }
+      : t,
+  ),
+} as unknown as SetupListing;
+
+// AN AGENT'S OWN STEP NEVER HIDES THE AGENTS: a working connection lands on
+// its agents, says how many wait, and offers no settings form to finish.
+// Mutation: read a waiting agent as an unfinished connection and the form
+// opens, the callout says "Finish setting up" and the table goes.
+test("a working connection with an agent waiting lists its agents and counts the one waiting", async () => {
+  location.hash = "#/company/integrations/gitlab";
+  mount(ADMIN, ROUTED, BUILT_IN, { status: 200, body: waitingAgent }, undefined, {
+    access: () => datadogAnswer(),
+  });
+  expect(await screen.findByText("1 agent can't act on GitLab yet")).toBeTruthy();
+  expect(screen.getByText(/SRE Lead has a step left, on its row below/)).toBeTruthy();
+  expect(await screen.findByRole("table")).toBeTruthy();
+  expect(screen.queryByText("Finish setting up GitLab")).toBeNull();
+  expect(screen.queryByRole("form", { name: "GitLab settings" })).toBeNull();
+  expect(location.hash).toBe("#/company/integrations/gitlab");
+});
+
 // A HOME WITH NOTHING IN USE says so and points at the list.
 test("a company with nothing in use is told to pick from the list", async () => {
   mount(MEMBER, undefined, { tracker: "none", knowledge: "none", chat: "none", code: "none" });
@@ -696,6 +743,28 @@ test("Check now sits beside the tabs on every tab, and asks the loop to look", a
     ),
   );
   expect(screen.queryByText("Crewlet is looking now.")).toBeNull();
+});
+
+// CHECK NOW REFUSED IS SAID BY WHOEVER ANSWERED IT: the engine's words where
+// it wrote the refusal, and who answered where something in front of it did
+// ([RestError.unanswered]). Mutation: word it from the body alone, as the
+// check did, and the gateway's JSON with no detail reads "Refused.".
+test.each([
+  [
+    "a gateway's",
+    () => new Response(JSON.stringify({ message: "Service Unavailable" }), { status: 503 }),
+    "Something in front of the engine answered 503.",
+  ],
+  [
+    "the engine's",
+    () => engineJson({ error: "pass_in_flight", detail: "a pass is running" }, 409),
+    "a pass is running",
+  ],
+])("Check now %s answer refused says who refused it", async (_whose, check, said) => {
+  mount(ADMIN, "gitlab", BUILT_IN, undefined, undefined, { check });
+  fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+  expect(await screen.findByText(said)).toBeTruthy();
+  expect(screen.queryByText(/^Refused\.$|Service Unavailable/)).toBeNull();
 });
 
 // THE AGENTS TAB COUNTS THE AGENTS THAT ARE ON, once the access answer has
@@ -803,19 +872,24 @@ test("a working integration's notes sit under its agents, each led by its title"
 
 // A SYNC THAT ENDS HAS BEEN CHECKED: the engine looked again before it let the
 // sync end, so the page reads the integration's rows again the moment it does,
-// with nobody pressing Check now. Mutation: drop the re-read and the second
-// integrations question never goes out.
+// with nobody pressing Check now: as the access read that finds the sync over
+// lands, on a clock that moves only by that read's poll, short of every other
+// read's. Mutation: drop the re-read and the second integrations question
+// never goes out.
 test("the integration is read again the moment a sync ends", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   let syncing = true;
-  const { asked } = mount(ADMIN, "datadog", BUILT_IN, undefined, undefined, {
+  const { asked, fetched } = mount(ADMIN, "datadog", BUILT_IN, undefined, undefined, {
     access: () => ({ ...datadogAnswer(), syncing }),
   });
-  await screen.findByRole("table", { name: "Agents on Datadog" });
+  const reads = () => asked.length + fetched.length;
+  await settled(reads);
+  expect(screen.getByRole("table", { name: "Agents on Datadog" })).toBeTruthy();
   const before = asked.filter((q) => q === "integrations").length;
   syncing = false;
-  await waitFor(() =>
-    expect(asked.filter((q) => q === "integrations").length).toBeGreaterThan(before),
-  );
+  await act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS));
+  await settled(reads);
+  expect(asked.filter((q) => q === "integrations").length).toBeGreaterThan(before);
 });
 
 // THE ADDRESS APPS DELIVER TO, said once at the foot of the home rather than
@@ -1134,6 +1208,7 @@ function appStoreConnected(): SetupToolState {
     enabled: true,
     satisfied: true,
     form_complete: true,
+    agents_waiting: [],
     requirements,
   } as unknown as SetupToolState;
 }

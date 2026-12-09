@@ -114,17 +114,25 @@ func (p *Product) skusOf(ctx context.Context, t *team, c *Client, apps []string)
 	return out, nil
 }
 
-// attributed is r as one of apps' rows, false for another app's. An in-app
-// purchase's or subscription's row names its own ID where an app's names the
-// app's, and its app by the app's SKU (Apple's sales report reference).
+// attributed is r as one of apps' rows, false for another app's (rowApp).
 func attributed(r SalesRow, apps []string, bySKU map[string]string) (SalesRow, bool) {
-	if r.parent == "" {
-		return r, slices.Contains(apps, r.App)
-	}
-	app, ok := bySKU[r.parent]
+	app, ok := rowApp(r.App, r.parent, apps, bySKU)
 	if !ok {
 		return SalesRow{}, false
 	}
-	r.Item, r.App = r.App, app
+	if r.parent != "" {
+		r.Item, r.App = r.App, app
+	}
 	return r, true
+}
+
+// rowApp is which of apps a report row is of: an app's row names the app's
+// Apple ID, an in-app purchase's its own ID and, as parent, its app's SKU
+// (Apple's sales report reference), which bySKU maps to one of apps.
+func rowApp(id, parent string, apps []string, bySKU map[string]string) (string, bool) {
+	if parent == "" {
+		return id, slices.Contains(apps, id)
+	}
+	app, ok := bySKU[parent]
+	return app, ok
 }

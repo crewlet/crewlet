@@ -23,6 +23,9 @@
   - `internal/api/configapi.TestACharterWriteThroughTheAssistantIsTheAdministratorsOwn`
   - `internal/api.TestAnApprovedPrinciplesChangeIsThePagesOwnWrite`
   - `internal/assistant/catalog.TestACallOnTheActRouteIsTitledByItsTool`
+  - `internal/assistant/catalog.TestAReadDecidedByAVerbTheAssistantNeverTakesIsKept`
+  - `internal/api.TestTheBrowserIsNeverReadThroughTheAssistant`
+  - the dashboard's `src/routes/live/browser/BrowserPanel.test.tsx` (the panel is never part of the page outline Ask Crewlet is sent)
 - **Tag-status:** unreleased
 
 ## The decision
@@ -43,7 +46,7 @@ nobody reads beside the list. Each entry also carries the sentence the person
 is told when their assistant meets it, one per family, in plain words and
 naming where they do it themselves ("Creating a person or an invitation, or
 resetting somebody's password or second factor, hands out a way to sign in,
-so it stays with you: use People in Settings."). The list holds four kinds of
+so it stays with you: use People in Settings."). The list holds six kinds of
 verb and no other:
 
 - **Sign-in and session ceremonies:** minting or revoking a machine token
@@ -56,8 +59,9 @@ verb and no other:
 - **A credential or a secret in clear,** in the answer or in the request body,
   where it would sit in a model's context, a transcript and a stored proposal:
   revealing a secret (`secrets.reveal`), writing one (`secrets.write`),
-  entering an integration's vendor credentials (`setup.connect`) and a frame's
-  view ticket (`artifacts.ticket`).
+  entering an integration's vendor credentials (`setup.connect`), a frame's
+  view ticket (`artifacts.ticket`) and the SSH audit (`ssh.audit.read`), whose
+  commands' text can carry a credential typed into one.
 - **The assistant's own decisions:** every `assistant.*` verb, so it can never
   approve, decline or read its own conversations, and the request guard
   refuses a grant `/assistant/` besides.
@@ -67,6 +71,19 @@ verb and no other:
   (`artifacts.ready`, which a grant that renders nothing would falsify), and a
   CI's report of a check (`code_report_check`, a measurement the row records
   as the person's CI's, which a grant that ran no check would falsify).
+- **An agent seat's own verbs,** which no person takes, so neither does the
+  person's assistant, refused `seat_only` before its bar as the person's own
+  click is: asking a colleague (`a2a_ask`), withdrawing its own question
+  (`withdraw_ask`), asking for access (`request_access`), recording in the atlas
+  and disputing what it holds (`atlas_record`, `atlas_dispute`), and reading its
+  own executor sessions (`list_sessions`, `read_session`).
+- **A person's approval of an agent's call,** since the assistant approving one
+  would be a model approving a model's request: a call held at Needs approval
+  (`tools.approve`, ADR-0077), a command on a production server
+  (`ssh.operate.approve`, ADR-0107), a merge or a deploy (`release.approve`,
+  ADR-0125), and a growth integration's spend, public and admin acts
+  (`growth.spend.approve`, `growth.public.approve`, `growth.admin.approve`,
+  ADR-0171).
 
 **Why "add a seat" works and "add a person" does not.** A seat is a part of the
 company document: adding one changes the org chart, and nothing in the answer
@@ -74,10 +91,6 @@ is a credential. Creating a person, or inviting one, answers a sign-in link
 for them, a bearer credential in clear that would pass through the model, the
 transcript and the stored proposal, so it stays with the person, who does it
 from People in Settings.
-
-The seat-only verbs (`a2a_ask`, and a seat's reads of its own executor
-sessions, `list_sessions` and `read_session`) are on the list too, because no
-person takes them, so parity keeps them from the person's assistant.
 
 It is checked inside `authz.Decide`, beside the machine-token presence check
 and before the class: a principal acting through an assistant grant on a
@@ -106,14 +119,15 @@ stage, a removal, a withdrawn invitation) is the administrator's own, approved.
 **The model reaches the whole API through three generic tools** beside the
 curated ones (internal/assistant/catalog): `describe_api` lists the routes the
 person may use and answers one route's documentation from the API reference the
-binary embeds, `api_request` reads any of them, and `propose_api_change`
+binary embeds, `read_api` reads any of them, and `propose_api_change`
 proposes a change on any of them, which is always a proposal previewed from the
 resource as it is now, with a request body of at most 64 KiB: the card shows the
 fields the change moves, as rows every approver reviews, and the request itself,
 its body redacted, is an administrator's technical details. A call names a route
 of the table the API binds (`App.AssistantRoutes`), never a URL; a route whose
-verb is on the list is not in that table, and every call is decided by the
-route's own row again. The descriptions steer the model to a curated tool
+verb, or whose question's verb, is on the list is not in that table, and such a
+question is not asked by name on the question route; and every call is decided
+by the route's own row again. The descriptions steer the model to a curated tool
 wherever one fits, since its card and preview are shaped for the gesture, and a
 call on the act route that a curated write makes whole is refused there, naming
 the write: a tool's call shows only what it sends, where the write's preview
@@ -167,7 +181,7 @@ behind their own approval is no wider through the assistant.
 verb would then be decided by nobody. The row still states the verb's nature,
 the walk makes that mandatory, and the human-only list is pinned verb by verb by
 a walk that holds its families (`assistant.`, `iam.credential.`,
-`iam.session.`, `iam.signin.`) as well.
+`iam.session.`, `iam.signin.` and every seat-only verb) as well.
 
 **Deciding in the assistant's catalogue alone.** The catalogue only chooses
 what the model is offered; a request the assistant sends anyway, a route that
@@ -185,3 +199,16 @@ against, a credential acting with nobody there, an exec grant cannot be.
 Which tools the model is offered and how a call is shaped
 (`internal/assistant/catalog`), how a grant is scoped and bound (ADR-0050,
 ADR-0051), and the class each verb is decided by, which is the table's own doc.
+
+## Amendment: watching a seat's browser is never the assistant's
+
+A person who leads a seat, or an administrator, watches the seat's browser:
+the state it is in and its screen, as its box shows it, on one verb,
+`executors.browser.watch`
+([ADR-0182](0182-a-seats-browser-screen-leaves-its-box-only-for-its-seats-holder.md)).
+The verb is on the human-only list, in the credential kind: a page, a title or
+an address can show a credential in clear, and pixels are not redacted by
+shape as live output is, so a model that could watch would read whatever the
+agent's browser showed. Its state is decided by it too, so the assistant's
+table keeps the question `executor_browser`, its named route and the stream
+alike, and refuses each in the person's words.

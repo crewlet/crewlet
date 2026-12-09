@@ -1347,9 +1347,22 @@ func (p *iamPrinter) invite(answer map[string]any, err error) error {
 	p.outcome(answer)
 	fmt.Fprintf(p.w, "%s\n\n", str(answer["url"]))
 	fmt.Fprintf(p.w, "expires %s\n", stamp(answer["expires_at"]))
-	fmt.Fprintln(p.w, "This link is shown once. Send it to them "+
-		"yourself; Crewlet doesn't send email.")
+	fmt.Fprintln(p.w, inviteMailNote(answer))
 	return nil
+}
+
+// inviteMailNote says who sends the link: the node's mail hook where it took
+// the mail (`mail: queued`), else the person who issued it, told why where a
+// hook was set and could not take it.
+func inviteMailNote(answer map[string]any) string {
+	switch str(answer["mail"]) {
+	case "queued":
+		return "This link is on its way to them by mail, and shown here once in case it does not arrive."
+	case "not_queued":
+		return "This link could not be mailed (" + strings.TrimSuffix(str(answer["mail_detail"]), ".") +
+			"). It is shown once: send it to them yourself."
+	}
+	return "This link is shown once. Send it to them yourself; Crewlet doesn't send email."
 }
 
 // invitations prints the invitations a listing answered — never a link, which

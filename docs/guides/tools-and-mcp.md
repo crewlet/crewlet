@@ -26,26 +26,27 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 `delegate`, the tool that hands work to short-lived [workers](../concepts/turn-engine.md#workers), is not registered here: it is built per turn for the executor, because it carries that turn's grant.
 ### Worklet and Doclet
 
-Twenty-four more, registered **only where the company runs Worklet or Doclet**
+Twenty-five more, registered **only where the company runs Worklet or Doclet**
 (`tracker.backend: worklet` / `knowledge.backend: doclet`, which are the
 defaults). A company on Jira and Confluence gets none of them, and that is the
 point: a seat offered a tool against a tracker its company does not run would
 reach for it and fail at the call, and a model shown a tool that always fails
-learns to distrust the whole catalogue. The eighteen below are the item, file and page
+learns to distrust the whole catalogue. The nineteen below are the item, file and page
 tools; the other six read the catalogue, the projects and the activity feed,
 and [Worklet](worklet.md#what-a-seat-can-do) lists the tracker's
-nineteen in full.
+twenty in full.
 
 | Tool | Description |
 |------|-------------|
 | `list_work_items` | The board, filtered — what you are assigned, what is open in a project, whether something was already filed |
 | `get_work_item` | One item's description, thread, history and links, by key or id |
 | `create_work_item` | File one. `project` defaults to the seat's own unit's, and is required when the unit owns none. `status` says where it starts (default `todo`). With no `assignee` it goes to the project's default assignee, else to triage for the lead, and the answer's `assignee` says which. Work filed for yourself wakes nobody, the lead included. `ask` (with an optional `decision`) files it as a question to that person, in one record: the way to reach the lead when the work waits on their decision |
-| `update_work_item` | Move it — status, assignee (with an optional `reason` the new assignee reads), priority, labels, links, one checklist change — with an optional `if_match` that refuses on a concurrent edit |
+| `update_work_item` | Move it — status, assignee (with an optional `reason` the new assignee reads), priority, labels, links, one checklist change — with an optional `if_match` that refuses on a concurrent edit. `verified` is the assignee's typed answer to a check the item asks it to make: an outcome (`passed`, `failed` or `unknown`) and one line of evidence |
 | `comment_on_work_item` | Post to the thread. Mentions wake the seats they name; the turn's own key makes a re-run turn post once. `ask` puts a question to somebody and `decision` structures it as options; `answers` with `choice` answers one |
 | `request_access` | Ask a person for one more kind of access from a closed list, or for one permission at an integration beside the agent's level (a Cloudflare permission group, for some hours or for good), as a decision on the work item that needs it; the person previews the exact change and applies it, or declines. |
 | `merge_work_item` | Fold a duplicate into the item that survives — linked, its subtasks re-parented, and closed as `cancelled` |
 | `move_work_item` | Move a top-level item and its subtasks to another project, re-keyed there with the old keys still resolving — the project lead's, as a re-route is |
+| `watch_work_item` | Set an item you hold in progress aside while the engine reads an outside check for it (a vendor probe, or a page on one of the company's own hosts) every few minutes with no turn of yours, and be handed it back once when the result changes, passes or fails, or at `until`. `stop` ends a watch: the item's assignee, its project's lead or an administrator |
 | `search_work_items` | Find an item by what it says, ranked over titles and descriptions; a text that is exactly one task key answers that task first. `mode` picks the ranking as `search_knowledge`'s does — `hybrid` by default, `keyword` or `semantic` — and the answer names the mode it served, with a `degraded` sentence when that is not the one asked for |
 | `list_project_files` | A project's files — reports, specs, notes — in path order, a page at a time |
 | `read_project_file` | One file's text, a page at a time from an offset; bytes as base64 on request |
@@ -1815,8 +1816,8 @@ the engine's own keys. `crewlet validate` and a `/config` write advise each
 such enabled server, at the command or argument that names Playwright MCP, as
 *A browser on the engine host*, and every node logs it as a
 [`config_advisory`](../concepts/configuration.md#what-an-applied-company-is-worth-knowing).
-A seat that needs a browser gets one in its own container box with
-`role.sandbox.browser: true` instead
+A seat that needs a browser gets one in its own container or kubernetes box
+with `role.sandbox.browser: true` instead
 ([A seat's browser](../concepts/code-sandbox.md#a-seats-browser)): keep such a
 server only where a browser on the engine host is what you mean.
 
@@ -2589,7 +2590,7 @@ To the LLM, builtin and MCP tools are identical JSON-schema tool definitions, se
 | **Condense** | the prior-work ledger's payloads past their budget (an argument value, a failed call's error, a round's produced text) and a conversation's older turns; a long chat thread's middle at turn start; the round-cap judge's view of the task and the last text; a delegated worker's answer past its share of the next task; a source document `answer_knowledge` reads; a turn card's one-line account; a recalled turn's ask and its account of what it did, each past 600 bytes (`## Similar prior work` when its bullets are shown rather than summarised, and `query_episodes`) or past about 11 KB (a sixth of one auxiliary call's input, so three turns' asks and accounts fit one call) before the episode summary reads them (`learning.summarize_episodes` on), every rewrite of one answer held to one thirty-second deadline; an episode's long task or outcome before the monthly compaction; an executor's report or failure past what its record carries | The text has to fit and still say what it **said**. The seat's own auxiliary model (`llm_auxiliary`, falling back to `llm`) rewrites it through `internal/compact`, charged to the seat as an auxiliary call, labelled condensed wherever shown, cached per text. Where no model can condense it, the fallback is never a cut: whole entries are left out and counted, a size and a digest stand in, or it is carried whole |
 | **Refuse** | `reflect_and_persist` and `mark_onboarded` notes, `refine_skill` bodies and reasons, a `secrets` value, a Slack app manifest name, a counterparty trait, a search or `answer_knowledge` query past 400 bytes, a purge reason too long for its one-line record, an executor's `ask_and_wait` question past 300 bytes, or its context past 16 KiB, refused to the executor before anything is recorded so it rewrites them; an executor's report or result line read back from its box past 32 MiB (its event and error streams are read as streams and from their end instead, and the refused piece is described by its size); in the dashboard, a title, a view's name, a question or a save note past the engine's cap, said under the field before the press | The value is *stored* or *sent on*, so half of it is a lasting half-fact. The caller can shorten and retry; the refusal names the field and the limit |
 | **Describe, don't quote** | a task's description and a long custom-field value on a history row (`N bytes`), free text past 600 bytes on a row, a set on a row (what joined and left rather than both sides), a vendor's refusal body (an HTML page's title rather than its markup) | A history row is a log line kept forever on every data node; it says what moved and by how much, and the change record beside it holds the text |
-| **Say it, in whole units** | a launch's transcript (whole lines from its start and its end, 64 KiB and 191 KiB, its middle counted), the end of its error stream (2 MiB, its unread start said by size) and its delivered refs (16 KiB of whole refs, the rest counted); an MCP server's stderr tail and a control command's output (its first 256 KiB in whole lines, as far as their redaction settles, the rest counted); error text on an event (`events.Diagnostic`, redacted, then 64 KiB, head kept); a vendor refusal past 2 KiB (marked); a knowledge snippet or an inbox excerpt (a preview of something one click away, marked) | The full text cannot travel (an unbounded subprocess, or an event the queue would REFUSE, costing the whole record), or it is a preview of something the reader can open; so it carries a marker and, where the rest is available, says how |
+| **Say it, in whole units** | a launch's transcript (whole lines from its start and its end, 64 KiB and 191 KiB, its middle counted), the end of its error stream's redaction (2 MiB, the start it leaves out said by size) and its delivered refs (16 KiB of whole refs, the rest counted); an MCP server's stderr tail and a control command's output (its first 256 KiB in whole lines, as far as their redaction settles, the rest counted); error text on an event (`events.Diagnostic`, redacted, then 64 KiB, head kept); a vendor refusal past 2 KiB (marked); a knowledge snippet or an inbox excerpt (a preview of something one click away, marked) | The full text cannot travel (an unbounded subprocess, or an event the queue would REFUSE, costing the whole record), or it is a preview of something the reader can open; so it carries a marker and, where the rest is available, says how |
 
 The embeddings input is the one bound on what a machine is given rather than what a reader sees. It is the embedding *model's* own limit, carried per model ([Configuration § Providers](../getting-started/configuration.md#providers)); the provider refuses an input past it before sending. What a longer text becomes is each caller's choice: the knowledge corpus embeds a document's opening, because that is what a search for the document is about, while a turn's ask, an episode and a diary note are split between words into pieces whose vectors are pooled into one. Only the vector's input is bounded; stored and displayed text stays complete.
 

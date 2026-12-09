@@ -60,9 +60,9 @@
  * a verb that changes no tracker or wiki record at all — a backup — left
  * nothing anywhere. The runtime audit is that record (`operator_acted`, and
  * `own_record_marked` for a call that kept the caller's own bookkeeping,
- * `backup_requested`, `model_acted`, `mcp_server_acted`, and the Dashboard Assistant's `assistant_turn_completed`
- * and `assistant_conversation_read`, each with the envelope source
- * `operator`), and it is read
+ * `backup_requested`, `model_acted`, `mcp_server_acted`, the Dashboard Assistant's `assistant_turn_completed`
+ * and `assistant_conversation_read`, and `executor_browser_watched` for a watch of an agent's browser, each
+ * with the envelope source `operator`), and it is read
  * here as `Runtime`: every call, whatever became of it, under the author and
  * kind the engine recorded (`actor`, and the `actor_kind` and `operator_id`
  * tags) and the node that served it. The arguments are never in it — they are
@@ -135,13 +135,13 @@ import { QueryState } from "~/components/common.tsx";
 import { rangePickerProps } from "~/lib/rangePicker.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { plainText } from "~/lib/markdownText.ts";
-import { useEngineHealth, useOrg } from "~/lib/store-hooks.ts";
+import { useAgents, useEngineHealth, useOrg } from "~/lib/store-hooks.ts";
 import { CoverageNote } from "~/components/CoverageNote.tsx";
 import { OPERATOR_SOURCE, RUNTIME_AUDIT_TYPES } from "~/contract/audit.ts";
 import { useClock } from "~/lib/clock.ts";
 import { sortGridRows, useGridPage } from "~/lib/gridPage.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
-import { indexOrg, kindOfAuthor, type SeatKind } from "~/lib/seats.ts";
+import { indexOrg, kindOfAuthor, seatHandleOf, type SeatKind } from "~/lib/seats.ts";
 import { endOfBucket, useTimeRange, windowParam, type Offer } from "~/lib/range.ts";
 import { isLogRefusal, rest, RestError } from "~/protocol/index.ts";
 import { EngineLine } from "~/components/InlineToken.tsx";
@@ -257,6 +257,7 @@ const WHERE_LABEL = {
   mcp: "MCP & tools",
   backups: "Backups",
   assistant: "Ask Crewlet",
+  live: "Live",
   runtime: "Other tool calls",
 } as const;
 type Where = keyof typeof WHERE_LABEL;
@@ -273,6 +274,8 @@ export function runtimeWhere(row: Pick<FeedRow, "type" | "tags">): Where {
     case "assistant_conversation_read":
     case "assistant_turn_completed":
       return "assistant";
+    case "executor_browser_watched":
+      return "live";
   }
   const tool = row.tags?.tool ?? "";
   const app = (ACTIONS as Readonly<Record<string, { apps: readonly string[] }>>)[tool]?.apps[0];
@@ -305,11 +308,15 @@ type RuntimeType = (typeof RUNTIME_AUDIT_TYPES)[number];
 /**
  * What one runtime audit row says was done, and to what — keyed on the
  * engine's own list of runtime audit types, so a record the engine adds is a
- * compile error here rather than a row labelled with nothing.
+ * compile error here rather than a row labelled with nothing. `seatNamed` is
+ * the seat a row names by its `agent_id`, by the name the chart gives it.
  */
 const RUNTIME_ROW: Record<
   RuntimeType,
-  (row: FeedRow) => Pick<AuditEntry, "kind" | "subject" | "path" | "noSubject">
+  (
+    row: FeedRow,
+    seatNamed: (row: FeedRow) => string,
+  ) => Pick<AuditEntry, "kind" | "subject" | "path" | "noSubject">
 > = {
   // A TOOL CALL NAMES ITS TOOL AND NOTHING IT WAS CALLED WITH: the arguments
   // are the company's content, which lives in the history of whatever the call
@@ -370,6 +377,15 @@ const RUNTIME_ROW: Record<
     kind: "Ask Crewlet turn",
     subject: row.tags?.conversation_id ?? "",
     noSubject: "No conversation recorded",
+  }),
+  // A WATCH OF AN AGENT'S BROWSER NAMES THE AGENT, linked to Live's executors,
+  // where its runs are; its start and its end read apart by their detail, and
+  // nothing the box showed is in either.
+  executor_browser_watched: (row, seatNamed) => ({
+    kind: "browser watch",
+    subject: seatNamed(row),
+    path: ["live", "executors"],
+    noSubject: "No agent recorded",
   }),
 };
 
@@ -810,6 +826,17 @@ export function Audit() {
     [people],
   );
 
+  // THE SEAT A RUNTIME ROW NAMES BY ITS ID, through the agents push, and by
+  // the name the chart gives it: "" where no seat this tab knows has the id.
+  const agents = useAgents();
+  const seatNamed = useMemo(
+    () => (row: FeedRow) => {
+      const handle = seatHandleOf(row, agents);
+      return handle ? (seatOf(handle)?.name ?? handle) : "";
+    },
+    [agents, seatOf],
+  );
+
   const rows = useMemo<AuditEntry[]>(() => {
     const out: AuditEntry[] = [];
     for (const record of list(workData?.records)) {
@@ -892,7 +919,7 @@ export function Audit() {
       // its own type name rather than dropped, because an audit that loses
       // a row during an upgrade is the wrong way round.
       const what = isRuntimeType(event.type)
-        ? RUNTIME_ROW[event.type](event)
+        ? RUNTIME_ROW[event.type](event, seatNamed)
         : { kind: event.type, subject: "", noSubject: "None recorded" };
       out.push({
         id: `runtime:${event.id}`,
@@ -953,6 +980,7 @@ export function Audit() {
     identity.page,
     artifactsData,
     artifactNames,
+    seatNamed,
   ]);
 
   /** Newest first, narrowed to the window and to what the reader asked. */

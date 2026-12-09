@@ -20,12 +20,15 @@ import (
 )
 
 // apple answers as App Store Connect does by each key's role: a key it does
-// not know is 401, a read the key's role may not make 403, as the operation
-// table's roles say.
+// not know is 401, a request the read's shape does not take is refused before
+// any role check (shapeRefusal), and a read the key's role may not make is 403,
+// as the operation table's roles say.
 type apple struct {
 	mu    sync.Mutex
 	roles map[string]string
 	calls []string
+	// malformed is each request refused for its shape, which no check sends.
+	malformed []string
 	// fixed answers a path (or "*", every path) with its status and body
 	// whatever the key's role, as a team-wide block or a team's missing
 	// feature does.
@@ -67,15 +70,15 @@ func (a *apple) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if op.Method != r.Method || !templateOf(op.Path).MatchString(r.URL.Path) {
 			continue
 		}
+		if refused, ok := shapeRefusal(op, r); ok {
+			a.malformed = append(a.malformed, op.ID+" "+refused.body)
+			w.WriteHeader(refused.status)
+			_, _ = io.WriteString(w, refused.body)
+			return
+		}
 		if !growth.Permits(op, []string{role}) {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = io.WriteString(w, `{"errors": [{"status": "403", "code": "FORBIDDEN_ERROR", "title": "no"}]}`)
-			return
-		}
-		if op.ID == "financeReports_getCollection" {
-			// A READ THE ROLE MAY MAKE, refused for its missing filters.
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = io.WriteString(w, `{"errors": [{"status": "400", "code": "PARAMETER_ERROR.REQUIRED", "title": "filter"}]}`)
 			return
 		}
 		_, _ = io.WriteString(w, `{"data": []}`)
@@ -83,6 +86,32 @@ func (a *apple) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNotFound)
 	_, _ = io.WriteString(w, `{"errors": [{"status": "404", "code": "NOT_FOUND", "title": "no"}]}`)
+}
+
+// shapeRefusal is Apple's answer to a read its request does not fit, made
+// before any role check as Apple makes it: limit on a read that does not page,
+// an Accept other than the answer's media type, or a required filter left out.
+func shapeRefusal(op growth.Operation, r *http.Request) (answer, bool) {
+	if op.Method != "GET" {
+		return answer{}, false
+	}
+	limit, accept, required := appstoreconnect.ReadShape(op.ID)
+	if accept == "" {
+		accept = "application/json"
+	}
+	q := r.URL.Query()
+	switch {
+	case q.Has("limit") && !limit:
+		return answer{http.StatusBadRequest, `{"errors": [{"status": "400", "code": "PARAMETER_ERROR.ILLEGAL", "title": "limit"}]}`}, true
+	case r.Header.Get("Accept") != accept:
+		return answer{http.StatusNotAcceptable, `{"errors": [{"status": "406", "code": "NOT_ACCEPTABLE", "title": "accept"}]}`}, true
+	}
+	for _, name := range required {
+		if q.Get(name) == "" {
+			return answer{http.StatusBadRequest, `{"errors": [{"status": "400", "code": "PARAMETER_ERROR.REQUIRED", "title": "` + name + `"}]}`}, true
+		}
+	}
+	return answer{}, false
 }
 
 func templateOf(path string) *regexp.Regexp {
@@ -173,8 +202,8 @@ func (rig *identityRig) keepWith(t *testing.T, value, file, detail string, recor
 // another team's (or a revoked) key as the wrong team.
 //
 // Mutation: drop the Admin case, and an agent signs with a key that manages
-// the team's users; treat a 400 as a refusal, and every Finance key reads as
-// another role.
+// the team's users; accept several roles where one does not fit, and a
+// Finance key runs a read agent.
 func TestAHandedInKeyIsCheckedBeforeItIsKept(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -196,9 +225,9 @@ func TestAHandedInKeyIsCheckedBeforeItIsKept(t *testing.T) {
 			t.Parallel()
 			rig := newIdentityRig(t, c.level)
 			if c.role != "" {
-				rig.apple.roles["7KQ4M2ZX9P"] = c.role
+				rig.apple.roles["TESTKEY001"] = c.role
 			}
-			kept, err := rig.keep(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", nil, c.level)
+			kept, err := rig.keep(t, p8(t), "AuthKey_TESTKEY001.p8", nil, c.level)
 			if err != nil {
 				t.Fatalf("KeepIdentity: %v", err)
 			}
@@ -207,8 +236,8 @@ func TestAHandedInKeyIsCheckedBeforeItIsKept(t *testing.T) {
 					kept.Check.Broader, kept.Check.Said, c.status, c.broader)
 			}
 			if c.status == seataccess.IdentityReady {
-				if kept.ID != "7KQ4M2ZX9P" || kept.Name != "crewlet-growth" || kept.Check.Team != "main" {
-					t.Fatalf("kept %+v, want key 7KQ4M2ZX9P named crewlet-growth in main", kept)
+				if kept.ID != "TESTKEY001" || kept.Name != "crewlet-growth" || kept.Check.Team != "main" {
+					t.Fatalf("kept %+v, want key TESTKEY001 named crewlet-growth in main", kept)
 				}
 				if c.role != "" && kept.Check.Role != map[string]string{appstoreconnect.RoleMarketing: "Marketing",
 					appstoreconnect.RoleAppManager: "App Manager", appstoreconnect.RoleCustomerSupport: "Customer Support"}[c.role] {
@@ -233,14 +262,14 @@ func TestAHandedInKeyListsItsTeamsAppsItself(t *testing.T) {
 	if r := rig.product.HeldReach(); len(r) != 1 || r[0].Read || !strings.Contains(r[0].Unread, "once an agent's key") {
 		t.Fatalf("before any key is checked the team reads %+v", r)
 	}
-	rig.apple.roles["7KQ4M2ZX9P"] = appstoreconnect.RoleAppManager
-	kept, err := rig.keep(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", nil, "operate")
+	rig.apple.roles["TESTKEY001"] = appstoreconnect.RoleAppManager
+	kept, err := rig.keep(t, p8(t), "AuthKey_TESTKEY001.p8", nil, "operate")
 	if err != nil || kept.Check.Status != seataccess.IdentityReady {
 		t.Fatalf("an App Manager key for an operate agent: %+v, %v", kept.Check, err)
 	}
 	listed := false
 	for _, c := range rig.apple.calls {
-		listed = listed || c == "GET /v1/apps 7KQ4M2ZX9P"
+		listed = listed || c == "GET /v1/apps TESTKEY001"
 	}
 	if !listed {
 		t.Fatalf("the apps were not listed with the key being checked: %v", rig.apple.calls)
@@ -252,33 +281,33 @@ func TestAHandedInKeyListsItsTeamsAppsItself(t *testing.T) {
 }
 
 // A SALES KEY IS KEPT WITH THE TEAM'S VENDOR NUMBER, which its sales reads
-// file under: without one it is kept nowhere and the sheet says what to add, a
-// number that is not digits is refused before Apple is asked, and a key at any
-// other role keeps no number.
+// file under and which alone tells it from Finance: without one it is kept
+// nowhere and the sheet says what to add, a number that is not digits is
+// refused before Apple is asked, and a key at any other role keeps no number.
 //
 // Mutation: keep a Sales key with no vendor number, and the agent's every
 // sales read is refused after the sheet said its key works.
 func TestASalesKeyIsKeptWithTheVendorNumber(t *testing.T) {
 	t.Parallel()
 	rig := newIdentityRig(t, "read")
-	rig.apple.roles["7KQ4M2ZX9P"] = appstoreconnect.RoleSales
-	kept, err := rig.keepWith(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", "", nil, "read")
-	if err != nil || kept.Check.Status != seataccess.IdentityRefused || !strings.Contains(kept.Check.Remedy, "vendor number") {
+	rig.apple.roles["TESTKEY001"] = appstoreconnect.RoleSales
+	kept, err := rig.keepWith(t, p8(t), "AuthKey_TESTKEY001.p8", "", nil, "read")
+	if err != nil || kept.Check.Status != seataccess.IdentityWrongRole || !strings.Contains(kept.Check.Remedy, "vendor number") {
 		t.Fatalf("a Sales key with no vendor number: %+v, %v", kept.Check, err)
 	}
-	kept, err = rig.keepWith(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", "85012345", nil, "read")
+	kept, err = rig.keepWith(t, p8(t), "AuthKey_TESTKEY001.p8", "85012345", nil, "read")
 	if err != nil || kept.Check.Status != seataccess.IdentityReady || kept.Check.Role != "Sales" || kept.Detail != "85012345" {
 		t.Fatalf("a Sales key with its vendor number: %+v detail %q, %v", kept.Check, kept.Detail, err)
 	}
 	before := len(rig.apple.calls)
-	if _, err := rig.keepWith(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", "vendor", nil, "read"); err == nil {
+	if _, err := rig.keepWith(t, p8(t), "AuthKey_TESTKEY001.p8", "vendor", nil, "read"); err == nil {
 		t.Error("a vendor number that is not digits was taken")
 	}
 	if len(rig.apple.calls) != before {
 		t.Error("Apple was asked about a vendor number Crewlet refuses")
 	}
-	rig.apple.roles["7KQ4M2ZX9P"] = appstoreconnect.RoleMarketing
-	if kept, _ := rig.keepWith(t, p8(t), "AuthKey_7KQ4M2ZX9P.p8", "85012345", nil, "read"); kept.Detail != "" {
+	rig.apple.roles["TESTKEY001"] = appstoreconnect.RoleMarketing
+	if kept, _ := rig.keepWith(t, p8(t), "AuthKey_TESTKEY001.p8", "85012345", nil, "read"); kept.Detail != "" {
 		t.Errorf("a Marketing key kept vendor number %q", kept.Detail)
 	}
 }
@@ -288,15 +317,15 @@ func TestASalesKeyIsKeptWithTheVendorNumber(t *testing.T) {
 func TestAKeyIsOneAgentsAlone(t *testing.T) {
 	t.Parallel()
 	rig := newIdentityRig(t, "read")
-	rig.apple.roles["7KQ4M2ZX9P"] = appstoreconnect.RoleMarketing
+	rig.apple.roles["TESTKEY001"] = appstoreconnect.RoleMarketing
 	other := map[string]seataccess.Record{"qa": {Handle: "qa", Lanes: map[seataccess.Lane]seataccess.LaneRecord{
-		seataccess.LaneAppStoreConnect: {Identity: &seataccess.IdentityRecord{ID: "7KQ4M2ZX9P"}}}}}
+		seataccess.LaneAppStoreConnect: {Identity: &seataccess.IdentityRecord{ID: "TESTKEY001"}}}}}
 	for name, c := range map[string]struct {
 		value, file string
 		records     map[string]seataccess.Record
 	}{
-		"another agent's": {p8(t), "AuthKey_7KQ4M2ZX9P.p8", other},
-		"not a key":       {"hello", "AuthKey_7KQ4M2ZX9P.p8", nil},
+		"another agent's": {p8(t), "AuthKey_TESTKEY001.p8", other},
+		"not a key":       {"hello", "AuthKey_TESTKEY001.p8", nil},
 		"no key ID":       {p8(t), "key.p8", nil},
 	} {
 		before := len(rig.apple.calls)
@@ -315,12 +344,12 @@ func TestAKeyIsOneAgentsAlone(t *testing.T) {
 func TestAPassFindsARevokedKeyAndAReplacedOneGone(t *testing.T) {
 	t.Parallel()
 	rig := newIdentityRig(t, "read")
-	rig.apple.roles["7KQ4M2ZX9P"] = appstoreconnect.RoleMarketing
+	rig.apple.roles["TESTKEY001"] = appstoreconnect.RoleMarketing
 	rig.sealed["${APP_STORE_CONNECT_KEY_GROWTH}"] = p8(t)
 	rig.sealed["${APP_STORE_CONNECT_RETIRING_KEY_OLDKEY0001_GROWTH}"] = p8(t)
 	in := seataccess.IdentityInput{Seat: seataccess.SeatRef{Handle: "growth"}, Lane: seataccess.LaneAppStoreConnect,
 		Want: seataccess.Desired{Enabled: true, Level: "read", Scope: []string{"111"}},
-		Record: &seataccess.IdentityRecord{ID: "7KQ4M2ZX9P", Check: &seataccess.IdentityCheck{
+		Record: &seataccess.IdentityRecord{ID: "TESTKEY001", Check: &seataccess.IdentityCheck{
 			Status: seataccess.IdentityReady, Team: "main"}, Retiring: []seataccess.RetiringIdentity{{ID: "OLDKEY0001"}}},
 		Sinks: map[string]string{"KEY": "APP_STORE_CONNECT_KEY_GROWTH",
 			"RETIRING_KEY_OLDKEY0001": "APP_STORE_CONNECT_RETIRING_KEY_OLDKEY0001_GROWTH"}}
@@ -329,7 +358,7 @@ func TestAPassFindsARevokedKeyAndAReplacedOneGone(t *testing.T) {
 		t.Fatalf("a working key with its old one revoked: %+v, %v", check, err)
 	}
 	rig.apple.roles["OLDKEY0001"] = appstoreconnect.RoleMarketing
-	delete(rig.apple.roles, "7KQ4M2ZX9P")
+	delete(rig.apple.roles, "TESTKEY001")
 	check, err = rig.session.CheckIdentity(t.Context(), in)
 	if err != nil || check.Status != seataccess.IdentityRefused || len(check.RetiringGone) != 0 {
 		t.Fatalf("a revoked key with its old one still live: %+v, %v", check, err)
@@ -343,13 +372,13 @@ func TestGivingAKeyUpAsksForItsRevoke(t *testing.T) {
 	rig := newIdentityRig(t, "read")
 	rig.sealed["${APP_STORE_CONNECT_KEY_GROWTH}"] = "the sealed key"
 	dropped, err := rig.session.DropIdentity(context.Background(), seataccess.IdentityInput{
-		Seat: seataccess.SeatRef{Handle: "growth"}, Record: &seataccess.IdentityRecord{ID: "7KQ4M2ZX9P"},
+		Seat: seataccess.SeatRef{Handle: "growth"}, Record: &seataccess.IdentityRecord{ID: "TESTKEY001"},
 		Sinks: map[string]string{"KEY": "APP_STORE_CONNECT_KEY_GROWTH"}})
 	if err != nil || dropped.Waiting == nil || dropped.Waiting.ActionURL != appstoreconnect.TeamKeysURL ||
-		!strings.Contains(dropped.Waiting.Detail, "7KQ4M2ZX9P") {
+		!strings.Contains(dropped.Waiting.Detail, "TESTKEY001") {
 		t.Fatalf("drop: %+v, %v", dropped, err)
 	}
-	if len(dropped.Minted) != 1 || dropped.Minted[0].Field != "RETIRING_KEY_7KQ4M2ZX9P" || dropped.Minted[0].Value != "the sealed key" {
+	if len(dropped.Minted) != 1 || dropped.Minted[0].Field != "RETIRING_KEY_TESTKEY001" || dropped.Minted[0].Value != "the sealed key" {
 		t.Fatalf("the given-up key is not kept as retiring: %+v", dropped.Minted)
 	}
 }

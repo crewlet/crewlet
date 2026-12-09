@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // reportCompanyAdvisories logs every advisory the applied revision raises
@@ -89,25 +90,30 @@ func bridgeGaps(cfg *config.Company, offline bool, bridge *mcpbridge.Bridge) []b
 			fix = "this node has no tool bridge a box can dial: set " + mcpbridge.BaseURLVar +
 				" to the fleet's address a box reaches (any node that serves the API, or a " +
 				"load balancer in front of them)"
+		case box.Cell.OffHost() && httpx.LoopbackURL(bridge.Reaches(false)):
+			fix = "a box in the " + string(box.Cell) + " cell runs on another machine, and " + mcpbridge.BaseURLVar +
+				" names this host's loopback: set it to the fleet's address that its boxes reach"
 		case bridge.Reaches(box.Cell == config.PlacementDirect) != "":
 			continue
 		default:
 			// NOT "the box is not on this host": a `container` box is, in its own
 			// network, and a `direct` box on a node binding no loopback listener has
 			// nothing there to dial; either way the fleet's address is its only one.
-			// The Linux bind is part of the fix: Docker Engine and Podman on Linux
-			// deliver a box's calls to the runtime's name for the host from the bridge
-			// network, which a loopback bind never hears; Docker Desktop and Podman's
-			// machine deliver them on the host's loopback, which the bridge admits
-			// under that name (ContainerReachWarnings, internal/api/mcpbridge).
+			// The Linux address is part of the fix: Docker Engine and Podman on Linux
+			// deliver a box's calls from the boxes' own network, which a loopback bind
+			// never hears, so it names that network's address, the public listener
+			// serving the box routes there apart from api.port; Docker Desktop and
+			// Podman's machine deliver them on the host's loopback, which the bridge
+			// admits under that name (ContainerReachWarnings, internal/api/mcpbridge).
 			fix = "this node hands a box in this cell no listener of its own (the box is " +
 				"not on this host's loopback, or this node binds no listener there: " +
 				"api.port 0, or api.host one address that is not loopback), so it " +
 				"dials the fleet's address alone: set " + mcpbridge.BaseURLVar + " to the " +
-				"fleet's address that box reaches (a loopback one reaches a container box " +
-				"on this host under its runtime's name for the host, which on Linux needs " +
-				"the listener it names to bind beyond loopback: api.host, or " +
-				"api.public.host where api.public.port is set)"
+				"fleet's address that box reaches (for a container box on a Linux host, the " +
+				"address the boxes' network reaches it at, where api.public.host serves the " +
+				"box routes and api.host keeps loopback; under Docker Desktop or Podman's " +
+				"machine, a loopback one, which the box is handed under its runtime's name " +
+				"for the host)"
 		}
 		at[box.Cell] = len(gaps)
 		gaps = append(gaps, bridgeGap{cell: box.Cell, seat: box.Seat.Handle, seats: 1, fix: fix})

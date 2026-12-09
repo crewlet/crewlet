@@ -2,6 +2,7 @@ package assistantdomain_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -9,9 +10,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
@@ -229,6 +232,259 @@ func TestAPageTitleTheWireTakesIsOneATurnStores(t *testing.T) {
 	}
 }
 
+// AN ANSWER NAMES THE OUTSIDE TEXT IT WAS WRITTEN AFTER (ADR-0186): the
+// source is applied with the message and read back with it, so a later turn
+// whose history carries the answer is told of it; an answer written after
+// none names none, and a person's message or an undeclared source is refused.
+// Mutation: drop the column from the applier or the reader, and this fails.
+func TestAnAnswerNamesTheOutsideTextItWasWrittenAfter(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	conversation := n.conversation(c, "")
+	turn := n.openTurn(c, conversation)
+	after, clean := assistantdomain.MessageID(turn, 1), assistantdomain.MessageID(turn, 2)
+	for id, outside := range map[uuid.UUID]provenance.Source{after: provenance.SourceAPIAnswer, clean: ""} {
+		if _, err := n.writer.RecordMessage(t.Context(), fresh(c), turn, assistantdomain.NewMessage{
+			ID: id, Role: wire.RoleAssistant, Text: "An answer.", Outside: outside,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := n.reader.Transcript(t.Context(), c.Owner, conversation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := map[uuid.UUID]provenance.Source{}
+	for _, m := range got.Messages {
+		read[m.ID] = m.Outside
+	}
+	if read[after] != provenance.SourceAPIAnswer || read[clean] != "" {
+		t.Errorf("the answers read back %v, want %s on the one written after outside text", read,
+			provenance.SourceAPIAnswer)
+	}
+	for name, m := range map[string]assistantdomain.NewMessage{
+		"the person's message": {Role: wire.RoleUser, Text: "Hi", Outside: provenance.SourceWebPage},
+		"an undeclared source": {Role: wire.RoleAssistant, Text: "Hi", Outside: "a_rumour"},
+	} {
+		m.ID = uuid.New()
+		if _, err := n.writer.RecordMessage(t.Context(), fresh(c), turn, m); !errors.Is(err,
+			assistantdomain.ErrInvalid) {
+			t.Errorf("%s naming an outside source is recorded: %v", name, err)
+		}
+	}
+}
+
+// A TURN NAMES THE PLAN STEP IT WORKED IN A BROWSER, AND ONLY THAT TURN
+// (ADR-0186): the binding is applied with the turn's open and read back with
+// its row, so a reload draws the turn inside its step; an ordinary turn names
+// none, and a binding with no step is refused. Mutation: drop the columns from
+// the applier or the reader, and this fails.
+func TestATurnNamesThePlanStepItWorkedInABrowser(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	conversation := n.conversation(c, "")
+	bound, plan := uuid.New(), uuid.New()
+	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+		Conversation: conversation, Turn: bound, Node: n.id,
+		Browser: &wire.TurnBrowser{PlanID: plan, Step: "make-key"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := n.reader.Turn(t.Context(), c.Owner, bound); err != nil || row.Browser == nil ||
+		*row.Browser != (wire.TurnBrowser{PlanID: plan, Step: "make-key"}) {
+		t.Errorf("the bound turn reads back %+v, %v; want its plan step", row.Browser, err)
+	}
+	plain := n.openTurn(c, n.conversation(c, ""))
+	if row, err := n.reader.Turn(t.Context(), c.Owner, plain); err != nil || row.Browser != nil {
+		t.Errorf("an ordinary turn reads back %+v, %v; want no plan step", row.Browser, err)
+	}
+	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+		Conversation: n.conversation(c, ""), Turn: uuid.New(),
+		Browser: &wire.TurnBrowser{PlanID: plan},
+	}); !errors.Is(err, assistantdomain.ErrInvalid) {
+		t.Errorf("a binding with no step opens a turn: %v", err)
+	}
+}
+
+// A LISTING READS A BROWSER RUN AS ONE STATE until it ends (ADR-0186): its
+// newest turn bound to a plan step and running or parked on a browser call is
+// browsing, never the approval wait its parks are recorded as; a change of its
+// own waiting on the person, an ended run and an ordinary parked turn are not.
+// Mutation: read the flag off the binding alone, or off the state alone, and
+// a case fails.
+func TestAListingReadsABrowserRunAsOneStateUntilItEnds(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	browsing := func(conversation uuid.UUID) bool {
+		t.Helper()
+		row, err := n.reader.Conversation(t.Context(), c.Owner, conversation)
+		if err != nil {
+			t.Fatalf("read the conversation: %v", err)
+		}
+		if row.Summary().LastTurnBrowsing != row.LastTurnBrowsing {
+			t.Fatalf("the summary says %v and the row %v", row.Summary().LastTurnBrowsing, row.LastTurnBrowsing)
+		}
+		return row.LastTurnBrowsing
+	}
+	bind := func() (uuid.UUID, uuid.UUID) {
+		t.Helper()
+		conversation, run := n.conversation(c, ""), uuid.New()
+		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+			Conversation: conversation, Turn: run, Node: n.id,
+			Browser: &wire.TurnBrowser{PlanID: uuid.New(), Step: "make-key"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return conversation, run
+	}
+	park := func(turn uuid.UUID) {
+		t.Helper()
+		if _, err := n.writer.ParkTurn(t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 1); err != nil {
+			t.Fatalf("park the turn: %v", err)
+		}
+	}
+	conversation, run := bind()
+	if !browsing(conversation) {
+		t.Error("a running browser run is not browsing")
+	}
+	park(run)
+	if !browsing(conversation) {
+		t.Error("a browser run parked on a browser call is not browsing")
+	}
+	if _, err := n.writer.CloseTurn(t.Context(), fresh(c), run,
+		assistantdomain.TurnEnd{State: wire.TurnCompleted}); err != nil {
+		t.Fatalf("close the run: %v", err)
+	}
+	if browsing(conversation) {
+		t.Error("an ended browser run still reads browsing")
+	}
+	asking, change := bind()
+	n.propose(c, change)
+	park(change)
+	if browsing(asking) {
+		t.Error("a browser run waiting on a change of its own still reads browsing")
+	}
+	// A SITE'S RUN OUTSIDE A PLAN (ADR-0187) is a browser run from its first call.
+	site := n.conversation(c, "")
+	opened := n.openTurn(c, site)
+	if _, err := n.writer.CreateProposal(t.Context(), fresh(c), assistantdomain.NewProposal{
+		Turn: opened, Proposal: uuid.New(), Tool: "browser_open", Scope: wire.ScopeBrowser,
+		Method: wire.BrowserMethod, Path: wire.BrowserActionPath + string(wire.BrowserOpen),
+		Body: []byte(`{"url":"https://google.com"}`), RequestDigest: hex64("b"),
+		Digest: "sha256:" + hex64("e"), OpKey: op("open"), Card: proposalCard(uuid.New()),
+		SourceRevision: uuid.NewString(), ExpiresAt: monday.Add(15 * time.Minute),
+	}); err != nil {
+		t.Fatalf("record the site's call: %v", err)
+	}
+	park(opened)
+	if !browsing(site) {
+		t.Error("a turn parked on its browser_open is not browsing")
+	}
+	plain := n.conversation(c, "")
+	park(n.openTurn(c, plain))
+	if browsing(plain) {
+		t.Error("an ordinary parked turn reads browsing")
+	}
+}
+
+// A LISTING SAYS A BROWSER RUN NEEDS THE PERSON exactly while its newest
+// browser call waits on them: a page handed to them, or the desktop app's own
+// question about a site or the page in front, once the call is on its way to
+// the tab; a read or a step in flight is the run working. Mutation: read every
+// browser call as waiting on the person, or none, and a case fails.
+func TestAListingSaysABrowserRunNeedsThePersonOnlyWhileItAsksThem(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	needs := func(conversation uuid.UUID) bool {
+		t.Helper()
+		row, err := n.reader.Conversation(t.Context(), c.Owner, conversation)
+		if err != nil {
+			t.Fatalf("read the conversation: %v", err)
+		}
+		if row.Summary().LastTurnNeedsInput != row.LastTurnNeedsInput {
+			t.Fatalf("the summary says %v and the row %v", row.Summary().LastTurnNeedsInput, row.LastTurnNeedsInput)
+		}
+		return row.LastTurnNeedsInput
+	}
+	for _, tc := range []struct {
+		call  wire.BrowserCall
+		state wire.ProposalState
+		want  bool
+	}{
+		{wire.BrowserOpen, wire.ProposalApproved, true},
+		{wire.BrowserUseTab, wire.ProposalApproved, true},
+		{wire.BrowserHandoff, wire.ProposalApproved, true},
+		{wire.BrowserOpen, wire.ProposalProposed, false},
+		{wire.BrowserRead, wire.ProposalApproved, false},
+		{wire.BrowserAct, wire.ProposalApproved, false},
+	} {
+		conversation := n.conversation(c, "")
+		turn := n.openTurn(c, conversation)
+		call := uuid.New()
+		if _, err := n.writer.CreateProposal(t.Context(), fresh(c), assistantdomain.NewProposal{
+			Turn: turn, Proposal: call, Tool: "browser", Scope: wire.ScopeBrowser,
+			Method: wire.BrowserMethod, Path: wire.BrowserActionPath + string(tc.call),
+			Body: []byte(`{}`), RequestDigest: hex64("b"), Digest: "sha256:" + hex64("e"),
+			OpKey: op(string(tc.call) + string(tc.state)), Card: proposalCard(uuid.New()),
+			SourceRevision: uuid.NewString(), ExpiresAt: monday.Add(15 * time.Minute),
+		}); err != nil {
+			t.Fatalf("record the %s call: %v", tc.call, err)
+		}
+		if tc.state == wire.ProposalApproved {
+			if _, err := n.writer.Approve(t.Context(), fresh(c), call); err != nil {
+				t.Fatalf("send the %s call: %v", tc.call, err)
+			}
+		}
+		if _, err := n.writer.ParkTurn(t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 1); err != nil {
+			t.Fatalf("park the turn: %v", err)
+		}
+		if got := needs(conversation); got != tc.want {
+			t.Errorf("a run parked on %s %s needs the person %v, want %v", tc.call, tc.state, got, tc.want)
+		}
+	}
+}
+
+// A TURN NAMES THE PLAN STEP ITS QUESTION ASKED ABOUT, AND ONLY A TURN THE
+// PLAN ASKED (ADR-0186): the plan's own question is applied with the turn's
+// open and read back with its row, so the drawer and a later turn read it as
+// the plan's and never as the person's; a question the person wrote names
+// none, and a turn naming both a browser step and an asked one is refused.
+// Mutation: drop the columns from the applier or the reader, and this fails.
+func TestATurnNamesThePlanStepItsQuestionAskedAbout(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	asked, plan := uuid.New(), uuid.New()
+	want := wire.TurnAsked{PlanID: plan, Step: "invite", Act: wire.PlanActMissing}
+	if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), assistantdomain.NewTurn{
+		Conversation: n.conversation(c, ""), Turn: asked, Node: n.id, Asked: &want,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := n.reader.Turn(t.Context(), c.Owner, asked); err != nil || row.Asked == nil ||
+		*row.Asked != want || row.Browser != nil {
+		t.Errorf("the plan's question reads back %+v, %v; want its plan step", row.Asked, err)
+	}
+	plain := n.openTurn(c, n.conversation(c, ""))
+	if row, err := n.reader.Turn(t.Context(), c.Owner, plain); err != nil || row.Asked != nil {
+		t.Errorf("the person's question reads back %+v, %v; want no plan step", row.Asked, err)
+	}
+	for name, bad := range map[string]assistantdomain.NewTurn{
+		"no step":  {Asked: &wire.TurnAsked{PlanID: plan, Act: wire.PlanActMissing}},
+		"no asker": {Asked: &wire.TurnAsked{PlanID: plan, Step: "invite", Act: wire.PlanActBrowser}},
+		"both":     {Asked: &want, Browser: &wire.TurnBrowser{PlanID: plan, Step: "invite"}},
+	} {
+		bad.Conversation, bad.Turn = n.conversation(c, ""), uuid.New()
+		if _, _, err := n.writer.OpenTurn(t.Context(), fresh(c), bad); !errors.Is(err, assistantdomain.ErrInvalid) {
+			t.Errorf("%s: a turn opens: %v", name, err)
+		}
+	}
+}
+
 // ONE TURN AT A TIME IN A CONVERSATION, decided by the broker: a second turn
 // opened while one is running or parked is refused, and closing the first
 // frees the conversation for the next. A turn closes once.
@@ -308,11 +564,11 @@ func TestOnlyAParkedTurnExpiresAndTheBackstopNominatesItPastItsProposals(t *test
 	if _, err := n.writer.ParkTurn(t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 0); err != nil {
 		t.Fatalf("park the turn: %v", err)
 	}
-	due, err := n.reader.ParkedPast(t.Context(), monday, 10)
+	due, err := n.reader.ParkedPast(t.Context(), monday, cutoffs(monday), 10)
 	if err != nil || len(due) != 0 {
 		t.Fatalf("a turn whose proposal is inside its lifetime is nominated: %v, %v", due, err)
 	}
-	due, err = n.reader.ParkedPast(t.Context(), monday.Add(15*time.Minute), 10)
+	due, err = n.reader.ParkedPast(t.Context(), monday.Add(15*time.Minute), cutoffs(monday.Add(15*time.Minute)), 10)
 	want := assistantdomain.TurnRef{Owner: c.Owner, Conversation: conversation, Turn: turn}
 	if err != nil || len(due) != 1 || due[0] != want {
 		t.Fatalf("past its proposal's expiry the backstop nominates %v, %v; want %v", due, err, want)
@@ -321,8 +577,188 @@ func TestOnlyAParkedTurnExpiresAndTheBackstopNominatesItPastItsProposals(t *test
 		assistantdomain.TurnEnd{State: wire.TurnExpired}); err != nil {
 		t.Fatalf("close the parked turn expired: %v", err)
 	}
-	if due, err = n.reader.ParkedPast(t.Context(), monday.Add(time.Hour), 10); err != nil || len(due) != 0 {
+	if due, err = n.reader.ParkedPast(t.Context(), monday.Add(time.Hour), cutoffs(monday.Add(time.Hour)), 10); err != nil || len(due) != 0 {
 		t.Errorf("a closed turn is still nominated: %v, %v", due, err)
+	}
+}
+
+// cutoffs are browser cutoffs a minute before at, which hold no ordinary proposal.
+func cutoffs(at time.Time) assistantdomain.BrowserCutoffs {
+	before := at.Add(-time.Minute)
+	return assistantdomain.BrowserCutoffs{Unclaimed: before, Step: before, Handoff: before,
+		HandoffPath: "/browser-actions/browser.handoff"}
+}
+
+// A BROWSER CALL HOLDS ITS TURN ONLY THROUGH ITS CLAIM WINDOW, THEN ITS REPORT
+// WINDOW (ADR-0186): the backstop nominates the parked turn once the call was
+// made before the claim cutoff, or claimed before the report cutoff whatever
+// its expiry, so a turn with no tab to answer is closed within a reaper pass.
+// Mutation: nominate by expiry alone and both cases fail.
+func TestTheBackstopNominatesATurnWhoseBrowserCallNoTabClaimed(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	conversation := n.conversation(c, "")
+	turn := n.openTurn(c, conversation)
+	id := uuid.New()
+	if _, err := n.writer.CreateProposal(t.Context(), fresh(c), assistantdomain.NewProposal{
+		Turn: turn, Proposal: id, Tool: "browser_read", Scope: wire.ScopeBrowser,
+		Method: "BROWSER", Path: "/browser-actions/browser.read", Body: []byte(`{"outline":true}`),
+		RequestDigest: hex64("b"), Digest: "sha256:" + hex64("e"), OpKey: op("browser"),
+		SourceRevision: "scope-1", Card: proposalCard(id), ExpiresAt: monday.Add(15 * time.Minute),
+	}); err != nil {
+		t.Fatalf("create the browser call: %v", err)
+	}
+	if _, err := n.writer.Approve(t.Context(), fresh(c), id); err != nil {
+		t.Fatalf("approve the browser call: %v", err)
+	}
+	if _, err := n.writer.ParkTurn(t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 0); err != nil {
+		t.Fatalf("park the turn: %v", err)
+	}
+	made, err := n.reader.Proposal(t.Context(), c.Owner, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := made.CreatedAt
+	inside := assistantdomain.BrowserCutoffs{Unclaimed: at.Add(-time.Second), HandoffPath: "/browser-actions/browser.handoff"}
+	if due, err := n.reader.ParkedPast(t.Context(), at.Add(time.Minute), inside, 10); err != nil || len(due) != 0 {
+		t.Fatalf("a turn whose browser call is still in its window was nominated: %v, %v", due, err)
+	}
+	past := assistantdomain.BrowserCutoffs{Unclaimed: at.Add(time.Second), HandoffPath: "/browser-actions/browser.handoff"}
+	due, err := n.reader.ParkedPast(t.Context(), at.Add(time.Minute), past, 10)
+	want := assistantdomain.TurnRef{Owner: c.Owner, Conversation: conversation, Turn: turn}
+	if err != nil || len(due) != 1 || due[0] != want {
+		t.Fatalf("past its claim window the backstop nominates %v, %v; want %v", due, err, want)
+	}
+	// CLAIMED, it holds through its report window instead, past its expiry too.
+	if _, err := n.writer.MoveProposal(t.Context(), fresh(c), id, assistantdomain.ProposalMove{
+		From: wire.ProposalApproved, To: wire.ProposalApplying}); err != nil {
+		t.Fatalf("claim the browser call: %v", err)
+	}
+	claimed, err := n.reader.Proposal(t.Context(), c.Owner, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := claimed.DecidedAt.Add(time.Hour)
+	inWindow := assistantdomain.BrowserCutoffs{Unclaimed: later, Step: claimed.DecidedAt.Add(-time.Second),
+		Handoff: later, HandoffPath: "/browser-actions/browser.handoff"}
+	if due, err := n.reader.ParkedPast(t.Context(), later, inWindow, 10); err != nil || len(due) != 0 {
+		t.Fatalf("a claimed browser call inside its report window was nominated: %v, %v", due, err)
+	}
+	pastWindow := inWindow
+	pastWindow.Step = claimed.DecidedAt.Add(time.Second)
+	if due, err := n.reader.ParkedPast(t.Context(), later, pastWindow, 10); err != nil || len(due) != 1 {
+		t.Fatalf("past its report window the backstop nominates %v, %v; want the turn", due, err)
+	}
+}
+
+// AN ANSWERED BROWSER CALL NEVER HOLDS ITS TURN (ADR-0186): a read the tab
+// already applied, its expiry fifteen minutes out, beside a step no tab
+// claimed past its claim window, leaves the turn to the backstop, so a closed
+// desktop app ends the turn within a reaper pass rather than at the read's
+// expiry. Mutation: let any unexpired proposal hold its turn and the turn is
+// not nominated.
+func TestAnAnsweredBrowserCallNeverHoldsItsTurn(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	conversation := n.conversation(c, "")
+	turn := n.openTurn(c, conversation)
+	n.shaped(c, turn, wire.ScopeBrowser, "/browser-actions/browser.read", wire.ProposalApplied)
+	act := n.shaped(c, turn, wire.ScopeBrowser, "/browser-actions/browser.act", wire.ProposalApproved)
+	n.park(c, turn)
+	// A MINUTE IN: both calls are fourteen minutes inside their expiry.
+	now := act.CreatedAt.Add(time.Minute)
+	due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(now), 10)
+	want := assistantdomain.TurnRef{Owner: c.Owner, Conversation: conversation, Turn: turn}
+	if err != nil || len(due) != 1 || due[0] != want {
+		t.Fatalf("an applied read beside an unclaimed step past its window: the backstop "+
+			"nominates %v, %v; want %v", due, err, want)
+	}
+}
+
+// THE BACKSTOP NOMINATES EXACTLY THE TURNS PROPOSAL.LAPSED CLOSES, for every
+// scope and state at every instant: the SQL is Lapsed's rule, so a turn the
+// rule would close is never left parked unnominated, and a turn it would keep
+// is never nominated on every pass. Mutation: drop any clause of the SQL and a
+// row goes red.
+func TestTheBackstopNominatesExactlyTheTurnsLapsedCloses(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	c := person(uuid.New(), "ada")
+	type parked struct {
+		turn uuid.UUID
+		p    assistantdomain.Proposal
+	}
+	var all []parked
+	for _, scope := range []wire.ProposalScope{wire.ScopeServer, wire.ScopePage, wire.ScopeBrowser} {
+		for _, path := range []string{"/browser-actions/browser.read", "/browser-actions/browser.handoff"} {
+			for _, state := range wire.ProposalStates {
+				if state == wire.ProposalUnknown && scope != wire.ScopeServer {
+					continue
+				}
+				turn := n.openTurn(c, n.conversation(c, ""))
+				p := n.shaped(c, turn, scope, path, state)
+				n.park(c, turn)
+				all = append(all, parked{turn: turn, p: p})
+			}
+		}
+	}
+	first := all[0].p.CreatedAt
+	for _, after := range []time.Duration{time.Second, 44 * time.Second, 50 * time.Second,
+		3 * time.Minute, 4 * time.Minute, 15 * time.Minute, 16 * time.Minute, time.Hour} {
+		now := first.Add(after)
+		due, err := n.reader.ParkedPast(t.Context(), now, proposal.BrowserCutoffs(now), len(all)+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nominated := map[uuid.UUID]bool{}
+		for _, ref := range due {
+			nominated[ref.Turn] = true
+		}
+		for _, k := range all {
+			if want := proposal.Lapsed([]assistantdomain.Proposal{k.p}, now); nominated[k.turn] != want {
+				t.Errorf("a %s %s proposal on %s, %s in: nominated %v, Lapsed says %v",
+					k.p.Scope, k.p.State, k.p.Path, after, nominated[k.turn], want)
+			}
+		}
+	}
+}
+
+// shaped records one proposal of turn in scope on path, moved from proposed to
+// state, and answers it as the store reads it.
+func (n *node) shaped(c assistantdomain.Call, turn uuid.UUID, scope wire.ProposalScope, path string,
+	state wire.ProposalState) assistantdomain.Proposal {
+	n.t.Helper()
+	id := uuid.New()
+	method := map[wire.ProposalScope]string{wire.ScopeServer: "POST", wire.ScopePage: "PAGE",
+		wire.ScopeBrowser: "BROWSER"}[scope]
+	if _, err := n.writer.CreateProposal(n.t.Context(), fresh(c), assistantdomain.NewProposal{
+		Turn: turn, Proposal: id, Tool: "browser_read", Scope: scope, Method: method, Path: path,
+		Body: []byte(`{}`), RequestDigest: hex64("b"), Digest: "sha256:" + hex64("e"),
+		OpKey: op("shaped"), SourceRevision: "scope-1", Card: proposalCard(id),
+		ExpiresAt: time.Now().Add(proposal.TTL).UTC().Truncate(time.Second),
+	}); err != nil {
+		n.t.Fatalf("create a %s proposal: %v", scope, err)
+	}
+	if state != wire.ProposalProposed {
+		if _, err := n.writer.MoveProposal(n.t.Context(), fresh(c), id, assistantdomain.ProposalMove{
+			From: wire.ProposalProposed, To: state}); err != nil {
+			n.t.Fatalf("move a %s proposal to %s: %v", scope, state, err)
+		}
+	}
+	p, err := n.reader.Proposal(n.t.Context(), c.Owner, id)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	return p
+}
+
+// park parks turn on what it proposed.
+func (n *node) park(c assistantdomain.Call, turn uuid.UUID) {
+	n.t.Helper()
+	if _, err := n.writer.ParkTurn(n.t.Context(), fresh(c), turn, []byte(`[{"role":"user"}]`), 0); err != nil {
+		n.t.Fatalf("park the turn: %v", err)
 	}
 }
 
@@ -835,5 +1271,31 @@ func TestACardInAnEarlierShapeIsReadAsANotice(t *testing.T) {
 	}
 	if types["brief"] != 2 || types["proposal"] != 1 || len(adds) != 3 {
 		t.Fatalf("counted %+v, want the earlier brief once per read and the proposal once", adds)
+	}
+}
+
+// A PLAN STATE KEEPS WHAT A NEWER BUILD WROTE: the plans are sealed text no
+// record version sees, so a move this build makes during a rolling upgrade
+// writes back every key it cannot read, and a key it knows wins over a
+// carried copy. Mutation: decode into the struct alone, and the newer key is
+// dropped on the next write.
+func TestAPlanStateCarriesTheKeysANewerBuildWrote(t *testing.T) {
+	t.Parallel()
+	var state assistantdomain.PlanState
+	if err := json.Unmarshal([]byte(`{"stopped":true,"later":{"step":"a"}}`), &state); err != nil {
+		t.Fatal(err)
+	}
+	state.Skipped = []string{"b"}
+	out, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back map[string]json.RawMessage
+	if err := json.Unmarshal(out, &back); err != nil {
+		t.Fatal(err)
+	}
+	if string(back["later"]) != `{"step":"a"}` || string(back["stopped"]) != "true" ||
+		string(back["skipped"]) != `["b"]` {
+		t.Errorf("the plan state wrote back %s, want the newer key kept beside the known ones", out)
 	}
 }

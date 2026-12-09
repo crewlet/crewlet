@@ -288,16 +288,16 @@ func FoldDaily(cells []Cell, seats []SeatDay, opts DailyOptions) Rollup {
 		phase := orUnknown(c.Phase)
 		model := orUnknown(c.Model)
 
-		out.Totals.merge(c.Bucket)
-		bucketFor(byPhase, phase).merge(c.Bucket)
-		bucketFor(byModel, model).merge(c.Bucket)
+		out.Totals.Merge(c.Bucket)
+		bucketFor(byPhase, phase).Merge(c.Bucket)
+		bucketFor(byModel, model).Merge(c.Bucket)
 		if c.Phase == PhaseAuxiliary && c.Worker != "" {
-			bucketFor(byWorker, c.Worker).merge(c.Bucket)
+			bucketFor(byWorker, c.Worker).Merge(c.Bucket)
 		}
 		a, key := agentFor(c.AgentID, c.Handle, c.Role, c.Day, c.Person)
 		providers.add(c.ProviderKey, model, key, c.Bucket)
-		a.merge(c.Bucket)
-		bucketFor(a.ByPhase, phase).merge(c.Bucket)
+		a.Merge(c.Bucket)
+		bucketFor(a.ByPhase, phase).Merge(c.Bucket)
 	}
 	for _, s := range seats {
 		a, _ := agentFor(s.AgentID, s.Handle, s.Role, s.Day, false)

@@ -45,6 +45,7 @@ const (
 	CodeChecksFinished               = "crewlet.code.checks.finished"
 	CodeChecksQueued                 = "crewlet.code.checks.queued"
 	CodeChecksRunning                = "crewlet.code.checks.running"
+	CodeChecksWithheld               = "crewlet.code.checks.withheld"
 	CodeCommitBatchSize              = "crewlet.code.commit.batch.size"
 	CodeCommitBusy                   = "crewlet.code.commit.busy"
 	CodeCompactBehind                = "crewlet.code.compact.behind"
@@ -192,6 +193,12 @@ const (
 	// internal/objectives.
 	ArtifactsReadyDuration = "crewlet.artifacts.ready.duration"
 	ObjectivesEvents       = "crewlet.objectives.events"
+
+	// Platform mail, recorded by internal/platformmail.
+	PlatformMailQueued    = "crewlet.platform_mail.queued"
+	PlatformMailAttempts  = "crewlet.platform_mail.attempts"
+	PlatformMailExpired   = "crewlet.platform_mail.expired"
+	PlatformMailNotQueued = "crewlet.platform_mail.not_queued"
 )
 
 // THE DASHBOARD ASSISTANT'S INSTRUMENTS, recorded by internal/assistant. No
@@ -208,6 +215,8 @@ const (
 	ToolArgsOutsideSchema       = "crewlet.tools.args_outside_schema"
 	AssistantBriefRowsDropped   = "crewlet.assistant.brief.rows_dropped"
 	AssistantCardsShownAsNotice = "crewlet.assistant.cards.shown_as_notice"
+	AssistantOutsideUnlinked    = "crewlet.assistant.outside_unlinked"
+	AssistantPlanMissed         = "crewlet.assistant.plan_missed"
 )
 
 // THE CODE SANDBOX'S INSTRUMENTS: the room an engine process's
@@ -221,6 +230,7 @@ const (
 
 	ExecutorSessionNotContinued = "crewlet.executor.session.not_continued"
 	ExecutorSessionTrimmed      = "crewlet.executor.session.trimmed"
+	ExecutorCollectWithheld     = "crewlet.executor.collect.withheld"
 
 	ExecutorHomeCuts = "crewlet.executor.home.cuts"
 )

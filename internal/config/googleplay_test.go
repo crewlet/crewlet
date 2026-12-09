@@ -43,7 +43,8 @@ roles:
 func TestAGooglePlayBlockAndSeatValidate(t *testing.T) {
 	t.Parallel()
 	c, err := config.ParseCompany([]byte(googlePlayDoc("    enabled: true\n    apps: [\"com.example.app\"]\n"+
-		"    developer_accounts: [\"1234567890123456789\"]\n    reports_buckets: [\"pubsite_prod_rev_0123\"]",
+		"    developer_accounts: [\"1234567890123456789\"]\n    reports_buckets: [\"pubsite_prod_rev_0123\"]\n"+
+		"    console_apps: {com.example.app: \"1234567890123456789/4975123456789012345\"}",
 		"    integrations:\n      google_play: {enabled: true, level: operate, apps: [\"com.example.app\"]}\n")))
 	if err != nil {
 		t.Fatalf("a complete Google Play company was refused: %v", err)
@@ -96,6 +97,19 @@ func TestGooglePlayRefusesWhatCannotWork(t *testing.T) {
 		{"a person's seat", "    enabled: true",
 			"    kind: human\n    integrations:\n      google_play: {enabled: false}\n",
 			"roles[0].integrations.google_play"},
+		{"a console app under no named developer account", "    enabled: true\n    developer_accounts: [\"1111\"]\n" +
+			"    console_apps: {com.a.b: \"2222/3333\"}", "", "integrations.google_play.console_apps.com.a.b"},
+		{"a console app that is no two numbers", "    enabled: true\n    developer_accounts: [\"1111\"]\n" +
+			"    console_apps: {com.a.b: \"https://play.google.com/console/developers/1111/app/3\"}", "",
+			"integrations.google_play.console_apps.com.a.b"},
+		{"a console app keyed by no package", "    enabled: true\n    developer_accounts: [\"1111\"]\n" +
+			"    console_apps: {Acme App: \"1111/3333\"}", "", "integrations.google_play.console_apps.Acme App"},
+		{"a console app outside the company's apps", "    enabled: true\n    apps: [\"com.a.b\"]\n" +
+			"    developer_accounts: [\"1111\"]\n    console_apps: {com.a.c: \"1111/3333\"}", "",
+			"integrations.google_play.console_apps.com.a.c"},
+		{"a sign-in client's project that is no project ID", "    enabled: true\n    oauth: {client_id: " +
+			"\"123456789012-abc123.apps.googleusercontent.com\", client_secret: \"${GOOGLE_OAUTH_CLIENT_SECRET}\", " +
+			"project: \"Acme Project\"}", "", "integrations.google_play.oauth.project"},
 		{"an admin sign-in's client with no secret", "    enabled: true\n    oauth: {client_id: " +
 			"\"123456789012-abc123.apps.googleusercontent.com\"}", "", "integrations.google_play.oauth.client_secret"},
 		{"an admin sign-in's client that is no client ID", "    enabled: true\n    oauth: {client_id: acme, " +

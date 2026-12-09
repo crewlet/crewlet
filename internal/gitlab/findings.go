@@ -60,5 +60,45 @@ func (r *Result) Findings() []integration.Finding {
 		})
 	}
 
+	// A hook switched back on is the engine's to report, from when it was
+	// woken ([WokenFinding]), since a catch-up wakes hooks outside any pass.
+	for _, woken := range r.Woken {
+		if woken.Err != nil {
+			out = append(out, woken.blocked())
+		}
+	}
 	return out
+}
+
+// blocked reports a hook GitLab stopped calling that a test delivery did
+// not switch back on.
+func (w WokenHook) blocked() integration.Finding {
+	span := "for good, after forty failures in a row"
+	if w.Until != nil {
+		span = "until " + w.Until.UTC().Format(time.RFC3339) + ", after four failures in a row"
+	}
+	return integration.Finding{
+		Kind: integration.FindingIngressBlocked, Subject: w.Hook.String(),
+		Title: "GitLab stopped calling the webhook",
+		Detail: fmt.Sprintf("GitLab stopped calling the webhook on %s %s, and a test "+
+			"delivery did not switch it back on: %v", w.Hook, span, w.Err),
+		Remedy: "Once this deployment answers, open the webhook in GitLab and send a test event, " +
+			"which switches it back on",
+	}
+}
+
+// WokenFinding reports a hook GitLab had stopped calling that a test delivery
+// switched back on at at: GitLab neither sent nor logged the events of that
+// span, and no API reads them back.
+func WokenFinding(hook HookRef, at time.Time) integration.Finding {
+	return integration.Finding{
+		Kind: integration.FindingDeliveriesMissed, Subject: hook.String(),
+		Title: "GitLab had stopped calling the webhook",
+		Detail: fmt.Sprintf("GitLab stopped calling the webhook on %s after failed deliveries, "+
+			"until a test delivery switched it back on at %s. GitLab neither sent nor logged "+
+			"the events of that span, and no API reads them back",
+			hook, at.UTC().Format(time.RFC3339)),
+		Remedy: "Review the issues, merge requests, comments and pipelines that changed while " +
+			"the webhook was off",
+	}
 }

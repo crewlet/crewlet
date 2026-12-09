@@ -31,7 +31,8 @@
  *   `RETRY_AFTER_MAX_MS`, so a derived backlog estimate of minutes does not
  *   park the screen. One without it is not read again on its own, because a
  *   503 with no hint is a node that no wait repairs (no keyring, a full log)
- *   and re-asking it only repeats it.
+ *   and re-asking it only repeats it. A poll's ticks ask nothing in either
+ *   case, until a read answers again.
  * - **A socket that came back is a company that moved.** Where the shell's
  *   client is present, a reconnect re-reads quietly, for the reason
  *   `useQuery` re-asks on one — and it is what makes the `closed` sentence a
@@ -47,6 +48,7 @@ import { useAskedAgainOnFailure } from "./failedReads.ts";
 import { APPLIED_REVISION, EVERY_QUESTION, session } from "~/protocol/session.ts";
 import {
   isAbort,
+  readFault,
   RestError,
   retryAfterMs,
   type LogRefusal,
@@ -58,7 +60,8 @@ export interface RestOptions {
   /**
    * Re-read every N ms, quietly. For an answer something else moves while the
    * screen is open — a pass that is running — and for nothing a person
-   * changes from this screen, which re-reads by `reload` instead.
+   * changes from this screen, which re-reads by `reload` instead. A tick asks
+   * nothing while the engine's last `503` holds the read (the file's doc).
    */
   pollMs?: number;
   /**
@@ -129,11 +132,16 @@ export interface RestResult<T> {
  * refused it, and the read runs again when the socket does. A screen whose
  * 404 means something more particular (a surface that is not registered)
  * says so over this.
+ *
+ * ANY OTHER ANSWER THE ENGINE DID NOT WRITE ([RestError.unanswered]) is a read
+ * that failed, `query_failed`, never a refusal: a gateway's 400 or 404 says
+ * nothing of a request the engine refused or an object it does not hold.
  */
 export function restErrorCode(err: RestError | null): QueryErrorCode | null {
   if (!err) return null;
   if (err.unauthorized) return "unauthorized";
   if (err.status === 0) return "closed";
+  if (err.unanswered) return "query_failed";
   if (err.status === 400) return "bad_params";
   if (err.status === 404) return "not_found";
   if (err.retryHint !== null) return "unavailable";
@@ -143,17 +151,22 @@ export function restErrorCode(err: RestError | null): QueryErrorCode | null {
 /**
  * Any rejection as a `RestError`.
  *
- * A read function that threw something else failed to make sense of an
- * answer it was given — a transform over a body shaped unlike the type —
- * which is the answer being unreadable, the same thing `rest.ts` reports for a
- * body that is not JSON.
+ * A read function that threw something else failed in the dashboard's own
+ * code — a transform over a body shaped unlike the type, a request it could
+ * not build — which says nothing of what came back, whether whole, or who
+ * wrote it: a fault ([readFault]), said as one (`lib/refusal.ts`), never as an
+ * answer cut short or not the engine's. NEVER IN THE EXCEPTION'S WORDS ("rows
+ * is not iterable"), which are a program's and were said to a person as the
+ * dashboard's: the fault is said where every uncaught error is said, as
+ * `usePaged` says a change that threw. A read that has a sentence of its own
+ * for an answer it cannot use throws it as one (`unreadAnswer`).
  */
 function asRestError(err: unknown): RestError {
   if (err instanceof RestError) return err;
-  return new RestError(502, {
-    error: "unreadable_body",
-    detail: err instanceof Error ? err.message : String(err),
+  setTimeout(() => {
+    throw err;
   });
+  return readFault();
 }
 
 interface State<T> {
@@ -198,6 +211,9 @@ export function useRest<T>(
   const retry = useRef<ReturnType<typeof setTimeout> | 0>(0);
   // Whether the latest read ended without reaching the engine (status 0).
   const unreached = useRef(false);
+  // Whether the engine's last answer holds the poll: a `503` it wrote, naming
+  // a wait (its retry is armed) or none (nothing repairs it by waiting).
+  const held = useRef(false);
 
   const run = useCallback(async (quiet: boolean): Promise<void> => {
     const mine = ++generation.current;
@@ -223,11 +239,13 @@ export function useRest<T>(
       const data = await readRef.current(abort.signal);
       if (generation.current !== mine) return;
       unreached.current = false;
+      held.current = false;
       setState({ key: current, data, error: null, loading: false });
     } catch (err) {
       if (generation.current !== mine || isAbort(err)) return;
       const error = asRestError(err);
       unreached.current = error.status === 0;
+      held.current = error.retryHint !== null;
       setState((prev) => ({
         key: current,
         // A REFUSAL REPLACES; A REQUEST THAT NEVER ARRIVED KEEPS.
@@ -266,7 +284,9 @@ export function useRest<T>(
 
   useEffect(() => {
     if (key === null || !pollMs) return;
-    const timer = setInterval(() => void run(true), pollMs);
+    const timer = setInterval(() => {
+      if (!held.current) void run(true);
+    }, pollMs);
     return () => clearInterval(timer);
   }, [key, pollMs, run]);
 

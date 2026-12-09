@@ -242,9 +242,14 @@ var errNoCore = errors.New("engine: Worklet, Doclet and Chatlet run over the " +
 // A NODE WITHOUT `data` builds none of it ([Engine.startRemote]). The store and
 // the fleet are not nil-checked: [New] refuses a Backends without either.
 func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Company) error {
+	// THE HARNESSES ITS BOXES RUN ON THIS HOST, before any line is sized from
+	// them: Gitlet's reserve and the runtime's limit read them.
+	e.holdBoxHarnesses(c.Config)
 	// A NODE WITHOUT `data` answers its seats' tools through a node that does.
 	if !HoldsEstate(boot) {
-		e.limitMemory(boot, nil)
+		if err := e.limitMemory(boot, nil); err != nil {
+			return err
+		}
 		return e.startRemote(c)
 	}
 	core := e.core.Load()
@@ -417,7 +422,9 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 		}
 	}
 	// THE RUNTIME'S MEMORY LIMIT, by what git holds where it serves Gitlet.
-	e.limitMemory(boot, git)
+	if err = e.limitMemory(boot, git); err != nil {
+		return err
+	}
 	// THE LEXICAL INDEX COVERS BOTH CORPORA, so it is built under EITHER backend,
 	// BEFORE the wiki block whose searcher takes it: gated on the wiki, a
 	// Worklet-and-Confluence company indexed none of its work items while still
@@ -1437,6 +1444,8 @@ func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 		Moves: func(actor builtin.Actor) builtin.WorkMover {
 			return halves.as(actor)
 		},
+		// THE WATCHES, where this node holds the tracker it writes them to.
+		Watches: e.workWatches(),
 		// THE PROJECT'S FILES: rows through the same halves, bytes through this
 		// node's object client, which reaches the data nodes directly, never
 		// through the estate service.
@@ -1984,6 +1993,11 @@ func OperatorWorkWriter(e *Engine) (func(estate.Actor) estate.WorkWriter, bool) 
 	}
 	return e.router.WriterAs, true
 }
+
+// OperatorWatches is the watch side for those surfaces, nil where this node
+// holds no tracker of its own: watches are read and written on the node's own
+// copy, which the estate router does not route.
+func OperatorWatches(e *Engine) func(builtin.Actor) builtin.WorkWatcher { return e.workWatches() }
 
 // OperatorPages is the knowledge base's read side as the operator's surfaces
 // reach it, through the router ([OperatorWork]'s reason), or false where this

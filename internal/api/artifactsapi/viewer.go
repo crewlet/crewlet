@@ -191,7 +191,7 @@ func (g Gate) List(ctx context.Context, reads Lister, p iam.Principal, q artifac
 			return ListPage{}, err
 		}
 		out.Contents = append(out.Contents, ListItem{
-			Artifact: shapeHead(item.Head, role, false),
+			Artifact: g.shapeHead(item.Head, role, false),
 			Pinned:   item.Pinned, OpenedAt: item.OpenedAt, FolderPath: item.FolderPath,
 		})
 	}

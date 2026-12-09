@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
+	"github.com/crewlet/crewlet/internal/gitlet/cache/cachetest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitletfault"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
@@ -1045,30 +1046,26 @@ func TestADamagedMidxBitmapIsRepaired(t *testing.T) {
 }
 
 // maintainersBitmap is RepoName's cache directory on node 0 once its
-// maintainer has written the multi-pack-index's bitmap and the commit-graph —
-// a cache that has served for MidxDebounce past its last push holds both —
-// waiting up to a minute: the debounce, its tick, and a loaded runner.
-// It waits for the runs to END (l's code_cache_maintained), not the files:
-// git writes the bitmap before renaming its index into place, and the cache
-// stamps a run's writes only as its step returns (cache's wrote), sparing a
-// file reported by a process older than the stamp. Damage made in either
-// window hits the old index, or its repair is spared.
+// maintainer has written the multi-pack-index's bitmap and the commit-graph, as
+// a cache that has served for MidxDebounce past its last push holds both: the
+// passes run at once (cachetest.Settle), so the case waits on the runs, never
+// the debounce and the tick. Settle returns once the runs have ENDED, not when
+// the files appear: git writes the bitmap before renaming its index into place,
+// and the cache stamps a run's writes only as its step returns (cache's wrote),
+// sparing a file reported by a process older than the stamp. Damage made in
+// either window hits the old index, or its repair is spared.
 func maintainersBitmap(t *testing.T, c *gitlettest.Case, l *logs) string {
 	t.Helper()
-	deadline := time.Now().Add(time.Minute)
-	for {
-		dir := incarnationDir(t, c)
-		found, _ := filepath.Glob(filepath.Join(dir, "objects", "pack", "multi-pack-index-*.bitmap"))
-		if len(found) > 0 && l.count("code_cache_maintained", `"index":"bitmap"`) > 0 &&
-			l.count("code_cache_maintained", `"graph":true`) > 0 {
-			return dir
-		}
-		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline, whose firing only fails the case
-			t.Fatalf("node 0's maintainer ended no run writing the bitmap and the commit-graph for %s in a "+
-				"minute: %q", gitlettest.RepoName, l.lines("code_cache_maintained"))
-		}
-		time.Sleep(100 * time.Millisecond) //fixedwait:liveness
+	incarnationDir(t, c)
+	ran := cachetest.Settle(c.Fleet.Nodes()[0].Cache())
+	dir := incarnationDir(t, c)
+	found, _ := filepath.Glob(filepath.Join(dir, "objects", "pack", "multi-pack-index-*.bitmap"))
+	if len(found) == 0 || l.count("code_cache_maintained", `"index":"bitmap"`) == 0 ||
+		l.count("code_cache_maintained", `"graph":true`) == 0 {
+		t.Fatalf("node 0's maintainer, settled, ended no run writing the bitmap and the commit-graph for %s "+
+			"(it ran %v): %q", gitlettest.RepoName, ran, l.lines("code_cache_maintained"))
 	}
+	return dir
 }
 
 // maintainedCopy is RepoName's copy on node 0 and the commit p pushes from work

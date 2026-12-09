@@ -64,8 +64,39 @@
 // have started the exchange all the same, and a CLOSE that overtakes its OPEN
 // keeps the request from starting at all.
 //
-// An OPEN repeated after a lost reply names the same exchange, so the holder
-// answers it as it answered the first and starts nothing twice.
+// EACH SIDE TRIES AGAIN AT MOST ONCE A ROUND TRIP: a holder pushing a frame
+// until it is acknowledged or [Idle] ends the exchange, and an entry sending
+// its OPEN until it is answered or its [openTries] are spent. A try not
+// answered — empty, refused, or with a reply that does not open — returns only
+// once its round trip has passed, because an ask to a side that is gone comes
+// back at once with nothing, as both queue backends answer a subject nobody
+// serves. Tried again at once, a frame would go as fast as the broker carries
+// it, on every exchange whose entry left without its CLOSE arriving, and an
+// entry would spend its tries in microseconds, then report that the holder had
+// answered none in their whole span. A try still ends at once on what it waits
+// for — an acknowledgement, a believed reply, or the exchange's first frame,
+// which answers an OPEN as surely — and when its exchange ends; and a push
+// whose entry holds the acknowledgement until its client has the frame has
+// spent its round trip by the time it comes back, so neither a healthy
+// exchange nor a slow reader waits for this. A CLOSE is sent once, with
+// nothing after it to pace, so it waits up to a round trip for its reply and
+// no longer.
+//
+// A CALLER CAN STOP WAITING FOR THE HOLDER ([Relay.Forward]'s giveUp): a node
+// that is stopping, or a wait whose own bound has passed. No OPEN goes out
+// after the ask under way and none is waited out, so the tries end as their
+// running out does, [Unanswered] with the CLOSE sent; but that ask is answered
+// as it comes, and the holder is asked once even by a caller that stopped
+// waiting before it began. A holder that is there answers at once and serves
+// the request, which turned away unasked would fail its client for nothing:
+// what is given up is the wait for a holder that does not answer, up to its
+// [openTries] round trips. Nothing is given up once the holder has answered or
+// pushed a frame: its request runs for as long as its client keeps it.
+//
+// An OPEN repeated after a lost or late reply names the same exchange, so the
+// holder answers it as it answered the first, admitting and starting nothing
+// twice: a copy that arrives while the first is still being admitted waits for
+// the first's verdict, as long as its entry reads the reply.
 //
 // # Every message is signed
 //

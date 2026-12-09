@@ -2,6 +2,7 @@ package queries_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -165,11 +166,15 @@ type noUnits struct{}
 func (noUnits) Units(context.Context) ([]string, error)                  { return nil, nil }
 func (noUnits) Seats(context.Context) ([]artifactsapi.RosterSeat, error) { return nil, nil }
 
+// qaBase is the deployment's external address the questions' links are on.
+const qaBase = "https://crewlet.example.com"
+
 // artifactsSeam is the artifacts' source over e.
 func artifactsSeam(e *artifactsEstate) *queries.ArtifactsSource {
 	return &queries.ArtifactsSource{
 		Gate: artifactsapi.Gate{Heads: e, Chart: authz.NoChart{}, Marks: e, Roster: noUnits{},
-			Limits: func() artifacts.Limits { return artifacts.Limits{CompanyBytes: 1, Artifacts: 1} }},
+			Limits:       func() artifacts.Limits { return artifacts.Limits{CompanyBytes: 1, Artifacts: 1} },
+			ExternalBase: qaBase},
 		Reads: e,
 	}
 }
@@ -295,6 +300,57 @@ func TestTheArtifactsQuestionsAnswerThroughTheOneAdmission(t *testing.T) {
 	}
 	if _, err := r.Answer(seated(t, "ada", iam.GrantAdmin), "artifact_usage", nil); err != nil {
 		t.Errorf("an administrator asking the usage: %v", err)
+	}
+}
+
+// AN ARTIFACT IS ANSWERED WITH ITS LINK (ADR-0200), on its own page and in a
+// listing, as [artifacts.ID.Link] builds it: the address the dashboard's Copy
+// link copies, so no client spells it. Read off the wire, where the dashboard
+// reads it. Mutation: shape a head without its link, or build it by hand on
+// the dashboard's address, and both fail.
+func TestAnArtifactIsAnsweredWithItsLink(t *testing.T) {
+	t.Parallel()
+	r := queries.NewRegistry()
+	queries.Register(r, queries.Sources{Artifacts: artifactsSeam(&artifactsEstate{})})
+	want := qaPage.Link(qaBase)
+
+	detail, err := r.Answer(seated(t, "bob"), "artifact", map[string]any{"id": qaPage.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Link string `json:"link"`
+	}
+	wire(t, detail, &page)
+	if page.Link != want {
+		t.Errorf("the artifact question answered the link %q, want %q", page.Link, want)
+	}
+
+	list, err := r.Answer(seated(t, "bob"), "artifacts", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed struct {
+		Contents []struct {
+			ID   string `json:"id"`
+			Link string `json:"link"`
+		} `json:"contents"`
+	}
+	wire(t, list, &listed)
+	if len(listed.Contents) != 1 || listed.Contents[0].Link != want {
+		t.Errorf("the listing answered %+v, want %s's link %q", listed.Contents, qaPage, want)
+	}
+}
+
+// wire is answer as a client decodes it, read into out.
+func wire(t *testing.T, answer, out any) {
+	t.Helper()
+	b, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, out); err != nil {
+		t.Fatal(err)
 	}
 }
 

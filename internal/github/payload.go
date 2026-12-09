@@ -6,6 +6,11 @@
 // agents' own installations under a token minted Read-only for the read. And
 // it serves the files of a repository Gitlet does not mirror to the atlas's
 // reader (ADR-0136, atlascode.go): a tree and a blob, never a choice of file.
+//
+// A check's probes read the same way (checkprobe.go): a workflow's latest
+// run, whether a run's logs hold a literal, a ref's check runs and an
+// environment's latest deployment, each under a token minted for the run with
+// Read-only of the one permission it needs, answering typed values only.
 package github
 
 import (

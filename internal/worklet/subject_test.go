@@ -15,8 +15,8 @@ import (
 // publishes and is delivered, but wakes nobody and writes nothing.
 func TestTheKindsAreAClosedEnumeratedSet(t *testing.T) {
 	t.Parallel()
-	if len(worklet.ObjectKinds) != 17 {
-		t.Fatalf("%d kinds are enumerated; the log carries seventeen",
+	if len(worklet.ObjectKinds) != 18 {
+		t.Fatalf("%d kinds are enumerated; the log carries eighteen",
 			len(worklet.ObjectKinds))
 	}
 	seen := map[worklet.ObjectKind]bool{}
@@ -42,7 +42,7 @@ func TestTheKindsAreAClosedEnumeratedSet(t *testing.T) {
 // an anchor row per read under this store's only writer. The trimmed record
 // removes anchors, identical ones each meant to land, and an anchor of its own
 // is the row it exists not to leave (ADR-0080).
-func TestOnlyTheTurnTheFlowTheBarrierAndTheTrimmedRecordAreUnarbitrated(t *testing.T) {
+func TestOnlyTheTurnTheFlowTheWatchTheBarrierAndTheTrimmedRecordAreUnarbitrated(t *testing.T) {
 	t.Parallel()
 	var unarbitrated []worklet.ObjectKind
 	for _, k := range worklet.ObjectKinds {
@@ -50,13 +50,14 @@ func TestOnlyTheTurnTheFlowTheBarrierAndTheTrimmedRecordAreUnarbitrated(t *testi
 			unarbitrated = append(unarbitrated, k)
 		}
 	}
-	if len(unarbitrated) != 4 ||
+	if len(unarbitrated) != 5 ||
 		!contains(unarbitrated, worklet.KindTurn) ||
 		!contains(unarbitrated, worklet.KindFlow) ||
+		!contains(unarbitrated, worklet.KindWatch) ||
 		!contains(unarbitrated, worklet.KindBarrier) ||
 		!contains(unarbitrated, worklet.KindTrimmed) {
 		t.Fatalf("the unarbitrated kinds are %v, want exactly the turn, the "+
-			"flow, the barrier and the trimmed record", unarbitrated)
+			"flow, the watch, the barrier and the trimmed record", unarbitrated)
 	}
 }
 

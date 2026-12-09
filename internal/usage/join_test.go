@@ -319,7 +319,9 @@ func TestTheJoinOfADayWithAnEarlierDerivationOfItIsTheDay(t *testing.T) {
 		}
 	}
 	for _, kind := range usage.Kinds {
-		if !kinds[kind] {
+		// THE METERS ARE NO OBJECT OF THE DERIVATION: they are the sum of its
+		// objects as published, and join by max ([usage.Meters.Join]).
+		if !kinds[kind] && kind != usage.KindMeters {
 			t.Errorf("the premise: no %s object was derived twice", kind)
 		}
 	}

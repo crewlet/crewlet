@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
@@ -40,17 +41,17 @@ const (
 // company's block, or [integration.ErrNotConfigured] where the company does
 // not connect Expo or gave the atlas no token: the token is optional, and
 // without it nothing at Expo is read.
-func atlasToken(in collect.Input) (token, account string, err error) {
-	if in.Config == nil {
+func atlasToken(company *config.Company, env *config.Resolver) (token, account string, err error) {
+	if company == nil {
 		return "", "", fmt.Errorf("expo: %w: no company document", integration.ErrNotConfigured)
 	}
-	cfg := in.Config.Integrations.Expo
-	if cfg == nil || !cfg.Enabled || cfg.Provisioning == nil || cfg.Atlas == nil || in.Env == nil {
+	cfg := company.Integrations.Expo
+	if cfg == nil || !cfg.Enabled || cfg.Provisioning == nil || cfg.Atlas == nil || env == nil {
 		return "", "", fmt.Errorf("expo: %w: integrations.expo is off or holds no atlas token",
 			integration.ErrNotConfigured)
 	}
-	account = strings.TrimSpace(in.Env.Value(cfg.Provisioning.AccountName))
-	token = strings.TrimSpace(in.Env.Value(cfg.Atlas.Token))
+	account = strings.TrimSpace(env.Value(cfg.Provisioning.AccountName))
+	token = strings.TrimSpace(env.Value(cfg.Atlas.Token))
 	if account == "" || token == "" {
 		return "", "", fmt.Errorf("expo: %w: the account name and integrations.expo.atlas.token did not "+
 			"both resolve", integration.ErrNotConfigured)
@@ -61,13 +62,13 @@ func atlasToken(in collect.Input) (token, account string, err error) {
 // agentOn is the agent whose sealed token is one of robot's own, "" where
 // none is. The atlas never reads as an agent's robot: Expo's own audit log
 // would then say the agent made the atlas's reads.
-func agentOn(in collect.Input, robot Actor) string {
-	for role := range in.Config.EachRole() {
+func agentOn(company *config.Company, env *config.Resolver, robot Actor) string {
+	for role := range company.EachRole() {
 		if role.Kind == org.KindHuman {
 			continue
 		}
 		handle := role.Seat().Handle()
-		sealed := strings.TrimSpace(in.Env.Value(
+		sealed := strings.TrimSpace(env.Value(
 			"${" + seataccess.SinkName(integration.KindExpo, TokenField, handle) + "}"))
 		if sealed != "" && prefixOf(robot, sealed) != "" {
 			return handle
@@ -76,11 +77,26 @@ func agentOn(in collect.Input, robot Actor) string {
 	return ""
 }
 
+// proveAtlas proves the atlas's robot a Viewer of account and no agent's, as
+// before every read with it. A token it turns down is a [*Refusal]; Expo not
+// answering is any other error.
+func proveAtlas(ctx context.Context, c *Client, company *config.Company, env *config.Resolver, account string) error {
+	robot, err := CheckAtlas(ctx, c, account)
+	if err != nil {
+		return err
+	}
+	if agent := agentOn(company, env, robot); agent != "" {
+		return &Refusal{Detail: "integrations.expo.atlas.token is a token of " + agent + "'s own robot.",
+			Hint: "Add a robot named " + AtlasRobotName + " for the atlas alone and paste its token."}
+	}
+	return nil
+}
+
 // Collect proves the atlas's robot is a Viewer and no agent's, then reads the
 // account's projects and reports them as claims in the integration's voice.
 // It writes nothing at Expo.
 func (atlasSource) Collect(ctx context.Context, in collect.Input) (collect.Read, error) {
-	token, name, err := atlasToken(in)
+	token, name, err := atlasToken(in.Config, in.Env)
 	if err != nil {
 		return collect.Read{}, err
 	}
@@ -93,7 +109,7 @@ func (atlasSource) Collect(ctx context.Context, in collect.Input) (collect.Read,
 	if err != nil {
 		return collect.Read{}, err
 	}
-	robot, err := CheckAtlas(ctx, client, name)
+	err = proveAtlas(ctx, client, in.Config, in.Env, name)
 	if refusal, ok := IsRefusal(err); ok {
 		// A TOKEN THE CHECK TURNS DOWN READS NOTHING, a robot that can change
 		// something above all: the read fails, so nothing is recorded or retired.
@@ -105,10 +121,6 @@ func (atlasSource) Collect(ctx context.Context, in collect.Input) (collect.Read,
 	}
 	if err != nil {
 		return collect.Read{}, fmt.Errorf("expo: check the atlas's token: %w", integration.Reject(err, Status(err)))
-	}
-	if agent := agentOn(in, robot); agent != "" {
-		return collect.Read{}, fmt.Errorf("expo: integrations.expo.atlas.token is a token of %s's own robot; "+
-			"add a robot named %s for the atlas alone and paste its token", agent, AtlasRobotName)
 	}
 	said, projects, err := client.Projects(ctx, name)
 	if err != nil {

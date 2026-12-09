@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
@@ -126,6 +127,130 @@ func TestALeaseWrittenJustBeforeAGateIsInIt(t *testing.T) {
 				attempt, floor, found, err, olderProtocol)
 		}
 	}
+}
+
+// A LEASE REPLACED WHILE THE VIEW WALKS TOWARD IT IS IN THE GATE.
+//
+// The watch walks the bucket by sequence and the broker passes over a record
+// already replaced, so an older build's lease renewed after the barrier read
+// its target, but before the walk reached the lease, reaches the view only
+// past the target. The case starts the walk at exactly that moment and holds
+// it there: the floor must still name the older build.
+//
+// Mutation: let the barrier pass once the view reaches its target, whatever
+// the walk skipped, and the floor is the newer build's.
+func TestALeaseReplacedWhileTheViewWalksTowardItIsInTheGate(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openStore(t, embeddedNATS(t), coordtest.LongTTL)
+	claim := func(name, owner string, protocol int) *coord.Lease {
+		t.Helper()
+		lease, _, err := s.TryAcquire(ctx, coord.NodeResource(name), coord.AcquireOptions{
+			Owner: owner, TTL: coordtest.LongTTL, Protocol: protocol, Ungated: true})
+		if err != nil || lease == nil {
+			t.Fatalf("claim %s: (%v, %v)", name, lease, err)
+		}
+		return lease
+	}
+	older := claim("old", "old:1", olderProtocol)
+	claim("new", "new:1", newerProtocol)
+	s.gate.mu.Lock()
+	started := s.gate.run != nil
+	s.gate.mu.Unlock()
+	if started {
+		t.Fatal("an ungated claim started the view, so this case cannot start its walk")
+	}
+	walk := &heldWalk{KeyValue: s.leases.list, begin: make(chan struct{}),
+		release: make(chan struct{})}
+	reads := make(chan struct{}, 8)
+	s.leases.list, s.view = walk, readSignals{JetStream: s.view, read: reads}
+
+	type floorAnswer struct {
+		floor int
+		found bool
+		err   error
+	}
+	answered := make(chan floorAnswer, 1)
+	go func() {
+		floor, found, err := s.FleetProtocolFloor(ctx)
+		answered <- floorAnswer{floor, found, err}
+	}()
+	<-reads
+	target, _, err := s.streamPoint(ctx, s.leases)
+	if err != nil {
+		t.Fatalf("read the bucket's last write: %v", err)
+	}
+	if ok, err := s.Renew(ctx, older.Resource, older.Owner, older.Epoch, coordtest.LongTTL); err != nil || !ok {
+		t.Fatalf("renew the older build's lease: (%v, %v)", ok, err)
+	}
+	walk.upTo = target
+	close(walk.begin)
+
+	var got floorAnswer
+	select {
+	case got = <-answered:
+	case <-reads:
+		close(walk.release)
+		got = <-answered
+	}
+	if got.err != nil || !got.found || got.floor != olderProtocol {
+		t.Fatalf("the floor is (%d, %v, %v) with the older build's lease renewed while the "+
+			"view walked toward it, want %d", got.floor, got.found, got.err, olderProtocol)
+	}
+}
+
+// heldWalk starts the gate view's watch only once begin is closed, so the
+// broker's walk begins after what the case wrote by then, and hands over
+// nothing past revision upTo, set before begin closes, until release is closed.
+type heldWalk struct {
+	jetstream.KeyValue
+	begin, release chan struct{}
+	upTo           uint64
+}
+
+func (w *heldWalk) WatchAll(ctx context.Context, opts ...jetstream.WatchOpt) (jetstream.KeyWatcher, error) {
+	out := make(chan jetstream.KeyValueEntry)
+	go func() {
+		defer close(out)
+		select {
+		case <-w.begin:
+		case <-ctx.Done():
+			return
+		}
+		watch, err := w.KeyValue.WatchAll(ctx, opts...)
+		if err != nil {
+			return
+		}
+		defer func() { _ = watch.Stop() }()
+		for kve := range watch.Updates() {
+			if kve != nil && kve.Revision() > w.upTo {
+				select {
+				case <-w.release:
+				case <-ctx.Done():
+					return
+				}
+			}
+			select {
+			case out <- kve:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return stubWatcher{ch: out}, nil
+}
+
+// readSignals is a client that says each time a stream's state was read
+// through it, once the answer is in.
+type readSignals struct {
+	jetstream.JetStream
+	read chan<- struct{}
+}
+
+func (r readSignals) Stream(ctx context.Context, name string) (jetstream.Stream, error) {
+	stream, err := r.JetStream.Stream(ctx, name)
+	r.read <- struct{}{}
+	return stream, err
 }
 
 // THE VIEW STOPS WHEN NOTHING JUDGES A GATE, AND STARTS AGAIN WHEN SOMETHING

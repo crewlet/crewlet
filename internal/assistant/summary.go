@@ -66,7 +66,8 @@ func (s *Service) summarize(ctx context.Context, t *turn, meter toolloop.BudgetM
 }
 
 // summarizeConversation makes the summary call and records the summary, when
-// enough messages have gathered past the window; nil when none is due.
+// enough exchanges have gathered before the window; nil when none is due. A
+// plan step's run is never folded in ([summarizable]).
 func (s *Service) summarizeConversation(ctx context.Context, t *turn,
 	meter toolloop.BudgetMeter) error {
 
@@ -80,14 +81,14 @@ func (s *Service) summarizeConversation(ctx context.Context, t *turn,
 	if prior != nil {
 		from, apps = prior.Through, slices.Clone(prior.Apps)
 	}
-	through := len(entries) - HistoryMessages
-	if through-from < SummaryBatch {
+	folded, through := summarizable(entries, from)
+	if len(folded) < SummaryBatch {
 		return nil
 	}
 	if err = toolloop.Refusal(ctx, meter); err != nil {
 		return err
 	}
-	for _, e := range entries[from:through] {
+	for _, e := range folded {
 		apps = append(apps, e.Apps...)
 	}
 	fence := provenance.NewBoundary()
@@ -97,7 +98,7 @@ func (s *Service) summarizeConversation(ctx context.Context, t *turn,
 	if err != nil {
 		return err
 	}
-	completion, err := provider.Complete(ctx, summaryRequest(fence, prior, entries[from:through]))
+	completion, err := provider.Complete(ctx, summaryRequest(fence, prior, folded))
 	if completion != nil && meter != nil {
 		if _, spendErr := meter.Spend(context.WithoutCancel(ctx),
 			completion.InputTokens+completion.OutputTokens); spendErr != nil {
@@ -134,8 +135,11 @@ func summaryRequest(fence provenance.Boundary, prior *historySummary,
 	in.WriteString("The messages to fold in, oldest first:\n")
 	for _, e := range entries {
 		who := "Person"
-		if e.Role == wire.RoleAssistant {
+		switch {
+		case e.Role == wire.RoleAssistant:
 			who = "Ask Crewlet"
+		case e.PlansOwn:
+			who = "The plan, for the person"
 		}
 		fmt.Fprintf(&in, "\n%s: %s\n", who,
 			provenance.Neutralise(fence, textcut.Within(e.Text, summaryEntryBytes)))

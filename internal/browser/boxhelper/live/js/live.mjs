@@ -2,9 +2,11 @@
 // relay.sock, listening before the supervisor says ready, and, told what the
 // supervisor does, the pages of each browser it launches, the page in view,
 // the screen while the relay's watch says on, the state, and the check-in of
-// the relay's job. helper.mjs composes it with the supervisor, which imports
-// nothing of it. internal/browser/boxhelper/live's package doc carries the
-// argument.
+// the relay's job; and beside it, where helper.mjs composes one, a person's
+// control (internal/browser/boxhelper/control), which it hands relay.sock's
+// holds, each browser launched, its registry of pages and a way to its job's
+// relay. The supervisor imports nothing of either.
+// internal/browser/boxhelper/live's package doc carries the argument.
 
 import { randomBytes } from "node:crypto"
 
@@ -13,11 +15,12 @@ import { listen } from "./relaysock.mjs"
 import { Screen } from "./screen.mjs"
 import { RUNNING, States } from "./state.mjs"
 
-// attachment is the live view as the supervisor takes an attachment.
-export function attachment() {
+// attachment is the live view as the supervisor takes an attachment, with
+// a person's control beside it where control(s, view) builds one.
+export function attachment({ control } = {}) {
   return {
     attach: async (s) => {
-      const view = new Live(s)
+      const view = new Live(s, control)
       await view.listen()
       return view.hooks()
     },
@@ -26,12 +29,12 @@ export function attachment() {
 
 // Live is one supervisor's live view.
 class Live {
-  constructor(s) {
+  constructor(s, control) {
     this.s = s
     this.launch = s.launch
     this.clock = s.clock
     this.log = s.io.log
-    this.states = new States(this.launch.state)
+    this.states = new States(this.launch.state, this.launch.control)
     this.running = undefined
     this.major = 0
     this.version = undefined
@@ -53,9 +56,13 @@ class Live {
       clock: this.clock,
       log: this.log,
       frames: this.launch.frames,
-      major: () => this.major,
       boot: () => this.pages.boot,
       emit: (header, jpeg) => this.relay?.send(header, jpeg),
+    })
+    this.control = control?.(s, {
+      changed: () => this.changed(),
+      pages: this.pages,
+      send: (job, header) => this.sendTo(job, header),
     })
   }
 
@@ -82,6 +89,10 @@ class Live {
         this.relay = undefined
         this.screen.watched(undefined)
       },
+      control:
+        this.control === undefined
+          ? undefined
+          : (conn, header) => (conn === this.relay ? this.control.record(conn.job, header) : undefined),
     })
   }
 
@@ -91,11 +102,13 @@ class Live {
         this.version = context.browser().version()
         this.major = Number(this.version.split(".")[0])
         this.pages.launched(context)
+        this.control?.launched(context)
       },
       onState: (state) => this.state(state),
       onModel: (job) => this.model(job),
       onTabs: (job, action, answer) => this.pages.told(job, action, answer),
       close: () => this.close(),
+      ...this.control?.hooks(),
     }
   }
 
@@ -115,6 +128,7 @@ class Live {
     this.modelJob = job
     this.modelSince = now
     this.pages.model(job)
+    this.control?.model(job)
     const relay = this.relay
     if (relay !== undefined && (job === relay.job) !== relay.connected) {
       relay.connected = job === relay.job
@@ -124,9 +138,11 @@ class Live {
   }
 
   // relayed is a relay's connection, accepted: told the newest state and its
-  // job's check-in, its screen waiting for its own watch.
+  // job's check-in, its screen waiting for its own watch, and a hold of
+  // another job ended before that state is made.
   relayed(conn) {
     this.relay = conn
+    this.control?.relayed(conn.job)
     this.screen.watched(undefined)
     conn.connected = this.modelJob === conn.job
     if (conn.connected) conn.since = this.modelSince
@@ -135,9 +151,21 @@ class Live {
     this.checkin()
   }
 
+  // sendTo sends header to the relay where it is job's, answering whether it
+  // did: a hold's report is its job's hub's alone.
+  sendTo(job, header) {
+    if (this.relay?.job !== job) return false
+    this.relay.send(header)
+    return true
+  }
+
+  // checkin tells the relay whether its job's shim holds the browser, and
+  // what of a person's control the box plays, which only the control says.
   checkin() {
     const r = this.relay
-    if (r !== undefined) r.send({ t: "checkin", v: 1, job: r.job, connected: r.connected, since_ms: r.since })
+    if (r === undefined) return
+    const plays = this.control?.plays() ?? []
+    r.send({ t: "checkin", v: 1, job: r.job, connected: r.connected, since_ms: r.since, plays })
   }
 
   // changed publishes what changed once the current task is done, so a
@@ -159,7 +187,8 @@ class Live {
     if (this.relay === undefined || this.running === undefined) return
     const tabs = this.pages.tabs()
     if (tabs.length > this.launch.state.max_tabs) this.log("tabs_left_out", { tabs: tabs.length - this.launch.state.max_tabs })
-    this.relay.send({ t: "state", ...this.states.make(this.pages.boot, this.running, tabs) })
+    const fields = this.control?.fields()
+    this.relay.send({ t: "state", ...this.states.make(this.pages.boot, this.running, tabs, fields) })
   }
 
   // chromium is the browser served, as the relay's hello is answered.
@@ -169,6 +198,7 @@ class Live {
   }
 
   close() {
+    this.control?.close()
     this.server?.close()
     this.relay = undefined
     this.screen.close()

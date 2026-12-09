@@ -203,3 +203,12 @@ func PageAction(id uuid.UUID, path, revision string, payload []byte,
 	return wire.ActionEvent{ActionID: id, Name: strings.TrimPrefix(path, PageActionPath),
 		ProposalID: &id, SourceRevision: revision, Payload: payload, Confirm: confirm}
 }
+
+// BrowserAction is the `action` frame that hands a browser call to the tab
+// holding its scope: named by the call, its source revision the scope it was
+// prepared in, which the tab hands the bridge, and read, since the turn waits
+// on the report.
+func BrowserAction(id uuid.UUID, path, scope string, payload []byte) wire.ActionEvent {
+	return wire.ActionEvent{ActionID: id, Name: strings.TrimPrefix(path, wire.BrowserActionPath),
+		ProposalID: &id, SourceRevision: scope, Payload: payload, Confirm: wire.ConfirmRead}
+}

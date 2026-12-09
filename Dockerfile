@@ -1,9 +1,11 @@
 # The Crewlet engine as a container image.
 #
-# The binary is copied in rather than built here: goreleaser has already
-# cross-compiled every target from one checkout, and building again inside
-# the image would produce a SECOND binary for linux — one nobody checksummed
-# and nobody signed.
+# The binary is copied in rather than built here: the build context is the
+# repository after goreleaser has run (`goreleaser build --snapshot` for main's
+# image, `goreleaser release` for a tag's, `make snapshot` locally), and the
+# image takes its binary from dist/. Building again inside the image would
+# produce a SECOND binary for linux, one the archives' checksums do not name.
+# .dockerignore admits only what the COPY lines below read.
 #
 # # Why a userland, and not distroless
 #
@@ -52,8 +54,8 @@
 # would ship, signed under this repository's identity, with no change anybody
 # reviewed — the git stage's included, since the git it compiles is copied
 # into the image. The digest is what Dependabot's `docker` entry moves, so a
-# new base arrives as a `build(deps)` pull request, which release.yml's
-# snapshot job builds.
+# new base arrives as a `build(deps)` pull request, which
+# release-check.yml's snapshot builds.
 
 # THE GIT A GITLET NODE RUNS, built here rather than installed: Debian trixie
 # ships 2.47, and the git every pool runs is the one scripts/git-pin.env pins —
@@ -68,7 +70,7 @@
 # where compiling git took 812 s against 87 s cross-compiled on four vCPUs —
 # and the cross-compiled stage runs beside the runtime stage's emulated
 # apt-get, which the arm64 image pays anyway (RELEASING.md has the minutes).
-FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS git
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS git
 ARG TARGETARCH
 # The toolchain for the target — gcc where the target is this platform,
 # Debian's cross toolchain where it is not — and the target architecture's
@@ -96,15 +98,15 @@ RUN GIT_PIN_TARGET_ARCH="$TARGETARCH" GIT_PIN_PREFIX=/usr/local DESTDIR=/out /sr
 # THE DICTATION RECOGNIZER, the target's library and the model, baked in so a
 # pod needs no egress for it. The target's own binary fetches and verifies both
 # (`crewlet speech prepare`, pinned in internal/speech): a context holds no other.
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS speech
-ARG TARGETPLATFORM
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS speech
+ARG TARGETARCH
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-COPY ${TARGETPLATFORM}/crewlet /usr/local/bin/crewlet
+COPY dist/crewlet_linux_${TARGETARCH}_*/crewlet /usr/local/bin/crewlet
 RUN crewlet speech prepare -dir /out/usr/local/share/crewlet/speech
 
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # ca-certificates: every vendor call is HTTPS, and a container with no trust
 # store fails them all with an error that names the certificate rather than
@@ -120,9 +122,17 @@ FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f0
 # tini: the engine spawns process trees, and PID 1 without a reaper collects
 # zombies until the pid table fills — the same reason local.go passes --init
 # to the container sandbox backend.
+# The upgrade: the digest pins the base as it was built, so a Debian security
+# fix published since reaches the image only here; the image scan
+# (RELEASING.md, "The image scan") fails a build that still lacks one.
+# The setuid and setgid bits come off every file (mount, su, passwd and the
+# rest the base ships): the engine's user runs configured shell commands, and
+# a setuid binary is a path from it to root. The last RUN checks none is left.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates libcurl3t64-gnutls tini \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
 # git, built above, under /usr/local: GPLv2. The image redistributes it, so
 # /usr/local/share/doc/git/ carries its licence texts, its corresponding
@@ -167,19 +177,15 @@ RUN --mount=type=bind,source=scripts/git-pin.env,target=/tmp/git-pin.env \
 # A non-root user, and a HOME it can write: the harness workspaces, the
 # store file and an embedded stream's directory are all written under paths
 # the engine derives from the running user.
+# `USER` comes after the last RUN, which runs as root.
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin crewlet
-USER crewlet
-WORKDIR /home/crewlet
 
-# goreleaser stages each platform's binary under its own TARGETPLATFORM
-# directory in the build context, so ONE Dockerfile serves every architecture
-# and no stage here compiles the engine: the one stage that cross-compiles
-# anything is git's, above. The image of main is built from this file too,
-# from the context `make image-context` stages in the same layout — the
-# binaries, the notices and the git pin and recipe the git stage reads — so a
-# path changed here is changed there.
-ARG TARGETPLATFORM
-COPY ${TARGETPLATFORM}/crewlet /usr/local/bin/crewlet
+# goreleaser's binary for this platform: dist/<build id>_<os>_<arch>_<level>,
+# the level (amd64's v1, arm64's v8.0) matched by the glob. ONE Dockerfile
+# serves every architecture, and the one stage that compiles anything is
+# git's, above.
+ARG TARGETARCH
+COPY dist/crewlet_linux_${TARGETARCH}_*/crewlet /usr/local/bin/crewlet
 # Beside the binary, where internal/speech looks before downloading anything.
 COPY --from=speech /out/usr/local/share/crewlet/ /usr/local/share/crewlet/
 # The note helper a box runs, both arches whatever this image's: a box's arch
@@ -189,11 +195,20 @@ COPY build/notehelper/notehelper-linux-amd64 build/notehelper/notehelper-linux-a
 
 # The license, its notice and the third-party notices, where Debian keeps a
 # package's: the image redistributes the binary and everything it links, so it
-# owes the same notices the release archives carry. goreleaser stages these
-# four files from the checkout (dockers_v2 extra_files in .goreleaser.yaml),
-# and `make image-context` stages the same four.
+# owes the same notices the release archives carry: goreleaser's before hooks
+# write build/, as they do for the archives.
 COPY LICENSE NOTICE build/notices/THIRD_PARTY_NOTICES.txt /usr/share/doc/crewlet/
 COPY static/dashboard/THIRD_PARTY_NOTICES.txt /usr/share/doc/crewlet/dashboard/
+
+# NO SETUID OR SETGID FILE, held after every layer that adds files rather than
+# by a scan that reads the image later: a file that keeps or gains the bit
+# fails the build here, on every platform.
+RUN set -eu; \
+    found="$(find / -xdev -perm /6000 -type f)"; \
+    if [ -n "$found" ]; then echo "setuid or setgid files in the image:" >&2; echo "$found" >&2; exit 1; fi
+
+USER crewlet
+WORKDIR /home/crewlet
 
 # The node's HTTP port, bound whenever Tier A's `api.port` is set — the
 # operator's choice rather than the company's; `api.port: 0` serves no HTTP at

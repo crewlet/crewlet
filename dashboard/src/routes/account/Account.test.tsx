@@ -28,6 +28,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
+import { toastText } from "~/testing.tsx";
 
 import { Account, passwordState } from "./Account.tsx";
 import { fmtDate, fmtDateTime } from "~/lib/format.ts";
@@ -405,8 +406,10 @@ describe("changing the password", () => {
     expect(screen.queryByLabelText("Code")).toBeNull();
     const before = sessionReads();
     await fill("the old long passphrase", "a brand new long passphrase");
-    expect(await screen.findByText("Password changed. Signed out everywhere else.")).toBeDefined();
-    expect(screen.getByText("Password changed. Signed out everywhere else.")).toBeDefined();
+    // SAID BY ITS TOAST, and the dialog closes: no success line is left in it.
+    await waitFor(() => expect(toastText()).toContain("Signed out everywhere else."));
+    expect(toastText()).toContain("Password changed");
+    expect(screen.queryByRole("dialog", { name: "Change password" })).toBeNull();
     expect(engineIs.writes()).toHaveLength(1);
     expect(engineIs.writes()[0]!.body).toEqual({
       current_password: "the old long passphrase",
@@ -517,7 +520,7 @@ describe("changing the password while holding a second factor", () => {
     expect(await screen.findByLabelText("Code")).toBeDefined();
     expect(screen.getByText("The current code from your app, or a recovery code.")).toBeDefined();
     await fill(" 123456 ");
-    expect(await screen.findByText("Password changed. Signed out everywhere else.")).toBeDefined();
+    await waitFor(() => expect(toastText()).toContain("Signed out everywhere else."));
     expect(engineIs.writes()).toHaveLength(1);
     expect(engineIs.writes()[0]!.body).toEqual({
       current_password: "the old long passphrase",
@@ -554,6 +557,44 @@ describe("changing the password while holding a second factor", () => {
     expect(await screen.findByText("Wrong password or code. Try again.")).toBeDefined();
     expect(screen.getByLabelText("Code")).toHaveProperty("value", "");
     expect(currentSessionNeed()).toBeNull();
+  });
+
+  // ONLY THE ENGINE ANSWERS ABOUT WHAT WAS TYPED: a gateway's 401 naming the
+  // sign-in's codes is no wrong code and no ask for one (`RestError.unanswered`),
+  // so the change is said unconfirmed by who answered, and no code field is
+  // drawn.
+  // Mutation: read the code whoever wrote the answer, and the gateway's 401 says
+  // the code was wrong, or draws a code field.
+  test("a gateway's 401 naming the sign-in's codes is no wrong code and no ask for one", async () => {
+    const gateway = (error: string) => () =>
+      new Response(JSON.stringify({ error }), { status: 401 });
+    engine({ writes: { "POST /auth/password": gateway("sign_in_refused") } });
+    mount();
+    await fill("000000");
+    expect(
+      await screen.findByText(
+        "Something in front of the engine answered 401. Couldn’t confirm the change. Try your new password.",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByText("Wrong password or code. Try again.")).toBeNull();
+    cleanup();
+    engine({
+      credentials: [PASSWORD],
+      writes: { "POST /auth/password": gateway("second_factor_required") },
+    });
+    mount();
+    await screen.findByRole("button", { name: "Set up…" });
+    await openPasswordDialog();
+    type("Current password", "the old long passphrase");
+    type("New password", "a brand new long passphrase");
+    type("Confirm new password", "a brand new long passphrase");
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(
+      await screen.findByText(
+        "Something in front of the engine answered 401. Couldn’t confirm the change. Try your new password.",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByLabelText("Code")).toBeNull();
   });
 
   // THE ENGINE IS WHAT DECIDES whether a code is held: a list that is behind

@@ -49,6 +49,7 @@ import {
   TriangleAlertGlyph,
 } from "@crewlethq/icons/glyphs";
 import { VendorMark, type Vendor } from "@crewlethq/icons";
+import { INTEGRATION_VENDORS } from "~/lib/integrationVendors.ts";
 import { TOOL_TONE } from "~/lib/toolState.ts";
 import { QueryState } from "~/components/common.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
@@ -72,7 +73,7 @@ import { useOrg } from "~/lib/store-hooks.ts";
 import { indexOrg, seatLookup } from "~/lib/seats.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import { ADMIN, needsWords } from "~/lib/access.ts";
-import { authorityWords } from "~/lib/refusal.ts";
+import { authorityWords, refusalText } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
 import type { EventRecord, SetupRun } from "~/protocol/types.ts";
 import {
@@ -126,7 +127,7 @@ export interface Entry {
   /** The API rows that together are this tool. Most tools have one. */
   surfaces: Surface[];
   /**
-   * This tool's page on docs.crewlet.ai, `docs/integrations/<doc>.md` in the
+   * This tool's page on docs.crewlet.com, `docs/integrations/<doc>.md` in the
    * engine's tree, for the one tile that has nothing a person can do from
    * here: Learn more.
    */
@@ -213,7 +214,7 @@ export const CATALOG: Entry[] = [
     key: "slack",
     name: "Slack",
     description: "Mentions, threads and direct messages in your workspace.",
-    vendor: "slack",
+    vendor: INTEGRATION_VENDORS.slack,
     surfaces: surfacesOf("slack"),
     doc: "slack",
   },
@@ -221,7 +222,7 @@ export const CATALOG: Entry[] = [
     key: "mattermost",
     name: "Mattermost",
     description: "Self-hosted chat: mentions, channels and direct messages.",
-    vendor: "mattermost",
+    vendor: INTEGRATION_VENDORS.mattermost,
     surfaces: surfacesOf("mattermost"),
     doc: "mattermost",
   },
@@ -229,7 +230,7 @@ export const CATALOG: Entry[] = [
     key: "atlassian",
     name: "Atlassian",
     description: "Jira issues and Confluence pages.",
-    vendor: "atlassian",
+    vendor: INTEGRATION_VENDORS.atlassian,
     surfaces: surfacesOf("atlassian"),
     doc: "jira",
   },
@@ -237,7 +238,7 @@ export const CATALOG: Entry[] = [
     key: "github",
     name: "GitHub",
     description: "Issues, pull requests and failed checks.",
-    vendor: "github",
+    vendor: INTEGRATION_VENDORS.github,
     surfaces: surfacesOf("github"),
     doc: "github",
   },
@@ -245,7 +246,7 @@ export const CATALOG: Entry[] = [
     key: "gitlab",
     name: "GitLab",
     description: "Merge requests, pipelines and code.",
-    vendor: "gitlab",
+    vendor: INTEGRATION_VENDORS.gitlab,
     surfaces: surfacesOf("gitlab"),
     doc: "gitlab",
   },
@@ -253,7 +254,7 @@ export const CATALOG: Entry[] = [
     key: "datadog",
     name: "Datadog",
     description: "Alerts reach seats by tag.",
-    vendor: "datadog",
+    vendor: INTEGRATION_VENDORS.datadog,
     surfaces: surfacesOf("datadog"),
     doc: "datadog",
   },
@@ -261,7 +262,7 @@ export const CATALOG: Entry[] = [
     key: "cloudflare",
     name: "Cloudflare",
     description: "Zones, cache and DNS.",
-    vendor: "cloudflare",
+    vendor: INTEGRATION_VENDORS.cloudflare,
     surfaces: surfacesOf("cloudflare"),
     doc: "cloudflare",
   },
@@ -269,7 +270,7 @@ export const CATALOG: Entry[] = [
     key: "scaleway",
     name: "Scaleway",
     description: "Projects, servers, networks and storage.",
-    vendor: "scaleway",
+    vendor: INTEGRATION_VENDORS.scaleway,
     surfaces: surfacesOf("scaleway"),
     doc: "scaleway",
   },
@@ -277,7 +278,7 @@ export const CATALOG: Entry[] = [
     key: "expo",
     name: "Expo",
     description: "EAS builds, updates and submissions.",
-    vendor: "expo",
+    vendor: INTEGRATION_VENDORS.expo,
     surfaces: surfacesOf("expo"),
     doc: "expo",
   },
@@ -286,7 +287,7 @@ export const CATALOG: Entry[] = [
     name: "Meta Ads Manager",
     description:
       "Ad accounts, campaigns, ad sets, budgets and insights for Facebook and Instagram ads.",
-    vendor: "meta-ads",
+    vendor: INTEGRATION_VENDORS.meta_ads,
     surfaces: surfacesOf("meta_ads"),
     doc: "meta-ads",
   },
@@ -294,7 +295,7 @@ export const CATALOG: Entry[] = [
     key: "app_store_connect",
     name: growthProductName("app_store_connect"),
     description: "Apps, listings, reviews and replies, TestFlight, prices, sales and analytics.",
-    vendor: "app-store-connect",
+    vendor: INTEGRATION_VENDORS.app_store_connect,
     surfaces: surfacesOf("app_store_connect"),
     doc: "app-store-connect",
   },
@@ -303,7 +304,7 @@ export const CATALOG: Entry[] = [
     name: "Apple Ads",
     description:
       "Campaigns, ad groups, keywords, budgets and reports for App Store and Apple Maps ads.",
-    vendor: "apple-ads",
+    vendor: INTEGRATION_VENDORS.apple_ads,
     surfaces: surfacesOf("apple_ads"),
     doc: "apple-ads",
   },
@@ -311,7 +312,7 @@ export const CATALOG: Entry[] = [
     key: "google_play",
     name: "Google Play",
     description: "Store listings, reviews and replies, releases, products, prices and vitals.",
-    vendor: "google-play",
+    vendor: INTEGRATION_VENDORS.google_play,
     surfaces: surfacesOf("google_play"),
     doc: "google-play",
   },
@@ -319,7 +320,7 @@ export const CATALOG: Entry[] = [
     key: "digitalocean",
     name: "DigitalOcean",
     description: "Droplets, Kubernetes, databases and DNS.",
-    vendor: "digitalocean",
+    vendor: INTEGRATION_VENDORS.digitalocean,
     surfaces: surfacesOf("digitalocean"),
     doc: "digitalocean",
   },
@@ -327,7 +328,7 @@ export const CATALOG: Entry[] = [
     key: "aws",
     name: "AWS",
     description: "EC2, ECS, EKS, Lambda, RDS, S3 and CloudWatch.",
-    vendor: "aws",
+    vendor: INTEGRATION_VENDORS.aws,
     surfaces: surfacesOf("aws"),
     doc: "aws",
   },
@@ -335,7 +336,7 @@ export const CATALOG: Entry[] = [
     key: "google_cloud",
     name: "Google Cloud",
     description: "Projects, VMs, GKE, Cloud Run and Cloud SQL.",
-    vendor: "google-cloud",
+    vendor: INTEGRATION_VENDORS.google_cloud,
     surfaces: surfacesOf("google_cloud"),
     doc: "google-cloud",
   },
@@ -345,7 +346,7 @@ export const CATALOG: Entry[] = [
     description: "Your own servers, over SSH.",
     // NO THIRD PARTY: SSH is a protocol, so the kit draws Crewlet's own key for
     // it, never the brand mark the built-in services carry.
-    vendor: "ssh",
+    vendor: INTEGRATION_VENDORS.ssh,
     surfaces: surfacesOf("ssh"),
     doc: "ssh",
   },
@@ -353,7 +354,7 @@ export const CATALOG: Entry[] = [
     key: "google_analytics",
     name: "Google Analytics",
     description: "Properties, traffic and conversion reports, and every setting.",
-    vendor: "google-analytics",
+    vendor: INTEGRATION_VENDORS.google_analytics,
     surfaces: surfacesOf("google_analytics"),
     doc: "google-analytics",
   },
@@ -361,7 +362,7 @@ export const CATALOG: Entry[] = [
     key: "admob",
     name: "AdMob",
     description: "App earnings, ad units and mediation, and every setting the API offers.",
-    vendor: "google-admob",
+    vendor: INTEGRATION_VENDORS.admob,
     surfaces: surfacesOf("admob"),
     doc: "admob",
   },
@@ -370,7 +371,7 @@ export const CATALOG: Entry[] = [
     name: "AdSense",
     description:
       "Website earnings, sites, ad units, channels and policy alerts, and every setting the API offers.",
-    vendor: "google-adsense",
+    vendor: INTEGRATION_VENDORS.adsense,
     surfaces: surfacesOf("adsense"),
     doc: "adsense",
   },
@@ -378,7 +379,7 @@ export const CATALOG: Entry[] = [
     key: "google_ads",
     name: "Google Ads",
     description: "Campaigns, budgets, bids, ads and reports, spend held to your caps.",
-    vendor: "google-ads",
+    vendor: INTEGRATION_VENDORS.google_ads,
     surfaces: surfacesOf("google_ads"),
     doc: "google-ads",
   },
@@ -387,7 +388,7 @@ export const CATALOG: Entry[] = [
     name: "Search Console",
     description:
       "Search performance, sitemaps, URL inspection, verification and Indexing API notices.",
-    vendor: "google-search-console",
+    vendor: INTEGRATION_VENDORS.search_console,
     surfaces: surfacesOf("search_console"),
     doc: "google-search-console",
   },
@@ -1201,11 +1202,7 @@ export function SeatStep({
       })) as AppManifest;
       postManifest(answer);
     } catch (err) {
-      setRefused(
-        err instanceof RestError
-          ? err.detail || err.hint || err.code || "The engine refused that."
-          : String(err),
-      );
+      setRefused(refusalText(err));
     } finally {
       setBusy(false);
     }
@@ -1778,7 +1775,8 @@ const EMPTY_RUNS: SetupRun[] = [];
  * still going, which is what makes a running pass readable WHILE it runs
  * rather than by fetching every other pass's findings again beside it.
  *
- * `missing` is the engine's own 404 and is NOT an error to draw in red: a run
+ * `missing` is the engine's own 404 ([RestError.unanswered]: a gateway's says
+ * nothing of the run) and is NOT an error to draw in red: a run
  * is remembered by the node that executed it and only for its last few passes,
  * so ageing out is the ordinary end of one's life. What it concluded is folded
  * into the surface's state either way.
@@ -1811,7 +1809,7 @@ function useSetupRun(
 
   return {
     run,
-    missing: answer.error?.status === 404,
+    missing: answer.error?.status === 404 && !answer.error.unanswered,
     guarded: answer.error?.unauthorized ?? false,
     refused: answer.error?.unauthorized ? answer.error : null,
     loading: answer.loading,

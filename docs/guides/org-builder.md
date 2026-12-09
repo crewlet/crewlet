@@ -48,8 +48,10 @@ what the engine answers, never whether somebody is signed in:
 | `503 unavailable`: the node could not read the fleet's activation from the coordination store | "The engine could not serve the configuration", with **Retry**. A coordination store electing a leader is out for a few seconds |
 | `401` or `403`, to somebody signed in | the organization from the org projection, read-only, every edit and control held with its reason in its tooltip. Where the projection names no company yet, "Reading the configuration needs Admin access.", with **Sign in as somebody else** |
 | `401` or `403`, to nobody signed in | "Editing the organization needs you to sign in.", with **Sign in**, which comes back to the builder |
-| a plain `404`, or an answer that is not JSON | "This process does not serve the configuration." It has no configuration store; open the dashboard on a node running the engine |
-| nothing | the engine could not be reached, with **Retry** |
+| any other `404`, the engine's or one something in front of it wrote | "This process does not serve the configuration." It has no configuration store; open the dashboard on a node running the engine |
+| any other answer the engine wrote: a `500 internal_error`, or a `409` for a revision this node cannot open | "The engine could not serve the configuration", in the engine's words, with **Retry** |
+| nothing, or any other answer something in front of the engine wrote, whatever its body (a proxy's `401` or its sign-in page, a page served in the configuration's place) | the engine could not be reached, and who answered, with **Retry** |
+| an answer under the engine's mark that could not be read (one cut short on the way, or naming no error code), whatever its status | "The configuration could not be read": what came back, and that nothing here knows what it said, with **Retry** |
 
 A node that has not applied the fleet's revision yet (just joined, or it refused
 it) still answers `GET /config` with the fleet's revision, so the builder edits
@@ -58,9 +60,11 @@ nor on a node whose engine runs one while it answers that there is none: a
 create would replace it.
 
 A draining node refuses every check and save with `503 draining`, a starting one
-with `503 starting`. The builder treats either as unreachable: the draft is kept
-and the check retries until a peer or the node answers. A refused write writes
-nothing.
+with `503 starting`. The builder leaves the draft unchecked and keeps it, and the
+check asks again after the wait the node names (thirty seconds for a drain),
+until a peer or the node answers. A refusal naming no wait is asked again at
+your next change, and a check nobody answered backs off, from one second to
+thirty. A refused write writes nothing.
 
 Signing in as somebody else (in another tab, since the session cookie is the
 browser's) while a draft is open keeps the draft on screen. The builder reads
@@ -572,6 +576,7 @@ The toolbar's check status says what the engine made of the current draft. It is
 | Configuration OK | the engine would accept the draft |
 | *N* configuration problems | the engine would refuse it; each problem is marked on the unit or seat it names, and whole-document problems are listed above the chart |
 | Could not reach the engine to check | the dry run got no answer; the builder retries with an increasing wait |
+| Not checked: its answer could not be read | what came back under the engine's mark could not be read; the builder retries with an increasing wait |
 | The configuration changed | another revision was activated after this draft was started |
 | Needs Admin access | the session was accepted and does not carry `admin`; sign in as somebody who holds it |
 | Needs confirmation | the write asks to confirm your password first and you declined; **Check again** asks again |
@@ -672,7 +677,7 @@ Shown and not changed: each schedule's cron, timezone, runner and task, and the 
 | Learning | Agent seats, on **Advanced**. `learning_enabled`: the company's default (unset), on or off. Off skips reflection after the seat's turns; episodes are still written. |
 | Workers it may delegate to | Agent seats, on **Advanced**. `workers`, chosen from the delegate templates the company publishes; empty is every one. |
 | Placement: pinned to node, node labels | Agent seats, on **Advanced**. `placement.node` and `placement.labels`, each label written `key=value`; a node must carry every label to run the seat. |
-| Executor box: paused for, rounds per run, runs at once | Agent seats, on **Advanced**. `sandbox.pause_ttl_seconds`, `sandbox.max_turns` and `sandbox.max_concurrent_runs`, whole numbers; empty is the default. 0 is a setting for the first two (never pause, or no round cap); rounds per run takes at most 1,000, and the engine's refusal past it shows on the field; runs at once takes 1 or more. |
+| Executor box: paused for, rounds per run, runs at once | Agent seats, on **Advanced**. `sandbox.pause_ttl_seconds`, `sandbox.max_turns` and `sandbox.max_concurrent_runs`, whole numbers; empty is the default. 0 is a setting for the first two (never pause, or no round cap); runs at once takes 1 or more. |
 
 Shown and not changed, each depending on a company-level block the builder does not edit: the rest of the executor box (setup steps, variables, tool servers and its browser; where it runs is its model entry's `run_in`), tool credentials (names only) and whether the seat is the Datadog fallback.
 

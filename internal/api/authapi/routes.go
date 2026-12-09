@@ -58,6 +58,18 @@ func (s *Service) Routes(mux auth.Mux) {
 	mux.HandleFunc("GET "+auth.AuthResetPrefix+"{id}", s.ViewReset)
 	mux.HandleFunc("POST "+auth.AuthResetPrefix+"{id}", s.SpendReset)
 	mux.HandleFunc("POST "+auth.PathAuthLogout, s.Logout)
+	// A SIGN-IN THROUGH THE ISSUER: its start, as a sign-in is, and the
+	// callback the issuer returns the browser to, which the flight cookie and
+	// the ID token authenticate ([Service.IssuerCallback]).
+	mux.HandleFunc("POST "+auth.PathAuthOIDCStart, s.StartIssuer)
+	mux.HandleFunc("GET "+auth.PathAuthOIDCCallback, s.IssuerCallback)
+	// AND THE CODE a company's policy asks after the issuer's sign-in, whose
+	// sealed factor flight is its credential ([Service.IssuerFactor]).
+	mux.HandleFunc("POST "+auth.PathAuthOIDCFactor, s.IssuerFactor)
+	// AND WHAT THE ISSUER SENDS ITSELF, server to server: a public route
+	// whose signed token is its credential ([Service.IssuerEvent]).
+	mux.HandleFunc("POST "+auth.PathAuthOIDCEvents, s.IssuerEvent)
+	mux.HandleFunc("POST "+auth.PathAuthOIDCLogout, s.IssuerLogout)
 
 	// GUARDED: the shared middleware's resolution is read, never validated a
 	// second time, since two readings of one request eventually disagree.
@@ -72,6 +84,8 @@ func (s *Service) Routes(mux auth.Mux) {
 	// end the one they left open somewhere else without ending the one
 	// they are using to do it.
 	mux.HandleFunc("POST /auth/logout/{lineage}", s.LogoutOne)
+	// LINKING ONE'S OWN ACCOUNT at the issuer: guarded and stepped up.
+	mux.HandleFunc("POST "+PathAuthOIDCLink, s.LinkIssuer)
 }
 
 // tokenLifetime is how long a session exchanged from a Tier A token lasts.
@@ -285,9 +299,13 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 		s.refuseSignIn(w, r, adm, attempt, "step-up subject not active")
 		return
 	}
+	if auth.IssuerProved(r.Context()) {
+		s.stepUpWithFactor(w, r, adm, held, in.Code)
+		return
+	}
 	verifier, found := firstCredential(held.Credentials, iamdomain.MethodPassword)
 	if !found {
-		if s.decoy(w, r, adm, in.Password) {
+		if s.decoy(w, r, in.Password) {
 			s.refuseSignIn(w, r, adm, attempt, "step-up: no password credential")
 		}
 		return
@@ -295,7 +313,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	proved, stale, err := s.hasher.Verify(r.Context(), verifier.Verifier,
 		in.Password)
 	if err != nil {
-		abandoned(w, r, adm.source, err)
+		abandoned(w, r, err)
 		return
 	}
 	if !proved {
@@ -343,6 +361,46 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 		replaces: replaced.Bearer.Lineage.String(),
 		signedIn: replaced.Bearer.SignedInAt,
 		absolute: replaced.Bearer.AbsoluteExpiresAt,
+	})
+}
+
+// stepUpWithFactor confirms a session an issuer's sign-in proved with the
+// engine's own second factor alone (ADR-0185): never a password, which an
+// issuer's person may not hold, and never a claim the issuer sent (`amr`,
+// `acr`, `auth_time`), which nothing here reads. A person holding no factor
+// has nothing to confirm with here, and an administrator's sign-in link is
+// the way to one.
+func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
+	adm admission, held iamdomain.Sighting, code string) {
+
+	if !holdsSecondFactor(held) {
+		httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeForbidden,
+			map[string]string{"detail": "Confirming it's you after single sign-on " +
+				"asks for a code from your authenticator app, and you haven't set " +
+				"one up. Ask an administrator for a sign-in link."})
+		return
+	}
+	if code == "" {
+		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSecondFactorRequired)
+		return
+	}
+	attempt := authevents.Failure{Source: adm.source, Method: types.FailSecondFactor}
+	factor, factored := s.proveSecondFactor(w, r, adm, attempt, held, code)
+	if !factored {
+		return
+	}
+	replaced, ok := s.replacedSession(w, r, held)
+	if !ok {
+		return
+	}
+	adm.ticket.Succeed()
+	s.completeSignIn(w, r, held, signIn{
+		method: types.SignInIssuer, factor: factor.factor, issuer: true,
+		issuerSession: replaced.Session.IssuerSession,
+		stepUp:        true,
+		replaces:      replaced.Bearer.Lineage.String(),
+		signedIn:      replaced.Bearer.SignedInAt,
+		absolute:      replaced.Bearer.AbsoluteExpiresAt,
 	})
 }
 

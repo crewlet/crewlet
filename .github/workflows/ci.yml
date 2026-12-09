@@ -25,7 +25,7 @@ permissions:
 # cancelling a pending one when another queues — even with cancel-in-progress
 # off — so main's runs would serialise behind each other and the middle of
 # three quick merges would be cancelled outright. A main run is the record of
-# a merge and the run that saves the caches and the test weights below; none
+# a merge and the run that saves the caches and the measurement below; none
 # of them may be dropped. Named after the workflow because a concurrency group
 # is shared by every workflow in the repository.
 concurrency:
@@ -33,7 +33,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # THE GO CACHES. Every Go job below runs the same six steps around its own
-# work — `git recipe (macOS)` all but the module cache's, for the reason given
+# work — `macOS` all but the module cache's, for the reason given
 # at that job — written ONCE here as YAML anchors (`&name`) and repeated by
 # alias (`*name`), so the jobs cannot drift apart. GitHub Actions and
 # Dependabot both resolve aliases; merge keys (`<<:`) are NOT supported, which
@@ -72,32 +72,31 @@ concurrency:
 # pull requests after them found their jobs' entries gone and started cold
 # (#753: the lint job's among them, and a cold lint then ran into its timeout).
 # An entry is now kept only where it shortens the run's longest wait, or where
-# a second job shares it. As main's run 44827033456 stored them (compressed):
-#   - the race shards (5, 2.58 GB) and the end-to-end shards (3, 0.77 GB), the
-#     run's longest jobs at 7-17 minutes each;
-#   - `build + vet` (0.77 GB), which `golangci-lint` restores too: loading the
+# a second job shares it. As main's run 46956044107 stored them (compressed):
+#   - the suite's race build (0.95 GB, 6.2 GB unpacked, measured on pull
+#     request #2306, 511 s to compile cold), every test package of both
+#     halves, compiled by `suite build cache` alone and restored by every race
+#     and end-to-end shard, the run's longest jobs. Each shard used to keep its
+#     own, eight entries holding 3.87 GB between them, and a shard restored
+#     only what main's deal had put on its leg;
+#   - `build + vet` (0.91 GB), which `golangci-lint` restores too: loading the
 #     packages for the linter compiles what that job's `go build` and `go vet`
 #     compile, and a cold lint took 370-610 s against 110-150 s warm;
-#   - `test plan` (13 MB), which `test weights` restores for the one tool the
-#     two run, and the two macOS jobs' (54 and 72 MB);
-#   - the linter's own analysis cache (0.62 GB), kept by its job, saved whole.
+#   - `test plan` (13 MB) and `macOS` (about 130 MB);
+#   - the linter's own analysis cache (0.11 GB), kept by its job, saved whole.
 # The cross-compile legs keep NONE: 1.78 GB between the four, for a leg that
 # built in 19-24 s warm and in 110-167 s with no cache at all (run
 # 42423731626, the first without), beside shards that run ten minutes.
 # Each build cache is pruned to exactly what its job used (THE EPOCH, below),
-# and a push saves the twelve of them, the linter's and the test weights: 4.89
-# GB in 14 entries. The entries keyed on what they hold rather than on the
-# commit are saved only when that changes: the modules (0.27 GB), the pinned
-# gits (0.06 GB, Linux's and macOS's), the pinned Chromiums (0.36 GB), the
-# floor Node (0.04 GB, its linux-x64 build with its npm as actions/cache packs
-# it, measured on a development machine), the Playwright tree (0.01 GB, measured
-# the same way), npm's cache (0.05 GB), the sshd test images (0.11 GB) and the
-# browser box image (0.21 GB, measured the same way). `caches`, at the end of
-# the run, then deletes every entry a newer one of its kind supersedes. So the
-# repository holds one set, 5.99 GB in 23 entries, and a push's saves take it
-# to about 10.9 GB until that job runs, 15.8 GB while two pushes' runs
-# overlap: past the 10 GB, so eviction takes entries again, the newest of a
-# kind among them.
+# and a push saves the five of them and the linter's: 2.11 GB in 6 entries. The entries keyed on what they hold rather than on
+# the commit are saved only when that changes: the modules (0.27 GB), the
+# pinned gits (0.06 GB, Linux's and macOS's), the pinned Chromiums (0.36 GB),
+# the floor Node (0.04 GB), the Playwright tree (0.01 GB), npm's cache (0.05
+# GB), the sshd test images (0.11 GB) and the browser box image (0.20 GB).
+# `caches`, at the end of the run, then deletes every entry a newer one of its
+# kind supersedes. So the repository holds one set, 3.21 GB in 16 entries,
+# and a push's saves take it to about 5.3 GB until that job runs, 7.4 GB
+# while two pushes' runs overlap: under the 10 GB.
 #
 # Nothing here can make a test pass that should fail. A build-cache entry is
 # keyed by an action ID that hashes the inputs, the flags (-race), the
@@ -134,7 +133,7 @@ jobs:
       # than the epoch, and one it only restored is older, however often main
       # saves.
       #
-      # Written for BOTH dates, because `git recipe (macOS)` runs it too: BSD
+      # Written for BOTH dates, because `macOS` runs it too: BSD
       # date takes `-v-2H` and GNU date `-d '-2 hours'`, each refusing the
       # other's, and the stamps are set with POSIX `touch -t`, since BSD touch
       # refuses GNU touch's `-d`. Both run in UTC, because `touch -t` reads its
@@ -491,25 +490,40 @@ jobs:
   # It deals by count, not duration, so a shard can carry more than a third:
   # at most by its heaviest file, src/lib/richEditor.test.tsx's 76 s.
   #
-  # THREE, because a shard is about 220 s of the suite (655 s on one runner's
-  # four workers, a third each) plus a minute of setup, which ends it inside
-  # the run's floor, the slowest Go test shard; a fourth runner would end
-  # nothing sooner. fail-fast off for the reason the race shards give.
+  # As many as the plan sizes it to, from the measurement's `-dashboard` line,
+  # so it ends with the Go shards. fail-fast off for the reason they give.
   dashboard-unit:
     name: dashboard unit ${{ matrix.shard }}/${{ strategy.job-total }}
+    needs: plan
     runs-on: *linux
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: ${{ fromJSON(needs.plan.outputs.dashboard) }}
     steps:
       - uses: actions/checkout@v7
       - *dashboard-node
       - *npm-locate
       - *npm-restore
       - *npm-ci
-      - run: npm test -- --shard="${{ matrix.shard }}/${{ strategy.job-total }}"
+      # Timed as a Go shard's run line is (`-`, its wall and CPU-seconds),
+      # so `measure` keeps how long the suite runs and how busy a runner is.
+      - name: this shard of the dashboard's unit suite
         working-directory: dashboard
+        shell: bash
+        run: |
+          TIMEFORMAT='%3R %3U %3S'
+          exec 3>&2
+          { time npm test -- --shard="${{ matrix.shard }}/${{ strategy.job-total }}" 2>&3; } 2> "$RUNNER_TEMP/npm-time"
+          awk '{ printf "-\t%s\t%.3f\n", $1, $2 + $3 }' "$RUNNER_TEMP/npm-time" > "$RUNNER_TEMP/test-timings.tsv"
+      - name: hand on how long this shard ran
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timings-dashboard-${{ matrix.shard }}-of-${{ strategy.job-total }}
+          path: ${{ runner.temp }}/test-timings.tsv
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
   # THE CHECK `main`'s RULESET REQUIRES, by its exact name, as `test (race)`
   # is for the race half: it passes only when the gates and every unit shard
@@ -532,67 +546,49 @@ jobs:
             exit 1
           fi
 
-  # EACH HALF RUNS ON SEVERAL RUNNERS AT ONCE, its packages dealt by measured
-  # duration (`go doc ./internal/solo/partition`). GitHub Actions' only fan-out
-  # is `strategy.matrix`, so a half is four jobs: `test plan` deals it once,
-  # the matrix legs run a shard each, an aggregate job carries the name
-  # `main`'s ruleset requires, and `test weights` keeps the next run's
-  # measurement. One runner per half was right while the parallel half was
-  # 1,144 package-seconds (37900112073) and wrong at 8,905 (41745668479),
-  # where `test (race)` took 44 minutes and set every pull request's wait.
+  # EACH HALF RUNS ON SEVERAL RUNNERS AT ONCE, its packages, and a heavy
+  # package's tests, dealt by measured duration (`go doc
+  # ./internal/solo/partition`). GitHub Actions' only fan-out is
+  # `strategy.matrix`: `test plan` sizes and deals both halves once, one
+  # matrix runs a leg per shard of either half, an aggregate job per half
+  # carries the name `main`'s ruleset requires, and `measure` carries the
+  # measurement forward.
   #
-  # THE SHARD COUNTS are one line each, `RACE_SHARDS` and `SOLO_SHARDS` below,
-  # and every leg, name and proof follows them. Five for the parallel half,
-  # which is CPU-bound: skipgate's CPU line read 3.2-3.7 of 4 CPUs busy on
-  # every race shard, and the four shards of #1283's run used 8,570
-  # CPU-seconds between them. Balanced perfectly on four runners that is
-  # about 535 s of tests each, plus three minutes of setup: twelve minutes
-  # before any package dominates. On five it is about 430 s, ten minutes, and
-  # the partition deals this half by each package's CPU (`go doc
-  # ./internal/solo/partition`), so internal/engine's runner, the heaviest
-  # package's, carries little beside it. A sixth would buy a minute for a
-  # runner more, each paying about a minute of setup (checkout, the Go
-  # caches, the pinned gits, node) before its first test.
-  #
-  # Three for the solo half, whose shards run at -p 1 and so take the SUM of
-  # their packages. internal/gitlet/gitletcluster is a steady 766 to 780
-  # seconds, and the other nine together are NOT: 660 on main's run
-  # 43714008949 and 930 on 43716728680, the swing almost all internal/coord/kv
-  # (266 to 382) and internal/e2e (205 to 298). With two shards the nine
-  # share one runner, which ended the half on the second run (17.9 minutes
-  # against gitletcluster's 14.2). Three put gitletcluster alone, kv and e2e
-  # each at the head of one of the other two, and leave gitletcluster's shard
-  # the floor on every run; a fourth would split nothing heavier than kv. Each
-  # shard is a runner of its own, so no two of these packages ever share a
-  # machine: sharding takes contention away rather than adding any (`go doc
-  # ./internal/solo`).
+  # THE SHARD COUNTS ARE THE PLAN'S, sized from the measurement (`go doc
+  # ./internal/solo/partition`, size), never written here: a run lasts as long
+  # as its longest unit, so each suite, the dashboard's unit suite too, gets
+  # the shards it needs to end near that floor and no more. A suite that
+  # grows gets more runners on main's next run, and one that shrinks fewer.
   #
   # THE PLAN DEALS ONCE, for every runner. The partition is a function of the
-  # commit and the weights file, and a weights file restored by each shard
-  # could differ between them: a main run that saves a new one between two
-  # shards' restores would hand them different deals, losing or doubling a
-  # package. So the plan restores it, proves every package of each half lands
-  # in exactly one shard, and passes that one file to every shard.
+  # commit and the weights file, and a weights file fetched by each shard
+  # could differ between them: a main run that publishes a new one between
+  # two shards' fetches would hand them different deals, losing or doubling a
+  # package. So the plan fetches it, writes each shard's units (`make
+  # test-units`), proves every package of each half whole in one shard or
+  # dealt by test across several, and passes that one file to every shard and
+  # the units, with the partition built, to the aggregate jobs.
   #
-  # A MEASUREMENT IS KEYED ON THE CODE THAT WROTE IT AND THE CODE THAT READS
-  # IT: a hash of internal/skipgate and internal/solo/partition. The reader is
-  # strict, and a refusal of a file this code wrote fails the plan, as a
-  # defect in the writer or the reader. When this code has no measurement yet
-  # (the pull request that changes either package, and main until its first
-  # passing run after the merge), the plan offers the newest one older code
-  # wrote, and a file the reader refuses is dropped with a warning and the run
-  # deals by package count. So a format change can never wedge CI, and a
-  # change to either package still deals by real durations.
+  # THE MEASUREMENT IS AN ARTIFACT, `test-weights`, which every run's
+  # `measure` publishes and the plan fetches from main's newest run that did.
+  # Not a cache entry: the cache's 10 GB is evicted least recently used, and
+  # once it dropped the measurement every shard dealt by package count, and
+  # `test (race)` took 33-44 minutes until a run on main passed again. An
+  # artifact is kept its 90 days whatever else is stored. The reader is
+  # strict and a measurement it refuses (one an older partition wrote) is
+  # dropped with a warning: the run deals by package count, and main's next
+  # run measures afresh, so a format change can never wedge CI.
   plan:
     name: test plan
     runs-on: *linux
-    env:
-      RACE_SHARDS: 5
-      SOLO_SHARDS: 3
+    # `actions: read` lists main's runs and downloads their artifacts.
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      race: ${{ steps.legs.outputs.race }}
-      solo: ${{ steps.legs.outputs.solo }}
-      weights-key: ${{ steps.key.outputs.prefix }}
+      test: ${{ steps.legs.outputs.test }}
+      dashboard: ${{ steps.legs.outputs.dashboard }}
+      cross: ${{ steps.legs.outputs.cross }}
     steps:
       - uses: actions/checkout@v7
       - *setup-go
@@ -600,69 +596,76 @@ jobs:
       - *gomod-restore
       - *gobuild-restore
       - *gobuild-age
-      # Named once, here, for the restore below and for `test weights`' save.
-      - name: name the measurement's cache key
-        id: key
-        run: echo "prefix=test-weights-${{ hashFiles('internal/skipgate/**', 'internal/solo/partition/**') }}-" >> "$GITHUB_OUTPUT"
-      - name: restore the package durations main last measured
-        id: weights
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/test-weights.tsv
-          key: ${{ steps.key.outputs.prefix }}${{ github.sha }}
-          restore-keys: |
-            ${{ steps.key.outputs.prefix }}
-            test-weights-
-      # The weights live in the runner's temp directory, never in the checkout,
-      # which the suite's own gates read as this repository's tree. An empty
-      # file is what a cache miss leaves: a deal by package count. `merge` of
-      # one file is the strict reader alone, with no `go list` to fail instead.
-      - name: hold the measurement to the partition's reader
+      # The newest of main's last 20 runs that published one: a run still
+      # going, or cancelled before `measure`, has none yet. The weights live
+      # in the runner's temp directory, never in the checkout, which the
+      # suite's own gates read as this repository's tree; an empty file deals
+      # by package count.
+      - name: fetch the measurement main last published
         env:
-          CURRENT: ${{ steps.key.outputs.prefix }}
-          MATCHED: ${{ steps.weights.outputs.cache-matched-key }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
+          set -u
           weights="$RUNNER_TEMP/test-weights.tsv"
-          touch "$weights"
-          echo "restored: ${MATCHED:-nothing}"
-          if ! go run ./internal/solo/partition merge "$weights" > /dev/null; then
-            case "$MATCHED" in
-              "$CURRENT"*) echo "::error::this code refuses a measurement this code wrote"; exit 1 ;;
-            esac
-            echo "::warning::$MATCHED was written by other code and this reader refuses it: this run deals by package count"
+          : > "$weights"
+          for run in $(gh run list -R "$REPO" --workflow ci.yml --branch main --event push --limit 20 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run" -R "$REPO" -n test-weights -D "$RUNNER_TEMP/fetched" 2> /dev/null; then
+              mv "$RUNNER_TEMP/fetched/test-weights.tsv" "$weights"
+              echo "the measurement main's run $run published"
+              break
+            fi
+          done
+          if [ ! -s "$weights" ]; then
+            echo "::warning::none of main's last 20 runs published a measurement: this run deals by package count"
+          elif ! go run ./internal/solo/partition check "$weights"; then
+            echo "::warning::this partition refuses the measurement main published: this run deals by package count"
             : > "$weights"
           fi
-      # What the shards will run, run here first: each shard's own invocation,
-      # whose union must be the whole half, each package once. A package lost
-      # from every shard, or dealt to two, is a line `diff` prints. The whole
-      # half's list goes to the aggregate job, which holds what ran against it.
-      - name: every package in exactly one shard
+      # SHARDS_PARALLEL, SHARDS_SOLO and SHARDS_DASHBOARD for the steps below.
+      - name: size each suite from the measurement
+        shell: bash
+        run: |
+          go run ./internal/solo/partition -weights "$RUNNER_TEMP/test-weights.tsv" size > "$RUNNER_TEMP/sizes"
+          while read -r suite n; do echo "SHARDS_${suite^^}=$n" >> "$GITHUB_ENV"; done < "$RUNNER_TEMP/sizes"
+      # What the shards will run, dealt here first by each shard's own make
+      # target: its units, one `go test` each, whose packages together must be
+      # the whole half. A package lost from every shard is a line `diff`
+      # prints; one whole in two shards, or a test in two pieces, the partition
+      # refuses itself. The aggregate jobs hold what ran against these units,
+      # with the partition built here.
+      - name: every package whole in one shard or dealt by test, every test in one piece
         shell: bash
         run: |
           set -u
           mkdir -p "$RUNNER_TEMP/plan"
           cp "$RUNNER_TEMP/test-weights.tsv" "$RUNNER_TEMP/plan/"
-          partition() { go run ./internal/solo/partition -weights "$RUNNER_TEMP/plan/test-weights.tsv" "$@"; }
           prove() {
-            local half="$1" n="$2" dir="$RUNNER_TEMP/deal-$1"
-            mkdir -p "$dir"
-            partition "$half" | sort > "$RUNNER_TEMP/plan/$half.txt"
+            local half="$1" target="$2" n="$3"
+            go run ./internal/solo/partition "$half" | sort > "$RUNNER_TEMP/plan/$half.txt"
             for i in $(seq 1 "$n"); do
-              partition -shard "$i/$n" "$half" > "$dir/$i"
-              echo "::group::the $half half, shard $i/$n: $(wc -l < "$dir/$i") packages"
-              cat "$dir/$i"
+              units="$RUNNER_TEMP/plan/$half-$i.units"
+              make -s "$target" TEST_SHARD="$i/$n" TEST_WEIGHTS="$RUNNER_TEMP/plan/test-weights.tsv" > "$units"
+              echo "::group::the $half half, shard $i/$n: $(tail -n 1 "$units" | cut -c 3-)"
+              awk -F '\t' '!/^# / { if (NF == 1) print $1; else print $3 ($1 == "-run" ? " running " : " skipping ") gsub(/\|/, "|", $2) + 1 " tests" }' "$units"
               echo "::endgroup::"
             done
-            seq -f "$dir/%g" 1 "$n" | xargs cat | sort | diff "$RUNNER_TEMP/plan/$half.txt" -
-            echo "the $half half: $(wc -l < "$RUNNER_TEMP/plan/$half.txt") packages, each in exactly one of $n shards"
+            for i in $(seq 1 "$n"); do awk -F '\t' '!/^# / { print $NF }' "$RUNNER_TEMP/plan/$half-$i.units"; done |
+              sort -u | diff "$RUNNER_TEMP/plan/$half.txt" -
+            echo "the $half half: $(wc -l < "$RUNNER_TEMP/plan/$half.txt") packages, each whole in one of $n shards or dealt by test"
           }
-          prove parallel "$RACE_SHARDS"
-          prove solo "$SOLO_SHARDS"
+          prove parallel test-units "$SHARDS_PARALLEL"
+          prove solo test-solo-units "$SHARDS_SOLO"
+          go build -o "$RUNNER_TEMP/plan/partition" ./internal/solo/partition
+      # The Go legs, one matrix over both halves; the dashboard's unit shards;
+      # and the release targets, which the Makefile's CROSS_TARGETS names.
       - name: name the matrix legs
         id: legs
         run: |
-          echo "race=[$(seq -s, 1 "$RACE_SHARDS")]" >> "$GITHUB_OUTPUT"
-          echo "solo=[$(seq -s, 1 "$SOLO_SHARDS")]" >> "$GITHUB_OUTPUT"
+          legs() { seq 1 "$2" | jq -c --arg half "$1" --argjson of "$2" '{half: $half, shard: ., of: $of}'; }
+          echo "test=$({ legs parallel "$SHARDS_PARALLEL"; legs solo "$SHARDS_SOLO"; } | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "dashboard=$(seq 1 "$SHARDS_DASHBOARD" | jq -sc .)" >> "$GITHUB_OUTPUT"
+          echo "cross=$(make -s cross-targets)" >> "$GITHUB_OUTPUT"
       # Kept for the thirty days a run can be re-run in, and overwritten by a
       # re-run of this job: a shard re-run alone must deal from this same file.
       - name: hand the shards the weights they deal by
@@ -676,26 +679,36 @@ jobs:
       - *gobuild-prune
       - *gobuild-save
 
-  # ONE SHARD OF THE PARALLEL HALF per leg, as the plan dealt it. fail-fast is
-  # off for main's run, every leg of which runs to the end: a red main records
-  # every failure it has, and each shard saves its build cache and its package
-  # durations, which a cancelled leg never does.
-  # A pull request's run keeps every leg running too, for the same record.
+  # ONE SHARD OF EITHER HALF per leg, as the plan dealt it: `make test` for
+  # the parallel half, `make test-solo` for the packages that run alone. One
+  # job, since the two need the same runner, caches and tools, and the few
+  # steps one half alone needs say so. fail-fast is off, so every leg runs to
+  # the end: a red run records every failure it has, and each shard hands on
+  # its timings, which a cancelled leg never does.
   test:
-    name: test (race) ${{ matrix.shard }}/${{ strategy.job-total }}
+    name: ${{ matrix.half == 'parallel' && 'test (race)' || 'end-to-end gates' }} ${{ matrix.shard }}/${{ matrix.of }}
     needs: plan
     runs-on: *linux
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.race) }}
+        include: ${{ fromJSON(needs.plan.outputs.test) }}
     steps:
       - uses: actions/checkout@v7
       - *setup-go
       - *go-caches
       - *gomod-restore
-      - *gobuild-restore
-      - *gobuild-age
+      # The whole suite compiled under -race, `suite build cache`'s one entry,
+      # so the prebuild finds every package a deal can hand this leg. A shard
+      # never saves: that job is the key's one saver (THE BUDGET, at the top).
+      - &suite-build-restore
+        name: restore the suite's build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.GOCACHE }}
+          key: gobuild-${{ runner.os }}-suitebuild-0-${{ github.sha }}
+          restore-keys: |
+            gobuild-${{ runner.os }}-suitebuild-0-
       - &plan-download
         name: the weights the plan dealt by
         uses: actions/download-artifact@v8
@@ -718,8 +731,7 @@ jobs:
       # not use (git.sh names each build by version and recipe, so it would
       # build beside them anyway). A pull request that changes either builds the
       # three gits, about four minutes, on every run until main saves them. Only
-      # these shards, `end-to-end gates` and `git recipe (macOS)` run git, so
-      # only they carry the steps.
+      # these shards and `macOS` run git, so only they carry the steps.
       #
       # AND ON THE IMAGE'S OS RELEASE (ImageOS, such as `ubuntu24`): a build
       # links that release's libc, libcurl and zlib, so one made on a newer
@@ -736,13 +748,49 @@ jobs:
         with:
           path: ${{ env.CREWLET_GIT_CACHE }}
           key: git-${{ runner.os }}-${{ runner.arch }}-${{ env.CREWLET_GIT_CACHE_OS }}-${{ hashFiles('scripts/git-pin.env', 'scripts/git.sh') }}
+      # APT READS UBUNTU'S OWN ARCHIVE ALONE. The runner image also lists
+      # third-party repositories (packages.microsoft.com among them), and
+      # `apt-get update` exits 100 when any one source fails, so one vendor's
+      # outage would fail every run. Every package installed here is in
+      # Ubuntu's archive: the files naming it (the runner's mirror list, or the
+      # archive's hosts) are copied apart, and apt reads only those.
+      - &apt-ubuntu
+        name: point apt at Ubuntu's own archive alone
+        run: |
+          src="$RUNNER_TEMP/apt-ubuntu"
+          mkdir -p "$src"
+          for f in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            if [ -f "$f" ] && grep -qE 'apt-mirrors\.txt|archive\.ubuntu\.com|security\.ubuntu\.com' "$f"; then
+              cp "$f" "$src/"
+            fi
+          done
+          if [ -z "$(ls -A "$src")" ]; then
+            echo "::error::no apt source names Ubuntu's archive"; exit 1
+          fi
+          echo "APT_UBUNTU=-o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=$src -o Acquire::Retries=5" >> "$GITHUB_ENV"
       # libcurl's development files are what building git's HTTPS transport
       # needs and the runner image may not carry; the C toolchain and zlib's
       # headers it does. Only a miss builds, so only a miss installs.
       - &git-deps
         name: install what building git needs
         if: steps.git.outputs.cache-hit != 'true'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev zlib1g-dev
+        run: sudo apt-get $APT_UBUNTU update && sudo apt-get $APT_UBUNTU install -y --no-install-recommends libcurl4-openssl-dev zlib1g-dev
+      # EVERY AWK A BOX'S PACK MAY RUN. A box image is the company's own, so a
+      # trimming harness's pack meets mawk (Debian, Ubuntu), gawk (Fedora, RHEL,
+      # Arch), busybox's (Alpine) or BWK's (macOS, a `direct` box), and its
+      # media count runs under each; `internal/prereqtest` fails a missing one
+      # under the make targets. Only what the runner image lacks is installed.
+      - &box-awks
+        name: install every awk a box's pack may run
+        run: |
+          missing=""
+          for p in gawk:gawk busybox:busybox original-awk:original-awk mawk:mawk; do
+            command -v "${p%%:*}" >/dev/null || missing="$missing ${p#*:}"
+          done
+          if [ -n "$missing" ]; then
+            sudo apt-get $APT_UBUNTU update
+            sudo apt-get $APT_UBUNTU install -y --no-install-recommends $missing
+          fi
       # THE PINNED CHROMIUMS. Both test targets depend on `make chromium`,
       # which fetches the two Chrome for Testing builds
       # scripts/chromium-pin.env pins into CREWLET_CHROMIUM_CACHE (the
@@ -785,10 +833,13 @@ jobs:
       # Dockerfile, and imagetest.go, which names each image's tag and tar
       # from it, with no restore-keys: a tar kept under any other name would
       # only be built beside, and a key that hit is never saved again. Every
-      # shard restores it, since the plan decides which one runs internal/ssh.
+      # parallel shard restores it, since the plan decides which one runs
+      # internal/ssh.
       - name: name the sshd test images' cache directory
+        if: matrix.half == 'parallel'
         run: echo "CREWLET_SSHDTEST_CACHE=$HOME/.cache/crewlet/sshdtest" >> "$GITHUB_ENV"
       - name: restore the sshd test images main built
+        if: matrix.half == 'parallel'
         id: sshdtest
         uses: actions/cache/restore@v6
         with:
@@ -840,22 +891,29 @@ jobs:
         with:
           path: ${{ env.CREWLET_PLAYWRIGHT_TREE_CACHE }}
           key: playwright-tree-${{ runner.os }}-l${{ steps.playwright-tree-key.outputs.layout }}.${{ hashFiles('internal/browser/boxhelper/tree/package.json', 'internal/browser/boxhelper/tree/package-lock.json', 'internal/browser/boxhelper/tree/installed.sha256') }}
-      # NODE, because this half runs internal/sandbox/executor's probes of
+      # NODE, because the parallel half runs internal/sandbox/executor's probes of
       # the OpenCode plugins and the Kimi Code driver the engine embeds,
       # each under plain `node` against a stand-in of what it talks to, and
       # of the box helper's relay; internal/browser/boxhelper's cases, its
-      # live view's among them, which run the box helper under this node and
-      # the floor's, each box installing the Playwright tree with that Node's
-      # own npm, offline; and internal/browser/screen's, which carries a real
-      # box's screen across the real bridge — and `make test` refuses to start
-      # without them (require-node, require-npm). The cases never skip here:
+      # live view's and its control's among them, which run the box helper
+      # under this node and the floor's, each box installing the Playwright
+      # tree with that Node's own npm, offline; and internal/browser/screen's,
+      # which carries a real box's screen across the real bridge — and `make
+      # test` refuses to start without them (require-node, require-npm). The
+      # cases never skip here:
       # `make test` requires every prerequisite of the suite
       # (internal/prereqtest's CREWLET_REQUIRE_PREREQUISITES), so a missing
       # node fails them, and the skip a bare local loop takes is declared
-      # nowhere in internal/skipgate. `latest` for the reasons the `gates` job
-      # below gives; its npm installs the Playwright tree when the restore
-      # above brought none, and again, offline, in every box of this node the
-      # box helper's cases lay out.
+      # nowhere in internal/skipgate. The solo half's internal/e2e runs a real
+      # engine and replays its socket's frames through the dashboard's own
+      # protocol module, the committed static/protocol/protocol.js: both
+      # halves of the wire protocol are checked against each other there and
+      # nowhere else. `latest` for the reason the `dashboard gates` job gives:
+      # no node version is pinned in the tree but the suite's floor Node, which
+      # a weekly check moves, and Dependabot moves no workflow `with:`. Its npm
+      # installs the Playwright tree when the restore above brought none, and
+      # again, offline, in every box of this node the box helper's cases lay
+      # out.
       - uses: actions/setup-node@v7
         with:
           node-version: latest
@@ -872,6 +930,27 @@ jobs:
       # discarded with the job.
       - name: Chromium's own sandbox, allowed its user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # THE BROWSER BOX IMAGE, the one internal/e2e's three browser cases run
+      # a seat's browser in (TestABrowserSeatsBoxRunsItsBrowserInAContainer,
+      # TestABrowserIsWithheldWhereItsBoxReachesItsHostsLoopback and
+      # TestAPersonWatchesASeatsBrowserThroughItsParkInAContainer), kept as a
+      # tar in CREWLET_BROWSERBOX_CACHE and loaded through internal/imagetest,
+      # as the sshd test images are and for their reasons: its build runs apt
+      # too. KEYED ON browserbox_test.go, which
+      # holds the Dockerfile, on what that names (the tree's installed
+      # digest and the floor Node's pin), and on imagetest.go, which names the
+      # tar, with no restore-keys. Every solo shard restores it, since the plan
+      # decides which one runs internal/e2e.
+      - name: name the browser box image's cache directory
+        if: matrix.half == 'solo'
+        run: echo "CREWLET_BROWSERBOX_CACHE=$HOME/.cache/crewlet/browserbox" >> "$GITHUB_ENV"
+      - name: restore the browser box image main built
+        if: matrix.half == 'solo'
+        id: browserbox
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CREWLET_BROWSERBOX_CACHE }}
+          key: browserbox-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/e2e/browserbox_test.go', 'internal/browser/boxhelper/tree/installed.sha256', 'scripts/node-pin.env', 'internal/imagetest/imagetest.go') }}
       # THE MAKEFILE IS THE COMMAND, rather than a copy of it. Every other job
       # here inlines its own, and CLAUDE.md's rule that "the Makefile is the
       # command CI runs" was therefore held by hand —
@@ -888,8 +967,9 @@ jobs:
       # (internal/sandbox/executor, 1,918 s on two cores), because go's own
       # default is 10 minutes PER PACKAGE.
       #
-      # THE PACKAGES THAT RUN ALONE ARE EXCLUDED, and run in the `end-to-end
-      # gates` shards below. Not a coverage cut (CI runs both and `make check`
+      # THE PACKAGES THAT RUN ALONE are the solo half, `make test-solo`, at
+      # -p 1 so their brokers do not contend with each other either; a shard
+      # is a runner of its own, so no two of them ever share a machine. Not a coverage cut (CI runs both and `make check`
       # depends on both targets) but a CONTENTION cut, and which packages those
       # are is COMPUTED from a marker import rather than named here: `go doc
       # ./internal/solo` carries the measurement and the reason, and
@@ -899,10 +979,11 @@ jobs:
       # This step was a `go list ./... | grep -v '/internal/e2e…'` filter, and
       # it named ONE package while THREE others stood up multi-member clusters
       # inside this job.
-      - name: this shard of the suite, minus the packages that run alone
+      - name: this shard of its half
         env:
-          TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-        run: make test TEST_SHARD="$TEST_SHARD" TEST_WEIGHTS="$RUNNER_TEMP/plan/test-weights.tsv" TEST_TIMINGS="$RUNNER_TEMP/test-timings.tsv"
+          TARGET: ${{ matrix.half == 'parallel' && 'test' || 'test-solo' }}
+          TEST_SHARD: ${{ matrix.shard }}/${{ matrix.of }}
+        run: make "$TARGET" TEST_SHARD="$TEST_SHARD" TEST_WEIGHTS="$RUNNER_TEMP/plan/test-weights.tsv" TEST_TIMINGS="$RUNNER_TEMP/test-timings.tsv"
       # On main only, and only a miss, as every cache here; after the make step,
       # which built what the restore did not bring. The first leg of a job is
       # the one saver of its key, so no two shards race to reserve it.
@@ -915,7 +996,7 @@ jobs:
           key: git-${{ runner.os }}-${{ runner.arch }}-${{ env.CREWLET_GIT_CACHE_OS }}-${{ hashFiles('scripts/git-pin.env', 'scripts/git.sh') }}
       # The pinned Chromiums, by the same rule: main only, a miss only, the
       # first leg alone, after the make step fetched what the restore did not
-      # bring. The solo shards below restore them and never save.
+      # bring.
       - name: save the pinned Chromiums
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.chromium.outputs.cache-hit != 'true' && strategy.job-index == 0
         uses: actions/cache/save@v6
@@ -940,6 +1021,7 @@ jobs:
       # ran internal/ssh rather than the first: sshdtest marks the directory
       # complete once it holds a tar of every image, and only that shard has.
       - name: is the sshd test images' cache complete
+        if: matrix.half == 'parallel'
         id: sshdtest-complete
         run: |
           if [ -f "$CREWLET_SSHDTEST_CACHE/complete" ]; then echo "complete=true" >> "$GITHUB_OUTPUT"; fi
@@ -949,203 +1031,11 @@ jobs:
         with:
           path: ${{ env.CREWLET_SSHDTEST_CACHE }}
           key: sshdtest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/ssh/sshdtest/sshdtest.go', 'internal/imagetest/imagetest.go') }}
-      # What this shard ran and how long each package took: the aggregate job
-      # holds it against the plan, and `test weights` merges it. Only a shard
-      # that passed hands one on, as only a run that passed is kept.
-      - &timings-upload
-        name: hand on what this shard ran
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-timings-${{ github.job }}-${{ matrix.shard }}
-          path: ${{ runner.temp }}/test-timings.tsv
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 30
-      - *gobuild-prune
-      - *gobuild-save
-
-  # THE CHECK `main`'s RULESET REQUIRES, by its exact name. A matrix leg's name
-  # carries its shard, so a rule naming a leg would stop matching the day the
-  # count changed. `always()`, because a skipped required check counts as
-  # passed and under the default a failed shard skips this job: this one runs
-  # and fails on any result but success, however GitHub reports the others.
-  #
-  # It passes when the plan and every shard passed AND what the shards ran,
-  # read from their timings, is the plan's whole half with each package once.
-  # The plan proved the deal; this proves every runner ran it.
-  race:
-    name: test (race)
-    needs: [plan, test]
-    if: ${{ always() }}
-    runs-on: *linux
-    env:
-      HALF: parallel
-      LEGS: test
-      PLAN_RESULT: ${{ needs.plan.result }}
-      LEGS_RESULT: ${{ needs.test.result }}
-    steps:
-      - &legs-passed
-        name: the plan and every shard passed
-        run: |
-          echo "test plan: $PLAN_RESULT; the $HALF half's shards: $LEGS_RESULT"
-          if [ "$PLAN_RESULT" != success ] || [ "$LEGS_RESULT" != success ]; then
-            echo "::error::the $HALF half did not pass: see the failed job above"
-            exit 1
-          fi
-      - *plan-download
-      - &timings-download
-        name: collect what every shard ran
-        uses: actions/download-artifact@v8
-        with:
-          pattern: test-timings-${{ env.LEGS }}-*
-          path: ${{ runner.temp }}/timings
-      # skipgate times every package that passed or had no test files, so on a
-      # green run each shard's timings name every package it ran: the lines
-      # whose second field is a number (a package's wall time), where each of
-      # its top-level tests' names a test.
-      - &legs-covered
-        name: every package of the half ran in exactly one shard
-        shell: bash
-        run: |
-          set -u
-          awk -F '\t' '$2 ~ /^[0-9]/ { print $1 }' "$RUNNER_TEMP"/timings/*/test-timings.tsv | sort > "$RUNNER_TEMP/ran.txt"
-          twice="$(uniq -d "$RUNNER_TEMP/ran.txt")"
-          if [ -n "$twice" ]; then
-            echo "::error::run by two shards:"; echo "$twice"; exit 1
-          fi
-          diff "$RUNNER_TEMP/plan/$HALF.txt" "$RUNNER_TEMP/ran.txt"
-          echo "the $HALF half: $(wc -l < "$RUNNER_TEMP/ran.txt") packages ran, each in exactly one shard"
-
-  # THE NEXT RUN'S WEIGHTS: every shard's timings, both halves in one file (the
-  # partition weighs a half by its own packages alone), merged by the
-  # partition's own strict reader, which refuses a package two shards timed.
-  # On every run whose shards all passed, so a pull request proves the merge
-  # main relies on; saved on main only, by this one job, so no two jobs race
-  # for the key. The merged file is also an artifact, `test-weights`, the one
-  # copy of CI's measurement a person can download (`gh run download <run> -n
-  # test-weights`).
-  weights:
-    name: test weights
-    needs: [plan, test, gates]
-    runs-on: *linux
-    steps:
-      - uses: actions/checkout@v7
-      - *setup-go
-      - *go-caches
-      # `test plan`'s build cache, not one of this job's own: the one tool this
-      # job builds (`go run ./internal/solo/partition`) is one that job builds
-      # too, so its entry holds what this job uses, and this job saves no build
-      # cache (THE BUDGET, at the top).
-      - name: restore the test plan's build cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.GOCACHE }}
-          key: gobuild-${{ runner.os }}-plan-0-${{ github.sha }}
-          restore-keys: |
-            gobuild-${{ runner.os }}-plan-0-
-      - name: collect every shard's package durations
-        uses: actions/download-artifact@v8
-        with:
-          pattern: test-timings-*
-          path: ${{ runner.temp }}/timings
-      - name: merge them into one measurement
-        run: |
-          go run ./internal/solo/partition merge "$RUNNER_TEMP"/timings/*/test-timings.tsv > "$RUNNER_TEMP/test-weights.tsv"
-          echo "$(awk -F '\t' '$2 ~ /^[0-9]/' "$RUNNER_TEMP/test-weights.tsv" | wc -l) packages and $(awk -F '\t' '$2 !~ /^[0-9]/' "$RUNNER_TEMP/test-weights.tsv" | wc -l) top-level tests timed"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: test-weights
-          path: ${{ runner.temp }}/test-weights.tsv
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 30
-      - name: save the package durations
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/test-weights.tsv
-          key: ${{ needs.plan.outputs.weights-key }}${{ github.sha }}
-
-  # ONE SHARD OF THE SOLO HALF per leg, as the plan dealt it, with fail-fast
-  # off for the reason the race shards give.
-  gates:
-    name: end-to-end gates ${{ matrix.shard }}/${{ strategy.job-total }}
-    needs: plan
-    runs-on: *linux
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.solo) }}
-    steps:
-      - uses: actions/checkout@v7
-      - *setup-go
-      - *go-caches
-      - *gomod-restore
-      - *gobuild-restore
-      - *gobuild-age
-      - *plan-download
-      # THE PACKAGES THAT RUN ALONE, `make test-solo`: every package importing
-      # internal/solo, run at -p 1 so their brokers do not contend with each
-      # other either. Which packages those are is computed, never written here:
-      # `go doc ./internal/solo`. A shard is a runner of its own, so no two of
-      # them ever share a machine.
-      #
-      # internal/e2e is why this job installs node: it runs a real engine, a
-      # real broker and the real API, then replays the frames its socket
-      # produced through the dashboard's OWN protocol module — the built
-      # static/protocol/protocol.js, which is committed, so nothing has to be
-      # built here. Both halves of the wire protocol are checked against each
-      # other here and nowhere else, so a missing node fails rather than skips.
-      #
-      # `latest` for the reason the `dashboard gates` job above states at
-      # length: no node version is pinned anywhere in the tree but the suite's
-      # floor Node, which a weekly check moves, because Dependabot moves
-      # neither a workflow `with:` nor an `engines` field, so a pin would go
-      # quietly out of date rather than stay put. Its npm installs the
-      # Playwright tree when the restore below brought none, and nothing else
-      # here. (It does NOT have to match the dashboard jobs: what runs here is
-      # the COMMITTED bundle, not their fresh output.)
-      - uses: actions/setup-node@v7
-        with:
-          node-version: latest
-      # The pinned gits and Chromiums, the floor Node and the Playwright tree,
-      # as in the race shards above, whose comments say why. Restored here and
-      # never saved: the first race shard is their one saver. The browser box
-      # image after them is this job's own.
-      - *git-cache-dir
-      - *git-restore
-      - *git-deps
-      - *chromium-cache-dir
-      - *chromium-restore
-      - *node-cache-dir
-      - *node-restore
-      - *playwright-tree-cache-dir
-      - *playwright-tree-restore
-      # THE BROWSER BOX IMAGE, the one internal/e2e's
-      # TestABrowserSeatsBoxRunsItsBrowserInAContainer runs a seat's browser
-      # in, kept as a tar in CREWLET_BROWSERBOX_CACHE and loaded through
-      # internal/imagetest, as the sshd test images are and for their reasons
-      # (the race shards above): its build runs apt too. KEYED ON the test,
-      # which holds the Dockerfile, on what that names (the tree's installed
-      # digest and the floor Node's pin), and on imagetest.go, which names the
-      # tar, with no restore-keys. Every shard restores it, since the plan
-      # decides which one runs internal/e2e.
-      - name: name the browser box image's cache directory
-        run: echo "CREWLET_BROWSERBOX_CACHE=$HOME/.cache/crewlet/browserbox" >> "$GITHUB_ENV"
-      - name: restore the browser box image main built
-        id: browserbox
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.CREWLET_BROWSERBOX_CACHE }}
-          key: browserbox-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/e2e/browserbox_test.go', 'internal/browser/boxhelper/tree/installed.sha256', 'scripts/node-pin.env', 'internal/imagetest/imagetest.go') }}
-      - name: this shard of the packages that run alone
-        env:
-          TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-        run: make test-solo TEST_SHARD="$TEST_SHARD" TEST_WEIGHTS="$RUNNER_TEMP/plan/test-weights.tsv" TEST_TIMINGS="$RUNNER_TEMP/test-timings.tsv"
       # The browser box image, main only and a miss only, from the shard that
       # ran internal/e2e: imagetest writes a tar whole or not at all, and only
       # that shard built one.
       - name: is the browser box image's cache complete
+        if: matrix.half == 'solo'
         id: browserbox-complete
         run: |
           if compgen -G "$CREWLET_BROWSERBOX_CACHE/*.tar" >/dev/null; then echo "complete=true" >> "$GITHUB_OUTPUT"; fi
@@ -1155,7 +1045,157 @@ jobs:
         with:
           path: ${{ env.CREWLET_BROWSERBOX_CACHE }}
           key: browserbox-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/e2e/browserbox_test.go', 'internal/browser/boxhelper/tree/installed.sha256', 'scripts/node-pin.env', 'internal/imagetest/imagetest.go') }}
-      - *timings-upload
+      # What this shard ran and how long each package took: the aggregate job
+      # holds it against the plan, and `measure` carries it forward. A red
+      # shard hands one on too: skipgate times only the packages that passed,
+      # and `measure` keeps the rest as they were. I-of-N in the name tells a
+      # run whose last shard handed nothing on from a run of fewer shards.
+      - name: hand on what this shard ran
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-timings-${{ matrix.half }}-${{ matrix.shard }}-of-${{ matrix.of }}
+          path: ${{ runner.temp }}/test-timings.tsv
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 30
+      # Its verdict, since one matrix runs both halves and the matrix's one
+      # result would fail each half's check for the other's shard.
+      - name: write this shard's verdict
+        if: ${{ !cancelled() }}
+        env:
+          VERDICT: ${{ job.status }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/verdict"
+          echo "$VERDICT" > "$RUNNER_TEMP/verdict/verdict"
+      - name: hand on this shard's verdict
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-verdict-${{ matrix.half }}-${{ matrix.shard }}-of-${{ matrix.of }}
+          path: ${{ runner.temp }}/verdict/verdict
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  # THE CHECK `main`'s RULESET REQUIRES, by its exact name. A matrix leg's name
+  # carries its shard, so a rule naming a leg would stop matching the day the
+  # count changed. `always()`, because a skipped required check counts as
+  # passed and under the default a failed shard skips this job: this one runs
+  # and fails on any result but success, however GitHub reports the others.
+  #
+  # It passes when the plan and every shard of the half passed, by the verdict
+  # each handed on, AND what the shards ran,
+  # read from their timings, is the plan's whole half: each package where it
+  # was dealt, and each top-level test in exactly one shard (`go doc
+  # ./internal/solo/partition`, verify). The plan proved the deal; this proves
+  # every runner ran it.
+  race:
+    name: test (race)
+    needs: [plan, test]
+    if: ${{ always() }}
+    runs-on: *linux
+    env:
+      HALF: parallel
+      PLAN_RESULT: ${{ needs.plan.result }}
+    steps:
+      - &plan-passed
+        name: the plan passed
+        run: |
+          echo "test plan: $PLAN_RESULT"
+          if [ "$PLAN_RESULT" != success ]; then echo "::error::the plan did not pass: see it above"; exit 1; fi
+      - *plan-download
+      - &verdicts-download
+        name: collect every shard's verdict
+        uses: actions/download-artifact@v8
+        with:
+          pattern: test-verdict-${{ env.HALF }}-*
+          path: ${{ runner.temp }}/verdicts
+      # A shard cancelled, or never started, handed on no verdict.
+      - &legs-passed
+        name: every shard of the half passed
+        shell: bash
+        run: |
+          n=$(find "$RUNNER_TEMP/plan" -name "$HALF-*.units" | wc -l)
+          failed=0
+          for i in $(seq 1 "$n"); do
+            verdict=$(cat "$RUNNER_TEMP/verdicts/test-verdict-$HALF-$i-of-$n/verdict" 2> /dev/null || echo "no verdict")
+            echo "shard $i/$n: $verdict"
+            [ "$verdict" = success ] || failed=1
+          done
+          if [ "$failed" != 0 ]; then echo "::error::the $HALF half did not pass: see its failed shards"; exit 1; fi
+      - &timings-download
+        name: collect what every shard ran
+        uses: actions/download-artifact@v8
+        with:
+          pattern: test-timings-${{ env.HALF }}-*
+          path: ${{ runner.temp }}/timings
+      # skipgate times every package that passed or had no test files, and
+      # each top-level test of it that passed or skipped, so on a green run
+      # each shard's timings name everything it ran. The partition the plan
+      # built holds them to the units it dealt, and names each test the
+      # weights did not, which ran once, in its package's catch-all.
+      - &legs-covered
+        name: every package and top-level test of the half ran in exactly one shard
+        shell: bash
+        run: |
+          chmod +x "$RUNNER_TEMP/plan/partition"
+          "$RUNNER_TEMP/plan/partition" verify "$RUNNER_TEMP/plan" "$HALF" "$RUNNER_TEMP/timings"
+
+  # THE NEXT RUN'S MEASUREMENT: the one the plan dealt from, carried forward
+  # with what every shard timed, red shards included (`go doc
+  # ./internal/solo/partition`, measure): a package moves half the way to its
+  # new sample, one no shard timed whole keeps its lines, and each sharded
+  # suite timed whole adds its length and CPU to its own line. On every run
+  # the plan passed, so a pull request proves what main relies on and a red
+  # main still measures what passed; published as `test-weights`, which the
+  # next plan fetches from main and a person downloads with `gh run download
+  # <run> -n test-weights`.
+  measure:
+    name: measure the suite
+    needs: [plan, test, dashboard-unit]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: *linux
+    steps:
+      # The partition the plan built, so this job needs no toolchain.
+      - *plan-download
+      - name: collect every shard's timings
+        uses: actions/download-artifact@v8
+        with:
+          pattern: test-timings-*
+          path: ${{ runner.temp }}/timings
+      - name: carry the measurement forward
+        run: |
+          mkdir -p "$RUNNER_TEMP/timings"
+          chmod +x "$RUNNER_TEMP/plan/partition"
+          "$RUNNER_TEMP/plan/partition" measure "$RUNNER_TEMP/plan" "$RUNNER_TEMP/timings" > "$RUNNER_TEMP/test-weights.tsv"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-weights
+          path: ${{ runner.temp }}/test-weights.tsv
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  # THE SUITE'S BUILD CACHE: every test package of both halves compiled as the
+  # test targets compile them (`make test-prebuild`), saved as the one entry
+  # every race and end-to-end shard restores. Pruned like every build cache, so
+  # it holds exactly the suite; a shard's own would hold only what one deal put
+  # on its leg, and more shards would mean more of them (THE BUDGET, at the
+  # top). Main only, beside the shards rather than before them: it serves the
+  # runs after this one.
+  suitebuild:
+    name: suite build cache
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: *linux
+    steps:
+      - uses: actions/checkout@v7
+      - *setup-go
+      - *go-caches
+      - *gomod-restore
+      - *gobuild-restore
+      - *gobuild-age
+      - run: make test-prebuild
       - *gobuild-prune
       - *gobuild-save
 
@@ -1164,46 +1204,54 @@ jobs:
   # `always()` for the reason given there.
   e2e:
     name: end-to-end gates
-    needs: [plan, gates]
+    needs: [plan, test]
     if: ${{ always() }}
     runs-on: *linux
     env:
       HALF: solo
-      LEGS: gates
       PLAN_RESULT: ${{ needs.plan.result }}
-      LEGS_RESULT: ${{ needs.gates.result }}
     steps:
-      - *legs-passed
+      - *plan-passed
       - *plan-download
+      - *verdicts-download
+      - *legs-passed
       - *timings-download
       - *legs-covered
 
-  # THE RECIPE'S macOS BRANCH, on every pull request: scripts/git.sh builds the
-  # three pinned gits there with shasum, sysctl's core count and the SDK's
-  # libcurl, none of which any Linux job reaches, and `make test-gitproc` runs
-  # gitproc's own suite on what it built — the floor judgement, a real pool on
-  # the node pin, and the two floors' builds through gittest.NodeFloor and
-  # gittest.ClientFloor, required as every make target that runs them
-  # requires them. A contributor on a Mac runs this recipe (CONTRIBUTING.md,
-  # Development setup), so a failure here is theirs before it is anybody's: it
-  # is fixed, never skipped. Whether the job is a REQUIRED check is a
-  # repository setting.
+  # macOS, ON EVERY PULL REQUEST: what a darwin contributor or engine host
+  # runs and no Linux job reaches. One job, since a macOS runner is the
+  # costliest and both checks need the same checkout, Go and build cache;
+  # the second runs whether or not the first passed, so one run reports both.
+  # A failure here is fixed, never skipped. Whether the job is a REQUIRED
+  # check is a repository setting.
   #
-  # The pinned gits' cache steps are the race shards', whose key already
-  # carries the runner's OS, its release and its architecture, and there is no
-  # install step: Xcode's command line tools, on the image, supply the
-  # compiler, libcurl and zlib. The BUILD cache is every Go job's, under this
-  # job's own key: what it keeps is the race-instrumented standard library,
-  # gitproc's test binaries and skipgate for the runner's darwin, which no
-  # other job compiles. Measured from an empty cache on four Linux vCPUs:
-  # 29–31 s for the test binaries and 10 s for skipgate, against 1.8 s warm,
-  # in an entry of 151 MB.
-  # The MODULE cache is not: `build + vet` saves it on Linux, a cache is
-  # restored only on the OS that saved it, and an entry of this job's own would
-  # hold three modules — uuid, x/sys and x/term, all gitproc's tests and
-  # skipgate import, 13 MB — which the proxy served in 0.5–0.8 s.
-  gitrecipe-macos:
-    name: git recipe (macOS)
+  # THE GIT RECIPE'S macOS BRANCH: scripts/git.sh builds the three pinned gits
+  # with shasum, sysctl's core count and the SDK's libcurl, and `make
+  # test-gitproc` runs gitproc's own suite on what it built: the floor
+  # judgement, a real pool on the node pin, and the two floors' builds through
+  # gittest.NodeFloor and gittest.ClientFloor. Its cache steps are the test
+  # shards', whose key carries the runner's OS, release and architecture; no
+  # install step, as Xcode's command line tools supply the compiler, libcurl
+  # and zlib.
+  #
+  # THE HARNESS'S OUTPUT CAPTURE: a harness child's stdout and stderr are files
+  # of its own on the engine host (internal/providers/llm/harness/capture.go),
+  # and darwin's half rests on calls no Linux job makes: flock's pin on an
+  # inherited description, F_PREALLOCATE, F_PUNCHHOLE (declared by
+  # capture_darwin.go itself, since x/sys wraps it not), the reopen by path
+  # and its identity check, ftruncate through the engine's read-write
+  # description, and procgroup's sysctl read of a group. `make test-capture`
+  # runs internal/flock's pin cases, the capture's unit cases, one run whose
+  # record passes the bound, and one call through a harness whose group
+  # outlives it, under -race.
+  #
+  # The BUILD cache is every Go job's, under this job's key: the
+  # race-instrumented standard library and the test binaries for darwin,
+  # which no other job compiles. The MODULE cache is not: `build + vet` saves
+  # it on Linux, a cache is restored only on the OS that saved it, and the
+  # few modules these tests import the proxy serves in under a second.
+  macos:
+    name: macOS
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -1215,39 +1263,10 @@ jobs:
       - *git-restore
       - name: gitproc's suite on the pinned gits
         run: make test-gitproc
-      - *git-save
-      - *gobuild-prune
-      - *gobuild-save
-
-  # THE HARNESS'S OUTPUT CAPTURE ON macOS, on every pull request. A harness
-  # child's stdout and stderr are files of its own on the engine host
-  # (internal/providers/llm/harness/capture.go), and darwin's half of that
-  # rests on calls no Linux job makes: flock's pin on a description a child
-  # inherits, F_PREALLOCATE for the room a capture is given, F_PUNCHHOLE
-  # (declared and called by capture_darwin.go itself, since x/sys wraps it
-  # not), the reopen by path and its identity check, ftruncate through the
-  # engine's read-write description, and procgroup's sysctl read of a group.
-  # `make test-capture` runs internal/flock's pin cases, the capture's unit
-  # cases (one of which punches what was read past the bound and reserves
-  # the room ahead through those very calls), one run whose record passes
-  # the bound and is given back as it is read, and one call through a
-  # harness whose group outlives it, under -race. A failure here is a darwin engine host losing or holding a call's
-  # output: it is fixed, never skipped. Whether the job is a REQUIRED check
-  # is a repository setting.
-  #
-  # Its caches are gitrecipe-macos's, the build cache under this job's own
-  # key; it needs no pinned git, since none of these cases runs one.
-  capture-macos:
-    name: harness capture (macOS)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - *setup-go
-      - *go-caches
-      - *gobuild-restore
-      - *gobuild-age
       - name: the capture's cases on darwin
+        if: ${{ !cancelled() }}
         run: make test-capture
+      - *git-save
       - *gobuild-prune
       - *gobuild-save
 
@@ -1266,7 +1285,8 @@ jobs:
   # linked back in.
 
   cross:
-    name: cross-compile the release targets
+    name: cross-compile the release targets (${{ matrix.goos }}, ${{ matrix.goarch }})
+    needs: plan
     runs-on: *linux
     # The release matrix is not exercised by any other job: `go build ./...`
     # above compiles for the runner and nothing else, so a change that only
@@ -1275,8 +1295,10 @@ jobs:
     # be re-cut. goreleaser is the thing that would catch it and it runs only
     # on a `v*` push.
     #
-    # The pairs mirror .goreleaser.yaml and the Makefile's CROSS_TARGETS,
-    # and nothing asserts that they still do -- change all three together.
+    # The pairs are the Makefile's CROSS_TARGETS, which the plan reads; they
+    # mirror .goreleaser.yaml's, and nothing asserts that they still do, so
+    # change both together. The name spells the pair out, as GitHub would, so
+    # each leg keeps the exact name `main`'s ruleset requires.
     # Compiling is the whole test: these binaries are not run,
     # because a darwin binary cannot be, and what breaks a cross-target is
     # almost always a build constraint rather than behaviour.
@@ -1289,8 +1311,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        goos: [linux, darwin]
-        goarch: [amd64, arm64]
+        include: ${{ fromJSON(needs.plan.outputs.cross) }}
     steps:
       - uses: actions/checkout@v7
       - *setup-go
@@ -1452,7 +1473,7 @@ jobs:
   # nothing, and keeping each kind's newest entry leaves theirs as it was.
   caches:
     name: keep main's newest caches
-    needs: [build, dashboard, plan, test, weights, gates, gitrecipe-macos, capture-macos, lint]
+    needs: [build, dashboard, plan, test, measure, suitebuild, macos, lint]
     if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
     permissions:
@@ -1471,7 +1492,7 @@ jobs:
           kept=0 count=0
           while IFS=$'\t' read -r id key size; do
             case "$key" in
-              gobuild-*|gomod-*|git-*|chromium-*|node-*|playwright-tree-*|sshdtest-*|browserbox-*|test-weights-*|golangci-lint-*|npm-*) ;;
+              gobuild-*|gomod-*|git-*|chromium-*|node-*|playwright-tree-*|sshdtest-*|browserbox-*|golangci-lint-*|npm-*) ;;
               *) continue ;;
             esac
             kind="${key%-*}-"

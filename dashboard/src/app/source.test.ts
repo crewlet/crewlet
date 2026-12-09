@@ -1629,3 +1629,67 @@ test("the confirmation reading sees each hand-built shape, and only in a module 
     handBuiltConfirmations("x.tsx", `const x = <Checkbox tone="danger" label="a" />;`, "tsx"),
   ).toEqual([]);
 });
+
+/**
+ * A PUSH ASKS ITS READING AGAIN AS A MOVE (`useQuery`'s `moved`), never
+ * through `refetch`, which gives up the read out: while pushes came faster
+ * than a read's round trip, no answer landed at all. Read here are the tasks
+ * the hooks that run on a push are handed (`useCoalesced`, `useChatFrames`)
+ * and an artifact room's `onChanged` hint: none may hand on or call a
+ * `refetch`. A paged reading's first page is its question's own to move; the
+ * pager's `refresh` asks it through `refetch` (`lib/usePaged.ts`).
+ */
+const PUSH_TASKS: Record<string, { argument: number; option?: string }> = {
+  useCoalesced: { argument: 1 },
+  useChatFrames: { argument: 1 },
+  useArtifactRoom: { argument: 2, option: "onChanged" },
+};
+
+function refetchesOnPush(path: string, text: string, lang: Lang): string[] {
+  const found: string[] = [];
+  const line = lineOf(text);
+  walk(parse(text, lang), (node) => {
+    if (node.type !== "CallExpression") return;
+    const callee = node.callee as Node;
+    const name = callee.type === "Identifier" ? String(callee.name) : memberName(callee);
+    const rule = name === null ? undefined : PUSH_TASKS[name];
+    let task = rule && (node.arguments as Node[])[rule.argument];
+    if (task && rule?.option) {
+      const held = task.type === "ObjectExpression" ? (task.properties as Node[]) : [];
+      const keyOf = (key: Node) =>
+        key.type === "Identifier" ? String(key.name) : stringValue(key);
+      task = held.find((p) => p.type === "Property" && keyOf(p.key as Node) === rule.option)
+        ?.value as Node | undefined;
+    }
+    if (!task) return;
+    walk(task, (inner, holder, key) => {
+      const member = memberName(inner) === "refetch";
+      const bare =
+        inner.type === "Identifier" &&
+        inner.name === "refetch" &&
+        !(holder?.type === "MemberExpression" && key === "property");
+      if (member || bare) found.push(`${path}:${line(inner.start)} ${name}`);
+      return !member;
+    });
+  });
+  return found;
+}
+
+test("a push asks its reading again as a move, never through refetch", () => {
+  const offenders = modules().flatMap(({ path, text, lang }) => refetchesOnPush(path, text, lang));
+  expect(offenders).toEqual([]);
+});
+
+test("the push reading sees a refetch handed on or called, and a move or a press is none", () => {
+  const read = (body: string) => refetchesOnPush("x.tsx", body, "tsx");
+  expect(read("useCoalesced(activity, feed.refetch);")).toHaveLength(1);
+  expect(read("useCoalesced(activity, refetch, window);")).toHaveLength(1);
+  expect(read("useChatFrames(room, () => detail.refetch());")).toHaveLength(1);
+  expect(
+    read("useArtifactRoom(id, live, { onChanged: () => { detail.refetch(); } });"),
+  ).toHaveLength(1);
+  expect(read("useCoalesced(activity, feed.moved);")).toEqual([]);
+  expect(read("useChatFrames(room, () => detail.moved());")).toEqual([]);
+  expect(read("useArtifactRoom(id, live, { onData: () => store.refetch() });")).toEqual([]);
+  expect(read("<Button onClick={() => detail.refetch()} />")).toEqual([]);
+});

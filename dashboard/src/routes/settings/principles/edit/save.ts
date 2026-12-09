@@ -37,6 +37,7 @@
 
 import {
   classifyConfigRefusal,
+  engineWrote,
   type ConfigRefusal,
   type ConfigUnsettled,
 } from "~/protocol/configAnswer.ts";
@@ -130,7 +131,7 @@ export async function readCharter(signal: AbortSignal): Promise<CharterRead> {
   if (answer.status === 200 && answer.etag) {
     return { kind: "charter", charter: charterOf(record(answer.body)), etag: answer.etag };
   }
-  if (answer.status === 404) return { kind: "none" };
+  if (answer.status === 404 && engineWrote(answer)) return { kind: "none" };
   return { kind: "refused", refusal: classifyConfigRefusal(answer) };
 }
 
@@ -161,11 +162,16 @@ export async function writeCharter(
   }
   // THE CHARTER MOVED, and the refusal carries it as it is now with its tag,
   // which is all the next decision needs.
-  if (answer.status === 412 && body.error === "version_moved" && typeof body.etag === "string") {
+  if (
+    answer.status === 412 &&
+    engineWrote(answer) &&
+    body.error === "version_moved" &&
+    typeof body.etag === "string"
+  ) {
     const moved = body as unknown as CharterMoved;
     return { kind: "moved", charter: charterOf(record(moved.current)), etag: moved.etag };
   }
-  if (answer.status === 404) return { kind: "none" };
+  if (answer.status === 404 && engineWrote(answer)) return { kind: "none" };
   const refusal = classifyConfigRefusal(answer);
   return refusal.kind === "conflict" && refusal.reason === "no_active_revision"
     ? { kind: "none" }

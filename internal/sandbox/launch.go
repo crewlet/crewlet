@@ -514,7 +514,7 @@ type OpenedJob struct {
 
 	// Browser is the job's browser as what serves its box is told it: asked
 	// for a launch that readies one, ready for a job named off a record
-	// whose browser relays its screen ([relaysScreen]), none otherwise.
+	// whose browser relays its screen ([RelaysScreen]), none otherwise.
 	Browser JobBrowser
 }
 
@@ -544,7 +544,7 @@ const (
 func (r PendingRun) NamedJob(lastSeq int, callIDMeta string, ceiling time.Duration) OpenedJob {
 	job := OpenedJob{LaunchID: r.LaunchID, Round: r.Round, LastSeq: lastSeq, CallIDMeta: callIDMeta,
 		CallCeiling: ceiling, ParkedCalls: len(r.ParkedCalls)}
-	if relaysScreen(r.Launch.Browser) {
+	if RelaysScreen(r.Launch.Browser) {
 		job.Browser = JobBrowserReady
 	}
 	return job
@@ -578,7 +578,7 @@ type Opening struct {
 	Browser BrowserWiring
 
 	// BrowserReady is told once, after the job's ensure answered ready at or
-	// above the floor ([relaysScreen]) and before the job starts, so what
+	// above the floor ([RelaysScreen]) and before the job starts, so what
 	// serves the relay serves before the relay can call. Nil for a job whose
 	// browser waits for nothing, and on a Fresh.
 	BrowserReady func()
@@ -1069,6 +1069,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// THE BOX IS MADE FOR THIS TURN, which the box records so its host
 	// can tell when no run names it any more ([Spec.TurnID]).
 	req.Spec.TurnID = req.Turn.TurnID
+	// AND FOR ITS SEAT, which a kubernetes box is sized by ([Spec.Seat]).
+	req.Spec.Seat = req.Turn.AgentID
 	// WHAT NO CACHED HOME MAY HOLD ([Spec.Secrets]): the launch's own set,
 	// the scrub's, whole and by its JSON strings.
 	req.Spec.Secrets = handedSecrets(req, req.Spec.Env).Values
@@ -1157,7 +1159,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// before the job starts, so the relay finds it serving, and only then
 		// is the run handed where its relay posts; any other, withheld or
 		// below the floor, is never served, and its run starts no relay.
-		if relaysScreen(&outcome.Record) {
+		if RelaysScreen(&outcome.Record) {
 			if browserReady != nil {
 				browserReady()
 			}

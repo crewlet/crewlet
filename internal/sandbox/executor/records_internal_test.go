@@ -33,14 +33,14 @@ func recordsEntries(b *transcriptBuilder) string {
 }
 
 // readClaudeStream is what the run's event stream makes of line, read after
-// [recordsOpening], as text: its transcript, every token its model calls
-// reported, and the run's own spend its results stated.
+// [recordsOpening], as text: its transcript and the run's own spend its
+// results stated.
 func readClaudeStream(_ *testing.T, line string) string {
 	d := &claudeEvents{}
 	d.Line([]byte(recordsOpening))
 	d.Line([]byte(line))
 	own, stated := d.runSpend()
-	return fmt.Sprintf("stream: %q, spent %d, own %+v (stated %t)\n", d.Result().Transcript, d.Spent(), own, stated)
+	return fmt.Sprintf("stream: %q, own %+v (stated %t)\n", d.Result().Transcript, own, stated)
 }
 
 // readClaudeRecord is everything the readers of a Claude Code record make of

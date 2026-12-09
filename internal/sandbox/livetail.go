@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/signedask"
 )
 
 // What a running executor has said so far, pulled from the node that hosts its
@@ -42,10 +44,11 @@ import (
 // the fleet read budget every other scatter answers inside (eventfan's
 // FleetReadBudget, memread's DefaultBudget).
 //
-// The request carries it ([tailRequest.BudgetMS]) so it bounds the answerer
-// too: its answer waits for the box only [answerShare] of it, freeing the
-// answer slot once the asker has given up. The read itself is shared and goes
-// on ([LiveFeeds]), and the next request is answered from what it found.
+// The request carries the asker's wait ([tailRequest.BudgetMS]) so it bounds
+// the answerer too: its answer waits for the box only [answerShare] of it,
+// counted from the request's arrival ([ShareLeft]), freeing the answer slot
+// once the asker has given up. The read itself is shared and goes on
+// ([LiveFeeds]), and the next request is answered from what it found.
 const TailReadBudget = 2 * time.Second
 
 // answerShare is the part of an asker's budget an answer may spend waiting for
@@ -109,9 +112,10 @@ type Output struct {
 	// following it: its cursor named another reading, more than it may hold
 	// was written since, or its digest did not match.
 	Reset bool `json:"reset,omitempty"`
-	// Front is whether the reading began after the job's own start, so
-	// output before Start was never read at all.
-	Front bool `json:"front,omitempty"`
+	// Behind is how many bytes of the job's stream the reading has not read
+	// yet, while it catches up: what is shown is all it settled so far. Sent
+	// at 0 too, so a client reads caught up from the wire, never from a gap.
+	Behind int64 `json:"behind"`
 	// Held is how many bytes the job has written that are not shown yet,
 	// because what they redact to is not settled: a line not finished, a
 	// private key whose END may still come, a password whose value is on a
@@ -216,15 +220,28 @@ func LiveLaunch(ctx context.Context, store PendingReader, turnID, launchID strin
 	if err != nil {
 		return PendingRun{}, false, "", fmt.Errorf("sandbox: read run %s: %w", turnID, err)
 	}
-	switch {
-	case !ok:
+	if !ok {
 		return PendingRun{}, false, "", nil
-	case run.LaunchID != launchID:
-		return run, false, StatusReplaced, nil
-	case run.Status != StatusRunning:
-		return run, false, run.Status, nil
 	}
-	return run, true, "", nil
+	running, status := LaunchStatus(run, true, launchID)
+	return run, running, status, nil
+}
+
+// LaunchStatus is [LiveLaunch]'s reading of a record its caller already read,
+// found or not: whether it shows the launch named running, and otherwise the
+// status saying why. One reading for the tail and for a seat's browser's judge
+// (internal/browser/screen), which is handed the record the API's decision
+// read and reads the store no second time.
+func LaunchStatus(run PendingRun, found bool, launchID string) (bool, string) {
+	switch {
+	case !found:
+		return false, ""
+	case run.LaunchID != launchID:
+		return false, StatusReplaced
+	case run.Status != StatusRunning:
+		return false, run.Status
+	}
+	return true, ""
 }
 
 // notRunning is the outcome for a launch [LiveLaunch] did not find running.
@@ -363,18 +380,27 @@ func (e sourceLogged) Unwrap() error { return e.error }
 func (sourceLogged) LoggedAtSource() bool { return true }
 
 // ask puts the request to the node the record names as its box's host
-// ([PendingRun.LaunchNode]).
+// ([PendingRun.LaunchNode]), carrying the wait it waits for the reply: its
+// budget, or less where its caller's context ends sooner.
 func (r *TailReader) ask(ctx context.Context, run PendingRun, cursor TailCursor,
 	answer TailAnswer) (TailAnswer, error) {
+	wait := r.budget()
+	if d, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(d))
+	}
+	if wait <= 0 {
+		return TailAnswer{}, fmt.Errorf("sandbox: %s could not be asked about run %s: %w", answer.Node,
+			run.TurnID, cmp.Or(ctx.Err(), context.DeadlineExceeded))
+	}
 	req := tailRequest{
 		Version: tailWireVersion, TurnID: run.TurnID, LaunchID: run.LaunchID, Node: run.LaunchNode,
-		Cursor: cursor, BudgetMS: r.budget().Milliseconds(),
+		Cursor: cursor, BudgetMS: signedask.WaitMS(wait),
 	}
 	raw, err := json.Marshal(req)
 	if err != nil {
 		return TailAnswer{}, fmt.Errorf("sandbox: encode a tail request: %w", err)
 	}
-	askCtx, cancel := context.WithTimeout(ctx, r.budget())
+	askCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	replies, err := r.Queue.Ask(askCtx, topics.ObserveExecutorTail, raw, 1)
 	if err != nil {
@@ -418,9 +444,11 @@ func (r *TailReader) ask(ctx context.Context, run PendingRun, cursor TailCursor,
 // answers, from its OWN read of the record: the asker's is a moment old, and a
 // box read after its collection would show a finished job as running.
 //
-// Each answer is bounded by its asker's budget ([tailRequest.answerBudget]), or
-// a slow box fills the answer slots every request shares with answers nobody
-// reads. A failure is answered by its class and logged here, with its text
+// Each answer is bounded by its share of its asker's wait, counted from the
+// request's arrival ([ShareLeft]), or a slow box fills the answer slots every
+// request shares with answers nobody reads; a request carrying no wait is
+// another build's, answered nothing. A failure is answered by its class and
+// logged here, with its text
 // ([tailFailureOf]); condition is the engine's one rule ([builtin.Condition]),
 // handed in because its sentinels live above this package. Nil is refused.
 func ServeTail(ctx context.Context, q TailServer, node string, pending PendingReader,
@@ -439,6 +467,10 @@ func ServeTail(ctx context.Context, q TailServer, node string, pending PendingRe
 		return failure
 	}
 	return q.Serve(ctx, topics.ObserveExecutorTail, queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
+		// THE REQUEST'S ARRIVAL at this process, stamped by the queue before
+		// any wait for a slot (queue.Arrived): the answer's share of its
+		// asker's wait is counted from there, never from this handler's start.
+		arrived := queue.Arrived(ctx)
 		var req tailRequest
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, fmt.Errorf("sandbox: a tail request this build cannot read: %w", err)
@@ -446,7 +478,15 @@ func ServeTail(ctx context.Context, q TailServer, node string, pending PendingRe
 		if req.Node != node {
 			return nil, errTailNotAddressed
 		}
-		ctx, cancel := context.WithTimeout(ctx, req.answerBudget())
+		share, carriesWait := ShareLeft(req.BudgetMS, time.Since(arrived))
+		if !carriesWait {
+			log.WarnContext(ctx, "sandbox_tail_refused", "turn_id", req.TurnID, "launch_id", req.LaunchID,
+				"detail", fmt.Sprintf("a tail request carrying a wait of %d ms, where this build carries one; "+
+					"nothing was read, and the asker hears a host that did not answer: finish the upgrade",
+					req.BudgetMS))
+			return nil, errTailNoWait
+		}
+		ctx, cancel := context.WithTimeout(ctx, share)
 		defer cancel()
 		reply := tailReply{Version: tailWireVersion, Node: req.Node}
 		run, running, status, err := LiveLaunch(ctx, pending, req.TurnID, req.LaunchID)
@@ -513,6 +553,10 @@ const tailWireVersion = 2
 // for it.
 var errTailNotAddressed = errors.New("sandbox: the tail request is addressed to another node")
 
+// errTailNoWait is a request carrying no wait, another build's: the serve
+// answers nothing for it rather than read for a wait nobody stated.
+var errTailNoWait = errors.New("sandbox: the tail request carries no wait")
+
 // tailRequest is one request on the wire.
 type tailRequest struct {
 	Version  int    `json:"v"`
@@ -524,19 +568,11 @@ type tailRequest struct {
 
 	// Cursor is what the asker holds; the zero cursor holds nothing.
 	Cursor TailCursor `json:"cursor"`
-	// BudgetMS is how long the asker waits for the reply; zero is
-	// [TailReadBudget].
-	BudgetMS int64 `json:"budget_ms,omitempty"`
-}
-
-// answerBudget is how long the host's answer may wait for the box: its share
-// of the asker's budget ([answerShare]).
-func (r tailRequest) answerBudget() time.Duration {
-	budget := TailReadBudget
-	if r.BudgetMS > 0 {
-		budget = time.Duration(r.BudgetMS) * time.Millisecond
-	}
-	return time.Duration(float64(budget) * answerShare)
+	// BudgetMS is how long the asker waits for the reply, as its own clock
+	// measured it when it asked (signedask.WaitMS), which the host counts
+	// its share of from the request's arrival on its own ([ShareLeft]). Zero
+	// is no wait, and answered nothing.
+	BudgetMS int64 `json:"budget_ms,omitzero"`
 }
 
 // tailReply names the node it was addressed to, because a scatter's replies

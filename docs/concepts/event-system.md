@@ -74,6 +74,15 @@ crewlet.config.revision_applied
 crewlet.rooms.{artifact|chat}.{id}
 crewlet.rooms.ask
 
+# A seat's browser, watched (ADR-0182): one subject per node, on which a
+# person's node asks the node holding the seat to watch or read a job's
+# browser, SIGNED, and one per job, on which that node broadcasts the newest
+# frame and state while a watch lives, SEALED. Ephemeral and outside every
+# log's wildcard, as the rooms are; a message the fleet did not sign or seal
+# shows nothing
+crewlet.browser.view.{node}
+crewlet.browser.live.{launch-id}
+
 # A seat's memory, ONE SUBJECT PER ROW, on a stream that retains one message
 # per subject — so it holds the current value of every row rather than a log of
 # every write, and a node acquiring a seat reads each row once, a table at a time
@@ -232,7 +241,7 @@ A producer reads the organization from the epoch current when it handles the eve
 
 **Routing is an org function, not a process-local one.** Every producer resolves its recipient from the organization (a handle or an agent id to a seat, never a display name, which two seats may share; and a seat to its id, which names its inbox subject), never from which seats this node runs. The inbound queue has ONE fleet-wide consumer group, so whichever node wins a delivery routes it, usually not the one running the recipient. This works because agent ids are *derived*: `org.Organization.AgentIDFor` is a `uuid5` over the org name and the seat's handle, so every node computes the same id for the same seat, and `AgentSeatByID` / `AgentSeatByHandle` invert it with no database and no live instance. The inbox subject has one definition, `topics.AgentInbox(seat id)`, because a producer and a consumer that disagree about a topic name do not raise, they just stop talking.
 
-**A busy seat's held inbox is read, not drained.** While one of a seat's executor runs holds it, the seat's inbox is held and starts no turn; the node holding the seat reads that mail without consuming it (`EventQueue.Backlog`) and hands the run each wake its own requester wrote about its work (its conversation, its work item, or a record the run created or wrote), which then starts no turn of its own ([Code Sandbox](code-sandbox.md#notes-to-a-running-run), [ADR-0167](../../adr/0167-a-busy-seats-wake-from-its-requester-joins-the-running-run.md)). Another writer's wake in the run's conversation, about its work item or about a record it wrote, or one from a lead of the seat, is triaged by one cheap call and gated by the engine: information joins, a lead's correction becomes their note, noise owing nothing is absorbed, a request waits ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)). At the seat's cap every other wake waits for a run to end; below it the inbox flows, the dispatcher routes each wake the same way, sets aside one that waits on a run until that run leaves, and starts the rest beside them ([ADR-0169](../../adr/0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)).
+**A busy seat's held inbox is read, not drained.** While one of a seat's executor runs holds it, the seat's inbox is held and starts no turn; the node holding the seat reads that mail without consuming it (`EventQueue.Backlog`) and hands the run each wake its own requester wrote about its work (its conversation, its work item, or a record the run created or wrote), which then starts no turn of its own ([Code Sandbox](code-sandbox.md#notes-to-a-running-run), [ADR-0167](../../adr/0167-a-busy-seats-wake-from-its-requester-joins-the-running-run.md)). Another writer's wake in the run's conversation, about its work item or about a record it wrote, or one from a lead of the seat, is triaged by one cheap call and gated by the engine: information joins, a lead's correction becomes their note, noise owing nothing from the run's own conversation is absorbed, a request waits, and a person's message taken any of these ways says so on its receipt ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)). At the seat's cap every other wake waits for a run to end; below it the inbox flows, the dispatcher routes each wake the same way, sets aside one that waits on a run until that run leaves, and starts the rest beside them ([ADR-0169](../../adr/0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)).
 
 ### Who a change concerns, and who it wakes
 
@@ -331,7 +340,7 @@ A Worklet **state notice** (a wake under `assignee`, `blocking`, `unblocked` or 
 
 **And a wake whose relation ended starts no turn** ([ADR-0162](../../adr/0162-an-item-in-progress-says-why-it-is-not-moving.md)). A state notice that reaches a seat because it holds the item (`assignee`; `blocking` on the item others now wait on, naming those dependents in its metadata, `dependents`; `unblocked` on the item whose blockers closed) is checked at dispatch, before any model call, against its item and named dependents, each read no older than the wake's change (`trigger_position`). It is moot when its item was finished, removed or assigned to somebody else since; a `blocking` notice also when every named dependent was finished, removed or no longer waits on the item; an `unblocked` notice also when its item is blocked again. A `flow` notice tells a lead nobody is moving an item ([Worklet § Notices](../guides/worklet.md#notices)) and names the state it told of (`flow_state`); it is moot once its item was finished or removed or left that state, read with the item's flow (a read without the live projection keeps a notice of a hold it cannot see). A moot notice is dropped with a `work_wake_stale` log line naming reason and why, however late it arrives; the inbox row still records the change. Never dropped: a comment or a change carrying one, a wake under any other reason, a `blocking` wake naming no dependent, or one whose item or dependents cannot be read.
 
-**And a wake a running run read starts no turn.** A wake its requester sent about a run's work while the run held the seat, read by the run as a wake item ([Code Sandbox](code-sandbox.md#notes-to-a-running-run)), is recorded worked by the run's turn in the completion ledger as it is read; when the inbox is let go its delivery is dropped with a `TurnTriggerSkipped` whose disposition is `joined`, naming that turn, and the turn ledger counts it ([ADR-0167](../../adr/0167-a-busy-seats-wake-from-its-requester-joins-the-running-run.md)). A wake the run never read is drained and runs as usual. A lead's message filed as their note on the running turn is recorded worked at the filing and dropped `joined` the same way, and one the triage absorbed as noise owing nothing is dropped with the disposition `absorbed`, naming the running turn ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)).
+**And a wake a running run read starts no turn.** A wake its requester sent about a run's work while the run held the seat, read by the run as a wake item ([Code Sandbox](code-sandbox.md#notes-to-a-running-run)), is recorded worked by the run's turn in the completion ledger as it is read; when the inbox is let go its delivery is dropped with a `TurnTriggerSkipped` whose disposition is `joined`, naming that turn, and the turn ledger counts it ([ADR-0167](../../adr/0167-a-busy-seats-wake-from-its-requester-joins-the-running-run.md)). A wake the run never read is drained and runs as usual. A lead's message filed as their note on the running turn is recorded worked at the filing and dropped `joined` the same way, and one the triage absorbed as noise owing nothing in the run's own conversation is dropped with the disposition `absorbed`, naming the running turn ([ADR-0168](../../adr/0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)).
 
 **The ack budget.** Every drained message's ack clock starts at receive, but a partition handler is a multi-minute turn, so later messages stay unacked for the *sum* of the preceding turns. `DefaultAckWait` is 30 minutes and collection plus one handler run must fit, so the linger is capped at 60 s. The cap is `queue.MaxLingerSeconds`: the contract clamps to it on every read and config validation refuses an out-of-range value at load, so an operator is told rather than silently cut.
 
@@ -503,6 +512,11 @@ assistant_turn_completed   # one segment of a person's Ask Crewlet
                            # every step's tool, route pattern, outcome,
                            # status and bytes; never an argument, an answer
                            # or the question
+executor_browser_watched   # a person's watch of a seat's browser, as it
+                           # started and as it ended: session, agent_id,
+                           # agent_handle, run_turn_id (never turn_id),
+                           # launch_id, ended_by and duration_ms; never
+                           # anything the box showed. STORED, NOT FED
 seat_paused                # a person, or the engine for a failure a
                            # retry cannot cure, paused a seat (paused_by,
                            # paused_by_kind and operator_id from
@@ -716,6 +730,20 @@ agent_turn_steered         # what became of a person's note to this running
                            # sent_at: a note crosses an ephemeral scatter or
                            # waits on a run's record that is deleted with the
                            # run, so this row is its only durable record
+agent_turn_browser_held    # a person's hold of this turn's browser, once it
+                           # ended: launch_id and epoch, the person (their
+                           # seat's handle), from, to and ended_by, armed_at
+                           # (when the box first told the node tracing it
+                           # that it held the agent off) and agent_held_off
+                           # (whether every check-in that node took said the
+                           # agent's model connection held the browser), and
+                           # the box's report where it came (box_report):
+                           # model_refused, cut, origins, tabs_opened,
+                           # tabs_closed, tabs_more and hubs. Published by
+                           # the node holding the seat once the report came
+                           # or one poll's hold after the end, at once where
+                           # the run ended under it, under an id derived from
+                           # the turn, launch and epoch
 agent_turn_joined          # what became of a wake the engine handed this
                            # turn's running executor as a message about its
                            # work: `delivered` where a step of the run read
@@ -991,7 +1019,8 @@ prompt.size                # one phase's OPENING prompt, measured in BYTES
 #       written by the fleet at all. The LIVE half of the trail: each row is
 #       the publishing node's, and the fleet-wide record is iam_history
 iam_session_started        # method, second factor, lineage, client address
-iam_session_ended          # logout / logout_all / revoked / person_removed.
+iam_session_ended          # logout / logout_all / revoked / person_removed /
+                           # issuer_disabled / issuer_logout.
                            # A session past its own idle or absolute deadline
                            # is no row: an expiry nobody authored
 iam_login_failures         # ONE per node per minute that had a failure, from

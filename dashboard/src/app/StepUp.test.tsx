@@ -4,7 +4,7 @@
  * same request, with nothing retyped.
  */
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import { StepUpHost } from "./StepUp.tsx";
@@ -14,10 +14,12 @@ import {
   LiveSocket,
   RestError,
   Store,
+  confirmStepUp,
   currentSessionNeed,
   rest,
   sessionRestored,
 } from "~/protocol/index.ts";
+import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -28,7 +30,8 @@ class InertWebSocket {
   close(): void {}
 }
 
-type Answer = { status: number; body: unknown };
+/** The engine's answer, under its mark, unless `unmarked`: something in front of it. */
+type Answer = { status: number; body: unknown; unmarked?: boolean };
 
 interface Sent {
   path: string;
@@ -49,7 +52,9 @@ function engine(routes: Record<string, Answer[]>): Sent[] {
       const answer = queue.length > 1 ? queue.shift()! : queue[0];
       return new Response(JSON.stringify(answer?.body ?? { error: "no_route" }), {
         status: answer?.status ?? 404,
-        headers: { "Content-Type": "application/json" },
+        headers: answer?.unmarked
+          ? { "Content-Type": "application/json" }
+          : { ...ENGINE_HEADERS, "Content-Type": "application/json" },
       });
     }),
   );
@@ -160,6 +165,36 @@ describe("a gesture that needs a fresher proof", () => {
       const username = dialog.querySelector<HTMLInputElement>('input[autocomplete="username"]');
       expect(username?.value).toBe("jane.doe");
     });
+  });
+
+  // WHO ASKED IS SAID IN THE ONE DIALOG: a confirmation a plan Ask Crewlet
+  // works asks for (a key saved for an agent) says so in one line, and one
+  // the person's own press asks for says nothing more; Cancel answers no.
+  // Mutation: drop the line, and the dialog reads as the person's own press.
+  test("says who asked for a confirmation that names it, in one line", async () => {
+    engine({});
+    mount();
+    let asked: Promise<boolean> = Promise.resolve(true);
+    act(() => {
+      asked = confirmStepUp(
+        "Requested by Ask Crewlet to save the App Store Connect key for Growth",
+      );
+    });
+    const dialog = await screen.findByRole("dialog", { name: "Confirm it’s you" });
+    expect(
+      within(dialog).getByText(
+        "Requested by Ask Crewlet to save the App Store Connect key for Growth",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(await asked).toBe(false);
+    act(() => {
+      asked = confirmStepUp();
+    });
+    const own = await screen.findByRole("dialog", { name: "Confirm it’s you" });
+    expect(within(own).queryByText(/Requested by/)).toBeNull();
+    fireEvent.click(within(own).getByRole("button", { name: "Cancel" }));
+    expect(await asked).toBe(false);
   });
 
   test("asks for the password, and then the same request goes through", async () => {
@@ -277,6 +312,29 @@ describe("a gesture that needs a fresher proof", () => {
       expect(alerts().join(" ")).not.toMatch(/sign-in details/);
     },
   );
+
+  // ONLY THE ENGINE ANSWERS ABOUT A PASSWORD: a gateway's JSON naming the
+  // sign-in's refusal is no wrong password (`RestError.unanswered`), so the
+  // dialog says who answered. (A 401 is the session's whoever wrote it, and
+  // closes the dialog for a sign-in, as above.)
+  // Mutation: read the code whoever wrote the answer, and the gateway's answer
+  // says the password was wrong.
+  test("a confirmation a gateway refused naming the sign-in's refusal is no wrong password", async () => {
+    engine({
+      "/secrets/GITHUB_TOKEN": [refusedFor("step_up")],
+      "/iam/credentials": [{ status: 200, body: { credentials: [] } }],
+      "/auth/step-up": [{ status: 403, body: { error: "sign_in_refused" }, unmarked: true }],
+    });
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("dialog", { name: "Confirm it’s you" });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "a password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() =>
+      expect(alerts()).toContain("Something in front of the engine answered 403."),
+    );
+    expect(alerts()).not.toContain("Wrong password. Try again.");
+  });
 
   test("a wrong password stays for another try, and sends nothing again", async () => {
     const sent = engine({

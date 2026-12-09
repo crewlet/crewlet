@@ -36,6 +36,8 @@ type AdMob struct {
 type GoogleOAuthClient struct {
 	ClientID     string `yaml:"client_id" json:"client_id" desc:"The OAuth client's ID: <project number>-<id>.apps.googleusercontent.com."`
 	ClientSecret string `secret:"true" growthshare:"google-oauth-client" yaml:"client_secret" json:"client_secret" desc:"The OAuth client's secret, usually ${GOOGLE_OAUTH_CLIENT_SECRET}; shown back as __redacted__. Every consent product signing in as this client may name the same variable."`
+	// Project is the client's project ID; the client ID carries only its number.
+	Project string `yaml:"project,omitempty" json:"project,omitempty" desc:"The Google Cloud project ID the client was made in, such as acme-signin. Lets Ask Crewlet link the client's Credentials and Audience pages and that project's API pages. Optional."`
 }
 
 // RoleAdMob is one seat's AdMob access.
@@ -150,6 +152,10 @@ func (o *GoogleOAuthClient) validate(p *problems, here Path, required bool) {
 	case id != "" && !googleOAuthClientID().MatchString(id):
 		p.add(at(here, "client_id"), ErrUnknownValue, "%q is not an OAuth client ID: "+
 			"<project number>-<id>.apps.googleusercontent.com", o.ClientID)
+	}
+	if project := strings.TrimSpace(o.Project); project != "" && !GoogleCloudProjectID(project) {
+		p.add(at(here, "project"), ErrUnknownValue, "%q is not a Google Cloud project ID: the lowercase ID "+
+			"on the project's dashboard, such as acme-signin", o.Project)
 	}
 	if strings.TrimSpace(o.ClientSecret) == "" && required {
 		p.add(at(here, "client_secret"), ErrMissing, "give the OAuth client's secret, usually "+

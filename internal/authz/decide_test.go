@@ -1096,6 +1096,55 @@ func TestANameNobodyResolvedIsDecidedBeforeTheDirectoryIsAsked(t *testing.T) {
 	}
 }
 
+// NO LOGIN OR SEAT IS THE OWNER OF AN UNRESOLVED OBJECT.
+//
+// Steering a turn, reading a run's trail and watching its browser are decided
+// first under [authz.UnresolvedOwner], before the record naming the run's seat
+// is read. No grammar a principal is named in admits it, so the self arm never
+// admits on it; and it is not empty, so the owner-or-lead class reaches its
+// lead arm rather than refusing every caller as unnamed. Mutation: without its
+// parentheses the sentinel is a seat handle; emptied, admin and a lead are
+// refused as unnamed.
+func TestNoLoginOrSeatIsTheOwnerOfAnUnresolvedObject(t *testing.T) {
+	t.Parallel()
+	owner := authz.UnresolvedOwner
+	for _, kind := range iam.Kinds {
+		if iam.ValidLoginFor(kind, owner) {
+			t.Errorf("%q is a %s's login, so one could own every unresolved object", owner, kind)
+		}
+	}
+	if iam.ValidSeatHandle(owner) {
+		t.Errorf("%q is a seat handle, so a seat could own every unresolved object", owner)
+	}
+	unresolved := authz.Object{Kind: authz.KindPerson, ID: uuid.NewString(),
+		Owner: owner, Unresolved: true}
+	for _, action := range []authz.Action{authz.ActionTurnSteer, authz.ActionSeatTrailRead,
+		authz.ActionBrowserWatch} {
+		t.Run(string(action), func(t *testing.T) {
+			t.Parallel()
+			for _, c := range []struct {
+				name   string
+				p      iam.Principal
+				want   string // allowed, refused, resolve
+				reason authz.Reason
+			}{
+				{"admin, by the grant", person("ops.admin", iam.GrantAdmin), "allowed",
+					authz.ReasonGrant},
+				{"a lead, told to read the record", personLeading("cto"), "resolve",
+					authz.ReasonNotLead},
+				{"a person who leads nobody", personLeading("sre"), "refused",
+					authz.ReasonNotSelf},
+			} {
+				d := authz.Decide(t.Context(), c.p, action, unresolved, nimbus(), decidedAt)
+				if got := outcome(d); got != c.want || d.Reason != c.reason {
+					t.Errorf("%s: decided %s as %s (%+v), want %s as %s",
+						c.name, got, d.Reason, d, c.want, c.reason)
+				}
+			}
+		})
+	}
+}
+
 // A CALLER WITHOUT THE ROW'S APP IS REFUSED BEFORE ANYTHING IS READ.
 //
 // [authz.ErrUnresolved] tells a surface to look something up — a login in the

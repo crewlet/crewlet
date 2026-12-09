@@ -341,7 +341,7 @@ type RoleSandbox struct {
 	// legitimately runs long — a migration, a large refactor — could not
 	// escape a cap set for everybody else, because its "no cap" and its
 	// "say nothing" would be the same zero.
-	MaxTurns *int `yaml:"max_turns,omitempty" json:"max_turns,omitempty" js:"min=0;max=1000" desc:"Agentic-round cap for one of this seat's executor runs. Unset = providers.sandbox.default_max_turns; 0 = uncapped; at most 1000."`
+	MaxTurns *int `yaml:"max_turns,omitempty" json:"max_turns,omitempty" js:"min=0" desc:"Agentic-round cap for one of this seat's executor runs. Unset = providers.sandbox.default_max_turns; 0 = uncapped."`
 
 	// MaxConcurrentRuns caps how many of this seat's executor runs hold it at
 	// once, at most one per conversation (ADR-0169). UNSET is
@@ -394,9 +394,9 @@ type RoleSandbox struct {
 	// its harness drives through the box's own MCP server
 	// ([browser.ServerName]). A plain bool: no browser, its zero, is the
 	// default. Refused unless every run of the seat lands in a container box
-	// off its host's network, on an entry that keeps the web
-	// ([Company.validateBrowserSeats]).
-	Browser bool `yaml:"browser,omitempty" json:"browser,omitempty" desc:"Give this seat's executor a browser in its box: a headless Chromium its harness drives through the browser MCP server. Refused unless every run of the seat lands in a container box off the host's network, on a providers.llm entry that keeps its web tools."`
+	// off its host's network or a kubernetes box, on an entry that keeps the
+	// web ([Company.validateBrowserSeats]).
+	Browser bool `yaml:"browser,omitempty" json:"browser,omitempty" desc:"Give this seat's executor a browser in its box: a headless Chromium its harness drives through the browser MCP server. Refused unless every run of the seat lands in a container box off the host's network or a kubernetes box, on a providers.llm entry that keeps its web tools."`
 }
 
 // RoleSandboxMCP is the server-level scope for a seat's executor box.
@@ -416,14 +416,10 @@ func (s *RoleSandbox) validate(path Path) error {
 				"field to inherit providers.sandbox.default_pause_ttl_seconds, or "+
 				"set 0 to never pause)", *s.PauseTTLSeconds)
 	}
-	switch {
-	case s.MaxTurns == nil:
-	case *s.MaxTurns < 0:
+	if s.MaxTurns != nil && *s.MaxTurns < 0 {
 		p.add(at(path, "max_turns"), ErrOutOfRange,
 			"%d (a round cap cannot be negative; omit the field to inherit "+
 				"the provider default, or set 0 for uncapped)", *s.MaxTurns)
-	case *s.MaxTurns > RoundCapCeiling:
-		p.add(at(path, "max_turns"), ErrOutOfRange, "%s", roundCapPastCeiling(*s.MaxTurns))
 	}
 	if s.MaxConcurrentRuns != nil && *s.MaxConcurrentRuns < 1 {
 		p.add(at(path, "max_concurrent_runs"), ErrOutOfRange,

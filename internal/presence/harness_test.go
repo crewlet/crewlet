@@ -50,9 +50,11 @@ const testCoalesce = 10 * time.Millisecond
 // typing.
 const testLapse = 400 * time.Millisecond
 
+// wireFor is a test fleet node's wire, built as the engine builds one: in
+// [Channel], over ring, with [FrameClockAllowance].
 func wireFor(t *testing.T, ring recordseal.Keyring) *Wire {
 	t.Helper()
-	w, err := signedask.NewOneWay[Frame](Channel, ring)
+	w, err := signedask.NewOneWay[Frame](Channel, ring, signedask.ClockAllowance(FrameClockAllowance))
 	if err != nil {
 		t.Fatal(err)
 	}

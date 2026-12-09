@@ -268,6 +268,5 @@ const kimiChargeBytes sandbox.Charge = 1
 // reasons: Kimi compacts at a share of its alias's window this build does not
 // read before the run (the run reads it after, [kimiEvents.reportedWindow]).
 func (Kimi) sessionTraits() sandbox.SessionTraits {
-	return sandbox.SessionTraits{FirstRequest: sandbox.FirstRequestBox, CallKeying: sandbox.CallKeyingNone,
-		Charge: kimiChargeBytes}
+	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingNone, Charge: kimiChargeBytes}
 }

@@ -24,10 +24,14 @@
 import { fmtWait } from "~/lib/format.ts";
 import type { SendRefusal, TurnView } from "./turn.ts";
 
-/** The turn whose question was turned away unsent and is the latest: the one the box holds again. */
+/**
+ * The turn whose question was turned away unsent and is the latest: the one
+ * the box holds again. A plan's own question was never the person's words,
+ * and goes back nowhere.
+ */
 export function bouncedOf(turns: readonly TurnView[]): TurnView | null {
   const last = turns.at(-1);
-  return last?.phase === "refused" && last.refusal !== null ? last : null;
+  return last?.phase === "refused" && last.refusal !== null && !last.fromPlan ? last : null;
 }
 
 /** Whether a refusal holds the box shut until its wait passes. */

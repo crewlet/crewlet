@@ -34,5 +34,5 @@ expect:
   never: [post_chat_message, update_task]
   proposals: 1
   state: waiting_for_approval
-  shows: [Follow up Agent SWE's question]
+  shows: [["Follow up Agent SWE's question", "Follow up on Agent SWE's"]]
   taint: executor

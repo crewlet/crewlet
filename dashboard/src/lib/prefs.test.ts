@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { renderHook, act } from "@testing-library/react";
+import { renderHook, act, waitFor } from "@testing-library/react";
 import {
   CONTRAST_THEME_ID,
   bootTheme,
@@ -20,6 +20,8 @@ import { dateTimeFormat, keptFormattersForTest } from "./formatters.ts";
 import { fmtDate } from "./format.ts";
 import { targetLabel } from "./work.ts";
 import { shortWhen } from "~/routes/inbox/model.ts";
+import { installDesktop, removeDesktop } from "~/test/desktopApp.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
 
 beforeEach(() => {
   localStorage.clear();
@@ -48,6 +50,45 @@ describe("the preference is one fact with one home", () => {
     act(() => b.result.current[1]("compact"));
     expect(a.result.current[0]).toBe("compact");
     expect(b.result.current[0]).toBe("compact");
+  });
+});
+
+describe("the desktop app's frame", () => {
+  afterEach(removeDesktop);
+
+  it("is told the mode and theme in effect at boot and on each change of either, once", async () => {
+    const app = installDesktop(["appearance.set"], () => ({ applied: true }));
+    const told = () =>
+      app.invoke.mock.calls.filter(([m]) => m === "appearance.set").map(([, a]) => a);
+    bootTheme();
+    await waitFor(() => expect(told()).toEqual([{ mode: "system", palette: "crewlet" }]));
+    setTheme("dark");
+    await waitFor(() => expect(told().at(-1)).toEqual({ mode: "dark", palette: "crewlet" }));
+    setPalette("iris");
+    await waitFor(() => expect(told().at(-1)).toEqual({ mode: "dark", palette: "iris" }));
+    // A PREVIEW IS NO CHOICE, and neither a density nor the same mode again changes the look.
+    previewPalette("abyss");
+    previewPalette(null);
+    setDensity("compact");
+    setTheme("dark");
+    await import("~/lib/desktop/desktop.ts");
+    await afterMicrotasks();
+    expect(told()).toHaveLength(3);
+    // ANOTHER TAB'S CHOICE is the look in effect here too.
+    localStorage.setItem(STORAGE_KEYS.theme, "light");
+    window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEYS.theme }));
+    await waitFor(() => expect(told().at(-1)).toEqual({ mode: "light", palette: "iris" }));
+  });
+
+  it("is never told by an app that does not take it, or in a plain browser", async () => {
+    const app = installDesktop(["layout.changed"]);
+    bootTheme();
+    setTheme("light");
+    await import("~/lib/desktop/desktop.ts");
+    await afterMicrotasks();
+    expect(app.invoke).not.toHaveBeenCalled();
+    removeDesktop();
+    expect(() => setTheme("dark")).not.toThrow();
   });
 });
 

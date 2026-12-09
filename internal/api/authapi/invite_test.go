@@ -30,7 +30,7 @@ const invitationID = "018f3a9c-4d2e-7000-8000-0000000001d1"
 
 // invitationSecret is the secret that invitation's link carries beside its id:
 // what every view presents in its header and every redemption in its body.
-const invitationSecret = "the-links-own-secret-beside-its-id"
+const invitationSecret = "the-links-own-secret-beside-its-id-of-43-ch"
 
 // secretHeader is the header an invitation's view reads the secret from, which
 // [TestTheDashboardSendsALinksSecretInTheHeaderItsViewReads] holds to the

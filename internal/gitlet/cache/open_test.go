@@ -211,17 +211,16 @@ func TestOptionsAreRefusedByName(t *testing.T) {
 			func(o *cache.Options) { o.HookCommand = []string{"/bin/true", "a\x00b"} }, "HookCommand[1]",
 		},
 	}
-	t.Run("refused", func(t *testing.T) {
-		for name, tc := range cases {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				_, err := cache.Open(t.Context(), w.options(t, tc.mutate))
-				if !errors.Is(err, cache.ErrOptions) || !strings.Contains(err.Error(), tc.names) {
-					t.Fatalf("Open with %s = %v, want ErrOptions naming %s", name, err, tc.names)
-				}
-			})
-		}
-	})
+	// One after another: each refusal only checks its options, and run in parallel
+	// inside a group they would wait for a parallel slot again after it.
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := cache.Open(t.Context(), w.options(t, tc.mutate))
+			if !errors.Is(err, cache.ErrOptions) || !strings.Contains(err.Error(), tc.names) {
+				t.Fatalf("Open with %s = %v, want ErrOptions naming %s", name, err, tc.names)
+			}
+		})
+	}
 
 	// Every refusal left the directory and the Layout untouched; a nil Logger
 	// and Metrics are legal.

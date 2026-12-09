@@ -94,6 +94,38 @@ func (c *Company) SeatBoxes() iter.Seq[SeatBox] {
 	}
 }
 
+// HostHarnesses is every harness a seat's executor can run on the engine's own
+// host, sorted: a runner-capable member of an agent seat's executor chain
+// placed in a `direct` box, or in a `container` box whose local.run_args give
+// it no memory of its own ([LocalSandbox.MemoryLimit]), which shares the
+// host's. The node keeps a line of its memory for their runs
+// (internal/nodebudget's Lines.Boxes); a `remote` or `kubernetes` box holds
+// none of it.
+func (c *Company) HostHarnesses() []string {
+	catalogue := c.Providers.Sandbox
+	if !catalogue.Enabled() {
+		return nil
+	}
+	held, _ := catalogue.Local.MemoryLimit()
+	on := map[string]bool{}
+	for seat := range c.executorSeats() {
+		for _, key := range c.runners(seat.chain) {
+			switch c.EntryCell(key) {
+			case PlacementDirect:
+			case PlacementContainer:
+				if held > 0 {
+					continue
+				}
+			default:
+				continue
+			}
+			entry := c.Providers.LLM[key]
+			on[entry.HarnessName()] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(on))
+}
+
 // EntryCell is the cell a run launched on providers.llm.<key> is placed in:
 // the entry's own `run_in`, else the catalogue's default — which is how the
 // engine's manager resolves an empty one at launch. Empty where neither
@@ -116,13 +148,13 @@ func (c *Company) EntryCell(key string) Placement {
 // A box writes one only inside its home, by [hostbox.InHome] — the rule both
 // cells call themselves. A direct box's home is minted per box, so no document
 // names it — the empty home. A container box's is its mount,
-// [hostbox.ContainerHome].
+// [hostbox.ContainerHome], and a remote or kubernetes box's is at that path too.
 func setupFileRefused(cell Placement, file string) bool {
 	switch cell {
 	case PlacementDirect:
 		_, inside := hostbox.InHome("", file)
 		return !inside
-	case PlacementContainer:
+	case PlacementContainer, PlacementRemote, PlacementKubernetes:
 		_, inside := hostbox.InHome(hostbox.ContainerHome, file)
 		return !inside
 	}
@@ -210,6 +242,8 @@ func setupFileRefusal(step, file string, cell Placement, first SeatBox, others i
 	case cell == PlacementDirect:
 		why = "it writes a setup file only inside its own home, which it mints per " +
 			"box, so no absolute path a document holds is inside it"
+	case cell.OffHost():
+		why = fmt.Sprintf("it writes a setup file only under its home at %s", hostbox.ContainerHome)
 	default:
 		why = fmt.Sprintf("it writes a setup file only under its home mount at %s",
 			hostbox.ContainerHome)

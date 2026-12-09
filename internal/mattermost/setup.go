@@ -140,11 +140,12 @@ func Guide() setup.Guide {
 			"reach this engine from outside.",
 		Prepare: []setup.Step{
 			{
+				ID: "as-a-system-administrator-create",
 				Text: vendortext.Of(vendortext.W("As a system administrator, create a token under "), tokenPath,
 					vendortext.W(".")),
 				Yields: "admin_token",
 			},
-			{Text: vendortext.Plain("Paste it here and test it.")},
+			{ID: "paste-it-here-and-test", Text: vendortext.Plain("Paste it here and test it.")},
 		},
 	}
 }

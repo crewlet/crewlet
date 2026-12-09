@@ -19,6 +19,7 @@ var sourceWords = map[source]string{
 	sourceSkips:    UnreadSkips,
 	sourceStaffing: UnreadStaffing,
 	sourceCapacity: UnreadCapacity,
+	sourceUnlinked: UnreadUnlinked,
 }
 
 // unreadWordOf is the unread word of the source f's class reads, false for a

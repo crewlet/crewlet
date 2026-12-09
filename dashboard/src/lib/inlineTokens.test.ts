@@ -640,12 +640,20 @@ describe("cost", () => {
     );
   });
 
-  // A CONFIGURED HOST'S BASE, a run of slashes before its last part.
+  // A CONFIGURED HOST'S BASE, a run of slashes before its last part, read with
+  // an address under it: the run is then read on both sides, so it, and not
+  // a call's fixed work, is what grows. Beside an address elsewhere, a runner
+  // with a fast URL parser read the base's growth under the 4x floor.
   test("a configured host's base path of slashes reads in linear time", () => {
+    const base = (n: number) => `https://x.test${"/".repeat(n)}a`;
+    const under = (n: number) => `${base(n)}/browse/GP-1`;
+    const hosts = (n: number): LinkHost[] => [{ kind: "jira", url: base(n) }];
+    expect(describeLink(under(1_000), hosts(1_000))?.label).toBe("GP-1");
     holdsLinear(
       growth((n) => {
-        const hosts: LinkHost[] = [{ kind: "jira", url: `https://x.test${"/".repeat(n)}a` }];
-        return () => describeLink("https://x.test/a/browse/GP-1", hosts);
+        const address = under(n);
+        const configured = hosts(n);
+        return () => describeLink(address, configured);
       }, 1_000),
     );
   });

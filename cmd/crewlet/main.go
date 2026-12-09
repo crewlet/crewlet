@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/configapi"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/api/queries"
@@ -211,6 +212,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runBudgets(environ, rest, stdout, stderr)
 	case "backup":
 		return runBackup(environ, rest, stdout, stderr)
+	case "restore":
+		return runRestore(rest, stdout, stderr)
 	case "retention":
 		return runRetention(environ, rest, stdout, stderr)
 	case "worklet":
@@ -243,6 +246,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return mcprelay.Run(rest, os.Stdin, stdout, stderr)
 	case "speech":
 		return runSpeech(rest, stdout, stderr)
+	case "box-serve":
+		return runBoxServe(rest, stderr)
 	case "speech-worker":
 		// The literal is speech.WorkerCommand, held together as mcp-relay's.
 		return speech.RunWorker(rest, os.Stdin, stdout, stderr)
@@ -269,6 +274,8 @@ Usage:
                               week and month, its ceiling and its state
   crewlet backup -dir PATH    Copy this node's store and stream estate, through
                               the running engine, to a path on ITS host
+  crewlet restore -from PATH  Put a verified backup back onto this node with its
+                              engine stopped (-dry-run reports, -force replaces)
   crewlet retention <cmd>     What the state log is holding, why it is not
                               shrinking, and the gestures that change it
   crewlet worklet <cmd>       The gestures on Worklet's work items that belong to
@@ -315,6 +322,8 @@ Usage:
                               DIR, for dictation.recognizer_dir or an image
   crewlet speech-worker       Not for people: the dictation recognizer the engine
                               runs as a child process
+  crewlet box-serve           Not for people: the helper inside a kubernetes box,
+                              serving the box protocol for its one box
   crewlet gitlab <cmd>        Register a GitLab group's webhook and its signing secret
   crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
@@ -408,6 +417,13 @@ func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPa
 	// See [configFlags.load] for why Tier A resolves environment-only.
 	boot, bootErr := config.LoadBootstrap(*c.bootstrap, config.EnvOnly())
 	bootErr = nameTheNeighbour(*c.bootstrap, bootErr)
+	// A keyring kept in Vault opens before anything reads the store with it.
+	// Tier A comes back beside the failure, so it reaches the log file.
+	if bootErr == nil {
+		if err := boot.Secrets.OpenFromVault(ctx); err != nil {
+			return boot, tierBSeed{}, err
+		}
+	}
 
 	// A company.yaml copied from `GET /config` carries a mask for every inline
 	// credential, so it is restored against the fleet's revision this node's
@@ -994,7 +1010,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc) (err error) {
 
 	// A background context: the run's own, cancelled by a signal, is made
 	// below once the log file this load names is open. The load reads only
-	// this node's files, bounded by the store's busy timeout.
+	// this node's files, bounded by the store's busy timeout, and a keyring
+	// kept in Vault, each call bounded by its own timeout.
 	boot, seed, loadErr := cfg.loadForRun(context.Background(), fs, *importCompany)
 	if boot == nil {
 		// Tier A itself failed: no document names a log file; stderr is the record.
@@ -1600,9 +1617,9 @@ func shutdownListener(ctx context.Context, l *apiListener, listener string, log 
 // [mcpbridge.PathPrefix] sessions have no idle timeout
 // ([mcpbridge.Bridge.Handler]) because a harness goes quiet for a build, so
 // stopping with one open spends the grace and logs api_shutdown_failed,
-// honestly: this process never resumes that run. The /operator/mcp stream
-// ends as shutdown begins ([api.App.EndListens]); idle connections close
-// ([unusedConns]).
+// honestly: this process never resumes that run. The /operator/mcp stream and
+// a seat's browser stream end as shutdown begins ([api.App.EndStreams]); idle
+// connections close ([unusedConns]).
 const apiShutdownGrace = 5 * time.Second
 
 // seedPauses puts every paused seat on the live projection, by the agent id the
@@ -1728,7 +1745,10 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 			return append(config.TierWarnings(boot, c), engine.BoxCredentialWarnings(c)...)
 		},
 		// The operator's sign-in limits, refused at this node's door (ADR-0152).
-		SignInLimits: boot.API.Auth.Limits,
+		SignInLimits: boot.API.Auth.SignInLimits(),
+		// The agent seat limit set through the operate grant, which a
+		// written document is held to.
+		AgentSeatLimit: e.AgentSeatLimit,
 		// The engine's name for this node, never boot.Node.ID, which is empty
 		// when named through CREWLET_NODE_ID; /health and the fleet answer
 		// name it the same way.
@@ -1868,14 +1888,18 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// which declared human seats nothing holds yet, or the step that must
 	// come first. The directory surface above refuses a node with no
 	// identity reader, so one is here.
-	announceUnclaimed(ctx, e.AnyPerson, engine.SeatViewOf(e).HumanSeats,
+	announceUnclaimed(ctx, !boot.API.Auth.Founder.IsZero(), e.AnyPerson, engine.SeatViewOf(e).HumanSeats,
 		e.IAM().SeatClaims)
 
 	// Slack install links, signed under the fleet keyring and spent on the
 	// fleet's claim registry, so any node finishes a link any node minted.
 	// Built before the setup surface that mints them and the webhook landing
 	// that finishes them.
-	slackInstalls, err := e.SlackInstalls(boot.Secrets.TokenMaterial())
+	material, err := boot.Secrets.TokenMaterial()
+	if err != nil {
+		return nil, err
+	}
+	slackInstalls, err := e.SlackInstalls(material)
 	if err != nil {
 		return nil, err
 	}
@@ -1896,7 +1920,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	}
 	// The engine's own wiring, every registered log included, so a backup
 	// names each and the trim and backup alarm can count it.
-	backups, err := backup.New(e.BackupOptions())
+	backupOpts, err := e.BackupOptions()
+	if err != nil {
+		return nil, err
+	}
+	backups, err := backup.New(backupOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -2019,6 +2047,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Channels: e.Backends().Fleet,
 			// The fleet's record of the operating insights it shares (ADR-0119).
 			Insights: e.Backends().Fleet,
+			// The company's limits record, whose notices every member reads.
+			OperatorLimits: e.Backends().Fleet,
 			// What the Advisor's model pass runs on (ADR-0164).
 			AdvisorModel: engine.AdvisorModels(e),
 			// The company's one knowledge backend, behind the seam a seat's
@@ -2088,9 +2118,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// What a held call would send, sealed on its run's row and opened
 			// under the fleet keyring for who may approve it.
 			HeldCalls: sandbox.NewCallSeal(e.Cipher()),
-			// A running run's live output, answered by the node owning the
-			// run: the engine's reader, since a node serving no API may own it.
-			ExecutorTail: executorTails(e),
 			// A seat's executor sessions: rows through the estate router (a
 			// node without `data` answers as one with it), sealed bytes
 			// through the fleet's object store under this node's keyring.
@@ -2163,6 +2190,11 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		Config:  configSurface,
 		Secrets: secretSurface,
 		Setup:   setupSurface,
+		// The operate surface's own reads and writes: the active document as
+		// /config masks it, the directory's people, and this node's drain and
+		// box stop. Mounted only where Tier A sets the operate grant.
+		Operate: api.OperateSources{Document: configSurface, People: e, Node: e,
+			Limits: e.Backends().Fleet, Storage: e.Backends().Fleet, Totals: e.Backends().Fleet, Boxes: e.Backends().Fleet},
 		// Whether this node can answer from the estate at all, for /ready:
 		// the engine's own verdict on keeping its seats, so the two agree.
 		// [engine.Engine.SeatsServiceable] rather than
@@ -2185,12 +2217,13 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// whichever node the load balancer picks, so a node-local claim
 		// would suppress nothing.
 		Inbound: api.Inbound{
-			Secrets:   func() webhooks.Secrets { return companySecrets(e) },
-			Publisher: e.Backends().Queue,
-			Claims:    e.Backends().Fleet,
-			AppFlow:   setupSurface.AppFlow(),
-			Recheck:   e,
-			CloudIDs:  e.AtlassianCloudIDs(),
+			Secrets:    func() webhooks.Secrets { return companySecrets(e) },
+			Publisher:  e.Backends().Queue,
+			Claims:     e.Backends().Fleet,
+			Deliveries: e.Backends().Fleet,
+			AppFlow:    setupSurface.AppFlow(),
+			Recheck:    e,
+			CloudIDs:   e.AtlassianCloudIDs(),
 			// Each agent's Slack install, finished here when Slack returns the
 			// browser; the object the setup surface mints links with.
 			SlackInstalls: slackInstalls,
@@ -2343,17 +2376,21 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// on api.port, so an orchestrator is answered before a vendor.
 	listeners.api.serve(app)
 	surface.server = listeners.api
-	// An assistant's listening stream is one request held open on
-	// /operator/mcp; unended, shutdown waited out apiShutdownGrace and cut it,
-	// logging api_shutdown_failed on every such stop and burying the real
-	// stuck-request warning. Only api.port: operator routes are never public.
-	listeners.api.server.RegisterOnShutdown(app.EndListens)
+	// An assistant's listening stream on /operator/mcp, and a person's stream
+	// of a seat's browser, are each one request held open; unended, shutdown
+	// waited out apiShutdownGrace and cut them, logging api_shutdown_failed on
+	// every such stop and burying the real stuck-request warning. Only
+	// api.port: neither route is ever public.
+	listeners.api.server.RegisterOnShutdown(app.EndStreams)
 	addr, publicAddr := listeners.api.socket.Addr().String(), ""
 	if listeners.public != nil {
 		listeners.public.serve(app.Public())
 		surface.public = listeners.public
 		publicAddr = listeners.public.socket.Addr().String()
 	}
+	// Every listener a vendor delivers to serves now; the vendors are asked
+	// for what failed meanwhile once this node's readiness verdict holds.
+	e.StartWebhookEdge(ctx, app.Ready)
 	// The artifact origin, the third listener, last: it serves no probe and
 	// no route an outside party calls.
 	if origin != nil {
@@ -2507,7 +2544,8 @@ func bindTCP(ctx context.Context, addr string) (net.Listener, error) {
 // background until [apiListener.serve] hands it another, returning the
 // listener [shutdownListener] ends. One path for every listener, so they
 // cannot drift on the timeouts bounding an unauthenticated client, bind
-// failure reports, or how a stop ends the goroutine and socket.
+// failure reports, how a stop ends the goroutine and socket, or the request id
+// every answer and line carries ([httpjson.RequestIDs]).
 func listenAPI(ctx context.Context, bind bindFunc, addr string, handler http.Handler,
 	log *slog.Logger,
 ) (*apiListener, string, error) {
@@ -2518,7 +2556,7 @@ func listenAPI(ctx context.Context, bind bindFunc, addr string, handler http.Han
 	slot := newHandlerSlot(handler)
 	unused := newUnusedConns()
 	server := &http.Server{
-		Handler: slot,
+		Handler: httpjson.RequestIDs(slot),
 		// An unauthenticated client can reach this surface, and a read that
 		// never completes would hold a connection forever.
 		ReadHeaderTimeout: apiReadHeaderTimeout,
@@ -2771,7 +2809,7 @@ func attachLogFile(settings config.LogFileSettings, stderr bool, report io.Write
 	logging.SetFile(sink)
 	// The first line in the file says which file it is, so a relative path
 	// is not guessed at. Ordinary telemetry: through the logger, obeying the level.
-	logging.Get("cli").Info("log_file_opened", "path", f.Path(), "stderr", stderr)
+	logging.Get("cli").Info("log_file_opened", "path", f.Path(), "also_stderr", stderr)
 	if !stderr {
 		// The handover goes straight to stderr, as the sink's own failure
 		// report does: a logger cannot announce that it is about to stop
@@ -3013,16 +3051,6 @@ func feedDeadLetters(e *engine.Engine) api.FeedDeadLetters {
 // that cannot answer.
 func memoryReads(e *engine.Engine) queries.SeatMemory {
 	if r := e.MemoryReads(); r != nil {
-		return r
-	}
-	return nil
-}
-
-// executorTails is this node's run-output reader, converted for
-// [memoryReads]'s reason: a nil *TailReader would register a question whose
-// every answer panics.
-func executorTails(e *engine.Engine) queries.ExecutorTails {
-	if r := e.ExecutorTails(); r != nil {
 		return r
 	}
 	return nil

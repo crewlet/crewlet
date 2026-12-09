@@ -380,7 +380,7 @@ Open the dashboard at <http://localhost:8000/>. **Opening it means signing in**:
 - **your email address**: what the invitation is held against;
 - **your access**: tick **Admin**, which ticks and locks every app (Worklet, Doclet, Artifacts, Chatlet and Gitlet) beside it. The founder token holds `admin`, and nobody can confer a permission they do not hold. Keep Admin, or nobody after you can be invited or created except with the token again.
 
-The link it shows is the credential and is shown **once**: copy it now. The engine sends no mail; getting it to anybody else you invite is yours. Until the link is redeemed, the open invitation holds the seat: the seat's page names the invitation and your address, and nobody else can be put on it.
+The link it shows is the credential and is shown **once**: copy it now. The engine sends no mail; getting it to anybody else you invite is yours, unless the deployment runs a mail hook ([Platform Mail](../guides/platform-mail.md)). Until the link is redeemed, the open invitation holds the seat: the seat's page names the invitation and your address, and nobody else can be put on it.
 
 (**Add person** is the other way onto a vacant seat: it creates the person active at once and shows a one-time **password link** that sets their first password. For yourself the invitation is shorter, since redeeming it signs you in.)
 
@@ -503,7 +503,7 @@ client at `/operator/mcp` with your API token:
 }
 ```
 
-It gets the same tracker, knowledge-base and chat tools a seat holds (nineteen
+It gets the same tracker, knowledge-base and chat tools a seat holds (twenty
 over the tracker, five over the pages and nine in the chat) and thirty-two
 more that no seat is given: the saved views, the catalogue write, a person's own
 queue, inbox, pins, Home board and Ask Crewlet instructions, the trash, the board drag, the chat's furniture (making
@@ -748,9 +748,11 @@ each), then wire them in:
   `CREWLET_MCP_BRIDGE_URL="http://127.0.0.1:8000"`, which the node reads as
   it starts, and start it again with `crewlet run -import-company
   company.yaml`. The boxes dial that address under the runtime's name for
-  this host, and `api.host` above is already off loopback, which Docker and
-  Podman on Linux need. A box is seeded with the same `crewlet llm
-  login`
+  this host, which Docker and Podman on Linux deliver from the boxes' own
+  network, where `api.host` above listens too; [Local
+  sandboxes](../concepts/code-sandbox.md#local-sandboxes) says how to serve
+  them there apart from the rest of the API. A box is seeded with the same
+  `crewlet llm login`.
 - **You already have chat.** `chat.backend` defaults to the engine's own, so
   the units you gave a `channel` above have rooms in the dashboard right now,
   with their seats in them, and you are in them as your own seat once signed in

@@ -219,9 +219,12 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	// WHAT THE SCRUB TAKES OUT of what the meter counts, added back to its
 	// count once the scrub ends (scrubtally.go).
 	tally := newScrubTally(carries, archive.SessionID)
+	// THE PLAINTEXT THE ARCHIVE EXPANDS TO, as the scrub reads it: what a
+	// resume of the session loads, which the node's memory weighs it by.
+	plain := new(plainSeen)
 	bounds := plainBounds(scrubPlainMax).gatedBy(scrubbing, large).remembering(remembered).
 		spooling(spoolPlace{dir: take.Spool.Dir, take: take.Spool.Take, give: take.Spool.Give,
-			spooled: take.Spool.Spooled}).tallying(tally)
+			spooled: take.Spool.Spooled}).tallying(tally).counting(plain)
 	scrub := newScrubber(take.Scrub)
 	archive.RunStart = keptRunStart(scrub, archive.RunStart)
 	// WHERE A CHAT FILE'S RUN BEGAN, checked against the raw bytes the scrub
@@ -300,9 +303,26 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 		}
 		return prefix.lines()
 	}
+	plainBytes := func() int64 {
+		<-out.done
+		if !out.whole() {
+			return 0
+		}
+		return plain.bytes()
+	}
 	return sandbox.TakenSession{Archive: archive, Body: out, Framed: take.MediaApart, Keep: keep, Context: meter.context,
 		Count: meter.count, CountProvider: meter.countProvider, Next: meter.next, RunLines: runLines,
+		Plain:      askedPlain(take.CountPlain, plainBytes),
 		ResumeRead: r.resumeRead(archive.Version)}, nil
+}
+
+// askedPlain is the take's plaintext count where it was asked for one
+// ([sandbox.SessionTake.CountPlain]), nil where it was not.
+func askedPlain(asked bool, count func() int64) func() int64 {
+	if !asked {
+		return nil
+	}
+	return count
 }
 
 // plainTooLarge is a take's scrub error as the take refuses it: past the

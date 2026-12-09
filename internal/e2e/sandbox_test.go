@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -74,7 +75,7 @@ func (n *node) executorRows(t *testing.T, handle string) []executordomain.Sessio
 // `claude` on the box's PATH by the catalogue's setup step, asking the same
 // scripted model the seat's phases use. The detached protocol is all real
 // (process group, done marker, result line, ask signal, bridge); what the agent
-// DOES is the test's, through role.sandbox.env ([codingModeEnv]).
+// DOES is the test's, through role.sandbox.env ([standintest.ModeEnv]).
 
 // sandboxCompanyDoc is the golden coding company, filled by [sandboxCompany]:
 // one agent seat whose executor runs in a `direct` box (see [codingSandbox] for
@@ -158,13 +159,13 @@ func (n *codingNode) agentBrief(t *testing.T) string {
 }
 
 // invocation is how the stand-in harness last recorded it was started.
-func (n *codingNode) invocation(t *testing.T) codingInvocation {
+func (n *codingNode) invocation(t *testing.T) standintest.Invocation {
 	t.Helper()
 	raw, err := os.ReadFile(n.argvPath)
 	if err != nil {
 		t.Fatalf("the harness recorded no invocation: %v", err)
 	}
-	var out codingInvocation
+	var out standintest.Invocation
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("the harness's invocation does not read: %v\n%s", err, raw)
 	}
@@ -183,7 +184,7 @@ func startCoding(t *testing.T, mode string, edits ...func(*testing.T, string) st
 	// operator's own value gets there: the engine names no variable but an
 	// integration's credential for the seat. That the run honours its mode is
 	// therefore also the proof that ${VAR} references in that block resolve.
-	env := map[string]string{codingModeEnv: mode, codingArgvEnv: argv}
+	env := map[string]string{standintest.ModeEnv: mode, standintest.ArgvEnv: argv}
 
 	model := newScriptedModel(t)
 	doc := sandboxCompany(t, model, stateDir)
@@ -280,7 +281,7 @@ type sameHost struct {
 // the same turn finishing with the agent's findings in hand.
 func TestAGoldenCodingTurnSuspendsAndResumes(t *testing.T) {
 	t.Parallel()
-	n := startCoding(t, codingModeWork)
+	n := startCoding(t, standintest.ModeWork)
 	waitFor(t, "the seat to be claimed", func() bool {
 		return slices.Contains(n.engine.Node().Host().Held(), "swe")
 	})
@@ -382,7 +383,7 @@ func TestAGoldenCodingTurnSuspendsAndResumes(t *testing.T) {
 		t.Errorf("the run's transcript is %q; want the bridged call its stream made, %q",
 			transcript, submitted)
 	}
-	wantInput := toolUseUsage.prompt()
+	wantInput := standintest.ToolUseUsage.Prompt()
 	if input, _ := record["input_tokens"].(float64); input != float64(wantInput) {
 		t.Errorf("the run's input tokens are %v; want the %d its result line reported",
 			record["input_tokens"], wantInput)
@@ -461,7 +462,7 @@ func TestAnExecutorThatAsksAQuestionParksAndResumesOnTheAnswer(t *testing.T) {
 	t.Parallel()
 	// ONE RUN AT A TIME, so the run holding the seat fills it, and its park is
 	// seen to free it.
-	n := startCoding(t, codingModeAsk, oneRunAtATime)
+	n := startCoding(t, standintest.ModeAsk, oneRunAtATime)
 	waitFor(t, "the seat to be claimed", func() bool {
 		return slices.Contains(n.engine.Node().Host().Held(), "swe")
 	})
@@ -487,7 +488,7 @@ func TestAnExecutorThatAsksAQuestionParksAndResumesOnTheAnswer(t *testing.T) {
 		return false
 	}, n.diagnose)
 	parked := n.runFor(t, sandbox.StatusAwaiting)
-	if parked.Question != codingQuestion {
+	if parked.Question != standintest.Question {
 		t.Fatalf("question = %q", parked.Question)
 	}
 	if parked.Audience != "requester" || parked.Branch != "wip/flake" {
@@ -496,8 +497,8 @@ func TestAnExecutorThatAsksAQuestionParksAndResumesOnTheAnswer(t *testing.T) {
 	// THE QUESTION IS ASKED AS A DECISION: its options as options, the one
 	// recommended, and its context apart from the title, which is what the
 	// Inbox draws as a choice a person presses rather than prose.
-	if d := parked.Decision; d == nil || len(d.Options) != len(codingOptions) ||
-		d.Recommended != "main" || d.Question != codingQuestion ||
+	if d := parked.Decision; d == nil || len(d.Options) != len(standintest.Options) ||
+		d.Recommended != "main" || d.Question != standintest.Question ||
 		!strings.Contains(parked.QuestionContext, "**api**") {
 		t.Fatalf("the parked question is %+v with context %q, want the run's decision",
 			parked.Decision, parked.QuestionContext)
@@ -590,7 +591,7 @@ func TestAnExecutorThatAsksAQuestionParksAndResumesOnTheAnswer(t *testing.T) {
 // is told nothing it can act on.
 func TestARunsStructuredQuestionIsAnsweredWithAChoiceAndResumes(t *testing.T) {
 	t.Parallel()
-	n := startCoding(t, codingModeAsk)
+	n := startCoding(t, standintest.ModeAsk)
 	waitFor(t, "the seat to be claimed", func() bool {
 		return slices.Contains(n.engine.Node().Host().Held(), "swe")
 	})
@@ -613,8 +614,8 @@ func TestARunsStructuredQuestionIsAnsweredWithAChoiceAndResumes(t *testing.T) {
 		}
 	}
 	d, _ := row["decision"].(map[string]any)
-	if row["question"] != codingQuestion || d == nil || d["recommended"] != "main" ||
-		len(d["options"].([]any)) != len(codingOptions) {
+	if row["question"] != standintest.Question || d == nil || d["recommended"] != "main" ||
+		len(d["options"].([]any)) != len(standintest.Options) {
 		t.Fatalf("the board carries %v, want the question with its decision", row)
 	}
 
@@ -712,8 +713,8 @@ func TestAnExecutorChecksOutPushesAndIsHeldToItsGrant(t *testing.T) {
 	release := filepath.Join(stateDir, "release")
 	pushLog := filepath.Join(stateDir, "push.log")
 	base := "http://" + addr + "/box/git"
-	env := map[string]string{codingModeEnv: codingModePush, codingTokenEnv: tokenPath,
-		codingReleaseEnv: release, codingPushLogEnv: pushLog, sandbox.BoxGitURLVar: base}
+	env := map[string]string{standintest.ModeEnv: standintest.ModePush, standintest.TokenEnv: tokenPath,
+		standintest.ReleaseEnv: release, standintest.PushLogEnv: pushLog, sandbox.BoxGitURLVar: base}
 
 	model := newScriptedModel(t)
 	model.callOnExecute(builtin.CodeCheckoutTool, map[string]any{"repo": "web"})
@@ -766,7 +767,7 @@ func TestAnExecutorChecksOutPushesAndIsHeldToItsGrant(t *testing.T) {
 		// a commit or a push the box's git refused — ends its run in its box,
 		// whose standard error is reclaimed with it, so a case that said
 		// only the count would leave the cause on a runner nobody can read.
-		// What its commands said is kept outside the box ([codingPushLogEnv]).
+		// What its commands said is kept outside the box ([standintest.PushLogEnv]).
 		said, err := os.ReadFile(pushLog)
 		if err != nil {
 			said = []byte(fmt.Sprintf("(no log of the push: %v)", err))
@@ -967,7 +968,7 @@ func collectedARun(rec map[string]any) bool {
 // be on screen.
 func TestAParkedRunReachesTheBoardAnOperatorReads(t *testing.T) {
 	t.Parallel()
-	n := startCoding(t, codingModeAsk)
+	n := startCoding(t, standintest.ModeAsk)
 	waitFor(t, "the seat to be claimed", func() bool {
 		return slices.Contains(n.engine.Node().Host().Held(), "swe")
 	})
@@ -987,7 +988,7 @@ func TestAParkedRunReachesTheBoardAnOperatorReads(t *testing.T) {
 			parked = row
 		}
 	}
-	if parked["question"] != codingQuestion {
+	if parked["question"] != standintest.Question {
 		t.Fatalf("question = %v", parked["question"])
 	}
 	if parked["agent_handle"] != "swe" || parked["harness"] != "claude-code" {
@@ -1048,7 +1049,7 @@ func TestAnEngineRestartMidRunStillFinishesTheSameTurn(t *testing.T) {
 	// it is still running, and how long a second engine takes to boot is a
 	// property of the machine rather than of the design.
 	release := filepath.Join(t.TempDir(), "release")
-	env := map[string]string{codingModeEnv: codingModeHeld, codingReleaseEnv: release}
+	env := map[string]string{standintest.ModeEnv: standintest.ModeHeld, standintest.ReleaseEnv: release}
 
 	// ONE store and ONE stream directory across both processes, which is
 	// what makes this a restart rather than a fresh company.
@@ -1148,9 +1149,9 @@ func TestAnEngineRestartMidRunStillFinishesTheSameTurn(t *testing.T) {
 	// THE SUBMISSION THE RUN MADE AFTER THE RESTART decided the turn: its
 	// outcome, not the engine's `incomplete` rescue of a run that said
 	// nothing.
-	if outcome := secondNode.settledOutcome(t, launched.TurnID); outcome != codingHeldOutcome {
+	if outcome := secondNode.settledOutcome(t, launched.TurnID); outcome != standintest.HeldOutcome {
 		t.Errorf("the turn settled with outcome %q, want the %q the run submitted over "+
-			"its bridge after the restart", outcome, codingHeldOutcome)
+			"its bridge after the restart", outcome, standintest.HeldOutcome)
 	}
 }
 
@@ -1243,7 +1244,7 @@ func usableContainerRuntime(t *testing.T) string {
 // agent pushed, which was always the durable half.
 func TestAnExpiredPauseReclaimsTheBoxAndLeavesTheRunWaiting(t *testing.T) {
 	t.Parallel()
-	n := startCodingWithPause(t, codingModeAsk, 1)
+	n := startCodingWithPause(t, standintest.ModeAsk, 1)
 	waitFor(t, "the seat to be claimed", func() bool {
 		return slices.Contains(n.engine.Node().Host().Held(), "swe")
 	})
@@ -1308,7 +1309,7 @@ func TestAnExpiredPauseReclaimsTheBoxAndLeavesTheRunWaiting(t *testing.T) {
 		t.Fatalf("a run whose box was reclaimed resumed a session that went with it: %s", argv)
 	}
 	brief := n.agentBrief(t)
-	for _, want := range []string{codingQuestion, "target main, please"} {
+	for _, want := range []string{standintest.Question, "target main, please"} {
 		if !strings.Contains(brief, want) {
 			t.Fatalf("the fresh run was not told %q: its prompt = %q", want, brief)
 		}
@@ -1332,6 +1333,6 @@ func startCodingWithPause(t *testing.T, mode string, pauseTTL int) *codingNode {
 		"default_pause_ttl_seconds: 1800",
 		fmt.Sprintf("default_pause_ttl_seconds: %d", pauseTTL), 1)
 	argv := filepath.Join(stateDir, "argv.txt")
-	n := bootCompany(t, doc, model, map[string]string{codingModeEnv: mode, codingArgvEnv: argv})
+	n := bootCompany(t, doc, model, map[string]string{standintest.ModeEnv: mode, standintest.ArgvEnv: argv})
 	return &codingNode{node: n, stateDir: stateDir, argvPath: argv}
 }

@@ -301,6 +301,28 @@ test("a save that raced another publish is merged onto it, and saved again again
   expect(sent.filter((r) => r.method === "POST")[1]!.ifMatch).toBe('"3"');
 });
 
+// A NEWER VERSION THAT COULD NOT BE READ IS SAID BY WHO ANSWERED: a gateway's
+// words are not the engine's, so the toast says who answered, never the
+// gateway's detail (`refusalText`).
+// Mutation: toast the read's `message`, and the gateway's detail is said.
+test("a moved save whose newer version a gateway would not hand over says who answered", async () => {
+  publishAnswer = () => json(412, { error: "version_moved", detail: "moved", live: { number: 7 } });
+  const read = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    /\/versions\/7\/doc$/.test(new URL(String(input), "http://engine.test").pathname)
+      ? new Response(JSON.stringify({ error: "not_found", detail: "Upstream said no" }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        })
+      : read(input, init),
+  ) as typeof fetch;
+  show();
+  await edit("ten minutes", "five minutes");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Something in front of the engine answered 404.")).toBeDefined();
+  expect(screen.queryByText(/Upstream said no/)).toBeNull();
+});
+
 test("where both changed the same lines, the person settles each before saving", async () => {
   docs[3] = {
     indexed: true,

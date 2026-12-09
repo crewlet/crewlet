@@ -100,6 +100,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/platformmail"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -176,6 +177,11 @@ type Writer interface {
 	MayConfer(before, after []iam.Grant) error
 
 	Revoke(ctx context.Context, personID, opID, reason string) (statelog.Result, error)
+
+	// SetIssuerLink removes a person's issuer link, the one change to a link
+	// this surface makes: nobody links an account for somebody else
+	// (ADR-0185, [iamdomain.Writer.SetIssuerLink]).
+	SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error)
 	InvalidateAll(ctx context.Context, opID, reason string) (statelog.Result, error)
 	Remove(ctx context.Context, personID, opID, reason string) (statelog.Result, error)
 }
@@ -291,8 +297,22 @@ type Options struct {
 	// silent about the writes an investigation looks for first.
 	Audit Audit
 
+	// Mail hands an issued invitation to the platform mail hook (ADR-0189).
+	// NIL-ABLE, AND NIL IS PLATFORM MAIL OFF: the link is answered for its
+	// issuer to send, as it always is.
+	Mail Mailer
+
 	// Now is the clock, injectable so a case can pin an expiry.
 	Now func() time.Time
+}
+
+// Mailer queues an invitation's mail: the engine names the company and the
+// inviter as the chart does, and refuses (platformmail.ErrRefused,
+// platformmail.ErrFull) a mail it cannot queue.
+type Mailer interface {
+	MailInvitation(ctx context.Context, inv platformmail.Invitation, inviter iam.Principal) error
+	// WithdrawInvitation takes a cancelled invitation's mail off the queue.
+	WithdrawInvitation(ctx context.Context, id string) error
 }
 
 // Service is the surface.
@@ -307,6 +327,7 @@ type Service struct {
 	tokens    func() []string
 	writers   []string
 	audit     Audit
+	mail      Mailer
 	now       func() time.Time
 }
 
@@ -346,6 +367,7 @@ func New(opts Options) (*Service, error) {
 		admin: opts.Admin, tokens: opts.TokenIDs,
 		writers: sortedWriters(opts.CompanyWriters),
 		audit:   opts.Audit,
+		mail:    opts.Mail,
 		now:     opts.Now,
 	}
 	if s.now == nil {

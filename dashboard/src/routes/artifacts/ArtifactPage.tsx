@@ -121,7 +121,7 @@ import {
   useArtifactPeople,
   type PresencePlace,
 } from "~/lib/artifacts/people.ts";
-import { useArtifactRoom } from "~/lib/artifacts/room.ts";
+import { useArtifactRoom, type RoomState } from "~/lib/artifacts/room.ts";
 import { useDataStore } from "~/lib/artifacts/useDataStore.ts";
 import type { ArtifactDataStore } from "~/lib/artifacts/datastore.ts";
 import { contentIsData, keepsData } from "~/lib/artifacts/kinds.ts";
@@ -133,7 +133,7 @@ import {
   type LogRefusal,
   type QueryRefusal,
 } from "~/protocol/index.ts";
-import { Denied, copyAddress, deniedReason, openInNewTab } from "./parts.tsx";
+import { Denied, copyArtifactLink, deniedReason, openInNewTab } from "./parts.tsx";
 import { ArtifactShare } from "./Share.tsx";
 import { ViewTab } from "./ViewTab.tsx";
 import { HistoryTab } from "./HistoryTab.tsx";
@@ -199,9 +199,12 @@ export function ArtifactPage({ id, standalone = false }: { id: string; standalon
   // THE STAR IS IN THIS PAGE'S MORE MENU, beside Pin, so the frame draws none.
   useOwnStar();
 
-  // THE SHEET AND THE DATA PANEL write as the dashboard; a page's bridge
-  // writes as the page's version, through a store of its own (ViewTab).
-  const store = useDataStore(id, { via: "dashboard" }, live === true && keepsData(head!));
+  // THE SHEET AND THE DATA PANEL write as the dashboard, and each offers a
+  // Retry of a write nobody could confirm; a page's bridge writes as the
+  // page's version, through a store of its own (ViewTab).
+  const store = useDataStore(id, { via: "dashboard" }, live === true && keepsData(head!), {
+    offersRetry: true,
+  });
   const bridgeStores = useRef(new Set<ArtifactDataStore>());
   // WHO ASKS AGAIN WHEN A COMMENT MOVES: the page's comments, while it is drawn.
   const commentsMoved = useRef(new Set<() => void>());
@@ -217,9 +220,10 @@ export function ArtifactPage({ id, standalone = false }: { id: string; standalon
     },
     onChanged: (push) => {
       // A HINT, NEVER CONTENT: what moved is read again through the
-      // questions that decide what this reader may see.
-      detail.refetch();
-      if (push.what === "version" || push.what === "reset") versions.refetch();
+      // questions that decide what this reader may see, each as a move of
+      // its question (`moved`), never giving up a read of it that is out.
+      detail.moved();
+      if (push.what === "version" || push.what === "reset") versions.moved();
       if (push.what === "comment") for (const ask of commentsMoved.current) ask();
     },
   });
@@ -796,7 +800,7 @@ function Loaded({
       key: "copy",
       label: "Copy link",
       icon: <CopyGlyph size="sm" />,
-      onSelect: () => void copyAddress(detail.id, toast),
+      onSelect: () => void copyArtifactLink(detail, toast),
     },
     {
       key: "pin",
@@ -928,8 +932,7 @@ function Loaded({
   if (room.state.kind === "refused" && room.state.code !== "not_found")
     notices.push(
       <Callout key="room" layout="banner" variant="warning" title="Live changes are paused">
-        This page could not join the artifact's room, so others' changes and who is here are not
-        shown live.
+        {pausedWords(room.state)}
       </Callout>,
     );
   if (!connection.connected)
@@ -1118,6 +1121,20 @@ function Loaded({
       </div>
     </CommentsScope>
   );
+}
+
+/**
+ * Why live changes are paused, for a join the engine refused and nothing asks
+ * again: a node no wait clears says so as the design reference's zero rule
+ * asks, in the engine's words for what does, or that waiting won't, where it
+ * wrote none. A join still being asked again is no pause at all.
+ */
+function pausedWords(state: Extract<RoomState, { kind: "refused" }>): string {
+  const paused =
+    "This page could not join the artifact's room, so others' changes and who is here are not shown live.";
+  return state.code === "unavailable"
+    ? `${paused} ${state.detail ?? "Waiting won't change that."}`
+    : paused;
 }
 
 /** What Comment mode asks of the reader, by the kind being commented on. */

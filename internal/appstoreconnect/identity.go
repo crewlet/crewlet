@@ -8,8 +8,10 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/es256"
@@ -89,15 +91,24 @@ func roleName(id string) string {
 // team's, never a narrow one.
 const aliveOp = "appCategories_getCollection"
 
-// probeOps are the reads that tell the eight roles apart, from the operation
+// probe is one read that tells roles apart, and what it reads in a person's
+// words.
+type probe struct {
+	op, what string
+}
+
+// probes are the reads that tell the eight roles apart, from the operation
 // table's roles (TestTheRoleProbeTellsEveryRoleApart), each one whose roles
 // Apple publishes and no team-level program gates
 // (TestEachRoleProbeHoldsApplesRoles). All reads; an app's is read on one of
-// the seat's apps.
-var probeOps = []string{
-	"apps_appPriceSchedule_getToOneRelated", "apps_backgroundAssets_getToManyRelated",
-	"apps_analyticsReportRequests_getToManyRelated", "financeReports_getCollection",
-	"apps_perfPowerMetrics_getToManyRelated",
+// the seat's apps, and finance reports only with the team's vendor number.
+var probes = []probe{
+	{"apps_webhooks_getToManyRelated", "webhooks"},
+	{"apps_backgroundAssets_getToManyRelated", "background assets"},
+	{"apps_accessibilityDeclarations_getToManyRelated", "accessibility support"},
+	{"apps_analyticsReportRequests_getToManyRelated", "app analytics"},
+	{"financeReports_getCollection", "finance reports"},
+	{"apps_perfPowerMetrics_getToManyRelated", "performance metrics"},
 }
 
 // probeRoles are the roles a team key may hold.
@@ -107,11 +118,11 @@ var probeRoles = []string{RoleAdmin, RoleAppManager, RoleDeveloper, RoleMarketin
 // probeAnswer is what Apple answered one probe read: known where the answer
 // says whether the key's role may make it.
 type probeAnswer struct {
-	op    string
-	known bool
-	may   bool
-	// said is the answer as a log and the sheet's detail line show it: the
-	// status and Apple's code, never the key or its token.
+	op, what string
+	known    bool
+	may      bool
+	// said is the answer as the log shows it: the status and Apple's code,
+	// never the key or its token.
 	said string
 }
 
@@ -119,26 +130,14 @@ type probeAnswer struct {
 func rolesOf(answers []probeAnswer) []string {
 	var out []string
 	for _, role := range probeRoles {
-		if len(contradicted(role, answers)) == 0 {
+		if refused, allowed := against(role, answers); len(refused)+len(allowed) == 0 {
 			out = append(out, role)
 		}
 	}
 	return out
 }
 
-// contradicted is each probe whose known answer role's permits disagree with.
-func contradicted(role string, answers []probeAnswer) []string {
-	var out []string
-	for _, a := range answers {
-		op, _ := Catalog().Operation(a.op)
-		if a.known && growth.Permits(op, []string{role}) != a.may {
-			out = append(out, a.op)
-		}
-	}
-	return out
-}
-
-// answersLine is the probes' answers on one line, in probe order.
+// answersLine is the probes' answers on one line, in probe order, for the log.
 func answersLine(answers []probeAnswer) string {
 	parts := make([]string, 0, len(answers))
 	for _, a := range answers {
@@ -147,13 +146,55 @@ func answersLine(answers []probeAnswer) string {
 	return strings.Join(parts, "; ")
 }
 
+// answersSaid is the probes' answers as the sheet's detail line says them:
+// what Apple let the key read, what it refused, and what it did not tell.
+func answersSaid(answers []probeAnswer) string {
+	var allowed, refused, unknown []words.Said
+	for _, a := range answers {
+		switch {
+		case a.known && a.may:
+			allowed = append(allowed, words.Said(a.what))
+		case a.known:
+			refused = append(refused, words.Said(a.what))
+		default:
+			unknown = append(unknown, words.Said(a.what))
+		}
+	}
+	var parts []string
+	for _, part := range []struct {
+		head string
+		set  []words.Said
+	}{{"Allowed", allowed}, {"Refused", refused}, {"Unknown", unknown}} {
+		if len(part.set) > 0 {
+			parts = append(parts, part.head+": "+words.And(part.set)+".")
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// against is what the answers say of role: each read Apple refused that role
+// may make, and each it allowed that role may not.
+func against(role string, answers []probeAnswer) (refused, allowed []words.Said) {
+	for _, a := range answers {
+		op, _ := Catalog().Operation(a.op)
+		switch {
+		case !a.known || growth.Permits(op, []string{role}) == a.may:
+		case a.may:
+			allowed = append(allowed, words.Said(a.what))
+		default:
+			refused = append(refused, words.Said(a.what))
+		}
+	}
+	return refused, allowed
+}
+
 // The check's reads, as the sheet lists them, in the order the check makes
 // them: a read that did not run is never drawn done.
 var identityChecks = []seataccess.GuideCheck{
 	{ID: "sign", Label: "Sign in with the key and the team's issuer"},
 	{ID: "alive", Label: "Make a read every role may make"},
 	{ID: "apps", Label: "Find the agent's apps in the key's team"},
-	{ID: "role", Label: "Read its role from five reads"},
+	{ID: "role", Label: "Read its role from six reads"},
 }
 
 // The steps of identityChecks, by position.
@@ -171,6 +212,8 @@ type keyCheck struct {
 	apps  []string
 	// only is the team the key was kept for, "" to try every connected team.
 	only string
+	// vendor is the team's vendor number handed in with the key, "" for none.
+	vendor string
 }
 
 // refusedAt ends out at step with Apple's refusal: that step's read failed
@@ -263,7 +306,7 @@ func (p *Product) checkKey(ctx context.Context, k keyCheck) (seataccess.Identity
 	} else if len(teamApps) > 0 {
 		probeApp = teamApps[0].ID
 	}
-	answers, err := p.probeRole(ctx, client, probeApp)
+	answers, err := p.probeRole(ctx, client, probeApp, probeValues(k.vendor, p.deps.Now()))
 	if err != nil {
 		return out, err
 	}
@@ -279,7 +322,7 @@ func (p *Product) judgeRole(out seataccess.IdentityCheck, k keyCheck, answers []
 	candidates []string) seataccess.IdentityCheck {
 
 	need := out.Needs
-	read := seataccess.IdentityRead{Label: identityChecks[stepRole].Label, Detail: answersLine(answers)}
+	read := seataccess.IdentityRead{Label: identityChecks[stepRole].Label, Detail: answersSaid(answers)}
 	names := make([]words.Said, 0, len(candidates))
 	for _, c := range candidates {
 		names = append(names, words.Said(roleName(c)))
@@ -293,17 +336,20 @@ func (p *Product) judgeRole(out seataccess.IdentityCheck, k keyCheck, answers []
 	}
 	switch {
 	case len(candidates) == 0:
-		var differs []words.Said
-		for _, role := range probeRoles {
-			differs = append(differs, words.Said(roleName(role)+" on "+words.And(contradicted(role, answers))))
-		}
-		read.Said = "Apple's answers fit no role."
+		read.Said = "Apple's answers match no single role."
 		out.Reads = append(out.Reads, read)
 		out.Status = seataccess.IdentityWrongRole
-		out.Said = "Apple's answers about key " + k.key.ID + " fit no role: " +
-			words.And(differs) + " disagree."
-		out.Remedy = "Check the key's Access in Users and Access, Integrations, Team Keys; it needs the " + need +
-			" role."
+		out.Said = "Apple's answers about key " + k.key.ID + " match no single role, so Crewlet cannot tell which " +
+			"role it holds."
+		refused, allowed := against(LevelRole(k.level), answers)
+		if len(refused) > 0 {
+			out.Said += " Apple refused it " + words.And(refused) + ", which " + need + " may read."
+		}
+		if len(allowed) > 0 {
+			out.Said += " Apple let it read " + words.And(allowed) + ", which " + need + " may not."
+		}
+		out.Remedy = "Check the key's Access in Users and Access, Integrations, Team Keys: this agent needs the " +
+			need + " role. Apple cannot change a key's role, so if it shows another, make a key with " + need + "."
 		return out
 	case len(candidates) == 1 && candidates[0] == RoleAdmin:
 		out.Role = roleName(RoleAdmin)
@@ -327,9 +373,13 @@ func (p *Product) judgeRole(out seataccess.IdentityCheck, k keyCheck, answers []
 		out.Reads = append(out.Reads, read)
 		out.Status = seataccess.IdentityWrongRole
 		out.Said = "Apple's answers leave key " + k.key.ID + "'s role as one of " + words.Or(names) +
-			", and not every one of them fits this agent's level."
+			", which Crewlet cannot tell apart, and not every one of them fits this agent's level."
 		out.Remedy = "Check the key's Access in Users and Access, Integrations, Team Keys; if it is not " + need +
 			", make a key with the " + need + " role."
+		if sales, _ := roleFit(RoleSales, k.level); sales && slices.Contains(candidates, RoleSales) && k.vendor == "" {
+			out.Remedy += " If it is Sales, hand it in again with the team's vendor number, which tells Sales " +
+				"from Finance."
+		}
 		return out
 	}
 	read.OK = true
@@ -378,44 +428,86 @@ func (p *Product) appLabels(ids []string) []string {
 	return out
 }
 
-// probeRole reads the five probes as the key and answers what Apple said to
-// each. Only Apple's role denial (403 FORBIDDEN_ERROR) is "may not"; another
-// 403 (a feature or program the team lacks), a 404 or a 409 says nothing of
-// the role, and any other answer is a read the role may make.
-func (p *Product) probeRole(ctx context.Context, c *Client, app string) ([]probeAnswer, error) {
-	answers := make([]probeAnswer, 0, len(probeOps))
-	for _, id := range probeOps {
-		op, _ := Catalog().Operation(id)
-		path := op.Path
-		if strings.Contains(path, "{id}") {
-			if app == "" {
-				answers = append(answers, probeAnswer{op: id, said: "not read: the team has no app"})
-				continue
-			}
-			path = strings.Replace(path, "{id}", url.PathEscape(app), 1)
+// probeValues are the values the check fills a probe's required parameters
+// with: the consolidated finance report of the fiscal month before last, which
+// Apple has published, under the vendor number handed in, if any.
+func probeValues(vendor string, now time.Time) url.Values {
+	y, m, _ := now.UTC().Date()
+	v := url.Values{"filter[reportType]": {"FINANCIAL"}, "filter[regionCode]": {"ZZ"},
+		"filter[reportDate]": {time.Date(y, m-2, 1, 0, 0, 0, 0, time.UTC).Format("2006-01")}}
+	if vendor != "" {
+		v.Set("filter[vendorNumber]", vendor)
+	}
+	return v
+}
+
+// probeRequest is the request for read id, built from its shape (readShapes):
+// limit only where it pages, the media type its answer comes in, and each
+// required parameter from values. missing names what the check does not hold
+// to make it, and nothing is read.
+func probeRequest(id, app string, values url.Values) (req Request, missing string) {
+	op, _ := Catalog().Operation(id)
+	shape := readShapes()[id]
+	req = Request{Method: op.Method, Path: op.Path, Query: url.Values{}, Accept: shape.accept, Read: true,
+		Reserved: true}
+	if strings.Contains(req.Path, "{id}") {
+		if app == "" {
+			return req, "app in the team"
 		}
-		_, err := c.Do(ctx, ownSlot, Request{Method: "GET", Path: path, Query: url.Values{"limit": {"1"}},
-			Read: true, Reserved: true})
-		a := probeAnswer{op: id, said: "200"}
-		apiErr, answered := errors.AsType[*APIError](err)
-		switch {
-		case err == nil:
-			a.known, a.may = true, true
-		case !answered || apiErr.Status == http.StatusUnauthorized || apiErr.VendorUnavailable():
-			return answers, fmt.Errorf("appstoreconnect: read the key's role (%s): %w", id, err)
-		case apiErr.RoleDenied():
-			a.known = true
-		case apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusNotFound ||
-			apiErr.Status == http.StatusConflict:
-		default:
-			a.known, a.may = true, true
+		req.Path = strings.Replace(req.Path, "{id}", url.PathEscape(app), 1)
+	}
+	if shape.limit {
+		req.Query.Set("limit", "1")
+	}
+	for _, name := range shape.required {
+		if values.Get(name) == "" {
+			return req, name
 		}
-		if answered {
-			a.said = strings.TrimSpace(fmt.Sprintf("%d %s", apiErr.Status, apiErr.Code))
+		req.Query.Set(name, values.Get(name))
+	}
+	return req, ""
+}
+
+// probeRole reads each probe as the key and answers what Apple said to it; a
+// probe the check cannot make is not read and says nothing of the role.
+func (p *Product) probeRole(ctx context.Context, c *Client, app string, values url.Values) ([]probeAnswer, error) {
+	answers := make([]probeAnswer, 0, len(probes))
+	for _, pr := range probes {
+		a := probeAnswer{op: pr.op, what: pr.what}
+		req, missing := probeRequest(pr.op, app, values)
+		if missing != "" {
+			a.said = "not read: no " + missing
+			answers = append(answers, a)
+			continue
+		}
+		resp, err := c.Do(ctx, ownSlot, req)
+		a, fault := heard(a, resp, err)
+		if fault != nil {
+			return answers, fault
+		}
+		if apiErr, ok := errors.AsType[*APIError](err); ok && apiErr.RequestShape() {
+			log.WarnContext(ctx, "appstoreconnect_role_probe_malformed", "operation", pr.op, "answer", a.said)
 		}
 		answers = append(answers, a)
 	}
 	return answers, nil
+}
+
+// heard is what Apple's answer to probe a says of the key's role. Only a read
+// Apple answered is "may", and only its role denial (403 FORBIDDEN_ERROR) "may
+// not": a refusal of the request's shape, a 403 for a feature or agreement, a
+// 404 or a 409 says nothing of the role. Apple not answering is an error.
+func heard(a probeAnswer, resp Response, err error) (probeAnswer, error) {
+	apiErr, answered := errors.AsType[*APIError](err)
+	switch {
+	case err == nil:
+		a.known, a.may, a.said = true, true, strconv.Itoa(resp.Status)
+	case !answered || apiErr.Status == http.StatusUnauthorized || apiErr.VendorUnavailable():
+		return a, fmt.Errorf("appstoreconnect: read the key's role (%s): %w", a.op, err)
+	default:
+		a.known, a.said = apiErr.RoleDenied(), strings.TrimSpace(fmt.Sprintf("%d %s", apiErr.Status, apiErr.Code))
+	}
+	return a, nil
 }
 
 // statusOf is Apple's HTTP status in err, 0 where err is no answer of Apple's.
@@ -475,7 +567,8 @@ func (p *Product) keepKey(ctx context.Context, in seataccess.IdentityInput) (sea
 			Remedy: "Copy it from Payments and Financial Reports, or leave it empty for a key that is not Sales."}
 	}
 	company := p.deps.Company()
-	check, err := p.checkKey(ctx, keyCheck{key: key, level: growth.LevelOf(in.Want.Level), apps: in.Want.Scope})
+	check, err := p.checkKey(ctx, keyCheck{key: key, level: growth.LevelOf(in.Want.Level), apps: in.Want.Scope,
+		vendor: vendor})
 	if err != nil {
 		return seataccess.IdentityKept{}, err
 	}
@@ -542,7 +635,7 @@ func (p *Product) checkKept(ctx context.Context, in seataccess.IdentityInput) (s
 				team = rec.Check.Team
 			}
 			out, err = p.checkKey(ctx, keyCheck{key: Key{ID: rec.ID, Key: key}, level: growth.LevelOf(in.Want.Level),
-				apps: in.Want.Scope, only: team})
+				apps: in.Want.Scope, only: team, vendor: rec.Detail})
 			if err != nil {
 				return out, err
 			}

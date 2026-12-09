@@ -88,7 +88,7 @@ func TestDeadContextIsUnknownNotRefusal(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	b := memory.New()
-	take := controlTake(uuid.New(), "Ada Lovelace")
+	take := controlTake(uuid.New(), "ada")
 
 	// EVERY verb, because a dead context is a point in this store's life and
 	// the suite's job is to send each verb at each such point. Three of the
@@ -265,14 +265,14 @@ func TestMintingContract(t *testing.T) {
 	})
 }
 
-// controlTake is a take of launch by a person of their own, shown as name.
-func controlTake(launch uuid.UUID, name string) coord.BrowserControlTake {
+// controlTake is a take of launch by a person of their own, who acts as seat.
+func controlTake(launch uuid.UUID, seat string) coord.BrowserControlTake {
 	return coord.BrowserControlTake{
 		Launch: launch, Turn: uuid.New(), Seat: uuid.New(),
 		Owner: coord.BrowserControlOwner{
 			Person: uuid.New(), Credential: iam.SessionName(uuid.NewString()), Take: uuid.New(),
 		},
-		Holder: coord.BrowserControlHolder{Seat: uuid.New(), Name: name},
+		Holder: coord.BrowserControlHolder{Seat: seat},
 	}
 }
 
@@ -287,7 +287,7 @@ func TestABrowserControlLapsesOnTheStoresClockNotTheCallers(t *testing.T) {
 	start := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
 	now := start
 	b := &memory.Backend{Clock: func() time.Time { return now }}
-	take := controlTake(uuid.New(), "Ada Lovelace")
+	take := controlTake(uuid.New(), "ada")
 	control, taken, err := b.TakeBrowserControl(ctx, take, coord.BrowserControlTTL)
 	if err != nil || taken != coord.ControlTaken {
 		t.Fatalf("TakeBrowserControl = (%q, %v)", taken, err)
@@ -345,21 +345,21 @@ func TestTheTwinForgetsAnEndedBrowserControlAtTheDutyBucketsAge(t *testing.T) {
 		return found
 	}
 
-	ended := controlTake(uuid.New(), "Ada Lovelace")
+	ended := controlTake(uuid.New(), "ada")
 	epoch := takeAt(ended)
 	if _, ok, err := b.EndBrowserControl(ctx, ended.Launch, ended.Owner, epoch, coord.ControlReleased); err != nil || !ok {
 		t.Fatalf("EndBrowserControl = (%v, %v)", ok, err)
 	}
 
 	now = start.Add(coord.MaxDutyTTL - time.Nanosecond)
-	live := controlTake(uuid.New(), "Grace Hopper")
+	live := controlTake(uuid.New(), "grace")
 	takeAt(live)
 	if !found(ended.Launch) {
 		t.Fatal("an ended control was forgotten a nanosecond before the duty bucket's age past its end")
 	}
 
 	now = start.Add(coord.MaxDutyTTL)
-	takeAt(controlTake(uuid.New(), "Katherine Johnson"))
+	takeAt(controlTake(uuid.New(), "katherine"))
 	if found(ended.Launch) {
 		t.Fatal("an ended control is still read the duty bucket's age past its end")
 	}

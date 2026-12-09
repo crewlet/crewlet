@@ -223,6 +223,8 @@ func everyRule(t *testing.T) []config.Warning {
 	out = append(out, config.SignInWeakens(parsed(t, "name: Acme\nsign_in:\n  require_second_factor: false\n"+
 		"  session_lifetime_seconds: 1209600\n  idle_timeout_seconds: 86400\n  step_up_seconds: 7200\n"), prior)...)
 	out = append(out, config.SignInWeakens(prior, parsed(t, "name: Acme\nsign_in:\n  min_password_length: 16\n"))...)
+	out = append(out, config.SignInWeakens(prior,
+		parsed(t, "name: Acme\nsign_in:\n  issuer_second_factor: admins\n"))...)
 
 	// And what the company does beside a fleet's Tier A: code on the
 	// broker's files bucket, and a cache below the repository limit.

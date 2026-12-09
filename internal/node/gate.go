@@ -60,7 +60,7 @@ type gate struct {
 //
 // It lives in the layer that enforces it so the config field and the gate
 // cannot disagree about what unset means. A turn costs one model round-trip
-// and its tool loop (megabytes, not the 200-400 MB of a harness subprocess), so
+// and its tool loop (megabytes, not the 120-630 MiB of a harness subprocess), so
 // this sits far above that provider's own max_concurrent of 4. A node holding
 // more than 32 seats wanted a second node; past it the excess turns wait rather
 // than open a hundred completions a provider would rate-limit anyway.

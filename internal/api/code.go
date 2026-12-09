@@ -598,7 +598,7 @@ func (a *App) serveCodeVerify(w http.ResponseWriter, r *http.Request) {
 	default:
 		// The sentence too, for viewOf's reason: a node whose memory
 		// cannot hold the check names the node to run it on.
-		log.Warn("api_code_verify_refused", "repo", name, "repair", repair, "error", err)
+		log.WarnContext(r.Context(), "api_code_verify_refused", "repo", name, "repair", repair, "error", err)
 		httpjson.FailWith(w, http.StatusInternalServerError, httpjson.CodeQueryFailed,
 			map[string]string{"detail": err.Error()})
 	}

@@ -15,7 +15,10 @@
  *   until a question is asked, then the conversation;
  * - [AskFoot], the composer, with the page attached to the next question as a
  *   chip inside its edge (removing it sends the question with no page, until
- *   the reader adds it back or opens another page, which attaches itself),
+ *   the reader adds it back or opens another page, which attaches itself);
+ *   in the desktop app, beside it, the page in front of its browser, which
+ *   goes only once the reader adds it (the "Browser:" chip, ADR-0187) and
+ *   stays until they remove it or the browser shows another site,
  *   and the one line that says the assistant can be wrong. Images join the
  *   page in that row, picked with Attach image, dropped on the composer or
  *   pasted into it (a screenshot): each is uploaded at once and drawn as a
@@ -43,6 +46,13 @@
  * Enter sends and Shift with Enter adds a line (the kit's composer, IME
  * safe). Escape in the composer stops a running answer before anything else
  * hears it. Up in an empty composer brings back the last question.
+ *
+ * # A message sent while an answer is at work
+ *
+ * It waits as the conversation's next message, drawn after the thread with
+ * what becomes of it ([QueuedBubble]), and goes once the answer ends
+ * (`session.ts`). While the answer works, Send queues the words in the box and
+ * Stop stands in for it only while the box is empty.
  */
 
 import {
@@ -53,6 +63,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -82,6 +93,7 @@ import {
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
 import {
   CircleAlertGlyph,
+  GlobeGlyph,
   LayoutDashboardGlyph,
   LockGlyph,
   MessageSquareGlyph,
@@ -91,6 +103,9 @@ import {
 import {
   ASSISTANT_INPUT_MAX_RUNES,
   ASSISTANT_TITLE_MAX_RUNES,
+  type AssistantBrowserRequest,
+  type AssistantPlanStepRequest,
+  type AssistantTurnBrowser,
   type AssistantFileRef,
 } from "~/contract/assistant.ts";
 import { RestError } from "~/protocol/rest.ts";
@@ -100,11 +115,13 @@ import { useNow } from "~/lib/clock.ts";
 import { rereadViewer, useViewer } from "~/lib/viewer.ts";
 import { layersInUse } from "~/lib/instructions.ts";
 import { useQuery } from "~/lib/useQuery.ts";
+import { DrawFailed, RecoveringBoundary } from "../../boundaries.tsx";
 import { href } from "../../router.tsx";
 import { keyRow, matchesRow, pressText } from "../../keymap.ts";
 import { useKeyHints } from "../../layout.ts";
 import { on as onBus, emit } from "../bus.ts";
 import { usePageSnapshot, type PageSnapshot } from "../context.ts";
+import { frontSite, onFront } from "~/lib/desktop/front.ts";
 import { briefQuestion } from "../brief.ts";
 import {
   ASSISTANT_COMPOSER_ID,
@@ -118,33 +135,50 @@ import type { AssistantModelProblem, AssistantUnavailable, AttachClosed } from "
 import type { InAppTarget } from "./openInApp.ts";
 import {
   approve,
+  ask as askMessage,
   decline,
   deleteConversation,
   deleteRefusal,
+  holdsMessages,
   markOpened,
   newConversation,
   openConversation,
   pageMoved,
+  queueRefusal,
   reconnect,
   renameConversation,
   recordRestore,
   restoreOf,
   send,
   stop,
+  stopTurn,
+  takeHandedBack,
   undoAction,
   useConversation,
+  useHandedBack,
   useOpenedCards,
+  useQueued,
 } from "./session.ts";
 import { AskComposer, useDraftBox, type DraftBox } from "./AskComposer.tsx";
 import { ATTACH_ACCEPT, ATTACH_HINT, useAttachments } from "./attachments.ts";
 import { prepareAgainQuestion } from "./blocks.tsx";
 import { Home } from "./Home.tsx";
+import { QueuedBubble, QUEUED_WORDS } from "./Queued.tsx";
 import { Thread } from "./Thread.tsx";
 import { bouncedOf, locksTheBox, waitLeft } from "./bounce.ts";
-import { openTurn, type ConversationView, type Opening } from "./turn.ts";
+import {
+  openTurn,
+  stoppable,
+  type ConversationView,
+  type Opening,
+  type SendRefusal,
+} from "./turn.ts";
 
 /** Send's words, with Stop named for what it ends: the answer, not the conversation. */
 const SEND_LABELS = { send: "Send", stop: "Stop answering" } as const;
+
+/** What Send says while an answer works: the words go when it ends. */
+const QUEUE_TITLE = "Send when the current answer ends";
 
 /** Ask Crewlet's page, where every conversation is listed. */
 export const ASK_PAGE_PATH: readonly string[] = ["ask"];
@@ -187,10 +221,23 @@ interface Ask {
   page: PageSnapshot | null;
   /** The page as the next question carries it, or null where the reader removed it. */
   attached: PageSnapshot | null;
+  /** The site of the desktop browser's page in front, while the app shows it; null otherwise. */
+  frontSite: string | null;
+  /** The reader added that page to the next question ("Browser:" chip). */
+  browserAdded: boolean;
+  addBrowserPage: () => void;
+  removeBrowserPage: () => void;
   attachments: ReturnType<typeof useAttachments>;
   /** Why no question can be sent now, or undefined where one can. */
   disabledReason: string | undefined;
   stoppable: boolean;
+  /** The message waiting to go once the answer ends, or null. */
+  queued: ReturnType<typeof useQueued>;
+  /** The composer's images uploaded and ready to go with the next message. */
+  readyImages: number;
+  /** Why a waiting message was handed back to the box, until dismissed. */
+  handedBack: string | null;
+  dismissHandedBack: () => void;
   stopTitle: string;
   /** The key of the refused turn whose question is back in the box, or null. */
   inBox: string | null;
@@ -201,6 +248,20 @@ interface Ask {
   /** The conversation Rename is open on, with the title it opened with, or null. */
   renaming: { id: string; title: string } | null;
   ask: (text: string, again?: readonly AssistantFileRef[]) => void;
+  /**
+   * Work one outside plan step in the desktop browser, drawn inside that step;
+   * answers why the engine turned it away, null where it did not.
+   */
+  askInBrowser: (
+    request: AssistantBrowserRequest,
+    step: AssistantTurnBrowser,
+  ) => Promise<SendRefusal | null>;
+  /**
+   * Ask a plan's own question about one of its steps, in the engine's words,
+   * leaving the composer's draft and attachments as they are; answers why the
+   * engine turned it away, null where it did not.
+   */
+  askForPlan: (request: AssistantPlanStepRequest) => Promise<SendRefusal | null>;
   brief: () => void;
   fill: (text: string) => void;
   removePage: () => void;
@@ -269,10 +330,21 @@ export function AskProvider({
   const own = useDraftBox();
   const draft = box ?? own;
   const [removed, setRemoved] = useState<string | null>(null);
+  // THE BROWSER PAGE GOES ONLY ONCE ADDED, by the site it was added on: it is
+  // off by default, and the tab in front leaving that site (for another, a
+  // page the app withholds, or a closed browser) takes it off (ADR-0187).
+  const site = useSyncExternalStore(onFront, frontSite, () => null);
+  const [browserSite, setBrowserSite] = useState<string | null>(null);
+  useEffect(() => {
+    if (browserSite !== null && site !== browserSite) setBrowserSite(null);
+  }, [browserSite, site]);
+  const browserAdded = browserSite !== null && browserSite === site;
   const [deleting, setDeleting] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [deleteFailed, setDeleteFailed] = useState<string | null>(null);
+  const [handedBack, setHandedBack] = useState<string | null>(null);
   const opened = useOpenedCards();
+  const waiting = useQueued();
   const running = openTurn(view);
   // THE SHELL'S ONE CLOCK, as every relative time on screen reads it: an
   // answer that ended between two ticks of a clock of its own read "in 1s".
@@ -318,10 +390,22 @@ export function AskProvider({
   }, [bounced, draft]);
   const inBox = bounced !== null && restoreOf(bounced.key) === true ? bounced.key : null;
 
+  // A WAITING MESSAGE THE STORE COULD NOT KEEP (its conversation was never
+  // created) comes back to the box, after anything typed since, and says why.
+  const returned = useHandedBack();
+  useEffect(() => {
+    if (returned === null) return;
+    const taken = takeHandedBack();
+    if (taken === null) return;
+    const held = draft.read();
+    draft.write(held === "" ? taken.text : `${held}\n\n${taken.text}`);
+    setHandedBack(taken.reason);
+    announce(taken.reason);
+  }, [returned, draft]);
+
   const waitSeconds =
     bounced?.refusal && locksTheBox(bounced.refusal) ? (waitLeft(bounced, now) ?? 0) : 0;
-  const stoppable =
-    running !== null && running.phase !== "awaiting_approval" && running.phase !== "unconfirmed";
+  const canStop = stoppable(running);
   // STOP SAYS ITS KEY in its tooltip, as the Ask button says its own, for a
   // reader with keys: Escape in the composer stops a running answer.
   const keyHints = useKeyHints();
@@ -355,17 +439,45 @@ export function AskProvider({
   }, [asked]);
 
   // A QUESTION CARRIES THE IMAGES IN THE COMPOSER, or, asked again by Try
-  // again, the ones it was first sent with.
+  // again, the ones it was first sent with. One that cannot join the message
+  // already waiting stays in the box, which says why.
   const { take } = attachments;
+  const ready = attachments.drafts.filter((d) => d.state === "ready" && d.file).length;
   const ask = useCallback(
     (text: string, again?: readonly AssistantFileRef[]) => {
       const question = text.trim();
       if (question === "" || !questionFits(question)) return;
+      const refused = queueRefusal(question, again?.length ?? ready);
+      if (refused !== null) {
+        announce(refused);
+        return;
+      }
       draft.write("");
       setAsked((n) => n + 1);
-      void send(question, attached, again ?? take(), "ask");
+      const outcome = askMessage({
+        text: question,
+        page: attached,
+        attachments: [...(again ?? take())],
+        browserPage: browserAdded ? browserSite : null,
+      });
+      if (outcome === "queued") announce(`Queued. ${QUEUED_WORDS}.`);
     },
-    [attached, take, draft],
+    [attached, take, draft, ready, browserAdded, browserSite],
+  );
+  // A PLAN STEP IN THE DESKTOP BROWSER carries no question of the person's:
+  // the engine words it from the step, and the run is drawn inside that step.
+  const askInBrowser = useCallback(
+    (request: AssistantBrowserRequest, step: AssistantTurnBrowser) =>
+      send("", attached, [], "ask", { request, step }),
+    [attached],
+  );
+  // A PLAN'S OWN QUESTION (its runner, or the person's Prepare or Do it on a
+  // step) is not the person's words: the engine words it from the step, what
+  // they are typing and attaching stays in the composer, and one the engine
+  // turns away goes back to the plan, never into the box.
+  const askForPlan = useCallback(
+    (request: AssistantPlanStepRequest) => send("", attached, [], "ask", undefined, request),
+    [attached],
   );
   // A BRIEF IS OF THE PAGE AS IT IS NOW, attached whatever the chip says: it
   // is what the brief is about. What the reader was typing stays in the box.
@@ -446,7 +558,7 @@ export function AskProvider({
     if (onComposerKey?.(event)) return;
     // ESCAPE STOPS A RUNNING ANSWER FIRST, and is claimed, so the holder and
     // a peek under it stay open; the next Escape is the holder's.
-    if (stoppable && matchesRow("layer.close", event.nativeEvent)) {
+    if (canStop && matchesRow("layer.close", event.nativeEvent)) {
       event.preventDefault();
       void stop();
       return;
@@ -472,9 +584,24 @@ export function AskProvider({
     thread,
     page,
     attached,
+    frontSite: site,
+    browserAdded,
+    addBrowserPage: () => {
+      if (site === null) return;
+      setBrowserSite(site);
+      announce(`The browser page on ${site} added to this question`);
+    },
+    removeBrowserPage: () => {
+      setBrowserSite(null);
+      announce("The browser page removed from this question");
+    },
     attachments,
     disabledReason,
-    stoppable,
+    stoppable: canStop,
+    queued: waiting,
+    readyImages: ready,
+    handedBack,
+    dismissHandedBack: () => setHandedBack(null),
     stopTitle,
     inBox,
     opened,
@@ -482,6 +609,8 @@ export function AskProvider({
     deleting,
     renaming,
     ask,
+    askInBrowser,
+    askForPlan,
     brief,
     fill,
     removePage: () => {
@@ -581,35 +710,83 @@ export function AskThread({
           {a.deleteFailed}
         </Callout>
       ) : null}
-      {a.view.turns.length === 0 ? (
-        <Home
-          name={name}
-          page={a.page}
-          onBrief={a.brief}
-          onAsk={a.ask}
-          onFill={a.fill}
-          now={a.now}
-        />
-      ) : (
-        <Thread
-          view={a.view}
-          now={a.now}
-          opened={a.opened}
-          on={{
-            approve: (proposal) => void approve(proposal),
-            decline: (proposal) => void decline(proposal),
-            prepareAgain: (proposal) => a.ask(prepareAgainQuestion(proposal)),
-            openHere: (target, cardId) => a.openHere(target, cardId),
-            ask: (question) => a.ask(question),
-            undo: undoAction,
-          }}
-          retryDisabledReason={a.disabledReason}
-          inBox={a.inBox}
-          technical={admin}
-          onRetry={(text, _attachments, mode) => (mode === "brief" ? a.brief() : a.ask(text))}
-          onReconnect={reconnect}
-        />
-      )}
+      {/* A THREAD THAT CANNOT BE DRAWN keeps the composer and its ways out: a
+          turn's failure stays in its turn (`Thread.tsx`), and anything else
+          in the thread is caught here, reset by another conversation. */}
+      <RecoveringBoundary
+        className="ask-thread-body"
+        resetKey={a.view.id ?? ""}
+        fallback={(error, retry) => (
+          <DrawFailed
+            title="This conversation could not be shown"
+            error={error}
+            alert
+            actions={
+              <>
+                <Button size="small" variant="secondary" onClick={retry}>
+                  Try again
+                </Button>
+                {/* A CONVERSATION NOT YET CREATED has no id, so a new one
+                    changes no key: the press draws the thread again itself. */}
+                <Button
+                  size="small"
+                  variant="secondary"
+                  onClick={() => {
+                    onNew();
+                    retry();
+                  }}
+                >
+                  New conversation
+                </Button>
+              </>
+            }
+          >
+            Start a new conversation to keep asking, or try again. If this keeps happening, copy the
+            details for a report.
+          </DrawFailed>
+        )}
+      >
+        {a.view.turns.length === 0 ? (
+          <Home
+            name={name}
+            page={a.page}
+            onBrief={a.brief}
+            onAsk={a.ask}
+            onFill={a.fill}
+            now={a.now}
+          />
+        ) : (
+          <Thread
+            view={a.view}
+            now={a.now}
+            opened={a.opened}
+            on={{
+              approve: (proposal) => void approve(proposal),
+              decline: (proposal) => void decline(proposal),
+              prepareAgain: (proposal) => a.ask(prepareAgainQuestion(proposal)),
+              openHere: (target, cardId) => a.openHere(target, cardId),
+              ask: (question) => a.ask(question),
+              askInBrowser: (request, step) => a.askInBrowser(request, step),
+              askForPlan: (request) => a.askForPlan(request),
+              stopRun: (turnId, cause) => void stopTurn(turnId, cause),
+              undo: undoAction,
+            }}
+            retryDisabledReason={a.disabledReason}
+            inBox={a.inBox}
+            technical={admin}
+            onRetry={(text, _attachments, mode) => (mode === "brief" ? a.brief() : a.ask(text))}
+            onReconnect={reconnect}
+          />
+        )}
+        {a.queued ? (
+          <QueuedBubble
+            key={a.queued.serial}
+            conversation={a.view.id}
+            message={a.queued}
+            turn={openTurn(a.view)}
+          />
+        ) : null}
+      </RecoveringBoundary>
       {a.view.deleted ? (
         <Callout
           variant="warning"
@@ -686,7 +863,7 @@ export function AskFoot() {
   // NO COMPOSER WHERE NO CONVERSATION CAN BE: the reader may not ask, or the
   // one asked for is not theirs to open.
   if (unavailable !== null || a.view.opening?.state === "missing") return null;
-  const { attachments, disabledReason, page, attached } = a;
+  const { attachments, disabledReason, page, attached, frontSite: browserSite, browserAdded } = a;
   const crumb = page?.title ?? "";
   // WHY NO IMAGE IS TAKEN NOW, as the Attach button and the drop overlay say it.
   const dropClosed = disabledReason ?? attach?.short;
@@ -717,6 +894,11 @@ export function AskFoot() {
         >
           {model.body}
         </Callout>
+      ) : null}
+      {a.handedBack !== null ? (
+        <RefusalStrip className="assistant-attach-refusal" onDismiss={a.dismissHandedBack}>
+          {a.handedBack}
+        </RefusalStrip>
       ) : null}
       {attachments.refusal !== null ? (
         <RefusalStrip className="assistant-attach-refusal" onDismiss={attachments.dismiss}>
@@ -755,7 +937,7 @@ export function AskFoot() {
           disabledReason={disabledReason}
           attachmentsLabel="Attached to this question"
           attachments={
-            page === null && attachments.drafts.length === 0 ? undefined : (
+            page === null && browserSite === null && attachments.drafts.length === 0 ? undefined : (
               <>
                 {page === null ? null : attached ? (
                   <Tag
@@ -777,6 +959,28 @@ export function AskFoot() {
                     onClick={a.addPage}
                   >
                     Add this page
+                  </Button>
+                )}
+                {browserSite === null ? null : browserAdded ? (
+                  <Tag
+                    size="sm"
+                    appearance="outline"
+                    leadingIcon={<GlobeGlyph size="xs" />}
+                    title="Ask Crewlet can see this browser page's address, title and selection"
+                    onRemove={a.removeBrowserPage}
+                    removeAriaLabel={`Remove the browser page on ${browserSite} from this question`}
+                  >
+                    {`Browser: ${browserSite}`}
+                  </Tag>
+                ) : (
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    leadingIcon={<PlusGlyph size="sm" />}
+                    aria-label={`Add the browser page on ${browserSite} to this question`}
+                    onClick={a.addBrowserPage}
+                  >
+                    Add the browser page
                   </Button>
                 )}
                 {attachments.drafts.map((d) => (
@@ -806,26 +1010,32 @@ export function AskFoot() {
               Attach image
             </FilePickButton>
           }
-          trailing={(text) => (
-            <SendButton
-              mode={a.stoppable ? "stop" : "send"}
-              labels={SEND_LABELS}
-              title={a.stoppable ? a.stopTitle : undefined}
-              onPress={a.stoppable ? () => void stop() : () => a.ask(text)}
-              disabledReason={
-                a.stoppable
-                  ? openTurn(a.view)?.stopping
-                    ? "Stopping"
-                    : undefined
-                  : (disabledReason ??
-                    (text.trim() === ""
-                      ? "Type a question first"
-                      : attachments.uploading
-                        ? "Images are still uploading"
-                        : undefined))
-              }
-            />
-          )}
+          trailing={(text) => {
+            // STOP WHILE THE BOX IS EMPTY, SEND WHILE IT HOLDS WORDS: a pointer
+            // queues a message exactly as Enter does, and Escape still stops.
+            const stops = a.stoppable && text.trim() === "";
+            const queues = holdsMessages();
+            return (
+              <SendButton
+                mode={stops ? "stop" : "send"}
+                labels={SEND_LABELS}
+                title={stops ? a.stopTitle : queues ? QUEUE_TITLE : undefined}
+                onPress={stops ? () => void stop() : () => a.ask(text)}
+                disabledReason={
+                  stops
+                    ? openTurn(a.view)?.stopping
+                      ? "Stopping"
+                      : undefined
+                    : (disabledReason ??
+                      (text.trim() === ""
+                        ? "Type a question first"
+                        : attachments.uploading
+                          ? "Images are still uploading"
+                          : (queueRefusal(text, a.readyImages) ?? undefined)))
+                }
+              />
+            );
+          }}
         />
       </FileDrop>
       <Text as="p" variant="caption" tone="tertiary" className="assistant-disclaimer">

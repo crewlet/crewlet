@@ -10,11 +10,14 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/assistant"
+	"github.com/crewlet/crewlet/internal/assistant/live"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/signedask"
 )
 
 // assistantCompany is a company capping its own day at org and each person's
@@ -195,4 +198,61 @@ type unreachable struct{ coord.Backend }
 
 func (unreachable) Get(context.Context, string) (*coord.Lease, error) {
 	return nil, errors.New("the store is away")
+}
+
+// AN ASSISTANT FRAME SEALED ON A CLOCK AN HOUR BEHIND IS SHOWN: the frame
+// channel newAssistantWires builds believes a frame the running node sealed
+// until its validity and the two hours the assistant allows two nodes' clocks
+// have passed by the follower's own ([live.FrameClockAllowance]), so a
+// follower an hour ahead of the running node shows the turn as it is told, and
+// one further ahead than the allowance refuses the frame as stale.
+//
+// Mutation: build the frame channel with no allowance, or one of an hour, and
+// the frame from an hour (or nearly two) behind is refused; with one of three
+// hours, the frame past the allowance is believed.
+func TestAnAssistantFrameSealedOnAClockAnHourBehindIsShown(t *testing.T) {
+	t.Parallel()
+	ring := recordseal.OneKey("k1", "the engine assistant suite's key material")
+	running, err := newAssistantWires(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	following, err := newAssistantWires(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
+	turn := uuid.NewSHA1(uuid.NameSpaceOID, []byte("a turn told across two clocks"))
+	for _, tc := range []struct {
+		name   string
+		behind time.Duration
+		shown  bool
+	}{
+		{"an hour behind", time.Hour, true},
+		{"a second inside the allowance", live.FrameValidity + live.FrameClockAllowance - time.Second, true},
+		{"a second past the allowance", live.FrameValidity + live.FrameClockAllowance + time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// SEALED AS THE RUNNING NODE SEALS, by its own clock, which
+			// reads tc.behind behind the follower's.
+			sealed, err := running.frames.Seal(live.Sealed{V: live.FleetWireVersion,
+				Node: "node-behind", Turn: turn, Frame: "the turn's frame, encrypted",
+				Until: now.Add(-tc.behind).Add(live.FrameValidity)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, disposition, err := following.frames.Open(sealed, now)
+			switch {
+			case tc.shown && disposition != signedask.Admitted:
+				t.Fatalf("a frame sealed on a clock %v behind opened %s (%v), want admitted: the "+
+					"follower believes it within the %v two clocks are allowed", tc.behind,
+					disposition, err, live.FrameClockAllowance)
+			case !tc.shown && disposition != signedask.Stale:
+				t.Fatalf("a frame sealed on a clock %v behind opened %s (%v), want stale: past the "+
+					"%v two clocks are allowed nothing believes it", tc.behind, disposition, err,
+					live.FrameClockAllowance)
+			}
+		})
+	}
 }

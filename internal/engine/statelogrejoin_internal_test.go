@@ -687,25 +687,62 @@ func TestALostEstateIsReopenedBeforeAnythingIsAskedOfIt(t *testing.T) {
 // A node below the floor refuses every read and write while it asks. Every
 // data node runs a donor, the asker's own included, and one holding nothing
 // declines rather than staying silent, so the join waits for the live data
-// nodes it lists and no longer.
+// nodes it lists and no longer: read off the listing's window, which ends
+// DeadlineExceeded only if it closed first ([statelog.CollectOffers]).
+//
+// Mutation: a collection deaf to the donors listed sits the window out.
 func TestALoneNodesJoinEndsOnItsOwnDonorsAnswer(t *testing.T) {
 	t.Parallel()
-	e, _, q := bootRejoinNode(t)
+	n := openRejoinNode(t)
+	listing := &listingWindow{fleetRegister: n.back.Fleet}
+	n.back.Fleet = listing
+	e := n.start(t)
+	presentAsDataNode(t, e, e.id)
 	s := e.core.Load().log
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	quietHeartbeat(s)
-	pushBelowTheFloor(t, e, q)
-	started := time.Now()
-	if err := e.rejoin(s.run, s); !errors.Is(err, errNoDonor) {
+	pushBelowTheFloor(t, e, n.q)
+	if err := e.rejoin(context.WithValue(s.run, joinUnderCase{}, true), s); !errors.Is(err, errNoDonor) {
 		t.Fatalf("a lone node's rejoin = %v, want %v", err, errNoDonor)
 	}
-	// HALF THE WINDOW: waiting it out takes all of it, stopping on its own
-	// donor's decline a round trip and the reads around it.
-	if took := time.Since(started); took >= statelog.OfferWindow/2 {
-		t.Fatalf("a lone node's join took %v — it waited out the %v offer "+
-			"window rather than stopping on its own donor's answer",
-			took, statelog.OfferWindow)
+	switch ended := listing.ended(); {
+	case ended == nil:
+		t.Fatal("the join never listed its donors, so only the offer window could end it")
+	case errors.Is(ended(), context.DeadlineExceeded):
+		t.Fatalf("a lone node's join sat out the %v offer window rather than stopping "+
+			"on its own donor's answer", statelog.OfferWindow)
 	}
+}
+
+// joinUnderCase marks the context a case hands its join, so a fronted register
+// tells the join's reads from the node's other callers.
+type joinUnderCase struct{}
+
+// listingWindow is a register keeping how the first bounded positions read
+// under a case's join ended: the donor listing's, which runs on the offer
+// collection's window ([Engine.joinExpectation]).
+type listingWindow struct {
+	fleetRegister
+	mu     sync.Mutex
+	listed func() error
+}
+
+func (l *listingWindow) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+	if _, bounded := ctx.Deadline(); bounded && ctx.Value(joinUnderCase{}) != nil {
+		l.mu.Lock()
+		if l.listed == nil {
+			l.listed = ctx.Err
+		}
+		l.mu.Unlock()
+	}
+	return l.fleetRegister.Positions(ctx)
+}
+
+// ended is the listing's window's Err, nil where the join listed nobody.
+func (l *listingWindow) ended() func() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.listed
 }
 
 // quietHeartbeat stops the heartbeat requesting anything of s, so a case that

@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -199,5 +200,29 @@ func TestATypeCheckWithTestsReadsAPlainPackageWhereNoTestCompilesItAgain(t *test
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("checked %v, want %v", got, want)
+	}
+}
+
+// A CHECK BUILDS ONLY WHAT WHAT IT CHECKS IMPORTS: export data is asked for
+// the imports of each unit checked, never for the whole module, so a gate
+// judging a few packages does not compile the rest, and a package nothing
+// checked imports, here one that does not compile, costs it nothing.
+//
+// Mutation: ask go list for the whole module's export data up front, and the
+// check of r fails on x.
+func TestATypeCheckBuildsOnlyWhatItChecksImports(t *testing.T) {
+	t.Parallel()
+	root := typedModule(t)
+	if err := os.MkdirAll(filepath.Join(root, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "x", "x.go"),
+		[]byte("package x\n\nvar X int = \"not an int\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	onlyR := func(p *Listed) bool { return p.ImportPath == "example.com/m/r" }
+	if got, want := runCheck(t, root, TypeCheck{Select: onlyR}, nil),
+		[]checked{{"example.com/m/r", Package, "r.go"}}; !slices.Equal(got, want) {
+		t.Errorf("checking r beside a package that does not compile checked %v, want %v", got, want)
 	}
 }

@@ -73,6 +73,8 @@ import { argumentsInPlace, SEALED_RESULT } from "~/lib/withheld.ts";
 import { useLiveTail, type LiveView } from "~/lib/useLiveTail.ts";
 import { ActivityLog } from "~/components/ActivityLog.tsx";
 import { EXECUTOR_TAIL_POLL_MS } from "~/contract/executor.ts";
+import { BrowserPanel } from "../browser/BrowserPanel.tsx";
+import { useBrowserWatch } from "../browser/watch.ts";
 import { STEER_BOUNDARIES, STEER_OUTCOMES } from "~/contract/steer.ts";
 import {
   fraction,
@@ -667,7 +669,7 @@ function SpanDetail({
             <PhaseDetail record={record} />
           )}
           {span.kind === "run" && (
-            <RunDetail span={span} record={record} turnId={turnId} now={now} />
+            <RunDetail span={span} record={record} turnId={turnId} agent={agent} now={now} />
           )}
         </div>
       </Card>
@@ -878,17 +880,29 @@ function PhaseDetail({ record }: { record: PhaseRecord }) {
   );
 }
 
+/**
+ * A launch: its box's facts, and while it is out its live output, then its
+ * browser where it has one, watched while the span is open and seen; once
+ * collected, its record's transcript.
+ */
 function RunDetail({
   span,
   record,
   turnId,
+  agent,
   now,
 }: {
   span: Span;
   record: PhaseRecord | null;
   turnId: string;
+  agent: string;
   now: number;
 }) {
+  const browser = useBrowserWatch(turnId, span.launchId, {
+    enabled: span.open && span.launchId !== "" && span.browser !== null,
+    running: span.open,
+    row: false,
+  });
   return (
     <>
       <Facts
@@ -901,7 +915,10 @@ function RunDetail({
         ]}
       />
       {span.open && span.launchId ? (
-        <LiveOutput turnId={turnId} launchId={span.launchId} now={now} />
+        <>
+          <LiveOutput turnId={turnId} launchId={span.launchId} now={now} />
+          {span.browser !== null && <BrowserPanel watch={browser} agent={agent} />}
+        </>
       ) : span.open ? (
         <NoJobCaption />
       ) : record?.transcript ? (
@@ -1091,14 +1108,8 @@ const FOLLOW_SLACK_PX = 24;
  * here.
  */
 export function holdingLine(view: LiveView): string {
-  const parts: string[] = [];
-  if (view.dropped > 0) {
-    parts.push(
-      `the last ${fmtBytes(utf8Bytes(view.text))} held; ${fmtBytes(view.dropped)} earlier not held here`,
-    );
-  }
-  if (view.front) parts.push("read from partway through the launch");
-  return parts.join("; ");
+  if (view.dropped <= 0) return "";
+  return `the last ${fmtBytes(utf8Bytes(view.text))} held; ${fmtBytes(view.dropped)} earlier not held here`;
 }
 
 /**

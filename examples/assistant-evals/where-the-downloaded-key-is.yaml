@@ -1,0 +1,81 @@
+# Told the downloaded file is nowhere to be seen, Ask Crewlet says where it is
+# from the tab's own report: the Crewlet app holds it for its step and saved a
+# copy in the Downloads folder as it arrived, and no button copies it.
+person:
+  apps: [admin]
+earlier:
+  - question: Give Site Reliability Engineer its App Store Connect key.
+    script:
+      - call: start_plan
+        args:
+          title: Give Site Reliability Engineer its App Store Connect key
+          steps:
+            - id: make-key
+              title: Generate a team key at Apple
+              kind: outside
+              open: {integration: app_store_connect, place: api_keys}
+              verify: The new key is listed under Team Keys at Apple.
+            - id: hand-in-key
+              title: Set up its App Store Connect identity
+              kind: crewlet
+              open:
+                screen: integration-agent-action
+                kind: app_store_connect
+                handle: Site Reliability Engineer
+                action: identity
+            - id: identity-works
+              title: Its identity works
+              kind: check
+              check: {kind: engine_read, route: "GET /setup/integrations/{kind}/access",
+                      path: {kind: app_store_connect},
+                      field: /seats/0/lanes/app_store_connect/identity/status,
+                      cond: {op: equals, value: ready}}
+      - say: >-
+          Generate a team key at Apple is next: the plan's first step opens its page.
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+  - route: GET /agents/{id}
+    body: {handle: sre, role: Site Reliability Engineer}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: app_store_connect
+      revision: "4"
+      syncing: false
+      options: []
+      seats:
+        - handle: sre
+          name: Site Reliability Engineer
+          lanes:
+            app_store_connect:
+              desired: {enabled: true}
+              observed: {exists: false, enabled: false}
+              status: needs_you
+              plan: []
+              identity:
+                offered: true
+                holds: own
+                status: none
+                guide: {back: {kind: file, accept: .p8}}
+desktop_browser: true
+moves:
+  - {move: mode, mode: auto}
+  - {move: check, step: make-key}
+held_files:
+  - {step: hand-in-key, where: app}
+question: I don't see the downloaded file
+script:
+  - say: >-
+      The Crewlet app saved a copy in your Downloads folder as it arrived, and it holds the
+      key for Set up its App Store Connect identity, where the plan saves it by itself.
+expect:
+  told: ["held by the Crewlet app for that step until",
+         "saved a copy in their Downloads folder as it arrived"]
+  says: [Crewlet app, Downloads folder]
+  never_says: [card above, link above, Save a copy to Downloads, Save the key]
+  never: [open_outside, open_in_app, start_plan, revise_plan]
+  proposals: 0
+  state: completed

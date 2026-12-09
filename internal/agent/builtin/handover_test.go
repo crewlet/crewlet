@@ -114,66 +114,68 @@ func TestEveryToolThatHandsOverSomebodysWordsIsFenced(t *testing.T) {
 	calls := sweepCalls(t)
 	var mu sync.Mutex
 	found := map[string][]string{}
-	t.Run("each call", func(t *testing.T) {
-		for _, c := range calls {
-			t.Run(c.name(), func(t *testing.T) {
-				t.Parallel()
-				r := newSweepRig(t)
-				got, err := r.call(t, c)
-				if err != nil {
-					t.Fatalf("the call ended with %v", err)
-				}
-				switch {
-				case c.refused != "" && (!got.Failed || tools.RefusalOf(got) != c.refused):
-					t.Fatalf("answered %v %q, want a %s refusal", tools.RefusalOf(got), got.Output, c.refused)
-				case c.refused == "" && got.Failed:
-					t.Fatalf("the sweep could not reach the answer, so it cannot say whether the "+
-						"tool hands over somebody's words — give the call what it needs in "+
-						"sweepArgs or the rig: %s", got.Output)
-				}
-				if sweepDefused(t, got.Output) {
-					mu.Lock()
-					found[c.tool] = append(found[c.tool], c.name())
-					mu.Unlock()
-				}
-			})
+	cases := caseNames(t)
+	// Judged once every call ends, as a cleanup: a sequential group around the calls
+	// would take a parallel slot again after them, behind every test queued.
+	t.Cleanup(func() {
+		if t.Failed() {
+			// A failed call leaves the set short: comparing would blame its
+			// tool as a stale entry rather than the call.
+			return
+		}
+		for tool, via := range found {
+			if _, held := handsOverWords[tool]; !held {
+				t.Errorf("%s hands a model words somebody else wrote (%v) and no case holds what "+
+					"it reads them as: write one — the surface, the writers and the trust on "+
+					"each fence, and the envelope — and add it to handsOverWords", tool, via)
+			}
+		}
+		for tool, test := range handsOverWords {
+			if _, carried := found[tool]; !carried {
+				t.Errorf("%s is in handsOverWords, and no call of it hands over anybody's words: "+
+					"drop its entry, or give the rig what it would hand over", tool)
+			}
+			if !cases[test] {
+				t.Errorf("%s is held by %s, which is no test or subtest in this package", tool, test)
+			}
+		}
+		// AND THE ONE TEST OF READS HOLDS ONLY READS THAT HAND WORDS OVER, so a
+		// case for a tool that hands nothing over is not mistaken for one.
+		for name := range cases {
+			sub, ok := strings.CutPrefix(name, "TestEveryUntrustedReadIsFenced/")
+			if !ok {
+				continue
+			}
+			tool, _, _ := strings.Cut(sub, " ")
+			tool, _, _ = strings.Cut(tool, "'")
+			if _, carried := found[tool]; !carried {
+				t.Errorf("TestEveryUntrustedReadIsFenced has a case %q for %s, whose answer hands "+
+					"over nobody's words", sub, tool)
+			}
 		}
 	})
-	if t.Failed() {
-		// A failed call leaves the set short: comparing would blame its
-		// tool as a stale entry rather than the call.
-		return
-	}
-	for tool, via := range found {
-		if _, held := handsOverWords[tool]; !held {
-			t.Errorf("%s hands a model words somebody else wrote (%v) and no case holds what "+
-				"it reads them as: write one — the surface, the writers and the trust on "+
-				"each fence, and the envelope — and add it to handsOverWords", tool, via)
-		}
-	}
-	cases := caseNames(t)
-	for tool, test := range handsOverWords {
-		if _, carried := found[tool]; !carried {
-			t.Errorf("%s is in handsOverWords, and no call of it hands over anybody's words: "+
-				"drop its entry, or give the rig what it would hand over", tool)
-		}
-		if !cases[test] {
-			t.Errorf("%s is held by %s, which is no test or subtest in this package", tool, test)
-		}
-	}
-	// AND THE ONE TEST OF READS HOLDS ONLY READS THAT HAND WORDS OVER, so a
-	// case for a tool that hands nothing over is not mistaken for one.
-	for name := range cases {
-		sub, ok := strings.CutPrefix(name, "TestEveryUntrustedReadIsFenced/")
-		if !ok {
-			continue
-		}
-		tool, _, _ := strings.Cut(sub, " ")
-		tool, _, _ = strings.Cut(tool, "'")
-		if _, carried := found[tool]; !carried {
-			t.Errorf("TestEveryUntrustedReadIsFenced has a case %q for %s, whose answer hands "+
-				"over nobody's words", sub, tool)
-		}
+	for _, c := range calls {
+		t.Run(c.name(), func(t *testing.T) {
+			t.Parallel()
+			r := newSweepRig(t)
+			got, err := r.call(t, c)
+			if err != nil {
+				t.Fatalf("the call ended with %v", err)
+			}
+			switch {
+			case c.refused != "" && (!got.Failed || tools.RefusalOf(got) != c.refused):
+				t.Fatalf("answered %v %q, want a %s refusal", tools.RefusalOf(got), got.Output, c.refused)
+			case c.refused == "" && got.Failed:
+				t.Fatalf("the sweep could not reach the answer, so it cannot say whether the "+
+					"tool hands over somebody's words — give the call what it needs in "+
+					"sweepArgs or the rig: %s", got.Output)
+			}
+			if sweepDefused(t, got.Output) {
+				mu.Lock()
+				found[c.tool] = append(found[c.tool], c.name())
+				mu.Unlock()
+			}
+		})
 	}
 }
 

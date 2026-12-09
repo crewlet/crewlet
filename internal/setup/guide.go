@@ -21,6 +21,10 @@ type Guide struct {
 
 // Step is one thing to do to connect the tool, at the vendor or in Crewlet.
 type Step struct {
+	// ID names the step within its guide for good, so what a person did at
+	// it (a setup plan's check or skip) stays with it when steps move.
+	ID string `json:"id"`
+
 	// Title is the step in a few words, its heading; Where is the place it is
 	// taken, as the person names it ([Here] for Crewlet's own form). A guide
 	// gives both on every step or on none.
@@ -40,6 +44,17 @@ type Step struct {
 
 	// Yields names the field, in the same tool, the step produces a value for.
 	Yields string `json:"yields,omitempty"`
+
+	// Asks are the fields of Crewlet's form the step is answered with, in
+	// order: a setup plan takes each as a step of its own.
+	Asks []string `json:"asks,omitempty"`
+
+	// Optional is a step the setup works without.
+	Optional bool `json:"optional,omitempty"` //wiregate:absent-is-false a step is needed unless the guide says otherwise
+
+	// PerAgent is a step taken once for each agent, on its own row or block,
+	// so a setup plan reads it from the agents rather than the connection.
+	PerAgent bool `json:"per_agent,omitempty"` //wiregate:absent-is-false a step is the connection's unless the guide says otherwise
 
 	// Needs is the integration the step connects first, empty for a step at
 	// the vendor alone; Connected is whether it is connected, which setupapi

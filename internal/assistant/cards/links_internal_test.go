@@ -8,7 +8,7 @@ import (
 // A RECORD LINK NAMED BY NOTHING IS NAMED BY WHAT IT OPENS, never by the raw
 // value its address carries: a seat's handle ("pm", which a two-letter handle
 // made a near-empty button), a room's or a page's UUID is how the address
-// spells the record, and "Open seat" is what a person reads. A task, a project
+// spells the record, and "the seat" is what a person reads. A task, a project
 // or a space keeps its key, which people know.
 //
 // DERIVED FROM THE TABLE: a screen taking an opaque value ({id}, {turn_id},
@@ -24,14 +24,24 @@ func TestARecordLinkIsNamedByWhatItOpens(t *testing.T) {
 	walked := 0
 	for name, s := range links() {
 		params, key, takesOpaque, named := map[string]string{}, "", false, false
-		for _, segment := range strings.Split(s.address, "/") {
+		placed := strings.Split(s.address, "/")
+		for _, pair := range queryPairs(s.query) {
+			if pair.placeholder != "" {
+				placed = append(placed, pair.placeholder)
+			}
+		}
+		for _, segment := range placed {
 			p, ok := placeholders()[segment]
 			if !ok {
 				continue
 			}
 			switch v, keyed := keys[segment]; {
 			case segment == "{kind}":
-				params[p.param], key, named = "google_cloud", "Open Google Cloud", true
+				params[p.param], key, named = "google_cloud", "Google Cloud", true
+			case segment == "{action}":
+				params[p.param] = "identity"
+			case segment == "{direction}":
+				params[p.param] = "up"
 			case segment == "{id}" && s.id != nil:
 				// A KEY AS WELL AS AN ID, as a task's {id} is: named by the
 				// key a person reads.
@@ -51,10 +61,15 @@ func TestARecordLinkIsNamedByWhatItOpens(t *testing.T) {
 		case err != nil:
 			t.Errorf("%s: %v", name, err)
 		case named:
-			if !strings.HasPrefix(link.Label, key) {
-				t.Errorf("an integration's link reads %q, want it to open with %q", link.Label, key)
+			if !strings.Contains(link.Label, key) {
+				t.Errorf("an integration's %s link reads %q, want it to name %q", name, link.Label, key)
 			}
-		case takesOpaque && (s.noun == "" || link.Label != "Open "+s.noun):
+		case takesOpaque && s.label != "":
+			if link.Label != s.label {
+				t.Errorf("a %s link with no name reads %q, want the screen's own %q", name, link.Label,
+					s.label)
+			}
+		case takesOpaque && (s.noun == "" || link.Label != "the "+s.noun):
 			t.Errorf("a %s link with no name reads %q: its address takes a value nobody "+
 				"reads, so the screen names its record by a noun", name, link.Label)
 		case !takesOpaque && link.Label != key:

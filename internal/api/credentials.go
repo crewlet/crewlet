@@ -2,9 +2,7 @@ package api
 
 import (
 	"github.com/crewlet/crewlet/internal/api/stream"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iamdomain"
-	"github.com/crewlet/crewlet/internal/org"
 )
 
 // CredentialFeed is where this node hears whose credentials the identity
@@ -35,21 +33,4 @@ func (a *App) pushIdentityMoved(moved iamdomain.Moved) {
 		Sessions: moved.Sessions,
 		Everyone: moved.Everyone,
 	})
-}
-
-// seatOf is what the company this node has published says about the seat a
-// handle names, read from the roster in memory. No published company holds no
-// seat.
-func seatOf(company func() (*config.Company, *org.Organization),
-	handle string) (stream.SeatState, bool) {
-
-	_, roster := company()
-	if roster == nil {
-		return stream.SeatState{}, false
-	}
-	role := roster.Role(handle)
-	if role == nil {
-		return stream.SeatState{}, false
-	}
-	return stream.SeatState{Human: role.IsHuman()}, true
 }

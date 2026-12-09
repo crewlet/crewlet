@@ -59,6 +59,8 @@ let probeDelayMs = 0;
 let snapshotAnswer: () => Promise<Response> = async () => new Response("{}", { status: 503 });
 /** What `GET /auth/session` answers: by default a session. */
 let sessionStatus = 200;
+/** Whether the engine wrote the session read's and the re-ask's answers, or a proxy did. */
+let engineAnswers = true;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -71,6 +73,7 @@ beforeEach(() => {
   probeDelayMs = 0;
   snapshotAnswer = async () => new Response("{}", { status: 503 });
   sessionStatus = 200;
+  engineAnswers = true;
   Object.defineProperty(globalThis, "WebSocket", { writable: true, value: ScriptedWebSocket });
   vi.stubGlobal(
     "fetch",
@@ -85,14 +88,20 @@ beforeEach(() => {
               ? { person: "p-1", login: "jane.doe", grants: [], status: "signed_in" }
               : { error: "invalid_token" },
           ),
-          { status: sessionStatus, headers: { "Content-Type": "application/json" } },
+          {
+            status: sessionStatus,
+            headers: {
+              "Content-Type": "application/json",
+              ...(engineAnswers ? ENGINE_HEADERS : {}),
+            },
+          },
         );
       }
       if (url.endsWith("/ws/stream")) {
         if (probeDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, probeDelayMs));
         return new Response(JSON.stringify(probeBody), {
           status: probeStatus,
-          headers: { ...ENGINE_HEADERS, ...probeHeaders },
+          headers: { ...(engineAnswers ? ENGINE_HEADERS : {}), ...probeHeaders },
         });
       }
       return snapshotAnswer();
@@ -310,6 +319,28 @@ describe("the engine's close codes", () => {
     expect(fetches.filter((u) => u.endsWith("/ws/stream"))).toHaveLength(0);
   });
 
+  // A REFUSAL NAMING NO DETAIL IS SAID IN THE ENGINE'S SENTENCE FOR ITS CODE,
+  // or not at all: the access-refused page and the sidebar draw the reason as
+  // a person's words, and the bare code read "Seat_unavailable." there.
+  // Mutation: fall back to the code, and the first row's reason is it.
+  test("a 403 handshake naming no detail says the engine's sentence, never its code", async () => {
+    for (const [body, said] of [
+      [
+        { error: "seat_unavailable", message: "Your seat was removed from the company." },
+        "Your seat was removed from the company.",
+      ],
+      [{ error: "seat_unavailable" }, ""],
+    ] as const) {
+      probeStatus = 403;
+      probeBody = body;
+      const { store, socket } = started();
+      dial(ScriptedWebSocket.dials.length - 1).closeWith(1006);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.state.accessRefused, JSON.stringify(body)).toBe(said);
+      socket.stop();
+    }
+  });
+
   test("a 403 handshake stops the socket once the probe says why, and a retry dials again", async () => {
     probeStatus = 403;
     probeBody = { error: "unauthorized", detail: "your seat is no longer in the chart" };
@@ -374,6 +405,30 @@ describe("the engine's close codes", () => {
     expect(ScriptedWebSocket.dials).toHaveLength(dialled + 2);
   });
 
+  // A PROXY'S 401 IS NO SESSION THE ENGINE REFUSED (`RestError.needsSignIn`):
+  // an auth proxy whose own sign-in lapsed refuses the handshake and its
+  // re-ask, and the dashboard's sign-in cannot satisfy it. The loop keeps
+  // dialling on its backoff, the tab's way back once the proxy lets it
+  // through. Mutation: read the re-ask's 401 by its status alone and the tab
+  // is sent to sign in and the dialling stops.
+  test("a proxy's 401 to the re-ask asks for no sign-in and keeps dialling", async () => {
+    // THE JITTER PINNED, as in every case that waits on the backoff: a draw
+    // under a millisecond dials again inside the close's own tick, before the
+    // count the claim starts from, and leaves no dial for the wait to find.
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    engineAnswers = false;
+    probeStatus = 401;
+    probeBody = { error: "invalid_token" };
+    const { store } = started();
+    dial(0).closeWith(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.state.authRejected).toBe(false);
+    expect(currentSessionNeed()).toBeNull();
+    const dialled = ScriptedWebSocket.dials.length;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(ScriptedWebSocket.dials.length).toBeGreaterThan(dialled);
+  });
+
   // A SESSION THAT MAY ONLY ENROL is refused the socket until it has, and
   // its repair is the person's own: the enrolment, not an administrator.
   test("a session that may only enrol stops the socket and asks for the enrolment", async () => {
@@ -394,6 +449,45 @@ describe("the engine's close codes", () => {
     expect(ScriptedWebSocket.dials).toHaveLength(dialled + 1);
   });
 
+  // A PROXY'S 403 OR 409 TO THE PROBE IS NO REFUSAL OF THE ENGINE'S: its JSON
+  // is not the engine's (`RestError.unanswered`), so access is not withdrawn
+  // in the proxy's words, nobody is asked to enrol and the tab is handed to
+  // nobody; the reconnect loop dials again, as for any proxy's failure.
+  // Mutation: read the probe's refusal whoever wrote it, and the proxy's 403
+  // stops the socket for good in its own words, its 409 hands the tab on.
+  test("a proxy's 403 or 409 to the probe withdraws no access and hands the tab to nobody", async () => {
+    // The jitter pinned, as in the proxy's 401 above.
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    let moved = 0;
+    const uninstall = setTabReader({ current: () => "p-0", moved: () => moved++ });
+    const engine = vi.mocked(fetch).getMockImplementation()!;
+    let status = 403;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (!String(input).endsWith("/ws/stream")) return engine(input, init);
+      const error = status === 403 ? "second_factor_enrolment_required" : "reader_changed";
+      return new Response(JSON.stringify({ error, detail: "Blocked by the gateway." }), {
+        status,
+      });
+    });
+    try {
+      const { store } = started();
+      dial(0).closeWith(1006);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.state.accessRefused).toBeNull();
+      expect(currentSessionNeed()).toBeNull();
+      const dialled = ScriptedWebSocket.dials.length;
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(ScriptedWebSocket.dials.length, "the loop dials again").toBeGreaterThan(dialled);
+      status = 409;
+      dial(ScriptedWebSocket.dials.length - 1).closeWith(1006);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(moved).toBe(0);
+      expect(store.state.accessRefused).toBeNull();
+    } finally {
+      uninstall();
+    }
+  });
+
   // A REFUSED DIAL WHILE THE BROWSER IS SOMEBODY ELSE'S IS NOT READ AS THEIRS.
   //
   // Somebody signed in as somebody else in another tab, and their session may
@@ -412,9 +506,13 @@ describe("the engine's close codes", () => {
       if (!String(input).endsWith("/ws/stream")) return engine(input, init);
       const named = new Headers(init?.headers).get(READER_HEADER);
       return named !== null && named !== "p-1"
-        ? new Response(JSON.stringify({ error: "reader_changed" }), { status: 409 })
+        ? new Response(JSON.stringify({ error: "reader_changed" }), {
+            status: 409,
+            headers: ENGINE_HEADERS,
+          })
         : new Response(JSON.stringify({ error: "second_factor_enrolment_required" }), {
             status: 403,
+            headers: ENGINE_HEADERS,
           });
     });
     try {
@@ -447,7 +545,10 @@ describe("the engine's close codes", () => {
       if (!String(input).endsWith("/ws/stream")) return engine(input, init);
       const named = new Headers(init?.headers).get(READER_HEADER);
       return named !== null && named !== "p-1"
-        ? new Response(JSON.stringify({ error: "reader_changed" }), { status: 409 })
+        ? new Response(JSON.stringify({ error: "reader_changed" }), {
+            status: 409,
+            headers: ENGINE_HEADERS,
+          })
         : new Response("{}", { status: 426 });
     });
     /** The engine's guard, deciding a handshake by the reader its URL names. */
@@ -668,6 +769,25 @@ describe("a tab that has recorded nobody", () => {
       expect(ScriptedWebSocket.dials).toHaveLength(0);
       expect(fetches.filter((u) => u.endsWith("/auth/session"))).toHaveLength(1);
       expect(currentSessionNeed()).toBe("sign_in");
+    } finally {
+      tab.uninstall();
+    }
+  });
+
+  // A PROXY'S 401 TO THE READ SAYS NOTHING ABOUT WHO THIS IS, as any other
+  // failure: no sign-in, no dial, and the read asked again on the backoff.
+  // Mutation: read the 401 by its status alone and the tab is sent to sign in
+  // and never reads again.
+  test("a read a proxy answered 401 dials nothing and asks again", async () => {
+    const tab = unrecorded();
+    try {
+      engineAnswers = false;
+      sessionStatus = 401;
+      tab.socket.start();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(ScriptedWebSocket.dials).toHaveLength(0);
+      expect(fetches.filter((u) => u.endsWith("/auth/session")).length).toBeGreaterThan(1);
+      expect(currentSessionNeed()).toBeNull();
     } finally {
       tab.uninstall();
     }

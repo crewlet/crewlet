@@ -248,24 +248,27 @@ func TestEveryNodeGitClaimRunsOnBothEnds(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	ran := map[string]gitproc.Version{}
-	t.Run("arms", func(t *testing.T) {
-		onNodeGits(t, func(t *testing.T, git string) {
-			v := poolOn(t, git, gitproc.Options{}).Version()
-			mu.Lock()
-			defer mu.Unlock()
-			ran[path.Base(t.Name())] = v
-		})
+	pin := realPool(t, gitproc.Options{}).Version()
+	// Judged once both arms end, as a cleanup: a sequential group around them would
+	// take a parallel slot again after them, behind every test queued.
+	t.Cleanup(func() {
+		if ran["node_pin"] != pin {
+			t.Errorf("the node pin's arm ran git %s, want the PATH's %s (arms run: %v)", ran["node_pin"], pin, ran)
+		}
+		floor, ok := ran["node_floor"]
+		switch {
+		case !ok && os.Getenv("CREWLET_TEST_GIT_NODE_FLOOR") != "":
+			t.Errorf("the node floor's build is named, and no arm ran it (arms run: %v)", ran)
+		case ok && (floor.Major != gitproc.NodeMinVersion.Major || floor.Minor != gitproc.NodeMinVersion.Minor):
+			t.Errorf("the node floor's arm ran git %s, not of the node floor's series %s", floor, gitproc.NodeMinVersion)
+		}
 	})
-	if pin := realPool(t, gitproc.Options{}).Version(); ran["node_pin"] != pin {
-		t.Errorf("the node pin's arm ran git %s, want the PATH's %s (arms run: %v)", ran["node_pin"], pin, ran)
-	}
-	floor, ok := ran["node_floor"]
-	switch {
-	case !ok && os.Getenv("CREWLET_TEST_GIT_NODE_FLOOR") != "":
-		t.Errorf("the node floor's build is named, and no arm ran it (arms run: %v)", ran)
-	case ok && (floor.Major != gitproc.NodeMinVersion.Major || floor.Minor != gitproc.NodeMinVersion.Minor):
-		t.Errorf("the node floor's arm ran git %s, not of the node floor's series %s", floor, gitproc.NodeMinVersion)
-	}
+	onNodeGits(t, func(t *testing.T, git string) {
+		v := poolOn(t, git, gitproc.Options{}).Version()
+		mu.Lock()
+		defer mu.Unlock()
+		ran[path.Base(t.Name())] = v
+	})
 }
 
 // EVERY GIT A NODE MAY RUN SENDS A CACHE'S OVERLAPPING PACKS WHOLE under

@@ -133,9 +133,7 @@
 // because the contract counts presence and seat leases and nothing else
 // (coord.ProtocolGateCounts): a duty lease outlives a crashed holder by up to
 // coord.MaxDutyTTL, and counted, it kept a fleet from placing a seat for that
-// long after the last older node died mid-upgrade. It judges it through a view
-// kept by a watch and made exact by a sequence barrier, never a listing per
-// claim.
+// long after the last older node died mid-upgrade.
 //
 // # The protocol gate's view
 //
@@ -160,11 +158,11 @@
 // than trusting which bucket a record was written to. A BARRIER makes it exact:
 // [Store.streamPoint] reads the bucket's last sequence and clock from the
 // stream LEADER, refusing an answer that names no leader, and the gate waits
-// until the view has consumed through that sequence. The view then holds the
-// newest record of every key written before the read, whichever member the
-// watch reads. The view stops [gateViewIdle] after the last gate, since it
-// costs every write to the bucket while it runs. A claim refused
-// [coord.RefusedHeld] and a duty claim run no gate.
+// until the view has consumed through that sequence, skipping no record
+// above where it stood when the read began ([gateView.settle]). The view then
+// holds the newest record of every key written before the read, whichever
+// member the watch reads. It stops [gateViewIdle] after the last gate. A claim
+// refused [coord.RefusedHeld] and a duty claim run no gate.
 //
 // # Every listing is ONE CERTIFIED PASS, and never the client's ListKeys
 //

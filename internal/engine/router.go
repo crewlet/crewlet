@@ -212,7 +212,11 @@ func (g engineGit) Git() (estate.GitServer, bool) {
 // answers to would believe nothing. It fails only on a bootstrap
 // [config.Bootstrap.Validate] already refuses.
 func estateEnvelopes(boot *config.Bootstrap) (*estate.Envelopes, error) {
-	envelopes, err := estate.NewEnvelopes(recordKeyring(boot))
+	records, err := recordKeyring(boot)
+	if err != nil {
+		return nil, fmt.Errorf("engine: the estate's envelopes: %w", err)
+	}
+	envelopes, err := estate.NewEnvelopes(records)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the estate's envelopes: %w", err)
 	}

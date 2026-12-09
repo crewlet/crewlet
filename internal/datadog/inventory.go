@@ -114,6 +114,26 @@ func (c *Client) Monitors(ctx context.Context, creds Credentials) ([]Monitor, er
 	return out, err
 }
 
+// Monitor reads the monitor numbered id (`monitors_read`): its state and
+// since when, and false where Datadog holds no such monitor. Its name, tags,
+// query and message are never read off the answer.
+func (c *Client) Monitor(ctx context.Context, creds Credentials, id int64) (Monitor, bool, error) {
+	var body struct {
+		ID       int64  `json:"id"`
+		State    string `json:"overall_state"`
+		Modified string `json:"overall_state_modified"`
+	}
+	err := c.do(ctx, http.MethodGet, fmt.Sprintf("/api/v1/monitor/%d", id), creds, nil, &body)
+	switch {
+	case Status(err) == http.StatusNotFound:
+		return Monitor{}, false, nil
+	case err != nil:
+		return Monitor{}, false, err
+	}
+	since, _ := time.Parse(time.RFC3339, body.Modified)
+	return Monitor{ID: body.ID, State: body.State, StateSince: since}, true, nil
+}
+
 // ServiceDefinition is one service of the catalogue: its name and the
 // addresses of the repositories its definition links.
 type ServiceDefinition struct {

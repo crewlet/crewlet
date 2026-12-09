@@ -191,7 +191,7 @@ func (Kimi) notesHeld(ctx context.Context, box sandbox.Sandbox, session Session,
 	}
 	defer func() { _ = wire.Close() }()
 	held, err := kimiNotesHeld(ctx, wire, takes, summary)
-	return held, summary.failedBy(err)
+	return held, summary.failedBy(unchangedRecord(wire, "the Kimi session's record", err))
 }
 
 // recordSummary reports whether the receipts' walk reads ask's summary: its
@@ -240,8 +240,8 @@ func (k Kimi) readMainThread(ctx context.Context, box sandbox.Sandbox, _ Paths,
 	var large passBudget
 	defer large.release()
 	summary := summaryRead{claim: newSummaryClaim(ctx, &large)}
-	_, _ = k.notesHeld(ctx, box, Session{ID: ask.Session}, nil, &summary)
-	return sandbox.MainThreadReading{Summary: summary.reading()}
+	_, err := k.notesHeld(ctx, box, Session{ID: ask.Session}, nil, &summary)
+	return sandbox.MainThreadReading{Summary: summary.reading(), Withheld: recordChanged(err)}
 }
 
 // threadTraits is what Kimi's main-thread read settles: the newest summary

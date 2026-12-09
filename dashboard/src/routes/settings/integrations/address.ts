@@ -1,11 +1,14 @@
 /**
  * An integration page's address: its tab (`tab=`, an object tab the reader
- * calls, so pushed) and its settings form (`edit=`, held by the Settings tab
- * and replaced as Principles' `edit=` is), so Back, a reload, Copy link and
- * Ask Crewlet's links land on the exact tab or form.
+ * calls, so pushed), its settings form (`edit=`, held by the Settings tab
+ * and replaced as Principles' `edit=` is), and on Agents one agent's row
+ * (`seat=`) with one of its sheets (`do=`), so Back, a reload, Copy link and
+ * Ask Crewlet's links land on the exact tab, form, row or sheet.
  */
 
 import { href } from "~/app/router.tsx";
+import { SEAT_LINK_ACTIONS } from "~/contract/access.ts";
+import { MAX_LOGIN, SEAT_HANDLE } from "~/contract/identity.ts";
 import {
   GOOGLE_PRODUCTS,
   GOOGLE_TABS,
@@ -41,6 +44,35 @@ export function integrationAddress(
       ? { tab: at.tab }
       : undefined;
   return href(["company", "integrations", kind], query);
+}
+
+/** A row action an Agents tab opens from its address (`do=`). */
+export type SeatLinkAction = (typeof SEAT_LINK_ACTIONS)[number];
+
+/** Where an address lands on the Agents tab: one agent's row, and one of its sheets. */
+export interface AgentArrival {
+  seat: string;
+  action: SeatLinkAction | null;
+}
+
+const HANDLE = new RegExp(SEAT_HANDLE);
+
+/**
+ * The agent a `seat=` value and the sheet a `do=` value name, or null for a
+ * handle outside the engine's one seat grammar; an action no link may open is none.
+ */
+export function agentArrivalOf(seat: string | null, action: string | null): AgentArrival | null {
+  if (seat === null || seat.length > MAX_LOGIN || !HANDLE.test(seat)) return null;
+  return { seat, action: SEAT_LINK_ACTIONS.find((a) => a === action) ?? null };
+}
+
+/** One agent's row on the Agents tab of `kind`, with one of its sheets open. */
+export function agentAddress(kind: string, seat: string, action?: SeatLinkAction): string {
+  return href(["company", "integrations", kind], {
+    tab: "agents",
+    seat,
+    ...(action ? { do: action } : {}),
+  });
 }
 
 /** Where an issue's fix is made: Replace key, the settings form, or the Agents tab. */

@@ -21,7 +21,7 @@ const (
 	// RelayURL is where a report goes. A constant: the document has no say in
 	// it, and the engine carries no credential for it or for anything behind
 	// it.
-	RelayURL = "https://reports.crewlet.ai/v1/reports"
+	RelayURL = "https://reports.crewlet.com/v1/reports"
 	// requestTimeout bounds one attempt: the relay asks GitHub a search and a
 	// create, each answered in seconds at its worst.
 	requestTimeout = 20 * time.Second

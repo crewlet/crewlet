@@ -244,6 +244,33 @@ test("a save refused because somebody published is merged onto their version and
   expect(second.body.edits[0]!.new_str).toBe(canvas(2000, 8));
 });
 
+// A NEWER VERSION THAT COULD NOT BE READ IS SAID BY WHO ANSWERED: a gateway's
+// words are not the engine's, so the toast says who answered, never the
+// gateway's detail (`refusalText`).
+// Mutation: toast the read's `message`, and the gateway's detail is said.
+test("a moved save whose newer version a gateway would not hand over says who answered", async () => {
+  await mount();
+  const read = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+    /\/versions\/5\/source$/.test(new URL(String(input), "http://engine.test").pathname)
+      ? new Response(JSON.stringify({ error: "not_found", detail: "Upstream said no" }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        })
+      : read(input, init),
+  ) as typeof fetch;
+  fireEvent.click(screen.getByRole("button", { name: "Edit layout" }));
+  fireEvent.keyDown(screen.getByRole("button", { name: "Move Hero" }), { key: "ArrowRight" });
+  run.mockResolvedValueOnce({
+    kind: "refused",
+    text: "The artifact moved.",
+    error: { code: "version_moved", body: { live: { number: 5 } } },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save version" }));
+  expect(await screen.findByText("Something in front of the engine answered 404.")).toBeTruthy();
+  expect(screen.queryByText(/Upstream said no/)).toBeNull();
+});
+
 test("a board's print shows that board alone at its own size, prints, and goes after the print", async () => {
   const printed = vi.spyOn(window, "print").mockImplementation(() => {});
   // jsdom constructs no stylesheet a document adopts: a stand-in that keeps

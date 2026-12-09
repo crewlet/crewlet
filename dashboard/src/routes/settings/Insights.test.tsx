@@ -9,6 +9,7 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ToastProvider } from "@crewlethq/ui";
 
 import { Router } from "~/app/router.tsx";
 import { SessionReading } from "~/lib/frameSession.ts";
@@ -16,8 +17,11 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import type { InsightsAnswer } from "~/protocol/insights.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
+import { RestError } from "~/protocol/rest.ts";
 import { settled } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
+import { toastText } from "~/testing.tsx";
+import { APPLYING_SENTENCE } from "~/lib/savedToast.ts";
 import { Insights } from "./Insights.tsx";
 
 const save = vi.hoisted(() => vi.fn());
@@ -66,7 +70,7 @@ function reading(over: Partial<InsightsAnswer> = {}): InsightsAnswer {
     accepted: 0,
     schema: 1,
     always: [],
-    relay: "https://reports.crewlet.ai/v1/insights",
+    relay: "https://reports.crewlet.com/v1/insights",
     catalogue: { schema: 1, classes: [NOOP] },
     records: [],
     ...over,
@@ -83,9 +87,11 @@ async function mount(answer: InsightsAnswer) {
     <ClientContext.Provider value={{ store, socket }}>
       <SessionReading>
         <ViewerProvider>
-          <Router>
-            <Insights />
-          </Router>
+          <ToastProvider>
+            <Router>
+              <Insights />
+            </Router>
+          </ToastProvider>
         </ViewerProvider>
       </SessionReading>
     </ClientContext.Provider>,
@@ -132,7 +138,10 @@ test("choosing to review accepts this build's catalogue, on the revision just re
   const [patch, etag] = save.mock.calls[0] as unknown[];
   expect(patch).toEqual({ diagnostics: { insights: { share: "review", accepted: 1 } } });
   expect(etag).toBe('"rev"');
-  expect(screen.getByText("Saved, applying…")).toBeTruthy();
+  // CONFIRMED BY ITS TOAST, watched until this node applies it; no line on the card.
+  expect(toastText()).toContain("Set usage insights to review each record first");
+  expect(toastText()).toContain(APPLYING_SENTENCE);
+  expect(screen.queryByText(/Saved, applying/)).toBeNull();
 });
 
 test("a choice the engine refuses saves nothing, and the list goes back to what it holds", async () => {
@@ -207,6 +216,45 @@ test("a record waiting for review is sent or declined by its class and week", as
     week: "2030-W02",
     choice: "decline",
   });
+});
+
+// A DECISION'S REFUSAL IS SAID BY WHOEVER ANSWERED IT: the engine's words
+// where it wrote the refusal, and who answered where something in front of it
+// did ([RestError.unanswered]). Mutation: word it from the body alone, as the
+// queue did, and a gateway's JSON reads "The engine refused that." or its own
+// sentence in the engine's place.
+test.each([
+  [
+    "a gateway's",
+    new RestError(504, { message: "Endpoint request timed out" }),
+    "Something in front of the engine answered 504.",
+  ],
+  [
+    "the engine's",
+    new RestError(
+      409,
+      { error: "conflict", message: "This changed.", detail: "it was decided" },
+      null,
+      true,
+    ),
+    "It was decided.",
+  ],
+])("a decision %s refusal says who refused it", async (_whose, err, said) => {
+  post.mockRejectedValue(err);
+  await mount(
+    reading({
+      share: "review",
+      accepted: 1,
+      records: [{ class: "wake.noop_share", week: "2030-W02", status: "queued", record: RECORD }],
+    }),
+  );
+  const queue = screen.getByRole("table", { name: /waiting for your review/i });
+  await act(async () => {
+    fireEvent.click(within(queue).getByRole("button", { name: "Send" }));
+  });
+  await settled();
+  expect(screen.getByText(said)).toBeTruthy();
+  expect(screen.queryByText(/Endpoint request timed out|The engine refused/)).toBeNull();
 });
 
 test("always sending a pattern adds it to the list and sends the record", async () => {

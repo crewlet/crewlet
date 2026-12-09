@@ -675,23 +675,24 @@ func (d ArtifactDeps) settle(ctx context.Context, at statelog.Position) {
 // ---- reading the artifact a call names ---------------------------------- //
 
 // artifactRef reads the `artifact` argument: an id, the artifact's 26-character
-// host label, or a dashboard address carrying `#/artifacts/<id>`.
+// label, its link (`/artifact/<label>`, ADR-0200) or a dashboard address
+// carrying `#/artifacts/<id>`, which a person copies from their tab.
 func artifactRef(raw string) (artifacts.ID, error) {
 	ref := strings.TrimSpace(raw)
-	if i := strings.Index(ref, artifactAddress); i >= 0 {
-		ref = ref[i+len(artifactAddress):]
-		if j := strings.IndexAny(ref, "/?@#"); j >= 0 {
-			ref = ref[:j]
+	for _, address := range []string{dashboardAddress, artifacts.LinkPrefix} {
+		if i := strings.Index(ref, address); i >= 0 {
+			ref = ref[i+len(address):]
+			if j := strings.IndexAny(ref, "/?@#"); j >= 0 {
+				ref = ref[:j]
+			}
+			break
 		}
 	}
-	if len(ref) == artifacts.LabelLen {
-		return artifacts.ParseLabel(ref)
-	}
-	return artifacts.ParseID(ref)
+	return artifacts.ParseRef(ref)
 }
 
-// artifactAddress is the dashboard's address of an artifact, before its id.
-const artifactAddress = "#/artifacts/"
+// dashboardAddress is the dashboard's address of an artifact, before its id.
+const dashboardAddress = "#/artifacts/"
 
 // head reads the artifact a call names at the seat's read level, or answers
 // the refusal: a malformed reference, an artifact nothing holds, or a read
@@ -701,13 +702,13 @@ func (d ArtifactDeps) head(ctx context.Context, tool string, args map[string]any
 
 	ref := strings.TrimSpace(argString(args, "artifact"))
 	if ref == "" {
-		r := failed(tool + " needs an `artifact`: its id, or the address an earlier answer gave.")
+		r := failed(tool + " needs an `artifact`: its id, or the `url` an earlier answer gave.")
 		return artifactsdomain.Head{}, "", &r
 	}
 	id, err := artifactRef(ref)
 	if err != nil {
 		r := failed(fmt.Sprintf("%s could not read %q as an artifact: pass the `artifact` "+
-			"id an earlier answer gave, or its dashboard address.", tool, clip(ref)))
+			"id or link an earlier answer gave, or its dashboard address.", tool, clip(ref)))
 		return artifactsdomain.Head{}, ref, &r
 	}
 	h, _, err := d.Reader.Artifact(ctx, id, seatRead)

@@ -32,3 +32,7 @@ const (
 // FetchAttempts is how many times a backup asks the store about one object
 // before a failure that is not definite refuses it.
 const FetchAttempts = fetchAttempts
+
+// Unverified is the backup in dir as m describes it, without [Verify]: for the
+// cases about the stream protocol alone, whose backups carry no store estate.
+func Unverified(dir string, m Manifest) Verified { return Verified{dir: dir, manifest: m} }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/boxproto"
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/procgroup"
@@ -42,7 +44,8 @@ type hostCommand struct {
 // pathological case (a pull progress bar, an entrypoint flooding stderr), on
 // both cells: a direct and a container box's commands ([runHost]). A launched
 // job's output never comes through here: it goes to files in the box.
-const captureLimit = 256 << 10
+// The same bound a box service clips an exec's streams to ([boxproto.OutputBytes]).
+const captureLimit = boxproto.OutputBytes
 
 // capture is a bounded io.Writer. Once full it keeps the HEAD, because a
 // command's first output is its error message and its last is progress noise.
@@ -566,11 +569,17 @@ func (b *directBox) Touch(ctx context.Context) error {
 	return nil
 }
 
-// Pause SIGSTOPs the job's process group, resumed on Connect. A paused box
-// still holds its directory and whatever of the group is left in RAM, which
-// is why the waiter's pause reaper bounds it.
+// Pause SIGSTOPs the job's process group, resumed on Connect: nil once the
+// stop is sent or where no job is left to stop, and otherwise the stop withheld
+// or refused ([signalJob]), so the collection records no pause that did not
+// take. A paused box still holds its directory and whatever of the group is
+// left in RAM, which is why the waiter's pause reaper bounds it.
 func (b *directBox) Pause(ctx context.Context) error {
-	if signalJob(b.layout, "stop", procgroup.Stop) {
+	current, err := signalJob(b.layout, "stop", procgroup.Stop)
+	if err != nil {
+		return err
+	}
+	if current {
 		localLog.Debug("local_sandbox_paused", "sandbox_id", b.layout.id)
 	}
 	return nil
@@ -578,7 +587,7 @@ func (b *directBox) Pause(ctx context.Context) error {
 
 // resume SIGCONTs a paused box — the Connect auto-resume.
 func (b *directBox) resume() {
-	signalJob(b.layout, "continue", procgroup.Continue)
+	signalLogged(b.layout, "continue", procgroup.Continue)
 }
 
 // Close kills the job's process group ([killJobGroup], which continues a
@@ -1059,11 +1068,15 @@ func openHomeFile(l boxLayout, rel, path string) (io.ReadCloser, error) {
 	f, err := openHomeRegular(l, rel)
 	switch {
 	case absent(err):
-		return io.NopCloser(strings.NewReader("")), nil
+		return absentFile(), nil
 	case err != nil:
 		return nil, fmt.Errorf("local sandbox: open %s: %w", path, err)
 	}
-	return f, nil
+	h, err := l.opened(f, path)
+	if err != nil {
+		return nil, err
+	}
+	return hostWhole{File: f, host: h}, nil
 }
 
 // openHomeTail is a local box's OpenTail once the path is mapped onto its
@@ -1073,18 +1086,15 @@ func openHomeTail(l boxLayout, rel, path string, n int64) (io.ReadCloser, int64,
 	f, err := openHomeRegular(l, rel)
 	switch {
 	case absent(err):
-		return io.NopCloser(strings.NewReader("")), 0, nil
+		return absentFile(), 0, nil
 	case err != nil:
 		return nil, 0, fmt.Errorf("local sandbox: open %s: %w", path, err)
 	}
-	info, err := f.Stat()
+	h, err := l.opened(f, path)
 	if err != nil {
-		_ = f.Close()
-		return nil, 0, fmt.Errorf("local sandbox: stat %s: %w", path, err)
+		return nil, 0, err
 	}
-	size := info.Size()
-	start := max(size-max(n, 0), 0)
-	return hostSection{Reader: io.NewSectionReader(f, start, size-start), Closer: f}, size, nil
+	return hostRange(h, max(h.size()-max(n, 0), 0), math.MaxInt64), h.size(), nil
 }
 
 // openHomeRange is a local box's OpenRange once the path is mapped onto its
@@ -1095,27 +1105,15 @@ func openHomeRange(l boxLayout, rel, path string, off, n int64) (io.ReadCloser, 
 	f, err := openHomeRegular(l, rel)
 	switch {
 	case absent(err):
-		return io.NopCloser(strings.NewReader("")), 0, nil
+		return absentFile(), 0, nil
 	case err != nil:
 		return nil, 0, fmt.Errorf("local sandbox: open %s: %w", path, err)
 	}
-	info, err := f.Stat()
+	h, err := l.opened(f, path)
 	if err != nil {
-		_ = f.Close()
-		return nil, 0, fmt.Errorf("local sandbox: stat %s: %w", path, err)
+		return nil, 0, err
 	}
-	size := info.Size()
-	if off >= size {
-		_ = f.Close()
-		return io.NopCloser(strings.NewReader("")), size, nil
-	}
-	return hostSection{Reader: io.NewSectionReader(f, off, min(n, size-off)), Closer: f}, size, nil
-}
-
-// hostSection is a section of a file on the engine host, closed with it.
-type hostSection struct {
-	io.Reader
-	io.Closer
+	return hostRange(h, off, n), h.size(), nil
 }
 
 // readHomeTail is a local box's ReadTail once the path is mapped onto its home.
@@ -1178,20 +1176,33 @@ func openHomeWhole(l boxLayout, rel, path string, limit int) (io.ReadCloser, int
 	f, err := openHomeRegular(l, rel)
 	switch {
 	case absent(err):
-		return io.NopCloser(strings.NewReader("")), 0, nil
+		return absentFile(), 0, nil
 	case err != nil:
 		return nil, 0, fmt.Errorf("local sandbox: open %s: %w", path, err)
 	}
-	info, err := f.Stat()
+	h, err := l.opened(f, path)
 	if err != nil {
-		_ = f.Close()
-		return nil, 0, fmt.Errorf("local sandbox: stat %s: %w", path, err)
+		return nil, 0, err
 	}
-	if size := info.Size(); size > int64(limit) {
+	if size := h.size(); size > int64(limit) {
 		_ = f.Close()
 		return nil, 0, &FileTooLargeError{Path: path, Limit: limit, Size: size}
 	}
-	return hostSection{Reader: io.NewSectionReader(f, 0, info.Size()), Closer: f}, info.Size(), nil
+	return hostRange(h, 0, math.MaxInt64), h.size(), nil
+}
+
+// opened is f, an open of path, as its one stat found it ([openedFile]),
+// closed on an error.
+func (l boxLayout) opened(f *os.File, path string) (hostFile, error) {
+	h, err := openedFile(f)
+	if err != nil {
+		_ = f.Close()
+		return hostFile{}, fmt.Errorf("local sandbox: stat %s: %w", path, err)
+	}
+	if l.statTaken != nil {
+		l.statTaken(f)
+	}
+	return h, nil
 }
 
 // writeHomeFile is a local box's WriteFile once the path is mapped onto its
@@ -1234,16 +1245,25 @@ func (b *containerBox) Touch(ctx context.Context) error {
 	return nil
 }
 
+// Pause pauses the container, and answers nil only where the runtime says it
+// is paused ([containerBox.paused]): a `pause` refused for a container already
+// paused is still a pause. Any other refusal is the error in the runtime's
+// words, so the collection records no pause that did not take. A pause that
+// timed out is not asked after, as [containerBox.remove] says why.
 func (b *containerBox) Pause(ctx context.Context) error {
-	result, err := runHost(ctx, b.cli.command(0, "pause", b.container))
-	if err != nil || result.ExitCode != 0 {
-		detail := strings.TrimSpace(result.Stderr)
-		if err != nil {
-			detail = err.Error()
-		}
-		localLog.Warn("local_sandbox_pause_failed", "sandbox_id", b.layout.id, "error", detail)
+	res, err := runHost(ctx, b.cli.command(0, "pause", b.container))
+	if err == nil && res.ExitCode == 0 {
+		return nil
 	}
-	return nil
+	if err == nil {
+		// 124 is runHost's own timeout or the caller's deadline.
+		if res.ExitCode != 124 && b.paused(ctx) {
+			return nil
+		}
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+	}
+	return fmt.Errorf("sandbox: container %s of box %s was not paused, so it runs on while its run "+
+		"waits: %w", b.container, b.layout.id, err)
 }
 
 // unpause resumes a paused container, best-effort: an already-running one

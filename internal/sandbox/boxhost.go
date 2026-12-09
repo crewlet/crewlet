@@ -3,7 +3,6 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/jsonwhole"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -138,27 +138,40 @@ var ErrBoxNotHosted = errors.New("sandbox: the node asked does not hold this run
 
 // BoxReadBudget is how long a node waits for a box's host to make a read of
 // run's box ([BoxReader]) before taking it for a host that did not answer, by
-// what the read may do there: [pollBound], plus the take of the job's harness
-// session ([SessionTakeBudget]) with its reads of the row ([captureReadBudget])
-// and of who reads its media ([MediaReadersRoom]), its reservation's reason
-// ([sessionRecordBudget]) and graces, each change of the row at
-// coord.MaxValueCrossing, the job's end ([JobEndBudget]) for every collection
-// of a turn with a cap and for a stop or loss, the main-thread read
-// ([MainThreadReadWait]) with a hook's serve's verdict ([hookVerdictWait]), and
-// the newest summary's upload a runner reads ([summaryUploadRoom]), all at the
-// host's share ([BoxReadRequest.AnswerBudget]): a slow host is not a stopped
-// one. Only a node asking another node's host waits on it ("Box read budget").
+// what the read may do there: [pollBound], then at the host's share
+// ([BoxReadRequest.AnswerBudget]) the job's end ([JobEndBudget]) with the
+// cap's record, for every collection of a turn with a cap and for a stop or
+// loss, the pieces the collection reads whole ([CollectReadWait]), and all
+// after it ([afterCollect]): a slow host is not a stopped one ("Box read budget").
+//
+// THE HOST FOLLOWS THE WAIT EACH ASKER CARRIES, never this figure, its error
+// stream's read given what the rest leaves ([RunHandle.FailureReadBy]): an
+// older asker's smaller wait costs that stream's end, never the take's time,
+// so the figure is in no table of what an older reader holds.
 func BoxReadBudget(run PendingRun, read BoxRead, traits ThreadTraits) time.Duration {
+	var before time.Duration
+	if read.mayEnd(run) {
+		before += JobEndBudget
+	}
+	if read.recordsTheCap(run) {
+		before += discardGrace + coord.MaxValueCrossing
+	}
+	return pollBound + time.Duration(float64(before+CollectReadWait+afterCollect(run, read, traits))/
+		BoxReadAnswerShare)
+}
+
+// afterCollect is what a read of run's box spends once its collection has read
+// the box: the take of the job's harness session ([SessionTakeBudget]) with its
+// reads of the row ([captureReadBudget]) and of who reads its media
+// ([MediaReadersRoom]), its reservation's reason ([sessionRecordBudget]) and
+// graces, each change of the row at coord.MaxValueCrossing, the main-thread
+// read ([MainThreadReadWait]) with a hook's serve's verdict ([hookVerdictWait]),
+// and the newest summary's upload ([summaryUploadRoom]).
+func afterCollect(run PendingRun, read BoxRead, traits ThreadTraits) time.Duration {
 	// The kept bound's take on purpose: an asker cannot know the bound of the
 	// take its read makes.
 	held := SessionTakeBudget + captureReadBudget + MediaReadersRoom + sessionRecordBudget + 3*discardGrace +
 		boxReadChanges*coord.MaxValueCrossing
-	if read.mayEnd(run) {
-		held += JobEndBudget
-	}
-	if read.recordsTheCap(run) {
-		held += discardGrace + coord.MaxValueCrossing
-	}
 	if asksMainThread(run, read, traits) {
 		held += MainThreadReadWait
 	}
@@ -168,7 +181,47 @@ func BoxReadBudget(run PendingRun, read BoxRead, traits ThreadTraits) time.Durat
 	if traits.Summaries {
 		held += summaryUploadRoom
 	}
-	return pollBound + time.Duration(float64(held)/BoxReadAnswerShare)
+	return held
+}
+
+// CollectWholePieces is the most pieces a collection reads whole
+// (internal/sandbox/executor's openCollection, whose test holds it): the
+// result, the session record, the exit status, the memory records either side
+// of the harness, the record of how the job was ended, the report and a
+// continued session's spend.
+const CollectWholePieces = 8
+
+// CollectReadWait is the pieces a collection reads whole in a box read's
+// budget: each at its cap ([MaxFileBytes]) at the box-read floor
+// ([boxReadPace]), 256 s, since a piece's size is the box's to choose. The
+// run's streams, whose length nothing bounds, get no term of their own: the
+// error stream's end is read in what the asker's wait leaves
+// ([RunHandle.FailureReadBy]), and the event stream, which most harnesses'
+// results and every run's spend are read off, whole under the read's context.
+const CollectReadWait = CollectWholePieces * (MaxFileBytes >> 20) * boxReadPace
+
+// FailureReadWait is how long a collection reads and redacts a run's error
+// stream from its first byte before it withholds the stream's end
+// (internal/sandbox/executor's failure tail): what the box-read floor
+// ([boxReadPace]) gives the largest piece a collection reads whole
+// ([MaxFileBytes]), 32 s. A working box and the redaction of ordinary text go
+// far faster, so only a stream of hundreds of mebibytes, or one filled with
+// the redaction's slowest shapes, reaches it. A read under a deadline gives it
+// less where that leaves less ([RunHandle.FailureReadBy]); a box read's
+// budget gives it no time of its own ([CollectReadWait]).
+const FailureReadWait = (MaxFileBytes >> 20) * boxReadPace
+
+// failureReadBy is when a read of run's box under ctx ends its read of the
+// run's error stream, for the reads after it to keep their whole budgets:
+// ctx's deadline less what follows the collection ([afterCollect]) and the
+// pieces it reads whole ([CollectReadWait]); zero where ctx carries no
+// deadline.
+func failureReadBy(ctx context.Context, run PendingRun, read BoxRead, traits ThreadTraits) time.Time {
+	d, ok := ctx.Deadline()
+	if !ok {
+		return time.Time{}
+	}
+	return d.Add(-afterCollect(run, read, traits) - CollectReadWait)
 }
 
 // boxReadChanges is how many changes of a run's row every read of its box gives
@@ -291,20 +344,30 @@ type BoxReadRequest struct {
 func (r BoxReadRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
 // AnswerBudget is how long the host may read for a request that reached it
-// waited ago, both on the host's clock: what is left of [BoxReadAnswerShare] of
-// the carried wait, counted from arrival, so the read ends by arrival plus that
-// share whatever it waited for, and the last quarter stays whole for the
-// crossings. A share of what the asker still waits would end later the longer
-// the read waited: at the waiting bound's end it would leave a sixteenth of the
-// wait for the crossings, under the nine minutes [BoxReadAnswerShare] counts,
-// and the host would take a session out of the box for an asker that had gone.
-// Zero once the share is spent. Not ok for a request carrying no wait, or one
-// too long to be a duration, which a host refuses as another build's.
+// waited ago, both on the host's clock: what is left of its share of the
+// carried wait ([ShareLeft]). At the waiting bound's end a share of what the
+// asker still waits would leave a sixteenth of the wait for the crossings,
+// under the nine minutes [BoxReadAnswerShare] counts, and the host would take a
+// session out of the box for an asker that had gone.
 func (r BoxReadRequest) AnswerBudget(waited time.Duration) (time.Duration, bool) {
-	if r.BudgetMS <= 0 || r.BudgetMS > int64(math.MaxInt64/time.Millisecond) {
+	return ShareLeft(r.BudgetMS, waited)
+}
+
+// ShareLeft is how long an answer may still take for a request carrying its
+// asker's wait of waitMS (whole milliseconds, as signedask.WaitMS carries one)
+// that reached its answerer waited ago, both on the answerer's clock: what is
+// left of [BoxReadAnswerShare] of the wait, counted from the request's arrival
+// (internal/queue's Arrived), so the answer ends by arrival plus that share
+// whatever it waited for, and the last quarter stays whole for the crossings.
+// A share of what the asker still waits would end later the longer the answer
+// waited. Zero once spent. Not ok for a request carrying no wait, or one too
+// long to be a duration, which an answerer refuses as another build's. The one
+// rule a box read, a tail and a watch of a seat's browser are answered by.
+func ShareLeft(waitMS int64, waited time.Duration) (time.Duration, bool) {
+	if waitMS <= 0 || waitMS > int64(math.MaxInt64/time.Millisecond) {
 		return 0, false
 	}
-	share := time.Duration(float64(time.Duration(r.BudgetMS)*time.Millisecond) * BoxReadAnswerShare)
+	share := time.Duration(float64(time.Duration(waitMS)*time.Millisecond) * BoxReadAnswerShare)
 	return max(0, share-waited), true
 }
 
@@ -319,9 +382,10 @@ func (r BoxReadRequest) Unread() []string { return r.unread }
 // and turn it names and the host can log what it refused and for which run; the
 // host refuses it (internal/engine's box reads), as a data node refuses an
 // estate request with an undeclared key (internal/estate's wire rule). WHICH
-// members are declared is the decoder's own answer, asked one member at a time,
-// never a list of names kept beside the fields. The request has no nested
-// object, so its top-level members are all there is.
+// members are declared is the decoder's own answer ([jsonwhole.FirstUndeclared]
+// of a probe holding the member alone), never a list of names kept beside the
+// fields. The request has no nested object, so its top-level members are all
+// there is.
 func (r *BoxReadRequest) UnmarshalJSON(data []byte) error {
 	type declared BoxReadRequest // the fields alone, without this method
 	if err := json.Unmarshal(data, (*declared)(r)); err != nil {
@@ -337,18 +401,13 @@ func (r *BoxReadRequest) UnmarshalJSON(data []byte) error {
 		if err != nil {
 			return fmt.Errorf("sandbox: name the box read's member %q: %w", name, err)
 		}
-		if errors.Is(jsonv2.Unmarshal(probe, new(declared), boxReadMemberRule), jsonv2.ErrUnknownName) {
+		if jsonwhole.FirstUndeclared[declared](probe) != "" {
 			r.unread = append(r.unread, name)
 		}
 	}
 	slices.Sort(r.unread)
 	return nil
 }
-
-// boxReadMemberRule is json.Unmarshal's own decoding, refusing a member no
-// field declares and reporting it as the typed error that says so.
-var boxReadMemberRule = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsonv2.RejectUnknownMembers(true),
-	json.ReportErrorsWithLegacySemantics(false))
 
 // BoxReadReply is a host's answer to one box read: the run's account read off
 // its box ([Coordinator.ReadHostedBox]), or why there is none.

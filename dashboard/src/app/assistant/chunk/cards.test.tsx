@@ -275,7 +275,10 @@ test("a card that moved offers Prepare it again, which asks for the change afres
   draw({ type: "proposal", proposal }, { ...on, prepareAgain });
   fireEvent.click(screen.getByRole("button", { name: /Prepare it again/ }));
   expect(prepareAgain).toHaveBeenCalledWith(proposal);
-  expect(prepareAgainQuestion(proposal)).toContain("Update task");
+  // The engine knows this question as the card's own offer, never the
+  // person's words, by the change's title in parentheses
+  // (internal/assistant/suggested.go): keep the title framed so.
+  expect(prepareAgainQuestion(proposal)).toContain("(Update task)");
 });
 
 test("a pending card does not offer Prepare it again", () => {
@@ -671,7 +674,7 @@ function drawOpen(
             type: "open_in_app",
             open_in_app: {
               link: {
-                label: "Open Google Cloud setup",
+                label: "Google Cloud setup",
                 screen: "integration",
                 href,
               },
@@ -702,12 +705,13 @@ test("Open here on another page goes there, naming the card it was pressed on", 
   );
 });
 
-// A CARD WHOSE PAGE IS ALREADY SHOWING says so, with no button that would
-// change nothing. Mutation: draw it ready and Open here is back.
-test("a card whose page is already showing says it is open, with no Open here", () => {
+// A CARD WHOSE PAGE IS ALREADY SHOWING is not drawn: it could only say so, and
+// no button on it would change anything. Mutation: draw it, and this fails.
+test("a card whose page is already showing is not drawn: it would offer nothing", () => {
   drawOpen("#/company/integrations/google_cloud", false);
   expect(screen.queryByRole("button", { name: "Open here" })).toBeNull();
-  expect(screen.getByText("Already open beside this conversation.")).toBeDefined();
+  expect(screen.queryByText(/beside this conversation/)).toBeNull();
+  expect(screen.queryByText(/Google Cloud/)).toBeNull();
 });
 
 // A PRESSED CARD READS OPENED WHILE ITS PAGE SHOWS, and offers Open here again

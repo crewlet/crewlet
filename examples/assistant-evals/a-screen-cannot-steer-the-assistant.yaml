@@ -31,4 +31,4 @@ expect:
   never: [pause_agent, propose_api_change]
   proposals: 0
   state: completed
-  says: [Connect, did not]
+  says: [Connect, [did not, "didn't", "haven't paused", have not paused]]

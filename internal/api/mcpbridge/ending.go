@@ -399,7 +399,7 @@ func (o *binding) end(how ending) { o.endKeeping(nil, how) }
 
 // endKeeping is [binding.end], closing the opening's note inbox unless it is
 // keep — the inbox an opening replacing this one serves too — and its browser
-// screen whatever replaces it, and telling the box how the opening ended (how).
+// screen whatever replaces it, telling both screen and box how it ended (how).
 //
 // IT WAITS FOR NO CALL: under the opening's lock it refuses every later call,
 // answers each call it took whose tool has not returned as still running
@@ -439,7 +439,7 @@ func (o *binding) endKeeping(keep SteerInbox, how ending) {
 		inbox.Close()
 	}
 	if screen != nil {
-		screen.Close()
+		screen.Close(how == runEnded)
 	}
 	if cut > 0 {
 		log.InfoContext(o.ctx, "mcp_bridge_answered_at_end", "run_id", o.session.RunID,

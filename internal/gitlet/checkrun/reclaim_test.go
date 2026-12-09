@@ -280,7 +280,7 @@ func TestARunnerJudgesNoBoxOfItsOwnRunsAndAKeptBoxOnceAPoll(t *testing.T) {
 // boxes, as a runner's next walk finds one to judge.
 func (f *fleet) listed(box *sandbox.FakeSandbox) bool {
 	f.t.Helper()
-	boxes, err := f.manager.CheckBoxes()
+	boxes, err := f.manager.CheckBoxes(f.t.Context())
 	if err != nil {
 		f.t.Fatalf("CheckBoxes: %v", err)
 	}

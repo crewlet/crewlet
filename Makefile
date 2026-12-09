@@ -88,10 +88,9 @@ export CREWLET_GO = $(GO)
 GOFMT = $(shell $(GO) env GOROOT)/bin/gofmt
 
 # ./crewlet is where `go build ./cmd/crewlet` drops the binary; dist/ is
-# goreleaser's, and build/ holds what its before hook generates and the image
-# context `make image-context` stages. Those three are the build output
-# .gitignore knows about and `make clean` removes; nothing here writes
-# anywhere else, so `make clean` has nothing to guess at.
+# goreleaser's, and build/ holds what its before hooks generate. Those three
+# are the build output .gitignore knows about and `make clean` removes; nothing
+# here writes anywhere else, so `make clean` has nothing to guess at.
 BIN := crewlet
 
 # -count=1 bypasses the test cache: a cached PASS recorded before the change
@@ -204,25 +203,29 @@ SKIPGATE = $(GO) run ./internal/skipgate
 # later reference is a plain lookup.
 #
 # TEST_WEIGHTS, TEST_TIMINGS AND TEST_SHARD are how ci.yml runs each half on
-# several runners, longest packages first. Left unset, a local run is the
-# whole half in go list's order, exactly as it was:
+# several runners, longest first. Left unset, a local run is the whole half,
+# every package whole, in go list's order:
 #
-#   TEST_WEIGHTS=FILE the measured weight per package (a skipgate -timings
-#                     file: its CPU for this half, its wall time for the solo
-#                     half) the partition deals and orders by. It must exist;
-#                     empty, or unset, deals by package count in go list's order.
+#   TEST_WEIGHTS=FILE the measured weight per package and top-level test (a
+#                     skipgate -timings file: its CPU for this half, its wall
+#                     time for the solo half) the partition deals and orders
+#                     by. It must exist; empty, or unset, deals by package
+#                     count in go list's order.
 #   TEST_TIMINGS=FILE write how long each package that passed took, the CPU it
-#                     used, and each of its top-level tests' time; ci.yml merges
-#                     its shards' files into the next run's TEST_WEIGHTS.
-#   TEST_SHARD=I/N    run the I-th of N shards of the half, dealt by weight.
+#                     used, each of its top-level tests' share of that time,
+#                     and the run's own wall and CPU; ci.yml carries main's
+#                     measurement forward with its shards' files.
+#   TEST_SHARD=I/N    run the I-th of N shards of the half, dealt by weight,
+#                     a package heavier than a shard dealt by test.
 #
 # Membership of a half never depends on any of them: `go doc
-# ./internal/solo/partition` says why a weight can move a package to another
-# shard or later in one, and never drop or double one.
+# ./internal/solo/partition` says why a weight can move a package or a test to
+# another shard or later in one, and never drop or double one.
 #
-# BOTH HALVES take all three. At -p 1 the solo half's order changes nothing, as
-# cmd/go's one worker runs every binary in turn, but its deal is the whole
-# answer: a shard of it takes the sum of its packages.
+# EACH HALF RUNS AS UNITS, one `go test` per package or piece of one: the
+# partition prints the shard's units and skipgate runs them, as many at once as
+# the half's -p, each started in order (`go doc ./internal/skipgate`). The
+# package list, PARALLEL_PKGS and SOLO_PKGS, is the prebuild's.
 #
 # The TEST_ prefix is the family the other test knobs already share
 # (TEST_TIMEOUT), and it is also what keeps a variable this file takes from the
@@ -233,16 +236,18 @@ TEST_TIMINGS ?=
 TEST_SHARD   ?=
 
 PARTITION       = $(GO) run ./internal/solo/partition$(if $(TEST_WEIGHTS), -weights $(TEST_WEIGHTS))$(if $(TEST_SHARD), -shard $(TEST_SHARD))
-PARALLEL_PKGS   = $(eval PARALLEL_PKGS := $(shell $(PARTITION) parallel))$(PARALLEL_PKGS)
-SOLO_PKGS       = $(eval SOLO_PKGS := $(shell $(PARTITION) solo))$(SOLO_PKGS)
+PARALLEL_DEAL   = $(PARTITION) -p $(PARALLEL_HALF_PACKAGES)
+SOLO_DEAL       = $(PARTITION) -p 1
+PARALLEL_PKGS   = $(eval PARALLEL_PKGS := $(shell $(PARALLEL_DEAL) parallel))$(PARALLEL_PKGS)
+SOLO_PKGS       = $(eval SOLO_PKGS := $(shell $(SOLO_DEAL) solo))$(SOLO_PKGS)
 TIMED_SKIPGATE  = $(SKIPGATE)$(if $(TEST_TIMINGS), -timings $(TEST_TIMINGS))
 
 # The release targets, cross-compiled. Nothing else builds for anything but
 # the machine you are on, so a build tag or a platform-gated file that only
 # breaks darwin reaches the tag — and a broken tag is a release to re-cut.
-# ci.yml runs these as a matrix and the pairs are .goreleaser.yaml's. All
-# three lists have to agree and nothing checks that they do, so a target
-# added or dropped here belongs in the other two in the same commit.
+# ci.yml's cross matrix is this list (`make cross-targets`), and the pairs are
+# .goreleaser.yaml's. The two have to agree and nothing checks that they do,
+# so a target added or dropped here belongs there in the same commit.
 CROSS_TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
 # The Go files gofmt is handed: this tree's, by internal/sourcetree's rule,
@@ -265,9 +270,9 @@ COMPANY ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build crewlet install fmt tidy image-context schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms \
+.PHONY: help build crewlet install fmt tidy image schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
-        check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross test-solo \
+        check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
         mattermost-up mattermost-down \
         gitlab-up gitlab-down \
@@ -450,7 +455,7 @@ notehelper: ## build the note helper for every box arch beside ./crewlet
 # Gitlet node runs rather than whichever one the machine has: every target that
 # runs the suite — `test`, `test-solo`, `test-norace`, `test-gitproc` and
 # `bench` — depends on `git` and runs under GIT_ENV, and so do CI's two test
-# jobs and its `git recipe (macOS)` job, which call those targets.
+# jobs and its `macOS` job, which call those targets.
 #
 # EVERY PIN IS BUILT, the floors' as well as the node's, so a pin whose version
 # or digest is wrong fails here — at the download its SHA-256 refuses — rather
@@ -487,11 +492,11 @@ GIT_ENV = node_git="$$(scripts/git.sh node)" || exit 1; \
 # gitproc's floor judgement, a real pool and the floors' own gits. On Linux
 # `make test` runs these packages with the rest, so `check` does not depend on
 # it.
-test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (ci: git recipe (macOS))
+test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (ci: macOS)
 	$(REQUIRED) $(GIT_ENV) $(SKIPGATE) -- $(GOTEST) -json ./internal/gitlet/gitproc/...
 
 # THE HARNESS'S OUTPUT CAPTURE ON THE PLATFORM NO OTHER JOB RUNS: what ci.yml's
-# `harness capture (macOS)` job runs. Every child the engine host starts for a
+# `macOS` job runs. Every child the engine host starts for a
 # harness writes into files of its own (internal/providers/llm/harness's
 # capture.go), and on darwin those rest on calls no Linux job makes: flock's
 # per-description pin, F_PREALLOCATE for the room, F_PUNCHHOLE (a call
@@ -508,7 +513,7 @@ test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (
 # Linux `make test` runs them with the rest, so `check` does not depend on it.
 CAPTURE_CASES := ^(TestAPinIsHeldWhileAChildHoldsItsDescription|TestAProbeLeavesNoLockBehind|TestAPinRefusedByAnotherDescriptionIsAnError|TestNothingWrittenAfterTheEndIsRead|TestAPinLastsWhileAnyHolderHoldsTheDescription|TestAFileThatShrankUnderTheReaderIsRefused|TestACaptureOnAFilesystemWithoutPerDescriptionLocksIsRefused|TestAHeldCaptureIsEmptiedAtTheEnd|TestAnEscapedWriterCannotGrowItsCaptureAfterTheEnd|TestACapturePathReplacedBeforeItsReopenIsNamedAsSuch|TestACredentialCaptureIsInMemory|TestWhatWasReadPastTheBoundIsGivenBackAndRoomKeptAhead|TestARecordPastTheBoundIsReadWholeAndGivenBack|TestTheEndWaitsForTheHarnesssGroup)$$
 
-test-capture: ## run flock's pin cases, the harness capture's cases and the socket counts' (ci: harness capture (macOS))
+test-capture: ## run flock's pin cases, the harness capture's cases and the socket counts' (ci: macOS)
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/sockcount/
 
@@ -866,20 +871,21 @@ lint: ## run golangci-lint (ci: golangci-lint)
 # pi's extension API — and of its Cursor Agent helper
 # (cursorcarry_internal_test.go), on real chat stores of the release — and
 # the box helper's relay (relay_test.go), which a run's script starts against
-# a stand-in bridge; internal/browser/boxhelper and its live view, which run
-# the box helper under this node and the floor's, each box installing the
-# Playwright tree with that Node's own npm, offline; and internal/browser/screen,
-# which carries a real box's screen across the real bridge. Without node those
-# cases fail under REQUIRED
+# a stand-in bridge; internal/browser/boxhelper, its live view and a person's
+# control beside it, which run the box helper under this node and the floor's,
+# each box installing the Playwright tree with that Node's own npm, offline;
+# and internal/browser/screen, which carries a real box's screen across the
+# real bridge. Without node those cases fail under REQUIRED
 # (internal/prereqtest's one rule), once the whole half has run; the
 # prerequisite says it before anything runs. ci.yml's `test (race)` installs
 # node for the same reason. (internal/e2e's dashboard replay is node's other
 # consumer, in the solo half below.)
 #
-# FOUR PACKAGES AT A TIME, whatever the machine. `go test pkgA pkgB …` runs
-# package binaries at -p=GOMAXPROCS, and each binary runs its parallel tests at
-# -parallel=GOMAXPROCS as well, so left at the defaults the half's concurrency
-# grows with the SQUARE of the cores. CI's four-vCPU runners hold four binaries
+# FOUR UNITS AT A TIME, whatever the machine: four test binaries, as `go test
+# -p 4` held, a unit being one package or one piece of one. `go test pkgA pkgB
+# …` runs package binaries at -p=GOMAXPROCS, and each binary runs its parallel
+# tests at -parallel=GOMAXPROCS as well, so left at the defaults the half's
+# concurrency grows with the SQUARE of the cores. CI's four-vCPU runners hold four binaries
 # of up to four tests each, four per core, and the suite's timing bounds are
 # measured there. An eight-core host held eight binaries of up to eight, eight
 # per core, beside eight race detectors' memory, and failed them: on 8 cores
@@ -895,14 +901,14 @@ PARALLEL_HALF_PACKAGES := 4
 test: require-node git chromium node playwright-tree ## the suite, minus the packages that run alone (ci: test (race))
 	@test -n "$(PARALLEL_PKGS)" || { echo "the parallel partition printed no packages; internal/solo/partition said why above (a TEST_WEIGHTS file it refused, a TEST_SHARD it could not deal, or go list failing)" >&2; exit 1; }
 	$(call PREBUILD,$(GOTESTBUILD),$(PARALLEL_PKGS))
-	$(SUITE_ENV) $(TIMED_SKIPGATE) -- $(GOTEST) -json -p $(PARALLEL_HALF_PACKAGES) $(PARALLEL_PKGS)
+	$(SUITE_ENV) $(PARALLEL_DEAL) -units parallel | $(TIMED_SKIPGATE) -p $(PARALLEL_HALF_PACKAGES) -units - -- $(GOTEST) -json
 
 # The solo half: every package that needs the runner to itself.
 #
-# -p 1 is not decoration. `go test pkgA pkgB …` runs package BINARIES at
-# -p=GOMAXPROCS, so handing it the packages that each stand up a multi-member
-# broker recreates precisely the contention this partition exists to remove.
-# The old target ran one package and did not need it.
+# -p 1 is not decoration: one unit at a time. `go test pkgA pkgB …` runs
+# package BINARIES at -p=GOMAXPROCS, so running these packages, or pieces of
+# them, side by side recreates precisely the contention this partition exists
+# to remove.
 #
 # BUT -p 1 IS FOR THE RUNS, and the compile it serialised with them was a side
 # effect: cmd/go runs compile, link and test actions on ONE pool of -p workers,
@@ -942,7 +948,23 @@ PREBUILD = $(GO) list -e -export -test -deps $(1) -f '{{.ImportPath}}' $(2) > /d
 test-solo: require-node git chromium node playwright-tree ## the packages that need a runner to themselves (ci: end-to-end gates)
 	@test -n "$(SOLO_PKGS)" || { echo "the solo partition printed no packages; internal/solo/partition said why above (a TEST_WEIGHTS file it refused, a TEST_SHARD it could not deal, go list failing, or no package importing internal/solo)" >&2; exit 1; }
 	$(call PREBUILD,$(GOTESTBUILD),$(SOLO_PKGS))
-	$(SUITE_ENV) $(TIMED_SKIPGATE) -- $(GOTEST) -json -p 1 $(SOLO_PKGS)
+	$(SUITE_ENV) $(SOLO_DEAL) -units solo | $(TIMED_SKIPGATE) -p 1 -units - -- $(GOTEST) -json
+
+# The units `make test` and `make test-solo` run for TEST_SHARD and
+# TEST_WEIGHTS, one `go test`'s trailing arguments a line: ci.yml's plan
+# writes every shard's and holds what each shard ran against them.
+test-units: ## print the units `make test` runs, one go test each (ci: test plan)
+	@$(PARALLEL_DEAL) -units parallel
+
+test-solo-units: ## print the units `make test-solo` runs, one go test each (ci: test plan)
+	@$(SOLO_DEAL) -units solo
+
+# Every test package of both halves compiled as `test` and `test-solo` compile
+# them, and nothing run: the one build cache ci.yml's shards all restore.
+test-prebuild: override TEST_SHARD =
+test-prebuild: ## compile every test package of both halves, running nothing (ci: suite build cache)
+	@test -n "$(PARALLEL_PKGS)" && test -n "$(SOLO_PKGS)" || { echo "a partition printed no packages; internal/solo/partition said why above" >&2; exit 1; }
+	$(call PREBUILD,$(GOTESTBUILD),$(PARALLEL_PKGS) $(SOLO_PKGS))
 
 # The suite without the detector. It is roughly twice as fast and it is NOT
 # what CI runs: a data race it cannot see is a data race that lands.
@@ -997,6 +1019,13 @@ test-cross: ## cross-compile every release target (ci: cross-compile the release
 	    $(GO) build ./... || status=1; \
 	done; \
 	exit $$status
+
+cross-targets: ## print CROSS_TARGETS as ci.yml's cross matrix, a JSON list of {goos, goarch}
+	@sep=; printf '['; \
+	for target in $(CROSS_TARGETS); do \
+	  printf '%s{"goos":"%s","goarch":"%s"}' "$$sep" "$${target%/*}" "$${target#*/}"; sep=,; \
+	done; \
+	printf ']\n'
 
 # Every dashboard target builds or tests the dashboard with npm, and the
 # targets that run the whole suite install the box helper's Playwright tree
@@ -1295,72 +1324,42 @@ retention-alarms: ## regenerate internal/api/testdata/retention_alarms.json from
 	CREWLET_REGENERATE_RETENTION_ALARMS=1 $(GO) test ./internal/api -count=1 \
 	  -run TestTheRetentionAlarmsMatchTheirGoldenFile
 
-# The whole release pipeline, without a tag and without touching GitHub —
-# the same two commands release.yml's snapshot job runs, in the same order.
-#
-# `check` first so a config error is reported as a config error rather than
-# as whatever the build does with a bad field. `--skip=sign` because signing
-# is NOT part of the publish phase that `--snapshot` already skips: without
-# it, a rehearsal runs `cosign sign-blob --yes` over the checksums and tries
-# to mint a real Sigstore certificate from a workstation that has no OIDC
-# token to mint it from — a browser prompt at best, a genuine signature over
-# a throwaway build at worst. The image IS part of the rehearsal: buildx
-# cannot assemble a multi-platform manifest without pushing, so dockers_v2
-# runs in the publish phase and `--skip=docker` would leave the Dockerfile
-# untested. See RELEASING.md, which also covers the binfmt registration the
-# linux/arm64 image needs on an amd64 host.
-snapshot: ## rehearse a release locally (needs goreleaser and docker)
-	@command -v goreleaser >/dev/null 2>&1 || { \
-	  echo "goreleaser is not on PATH."; \
-	  echo "  Install it from https://goreleaser.com/install/ — RELEASING.md"; \
-	  echo "  covers what this rehearses and what it cannot."; \
-	  exit 1; \
-	} >&2
-	goreleaser check
-	goreleaser release --snapshot --clean --skip=sign
+# internal/api/browserapi/testdata/stream.json is a seat's browser's frames
+# stream, one record of each kind and each end that carries a refusal, written
+# by the stream's own record writer and never hand-edited. The dashboard's
+# stream reader suite reads the SAME file and writes it back with its own
+# encoder, so a head the codec changes is a failing Go test until this runs
+# and a failing Vitest suite until the reader follows it. Read the diff before
+# committing it, as with `derived`.
+browser-stream: ## regenerate internal/api/browserapi/testdata/stream.json from the frames stream's record writer
+	CREWLET_REGENERATE_BROWSER_STREAM=1 $(GO) test ./internal/api/browserapi -count=1 \
+	  -run TestTheStreamFixtureIsTheCodecsOwn
 
-# THE BUILD CONTEXT OF THE IMAGE OF MAIN, which .github/workflows/main-image.yml
-# pushes as ghcr.io/crewlet/crewlet:main. A release's image is goreleaser's
-# (`snapshot` above rehearses it); this one is stamped with a version no tag
-# carries, which neither way goreleaser runs can do, so the build is written
-# out here with .goreleaser.yaml's settings (CGO_ENABLED=0, -trimpath, -s -w,
-# the -X stamp) and staged in the layout its dockers_v2 stages: each binary
-# under its platform, beside the note helper's builds, the license, its
-# notice, both notices files and
-# the git pin and recipe (scripts/git-pin.env, scripts/git.sh) the Dockerfile's
-# git stage builds from — the files .goreleaser.yaml's extra_files names. A
-# change to the release build is a change to both files.
+# THE ENGINE IMAGE, built as CI builds every one: goreleaser builds the
+# binaries into dist/ (.goreleaser.yaml, stamped `main-` and the commit), and
+# docker builds the Dockerfile with the repository as its context. Both need
+# goreleaser and docker on PATH (https://goreleaser.com/install/).
 #
-# VERSION is required, because an unstamped binary reports a module version:
-# a name for a build nobody made. And the binary this host can run is run and
-# must report it, because a -X flag that names nothing still links and that is
-# its only symptom.
-IMAGE_CONTEXT ?= build/image
+# `snapshot` rehearses a release: every target's archives and checksums, then
+# one image per platform into the local Docker, as release-check.yml does but
+# its scan. `--skip=sign` because signing is NOT part of the publish phase
+# `--snapshot` skips: without it a workstation is asked to mint a real Sigstore
+# certificate over a throwaway build. The linux/arm64 image on an amd64 host
+# needs binfmt registered (RELEASING.md).
+#
+# `image` builds this machine's architecture alone, as crewlet:dev, labelled
+# with its commit as CI labels every image: the image crewlet-operator's
+# suites run as CREWLET_IMG, and read the commit from.
 IMAGE_PLATFORMS := linux/amd64 linux/arm64
 
-image-context: ## stage the engine image's build context, stamped VERSION (ci: main image)
-	@test -n "$(VERSION)" || { \
-	  echo "VERSION is required, e.g. make image-context VERSION=main-dev"; exit 1; } >&2
+snapshot: ## rehearse a release locally: archives and both images (needs goreleaser, docker)
+	goreleaser check
+	goreleaser release --snapshot --clean --skip=sign
 	@for platform in $(IMAGE_PLATFORMS); do \
-	  echo "==> build $$platform"; \
-	  CGO_ENABLED=0 GOOS=$${platform%/*} GOARCH=$${platform#*/} $(GO) build -trimpath \
-	    -ldflags "-s -w -X github.com/crewlet/crewlet/internal/version.value=$(VERSION)" \
-	    -o $(IMAGE_CONTEXT)/$$platform/crewlet ./cmd/crewlet || exit 1; \
+	  echo "==> image $$platform: crewlet:snapshot-$${platform#*/}"; \
+	  docker buildx build --platform $$platform --load -t crewlet:snapshot-$${platform#*/} . || exit 1; \
 	done
-	$(GO) run ./scripts/notices -out $(IMAGE_CONTEXT)/build/notices/THIRD_PARTY_NOTICES.txt \
-	  -main ./cmd/crewlet,./internal/notehelper -targets $$(echo $(IMAGE_PLATFORMS) | tr ' ' ',')
-	$(GO) run ./scripts/notehelper -out $(IMAGE_CONTEXT)/build/notehelper
-	mkdir -p $(IMAGE_CONTEXT)/static/dashboard $(IMAGE_CONTEXT)/scripts
-	cp LICENSE NOTICE $(IMAGE_CONTEXT)/
-	cp static/dashboard/THIRD_PARTY_NOTICES.txt $(IMAGE_CONTEXT)/static/dashboard/
-	cp scripts/git-pin.env scripts/git.sh $(IMAGE_CONTEXT)/scripts/
-	@host=$$($(GO) env GOHOSTOS)/$$($(GO) env GOHOSTARCH); \
-	case " $(IMAGE_PLATFORMS) " in \
-	  *" $$host "*) \
-	    reported=$$($(IMAGE_CONTEXT)/$$host/crewlet --version | awk '{print $$2}'); \
-	    if [ "$$reported" != "$(VERSION)" ]; then \
-	      echo "the $$host binary reports $$reported, not $(VERSION)" >&2; exit 1; \
-	    fi; \
-	    echo "==> the $$host binary reports $(VERSION)";; \
-	  *) echo "==> NOT CHECKED: this $$host host runs none of $(IMAGE_PLATFORMS), so no binary's version was read";; \
-	esac
+
+image: ## build the engine image for this machine as crewlet:dev (needs goreleaser, docker)
+	GOOS=linux goreleaser build --snapshot --clean --single-target
+	docker buildx build --load --label org.opencontainers.image.revision=$$(git rev-parse HEAD) -t crewlet:dev .

@@ -3,12 +3,13 @@ package metaads
 import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	places "github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
 // businessSettings is where a system user is made and its tokens generated.
-const businessSettings = "https://business.facebook.com/settings/system-users"
+const businessSettings = places.MetaSystemUsersURL
 
 // secretNames are the sealed names of the block's secrets, by field.
 var secretNames = map[string]string{"app_secret": "META_ADS_APP_SECRET", "read_token": "META_ADS_READ_TOKEN",
@@ -32,7 +33,7 @@ func Requirements(in *config.MetaAds, resolve func(string) (string, bool)) []set
 	app := setup.Requirement{Field: "app_id", Label: "App ID", Kind: setup.KindID, ConfigPath: base + ".app_id",
 		Required: true, Connect: true, Format: "digits",
 		Hint: vendortext.Of(vendortext.W("Your Business app's ID, with "), vendortext.UI("Marketing API"),
-			vendortext.W(" added, on "), vendortext.UI("Meta for Developers").At("https://developers.facebook.com/apps"),
+			vendortext.W(" added, on "), vendortext.UI("Meta for Developers").At(places.MetaAppsURL),
 			vendortext.W(".")),
 		More: vendortext.Of(vendortext.W("Turn on "), vendortext.UI("Require App Secret"), vendortext.W(" in the app's "),
 			vendortext.UI("Advanced settings"), vendortext.W(", so a token is useless without the app secret.")),

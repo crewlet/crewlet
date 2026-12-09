@@ -32,14 +32,19 @@ type Artifact struct {
 	// Elevated reports a read only the admin path admitted, which the
 	// dashboard says is recorded: the reader holds no relation to it.
 	Elevated bool `json:"elevated,omitempty"`
+
+	// Link is the artifact's link on the company's address (ADR-0200), what
+	// the dashboard's Copy link copies, so no client spells it.
+	Link string `json:"link"`
 }
 
 // sharesShown reports whether a reader at role sees an artifact's audience.
 func sharesShown(role artifacts.Role) bool { return role.Includes(artifacts.RoleEditor) }
 
 // shapeHead is head as a reader at role is shown it.
-func shapeHead(head artifactsdomain.Head, role artifacts.Role, elevated bool) Artifact {
-	out := Artifact{Head: head, Role: role, ShareCount: len(head.Shares), Elevated: elevated}
+func (g Gate) shapeHead(head artifactsdomain.Head, role artifacts.Role, elevated bool) Artifact {
+	out := Artifact{Head: head, Role: role, ShareCount: len(head.Shares), Elevated: elevated,
+		Link: head.ID.Link(g.ExternalBase)}
 	if !sharesShown(role) {
 		out.Shares = nil
 	}
@@ -63,7 +68,7 @@ func (g Gate) detail(ctx context.Context, a Admission) (Detail, error) {
 	if d.Unknown() {
 		return Detail{}, d.Err
 	}
-	return Detail{Artifact: shapeHead(a.Head, a.Role(), a.Elevated()), Writer: d.Allowed}, nil
+	return Detail{Artifact: g.shapeHead(a.Head, a.Role(), a.Elevated()), Writer: d.Allowed}, nil
 }
 
 // shapeHistory is a history page as a reader at role is shown it: below

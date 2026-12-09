@@ -80,6 +80,7 @@ import { INBOX_PAGE } from "~/lib/useInboxCounts.ts";
 import { QUESTION_WITHHELD, questionWithheld } from "~/lib/access.ts";
 import { heldRunTitle } from "~/lib/heldCall.ts";
 import { runAskTexts } from "~/lib/runs.ts";
+import { fmtCivilDay } from "~/lib/format.ts";
 
 /** A row dealt with here: how ("Answered"), and the answer that was given. */
 export interface Settled {
@@ -624,6 +625,16 @@ function rowTexts(row: InboxRow): string[] | undefined {
 
 /** The answer this visit gave, in the words an answered row says it with. */
 function givenWords(answer: AskAnswer): AnswerWords {
+  if (answer.kind === "later") {
+    return {
+      who: "You",
+      verb: `put it off until ${fmtCivilDay(answer.until)}`,
+      said: answer.reason,
+      note: "",
+      kind: "reply",
+      recommended: false,
+    };
+  }
   return answer.kind === "choice"
     ? {
         who: "You",

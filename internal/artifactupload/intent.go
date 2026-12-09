@@ -158,7 +158,7 @@ func (s *Service) intend(ctx context.Context, c artifactsdomain.Call, id artifac
 	// THE WINDOW OPENS BEFORE THE RECORD SAYS OPEN, so no transfer finds an
 	// open record whose window the store never opened.
 	if err := s.openWindow(ctx, upload, term); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
-		s.release(ctx, r.ID)
+		s.release(ctx, r.ID, 0)
 		giveBack()
 		return artifacts.UploadIntent{}, err
 	}
@@ -167,7 +167,7 @@ func (s *Service) intend(ctx context.Context, c artifactsdomain.Call, id artifac
 		// NOTHING MOVED UNDER THE HOLD: with no record written it goes again,
 		// and an intent that lost to an identical one keeps the hold that one
 		// answers for, and answers it.
-		s.release(ctx, r.ID)
+		s.release(ctx, r.ID, 0)
 		giveBack()
 		if err != nil {
 			return artifacts.UploadIntent{}, err

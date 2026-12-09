@@ -220,8 +220,14 @@ export interface AccessOptions {
   scope_groups?: Record<string, string>;
   /** The shape a typed entry must have, a regular expression; absent where any text may be one. */
   scope_typed?: string;
+  /** Whether `scope` is the company document's list rather than what the connection listed. */
+  scope_document?: boolean;
+  /** What the connection listed itself, where `scope_document` replaced `scope`. */
+  scope_listed?: string[];
   /** Why the entries could not be listed, in a person's words; absent where they were. */
   scope_unlisted?: string;
+  /** Whether the vendor did not answer the listing (Crewlet asks again shortly), apart from a refusal. */
+  scope_unanswered?: boolean;
   /** Whether `scope` was read just now, so an empty one means the vendor has none to offer. */
   scope_live?: boolean;
   /** Whether a scope entry outside `scope` may be typed. */
@@ -758,6 +764,13 @@ export interface AccessRefusal {
   /** The level every other level in a set needs, where the refusal is its absence. */
   required?: string;
 }
+
+/**
+ * The row actions an Agents tab opens from its address (`do=`), the engine's
+ * link table's own (`cards.SeatActions`). Never a removal: nothing destructive
+ * opens from a link.
+ */
+export const SEAT_LINK_ACTIONS = ["identity", "grant", "permissions", "scope", "rotate"] as const;
 
 /** `POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}`. */
 export type AccessSeatAction =

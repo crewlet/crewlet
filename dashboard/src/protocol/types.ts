@@ -56,6 +56,17 @@ import type { GrowthChangesAnswer } from "../contract/growth.ts";
 import type { OBJECT_FINDINGS, OBJECTS_STATES } from "../contract/fleet.ts";
 import type { BudgetState, GROUPS } from "../contract/spend.ts";
 import type { EXECUTOR_TAIL_OUTCOMES } from "../contract/executor.ts";
+import type {
+  BROWSER_CHROMIUM_BUILDS,
+  BROWSER_CHROMIUM_SANDBOXES,
+  BROWSER_ENSURE_VERDICTS,
+  BROWSER_RUN_STATES,
+  BROWSER_STREAM_ENDS,
+  BROWSER_SUPERVISOR_PRESENCES,
+  BROWSER_VIEW_OUTCOMES,
+  BROWSER_WITHHELD_CAUSES,
+  BROWSER_WITHHELD_REASONS,
+} from "../contract/browser.ts";
 import type { LIVE_CALL_DETAIL } from "../contract/wire.ts";
 import type { DictationReason } from "../contract/dictation.ts";
 import type { CHECK_PURPOSES, CHECK_STATES, QUEUE_STATES } from "../contract/checks.ts";
@@ -114,6 +125,7 @@ import type {
 import type { AgentEpisode, AgentMemory, MemoryOverview } from "../contract/memory.ts";
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
+import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type { ExecutorSessionAnswer, ExecutorSessionsAnswer } from "../contract/sessions.ts";
 import type {
   LinkedFromStatus,
@@ -969,8 +981,13 @@ export interface ExecutorRow {
    *  reader but an admin, since it is the company's configuration. */
   provider_key?: string;
   model?: string;
-  /** Which configured cell the run's box is in: direct or container. */
+  /** Which configured cell the run's box is in: direct, container or remote. */
   placement: string;
+  /** Whether the job's browser is ready or withheld, as its launch readied it:
+   *  everybody's, as the status is. Absent for a job with no browser, and on a
+   *  live entry whose durable row has not been read yet. Why one was withheld
+   *  is `executor_browser`'s, which only the seat's leads read. */
+  browser?: (typeof BROWSER_ENSURE_VERDICTS)[number];
   /**
    * THE RUN'S BODY (`task_description`, `question`, `question_context`,
    * `decision`, `reply` and `bridge_calls`) is the launching seat's trail:
@@ -3766,6 +3783,8 @@ export interface WorkComment {
   decision?: WorkDecision;
   /** The option an answer chose, by id — one of the answered ask's own. */
   choice?: string;
+  /** A person's "not yet" on the answer that put an ask off. */
+  deferral?: WorkDeferral;
   mentions?: string[];
   resolved?: boolean;
   resolved_by?: string;
@@ -3968,6 +3987,8 @@ export interface WorkItem {
   start_at?: string;
   /** Why the item waits until `start_at`, in one line, as whoever set the wait said it. */
   wait_reason?: string;
+  /** The assignee's typed answer to the check the item asks it to make, absent until it answers. */
+  verified?: WorkVerification;
   due_at?: string;
   due_all_day?: boolean;
   estimate_minutes?: number;
@@ -4059,12 +4080,77 @@ export interface WorkFieldValue {
   undeclared?: boolean;
 }
 
+/** A seat's typed answer to the check its item asks it to make. `evidence` is
+ *  one line of the seat's own words, shown as its words. `outcome` is
+ *  `passed`, `failed` or `unknown`, a plain string so a newer build's value
+ *  decodes. */
+export interface WorkVerification {
+  outcome: string;
+  evidence?: string;
+  by: string;
+  at: string;
+}
+
+/** The check a watch runs, as the engine bound it: only its kind's fields are
+ *  set. A screen names a watch by its `said`, never by these. */
+export interface WorkCheckSpec {
+  kind: string;
+  route?: string;
+  path?: Record<string, string>;
+  field?: string;
+  integration?: string;
+  requirement?: string;
+  probe?: string;
+  target?: Record<string, string>;
+  url?: { host?: string; path?: string; listing?: string };
+  seat?: string;
+  ask?: string;
+  item?: string;
+  cond?: { op: string; value?: string };
+}
+
+/** One reading a watch kept: its outcome (`passed`, `failed`, `unknown` or
+ *  `error`), the engine's sentence, and the typed value it read, absent where
+ *  that value was words or nothing was read. */
+export interface WorkCheckResult {
+  outcome: string;
+  said: string;
+  observed?: string;
+  at: string;
+}
+
+/** A check the engine runs on the item's behalf with no model turn, waking the
+ *  item when the result changes or matches (ADR-0162). `said` is the check in
+ *  the engine's words; `first` and `last` are null until a run keeps one; the
+ *  next run is the coordination store's and not on this wire. `ended` is null
+ *  while the watch runs, and `end` then says how it ended (`woke`, `expired`,
+ *  `left` or `stopped`). */
+export interface WorkWatch {
+  id: string;
+  task: string;
+  seat: string;
+  check: WorkCheckSpec;
+  every_seconds: number;
+  until: string;
+  wake_on: string;
+  said: string;
+  first: WorkCheckResult | null;
+  last: WorkCheckResult | null;
+  ended: string | null;
+  end: string;
+  ended_by: string;
+  created_by: string;
+  created_at: string;
+}
+
 export interface WorkItemDetail {
   task: WorkItem;
   comments?: WorkComment[];
   history?: WorkChange[];
   /** The item's recorded flow, newest first, read with `history`. */
   flow_history?: WorkFlowEntry[];
+  /** The watches on the item, running ones first, then the latest ended. */
+  watches?: WorkWatch[];
   /** What the tasks this answer's `history` POINTS AT are called, id to item
    *  key — the same map `WorkActivityAnswer.keys` carries, asked of one task's
    *  own rows.
@@ -4398,6 +4484,7 @@ export type ChatOp =
   | "edit"
   | "delete"
   | "react"
+  | "take"
   | "erase"
   | "prune"
   | (string & {});
@@ -4547,6 +4634,20 @@ export interface ChatAnswer {
   at: string;
 }
 
+/** What a seat's running turn did with a message it took instead of a turn
+ *  of its own: took it into the work (`joined`), or read it there, finding it
+ *  asks nothing (`absorbed`). OPEN. */
+export type ChatTakenAs = "joined" | "absorbed" | (string & {});
+
+/** A seat's running turn having taken a message it was reached by, while it
+ *  has not answered it. */
+export interface ChatTake {
+  handle: string;
+  as: ChatTakenAs;
+  /** The broker instant of the record that said so. */
+  at: string;
+}
+
 /** Where a person's message stands with the agents it reached. `unknown` is
  *  a message whose reach was never recorded (stored before messages recorded
  *  it), which shows no receipt: it is not `no_agent`. OPEN. */
@@ -4593,8 +4694,12 @@ export interface ChatMessageView {
   /** Which of the agents a person's message reached have answered it, in the
    *  order they answered. */
   answered?: ChatAnswer[];
-  /** Where a person's message stands with them; absent on anything that is
-   *  not a person's message. */
+  /** Which of them took it into a running turn instead of a turn of its own,
+   *  and how, while they have not answered it. */
+  taken?: ChatTake[];
+  /** Where a person's message stands with them (one whose running turn
+   *  absorbed it counts as answered); absent on anything that is not a
+   *  person's message. */
   delivery?: ChatDelivery;
 }
 
@@ -4633,13 +4738,6 @@ export interface ChatChannelSummary {
   /** The count stopped at the limit — the "99+" case, stated rather than
    *  inferred from the number. */
   unread_capped?: boolean;
-  /** Of `unread`, the room posts that name this viewer or the whole room
-   *  (`@channel`): the accent badge. Counted over the same messages, so it is
-   *  never more than `unread` and it stopped where `unread_capped` says that
-   *  did. A direct conversation is counted the same way; a screen that treats
-   *  every unread message there as addressed to the reader reads `unread`. A
-   *  muted room is counted too: the mute is the screen's to apply. */
-  mentions: number;
   last?: ChatMessagePreview;
   /** Who is in a direct conversation, which is how one is titled. */
   participants?: string[];
@@ -4647,9 +4745,31 @@ export interface ChatChannelSummary {
   muted?: boolean;
 }
 
+/**
+ * What waits on the reader in one place: a room's own posts (`root_id` empty)
+ * or one thread's replies — `chatlet.Waiting`.
+ */
+export interface ChatWaitingPlace {
+  channel_id: string;
+  root_id: string;
+  count: number;
+  /** The room's count stopped at its window of its newest 100 messages: a floor. */
+  capped: boolean;
+}
+
 /** The viewer's own rooms, newest activity first — `chat_channels`. */
 export interface ChatChannelsAnswer extends ChatServed {
   channels: ChatChannelSummary[];
+  /**
+   * What waits on the reader, place by place, over every room they may read:
+   * a direct conversation's unread posts, a message naming them or the room,
+   * and a reply in a thread they follow, each once, none in a muted room. The
+   * rows Activity marks unread, so every badge is this one count. Each room is
+   * counted over its newest 100 messages. Empty when `read_state` is false.
+   */
+  waiting: ChatWaitingPlace[];
+  /** A count in `waiting` stopped at its window, or rooms were left out: a floor. */
+  waiting_capped: boolean;
   /**
    * Rooms were left out: this person is in more rooms than
    * `chatlet.MaxRailChannels` (256), or more matched than the `limit` the
@@ -5144,14 +5264,16 @@ export interface ChatActivityItem {
   emoji?: string;
   /** When the reader was named, the reply was said, or the reaction made. */
   at: string;
-  /** A mention or a reply above the reader's cursor for the room (which
-   *  counts thread replies, as the rail does). ABSENT on a reaction, which
-   *  asks nothing of anybody, and on every row when `read_state` is false. */
+  /** A mention or a reply above the reader's places for it (the room's and,
+   *  in a thread, the thread's), in a room they have not muted: what waits on
+   *  them, as `chat_channels`' `waiting` counts it. ABSENT on a reaction,
+   *  which asks nothing of anybody, and on every row when `read_state` is
+   *  false. */
   unread?: boolean;
-  /** The PACKED log position that, sent as the room's cursor through
-   *  `mark_chat_read`, marks this row read. A cursor only moves forward, so
-   *  it also marks what was said before it in that room read, which is what
-   *  the room's own badge means. Absent on a reaction. */
+  /** The PACKED log position that, sent through `mark_chat_read` as the
+   *  thread's place (`thread_cursors`) for a row in a thread and the room's
+   *  otherwise, marks this row read. A place only moves forward, so it also
+   *  marks what was said before it there read. Absent on a reaction. */
   read_through?: number;
 }
 
@@ -5443,8 +5565,9 @@ export interface ExecutorOutput {
   digest: string;
   /** The text replaces what the asker holds rather than following it. */
   reset?: boolean;
-  /** The host's reading began after the job's own start. */
-  front?: boolean;
+  /** Bytes of the job's stream the host's reading has not read yet, while it
+   *  catches up: `finished` may be true already; 0 once caught up. */
+  behind: number;
   /** Bytes written but not shown yet, until their redaction is settled. */
   held?: number;
 }
@@ -5471,6 +5594,208 @@ export interface ExecutorTailAnswer {
   status?: string;
   output?: ExecutorOutput;
 }
+
+/**
+ * A launch's browser as its record has it (`screen.Browser`): ready, or
+ * withheld for a reason and the cause that could be told, with the Chromium
+ * the box chose and what the box claims of it. Every closed value is one of
+ * the contract's lists.
+ */
+export interface ExecutorBrowserRecord {
+  state: (typeof BROWSER_ENSURE_VERDICTS)[number];
+  /** Why it was withheld, "" for a ready one. */
+  reason: "" | (typeof BROWSER_WITHHELD_REASONS)[number];
+  /** What could be told of the reason's cause, "" where nothing could. */
+  cause: "" | (typeof BROWSER_WITHHELD_CAUSES)[number];
+  /** The box's Chromium version, and its first number; "" and 0 where ensure
+   *  learnt none. */
+  chromium: string;
+  chromium_major: number;
+  /** A ready browser's: the build the pinned Playwright expects, or another;
+   *  Chromium's own sandbox required, or waived. "" on a withheld one. */
+  build: "" | (typeof BROWSER_CHROMIUM_BUILDS)[number];
+  sandbox: "" | (typeof BROWSER_CHROMIUM_SANDBOXES)[number];
+  /** Older than the build this Crewlet's Playwright expects: a warning, never
+   *  a reason. */
+  outdated: boolean;
+}
+
+/** Whether a job's model connection holds its box's browser, and whether the
+ *  box's supervisor answers the relay that says so (`screen.Checkin`). */
+export interface BrowserCheckin {
+  connected: boolean;
+  supervisor: (typeof BROWSER_SUPERVISOR_PRESENCES)[number];
+  /** Since when, by the clock of the node holding the seat. */
+  since: string;
+}
+
+/** A person watching a seat's browser, as somebody else is shown them: their
+ *  name, and whether they are the reader. Never their id. */
+export interface BrowserWatcher {
+  name: string;
+  you: boolean;
+}
+
+/**
+ * One `executor_browser{turn_id, launch_id}` answer (`screen.Status`): what
+ * state that launch's browser is in. The outcome is decided where it is known —
+ * the run's record, whether the seat's holder answered, the hub there — and
+ * the rest is the record's and the holder's account. NEVER A WORD OF THE PAGE:
+ * no tab, title or address, which only a watch's stream carries. Read through
+ * `readableAnswer` (`protocol/browserAnswer.ts`) before any of it is worded.
+ */
+export interface ExecutorBrowserAnswer {
+  v: number;
+  turn_id: string;
+  launch_id: string;
+  outcome: (typeof BROWSER_VIEW_OUTCOMES)[number];
+  /** The record's status where the outcome is `not_running` (`replaced` for a
+   *  record naming another launch, `ended` for a run whose ending is decided),
+   *  "" with no record and for any other. */
+  status: string;
+  /** The node of a holder that did not answer, for `owner_silent`; "" where
+   *  nothing holds the seat or its lease could not be read, so none was asked. */
+  node: string;
+  /** The Chromium major a box's screen is shown at or above. */
+  floor: number;
+  /** Null where the job's record names no browser. */
+  browser: ExecutorBrowserRecord | null;
+  /** What the browser is doing, as the holder last heard; "" where the holder
+   *  was not asked or has heard no state. */
+  running: "" | (typeof BROWSER_RUN_STATES)[number];
+  /** Null before the relay checked in, and where the holder was not asked. */
+  checkin: BrowserCheckin | null;
+  /** When the holder last heard the box's relay, by its clock; null before it
+   *  has, and where the holder was not asked. */
+  relay_seen: string | null;
+  /** Who watches, each person once, at most 64, and how many more. */
+  watchers: BrowserWatcher[];
+  watchers_more: number;
+}
+
+/**
+ * A frame's metadata as a box's browser sent it (`browser.FrameMeta`): the
+ * boot and number it was made under, the tab it shows, how and when it was
+ * taken, its JPEG's size, the page's layout it maps a point through, and its
+ * bytes.
+ */
+export interface BrowserFrameMeta {
+  v: number;
+  boot: string;
+  seq: number;
+  tab: string;
+  /** How it was taken, a capture or a screencast's frame; the panel reads none of it. */
+  capture: string;
+  /** When it was taken, by the box's clock, never compared with another. */
+  at_ms: number;
+  width: number;
+  height: number;
+  device_width: number;
+  device_height: number;
+  offset_top: number;
+  page_scale: number;
+  bytes: number;
+}
+
+/**
+ * One tab of a seat's browser as its box reports it (`browser.Tab`): words a
+ * page chose, shown as text. `front` is the page in view, at most one;
+ * `title_cut` and `url_cut` say the box cut the title, or replaced the address
+ * by its origin, to fit.
+ */
+export interface BrowserTab {
+  id: string;
+  title: string;
+  title_cut: boolean;
+  url: string;
+  url_cut: boolean;
+  front: boolean;
+  loading: boolean;
+  crashed: boolean;
+}
+
+/**
+ * A seat's browser as a person watching it is shown it (`screen.StreamView`):
+ * the query's answer, personalised for them, with the page as its box last
+ * reported it. Only a watch's stream carries it, a watch being audited. Read
+ * through `readableView` (`protocol/browserStream.ts`) before any of it is
+ * worded.
+ */
+export interface BrowserView extends ExecutorBrowserAnswer {
+  /** The browser's tabs; [] before the box has reported any. */
+  tabs: BrowserTab[];
+  /** The boot and rev the box numbered this state under; "" and 0 before any. */
+  boot: string;
+  rev: number;
+}
+
+/** How a seat's browser's stream says it ended. */
+export type BrowserStreamEnd = (typeof BROWSER_STREAM_ENDS)[number];
+
+/**
+ * A browser stream's first record: the records' shape, the watch session, the
+ * job, and the largest frame it carries.
+ */
+export interface BrowserStreamHello {
+  kind: "hello";
+  bytes: number;
+  v: number;
+  session: string;
+  turn_id: string;
+  launch_id: string;
+  max_frame_bytes: number;
+}
+
+/** A browser stream's frame: the JPEG's length, which follows the head, and its metadata. */
+export interface BrowserStreamFrameHead {
+  kind: "frame";
+  bytes: number;
+  frame: BrowserFrameMeta;
+}
+
+/** A browser stream's view: the browser's state as the watcher is shown it. */
+export interface BrowserStreamViewHead {
+  kind: "view";
+  bytes: number;
+  view: BrowserView;
+}
+
+/** A quiet browser stream's record, written after the keepalive's silence. */
+export interface BrowserStreamKeepaliveHead {
+  kind: "keepalive";
+  bytes: number;
+}
+
+/**
+ * A browser stream's last record: why it ended, and for an end a request
+ * before the stream is refused for, that refusal's envelope and status, so it
+ * reads as the same refusal before it.
+ */
+export interface BrowserStreamEndHead {
+  kind: "end";
+  bytes: number;
+  reason: BrowserStreamEnd;
+  refusal?: Record<string, unknown>;
+  refusal_status?: number;
+}
+
+/**
+ * What a `409` before a seat's browser's stream, or an end of it, names of the
+ * job in a stream's place, as the engine writes the refusal: a run whose
+ * record does not run the job, with the record's status, or a job with no
+ * browser to show, with what its record says of the browser and the floor it
+ * is shown at. Read through `readableUnwatchable` (`protocol/browserAnswer.ts`).
+ */
+export type BrowserUnwatchable =
+  | { error: "not_running"; status: string }
+  | {
+      error: "no_browser";
+      outcome: "no_browser" | "withheld" | "live_view_unavailable";
+      reason: "" | (typeof BROWSER_WITHHELD_REASONS)[number];
+      cause: "" | (typeof BROWSER_WITHHELD_CAUSES)[number];
+      floor: number;
+      chromium_major: number;
+    };
 
 /** A seat's phase history, newest first, with a cursor. */
 /** One seat's live state and finished calls, asked by its handle and answered
@@ -6236,6 +6561,15 @@ export interface WorkAskView {
   decision?: WorkDecision;
   /** Why its asker withdrew it, where the withdrawal recorded it. */
   withdrawn?: WorkWithdrawn;
+  /** The person's "not yet" that closed it, where it was put off. */
+  deferral?: WorkDeferral;
+}
+
+/** A person's "not yet, check back on ..." to an ask (`worklet.Deferral`). */
+export interface WorkDeferral {
+  /** When the asker is handed the item again. */
+  until: string;
+  reason: string;
 }
 
 /** Why an asker withdrew their question (`worklet.Withdrawn`), and what now
@@ -6891,6 +7225,8 @@ export interface WorkAskAnswer {
   resolved?: boolean;
   /** Why the asker withdrew it, where the withdrawal recorded it. */
   withdrawn?: WorkWithdrawn;
+  /** The person's "not yet", where the answer put the ask off. */
+  deferral?: WorkDeferral;
 }
 
 /** The asker's first record on the task after the ask closed
@@ -7161,6 +7497,8 @@ export interface ArtifactRow extends ArtifactHead {
   share_count: number;
   /** Only the admin path admitted this read, and the engine recorded it. */
   elevated?: boolean;
+  /** Its link on the company's address (`<api.external_url>/artifact/<label>`, ADR-0200): what Copy link copies. */
+  link: string;
 }
 
 /** `artifact{id}`: one artifact as its page reads it (`artifactsapi.Detail`). */
@@ -8540,8 +8878,13 @@ export interface QueryMap {
   schedule_runs: ScheduleRunsAnswer;
   integrations: IntegrationsAnswer;
   link_hosts: LinkHostsAnswer;
+  /** What whatever runs the engine tells every member, open ones only. */
+  operator_notices: OperatorNoticesAnswer;
   executors: { runs: ExecutorRow[] };
   executor_tail: ExecutorTailAnswer;
+  /** What state a launch's browser is in, with no word of the page — decided
+   *  as a watch of it is, so its leads' and an admin's alone. */
+  executor_browser: ExecutorBrowserAnswer;
   /** A seat's executor sessions, a page at a time — its trail, as the run's
    *  live output is. */
   executor_sessions: ExecutorSessionsAnswer;

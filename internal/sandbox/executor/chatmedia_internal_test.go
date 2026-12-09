@@ -169,24 +169,29 @@ func TestAPersonsReadOfAChatLinePastTheBoundOnItsMediaIsRead(t *testing.T) {
 		want    string
 	}
 	var reads []read
-	for i, line := range geminiMediaLines(n) {
+	gemini, qwen := geminiMediaLines(n), qwenMediaLines(n)
+	for i, line := range gemini {
 		reads = append(reads, read{fmt.Sprintf("gemini line %d", i), GeminiCLI{}, geminiMembers([]string{line}), ""})
 	}
-	for i, line := range qwenMediaLines(n) {
+	for i, line := range qwen {
 		reads = append(reads, read{fmt.Sprintf("qwen line %d", i), QwenCode{}, qwenMembers([]string{line}), ""})
 	}
+	// Each read is its own subtest, run beside the others.
 	for _, c := range append(reads, []read{
-		{"gemini", GeminiCLI{}, geminiMembers([]string{geminiMediaLines(n)[0]}), "brief: look"},
-		{"qwen", QwenCode{}, qwenMembers([]string{qwenMediaLines(n)[0]}), "brief: look"},
+		{"gemini", GeminiCLI{}, geminiMembers([]string{gemini[0]}), "brief: look"},
+		{"qwen", QwenCode{}, qwenMembers([]string{qwen[0]}), "brief: look"},
 		{"qwen answer", QwenCode{}, qwenMembers([]string{qwenRecord("assistant",
 			`{"functionCall":{"id":"c1","name":"read_file","args":{}}}`), qwenCountMediaLines(n)[0]}),
 			`tool_result: {"media":{"inlineData":{"data":"[inline data of 40.0 MiB]","mimeType":"image/png"}}}`},
 	}...) {
-		page, err := transcriptOf(t, c.carrier, boundedArchiveOf(t, c.members...))
-		if got := texts(page); err != nil || !strings.Contains(got, c.want) || strings.Contains(got, "AAAA") ||
-			strings.Contains(got, "unread") {
-			t.Errorf("%s: read\n%.400s\n(%v), want it to hold %q", c.name, got, err, c.want)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			page, err := transcriptOf(t, c.carrier, boundedArchiveOf(t, c.members...))
+			if got := texts(page); err != nil || !strings.Contains(got, c.want) || strings.Contains(got, "AAAA") ||
+				strings.Contains(got, "unread") {
+				t.Errorf("%s: read\n%.400s\n(%v), want it to hold %q", c.name, got, err, c.want)
+			}
+		})
 	}
 }
 

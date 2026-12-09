@@ -15,6 +15,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ToastProvider } from "@crewlethq/ui";
 
 import { DashboardView } from "./DashboardView.tsx";
+import { RETRY_AFTER_MAX_MS } from "~/contract/retry.ts";
 import { ArtifactDataStore } from "~/lib/artifacts/datastore.ts";
 import { ROWS_UNREAD } from "~/lib/artifacts/dashboard.ts";
 import type {
@@ -23,6 +24,7 @@ import type {
   DashboardDatasetAnswer,
   LiveSocket,
 } from "~/protocol/index.ts";
+import { engineJson } from "~/test/engineAnswer.ts";
 import { settled } from "~/test/settle.ts";
 
 // THE BOARD'S BRAND REGION reads the company's brand over the socket, which
@@ -116,6 +118,8 @@ let amounts: number[];
 let reads: Record<string, number>;
 /** Whether the next spend read is refused by the read budget. */
 let budgetSpent: boolean;
+/** The `Retry-After` that refusal names, or null for none. */
+let budgetWait: string | null;
 /** Whether the spend read fails as a node that could not reach its domain. */
 let spendUnreadable: boolean;
 
@@ -174,7 +178,7 @@ function answer(dataset: string): {
         return {
           status: 429,
           body: { error: "read_budget", detail: "slow down" },
-          headers: { "Retry-After": "1" },
+          headers: budgetWait === null ? {} : { "Retry-After": budgetWait },
         };
       }
       return {
@@ -192,24 +196,21 @@ beforeEach(() => {
   amounts = [100, 250];
   reads = {};
   budgetSpent = false;
+  budgetWait = "1";
   spendUnreadable = false;
   Object.defineProperty(globalThis, "fetch", {
     writable: true,
     value: vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://engine.test").pathname;
       if (path === `/artifacts/${ID}/versions/1/dashboard`) {
-        return new Response(JSON.stringify(board), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
+        return engineJson(board, 200);
       }
       const dataset = /\/sources\/([a-z_]+)$/.exec(path)?.[1] ?? "";
       reads[dataset] = (reads[dataset] ?? 0) + 1;
       const got = answer(dataset);
-      return new Response(JSON.stringify(got.body), {
-        status: got.status,
-        headers: { "Content-Type": "application/json", ...(got.headers ?? {}) },
-      });
+      // THE ENGINE'S ANSWERS, under its mark (`test/engineAnswer.ts`): its
+      // read budget is a refusal only the engine writes.
+      return engineJson(got.body, got.status, got.headers ?? {});
     }),
   });
 });
@@ -230,6 +231,7 @@ function dataStore(): ArtifactDataStore {
     write: async () => {
       throw new Error("a board writes nothing");
     },
+    offersRetry: true,
   });
 }
 
@@ -325,6 +327,41 @@ test("a read the budget refused is asked again once the wait it named is over", 
   await settled(() => reads.spend ?? 0);
   expect(reads.spend).toBe(2);
   expect(within(widget("seats")).getByText("ana")).toBeTruthy();
+});
+
+// A READ THE BUDGET REFUSED WAITS THE WAIT IT NAMED, a second at least and
+// thirty seconds at most (`throttledWaitMs`). A zero, or no header, asked
+// again at once meets the same refusal; an hour unbounded holds the figure
+// for the hour, and a month, past 2^31-1 ms, fires the timer at once: a read
+// every millisecond the budget is spent. Mutations: drop the floor; wait the
+// header unbounded.
+test("a read the budget refused is asked again after the wait it named, a second at least and thirty seconds at most", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  for (const [after, waited] of [
+    [null, 1_000],
+    ["0", 1_000],
+    ["3", 3_000],
+    ["3600", RETRY_AFTER_MAX_MS],
+    ["2592000", RETRY_AFTER_MAX_MS],
+  ] as const) {
+    const said = `Retry-After: ${after ?? "none"}`;
+    budgetSpent = true;
+    budgetWait = after;
+    reads = {};
+    const { unmount } = mount(dataStore());
+    await settled(
+      () => reads.spend ?? 0,
+      () => reads.total ?? 0,
+    );
+    expect(reads.spend, said).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(waited - 1));
+    expect(reads.spend, said).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    await settled(() => reads.spend ?? 0);
+    expect(reads.spend, said).toBe(2);
+    expect(within(widget("seats")).getByText("ana")).toBeTruthy();
+    unmount();
+  }
 });
 
 // A READ THAT FAILED OUTSIDE THE ANSWER'S STATUSES is said in a reader's

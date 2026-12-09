@@ -4,15 +4,11 @@
 // each pinned Chromium's own description. internal/browser/boxhelper/live's
 // package doc carries the argument.
 
-// FLOW is the screencast's flow pair, which a build below the screen's flow
-// major ignores, so the screen gives it only at or above that major.
-export const FLOW = Object.freeze(["maxFramesInFlight", "sendLastFrame"])
-
 // SENDS is every command the live view sends, with every parameter it may
 // give it.
 export const SENDS = Object.freeze({
   "Page.enable": Object.freeze([]),
-  "Page.startScreencast": Object.freeze(["format", "quality", "maxWidth", "maxHeight", "everyNthFrame", ...FLOW]),
+  "Page.startScreencast": Object.freeze(["format", "quality", "maxWidth", "maxHeight", "everyNthFrame"]),
   "Page.stopScreencast": Object.freeze([]),
   "Page.screencastFrameAck": Object.freeze(["sessionId"]),
   "Page.getLayoutMetrics": Object.freeze([]),

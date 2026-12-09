@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/boxproto"
 )
 
 // A CELL PROBE answers "can a box start in this cell on this node, now?" for
@@ -71,6 +73,48 @@ func ProbeContainer(ctx context.Context, runtime string) CellProbe {
 			Fix: "Install Docker or Podman on this node and restart the engine: PATH is read at start"}
 	}
 	return probeRuntime(ctx, path, CellProbeBudget)
+}
+
+// ProbeRemote probes the remote cell: its box service answers this engine's
+// token within [CellProbeBudget] and speaks this build's protocol. p is the
+// cell's backend, nil where none is built.
+func ProbeRemote(ctx context.Context, p Provider) CellProbe {
+	service, ok := p.(*BoxService)
+	if !ok {
+		return CellProbe{Detail: "no box service is configured on this node",
+			Fix: "Set providers.sandbox.remote to the box service's URL and token"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, CellProbeBudget)
+	defer cancel()
+	if err := service.Service(ctx); err != nil {
+		fix := "Check that the box service is up and reachable from this node"
+		if why, _ := WhyOf(err); why == WhyConfiguration {
+			fix = "Check providers.sandbox.remote: its token, and a service that speaks protocol " + boxproto.Version
+		}
+		return CellProbe{Detail: err.Error(), Fix: fix}
+	}
+	return CellProbe{Ready: true, Detail: "box service " + service.base.Redacted() + " answers"}
+}
+
+// ProbeKubernetes asks the Kubernetes API for this node's box pods, which
+// needs the engine's token, the API server's answer and its right to list
+// pods in the boxes namespace.
+func ProbeKubernetes(ctx context.Context, p Provider) CellProbe {
+	boxes, ok := p.(*KubeBoxes)
+	if !ok {
+		return CellProbe{Detail: "no kubernetes cell is built on this node",
+			Fix: "Set providers.sandbox.kubernetes, and run the engine in the cluster it names"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, CellProbeBudget)
+	defer cancel()
+	if _, err := boxes.list(ctx, "run"); err != nil {
+		fix := "Check that the Kubernetes API is reachable from the engine's pod"
+		if why, _ := WhyOf(err); why == WhyConfiguration {
+			fix = "Check that the engine's account may manage pods in namespace " + boxes.opts.Namespace
+		}
+		return CellProbe{Detail: err.Error(), Fix: fix}
+	}
+	return CellProbe{Ready: true, Detail: "the Kubernetes API answers for namespace " + boxes.opts.Namespace}
 }
 
 // probeRuntime asks the runtime at path for its daemon's version within budget.

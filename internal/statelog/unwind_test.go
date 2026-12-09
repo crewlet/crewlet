@@ -133,8 +133,9 @@ func TestBarriersReachedPastTheCheckpointAreNotTheBaseARestoredLogIsAdmittedAgai
 
 	hold.Arm()
 	defer hold.Release()
-	h.fetch.offer(4, barrierEnv())
-	h.fetch.offer(5, barrierEnv())
+	// ONE ARRIVAL: offered one at a time, a fetch between them takes 4 alone,
+	// whose held commit leaves 4, and 5 is reached in the next batch past it.
+	h.fetch.offerTogether(4, barrierEnv(), barrierEnv())
 	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
 		t.Fatalf("the barriers' checkpoint never reached its commit: %v", err)
 	}
@@ -190,9 +191,14 @@ func TestATailTheBudgetSplitIsGivenBackAtAFailedFetch(t *testing.T) {
 	h.applier.mu.Unlock()
 	hold.Arm()
 	defer hold.Release()
+	// ONE ARRIVAL: offered one at a time, a fetch between two offers splits
+	// them, and what it leaves waits in the probe's queue, out of the loop's
+	// hand, so the restore finds no tail to give back and it is applied.
+	run := make([]statelog.Envelope, 0, 3)
 	for seq := uint64(4); seq <= 6; seq++ {
-		h.fetch.offer(seq, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
+		run = append(run, env(seq, "edit", fmt.Sprint(seq), fmt.Sprintf("op-%d", seq), 1))
 	}
+	h.fetch.offerTogether(4, run...)
 	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
 		t.Fatalf("the first of the three never reached its commit: %v", err)
 	}
@@ -285,8 +291,7 @@ func TestAnEndReadBelowTheReachedPositionOwesAVerification(t *testing.T) {
 
 	hold.Arm()
 	defer hold.Release()
-	h.fetch.offer(4, barrierEnv())
-	h.fetch.offer(5, barrierEnv())
+	h.fetch.offerTogether(4, barrierEnv(), barrierEnv())
 	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
 		t.Fatalf("the barriers' checkpoint never reached its commit: %v", err)
 	}
@@ -342,8 +347,7 @@ func TestABarrierWaitingBesideTheLoopAtADoubtIsGivenBack(t *testing.T) {
 
 	hold.Arm()
 	defer hold.Release()
-	h.fetch.offer(4, barrierEnv())
-	h.fetch.offer(5, barrierEnv())
+	h.fetch.offerTogether(4, barrierEnv(), barrierEnv())
 	if err := hold.AwaitHeld(t.Context(), 1); err != nil {
 		t.Fatalf("the barriers' checkpoint never reached its commit: %v", err)
 	}

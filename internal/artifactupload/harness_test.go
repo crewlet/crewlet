@@ -128,7 +128,8 @@ type harness struct {
 	meter  *meter
 	judged *judged
 	svc    *artifactupload.Service
-	// deps built svc, which [harness.nodeAt] builds another node from.
+	// deps is what svc was built from, which [harness.node] and
+	// [harness.nodeAt] build another node's service from.
 	deps artifactupload.Deps
 
 	// fillable is the backend a fillable harness fills, nil otherwise.
@@ -336,6 +337,22 @@ func newHarness(t *testing.T, o options) *harness {
 		t.Fatal(err)
 	}
 	return h
+}
+
+// node is another node beside h: a service over the same backend, domain and
+// fleet, through a store of its own and reservations reaching h's fleet.
+func (h *harness) node(objects *objstore.Store, res artifactupload.Reservations) *artifactupload.Service {
+	h.t.Helper()
+	deps := h.deps
+	deps.Objects, deps.Reservations = objects, res
+	if deps.Presign != nil {
+		deps.Presign = objects
+	}
+	svc, err := artifactupload.New(deps)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return svc
 }
 
 // finalizeTTL is a harness's finalize lease TTL: the default seat lease's.

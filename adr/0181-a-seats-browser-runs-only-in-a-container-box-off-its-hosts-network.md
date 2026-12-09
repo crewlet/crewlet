@@ -116,7 +116,17 @@ cache; the box's npm installs the engine's lock.
 
 ## What this does not decide
 
-Watching a seat's browser and taking control of it. How the helper is packaged
-and the switches it launches Chromium with, which are
+Watching a seat's browser, which is
+[ADR-0182](0182-a-seats-browser-screen-leaves-its-box-only-for-its-seats-holder.md)'s,
+and taking control of it, which is
+[ADR-0191](0191-a-person-takes-a-seats-browser-under-a-lease-and-its-box-holds-the-agent-off.md)'s.
+How the helper is packaged and the switches it launches Chromium with, which are
 `internal/browser/boxhelper`'s. How the launch's check dials and bounds a
 route, which is `internal/browser/hostreach`'s.
+
+## Amendment: a kubernetes box
+
+A seat's browser also runs in a `kubernetes` box, whose pod has a network
+namespace of its own: the rule names that cell beside `container`, and the
+launch judges such a box by its pod's spec rather than by the check above
+([ADR-0196](0196-a-seats-browser-runs-in-a-kubernetes-box-judged-by-its-pods-own-network.md)).

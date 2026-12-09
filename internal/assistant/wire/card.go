@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,9 +26,13 @@ type Card struct {
 	Entity    *EntityCard    `json:"entity,omitempty"`
 	Proposal  *ProposalCard  `json:"proposal,omitempty"`
 	OpenInApp *OpenInAppCard `json:"open_in_app,omitempty"`
-	Error     *ErrorCard     `json:"error,omitempty"`
-	Notice    *NoticeCard    `json:"notice,omitempty"`
-	Oversize  *OversizeCard  `json:"oversize,omitempty"`
+	// OpenOutside is a page at an integration's vendor ([CardOpenOutside]).
+	OpenOutside *OpenOutsideCard `json:"open_outside,omitempty"`
+	// Plan is a plan's steps, each with its state ([CardPlan]).
+	Plan     *PlanCard     `json:"plan,omitempty"`
+	Error    *ErrorCard    `json:"error,omitempty"`
+	Notice   *NoticeCard   `json:"notice,omitempty"`
+	Oversize *OversizeCard `json:"oversize,omitempty"`
 	// Brief is a brief turn's answer ([TurnBrief]).
 	Brief *BriefCard `json:"brief,omitempty"`
 }
@@ -324,6 +329,48 @@ type OpenInAppCard struct {
 	Asked bool `json:"asked"`
 }
 
+// OpenOutsideCard is a page at an integration's vendor, built by the engine
+// from a closed set and the company's values, never a model's words
+// (ADR-0061); the model is told its label and host, never its address.
+type OpenOutsideCard struct {
+	// Integration is the integration's kind, which names the vendor's mark.
+	Integration string `json:"integration"`
+	// Place is the shortcut's id within the integration ("users"), "" for a
+	// page composed from a root and a path.
+	Place string `json:"place,omitempty"`
+	// Root is the root the page is under ("repo").
+	Root string `json:"root"`
+	// Path is the page's path under its root, as built; "" for the root itself.
+	Path string `json:"path,omitempty"`
+	// Declared marks a shortcut, whose label is the vendor's own words; a
+	// composed page's label is its root's words and its path's segments.
+	Declared bool `json:"declared"`
+	// Label is the page in the vendor's words, outermost first.
+	Label []string `json:"label"`
+	URL   string   `json:"url"`
+	// Host is URL's host, shown beside the label.
+	Host string `json:"host"`
+	// Site marks a site the person named for a plan step rather than an
+	// integration's page: no integration, root or place, its one label its
+	// host (ADR-0187).
+	Site bool `json:"site,omitempty"` //wiregate:absent-is-false a vendor's page, the only other kind
+}
+
+// validate holds an outside card to its words and a plain https address at
+// the host it names.
+func (o *OpenOutsideCard) validate() error {
+	u, err := url.Parse(o.URL)
+	page := o.Integration != "" && (o.Root != "" || o.Place != "") && (!o.Declared || o.Place != "")
+	site := o.Integration == "" && o.Root == "" && o.Place == "" && !o.Declared && len(o.Label) == 1
+	if (o.Site && !site) || (!o.Site && !page) ||
+		len(o.Label) == 0 || slices.Contains(o.Label, "") ||
+		err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" || u.Host != o.Host {
+		return fmt.Errorf("%w: an open outside card names its integration, its root or place (a "+
+			"site, only its host), its words, and an https address at its host", ErrInvalid)
+	}
+	return nil
+}
+
 // ErrorCard is a refusal or a failure in the engine's own words. Phrase is the
 // catalogue tool's action phrase ("file tasks"), so "You do not have
 // permission to file tasks." is never model text.
@@ -359,14 +406,16 @@ type OversizeCard struct {
 // bodies names each kind's body as set or not.
 func (c Card) bodies() map[CardKind]bool {
 	return map[CardKind]bool{
-		CardTable:     c.Table != nil,
-		CardEntity:    c.Entity != nil,
-		CardProposal:  c.Proposal != nil,
-		CardOpenInApp: c.OpenInApp != nil,
-		CardError:     c.Error != nil,
-		CardNotice:    c.Notice != nil,
-		CardOversize:  c.Oversize != nil,
-		CardBrief:     c.Brief != nil,
+		CardTable:       c.Table != nil,
+		CardEntity:      c.Entity != nil,
+		CardProposal:    c.Proposal != nil,
+		CardOpenInApp:   c.OpenInApp != nil,
+		CardOpenOutside: c.OpenOutside != nil,
+		CardPlan:        c.Plan != nil,
+		CardError:       c.Error != nil,
+		CardNotice:      c.Notice != nil,
+		CardOversize:    c.Oversize != nil,
+		CardBrief:       c.Brief != nil,
 	}
 }
 
@@ -428,6 +477,10 @@ func (c Card) Validate() error {
 		if c.OpenInApp.Asked && !c.OpenInApp.Permitted {
 			return fmt.Errorf("%w: only a permitted open in app card opens by itself", ErrInvalid)
 		}
+	case CardOpenOutside:
+		return c.OpenOutside.validate()
+	case CardPlan:
+		return c.Plan.validate()
 	case CardBrief:
 		return c.Brief.Validate()
 	case CardOversize:

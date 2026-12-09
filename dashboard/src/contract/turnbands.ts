@@ -130,8 +130,9 @@ export const TURN_STOP: ReadonlySet<string> = new Set([
  * prompt was assembled from before the first phase ran, a person's note it
  * was handed mid-turn — `agent_turn_steered`, which says whether the turn read
  * the note or ended first, drawn at the round or on the launch that read
- * it — and a message about its work it was handed mid-turn — `agent_turn_joined`,
- * which says whether its run read the message or left it to a turn of its own.
+ * it — a message about its work it was handed mid-turn — `agent_turn_joined`,
+ * which says whether its run read the message or left it to a turn of its own —
+ * and a person's hands in its browser mid-turn — `agent_turn_browser_held`.
  */
 export const GIVEN: ReadonlySet<string> = new Set([
   "agent_turn_started",
@@ -139,6 +140,7 @@ export const GIVEN: ReadonlySet<string> = new Set([
   "prompt.size",
   "agent_turn_steered",
   "agent_turn_joined",
+  "agent_turn_browser_held",
 ]);
 
 /**

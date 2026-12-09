@@ -43,6 +43,12 @@ func (GeminiCLI) Name() string { return GeminiCLIName }
 // answered whole (measured on 0.70.0).
 func (GeminiCLI) MCPCallCeiling() time.Duration { return 0 }
 
+// ResidentPeak is measured on 0.70.0 (residentpeak.go): MiB at
+// one turn, then resuming 16, 64, 128 and 256 MiB of session.
+func (GeminiCLI) ResidentPeak() ResidentPeak {
+	return measuredPeak("0.70.0", 424, 638, 1101, 1534, 2560)
+}
+
 // resumesOnLaunchRoute: measured on 0.70.0, the one release that continues a
 // carried session ([launchRouted]): created with
 // GOOGLE_GEMINI_BASE_URL at stub A, `--resume` with it at stub B; the resumed
@@ -123,8 +129,8 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 		// foreground command the signal also reached returns. A run killed
 		// outright leaves them to the next run's clear ([homeKeeper]).
 		// What the checkouts' hook left out said first ([checkoutHome.saySkipped]).
-		"restore() { " + GeminiCLI{}.checkoutHome(paths).saySkipped() + "; " + GeminiCLI{}.homeRestore(paths) +
-			"; }; trap restore EXIT",
+		"restore() { " + geminiCountStop + "; " + GeminiCLI{}.checkoutHome(paths).saySkipped() + "; " +
+			GeminiCLI{}.homeRestore(paths) + "; }; trap restore EXIT",
 		`trap 'restore; trap - EXIT; exit 143' TERM; trap 'restore; trap - EXIT; exit 130' INT; ` +
 			`trap 'restore; trap - EXIT; exit 129' HUP`,
 		// THE RELEASE, read once for the gate, the record and the session's,
@@ -176,8 +182,17 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	// A CALL THE HOOK STOPPED FAILS THE RUN: Gemini CLI ends the turn as a
 	// success, exit 0 (measured on 0.70.0), so the hook's line joins the
 	// stream ([geminiUnbridgedEvent]).
-	run := `gemini ` + flags + ` "$@"; code=$?; [ ! -s ` + q(paths.GeminiUnbridged()) + ` ] || cat ` +
-		q(paths.GeminiUnbridged())
+	launch := `gemini ` + flags + ` "$@"`
+	var ended []string
+	if req.Limits.MaxTurns > 0 {
+		// A CAPPED RUN'S COUNT RECEIVER first, so both of its Gemini CLI starts
+		// export to it alone; its Gemini CLI writes its pid for the guard.
+		lines = append(lines, geminiCountStart(paths))
+		launch = `sh -c ` + q(`printf '%s\n' "$$" > `+q(paths.GeminiPID())+` && exec gemini "$@"`) + ` gemini ` +
+			flags + ` "$@"`
+		ended = geminiCountEnded(paths)
+	}
+	run := launch + `; code=$?; [ ! -s ` + q(paths.GeminiUnbridged()) + ` ] || cat ` + q(paths.GeminiUnbridged())
 	// A RUN WITH NO STANDING INSTRUCTIONS keeps Gemini CLI's own prompt as it
 	// is, so nothing is exported or named.
 	if geminiSystemText(GeminiCLI{}, req) != "" {
@@ -198,7 +213,7 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	// of the script's own at the grace every runner's script gives what it
 	// stops: Gemini CLI runs in the foreground, with no end protocol to lend it.
 	start, stop := relayStep(paths)
-	return strings.Join(append(lines,
+	return strings.Join(append(append(lines,
 		// THE RUN'S OWN SPEND, NOT THE SESSION'S: the responses the chat file
 		// holds as the run starts are listed first and left out of the sum
 		// ([GeminiCLI.Parse]).
@@ -215,11 +230,11 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 		endFunction(sandbox.JobStopGrace)+relayPrologue()+strings.TrimSuffix(start, "\n"),
 		run,
 		`kill "$gwp" 2> /dev/null`,
-		strings.TrimSuffix(stop, "\n"),
+		strings.TrimSuffix(stop, "\n")), append(ended,
 		"node "+q(paths.GeminiHelper())+" usage "+q(paths.GeminiChats())+` "$s" `+before,
 		geminiLocate(paths),
 		strings.TrimSuffix(chatCapture(paths, paths.GeminiSlugDir(), GeminiCLI{}), "\n"),
-		"exit $code"), "\n")
+		"exit $code")...), "\n")
 }
 
 // geminiPointer starts, in the background as gwp, a watcher that names in
@@ -321,28 +336,28 @@ const geminiCodeAssist = "https://cloudcode-pa.googleapis.com"
 // empty, which Gemini CLI reads as its own endpoint; the Code Assist endpoint
 // is named, since an empty one is read as a URL; the prompt files are `false`
 // until the script names its own (measured on 0.70.0).
-func (GeminiCLI) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinned {
+func (GeminiCLI) Pins(_ context.Context, req sandbox.RunRequest, _ Paths) []Pinned {
 	return append([]Pinned{{Name: "GEMINI_CLI_TRUST_WORKSPACE", Value: "true"}, {Name: "NO_BROWSER", Value: "true"},
 		{Name: "GEMINI_SYSTEM_MD", Value: "false"}, {Name: "GEMINI_WRITE_SYSTEM_MD", Value: "false"},
 		{Name: "CODE_ASSIST_ENDPOINT", Value: cmp.Or(req.Env["CODE_ASSIST_ENDPOINT"], geminiCodeAssist)},
 		{Name: "GOOGLE_GEMINI_BASE_URL", Value: req.Env["GOOGLE_GEMINI_BASE_URL"]},
-		{Name: "GOOGLE_VERTEX_BASE_URL", Value: req.Env["GOOGLE_VERTEX_BASE_URL"]}}, geminiTelemetryPins(req, paths)...)
+		{Name: "GOOGLE_VERTEX_BASE_URL", Value: req.Env["GOOGLE_VERTEX_BASE_URL"]}}, geminiTelemetryPins(req)...)
 }
 
-// geminiTelemetryPins turn on Gemini CLI's own telemetry, into the run's file
-// alone ([Paths.GeminiTelemetry]), for a CAPPED run alone: the record its turn
-// cap is counted off, which nothing else reads, so an uncapped run writes none
-// and the file is bounded by the cap ([geminiTelemetryRecord]). PINNED IN THE
-// ENVIRONMENT, which outranks every settings file (measured on 0.70.0): a file
-// switches the OTLP export off, and the local target keeps a "gcp" one from
-// exporting ahead of it (0 connections in a run whose home's settings named
-// both). The prompts stay out of the file.
-func geminiTelemetryPins(req sandbox.RunRequest, paths Paths) []Pinned {
+// geminiTelemetryPins turn on Gemini CLI's own telemetry for a CAPPED run alone,
+// over OTLP/HTTP to the run's count receiver, whose address the script exports
+// once it listens ([geminiCountStart]). PINNED IN THE ENVIRONMENT, which outranks
+// every settings file (measured on 0.70.0: a home naming its own outfile and
+// endpoint exported nothing there): an empty outfile, since any outfile switches
+// the OTLP export off, and the local target, which keeps a "gcp" one from
+// exporting ahead of it. The prompts stay out of what is sent.
+func geminiTelemetryPins(req sandbox.RunRequest) []Pinned {
 	if req.Limits.MaxTurns <= 0 {
 		return nil
 	}
 	return []Pinned{{Name: "GEMINI_TELEMETRY_ENABLED", Value: "true"}, {Name: "GEMINI_TELEMETRY_TARGET", Value: "local"},
-		{Name: "GEMINI_TELEMETRY_LOG_PROMPTS", Value: "false"}, {Name: "GEMINI_TELEMETRY_OUTFILE", Value: paths.GeminiTelemetry()}}
+		{Name: "GEMINI_TELEMETRY_LOG_PROMPTS", Value: "false"}, {Name: "GEMINI_TELEMETRY_OUTFILE", Value: ""},
+		{Name: "GEMINI_TELEMETRY_OTLP_PROTOCOL", Value: "http"}}
 }
 
 // routing answers [router] with the endpoints [GeminiCLI.Pins] fills from the
@@ -373,6 +388,9 @@ func (g GeminiCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, req san
 	files := map[string][]byte{
 		paths.GeminiHelper(): geminiHelperScript,
 		paths.GeminiPolicy(): []byte(geminiPolicy),
+	}
+	if req.Limits.MaxTurns > 0 {
+		files[paths.GeminiCountReceiver()] = geminiCountScript
 	}
 	if servers := crewletServers(req.MCPServers); len(servers) > 0 {
 		files[paths.GeminiAdminPolicy()+"/crewlet.toml"] = geminiAdminPolicy(servers)
@@ -653,6 +671,13 @@ priority = 999
 //go:embed gemini_helper.mjs
 var geminiHelperScript []byte
 
+// geminiCountScript is gemini_count.mjs, the receiver a capped run's round cap
+// is counted off ([geminiCountStart]). Embedded so the box runs the receiver
+// this build tests.
+//
+//go:embed gemini_count.mjs
+var geminiCountScript []byte
+
 var _ artifactHolder = GeminiCLI{}
 
 // artifactFiles is what a Gemini CLI run leaves in the box's work directory,
@@ -668,5 +693,7 @@ func (GeminiCLI) artifactFiles(p Paths) []string {
 		p.GeminiAdminPolicy() + "/crewlet.toml",
 		p.GeminiSettings(), p.GeminiSettings() + ".fresh", p.GeminiDefaultSystem(), p.GeminiExportErr(), p.GeminiSystem(),
 		p.GeminiUsageBefore(), p.GeminiUsageBefore() + ".part", p.GeminiNoteHelper(), p.GeminiCheckoutLaunch(),
-		p.GeminiCheckoutSections(), p.GeminiCheckoutRoots(), p.GeminiTelemetry()}
+		p.GeminiCheckoutSections(), p.GeminiCheckoutRoots(), p.GeminiCountReceiver(), p.GeminiCount(),
+		p.GeminiCount() + ".next", p.GeminiCountPort(), p.GeminiCountPort() + ".next", p.GeminiCountLost(),
+		p.GeminiPID()}
 }

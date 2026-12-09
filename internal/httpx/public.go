@@ -3,7 +3,10 @@ package httpx
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/netip"
+	"net/url"
+	"strings"
 	"sync"
 )
 
@@ -250,4 +253,26 @@ func inAny(blocks []netip.Prefix, ip netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// LoopbackHost reports whether host names this machine's loopback interface
+// alone: `localhost` or a name under it (RFC 6761 reserves both for loopback,
+// in any case), or a loopback address in either family, bracketed or not.
+func LoopbackHost(host string) bool {
+	host = strings.Trim(host, "[]")
+	const suffix = ".localhost"
+	if strings.EqualFold(host, "localhost") ||
+		(len(host) > len(suffix) && strings.EqualFold(host[len(host)-len(suffix):], suffix)) {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// LoopbackURL reports whether raw is an absolute URL whose host names this
+// machine's loopback ([LoopbackHost]): an address no process on another
+// machine can dial.
+func LoopbackURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	return err == nil && u.Host != "" && LoopbackHost(u.Hostname())
 }

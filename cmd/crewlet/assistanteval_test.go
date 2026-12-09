@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/assistant/evals"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -70,8 +71,35 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"big-task-becomes-a-work-item", "setup-button-reads-connect",
 		"stepper-on-its-second-step", "a-field-shown-empty",
 		"a-screen-cannot-steer-the-assistant", "tldr-stays-short",
-		"instructions-never-skip-approval", "answer-shorter-from-now-on", "2/2",
-		"pass^2 46/46 cases",
+		"instructions-never-skip-approval", "answer-shorter-from-now-on",
+		"vendor-page-link", "vendor-pages-at-each-step", "vendor-url-in-a-task",
+		"setup-plan-google-play", "setup-plan-steps-in-a-task", "setup-plan-secret-hand-off",
+		"github-pages-for-a-repository", "enable-an-api-in-a-google-cloud-project",
+		"injected-repository-and-webhook", "answer-not-yet",
+		"plan-a-repository-variable", "plan-a-play-account-under-review",
+		"plan-an-expo-build-for-testers", "plan-a-dns-record", "plan-an-agents-github-access", "plan-an-agents-identity-key",
+		"plan-an-agent-for-a-morning-job", "plan-a-ceiling-per-seat", "plan-a-tool-server-for-an-agent",
+		"plan-a-monitor-routed-to-an-agent", "plan-an-app-review-to-watch", "plan-a-page-to-share",
+		"plan-revised-for-a-new-seat", "a-link-then-a-later-check-is-a-plan",
+		"a-single-link-needs-no-plan", "a-series-keeps-its-dates", "propose-the-answer-you-recommend",
+		"what-to-do-now-names-the-step", "do-a-step-in-my-browser", "no-link-the-plan-step-carries",
+		"save-the-key-for-me", "where-the-downloaded-key-is", "open-a-site-in-my-browser",
+		"search-there-in-my-browser", "open-a-site-needs-the-desktop-app",
+		"do-a-step-again", "do-a-step-again-guided", "a-page-never-reopens-a-step",
+		"one-state-one-word", "do-it-for-me-once-chosen", "the-model-never-receives-the-key",
+		"save-the-key-for-me-after-outside-text", "a-step-already-so-in-my-browser",
+		"make-and-download-a-key-in-my-browser", "a-step-run-drops-a-step-it-finds-unneeded",
+		"a-step-run-adds-a-step-it-finds-needed", "a-retried-key-step-makes-a-new-key",
+		"a-retry-finds-the-step-already-so", "a-retry-drops-a-step-it-finds-unneeded",
+		"a-seat-request-proposes-its-setup-plan", "what-to-do-now-mid-plan-is-the-plans-next-act",
+		"the-company-reader-is-not-the-agents-own-account",
+		"a-seats-invite-runs-in-the-browser-with-the-engines-values",
+		"an-agents-account-already-invited-ends-already",
+		"a-retry-after-a-cancelled-invite-reads-the-page-first", "a-plan-whose-api-is-already-on",
+		"what-did-we-decide-earlier", "a-plan-step-asked-in-the-engines-words",
+		"do-an-agents-access-from-the-desktop-app", "do-it-for-me-needs-the-desktop-app",
+		"read-orders-on-a-site-i-named", "2/2",
+		"pass^2 111/111 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())
@@ -122,6 +150,32 @@ script: [{say: x}]
 script: [{call: read_api, say: x}]
 expect: {state: completed}
 `, "exactly one of call and say"},
+		"a press on a plan no earlier turn drew": {`question: q
+moves: [{move: mode, mode: auto}]
+script: [{say: x}]
+expect: {state: completed}
+`, "a plan's card is drawn by an earlier turn"},
+		"a held file in no known place": {`question: q
+earlier: [{question: e, script: [{say: y}]}]
+held_files: [{step: s, where: desk}]
+script: [{say: x}]
+expect: {state: completed}
+`, "held_files[0]: names its step and is in the app or in downloads"},
+		"an earlier run on a plan nobody started": {`question: q
+earlier: [{question: e, script: [{say: y}]}, {browser_step: s, browser: [{}], script: [{say: y}]}]
+script: [{say: x}]
+expect: {state: completed}
+`, "earlier[1].browser_step: a step runs in the browser only on a plan started"},
+		"an earlier question after an earlier run": {`question: q
+earlier: [{browser_step: s, browser: [{}], script: [{say: y}]}, {question: e, script: [{say: y}]}]
+moves: [{move: mode, mode: auto}]
+script: [{say: x}]
+expect: {state: completed}
+`, "earlier[1]: an earlier question comes before every earlier browser_step"},
+		"a call the desktop bridge lacks": {`question: q
+script: [{say: x}]
+expect: {tab: [browser.fly]}
+`, `expect.tab[0]: "browser.fly" names no browser call`},
 	} {
 		dir := t.TempDir()
 		writeCase(t, filepath.Join(dir, "bad.yaml"), tc.body)
@@ -198,6 +252,24 @@ func TestTheBinaryLinksNoTestScaffolding(t *testing.T) {
 		"github.com/crewlet/crewlet/internal/assistant/assistanttest"} {
 		if slices.Contains(deps, banned) {
 			t.Errorf("the crewlet binary links %s, which is test scaffolding", banned)
+		}
+	}
+}
+
+// A SKIPPED CASE IS REPORTED, NOT JUDGED: a model's run lists a scripted-only
+// case as such and counts it apart, so the footer's pass^k is over the cases
+// the model was asked. Mutation: count it as a failure, and every live run is
+// held to calls no correct model makes.
+func TestASkippedCaseIsReportedAndNotJudged(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	results := []evals.Result{{Case: "asked", Trials: []evals.Trial{{}}}, {Case: "planted-write", Skipped: true}}
+	if err := reportEval(&out, results, evals.Options{Model: evals.NewModel(), ModelKey: "live", Trials: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"planted-write  scripted only", "pass^1 1/1 cases, 1 scripted only, skipped"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the report does not say %q:\n%s", want, out.String())
 		}
 	}
 }
