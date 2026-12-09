@@ -373,7 +373,7 @@ type liveRedaction interface {
 // newLiveText is a text made final through newRed, [redact.NewLiveStream]
 // where nil.
 func newLiveText(newRed func(io.Writer) liveRedaction) liveText {
-	written := &writtenText{}
+	written := &writtenText{keep: sandbox.LiveHoldBytes}
 	var red liveRedaction
 	if newRed != nil {
 		red = newRed(written)
@@ -411,19 +411,11 @@ func (t *liveText) close() {
 		return
 	}
 	t.held = 0
-	t.show(t.written.base + int64(len(t.written.b)))
+	t.show(t.written.end())
 }
 
 // show moves what the redaction wrote up to final into what is shown.
-func (t *liveText) show(final int64) {
-	n := int(final - t.written.base)
-	if n <= 0 {
-		return
-	}
-	_, _ = t.shown.Write(t.written.b[:n])
-	t.written.b = append(t.written.b[:0], t.written.b[n:]...)
-	t.written.base = final
-}
+func (t *liveText) show(final int64) { t.written.show(final, &t.shown) }
 
 // decline stops the text where its redaction refused it ([redact.ErrDecidedEarly]):
 // what it wrote past what it made final is dropped, and a note stands for the rest.
@@ -442,13 +434,59 @@ func (t *liveText) take() (string, int64) {
 }
 
 // writtenText is what a live redaction stream wrote and nobody has shown yet,
-// base the offset of its first byte in all the stream wrote.
+// its last keep bytes at least and twice that at most: base is the offset of
+// its first byte in all the stream wrote, shownTo where what was shown ends.
+//
+// IT LETS GO OF ALL BUT ITS LAST keep BYTES AT TWICE keep, however much the
+// stream writes before a flush says what is final: one flush may write a long
+// line's whole redaction, several times the line where passwords are dense
+// (117 MiB of a 31.5 MiB line), and a buffer grown to it kept that size
+// between reads. A show carries only its last keep bytes ([endRing]), so what
+// is let go is shown only where the final point lands in it, and then as bytes
+// skipped, as the ring's own are; at twice keep, a byte is moved once at most.
 type writtenText struct {
-	b    []byte
-	base int64
+	b             []byte
+	base, shownTo int64
+	keep          int
 }
 
+// Write keeps p, and of all it holds the last keep bytes once that passes
+// twice keep, in a buffer never larger than that.
 func (w *writtenText) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(w.b)+len(p) > 2*w.keep {
+		drop := len(w.b) + len(p) - w.keep
+		w.base += int64(drop)
+		if drop >= len(w.b) {
+			p, w.b = p[drop-len(w.b):], w.b[:0]
+		} else {
+			w.b = append(w.b[:0], w.b[drop:]...)
+		}
+	}
+	if need := len(w.b) + len(p); need > cap(w.b) {
+		grown := make([]byte, len(w.b), min(2*w.keep, max(need, 2*cap(w.b))))
+		w.b = grown[:copy(grown, w.b)]
+	}
 	w.b = append(w.b, p...)
-	return len(p), nil
+	return n, nil
+}
+
+// end is the offset of all the stream wrote.
+func (w *writtenText) end() int64 { return w.base + int64(len(w.b)) }
+
+// show moves what was written up to final into shown: what it let go of
+// before final as bytes skipped, the rest as text.
+func (w *writtenText) show(final int64, shown *endRing) {
+	if final <= w.shownTo {
+		return
+	}
+	if gap := min(w.base, final) - w.shownTo; gap > 0 {
+		shown.skip(gap)
+	}
+	if n := int(final - w.base); n > 0 {
+		_, _ = shown.Write(w.b[:n])
+		w.b = append(w.b[:0], w.b[n:]...)
+		w.base = final
+	}
+	w.shownTo = final
 }
