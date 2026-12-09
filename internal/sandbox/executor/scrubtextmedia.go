@@ -6,21 +6,22 @@ import (
 	"hash"
 	"io"
 	"sync"
+	"unsafe"
 
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
-// A UNIT KEPT AS TEXT KEEPS ITS PAYLOADS APART TOO (D978's (d), D1009): a line
-// or a `.json` file read as text alone (a Python harness's NaN, a torn line, a
-// missing comma) is lexed as it came for its string tokens ([rawTokens]), and
-// each that is a payload is kept apart as the JSON way keeps a string value
-// ([payloadScrub]), so what a box counts lexically is media in the take
-// whether or not its unit parses. The text goes through ONE value pass and ONE
-// shape pass ([mediaTextScrub]), which names where each marker's match began
-// ([redact.NewMatchStream]): a marker decided within a payload's run is left
-// out of it, and one decided before it (a password's key, a value taken out
-// across its quote) redacts it whole. ADR-0073's amendment "a unit kept as
-// text keeps its payloads apart" has the argument and what is left.
+// A UNIT KEPT AS TEXT KEEPS ITS PAYLOADS APART TOO: a line or a `.json` file
+// read as text alone (a Python harness's NaN, a torn line, a missing comma) is
+// lexed as it came for its string tokens ([rawTokens]), as a box's count reads
+// every unit, and each that is a payload is kept apart as the JSON way keeps a
+// string value ([payloadScrub]), whether or not its unit parses. The text goes
+// through ONE value pass and ONE shape pass ([mediaTextScrub]), which names
+// where each marker's match began ([redact.NewMatchStream]): a marker decided
+// within a payload's run is left out of it, and one decided before it (a
+// password's key, a value taken out across its quote) redacts it whole.
+// ADR-0073's amendment "a unit kept as text keeps its payloads apart" has the
+// argument and what is left.
 
 // textTokenHeldBytes is the most a [mediaTextScrub] holds of a token as it
 // came while its class is unknown: its run to [mediaMinBytes] and a data
@@ -46,6 +47,21 @@ const _ = uint(payloadHeldBytes - textTokenHeldBytes)
 // ([mediaPieces.overflow]).
 var textCopyMaxBytes = sync.OnceValue(func() int64 { return int64(redact.StreamTextBytes()) })
 
+// textRunsMost is the most runs a unit of plain bytes kept as text holds: a
+// run is placed only once it reached [mediaMinBytes] past its opening quote,
+// and a unit is at most what a reading reads.
+func textRunsMost(plain int64) int64 { return plain/(mediaMinBytes+1) + 1 }
+
+// textRunsHeldBytes is the most a [mediaTextScrub] keeps of the runs of a
+// unit of plain bytes, their copies apart: for each, a [mediaToken], its slot
+// in the writer's queue, its three marks ([tapMark]), each queue's array twice
+// what it holds (an append's growth), and its payload's SHA-256 state (a
+// block, the sum and two counters). A text token keeps nothing.
+func textRunsHeldBytes(plain int64) int64 {
+	queued := unsafe.Sizeof(mediaToken{}) + unsafe.Sizeof((*mediaToken)(nil)) + 3*unsafe.Sizeof(tapMark{})
+	return textRunsMost(plain) * (2*int64(queued) + sha256.BlockSize + sha256.Size + 16)
+}
+
 // copyChunkBytes is the piece a run's copy is kept in ([tokenCopy]): no
 // copy is grown by reallocation, so what it holds is what its chunks count.
 const copyChunkBytes = textWholeBytes
@@ -67,20 +83,20 @@ func (s scrubber) alone(w io.Writer) unitText {
 	return s.mediaText(w)
 }
 
-// mediaToken is one string token of a unit kept as text, as the scrub's
-// stages place it in the shape pass's input (what the value pass writes).
+// mediaToken is one string token of a unit kept as text whose run reached a
+// payload's least, as the scrub's stages place it in the shape pass's input
+// (what the value pass writes).
 type mediaToken struct {
 	// rawFrom is where its text begins in the unit as it came.
 	rawFrom int64
 	// from, data and end are where its text, its payload past a data URI's
 	// head, and its run begin and end; end is -1 until known.
 	from, data, end int64
-	// committed says its run reached a payload's least, and text that it is
-	// text; neither while its class is unknown. payload says it closed a
-	// payload, cut that its end is known, straddled that a value was taken out
-	// across its opening quote, and whole that the take redacts its text
-	// whole, past what was written of it where truncated.
-	committed, text, payload, cut, straddled, whole, truncated bool
+	// payload says it closed a payload, cut that its end is known,
+	// straddled that a value was taken out across its opening quote, and
+	// whole that the take redacts its text whole, past what was written of it
+	// where truncated.
+	payload, cut, straddled, whole, truncated bool
 	// lead is the marker a run redacted whole is written as where no marker
 	// of the shape pass's stands for it, and marked says its marker is
 	// written.
@@ -104,8 +120,11 @@ type mediaToken struct {
 // ([redact.NewMatchStream]); and its pieces written onto out, a payload's
 // text from the copy ([mediaPieces]).
 type mediaTextScrub struct {
-	lex     rawTokens
+	lex rawTokens
+	// tok is the token being read where its run reached a payload's least,
+	// else nil; rawFrom is where the token being read began.
 	tok     *mediaToken
+	rawFrom int64
 	held    []byte
 	room    *[]byte
 	holding bool
@@ -191,25 +210,31 @@ func (m *mediaTextScrub) feed(b []byte) error {
 func (m *mediaTextScrub) event(e tokenEvent) error {
 	switch e.kind {
 	case tokenOpened:
-		m.tok = &mediaToken{rawFrom: e.at, end: -1}
-		m.tap.mark(e.at, markOpen, m.tok)
+		m.tok, m.rawFrom = nil, e.at
 		m.holding, m.held = true, (*m.room)[:0]
 	case tokenReached:
 		if e.head > 0 && headShaped(m.held[:e.head]) {
-			return m.release(false)
+			return m.release()
 		}
-		m.tap.mark(m.tok.rawFrom+int64(e.head), markData, m.tok)
-		return m.release(true)
+		// A TEXT TOKEN HOLDS NOTHING PAST ITS CLASS: only a run that reached
+		// a payload's least is placed, so what is queued behind a run counts
+		// runs of a mebibyte, never tokens ([textRunsHeldBytes]).
+		m.tok = &mediaToken{rawFrom: m.rawFrom, end: -1}
+		m.tap.mark(m.rawFrom, markOpen, m.tok)
+		m.tap.mark(m.rawFrom+int64(e.head), markData, m.tok)
+		return m.release()
 	case tokenBroke:
 		if m.holding {
-			return m.release(false)
+			return m.release()
 		}
-		m.tap.mark(e.at, markEnd, m.tok)
+		if m.tok != nil {
+			m.tap.mark(e.at, markEnd, m.tok)
+		}
 	case tokenClosed:
 		if m.holding {
-			return m.release(false)
+			return m.release()
 		}
-		if !m.tok.cut {
+		if m.tok != nil && !m.tok.cut {
 			m.tok.payload = e.payload
 			m.tap.mark(e.at, markEnd, m.tok)
 		}
@@ -217,10 +242,9 @@ func (m *mediaTextScrub) event(e tokenEvent) error {
 	return nil
 }
 
-// release ends the hold of the token's text, its class known: a payload's run
-// once committed, text otherwise.
-func (m *mediaTextScrub) release(committed bool) error {
-	m.tok.committed, m.tok.text, m.holding = committed, !committed, false
+// release ends the hold of the token's text, its class known.
+func (m *mediaTextScrub) release() error {
+	m.holding = false
 	held := m.held
 	m.held, *m.room = nil, held[:0]
 	_, err := m.values.Write(held)
@@ -232,7 +256,7 @@ func (m *mediaTextScrub) release(committed bool) error {
 // value pass wrote it to the end, never listed.
 func (m *mediaTextScrub) Close() error {
 	if m.holding {
-		if err := m.release(false); err != nil {
+		if err := m.release(); err != nil {
 			return redactionRefusal(err, m.out.err)
 		}
 	}
@@ -305,8 +329,7 @@ func (t *valueTap) Write(p []byte) (int, error) {
 		at := t.out
 		t.raw, t.edit = t.raw+t.edit, 0
 		for len(t.marks) > 0 && t.marks[0].raw < t.raw {
-			t.apply(t.marks[0], at, true)
-			t.marks = t.marks[1:]
+			t.apply(t.pop(), at, true)
 		}
 		return n, t.pass(p)
 	}
@@ -330,9 +353,20 @@ func (t *valueTap) Write(p []byte) (int, error) {
 // place applies every mark at or before where the tap stands.
 func (t *valueTap) place(straddled bool) {
 	for len(t.marks) > 0 && t.marks[0].raw <= t.raw {
-		t.apply(t.marks[0], t.out, straddled)
-		t.marks = t.marks[1:]
+		t.apply(t.pop(), t.out, straddled)
 	}
+}
+
+// pop takes the first mark off the queue. A SLOT LET GO IS CLEARED, here and
+// wherever a queue is resliced from its front ([mediaPieces.finish],
+// [tokenCopy.dropTo]): the array behind a slice keeps what its slots point at
+// until an append moves it, so a slot left set would pin a token and its copy
+// past their end.
+func (t *valueTap) pop() tapMark {
+	m := t.marks[0]
+	t.marks[0] = tapMark{}
+	t.marks = t.marks[1:]
+	return m
 }
 
 // apply places m at out in what the pass writes.
@@ -340,7 +374,7 @@ func (t *valueTap) apply(m tapMark, out int64, straddled bool) {
 	switch m.kind {
 	case markOpen:
 		m.tok.from, m.tok.data, m.tok.copy.at, m.tok.straddled = out, out, out, straddled
-		if straddled && m.tok.committed {
+		if straddled {
 			// A VALUE TAKEN OUT ACROSS ITS OPENING QUOTE was decided
 			// before the run: it stands for the run's text whole.
 			m.tok.whole, m.tok.lead = true, []byte(scrubMarker)
@@ -359,7 +393,7 @@ func (t *valueTap) apply(m tapMark, out int64, straddled bool) {
 // then lets the writer hand on what an open marker decided within the token
 // stands in front of ([mediaPieces.poll]).
 func (t *valueTap) pass(p []byte) error {
-	if c := t.cur; c != nil && c.committed && !c.whole && !t.w.keep(c, p) {
+	if c := t.cur; c != nil && !c.whole && !t.w.keep(c, p) {
 		t.w.overflow()
 	}
 	t.out += int64(len(p))
@@ -394,12 +428,8 @@ type mediaPieces struct {
 	chunks int64
 }
 
-// current is the first token whose run the writer has yet to pass, a token
-// found text let go.
+// current is the first token whose run the writer has yet to pass.
 func (w *mediaPieces) current() *mediaToken {
-	for len(w.tokens) > 0 && w.tokens[0].text {
-		w.tokens = w.tokens[1:]
-	}
 	if len(w.tokens) == 0 {
 		return nil
 	}
@@ -413,13 +443,13 @@ func (w *mediaPieces) WriteMatch(text []byte, from, to, match int, marker bool) 
 	f, end, m := int64(from), int64(to), int64(match)
 	for {
 		tok := w.current()
-		if tok != nil && tok.committed && ended(tok, f) {
+		if tok != nil && ended(tok, f) {
 			if err := w.finish(tok); err != nil {
 				return err
 			}
 			continue
 		}
-		if tok == nil || !tok.committed || end <= tok.from {
+		if tok == nil || end <= tok.from {
 			return w.piece(text, end)
 		}
 		if f < tok.from && !marker {
@@ -526,7 +556,7 @@ func (w *mediaPieces) keep(tok *mediaToken, p []byte) bool {
 // cut run holds no text the redaction had not decided.
 func (w *mediaPieces) overflow() {
 	for _, tok := range w.tokens {
-		if !tok.committed || tok.whole || ended(tok, w.wrote) {
+		if tok.whole || ended(tok, w.wrote) {
 			continue
 		}
 		tok.truncated = tok.from < w.wrote
@@ -569,7 +599,7 @@ func (w *mediaPieces) content(tok *mediaToken, lo, hi int64) error {
 func (w *mediaPieces) poll(s *redact.Stream) error {
 	raw, match, ok := s.OpenMatch()
 	tok := w.current()
-	if !ok || int64(raw) != w.at || tok == nil || !tok.committed || tok.whole || int64(raw) < tok.from ||
+	if !ok || int64(raw) != w.at || tok == nil || tok.whole || int64(raw) < tok.from ||
 		tok.end >= 0 && int64(raw) >= tok.end {
 		return nil
 	}
@@ -587,12 +617,13 @@ func (w *mediaPieces) poll(s *redact.Stream) error {
 // finish ends tok, its run passed: a payload kept apart, listed in the plan;
 // a run redacted whole, its marker written where none was.
 func (w *mediaPieces) finish(tok *mediaToken) error {
-	if tok.committed && (tok.payload && !tok.whole || tok.truncated) && tok.relSet && tok.n > 0 {
+	if (tok.payload && !tok.whole || tok.truncated) && tok.relSet && tok.n > 0 {
 		var sum [sha256.Size]byte
 		tok.sum.Sum(sum[:0])
 		w.media.add(tok.rel, tok.n, sum)
 	}
 	w.chunks -= tok.copy.free()
+	w.tokens[0] = nil
 	w.tokens = w.tokens[1:]
 	if tok.whole {
 		return w.lead(tok)
@@ -684,6 +715,7 @@ func (c *tokenCopy) dropTo(to int64) int64 {
 		if c.skip < copyChunkBytes {
 			break
 		}
+		c.chunks[0] = nil
 		c.chunks, c.skip, freed = c.chunks[1:], 0, freed+1
 	}
 	return freed

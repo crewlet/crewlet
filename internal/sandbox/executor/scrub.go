@@ -343,13 +343,14 @@ type scrubTerm struct {
 // bytes and the most of a text the cut reads); the room a string's text is held
 // in while either way reads its class ([payloadHeldBytes]), beside the copies a
 // unit kept as text alone keeps of its runs ([textCopyMaxBytes]), which the
-// JSON way never holds; two JSON rewrites; the archive's readers and writers;
-// the spool's ([spoolHeldBytes]); and the plan, a sixteenth of the plaintext
-// ([tarPlan]), beside its blocks.
+// JSON way never holds, and the runs themselves ([textRunsHeldBytes]); two JSON
+// rewrites; the archive's readers and writers; the spool's ([spoolHeldBytes]);
+// and the plan, a sixteenth of the plaintext ([tarPlan]), beside its blocks.
 var scrubTerms = []scrubTerm{
 	{"streams", func(int64, int) int64 { return 2 * streamHeldBytes() }},
 	{"pieces", func(int64, int) int64 { return 2 * pieceHeldBytes }},
 	{"payloads", func(int64, int) int64 { return int64(payloadHeldBytes) + textCopyMaxBytes() }},
+	{"runs", func(plain int64, _ int) int64 { return textRunsHeldBytes(plain) }},
 	{"values", func(_ int64, longest int) int64 { return 2 * 3 * int64(longest) }},
 	{"encoders", func(int64, int) int64 { return 2 * (utf8.UTFMax + providerToolNameMax + 1) }},
 	{"rewrites", func(int64, int) int64 { return 2 * rewriteHeldBytes }},

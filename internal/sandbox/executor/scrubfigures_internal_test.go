@@ -43,6 +43,7 @@ func TestTheScrubsStatedMemoryIsWhatItCounts(t *testing.T) {
 		filepath.Join("adr", "0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md"): {
 			fmt.Sprintf("(`redact.StreamTextBytes`, %.1f MiB)", copies),
 			fmt.Sprintf("the room and the copies, %.1f MiB.", float64(termFigure(t, "payloads", 0, 0))/(1<<20)),
+			fmt.Sprintf("unit: %d KiB at the plaintext bound.", termFigure(t, "runs", scrubPlainMax, 0)>>10),
 		},
 		filepath.Join("internal", "sandbox", "executor", "scrubtextmedia.go"): {
 			fmt.Sprintf("(redact.StreamTextBytes), %.1f MiB at today's table.", copies),

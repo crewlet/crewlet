@@ -8,7 +8,7 @@ import "bytes"
 // backslashes escapes it, a unit begins outside one, and a token the unit ends
 // inside is none. Each token's text is classed as it came ([mediaRun]), so no
 // redaction changes which tokens a unit holds, where they stand or what they
-// are (D1009).
+// are.
 type rawTokens struct {
 	// at is where in the unit the next byte read stands.
 	at             int64
