@@ -318,19 +318,21 @@ func (r *Runner) wholeRead(ctx context.Context, box sandbox.Sandbox, archive *sa
 		archive.Trim.Whole = sandbox.WholeBound
 		return nil
 	}
+	// ONE OPEN, SIZED BY IT: what it streams is the file that open found, at
+	// most its bytes then, so nothing moved over it once sized is read.
 	path := wholeArchiveOf(archive.Path)
-	end, err := box.ReadTail(ctx, path, 0)
-	if err != nil || end.Size == 0 || end.Size > maxBytes {
-		archive.Trim.Whole = sandbox.WholeUnsaid
-		return nil
-	}
-	body, err := box.OpenFile(ctx, path)
+	body, size, err := box.OpenTail(ctx, path, maxBytes)
 	if err != nil {
 		archive.Trim.Whole = sandbox.WholeUnsaid
 		return nil
 	}
+	if size == 0 || size > maxBytes {
+		_ = body.Close()
+		archive.Trim.Whole = sandbox.WholeUnsaid
+		return nil
+	}
 	log.InfoContext(ctx, "executor_session_kept_whole", "harness", r.harness.Name(), "session", archive.SessionID,
-		"release", archive.Version, "archive_bytes", end.Size, "trimmed_bytes", archive.Size)
-	archive.Path, archive.Size, archive.Trim = path, end.Size, sandbox.ArchiveTrim{}
+		"release", archive.Version, "archive_bytes", size, "trimmed_bytes", archive.Size)
+	archive.Path, archive.Size, archive.Trim = path, size, sandbox.ArchiveTrim{}
 	return body
 }

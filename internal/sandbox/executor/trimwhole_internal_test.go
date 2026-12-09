@@ -528,6 +528,22 @@ func TestATakeAtTheKeptBoundReadsTheWholeArchiveAPackKept(t *testing.T) {
 	var sum cksum
 	_, _ = sum.Write(trimmed)
 	stale := "1 " + strconv.Itoa(len(trimmed)) + " " + string(sandbox.WholeKept) + "\n"
+	boxed := func(word string) *sandbox.FakeSandbox {
+		box := sandbox.NewFakeSandbox("box-1")
+		paths := PathsFor(box)
+		box.Put(paths.SessionRecord(), "id "+codexThread+"\ncontinued yes\nwhy \nrelease codex-cli 0.171.0\n")
+		box.Put(paths.SessionCapture(), string(trimmed))
+		box.Put(trimMarkOf(paths.SessionCapture()), string(codexFile(t, trimMarkOf(p.SessionCapture()))))
+		box.Put(wholeArchiveOf(paths.SessionCapture()), string(kept))
+		box.Put(wholeWordOf(paths.SessionCapture()), word)
+		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			if cmd == "cksum < "+shellword.Quote(paths.SessionCapture()) {
+				return sandbox.ExecResult{Stdout: sum.String() + "\n"}, nil
+			}
+			return sandbox.ExecResult{}, nil
+		}
+		return box
+	}
 	for name, c := range map[string]struct {
 		word      string
 		maxBytes  int64
@@ -540,19 +556,8 @@ func TestATakeAtTheKeptBoundReadsTheWholeArchiveAPackKept(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			box := sandbox.NewFakeSandbox("box-1")
+			box := boxed(c.word)
 			paths := PathsFor(box)
-			box.Put(paths.SessionRecord(), "id "+codexThread+"\ncontinued yes\nwhy \nrelease codex-cli 0.171.0\n")
-			box.Put(paths.SessionCapture(), string(trimmed))
-			box.Put(trimMarkOf(paths.SessionCapture()), string(codexFile(t, trimMarkOf(p.SessionCapture()))))
-			box.Put(wholeArchiveOf(paths.SessionCapture()), string(kept))
-			box.Put(wholeWordOf(paths.SessionCapture()), c.word)
-			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-				if cmd == "cksum < "+shellword.Quote(paths.SessionCapture()) {
-					return sandbox.ExecResult{Stdout: sum.String() + "\n"}, nil
-				}
-				return sandbox.ExecResult{}, nil
-			}
 			taken, err := NewCodex().TakeSession(t.Context(), box, sandbox.SessionTake{Spool: unboundSpool(t.TempDir()),
 				MaxBytes: c.maxBytes, Session: codexThread})
 			if err != nil || taken.Body == nil {
@@ -570,7 +575,61 @@ func TestATakeAtTheKeptBoundReadsTheWholeArchiveAPackKept(t *testing.T) {
 			}
 		})
 	}
+	// AS IT WAS SIZED: an archive moved over the whole one once the take has
+	// sized it is never what the take reads.
+	t.Run("moved over once sized", func(t *testing.T) {
+		t.Parallel()
+		box := boxed(word)
+		path := wholeArchiveOf(PathsFor(box).SessionCapture())
+		moved := &movedOverOnceSized{FakeSandbox: box, path: path, over: bytes.Repeat([]byte("x"), 2*len(kept))}
+		taken, err := NewCodex().TakeSession(t.Context(), moved, sandbox.SessionTake{Spool: unboundSpool(t.TempDir()),
+			MaxBytes: executorkeep.SessionKeptMaxBytes, Session: codexThread})
+		if err != nil || taken.Body == nil {
+			t.Fatalf("the take: %+v, %v", taken, err)
+		}
+		_, readErr := io.Copy(io.Discard, taken.Body)
+		if closeErr := taken.Body.Close(); readErr != nil || closeErr != nil || taken.Archive.Path != path ||
+			taken.Archive.Size != int64(len(kept)) {
+			t.Errorf("the take read %s (%d bytes): %v, %v; want the whole archive of %d bytes as it was sized",
+				taken.Archive.Path, taken.Archive.Size, readErr, closeErr, len(kept))
+		}
+	})
 	if !strings.HasPrefix(word, sum.String()+" ") {
 		t.Errorf("the pack's word %q does not name the trimmed archive %s", word, sum.String())
 	}
+}
+
+// movedOverOnceSized is a box whose file at path another file is moved over
+// once a read has sized it ([sandbox.Sandbox.ReadTail], OpenTail, OpenRange,
+// OpenWhole): what a reader that sizes a file, then opens it again, reads.
+type movedOverOnceSized struct {
+	*sandbox.FakeSandbox
+	path string
+	over []byte
+}
+
+func (b *movedOverOnceSized) moved(p string) {
+	if p == b.path {
+		b.Put(p, string(b.over))
+	}
+}
+
+func (b *movedOverOnceSized) ReadTail(ctx context.Context, p string, n int) (sandbox.FileTail, error) {
+	defer b.moved(p)
+	return b.FakeSandbox.ReadTail(ctx, p, n)
+}
+
+func (b *movedOverOnceSized) OpenTail(ctx context.Context, p string, n int64) (io.ReadCloser, int64, error) {
+	defer b.moved(p)
+	return b.FakeSandbox.OpenTail(ctx, p, n)
+}
+
+func (b *movedOverOnceSized) OpenRange(ctx context.Context, p string, off, n int64) (io.ReadCloser, int64, error) {
+	defer b.moved(p)
+	return b.FakeSandbox.OpenRange(ctx, p, off, n)
+}
+
+func (b *movedOverOnceSized) OpenWhole(ctx context.Context, p string) (io.ReadCloser, int64, error) {
+	defer b.moved(p)
+	return b.FakeSandbox.OpenWhole(ctx, p)
 }
