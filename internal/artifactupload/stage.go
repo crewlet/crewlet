@@ -453,16 +453,11 @@ func (r *run) fail(ctx context.Context, cause error) error {
 		// which takes the record up once this run's lease is given back.
 		return cause
 	}
-	if err := r.fence(); err != nil {
-		// THE UNDO IS A WRITE, behind the fence as the version is: a run
-		// whose claim lapsed may have a retry composing on this record, so
-		// it reopens, deletes and releases nothing. The refusal is told, not
-		// wrapped: whether the publish landed is the retry's to answer.
-		return fmt.Errorf("%w (the refusal it met: %s)", err, cause.Error())
-	}
 	// DROPPED BEFORE THEY ARE DELETED, in the round that finds the record
 	// still this run's: a retry that took it since may name them. Their
-	// bytes stay reserved as Kept until each delete lands.
+	// bytes stay reserved as Kept until each delete lands. No lease check
+	// first: a lapsed lease with no retry on the record leaves the undo this
+	// run's, and one a retry took is refused by the record itself.
 	var doomed []file
 	updated, err := r.s.updateRecord(ctx, r.stage.ID, func(rec *record) error {
 		if !r.holds(rec) {
@@ -498,6 +493,8 @@ func (r *run) fail(ctx context.Context, cause error) error {
 	})
 	switch {
 	case errors.Is(err, ErrFinalizeLapsed):
+		// THE REFUSAL IS TOLD, NOT WRAPPED: whether the publish landed is the
+		// retry's to answer.
 		return fmt.Errorf("%w (the refusal it met: %s)", err, cause.Error())
 	case err != nil:
 		return errors.Join(cause, fmt.Errorf("artifactupload: give the upload back after the "+

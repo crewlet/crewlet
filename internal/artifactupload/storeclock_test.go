@@ -261,12 +261,12 @@ func (w hookedWrites) Publish(ctx context.Context, c artifactsdomain.Call, in ar
 }
 
 // A RUN WHOSE CLAIM LAPSED UNDOES NOTHING ON A REFUSAL: past its fence a retry
-// may hold the upload and be composing on it, and a refusal's undo reopens the
+// holds the upload and is composing on it, and a refusal's undo reopens the
 // upload, releases its hold and deletes files, so a third publish could claim
 // what the retry finishes with. The lapsed run leaves the record and the hold
 // as the retry has them, and answers its lapse, not the refusal.
 //
-// Mutation: drop the fence from run.fail's refused branch.
+// Mutation: drop the claim check from run.fail's undo.
 func TestALapsedRunUndoesNothingOnARefusal(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{})

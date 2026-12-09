@@ -76,7 +76,8 @@
 // renewal certified (coord.ExclusiveThrough), on its own monotonic clock; past
 // it the run ends as an outcome nobody established and keeps everything for
 // the retry, which then counts it among a record's offers. Its undo of a
-// refusal is a write too, so a lapsed run undoes nothing. The window is a
+// refusal and its close are record writes, made only while the record is
+// still its claim (# Who writes a claimed record). The window is a
 // check, not a token: a write asked inside it may land past it, after the
 // retry's. It is named by what its request asked, as the retry's is (# A keyed
 // write is named by what it asked), so the state log answers it with the
