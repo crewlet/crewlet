@@ -3,6 +3,8 @@ package config
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -262,4 +264,92 @@ func TestHandingOverATokenNeedsAHandoffFile(t *testing.T) {
 	if logins, _, _ := v.Calls(); logins != 0 {
 		t.Errorf("a refused handoff logged in %d times", logins)
 	}
+}
+
+// fileKeyring is a keyring held in the file.
+func fileKeyring(active string, keys map[string][]byte) *Secrets {
+	s := &Secrets{ActiveKeyID: active}
+	for _, id := range slices.Sorted(maps.Keys(keys)) {
+		s.Keys = append(s.Keys, SecretKey{ID: id, Material: base64.StdEncoding.EncodeToString(keys[id])})
+	}
+	return s
+}
+
+// A keyring moved into Vault is proved against the one it replaces: it opens
+// as the engine's role to the same ids, active key and keys, with a login of
+// its own that leaves a token handed over for the engine where it is.
+func TestAWrappedKeyringIsProvedAgainstTheOneItReplaces(t *testing.T) {
+	t.Parallel()
+	v := vaultkeyringtest.New(t)
+	one, two := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
+	keys := map[string][]byte{"key-1": one, "key-2": two}
+	wrapped := vaultKeyring(t, v, "key-2", keys)
+	wrapped.Vault.HandoffFile = filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(wrapped.Vault.HandoffFile, []byte("hvb.for-the-engine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	matched, err := wrapped.CheckVaultAgainst(t.Context(), fileKeyring("key-2", keys))
+	if err != nil || matched != 2 {
+		t.Fatalf("the same keyring answered %d, %v; want both keys proved", matched, err)
+	}
+	if logins, decrypts, _ := v.Calls(); logins != 1 || decrypts != 2 {
+		t.Errorf("Vault saw %d logins and %d decrypts, want a login of its own and one decrypt per entry", logins, decrypts)
+	}
+	if _, err := os.Stat(wrapped.Vault.HandoffFile); err != nil {
+		t.Errorf("the check took the token handed over for the engine: %v", err)
+	}
+	if wrapped.Vault == nil || len(wrapped.Keys) != 0 {
+		t.Error("the check opened the keyring it was handed in place")
+	}
+}
+
+// Each way the wrapped keyring can differ is a verdict naming the ids alone;
+// a check that could not open it is no verdict.
+func TestAWrappedKeyringThatDiffersIsRefusedNamingIdsAlone(t *testing.T) {
+	t.Parallel()
+	one, two, other := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32), bytes.Repeat([]byte{3}, 32)
+	held := fileKeyring("key-1", map[string][]byte{"key-1": one, "key-2": two})
+	for _, c := range []struct {
+		name, active, want string
+		keys               map[string][]byte
+	}{
+		{"another key under an id", "key-1", `entry "key-2" unwraps to another key`, map[string][]byte{"key-1": one, "key-2": other}},
+		{"an entry missing", "key-1", `no entry "key-2"`, map[string][]byte{"key-1": one}},
+		{"an entry beside them", "key-1", `entry "key-3" is no key`, map[string][]byte{"key-1": one, "key-2": two, "key-3": other}},
+		{"another active key", "key-2", `active key is "key-2"`, map[string][]byte{"key-1": one, "key-2": two}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			v := vaultkeyringtest.New(t)
+			wrapped := vaultKeyring(t, v, c.active, c.keys)
+			_, err := wrapped.CheckVaultAgainst(t.Context(), held)
+			if !errors.Is(err, ErrKeyringDiffers) || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("answered %v, want ErrKeyringDiffers saying %s", err, c.want)
+			}
+			for _, key := range [][]byte{one, two, other} {
+				if strings.Contains(err.Error(), base64.StdEncoding.EncodeToString(key)) {
+					t.Errorf("the verdict carries a key: %v", err)
+				}
+			}
+		})
+	}
+	t.Run("a refused login", func(t *testing.T) {
+		t.Parallel()
+		v := vaultkeyringtest.New(t)
+		wrapped := vaultKeyring(t, v, "key-1", map[string][]byte{"key-1": one, "key-2": two})
+		wrapped.Vault.Role = "company-b-engine"
+		_, err := wrapped.CheckVaultAgainst(t.Context(), held)
+		if err == nil || errors.Is(err, ErrKeyringDiffers) || !strings.Contains(err.Error(), "company-b-engine") {
+			t.Fatalf("a refused login answered %v, want a failure naming the role and no verdict", err)
+		}
+	})
+	t.Run("against a keyring kept in Vault", func(t *testing.T) {
+		t.Parallel()
+		v := vaultkeyringtest.New(t)
+		wrapped := vaultKeyring(t, v, "key-1", map[string][]byte{"key-1": one})
+		if _, err := wrapped.CheckVaultAgainst(t.Context(), &wrapped); err == nil || !strings.Contains(err.Error(), "secrets.keys") {
+			t.Fatalf("answered %v, want a refusal naming secrets.keys", err)
+		}
+	})
 }

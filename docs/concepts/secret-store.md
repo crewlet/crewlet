@@ -152,6 +152,15 @@ secrets:
 - **The role binds the engine's own service account** (or whatever identity `token_file` proves) and needs `update` on `<transit_mount>/decrypt/<transit_key>` and nothing else.
 - **Rotation** works as it does for `keys` ([Rotating the keyring](#rotating-the-keyring-with-nothing-in-flight-lost)): add a wrapped entry, restart, flip `active_key_id`, restart, re-seal. Rotating the transit key itself is Vault's (`transit/rewrap`), and changes no key of the keyring.
 
+#### Moving a keyring into Vault
+
+A node whose keyring is held in `secrets.keys` keeps every key and every id when it moves: what the store holds was sealed under them.
+
+1. **Wrap each key.** With a token allowed `update` on `<transit_mount>/encrypt/<transit_key>`, run `vault write -field=ciphertext transit/encrypt/<transit_key> plaintext=-` for each entry with its `material` (already the base64 Vault takes) on stdin, so no key lands in a shell's history, and write each ciphertext to `wrapped_dir/<id>`. Whoever does this holds the keys already; nothing else does.
+2. **Write the new Tier A**, with `secrets.vault` in place of `secrets.keys` and the same `active_key_id`.
+3. **Prove it** before the node starts from it: `crewlet secrets vault-check -config <new> -against <old>` logs in as the engine's role with `token_file` (never taking a token handed over for the engine), decrypts each entry and requires the same ids, the same active key and each key the same. It prints no key and exits `3` when they differ, naming the ids; `1` when it could not check (Vault refused or did not answer).
+4. **Start the node from the new Tier A**, and only once it runs remove the keys from the old file and from wherever `${VAR}` read them.
+
 ### The engine's own keys share the bucket, and never the namespace
 
 The bucket also holds key material the **engine** keeps for itself, since every node must derive under the same key. It is **not your secret**:

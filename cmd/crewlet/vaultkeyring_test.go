@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -187,5 +188,67 @@ func TestVaultLoginNeedsAHandoffFile(t *testing.T) {
 	}
 	if logins, _, _ := v.Calls(); logins != 0 {
 		t.Errorf("the refused vault-login logged in %d times", logins)
+	}
+}
+
+// vault-check proves a keyring moved into Vault opens to the keys of the one it
+// replaces, printing none; one that unwraps to another key ends with the
+// verdict's own status, told apart from a check that could not run.
+func TestVaultCheckProvesAWrappedKeyringBeforeItReplacesOne(t *testing.T) {
+	t.Parallel()
+	dir := brokertest.TempDir(t)
+	v := vaultkeyringtest.New(t)
+	next := vaultBootstrap(t, dir, v)
+	held := bootstrapForStore(t, dir)
+
+	var out, errs bytes.Buffer
+	if err := run([]string{"secrets", "vault-check", "-config", next, "-against", held}, &out, &errs); err != nil {
+		t.Fatalf("vault-check of the same keyring: %v (%s)", err, errs.String())
+	}
+	if !strings.Contains(out.String(), "the engine can start from it") || !strings.Contains(out.String(), v.Role) {
+		t.Errorf("vault-check said %q, want the role and that the engine can start from it", out.String())
+	}
+	for _, secret := range append(v.Tokens(), v.JWT, base64.StdEncoding.EncodeToString(fixtureKey)) {
+		if strings.Contains(out.String()+errs.String(), secret) {
+			t.Errorf("vault-check printed a token or the key")
+		}
+	}
+
+	other := bytes.Repeat([]byte{7}, 32)
+	if err := os.WriteFile(filepath.Join(dir, "keyring", "fixture"), []byte(v.Wrap(t, other)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := run([]string{"secrets", "vault-check", "-config", next, "-against", held}, &out, &errs)
+	var exit *exitError
+	if !errors.As(err, &exit) || exit.code != exitKeyringDiffers || !strings.Contains(err.Error(), `"fixture"`) {
+		t.Fatalf("a wrapped keyring holding another key answered %v, want status %d naming the entry", err, exitKeyringDiffers)
+	}
+
+	if err := run([]string{"secrets", "vault-check", "-config", next}, &out, &errs); err == nil ||
+		!strings.Contains(err.Error(), "-against") {
+		t.Errorf("vault-check without -against answered %v, want a refusal naming it", err)
+	}
+	if err := run([]string{"secrets", "vault-check", "-config", next, "-against", held, "extra"}, &out, &errs); err == nil ||
+		!strings.Contains(err.Error(), "no positional arguments") {
+		t.Errorf("vault-check with a stray argument answered %v, want a refusal", err)
+	}
+}
+
+// A check that cannot log in is no verdict: it fails with the status of any
+// failure, so whoever runs it tries again rather than give the keyring up.
+// Its keyring is one this process never opened, which it would hold.
+func TestVaultCheckThatCannotLogInGivesNoVerdict(t *testing.T) {
+	t.Parallel()
+	dir := brokertest.TempDir(t)
+	v := vaultkeyringtest.New(t)
+	next := vaultBootstrap(t, dir, v)
+	held := bootstrapForStore(t, dir)
+	v.Role = "company-a-engine-revoked"
+
+	var out, errs bytes.Buffer
+	err := run([]string{"secrets", "vault-check", "-config", next, "-against", held}, &out, &errs)
+	var exit *exitError
+	if err == nil || errors.As(err, &exit) || !strings.Contains(err.Error(), "company-a-engine") {
+		t.Fatalf("a check whose login is refused answered %v, want a failure naming the role and no verdict", err)
 	}
 }

@@ -69,6 +69,7 @@ subcommand below is served by it.
 | `crewlet secrets get <NAME> -reveal` | Print one stored value to stdout: break-glass, audited, CLI-only. `admin` through a node and a person present; a machine token is refused whatever it carries, so the token read is a Tier A one |
 | `crewlet secrets rekey [-dry-run]` | Re-encrypt stored secrets under the active keyring key. `admin` through a node |
 | `crewlet secrets vault-login` | Log in to Vault as `secrets.vault.role` with `token_file` and hand the token to the engine's next start in `secrets.vault.handoff_file`, as an init container does ([Keeping the keyring in Vault](../concepts/secret-store.md#keeping-the-keyring-in-vault)) |
+| `crewlet secrets vault-check -against <old>` | Prove the keyring `-config` keeps in Vault opens, as `secrets.vault.role`, to exactly the keys `<old>` holds in `secrets.keys`, before a node moves to it ([Moving a keyring into Vault](../concepts/secret-store.md#moving-a-keyring-into-vault)). Exits `3` when they differ |
 | `crewlet search eval [-store PATH]` | Measure the two-stage semantic search against the exact scan on the vectors a store file holds. Ground truth is the exact scan's own top-K, so no judgement is authored; exits non-zero below the floor for that corpus size |
 | `crewlet assistant eval -suite DIR` | Run a directory of evaluation cases through Ask Crewlet's orchestrator and catalogue in process: each case's scripted rounds by default (deterministic, no model called), or a candidate `providers.llm` entry with `-model KEY` to measure a model before switching to it. Exits non-zero when any case fails |
 | `crewlet llm list` | Every `providers.llm` entry the company declares: harness, model, how signed in |
@@ -915,6 +916,14 @@ crewlet secrets vault-login [-config PATH]
 ```
 
 For a keyring kept in Vault with `secrets.vault.handoff_file` set: logs in at `auth/<auth_mount>/login` as `role` with the token in `token_file`, and writes the Vault token to `handoff_file` (mode `0600`, in one rename) for the engine's next start to take and remove. It prints the role, the file and the token's lease, never the token, reaches no store, and refuses a renewable token or one living longer than 10 minutes. Run it where `token_file` is readable and the engine is not, such as a Kubernetes init container. See [Keeping the keyring in Vault](../concepts/secret-store.md#keeping-the-keyring-in-vault).
+
+### `crewlet secrets vault-check`
+
+```
+crewlet secrets vault-check -against PATH [-config PATH]
+```
+
+Proves a keyring kept in Vault can replace one held in the file. It opens the keyring the Tier A at `-config` keeps in `secrets.vault` as a start would, logging in as `role` with `token_file` (a token waiting in `handoff_file` is left for the engine), and requires the keyring the Tier A at `-against` holds in `secrets.keys`: the same ids, the same `active_key_id`, and each entry unwrapping to the same key. It reaches no store and prints no key, token or ciphertext. It exits `0` when they match, `3` when they differ, naming the ids, and `1` when it could not check. See [Moving a keyring into Vault](../concepts/secret-store.md#moving-a-keyring-into-vault).
 
 ---
 

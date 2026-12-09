@@ -3,6 +3,8 @@ package config
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -199,6 +201,59 @@ func (s *Secrets) HandOffVaultToken(ctx context.Context) (time.Duration, error) 
 		return 0, fmt.Errorf("secrets.vault: %w", err)
 	}
 	return lease, nil
+}
+
+// ErrKeyringDiffers is a keyring kept in Vault that does not hold exactly the
+// keys of the keyring it is to replace ([Secrets.CheckVaultAgainst]).
+var ErrKeyringDiffers = errors.New("the keyring kept in Vault differs from the one it replaces")
+
+// CheckVaultAgainst opens the keyring s keeps in Vault with a login of its own
+// (leaving a handed-over token for the engine) and requires held's ids, active
+// key and keys, returning how many matched or ErrKeyringDiffers naming ids.
+func (s *Secrets) CheckVaultAgainst(ctx context.Context, held *Secrets) (int, error) {
+	switch {
+	case s.Vault == nil:
+		return 0, fault(field("secrets.vault"), ErrMissing, "the keyring to check is not kept in Vault")
+	case held.Vault != nil || len(held.Keys) == 0:
+		return 0, fault(field("secrets.keys"), ErrMissing, "the keyring to check against holds no keys in the file")
+	}
+	v := *s.Vault
+	v.HandoffFile = ""
+	probe := Secrets{ActiveKeyID: s.ActiveKeyID, Vault: &v}
+	if err := probe.OpenFromVault(ctx); err != nil {
+		return 0, err
+	}
+	opened, err := probe.Keyring()
+	if err != nil {
+		return 0, err
+	}
+	want, err := held.Keyring()
+	if err != nil {
+		return 0, err
+	}
+	var differs []string
+	if opened.ActiveID != want.ActiveID {
+		differs = append(differs, fmt.Sprintf("its active key is %q, and the one it replaces seals under %q",
+			opened.ActiveID, want.ActiveID))
+	}
+	for _, id := range slices.Sorted(maps.Keys(want.Keys)) {
+		key, ok := opened.Keys[id]
+		switch {
+		case !ok:
+			differs = append(differs, fmt.Sprintf("it has no entry %q", id))
+		case subtle.ConstantTimeCompare(key, want.Keys[id]) != 1:
+			differs = append(differs, fmt.Sprintf("entry %q unwraps to another key than the one it replaces", id))
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(opened.Keys)) {
+		if _, ok := want.Keys[id]; !ok {
+			differs = append(differs, fmt.Sprintf("its entry %q is no key of the one it replaces", id))
+		}
+	}
+	if len(differs) > 0 {
+		return 0, fmt.Errorf("%w: %s", ErrKeyringDiffers, strings.Join(differs, "; "))
+	}
+	return len(want.Keys), nil
 }
 
 // source is where the keyring opens, for internal/vaultkeyring.

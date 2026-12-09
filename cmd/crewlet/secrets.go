@@ -53,6 +53,8 @@ Usage:
   crewlet secrets rekey [-dry-run]         Re-seal every row, and every person's values, under the active key
   crewlet secrets vault-login              Log in to Vault and hand the token to the engine's next start
                                            (secrets.vault.handoff_file), as an init container does
+  crewlet secrets vault-check -against F   Prove the keyring -config keeps in Vault opens, as the engine's
+                                           role, to exactly the keys F holds in the file; exits 3 if not
 
 Flags:
   -config PATH   Tier A config carrying the keyring (default %q)
@@ -97,6 +99,8 @@ func runSecrets(environ config.Source, args []string, stdout, stderr io.Writer) 
 		"the id the generated key is installed under (keygen only)")
 	dryRun := fs.Bool("dry-run", false,
 		"report what would be re-sealed without writing (rekey only)")
+	against := fs.String("against", "",
+		"the Tier A whose keyring, held in the file, the one -config keeps in Vault must equal (vault-check only)")
 	apiURL := nodeAPIFlag(fs,
 		"a running node to go through; default is this node's engine at the "+
 			"api.host:port in -config when it runs, and the fleet's store "+
@@ -118,6 +122,10 @@ func runSecrets(environ config.Source, args []string, stdout, stderr io.Writer) 
 	// container that holds the service account token the engine's does not.
 	if sub == "vault-login" {
 		return vaultLogin(*bootstrapPath, append(nonEmpty(name), fs.Args()...), stdout)
+	}
+	// vault-check reaches Vault and reads two Tier A files, and no store.
+	if sub == "vault-check" {
+		return vaultCheck(*bootstrapPath, *against, append(nonEmpty(name), fs.Args()...), stdout)
 	}
 
 	// The trailing form — `secrets get -config path TOKEN` — leaves the
@@ -1126,6 +1134,41 @@ func vaultLogin(bootstrapPath string, stray []string, stdout io.Writer) error {
 	v := boot.Secrets.Vault
 	fmt.Fprintf(stdout, "handed a Vault token for role %q over at %s, living %s: the engine's next start takes it\n",
 		v.Role, v.HandoffFile, lease)
+	return nil
+}
+
+// exitKeyringDiffers ends a vault-check whose wrapped keyring opened and does
+// not hold the keys it is to replace: a verdict, told apart from a check that
+// could not run (status 1), which may pass once Vault answers.
+const exitKeyringDiffers = 3
+
+// vaultCheck is `crewlet secrets vault-check`: the keyring nextPath keeps in
+// Vault must open to exactly the keys againstPath holds in the file
+// ([config.Secrets.CheckVaultAgainst]). It prints no key, token or ciphertext.
+func vaultCheck(nextPath, againstPath string, stray []string, stdout io.Writer) error {
+	if len(stray) > 0 {
+		return errors.New("secrets vault-check takes no positional arguments")
+	}
+	if againstPath == "" {
+		return errors.New("secrets vault-check needs -against: the Tier A holding the keyring the one in Vault replaces")
+	}
+	next, err := loadBootstrapForStore(nextPath)
+	if err != nil {
+		return err
+	}
+	held, err := loadBootstrapForStore(againstPath)
+	if err != nil {
+		return fmt.Errorf("-against: %w", err)
+	}
+	matched, err := next.Secrets.CheckVaultAgainst(context.Background(), &held.Secrets)
+	if errors.Is(err, config.ErrKeyringDiffers) {
+		return &exitError{code: exitKeyringDiffers, err: err}
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "the keyring %s keeps in Vault opens as role %q to the same %d key(s) %s holds, %q active: "+
+		"the engine can start from it\n", nextPath, next.Secrets.Vault.Role, matched, againstPath, next.Secrets.ActiveKeyID)
 	return nil
 }
 
