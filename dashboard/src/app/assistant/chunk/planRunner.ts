@@ -490,8 +490,12 @@ interface Runs {
   recorded: boolean;
   /** The revision the person's press on Let Ask Crewlet do it took, 0 before. */
   proceeded: number;
-  /** The steps whose one-shot action ran since a press last asked for them, by [ranKey]. */
-  ran: Set<string>;
+  /**
+   * The steps whose one-shot action ran since a press last asked for them, by
+   * [ranKey], each with the press's ask its claim took ([claim]), which a
+   * hand-back gives back ([unclaim]).
+   */
+  ran: Map<string, "own" | "later" | undefined>;
   /**
    * The steps a press asked for: `own` where the press was on the step itself
    * (Continue, Try again, its Do it again), which no wait holds back, and
@@ -615,7 +619,7 @@ function runsOf(plan: string): Runs {
       pressed: false,
       recorded: false,
       proceeded: 0,
-      ran: new Set(),
+      ran: new Map(),
       asked: new Map(),
       askedFrom: new Map(),
       revision: 0,
@@ -693,7 +697,7 @@ function ask(
     [own, "own"],
   ] as const) {
     for (const step of steps) {
-      for (const key of r.ran) if (key.startsWith(ranKey(step, ""))) r.ran.delete(key);
+      for (const key of r.ran.keys()) if (key.startsWith(ranKey(step, ""))) r.ran.delete(key);
       forgetFailed(r, step, from);
       r.reread.delete(step);
       r.held.delete(step);
@@ -794,18 +798,29 @@ export function rearm(plan: string): void {
 /**
  * `step`'s action in `round` was handed back unstarted (the engine turned it
  * away for an answer still running, or the card that took it is no longer
- * drawn): it may run again, as though it never ran.
+ * drawn): it may run again, as though it never ran, for the press that asked
+ * for it, unless a newer one asked for the step since, or a hold drawn since
+ * spent that press ([heldSince]).
  */
 export function unclaim(plan: string, step: string, round: string): void {
-  if (plans.get(plan)?.ran.delete(ranKey(step, round))) changed();
+  const r = plans.get(plan);
+  const key = ranKey(step, round);
+  if (!r?.ran.has(key)) return;
+  const took = r.ran.get(key);
+  r.ran.delete(key);
+  if (took !== undefined && !r.asked.has(step) && !(took === "own" && heldSince(r, step))) {
+    r.asked.set(step, took);
+  }
+  changed();
 }
 
-/** The plan is at `revision`: asks made on an earlier one are forgotten. */
+/** The plan is at `revision`: asks made on an earlier one are forgotten, those its acts took included. */
 export function onRevision(plan: string, revision: number): void {
   const r = runsOf(plan);
   if (r.revision === revision) return;
   r.revision = revision;
   r.asked.clear();
+  for (const key of r.ran.keys()) r.ran.set(key, undefined);
   changed();
 }
 
@@ -940,8 +955,10 @@ export function claim(
 ): boolean {
   if (!mayRun(plan, step, waits, round, needsPress)) return false;
   const r = runsOf(plan);
-  r.ran.add(ranKey(step, round));
-  // A CHECK BEFORE A RUN keeps the press's ask for the run it lets start ([noteChecked]).
+  // A CHECK BEFORE A RUN keeps the press's ask for the run it lets start
+  // ([noteChecked]); any other act takes it, until a hand-back gives it back ([unclaim]).
+  const took = round === CHECK_ROUND ? undefined : r.asked.get(step);
+  r.ran.set(ranKey(step, round), took);
   if (round !== CHECK_ROUND) r.asked.delete(step);
   forgetFailed(r, step, from);
   r.reread.delete(step);

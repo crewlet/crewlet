@@ -63,6 +63,7 @@ import {
   takeRun,
   takingRun,
   tookRun,
+  unclaim,
   watchDelay,
   watchedOut,
   watchedOutAt,
@@ -475,6 +476,31 @@ test("a press count seen risen while an act is out waits for that act's answers"
   noteBack("p", "s", after);
   expect(mayRun("p", "s", false, "")).toBe(true);
   expect(failedOf("p", "s", "")).toBeUndefined();
+});
+
+// AN ACT HANDED BACK UNSTARTED RUNS AGAIN FOR THE PRESS THAT ASKED FOR IT
+// (ADR-0186), a step a revision changed included, unless a hold drawn since
+// spent that press, or a new revision forgot it. Mutation: hand back only the
+// act, give back a press a hold spent, or one asked on an earlier revision.
+test("an act handed back unstarted runs again for the press that asked for it", () => {
+  rearm("p");
+  onRevision("p", 2);
+  arm("p", { own: ["s"], at: 3 });
+  expect(claim("p", "s", true)).toBe(true);
+  expect(mayRun("p", "s", true)).toBe(false);
+  unclaim("p", "s", "");
+  expect(mayRun("p", "s", true)).toBe(true);
+  // A HOLD DRAWN SINCE THE PRESS spends it: the act handed back waits for another.
+  expect(claim("p", "s", true)).toBe(true);
+  sawMarked("p", new Map([["s", 1]]), 4);
+  unclaim("p", "s", "");
+  expect(mayRun("p", "s", true)).toBe(false);
+  // A NEW REVISION forgets the press an act took.
+  arm("p", { own: ["s"], at: 5 });
+  expect(claim("p", "s", true)).toBe(true);
+  onRevision("p", 3);
+  unclaim("p", "s", "");
+  expect(mayRun("p", "s", true)).toBe(false);
 });
 
 /** Every shape of step a plan draws, by its kind, words, check, run and key. */
