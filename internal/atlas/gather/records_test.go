@@ -121,8 +121,18 @@ type fakeUsage struct {
 func (f fakeUsage) Spend(context.Context, usage.SpendQuery) ([]usage.SpendRow, error) {
 	return f.spend, f.err
 }
+
+// ServerToolCalls answers each server asked, in turn, as the estate's one
+// read does.
 func (f fakeUsage) ServerToolCalls(_ context.Context, q usage.ServerToolCallsQuery) ([]usage.ServerToolCallsRow, error) {
-	return f.calls[q.Server], f.err
+	var out []usage.ServerToolCallsRow
+	for _, server := range q.Servers {
+		for _, row := range f.calls[server] {
+			row.Server = server
+			out = append(out, row)
+		}
+	}
+	return out, f.err
 }
 
 // company is acme with Cloudflare, two servers, two tool servers and a model.

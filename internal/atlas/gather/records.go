@@ -421,43 +421,45 @@ func modelCalls(ctx context.Context, u Usage, w window) ([]derive.ModelUse, erro
 }
 
 // toolCalls is each seat's calls to each tool server over the month and the
-// week, two reads a server through the usage history's server index.
+// week: one read a window, of every server at once, through the usage
+// history's server index, so the reads do not grow with the servers
+// configured.
 func toolCalls(ctx context.Context, u Usage, servers []string, w window) ([]derive.ToolUse, error) {
-	var out []derive.ToolUse
-	for _, server := range servers {
-		month, err := u.ServerToolCalls(ctx, usage.ServerToolCallsQuery{From: w.month0, To: w.today, Server: server})
-		if err != nil {
-			return nil, err
+	out := []derive.ToolUse{}
+	if len(servers) == 0 {
+		return out, nil
+	}
+	month, err := u.ServerToolCalls(ctx, usage.ServerToolCallsQuery{From: w.month0, To: w.today, Servers: servers})
+	if err != nil {
+		return nil, err
+	}
+	week, err := u.ServerToolCalls(ctx, usage.ServerToolCallsQuery{From: w.weekDay, To: w.today, Servers: servers})
+	if err != nil {
+		return nil, err
+	}
+	type key struct{ server, seat string }
+	bySeat := map[key]*derive.ToolUse{}
+	seat := func(row usage.ServerToolCallsRow) *derive.ToolUse {
+		k := key{row.Server, row.Handle}
+		t, ok := bySeat[k]
+		if !ok {
+			t = &derive.ToolUse{Server: row.Server, Seat: row.Handle}
+			bySeat[k] = t
 		}
-		week, err := u.ServerToolCalls(ctx, usage.ServerToolCallsQuery{From: w.weekDay, To: w.today, Server: server})
-		if err != nil {
-			return nil, err
-		}
-		bySeat := map[string]*derive.ToolUse{}
-		seat := func(handle string) *derive.ToolUse {
-			t, ok := bySeat[handle]
-			if !ok {
-				t = &derive.ToolUse{Server: server, Seat: handle}
-				bySeat[handle] = t
-			}
-			return t
-		}
-		for _, row := range month {
-			t := seat(row.Handle)
-			t.Month += row.Calls
-			if row.LastAt.After(t.Last) {
-				t.Last = row.LastAt
-			}
-		}
-		for _, row := range week {
-			seat(row.Handle).Week += row.Calls
-		}
-		for _, t := range bySeat {
-			out = append(out, *t)
+		return t
+	}
+	for _, row := range month {
+		t := seat(row)
+		t.Month += row.Calls
+		if row.LastAt.After(t.Last) {
+			t.Last = row.LastAt
 		}
 	}
-	if out == nil {
-		out = []derive.ToolUse{}
+	for _, row := range week {
+		seat(row).Week += row.Calls
+	}
+	for _, t := range bySeat {
+		out = append(out, *t)
 	}
 	return out, nil
 }
