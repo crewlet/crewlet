@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
 )
 
@@ -97,23 +98,19 @@ func (b *bounded) ServerToolCalls(ctx context.Context, q usage.ServerToolCallsQu
 	return b.base.Usage.ServerToolCalls(ctx, q)
 }
 
-// EVERY STORE READ OF AN ATLAS READ IS ASKED UNDER THE BOUND OF ITS KIND ON
-// ITS BROKER, AND THERE ARE AS MANY AS A CALLER IS SIZED FOR: a caller waiting
-// on a read waits [gather.ReadDeadline], [gather.ReadWaves] of the longest
-// bound, so a read asked under no bound or another kind's, a listing under
-// another topology's ask term, or one more store read than
-// [gather.StoreReads], waits longer than it was sized for. The MCP listings
+// EVERY STORE READ OF AN ATLAS READ IS ASKED IN THE POOL AND UNDER THE BOUND
+// OF ITS KIND ON ITS BROKER, AND EACH KIND MAKES AS MANY AS A CALLER IS SIZED
+// FOR: [gather.ReadDeadline] counts each kind's reads in waves of its own
+// ceiling and bound, so a read in neither pool (no bound), in the other
+// kind's, a listing under another topology's ask term, or a read of either
+// kind beyond its count, waits longer than it was sized for. The MCP listings
 // are this node's memory, no store read, and take no bound or slot.
 //
-// Mutation: ask a read under the read's own context, under the estate bound
-// where it lists, or under a cluster's term on a solo broker, or add a store
-// read without counting it: red.
+// Mutation: ask a read under the read's own context, in the estate pool
+// where it lists, or under a cluster's term on a solo broker, move the
+// estate bound, or add a read of either kind without counting it: red.
 func TestEveryStoreReadOfAnAtlasReadHasTheBoundOfItsKind(t *testing.T) {
 	t.Parallel()
-	if want := (gather.StoreReads + gather.ReadsInFlight - 1) / gather.ReadsInFlight; gather.ReadWaves != want {
-		t.Errorf("ReadWaves is %d, want %d store reads in waves of %d: %d", gather.ReadWaves,
-			gather.StoreReads, gather.ReadsInFlight, want)
-	}
 	for _, topology := range []jsprovision.Clustered{false, true} {
 		t.Run(topologyName(topology), func(t *testing.T) {
 			t.Parallel()
@@ -143,8 +140,8 @@ func storeReadsBoundedOn(t *testing.T, topology jsprovision.Clustered) {
 		began := time.Now()
 		gather.Read(t.Context(), src, gather.Request{Company: c, Revision: "r1", Now: now})
 		bounds := map[string]time.Duration{"listing": jsprovision.LookupBudget + topology.AskTerm(),
-			"estate": gather.EstateBound}
-		stores := 0
+			"estate": 2*statelog.ReadBudget + time.Second}
+		made := map[string]int{}
 		for _, r := range b.reads {
 			bound, store := bounds[r.kind]
 			switch {
@@ -154,12 +151,11 @@ func storeReadsBoundedOn(t *testing.T, topology jsprovision.Clustered) {
 				t.Errorf("a %s read was given until %s (%t), want its kind's bound, %s from its start (%s)",
 					r.kind, r.deadline, r.bounded, bound, began)
 			}
-			if store {
-				stores++
-			}
+			made[r.kind]++
 		}
-		if stores != gather.StoreReads {
-			t.Errorf("the read made %d store reads, want the %d it is sized for", stores, gather.StoreReads)
+		if made["listing"] != gather.ListingReads || made["estate"] != gather.EstateReads {
+			t.Errorf("the read made %d listings and %d estate reads, want the %d and %d it is sized for",
+				made["listing"], made["estate"], gather.ListingReads, gather.EstateReads)
 		}
 	})
 }
@@ -212,25 +208,41 @@ func TestASourcePastItsBoundIsLeftOutAloneAndNamed(t *testing.T) {
 }
 
 // AN ATLAS READ'S DEADLINE IS EVERY WAIT IT IS MADE OF, ON ITS BROKER: the
-// settings' read, then its store reads in waves of [gather.ReadsInFlight],
-// each wave up to the longest of their bounds, the listing's at the broker's
-// own ask term. Shorter, a store answering every read inside its bound would
-// still cost a caller the read; longer, a wedged store holds the caller past
-// any read's bound. 165 s on a cluster, 210 s solo, from the constants.
+// settings' read, then the longer of its listings' and its estate reads'
+// waits, each kind in waves of its own ceiling, each wave up to its kind's
+// bound, the listing's at the broker's own ask term. Shorter, a store
+// answering every read inside its bound would still cost a caller the read;
+// longer, a wedged store holds the caller past any read's bound. 75 s on a
+// cluster, 90 s solo, from the constants.
 //
-// Mutation: move StoreReads past a wave, ReadsInFlight, a bound or a
-// topology's term without moving the deadline, and this goes red.
+// Mutation: move a bound, a ceiling or a topology's term without moving the
+// deadline, or count a kind's reads at the other's ceiling: red.
 func TestAnAtlasReadsDeadlineIsEveryWaitOfItOnItsBroker(t *testing.T) {
 	t.Parallel()
+	waves := func(reads, inFlight int) time.Duration { return time.Duration((reads + inFlight - 1) / inFlight) }
 	for _, topology := range []jsprovision.Clustered{false, true} {
 		listing := jsprovision.LookupBudget + jsprovision.AskTerm(bool(topology))
-		longest := max(listing, 2*statelog.ReadBudget+time.Second)
-		waves := (gather.StoreReads + gather.ReadsInFlight - 1) / gather.ReadsInFlight
-		want := jsprovision.LookupBudget + time.Duration(waves)*longest
+		estate := 2*statelog.ReadBudget + time.Second
+		want := jsprovision.LookupBudget + max(waves(gather.ListingReads, gather.ListingsInFlight)*listing,
+			waves(gather.EstateReads, gather.EstateReadsInFlight)*estate)
 		if got := gather.ReadDeadline(topology); got != want {
-			t.Errorf("%s: the read's deadline is %s, want the settings' read (%s) and %d waves of %d "+
-				"store reads, each up to %s: %s", topologyName(topology), got, jsprovision.LookupBudget,
-				waves, gather.ReadsInFlight, longest, want)
+			t.Errorf("%s: the read's deadline is %s, want the settings' read (%s) and the longer of %d "+
+				"listings %d at a time, each up to %s, and %d estate reads %d at a time, each up to %s: %s",
+				topologyName(topology), got, jsprovision.LookupBudget, gather.ListingReads,
+				gather.ListingsInFlight, listing, gather.EstateReads, gather.EstateReadsInFlight, estate, want)
 		}
+	}
+}
+
+// AN ATLAS READ TAKES NO MORE THAN ONE CLIENT'S SHARE OF THE STORE'S READER
+// POOL: its floor (store.MinReaderConns) is sized at four queries a client,
+// so two turn starts reading the atlas at once still leave it room.
+//
+// Mutation: raise the estate ceiling past half the floor, and this goes red.
+func TestAnAtlasReadTakesOneClientsShareOfTheReaderPool(t *testing.T) {
+	t.Parallel()
+	if share := store.MinReaderConns / 2; gather.EstateReadsInFlight > share {
+		t.Errorf("an atlas read holds up to %d estate reads at once, want at most %d, half the reader "+
+			"pool's floor of %d", gather.EstateReadsInFlight, share, store.MinReaderConns)
 	}
 }

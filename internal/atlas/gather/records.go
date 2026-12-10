@@ -112,18 +112,26 @@ func windowAt(now time.Time, loc *time.Location) window {
 }
 
 // The bounds of one atlas read's store reads, which a caller waiting on a
-// [Read] is sized from ([ReadDeadline]). Each read
-// waits its own bound, then the atlas answers without it, its coverage naming
-// the source and the bound.
+// [Read] is sized from ([ReadDeadline]). Each read waits its own bound, then
+// the atlas answers without it, its coverage naming the source and the bound.
+// Listings and estate reads draw on different resources, so each kind has
+// its own ceiling and the two run side by side.
 const (
-	// ReadsInFlight is the most of them in flight at once. FOUR, a client's
-	// share of the store's reader pool, whose floor of eight is sized at four
-	// queries a client (api/stream's MaxInFlightQueries): the usage, access
-	// and log reads draw on it, and each coordination listing asks the
-	// metadata group for an ordered consumer, which a loaded fleet answers
-	// slowest. Every turn's prompt reads the atlas, so a read may not take
-	// the whole of either.
-	ReadsInFlight = 4
+	// ListingsInFlight is the most coordination listings in flight at once:
+	// SIX, every one. A read asks its listings' requests whatever the ceiling
+	// (three each: the stream's info, an ordered consumer's create and its
+	// delete, the last two decided by the metadata group's leader on a
+	// cluster), so a lower one lightens no member and only lengthens the
+	// read. A burst of turn starts puts nodes × turns × this in that leader's
+	// queue, far below the 10,000 at which nats-server drops it whole
+	// (JSDefaultRequestQueueLimit).
+	ListingsInFlight = 6
+
+	// EstateReadsInFlight is the most estate reads in flight at once: FOUR,
+	// one client's share of the store's reader pool, whose floor of eight
+	// (store.MinReaderConns) is sized at four queries a client, so two turn
+	// starts cannot exhaust it.
+	EstateReadsInFlight = 4
 
 	// EstateBound is an estate read's: statelog.ReadBudget for its floor and
 	// again for its level, then its query, given one second. That second is
@@ -131,14 +139,12 @@ const (
 	// 4 s, waits included, on a loaded three-member fleet (crewlet/crewlet#2037).
 	EstateBound = 2*statelog.ReadBudget + time.Second
 
-	// StoreReads is the most a Read makes, Gitlet's aside: six coordination
-	// listings and five estate reads (the log, the access log, the spend and
-	// the tool calls' two windows). A test counts them.
-	StoreReads = 11
-
-	// ReadWaves is how many reads, each at most the longest bound, such a
-	// Read waits in turn: its store reads, ReadsInFlight at a time.
-	ReadWaves = (StoreReads + ReadsInFlight - 1) / ReadsInFlight
+	// ListingReads and EstateReads are the most of each a Read makes, Gitlet
+	// aside: six coordination listings, and five estate reads (the log, the
+	// access log, the spend and the tool calls' two windows). A test counts
+	// each kind's.
+	ListingReads = 6
+	EstateReads  = 5
 )
 
 // SettingsBound is the read of the settings an atlas read is asked with, made
@@ -156,37 +162,59 @@ func ListingBound(c jsprovision.Clustered) time.Duration {
 }
 
 // ReadDeadline is the most a [Read] over a coordination store of topology c
-// waits, settings' read included: SettingsBound, then ReadWaves waves each at
-// most the longest bound. A WEDGED STORE HOLDS ITS CALLER THAT LONG (165 s
-// clustered, 210 s solo), and that is right: every read waits on its own
-// honest bound, a source past it drops alone, and the caller's own reads of
-// that store would wait as long. A test holds the figures together.
+// waits: SettingsBound, then the longer of its listings' waves and its estate
+// reads', each wave at most its kind's bound. A WEDGED STORE HOLDS ITS CALLER
+// THAT LONG (75 s clustered, 90 s solo), and that is right: every read waits
+// on its own honest bound, a source past it drops alone, and the caller's own
+// reads of that store would wait as long. A test holds the figures together.
 func ReadDeadline(c jsprovision.Clustered) time.Duration {
-	return SettingsBound + ReadWaves*max(ListingBound(c), EstateBound)
+	return SettingsBound + max(waves(ListingReads, ListingsInFlight)*ListingBound(c),
+		waves(EstateReads, EstateReadsInFlight)*EstateBound)
 }
 
-// storeReads runs a read's store reads side by side, at most [ReadsInFlight]
-// at once, each under its own bound: in sequence, a turn's atlas read was the
-// sum of a dozen store round trips, 12 to 44 s on a loaded three-member
-// fleet, and one slow source held the whole of it (crewlet/crewlet#2037).
+// waves is how many reads of one kind wait in turn, inFlight at a time.
+func waves(reads, inFlight int) time.Duration {
+	return time.Duration((reads + inFlight - 1) / inFlight)
+}
+
+// storeReads runs a read's store reads side by side, each kind under its own
+// ceiling and every read under its own bound: in sequence, a turn's atlas read
+// was the sum of a dozen store round trips, 12 to 44 s on a loaded
+// three-member fleet, and one slow source held the whole of it
+// (crewlet/crewlet#2037).
 type storeReads struct {
-	ctx   context.Context
-	wg    sync.WaitGroup
-	slots chan struct{}
+	ctx      context.Context
+	wg       sync.WaitGroup
+	listing  time.Duration
+	listings chan struct{}
+	estate   chan struct{}
 }
 
-func newStoreReads(ctx context.Context) *storeReads {
-	return &storeReads{ctx: ctx, slots: make(chan struct{}, ReadsInFlight)}
+func newStoreReads(ctx context.Context, c jsprovision.Clustered) *storeReads {
+	return &storeReads{ctx: ctx, listing: ListingBound(c),
+		listings: make(chan struct{}, ListingsInFlight), estate: make(chan struct{}, EstateReadsInFlight)}
 }
 
-// read starts f under bound, from when it takes its slot, and sets *errp to
-// how it went: past its bound, to an error naming the bound, whatever f
-// answered.
-func (r *storeReads) read(bound time.Duration, errp *error, f func(ctx context.Context) error) {
+// list starts f as a coordination listing: a listing's slot and bound.
+func (r *storeReads) list(errp *error, f func(ctx context.Context) error) {
+	r.read(r.listings, r.listing, errp, f)
+}
+
+// estateRead starts f as an estate read: an estate read's slot and bound.
+func (r *storeReads) estateRead(errp *error, f func(ctx context.Context) error) {
+	r.read(r.estate, EstateBound, errp, f)
+}
+
+// read starts f under bound, from when it takes a slot of slots, and sets
+// *errp to how it went: past its bound, to an error naming the bound,
+// whatever f answered.
+func (r *storeReads) read(slots chan struct{}, bound time.Duration, errp *error,
+	f func(ctx context.Context) error) {
+
 	r.wg.Go(func() {
 		select {
-		case r.slots <- struct{}{}:
-			defer func() { <-r.slots }()
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
 		case <-r.ctx.Done():
 		}
 		ctx, cancel := context.WithTimeout(r.ctx, bound)
@@ -238,21 +266,20 @@ func readRecords(reads *storeReads, src Sources, s derive.Settings, req Request,
 		accessLogReadable    = src.AccessLog != nil
 		usageReadable        = src.Usage != nil
 	)
-	listing := ListingBound(src.Coordination)
 	if integrationsReadable {
-		reads.read(listing, &statesErr, func(ctx context.Context) (err error) {
+		reads.list(&statesErr, func(ctx context.Context) (err error) {
 			states, err = src.Integrations.LoadIntegrations(ctx)
 			return err
 		})
 	}
 	if seatAccessReadable {
-		reads.read(listing, &ledgerErr, func(ctx context.Context) (err error) {
+		reads.list(&ledgerErr, func(ctx context.Context) (err error) {
 			ledger, err = src.SeatAccess.AllRecords(ctx)
 			return err
 		})
 	}
 	if src.Nodes != nil {
-		reads.read(listing, &leaseErr, func(ctx context.Context) (err error) {
+		reads.list(&leaseErr, func(ctx context.Context) (err error) {
 			leases, err = src.Nodes.ListLive(ctx, coord.ClassNode)
 			return err
 		})
@@ -260,41 +287,41 @@ func readRecords(reads *storeReads, src Sources, s derive.Settings, req Request,
 	if toolServersReadable {
 		// THIS NODE'S WATCHED COPY, from memory: no store read, so no slot.
 		listings, listErr = src.Listings.MCPListings(reads.ctx)
-		reads.read(listing, &grantErr, func(ctx context.Context) (err error) {
+		reads.list(&grantErr, func(ctx context.Context) (err error) {
 			grants, err = src.SignIns.ListOAuthGrants(ctx, coord.MCPGrantFamily)
 			return err
 		})
 	}
 	if src.NodeStatuses != nil {
-		reads.read(listing, &statusErr, func(ctx context.Context) (err error) {
+		reads.list(&statusErr, func(ctx context.Context) (err error) {
 			statuses, err = src.NodeStatuses.NodeStatusRecords(ctx, coord.NodeStatusRead{MCP: true, Models: true})
 			return err
 		})
 	}
 	if serverTestsReadable {
-		reads.read(listing, &testsErr, func(ctx context.Context) (err error) {
+		reads.list(&testsErr, func(ctx context.Context) (err error) {
 			tests, err = src.ServerTests.ListSSHTests(ctx)
 			return err
 		})
 	}
 	if accessLogReadable {
-		reads.read(EstateBound, &useErr, func(ctx context.Context) (err error) {
+		reads.estateRead(&useErr, func(ctx context.Context) (err error) {
 			use, err = src.AccessLog.HostUse(ctx, w.week, w.month, req.Fresh)
 			return err
 		})
 	}
 	if usageReadable {
-		reads.read(EstateBound, &modelErr, func(ctx context.Context) (err error) {
+		reads.estateRead(&modelErr, func(ctx context.Context) (err error) {
 			models, err = modelCalls(ctx, src.Usage, w)
 			return err
 		})
 		if servers := s.ToolServers(); len(servers) > 0 {
-			reads.read(EstateBound, &monthErr, func(ctx context.Context) (err error) {
+			reads.estateRead(&monthErr, func(ctx context.Context) (err error) {
 				month, err = src.Usage.ServerToolCalls(ctx,
 					usage.ServerToolCallsQuery{From: w.month0, To: w.today, Servers: servers})
 				return err
 			})
-			reads.read(EstateBound, &weekErr, func(ctx context.Context) (err error) {
+			reads.estateRead(&weekErr, func(ctx context.Context) (err error) {
 				week, err = src.Usage.ServerToolCalls(ctx,
 					usage.ServerToolCallsQuery{From: w.weekDay, To: w.today, Servers: servers})
 				return err

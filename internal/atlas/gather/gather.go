@@ -212,15 +212,15 @@ func Read(ctx context.Context, src Sources, req Request) Answer {
 	}
 	// PUSHES ARE KNOWN ONLY FROM A LISTING READ IN FULL: a company hosting no
 	// code in Gitlet has a complete read with nothing in it, and no push use.
-	// THE LOG BESIDE THE RECORDS, among the same store reads: it waits on
+	// THE LOG BESIDE THE RECORDS, among the same estate reads: it waits on
 	// none of them, and a read's bound is counted in waves of them.
-	reads := newStoreReads(ctx)
+	reads := newStoreReads(ctx, src.Coordination)
 	var (
 		told   atlasdomain.Live
 		logErr = ErrNoSource
 	)
 	if src.Log != nil {
-		reads.read(EstateBound, &logErr, func(ctx context.Context) (err error) {
+		reads.estateRead(&logErr, func(ctx context.Context) (err error) {
 			told, err = src.Log.Live(ctx, req.Fresh)
 			return err
 		})

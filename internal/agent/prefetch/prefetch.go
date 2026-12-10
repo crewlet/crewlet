@@ -624,6 +624,9 @@ func New(src Sources) *Fetcher { return &Fetcher{src: src, now: time.Now} }
 // It never returns an error: each block logs its own failure and costs only
 // itself, rendering what finding nothing would or, for the knowledge and
 // chat-thread blocks, saying its source could not be read (package comment).
+// So a sibling's failure never ends the systems block: their sources differ
+// (a thread may be a chat vendor's), and coupling them would blank the atlas
+// in every turn while that vendor is down.
 func (f *Fetcher) Fetch(ctx context.Context, r Request) Blocks {
 	if f == nil || r.Seat == nil {
 		return Blocks{}
