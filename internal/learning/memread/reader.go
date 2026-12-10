@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/learning"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -186,7 +186,7 @@ func (r *Reader) read(ctx context.Context, req request, out any,
 		if err := json.Unmarshal(body, out); err != nil {
 			return "", fmt.Errorf("memread: decode an answer: %w", err)
 		}
-		return config.IncarnationNode(r.Owner), nil
+		return incarnation.Node(r.Owner), nil
 	}
 	if r.Queue == nil {
 		return answerHere()
@@ -217,7 +217,7 @@ func (r *Reader) read(ctx context.Context, req request, out any,
 // named, and only that process answers, so a holder that restarted since is
 // silent rather than answered for by its successor.
 func (r *Reader) ask(ctx context.Context, req request, owner string, out any) (string, error) {
-	node := config.IncarnationNode(owner)
+	node := incarnation.Node(owner)
 	req.Owner = owner
 	raw, err := json.Marshal(req)
 	if err != nil {

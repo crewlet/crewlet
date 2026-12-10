@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
-	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -112,7 +112,7 @@ type StopRequest struct {
 	Deadline time.Time `json:"deadline"`
 	// To is the process running the turn as the turn's row names it
 	// (assistantdomain.Turn.Incarnation): its node and boot, its presence
-	// lease's owner when the turn started (config.NewIncarnation). Only
+	// lease's owner when the turn started (incarnation.New). Only
 	// that process takes the stop. REQUIRED: a stop naming no node, or no
 	// node's boot, stops nothing anywhere, as an older unreleased build
 	// gets no compatibility.
@@ -187,7 +187,7 @@ func (r ReplayRequest) target() (string, uuid.UUID) { return r.Node, r.Turn }
 
 // target is the node To names, empty where it names no node's boot.
 func (r StopRequest) target() (string, uuid.UUID) {
-	node, _, _ := config.SplitIncarnation(r.To)
+	node, _, _ := incarnation.Split(r.To)
 	return node, r.Turn
 }
 
@@ -505,10 +505,10 @@ func (f *Fleet) answerReplay(ctx context.Context, raw []byte) ([]byte, error) {
 // this one as it runs now, which took no id and stopped nothing. One naming
 // this node under another boot says it restarted, naming the boot it runs now,
 // so its asker asks once more; one naming no node, or no node's boot
-// ([config.SplitIncarnation]), is logged and answered by nobody, as one naming
+// ([incarnation.Split]), is logged and answered by nobody, as one naming
 // another node is.
 func (f *Fleet) stopElsewhere(ctx context.Context, q StopRequest) *StopReply {
-	node, _, ok := config.SplitIncarnation(q.To)
+	node, _, ok := incarnation.Split(q.To)
 	switch {
 	case q.To == "":
 		f.log.WarnContext(ctx, "assistant_fleet_request_refused", "turn", q.Turn,

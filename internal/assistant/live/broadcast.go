@@ -14,7 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
-	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -251,7 +251,7 @@ type FleetOptions struct {
 	// its frames say they came from.
 	Node string
 	// Incarnation is this process: Node and its boot, as its presence lease
-	// names it (config.NewIncarnation), the one a stop must name.
+	// names it (incarnation.New), the one a stop must name.
 	Incarnation string
 	Broker      Broker
 	// Leases is the coordination store this process holds its runner lease
@@ -341,7 +341,7 @@ func NewFleet(o FleetOptions) (*Fleet, error) {
 			"and crosses a broker that authenticates nothing", strings.Join(missing,
 			", FleetOptions."))
 	}
-	if node, _, ok := config.SplitIncarnation(o.Incarnation); !ok || node != o.Node {
+	if node, _, ok := incarnation.Split(o.Incarnation); !ok || node != o.Node {
 		return nil, fmt.Errorf("live: FleetOptions.Incarnation %q is not a boot of node %q: a stop "+
 			"names the process it is for", o.Incarnation, o.Node)
 	}
@@ -659,16 +659,16 @@ func (f *Fleet) catchUp(ctx context.Context, owner, turn uuid.UUID, node string,
 // a turn retried after a restart keeps its id; a `restarted` answering that
 // follow is two processes as one node ([Fleet.twinBoots]), believed in
 // nothing. A row naming no boot, an older build's, is an error, never gone.
-func (f *Fleet) Stop(ctx context.Context, owner, turn uuid.UUID, incarnation string) (wire.TurnState,
+func (f *Fleet) Stop(ctx context.Context, owner, turn uuid.UUID, process string) (wire.TurnState,
 	Reach, error) {
 
-	node, _, ok := config.SplitIncarnation(incarnation)
+	node, _, ok := incarnation.Split(process)
 	if !ok {
 		return "", "", fmt.Errorf("live: turn %s's record names the process %q, which is no "+
 			"node's boot (an older build's row: finish the upgrade); no stop was sent", turn,
-			incarnation)
+			process)
 	}
-	boot, followed := incarnation, false
+	boot, followed := process, false
 	for {
 		req := StopRequest{V: FleetWireVersion, To: boot, Owner: owner, Turn: turn}
 		reply, answered, err := ask(ctx, f, f.stops, topics.AssistantStop, &req)
@@ -687,7 +687,7 @@ func (f *Fleet) Stop(ctx context.Context, owner, turn uuid.UUID, incarnation str
 		case followed:
 			return "", "", errors.New("live: " + f.twinBoots(ctx, node, reply.Boot, boot))
 		}
-		if of, _, ok := config.SplitIncarnation(reply.Boot); !ok || of != node || reply.Boot == boot {
+		if of, _, ok := incarnation.Split(reply.Boot); !ok || of != node || reply.Boot == boot {
 			return "", "", fmt.Errorf("live: node %s said it restarted, naming the boot %q, which is "+
 				"not another boot of it", node, reply.Boot)
 		}
@@ -723,7 +723,7 @@ func stopped(node string, turn uuid.UUID, reply StopReply) (wire.TurnState, Reac
 // ([twinsLog]); a named boot not of node's shape is logged as malformed.
 func (f *Fleet) twinBoots(ctx context.Context, node, named, followed string) string {
 	f.metrics.Add(metrics.AssistantDuplicateBoots, 1, metrics.Attrs{"node": node})
-	if of, _, ok := config.SplitIncarnation(named); !ok || of != node {
+	if of, _, ok := incarnation.Split(named); !ok || of != node {
 		named = malformedBoot
 	}
 	pair := strings.Join(slices.Sorted(slices.Values([]string{named, followed})), " ")

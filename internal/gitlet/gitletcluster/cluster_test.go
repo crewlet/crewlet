@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/gitletfault"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
@@ -289,14 +289,14 @@ func (m *member) route(t testing.TB) {
 	// restarted the member.
 	// A BOOT OF ITS OWN each time it routes, as a process's start mints one,
 	// which the placement names from then on.
-	incarnation := config.NewIncarnation(m.id)
+	process := incarnation.New(m.id)
 	withdraw, err := estate.Serve(m.c.life.Context(), m.q, estate.ServerOptions{Taken: signedasktest.NewLedger(),
 		Held:        signedasktest.Uncounted,
-		Incarnation: incarnation, Local: memberCopy{m}, Git: memberGit{m}, Envelopes: clusterEnvelopes})
+		Incarnation: process, Local: memberCopy{m}, Git: memberGit{m}, Envelopes: clusterEnvelopes})
 	if err != nil {
 		t.Fatalf("gitletcluster: %s serves the estate: %v", m.id, err)
 	}
-	m.c.placement.boot(m.id, incarnation)
+	m.c.placement.boot(m.id, process)
 	m.withdraw = withdraw
 }
 

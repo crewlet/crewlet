@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httprelay"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -559,7 +560,7 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 		// The server answers as its node's widest incarnation, under the
 		// widest key id a keyring takes, each written into every reply.
 		nodeID, wires := widestWires(t)
-		owner := config.NewIncarnation(nodeID)
+		owner := incarnation.New(nodeID)
 		meter := &answerMeter{}
 		budget := queue.NewAnswerBudget(meter)
 		// A person takes control under the widest seat handle and epoch.
@@ -759,7 +760,7 @@ func TestARenewalAtItsWidestSealsUnder32KiB(t *testing.T) {
 	req.Deadline = time.Now().Truncate(time.Second).Add(2*time.Second - time.Nanosecond).
 		In(time.FixedZone("", 5*3600+45*60))
 	req.BudgetMS, req.Order, req.More = int64(math.MaxInt64/time.Millisecond), math.MaxInt64, maxMore
-	req.Holder, req.Node, req.TurnID = config.NewIncarnation(nodeID), nodeID, uuid.NewString()
+	req.Holder, req.Node, req.TurnID = incarnation.New(nodeID), nodeID, uuid.NewString()
 	req.After = after{Hub: newHub(t, job, NewLimits(nil)).ID(), FrameN: math.MaxInt64, ViewN: math.MaxInt64}
 	req.Watchers = make([]Watcher, MaxNodeWatchers)
 	for i := range req.Watchers {

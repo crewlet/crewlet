@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -46,7 +47,7 @@ type Deps struct {
 	// Node is this node's id, recorded on every turn it runs.
 	Node string
 	// Incarnation is this process, Node and its boot as its presence lease
-	// names it (config.NewIncarnation), recorded on every turn it runs: what
+	// names it (incarnation.New), recorded on every turn it runs: what
 	// a stop from another node is addressed to (assistantdomain.NewTurn).
 	Incarnation string
 
@@ -179,7 +180,7 @@ func New(d Deps) (*Service, error) {
 		return nil, fmt.Errorf("assistant: Deps.%s required: the assistant runs beside an "+
 			"engine that holds every one of them", strings.Join(missing, ", Deps."))
 	}
-	if node, _, ok := config.SplitIncarnation(d.Incarnation); !ok || node != d.Node {
+	if node, _, ok := incarnation.Split(d.Incarnation); !ok || node != d.Node {
 		return nil, fmt.Errorf("assistant: Deps.Incarnation %q is not a boot of node %q: a turn "+
 			"records the process that runs it", d.Incarnation, d.Node)
 	}

@@ -95,7 +95,7 @@ func TestAWriteAskedOfARestartedNodeLandsOnceAtTheBootItNames(t *testing.T) {
 //
 // Mutations, each red: the replying node or the request id unchecked
 // (OpenReply's Answers check); another node's boot, a malformed one
-// (config.SplitIncarnation) or the one asked followed; followed again after a
+// (incarnation.Split) or the one asked followed; followed again after a
 // second restart; that restart, or the follow not sent, believed (unserved).
 func TestARestartReplyIsFollowedOnceAndOnlyToTheNodeAsked(t *testing.T) {
 	t.Parallel()
@@ -223,7 +223,7 @@ func (a *restartingAsker) addressed() []string {
 // Mutations, each red: the server admits with Admit (the target ignored: the
 // copy for data-b runs here); the target compared by node alone (the earlier
 // boot's runs); a request naming no node admitted; a malformed boot read as
-// this node's earlier boot (notAddressed's SplitIncarnation check).
+// this node's earlier boot (notAddressed's incarnation.Split check).
 func TestARequestIsTakenOnlyByTheNodeItNamesAsItRunsNow(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

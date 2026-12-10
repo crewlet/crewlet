@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/incarnation"
 )
 
 // Leases is the coordination store as the fleet holds this process's runner
@@ -161,8 +161,8 @@ func runners(ctx context.Context, leases Leases) (map[string]bool, error) {
 	}
 	nodes := make(map[string]bool, len(live))
 	for _, l := range live {
-		incarnation, _ := coord.ClassAssistantRunner.Name(l.Resource)
-		if node, _, ok := config.SplitIncarnation(incarnation); ok {
+		owner, _ := coord.ClassAssistantRunner.Name(l.Resource)
+		if node, _, ok := incarnation.Split(owner); ok {
 			nodes[node] = true
 		}
 	}

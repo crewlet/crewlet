@@ -15,8 +15,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/browser/holderask"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -185,7 +185,7 @@ func serve(t *testing.T, broker *memory.Broker, process string, a answer) *stand
 	t.Helper()
 	s := &standIn{answer: a}
 	guard := suiteWire().Guard(signedasktest.Uncounted)
-	unsub, err := startedClient(t, broker).Serve(t.Context(), suiteSubject(config.IncarnationNode(process)),
+	unsub, err := startedClient(t, broker).Serve(t.Context(), suiteSubject(incarnation.Node(process)),
 		queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
 			admitted := suiteWire().Admit(ctx, raw, guard, time.Now())
 			if admitted.Disposition != signedask.Admitted {

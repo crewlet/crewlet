@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/signedask"
 )
@@ -64,7 +64,7 @@ func (rl *Relay) Forward(ctx context.Context, w http.ResponseWriter, req *Reques
 	defer func() { _ = stop(context.WithoutCancel(ctx)) }()
 	defer close(in.stopped)
 
-	node := config.IncarnationNode(owner)
+	node := incarnation.Node(owner)
 	verdict, why := rl.open(ctx, giveUp, node, owner, id, req, in)
 	switch verdict {
 	case Elsewhere:

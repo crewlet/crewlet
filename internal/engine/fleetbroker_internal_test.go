@@ -1132,7 +1132,7 @@ func TestABrokerRequestToAnEarlierBootRunsNothingAndTheBootItNamesIsAsked(t *tes
 //
 // Mutations, each red: the replying node or the request id unchecked
 // (OpenReply's Answers check); another node's boot or a malformed one
-// (config.SplitIncarnation) followed; followed again after a second restart;
+// (incarnation.Split) followed; followed again after a second restart;
 // that restart believed; the follow not sent reported as never sent.
 func TestABrokerRestartReplyIsFollowedOnceAndOnlyToTheMemberAsked(t *testing.T) {
 	t.Parallel()

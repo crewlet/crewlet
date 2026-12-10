@@ -39,7 +39,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"extension": true, "externaltest": true, "fixedwait": true, "fleet": true, "fleetsecrets": true, "flock": true,
 		"foldername": true, "github": true, "gitlab": true, "gitproc": true, "gitref": true, "gittest": true, "admob": true, "adsense": true, "googleads": true, "googleanalytics": true, "googleplay": true, "googleauth": true, "googlecloud": true, "googlegrowth": true, "growth": true, "holderask": true, "home": true, "homecache": true, "host": true, "hostbox": true, "hostreach": true,
 		"helperbuild": true, "helpersource": true, "hostboxtest": true, "httpjson": true, "httprelay": true, "httpx": true, "httpxtest": true, "iam": true,
-		"iamapi": true, "iamdomain": true, "imagetest": true, "inbox": true, "insights": true, "integration": true, "notice": true, "issuereport": true,
+		"iamapi": true, "iamdomain": true, "imagetest": true, "inbox": true, "incarnation": true, "insights": true, "integration": true, "notice": true, "issuereport": true,
 		"integrationtest": true, "jetstream": true, "jetstreamtest": true,
 		"jira": true, "jsapi": true, "jsapitest": true, "jsinflight": true, "jsoncarry": true, "jsonform": true, "jsonscan": true, "jsonwhole": true,
 		"jsprovision": true, "jwks": true, "kept": true, "keyset": true,

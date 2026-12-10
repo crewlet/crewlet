@@ -844,7 +844,7 @@ func (c SessionCapture) RunStart() RunStart {
 // took a capture ([SessionCapture.Taker]).
 //
 // ONE HUNDRED AND TWENTY-EIGHT BYTES, from the incarnation's shape,
-// `<node>:<uuid>` (internal/config's NewIncarnation): a node id at its
+// `<node>:<uuid>` (internal/incarnation's New): a node id at its
 // grammar's sixty-four bytes, the separator and a uuid's thirty-six are 101,
 // and the rest is room. The engine writes both, never a box, and the row's
 // budget counts each at this bound (TestTheWholeRowFitsItsBudget). The taker

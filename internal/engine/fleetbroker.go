@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -332,7 +333,7 @@ type brokerRequest struct {
 	Deadline time.Time `json:"deadline"`
 
 	// Member is the member asked, as it runs now: its incarnation, as its
-	// presence lease names it (config.NewIncarnation). A member admits only a
+	// presence lease names it (incarnation.New). A member admits only a
 	// request naming itself as it runs now ([Engine.answerBroker]). REQUIRED:
 	// one naming no member runs nowhere, as an older unreleased build gets no
 	// compatibility.
@@ -377,7 +378,7 @@ type brokerReply struct {
 	Code    string               `json:"code,omitempty"`
 	Detail  string               `json:"detail,omitempty"`
 	// Boot is, on a [brokerCodeRestarted] reply and only there, the boot that
-	// answered (config.NewIncarnation): the one its asker asks again
+	// answered (incarnation.New): the one its asker asks again
 	// ([FleetBroker.ask]).
 	Boot string `json:"boot,omitempty"`
 }
@@ -583,13 +584,13 @@ func (e *Engine) answerBroker(ctx context.Context, raw []byte, taken *signedask.
 
 // brokerNotAddressed answers a request the fleet signed for some member other
 // than this one as it runs now, which took no id and ran nothing: one naming no
-// member, or no member's boot ([config.SplitIncarnation]), is refused as
+// member, or no member's boot ([incarnation.Split]), is refused as
 // stale; one naming this member under another boot says it restarted, which
 // its asker tells apart from a fault; one naming another member says so.
 func (e *Engine) brokerNotAddressed(ctx context.Context, admitted signedask.Admission[brokerRequest]) brokerReply {
 	req := admitted.Request
 	out := brokerReply{Node: e.id, Request: admitted.ID}
-	to, _, ok := config.SplitIncarnation(req.Member)
+	to, _, ok := incarnation.Split(req.Member)
 	switch {
 	case req.Member == "":
 		out.Code, out.Detail = brokerCodeStale, fmt.Sprintf("%s: the request names no member "+
@@ -658,7 +659,7 @@ func (e *Engine) removeHere(ctx context.Context, peer, node string, by iam.Actor
 }
 
 // presentNode is one live node as its presence lease names it: what it is, and
-// the owner it runs as (config.NewIncarnation), which a request to it names.
+// the owner it runs as (incarnation.New), which a request to it names.
 type presentNode struct {
 	profile placement.NodeProfile
 	owner   string
@@ -805,7 +806,7 @@ func unsentAsk(member askedMember, followed bool, err error) (brokerReply, asked
 // ([twinsLog]); a named boot not of member's shape is logged as malformed.
 func (f *FleetBroker) twinBoots(ctx context.Context, member, named, followed string) string {
 	f.e.metrics.Add(metrics.BrokerDuplicateBoots, 1, metrics.Attrs{"member": member})
-	if of, _, ok := config.SplitIncarnation(named); !ok || of != member {
+	if of, _, ok := incarnation.Split(named); !ok || of != member {
 		named = malformedBoot
 	}
 	pair := strings.Join(slices.Sorted(slices.Values([]string{named, followed})), " ")
@@ -845,10 +846,10 @@ func (t *twinsLog) fresh(member, pair string) bool {
 
 // followMember is the boot a [brokerCodeRestarted] reply from member names,
 // asked once more, or why it is not believed: another boot of member's node
-// ([config.SplitIncarnation]) than the one asked. One naming none, a malformed
+// ([incarnation.Split]) than the one asked. One naming none, a malformed
 // boot, another node's or the same boot is malformed, as an unbelieved reply is.
 func followMember(member askedMember, reply brokerReply) (string, string) {
-	if of, _, ok := config.SplitIncarnation(reply.Boot); !ok || of != member.node || reply.Boot == member.owner {
+	if of, _, ok := incarnation.Split(reply.Boot); !ok || of != member.node || reply.Boot == member.owner {
 		return "", fmt.Sprintf("it said it restarted, naming the boot %q, which is not "+
 			"another boot of %s", reply.Boot, member.node)
 	}
