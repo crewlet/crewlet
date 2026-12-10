@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/inbox"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -49,6 +50,15 @@ func liveRelaySubject(node string) string {
 // presence frame or state-log record verifies as one.
 const liveRelayChannel = "live.relay"
 
+// liveRelayClockAllowance is how far the relay lets a follower's clock and its
+// server's stand apart: twice [objstore.AssumedClockSkew], the most two
+// machines differ before `clock_skew` is raised. A server admits an ask until
+// its deadline plus this by its own clock, and holds it no longer than
+// [liveRelayWait] on its own runtime clock. A copy inside the window reads the
+// server's ring and changes nothing, and its answer names the copy's id, which
+// no follower believes unless it sent it.
+const liveRelayClockAllowance = 2 * objstore.AssumedClockSkew
+
 // relayWire is the relay's envelopes: one per node, both halves, since a data
 // node both asks (as a follower) and answers (as a server).
 type relayWire = signedask.Channel[relayAsk, relayAnswer]
@@ -57,7 +67,7 @@ type relayWire = signedask.Channel[relayAsk, relayAnswer]
 // keyring is required on every node, so this fails only on a bootstrap
 // [config.Bootstrap.Validate] already refuses.
 func newRelayWire(ring recordseal.Keyring) (*relayWire, error) {
-	wire, err := signedask.New[relayAsk, relayAnswer](liveRelayChannel, ring)
+	wire, err := signedask.New[relayAsk, relayAnswer](liveRelayChannel, ring, liveRelayClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the live relay's envelopes: %w", err)
 	}

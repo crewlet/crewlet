@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -49,6 +50,16 @@ const fleetBrokerSubjectPrefix = "crewlet.fleet.broker"
 // route runs on the asking node (package doc, "Broker membership").
 const fleetBrokerChannel = "fleet.broker"
 
+// fleetBrokerClockAllowance is how far the channel lets an asking node's clock
+// and a member's stand apart: twice [objstore.AssumedClockSkew], the most two
+// machines differ before `clock_skew` is raised. A member admits a request
+// until its deadline plus this by its own clock, and only one naming it as it
+// runs now ([brokerRequest.Member]). A copy inside the window is refused by
+// the guard at the process that took it; after a restart it names the
+// member's earlier boot, so it is not addressed, and a removal's id is kept in
+// the member's file besides. A group read is answered from memory.
+const fleetBrokerClockAllowance = 2 * objstore.AssumedClockSkew
+
 // brokerWire is the broker-membership channel's envelopes: one per node, both
 // halves, since a member both asks and answers.
 type brokerWire = signedask.Channel[brokerRequest, brokerReply]
@@ -58,7 +69,7 @@ type brokerWire = signedask.Channel[brokerRequest, brokerReply]
 // every node, so this fails only on a bootstrap [config.Bootstrap.Validate]
 // would already have refused.
 func newBrokerWire(ring recordseal.Keyring) (*brokerWire, error) {
-	wire, err := signedask.New[brokerRequest, brokerReply](fleetBrokerChannel, ring)
+	wire, err := signedask.New[brokerRequest, brokerReply](fleetBrokerChannel, ring, fleetBrokerClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the fleet broker's envelopes: %w", err)
 	}

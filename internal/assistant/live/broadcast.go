@@ -77,15 +77,33 @@ const (
 	FrameValidity = 30 * time.Second
 
 	// FrameClockAllowance is how far the frame channel lets the running
-	// node's clock and a follower's stand apart (internal/signedask's
-	// ClockAllowance, which the engine builds [FrameChannel] with): the most
-	// two machines stand apart before `clock_skew` is raised, twice
-	// objstore.AssumedClockSkew. A copy replayed inside it shows nothing
+	// node's clock and a follower's stand apart (the allowance the engine
+	// builds [FrameChannel] with): the most two machines stand apart before
+	// `clock_skew` is raised, twice objstore.AssumedClockSkew. A copy replayed inside it shows nothing
 	// twice or out of order: a follower writes a frame only as the seq after
 	// the last it wrote, which is the frame the running node numbered there,
 	// and a copy further on makes it ask for what it missed, as a lost frame
 	// does (ADR-0031).
 	FrameClockAllowance = 2 * objstore.AssumedClockSkew
+
+	// ReplayClockAllowance is how far the replay channel lets an asking
+	// node's clock and the running node's stand apart, as
+	// [FrameClockAllowance] does. A node admits a replay or a probe until its
+	// deadline plus this by its own clock, and reads on the request's wait
+	// ([ReplayRequest.BudgetMS]). A copy inside the window reads frames again
+	// into a page encrypted to the fleet under [ReplayAAD], bound to the
+	// copy's id, and a probe answers a sequence number; neither changes
+	// anything.
+	ReplayClockAllowance = 2 * objstore.AssumedClockSkew
+
+	// StopClockAllowance is how far the stop channel lets an asking node's
+	// clock and the running node's stand apart, as [FrameClockAllowance]
+	// does. The running node admits a stop until its deadline plus this by
+	// its own clock, and only one naming it as it runs now ([StopRequest.To]).
+	// A copy inside the window is refused by the guard, its id kept in the
+	// node's file; after a restart it names the node's earlier boot and stops
+	// nothing.
+	StopClockAllowance = 2 * objstore.AssumedClockSkew
 
 	// DefaultAskBudget is how long a node waits for the running node to
 	// answer a replay or a Stop: the fleet's read budget, the bound every
@@ -238,8 +256,9 @@ type FleetOptions struct {
 	// Cipher encrypts every frame and replayed page (internal/secrets).
 	Cipher Cipher
 	// Frames, Replays and Stops are the three channels, built by the
-	// engine over the fleet keyring in [FrameChannel] (with
-	// [FrameClockAllowance]), [ReplayChannel] and [StopChannel].
+	// engine over the fleet keyring in [FrameChannel], [ReplayChannel] and
+	// [StopChannel], with [FrameClockAllowance], [ReplayClockAllowance] and
+	// [StopClockAllowance].
 	Frames  *signedask.OneWay[Sealed]
 	Replays *signedask.Channel[ReplayRequest, ReplayReply]
 	Stops   *signedask.Channel[StopRequest, StopReply]

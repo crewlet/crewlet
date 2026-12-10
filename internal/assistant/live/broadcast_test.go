@@ -179,15 +179,15 @@ func nodeLogged(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Ser
 	}
 	t.Cleanup(func() { _ = q.Stop(context.Background()) })
 	frames, err := signedask.NewOneWay[Sealed](FrameChannel, keys.ring,
-		signedask.ClockAllowance(FrameClockAllowance))
+		FrameClockAllowance)
 	if err != nil {
 		t.Fatal(err)
 	}
-	replays, err := signedask.New[ReplayRequest, ReplayReply](ReplayChannel, keys.ring)
+	replays, err := signedask.New[ReplayRequest, ReplayReply](ReplayChannel, keys.ring, ReplayClockAllowance)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stops, err := signedask.New[StopRequest, StopReply](StopChannel, keys.ring)
+	stops, err := signedask.New[StopRequest, StopReply](StopChannel, keys.ring, StopClockAllowance)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestAFrameTheFleetDidNotSealIsDropped(t *testing.T) {
 	follower, _ := node(t, b, "node-b", fleet, &server{})
 
 	stranger := keysOf(t, "another-fleets-material", 2)
-	strangers, err := signedask.NewOneWay[Sealed](FrameChannel, stranger.ring)
+	strangers, err := signedask.NewOneWay[Sealed](FrameChannel, stranger.ring, FrameClockAllowance)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -621,7 +621,7 @@ func (h *aboveDebug) messages() []string {
 
 func mustOneWay(t *testing.T, ring recordseal.Keyring) *signedask.OneWay[Sealed] {
 	t.Helper()
-	w, err := signedask.NewOneWay[Sealed](FrameChannel, ring)
+	w, err := signedask.NewOneWay[Sealed](FrameChannel, ring, FrameClockAllowance)
 	if err != nil {
 		t.Fatal(err)
 	}

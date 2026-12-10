@@ -260,7 +260,7 @@ func TestAViewRequestNamingAMemberThisBuildDoesNotDeclareRunsNothing(t *testing.
 		h := newHub(t, job, NewLimits(nil))
 		s := newViewServer(t, &openingsOf{verdict: httprelay.Serve, hub: h}, queue.NewAnswerBudget(nil))
 		raw, err := signedask.New[rawRequest, viewReply](ViewChannel, fleetRing,
-			signedask.ClockAllowance(ClockAllowance))
+			ClockAllowance)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -328,7 +328,7 @@ func TestAViewTheFleetDidNotSignIsAnsweredWithNothing(t *testing.T) {
 		h := newHub(t, job, NewLimits(nil))
 		s := newViewServer(t, &openingsOf{verdict: httprelay.Serve, hub: h}, queue.NewAnswerBudget(nil))
 		elsewhere, err := signedask.New[viewRequest, viewReply](ViewChannel,
-			recordseal.OneKey("k9", "another fleet's key material"))
+			recordseal.OneKey("k9", "another fleet's key material"), ClockAllowance)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -242,7 +242,7 @@ type pushed struct {
 
 func newPushedEntry(t *testing.T) *pushedEntry {
 	t.Helper()
-	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring)
+	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring, frameClockAllowance)
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
@@ -417,7 +417,7 @@ func startedOn(t *testing.T, broker *memory.Broker) *memory.Queue {
 // openChannel is the fleet's OPEN channel, as the case's relays sign it.
 func openChannel(t *testing.T) *signedask.Channel[openRequest, openReply] {
 	t.Helper()
-	opens, err := signedask.New[openRequest, openReply]("testrelay.open", ring)
+	opens, err := signedask.New[openRequest, openReply]("testrelay.open", ring, openClockAllowance)
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
@@ -525,7 +525,7 @@ func forAnotherRequest(int, openRequest) openReply {
 // one frame, "served", and reports whether the entry acknowledged it.
 func pushResponse(t *testing.T, broker *memory.Broker, exchange string) bool {
 	t.Helper()
-	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring)
+	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring, frameClockAllowance)
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
@@ -1658,7 +1658,8 @@ func TestAnOpenTheFleetDidNotSignRunsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var ran atomic.Bool
 		rl := bubbledHolder(t, serveAll, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran.Store(true) }))
-		other, err := signedask.New[openRequest, openReply]("testrelay.open", recordseal.OneKey("k", "another-fleet"))
+		other, err := signedask.New[openRequest, openReply]("testrelay.open", recordseal.OneKey("k", "another-fleet"),
+			openClockAllowance)
 		if err != nil {
 			t.Fatalf("signedask.New: %v", err)
 		}

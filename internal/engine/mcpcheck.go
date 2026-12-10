@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -107,6 +108,16 @@ type MCPCheckedNode struct {
 
 // mcpCheckChannel names the signed channel a test request crosses.
 const mcpCheckChannel = "mcp.check"
+
+// mcpCheckClockAllowance is how far the test channel lets an asker's clock and
+// an answering node's stand apart: twice [objstore.AssumedClockSkew], the most
+// two machines differ before `clock_skew` is raised. A node admits a request
+// until its deadline plus this by its own clock, and only where the request
+// asks it; its test runs on the request's wait ([mcpCheckAsk.BudgetMS]). A
+// copy inside the window is refused by the guard at the process that took it;
+// after a restart one copy may run the test once more there
+// ([mcpCheckAsk.Writes] says why that is accepted).
+const mcpCheckClockAllowance = 2 * objstore.AssumedClockSkew
 
 // mcpCheckWire is the request and reply version this build speaks; a node
 // answers only a request in its own version, and an asker reads only a
@@ -210,7 +221,7 @@ type mcpChecks struct {
 // keyring every state-log record is signed under, its guard counting the ids
 // it holds where held binds it.
 func newMCPChecks(ring recordseal.Keyring, held signedask.Meter) (*mcpChecks, error) {
-	wire, err := signedask.New[mcpCheckAsk, mcpCheckReply](mcpCheckChannel, ring)
+	wire, err := signedask.New[mcpCheckAsk, mcpCheckReply](mcpCheckChannel, ring, mcpCheckClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the MCP test channel's envelopes: %w", err)
 	}

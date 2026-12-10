@@ -117,7 +117,7 @@ var suiteWire = sync.OnceValue(func() *signedask.Channel[question, response] { r
 
 // wireOf is the suite channel's signature under ring, its replies read as R.
 func wireOf[R signedask.Reply](ring recordseal.Keyring) *signedask.Channel[question, R] {
-	w, err := signedask.New[question, R]("holderask.suite", ring)
+	w, err := signedask.New[question, R]("holderask.suite", ring, 0)
 	if err != nil {
 		panic(err)
 	}

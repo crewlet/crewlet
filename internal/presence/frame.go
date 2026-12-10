@@ -23,9 +23,9 @@ const Channel = "presence"
 type Wire = signedask.OneWay[Frame]
 
 // FrameClockAllowance is how far the wire lets the clock of the node that
-// seals a frame and the clock of a node that hears it stand apart
-// (internal/signedask's ClockAllowance): the most two machines stand apart
-// before `clock_skew` is raised, twice objstore.AssumedClockSkew, so no node
+// seals a frame and the clock of a node that hears it stand apart (the
+// allowance internal/signedask's NewOneWay takes): the most two machines
+// differ before `clock_skew` is raised, twice objstore.AssumedClockSkew, so no node
 // refuses a peer's frames, and hides the peer's people, over a clock the fleet
 // still tolerates. What a copy of a frame believed inside it can show is
 // weighed in the package doc and ADR-0038.

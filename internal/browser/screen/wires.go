@@ -24,9 +24,9 @@ const (
 )
 
 // ClockAllowance is how far apart the browser's channels let two nodes' clocks
-// stand (internal/signedask's ClockAllowance): the most any two machines stand
-// apart while no node raises `clock_skew` ([objstore.AssumedClockSkew],
-// twice). A live message is believed until its `until` plus this, two hours
+// stand (the allowance internal/signedask's New and NewOneWay take): the most
+// any two machines stand apart while no node raises `clock_skew`
+// ([objstore.AssumedClockSkew], twice). A live message is believed until its `until` plus this, two hours
 // and thirty seconds at most, and what keeps a copy of one harmless that long
 // is that a follower takes only the hub its newest answer named, and only
 // what is newer than it took. A seat's holder keeps the id of each watch,
@@ -48,11 +48,11 @@ type Wires struct {
 // NewWires builds a node's halves of the browser's channels from the fleet
 // keyring, refusing one signedask refuses: no active key, or none at all.
 func NewWires(ring recordseal.Keyring) (*Wires, error) {
-	views, err := signedask.New[viewRequest, viewReply](ViewChannel, ring, signedask.ClockAllowance(ClockAllowance))
+	views, err := signedask.New[viewRequest, viewReply](ViewChannel, ring, ClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("screen: the signature of a watch of a seat's browser: %w", err)
 	}
-	frames, err := signedask.NewOneWay[liveMessage](FrameChannel, ring, signedask.ClockAllowance(ClockAllowance))
+	frames, err := signedask.NewOneWay[liveMessage](FrameChannel, ring, ClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("screen: the seal of a seat's browser screen: %w", err)
 	}

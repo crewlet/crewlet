@@ -72,15 +72,15 @@ func fleetAsking(t *testing.T, budget time.Duration, a, b evals.RigOptions) (*as
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = q.Stop(context.Background()) })
-		frames, err := signedask.NewOneWay[live.Sealed](live.FrameChannel, ring)
+		frames, err := signedask.NewOneWay[live.Sealed](live.FrameChannel, ring, live.FrameClockAllowance)
 		if err != nil {
 			t.Fatal(err)
 		}
-		replays, err := signedask.New[live.ReplayRequest, live.ReplayReply](live.ReplayChannel, ring)
+		replays, err := signedask.New[live.ReplayRequest, live.ReplayReply](live.ReplayChannel, ring, live.ReplayClockAllowance)
 		if err != nil {
 			t.Fatal(err)
 		}
-		stops, err := signedask.New[live.StopRequest, live.StopReply](live.StopChannel, ring)
+		stops, err := signedask.New[live.StopRequest, live.StopReply](live.StopChannel, ring, live.StopClockAllowance)
 		if err != nil {
 			t.Fatal(err)
 		}

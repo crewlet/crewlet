@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -100,6 +101,24 @@ type Relay struct {
 	serving context.Context
 }
 
+// openClockAllowance is how far the OPEN channel lets an entry's clock and a
+// holder's stand apart: twice [objstore.AssumedClockSkew], the most two
+// machines differ before `clock_skew` is raised. A holder admits an OPEN or a
+// CLOSE until its deadline plus this by its own clock; the holder answers at
+// once, and the exchange then runs on its own clock ([Heartbeat], [Idle]). A
+// copy inside the window is taken once by the guard and [Relay.known] in one
+// process, and after a restart it names the holder's earlier incarnation, so
+// it is answered [Elsewhere] and runs nothing ([openRequest.Owner]).
+const openClockAllowance = 2 * objstore.AssumedClockSkew
+
+// frameClockAllowance is how far the frame channel lets a holder's clock and
+// an entry's stand apart, as [openClockAllowance] does. An entry admits a
+// frame until its deadline plus this by its own clock, so an entry whose clock
+// stands ahead of the holder's by more than the push's wait still takes the
+// response. A copy inside the window is acknowledged and written once by its
+// Seq, and nobody serves the exchange's subject once the exchange ends.
+const frameClockAllowance = 2 * objstore.AssumedClockSkew
+
 // New builds a relay, or refuses options that could not make one.
 func New(opts Options) (*Relay, error) {
 	switch {
@@ -112,11 +131,11 @@ func New(opts Options) (*Relay, error) {
 	case opts.Answers == nil:
 		return nil, errors.New("httprelay: a relay needs the node's answer budget")
 	}
-	opens, err := signedask.New[openRequest, openReply](opts.Name+".open", opts.Keyring)
+	opens, err := signedask.New[openRequest, openReply](opts.Name+".open", opts.Keyring, openClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("httprelay: %w", err)
 	}
-	frames, err := signedask.New[frameRequest, frameReply](opts.Name+".frame", opts.Keyring)
+	frames, err := signedask.New[frameRequest, frameReply](opts.Name+".frame", opts.Keyring, frameClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("httprelay: %w", err)
 	}

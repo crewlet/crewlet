@@ -924,13 +924,14 @@ func TestARelayServerAnswersOnlyAnAskTheFleetSigned(t *testing.T) {
 			"unserved and nothing", got)
 	}
 	late := ask
-	late.ID, late.Deadline = signedask.NewID(), now.Add(-time.Second)
+	late.ID, late.Deadline = signedask.NewID(), now.Add(-liveRelayClockAllowance)
 	sealedLate, err := wire.SealRequest(late)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := r.answerSealed(ctx, sealedLate, now); !got.Unserved || len(got.Batches) != 0 {
-		t.Errorf("an ask past its deadline was answered %+v, want unserved and nothing", got)
+		t.Errorf("an ask past its deadline and the channel's allowance was answered %+v, want "+
+			"unserved and nothing", got)
 	}
 
 	if _, err := newLiveRelay("a", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil).serve(ctx); err == nil {
