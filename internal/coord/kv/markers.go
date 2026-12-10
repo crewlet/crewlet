@@ -203,11 +203,27 @@ type leaderPurge struct {
 	conn    *nats.Conn
 	subject string // the PURGE subject of this bucket's stream, in the client's API
 	pre     string // the subject prefix a key is written under
-	timeout time.Duration
+	// term is how long a purge whose caller set no deadline waits: a purge
+	// is the stream's file-store work, a metadata write, so its bucket's ask
+	// term ([settledBucket.ask]), never the request term a loaded member
+	// outlasts. ONE ask: the sweep's next tick is its re-ask.
+	term time.Duration
 }
 
-// newLeaderPurge addresses the purges of kv's stream in the API js speaks.
+// askTermer is a bucket that knows how long one metadata write on its stream
+// waits: one settled where it was opened ([settledBucket.ask]).
+type askTermer interface {
+	askTerm() time.Duration
+}
+
+// newLeaderPurge addresses the purges of kv's stream in the API js speaks;
+// kv is a bucket settled where it was opened, which knows its ask term.
 func newLeaderPurge(js jetstream.JetStream, kv jetstream.KeyValue) (*leaderPurge, error) {
+	b, ok := kv.(askTermer)
+	if !ok {
+		return nil, fmt.Errorf("coord/kv: purge %s: it is not a bucket settled where it was "+
+			"opened, so nothing knows its metadata writes' term", kv.Bucket())
+	}
 	api, err := jsapi.Of(js)
 	if err != nil {
 		return nil, err
@@ -217,8 +233,7 @@ func newLeaderPurge(js jetstream.JetStream, kv jetstream.KeyValue) (*leaderPurge
 		return nil, err
 	}
 	return &leaderPurge{
-		conn: js.Conn(), subject: subject, pre: bucketSubjects(kv),
-		timeout: js.Options().DefaultTimeout,
+		conn: js.Conn(), subject: subject, pre: bucketSubjects(kv), term: b.askTerm(),
 	}, nil
 }
 
@@ -228,7 +243,7 @@ func newLeaderPurge(js jetstream.JetStream, kv jetstream.KeyValue) (*leaderPurge
 func (p *leaderPurge) through(ctx context.Context, key string, revision uint64) (uint64, error) {
 	if _, bounded := ctx.Deadline(); !bounded {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, p.timeout)
+		ctx, cancel = context.WithTimeout(ctx, p.term)
 		defer cancel()
 	}
 	// "Purge up to but not including sequence", so one past the marker.

@@ -163,11 +163,13 @@ func (a API) String() string {
 // coordination compare-and-set's wait on a leader's in-flight answer
 // (internal/jsinflight's Decide), boot steps and duty ticks.
 //
-// A write's acknowledgement is milliseconds (a raft commit, ~1.5 ms idle), so
-// a request unanswered at five seconds will never be answered. A write cannot
-// be re-asked (a second publish is a second write), so it holds ONE request;
-// a read is re-asked at none, two and four seconds ([jsprovision.ReAsk]). A
-// WRITE ACROSS A LINK IS GIVEN MORE ([WriteSends], [WriteBound], [Budget]).
+// A PUBLISH'S ACKNOWLEDGEMENT is milliseconds (a raft commit, ~1.5 ms idle),
+// so one unanswered at five seconds will never be answered; it cannot be
+// re-asked (a second publish is a second write), so it holds ONE request, and
+// one across a link is given more ([WriteSends], [WriteBound], [Budget]).
+// NOT A METADATA WRITE: a stream's or consumer's create, update or delete is
+// file-store work a loaded member takes seconds over, and waits
+// [jsprovision.AskTerm] (#2468); a metadata read waits [jsprovision.ReadTerm].
 const RequestTerm = 5 * time.Second
 
 // WindowCrossing is the longest the bytes a link's window holds out, both
@@ -195,19 +197,25 @@ func (a API) Client(nc *nats.Conn) (jetstream.JetStream, error) {
 
 // Push is the client's legacy JetStream context over nc in this API, the one
 // a push consumer is subscribed through (the jetstream package has none), its
-// every request held to [RequestTerm] where its caller set no deadline: what
-// the client's own KV watch builds (nats.go jetstream/kv.go legacyJetStream),
-// for a caller that subscribes its own (internal/coord/kv's bucket watch).
-func (a API) Push(nc *nats.Conn) (nats.JetStreamContext, error) {
+// every request held to wait where its caller set no deadline: what the
+// client's own KV watch builds (nats.go jetstream/kv.go legacyJetStream), for
+// a caller that subscribes its own (internal/coord/kv's bucket watch). Its
+// requests are the consumer's create and the client's re-creates of it, so
+// wait is a metadata write's term ([jsprovision.AskTerm]), never
+// [RequestTerm]; a wait of zero or less, which the client would read as
+// none, is refused.
+func (a API) Push(nc *nats.Conn, wait time.Duration) (nats.JetStreamContext, error) {
 	switch {
 	case !a.named:
 		return nil, ErrUnnamed
 	case nc == nil:
 		return nil, errors.New("jsapi: a NATS connection is required")
+	case wait <= 0:
+		return nil, fmt.Errorf("jsapi: a push context's wait is %v; it needs the term of a metadata write", wait)
 	case a.domain == "":
-		return nc.JetStream(nats.MaxWait(RequestTerm))
+		return nc.JetStream(nats.MaxWait(wait))
 	}
-	return nc.JetStream(nats.Domain(a.domain), nats.MaxWait(RequestTerm))
+	return nc.JetStream(nats.Domain(a.domain), nats.MaxWait(wait))
 }
 
 // accountPrefix is the prefix of every subject the account's own JetStream
