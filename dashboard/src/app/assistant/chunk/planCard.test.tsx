@@ -3356,6 +3356,133 @@ test("a press on a step's run whose card closed before the engine took it leaves
   }
 });
 
+// WHAT A CLOSED CARD'S ACT COMES BACK WITH IS THE PLAN'S (ADR-0186): the
+// plan's own claim of a step's run, or its check before the run, is out as
+// Ask Crewlet closes, after a press made elsewhere or none. A claim granted
+// is handed back as though it never ran, and a check's reading or a refusal
+// is kept, so the card drawn again past the engine's gap goes on from it:
+// the run is claimed and the app asked, which answers that press, or the
+// refusal is said with Try again, and nothing more is taken through a read
+// and after. Mutation: keep a claim a closed card handed back as run, or
+// drop what a closed card's check or claim came back with, and the step
+// waits for Continue.
+test.each([
+  ["its claim of the step's run", "a press made elsewhere taken before it"],
+  ["its claim of the step's run", "no press"],
+  ["its check before the run", "a press made elsewhere taken before it"],
+  ["its check before the run", "no press"],
+  ["its claim of the step's run", "a gateway's refusal"],
+  ["its check before the run", "the engine's refusal"],
+] as const)(
+  "a card closed with %s out, with %s, goes on from it once drawn again",
+  async (out, how) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const engine = claimingEngine();
+    const checked = out === "its check before the run";
+    // A STEP NO CHECK WATCHES is claimed at once; one its check watches is checked first.
+    if (!checked) engine.change(({ watch: _watch, ...s }) => s);
+    const answered = gateOpen();
+    const refusal =
+      how === "a gateway's refusal"
+        ? new LeaseError(502, { error: "bad_gateway", detail: "Upstream timed out" })
+        : how === "the engine's refusal"
+          ? new LeaseError(503, { error: "unavailable", message: NO_CHECK }, null, true)
+          : null;
+    // THE ACT'S ANSWER comes back as the gate opens: the engine's, or a refusal in its place.
+    const back = refusal ? answered.wait.then(() => Promise.reject(refusal)) : answered.wait;
+    if (checked) engine.checkGates.set(1, back);
+    else engine.gates.set(1, { before: back });
+    const desk = declinableDesktop(false);
+    const refusals = ["Something in front of the engine answered 502.", NO_CHECK];
+    const says = () => {
+      const step = stepItem("Invite the company reader");
+      return {
+        checks: engine.says().checks,
+        claims: call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/claim")
+          .length,
+        asked: desk.pending.length,
+        cont: engine.says().cont,
+        tryAgain: engine.says().tryAgain,
+        said: refusals.some((words) => within(step).queryByText(words) !== null),
+      };
+    };
+    const checks = checked ? 1 : 0;
+    try {
+      drawOpen(engine.now(), true);
+      await wait(700);
+      const quiet = { cont: false, tryAgain: false, said: false };
+      expect(says()).toEqual({ checks, claims: 1 - checks, asked: 0, ...quiet });
+      if (how === "a press made elsewhere taken before it") {
+        engine.change(({ claim: _claim, awaits_press: _held, ...s }) => ({
+          ...s,
+          presses: (s.presses ?? 0) + 1,
+        }));
+      }
+      // ASK CREWLET CLOSES with the act out, which the engine then answers.
+      cleanup();
+      await act(async () => answered.open());
+      await wait(11_000);
+      expect(engine.now().steps.find((s) => s.id === "reader")!.claim).toBeUndefined();
+      drawOpen(engine.now(), true);
+      await wait(700);
+      const goes = refusal
+        ? { checks, claims: 1 - checks, asked: 0, cont: false, tryAgain: true, said: true }
+        : { checks, claims: 2 - checks, asked: 1, ...quiet };
+      expect(says()).toEqual(goes);
+      // THAT RUN ANSWERS THE PRESS: nothing more is taken through a read and after.
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(30_000);
+      expect(says()).toEqual(goes);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A CLAIM A CLOSED CARD HANDS BACK IS GONE IN THE CARD DRAWN AGAIN, though
+// that card drew the claim before the release and no card drew the release:
+// Ask Crewlet closes with the plan's own claim of a step's run out and opens
+// again before the claim comes back, its read drawing the claim; once the
+// closed card hands it back, the step is claimed again and the app asked,
+// once, through a read and after. Mutation: read a claim drawn before this
+// view's hand-back as taken, and the step waits for Continue.
+test("a claim drawn before a closed card handed it back does not hold the step", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const engine = claimingEngine();
+  engine.change(({ watch: _watch, ...s }) => s);
+  const answered = gateOpen();
+  engine.gates.set(1, { after: answered.wait });
+  const desk = declinableDesktop(false);
+  const says = () => ({
+    claims: call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/claim").length,
+    asked: desk.pending.length,
+  });
+  try {
+    drawOpen(engine.now(), true);
+    await wait(700);
+    expect(says()).toEqual({ claims: 1, asked: 0 });
+    // ASK CREWLET CLOSES AND OPENS AGAIN, its read drawing the claim still out.
+    cleanup();
+    drawOpen(engine.now(), true);
+    await wait(700);
+    expect(engine.now().steps.find((s) => s.id === "reader")!.claim).toBeDefined();
+    expect(says()).toEqual({ claims: 1, asked: 0 });
+    await act(async () => answered.open());
+    await wait(700);
+    const goes = { claims: 2, asked: 1, cont: false };
+    expect({ ...says(), cont: engine.says().cont }).toEqual(goes);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(30_000);
+    expect({ ...says(), cont: engine.says().cont }).toEqual(goes);
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 // ONE PRESS AT A TIME, BY EVERY WAY IN: while a claim of a step's run is out,
 // an earlier press's, the runner's own past the check's gap, or a closed
 // card's, the step takes no second press. The press out is drawn waiting in

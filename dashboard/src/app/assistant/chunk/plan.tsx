@@ -178,6 +178,7 @@ import {
   type LeasedAct,
   handBacks,
   handedBack,
+  handedBackSince,
   leaseRound,
   startedOver,
   turnedAway,
@@ -1243,11 +1244,12 @@ export function Plan({
       if (!answer) refused = refusalWords(err);
     }
     // THE CHECK IS BACK, its act out no longer ([noteOut]), and answers
-    // every press its answer counts ([notePresses]).
+    // every press its answer counts ([notePresses]). WHAT IT READ IS THE
+    // PLAN'S, its card drawn or not, so a card that draws the step next goes
+    // on from it ([noteChecked]), or says why it was refused ([noteFailed]).
     if (answer) notePresses(plan.plan_id, step.id, pressesOn(answer, step.id));
     noteBack(plan.plan_id, step.id, began);
-    if (!alive.current) return;
-    setLocal((was) => (was?.step === step.id ? null : was));
+    if (alive.current) setLocal((was) => (was?.step === step.id ? null : was));
     if (answer) void take(answer, at, true);
     noteChecked(plan.plan_id, step.id, began, answer);
     if (refused !== null) noteFailed(plan.plan_id, step.id, leaseRound(act), began, refused);
@@ -1332,11 +1334,12 @@ export function Plan({
    * Claim `act` on `step` (planLease.ts), then take it. Refused, another view
    * of the person's took it or the plan moved under it, and the plan is read
    * again to say so; taken by a card no longer drawn, it is handed back
-   * unstarted. The claim's answer is not drawn: it says only what this view
-   * did, and the act's own run is drawn as it goes, so a first run it claims
-   * is taken as a press's is ([takeRun]), never turned back to its check by
-   * a gap running out meanwhile. The act begins with the claim, which takes
-   * its place in the send order, and is out until it is under way ([runAct]).
+   * unstarted, for whichever card draws the step next to take ([release]).
+   * The claim's answer is not drawn: it says only what this view did, and the
+   * act's own run is drawn as it goes, so a first run it claims is taken as a
+   * press's is ([takeRun]), never turned back to its check by a gap running
+   * out meanwhile. The act begins with the claim, which takes its place in
+   * the send order, and is out until it is under way ([runAct]).
    */
   async function leased(step: AssistantPlanStep, act: OneShot) {
     const began = send();
@@ -1367,9 +1370,10 @@ export function Plan({
     const back = (held: boolean) => {
       if (isFirstRun(act)) tookRun(plan.plan_id, step.id, began, held ? send() : null);
     };
-    // A CARD NO LONGER DRAWN hands back what it took, unstarted, except an
-    // act already under way at the press: its claim holds the round, so the
-    // app's answer, a decline included, is the step's in any card drawn.
+    // A CARD NO LONGER DRAWN hands back what it took, unstarted, as though it
+    // never ran ([release]), except an act already under way at the press:
+    // its claim holds the round, so the app's answer, a decline included, is
+    // the step's in any card drawn.
     const goes = () => alive.current || atPress;
     try {
       const answer = await call(
@@ -1381,11 +1385,11 @@ export function Plan({
       notePresses(plan.plan_id, step.id, pressesOn(answer, step.id));
     } catch (err) {
       back(true);
-      if (!goes()) return false;
       // TAKEN ELSEWHERE, OR A PLAN THAT MOVED, only where the engine's 409
       // says so ([RestError.unanswered]), and the read says which. Any other
       // answer is said as a move's refusal is ([refusalText]), never
-      // `message`, and where the step draws it ([refuseAct]).
+      // `message`, and where the step draws it ([refuseAct]): a runner's
+      // act's in whichever card draws the step, this one closed or not.
       if (!(err instanceof RestError && err.status === 409 && !err.unanswered)) {
         refuseAct(step, act, refusalText(err), began);
       }
@@ -1399,24 +1403,28 @@ export function Plan({
   }
 
   /**
-   * Hand `act`'s claim on `step` back unstarted: the plan as the engine
-   * recorded the release, to draw, or null where it did not take it back.
+   * Hand `act`'s claim on `step` back unstarted: once the engine took it
+   * back, the act is as though it never ran, and the runner takes it again as
+   * a new try ([handedBack]) wherever a card draws the step, so a press its
+   * claim's answer counted is answered by that try. False where the engine
+   * did not take it back.
    */
-  async function release(
-    step: AssistantPlanStep,
-    act: LeasedAct,
-  ): Promise<{ next: AssistantPlanCard; at: number } | null> {
+  async function release(step: AssistantPlanStep, act: LeasedAct): Promise<boolean> {
     const at = send();
-    try {
-      const next = await call(
-        LEASE_ROUTE.release,
-        { ...versioned, step: step.id, ...claimOf(act) },
-        { id: cardId, opKey: newActOpID() },
-      );
-      return { next, at };
-    } catch {
-      return null;
-    }
+    const next = await call(
+      LEASE_ROUTE.release,
+      { ...versioned, step: step.id, ...claimOf(act) },
+      { id: cardId, opKey: newActOpID() },
+    ).catch(() => null);
+    if (next === null) return false;
+    handedBack(plan.plan_id, step.id, next.version ?? 0);
+    unclaim(plan.plan_id, step.id, leaseRound(act));
+    // THE NEW TRY SEES NO CLAIM drawn before the release, this view's own,
+    // which read as taken would hold it back: the release is drawn where this
+    // card still is, and a card drawn since reads that claim as gone
+    // ([handedBackSince]).
+    take(next, at);
+    return true;
   }
 
   /**
@@ -1427,26 +1435,21 @@ export function Plan({
    * the act's refusal from where it `began` in the send order ([refuseAct]).
    */
   async function handBack(step: AssistantPlanStep, act: OneShot, began: number) {
-    const back =
-      isLeased(act) && turnedAway(plan.plan_id, step.id, holdsMessages())
-        ? await release(step, act)
-        : null;
-    if (back === null) {
-      // NAMING THE PRESS THAT STARTS IT: a change's own, else Try again.
-      const press =
-        act.kind === "prepare"
-          ? ASSISTANT_PLAN_LABEL_PREPARE
-          : act.kind === "fill"
-            ? ASSISTANT_PLAN_LABEL_DO_IT
-            : ASSISTANT_PLAN_LABEL_RETRY;
-      refuseAct(step, act, stillAnswering(press), began);
+    if (
+      isLeased(act) &&
+      turnedAway(plan.plan_id, step.id, holdsMessages()) &&
+      (await release(step, act))
+    ) {
       return;
     }
-    handedBack(plan.plan_id, step.id);
-    unclaim(plan.plan_id, step.id, leaseRound(act));
-    // THE RELEASE IS DRAWN with the new try: a claim drawn before it is this
-    // view's own, handed back, and read as taken it would hold the try back.
-    take(back.next, back.at);
+    // NAMING THE PRESS THAT STARTS IT: a change's own, else Try again.
+    const press =
+      act.kind === "prepare"
+        ? ASSISTANT_PLAN_LABEL_PREPARE
+        : act.kind === "fill"
+          ? ASSISTANT_PLAN_LABEL_DO_IT
+          : ASSISTANT_PLAN_LABEL_RETRY;
+    refuseAct(step, act, stillAnswering(press), began);
   }
 
   /**
@@ -1824,8 +1827,13 @@ export function Plan({
   useEffect(() => {
     if (actKey === null || !current || !oneShot) return;
     const round = leaseRound(oneShot);
-    // TAKEN ALREADY, by this view or another: it runs again only at a press.
-    if (claimedOn(current, oneShot)) {
+    // TAKEN ALREADY, by this view or another: it runs again only at a press,
+    // but for a claim this view handed back since the plan drawn, which a
+    // card no longer drawn sent and no card drew ([handedBackSince]).
+    if (
+      claimedOn(current, oneShot) &&
+      !handedBackSince(plan.plan_id, current.id, plan.version ?? 0)
+    ) {
       claim(plan.plan_id, current.id, waits(current), round, needsPress(oneShot));
       return;
     }

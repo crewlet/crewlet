@@ -792,8 +792,9 @@ export function rearm(plan: string): void {
 }
 
 /**
- * The engine turned `step`'s action in `round` away unstarted (an answer was
- * still running): it may run again, as though it never ran.
+ * `step`'s action in `round` was handed back unstarted (the engine turned it
+ * away for an answer still running, or the card that took it is no longer
+ * drawn): it may run again, as though it never ran.
  */
 export function unclaim(plan: string, step: string, round: string): void {
   if (plans.get(plan)?.ran.delete(ranKey(step, round))) changed();
