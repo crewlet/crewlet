@@ -943,12 +943,18 @@ export interface ThreadPlans {
   active: string | null;
   /** The newest turn worked in the desktop browser for each plan step, by [runKey]. */
   runs: ReadonlyMap<string, TurnView>;
+  /** The conversation was deleted: it takes no more questions, so nothing picks a run up. */
+  deleted: boolean;
 }
 
-/** The thread's plans, runs and proposals, from its cards and turns in the order they came. */
+/**
+ * The thread's plans, runs and proposals, from its cards and turns in the
+ * order they came, in a conversation `deleted` or not.
+ */
 export function threadPlansOf(
   cards: Iterable<AssistantCardEvent>,
   turns: readonly TurnView[] = [],
+  deleted = false,
 ): ThreadPlans {
   const latest = new Map<string, string>();
   const revision = new Map<string, number>();
@@ -969,7 +975,7 @@ export function threadPlansOf(
   for (const turn of turns) {
     if (turn.browser) runs.set(runKey(turn.browser.plan_id, turn.browser.step), turn);
   }
-  return { latest, proposals, active, runs };
+  return { latest, proposals, active, runs, deleted };
 }
 
 /** What a browser hand-off's step says before the person's cue. */
@@ -1174,27 +1180,35 @@ export function RunInStep({
         </Callout>
       ) : turn.phase === "stopped" || turn.phase === "expired" ? (
         <Callout variant="neutral" title="Stopped in your browser">
-          {runStopped(turn)}
+          {runStopped(turn, plans?.deleted ?? false)}
         </Callout>
       ) : null}
     </span>
   );
 }
 
-/** Why a plan step's run stopped, in one line, and what picks the step up. */
-function runStopped(turn: TurnView): string {
+/** Why a plan step's run this tab saw stop was stopped, by what stopped it. */
+const RUN_STOPPED_BY: Record<StopCause, string> = {
+  you: "You stopped it.",
+  plan_stopped: "The plan was stopped.",
+  plan_guided: "You switched to Walk me through it.",
+  step_reopened: "Its step was made current again.",
+  conversation_deleted: "Its conversation was deleted.",
+};
+
+/**
+ * Why a plan step's run stopped, in one line, and what picks the step up:
+ * nothing in a deleted conversation (`deleted`), which takes no more
+ * questions, whatever stopped the run.
+ */
+function runStopped(turn: TurnView, deleted: boolean): string {
   const why =
     turn.phase === "expired"
       ? "It waited past its time."
-      : turn.stoppedBy === "plan_stopped"
-        ? "The plan was stopped."
-        : turn.stoppedBy === "plan_guided"
-          ? "You switched to Walk me through it."
-          : turn.stoppedBy === "step_reopened"
-            ? "Its step was made current again."
-            : turn.stoppedBy === "you"
-              ? "You stopped it."
-              : "It was stopped before it finished.";
+      : turn.stoppedBy
+        ? RUN_STOPPED_BY[turn.stoppedBy]
+        : "It was stopped before it finished.";
+  if (deleted) return `${why} Nothing more was done there.`;
   return `${why} Nothing more was done there; the step's Try again picks it up.`;
 }
 

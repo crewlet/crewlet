@@ -128,6 +128,15 @@ export interface SendRefusal {
   remedy: Remedy | null;
 }
 
+/** What a question sent into a conversation deleted elsewhere is told. */
+export const DELETED_REFUSAL: SendRefusal = {
+  code: "conversation_deleted",
+  sentence: "Your question was not sent: this conversation was deleted.",
+  hint: null,
+  retryAfterSeconds: null,
+  remedy: null,
+};
+
 /** A proposal's state as the drawer holds it, with what the person's gesture added. */
 export interface ProposalLocal {
   /** The page under the drawer moved since the change was prepared. */
@@ -148,11 +157,13 @@ export interface DecisionRefusal {
 }
 
 /**
- * Who or what stopped a turn this tab stopped: the person's own Stop, or a
+ * Who or what stopped a turn this tab saw stop: the person's own Stop, a
  * plan taking its step's run back (stopped, walked through, a step made
- * current again).
+ * current again), or its conversation deleted, whose turns the engine stops
+ * as it clears it.
  */
-export type StopCause = "you" | "plan_stopped" | "plan_guided" | "step_reopened";
+export type StopCause =
+  "you" | "plan_stopped" | "plan_guided" | "step_reopened" | "conversation_deleted";
 
 /** One turn, and everything the drawer draws for it. */
 export interface TurnView {
@@ -206,7 +217,10 @@ export interface TurnView {
   refusal: SendRefusal | null;
   /** A stop is on its way. */
   stopping: boolean;
-  /** Who or what stopped the turn, where this tab sent the stop; absent otherwise. */
+  /**
+   * Who or what stopped the turn, where this tab sent the stop or saw its
+   * conversation deleted; absent otherwise.
+   */
   stoppedBy?: StopCause;
   /**
    * The plan step the turn works in the desktop browser, from the request
@@ -890,7 +904,21 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
       if (view.opening?.id === event.id) {
         return { ...view, opening: { id: event.id, state: "missing", sentence: null } };
       }
-      return view.id === event.id ? { ...view, deleted: true, behind: null } : view;
+      if (view.id !== event.id) return view;
+      // NOTHING OF A DELETED CONVERSATION IS IN FLIGHT: the engine stopped its
+      // turns as it cleared it, and no frame of theirs comes to end them, so
+      // an answer at work is drawn stopped, for its conversation's deletion; a
+      // question still on its way was not sent.
+      return {
+        ...view,
+        deleted: true,
+        behind: null,
+        turns: view.turns.map((t) => {
+          if (t.phase === "sending") return { ...t, phase: "refused", refusal: DELETED_REFUSAL };
+          if (!isOpen(t.phase)) return t;
+          return { ...t, phase: "stopped", stopping: false, stoppedBy: "conversation_deleted" };
+        }),
+      };
   }
 }
 

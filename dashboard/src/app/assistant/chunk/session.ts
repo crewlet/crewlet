@@ -102,6 +102,7 @@ import { emit } from "../bus.ts";
 import { openInApp } from "./openInApp.ts";
 import { createDraftBox, type DraftBox } from "./AskComposer.tsx";
 import {
+  DELETED_REFUSAL,
   EMPTY,
   NOT_SENT,
   activityOf,
@@ -1459,15 +1460,6 @@ export function openFailure(err: unknown): { missing: boolean; sentence: string 
   if (err.status === 404) return { missing: true, sentence: null };
   return { missing: false, sentence: conditionWords(err) ?? (err.sentence || null) };
 }
-
-/** What a question sent into a conversation deleted elsewhere is told. */
-export const DELETED_REFUSAL: SendRefusal = {
-  code: "conversation_deleted",
-  sentence: "Your question was not sent: this conversation was deleted.",
-  hint: null,
-  retryAfterSeconds: null,
-  remedy: null,
-};
 
 /**
  * Rename a conversation of the person's to the trimmed title; a title the

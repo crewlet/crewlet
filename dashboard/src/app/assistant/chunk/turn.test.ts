@@ -182,6 +182,26 @@ describe("one row per move of the state machine", () => {
     expect(activityOf(view)).toBe("working");
   });
 
+  // NOTHING OF A DELETED CONVERSATION IS IN FLIGHT: the engine stopped its
+  // turns as it cleared it and no frame of theirs comes, so an answer still
+  // running is drawn stopped, for the deletion, a question on its way is told
+  // it was not sent, and it is at work no more. Mutations: mark the
+  // conversation deleted alone, or keep a question on its way, and this fails.
+  test("a deleted conversation has nothing in flight: its answer stops, and a question on its way was not sent", () => {
+    const view = after(
+      { type: "created", id: CONV, title: "" },
+      ...SENT,
+      { ...SENT[0]!, key: "k2", text: "And the week before?" } as TurnEvent,
+      { type: "deleted", id: CONV },
+    );
+    expect(view.deleted).toBe(true);
+    expect(view.turns.map((t) => [t.phase, t.stoppedBy ?? null, t.refusal?.code ?? null])).toEqual([
+      ["stopped", "conversation_deleted", null],
+      ["refused", null, "conversation_deleted"],
+    ]);
+    expect(activityOf(view)).toBe("idle");
+  });
+
   test("thinking, step running: working", () => {
     expect(phase(after(...SENT, frame("step", 1, { ...STEP, state: "running" })))).toBe("working");
   });

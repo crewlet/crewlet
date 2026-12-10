@@ -65,6 +65,8 @@ function holdAnswer(now: boolean) {
 const { Announcer } = await import("@crewlethq/ui");
 const { Router } = await import("~/app/router.tsx");
 const { CardBlock, threadPlansOf } = await import("./blocks.tsx");
+const { Thread } = await import("./Thread.tsx");
+const { EMPTY } = await import("./turn.ts");
 const { proposalMoved } = await import("./planFill.ts");
 const { clearSpotlight } = await import("../spotlight.ts");
 const { SpotlitFields } = await import("~/components/Spotlit.tsx");
@@ -3754,6 +3756,42 @@ function drawInPanel(card: AssistantPlanCard, using: typeof on, turns: TurnView[
   return { redraw: (runs: TurnView[]) => view.rerender(tree(runs)) };
 }
 
+/**
+ * The plan card in a thread of a conversation `deleted` or not, asked for by
+ * one answer and worked by the browser runs `runs`, in an open panel.
+ */
+function drawThread(card: AssistantPlanCard, runs: TurnView[], deleted: boolean) {
+  const asked: TurnView = {
+    ...runTurn("ask", "completed"),
+    key: "ask",
+    id: "ask",
+    question: "Give the SRE agent its key.",
+    replies: [{ id: "m", text: "Here is the plan." }],
+    cards: [event(card)],
+  };
+  delete asked.browser;
+  return render(
+    <AssistantControlContext.Provider
+      value={{ open: true, unavailable: null, toggle: () => {}, ask: () => {}, askAbout: () => {} }}
+    >
+      <Router>
+        <Announcer label="Announcements" />
+        <LayerHost>
+          <StepUpHost />
+          <Thread
+            view={{ ...EMPTY, id: "c1", turns: [asked, ...runs], deleted }}
+            now={Date.parse("2026-12-01T09:05:00Z")}
+            on={{ ...handlers(), askInBrowser: vi.fn() } as typeof on}
+            opened={new Set()}
+            onRetry={() => {}}
+            onReconnect={() => {}}
+          />
+        </LayerHost>
+      </Router>
+    </AssistantControlContext.Provider>,
+  );
+}
+
 /** The state a plan step is drawn in, as the kit's class on its row names it. */
 const stateOfStep = (title: string) =>
   /crewlet-stepper__step--([a-z-]+)/.exec(stepItem(title).className)?.[1];
@@ -4955,6 +4993,42 @@ test("a run stopped or ended on an error is said as stopped, in the dashboard's 
       const step = stepItem("Make a new team key at Apple");
       expect(within(step).getByText("Stopped in your browser")).toBeTruthy();
       expect(within(step).queryByText(/Not done|What's left|Made the key and/)).toBeNull();
+      cleanup();
+    }
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
+// A RUN IN A DELETED CONVERSATION says why it stopped and offers no way on,
+// whatever stopped it: a deleted conversation takes no more questions, so the
+// step's Try again picks nothing up there, as it does in one not deleted. The
+// thread draws it, so its deletion reaches the plan. Mutations: word the
+// deletion as any other stop, offer the step's Try again in a deleted
+// conversation, or keep the thread's deletion from its plans, and this fails.
+test("a run in a deleted conversation says why it stopped, and that nothing picks it up", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const now = threeStepKeyPlan(0, "auto");
+  call.mockImplementation(async () => now);
+  installDesktop(["browser.begin", "file.taken", "file.get"]);
+  try {
+    for (const [stoppedBy, deleted, words] of [
+      ["conversation_deleted", true, "Its conversation was deleted. Nothing more was done there."],
+      ["you", true, "You stopped it. Nothing more was done there."],
+      [
+        "you",
+        false,
+        "You stopped it. Nothing more was done there; the step's Try again picks it up.",
+      ],
+    ] as const) {
+      const run: TurnView = { ...runTurn("make-key", "stopped", [{}], CLOSING), stoppedBy };
+      drawThread(now, [run], deleted);
+      await wait(700);
+      const step = stepItem("Make a new team key at Apple");
+      expect(within(step).getByText("Stopped in your browser")).toBeTruthy();
+      expect(within(step).getByText(words)).toBeTruthy();
       cleanup();
     }
   } finally {

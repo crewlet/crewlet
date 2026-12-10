@@ -95,11 +95,11 @@ const running = {
   started_at: "2026-10-24T09:41:00Z",
 };
 
-function draw(t: TurnView, retryDisabledReason?: string) {
+function draw(t: TurnView, retryDisabledReason?: string, deleted = false) {
   return render(
     <Router>
       <Thread
-        view={{ ...EMPTY, id: "c1", turns: [t] }}
+        view={{ ...EMPTY, id: "c1", turns: [t], deleted }}
         now={Date.parse("2026-10-24T09:41:02Z")}
         on={on}
         opened={new Set()}
@@ -1010,10 +1010,13 @@ test("an ended site run's other steps take the turn's end, never a live mark", (
 });
 
 // A STOP ALWAYS SAYS WHY AND WHAT PICKS IT UP: the person's own Stop, a plan
-// that took its step's run back, or, where this tab did not send the stop,
-// that it was stopped before it finished; a plan step's run is picked up by
-// the step's Try again, any other turn by asking again. Mutation: draw
-// "Stopped." with no reason, as it was, and this fails.
+// that took its step's run back, its conversation's deletion, or, where this
+// tab did not send the stop, that it was stopped before it finished; a plan
+// step's run is picked up by the step's Try again and any other turn by
+// asking again, while nothing picks up a turn of a deleted conversation,
+// which takes no more questions, whatever stopped it. Mutations: draw
+// "Stopped." with no reason, as it was, or offer a turn of a deleted
+// conversation a way on, and this fails.
 test("a stopped turn says why it stopped and what picks it up", () => {
   const { unmount } = draw({ ...turn, phase: "stopped", replies: [], stoppedBy: "you" });
   expect(
@@ -1022,9 +1025,23 @@ test("a stopped turn says why it stopped and what picks it up", () => {
     ),
   ).toBeTruthy();
   unmount();
-  draw({ ...turn, phase: "stopped", replies: [], stoppedBy: "plan_guided" });
+  const guided = draw({ ...turn, phase: "stopped", replies: [], stoppedBy: "plan_guided" });
   expect(
     screen.getByText(/^Stopped\. You switched to Walk me through it before it finished\./),
+  ).toBeTruthy();
+  guided.unmount();
+  const gone = draw(
+    { ...turn, phase: "stopped", replies: [], stoppedBy: "conversation_deleted" },
+    undefined,
+    true,
+  );
+  expect(
+    screen.getByText("Stopped. Its conversation was deleted before it finished. Nothing changed."),
+  ).toBeTruthy();
+  gone.unmount();
+  draw({ ...turn, phase: "stopped", replies: [], stoppedBy: "you" }, undefined, true);
+  expect(
+    screen.getByText("Stopped. You stopped it before it finished. Nothing changed."),
   ).toBeTruthy();
 });
 
