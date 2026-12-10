@@ -1,6 +1,10 @@
 package executor
 
-import "github.com/crewlet/crewlet/internal/redact"
+import (
+	"runtime"
+
+	"github.com/crewlet/crewlet/internal/redact"
+)
 
 // NodeWork is what a node runs of this package's pools, which the engine says,
 // as it alone reads the node's roles. The zero value runs none.
@@ -11,11 +15,13 @@ type NodeWork struct {
 	Boxes bool
 	// Turns is how many turns the node runs at once (node.max_concurrent),
 	// which bounds its reads of its runs' boxes too (internal/sandbox's
-	// collections) and its live readings' reads ([liveAdvanceHeldBytes]),
-	// and PeerReads how many reads of its boxes it makes at
+	// collections), and PeerReads how many reads of its boxes it makes at
 	// once for its peers (the engine's boxReadsHeld): the base tier's count,
 	// on a node hosting boxes.
 	Turns, PeerReads int
+	// LiveAdvances is how many reads of its live readings redact at once
+	// ([LiveAdvances]), a set of stage buffers each, on a node hosting boxes.
+	LiveAdvances int
 	// PersonReads is whether the node answers people's reads of transcripts,
 	// as its API does on a node serving ingress.
 	PersonReads bool
@@ -35,16 +41,16 @@ func (w NodeWork) MemoryPools(memory int64) int64 {
 			SessionTakesAtOnce*takeBaseHeldBytes +
 			CollectionLargeReadsAtOnce*largeReadHeldBytes() +
 			HoldingsReadsAtOnce*threadChainHeldBytes +
-			int64(w.Turns)*liveAdvanceHeldBytes()
+			int64(w.LiveAdvances)*liveAdvanceHeldBytes()
 	}
 	return live * limitHeadroomHalves / 2
 }
 
 // liveAdvanceHeldBytes is what a read of a live reading holds past what the
 // reading keeps: the set of stage buffers its redaction writes through
-// (redact.StageSetBytes), of which the node's readings take its turns at
-// most (sandbox.LiveFeedsOptions.Advances), each kept once filled. What a
-// reading keeps between reads (redact.Stream.Retained) is the reading's.
+// (redact.StageSetBytes), of which the node's readings take [LiveAdvances]
+// at most, each kept once filled. What a reading keeps between reads
+// (redact.Stream.Retained) is the reading's.
 func liveAdvanceHeldBytes() int64 { return int64(redact.StageSetBytes()) }
 
 // largeReadHeldBytes is what the large slot ([CollectionLargeReadsAtOnce])
@@ -90,3 +96,12 @@ func (w NodeWork) transcriptReads() int {
 // The scrub's slowest shape at 1.5, a string torn at its last line (183 s),
 // leaves internal/sandbox's SessionScrubWait 21 s.
 const limitHeadroomHalves = 3
+
+// LiveAdvances is how many reads of a node of turns' live readings redact at
+// once, the free list's sets (sandbox.LiveFeedsOptions.Advances) and the sets
+// [NodeWork.MemoryPools] counts: its turns, at most GOMAXPROCS, at least one.
+// A read holding a set is CPU work, so holders past the cores add memory, not
+// throughput. GOMAXPROCS follows the container's CPU limit; the engine reads
+// this once, at boot, for both, so a later change of the runtime's leaves the
+// list at what the budget counted.
+func LiveAdvances(turns int) int { return max(1, min(turns, runtime.GOMAXPROCS(0))) }

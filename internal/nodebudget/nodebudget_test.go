@@ -48,7 +48,7 @@ func TestTheLimitIsNineTenthsOfWhatIsHeldOutsideLeaves(t *testing.T) {
 func TestANodesLinesAreItsPoolsItsPageCacheAndItsReadLane(t *testing.T) {
 	t.Parallel()
 	const memory, conns, reads = int64(8) << 30, 32, 4
-	work := executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true}
+	work := executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true, LiveAdvances: reads}
 	for _, sized := range []bool{true, false} {
 		l := nodebudget.Node{Work: work, Conns: conns, PageCacheSized: sized}.Of(memory, reads)
 		sizedBy := int64(0)
@@ -74,10 +74,12 @@ func TestANodesLinesAreItsPoolsItsPageCacheAndItsReadLane(t *testing.T) {
 	}
 }
 
-// seatsNode is a node running seats beside its boxes, on a company whose
-// boxes on its host run harnesses.
-func seatsNode(harnesses ...string) nodebudget.Node {
-	return nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true},
+// seatsNode is a node of cores running seats beside its boxes, on a company
+// whose boxes on its host run harnesses: its live readings redact at its
+// cores' advances (executor.LiveAdvances).
+func seatsNode(cores int, harnesses ...string) nodebudget.Node {
+	return nodebudget.Node{Work: executor.NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true,
+		LiveAdvances: min(32, cores)},
 		Conns: 32, PageCacheSized: true, Harnesses: harnesses}
 }
 
@@ -108,11 +110,11 @@ func TestANodeKeepsItsBoxesAfterTheEnginesLinesARunAndGitletsShape(t *testing.T)
 		cores  int
 		gitlet int64
 	}{
-		{6 * gib, 2, gitproc.TransferShare},
-		{8 * gib, 4, gitproc.CoreMemory},
+		{4 * gib, 2, gitproc.TransferShare},
+		{8 * gib, 4, 2 * gitproc.CoreMemory},
 		{16 * gib, 4, 4 * gitproc.CoreMemory},
 	} {
-		l := seatsNode("claude-code").Of(tc.memory, tc.cores)
+		l := seatsNode(tc.cores, "claude-code").Of(tc.memory, tc.cores)
 		engine := l.Kept() - l.Boxes
 		if l.Serving != 0 {
 			t.Errorf("%d GiB serving Gitlet: the engine keeps a share of its own, %d, beside Gitlet's",
@@ -134,7 +136,7 @@ func TestANodeKeepsItsBoxesAfterTheEnginesLinesARunAndGitletsShape(t *testing.T)
 	// AND AT EVERY SIZE BETWEEN, so a core backed before the run's floor is
 	// kept shows where the floor crosses a core's boundary.
 	for memory := 4 * gib; memory <= 16*gib; memory += 32 << 20 {
-		l := seatsNode("claude-code").Of(memory, 4)
+		l := seatsNode(4, "claude-code").Of(memory, 4)
 		engine := l.Kept() - l.Boxes
 		backed := min(4, max(0, memory-engine-base)/gitproc.CoreMemory)
 		if memory-engine-base < gitproc.TransferShare {
@@ -157,8 +159,8 @@ func TestANodeKeepsItsBoxesAfterTheEnginesLinesARunAndGitletsShape(t *testing.T)
 // size a set line by the memory; weigh the runs at the lighter harness.
 func TestANodeServingNoGitletKeepsTheEnginesShareBesideItsBoxes(t *testing.T) {
 	t.Parallel()
-	const memory = int64(6) << 30
-	l := seatsNode("claude-code", "opencode").Of(memory, 0)
+	const memory, cores = int64(4) << 30, 1 // one core: two sets would pass 4 GiB by 1.8 MiB
+	l := seatsNode(cores, "claude-code", "opencode").Of(memory, 0)
 	if l.Serving != cache.ServingMemoryPerCore {
 		t.Errorf("the engine's own share is %d, want Gitlet's serving figure once, %d", l.Serving,
 			cache.ServingMemoryPerCore)
@@ -166,16 +168,16 @@ func TestANodeServingNoGitletKeepsTheEnginesShareBesideItsBoxes(t *testing.T) {
 	if l.Kept() != memory || l.Boxes != memory-(l.Runtime+l.Answers+l.PageCache+l.Serving) {
 		t.Errorf("lines %+v keep %d of %d: the boxes take the rest past the engine's", l, l.Kept(), memory)
 	}
-	if floor, by := seatsNode("claude-code", "opencode").BoxFloor(); floor != baseOf(t, "opencode") ||
+	if floor, by := seatsNode(cores, "claude-code", "opencode").BoxFloor(); floor != baseOf(t, "opencode") ||
 		by != "opencode" {
 		t.Errorf("the floor is %d by %s, want one run of the heavier harness, opencode", floor, by)
 	}
-	set := seatsNode("claude-code")
+	set := seatsNode(cores, "claude-code")
 	set.BoxRuns = 3
 	if got := set.Of(memory, 0).Boxes; got != 3*baseOf(t, "claude-code") {
 		t.Errorf("node.max_box_runs 3 keeps %d, want three runs at the one-turn peak", got)
 	}
-	none := seatsNode()
+	none := seatsNode(cores)
 	if got := none.Of(memory, 0); got.Serving != 0 || got.Boxes != 0 ||
 		got.Kept() != got.Runtime+got.Answers+got.PageCache+got.ReadLane {
 		t.Errorf("a node with no box runs keeps %+v, want its lines as before", got)
@@ -188,7 +190,7 @@ func TestANodeServingNoGitletKeepsTheEnginesShareBesideItsBoxes(t *testing.T) {
 // Mutation: shrink the line to what is left, and it goes red.
 func TestANodeShortOfItsFloorKeepsItAllTheSame(t *testing.T) {
 	t.Parallel()
-	n := seatsNode("opencode")
+	n := seatsNode(1, "opencode")
 	floor, _ := n.BoxFloor()
 	const memory = int64(1) << 30
 	short := n.Of(memory, 0)

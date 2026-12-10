@@ -128,12 +128,12 @@ type LiveFeedsOptions struct {
 	Manager func() *Manager
 	// Now is the clock; nil is the wall clock.
 	Now func() time.Time
-	// Advances is how many reads of the readings run at once, at least one:
-	// each redacts through one of that many sets of a redaction stream's
-	// stage buffers ([redact.StageBuffers]), and one past them waits for a
-	// set within its read's budget. The node's turns (node.TurnsAtOnce),
-	// which internal/sandbox/executor's NodeWork.MemoryPools counts a set
-	// for each of: a reading reads a box the node launched for a turn.
+	// Advances is how many reads of the readings redact at once, at least
+	// one: each redacts through one of that many sets of a redaction
+	// stream's stage buffers ([redact.StageBuffers]), and one past them
+	// waits for a set within its read's budget, in the order they came. The
+	// engine's executor.LiveAdvances, read once at boot, which
+	// executor.NodeWork.MemoryPools counts a set for each of.
 	Advances int
 }
 

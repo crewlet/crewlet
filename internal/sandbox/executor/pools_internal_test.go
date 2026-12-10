@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
@@ -10,22 +11,22 @@ import (
 
 // A NODE KEEPS THE POOLS IT RUNS, EACH AT ITS WORST LIVE AND HALF AGAIN, the
 // heap's room under the engine's memory limit: a node hosting boxes keeps a
-// base read for each of its turns and its peers' reads, a set of a live
-// reading's stage buffers for each of its turns, the takes at their base, the
-// large slot at its holder's worst and a reading's slot at a chain, and its
-// seats' one transcript read; one answering people keeps every transcript
-// slot; one doing neither keeps nothing.
+// base read for each of its turns and its peers' reads, a set of stage
+// buffers for each of its live advances, the takes at their base, the large
+// slot at its holder's worst and a reading's slot at a chain, and its seats'
+// one transcript read; one answering people keeps every transcript slot; one
+// doing neither keeps nothing.
 //
 // Mutations, each red: keep no room, or the default GOGC's twice live; count
 // the turns or the peers' reads off a node hosting boxes, or neither on one;
 // count people's reads where only seats read, or the seats' where people do;
-// count the large slot at a chain alone, or no turn's set of stage buffers.
+// count the large slot at a chain alone; count a set of stage buffers a turn.
 func TestANodeKeepsThePoolsItRunsWithTheLimitsRoom(t *testing.T) {
 	t.Parallel()
-	boxes := NodeWork{Boxes: true, Turns: 32, PeerReads: 64}
+	boxes := NodeWork{Boxes: true, Turns: 32, PeerReads: 64, LiveAdvances: 4}
 	seatsLive := int64(96*baseTierReadBytes) + SessionTakesAtOnce*takeBaseHeldBytes +
 		CollectionLargeReadsAtOnce*largeReadHeldBytes() + HoldingsReadsAtOnce*threadChainHeldBytes +
-		32*int64(redact.StageSetBytes())
+		4*int64(redact.StageSetBytes())
 	for _, tc := range []struct {
 		name string
 		work NodeWork
@@ -35,10 +36,12 @@ func TestANodeKeepsThePoolsItRunsWithTheLimitsRoom(t *testing.T) {
 		{"turns and peers' reads alone, hosting no box", NodeWork{Turns: 32, PeerReads: 64}, 0},
 		{"people's reads", NodeWork{PersonReads: true}, TranscriptReadsAtOnce * TranscriptReadHeldBytes},
 		{"boxes", boxes, seatsLive + SeatTranscriptReadsAtOnce*TranscriptReadHeldBytes},
-		{"boxes and people's reads", NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true},
+		{"boxes and people's reads", NodeWork{Boxes: true, Turns: 32, PeerReads: 64, PersonReads: true, LiveAdvances: 4},
 			seatsLive + TranscriptReadsAtOnce*TranscriptReadHeldBytes},
-		{"boxes, one turn more", NodeWork{Boxes: true, Turns: 33, PeerReads: 64},
-			seatsLive + baseTierReadBytes + int64(redact.StageSetBytes()) + SeatTranscriptReadsAtOnce*TranscriptReadHeldBytes},
+		{"boxes, one turn more", NodeWork{Boxes: true, Turns: 33, PeerReads: 64, LiveAdvances: 4},
+			seatsLive + baseTierReadBytes + SeatTranscriptReadsAtOnce*TranscriptReadHeldBytes},
+		{"boxes, one live advance more", NodeWork{Boxes: true, Turns: 32, PeerReads: 64, LiveAdvances: 5},
+			seatsLive + int64(redact.StageSetBytes()) + SeatTranscriptReadsAtOnce*TranscriptReadHeldBytes},
 	} {
 		if got, want := tc.work.MemoryPools(16<<30), tc.live+tc.live/2; got != want {
 			t.Errorf("%s (%+v): the node keeps %d bytes for the executor's pools, want %d", tc.name, tc.work,
@@ -92,6 +95,20 @@ func TestTheScrubsLongestValueIsWithinItsBound(t *testing.T) {
 		if got > scrubLongestMax || tc.exact && got != scrubLongestMax {
 			t.Errorf("a capture's values at their bound, every byte %q, make a longest value of %d bytes, "+
 				"want scrubLongestMax, %d, exact %t", tc.b, got, scrubLongestMax, tc.exact)
+		}
+	}
+}
+
+// A NODE'S LIVE READINGS REDACT AT ITS TURNS, AT MOST ITS CORES, AT LEAST
+// ONE: a read holding a set is CPU work, so a set past the cores is memory
+// and no throughput. Not parallel: it sets the process's GOMAXPROCS.
+//
+// Mutation: drop the cores' cap, or the floor of one.
+func TestLiveReadingsRedactAtTheTurnsAtMostTheCores(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	for _, tc := range []struct{ turns, want int }{{32, 4}, {4, 4}, {3, 3}, {1, 1}, {0, 1}} {
+		if got := LiveAdvances(tc.turns); got != tc.want {
+			t.Errorf("%d turns on 4 cores redact %d reads at once, want %d", tc.turns, got, tc.want)
 		}
 	}
 }

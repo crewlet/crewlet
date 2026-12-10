@@ -164,11 +164,12 @@ func TestThePresenceAdvertisesTheCacheBudget(t *testing.T) {
 // THE EXECUTOR'S POOLS A NODE KEEPS BESIDE GITLET FOLLOW ITS ROLES: one
 // running seats hosts their boxes, collecting at its turns (node.max_concurrent)
 // and reading them for its peers at boxReadsHeld; one serving ingress answers
-// people's transcript reads, with seats or without.
+// people's transcript reads, with seats or without; a node running seats
+// counts its live advances.
 //
 // Mutations, each red: hosting boxes whatever the roles, or on ingress rather
 // than seats; reading for people on seats rather than ingress; the default
-// turns whatever node.max_concurrent says.
+// turns whatever node.max_concurrent says; live advances without seats.
 func TestTheExecutorsPoolsANodeKeepsFollowItsRoles(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -177,15 +178,15 @@ func TestTheExecutorsPoolsANodeKeepsFollowItsRoles(t *testing.T) {
 		want          executor.NodeWork
 	}{
 		{[]string{"seats", "gitlet"}, 0,
-			executor.NodeWork{Boxes: true, Turns: node.DefaultMaxConcurrent, PeerReads: boxReadsHeld}},
+			executor.NodeWork{Boxes: true, Turns: node.DefaultMaxConcurrent, PeerReads: boxReadsHeld, LiveAdvances: 3}},
 		{[]string{"data", "ingress", "gitlet"}, 0, executor.NodeWork{PersonReads: true}},
 		{[]string{"data", "seats", "ingress", "gitlet"}, 7,
-			executor.NodeWork{Boxes: true, Turns: 7, PeerReads: boxReadsHeld, PersonReads: true}},
+			executor.NodeWork{Boxes: true, Turns: 7, PeerReads: boxReadsHeld, PersonReads: true, LiveAdvances: 3}},
 		{[]string{"gitlet"}, 7, executor.NodeWork{}},
 	} {
 		boot := &config.Bootstrap{}
 		boot.Node.Roles, boot.Node.MaxConcurrent = tc.roles, tc.maxConcurrent
-		if got := gitWork(boot.Profile("node-a"), boot); got != tc.want {
+		if got := gitWork(boot.Profile("node-a"), boot, 3); got != tc.want {
 			t.Errorf("roles %v, node.max_concurrent %d: the node runs %+v of the executor's pools, want %+v",
 				tc.roles, tc.maxConcurrent, got, tc.want)
 		}
@@ -210,7 +211,7 @@ func TestANodeKeepsTheExecutorsPoolsBeforeGitlet(t *testing.T) {
 		}
 		boot := testBootstrap(t)
 		boot.Node.Roles = roles
-		work := gitWork(boot.Profile("node-a"), &boot)
+		work := gitWork(boot.Profile("node-a"), &boot, e.liveAdvances)
 		return n.gitCache.BackgroundBudget(), nodebudget.Node{Work: work}.Of(memory, 0).Runtime
 	}
 	seats, seatsPools := sized(nil, memory)

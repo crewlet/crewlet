@@ -1915,8 +1915,8 @@ var table = []rule{
 			"its new limit within ten seconds, without a restart. Or, where " +
 			"gitlet.max_transfers is set, give it fewer transfers. What the node " +
 			"keeps is fixed when it boots: first the Go runtime's share for the " +
-			"executor's pools it runs (107 MiB of transcript reads, 3 185 MiB on " +
-			"a node running seats) and the answers in flight (284 MiB), the " +
+			"executor's pools it runs (107 MiB of transcript reads, 1 959 MiB on " +
+			"a node running seats and 38 MiB more a core) and the answers in flight (284 MiB), the " +
 			"store's page cache (a sixteenth of its " +
 			"memory) and its read lane (128 MiB a core), and on a node whose boxes " +
 			"run harnesses on its host the line it keeps for them, at least one " +
@@ -1938,7 +1938,7 @@ var table = []rule{
 			"was lowered after the node booted, since the lanes are then sized " +
 			"to what it has. A node whose boot logged `code_cache_memory_short` " +
 			"keeps more than its memory, so its budget is zero: give it the " +
-			"`memory_needed` that line names, 6 GiB or more in all where it runs " +
+			"`memory_needed` that line names, 4 GiB or more in all where it runs " +
 			"seats beside Gitlet at the default node.max_concurrent. See " +
 			"docs/concepts/gitlet.md.",
 	},

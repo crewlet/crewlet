@@ -36,7 +36,7 @@ func (e *Engine) budgetNode(boot *config.Bootstrap) nodebudget.Node {
 	if held := e.boxHarnesses.Load(); held != nil {
 		harnesses = *held
 	}
-	return nodebudget.Node{Work: gitWork(e.profile, boot),
+	return nodebudget.Node{Work: gitWork(e.profile, boot, e.liveAdvances),
 		Conns: storeOptions(boot, nil, 0).NodeConnections(heldLogs(boot)), PageCacheSized: pageCacheSized(),
 		Harnesses: harnesses, BoxRuns: boot.Node.MaxBoxRuns}
 }

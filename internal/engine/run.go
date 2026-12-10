@@ -76,6 +76,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -1099,6 +1100,10 @@ type Engine struct {
 	// before the node: the reads of its runs' boxes it makes at once
 	// ([sandbox.CoordinatorOptions.Collections]).
 	turns int
+	// liveAdvances is executor.LiveAdvances of turns, read once at boot: the
+	// sets of stage buffers its live readings redact through, and the sets
+	// its memory lines count for them (gitWork).
+	liveAdvances int
 
 	// history is the fleet's turn-level history reader, and stopHistoryServe
 	// withdraws this node as an answerer (history.go).
@@ -1771,6 +1776,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		usageSettled:        opts.usageSettled,
 		resumeGate:          opts.resumeGate,
 		turns:               node.TurnsAtOnce(opts.Bootstrap.Node.MaxConcurrent),
+		liveAdvances:        executor.LiveAdvances(node.TurnsAtOnce(opts.Bootstrap.Node.MaxConcurrent)),
 		sandboxSeats:        map[string]bool{},
 		bridge:              bridge,
 		boxTokens:           boxTokens,

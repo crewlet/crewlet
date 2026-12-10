@@ -179,11 +179,14 @@ func (e *Engine) hostsGit(built builtWith) bool {
 // ([executor.NodeWork], whose package doc says why they are declared there):
 // a node running seats hosts their boxes, collecting at its turns
 // (node.max_concurrent) and reading them for its peers at [boxReadsHeld]; one
-// serving ingress answers people's transcript reads.
-func gitWork(profile placement.NodeProfile, boot *config.Bootstrap) executor.NodeWork {
+// serving ingress answers people's transcript reads. A node running seats
+// redacts its live readings' reads at advances at once, the engine's
+// liveAdvances.
+func gitWork(profile placement.NodeProfile, boot *config.Bootstrap, advances int) executor.NodeWork {
 	w := executor.NodeWork{PersonReads: profile.RunsIngress()}
 	if profile.RunsSeats() {
 		w.Boxes, w.Turns, w.PeerReads = true, node.TurnsAtOnce(boot.Node.MaxConcurrent), boxReadsHeld
+		w.LiveAdvances = advances
 	}
 	return w
 }

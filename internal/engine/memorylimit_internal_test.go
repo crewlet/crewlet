@@ -69,7 +69,7 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 		cores  int
 		memory int64
 	}{
-		{withoutSeats, 1, 2 << 30}, {every, 2, 6 << 30}, {every, 4, 8 << 30}, {withoutSeats, 8, 16 << 30},
+		{withoutSeats, 1, 2 << 30}, {every, 2, 4 << 30}, {every, 4, 8 << 30}, {withoutSeats, 8, 16 << 30},
 	} {
 		t.Run(fmt.Sprintf("%d cores %d bytes roles %v", shape.cores, shape.memory, shape.roles), func(t *testing.T) {
 			t.Parallel()
@@ -99,7 +99,7 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 				t.Errorf("the node set limits %v, want [%d]: nine tenths of the memory less the transfers, the "+
 					"budget, the page cache and the read lane", got, limit)
 			}
-			pools := gitWork(boot.Profile("node-a"), &boot).MemoryPools(shape.memory)
+			pools := gitWork(boot.Profile("node-a"), &boot, e.liveAdvances).MemoryPools(shape.memory)
 			if overhead := runtimeOverhead(); limit < pools+overhead {
 				t.Errorf("the limit %d is short of the pools %d with the runtime's overhead %d", limit, pools,
 					overhead)
