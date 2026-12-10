@@ -294,19 +294,22 @@ that node's clock stands from the one broker member leading the register, which
 stores every row, and the median of them is the **fleet's clock**: the median
 of every data node's. A node whose own clock stands more than an hour from the
 fleet's raises [`clock_skew`](../reference/alarms.md) about itself, and every
-node raises it about the broker member once that member's clock does — on an
-embedded broker one of the data nodes, which then raises it about its own clock
-too; on an external NATS cluster the server leading the register's stream. So
-while no node raises it, every data node and that member keep within an hour of
-the fleet's clock, and any two of them — every member of an embedded broker
-among them — within two hours of each other, inside every margin above. A rule
-judged on the clock of a node that runs seats or serves the dashboard, a turn's
-hold, a capture's or a standby's age, a box read's, a watch's or an MCP test's
-admission, a stop's or a run's give-up, or a frame's or a screen message's
-expiry above, rests on a clock the alarm measures only where that node holds
-data too: a node without the `data` role writes no row to the register, so
-nothing measures its clock, and NTP on it is all that keeps it inside the
-bound. With two data nodes
+data node raises it about the broker member once that member's clock does — on
+an embedded broker one of the data nodes, which then raises it about its own
+clock too; on an external NATS cluster the server leading the register's
+stream. A node without the `data` role writes a clock row of its own to the
+same register on the same beat and is measured against that median, which its
+row never joins, so no number of such nodes outvotes the nodes holding the
+estate; it raises `clock_skew` about its own clock and leaves the member's to
+the data nodes. So while no node raises it, every node and that member keep
+within an hour of the fleet's clock, and any two of them — every member of an
+embedded broker among them — within two hours of each other, inside every
+margin above. Each node also keeps its offset from the fleet's clock with the
+most it can err by: each row's stamp-to-ack, and how far the store's clock
+moved against the node's own between two of its rows, a broker leader change
+among them (the reasoning is
+[ADR-0201](../../adr/0201-every-node-reads-its-clock-against-the-data-nodes-and-knows-how-far-it-can-trust-it.md)).
+With two data nodes
 neither clock outvotes the other, so both are named once they stand more than
 two hours apart. The alarm names a clock that has already drifted rather than
 keeping one from drifting, and it cannot see the other servers of an external
@@ -556,7 +559,7 @@ stream:
 
 **`node.id` is this member's identity in the cluster and must survive a restart.** It is the NATS server name, which must be unique (a route from a name the cluster already knows is rejected) and stable, because **JetStream places replicas by server name**. A node back under a fresh name is a new peer: its old replicas are orphaned and the stream sits short of quorum waiting for a server that never returns. So a clustered member with no name is refused at startup rather than given a generated one (unique, but only half the requirement).
 
-**It is the resolved id, so the environment is enough.** The precedence is `node.id` in the file, then `CREWLET_NODE_ID`, then the default, so an orchestrator injecting a pod name needs no `node:` block. `node.id: "${CREWLET_NODE_ID}"` (or `"${HOSTNAME}"`) means the same: Tier A expands `${VAR}` before it decodes. A reference expands anywhere in a text field, but must be the whole value of a number or boolean (a port, `stream.replicas`) (see [Environment Variable References](../getting-started/configuration.md#environment-variable-references)).
+**It is the resolved id, so the environment is enough.** The precedence is `node.id` in the file, then `CREWLET_NODE_ID`, then the default, so an orchestrator injecting a pod name needs no `node:` block. `node.id: "${CREWLET_NODE_ID}"` (or `"${HOSTNAME}"`, where the host name is stable: a StatefulSet pod's, never a Deployment's, whose every restart is a new name, a new peer and one more of the per-node records the coordination store keeps without an age) means the same: Tier A expands `${VAR}` before it decodes. A reference expands anywhere in a text field, but must be the whole value of a number or boolean (a port, `stream.replicas`) (see [Environment Variable References](../getting-started/configuration.md#environment-variable-references)).
 
 **One node or three, never two.** Two embedded-KV members have no quorum without each other, so the fleet stops when either restarts, and a rolling upgrade restarts them one at a time. Tier A refuses a two-member config by name, counting this node and the **other** members `stream.cluster.peers` names: an entry recognisably this node's own route, or a repeat, is left out with a warning; an alias of this host it cannot recognise counts as a member. See [Running a Fleet](fleet.md#what-a-fleet-needs).
 
