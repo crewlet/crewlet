@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"strings"
@@ -116,26 +117,51 @@ func TestAReadsLineStartIsTheOneABackwardScanFinds(t *testing.T) {
 }
 
 // A READ SCANS EACH OF ITS BYTES BACK ONCE: over a line dense in values with
-// no real break, [Secrets] and a [Stream] look back for real line starts
-// ([lineStartIn]) over at most a few times the text's bytes, at two bounds.
-// Asked anew at each value, each looked back the bound, some eight thousand
-// times the text.
+// no real break and over logged strings dense in values, [Secrets], a
+// [Stream] and [Contains], and [promptAt] over a prompt's line, look back
+// for real line starts ([lineStartIn]) and read logged strings ([jsonReads])
+// over at most a few times the text's bytes each, at two bounds. Asked anew at
+// each value, each read its reach: some eight thousand times the text for line
+// starts, forty or more for a string.
 //
-// COUNTED, NOT TIMED ([lineScanned]). Not parallel: it sets lineScanned, which
-// parallel tests would race on. Mutation: scan the stretch past the record
-// from the query's floor, or keep no record, and the count passes the bound.
+// COUNTED, NOT TIMED. Not parallel: it sets lineScanned and jsonScanned.
+// Mutation: scan a stretch past a record from the query's floor, or keep no
+// record in a loop over keys, and a count passes the bound.
 func TestAReadScansEachOfItsBytesBackOnce(t *testing.T) {
-	scanned := 0
-	lineScanned = func(n int) { scanned += n }
-	defer func() { lineScanned = nil }()
-	text := strings.Repeat(`pwd=\n`, 2*MaxKeyBlockBytes/6)
-	_ = Secrets(text)
-	t.Logf("Secrets of %d bytes scanned back %.2f times the text", len(text), float64(scanned)/float64(len(text)))
-	if scanned > lookbackScansMost*len(text) {
-		t.Errorf("Secrets of %d bytes scanned back %d bytes for line starts, %.1f times the text, past %d",
-			len(text), scanned, float64(scanned)/float64(len(text)), lookbackScansMost)
+	var lines, strs int
+	lineScanned = func(n int) { lines += n }
+	jsonScanned = func(n int) { strs += n }
+	defer func() { lineScanned, jsonScanned = nil, nil }()
+	check := func(read string, n int) {
+		for what, scanned := range map[string]int{"line starts": lines, "logged strings": strs} {
+			t.Logf("%s of %d bytes scanned back %.2f times the text for %s", read, n, float64(scanned)/float64(n), what)
+			if scanned > lookbackScansMost*n {
+				t.Errorf("%s of %d bytes scanned back %d bytes for %s, %.1f times the text, past %d", read, n,
+					scanned, what, float64(scanned)/float64(n), lookbackScansMost)
+			}
+		}
 	}
-	scanned = 0
+	logged := `{"m":"` + strings.Repeat(`pwd=x\\n `, 110) + "\"}\n"
+	n := 2 * MaxKeyBlockBytes
+	for _, text := range []string{strings.Repeat(`pwd=\n`, n/6), strings.Repeat(logged, n/len(logged))} {
+		readsOnce(t, text, check, &lines, &strs)
+	}
+	prompt := strings.Repeat(`pwd=x\n `, n/8) + "password:"
+	lines, strs = 0, 0
+	if promptAt(prompt) < 0 {
+		t.Fatalf("a line of %d bytes ending in `password:` reads as no prompt", len(prompt))
+	}
+	check("a prompt's line", len(prompt))
+}
+
+// readsOnce has check count text's reads by Secrets, by a stream and by
+// [Contains], which reads on past every key that names nothing.
+func readsOnce(t *testing.T, text string, check func(string, int), lines, strs *int) {
+	t.Helper()
+	*lines, *strs = 0, 0
+	_ = Secrets(text)
+	check("Secrets", len(text))
+	*lines, *strs = 0, 0
 	s := NewStream(io.Discard)
 	for at := 0; at < len(text); at += 32 << 10 {
 		if _, err := io.WriteString(s, text[at:min(len(text), at+32<<10)]); err != nil {
@@ -145,10 +171,165 @@ func TestAReadScansEachOfItsBytesBackOnce(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("a stream of %d bytes scanned back %.2f times the text", len(text), float64(scanned)/float64(len(text)))
-	if scanned > lookbackScansMost*len(text) {
-		t.Errorf("a stream of %d bytes scanned back %d bytes for line starts, %.1f times the text, past %d",
-			len(text), scanned, float64(scanned)/float64(len(text)), lookbackScansMost)
+	check("a stream", len(text))
+	*lines, *strs = 0, 0
+	_ = Contains(text)
+	check("Contains", len(text))
+}
+
+// loggedTexts are texts of logged strings dense in keys: strings opened after
+// a `{` near or past a reach, layered in every escape, closed, cut by a line,
+// or ending in a quote whose spaces run past a read's bound; and the same
+// pieces at random.
+func loggedTexts(r *rand.Rand) map[string]string {
+	var dense, spaced, pieces strings.Builder
+	for dense.Len() < 8*jsonReach {
+		dense.WriteString("{" + strings.Repeat(`"a":1, `, r.IntN(12)) + `"m": "`)
+		for range 20 + r.IntN(140) {
+			dense.WriteString([]string{`pwd=x\\n `, `pwd=\"y\" `, `pwd=\u003e `, `ok pwd=z `}[r.IntN(4)])
+		}
+		dense.WriteString([]string{"\"}\n", "\" ,\n", "\n", "\"" + strings.Repeat(" ", r.IntN(1500)) + "}\n"}[r.IntN(4)])
+	}
+	for spaced.Len() < 8*jsonReach {
+		spaced.WriteString(`{"m":"pwd=a\\n pwd=b\\n` + `"` + strings.Repeat(" ", 900+r.IntN(400)) +
+			[]string{",", "x", "\n"}[r.IntN(3)] + "\n")
+	}
+	tokens := []string{`{"m":"`, `pwd=`, `\\n`, `\"`, `\u003e`, `"`, `"}`, " ", "   ", ",", "[", "\n", "x", `\`, `\q`, ":"}
+	for pieces.Len() < 8*jsonReach {
+		pieces.WriteString(tokens[r.IntN(len(tokens))])
+	}
+	return map[string]string{"keys dense in logged strings": dense.String(),
+		"quotes whose spaces run past a bound": spaced.String(), "the pieces at random": pieces.String()}
+}
+
+// A LOGGED STRING READ OFF THE TEXT'S RECORD READS AS A FRESH READ DOES: at
+// every key of texts dense in logged strings ([loggedTexts]), asked in order,
+// each twice and at random, [loggedString] and [decodedReading] with one
+// record for the text ([jsonReads]) answer what each does with none, of a
+// string and of bytes.
+//
+// Mutation: go on with a string another quote opened, decide for good a quote
+// whose spaces run to the bound, keep a decode past a lower bound, keep the
+// look back's brace past a higher floor, or keep the next break past a later
+// key, and an answer differs.
+func TestALoggedStringReadOffTheTextsRecordReadsAsAFreshReadDoes(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(2511, 9))
+	for name, s := range loggedTexts(r) {
+		var keys []int
+		for at := strings.Index(s, "pwd="); at >= 0; {
+			keys = append(keys, at)
+			next := strings.Index(s[at+1:], "pwd=")
+			if next < 0 {
+				break
+			}
+			at += 1 + next
+		}
+		again, random := []int{}, []int{}
+		for _, k := range keys {
+			again = append(again, k, k)
+			random = append(random, keys[r.IntN(len(keys))])
+		}
+		for order, queries := range map[string][]int{"in order": keys, "each twice": again, "at random": random} {
+			var str, byt, dstr jsonReads
+			b := []byte(s)
+			for _, k := range queries {
+				want, wantOK := loggedString(s, k, k+4, nil)
+				for kind, got := range map[string]func() (jsonString, bool){
+					"string": func() (jsonString, bool) { return loggedString(s, k, k+4, &str) },
+					"bytes":  func() (jsonString, bool) { return loggedString(b, k, k+4, &byt) },
+				} {
+					j, ok := got()
+					if ok != wantOK || fmt.Sprintf("%+v", j) != fmt.Sprintf("%+v", want) {
+						t.Fatalf("%s, asked %s: the %s's record read the string at %d as %v %+v; afresh, %v %+v",
+							name, order, kind, k, ok, j, wantOK, want)
+					}
+				}
+				wantV, wantFound := decodedReading(s, k, k+4, nil, nil)
+				if v, found := decodedReading(s, k, k+4, nil, &dstr); found != wantFound ||
+					fmt.Sprintf("%+v", v) != fmt.Sprintf("%+v", wantV) {
+					t.Fatalf("%s, asked %s: the record's decoded reading at %d is %v %+v; afresh, %v %+v",
+						name, order, k, found, v, wantFound, wantV)
+				}
+			}
+		}
+	}
+}
+
+// quoteTexts are texts of a few reaches with quotes after runs of backslashes
+// of every parity and length, runs across a reach's floor, line breaks, and
+// none of either.
+func quoteTexts(r *rand.Rand) map[string]string {
+	random := func(n int, alphabet string) string {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = alphabet[r.IntN(len(alphabet))]
+		}
+		return string(b)
+	}
+	var runs strings.Builder
+	for k := 0; runs.Len() < 6*jsonReach; k = (k*7 + 3) % (2 * jsonReach) {
+		runs.WriteString(strings.Repeat(`\`, k) + `"` + strings.Repeat("x", r.IntN(64)))
+	}
+	return map[string]string{
+		"no quote":                           random(5*jsonReach, `\nx=`),
+		"quotes and backslashes at random":   random(5*jsonReach, `"\\\xx`),
+		"line breaks among them":             random(5*jsonReach, "\"\\\\xx\n"),
+		"runs of every length before quotes": runs.String(),
+		"a wall of backslashes, then keys":   strings.Repeat(`\`, 3*jsonReach/2) + strings.Repeat(`"pwd=\n`, jsonReach/2),
+		"escaped quotes among keys":          strings.Repeat(`pwd=\"x\n`, jsonReach),
+	}
+}
+
+// A LOGGED STRING'S QUOTE IS THE ONE A BACKWARD SCAN FINDS: [openQuoteIn],
+// asked in order, again, at random and with its floor at every byte about a
+// run of backslashes, over texts with quotes after runs of every parity and
+// length, runs a floor falls in, line breaks and none, answers what
+// [openQuoteAbove] does, of a string and of bytes, with one record for the
+// text or none.
+//
+// Mutation: count a quote's backslashes from the record's start rather than
+// the query's floor, or answer from a record a query falls below, and an
+// answer differs.
+func TestALoggedStringsQuoteIsTheOneABackwardScanFinds(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(2511, 5))
+	for name, s := range quoteTexts(r) {
+		ordered, again, random, edges := []int{}, []int{}, []int{}, []int{}
+		for i := 0; i <= len(s); i += 1 + r.IntN(64) {
+			ordered = append(ordered, i)
+			again = append(again, i, i)
+		}
+		for range 2000 {
+			random = append(random, r.IntN(len(s)+1))
+		}
+		for i := 1; i < len(s) && len(edges) < 6000; i++ {
+			if (s[i] == '\\') != (s[i-1] == '\\') {
+				for _, q := range []int{i - 1, i, i + 1} {
+					if q+jsonReach <= len(s) && q >= 0 {
+						edges = append(edges, q+jsonReach)
+					}
+				}
+			}
+		}
+		for order, queries := range map[string][]int{"in order": ordered, "each asked again": again,
+			"at random": random, "with floors about runs": edges} {
+			var str, byt quoteStops
+			b := []byte(s)
+			for _, i := range queries {
+				floor := max(0, i-jsonReach)
+				want := openQuoteAbove(s, i, floor)
+				if got := openQuoteIn(&str, s, i, floor); got != want {
+					t.Fatalf("%s, asked %s: at %d the string's record answered %d, the scan %d", name, order, i, got, want)
+				}
+				if got := openQuoteIn(&byt, b, i, floor); got != want {
+					t.Fatalf("%s, asked %s: at %d the bytes' record answered %d, the scan %d", name, order, i, got, want)
+				}
+				if got := openQuoteIn(nil, s, i, floor); got != want {
+					t.Fatalf("%s, asked %s: at %d no record answered %d, the scan %d", name, order, i, got, want)
+				}
+			}
+		}
 	}
 }
 
@@ -169,12 +350,16 @@ const lookbackScansMost = 8
 // Mutation: answer a line start from a break below the bound's floor, and a
 // checked answer is not the backward scan's.
 func TestATextDenseInValuesStreamsAsTheWholeTextRedacts(t *testing.T) {
-	wrong, asked := 0, 0
+	wrong, asked, fresh := 0, 0, 0
 	lineStartAsked = func(got int, scan func() int) {
-		// EVERY 64TH, each a scan back to the bound: all of them cost the
-		// test minutes under the race detector.
-		if asked++; asked%64 == 0 && got != scan() {
-			wrong++
+		// THE FIRST AFTER EACH WRITE, where a window's reads begin, AND EVERY
+		// 64TH, each a scan back to the bound: all of them cost the test
+		// minutes under the race detector.
+		if asked++; fresh > 0 || asked%64 == 0 {
+			fresh = max(0, fresh-1)
+			if got != scan() {
+				wrong++
+			}
 		}
 	}
 	defer func() { lineStartAsked = nil }()
@@ -210,6 +395,7 @@ func TestATextDenseInValuesStreamsAsTheWholeTextRedacts(t *testing.T) {
 					t.Fatal(err)
 				}
 				s.Resume(set)
+				fresh = 32
 				_, _ = s.Write([]byte(text[at:c]))
 				s.Park()
 				at = c

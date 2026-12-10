@@ -443,8 +443,8 @@ func (r rule) apply(text string) string {
 	// prior is every value replaced so far, which the next one is read
 	// beside ([readValue]).
 	var prior [][2]int
-	var lines lineStarts
-	start, end, also, found := r.nextAlso(text, 0, nil, &lines)
+	var seen textReads
+	start, end, also, found := r.nextAlso(text, 0, nil, &seen)
 	if !found {
 		return text
 	}
@@ -464,7 +464,7 @@ func (r rule) apply(text string) string {
 			done, end = also[1], also[1]
 			prior = append(prior, also)
 		}
-		start, end, also, found = r.nextAlso(text, end, prior, &lines)
+		start, end, also, found = r.nextAlso(text, end, prior, &seen)
 	}
 	b.WriteString(text[done:])
 	return b.String()
@@ -610,10 +610,15 @@ func (r rule) next(text string, from int, prior [][2]int) (int, int, bool) {
 }
 
 // nextAlso is [rule.next] with the second range a password's value names, its
-// reads looking back through lines, nil or one text's ([lineStarts]).
-func (r rule) nextAlso(text string, from int, prior [][2]int, lines *lineStarts) (int, int, [2]int, bool) {
+// reads looking back through text by seen, text's own, or by a record of this
+// call's own where seen is nil, since the call reads on past every key that
+// names nothing ([textReads]).
+func (r rule) nextAlso(text string, from int, prior [][2]int, seen *textReads) (int, int, [2]int, bool) {
+	if seen == nil {
+		seen = &textReads{}
+	}
 	for {
-		key, v, found := decideReadIn(r, text, from, prior, lines)
+		key, v, found := decideReadIn(r, text, from, prior, seen)
 		if !found {
 			return 0, 0, v.also, false
 		}
@@ -647,9 +652,9 @@ func decideIn[T textual](r rule, text T, from int, prior [][2]int) (key, replace
 // decideReadIn is [rule.decide] of a text of either kind ([textual]): what
 // decides it, and what it replaces as a password's value's read
 // ([aValue]), whether that value is its run read in the whole text and the
-// stretches of a key's last run the read went past among it. lines is where
-// its reads look back through text's lines, nil or text's own ([lineStarts]).
-func decideReadIn[T textual](r rule, text T, from int, prior [][2]int, lines *lineStarts) (key [2]int, v aValue, found bool) {
+// stretches of a key's last run the read went past among it. seen is what its
+// reads look back through text by, nil or text's own ([textReads]).
+func decideReadIn[T textual](r rule, text T, from int, prior [][2]int, seen *textReads) (key [2]int, v aValue, found bool) {
 	for from <= len(text) {
 		start, end, found := findIn(r, text, from)
 		if !found {
@@ -657,7 +662,7 @@ func decideReadIn[T textual](r rule, text T, from int, prior [][2]int, lines *li
 		}
 		switch {
 		case r.read != nil:
-			return [2]int{start, end}, callRead(r.read, text, start, end, prior, lines), true
+			return [2]int{start, end}, callRead(r.read, text, start, end, prior, seen), true
 		case r.value != nil:
 			v.from, v.to = callValue(r.value, text, start, end, prior)
 			return [2]int{start, end}, v, true
@@ -1459,9 +1464,9 @@ func passwordValue[T textual](text T, start, end int, prior [][2]int) (int, int)
 // being every value the rule replaced before it, in order ([aValue]): the
 // text's own reading ([readValuePlain]) and, where the key stands in a logged
 // JSON string escaped in layers, the string's decoded ([decodedReading]).
-func readValue[T textual](whole T, start, end int, prior [][2]int, lines *lineStarts) aValue {
-	v := readValuePlain(whole, start, end, prior, lines)
-	if o, ok := decodedReading(whole, start, end, prior); ok && (o.to > o.from || o.also[1] > o.also[0]) {
+func readValue[T textual](whole T, start, end int, prior [][2]int, seen *textReads) aValue {
+	v := readValuePlain(whole, start, end, prior, seen.lineRecord())
+	if o, ok := decodedReading(whole, start, end, prior, seen.jsonRecord()); ok && (o.to > o.from || o.also[1] > o.also[0]) {
 		// A LOGGED STRING IS READ AS IT IS AND DECODED: every range either
 		// reading names is hidden, so it only hides more than the text's own
 		// reading. One that names nothing adds nothing: it decides inside
@@ -2746,6 +2751,31 @@ var (
 	lineStartAsked func(got int, scan func() int)
 )
 
+// textReads is what the reads of one text found of it, kept by the loop that
+// decides that text so that each read scans only what none before it did: its
+// lines' starts ([lineStarts]) and its logged strings ([jsonReads]). Its zero
+// value has read nothing; nil reads afresh each time.
+type textReads struct {
+	lines lineStarts
+	json  jsonReads
+}
+
+// lineRecord is s's record of line starts, nil for nil s.
+func (s *textReads) lineRecord() *lineStarts {
+	if s == nil {
+		return nil
+	}
+	return &s.lines
+}
+
+// jsonRecord is s's record of logged strings, nil for nil s.
+func (s *textReads) jsonRecord() *jsonReads {
+	if s == nil {
+		return nil
+	}
+	return &s.json
+}
+
 // lastBreak is where the last '\n' in s[from:to] is, or -1.
 func lastBreak[T textual](s T, from, to int) int {
 	if lineScanned != nil {
@@ -3134,13 +3164,13 @@ func valueHolds(text string, read *int) []valueHold {
 	*read += len(text)
 	var holds []valueHold
 	var prior [][2]int
-	var lines lineStarts
+	var seen textReads
 	for from := 0; ; {
 		start, end, ok := passwordRule().next(text, from)
 		if !ok {
 			break
 		}
-		v := readValue(text, start, end, prior, &lines)
+		v := readValue(text, start, end, prior, &seen)
 		if strings.IndexByte(text[start:v.decided], '\n') >= 0 {
 			holds = append(holds, valueHold{start: start, decided: v.decided, unread: v.unread})
 		}
@@ -5506,12 +5536,14 @@ func promptAt(line string) int {
 		at = passwordPrompt().indexAtEnd(w.text)
 	}
 	var prior [][2]int
+	var seen textReads
 	for from := 0; at > 0; {
 		start, end, ok := passwordRule().next(w.text, from)
 		if !ok || start >= at {
 			break
 		}
-		valueStart, valueEnd := passwordValue(w.text, start, end, prior)
+		v := readValue(w.text, start, end, prior, &seen)
+		valueStart, valueEnd := v.from, v.to
 		if valueEnd <= valueStart {
 			from = beyond(w.text, start)
 			continue
@@ -5570,9 +5602,9 @@ func claimed(text string) (tokens [][2]int, passwords [][12]int, runs [][2]int) 
 	}
 	password := rules()[len(rules())-1]
 	var prior [][2]int
-	var lines lineStarts
+	var seen textReads
 	for from := 0; ; {
-		key, v, ok := decideReadIn(password, w.text, from, prior, &lines)
+		key, v, ok := decideReadIn(password, w.text, from, prior, &seen)
 		if !ok {
 			break
 		}

@@ -72,83 +72,265 @@ func (j jsonString) view(r int) int {
 // escape; its first unescaped quote closes it, on its line; and it holds a
 // layer of escaping, a `\\`, a `\"` or a `\uXXXX`. A string that is not all of
 // that, its lines joined into it raw among them, is read raw ([readValue]).
-func loggedString[T textual](whole T, start, at int) (jsonString, bool) {
+//
+// c is what the reads of the text found before, nil to read afresh
+// ([jsonReads]).
+func loggedString[T textual](whole T, start, at int, c *jsonReads) (jsonString, bool) {
 	floor := max(0, start-jsonReach)
+	var quotes *quoteStops
+	s := &loggedStrings{}
+	if c != nil {
+		quotes, s = &c.quotes, &c.str
+	}
+	open := openQuoteIn(quotes, whole, start, floor)
+	if open < 0 {
+		return jsonString{}, false
+	}
+	bound := min(len(whole), at+jsonReach)
+	if !s.set || s.open != open || floor < s.low || bound < s.bound {
+		*s = loggedStrings{set: true, open: open, low: floor, i: open + 1, runEnd: -1, brace: -1}
+		s.k = open - 1
+		for s.k >= floor && (whole[s.k] == ' ' || whole[s.k] == '\t') {
+			s.k--
+		}
+		b := s.k
+		for ; b >= floor && whole[b] != '\n'; b-- {
+			if whole[b] == '{' || whole[b] == '[' {
+				s.brace = b
+				break
+			}
+		}
+		jsonRead(open - 1 - b)
+	}
+	if s.k < floor || tIndexByte(":[,{", whole[s.k]) < 0 || s.brace < floor {
+		return jsonString{}, false
+	}
+	s.bound = bound
+	closed, ok := decodeString(s, whole, bound)
+	if !ok || !s.layered || closed && start >= s.i {
+		return jsonString{}, false
+	}
+	return jsonString{from: open + 1, end: s.i, closed: closed, text: s.text.String(),
+		edits: s.edits[:len(s.edits):len(s.edits)]}, true
+}
+
+// jsonReads is what the reads of one text found of its logged strings, so that
+// each byte is scanned about once however many keys stand in a string
+// ([textReads]): where [openQuoteIn] stops, the next line break and backslash
+// after a key ([nextByteIn]), and the string the last quote opened
+// ([loggedStrings]). Its zero value has read nothing.
+type jsonReads struct {
+	quotes quoteStops
+	nl, bs nextByte
+	str    loggedStrings
+}
+
+// loggedStrings is [loggedString]'s read of the string one quote opens: back
+// to low, the last byte before the quote past spaces, k, and the nearest `{`
+// or `[` at or before k on its line, brace (-1 for none); forward, the string
+// decoded from open+1 to i, up to bound. The decode is the same at any bound up
+// to where it stops, so a later key's read goes on from i; a quote whose
+// spaces run to the bound is decided again at the next ([closesAfter]). A
+// floor below low or a bound below bound reads afresh: never another answer.
+type loggedStrings struct {
+	set                        bool
+	open, low, bound, k, brace int
+	// runEnd is where the spaces after a quote at i end, -1 before it is read.
+	i, runEnd               int
+	text                    strings.Builder
+	edits                   [][4]int
+	layered, closed, failed bool
+	// lines is the line starts of text, whose bytes only ever grow, for the
+	// read of the value in it ([readValuePlain]).
+	lines lineStarts
+}
+
+// decodeString has s decode whole on to bound, and reports whether the string
+// closes at s.i at this bound, and whether it is a string at all: a line
+// break, an escape JSON has not or a quote that cannot close it is none.
+func decodeString[T textual](s *loggedStrings, whole T, bound int) (closed, ok bool) {
+	was := s.i
+	defer func() { jsonRead(s.i - was) }()
+	for !s.closed && !s.failed && s.i < bound {
+		switch c := whole[s.i]; {
+		case c == '\n':
+			s.failed = true
+		case c == '"':
+			if s.runEnd < 0 {
+				r := s.i + 1
+				for r < len(whole) && (whole[r] == ' ' || whole[r] == '\t') {
+					r++
+				}
+				jsonRead(r - s.i - 1)
+				s.runEnd = r
+			}
+			closes := closesAfter(whole, min(s.runEnd, bound))
+			if s.runEnd < bound || bound == len(whole) {
+				s.closed, s.failed = closes, !closes
+				break
+			}
+			// Spaces to the bound: what follows them decides at a later one.
+			return closes, closes
+		case c != '\\':
+			s.text.WriteByte(c)
+			s.i++
+		default:
+			r, n, valid := jsonEscapeAt(whole, s.i)
+			if !valid {
+				s.failed = true
+				break
+			}
+			s.layered = s.layered || tIndexByte(`"\u`, whole[s.i+1]) >= 0
+			v := s.text.Len()
+			s.text.WriteRune(r)
+			s.edits = append(s.edits, [4]int{v, s.text.Len(), s.i, s.i + n})
+			s.i += n
+		}
+	}
+	return s.closed, !s.failed
+}
+
+// jsonRead, where an in-package test sets jsonScanned, tells it of n bytes a
+// read of a logged string scanned.
+func jsonRead(n int) {
+	if jsonScanned != nil {
+		jsonScanned(n)
+	}
+}
+
+// nextByte is what the reads of one text found of the next of one byte at or
+// after where they asked: the stretch [from, to) scanned and at, the first
+// such byte in it, -1 for none.
+type nextByte struct {
+	set          bool
+	from, to, at int
+}
+
+// nextByteIn is where the first b in whole[from:limit] is, or -1, read off c
+// where c already scanned there and scanning only what it has not; nil c
+// scans afresh.
+func nextByteIn[T textual](c *nextByte, whole T, b byte, from, limit int) int {
+	var fresh nextByte
+	if c == nil {
+		c = &fresh
+	}
+	if !c.set || from < c.from || c.at >= 0 && c.at < from || c.at < 0 && c.to < from {
+		*c = nextByte{set: true, from: from, to: from, at: -1}
+	}
+	if c.at < 0 && c.to < limit {
+		if n := tIndexByte(whole[c.to:limit], b); n >= 0 {
+			jsonRead(n + 1)
+			c.at, c.to = c.to+n, c.to+n+1
+		} else {
+			jsonRead(limit - c.to)
+			c.to = limit
+		}
+	}
+	if c.at >= 0 && c.at < limit {
+		return c.at
+	}
+	return -1
+}
+
+// openQuoteAbove is the nearest quote before start, back to floor at most, with
+// an even run of backslashes before it counted back to floor: the opening
+// quote [loggedString] looks back for, or -1 where a line break or floor comes
+// first.
+func openQuoteAbove[T textual](whole T, start, floor int) int {
 	open := start - 1
 	for open >= floor && whole[open] != '\n' && (whole[open] != '"' || backslashesBefore(whole, open, floor)%2 == 1) {
 		open--
 	}
 	if open < floor || whole[open] != '"' {
-		return jsonString{}, false
+		return -1
 	}
-	k := open - 1
-	for k >= floor && (whole[k] == ' ' || whole[k] == '\t') {
-		k--
-	}
-	if k < floor || tIndexByte(":[,{", whole[k]) < 0 || !jsonPartBefore(whole, k+1, floor) {
-		return jsonString{}, false
-	}
-	bound := min(len(whole), at+jsonReach)
-	j := jsonString{from: open + 1}
-	var b strings.Builder
-	layered := false
-	i := open + 1
-read:
-	for ; i < bound; i++ {
-		switch c := whole[i]; {
-		case c == '\n':
-			return jsonString{}, false
-		case c == '"':
-			if !closesString(whole, i, bound) {
-				return jsonString{}, false
-			}
-			j.closed = true
-			break read
-		case c != '\\':
-			b.WriteByte(c)
-		default:
-			r, n, ok := jsonEscapeAt(whole, i)
-			if !ok {
-				return jsonString{}, false
-			}
-			layered = layered || tIndexByte(`"\u`, whole[i+1]) >= 0
-			v := b.Len()
-			b.WriteRune(r)
-			j.edits = append(j.edits, [4]int{v, b.Len(), i, i + n})
-			i += n - 1
-		}
-	}
-	j.end = i
-	if !layered || j.closed && start >= j.end {
-		return jsonString{}, false
-	}
-	j.text = b.String()
-	return j, true
+	return open
 }
 
-// jsonPartBefore reports whether the line holding open has a `{` or a `[`
-// between its start, or floor, and open: a JSON value opens there, after any
-// prefix the line has.
-func jsonPartBefore[T textual](whole T, open, floor int) bool {
-	for i := open - 1; i >= floor && whole[i] != '\n'; i-- {
-		if whole[i] == '{' || whole[i] == '[' {
-			return true
-		}
-	}
-	return false
+// quoteStops is what the reads of one text found of where [openQuoteAbove]
+// stops, so that [openQuoteIn] scans each byte once: the stretch [from, to)
+// scanned; q, the last stop in it, a '\n' or a quote after an even run of
+// backslashes counted back to from, -1 for none; run, the backslashes straight
+// before to, back to from; and [eFloor, e), backslashes all, from a query's
+// floor. Its zero value has scanned nothing.
+//
+// ONE QUOTE IS COUNTED APART: a query counts a quote's backslashes back to its
+// own floor, which differs from from only for the quote that ends the run its
+// floor falls in, e's.
+type quoteStops struct {
+	from, to, q, run int
+	eFloor, e        int
 }
 
-// closesString reports whether the unescaped quote at i is where a JSON
-// string may close: what follows it, past spaces, is what may follow a string
-// in a JSON value (a `,`, a `:`, a closing bracket) or the line's end, or a
-// marker, which stands for what a pass took there, so a second pass closes it
-// where the first did. A quote followed by words is one a line joined into
-// the string raw held.
-func closesString[T textual](whole T, i, bound int) bool {
-	k := i + 1
-	for k < bound && (whole[k] == ' ' || whole[k] == '\t') {
-		k++
+// openQuoteIn is [openQuoteAbove] of whole at start back to floor, read off c
+// where c already scanned there and scanning only what it has not; nil c
+// scans as openQuoteAbove does. A query below what c covers, or below a stop
+// it holds past start, scans afresh: never another answer.
+func openQuoteIn[T textual](c *quoteStops, whole T, start, floor int) int {
+	if c == nil {
+		return openQuoteAbove(whole, start, floor)
 	}
+	switch {
+	case c.to == 0 || floor < c.from || start < c.to && c.q >= start || c.to < floor:
+		*c = quoteStops{from: floor, to: floor, q: -1, eFloor: floor, e: floor}
+		scanQuoteStops(c, whole, start)
+	case start > c.to:
+		scanQuoteStops(c, whole, start)
+	}
+	if floor > c.e || floor < c.eFloor {
+		c.e = floor
+	}
+	c.eFloor = floor
+	was := c.e
+	for c.e < start && whole[c.e] == '\\' {
+		c.e++
+	}
+	jsonRead(c.e - was)
+	q := c.q
+	if q < floor {
+		q = -1
+	}
+	if e := min(c.e, start); e < start && whole[e] == '"' {
+		switch {
+		case (e-floor)%2 == 0:
+			q = max(q, e)
+		case q == e:
+			q = -1
+		}
+	}
+	if q < 0 || whole[q] != '"' {
+		return -1
+	}
+	return q
+}
+
+// scanQuoteStops has c scan whole on from where it stands to to.
+func scanQuoteStops[T textual](c *quoteStops, whole T, to int) {
+	jsonRead(to - c.to)
+	for i := c.to; i < to; i++ {
+		switch b := whole[i]; {
+		case b == '\\':
+			c.run++
+			continue
+		case b == '\n' || b == '"' && c.run%2 == 0:
+			c.q = i
+		}
+		c.run = 0
+	}
+	c.to = to
+}
+
+// jsonScanned, where an in-package test sets it, is told the bytes each read of
+// a logged string scans ([jsonReads]).
+var jsonScanned func(n int)
+
+// closesAfter reports whether an unescaped quote whose spaces after it end at
+// k, or run to the read's bound there, is where a JSON string may close: what
+// follows is what may follow a string in a JSON value (a `,`, a `:`, a closing
+// bracket) or the line's end, or a marker, which stands for what a pass took
+// there, so a second pass closes it where the first did. A quote followed by
+// words is one a line joined into the string raw held.
+func closesAfter[T textual](whole T, k int) bool {
 	return k >= len(whole) || whole[k] == '\n' || whole[k] == '\r' || tIndexByte(",:}]", whole[k]) >= 0 ||
 		tHasPrefix(whole[k:], Marker)
 }
@@ -231,17 +413,25 @@ func hex4[T textual](whole T, i int) (rune, bool) {
 // escaping hid from the text's own reading (a shell line's `\n` written `\\n`,
 // its quotes `\"`, a `>` written `\u003e`). Where no escape follows the key
 // on its line, or the string is no such one, there is none.
-func decodedReading[T textual](whole T, start, end int, prior [][2]int) (aValue, bool) {
-	near := whole[end:min(len(whole), end+jsonReach/4)]
-	if i := tIndexByte(near, '\n'); i >= 0 {
-		// The key's own line alone: what follows it decides nothing here,
-		// so a text cut after the line reads as the whole text does.
-		near = near[:i]
+//
+// c is what the reads of the text found before, nil to read afresh
+// ([jsonReads]).
+func decodedReading[T textual](whole T, start, end int, prior [][2]int, c *jsonReads) (aValue, bool) {
+	var nl, bs *nextByte
+	var lines *lineStarts
+	if c != nil {
+		nl, bs, lines = &c.nl, &c.bs, &c.str.lines
 	}
-	if tIndexByte(near, '\\') < 0 {
+	// The key's own line alone: what follows it decides nothing here, so a
+	// text cut after the line reads as the whole text does.
+	near := min(len(whole), end+jsonReach/4)
+	if i := nextByteIn(nl, whole, '\n', end, near); i >= 0 {
+		near = i
+	}
+	if nextByteIn(bs, whole, '\\', end, near) < 0 {
 		return aValue{}, false
 	}
-	j, found := loggedString(whole, start, end)
+	j, found := loggedString(whole, start, end, c)
 	if !found {
 		return aValue{}, false
 	}
@@ -266,7 +456,7 @@ func decodedReading[T textual](whole T, start, end int, prior [][2]int) (aValue,
 		// string: the decoded string names no key here.
 		return aValue{}, false
 	}
-	o := readValuePlain(j.text, vs, ve, vprior, nil)
+	o := readValuePlain(j.text, vs, ve, vprior, lines)
 	v := aValue{unread: o.unread, decided: j.end}
 	if o.to > o.from {
 		v.from, v.to = j.raw(o.from, false), j.raw(o.to, true)
