@@ -166,9 +166,9 @@ async function draw(files: ReturnType<typeof stackOf>, coloured: boolean, source
 }
 
 // ONE BENCH A TEST: a bench takes its count of draws however long each takes,
-// and `vitest bench` gives a test 60 s (`test/source.ts`): on a loaded machine
-// the three together took all of it, the threshold's 23 draws 40 s. A bench's
-// warm-up draws load what a first draw does, so no draw comes before them.
+// and a benchmark's case bound (`test/bounds.ts`) is sized for the longest
+// bench alone, the threshold's, not for three end to end. A bench's warm-up
+// draws load what a first draw does, so no draw comes before them.
 test("the real stack of five files, plain", async ({ bench }) => {
   const plain = stackOf(64, true);
   await bench("plain", async () => {

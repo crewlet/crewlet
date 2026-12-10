@@ -297,7 +297,8 @@ which a page still reacting on a loaded machine outlasts.
 
 Run the dashboard's suites through `npm test` (or `npm test -- <file>` for one
 file, `npm run test:watch` for the watch loop), and its benchmarks (a `.bench.ts`
-beside the module it times) through `npm run bench`, never a bare `npx vitest`.
+beside the module it times) through `npm run bench`, which runs them under their
+own config (`vitest.bench.config.ts`), never a bare `npx vitest`.
 Vitest's forks pool writes every transformed module into a fresh system temp
 directory and never removes it (16 to 48 MB a run), and the Go suites keep their
 stores and broker streams there too (`t.TempDir()`, and `brokertest.TempDir` for a
