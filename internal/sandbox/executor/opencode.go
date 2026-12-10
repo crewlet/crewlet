@@ -946,10 +946,11 @@ func openCodeContext(paths Paths, times openCodeTimes) string {
 	line(`  ctxn=$((ctxn + 1))`)
 	line(`  bounded page %d e opencode api --server "$url" session.message.list --param sessionID="$sid" --param type=assistant --param limit=1 ${ctxcur:+--param cursor="$ctxcur"} > "$ctxfile" 2> /dev/null || break`,
 		secs(times.sessionCall))
-	line(`  ctxsize=$(wc -c < "$ctxfile") || break; ctxsize=$((ctxsize))`)
-	line(`  [ "$ctxsize" -gt 0 ] || break`)
-	line(`  if [ "$ctxsize" -gt "$ctxleft" ]; then printf '{"type":"%s","skipped":%%s}\n' "$ctxsize"; break; fi`,
-		openCodeContextEvent)
+	// A PAGE'S SIZE HELD TO ITS DIGITS FIRST ([sizeWithin]): a page of 2 GiB
+	// or more, which mksh's integers would wrap, is past what is left unread.
+	line(`  ctxsize=$(wc -c < "$ctxfile" | tr -d ' '); case $ctxsize in ''|0|*[!0-9]*) break;; esac`)
+	line(`  if ! { %s && [ "$ctxsize" -le "$ctxleft" ]; }; then printf '{"type":"%s","skipped":%%s}\n' "$ctxsize"; break; fi`,
+		sizeWithin("ctxsize", openCodeContextBytes), openCodeContextEvent)
 	line(`  ctxleft=$((ctxleft - ctxsize))`)
 	// Line breaks out, which JSON strings never hold raw, so a page is one
 	// line. The test for a failed message is coarse in the safe direction

@@ -10,10 +10,16 @@ import (
 	"testing"
 )
 
+// arithmetic is a $(( … )) expression of a script, at the offset of its $((.
+type arithmetic struct {
+	at   int
+	expr string
+}
+
 // arithmeticIn is every $(( … )) expression in script, its parentheses
 // matched.
-func arithmeticIn(script string) []string {
-	var found []string
+func arithmeticIn(script string) []arithmetic {
+	var found []arithmetic
 	for i := strings.Index(script, "$(("); i >= 0; {
 		depth, j := 2, i+3
 		for ; j < len(script) && depth > 0; j++ {
@@ -24,7 +30,7 @@ func arithmeticIn(script string) []string {
 				depth--
 			}
 		}
-		found = append(found, script[i+3:max(i+3, j-2)])
+		found = append(found, arithmetic{at: i, expr: script[i+3 : max(i+3, j-2)]})
 		next := strings.Index(script[j:], "$((")
 		if next < 0 {
 			break
@@ -34,22 +40,80 @@ func arithmeticIn(script string) []string {
 	return found
 }
 
-// EVERY PACK HOLDS ITS SIZES IN A SHELL OF 32-BIT INTEGERS: a box's sh may be
-// mksh, whose integers wrap at 2³¹, so a size of 2 GiB or more compared as it
-// reads would wrap into one a bound holds. Every harness's pack (a run's, one
-// on demand, one beside a working harness and a save) multiplies nothing in
-// its shell, does no arithmetic on a size straight off wc, compares none
-// straight off it (each goes through [sizePast], [sizeWithin] or [sizeBelow]),
-// and is handed no number of 2³¹ or more.
+var (
+	// offWc is a numeric test of a size straight off wc.
+	offWc = regexp.MustCompile(`\[ "\$\([^"]*\bwc\b[^"]*\)" -(gt|ge|lt|le|eq|ne) `)
+	// wcCount is a shell variable set to a byte count off wc.
+	wcCount = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)=\$\([^)]*\bwc -c\b`)
+	// bigNumber is a number of ten digits or more.
+	bigNumber = regexp.MustCompile(`[0-9]{10,}`)
+)
+
+// sizesUnheld is what script does that a shell of 32-bit integers would get
+// wrong of a size ([TestEveryBoxScriptHoldsItsSizesInAShellOf32BitIntegers]).
+func sizesUnheld(script string) []string {
+	var unheld []string
+	exprs := arithmeticIn(script)
+	for _, a := range exprs {
+		if strings.Contains(a.expr, "*") || strings.Contains(a.expr, "$(") && strings.Contains(a.expr, "wc -c") {
+			unheld = append(unheld, "$(("+a.expr+")) multiplies, or reads a size straight off wc")
+		}
+	}
+	for _, cmp := range offWc.FindAllString(script, -1) {
+		unheld = append(unheld, "compares a size straight off wc: "+cmp)
+	}
+	for _, n := range bigNumber.FindAllString(script, -1) {
+		if v, err := strconv.ParseInt(n, 10, 64); err != nil || v >= 1<<31 {
+			unheld = append(unheld, "is handed "+n+", past what 2³¹ holds")
+		}
+	}
+	counts := map[string]bool{}
+	for _, m := range wcCount.FindAllStringSubmatch(script, -1) {
+		counts[m[1]] = true
+	}
+	for v := range counts {
+		set := regexp.MustCompile(`(^|[^A-Za-z0-9_#{])` + v + `=`)
+		named := regexp.MustCompile(`\b` + v + `\b`)
+		guarded := func(at int) bool {
+			from := 0
+			for _, loc := range set.FindAllStringIndex(script[:at], -1) {
+				from = loc[1]
+			}
+			return strings.Contains(script[from:at], "${#"+v+"}")
+		}
+		for _, a := range exprs {
+			if named.MatchString(a.expr) && !guarded(a.at) {
+				unheld = append(unheld, "$(("+a.expr+")) sums the count "+v+" off wc unheld to its digits")
+			}
+		}
+		cmp := regexp.MustCompile(`"?\$\{?` + v + `\}?"? -(gt|ge|lt|le|eq|ne) | -(gt|ge|lt|le|eq|ne) "?\$\{?` + v + `\b`)
+		for _, loc := range cmp.FindAllStringIndex(script, -1) {
+			if !guarded(loc[0]) {
+				unheld = append(unheld, "compares the count "+v+" off wc unheld to its digits: "+script[loc[0]:loc[1]])
+			}
+		}
+	}
+	return unheld
+}
+
+// EVERY BOX SCRIPT HOLDS ITS SIZES IN A SHELL OF 32-BIT INTEGERS: a box's sh
+// may be mksh, whose integers wrap at 2³¹, so a size of 2 GiB or more compared
+// or summed as it reads would wrap into one a bound holds. Every script that
+// reads a size (each harness's packs, a run's, one on demand, one beside a
+// working harness and a save, and the run's measure of OpenCode's context)
+// multiplies nothing in its shell, sums and compares no count off wc but
+// after a test of its digits ([sizePast], [sizeWithin], [sizeBelow]), and is
+// handed no number of 2³¹ or more.
 //
-// Mutation: compare a size off wc in a test again, or multiply the save's
-// need in the shell, and a harness's pack goes red.
-func TestEveryPackHoldsItsSizesInAShellOf32BitIntegers(t *testing.T) {
+// Mutation: compare a size off wc in a test again, multiply the save's need
+// in the shell, or read OpenCode's context page as $((ctxsize)), and a script
+// goes red.
+func TestEveryBoxScriptHoldsItsSizesInAShellOf32BitIntegers(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/home/user"}
 	const id = "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b"
 	staged, dest := p.SessionPackStaging("t"), p.SessionPackHeld("t")
-	offWc := regexp.MustCompile(`\[ "\$\([^"]*\bwc\b[^"]*\)" -(gt|ge|lt|le|eq|ne) `)
+	scripts := map[string]string{"OpenCode's context": openCodeContext(p, openCodeTimes{})}
 	for name, c := range map[string]interface {
 		carrier
 		saver
@@ -60,25 +124,14 @@ func TestEveryPackHoldsItsSizesInAShellOf32BitIntegers(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		scripts := map[string]string{"pack": c.Pack(p, id, staged, dest, false),
-			"pack beside a working harness": c.Pack(p, id, staged, dest, true), "save": save}
-		if name == "OpenCode" {
-			scripts["the run's own"] = openCodeCapture(p, openCodeTimes{})
-		}
-		for which, script := range scripts {
-			for _, expr := range arithmeticIn(script) {
-				if strings.Contains(expr, "*") || strings.Contains(expr, "$(") && strings.Contains(expr, "wc") {
-					t.Errorf("%s's %s: $((%s)) multiplies, or reads a size straight off wc", name, which, expr)
-				}
-			}
-			for _, cmp := range offWc.FindAllString(script, -1) {
-				t.Errorf("%s's %s compares a size straight off wc: %s", name, which, cmp)
-			}
-			for _, n := range regexp.MustCompile(`[0-9]{10,}`).FindAllString(script, -1) {
-				if v, err := strconv.ParseInt(n, 10, 64); err != nil || v >= 1<<31 {
-					t.Errorf("%s's %s is handed %s, past what 2³¹ holds", name, which, n)
-				}
-			}
+		scripts[name+"'s pack"] = c.Pack(p, id, staged, dest, false)
+		scripts[name+"'s pack beside a working harness"] = c.Pack(p, id, staged, dest, true)
+		scripts[name+"'s save"] = save
+	}
+	scripts["OpenCode's own capture"] = openCodeCapture(p, openCodeTimes{})
+	for which, script := range scripts {
+		for _, unheld := range sizesUnheld(script) {
+			t.Errorf("%s %s", which, unheld)
 		}
 	}
 }
