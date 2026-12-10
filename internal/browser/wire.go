@@ -768,12 +768,16 @@ const (
 	// CommandEnded is how a person's hold ended, in the engine's words, which
 	// the box tells the model once.
 	CommandEnded CommandKind = "ended"
+	// CommandTold is that the model was told how the hold at its epoch ended
+	// another way, a run's wait for the hand-back answering it, so the box
+	// tells it no more.
+	CommandTold CommandKind = "told"
 	// CommandBatch is a person's input ([Batch]), which the box applies.
 	CommandBatch CommandKind = "batch"
 )
 
 // CommandKinds is every kind of command this build's wire carries.
-func CommandKinds() []CommandKind { return []CommandKind{CommandEnded, CommandBatch} }
+func CommandKinds() []CommandKind { return []CommandKind{CommandEnded, CommandTold, CommandBatch} }
 
 // Valid reports whether k is a kind of command this build's wire carries.
 func (k CommandKind) Valid() bool { return slices.Contains(CommandKinds(), k) }
@@ -781,8 +785,9 @@ func (k CommandKind) Valid() bool { return slices.Contains(CommandKinds(), k) }
 // Command is one command a hub queues for its box, numbered from 1 a hub
 // (Seq), which waits until a poll's after passes it: its kind, the epoch of
 // the person's control it is about, and for ended the engine's words for how
-// that control ended, each always sent; and a batch's own seq (Batch), Boot
-// and Events ([Batch.Command]), which a command of another kind leaves out.
+// that control ended, empty for told, each always sent; and a batch's own seq
+// (Batch), Boot and Events ([Batch.Command]), which a command of another kind
+// leaves out.
 type Command struct {
 	Seq    int64       `json:"seq"`
 	Kind   CommandKind `json:"kind"`

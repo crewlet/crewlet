@@ -836,23 +836,29 @@ func TestTheClosingWordsAreTheSnapshotAndNotRunSentences(t *testing.T) {
 	}
 }
 
-// AN END AND A BATCH ARE THE KINDS OF COMMAND THIS BUILD CARRIES:
-// CommandKinds names ended and batch, and only they are valid, so a kind a
-// later build adds, told among them, and none at all, read off the wire, are
-// values this build knows it does not carry.
+// AN END, A TOLD AND A BATCH ARE THE KINDS OF COMMAND THIS BUILD CARRIES:
+// CommandKinds names ended, told and batch, and only they are valid, so a
+// kind a later build adds and none at all, read off the wire, are values this
+// build knows it does not carry. A told goes with no words, as the box reads
+// it: every member of a command but the batch's is always sent.
 //
-// Mutations, each red: list told among the kinds; take any kind as valid.
-func TestAnEndAndABatchAreTheKindsOfCommandThisBuildCarries(t *testing.T) {
+// Mutations, each red: leave told out of the kinds; take any kind as valid;
+// leave a told's words out of its encoding.
+func TestAnEndATellingAndABatchAreTheKindsOfCommandThisBuildCarries(t *testing.T) {
 	t.Parallel()
-	want := []browser.CommandKind{browser.CommandEnded, browser.CommandBatch}
+	want := []browser.CommandKind{browser.CommandEnded, browser.CommandTold, browser.CommandBatch}
 	if got := browser.CommandKinds(); !slices.Equal(got, want) {
 		t.Errorf("the kinds of command this build carries are %q, want %q", got, want)
 	}
-	for kind, valid := range map[browser.CommandKind]bool{browser.CommandEnded: true, browser.CommandBatch: true,
-		"told": false, "": false} {
+	for kind, valid := range map[browser.CommandKind]bool{browser.CommandEnded: true, browser.CommandTold: true,
+		browser.CommandBatch: true, "later": false, "": false} {
 		if kind.Valid() != valid {
 			t.Errorf("the kind %q is valid %v, want %v", kind, kind.Valid(), valid)
 		}
+	}
+	raw, err := json.Marshal(browser.Command{Seq: 3, Kind: browser.CommandTold, Epoch: 2})
+	if want := `{"seq":3,"kind":"told","epoch":2,"words":""}`; err != nil || string(raw) != want {
+		t.Errorf("a told is encoded %s (%v), want %s", raw, err, want)
 	}
 }
 
