@@ -1245,6 +1245,14 @@ type RunRequest struct {
 	// where Resume is: a run that starts a session is handed Brief.
 	FreshBrief string
 
+	// RefusedBrief is FreshBrief told under resume_refused, for a runner whose
+	// script starts a session of its own where its harness would not load the
+	// one continued ([ResumeRefuser]): the script hands it in FreshBrief's
+	// place on that verdict alone, so the model reads the loss the record
+	// says ([Result.FellBackRefused]). Empty for every other runner, and
+	// where FreshBrief is.
+	RefusedBrief string
+
 	Env map[string]string
 
 	Limits Limits

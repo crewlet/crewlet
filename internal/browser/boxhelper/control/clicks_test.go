@@ -266,31 +266,40 @@ func TestAClickLandsOnTheElementThePanelPointedAt(t *testing.T) {
 }
 
 // pressPage is a browser_evaluate function that puts a button #b on the
-// page, whose press beacons whether Shift and which buttons were down, and
-// beacons every button and key let go on the page.
+// page at 600, 400, 100 by 40, whose press beacons whether Shift and which
+// buttons were down, and the keys held down on the page, in the order they
+// went down; and beacons every button and key let go on the page.
 const pressPage = `() => {
 	const b = document.createElement('button')
 	b.id = 'b'
 	b.textContent = 'B'
 	b.style.cssText = 'position:absolute;left:600px;top:400px;width:100px;height:40px'
-	b.addEventListener('mousedown', (e) => fetch('/beacon/down-' + e.shiftKey + '-' + e.buttons))
+	const held = new Set()
+	document.addEventListener('keydown', (e) => held.add(e.key))
+	b.addEventListener('mousedown', (e) => fetch('/beacon/down-' + e.shiftKey + '-' + e.buttons + '-' +
+		[...held].join('+')))
 	document.addEventListener('mouseup', (e) => fetch('/beacon/up-' + e.button))
-	document.addEventListener('keyup', (e) => fetch('/beacon/keyup-' + e.key))
+	document.addEventListener('keyup', (e) => {
+		held.delete(e.key)
+		fetch('/beacon/keyup-' + e.key)
+	})
 	document.addEventListener('contextmenu', (e) => e.preventDefault())
 	document.body.append(b)
 	return 'armed'
 }`
 
-// NO KEY OR BUTTON STAYS PRESSED AFTER CONTROL ENDS: Shift and the right
-// button a person pressed are let go at a hand-back, a lapse, a gap's
-// timeout and a tab event, each seen by the page, the last two while the hold
-// still holds; and a press still being made as a hand-back written with it
-// arrives stops there, not_held, its Shift let go. So the model's next click
-// reaches the page with Shift up and the left button alone down. On each pin
-// with its Node.
+// NO KEY OR BUTTON STAYS PRESSED AFTER CONTROL ENDS: Shift and ArrowDown a
+// person held down by key events, Shift named as each one's modifier, and the
+// right button they pressed under Shift, all down at that press, are let go
+// at a hand-back, a lapse, a gap's timeout and a tab event, each seen by the
+// page, the last two while the hold still holds; and a press still being
+// made as a hand-back written with it arrives stops there, not_held, its
+// Shift let go. So the model's next click reaches the page with no key held,
+// Shift up and the left button alone down. On each pin with its Node.
 //
-// Mutations, each red: let go of nothing at a hold's end; at a gap's
-// timeout; at a tab event; make a press's calls without checking the hold.
+// Mutations, each red: let go of nothing at a hold's end, a gap's timeout or
+// a tab event; skip a press's hold check; record no key held down; press a
+// key held down at once; press Shift again for its own key event.
 func TestNoKeyOrButtonStaysPressedAfterControlEnds(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		c := panelOn(t, env, boxhelpertest.Options{})
@@ -300,34 +309,48 @@ func TestNoKeyOrButtonStaysPressedAfterControlEnds(t *testing.T) {
 		press := func() browser.Event {
 			return pointAt(browser.MouseDown, browser.ButtonRight, 100, 100, browser.ModifierShift)
 		}
-		letGo := []string{"keyup-Shift", "up-2"}
+		shift := []browser.Modifier{browser.ModifierShift}
+		holding := []browser.Event{
+			{Kind: browser.EventKey, Action: string(browser.KeyDown), Key: browser.KeyShift, Modifiers: shift},
+			{Kind: browser.EventKey, Action: string(browser.KeyDown), Key: browser.KeyArrowDown, Modifiers: shift},
+			pointAt(browser.MouseDown, browser.ButtonRight, 650, 420, browser.ModifierShift),
+		}
+		letGo := []string{"keyup-ArrowDown", "keyup-Shift", "up-2"}
 		seen := 0
+		holds := func(what string, f browser.FrameMeta) {
+			t.Helper()
+			ok(t, what, c.apply(t, f, holding...), len(holding))
+			if got := c.beaconed(seen, 1); !slices.Equal(got, []string{"down-true-2-Shift+ArrowDown"}) {
+				t.Errorf("%s reached the page as %q, want Shift, ArrowDown and the right button down", what, got)
+			}
+			seen++
+		}
 		modelClicks := func(what string) {
 			t.Helper()
 			acted(t, c.model.Call("browser_click", map[string]any{"target": "#b"}), what)
-			if got := c.beaconed(seen, 2); !slices.Equal(got, []string{"down-false-1", "up-0"}) {
-				t.Errorf("%s reached the page as %q, want Shift up and the left button alone", what, got)
+			if got := c.beaconed(seen, 2); !slices.Equal(got, []string{"down-false-1-", "up-0"}) {
+				t.Errorf("%s reached the page as %q, want no key held and the left button alone", what, got)
 			}
 			seen += 2
 		}
 		ends := func(what string) {
 			t.Helper()
-			if got := c.beaconed(seen, 2); !slices.Equal(got, letGo) {
+			if got := c.beaconed(seen, len(letGo)); !slices.Equal(got, letGo) {
 				t.Errorf("%s let go of %q, want %q", what, got, letGo)
 			}
-			seen += 2
+			seen += len(letGo)
 		}
 
 		c.take(t, 30_000)
 		f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
-		ok(t, "the press before the hand-back", c.apply(t, f, press()), 1)
+		holds("the keys and the press before the hand-back", f)
 		c.handBack(t)
 		ends("the hand-back")
 		modelClicks("the model's click after the hand-back")
 
 		c.take(t, 10_000)
 		f = c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
-		ok(t, "the press before the lapse", c.apply(t, f, press()), 1)
+		holds("the keys and the press before the lapse", f)
 		c.asked(t, "the hold lapsed", func(s browser.State) bool { return s.Hold == nil })
 		ends("the lapse")
 		c.settled(t, c.epoch)
@@ -352,13 +375,13 @@ func TestNoKeyOrButtonStaysPressedAfterControlEnds(t *testing.T) {
 
 		s := c.take(t, 30_000)
 		f = c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
-		ok(t, "the press before the gap", c.apply(t, f, press()), 1)
+		holds("the keys and the press before the gap", f)
 		c.relay.Send(batchOf(c.epoch, 3, f.Boot, moveTo(1)))
 		if o := c.outcome(t, 3); o.Result != "out_of_order" || o.Expected != 2 {
 			t.Fatalf("the batch after a gap was answered %+v, want out_of_order expecting 2", o)
 		}
 		ends("the gap's timeout")
-		ok(t, "the press before the tab event", c.apply(t, f, press()), 1)
+		holds("the keys and the press before the tab event", f)
 		other := s.Tabs[1].ID
 		if other == c.tab {
 			other = s.Tabs[0].ID
@@ -661,12 +684,13 @@ func settledAs(t *testing.T, what string, seen holdSeen, epoch int64, late bool)
 }
 
 // NOTHING A PERSON TYPES REACHES THE BOX'S LOGS: batches of every kind of
-// event this build reads, each value and point a marker, handed to the
-// supervisor by the real relay from the bridge, applied or refused, leave
-// neither supervisor.log nor the relay's log holding a marker, and each is
-// answered once, posted to the bridge. On the newest pin with its Node.
+// event this build reads, each text, value and point a marker, handed to the
+// supervisor by the real relay from the bridge, applied or refused, a copy
+// handing a marker back among them, leave neither supervisor.log nor the
+// relay's log holding a marker or a key, and each is answered once, posted to
+// the bridge. On the newest pin with its Node.
 //
-// Mutation: log a refused batch's events.
+// Mutations, each red: log a refused batch's events; log what a copy read.
 func TestNothingAPersonTypesReachesTheBoxsLogs(t *testing.T) {
 	env := boxhelpertest.Newest(t)
 	box := boxhelpertest.Start(t, env, boxhelpertest.Options{})
@@ -677,6 +701,15 @@ func TestNothingAPersonTypesReachesTheBoxsLogs(t *testing.T) {
 	model := box.MCP(t, jobA)
 	model.Initialize("2025-11-25", map[string]any{})
 	acted(t, model.Call("browser_navigate", map[string]any{"url": page.URL()}), "the first navigate")
+	const marker = "4417.2938"
+	acted(t, model.Call("browser_evaluate", map[string]any{"function": `() => {
+		document.body.innerHTML = '<input id=t value="copy-` + marker + `" style="position:absolute;left:20px;top:20px">' +
+			'<input type=password style="position:absolute;left:400px;top:300px;width:100px;height:30px">'
+		const t = document.getElementById('t')
+		t.focus()
+		t.select()
+		return 'armed'
+	}`}), "the fields")
 	bridge := boxhelpertest.NewFakeBridge(t)
 	box.Relay(t, bridge.URL(), jobA)
 	bridge.Watch(true, browser.WatchFPS)
@@ -690,13 +723,19 @@ func TestNothingAPersonTypesReachesTheBoxsLogs(t *testing.T) {
 	if err := json.Unmarshal([]byte(bridge.Await("a frame", 0, boxhelpertest.Verb("frame")).Frame), &f); err != nil {
 		t.Fatal(err)
 	}
-	const marker = "4417.2938"
 	x, y, d := 417.2938, 311.2938, 4417.2938
 	point := func(e browser.Event) browser.Event {
 		e.X, e.Y, e.Frame = &x, &y, &browser.FrameRef{Boot: f.Boot, Seq: f.Seq}
 		return e
 	}
 	batches := [][]browser.Event{
+		{copied, {Kind: browser.EventText, Text: "text-" + marker, Source: browser.SourceTyped},
+			pressed(browser.KeyBackspace), {Kind: browser.EventKey, Action: string(browser.KeyPress),
+				Code: browser.CodeKeyA, Modifiers: []browser.Modifier{browser.ModifierControl}}},
+		{point(browser.Event{Kind: browser.EventMouse, Action: string(browser.MouseClick), Button: browser.ButtonLeft}),
+			{Kind: browser.EventText, Text: "secret-" + marker, Source: browser.SourcePaste}},
+		{{Kind: browser.EventConfirmField, Field: "f1"}, {Kind: browser.EventDialog, Dialog: "d1",
+			Action: string(browser.DialogAccept), Text: "prompt-" + marker}},
 		{point(browser.Event{Kind: browser.EventMouse, Action: string(browser.MouseMove)}),
 			point(browser.Event{Kind: browser.EventWheel, DX: &d, DY: &d}), {Kind: browser.EventRelease},
 			{Kind: browser.EventNav, Action: string(browser.NavReload)}, {Kind: browser.EventTab, Tab: f.Tab}},
@@ -709,12 +748,14 @@ func TestNothingAPersonTypesReachesTheBoxsLogs(t *testing.T) {
 		bridge.Command(browser.Batch{Seq: int64(i + 1), Boot: f.Boot, Events: events}.Command(1))
 	}
 	posted := map[int64]int{}
+	answers := map[int64]outcome{}
 	for after := 0; len(posted) < len(batches); {
 		r := bridge.Await("the next batch's answer", after, boxhelpertest.Verb("outcome"))
 		after = r.N
 		var o outcome
 		if json.Unmarshal(r.Body, &o) == nil && o.T == "outcome" {
 			posted[o.Seq]++
+			answers[o.Seq] = o
 		}
 	}
 	for seq, n := range posted {
@@ -722,14 +763,22 @@ func TestNothingAPersonTypesReachesTheBoxsLogs(t *testing.T) {
 			t.Errorf("batch %d was answered %d times, want once", seq, n)
 		}
 	}
+	if o := answers[1]; o.Result != "applied" || o.Copied != "copy-"+marker {
+		t.Errorf("the batch that copies was answered %+v, want it applied, handing the marker back", o)
+	}
+	if o := answers[2]; o.Reason != browser.RefusedSensitiveField {
+		t.Errorf("the batch typing into a password field was answered %+v, want sensitive_field", o)
+	}
 	for _, log := range []string{filepath.Join(box.Folder, "supervisor.log"),
 		filepath.Join(box.Home, ".crewlet", boxhelpertest.RelayLog)} {
 		raw, err := os.ReadFile(log)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(raw), marker) || strings.Contains(string(raw), "417.29") {
-			t.Errorf("%s holds a person's value or point:\n%s", filepath.Base(log), raw)
+		for _, word := range []string{marker, "417.29", "Backspace", "KeyA"} {
+			if strings.Contains(string(raw), word) {
+				t.Errorf("%s holds a person's text, value, key or point, %s:\n%s", filepath.Base(log), word, raw)
+			}
 		}
 	}
 }

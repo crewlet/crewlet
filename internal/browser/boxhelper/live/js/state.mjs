@@ -103,8 +103,9 @@ function selectOf(select, bounds) {
 }
 
 // LINE_CONTROLS are the C0 and C1 controls and DEL but the line feed and the
-// tab, which a dialog's message loses, its lines kept.
-const LINE_CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu
+// tab, which a dialog's message loses, its lines kept, and which no text a
+// person commits holds (internal/browser/boxhelper/control).
+export const LINE_CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu
 
 // messageOf is text as a dialog's message: its first chars code points, well
 // formed, its lines kept and its other controls stripped, and whether more

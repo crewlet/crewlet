@@ -2,6 +2,7 @@ package sandbox_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -43,6 +44,36 @@ func jobState(t *testing.T, pid string) string {
 	return fields[0]
 }
 
+// groupStates is every process of job's process group, each "pid state",
+// for a stop that was never seen: which of its processes ran on, and whether
+// the group the job file named is the job's (#2496).
+func groupStates(t *testing.T, job string) string {
+	t.Helper()
+	group := procField(job, 2)
+	entries, _ := os.ReadDir("/proc")
+	var members []string
+	for _, e := range entries {
+		if procField(e.Name(), 2) == group && group != "" {
+			members = append(members, e.Name()+" "+procField(e.Name(), 0))
+		}
+	}
+	return fmt.Sprintf("job %s in group %q, its members %v", job, group, members)
+}
+
+// procField is field i of pid's /proc stat after its command, or "".
+func procField(pid string, i int) string {
+	raw, err := os.ReadFile("/proc/" + pid + "/stat")
+	if err != nil {
+		return ""
+	}
+	s := string(raw)
+	fields := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
+	if i >= len(fields) {
+		return ""
+	}
+	return fields[i]
+}
+
 // A PAUSED BOX'S JOB STAYS STOPPED UNTIL THE BOX IS CONNECTED: Pause stops the
 // job's group, Attach (which reads a box without resuming it) leaves it
 // stopped, and Connect, from an engine that did not pause it, continues it.
@@ -61,7 +92,9 @@ func TestAPausedBoxsJobStaysStoppedUntilTheBoxIsConnected(t *testing.T) {
 	if err := box.Pause(ctx); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
-	kubePoll(t, func() bool { return jobState(t, job) == "T" }, "the paused box's job never stopped")
+	kubePollSaying(t, func() bool { return jobState(t, job) == "T" }, func() string {
+		return "the paused box's job never stopped: " + groupStates(t, job)
+	})
 	if _, err := f.engine(t).Attach(ctx, box.ID()); err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
@@ -106,7 +139,9 @@ func TestKillJobEndsTheJobPausedOrNotAndKeepsTheBox(t *testing.T) {
 				if err := box.Pause(ctx); err != nil {
 					t.Fatalf("Pause: %v", err)
 				}
-				kubePoll(t, func() bool { return jobState(t, job) == "T" }, "the paused job never stopped")
+				kubePollSaying(t, func() bool { return jobState(t, job) == "T" }, func() string {
+					return "the paused job never stopped: " + groupStates(t, job)
+				})
 			}
 			if err := box.KillJob(ctx, job); err != nil {
 				t.Fatalf("KillJob: %v", err)

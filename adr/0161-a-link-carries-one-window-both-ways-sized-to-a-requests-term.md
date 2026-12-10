@@ -57,10 +57,12 @@ take back at once, though what the server already sent for the pull may still cr
 floor a request sent then can wait behind two pieces, past its term, once. Holding the take until
 the pull's bytes are known to have crossed is not decided here.
 
-A request answered later than the link's turnaround, by a client of the far end rather than its
-broker, can meet one holder's piece each way: the window passes on while its answer is being made,
-and the next holder's piece leaves before it. The term is sized for the broker's own answers,
-made in milliseconds.
+A request answered later than the link's turnaround can meet one holder's piece each way: the
+window passes on while its answer is being made, and the next holder's piece leaves before it. A
+client of the far end answers so, and so does a member's JetStream over a metadata request under
+load, file-store work it takes seconds over (#2422). A metadata request's term is
+`internal/jsprovision`'s, not `RequestTerm`, and covers both crossings; the term the window is
+sized by is a publish's acknowledgement's, made in milliseconds.
 
 What crosses a link unwindowed: an event delivered to a seat, a fleet record, an estate answer,
 each whole up to the transport's bound. A request behind one of them waits for it, and a wait's

@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -84,6 +85,7 @@ func joinNode(t *testing.T, broker *memory.Broker, leases *coordmemory.Backend, 
 	server.Config.Handler = mux
 	n := &fleetNode{bridge: bridge, server: server, node: node, owner: node + ":" + uuid.NewString()}
 	leave, err := bridge.Join(t.Context(), mcpbridge.FleetOptions{Fabric: startedQueue(t, broker), Leases: leases,
+		Held: signedasktest.Uncounted,
 		Node: node, Owner: n.owner, Keyring: recordseal.OneKey("k", "fleet keyring"), HolderWait: fleetWithin,
 		Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {
@@ -91,6 +93,7 @@ func joinNode(t *testing.T, broker *memory.Broker, leases *coordmemory.Backend, 
 	}
 	t.Cleanup(func() { _ = leave(context.WithoutCancel(t.Context())) })
 	stop, err := screen.ServeViews(t.Context(), screen.ViewServerOptions{Node: node, Owner: n.owner,
+		Held:   signedasktest.Uncounted,
 		Broker: startedQueue(t, broker), Wires: wires, Openings: bridgeOpenings{bridge: bridge},
 		Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {

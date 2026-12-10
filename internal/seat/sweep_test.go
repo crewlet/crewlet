@@ -321,8 +321,8 @@ func TestAHookThatDidNotAnswerPublishesNoStatus(t *testing.T) {
 
 // --- the unserviceable shed ------------------------------------------------
 
-// A NODE WHOSE ROWS ARE WRONG GIVES THE SEATS BACK, which is the half of D122
-// that had no implementation at all.
+// A NODE WHOSE ROWS ARE WRONG GIVES THE SEATS BACK, beside serving no reads:
+// a copy that is wrong serves nothing, its seats included.
 //
 // [Config.Ready] withholds claims and says so in its own log line — "it keeps
 // what it holds and claims nothing until it is" — which is right for a copy

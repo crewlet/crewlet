@@ -168,7 +168,7 @@ func TestARoutedReadPastItsBoundIsCutAndPagedToTheEnd(t *testing.T) {
 	node := pagedCopy{commands: pagedCommands{rows: commands}, sessions: pagedSessions{rows: sessions}}
 	f := &fleet{broker: memory.NewBroker()}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-a", Local: node,
-		Envelopes: fleetEnvelopes})
+		Held: signedasktest.Uncounted, Envelopes: fleetEnvelopes})
 	if err != nil {
 		t.Fatal(err)
 	}

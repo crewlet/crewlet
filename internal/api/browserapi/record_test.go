@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"math"
 	"net/http"
-	"slices"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,7 +17,10 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // A STREAM IS RECORDS, EACH LENGTH-PREFIXED WITH ITS HEAD: `hello` first,
@@ -76,61 +80,29 @@ func TestAStreamIsRecordsEachLengthPrefixedWithItsHead(t *testing.T) {
 	})
 }
 
-// THE LARGEST VIEW THE HUB HOLDS IS A HEAD THE READER TAKES: a state the box
-// sends at its bounds, its dialogs at theirs and a file chooser among it,
-// decoded as the hub decodes it, beside 64 watchers at the longest name and
-// every fact set, is written under [browserapi.MaxStreamHeadBytes] and read
-// back as sent. Two states: invalid bytes, each decoded as U+FFFD, three
-// bytes; and `<`, one byte as plainjson writes it and six HTML-escaped.
+// THE LARGEST VIEW THE HUB HOLDS IS A HEAD THE READER TAKES: a state at
+// [browser.MaxStateBytes] (stateOf), decoded as the hub decodes it and shown
+// at its widest beside a person's control (widestView), is written under
+// [browserapi.MaxStreamHeadBytes] and read back as sent, but for
+// ControlServed, which no client is told. Two texts fill the state: the
+// widest (widestState); and `<`, one byte as plainjson writes it and six
+// HTML-escaped, beside a file chooser, so one is read back too (ltState).
 //
 // Mutations: write the head with HTML escaping, and the `<` state is past the
-// bound; or bound it at 80 KiB, and the U+FFFD state is.
+// bound; bound it a byte below the widest view's head, and that is; or write
+// the view without its control, and it reads back short of it.
 func TestTheLargestViewTheHubHoldsIsAHeadTheReaderTakes(t *testing.T) {
 	t.Parallel()
-	for name, fill := range map[string]struct {
-		title, url, message string
-	}{
-		"invalid bytes": {strings.Repeat("\xff", browser.MaxTitleChars),
-			strings.Repeat("\xff", (browser.MaxURLBytes-len("https://e.x/"))/3),
-			strings.Repeat("\xff", browser.MaxDialogMessageChars)},
-		"`<`": {strings.Repeat("<", browser.MaxTitleChars), strings.Repeat("<", 1550),
-			strings.Repeat("<", browser.MaxDialogMessageChars)},
-	} {
+	for name, build := range map[string]func() []byte{"the widest text": widestState, "`<`": ltState} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			var raw bytes.Buffer
-			raw.WriteString(`{"v":1,"boot":"0123456789abcdef","rev":9,"running":"running","tabs":[`)
-			for i := range browser.MaxTabs {
-				if i > 0 {
-					raw.WriteByte(',')
-				}
-				raw.WriteString(`{"id":"t` + strconv.Itoa(i+1) + `","title":"` + fill.title +
-					`","url":"https://e.x/` + fill.url + `","front":` + strconv.FormatBool(i == 0) + `}`)
+			raw := build()
+			state, err := browser.ParseState(raw)
+			if err != nil || len(raw) != browser.MaxStateBytes {
+				t.Fatalf("the hub took the state (%d bytes) with %v, want one at its bound, %d", len(raw), err,
+					browser.MaxStateBytes)
 			}
-			raw.WriteString(`],"dialogs":[`)
-			for i := range browser.MaxDialogs {
-				if i > 0 {
-					raw.WriteByte(',')
-				}
-				raw.WriteString(`{"id":"d` + strconv.Itoa(i+1) + `","tab":"t` + strconv.Itoa(i+1) +
-					`","type":"prompt","message":"` + fill.message + `","cut":true,"default":"` + fill.title + `"}`)
-			}
-			raw.WriteString(`],"file_chooser":{"tab":"t1","multiple":true}}`)
-			state, err := browser.ParseState(raw.Bytes())
-			if err != nil {
-				t.Fatalf("the hub refuses the state (%d bytes): %v", raw.Len(), err)
-			}
-			watchers := make([]screen.StatusWatcher, screen.MaxViewWatchers)
-			for i := range watchers {
-				watchers[i] = screen.StatusWatcher{Name: strings.Repeat("n", screen.MaxWatcherNameBytes), You: i == 0}
-			}
-			view := &screen.StreamView{Status: screen.Status{V: screen.StatusVersion, TurnID: "t1", LaunchID: launch,
-				Outcome: screen.OutcomeReady, Floor: browser.MinChromiumMajor,
-				Browser: &screen.Browser{State: browser.EnsureReady, Chromium: "158.0.8127.18", ChromiumMajor: 158},
-				Running: browser.RunStateRunning, Checkin: &screen.Checkin{Connected: true,
-					Supervisor: browser.SupervisorAnswering, Since: time.Now()}, RelaySeen: new(time.Now()),
-				Watchers: watchers, WatchersMore: 1 << 20}, Tabs: state.Tabs, Dialogs: state.Dialogs,
-				FileChooser: state.FileChooser, Boot: state.Boot, Rev: state.Rev}
+			view := widestView(t, state)
 			w := &watches{}
 			s := newSurface(t, w, readyRun())
 			resp := s.serve(t, request{as: ana, target: frames})
@@ -146,15 +118,138 @@ func TestTheLargestViewTheHubHoldsIsAHeadTheReaderTakes(t *testing.T) {
 			var got struct {
 				View screen.StreamView `json:"view"`
 			}
-			if err := json.Unmarshal(rec.Head, &got); err != nil || len(got.View.Tabs) != browser.MaxTabs ||
-				got.View.Tabs[0].Title != state.Tabs[0].Title || got.View.Tabs[31].URL != state.Tabs[31].URL ||
-				!slices.Equal(got.View.Dialogs, state.Dialogs) || got.View.FileChooser == nil {
-				t.Errorf("the view read back with %d tabs and %d dialogs (%v), want the %d and %d the hub held",
-					len(got.View.Tabs), len(got.View.Dialogs), err, browser.MaxTabs, browser.MaxDialogs)
+			want := *view
+			want.ControlServed = false
+			if err := json.Unmarshal(rec.Head, &got); err != nil || !reflect.DeepEqual(got.View, want) {
+				t.Errorf("the view read back (%v) with %d tabs, %d dialogs and control %+v, want the view the "+
+					"hub held, %d tabs, %d dialogs and control %+v", err, len(got.View.Tabs), len(got.View.Dialogs),
+					got.View.Control, len(want.Tabs), len(want.Dialogs), want.Control)
 			}
 			resp.leave()
 		})
 	}
+}
+
+// widestView is state in a view wider than any a stream shows: its run named
+// by a uuid, as the engine names one, and no record status, which only
+// not_running carries, and that ends a stream; a silent holder's node at the
+// widest id a node takes, beside the hub's account of the box, which a stream
+// is told only beside the hub's own outcome, so never with a node; a ready
+// browser, with no reason or cause, at the widest version ensure reads; 64
+// watchers each named in 64 controls, six bytes each as plainjson writes
+// them, and the most a hub counts past them; a person taking control under
+// the widest seat handle at the widest epoch, the hub serving control; every
+// instant to the nanosecond; and every flag false, the longer word.
+func widestView(t *testing.T, state browser.State) *screen.StreamView {
+	t.Helper()
+	node, holder := strings.Repeat("n", 64), strings.Repeat("h", iam.MaxLogin)
+	if !config.ValidNodeID(node) || config.ValidNodeID(node+"n") {
+		t.Fatalf("%q is not the widest node id", node)
+	}
+	if !iam.ValidSeatHandle(holder) || iam.ValidSeatHandle(holder+"h") {
+		t.Fatalf("%q is not the widest seat handle", holder)
+	}
+	at := time.Date(2026, 12, 7, 23, 59, 59, 999999999, time.UTC)
+	watchers := make([]screen.StatusWatcher, screen.MaxViewWatchers)
+	for i := range watchers {
+		watchers[i] = screen.StatusWatcher{Name: strings.Repeat("\x01", screen.MaxWatcherNameBytes)}
+	}
+	return &screen.StreamView{Status: screen.Status{V: screen.StatusVersion, TurnID: uuid.NewString(),
+		LaunchID: launch, Outcome: screen.OutcomeOwnerSilent, Node: node, Floor: browser.MinChromiumMajor,
+		Browser: &screen.Browser{State: browser.EnsureReady, Chromium: "9999.9999.999999.999999",
+			ChromiumMajor: 9999, Build: browser.BuildUntested, Sandbox: browser.SandboxRequired},
+		Running: state.Running, Checkin: &screen.Checkin{Supervisor: browser.SupervisorAnswering, Since: at},
+		RelaySeen: &at, Watchers: watchers, WatchersMore: screen.MaxWatchersMore,
+		Control: &screen.StatusControl{Phase: control.PhaseTaking, Epoch: math.MaxInt64, Holder: holder,
+			Since: &at}, ControlServed: true},
+		Tabs: state.Tabs, Dialogs: state.Dialogs, FileChooser: state.FileChooser, Boot: state.Boot, Rev: state.Rev}
+}
+
+// stateOf is a state of MaxTabs tabs and MaxDialogs dialogs, each holding its
+// text (the i-th tab's title and url and the i-th dialog's message and
+// default, as text writes them), in the fewest bytes of its own: the shortest
+// ids ParseState takes, each dialog an alert, rev 1, the browser running,
+// every flag left out, so false, and a file chooser only where chooser asks.
+// Each of those bytes is one in the head, where a byte of the room they leave
+// is more as text (widestState).
+func stateOf(chooser bool, text func(field string, i int) string) []byte {
+	tab := func(i int) string { return "t" + strconv.Itoa(i) }
+	var raw bytes.Buffer
+	raw.WriteString(`{"v":1,"boot":"0123456789abcdef","rev":1,"running":"` + string(browser.RunStateRunning) +
+		`","tabs":[`)
+	for i := range browser.MaxTabs {
+		if i > 0 {
+			raw.WriteByte(',')
+		}
+		raw.WriteString(`{"id":"` + tab(i) + `","title":"` + text("title", i) + `","url":"` + text("url", i) + `"}`)
+	}
+	raw.WriteString(`],"dialogs":[`)
+	for i := range browser.MaxDialogs {
+		if i > 0 {
+			raw.WriteByte(',')
+		}
+		raw.WriteString(`{"id":"d` + strconv.Itoa(i) + `","tab":"` + tab(i) + `","type":"` +
+			string(browser.DialogAlert) + `","message":"` + text("message", i) + `","default":"` +
+			text("default", i) + `"}`)
+	}
+	raw.WriteByte(']')
+	if chooser {
+		raw.WriteString(`,"file_chooser":{"tab":"` + tab(0) + `"}`)
+	}
+	raw.WriteByte('}')
+	return raw.Bytes()
+}
+
+// widestState is stateOf at MaxStateBytes in the text that encodes widest
+// there, with no file chooser, whose bytes the text writes wider than the
+// head writes the chooser: every unit a bound counts (a title's, message's or
+// default's character, an address's three bytes) an invalid byte, which the
+// hub decodes as U+FFFD, three bytes for one; as many of them as the room
+// left holds, the first, U+2028 instead, three bytes encoding/json writes as
+// six; and an odd byte left a DEL, a control no title counts.
+func widestState() []byte {
+	units := map[string]int{"title": browser.MaxTitleChars, "url": browser.MaxURLBytes / 3,
+		"message": browser.MaxDialogMessageChars, "default": browser.MaxTitleChars}
+	build := func(wide, odd int) []byte {
+		return stateOf(false, func(field string, i int) string {
+			var b strings.Builder
+			if field == "title" && i == 0 {
+				b.WriteString(strings.Repeat("\x7f", odd))
+			}
+			for range units[field] {
+				if wide > 0 {
+					b.WriteString("\u2028")
+					wide--
+				} else {
+					b.WriteByte(0xff)
+				}
+			}
+			return b.String()
+		})
+	}
+	room := browser.MaxStateBytes - len(build(0, 0))
+	return build(room/2, room%2)
+}
+
+// ltState is stateOf at MaxStateBytes in `<`, beside a file chooser: every
+// title, message and default at its bound, and the addresses sharing what
+// room is left, the first taking what does not share evenly.
+func ltState() []byte {
+	build := func(url, rest int) []byte {
+		return stateOf(true, func(field string, i int) string {
+			switch {
+			case field == "url" && i == 0:
+				return strings.Repeat("<", url+rest)
+			case field == "url":
+				return strings.Repeat("<", url)
+			case field == "message":
+				return strings.Repeat("<", browser.MaxDialogMessageChars)
+			}
+			return strings.Repeat("<", browser.MaxTitleChars)
+		})
+	}
+	room := browser.MaxStateBytes - len(build(0, 0))
+	return build(room/browser.MaxTabs, room%browser.MaxTabs)
 }
 
 // A HEAD PAST ITS BOUND IS NEVER READ: a length past

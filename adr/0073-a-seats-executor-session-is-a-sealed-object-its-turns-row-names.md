@@ -6987,7 +6987,8 @@ written as the by-value pass decided it, unshaped, while it read as one. The
 first build read the string's shape pass beside it and, where that pass had
 changed the run, read the whole session again with every payload shaped. That
 re-read cost a first reading again: 313.1 s on the bench against 150.2 s, past
-D928's 183 s figure, for one such string at the plaintext bound.
+the 183 s `SessionScrubWait` is sized on (the slowest session a harness
+writes at `scrubPlainMax`), for one such string at the plaintext bound.
 
 **The run is kept, what follows is shaped.** No reading is repeated. The run, 1
 MiB or more, stays as written, kept from the content-shape rules whatever
@@ -7047,7 +7048,7 @@ it drops no marker and writes no run byte twice
 cost is one shape pass over what follows the break, and no reading again: a
 string of `pwd=x ` to the plaintext bound followed by such a string scrubs in
 143.3 s, against 143.5 s without it, on four cores of the build machine, under
-D928's 183 s.
+the 183 s `SessionScrubWait` is sized on.
 
 ## Amendment: a unit kept as text keeps its payloads apart
 

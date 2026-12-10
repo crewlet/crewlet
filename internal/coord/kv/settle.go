@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsinflight"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -51,6 +52,12 @@ type settledBucket struct {
 	// holding is the bucket's key classes, declared where it is opened: what
 	// each key's value may be, and how its reads wait for it.
 	holding holding
+
+	// ask is how long one metadata write on the bucket's stream waits: its
+	// topology's [jsprovision.AskTerm], what a watch's consumer create is
+	// given ([settledBucket.watch]), never the request term a loaded member
+	// outlasts (#2468).
+	ask time.Duration
 }
 
 // reply is how long a class's leader reads wait for a reply beyond the read
@@ -461,10 +468,13 @@ var kvHeaderBytes = func() int {
 }()
 
 // settled wraps a bucket this node has opened, its writes held to the pace
-// its connection reaches it at and to the classes h declares. A handle
-// already settled with h is returned as it is, so wrapping twice never
-// doubles a retry.
-func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, h holding) jetstream.KeyValue {
+// its connection reaches it at and to the classes h declares, its metadata
+// writes to the ask term of a broker clustered or not. A handle already
+// settled with h is returned as it is, so wrapping twice never doubles a
+// retry.
+func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, clustered bool,
+	h holding) jetstream.KeyValue {
+
 	// Every bucket declares its classes where it is opened, once; one that
 	// does not, or a second declaration the handle would silently ignore, is
 	// a wiring mistake no write or read should paper over.
@@ -477,7 +487,8 @@ func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, h holdi
 		}
 		return kv
 	}
-	return settledBucket{KeyValue: kv, js: js, pace: reach.pace(), holding: h}
+	return settledBucket{KeyValue: kv, js: js, pace: reach.pace(), holding: h,
+		ask: jsprovision.Clustered(clustered).AskTerm()}
 }
 
 // budget is the budget of a write of key and value (none for a removal). A KV

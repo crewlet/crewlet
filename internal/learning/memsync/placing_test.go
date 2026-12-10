@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
 // WHAT PLACES A REPLAY AGAIN, AND WHAT BOUNDS IT.
@@ -99,6 +100,65 @@ func TestAReplayEveryPullOfWhichIsRefusedIsRefusedAfterAMinuteAskingForAConsumer
 			t.Errorf("the refusal = %v, want it to name the minute, the 409 the last placement ended "+
 				"with and the %d consumers made", h.err, made)
 		}
+	})
+}
+
+// A REPLAY WHOSE CONSUMERS NOBODY SERVES FOR HALF A MINUTE HYDRATES THE
+// SEAT; ONE NOBODY EVER SERVES IS REFUSED AFTER A MINUTE, NAMING THE STREAM
+// AND THE SERVER.
+//
+// A new consumer's pulls are answered `503` until its leader is elected and
+// its interest crosses the route the pull took (crewlet/crewlet#2037). That is
+// a refusal like any other: placed again a second apart, and the seat refused
+// once a minute has delivered nothing, as when JetStream is not there at all.
+//
+// Mutation: start the behind clock afresh at every placement, or drop the
+// stream or the server from [jsapi.Unserved]'s words, and this goes red.
+func TestAReplayNobodyServesYetIsPlacedAgainUntilServedOrAMinuteHasPassed(t *testing.T) {
+	t.Parallel()
+	t.Run("served within the minute", func(t *testing.T) {
+		db := openStore(t)
+		synctest.Test(t, func(t *testing.T) {
+			log := newFakeChangelog()
+			notesOnto(t, log, "n", 3, 512)
+			copies := newFakeCopies(log)
+			unserved := make([]copyScript, 30)
+			for i := range unserved {
+				unserved[i] = copyScript{unserved: true}
+			}
+			copies.scripts["agent_diary"] = append(unserved, copyScript{})
+			h := hydrating(t.Context(), bubbleSyncer(t, db, copies, false))
+			time.Sleep(behindWait)
+			synctest.Wait()
+			if !h.returned() || h.err != nil {
+				t.Fatalf("a replay served on its 31st placement, within the minute, returned "+
+					"(%d, %v), want the seat hydrated", h.carried, h.err)
+			}
+			if made := len(copies.openedFor("agent_diary")); made != len(unserved)+1 {
+				t.Errorf("the diary's replay was placed %d times, want %d: every unserved "+
+					"placement, then the served one", made, len(unserved)+1)
+			}
+		})
+	})
+	t.Run("never served", func(t *testing.T) {
+		db := openStore(t)
+		synctest.Test(t, func(t *testing.T) {
+			log := newFakeChangelog()
+			notesOnto(t, log, "n", 3, 512)
+			copies := newFakeCopies(log)
+			copies.scripts["agent_diary"] = []copyScript{{unserved: true}}
+			h := hydrating(t.Context(), bubbleSyncer(t, db, copies, false))
+			time.Sleep(behindWait + copyBehindWait)
+			synctest.Wait()
+			if !h.returned() {
+				t.Fatal("the hydration was still running a second past a minute no consumer was served")
+			}
+			if !says(h.err, "for 1m0s", "503", "stream "+topics.MemoryStream,
+				"asked through server "+unservedServer) {
+				t.Errorf("the refusal = %v, want it to name the minute, the 503, the stream "+
+					"and the server the pulls went through", h.err)
+			}
+		})
 	})
 }
 

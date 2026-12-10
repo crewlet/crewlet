@@ -332,9 +332,10 @@ type span struct {
 	d    time.Duration
 }
 
-// unset is the refusal every method gives a [Timing] with any field left
-// unset — see [Timing]'s doc for why a method refuses fields it does not read.
-func (t Timing) unset() error {
+// Unset is the refusal every method gives a [Timing] with any field left
+// unset, and one a holder gives at its wiring: see [Timing]'s doc for why a
+// method refuses fields it does not read.
+func (t Timing) Unset() error {
 	if err := refuseUnset(span{"Budget", t.Budget}, span{"Sequence", t.Sequence},
 		span{"Lookup", t.Lookup}, span{"AskTerm", t.AskTerm},
 		span{"ReAsk", t.ReAsk}, span{"ReadBack", t.ReadBack},
@@ -405,7 +406,7 @@ func Settle[T any](ctx context.Context, ask func(context.Context) (T, error)) (T
 // Returns the ASK'S OWN error and asks nothing past the window ([pause]).
 func SettleWith[T any](ctx context.Context, t Timing, ask func(context.Context) (T, error)) (T, error) {
 	var zero T
-	if err := t.unset(); err != nil {
+	if err := t.Unset(); err != nil {
 		return zero, err
 	}
 	window, cancel := context.WithTimeout(ctx, t.ReadBack)
@@ -504,7 +505,7 @@ const ReadTerm = time.Second
 // context's. Each attempt is [Timing.Ask]'d at t.AskTerm, a refusal re-asked
 // every t.PlacementRetry, and never once ctx's deadline has passed ([pause]).
 func (t Timing) Place(ctx context.Context, create func(context.Context) error, awaiting func()) error {
-	if err := t.unset(); err != nil {
+	if err := t.Unset(); err != nil {
 		return err
 	}
 	announced := false
@@ -551,7 +552,7 @@ func Place(ctx context.Context, term time.Duration,
 // [AskTerm]) and is abandoned before the next, a second create being a second
 // write. None is sent once ctx's deadline has passed ([pause]).
 func (t Timing) Ask(ctx context.Context, one func(context.Context) error, again func(asks int)) error {
-	if err := t.unset(); err != nil {
+	if err := t.Unset(); err != nil {
 		return err
 	}
 	for asks := 1; ; asks++ {
@@ -568,6 +569,17 @@ func (t Timing) Ask(ctx context.Context, one func(context.Context) error, again 
 			return err
 		}
 	}
+}
+
+// Write asks one idempotent metadata write ([Timing.Ask]): each request at
+// t.AskTerm, asked again while unanswered, within ctx's deadline or t.Budget,
+// whichever is sooner. A caller with no deadline is held to the budget, never
+// to the client's five seconds, which a loaded member's file-store work
+// outlasts, nor to no bound at all (#2482).
+func (t Timing) Write(ctx context.Context, one func(context.Context) error, again func(asks int)) error {
+	ctx, cancel := context.WithTimeout(ctx, t.Budget)
+	defer cancel()
+	return t.Ask(ctx, one, again)
 }
 
 // Ask is [Timing.Ask] at the production cadence, each request asked for term.

@@ -175,7 +175,7 @@ func spendingEngine(t *testing.T) (*Engine, *servedWriter) {
 	placement := wholeEstate{roster: staticRoster{node: "data-1"}}
 	envelopes := routerEnvelopes(t)
 	stop, err := estate.Serve(t.Context(), start(), estate.ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: "data-1", Envelopes: envelopes,
+		Held: signedasktest.Uncounted, Self: "data-1", Envelopes: envelopes,
 		Local: &servedEstate{backend: estate.Backend{
 			Writer: func(estate.Actor) estate.TrackerWriter { return served },
 		}},

@@ -213,6 +213,7 @@ func (f *fleet) gitletNodes(t *testing.T, names []string, idle ...string) map[st
 			halves[name] = half.node
 		}
 		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
+			Held: signedasktest.Uncounted,
 			Self: name, Local: node, Git: half, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		})
 		if err != nil {

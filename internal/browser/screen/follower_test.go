@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // A viewer's node following a watched job: one follower for every stream of
@@ -723,7 +724,7 @@ func holderRig(t *testing.T, broker *memory.Broker) *Hub {
 	t.Helper()
 	h := newHubOn(t, job, NewLimits(nil), newPublisher(t, startedClient(t, broker)))
 	stop, err := ServeViews(t.Context(), ViewServerOptions{Node: "node-b", Owner: viewOwner,
-		Broker: startedClient(t, broker), Wires: suiteWires(),
+		Held: signedasktest.Uncounted, Broker: startedClient(t, broker), Wires: suiteWires(),
 		Openings: &openingsOf{verdict: httprelay.Serve, hub: h}, Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {
 		t.Fatal(err)

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // servedUntil is a node's reads that answer at once, keeping each read's
@@ -63,7 +64,7 @@ func TestANodeAheadOfItsAskerReadsForItsAskersWholeWait(t *testing.T) {
 					t.Fatal(err)
 				}
 				reads := &servedUntil{}
-				srv, err := NewServer(wire, "git-a", reads, 4, queue.NewAnswerBudget(nil))
+				srv, err := NewServer(wire, "git-a", reads, 4, queue.NewAnswerBudget(nil), signedasktest.Uncounted)
 				if err != nil {
 					t.Fatal(err)
 				}

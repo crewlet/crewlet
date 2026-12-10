@@ -111,6 +111,13 @@ type AgentRunRequest struct {
 	// starts a session of its own. Nil from a runner that tells none.
 	FreshFor func(verdict *executorkeep.NotContinued) sandbox.FreshBrief
 
+	// RefusedFor is Brief told under the resume_refused a box that refuses a
+	// session at its script stamps (sandbox's LaunchRequest.RefusedFor): kept
+	// apart from FreshFor's, and published as the run's prompt where its box
+	// says it refused ([SessionDecision.Refusal]). Nil from a runner that
+	// tells none.
+	RefusedFor func(verdict *executorkeep.NotContinued) sandbox.FreshBrief
+
 	// Notes are the notes this brief is the FIRST to read, in the order the
 	// brief renders them ([SteerSource.Brief]): the launch records them read
 	// by the job it opens, in the write that opens it, so the job's own harness
@@ -369,6 +376,18 @@ type SessionDecision struct {
 	// [Continuation.Summarized]): the box's point did not prove the held one
 	// whole, so the run's guard arms nothing.
 	Summarized bool
+
+	// Refusal is where the run's box says whether its script refused the
+	// session continued (sandbox.LaunchDecision.Refusal), read only where the
+	// box says it started a session of its own ([Runner.sessionStarted]); nil
+	// where its run carries no telling under that refusal.
+	Refusal RefusalReader
+}
+
+// RefusalReader reads a box's word on whether its script refused the session
+// its run continued (sandbox.BoxRefusal).
+type RefusalReader interface {
+	Refused(ctx context.Context) (bool, error)
 }
 
 // SessionContinuation is how a launch continues a session in whatever box it
@@ -933,12 +952,13 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	decided := &launchDecided{}
 
 	launched, err := r.cfg.Launcher.LaunchExecutor(ctx, AgentRunRequest{
-		System:   system.Text,
-		Brief:    user.Text,
-		Handover: firstTold.Handover,
-		FreshFor: briefs.fresh.under,
-		Notes:    fresh,
-		Retold:   r.retold(),
+		System:     system.Text,
+		Brief:      user.Text,
+		Handover:   firstTold.Handover,
+		FreshFor:   briefs.fresh.under,
+		RefusedFor: briefs.fresh.refusedUnder,
+		Notes:      fresh,
+		Retold:     r.retold(),
 		// A SEND-BACK'S READ, the collection's this segment made, whose round
 		// its opening carries the unread calls of into the new one; none on a
 		// turn's first launch.
@@ -1264,12 +1284,13 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	}
 	decided := &launchDecided{}
 	launched, err := r.cfg.Launcher.LaunchExecutor(ctx, AgentRunRequest{
-		System:   system.Text,
-		Brief:    reseed.Text,
-		Handover: firstTold.Handover,
-		FreshFor: briefs.fresh.under,
-		Notes:    fresh,
-		Retold:   r.retold(),
+		System:     system.Text,
+		Brief:      reseed.Text,
+		Handover:   firstTold.Handover,
+		FreshFor:   briefs.fresh.under,
+		RefusedFor: briefs.fresh.refusedUnder,
+		Notes:      fresh,
+		Retold:     r.retold(),
 		Continue: &Continuation{
 			SessionID: inPlaceSession, Brief: continued,
 			SignInReplaced:    isRotated(carry),

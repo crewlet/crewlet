@@ -257,9 +257,10 @@ export class Prompts {
   }
 
   // touched is a person's event on page: its file chooser, read, leaves the
-  // state, and, where the event closes a popup as a press, a wheel, a
-  // navigation or an answer does, so does its select offered. A move does
-  // not, the person's pointer crossing the page to the menu.
+  // state, and, where the event may close a popup as a press, a wheel, a
+  // key, text, a navigation or an answer may, so does its select offered. A
+  // move does not, the person's pointer crossing the page to the menu, nor
+  // does a copy, which changes nothing there.
   touched(page, closes = true) {
     if (closes && this.offered?.page === page) this.withdraw()
     if (this.chooser?.page !== page) return
@@ -278,16 +279,22 @@ export class Prompts {
     return this.open.some((d) => d.page === page)
   }
 
+  // typeOf is the type of the open dialog id, undefined for none open.
+  typeOf(id) {
+    return this.open.find((open) => open.id === id)?.dialog.type()
+  }
+
   // answer is the person's answer to the open dialog id, accept or dismiss,
   // or why not: a dialog closed meanwhile is no dialog. A prompt accepted
-  // answers its default, as one a person accepts untouched does.
-  async answer(id, action) {
+  // answers text, or without any its default, as one a person accepts
+  // untouched does.
+  async answer(id, action, text = undefined) {
     const d = this.open.find((open) => open.id === id)
     if (d === undefined) return "no_dialog"
     if (d.page !== null) this.touched(d.page)
     const { dialog } = d
     try {
-      await (action === "accept" ? dialog.accept(dialog.defaultValue()) : dialog.dismiss())
+      await (action === "accept" ? dialog.accept(text ?? dialog.defaultValue()) : dialog.dismiss())
     } catch {
       return "no_dialog"
     }

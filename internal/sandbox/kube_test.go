@@ -103,10 +103,16 @@ func (f *kubeFixture) kubeBox(t *testing.T, spec sandbox.Spec) sandbox.Sandbox {
 // for what a signal sent to a box's process brings about once delivered.
 func kubePoll(t *testing.T, done func() bool, msg string) {
 	t.Helper()
+	kubePollSaying(t, done, func() string { return msg })
+}
+
+// kubePollSaying is [kubePoll] failing with what say reads at its deadline.
+func kubePollSaying(t *testing.T, done func() bool, say func() string) {
+	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for !done() {
 		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline, whose firing only fails the case
-			t.Fatal(msg)
+			t.Fatal(say())
 		}
 		time.Sleep(5 * time.Millisecond) //fixedwait:liveness
 	}

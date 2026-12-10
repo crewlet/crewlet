@@ -424,6 +424,7 @@ func (q *Queue) dataPathTiming() dataPathTiming {
 	}
 	if t.probe == nil {
 		t.probe = func(ctx context.Context) error {
+			//metaterm:bound the data-path probe: its silence past dataPathBound is what it measures
 			_, err := q.js.AccountInfo(ctx)
 			return err
 		}

@@ -2783,7 +2783,7 @@ export interface RetentionGateDomain {
   /** This log's own operation, derived from the gesture's. */
   op_id: string;
   /**
-   * The write's three-valued outcome (D134), ABSENT when `error` is set: a
+   * The write's three-valued outcome (the state log's), ABSENT when `error` is set: a
    * refusal is not one of the three. `applied` is durable AND in this node's
    * rows; `pending` is durable at the position and unapplied HERE; `unknown`
    * may or may not be on the log.

@@ -635,7 +635,19 @@ func aRunningNodeOver(t *testing.T, company string, opts Options,
 	amend func(*Backends)) (*Engine, natsjs.JetStream) {
 
 	t.Helper()
+	return aRunningNodeBooted(t, company, opts, nil, amend)
+}
+
+// aRunningNodeBooted is [aRunningNodeOver] on a bootstrap amendBoot changes
+// first (the node's roles, say). Nil amends nothing.
+func aRunningNodeBooted(t *testing.T, company string, opts Options,
+	amendBoot func(*config.Bootstrap), amend func(*Backends)) (*Engine, natsjs.JetStream) {
+
+	t.Helper()
 	b := testBootstrap(t)
+	if amendBoot != nil {
+		amendBoot(&b)
+	}
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	brokertest.GitletCacheIn(&b.Gitlet)

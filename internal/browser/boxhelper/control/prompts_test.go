@@ -246,12 +246,12 @@ func dialogsPage(t *testing.T) string {
 // though the browser holds the press or the wheel, and a page asking before a
 // person's reload leaves it, are each listed in the state, refuse a click
 // under them (dialog_open), and are answered by the person's dialog event:
-// the page reads the answer, an accepted prompt its default; an answer to one
-// closed is no_dialog, and the model's next call meets no dialog its server
-// holds. On each pin with its Node.
+// the page reads the answer, a prompt its default or the person's text once
+// their word names it; an answer to one closed is no_dialog, and the model's
+// next call meets no dialog its server holds. On each pin with its Node.
 //
-// Mutations, each red: wait for a press past its dialog, or for a wheel past
-// one open; answer a prompt with nothing; click under one.
+// Mutations, each red: wait for a press or a wheel past its dialog; answer a
+// prompt with nothing, or with its default whatever its text; click under one.
 func TestAnOpenDialogReachesThePanelAndTheAnswerClosesIt(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		c := panelOn(t, env, boxhelpertest.Options{})
@@ -265,15 +265,18 @@ func TestAnOpenDialogReachesThePanelAndTheAnswerClosesIt(t *testing.T) {
 			kind       browser.DialogType
 			words, def string
 			action     browser.DialogAction
+			text       string
 			beacon     string
 		}{
-			{"the press's alert", clickAt(120, 40), browser.DialogAlert, alertWords, "", browser.DialogAccept,
+			{"the press's alert", clickAt(120, 40), browser.DialogAlert, alertWords, "", browser.DialogAccept, "",
 				"alert-done"},
-			{"the confirm", clickAt(120, 100), browser.DialogConfirm, confirmWords, "", browser.DialogDismiss,
+			{"the confirm", clickAt(120, 100), browser.DialogConfirm, confirmWords, "", browser.DialogDismiss, "",
 				"confirm-false"},
 			{"the prompt", clickAt(120, 160), browser.DialogPrompt, promptWords, promptDefault, browser.DialogAccept,
-				"prompt-" + promptDefault},
-			{"the wheel's alert", wheelAt(120, 220), browser.DialogAlert, hoverWords, "", browser.DialogAccept,
+				"", "prompt-" + promptDefault},
+			{"the prompt answered in the person's words", clickAt(120, 160), browser.DialogPrompt, promptWords,
+				promptDefault, browser.DialogAccept, "Ada <Lovelace> & co", "prompt-Ada <Lovelace> & co"},
+			{"the wheel's alert", wheelAt(120, 220), browser.DialogAlert, hoverWords, "", browser.DialogAccept, "",
 				"hover-done"},
 		} {
 			ok(t, "the event that opens "+d.what, c.apply(t, f, d.open), 1)
@@ -282,8 +285,11 @@ func TestAnOpenDialogReachesThePanelAndTheAnswerClosesIt(t *testing.T) {
 			refusedAt(t, "a click under "+d.what, c.apply(t, f, clickAt(*d.open.X, *d.open.Y)), 0,
 				browser.RefusedDialogOpen)
 			closed = s.Dialogs[0].ID
-			ok(t, "the answer to "+d.what, c.apply(t, f, browser.Event{Kind: browser.EventDialog,
-				Dialog: closed, Action: string(d.action)}), 1)
+			answer := []browser.Event{{Kind: browser.EventDialog, Dialog: closed, Action: string(d.action), Text: d.text}}
+			if d.text != "" {
+				answer = append([]browser.Event{{Kind: browser.EventConfirmField, Field: closed}}, answer...)
+			}
+			ok(t, "the answer to "+d.what, c.apply(t, f, answer...), len(answer))
 			if got := c.page.Beacons(seen + 1)[seen]; got != d.beacon {
 				t.Errorf("the page read the answer to %s as %q, want %q", d.what, got, d.beacon)
 			}
@@ -306,6 +312,35 @@ func TestAnOpenDialogReachesThePanelAndTheAnswerClosesIt(t *testing.T) {
 			t.Errorf("the model's next call meets a dialog its server still holds: %q", r.Text())
 		}
 	})
+}
+
+// A PROMPT'S TEXT IS GUARDED AS AN UNKNOWN FIELD: a page's prompt can ask
+// for anything and the guard sees no field in one, so a person's answer with
+// text is refused unknown_field naming the dialog, which stays open, until a
+// confirm_field of the hold names it; a word on another id lets nothing in.
+// On the newest pin with its Node: the guard is the box's.
+//
+// Mutation: answer a prompt's text unguarded.
+func TestAPromptsTextIsGuardedAsAnUnknownField(t *testing.T) {
+	c := panelOn(t, boxhelpertest.Newest(t), boxhelpertest.Options{})
+	acted(t, c.model.Call("browser_evaluate", map[string]any{"function": dialogsPage(t)}), "the buttons")
+	c.take(t, 30_000)
+	f := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+	ok(t, "the click that opens the prompt", c.apply(t, f, clickAt(120, 160)), 1)
+	d := c.asked(t, "the prompt listed", func(s browser.State) bool { return len(s.Dialogs) > 0 }).Dialogs[0].ID
+	answer := browser.Event{Kind: browser.EventDialog, Dialog: d, Action: string(browser.DialogAccept), Text: "Ada"}
+	o := c.apply(t, f, answer)
+	refusedAt(t, "the answer in the person's words", o, 0, browser.RefusedUnknownField)
+	if o.Field != d {
+		t.Errorf("the answer in the person's words was refused naming field %q, want the prompt's %s", o.Field, d)
+	}
+	refusedAt(t, "the answer after a word on another id", c.apply(t, f,
+		browser.Event{Kind: browser.EventConfirmField, Field: "d999999999"}, answer), 1, browser.RefusedUnknownField)
+	ok(t, "the answer after the word on the prompt", c.apply(t, f,
+		browser.Event{Kind: browser.EventConfirmField, Field: d}, answer), 2)
+	if got := c.page.Beacons(1); !slices.Equal(got, []string{"prompt-Ada"}) {
+		t.Errorf("the page read the prompt's answer as %q, want the person's words", got)
+	}
 }
 
 // A DIALOG LEFT OPEN AT A HOLD'S END IS CLOSED AS PLAYWRIGHT WOULD: with no

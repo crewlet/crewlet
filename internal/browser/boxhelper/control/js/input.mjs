@@ -5,13 +5,15 @@
 // control.gap_ms; each event, and each Playwright call it makes, applied only
 // under a held hold of its epoch, on the page in view, a call done once it
 // returns, a dialog its page opens or control.event_ms passes; the modifiers
-// a pointer event names held through it, and everything pressed let go at
-// every end. Each answer goes to the batch's relay, an epoch's last
+// a pointer or key event names held through it, everything pressed let go at
+// every end; a key, text or copy only on a field the guard (guard.mjs) lets
+// it reach. Each answer goes to the batch's relay, an epoch's last
 // control.records kept for a batch sent again.
 // internal/browser/boxhelper/control's package doc carries the argument.
 
 import { describe } from "./common.mjs"
-import { drop, popup } from "./hit.mjs"
+import { PICKER, drop, lands, popup } from "./hit.mjs"
+import { LINE_CONTROLS } from "./state.mjs"
 
 // KINDS is every kind of event this build reads, each with the members it
 // requires and those it may set beside its kind.
@@ -21,22 +23,53 @@ export const KINDS = Object.freeze({
     ["button", "clicks", "modifiers"],
   ],
   wheel: [["x", "y", "dx", "dy", "frame"], ["modifiers"]],
+  key: [["action"], ["key", "code", "modifiers"]],
+  text: [["text", "source"], []],
   tab: [["tab"], []],
   nav: [["action"], []],
-  dialog: [
-    ["dialog", "action"],
-    [],
-  ],
+  dialog: [["dialog", "action"], ["text"]],
   select: [["select"], ["value"]],
+  confirm_field: [["field"], []],
+  copy: [[], []],
   release: [[], []],
 })
 
-// The closed lists an event's members are read against.
+// The closed lists an event's members are read against: a key event names a
+// key that types no text, or, under Alt, Control or Meta (SHORTCUT), a
+// letter's or digit's key by its place, whatever the person's layout.
 export const MOUSE_ACTIONS = Object.freeze(["move", "down", "up", "click"])
 export const BUTTONS = Object.freeze(["left", "middle", "right"])
 export const MODIFIERS = Object.freeze(["Alt", "Control", "Meta", "Shift"])
 export const NAV_ACTIONS = Object.freeze(["back", "forward", "reload"])
 export const DIALOG_ACTIONS = Object.freeze(["accept", "dismiss"])
+export const KEY_ACTIONS = Object.freeze(["down", "up", "press"])
+export const NAMED_KEYS = Object.freeze([
+  ...["Enter", "Tab", "Backspace", "Delete", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"],
+  ...["Home", "End", "PageUp", "PageDown", "Insert"],
+  ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
+  ...["Shift", "Control", "Alt", "Meta", "ContextMenu"],
+])
+export const KEY_CODES = Object.freeze([
+  ...Array.from({ length: 26 }, (_, i) => `Key${String.fromCharCode(65 + i)}`),
+  ...Array.from({ length: 10 }, (_, i) => `Digit${i}`),
+])
+export const TEXT_SOURCES = Object.freeze(["typed", "paste", "ime"])
+const SHORTCUT = Object.freeze(["Alt", "Control", "Meta"])
+
+// PRESSABLE is a character of text a date or time field takes as a key: a
+// printable ASCII one, each a key of Playwright's US layout, which its
+// keyboard.type presses. It would press Enter for a line feed or a carriage
+// return, which may submit the field's form, and insert any other character
+// at the frame's selection, which the guard never read.
+const PRESSABLE = /^[\x20-\x7e]$/
+
+// REASONS is every reason the box refuses an event with, internal/browser's
+// RefusalReasons: refused answers no other.
+export const REASONS = Object.freeze([
+  ...["dialog_open", "tab_changed", "frame_unknown", "out_of_view", "sensitive_field", "unknown_field"],
+  ...["no_selection", "picker_hidden", "no_dialog", "no_select", "option_unknown", "no_tab", "nav_failed"],
+  ...["page_crashed", "boot_changed", "not_held", "page_unresponsive", "undeclared"],
+])
 
 // NAVIGATE is the page's method each navigation calls.
 const NAVIGATE = Object.freeze({ back: "goBack", forward: "goForward", reload: "reload" })
@@ -45,11 +78,13 @@ const NAVIGATE = Object.freeze({ back: "goBack", forward: "goForward", reload: "
 const BATCH_KEYS = new Set(["t", "v", "epoch", "seq", "boot", "events"])
 
 // The grammars of what a batch names: a boot, and the ids of a tab, a dialog
-// and a select of it.
+// and a select of it, and of what a person's word lets their typing into, an
+// unknown field (guard.mjs) or a prompt's dialog.
 const BOOT = /^[0-9a-f]{16}$/
 const TAB = /^t[0-9]{1,9}$/
 const DIALOG = /^d[0-9]{1,9}$/
 const SELECT = /^s[0-9]{1,9}$/
+const FIELD = /^[fd][0-9]{1,9}$/
 
 // EPOCHS is how many epochs' records are kept: the live epoch's and the one
 // before it, whose batches a hub may still be retrying as the next begins.
@@ -63,19 +98,21 @@ const ASKED = Symbol("asked")
 
 // Input is one supervisor's account of a person's input. bounds is
 // launch.json's control, device_max its frames'; pages the live view's
-// registry and prompts what pages ask (prompts.mjs); frame(boot, seq) the
-// frame the screen sent of that boot and seq, among its last frames.kept;
-// hold() the hold that lives ({job, epoch, phase}); send(job, header) sends
-// a record to a relay of job; and see(job, record) puts record in view as the
-// person asks, the model's server following it.
+// registry, prompts what pages ask (prompts.mjs) and guard the field a page
+// has focused (guard.mjs); frame(boot, seq) the frame the screen sent of that
+// boot and seq, among its last frames.kept; hold() the hold that lives ({job,
+// epoch, phase}); send(job, header) sends a record to a relay of job; and
+// see(job, record) puts record in view as the person asks, the model's server
+// following it.
 export class Input {
-  constructor({ clock, log, bounds, deviceMax, pages, prompts, frame, hold, send, see }) {
+  constructor({ clock, log, bounds, deviceMax, pages, prompts, guard, frame, hold, send, see }) {
     this.clock = clock
     this.log = log
     this.bounds = bounds
     this.deviceMax = deviceMax
     this.pages = pages
     this.prompts = prompts
+    this.guard = guard
     this.frame = frame
     this.hold = hold
     this.send = send
@@ -89,15 +126,18 @@ export class Input {
     this.books = new Map()
     // turns are the batches whose turn has come, applied one at a time:
     // applying is that run, undefined once no turn waits, and playing the
-    // job and epoch of the batch it applies, whose hold each call checks.
+    // batch it applies (play's turn), whose hold each call checks.
     this.turns = []
     this.applying = undefined
     this.playing = undefined
     // held is what the box pressed on held.record's page, in order:
-    // {key} or {button, clicks}; and offered the page whose left press opened
-    // a select's offer instead, whose release the page never sees either.
+    // {key} or {button, clicks}; offered the page whose left press opened a
+    // select's offer instead, whose release the page never sees either; and
+    // back a left press held back until its release (pressBack): {record, e,
+    // x, y, held, frameId}.
     this.held = undefined
     this.offered = undefined
+    this.back = undefined
   }
 
   // batch is a batch record from the relay of job, taken, or answered with
@@ -209,17 +249,28 @@ export class Input {
   // play is b's outcome, its turn come: refused whole where this build cannot
   // read it, or where it was made against another boot; else its events
   // applied in order while its epoch's hold holds, the first refused answered
-  // at its index and none after it applied.
+  // at its index and none after it applied, with the text the last copy
+  // applied read. turn, playing as it applies, keeps the guard's finding read
+  // at its first key, text or copy (found), for the page it was read on (on),
+  // until an event that may move the page's focus: one check a batch while
+  // the person types.
   async play(job, b) {
     const events = this.read(b)
     if (events === undefined) return refused(0, "undeclared")
     if (b.boot !== this.pages.boot) return refused(0, "boot_changed")
-    this.playing = { job, epoch: b.epoch }
+    const turn = { job, epoch: b.epoch, found: undefined, on: undefined, copied: undefined }
+    this.playing = turn
+    let outcome = { result: "applied", applied: events.length }
     for (let i = 0; i < events.length; i++) {
-      const why = this.holds() ? await this.event(job, events[i]) : "not_held"
-      if (why !== undefined) return refused(i, why)
+      const why = this.holds() ? await this.event(turn, events[i]) : "not_held"
+      if (why !== undefined) {
+        outcome = refused(i, why)
+        break
+      }
+      if (moves(events[i])) turn.found = undefined
     }
-    return { result: "applied", applied: events.length }
+    if (turn.copied === undefined) return outcome
+    return { ...outcome, copied: turn.copied.text, copied_cut: turn.copied.cut }
   }
 
   // holds is whether the hold of the batch being applied is held: checked at
@@ -233,13 +284,14 @@ export class Input {
 
   // answer sends job's relay b's outcome, as its record, and answers it. A
   // batch not applied whole is logged by its epoch, seq, the counts of its
-  // kinds and its outcome, never by an event's words, value or point; one
-  // applied is not, a person's drag making twenty a second.
+  // kinds and its outcome but the text a copy read, never by an event's
+  // words, key, value or point; one applied is not, a person's drag making
+  // twenty a second.
   answer(job, b, outcome, kinds = undefined) {
     const record = { t: "outcome", v: 1, epoch: b.epoch, seq: b.seq, ...outcome }
-    const { result, applied, index, reason, expected } = record
+    const { result, applied, index, reason, field, expected } = record
     if (result !== "applied") {
-      this.log("batch_refused", { epoch: b.epoch, seq: b.seq, kinds, result, applied, index, reason, expected })
+      this.log("batch_refused", { epoch: b.epoch, seq: b.seq, kinds, result, applied, index, reason, field, expected })
     }
     this.send(job, record)
     return record
@@ -284,12 +336,25 @@ export class Input {
         return e.clicks === undefined || e.action === "down" || e.action === "click"
       case "wheel":
         return this.point(e) && delta(e.dx, b.wheel_delta) && delta(e.dy, b.wheel_delta)
+      case "key":
+        if (!KEY_ACTIONS.includes(e.action) || !oneEach(e.modifiers)) return false
+        if (e.key !== undefined) return e.code === undefined && NAMED_KEYS.includes(e.key)
+        return KEY_CODES.includes(e.code) && (e.modifiers ?? []).some((m) => SHORTCUT.includes(m))
+      case "text":
+        return committed(e.text, 1, b.text_chars) && TEXT_SOURCES.includes(e.source)
       case "tab":
         return typeof e.tab === "string" && TAB.test(e.tab)
       case "nav":
         return NAV_ACTIONS.includes(e.action)
       case "dialog":
-        return typeof e.dialog === "string" && DIALOG.test(e.dialog) && DIALOG_ACTIONS.includes(e.action)
+        return (
+          typeof e.dialog === "string" &&
+          DIALOG.test(e.dialog) &&
+          DIALOG_ACTIONS.includes(e.action) &&
+          (e.text === undefined || (e.action === "accept" && committed(e.text, 1, b.text_chars)))
+        )
+      case "confirm_field":
+        return typeof e.field === "string" && FIELD.test(e.field)
       case "select":
         return (
           typeof e.select === "string" &&
@@ -306,7 +371,6 @@ export class Input {
   // by a boot and a seq, and each modifier at most once.
   point(e) {
     const f = e.frame
-    const m = e.modifiers
     return (
       inRange(e.x, 0, this.deviceMax) &&
       inRange(e.y, 0, this.deviceMax) &&
@@ -317,26 +381,32 @@ export class Input {
       BOOT.test(f.boot) &&
       Number.isInteger(f.seq) &&
       f.seq >= 1 &&
-      (m === undefined || (Array.isArray(m) && m.every((k) => MODIFIERS.includes(k)) && new Set(m).size === m.length))
+      oneEach(e.modifiers)
     )
   }
 
-  // event applies e of the batch from the relay of job, answering why not.
-  async event(job, e) {
+  // event applies e of turn's batch, answering why not: a reason, or {reason,
+  // field} for a field a person's word would let their typing into.
+  async event(turn, e) {
     switch (e.kind) {
       case "mouse":
       case "wheel":
         return this.pointer(e)
+      case "key":
+      case "text":
+        return this.typing(turn, e)
       case "tab":
-        return this.tab(job, e)
+        return this.tab(turn.job, e)
       case "nav":
         return this.nav(e)
-      case "dialog": {
-        const answered = await this.within(this.prompts.answer(e.dialog, e.action))
-        return answered === LATE ? "page_unresponsive" : answered.value
-      }
+      case "dialog":
+        return this.dialog(turn, e)
       case "select":
         return this.choose(e)
+      case "confirm_field":
+        return void this.guard.confirm(turn.job, turn.epoch, e.field)
+      case "copy":
+        return this.copy(turn)
       default:
         return this.release()
     }
@@ -362,8 +432,10 @@ export class Input {
   // boot, of the tab still in view, inside its viewport, with no dialog open
   // there; rounded once to the pixel the browser's mouse lands on, as the hit
   // test reads it; a left press on a popup select offered to the person
-  // instead of dispatched, its release with it; and otherwise the modifiers
-  // it names held, as Playwright's mouse sends it.
+  // instead of dispatched, its release with it, one that would open a date,
+  // time or colour input's picker refused, and one on interactive content
+  // inside a colour input's label held back until its release (pressBack);
+  // and otherwise the modifiers it names held, as Playwright's mouse sends it.
   async pointer(e) {
     const record = this.pages.view
     if (record === undefined || record.closed) return "no_tab"
@@ -385,8 +457,15 @@ export class Input {
       this.offered = undefined
       return undefined
     }
+    if (left && e.action === "up" && this.back?.record === record) {
+      const back = this.back
+      this.back = undefined
+      const why = await this.pressBack(record, back, x, y)
+      if (why !== undefined) return why
+    }
     if (left && press) {
       this.offered = undefined
+      this.back = undefined
       const reading = popup(record, x, y, this.bounds, this.log)
       const read = await this.within(reading)
       if (read === LATE || !this.holds()) {
@@ -395,7 +474,13 @@ export class Input {
         void reading.then(drop)
         return read === LATE ? "page_unresponsive" : "not_held"
       }
-      if (read.value !== undefined) {
+      if (read.value === PICKER) return "picker_hidden"
+      if (read.value?.held !== undefined) {
+        if (e.action === "down") {
+          this.back = { record, e, x, y, ...read.value }
+          return undefined
+        }
+      } else if (read.value !== undefined) {
         if (e.action === "down") this.offered = record
         return void this.prompts.offer(record, read.value)
       }
@@ -420,18 +505,143 @@ export class Input {
     return this.call(record, () => page.mouse.up({ button, clickCount }), { lift: { button } })
   }
 
+  // pressBack sends a left press held back, one on interactive content
+  // inside a colour input's label, whose release elsewhere in the label
+  // would have the browser click the label and open the picker: at its own
+  // point, before its release at x, y is sent as any other. Refused
+  // picker_hidden, nothing sent, where that release would (lands); and left
+  // unsent where its point holds another node now, the release clicking
+  // nothing, as a press on a node gone would.
+  async pressBack(record, back, x, y) {
+    const landing = await this.within(lands(record, back, { x, y }, this.log))
+    if (landing === LATE || !this.holds()) return landing === LATE ? "page_unresponsive" : "not_held"
+    if (landing.value === "picker") return "picker_hidden"
+    if (landing.value === "moved") return undefined
+    const clicks = back.e.clicks ?? 1
+    let why = await this.modifiers(record, back.e.modifiers ?? [])
+    why ??= await this.call(record, () => record.page.mouse.move(back.x, back.y))
+    why ??= await this.call(record, () => record.page.mouse.down({ button: "left", clickCount: clicks }), {
+      press: { button: "left", clicks },
+    })
+    return why
+  }
+
+  // typing applies a key or text event on the page in view, with no dialog
+  // open there, where the guard lets it reach the focused field and it opens
+  // no picker the screen hides (opens): a key with the modifiers it names
+  // held, as Playwright's keyboard sends it, the up of one held down let go
+  // wherever the focus went, since it types nothing; committed text with none
+  // held, inserted whole as an input method commits it, whatever the person's
+  // layout, only where the field takes it (the guard's inserts), since the
+  // browser commits it at a selection a focus elsewhere may have left in
+  // another field; or, in a date or time field, whose segments take no
+  // inserted text, typed a key a call, each only while the hold holds and no
+  // dialog is open there, PRESSABLE's alone.
+  async typing(turn, e) {
+    const record = this.pages.view
+    if (record === undefined || record.closed) return "no_tab"
+    if (record.crashed) return "page_crashed"
+    if (this.prompts.dialogOn(record.page)) return "dialog_open"
+    const key = e.key ?? e.code
+    if (e.action !== "up" || this.held?.record !== record || !this.held.pressed.some((h) => h.key === key)) {
+      const field = await this.field(turn, record)
+      if (field !== undefined) return field
+      if (opens(turn.found.picker, e)) return "picker_hidden"
+    }
+    this.prompts.touched(record.page)
+    const keyboard = record.page.keyboard
+    const why = await this.modifiers(record, e.modifiers ?? [], key)
+    if (why !== undefined) return why
+    if (e.kind === "text" && !turn.found.typed) {
+      return turn.found.inserts ? this.call(record, () => keyboard.insertText(e.text)) : undefined
+    }
+    if (e.kind === "text") {
+      for (const typed of e.text) {
+        if (!PRESSABLE.test(typed)) continue
+        if (this.prompts.dialogOn(record.page)) return "dialog_open"
+        const stopped = await this.call(record, () => keyboard.type(typed))
+        if (stopped !== undefined) return stopped
+      }
+      return undefined
+    }
+    if (e.action === "down") return this.call(record, () => keyboard.down(key), { press: { key } })
+    if (e.action === "up") return this.call(record, () => keyboard.up(key), { lift: { key } })
+    return this.call(record, () => keyboard.press(key))
+  }
+
+  // field is why the focused field of record's page takes no key or text of
+  // turn's person: it is sensitive, or unknown with no word of theirs on its
+  // id, or the guard's read of it outlasted control.event_ms or the hold. The
+  // finding is read again where turn keeps none of record's page.
+  async field(turn, record) {
+    if (turn.found === undefined || turn.on !== record) {
+      const read = await this.within(this.guard.check(record))
+      if (read === LATE || read.error !== undefined) return "page_unresponsive"
+      if (!this.holds()) return "not_held"
+      turn.found = read.value
+      turn.on = record
+    }
+    const found = turn.found
+    if (found.class === "sensitive") return "sensitive_field"
+    if (found.class === "unknown" && !this.guard.confirmed(turn.job, turn.epoch, found.field)) {
+      return { reason: "unknown_field", field: found.field }
+    }
+    return undefined
+  }
+
+  // copy reads the text selected in the focused field of the page in view,
+  // or in its document, at most control.text_chars code points, into turn,
+  // the guard's finding read with it, since the selection is the page's now:
+  // never from a sensitive field, focused or holding a selection the focus
+  // left there, and nothing selected is no_selection. Like a move, it keeps
+  // a select's offer.
+  async copy(turn) {
+    const record = this.pages.view
+    if (record === undefined || record.closed) return "no_tab"
+    if (record.crashed) return "page_crashed"
+    if (this.prompts.dialogOn(record.page)) return "dialog_open"
+    const read = await this.within(this.guard.check(record, { copy: this.bounds.text_chars }))
+    if (read === LATE || read.error !== undefined) return "page_unresponsive"
+    if (!this.holds()) return "not_held"
+    turn.found = read.value
+    turn.on = record
+    const copied = turn.found.copied
+    if (turn.found.class === "sensitive" || copied?.sensitive === true) return "sensitive_field"
+    if (copied === undefined || copied.text === "") return "no_selection"
+    this.prompts.touched(record.page, false)
+    turn.copied = copied
+    return undefined
+  }
+
+  // dialog answers the open dialog e names, accepting or dismissing it: a
+  // prompt's text only once the person's word names the dialog, since a page
+  // can ask a prompt for anything and the guard sees no field in one, and a
+  // dialog of another type answered as if it had none.
+  async dialog(turn, e) {
+    const type = this.prompts.typeOf(e.dialog)
+    if (type === undefined) return "no_dialog"
+    const text = type === "prompt" ? e.text : undefined
+    if (text !== undefined && !this.guard.confirmed(turn.job, turn.epoch, e.dialog)) {
+      return { reason: "unknown_field", field: e.dialog }
+    }
+    const answered = await this.within(this.prompts.answer(e.dialog, e.action, text))
+    return answered === LATE ? "page_unresponsive" : answered.value
+  }
+
   // modifiers presses and lets go of Alt, Control, Meta and Shift on record's
-  // page until those held are want: Playwright's mouse reads them for every
-  // move, press and wheel, the model's own clicks among them.
-  async modifiers(record, want) {
+  // page until those held are want, another key held down kept, and own, a
+  // key event's own key, left to that event, which a panel may name among
+  // its modifiers: Playwright's mouse and keyboard read them for every move,
+  // press, wheel and key, the model's own clicks among them.
+  async modifiers(record, want, own) {
     const keyboard = record.page.keyboard
     for (const { key } of [...this.pressing(record)].reverse()) {
-      if (key === undefined || want.includes(key)) continue
+      if (!MODIFIERS.includes(key) || want.includes(key) || key === own) continue
       const why = await this.call(record, () => keyboard.up(key), { lift: { key } })
       if (why !== undefined) return why
     }
     for (const key of want) {
-      if (this.pressing(record).some((h) => h.key === key)) continue
+      if (key === own || this.pressing(record).some((h) => h.key === key)) continue
       const why = await this.call(record, () => keyboard.down(key), { press: { key } })
       if (why !== undefined) return why
     }
@@ -439,10 +649,11 @@ export class Input {
   }
 
   // pressing is what is held on record's page, what was held on another let
-  // go first: each page has a keyboard and a mouse of its own.
+  // go first: each page has a keyboard and a mouse of its own. A press held
+  // back and a select offered name their page, so they stay.
   pressing(record) {
     if (this.held?.record !== record) {
-      void this.release()
+      void this.lift(this.held)
       this.held = { record, pressed: [] }
     }
     return this.held.pressed
@@ -463,6 +674,12 @@ export class Input {
     const held = this.held
     this.held = undefined
     this.offered = undefined
+    this.back = undefined
+    return this.lift(held)
+  }
+
+  // lift lets go of what held pressed on its page, the last first.
+  async lift(held) {
     if (held === undefined) return undefined
     const { page } = held.record
     for (const { key, button } of held.pressed.reverse()) {
@@ -485,6 +702,7 @@ export class Input {
   launched() {
     this.held = undefined
     this.offered = undefined
+    this.back = undefined
   }
 
   // tab puts the tab e names in view, what is pressed let go first: the
@@ -591,9 +809,91 @@ export class Input {
   }
 }
 
-// refused is a batch refused at index for why, the events before it applied.
+// refused is a batch refused at index for why, one of REASONS or {reason,
+// field}, the events before it applied.
 function refused(index, why) {
-  return { result: "refused", applied: index, index, reason: why }
+  const reason = typeof why === "string" ? why : why.reason
+  if (!REASONS.includes(reason)) throw new Error(`the box declares no reason ${reason}`)
+  if (typeof why === "string") return { result: "refused", applied: index, index, reason }
+  return { result: "refused", applied: index, index, reason, field: why.field }
+}
+
+// OPENING is what opens each picker the guard names from its field, focused,
+// as measured on both pins: on a date or time input's segments, ArrowDown
+// under Alt, F4 under any modifiers and a space; on its indicator, which a
+// Tab reaches, Enter but under Alt, Control or Meta, and a space; on a colour
+// input, that Enter; on a popup select, ArrowDown or ArrowUp under Alt, F4
+// but under Alt or Control, and that Enter. A key let go opens none, nor do
+// the others there. A space comes only in text, which a date or time input's
+// segments take as a key, and a colour input or a select takes none.
+const OPENING = Object.freeze({
+  calendar: Object.freeze({ keys: [{ key: "ArrowDown", needs: "Alt" }, { key: "F4" }], space: true }),
+  indicator: Object.freeze({ keys: [{ key: "Enter", unless: SHORTCUT }], space: true }),
+  colour: Object.freeze({ keys: [{ key: "Enter", unless: SHORTCUT }], space: false }),
+  menu: Object.freeze({
+    keys: [
+      { key: "ArrowDown", needs: "Alt" },
+      { key: "ArrowUp", needs: "Alt" },
+      { key: "F4", unless: ["Alt", "Control"] },
+      { key: "Enter", unless: SHORTCUT },
+    ],
+    space: false,
+  }),
+})
+
+// opens is whether e, a key or text event on a field whose picker the guard
+// named, opens it (OPENING).
+function opens(picker, e) {
+  const opening = OPENING[picker]
+  if (opening === undefined) return false
+  if (e.kind === "text") return opening.space && e.text.includes(" ")
+  if (e.action === "up") return false
+  const held = e.modifiers ?? []
+  return opening.keys.some(
+    (k) =>
+      k.key === e.key &&
+      (k.needs === undefined || held.includes(k.needs)) &&
+      !(k.unless ?? []).some((m) => held.includes(m)),
+  )
+}
+
+// moves is whether e may move the page's focus, so the guard reads the field
+// again at the next key, text or copy: a mouse event but a move, since the
+// browser clicks at a release, and a press held back is sent there
+// (pressBack); a release event, which lets a button go; a tab, a navigation,
+// a dialog's answer, a choice, the Tab, Enter and Escape keys, and a key
+// under Alt, Control or Meta, which an access key, the browser or a page's
+// own shortcut may answer by focusing a field.
+function moves(e) {
+  switch (e.kind) {
+    case "mouse":
+      return e.action !== "move"
+    case "key":
+      return ["Tab", "Enter", "Escape"].includes(e.key) || (e.modifiers ?? []).some((m) => SHORTCUT.includes(m))
+    case "release":
+    case "tab":
+    case "nav":
+    case "dialog":
+    case "select":
+      return true
+    default:
+      return false
+  }
+}
+
+// oneEach is whether m, an event's modifiers, names each of MODIFIERS at
+// most once, where it names any.
+function oneEach(m) {
+  return m === undefined || (Array.isArray(m) && m.every((k) => MODIFIERS.includes(k)) && new Set(m).size === m.length)
+}
+
+// committed is whether v is text a person may commit: well formed, least to
+// most code points, its only controls the line feed and the tab.
+function committed(v, least, most) {
+  if (typeof v !== "string" || !v.isWellFormed() || v.search(LINE_CONTROLS) !== -1) return false
+  let n = 0
+  for (const _ of v) if (++n > most) return false
+  return n >= least
 }
 
 // isKind is whether kind names a kind this build reads: a string among KINDS'

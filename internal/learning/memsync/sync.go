@@ -25,8 +25,8 @@ import (
 
 // consumerCleanupTimeout bounds deleting one of a hydration's consumers
 // ([Syncer.deleteConsumer]), beside its request's crossing at the floor across
-// a link. Five seconds is far past a healthy round trip, and bounded because
-// this runs inside seat acquisition. Asked once: a lost deletion costs nothing,
+// a link. Five seconds, the client's request term, and no longer because this
+// runs inside seat acquisition. Asked once: a lost deletion costs nothing,
 // since the server reaps an idle consumer itself ([Syncer.reapAfter]).
 const consumerCleanupTimeout = 5 * time.Second
 
@@ -751,13 +751,22 @@ func (s *Syncer) held(ctx context.Context, filter string) (int, error) {
 }
 
 // purge removes every row on filter's subjects from the changelog, for every
-// node.
+// node. Asked as a consumer's create is ([Syncer.createConsumer]), a metadata
+// write's term and the request's crossing per ask under [Syncer.createBudget]:
+// a loaded member's purge outlasts the client's five seconds (#2482), and a
+// purge of a subject asked twice removes what it removed once.
 func (s *Syncer) purge(ctx context.Context, filter string) error {
-	stream, err := s.js.Stream(ctx, topics.MemoryStream)
+	ctx, cancel := s.waits(0).Ceiling(ctx, s.createBudget())
+	defer cancel()
+	err := jsprovision.Ask(ctx, s.timing.AskTerm+jsapi.Sending(apiBytes, s.pace),
+		func(ctx context.Context) error {
+			stream, err := s.js.Stream(ctx, topics.MemoryStream)
+			if err != nil {
+				return err
+			}
+			return stream.Purge(ctx, jetstream.WithPurgeSubject(filter))
+		}, nil)
 	if err != nil {
-		return fmt.Errorf("memsync: reach the changelog: %w", err)
-	}
-	if err := stream.Purge(ctx, jetstream.WithPurgeSubject(filter)); err != nil {
 		return fmt.Errorf("memsync: purge %s: %w", filter, err)
 	}
 	return nil
