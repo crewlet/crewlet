@@ -1445,8 +1445,11 @@ export function newConversation(): void {
  * running in it. The view says it is opening, then why it failed; the promise
  * rejects. A read the engine refused naming a wait is made again once that is
  * out ([readAgainAt]), the conversation still drawn as opening, as a reread
- * is ([rereadFailed]); left before then, the promise resolves. One another
- * tab told moved after the read it is drawn from was sent is read again.
+ * is ([rereadFailed]). Left before it is drawn, the promise resolves, unless
+ * for its deletion, which fails it as a read finding it gone does. It is the
+ * conversation the tab is on from the start, so the panel opened again on its
+ * page goes on with it (`../tab.ts`). One another tab told moved after the
+ * read it is drawn from was sent is read again.
  */
 export async function openConversation(id: string): Promise<void> {
   parkPending();
@@ -1454,6 +1457,7 @@ export async function openConversation(id: string): Promise<void> {
   const mine = supersede();
   closeStreams();
   dispatch({ type: "opening", id });
+  writeTab({ conversation: id });
   for (;;) {
     const at = ++stamped;
     let transcript: AssistantTranscript;
@@ -1467,12 +1471,16 @@ export async function openConversation(id: string): Promise<void> {
         throw err;
       }
       if (await readAgainAt(wait)) continue;
-      return;
+      break;
     }
-    if (mine !== generation) return;
+    if (mine !== generation) break;
     shown(transcript);
     if (movedWhileOpening > at) void reread(id);
     return;
+  }
+  // DELETED BEFORE IT WAS DRAWN, as another tab told ([heard]).
+  if (view.opening?.id === id && view.opening.state === "missing") {
+    throw new Error("The conversation was deleted while it was being opened.");
   }
 }
 

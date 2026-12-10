@@ -18,7 +18,7 @@ import { LayerHost, ToastProvider } from "@crewlethq/ui";
 
 import { relTime } from "~/lib/format.ts";
 import { repoRoot } from "~/test/engineFiles.ts";
-import { afterMicrotasks } from "~/test/settle.ts";
+import { afterMicrotasks, eventually } from "~/test/settle.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 import { expectConsole } from "~/test/console.ts";
 import { Router } from "~/app/router.tsx";
@@ -39,7 +39,7 @@ import {
   type AttachClosed,
 } from "../availability.ts";
 import { Drawer } from "./Drawer.tsx";
-import { conversation, reconnect, resetSessionForTest } from "./session.ts";
+import { conversation, openConversation, reconnect, resetSessionForTest } from "./session.ts";
 
 /*
  * THE THREAD, COUNTED. A keystroke must render the composer alone: the case
@@ -801,6 +801,153 @@ test("after a reload the rule holds: the same page resumes, another starts fresh
   await afterMicrotasks();
   expect(conversation().id).toBeNull();
   expect(conversation().opening).toBeNull();
+});
+
+/** A conversation of the person's besides the one the tab was on. */
+const PICKED = "403212ed-5a4a-586d-8af6-0000000000bb";
+
+/**
+ * The engine reading the person's conversations: the first read of each
+ * refused with a `503` naming `retryAfter` (seconds), or no wait where it is
+ * null, every later one answered. Answers how many times a conversation was
+ * read.
+ */
+function engineRefusingFirstReads(retryAfter: string | null): (id: string) => number {
+  const reads = new Map<string, number>();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      const id = /^\/assistant\/conversations\/([^/]+)$/.exec(new URL(url).pathname)?.[1];
+      if (id === undefined) return json({ error: "not_found" }, 404);
+      const n = (reads.get(id) ?? 0) + 1;
+      reads.set(id, n);
+      if (n === 1) {
+        const wait: Record<string, string> =
+          retryAfter === null ? {} : { "Retry-After": retryAfter };
+        return new Response(JSON.stringify({ error: "unavailable", message: "Not yet." }), {
+          status: 503,
+          headers: { "Content-Type": "application/json", ...wait, ...ENGINE_HEADERS },
+        });
+      }
+      const at = "2026-10-24T09:00:00Z";
+      return json({
+        conversation: {
+          id,
+          title: "Earlier",
+          created_at: at,
+          updated_at: at,
+          last_activity_at: at,
+        },
+        messages: [
+          { id: "q0", turn_id: "t0", role: "user", text: "An earlier question", created_at: at },
+        ],
+        steps: [],
+        cards: [],
+        open_turn: null,
+        audit_reads: [],
+        turns: [{ turn_id: "t0", state: "completed" }],
+      });
+    }),
+  );
+  return (id) => reads.get(id) ?? 0;
+}
+
+// AN OPENING HOLDS THROUGH THE ENGINE'S WAIT whatever the panel does: drawn
+// again, or opened again by the person on the page it was closed on, it goes
+// on with the read rather than making another or starting afresh, and the
+// conversation is read once the wait is out. Mutations: open the
+// conversation the tab was on whenever none is drawn, or keep the tab on the
+// last one drawn until a read answers, and this fails.
+test("a conversation whose opening the engine held to a wait is read once it is out, the panel drawn or opened again meanwhile", async () => {
+  const reads = engineRefusingFirstReads("5");
+  setFramePage(GITHUB);
+  writeTab({ conversation: SAVED });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const first = mount();
+  await afterMicrotasks();
+  expect(reads(SAVED)).toBe(1);
+  first.unmount();
+  const second = mount();
+  await afterMicrotasks();
+  expect(reads(SAVED)).toBe(1);
+  // CHOSEN FROM CONVERSATIONS, then the panel closed and opened again on its page.
+  await act(async () => {
+    void openConversation(PICKED).catch(() => {});
+  });
+  await afterMicrotasks();
+  expect(reads(PICKED)).toBe(1);
+  second.unmount();
+  reopen();
+  await afterMicrotasks();
+  expect(conversation().opening).toEqual({ id: PICKED, state: "reading", sentence: null });
+  await act(() => vi.advanceTimersByTimeAsync(4_999));
+  expect(reads(PICKED)).toBe(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  await afterMicrotasks();
+  expect(reads(PICKED)).toBe(2);
+  expect(conversation().id).toBe(PICKED);
+  expect(screen.getByText("An earlier question")).toBeDefined();
+  expect(reads(SAVED)).toBe(1);
+});
+
+// AN OPENING THAT FAILED STANDS as it is drawn, whatever the panel does: drawn
+// again, or opened again by the person on the page it was closed on, it
+// makes no read, as a refusal naming no wait is one a read made now only
+// repeats ("A retry is the engine's to schedule"); its Try again reads it.
+// Mutation: open the conversation the tab was on whenever none is drawn and
+// none is being read, and this fails.
+test("a conversation whose opening the engine refused naming no wait is read again by its Try again alone", async () => {
+  const reads = engineRefusingFirstReads(null);
+  setFramePage(GITHUB);
+  writeTab({ conversation: SAVED });
+  const first = mount();
+  await eventually(() => expect(conversation().opening?.state).toBe("failed"));
+  expect(reads(SAVED)).toBe(1);
+  first.unmount();
+  const second = mount();
+  await afterMicrotasks();
+  expect(reads(SAVED)).toBe(1);
+  // CHOSEN FROM CONVERSATIONS, refused the same way, then the panel closed and
+  // opened again on its page.
+  await act(async () => {
+    void openConversation(PICKED).catch(() => {});
+  });
+  await eventually(() =>
+    expect(conversation().opening).toMatchObject({ id: PICKED, state: "failed" }),
+  );
+  second.unmount();
+  reopen();
+  await afterMicrotasks();
+  expect(reads(PICKED)).toBe(1);
+  expect(reads(SAVED)).toBe(1);
+  expect(screen.getByText("This conversation could not be read")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText("An earlier question");
+  expect(reads(PICKED)).toBe(2);
+  expect(conversation().id).toBe(PICKED);
+});
+
+// THE CONVERSATION THE TAB WAS ON, DELETED IN ANOTHER TAB while the engine's
+// wait for its opening runs, is gone as one the read finds gone is: the panel
+// goes back to its home and reads it no more. Mutation: let the opening
+// resolve on the deletion, and the panel stays on a notice about a
+// conversation nobody asked it to open.
+test("the conversation the tab was on, deleted in another tab during its opening's wait, gives way to the home", async () => {
+  const reads = engineRefusingFirstReads("5");
+  setFramePage(GITHUB);
+  writeTab({ conversation: SAVED });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  mount();
+  await afterMicrotasks();
+  expect(reads(SAVED)).toBe(1);
+  const tab = new BroadcastChannel("crewlet-assistant-conversations");
+  tab.postMessage({ kind: "deleted", conversation: SAVED });
+  tab.close();
+  await eventually(() => expect(readTab().conversation).toBeNull());
+  expect(conversation().opening).toBeNull();
+  expect(screen.queryByText("This conversation isn't in your history")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(reads(SAVED)).toBe(1);
 });
 
 // THE BODY IS FLUSH ONLY FOR THE THREAD, which scrolls itself. The offline

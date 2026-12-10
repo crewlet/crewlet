@@ -645,6 +645,21 @@ test("a conversation opened that the engine refused naming no wait, or found gon
   expect(readCount()).toBe(3);
 });
 
+// AN OPENING WHOSE CONVERSATION ANOTHER TAB DELETED before the engine's wait
+// was out reads nothing more, and fails as one a read finds gone does, so a
+// tab that restored it after a reload starts afresh. Mutations: keep the read
+// due past the deletion, or resolve the opening on it, and this fails.
+test("an opening whose conversation another tab deleted during the engine's wait reads nothing more, and fails", async () => {
+  renderHook(() => useConversation());
+  const failed = expect(openConversation(CONVERSATION)).rejects.toThrow();
+  await refuse(1, unavailable(2));
+  anotherTabDeleted();
+  await failed;
+  expect(conversation().opening).toEqual({ id: CONVERSATION, state: "missing", sentence: null });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(readCount()).toBe(1);
+});
+
 // AN OPENING LEFT BEFORE ITS WAIT IS OUT reads nothing more: a new
 // conversation started, or the conversation opened again (Try again, or from
 // Conversations), drops the read it had due, and the opening it left

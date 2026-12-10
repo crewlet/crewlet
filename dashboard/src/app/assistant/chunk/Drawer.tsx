@@ -166,8 +166,12 @@ function Panel({ unavailable, onClose, initialFocus, shape }: DrawerProps) {
       return;
     }
     // THE CONVERSATION THIS TAB WAS ON comes back after a reload, read again
-    // from the engine under this session.
-    if (tab.conversation && conversation().id === null && conversation().turns.length === 0) {
+    // from the engine under this session. An opening stands as it is drawn:
+    // one being read is left to that read and any wait the engine named for
+    // it ([openConversation]), and one that ended to what it says (Try again,
+    // or not in the history), as a read made now would only repeat it.
+    const { id, turns, opening } = conversation();
+    if (tab.conversation && id === null && turns.length === 0 && opening === null) {
       void openConversation(tab.conversation).catch(() => {
         // A conversation that is gone (deleted in another tab, purged) is
         // simply not reopened: the drawer goes back to its home.
