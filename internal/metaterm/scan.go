@@ -284,7 +284,7 @@ func (s *scanner) counted(info *types.Info, sel *ast.SelectorExpr) (string, bool
 		return "", false
 	}
 	t := recv.Type()
-	if p, ok := t.(*types.Pointer); ok {
+	if p, isPointer := t.(*types.Pointer); isPointer {
 		t = p.Elem()
 	}
 	named, ok := t.(*types.Named)
