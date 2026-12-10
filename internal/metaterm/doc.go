@@ -60,5 +60,4 @@
 //     the gate cannot see and is right: a caller's own deadline tied to what
 //     it waits for, a push context whose wait is the ask term
 //     (jsapi.API.Push), a subscription a pull's own bound holds.
-
 package metaterm

@@ -453,21 +453,16 @@ func (p *objectPass) readLog(ctx context.Context, js jetstream.JetStream, t jspr
 }
 
 // readRange hands each record of stream from after from through through to
-// each, in order, and answers how many it read.
-//
-// AN ORDERED CONSUMER'S ITERATOR, never a fetch, which re-creates the consumer
-// per batch where the iterator keeps one and remakes it on lost heartbeats. The
-// CONTIGUITY CHECK proves nothing was skipped: each record must follow the one
-// before, so a record the log no longer holds refuses the backup.
-//
-// EACH RECORD IS WAITED FOR UP TO snapshotChunkWait, through the wait's own
-// context: a shorter wait asked again never sees the iterator's heartbeat check
-// fire (rescheduled at every wait, at twice the heartbeat), so a consumer whose
-// pull the broker dropped would be waited on rather than remade.
-//
-// THE CONSUMER'S CREATE IS A METADATA WRITE ([jsprovision.Timing.Write]),
-// asked again while unanswered under a name of its own, so a second ask makes
-// the same consumer; the iterator's own re-creates are nats.go's, retried.
+// each, in order, and answers how many it read: an ORDERED CONSUMER'S
+// ITERATOR, never a fetch, which re-creates the consumer per batch where the
+// iterator keeps one and remakes it on lost heartbeats. Each record must follow
+// the one before, so a record the log no longer holds refuses the backup.
+// EACH RECORD IS WAITED FOR UP TO snapshotChunkWait: a shorter wait asked
+// again never sees the iterator's heartbeat check fire (rescheduled at every
+// wait), so a consumer whose pull the broker dropped would be waited on rather
+// than remade. THE CREATE IS A METADATA WRITE ([jsprovision.Timing.Write]),
+// asked again under a name of its own, so a second ask makes the same
+// consumer; the iterator's own re-creates are nats.go's, retried.
 func readRange(ctx context.Context, js jetstream.JetStream, t jsprovision.Timing, stream string,
 	from, through uint64, each func(seq uint64, payload []byte) error) (int, error) {
 
