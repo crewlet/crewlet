@@ -819,8 +819,9 @@ func (f fanout) decideHeld() {
 // reads it: a feed is written only by its one upstream, never during its own
 // step, and a step keeps only places and copies ([openRun]). The buffer is
 // allocated at its bound, exactly (the keys' stage's doubles first, up to
-// grow), and slides its input down when the tail lacks room, so it is
-// reallocated only for a text that runs past the bound, which a test fails.
+// grow), and slides its input down when the tail lacks room. Its stage's
+// geometry holds what it is handed within the bound, so a put past it is that
+// geometry broken, refused before any buffer is sized ([feed.reserve]).
 // poison, a test's, reallocates it at the first reserve after each take and
 // fills the old one with 0xFF, so a view kept past its step reads bytes no
 // text holds.
@@ -838,14 +839,20 @@ type feed struct {
 }
 
 // reserve is room for the next n bytes put, past what it holds and what was
-// put already.
+// put already. A put past the bound panics, as a stage's other broken
+// invariants do, compared by subtraction so no sum wraps; every buffer is
+// then sized by the bound, never by n.
 func (f *feed) reserve(n int) []byte {
 	held := f.end - f.base + f.staged
+	if n < 0 || n > f.bound || held > f.bound-n {
+		panic(fmt.Sprintf("redact: a put of %d bytes into a stage's input holding %d runs past its bound of %d",
+			n, held, f.bound))
+	}
 	fresh := f.poison && f.staged == 0
 	if f.off+held+n > len(f.buf) || fresh {
 		need, old := held+n, f.buf
 		if need > len(f.buf) || fresh {
-			c := max(f.bound, need)
+			c := f.bound
 			if f.grow > 0 && need <= f.grow {
 				c = min(f.grow, max(need, 2*len(f.buf)))
 			}

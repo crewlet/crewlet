@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math"
 	"math/bits"
 	"math/rand/v2"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -667,5 +669,47 @@ func TestAStreamHandsItsStagesTheSamePiecesHoweverTheTextIsCut(t *testing.T) {
 		if got, want := out.String(), Secrets(text); got != want {
 			t.Fatalf("pieces of at most %d bytes: %s", most, parted(got, want))
 		}
+	}
+}
+
+// A STAGE'S INPUT IS HELD TO ITS BOUND ([feed.reserve]): a put that fits what
+// it holds within the bound is taken, and one a byte past it, or of any length
+// a sum would wrap, is refused before a buffer is sized for it.
+//
+// Mutation: drop the guard, and the puts past the bound are allocated for.
+func TestAStagesInputIsHeldToItsBound(t *testing.T) {
+	t.Parallel()
+	const bound = 128
+	for name, tc := range map[string]struct {
+		held, n int
+		refused bool
+	}{
+		"at the bound":           {held: 100, n: 28},
+		"a byte past the bound":  {held: 100, n: 29, refused: true},
+		"past it alone":          {n: bound + 1, refused: true},
+		"of a length that wraps": {held: 1, n: math.MaxInt, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := &feed{bound: bound}
+			f.put(make([]byte, tc.held))
+			// Refused by the guard, never by a slice's bounds after it.
+			refused := func() (refused bool) {
+				defer func() {
+					p := recover()
+					_, slice := p.(runtime.Error)
+					refused = p != nil && !slice
+				}()
+				_ = f.reserve(tc.n)
+				return false
+			}()
+			if refused != tc.refused {
+				t.Errorf("a put of %d bytes beside %d held, bound %d: refused %v, want %v", tc.n, tc.held,
+					bound, refused, tc.refused)
+			}
+			if len(f.buf) > bound {
+				t.Errorf("the input's buffer is %d bytes, past its bound of %d", len(f.buf), bound)
+			}
+		})
 	}
 }
