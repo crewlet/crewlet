@@ -675,10 +675,10 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		plansOwn = &wire.TurnAsked{PlanID: asked.planID, Step: asked.stepID, Act: asked.act}
 	}
 	if _, openErr := s.records.OpenTurn(ctx, t.write().Step("open"), assistantdomain.NewTurn{
-		Conversation: ts.Conversation, Turn: id, Node: s.node, Incarnation: s.incarnation,
-		PromptVersion: t.promptVersion(),
-		Model:         provider.Model(), ProviderKey: key, TraceID: traceOf(ctx), Page: chip, Browser: bound,
-		Asked: plansOwn,
+		Conversation: ts.Conversation, Turn: id,
+		Node: s.node, Incarnation: s.incarnation,
+		PromptVersion: t.promptVersion(), Model: provider.Model(), ProviderKey: key, TraceID: traceOf(ctx),
+		Page: chip, Browser: bound, Asked: plansOwn,
 	}); errors.Is(openErr, assistantdomain.ErrTurnOpen) {
 		// THE SAME KEY IS THE SAME TURN, decided by the record: an attempt
 		// that raced its first one (on another node) starts nothing.

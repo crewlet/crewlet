@@ -146,8 +146,8 @@ func Assemble(o RigOptions) (*Rig, error) {
 	}
 	r.sessions = sessions
 	svc, err := assistant.New(assistant.Deps{
-		Sessions: sessions,
-		Node:     node, Incarnation: node + ":boot-1", Company: o.Company, Remote: o.Remote, Rate: o.Rate, Files: files,
+		Sessions: sessions, Node: node, Incarnation: node + ":boot-1",
+		Company: o.Company, Remote: o.Remote, Rate: o.Rate, Files: files,
 		Instructions: o.Instructions, Checks: o.Checks, OwnURLs: o.OwnURLs,
 		Acts:   func(context.Context, iam.Principal) ([]string, error) { return o.Acts, nil },
 		Models: models, Budget: o.Budget, Catalogue: offered,
