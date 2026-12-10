@@ -1,6 +1,7 @@
 package estate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -85,29 +86,33 @@ func TestAWriteAskedOfARestartedNodeLandsOnceAtTheBootItNames(t *testing.T) {
 }
 
 // A RESTART REPLY IS FOLLOWED ONCE, AND ONLY TO THE NODE ASKED: the boot a
-// `restarted` reply names is asked only where it is a new boot of the node the
-// request was addressed to. One naming another node, none or the boot already
-// asked is malformed, so nothing more is asked; a second `restarted` from the
-// boot it named, naming yet another, is the node's answer (it restarted
-// again), so nothing more is asked either, and the write ends unserved with the
+// `restarted` reply names is asked only where the node addressed signed the
+// reply, for this request, naming a new boot of its own. A reply validly signed
+// by another node or bound to another request, or naming another node's boot,
+// none or the one asked, is not followed; a second `restarted`, naming yet
+// another boot, is the node's answer, and the write ends unserved with the
 // node never suspected.
 //
-// Mutations, each red: the named boot followed whatever node it names (another
-// node's is asked); followed whether or not it is new; followed again after a
-// second restart (a third request).
+// Mutations, each red: the replying node unchecked (followBoot's rep.Node);
+// the reply's request id unchecked (signedask.Channel.OpenReply's Answers
+// check); the named boot followed whatever node it names; followed whether or
+// not it is new; followed again after a second restart (a third request).
 func TestARestartReplyIsFollowedOnceAndOnlyToTheNodeAsked(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		boot  string
-		fresh bool
-		want  []string
+		from, answers string
+		boot          string
+		fresh         bool
+		want          []string
 	}{
-		"another node's boot":    {boot: "data-b:boot-2", want: []string{bootOf("data-a")}},
-		"no boot":                {boot: "", want: []string{bootOf("data-a")}},
-		"the boot already asked": {boot: bootOf("data-a"), want: []string{bootOf("data-a")}},
-		"restarted again":        {fresh: true, want: []string{bootOf("data-a"), "data-a:boot-2"}},
+		"signed by another node":   {from: "data-b", boot: "data-a:boot-2", want: []string{bootOf("data-a")}},
+		"bound to another request": {answers: "r-earlier", boot: "data-a:boot-2", want: []string{bootOf("data-a")}},
+		"another node's boot":      {boot: "data-b:boot-2", want: []string{bootOf("data-a")}},
+		"no boot":                  {boot: "", want: []string{bootOf("data-a")}},
+		"the boot already asked":   {boot: bootOf("data-a"), want: []string{bootOf("data-a")}},
+		"restarted again":          {fresh: true, want: []string{bootOf("data-a"), "data-a:boot-2"}},
 	} {
-		asker := &restartingAsker{boot: tc.boot, fresh: tc.fresh}
+		asker := &restartingAsker{from: tc.from, answers: tc.answers, boot: tc.boot, fresh: tc.fresh}
 		r, err := NewRouter(RouterOptions{Self: "agent-1", Queue: asker,
 			Placement: &fakePlacement{nodes: []string{"data-a"}}, Git: &fakePlacement{},
 			Session: NewSession(), Timing: Production(), Envelopes: fleetEnvelopes})
@@ -130,9 +135,11 @@ func TestARestartReplyIsFollowedOnceAndOnlyToTheNodeAsked(t *testing.T) {
 
 // restartingAsker is data-a answering every request `restarted`, naming boot,
 // or, where fresh, a boot it has not named before: a node restarting again.
+// Its validly signed reply comes from from and answers answers where set.
 type restartingAsker struct {
-	boot  string
-	fresh bool
+	from, answers string
+	boot          string
+	fresh         bool
 
 	mu sync.Mutex
 	to []string
@@ -147,8 +154,8 @@ func (a *restartingAsker) Ask(ctx context.Context, _ string, payload []byte, _ i
 		boot = fmt.Sprintf("data-a:boot-%d", len(a.to)+1)
 	}
 	a.mu.Unlock()
-	return [][]byte{fleetEnvelopes.sealReply(reply{Node: "data-a", Request: req.ID,
-		Unserved: unservedRestarted, Boot: boot})}, nil
+	return [][]byte{fleetEnvelopes.sealReply(reply{Node: cmp.Or(a.from, "data-a"),
+		Request: cmp.Or(a.answers, req.ID), Unserved: unservedRestarted, Boot: boot})}, nil
 }
 
 // addressed is the boot every request it was asked named, in order.

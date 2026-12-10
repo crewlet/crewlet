@@ -1475,11 +1475,15 @@ func (r *Router) ask(ctx context.Context, node, owner, subject string, req reque
 }
 
 // followBoot is the boot a [unservedRestarted] reply from node names, asked
-// once more in place of asked, or why it is not believed: the boot must be
-// node's own (config.IncarnationNode) and not the one already asked. A reply
-// naming none, another node's or the same is malformed, and is no answer
-// ([Router.unheard]).
+// once more in place of asked, or why it is not believed: the reply must be
+// node's own, and the boot node's (config.IncarnationNode) and not the one
+// already asked. A reply from another node, or naming none, another node's or
+// the same boot, is malformed, and is no answer ([Router.unheard]).
 func followBoot(node, asked string, rep reply) (string, string) {
+	if rep.Node != node {
+		return "", fmt.Sprintf("%s answered that it restarted, for a request asked of %s",
+			rep.Node, node)
+	}
 	if rep.Boot == "" || rep.Boot == asked || config.IncarnationNode(rep.Boot) != node {
 		return "", fmt.Sprintf("it answered that it restarted, naming the boot %q, "+
 			"which is not a new boot of %s", rep.Boot, node)
