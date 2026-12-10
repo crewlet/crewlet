@@ -135,8 +135,14 @@
 // takes it, judged before the take ([Channel.AdmitTo]). A replay after a
 // restart names an earlier boot and is [NotAddressed], so what the old process
 // took, the new one never takes, and no id need outlive the process that
-// holds it. A note to a turn, the box bridge's relay and a watch of a seat's
-// browser are each taken only by the process they name likewise.
+// holds it. A watch of a seat's browser and the box bridge's OPEN name their
+// holder's boot too, judged by the server after the take. Every other
+// channel accepts a replay after a restart, for a reason
+// internal/engine's TestEverySignedAskChannelSaysWhatAReplayAfterARestartDoes
+// states: a read or a probe, a note a restarted desk answers as no turn's, a
+// frame nobody serves any more, or a one-way frame, which keeps no id at all.
+// That test holds every channel the tree builds to a boot it names or to a
+// reason, so a new channel has to decide.
 //
 // BOTH INSTANTS ARE THIS NODE'S WALL CLOCK: admission judges the deadline on
 // it, and an id is held until the deadline plus the allowance on it, so the
@@ -644,8 +650,9 @@ func (g *Guard) take(id string, deadline time.Time, apart time.Duration, now tim
 }
 
 // hold enters id in memory until until, first dropping every bucket that has
-// ended by now, answering why it was not taken: empty where it was. It probes every live bucket rather than
-// until's alone, so an id is one take however its copies' deadlines differ.
+// ended by now, answering why it was not taken: empty where it was. It probes
+// every live bucket rather than until's alone, so an id is one take however its
+// copies' deadlines differ.
 //
 // A KEY HELD ALREADY IS A REPLAY, though two ids may share one: such a fresh
 // request is refused, nothing runs and its asker asks again, so a shared key
