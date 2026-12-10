@@ -110,34 +110,3 @@ func TestAMarkerCoversOneLineWithAReasonAndARequest(t *testing.T) {
 			strings.Join(want, "\n\t"))
 	}
 }
-
-// AN INVENTORY ENTRY MATCHES ITS FILE'S COUNT EXACTLY: a count above it is
-// refused with every site, one below it or a file with none is told to lower
-// or delete its entry, so the inventory only shrinks.
-func TestAnInventoryEntryMatchesItsFilesCountExactly(t *testing.T) {
-	t.Parallel()
-	r := &Report{Sites: []Site{{File: "a.go", Line: 3, Method: "m"}, {File: "a.go", Line: 9, Method: "m"},
-		{File: "b.go", Line: 1, Method: "m"}}}
-	cases := []struct {
-		name string
-		inv  map[string]int
-		want []string
-	}{
-		{"exact", map[string]int{"a.go": 2, "b.go": 1}, nil},
-		{"over", map[string]int{"a.go": 1, "b.go": 1}, []string{"a.go holds 2"}},
-		{"under", map[string]int{"a.go": 3, "b.go": 1}, []string{"lower its entry in allowed.go to 2"}},
-		{"stale", map[string]int{"a.go": 2, "b.go": 1, "c.go": 1}, []string{"c.go holds no metadata request"}},
-	}
-	for _, c := range cases {
-		got := againstInventory(r, c.inv)
-		if len(got) != len(c.want) {
-			t.Errorf("%s: %d problem(s) %q, want %d", c.name, len(got), got, len(c.want))
-			continue
-		}
-		for i, w := range c.want {
-			if !strings.Contains(got[i], w) {
-				t.Errorf("%s: %q does not say %q", c.name, got[i], w)
-			}
-		}
-	}
-}

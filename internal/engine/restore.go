@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
@@ -283,8 +284,9 @@ func restoreAll(ctx context.Context, b *config.Bootstrap, v backup.Verified, rep
 	}
 	if len(v.Manifest().Streams) > 0 {
 		report.Broker = broker.Where()
+		timing := jsprovision.Clustered(clusteredStream(b)).Timing()
 		for _, name := range replace {
-			if err = broker.JetStream().DeleteStream(ctx, name); err != nil {
+			if err = deleteStream(ctx, broker.JetStream(), timing, name); err != nil {
 				return fmt.Errorf("engine: delete the stream %s the node held: %w", name, err)
 			}
 			progress.Say("deleted the stream %s the node held", name)
@@ -606,25 +608,44 @@ type Leftover struct {
 	Replaced bool
 }
 
+// deleteStream deletes the stream named name, a metadata write asked as one is
+// ([jsprovision.Timing.Write]): a loaded member's answer outlasts the client's
+// five seconds (#2482). A stream a second ask finds gone is the first ask's
+// deletion, answered to nobody.
+func deleteStream(ctx context.Context, js natsjs.JetStream, timing jsprovision.Timing, name string) error {
+	return timing.Write(ctx, func(ctx context.Context) error {
+		err := js.DeleteStream(ctx, name)
+		if errors.Is(err, natsjs.ErrStreamNotFound) {
+			return nil
+		}
+		return err
+	}, nil)
+}
+
 // streamsToReplace is what a forced restore deletes before restoring, and the
 // streams the backup does not name. On the node's OWN broker every stream is
 // the replaced company's, so all go and nothing of its timeline survives. On
 // an EXTERNAL one only the backup's streams and those named as this engine
-// names its own ([enginesStream]) go; any other is somebody else's.
+// names its own ([enginesStream]) go; any other is somebody else's. Listed by
+// the metadata leader, each page asked again while nobody answers it, as a
+// backup lists them ([jsapi.Meta.StreamNames]).
 func streamsToReplace(ctx context.Context, broker *jetstream.Coordination, m backup.Manifest) (
 	replace []string, leftover []Leftover, err error) {
-	list := broker.JetStream().StreamNames(ctx)
-	for name := range list.Name() {
-		ours := backupNames(m, name)
-		goes := ours || !broker.External() || enginesStream(name)
-		if goes {
-			replace = append(replace, name)
-		}
-		if !ours {
-			leftover = append(leftover, Leftover{Name: name, Replaced: goes})
-		}
+	meta, err := jsapi.NewMeta(broker.JetStream())
+	if err == nil {
+		err = meta.StreamNames(ctx, func(name string) error {
+			ours := backupNames(m, name)
+			goes := ours || !broker.External() || enginesStream(name)
+			if goes {
+				replace = append(replace, name)
+			}
+			if !ours {
+				leftover = append(leftover, Leftover{Name: name, Replaced: goes})
+			}
+			return nil
+		})
 	}
-	if err = list.Err(); err != nil {
+	if err != nil {
 		return nil, nil, fmt.Errorf("engine: list the streams on %s: %w", broker.Where(), err)
 	}
 	slices.Sort(replace)
@@ -650,7 +671,7 @@ func enginesStream(name string) bool {
 func logsRestored(ctx context.Context, broker *jetstream.Coordination, m backup.Manifest) error {
 	var missing []string
 	for log := range m.Domains {
-		_, err := broker.JetStream().Stream(ctx, log)
+		_, err := jsprovision.LookupStream(ctx, broker.JetStream(), log)
 		switch {
 		case errors.Is(err, natsjs.ErrStreamNotFound):
 			missing = append(missing, log)

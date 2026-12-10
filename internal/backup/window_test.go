@@ -58,6 +58,10 @@ func trackerLog(t *testing.T, nc *nats.Conn) jetstream.Stream {
 // the framework's own publisher seals one.
 var suiteRing = recordseal.OneKey("suite", "backup-suite-material")
 
+// soloTiming is the terms a backup of the suite's one-server broker is asked
+// at, as the engine wires it ([backup.Options.Timing]).
+var soloTiming = jsprovision.Clustered(false).Timing()
+
 // seal frames body as the tracker's write authority appends it, signed under
 // ring's active key.
 func seal(t *testing.T, ring recordseal.Keyring, body []byte) []byte {
@@ -157,7 +161,7 @@ func windowServiceIn(t *testing.T, api jsapi.API, db *store.DB, nc *nats.Conn,
 	fleet := memory.NewFleet()
 	return build(t, backup.Options{
 		Store: db, Estate: backup.HoldsReplicated, NodeID: "n", Holds: fleet, Backups: fleet,
-		Conn: nc, API: api, Now: func() time.Time { return clock }, Objects: objs,
+		Conn: nc, API: api, Timing: soloTiming, Now: func() time.Time { return clock }, Objects: objs,
 	})
 }
 

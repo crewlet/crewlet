@@ -1,8 +1,8 @@
 // Package metaterm is the gate that keeps a JetStream METADATA REQUEST from
 // waiting the client's request term. Its suite type-checks every package of
 // the module and fails on a metadata request in non-test code that is neither
-// asked through a term's helper nor marked with its bound, beyond the
-// inventory in allowed.go. Nothing imports it: its own suite is the gate.
+// asked through a term's helper nor marked with its bound. Nothing imports
+// it: its own suite is the gate.
 //
 // # Why
 //
@@ -60,12 +60,4 @@
 //     the gate cannot see and is right: a caller's own deadline tied to what
 //     it waits for, a push context whose wait is the ask term
 //     (jsapi.API.Push), a subscription a pull's own bound holds.
-//
-// # The inventory
-//
-// allowed.go holds, by file, the requests #2482's series has not yet given a
-// verdict. Each file's count must match its entry exactly: a request above it
-// is refused with every site of the file, and a file below its entry or with
-// none is told to lower or delete it. So the inventory only shrinks, and a
-// new request cannot take a fixed one's place.
 package metaterm
