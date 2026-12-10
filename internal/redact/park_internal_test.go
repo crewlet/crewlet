@@ -44,7 +44,7 @@ func TestAParkedStreamHoldsNoBufferOfItsSet(t *testing.T) {
 			}
 		}
 		s.Park()
-		if len(sets.free) != 1 {
+		if len(sets.free) != 1 || len(sets.waiting) != 0 {
 			t.Fatalf("after %d bytes, parked, the stream did not give its set back", at)
 		}
 		if s.p == nil {

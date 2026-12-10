@@ -3,6 +3,7 @@ package redact
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -15,7 +16,11 @@ import (
 // for a set ([StageBuffers.Take]). Not a sync.Pool, which bounds nothing and
 // keeps an idle buffer for two collections.
 type StageBuffers struct {
-	free chan *StageSet
+	mu   sync.Mutex
+	free []*StageSet
+	// waiting are the takes waiting for a set, in the order they came: a set
+	// given back goes to the first ([StageBuffers.give]).
+	waiting []chan *StageSet
 }
 
 // StageSet is one set of a stream's stage buffers, taken from its
@@ -35,27 +40,55 @@ func NewStageBuffers(n int) *StageBuffers {
 	if n < 1 {
 		panic(fmt.Sprintf("redact: a free list of %d stage-buffer sets lends nothing; it needs one at least", n))
 	}
-	b := &StageBuffers{free: make(chan *StageSet, n)}
-	for range n {
-		b.free <- &StageSet{list: b}
+	b := &StageBuffers{free: make([]*StageSet, n)}
+	for i := range b.free {
+		b.free[i] = &StageSet{list: b}
 	}
 	return b
 }
 
 // Take is a free set, waited for while none is until ctx ends, when it
-// answers ctx's error. A free set is taken even where ctx has ended.
+// answers ctx's error. A free set is taken even where ctx has ended. Takes
+// are served in the order they came, so no stream's advances starve behind
+// another's: a set given back goes to the longest waiting, and a take finds
+// none free while any waits.
 func (b *StageBuffers) Take(ctx context.Context) (*StageSet, error) {
-	select {
-	case set := <-b.free:
+	b.mu.Lock()
+	if n := len(b.free); n > 0 {
+		set := b.free[n-1]
+		b.free = b.free[:n-1]
+		b.mu.Unlock()
 		return set, nil
-	default:
 	}
+	got := make(chan *StageSet, 1)
+	b.waiting = append(b.waiting, got)
+	b.mu.Unlock()
 	select {
-	case set := <-b.free:
+	case set := <-got:
 		return set, nil
 	case <-ctx.Done():
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if i := slices.Index(b.waiting, got); i >= 0 {
+		b.waiting = slices.Delete(b.waiting, i, i+1)
 		return nil, fmt.Errorf("redact: waiting for a free set of stage buffers: %w", ctx.Err())
 	}
+	// Given a set as ctx ended: it is this take's.
+	return <-got, nil
+}
+
+// give hands set to the longest waiting take, or keeps it free.
+func (b *StageBuffers) give(set *StageSet) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.waiting) > 0 {
+		got := b.waiting[0]
+		b.waiting = slices.Delete(b.waiting, 0, 1)
+		got <- set
+		return
+	}
+	b.free = append(b.free, set)
 }
 
 // StageSetBytes is the most one [StageSet] holds: every rule's and claims
@@ -103,7 +136,7 @@ func (s *Stream) Park() {
 	}
 	if set := s.set; set != nil {
 		s.set = nil
-		set.list.free <- set
+		set.list.give(set)
 	}
 }
 

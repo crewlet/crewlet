@@ -174,6 +174,47 @@ func TestTheFreeListLendsNoMoreThanItsSets(t *testing.T) {
 	})
 }
 
+// TAKES ARE SERVED IN THE ORDER THEY CAME: with the one set of a list of one
+// taken, three takes that wait in turn are each handed the set, as the one
+// before gives it back, first come first, so no stream's advances starve
+// behind another's.
+//
+// Mutation: hand a set given back to the latest waiting take
+// ([StageBuffers.give]), and the third take is served second.
+func TestTakesAreServedInTheOrderTheyCame(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		sets := redact.NewStageBuffers(1)
+		set, err := sets.Take(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		served := make(chan int, 3)
+		for i := range 3 {
+			go func() {
+				set, err := sets.Take(t.Context())
+				if err != nil {
+					t.Errorf("take %d answered %v", i, err)
+					return
+				}
+				served <- i
+				s := redact.NewLiveStream(io.Discard)
+				s.Resume(set)
+				s.Park()
+			}()
+			synctest.Wait()
+		}
+		s := redact.NewLiveStream(io.Discard)
+		s.Resume(set)
+		s.Park()
+		for want := range 3 {
+			if got := <-served; got != want {
+				t.Fatalf("take %d was served where take %d came: want the order they came", got, want)
+			}
+		}
+	})
+}
+
 // AN ADVANCE THROUGH A WARM SET ALLOCATES NO STAGE BUFFER: a live stream
 // written 64 KiB at a time, each write resumed with the free list's one set,
 // flushed and parked, allocates its stages' buffers in its first advances and
