@@ -214,18 +214,18 @@ func Read(ctx context.Context, src Sources, req Request) Answer {
 	// code in Gitlet has a complete read with nothing in it, and no push use.
 	// THE LOG BESIDE THE RECORDS, among the same estate reads: it waits on
 	// none of them, and a read's bound is counted in waves of them.
-	reads := newStoreReads(ctx, src.Coordination)
+	reads := newStoreReads(src.Coordination)
 	var (
 		told   atlasdomain.Live
 		logErr = ErrNoSource
 	)
 	if src.Log != nil {
-		reads.estateRead(&logErr, func(ctx context.Context) (err error) {
+		reads.estateRead(ctx, &logErr, func(ctx context.Context) (err error) {
 			told, err = src.Log.Live(ctx, req.Fresh)
 			return err
 		})
 	}
-	records, covered := readRecords(reads, src, settings, req, pushes, gitletCovered.Complete && hostsCode(req.Company))
+	records, covered := readRecords(ctx, reads, src, settings, req, pushes, gitletCovered.Complete && hostsCode(req.Company))
 	answer.Coverage = append(answer.Coverage, covered...)
 	recorded, joined := settings.Records(records, req.Now)
 	take(recorded)

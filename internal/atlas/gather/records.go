@@ -182,45 +182,47 @@ func waves(reads, inFlight int) time.Duration {
 // was the sum of a dozen store round trips, 12 to 44 s on a loaded
 // three-member fleet, and one slow source held the whole of it
 // (crewlet/crewlet#2037).
+//
+// The read's context is handed to each read, never kept here: a read started
+// under it ends with it.
 type storeReads struct {
-	ctx      context.Context
 	wg       sync.WaitGroup
 	listing  time.Duration
 	listings chan struct{}
 	estate   chan struct{}
 }
 
-func newStoreReads(ctx context.Context, c jsprovision.Clustered) *storeReads {
-	return &storeReads{ctx: ctx, listing: ListingBound(c),
+func newStoreReads(c jsprovision.Clustered) *storeReads {
+	return &storeReads{listing: ListingBound(c),
 		listings: make(chan struct{}, ListingsInFlight), estate: make(chan struct{}, EstateReadsInFlight)}
 }
 
 // list starts f as a coordination listing: a listing's slot and bound.
-func (r *storeReads) list(errp *error, f func(ctx context.Context) error) {
-	r.read(r.listings, r.listing, errp, f)
+func (r *storeReads) list(ctx context.Context, errp *error, f func(ctx context.Context) error) {
+	r.read(ctx, r.listings, r.listing, errp, f)
 }
 
 // estateRead starts f as an estate read: an estate read's slot and bound.
-func (r *storeReads) estateRead(errp *error, f func(ctx context.Context) error) {
-	r.read(r.estate, EstateBound, errp, f)
+func (r *storeReads) estateRead(ctx context.Context, errp *error, f func(ctx context.Context) error) {
+	r.read(ctx, r.estate, EstateBound, errp, f)
 }
 
 // read starts f under bound, from when it takes a slot of slots, and sets
 // *errp to how it went: past its bound, to an error naming the bound,
 // whatever f answered.
-func (r *storeReads) read(slots chan struct{}, bound time.Duration, errp *error,
+func (r *storeReads) read(ctx context.Context, slots chan struct{}, bound time.Duration, errp *error,
 	f func(ctx context.Context) error) {
 
 	r.wg.Go(func() {
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
-		case <-r.ctx.Done():
+		case <-ctx.Done():
 		}
-		ctx, cancel := context.WithTimeout(r.ctx, bound)
+		bounded, cancel := context.WithTimeout(ctx, bound)
 		defer cancel()
-		err := f(ctx)
-		if ctx.Err() != nil && r.ctx.Err() == nil {
+		err := f(bounded)
+		if bounded.Err() != nil && ctx.Err() == nil {
 			err = fmt.Errorf("not answered within its bound of %s, so this read goes without it: %w",
 				bound, cmp.Or(err, ctx.Err()))
 		}
@@ -235,8 +237,8 @@ func (r *storeReads) wait() { r.wg.Wait() }
 // into the closed projections derive takes, and says how each read went. The
 // reads are started here and answered by the time reads.wait returns, which
 // readRecords calls.
-func readRecords(reads *storeReads, src Sources, s derive.Settings, req Request, pushes []derive.RepoPush,
-	pushesRead bool) (derive.Records, []Coverage) {
+func readRecords(ctx context.Context, reads *storeReads, src Sources, s derive.Settings, req Request,
+	pushes []derive.RepoPush, pushesRead bool) (derive.Records, []Coverage) {
 	w := windowAt(req.Now, s.Location())
 	var (
 		states               []integration.State
@@ -267,61 +269,61 @@ func readRecords(reads *storeReads, src Sources, s derive.Settings, req Request,
 		usageReadable        = src.Usage != nil
 	)
 	if integrationsReadable {
-		reads.list(&statesErr, func(ctx context.Context) (err error) {
+		reads.list(ctx, &statesErr, func(ctx context.Context) (err error) {
 			states, err = src.Integrations.LoadIntegrations(ctx)
 			return err
 		})
 	}
 	if seatAccessReadable {
-		reads.list(&ledgerErr, func(ctx context.Context) (err error) {
+		reads.list(ctx, &ledgerErr, func(ctx context.Context) (err error) {
 			ledger, err = src.SeatAccess.AllRecords(ctx)
 			return err
 		})
 	}
 	if src.Nodes != nil {
-		reads.list(&leaseErr, func(ctx context.Context) (err error) {
+		reads.list(ctx, &leaseErr, func(ctx context.Context) (err error) {
 			leases, err = src.Nodes.ListLive(ctx, coord.ClassNode)
 			return err
 		})
 	}
 	if toolServersReadable {
 		// THIS NODE'S WATCHED COPY, from memory: no store read, so no slot.
-		listings, listErr = src.Listings.MCPListings(reads.ctx)
-		reads.list(&grantErr, func(ctx context.Context) (err error) {
+		listings, listErr = src.Listings.MCPListings(ctx)
+		reads.list(ctx, &grantErr, func(ctx context.Context) (err error) {
 			grants, err = src.SignIns.ListOAuthGrants(ctx, coord.MCPGrantFamily)
 			return err
 		})
 	}
 	if src.NodeStatuses != nil {
-		reads.list(&statusErr, func(ctx context.Context) (err error) {
+		reads.list(ctx, &statusErr, func(ctx context.Context) (err error) {
 			statuses, err = src.NodeStatuses.NodeStatusRecords(ctx, coord.NodeStatusRead{MCP: true, Models: true})
 			return err
 		})
 	}
 	if serverTestsReadable {
-		reads.list(&testsErr, func(ctx context.Context) (err error) {
+		reads.list(ctx, &testsErr, func(ctx context.Context) (err error) {
 			tests, err = src.ServerTests.ListSSHTests(ctx)
 			return err
 		})
 	}
 	if accessLogReadable {
-		reads.estateRead(&useErr, func(ctx context.Context) (err error) {
+		reads.estateRead(ctx, &useErr, func(ctx context.Context) (err error) {
 			use, err = src.AccessLog.HostUse(ctx, w.week, w.month, req.Fresh)
 			return err
 		})
 	}
 	if usageReadable {
-		reads.estateRead(&modelErr, func(ctx context.Context) (err error) {
+		reads.estateRead(ctx, &modelErr, func(ctx context.Context) (err error) {
 			models, err = modelCalls(ctx, src.Usage, w)
 			return err
 		})
 		if servers := s.ToolServers(); len(servers) > 0 {
-			reads.estateRead(&monthErr, func(ctx context.Context) (err error) {
+			reads.estateRead(ctx, &monthErr, func(ctx context.Context) (err error) {
 				month, err = src.Usage.ServerToolCalls(ctx,
 					usage.ServerToolCallsQuery{From: w.month0, To: w.today, Servers: servers})
 				return err
 			})
-			reads.estateRead(&weekErr, func(ctx context.Context) (err error) {
+			reads.estateRead(ctx, &weekErr, func(ctx context.Context) (err error) {
 				week, err = src.Usage.ServerToolCalls(ctx,
 					usage.ServerToolCallsQuery{From: w.weekDay, To: w.today, Servers: servers})
 				return err
