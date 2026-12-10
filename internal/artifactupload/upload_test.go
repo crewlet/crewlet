@@ -652,9 +652,9 @@ func TestEveryBinaryTypeHasASignature(t *testing.T) {
 }
 
 // ONE RUN OF AN OPERATION AT A TIME: a second run of the same publish beside
-// one still within its lease is refused, so two attempts never compose two
-// versions from one operation, and a run that died gives the upload back when
-// the lease lapses.
+// one whose lease the store still holds is refused, so two attempts never
+// compose two versions from one operation, and a run whose node died gives the
+// upload back once the store lets its lease lapse.
 func TestASecondRunOfOnePublishWaitsForTheFirst(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, options{})
@@ -666,10 +666,10 @@ func TestASecondRunOfOnePublishWaitsForTheFirst(t *testing.T) {
 	if err := artifactupload.ClaimUpload(t.Context(), h.svc, c, req); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.svc.Publish(t.Context(), c, req); !errors.Is(err, artifactupload.ErrUploadConsumed) {
-		t.Fatalf("a second run beside a live one answered %v", err)
+	if _, _, err := h.svc.Publish(t.Context(), c, req); !errors.Is(err, artifactupload.ErrStillRunning) {
+		t.Fatalf("a second run beside a live one answered %v, want it still running", err)
 	}
-	h.clock.advance(20 * time.Minute)
+	h.clock.advance(finalizeTTL)
 	if _, _, err := h.svc.Publish(t.Context(), c, req); err != nil {
 		t.Fatalf("the run after the lease lapsed was refused: %v", err)
 	}

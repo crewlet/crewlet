@@ -178,6 +178,7 @@ func beginPass(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 	if headers {
 		w, err = h.watchHeaders(ctx, keys, quiet)
 	} else {
+		//metaterm:bound a settled bucket's own watch, whose create waits the ask term (settledBucket.watch)
 		w, err = kv.Watch(ctx, keys)
 	}
 	if err != nil {

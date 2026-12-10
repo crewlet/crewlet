@@ -28,7 +28,7 @@ import (
 // barrier for `linearizable`, the caller's own high-water mark for `session`, a
 // declared bound for `stale`), and only then the rows.
 //
-// AND ONE TRANSACTION: D119 says every multi-statement answer runs inside one
+// AND ONE TRANSACTION: every multi-statement answer runs inside one
 // `BEGIN DEFERRED`, so a `Get` never reads head, comments, history, children and
 // ancestors at different instants. The framework's read supplies it.
 type Reader struct {

@@ -2900,7 +2900,8 @@ type PendingStore interface {
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
-	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context]), in ONE WRITE, reporting whether
+	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefused],
+	// only ever set), in ONE WRITE, reporting whether
 	// the record changed. CUT OFF ONCE, CUT OFF FOR THE JOB ([HarnessEnd.after]): a cut-off
 	// end is recorded over an own-run end, never the reverse, and nothing over a word this
 	// build does not know. THE MEASURE BY ITS LINEAGE ([LaunchRecord.measured]) and THE
@@ -3579,7 +3580,7 @@ type LaunchRecord struct {
 	// ([LaunchRequest.NotContinued]): written by the same attach as Brief, and
 	// published on the job's `executor_launched` and `executor_collected`
 	// events, the latter turning a box that fell back to a fresh session into
-	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). Nil where it lost
+	// [fellBack]'s verdict ([finalNotContinued]). Nil where it lost
 	// none. Fitted ([executorkeep.NotContinued.Fit]) before the row carries it.
 	NotContinued *executorkeep.NotContinued `json:"not_continued,omitempty"`
 
@@ -3645,6 +3646,12 @@ type LaunchRecord struct {
 	// reload; one holding an unread skill lets a call through). Also names the session the
 	// box ran ([PendingRun.SessionRan]).
 	SessionStart SessionStart `json:"session_start,omitempty"`
+
+	// FellBackRefused is whether the job's box said it started a session of its own
+	// because its harness would not load the one chosen ([Result.FellBackRefused]),
+	// set by the read that collected it ([PendingStore.MarkHarnessEnd]):
+	// [PendingRun.launchVerdict]'s loss where SessionStart is fresh. The box's word.
+	FellBackRefused bool `json:"fell_back_refused,omitempty"`
 
 	// BridgeConnected is whether the job's harness connected its bridge: listed the tools
 	// of the engine's own MCP server (internal/api/mcpbridge, connected.go), written once

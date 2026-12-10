@@ -31,8 +31,8 @@ type Epochs struct {
 	// read is the bucket's leader read over js: a counter read off a replica
 	// that is behind would mint a token some tenure already holds.
 	read *leaderReader
-	// list is the bucket over the READ client, for the placement hints a
-	// listing scans ([Store.PreferredResources]).
+	// list is the bucket over the READ client, settled, for the placement
+	// hints a listing scans ([Store.PreferredResources]).
 	list jetstream.KeyValue
 }
 
@@ -103,11 +103,12 @@ func openEpochs(ctx context.Context, hold, js jetstream.JetStream, cfg EpochsCon
 	// the previous tenure still writes under. A peer's aged bucket is reported,
 	// not refused ([reportRetention]), with the remedy that fixes it.
 	reportRetention(ctx, bucket.Bucket(), 0, facts)
-	held, read, err := bindHold(ctx, hold, bucket, cfg.Reach, epochsHolding)
+	held, read, err := bindHold(ctx, hold, bucket, cfg.Reach, cfg.Clustered, epochsHolding)
 	if err != nil {
 		return nil, err
 	}
-	return &Epochs{js: hold, kv: held, read: read, list: bucket}, nil
+	return &Epochs{js: hold, kv: held, read: read,
+		list: settled(js, bucket, cfg.Reach, cfg.Clustered, epochsHolding)}, nil
 }
 
 // Next mints resource's next fencing token: strictly above every token the

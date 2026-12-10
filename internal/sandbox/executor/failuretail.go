@@ -267,5 +267,12 @@ func (e *endRing) String() string {
 	return string(e.buf[e.at:]) + string(e.buf[:e.at])
 }
 
+// skip counts n bytes as written and lets go of what the ring holds, so what
+// it holds next follows them: a text with a stretch nobody kept.
+func (e *endRing) skip(n int64) {
+	e.total += n
+	e.buf, e.at = e.buf[:0], 0
+}
+
 // dropped is how many bytes were written before what the ring holds.
 func (e *endRing) dropped() int64 { return e.total - int64(len(e.buf)) }

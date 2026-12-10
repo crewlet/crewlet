@@ -215,6 +215,7 @@ func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req Create
 	if err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
+	defer r.end(ctx)
 	if done, ok := r.answered(); ok {
 		return done.Published, done.Report, nil
 	}
@@ -224,6 +225,9 @@ func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req Create
 		return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
 	}
 	in.Label = req.Label
+	if err = r.fence(); err != nil {
+		return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
+	}
 	published, err := s.writes.Create(ctx, c, artifactsdomain.CreateInput{
 		Kind: req.Kind, Title: req.Title, Description: req.Description, Icon: req.Icon,
 		Owner: req.Owner, OwnerKind: req.OwnerKind, SourceKey: req.SourceKey,
@@ -232,7 +236,7 @@ func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req Create
 	if err != nil {
 		return published, Report{}, r.fail(ctx, err)
 	}
-	r.close(ctx, published, in.Manifest)
+	_ = r.close(ctx, published, in.Manifest) // its own version: the answer, whoever holds the record
 	return published, r.report(), nil
 }
 
@@ -243,11 +247,11 @@ func (s *Service) create(ctx context.Context, c artifactsdomain.Call, req Create
 //
 // # A refused publish leaves nothing behind
 //
-// Every object the pipeline wrote (an edit's result, a linted page, a copied
-// CDN file, inline content) is deleted when the publish is refused, and its
-// reservation released; the caller's upload goes back to open, its files held
-// until its window closes. An outcome nobody could establish (a store that
-// did not answer) leaves everything, so the retry continues where it stopped.
+// Every object the run wrote is deleted when the publish is refused, its
+// reservation released. The upload goes back to open only where no attempt
+// can land on it any more: the run claimed it fresh, or the refusal binds
+// every attempt (package doc, "Who writes a claimed record"). An outcome
+// nobody could establish leaves everything for the retry.
 func (s *Service) Publish(ctx context.Context, c artifactsdomain.Call, req PublishRequest) (artifactsdomain.Published, Report, error) {
 	start := s.now()
 	out, report, err := s.publish(ctx, c, req)
@@ -294,6 +298,7 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	if err != nil {
 		return artifactsdomain.Published{}, Report{}, err
 	}
+	defer r.end(ctx)
 	if done, ok := r.answered(); ok {
 		return done.Published, done.Report, nil
 	}
@@ -301,16 +306,22 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	if !req.Force && req.Base != head.HeadNumber {
 		// A KEYED RETRY WHOSE FIRST ATTEMPT LANDED moved the head itself, and
 		// is answered with what it landed. A read that fails is unanswered
-		// (503); a run that took its upload open wrote nothing on it and gives
-		// it back (package doc, "A retry whose first attempt landed").
+		// (503); a run that took its upload open wrote nothing on it, and a
+		// refusal the log decided binds every attempt, so either gives it
+		// back (package doc, "A retry whose first attempt landed").
+		passed := r.first
 		if c.OpKey != "" && head.HeadNumber > req.Base {
 			done, landed, readErr := s.landed(ctx, c, r, req.Artifact, sent(c, digest))
 			switch {
 			case readErr != nil:
-				return artifactsdomain.Published{}, Report{}, r.undo(ctx, readErr, r.first || refused(readErr))
+				decided := r.first || refused(readErr)
+				return artifactsdomain.Published{}, Report{}, r.undo(ctx, readErr, decided, decided)
 			case landed:
 				return done, r.report(), nil
 			}
+			// NOT LANDED by a head already past the base: no attempt of the
+			// operation can land on it now, so the refusal gives back.
+			passed = true
 		}
 		// REFUSED BEFORE A BYTE IS WRITTEN: the domain would refuse the
 		// record the same way, and an edit aimed at another version is
@@ -319,7 +330,8 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 		if err != nil {
 			return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
 		}
-		return artifactsdomain.Published{}, Report{}, r.fail(ctx, &artifactsdomain.VersionMoved{Head: head, Live: live})
+		moved := &artifactsdomain.VersionMoved{Head: head, Live: live}
+		return artifactsdomain.Published{}, Report{}, r.undo(ctx, moved, true, passed)
 	}
 	r.headContract, r.headCaps = head.Contract, head.Capabilities
 	if r.base, err = s.reads.CarriedVersion(ctx, req.Artifact, base); err != nil {
@@ -331,6 +343,9 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 		return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
 	}
 	in.Artifact, in.Base, in.Force, in.Label, in.Asked = req.Artifact, req.Base, req.Force, req.Label, sent(c, digest)
+	if err = r.fence(); err != nil {
+		return artifactsdomain.Published{}, Report{}, r.fail(ctx, err)
+	}
 	decided := s.now()
 	published, err := s.writes.Publish(ctx, c, in)
 	if bytesFree(req) {
@@ -339,14 +354,16 @@ func (s *Service) publish(ctx context.Context, c artifactsdomain.Call, req Publi
 	if err != nil {
 		return published, Report{}, r.fail(ctx, err)
 	}
-	r.close(ctx, published, in.Manifest)
+	_ = r.close(ctx, published, in.Manifest) // its own version: the answer, whoever holds the record
 	return published, r.report(), nil
 }
 
 // landed answers a keyed publish whose operation already applied with what it
 // landed, closing the run's record with that answer so a later retry is
 // answered the same from it; false where the operation landed nothing. Read
-// at the log's end, so "nothing" is final (package doc).
+// at the log's end, so "nothing" is final (package doc). The version found is
+// the operation's answer whoever holds the record: a run whose claim a retry
+// took closes nothing and still answers it.
 func (s *Service) landed(ctx context.Context, c artifactsdomain.Call, r *run, id artifacts.ID,
 	asked string) (artifactsdomain.Published, bool, error) {
 
@@ -364,7 +381,7 @@ func (s *Service) landed(ctx context.Context, c artifactsdomain.Call, r *run, id
 	if len(got.Version.Manifest.Files) > 0 {
 		r.counts = countsOf(got.Version.Manifest)
 	}
-	r.close(ctx, published, got.Version.Manifest)
+	_ = r.close(ctx, published, got.Version.Manifest) // the operation's own version: the answer, whoever holds the record
 	return published, true, nil
 }
 
@@ -466,7 +483,10 @@ func (s *Service) addAsset(ctx context.Context, c artifactsdomain.Call, id artif
 	}
 	f := rec.Files[i]
 	if f.State != fileNamed {
-		if !rec.Expires.After(s.now()) {
+		switch open, err := s.windowOpen(ctx, upload); { //nolint:govet // shadow: scoped to this block; see .golangci.yml
+		case err != nil:
+			return artifactsdomain.Asset{}, err
+		case !open:
 			return artifactsdomain.Asset{}, fmt.Errorf("%w: %s", ErrUploadExpired, upload)
 		}
 		if f.State == fileDeleted || (f.Transport == transportEngine && f.State != fileStored) {

@@ -42,15 +42,12 @@ var Images = []string{"ubuntu:22.04", "ubuntu:24.04", "debian:12"}
 // and returns once the new one answers, which the setup's own `systemctl
 // reload ssh` then calls as it would on a server.
 //
-// APT RETRIES EACH FETCH FIVE TIMES (aptRetries), set before its first fetch so
-// update and install both take it. apt waits 1 s before the first retry and
-// doubles the wait, so a fetch rides out about 31 s of a mirror resetting or
-// answering 5xx (issue #849), while a mirror that stays down still fails the
-// build, its own messages kept in the build's error (internal/imagetest).
-const dockerfile = `FROM %s
-RUN printf 'Acquire::Retries "%d";\n' >/etc/apt/apt.conf.d/80crewlet-retries && \
-    apt-get -q update && DEBIAN_FRONTEND=noninteractive apt-get -q install -y --no-install-recommends \
-      openssh-server openssh-client sudo procps passwd bsdutils && rm -rf /var/lib/apt/lists/* && \
+// Its apt step is retried as imagetest's are ([imagetest.AptRetry]).
+const dockerfile = `FROM %[1]s
+RUN %[3]sprintf 'Acquire::Retries "%[2]d";\n' >/etc/apt/apt.conf.d/80crewlet-retries && \
+    crewlet_apt_retry sh -c 'apt-get -q update && DEBIAN_FRONTEND=noninteractive apt-get -q install -y \
+      --no-install-recommends openssh-server openssh-client sudo procps passwd bsdutils' && \
+    rm -rf /var/lib/apt/lists/* && \
     rm -f /etc/ssh/ssh_host_* && mkdir -p /run/sshd && \
     printf '%%s\n' '#!/bin/sh' '[ "$1" = reload ] || exit 1' \
       'old=$(cat /run/sshd.pid)' 'kill "$old"' 'while kill -0 "$old" 2>/dev/null; do sleep 0.1; done' \
@@ -58,10 +55,6 @@ RUN printf 'Acquire::Retries "%d";\n' >/etc/apt/apt.conf.d/80crewlet-retries && 
     chmod 0755 /usr/local/bin/systemctl
 CMD ["sh", "-c", "ssh-keygen -A >/dev/null && while :; do /usr/sbin/sshd -D -e; done"]
 `
-
-// aptRetries is how many times apt fetches a file again before it fails the
-// build ([dockerfile] says why five).
-const aptRetries = 5
 
 // CacheEnv names a directory that keeps the test images between runs, a tar
 // each: CI restores it before the suite and saves it after (`go doc
@@ -76,7 +69,7 @@ const completeFile = "complete"
 // imageOf is base's test image, its tag crewlet-sshdtest:<base>-<hash>.
 func imageOf(base string) imagetest.Image {
 	return imagetest.Image{Repo: "crewlet-sshdtest", Name: base,
-		Text: fmt.Sprintf(dockerfile, base, aptRetries), CacheEnv: CacheEnv}
+		Text: fmt.Sprintf(dockerfile, base, imagetest.AptFetchRetries, imagetest.AptRetry), CacheEnv: CacheEnv}
 }
 
 // image is base's test image as provide answers it, with the cache then marked

@@ -1,11 +1,11 @@
-// cdp.mjs: every DevTools command the live view sends, with the parameters
-// it may give each, and every event it reads, as a table: send and on refuse
-// a call off it, so what the helper asks a browser is what the suite holds to
-// each pinned Chromium's own description. internal/browser/boxhelper/live's
-// package doc carries the argument.
+// cdp.mjs: every DevTools command the live view and a person's control send,
+// with the parameters each may give, and every event read, as a table: send
+// and on refuse a call off it, so what the helper asks a browser is what the
+// suite holds to each pinned Chromium's own description.
+// internal/browser/boxhelper/live's package doc carries the argument.
 
-// SENDS is every command the live view sends, with every parameter it may
-// give it.
+// SENDS is every command the live view and a person's control send, with
+// every parameter each may give it.
 export const SENDS = Object.freeze({
   "Page.enable": Object.freeze([]),
   "Page.startScreencast": Object.freeze(["format", "quality", "maxWidth", "maxHeight", "everyNthFrame"]),
@@ -15,12 +15,23 @@ export const SENDS = Object.freeze({
   "Page.captureScreenshot": Object.freeze(["format", "quality", "clip", "captureBeyondViewport"]),
   "Target.getTargetInfo": Object.freeze([]),
   "Target.getTargets": Object.freeze(["filter"]),
+  // A person's control's (internal/browser/boxhelper/control): the hit test,
+  // a frame's session found by its frame tree, and its own world in a frame.
+  "DOM.getNodeForLocation": Object.freeze(["x", "y"]),
+  "DOM.describeNode": Object.freeze(["backendNodeId"]),
+  "DOM.getBoxModel": Object.freeze(["backendNodeId"]),
+  "DOM.resolveNode": Object.freeze(["backendNodeId", "executionContextId"]),
+  "Page.getFrameTree": Object.freeze([]),
+  "Page.createIsolatedWorld": Object.freeze(["frameId", "worldName"]),
+  "Runtime.callFunctionOn": Object.freeze(["functionDeclaration", "objectId", "arguments", "returnByValue"]),
+  "Runtime.releaseObject": Object.freeze(["objectId"]),
 })
 
 // READS is every event the live view reads.
 export const READS = Object.freeze([
   "Page.screencastFrame",
   "Page.frameResized",
+  "Page.frameNavigated",
   "Page.frameStartedLoading",
   "Page.frameStoppedLoading",
 ])

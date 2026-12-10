@@ -326,8 +326,8 @@ const effectiveAtStatement = `
 			SELECT ?
 		)`
 
-// effectiveAt is D141's closed form: the fleet-agreed instant for a subject at
-// a position.
+// effectiveAt is the fleet-agreed instant for a subject at a position, in
+// closed form.
 //
 // A MAX OVER A SET, never a fold over arrival order: two nodes at one
 // checkpoint hold the same set in different orders, and a fold would split

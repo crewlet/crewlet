@@ -1,7 +1,9 @@
-// Package signedasktest is a signed channel's ledger for tests
-// (signedask.Ledger): the ids a node's own file would keep, held in memory, so
-// a test restarts a guard over the same ledger, counts what it kept and makes
-// it refuse. The node file's own ledger is internal/store's TakenRequests.
+// Package signedasktest is a signed channel's ledger and meter for tests. The
+// ledger (signedask.Ledger) holds in memory the ids a node's own file would
+// keep, so a test restarts a guard over the same ledger, counts what it kept
+// and makes it refuse; the node file's own is internal/store's
+// TakenRequests. The meter (signedask.Meter, [Held]) counts the ids a
+// channel's guards hold, as the engine's ids_held gauge does.
 package signedasktest
 
 import (

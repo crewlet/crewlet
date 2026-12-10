@@ -748,7 +748,7 @@ func TestASignedRemovalIsCarriedOutOnce(t *testing.T) {
 		t.Fatalf("captured %d requests, want the one", len(sent))
 	}
 	wire := mustBrokerWire(t, brokerRing)
-	taken, err := wire.KeptGuard(t.Context(), signedasktest.NewLedger(), time.Now())
+	taken, err := wire.KeptGuard(t.Context(), signedasktest.NewLedger(), time.Now(), signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}

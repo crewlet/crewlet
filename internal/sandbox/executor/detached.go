@@ -581,7 +581,7 @@ func (r *Runner) Install(ctx context.Context, box sandbox.Sandbox) error {
 func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error {
 	p := PathsFor(box)
 	out := r.harness.Output(p)
-	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.System(),
+	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.System(),
 		p.BaseResult(),
 		p.SessionRecord(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
@@ -811,9 +811,9 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		return sandbox.RunHandle{}, err
 	}
 	if out.BriefOnStdin {
-		brief, fresh := req.Brief, req.FreshBrief
+		brief, fresh, refused := req.Brief, req.FreshBrief, req.RefusedBrief
 		if _, ok := r.harness.(commandReader); ok {
-			brief, fresh = briefNotACommand(brief), briefNotACommand(fresh)
+			brief, fresh, refused = briefNotACommand(brief), briefNotACommand(fresh), briefNotACommand(refused)
 		}
 		if err = box.WriteFile(ctx, paths.Brief(), []byte(brief)); err != nil {
 			return sandbox.RunHandle{}, fmt.Errorf("executor: writing the brief: %w", err)
@@ -824,6 +824,13 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		if session.Continues && fresh != "" {
 			if err = box.WriteFile(ctx, paths.FreshBrief(), []byte(fresh)); err != nil {
 				return sandbox.RunHandle{}, fmt.Errorf("executor: writing the brief a new session is handed: %w", err)
+			}
+		}
+		// AND THAT BRIEF TOLD UNDER A REFUSAL, for a script that refuses the
+		// session its harness would not load ([sandbox.RunRequest.RefusedBrief]).
+		if session.Continues && refused != "" {
+			if err = box.WriteFile(ctx, paths.RefusedBrief(), []byte(refused)); err != nil {
+				return sandbox.RunHandle{}, fmt.Errorf("executor: writing the brief a refused session's run is handed: %w", err)
 			}
 		}
 	}
@@ -1336,6 +1343,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	}
 	result.Continued, result.HarnessVersion = rec.continued, releaseOf(rec.release)
 	result.FellBack = sandbox.BoundFellBack(rec.why)
+	result.FellBackRefused = result.FellBack != "" && rec.refused
 	if result.Captured, err = r.captured(ctx, box, paths, rec); err != nil {
 		return sandbox.Result{}, fmt.Errorf("executor: reading the session the box packed: %w", err)
 	}

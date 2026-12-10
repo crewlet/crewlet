@@ -192,7 +192,7 @@
 // --include-directories). Its `budget` (Hermes's, hermesrepo.go, needing
 // `gated`; Muse's, checkoutmuse.go) bounds the sections with what loads
 // beside them; `skipped`
-// lines (D709) go to the skip log. It keeps what it handed in state/launched.json, for copilot-launch
+// lines go to the skip log. It keeps what it handed in state/launched.json, for copilot-launch
 // (copilotrepo.go). It writes state/nested.json, the -config of the harness's
 // nested adapter, which the run's post-tool hook runs after each of the main
 // loop's tool calls: it claims each checkout that appeared since, once, under

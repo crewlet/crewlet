@@ -135,7 +135,7 @@ func TestEachLaneIsServedOnItsOwnSubjectWithItsOwnBound(t *testing.T) {
 	} {
 		srv := newLaneServer(t, "", nil)
 		stop, err := Serve(t.Context(), srv, ServerOptions{Taken: signedasktest.NewLedger(), Self: "data.a",
-			Local: &fakeNode{name: "data.a"}, Git: tc.git, Envelopes: fleetEnvelopes})
+			Held: signedasktest.Uncounted, Local: &fakeNode{name: "data.a"}, Git: tc.git, Envelopes: fleetEnvelopes})
 		if err != nil {
 			t.Fatalf("%s: serve: %v", tc.name, err)
 		}
@@ -307,6 +307,7 @@ func TestAServeThatCannotRegisterALaneWithdrawsTheOthers(t *testing.T) {
 	refused := errors.New("this broker registers no answerer there")
 	srv := newLaneServer(t, ProposalSubject("data-a"), refused)
 	if _, err := Serve(t.Context(), srv, ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-a",
+		Held:  signedasktest.Uncounted,
 		Local: &fakeNode{name: "data-a"}, Envelopes: fleetEnvelopes}); !errors.Is(err, refused) {
 		t.Fatalf("serve with a lane the broker refuses = %v, want the refusal", err)
 	}
@@ -316,7 +317,7 @@ func TestAServeThatCannotRegisterALaneWithdrawsTheOthers(t *testing.T) {
 	}
 	gitletNode := newLaneServer(t, laneGitReads.subject("data-a"), refused)
 	if _, err := Serve(t.Context(), gitletNode, ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-a",
-		Local: &fakeNode{name: "data-a"}, Git: gitHalf{node: &fakeGit{name: "data-a"}},
+		Held: signedasktest.Uncounted, Local: &fakeNode{name: "data-a"}, Git: gitHalf{node: &fakeGit{name: "data-a"}},
 		Envelopes: fleetEnvelopes}); !errors.Is(err, refused) {
 		t.Fatalf("serve with a git lane the broker refuses = %v, want the refusal", err)
 	}
@@ -326,7 +327,7 @@ func TestAServeThatCannotRegisterALaneWithdrawsTheOthers(t *testing.T) {
 	}
 	writesRefused := newLaneServer(t, laneGitWrites.subject("data-a"), refused)
 	if _, err := Serve(t.Context(), writesRefused, ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-a",
-		Local: &fakeNode{name: "data-a"}, Git: gitHalf{node: &fakeGit{name: "data-a"}},
+		Held: signedasktest.Uncounted, Local: &fakeNode{name: "data-a"}, Git: gitHalf{node: &fakeGit{name: "data-a"}},
 		Envelopes: fleetEnvelopes}); !errors.Is(err, refused) {
 		t.Fatalf("serve with a git writes' lane the broker refuses = %v, want the refusal", err)
 	}
