@@ -1350,8 +1350,9 @@ func (s *ruleStage) scanTo(text []byte, lo, at, edge int) int {
 		}
 	}()
 	done, from := at, at
+	var lines lineStarts
 	for {
-		ev, found := s.decide(text, from, prior)
+		ev, found := s.decide(text, from, prior, &lines)
 		if !found || ev.key[0] >= edge {
 			c := len(text)
 			if found {
@@ -1429,13 +1430,14 @@ func (s *ruleStage) runsAt(lo int, ev event) [][2]int {
 	return at
 }
 
-// decide is the stage's rule's first decision at or after at.
-func (s *ruleStage) decide(text []byte, at int, prior [][2]int) (event, bool) {
+// decide is the stage's rule's first decision at or after at, its reads
+// looking back through text's lines by lines ([lineStarts]).
+func (s *ruleStage) decide(text []byte, at int, prior [][2]int, lines *lineStarts) (event, bool) {
 	if s.mode == finds {
 		start, end, found := findIn(s.r, text, at)
 		return event{key: [2]int{start, end}, v: [2]int{end, end}}, found
 	}
-	key, v, found := decideReadIn(s.r, text, at, prior)
+	key, v, found := decideReadIn(s.r, text, at, prior, lines)
 	return event{key: key, v: [2]int{v.from, v.to}, seams: v.seams(), also: v.also, runs: v.runs, ran: v.ran}, found
 }
 
@@ -1459,8 +1461,9 @@ func (s *ruleStage) scan(text []byte, lo, at, limit int, eof bool) int {
 	// done is where the window's input is written to, and from where the
 	// rule looks next: past a key that names nothing, the two part.
 	done, from := at, at
+	var lines lineStarts
 	for {
-		ev, found := s.decide(text, from, prior)
+		ev, found := s.decide(text, from, prior, &lines)
 		if pending >= 0 || s.mode == finds && found && !eof && awsSpacesOpen(text, ev.key[1]) {
 			// An AWS secret's key whose separator's spaces run to the
 			// window's end: whether its pattern matches there, and where

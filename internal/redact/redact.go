@@ -443,7 +443,8 @@ func (r rule) apply(text string) string {
 	// prior is every value replaced so far, which the next one is read
 	// beside ([readValue]).
 	var prior [][2]int
-	start, end, also, found := r.nextAlso(text, 0, nil)
+	var lines lineStarts
+	start, end, also, found := r.nextAlso(text, 0, nil, &lines)
 	if !found {
 		return text
 	}
@@ -463,7 +464,7 @@ func (r rule) apply(text string) string {
 			done, end = also[1], also[1]
 			prior = append(prior, also)
 		}
-		start, end, also, found = r.nextAlso(text, end, prior)
+		start, end, also, found = r.nextAlso(text, end, prior, &lines)
 	}
 	b.WriteString(text[done:])
 	return b.String()
@@ -604,14 +605,15 @@ func (w *valueWriter) piece(b io.StringWriter, holds bool) {
 // ([rule.write]); and a match that runs into an armour is the match as if the
 // text ended there.
 func (r rule) next(text string, from int, prior [][2]int) (int, int, bool) {
-	start, end, _, found := r.nextAlso(text, from, prior)
+	start, end, _, found := r.nextAlso(text, from, prior, nil)
 	return start, end, found
 }
 
-// nextAlso is [rule.next] with the second range a password's value names.
-func (r rule) nextAlso(text string, from int, prior [][2]int) (int, int, [2]int, bool) {
+// nextAlso is [rule.next] with the second range a password's value names, its
+// reads looking back through lines, nil or one text's ([lineStarts]).
+func (r rule) nextAlso(text string, from int, prior [][2]int, lines *lineStarts) (int, int, [2]int, bool) {
 	for {
-		key, v, found := decideReadIn(r, text, from, prior)
+		key, v, found := decideReadIn(r, text, from, prior, lines)
 		if !found {
 			return 0, 0, v.also, false
 		}
@@ -638,15 +640,16 @@ func (r rule) decide(text string, from int, prior [][2]int) (key, replaced [2]in
 }
 
 func decideIn[T textual](r rule, text T, from int, prior [][2]int) (key, replaced [2]int, found bool) {
-	key, v, found := decideReadIn(r, text, from, prior)
+	key, v, found := decideReadIn(r, text, from, prior, nil)
 	return key, [2]int{v.from, v.to}, found
 }
 
 // decideReadIn is [rule.decide] of a text of either kind ([textual]): what
 // decides it, and what it replaces as a password's value's read
 // ([aValue]), whether that value is its run read in the whole text and the
-// stretches of a key's last run the read went past among it.
-func decideReadIn[T textual](r rule, text T, from int, prior [][2]int) (key [2]int, v aValue, found bool) {
+// stretches of a key's last run the read went past among it. lines is where
+// its reads look back through text's lines, nil or text's own ([lineStarts]).
+func decideReadIn[T textual](r rule, text T, from int, prior [][2]int, lines *lineStarts) (key [2]int, v aValue, found bool) {
 	for from <= len(text) {
 		start, end, found := findIn(r, text, from)
 		if !found {
@@ -654,7 +657,7 @@ func decideReadIn[T textual](r rule, text T, from int, prior [][2]int) (key [2]i
 		}
 		switch {
 		case r.read != nil:
-			return [2]int{start, end}, callRead(r.read, text, start, end, prior), true
+			return [2]int{start, end}, callRead(r.read, text, start, end, prior, lines), true
 		case r.value != nil:
 			v.from, v.to = callValue(r.value, text, start, end, prior)
 			return [2]int{start, end}, v, true
@@ -1448,7 +1451,7 @@ var passwordPrompt = sync.OnceValue(func() *keyed {
 // value the rule replaced before it, in order — or end twice where it names
 // none: [readValue], with nothing written after text.
 func passwordValue[T textual](text T, start, end int, prior [][2]int) (int, int) {
-	v := readValue(text, start, end, prior)
+	v := readValue(text, start, end, prior, nil)
 	return v.from, v.to
 }
 
@@ -1456,8 +1459,8 @@ func passwordValue[T textual](text T, start, end int, prior [][2]int) (int, int)
 // being every value the rule replaced before it, in order ([aValue]): the
 // text's own reading ([readValuePlain]) and, where the key stands in a logged
 // JSON string escaped in layers, the string's decoded ([decodedReading]).
-func readValue[T textual](whole T, start, end int, prior [][2]int) aValue {
-	v := readValuePlain(whole, start, end, prior)
+func readValue[T textual](whole T, start, end int, prior [][2]int, lines *lineStarts) aValue {
+	v := readValuePlain(whole, start, end, prior, lines)
 	if o, ok := decodedReading(whole, start, end, prior); ok && (o.to > o.from || o.also[1] > o.also[0]) {
 		// A LOGGED STRING IS READ AS IT IS AND DECODED: every range either
 		// reading names is hidden, so it only hides more than the text's own
@@ -1477,13 +1480,13 @@ func readValue[T textual](whole T, start, end int, prior [][2]int) aValue {
 // to its line, since a reading can join two later pieces. Read one way alone,
 // a value the other way names was published, and a second pass read the line
 // the first wrote otherwise.
-func readValuePlain[T textual](whole T, start, end int, prior [][2]int) aValue {
-	v := readValueAs(whole, start, end, prior, 0)
+func readValuePlain[T textual](whole T, start, end int, prior [][2]int, lines *lineStarts) aValue {
+	v := readValueAs(whole, start, end, prior, 0, lines)
 	if !v.firstQuote {
 		return v
 	}
 	for _, pick := range []int{1, 2} {
-		o := readValueAs(whole, start, end, prior, pick)
+		o := readValueAs(whole, start, end, prior, pick, lines)
 		// EVERY READING HOLDS WHAT IT READS, whatever it finds: a text cut
 		// before the line that decides a reading has no result from it yet,
 		// so the value is decided only where each reading is ([valueHolds]).
@@ -1557,11 +1560,12 @@ func sameLine[T textual](text T, a, b int) bool {
 // value; punctuation alone is the wrapping's SUFFIX where the next line not
 // blank ends in it ([closingOf], [outermost]), else the value, as `***` is;
 // nothing, or an escaped break, sends the read below ([valueRead.lines]).
-func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int) (v aValue) {
+func readValueAs[T textual](whole T, start, end int, prior [][2]int, pick int, lines *lineStarts) (v aValue) {
 	text := whole[:min(len(whole), start+MaxReach)]
 	end = min(end, len(text))
 	sep := start + tIndexAny(text[start:end], ":=") + 1
-	r := valueRead[T]{text: text, whole: whole, start: start, end: end, from: end, prior: prior, pick: pick}
+	r := valueRead[T]{text: text, whole: whole, start: start, end: end, from: end, prior: prior, pick: pick,
+		starts: lines}
 	defer func() { v.firstQuote = len(r.wrapper) != 0 && !r.later }()
 	if !tContains(text[sep:end], "\n") && !tContains(text[sep:end], `\n`) {
 		// The separator's line goes on: what follows it there, past the
@@ -1953,6 +1957,9 @@ type valueRead[T textual] struct {
 	// values the rule replaced before it.
 	start, end, from int
 	prior            [][2]int
+	// starts is where the read looks back through the text's lines, nil or
+	// the text's own ([lineStarts]).
+	starts *lineStarts
 	// suffix is the wrapping's suffix, or "": a line that does not end in it
 	// is none of the wrapping's lines, and what the key's line holds after its
 	// separator is the value, `***` as much as any. closing is what a list's
@@ -2584,7 +2591,7 @@ func (r *valueRead[T]) gutter(crossed bool) T {
 			// A later piece of a string: a line below that opens with what
 			// the string's first piece has up to its quote is a line the
 			// same wrapping wrote, read past it.
-			rl := lineStartAbove(r.text, r.start)
+			rl := lineStartIn(r.starts, r.text, r.start)
 			first := lo
 			if i := tIndex(r.text[rl:lo], `\n`); i >= 0 {
 				first = rl + i
@@ -2596,7 +2603,7 @@ func (r *valueRead[T]) gutter(crossed bool) T {
 			}
 		}
 		if crossed {
-			lo = lineStartAbove(r.text, r.start)
+			lo = lineStartIn(r.starts, r.text, r.start)
 			found = lo == 0 || r.text[lo-1] == '\n'
 		}
 		r.gutters[k], r.none[k] = gutterFrom(r.text, lo, found, r.start, r.prior)
@@ -2681,7 +2688,73 @@ func keyPrefix[T textual](text T, lo, start int, prior [][2]int) (T, int) {
 // further than [MaxKeyBlockBytes], as [segmentStart] does.
 func lineStartAbove[T textual](s T, i int) int {
 	floor := max(0, i-MaxKeyBlockBytes)
-	return floor + tLastIndexByte(s[floor:i], '\n') + 1
+	if n := lastBreak(s, floor, i); n >= 0 {
+		return n + 1
+	}
+	return floor
+}
+
+// lineStarts is what the reads of one text found of its lines, so that
+// [lineStartIn] scans each byte back once: the stretch [from, to) scanned and
+// nl, the last '\n' in it, -1 for none. Its zero value has scanned nothing.
+// It belongs to the loop that decides one text, and goes with it.
+//
+// ONCE A TEXT, NOT ONCE A KEY: each key's read looks back up to
+// MaxKeyBlockBytes for its line's start, so asked afresh at every key the
+// look back could cost the bound a key, the text's length times it in all.
+type lineStarts struct {
+	from, to, nl int
+}
+
+// lineStartIn is [lineStartAbove] of s at i, read off c where c already
+// scanned there and scanning only what it has not; nil c scans as
+// lineStartAbove does. A query below what c covers, or below a break it holds
+// past i, scans afresh: never a wrong answer, and a text's reads ask in order.
+func lineStartIn[T textual](c *lineStarts, s T, i int) int {
+	if c == nil {
+		return lineStartAbove(s, i)
+	}
+	floor := max(0, i-MaxKeyBlockBytes)
+	switch {
+	case c.to == 0 || i < c.from || i < c.to && c.nl >= i || c.to < floor:
+		c.from, c.to, c.nl = floor, i, lastBreak(s, floor, i)
+	case i > c.to:
+		if n := lastBreak(s, c.to, i); n >= 0 {
+			c.nl = n
+		}
+		c.to = i
+	}
+	// c.nl is now the last break in [c.from, i), or -1.
+	if c.nl < floor && c.from > floor {
+		c.nl, c.from = lastBreak(s, floor, c.from), floor
+	}
+	start := floor
+	if c.nl >= floor {
+		start = c.nl + 1
+	}
+	if lineStartAsked != nil {
+		lineStartAsked(start, func() int { return lineStartAbove(s, i) })
+	}
+	return start
+}
+
+// lineScanned and lineStartAsked, where an in-package test sets them, are
+// told the bytes each look back for a line's start scans, and each answer
+// [lineStartIn] gives beside the backward scan that answers it.
+var (
+	lineScanned    func(n int)
+	lineStartAsked func(got int, scan func() int)
+)
+
+// lastBreak is where the last '\n' in s[from:to] is, or -1.
+func lastBreak[T textual](s T, from, to int) int {
+	if lineScanned != nil {
+		lineScanned(to - from)
+	}
+	if n := tLastIndexByte(s[from:to], '\n'); n >= 0 {
+		return from + n
+	}
+	return -1
 }
 
 // decided is a read's value — from and to, or the unread one
@@ -3061,12 +3134,13 @@ func valueHolds(text string, read *int) []valueHold {
 	*read += len(text)
 	var holds []valueHold
 	var prior [][2]int
+	var lines lineStarts
 	for from := 0; ; {
 		start, end, ok := passwordRule().next(text, from)
 		if !ok {
 			break
 		}
-		v := readValue(text, start, end, prior)
+		v := readValue(text, start, end, prior, &lines)
 		if strings.IndexByte(text[start:v.decided], '\n') >= 0 {
 			holds = append(holds, valueHold{start: start, decided: v.decided, unread: v.unread})
 		}
@@ -5496,8 +5570,9 @@ func claimed(text string) (tokens [][2]int, passwords [][12]int, runs [][2]int) 
 	}
 	password := rules()[len(rules())-1]
 	var prior [][2]int
+	var lines lineStarts
 	for from := 0; ; {
-		key, v, ok := decideReadIn(password, w.text, from, prior)
+		key, v, ok := decideReadIn(password, w.text, from, prior, &lines)
 		if !ok {
 			break
 		}

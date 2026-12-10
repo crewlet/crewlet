@@ -266,7 +266,7 @@ func decodedReading[T textual](whole T, start, end int, prior [][2]int) (aValue,
 		// string: the decoded string names no key here.
 		return aValue{}, false
 	}
-	o := readValuePlain(j.text, vs, ve, vprior)
+	o := readValuePlain(j.text, vs, ve, vprior, nil)
 	v := aValue{unread: o.unread, decided: j.end}
 	if o.to > o.from {
 		v.from, v.to = j.raw(o.from, false), j.raw(o.to, true)
