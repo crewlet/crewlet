@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -220,12 +221,14 @@ func DeliveredRefs(refs []string, elided int) string {
 }
 
 // BrowserHold is a person's hold of the agent's browser in the round, as the
-// run's record keeps it: their seat's handle, from when and to when, and how
-// it ended, To and EndedBy zero where no end was recorded.
+// run's record keeps it: their seat's handle, from when and to when, how it
+// ended, and on a hand-back what they said they did, To, EndedBy and Result
+// zero where none was recorded.
 type BrowserHold struct {
 	Seat     string `untrusted:"name"`
 	From, To time.Time
 	EndedBy  coord.BrowserControlEnd
+	Result   browser.HandBackResult
 }
 
 // BrowserHolds renders the people who held the agent's browser in the round
@@ -254,7 +257,7 @@ func BrowserHolds(holds []BrowserHold, earlier int) string {
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("- %s had control from %s to %s UTC%s.", h.Seat, reviewClock(h.From),
-			reviewClock(h.To), heldUntil(h.EndedBy)))
+			reviewClock(h.To), heldUntil(h.EndedBy, h.Result)))
 	}
 	if earlier > 0 {
 		lines = append(lines, "- (and "+words.Count(earlier, "earlier hold", "earlier holds")+")")
@@ -262,13 +265,17 @@ func BrowserHolds(holds []BrowserHold, earlier int) string {
 	return strings.Join(lines, "\n")
 }
 
-// heldUntil is how a hold ended, as the reviewer is told it; an end a later
-// build names goes unsaid.
-func heldUntil(by coord.BrowserControlEnd) string {
+// heldUntil is how a hold ended, as the reviewer is told it, a hand-back with
+// what the person said they did where the record keeps it, as their word; an
+// end a later build names goes unsaid.
+func heldUntil(by coord.BrowserControlEnd, result browser.HandBackResult) string {
 	switch by {
 	case coord.ControlReleased:
 		return ", and let it go"
 	case coord.ControlHandedBack:
+		if said := result.Said(); said != "" {
+			return ", and handed it back, saying they " + said
+		}
 		return ", and handed it back"
 	case coord.ControlLapsed:
 		return ", until Crewlet stopped hearing from them"

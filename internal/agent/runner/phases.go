@@ -2057,7 +2057,8 @@ func refusedReplies(replies []turn.RefusedReply) string {
 func browserHolds(holds []turn.BrowserHold, dropped int) string {
 	out := make([]prompts.BrowserHold, 0, len(holds))
 	for _, h := range holds {
-		out = append(out, prompts.BrowserHold{Seat: h.Seat, From: h.From, To: h.To, EndedBy: h.EndedBy})
+		out = append(out, prompts.BrowserHold{Seat: h.Seat, From: h.From, To: h.To, EndedBy: h.EndedBy,
+			Result: h.Result})
 	}
 	return prompts.BrowserHolds(out, dropped)
 }

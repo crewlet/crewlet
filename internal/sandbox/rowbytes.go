@@ -87,11 +87,12 @@ const (
 
 	// browserHoldRowBytes is the figure of the round's browser holds
 	// ([PendingRun.BrowserHolds]), moved out of the room a later build adds
-	// keys in: [MaxBrowserHolds] holds, each ended, its handle at
-	// iam.MaxLogin and every number at its widest, with the round and the
-	// dropped count, 4,345 bytes with the fields' names, which 4.5 KiB leaves a
-	// little over (TestTheWholeRowFitsItsBudget weighs them).
-	browserHoldRowBytes = 4<<10 + 512
+	// keys in: [MaxBrowserHolds] holds, each handed back with its longest
+	// result, its handle at iam.MaxLogin and every number at its widest, with
+	// the round and the dropped count, 4,649 bytes with the fields' names,
+	// which 5 KiB leaves a little over (TestTheWholeRowFitsItsBudget weighs
+	// them).
+	browserHoldRowBytes = 5 << 10
 
 	// mediaRowBytes is the figure of the media its capture sections name
 	// ([SessionCapture.Media]), the archive they restore to and their count
@@ -296,8 +297,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_437_547
-	measuredSpare       = 350_677
+	measuredOtherFields = 2_437_851
+	measuredSpare       = 350_885
 )
 
 // The per-call bounds of the bridged call log. See [MaxBridgeCallBytes].

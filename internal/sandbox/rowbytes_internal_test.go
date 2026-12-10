@@ -844,7 +844,8 @@ func worstRow(t *testing.T) PendingRun {
 		Holds: make([]BrowserHold, MaxBrowserHolds)}
 	for i := range browserHolds.Holds {
 		browserHolds.Holds[i] = BrowserHold{Launch: uuid.NewString(), Epoch: math.MaxInt64,
-			Seat: plain(iam.MaxLogin), From: worstAt, To: worstAt, EndedBy: coord.ControlHandedBack}
+			Seat: plain(iam.MaxLogin), From: worstAt, To: worstAt, EndedBy: coord.ControlHandedBack,
+			Result: browser.HandBackCouldnt}
 	}
 	handBack := paddedTo(t, MaxAnswerBytes, []HandedBack{{ID: uuid.NewString(), Original: uuid.NewString()}},
 		func(h *[]HandedBack, pad string) {
