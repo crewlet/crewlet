@@ -48,6 +48,12 @@ type NewTurn struct {
 
 	// Node is the node whose runner takes the turn.
 	Node string
+	// Incarnation is the process on Node that runs it, its presence lease's
+	// owner (`{node}:{boot}`): what a stop from another node is addressed to,
+	// which a node's drain does not take away as it does the lease. A row
+	// written without one, by an older build, names no process, and a stop of
+	// it from another node is unavailable rather than guessed (live.Fleet.Stop).
+	Incarnation string
 
 	PromptVersion string
 	Model         string
@@ -133,7 +139,8 @@ func (w *Writer) OpenTurn(ctx context.Context, c Call, t NewTurn) (int, statelog
 		return 0, statelog.Result{}, err
 	}
 	for _, f := range []struct{ field, value string }{
-		{"the node", t.Node}, {"the prompt version", t.PromptVersion},
+		{"the node", t.Node}, {"the incarnation", t.Incarnation},
+		{"the prompt version", t.PromptVersion},
 		{"the model", t.Model}, {"the provider key", t.ProviderKey},
 		{"the trace id", t.TraceID},
 	} {
@@ -181,7 +188,8 @@ func (w *Writer) OpenTurn(ctx context.Context, c Call, t NewTurn) (int, statelog
 			seq = row.turns + 1
 			return decision(stamp, c.By, subject, OpTurnOpened, scope, c.OpID, TurnOpened{
 				V: baseRecordVersion, Turn: t.Turn.String(), Owner: c.Owner.String(),
-				Seq: seq, Node: t.Node, PromptVersion: t.PromptVersion, Model: t.Model,
+				Seq: seq, Node: t.Node, Incarnation: t.Incarnation, PromptVersion: t.PromptVersion,
+				Model:       t.Model,
 				ProviderKey: t.ProviderKey, TraceID: t.TraceID,
 				PageTitleSealed: pageTitle, PageScreen: pageScreen, Browser: t.Browser,
 				Asked: t.Asked,
@@ -454,15 +462,19 @@ func (w *Writer) ParkTurn(ctx context.Context, c Call, turn uuid.UUID, parked []
 		})
 }
 
-// ResumeTurn hands a parked turn to the runner on node.
-func (w *Writer) ResumeTurn(ctx context.Context, c Call, turn uuid.UUID, node string) (statelog.Result, error) {
-	if err := checkText("the node", node, TitleMaxBytes); err != nil {
+// ResumeTurn hands a parked turn to the runner on node, in the process
+// incarnation names ([NewTurn.Incarnation]).
+func (w *Writer) ResumeTurn(ctx context.Context, c Call, turn uuid.UUID, node, incarnation string) (statelog.Result,
+	error) {
+
+	if err := errors.Join(checkText("the node", node, TitleMaxBytes),
+		checkText("the incarnation", incarnation, TitleMaxBytes)); err != nil {
 		return statelog.Result{}, err
 	}
 	return w.onTurn(ctx, c, turn, OpTurnResumed, statelog.PatternArbitrated,
 		[]wire.TurnState{wire.TurnWaitingForApproval},
 		func(uuid.UUID) (any, error) {
-			return TurnResumed{V: baseRecordVersion, Node: node}, nil
+			return TurnResumed{V: baseRecordVersion, Node: node, Incarnation: incarnation}, nil
 		})
 }
 

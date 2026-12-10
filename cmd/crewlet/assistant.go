@@ -72,6 +72,7 @@ func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engin
 	tools := &catalog.API{}
 	svc, err := assistant.New(assistant.Deps{
 		Node:         e.Node().ID(),
+		Incarnation:  e.Incarnation(),
 		Company:      func() (*config.Company, *org.Organization) { return companyConfig(e) },
 		Acts:         acts,
 		Models:       engine.AssistantModels(e),

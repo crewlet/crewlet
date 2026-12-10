@@ -426,12 +426,12 @@ func (a assistantRecords) ParkTurn(ctx context.Context, w assistant.Write,
 }
 
 func (a assistantRecords) ResumeTurn(ctx context.Context, w assistant.Write,
-	turn uuid.UUID, node string) error {
+	turn uuid.UUID, node, incarnation string) error {
 	c, err := a.call(w)
 	if err != nil {
 		return err
 	}
-	return settled(a.w.ResumeTurn(ctx, c, turn, node))
+	return settled(a.w.ResumeTurn(ctx, c, turn, node, incarnation))
 }
 
 func (a assistantRecords) CloseTurn(ctx context.Context, w assistant.Write,

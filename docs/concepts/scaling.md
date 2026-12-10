@@ -380,25 +380,30 @@ flowchart TD
   restart is refused too, and a write whose id the file refuses runs nothing
   there. The ids that arrive while one commit is in flight share the next, so a
   burst of writes costs one fsync per commit, not one per write. An estate
-  request, every fleet broker request and an Ask Crewlet stop also name the node
-  they are asked of as it runs now, the owner of its presence lease, and only
-  that node under that boot takes one: a copy reaching another node runs nothing there and takes no
+  request and every fleet broker request also name the node they are asked of as
+  it runs now, the owner of its presence lease, and only that node under that
+  boot takes one: a copy reaching another node runs nothing there and takes no
   id, and a node restarted since its asker read the fleet's presence answers
-  that it ran nothing, naming its own boot in its signed answer. That is no
-  fault: the asker asks that boot once more at once, inside the same wait, and
-  never counts the node as silent. The answer names the boot because after a
-  crash the old process's presence lease stays live until it lapses (up to the
-  lease TTL, 45 seconds by default), and the fleet's presence names the old boot
-  until then. If another boot then answers the same way, two live processes run
-  under one node id, and the asker does not believe the answer: a write that may
-  run only once ends with its outcome unknown rather than being asked of another
-  node, and the asker logs a warning naming both boots and counts
-  `crewlet.estate.duplicate_boots` (`crewlet.broker.duplicate_boots` for a
-  broker request, `crewlet.assistant.duplicate_boots` for a stop). So does an answer whose boot there was no time left to ask,
-  without the warning: the boot first asked may be alive. Every id is also held
-  in memory, about 20 bytes each, in five-minute buckets freed as each ends, so
-  a channel's memory is its request rate times its window. There is no cap: one
-  would refuse honest requests under load or forget an id inside its window.
+  that it ran nothing, naming its own boot in its signed answer. An Ask Crewlet
+  stop names the process its turn's row recorded when the turn started, so a
+  node draining with its presence lease given up still stops its turns, and a
+  row an older build wrote, naming no boot, leaves the stop unavailable and the
+  turn open. A restart is no fault: the asker asks the boot the answer names
+  once more at once, inside the same wait, and never counts the node as silent.
+  The answer names the boot because after a crash the old process's presence
+  lease stays live until it lapses (up to the lease TTL, 45 seconds by default),
+  and the fleet's presence names the old boot until then. If another boot then
+  answers the same way, two live processes run under one node id, and the asker
+  does not believe the answer: a write that may run only once ends with its
+  outcome unknown rather than being asked of another node, and the asker logs a
+  warning naming both boots and counts `crewlet.estate.duplicate_boots`
+  (`crewlet.broker.duplicate_boots` for a broker request,
+  `crewlet.assistant.duplicate_boots` for a stop). So does an answer whose boot
+  there was no time left to ask, without the warning: the boot first asked may
+  be alive. Every id is also held in memory, about 20 bytes each, in five-minute
+  buckets freed as each ends, so a channel's memory is its request rate times
+  its window. There is no cap: one would refuse honest requests under load or
+  forget an id inside its window.
   `crewlet.signedask.ids_held` counts the ids held, by channel. A note, a
   relayed tool call and a watch of a seat's browser need no file: each is taken
   only by the process it names (the turn's desk, the holder's incarnation), and

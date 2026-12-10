@@ -81,11 +81,11 @@ const (
 	// FrameClockAllowance is how far the frame channel lets the running
 	// node's clock and a follower's stand apart (the allowance the engine
 	// builds [FrameChannel] with): the most two machines stand apart before
-	// `clock_skew` is raised, twice objstore.AssumedClockSkew. A copy replayed inside it shows nothing
-	// twice or out of order: a follower writes a frame only as the seq after
-	// the last it wrote, which is the frame the running node numbered there,
-	// and a copy further on makes it ask for what it missed, as a lost frame
-	// does (ADR-0031).
+	// `clock_skew` is raised, twice objstore.AssumedClockSkew. A copy
+	// replayed inside it shows nothing twice or out of order: a follower
+	// writes a frame only as the seq after the last it wrote, which is the
+	// frame the running node numbered there, and a copy further on makes it
+	// ask for what it missed, as a lost frame does (ADR-0031).
 	FrameClockAllowance = 2 * objstore.AssumedClockSkew
 
 	// ReplayClockAllowance is how far the replay channel lets an asking
@@ -102,9 +102,9 @@ const (
 	// clock and the running node's stand apart, as [FrameClockAllowance]
 	// does. The running node admits a stop until its deadline plus this by
 	// its own clock, and only one naming it as it runs now ([StopRequest.To]).
-	// A copy inside the window is refused by the guard, its id kept in the
-	// node's file; after a restart it names the node's earlier boot and stops
-	// nothing.
+	// A copy inside the window is refused by the guard while the process that
+	// took the stop runs; after a restart the copy names an earlier boot, is
+	// not addressed and stops nothing.
 	StopClockAllowance = 2 * objstore.AssumedClockSkew
 
 	// DefaultAskBudget is how long a node waits for the running node to
@@ -199,11 +199,10 @@ type Broker interface {
 // Roster is the fleet's membership: the presence leases (internal/coord,
 // ListLive's node class).
 type Roster interface {
-	// Incarnation is the boot a node runs as now, as its presence lease's
-	// owner names it (config.NewIncarnation): the process a stop is
-	// addressed to. ("", nil) is a node definitively gone; an error is a
-	// store that could not say, which is never read as gone.
-	Incarnation(ctx context.Context, node string) (string, error)
+	// Present says whether a node is still in the fleet. (false, nil) is a
+	// node definitively gone; an error is a store that could not say, which
+	// is never read as gone.
+	Present(ctx context.Context, node string) (bool, error)
 	// Nodes is every node in the fleet now: how many answers a probe waits
 	// for.
 	Nodes(ctx context.Context) ([]string, error)
@@ -364,8 +363,9 @@ func NewFleet(o FleetOptions) (*Fleet, error) {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Fleet{node: o.Node, incarnation: o.Incarnation, metrics: o.Metrics, broker: o.Broker, roster: o.Roster, cipher: o.Cipher,
-		frames: o.Frames, replays: o.Replays, stops: o.Stops, taken: o.Taken, askBudget: budget,
+	return &Fleet{node: o.Node, incarnation: o.Incarnation, metrics: o.Metrics, broker: o.Broker,
+		roster: o.Roster, cipher: o.Cipher, frames: o.Frames, replays: o.Replays, stops: o.Stops,
+		taken: o.Taken, askBudget: budget,
 		answers: o.Answers, held: o.Held, now: now, log: logging.Get("assistant.live"),
 		out: make(chan wire.Frame, PublishBacklog), replayTaken: o.Replays.Guard(o.Held)}, nil
 }
@@ -650,27 +650,25 @@ func (f *Fleet) catchUp(ctx context.Context, owner, turn uuid.UUID, node string,
 	}
 }
 
-// Stop asks node to stop owner's turn, answering the state it ended in. It is
-// addressed to node as its presence lease names it running now
-// ([StopRequest.To]); a node that restarted since answers [AnswerRestarted]
-// with the boot it runs now, which is asked ONCE more at once, since a turn
-// retried after a restart keeps its id. A `restarted` answering that follow
-// is two processes answering as one node ([Fleet.twinBoots]), and believed in
-// nothing.
-func (f *Fleet) Stop(ctx context.Context, owner, turn uuid.UUID, node string) (wire.TurnState,
+// Stop asks the process to stop owner's turn, its incarnation as the turn's
+// row names it ([StopRequest.To]), answering the state it ended in. It is
+// asked first, whatever the roster says, since a draining node holds no
+// presence lease and still runs its turns; the roster is read only when
+// nobody answers ([Fleet.absent]). A node that restarted since answers
+// [AnswerRestarted] with the boot it runs now, asked ONCE more at once, since
+// a turn retried after a restart keeps its id; a `restarted` answering that
+// follow is two processes as one node ([Fleet.twinBoots]), believed in
+// nothing. A row naming no boot, an older build's, is an error, never gone.
+func (f *Fleet) Stop(ctx context.Context, owner, turn uuid.UUID, incarnation string) (wire.TurnState,
 	Reach, error) {
 
-	boot, err := f.roster.Incarnation(ctx, node)
-	switch {
-	case err != nil:
-		f.log.WarnContext(ctx, "assistant_runner_unknown", "node", node, "error", err,
-			"detail", "the fleet's roster could not say which process runs the turn's node, so "+
-				"no stop was sent; the turn is left open")
-		return "", ReachUnreachable, nil
-	case boot == "":
-		return "", ReachGone, nil
+	node, _, ok := config.SplitIncarnation(incarnation)
+	if !ok {
+		return "", "", fmt.Errorf("live: turn %s's record names the process %q, which is no "+
+			"node's boot (an older build's row: finish the upgrade); no stop was sent", turn,
+			incarnation)
 	}
-	followed := false
+	boot, followed := incarnation, false
 	for {
 		req := StopRequest{V: FleetWireVersion, To: boot, Owner: owner, Turn: turn}
 		reply, answered, err := ask(ctx, f, f.stops, topics.AssistantStop, &req)
@@ -768,14 +766,14 @@ func (t *twinsLog) fresh(node, pair string) bool {
 // does not, is unreachable. A roster that cannot answer is logged rather than
 // returned: the turn is left open, never ended on a guess.
 func (f *Fleet) absent(ctx context.Context, node string) Reach {
-	boot, err := f.roster.Incarnation(ctx, node)
+	present, err := f.roster.Present(ctx, node)
 	if err != nil {
 		f.log.WarnContext(ctx, "assistant_runner_unknown", "node", node, "error", err,
 			"detail", "the runner did not answer and the fleet's roster could not say "+
 				"whether its node is still present; the turn is left open")
 		return ReachUnreachable
 	}
-	if boot != "" {
+	if present {
 		return ReachUnreachable
 	}
 	return ReachGone

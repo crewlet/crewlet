@@ -3378,6 +3378,10 @@ func (e *Engine) StallLag() time.Duration {
 // surfaces that report which seats it holds.
 func (e *Engine) Node() *node.Node { return e.node }
 
+// Incarnation is this process: the node's id and its boot, the owner of its
+// presence lease (config.NewIncarnation).
+func (e *Engine) Incarnation() string { return e.incarnation }
+
 // Backends exposes the infrastructure this engine runs on, for the API `crewlet
 // run` serves beside it in one process: they share one broker and one store,
 // two connections to one broker fail independently, and the store is exclusive

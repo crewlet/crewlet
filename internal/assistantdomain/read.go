@@ -194,7 +194,10 @@ type Turn struct {
 	Seq          int
 	State        wire.TurnState
 	Node         string
-	StartedAt    time.Time
+	// Incarnation is the process on Node running the turn
+	// ([NewTurn.Incarnation]), empty on a row an older build wrote.
+	Incarnation string
+	StartedAt   time.Time
 	// EndedAt is zero for a turn still running or parked.
 	EndedAt       time.Time
 	PromptVersion string
@@ -946,7 +949,7 @@ func eachRow(ctx context.Context, tx *sql.Tx, query string, args []any,
 
 // turnColumns is every column a Turn is read from, in [Reader.scanTurn]'s
 // order.
-const turnColumns = `id, conversation_id, owner_id, seq, state, node, started_at,
+const turnColumns = `id, conversation_id, owner_id, seq, state, node, incarnation, started_at,
 	ended_at, prompt_version, model, provider_key, steps, input_tokens, output_tokens,
 	cache_read, error_code, trace_id, page_title_sealed, page_screen, browser_plan, browser_step,
 	asked_plan, asked_step, asked_act`
@@ -961,7 +964,7 @@ func (r *Reader) scanTurn(row rowScanner) (Turn, error) {
 		browserPlan, browserStep       string
 		askedPlan, askedStep, askedAct string
 	)
-	if err := row.Scan(&id, &conversation, &owner, &t.Seq, &state, &t.Node, &started,
+	if err := row.Scan(&id, &conversation, &owner, &t.Seq, &state, &t.Node, &t.Incarnation, &started,
 		&ended, &t.PromptVersion, &t.Model, &t.ProviderKey, &t.Steps, &t.InputTokens,
 		&t.OutputTokens, &t.CacheRead, &t.ErrorCode, &t.TraceID, &pageTitle,
 		&pageScreen, &browserPlan, &browserStep, &askedPlan, &askedStep, &askedAct); err != nil {

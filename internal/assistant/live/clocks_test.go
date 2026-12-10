@@ -61,7 +61,7 @@ func TestAReplayAndAStopAreAdmittedUntilTheirDeadlinePlusTheChannelsAllowance(t 
 		}
 		out, err := here.answerReplay(t.Context(), replay)
 		if got := err == nil && out != nil; got != tc.taken ||
-			(!tc.taken && !strings.Contains(err.Error(), "had passed")) {
+			(!tc.taken && (err == nil || !strings.Contains(err.Error(), "had passed"))) {
 			t.Errorf("%s: a replay answered %v, %v; want taken %v", tc.name, out != nil, err, tc.taken)
 		}
 
@@ -126,9 +126,9 @@ func TestAStopNotForThisProcessRunsNothingAndKeepsNoID(t *testing.T) {
 	}
 }
 
-// A STOP FOLLOWS A RESTART ONCE: the roster may still name the boot a node ran
-// before it restarted, which answers nothing but the boot it runs now, and the
-// stop asked again of that boot stops the turn.
+// A STOP FOLLOWS A RESTART ONCE: the turn's row names the boot that opened it,
+// and a node that restarted and took the turn up again answers that boot's stop
+// with nothing but the boot it runs now, which the stop asks again and stops.
 //
 // Mutation: Stop never follows a `restarted` answer, red.
 func TestAStopFollowsARestartOnce(t *testing.T) {
@@ -138,7 +138,7 @@ func TestAStopFollowsARestartOnce(t *testing.T) {
 	srv := running()
 	nodeAs(t, b, "node-a:boot-2", fleet, srv, signedasktest.NewLedger(), nil, twoNodes)
 	asker, _ := node(t, b, "node-b", fleet, &server{})
-	state, reach, err := asker.Stop(t.Context(), owner, turnB, "node-a")
+	state, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-a"))
 	if err != nil || reach != ReachServed || state != wire.TurnStopped || len(srv.stopped) != 1 {
 		t.Fatalf("a stop to node-a's former boot = %q %q %v, stopped %v; want it followed and served",
 			state, reach, err, srv.stopped)
@@ -189,7 +189,7 @@ func TestTwoProcessesUnderOneNodeIDLeaveAStopUnknown(t *testing.T) {
 
 	const stops = 2
 	for i := range stops {
-		if _, _, err := asker.Stop(t.Context(), owner, turnB, "node-a"); err == nil ||
+		if _, _, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-a")); err == nil ||
 			!strings.Contains(err.Error(), "two processes answer as node-a") {
 			t.Errorf("stop %d answered %v; want two processes reported", i, err)
 		}

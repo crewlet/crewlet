@@ -82,16 +82,15 @@ func (s *spy) seen() [][]byte {
 	return append([][]byte(nil), s.payload...)
 }
 
-// roster is the fleet's presence: each node named is present, running as the
-// incarnation it names.
-type roster map[string]string
+// roster is the fleet's presence: the nodes named are present.
+type roster map[string]bool
 
-func (r roster) Incarnation(_ context.Context, node string) (string, error) { return r[node], nil }
+func (r roster) Present(_ context.Context, node string) (bool, error) { return r[node], nil }
 
 func (r roster) Nodes(context.Context) ([]string, error) {
 	var out []string
-	for n, boot := range r {
-		if boot != "" {
+	for n, ok := range r {
+		if ok {
 			out = append(out, n)
 		}
 	}
@@ -102,7 +101,7 @@ func (r roster) Nodes(context.Context) ([]string, error) {
 func bootOf(node string) string { return node + ":boot-1" }
 
 // twoNodes is the roster of node-a and node-b, each on its first boot.
-var twoNodes = roster{"node-a": bootOf("node-a"), "node-b": bootOf("node-b")}
+var twoNodes = roster{"node-a": true, "node-b": true}
 
 // server is a running node's turns, as the fleet half asks them.
 type server struct {
@@ -183,9 +182,9 @@ func nodeLogged(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Ser
 	return nodeAs(t, b, bootOf(id), keys, s, file, logger, twoNodes)
 }
 
-// nodeAs is [nodeLogged] running as incarnation, its peers' boots read off r.
+// nodeAs is [nodeLogged] running as incarnation, its peers' presence read off r.
 func nodeAs(t *testing.T, b *memory.Broker, incarnation string, keys fleetKeys, s Server,
-	file signedask.Ledger, logger *slog.Logger, r roster) (*Fleet, *spy) {
+	file signedask.Ledger, logger *slog.Logger, r Roster) (*Fleet, *spy) {
 	t.Helper()
 	id, _, _ := strings.Cut(incarnation, ":")
 	q := b.Client()
@@ -507,7 +506,7 @@ func TestTheRunnerRefusesAnotherPersonsTurn(t *testing.T) {
 	node(t, b, "node-a", fleet, srv)
 	asker, _ := node(t, b, "node-b", fleet, &server{})
 
-	if _, _, err := asker.Stop(t.Context(), other, turnB, "node-a"); !errors.Is(err, ErrNotYours) {
+	if _, _, err := asker.Stop(t.Context(), other, turnB, bootOf("node-a")); !errors.Is(err, ErrNotYours) {
 		t.Fatalf("another person's stop answered %v, want ErrNotYours", err)
 	}
 	if _, err := asker.Follow(t.Context(), other, turnB, "node-a", 0, &collector{}); !errors.Is(err,
@@ -517,14 +516,83 @@ func TestTheRunnerRefusesAnotherPersonsTurn(t *testing.T) {
 	if len(srv.stopped) != 0 {
 		t.Fatal("another person's stop stopped the turn")
 	}
-	state, reach, err := asker.Stop(t.Context(), owner, turnB, "node-a")
+	state, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-a"))
 	if err != nil || reach != ReachServed || state != wire.TurnStopped {
 		t.Fatalf("the owner's stop answered %q %q %v, want stopped by the runner", state, reach, err)
 	}
-	if _, reach, err := asker.Stop(t.Context(), owner, turnB, "node-gone"); err != nil ||
+	if _, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-gone")); err != nil ||
 		reach != ReachGone {
 		t.Fatalf("a stop for a node the roster does not hold answered %q %v, want gone",
 			reach, err)
+	}
+}
+
+// A DRAINING NODE STILL STOPS ITS TURNS: a drain gives up the node's presence
+// lease while it runs its turns to their end, so a stop is asked of the
+// process the turn's row names first, whatever the roster says, and the roster
+// is read only when nobody answers.
+//
+// Mutation: read the roster before asking and answer gone for a node it does
+// not hold, red: the draining node is never asked.
+func TestADrainingNodeStillStopsItsTurns(t *testing.T) {
+	t.Parallel()
+	b := memory.NewBroker()
+	fleet := keysOf(t, "fleet-material", 1)
+	drained := roster{"node-b": true}
+	srv := running()
+	nodeAs(t, b, bootOf("node-a"), fleet, srv, signedasktest.NewLedger(), nil, drained)
+	asker, _ := nodeAs(t, b, bootOf("node-b"), fleet, &server{}, signedasktest.NewLedger(), nil,
+		drained)
+	state, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-a"))
+	if err != nil || reach != ReachServed || state != wire.TurnStopped || len(srv.stopped) != 1 {
+		t.Fatalf("a stop to a draining node = %q %q %v, stopped %v; want it served",
+			state, reach, err, srv.stopped)
+	}
+}
+
+// unknownRoster is a roster whose store cannot say who is present.
+type unknownRoster struct{}
+
+func (unknownRoster) Present(context.Context, string) (bool, error) {
+	return false, errors.New("the coordination store is unreachable")
+}
+
+func (unknownRoster) Nodes(context.Context) ([]string, error) {
+	return nil, errors.New("the coordination store is unreachable")
+}
+
+// A STOP NOBODY ANSWERED, ON A ROSTER THAT CANNOT SAY, IS UNREACHABLE, NEVER
+// GONE: gone closes the turn interrupted, which a store that could not be read
+// never decides; the not-knowing is logged.
+//
+// Mutation: answer gone on the roster's error in absent, red.
+func TestAnUnansweredStopOnAnUnreadableRosterIsUnreachable(t *testing.T) {
+	t.Parallel()
+	logged := &aboveDebug{}
+	asker, _ := nodeAs(t, memory.NewBroker(), bootOf("node-b"), keysOf(t, "fleet-material", 1),
+		&server{}, signedasktest.NewLedger(), slog.New(logged), unknownRoster{})
+	if _, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-a")); err != nil ||
+		reach != ReachUnreachable {
+		t.Fatalf("an unanswered stop on an unreadable roster = %q %v, want unreachable", reach, err)
+	}
+	if !slices.Contains(logged.messages(), "assistant_runner_unknown") {
+		t.Errorf("the unreadable roster was not logged: %v", logged.messages())
+	}
+}
+
+// A STOP OF A ROW NAMING NO PROCESS SENDS NOTHING AND IS AN ERROR, never gone:
+// a row an older build wrote names no boot, and gone would close a turn its
+// node may still run.
+//
+// Mutation: address the stop to an empty boot and read the silence off the
+// roster, red: gone for a node the roster does not hold.
+func TestAStopOfARowNamingNoProcessIsAnError(t *testing.T) {
+	t.Parallel()
+	asker, _ := node(t, memory.NewBroker(), "node-b", keysOf(t, "fleet-material", 1), &server{})
+	for _, named := range []string{"", "node-a", "node-a:"} {
+		if state, reach, err := asker.Stop(t.Context(), owner, turnB, named); err == nil {
+			t.Errorf("a stop of a row naming %q answered %q %q, want an error", named, state, reach)
+		}
 	}
 }
 

@@ -110,9 +110,10 @@ type StopRequest struct {
 	V        int       `json:"v"`
 	ID       string    `json:"id"`
 	Deadline time.Time `json:"deadline"`
-	// To is the node running the turn as it runs now: its incarnation, as
-	// its presence lease names it (config.NewIncarnation). Only that
-	// process takes the stop. REQUIRED: a stop naming no node, or no
+	// To is the process running the turn as the turn's row names it
+	// (assistantdomain.Turn.Incarnation): its node and boot, its presence
+	// lease's owner when the turn started (config.NewIncarnation). Only
+	// that process takes the stop. REQUIRED: a stop naming no node, or no
 	// node's boot, stops nothing anywhere, as an older unreleased build
 	// gets no compatibility.
 	To    string    `json:"to"`

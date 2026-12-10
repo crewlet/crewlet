@@ -30,16 +30,10 @@ import (
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
-// present is the fleet's roster: the nodes named are present, each running as
-// its first boot ([bootOf]).
+// present is the fleet's roster: the nodes named are present.
 type present map[string]bool
 
-func (p present) Incarnation(_ context.Context, node string) (string, error) {
-	if !p[node] {
-		return "", nil
-	}
-	return bootOf(node), nil
-}
+func (p present) Present(_ context.Context, node string) (bool, error) { return p[node], nil }
 
 func (p present) Nodes(context.Context) ([]string, error) {
 	var out []string
@@ -385,11 +379,36 @@ func orphan(t *testing.T, r *assistanttest.Rig) uuid.UUID {
 	turn := evals.ID("turn/orphan")
 	if _, err := r.Store.OpenTurn(t.Context(), assistant.Write{Owner: r.Person.ID,
 		By: iam.ActorFor(r.Person), Key: evals.Key("orphan")}, assistantdomain.NewTurn{
-		Conversation: r.Conversation, Turn: turn, Node: "node-gone",
+		Conversation: r.Conversation, Turn: turn, Node: "node-gone", Incarnation: bootOf("node-gone"),
 		PromptVersion: assistant.PromptVersion}); err != nil {
 		t.Fatal(err)
 	}
 	return turn
+}
+
+// A STOP OF A TURN WHOSE ROW NAMES NO PROCESS IS UNAVAILABLE, NEVER GONE: a
+// row an older build wrote mid-upgrade names its node and no boot, so a stop
+// from another node has nothing to address. It sends nothing, answers
+// unavailable and leaves the turn open; closing it interrupted would end a turn
+// its node may still run.
+//
+// Mutation: Fleet.Stop addresses the node and an empty boot, and the stop is
+// sent, unanswered and read gone off the roster, red.
+func TestAStopOfARowNamingNoProcessLeavesTheTurnOpen(t *testing.T) {
+	t.Parallel()
+	a, b := fleetOf(t, evals.RigOptions{}, evals.RigOptions{})
+	turn := evals.ID("turn/no-boot")
+	if _, err := a.Store.OpenTurn(t.Context(), assistant.Write{Owner: a.Person.ID,
+		By: iam.ActorFor(a.Person), Key: evals.Key("no-boot")}, assistantdomain.NewTurn{
+		Conversation: a.Conversation, Turn: turn, Node: "node-gone",
+		PromptVersion: assistant.PromptVersion}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Svc.Stop(t.Context(), b.Person.ID, turn, evals.Key("stop-no-boot")); !errors.Is(err,
+		assistant.ErrUnavailable) || a.Store.Closes(turn) != 0 {
+		t.Fatalf("a stop of a row naming no process = %v with %d closes; want unavailable, the "+
+			"turn left open", err, a.Store.Closes(turn))
+	}
 }
 
 // proposing is a rig whose turn proposes a task and parks on it, and whose
