@@ -100,16 +100,16 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 		runners = fakeRunners(play)
 	}
 	return sandbox.NewManager(sandbox.ManagerOptions{
-		Providers:        providers,
-		DefaultPlacement: sandbox.Placement(spec.RunIn()),
-		Runners:          runners,
-		HostGrace:        spec.HostGrace(),
-		DefaultPauseTTL:  secondsPtr(spec.PauseTTL()),
-		DefaultMaxTurns:  spec.MaxTurns(),
-		AttributeCommits: spec.AttributesCommits(),
-		DefaultSetup:     setupSteps(spec.Setup),
-		Telemetry:        otel,
-		KeptBoxBytes:     spec.Local.KeptBoxes(),
+		Providers:         providers,
+		DefaultPlacement:  sandbox.Placement(spec.RunIn()),
+		Runners:           runners,
+		HostGrace:         spec.HostGrace(),
+		DefaultPauseTTL:   secondsPtr(spec.PauseTTL()),
+		DefaultMaxTurns:   spec.MaxTurns(),
+		AttributeCommits:  spec.AttributesCommits(),
+		DefaultSetup:      setupSteps(spec.Setup),
+		Telemetry:         otel,
+		KeptBoxesMaxBytes: spec.Local.KeptBoxesBudget(),
 	})
 }
 

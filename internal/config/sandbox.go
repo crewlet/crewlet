@@ -650,35 +650,37 @@ type LocalSandbox struct {
 	// container box with no browser does not read it either.
 	ChromiumSandbox browser.ChromiumSandbox `yaml:"chromium_sandbox,omitempty" json:"chromium_sandbox,omitempty" js:"enum=required|waived" desc:"Chromium's own sandbox in a browser seat's container box: required (default) or waived, which runs Chromium with --no-sandbox."`
 
-	// KeptBoxBytes is the bytes each node's boxes kept after their turn for
-	// their conversation's next turn may hold on state_dir's disk (ADR-0204),
-	// read through [LocalSandbox.KeptBoxes]; the node evicts the longest idle
-	// past it.
-	KeptBoxBytes int64 `yaml:"kept_box_bytes,omitempty" json:"kept_box_bytes,omitempty" js:"min=5368709120;max=17592186044416" desc:"Bytes each node's boxes kept after their turn for their conversation's next turn may hold on state_dir's disk; default 32 GiB, 5 GiB..16 TiB. The node evicts the longest idle box past it, or when the disk's free space falls under 5 GiB."`
+	// KeptBoxesMaxBytes is the most the boxes a node keeps after their turn
+	// for their conversation's next turn may hold, together, on state_dir's
+	// disk (ADR-0204), read through [LocalSandbox.KeptBoxesBudget]: unset is
+	// [DefaultKeptBoxesMaxBytes], 0 a budget no box fits, so the node keeps
+	// none. The node evicts the longest idle box past it.
+	KeptBoxesMaxBytes *int64 `yaml:"kept_boxes_max_bytes,omitempty" json:"kept_boxes_max_bytes,omitempty" js:"min=0;max=17592186044416" desc:"Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold together on state_dir's disk. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle box past it, or while the disk has under 5 GiB free."`
 }
 
-// DefaultKeptBoxBytes is a node's kept-box budget where kept_box_bytes is
-// unset: 32 GiB holds about eight boxes of a cold Go build (4.08 GB measured
-// at turn end on a 2-core build VM) or about 38 of a checkout and Claude Code
-// (0.83 GB), on a state_dir disk the docs size at 64 GiB or more.
-const DefaultKeptBoxBytes int64 = 32 << 30
+// DefaultKeptBoxesMaxBytes is a node's kept-box budget where
+// kept_boxes_max_bytes is unset: 32 GiB holds about eight boxes of a cold Go
+// build (4.08 GB measured at turn end on a 2-core build VM) or about 38 of a
+// checkout and Claude Code (0.83 GB), on a state_dir disk the docs size at
+// 64 GiB or more.
+const DefaultKeptBoxesMaxBytes int64 = 32 << 30
 
-// MinKeptBoxBytes is the least kept_box_bytes takes: one box of the largest
-// turn-end size measured (4.08 GB) fits under it, so a smaller budget would
-// keep none of those.
-const MinKeptBoxBytes int64 = 5 << 30
+// MinKeptBoxesMaxBytes is the least budget kept_boxes_max_bytes takes but 0:
+// one box of the largest turn-end size measured (4.08 GB) fits under it, so a
+// smaller budget would keep none of those.
+const MinKeptBoxesMaxBytes int64 = 5 << 30
 
-// maxKeptBoxBytes is the most kept_box_bytes takes, 16 TiB: past any disk a
-// node's boxes share, so a larger value is a typo.
-const maxKeptBoxBytes int64 = 16 << 40
+// maxKeptBoxesMaxBytes is the most kept_boxes_max_bytes takes, 16 TiB: past
+// any disk a node's boxes share, so a larger value is a typo.
+const maxKeptBoxesMaxBytes int64 = 16 << 40
 
-// KeptBoxes is the node's kept-box budget ([LocalSandbox.KeptBoxBytes]),
-// defaulted; a nil block takes the default.
-func (l *LocalSandbox) KeptBoxes() int64 {
-	if l == nil || l.KeptBoxBytes == 0 {
-		return DefaultKeptBoxBytes
+// KeptBoxesBudget is the node's kept-box budget ([LocalSandbox.KeptBoxesMaxBytes]):
+// unset, or a nil block, is the default.
+func (l *LocalSandbox) KeptBoxesBudget() int64 {
+	if l == nil || l.KeptBoxesMaxBytes == nil {
+		return DefaultKeptBoxesMaxBytes
 	}
-	return l.KeptBoxBytes
+	return *l.KeptBoxesMaxBytes
 }
 
 // containerOnly are the fields no direct box reads, named as an operator
@@ -751,7 +753,10 @@ func (l *LocalSandbox) unsuppliedEnvArgs() []struct {
 
 func (l *LocalSandbox) validate(path Path) error {
 	var p problems
-	bytesInRange(&p, path, "kept_box_bytes", l.KeptBoxBytes, MinKeptBoxBytes, maxKeptBoxBytes)
+	if v := l.KeptBoxesMaxBytes; v != nil && *v != 0 && (*v < MinKeptBoxesMaxBytes || *v > maxKeptBoxesMaxBytes) {
+		p.add(at(path, "kept_boxes_max_bytes"), ErrOutOfRange,
+			"%d is outside %d..%d bytes, and 0 keeps no box", *v, MinKeptBoxesMaxBytes, maxKeptBoxesMaxBytes)
+	}
 	if l.Runtime != "" && !slices.Contains(ContainerRuntimes, l.Runtime) {
 		p.add(at(path, "runtime"), ErrUnknownValue, "%q (want %s)", l.Runtime, words.Or(ContainerRuntimes))
 	}

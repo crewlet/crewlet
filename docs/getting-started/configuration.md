@@ -581,8 +581,9 @@ providers:
       state_dir: "./acme-data/sandboxes"  # the box root: every box this host makes for a
                                         #   seat, each removed at teardown or kept for its
                                         #   conversation's next turn; an encrypted volume
-      # kept_box_bytes: 34359738368     # 32 GiB, at least 5 GiB: the boxes this node keeps
-                                        #   for their conversations' next turns (code-sandbox.md)
+      # kept_boxes_max_bytes: 34359738368  # 32 GiB, 0 or 5 GiB..16 TiB: the most the boxes this
+                                        #   node keeps for their conversations' next turns
+                                        #   hold together; 0 keeps none (code-sandbox.md)
       # image: ""                       # required where a run is placed in a container; a
                                         #   company hosting code runs its checks in it
       # runtime: auto                   # auto | docker | podman

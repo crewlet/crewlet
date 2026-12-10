@@ -162,7 +162,7 @@ func (c *Coordinator) keeperOf(placement Placement) boxKeeper {
 // this node's configuration alone; the head read is [Coordinator.keepBox]'s.
 func (c *Coordinator) keepable(run PendingRun) string {
 	switch {
-	case c.kept.store == nil || c.kept.heads == nil || c.keptBudget() == 0:
+	case c.kept.store == nil || c.kept.heads == nil:
 		return "this node keeps no box after its turn"
 	case c.continuesNoKept() != "":
 		return c.continuesNoKept()
@@ -296,7 +296,7 @@ func (c *Coordinator) notKept(ctx context.Context, run PendingRun, err error) {
 // zero keeps none.
 func (c *Coordinator) keptBudget() int64 {
 	if m := c.mgr(); m != nil {
-		return m.KeptBoxBytes()
+		return m.KeptBoxesMaxBytes()
 	}
 	return 0
 }
@@ -442,7 +442,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 
 	keeper := c.keeperOf(req.Spec.Placement)
 	switch {
-	case keeper == nil, want.Brief == "", c.continuesNoKept() != "", c.keptBudget() == 0:
+	case keeper == nil, want.Brief == "", c.continuesNoKept() != "":
 		return keptTake{reason: executorkeep.BoxUnkept}
 	case opened.Kept != nil || opened.Prior.SandboxID != "":
 		// THE TURN'S OWN SESSION OR BOX goes on instead ([Coordinator.continueBase]).

@@ -172,7 +172,7 @@ func keepingNode(t *testing.T, budget int64) (*coordRig, *conversationLog, *keep
 	rig, logbook, _ := conversingRig(t)
 	provider := newKeepingProvider(rig.provider)
 	m, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: provider},
-		Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxBytes: budget})
+		Runners: map[string]Runner{"claude-code": rig.runner}, KeptBoxesMaxBytes: budget})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

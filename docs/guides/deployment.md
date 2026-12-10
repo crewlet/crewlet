@@ -1012,8 +1012,8 @@ seat whose executor is at work (one at a time per seat), one per
 run parked on a person's question, which keeps its box until it resumes or its
 pause TTL passes (`role.sandbox.pause_ttl_seconds`, else
 `providers.sandbox.default_pause_ttl_seconds`, 1800 seconds unless set), and
-the kept boxes' budget, `providers.sandbox.local.kept_box_bytes` (32 GiB unless
-set). The default assumes a box volume of at least 64 GiB: room for the kept
+the kept boxes' budget, `providers.sandbox.local.kept_boxes_max_bytes` (32 GiB unless
+set, 0 to keep none). The default assumes a box volume of at least 64 GiB: room for the kept
 boxes beside a few working boxes of the largest measured size (a Go build's box
 held 4.08 GB at its turn's end). A container box's writable layer counts toward
 the budget but lives on the container runtime's own disk, so size that one too.

@@ -51,8 +51,9 @@ a kept box too, over the box's own copy, so a turn continued in place and one
 restored elsewhere start from the same scrubbed, possibly trimmed, session.
 
 **Bounded:** a node's kept boxes hold at most
-`providers.sandbox.local.kept_box_bytes` (32 GiB by default, at least 5 GiB),
-the longest idle evicted first, and are evicted while the box disk has less
+`providers.sandbox.local.kept_boxes_max_bytes` together (32 GiB by default,
+about eight Go-build boxes or 38 checkout boxes; 0 keeps none, otherwise at
+least 5 GiB, one Go-build box), the longest idle evicted first, and are evicted while the box disk has less
 free space than one new box needs. A kept box is gone at the earliest of its
 seven-day age, the release of its session's row, a change of its seat's image
 or setup, and an eviction.

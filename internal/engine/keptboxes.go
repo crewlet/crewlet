@@ -137,5 +137,5 @@ func (m keptMeter) NextTurnBox(outcome executorkeep.BoxOutcome, reason executork
 }
 
 func (m keptMeter) KeptBytes(bytes int64) {
-	m.metrics.Set(metrics.ExecutorKeptBoxBytes, float64(bytes), nil)
+	m.metrics.Set(metrics.ExecutorKeptBoxesBytes, float64(bytes), nil)
 }

@@ -3746,10 +3746,10 @@
             "null"
           ]
         },
-        "kept_box_bytes": {
-          "description": "Bytes each node's boxes kept after their turn for their conversation's next turn may hold on state_dir's disk; default 32 GiB, 5 GiB..16 TiB. The node evicts the longest idle box past it, or when the disk's free space falls under 5 GiB.",
+        "kept_boxes_max_bytes": {
+          "description": "Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold together on state_dir's disk. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle box past it, or while the disk has under 5 GiB free.",
           "maximum": 17592186044416,
-          "minimum": 5368709120,
+          "minimum": 0,
           "type": [
             "integer",
             "null"
