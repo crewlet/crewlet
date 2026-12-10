@@ -18,10 +18,10 @@ import (
 // the same, bound to the asker's id; UNDECODABLE an error; STALE
 // [unservedStale]; UNRECORDED [unservedUnrecorded]; NOT ADDRESSED
 // [unservedRestarted] for this node's other boot, [unservedNotAddressed] for
-// another node, [unservedStale] for none or no node's boot. The domains `estate.request` and
-// `estate.reply` ([channelName]) keep other channels' envelopes and state-log
-// records from verifying here. Custody batches are event envelopes, unsigned:
-// observations, not an instruction run as somebody (the event spine's call).
+// another node, [unservedStale] for none or no node's boot. The domains
+// `estate.request` and `estate.reply` ([channelName]) keep other channels'
+// envelopes and state-log records from verifying. Custody batches are unsigned
+// event envelopes, observations rather than orders (the event spine's call).
 
 // channelName is the estate's channel, and so the stem of its two key domains.
 const channelName = "estate"

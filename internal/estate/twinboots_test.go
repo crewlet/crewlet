@@ -87,6 +87,31 @@ func TestTwoProcessesUnderOneNodeIDRunAWriteAtMostTwice(t *testing.T) {
 	}
 }
 
+// A BOOT NAMED IN A TWIN'S REPLY IS LOGGED ONLY IN A BOOT'S SHAPE: one that
+// is no boot of the node is logged as malformed, never as the words the reply
+// carried.
+//
+// Mutation: twinBoots logs the named boot unchecked, red.
+func TestATwinsMalformedBootIsLoggedAsMalformed(t *testing.T) {
+	logs := &lockedLog{}
+	logging.Configure(slog.LevelInfo, logging.FormatText, logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	r, err := NewRouter(RouterOptions{Self: "agent-1", Queue: &restartingAsker{},
+		Placement: &fakePlacement{}, Git: &fakePlacement{}, Session: NewSession(),
+		Timing: Production(), Envelopes: fleetEnvelopes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, named := range []string{"data-b:boot-9", "data-a", "not a boot"} {
+		r.twinBoots(t.Context(), "data-a", named, "data-a:boot-2")
+	}
+	got := logs.String()
+	if strings.Contains(got, "data-b:boot-9") || strings.Contains(got, "not a boot") ||
+		strings.Count(got, `boots="`+malformedBoot+` data-a:boot-2"`) != 1 {
+		t.Errorf("logged %s, want each named boot as %q, once for the pair", got, malformedBoot)
+	}
+}
+
 // twinFleet serves data-a as a process per boot and data-b as one, handing a
 // request to every server of its subject, as core NATS does, and answering
 // its asker with the `restarted` refusals first where refusalFirst. Every

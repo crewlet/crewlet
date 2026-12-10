@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/doclet"
@@ -143,15 +144,45 @@ func TestARestartReplyIsFollowedOnceAndOnlyToTheNodeAsked(t *testing.T) {
 	}
 }
 
+// A RESTART REPLY WITH NO TIME LEFT TO FOLLOW IT IS NOT BELIEVED: the caller's
+// deadline passes while the first reply is on its way, so the boot it names is
+// never asked, and the boot first asked may be alive and have run the write.
+// A once-write ends unknown, never unserved. In a bubble, so the deadline
+// passes when the asker has nothing left to do but wait for it.
+//
+// Mutation: the reply believed in ask's "no time left" branch, red.
+func TestARestartReplyWithNoTimeLeftToFollowIsNotBelieved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		asker := &restartingAsker{boot: "data-a:boot-2", stall: true}
+		r, err := NewRouter(RouterOptions{Self: "agent-1", Queue: asker,
+			Placement: &fakePlacement{nodes: []string{"data-a"}}, Git: &fakePlacement{},
+			Session: NewSession(), Timing: Production(), Envelopes: fleetEnvelopes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		_, err = r.Pages().Create(ctx, doclet.Actor{}, doclet.NewPage{Container: "ENG", Title: "Runbook"})
+		if !errors.Is(err, ErrOutcomeUnknown) {
+			t.Errorf("the write = %v, want its outcome unknown", err)
+		}
+		if asked := asker.addressed(); !slices.Equal(asked, []string{bootOf("data-a")}) {
+			t.Errorf("asked %v, want only the boot first asked", asked)
+		}
+	})
+}
+
 // restartingAsker is data-a answering every request `restarted`, naming boot,
 // or, where fresh, a boot it has not named before: a node restarting again.
 // Its validly signed reply comes from from and answers answers where set.
-// failFollow, where set, is the error every request after the first meets.
+// failFollow, where set, is the error every request after the first meets;
+// stall holds the first reply until the asker's context ends.
 type restartingAsker struct {
 	from, answers string
 	boot          string
 	fresh         bool
 	failFollow    error
+	stall         bool
 
 	mu sync.Mutex
 	to []string
@@ -168,6 +199,9 @@ func (a *restartingAsker) Ask(ctx context.Context, _ string, payload []byte, _ i
 	a.mu.Unlock()
 	if follow && a.failFollow != nil {
 		return nil, a.failFollow
+	}
+	if !follow && a.stall {
+		<-ctx.Done()
 	}
 	return [][]byte{fleetEnvelopes.sealReply(reply{Node: cmp.Or(a.from, "data-a"),
 		Request: cmp.Or(a.answers, req.ID), Unserved: unservedRestarted, Boot: boot})}, nil

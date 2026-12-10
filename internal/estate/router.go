@@ -1507,9 +1507,12 @@ func unsent(node, boot string, followed bool, err error) (reply, heard, error) {
 // node's boot followed, is answered `restarted` naming named: only a process
 // other than followed answers so, while followed, or the boot first asked, may
 // have run the request. It warns once per pair of boots and counts every time
-// ([twinsLogged]).
+// ([twinsLogged]); a named boot not of node's shape is logged as malformed.
 func (r *Router) twinBoots(ctx context.Context, node, named, followed string) string {
 	r.metrics.Add(metrics.EstateDuplicateBoots, 1, metrics.Attrs{"node": node})
+	if of, _, ok := config.SplitIncarnation(named); !ok || of != node {
+		named = malformedBoot
+	}
 	pair := strings.Join(slices.Sorted(slices.Values([]string{named, followed})), " ")
 	r.mu.Lock()
 	logged := r.twinsLogged[node] == pair
@@ -1522,6 +1525,11 @@ func (r *Router) twinBoots(ctx context.Context, node, named, followed string) st
 	return fmt.Sprintf("two processes answer as %s (%s and %s), so whether the "+
 		"request ran is unknown", node, named, followed)
 }
+
+// malformedBoot stands in a log line and a pair for a named boot that is no
+// boot of the node: the reply is signed by the fleet, but its words are logged
+// only in the shape a boot has.
+const malformedBoot = "(malformed boot)"
 
 // followBoot is the boot a [unservedRestarted] reply from node names, asked
 // once more in place of asked, or why it is not believed: another boot of node
