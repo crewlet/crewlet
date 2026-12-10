@@ -114,6 +114,11 @@ const (
 	WaitForRun = "wait_for_run"
 )
 
+// WaitForBrowser waits, within one call, for a person who took a browser
+// seat's browser to hand it back (internal/browser/control's Wait), whose
+// answers name it.
+const WaitForBrowser = "wait_for_browser"
+
 // The onboarding pass's two tools, which the builtins implement. The runner
 // offers them without discovery, the skill guard exempts the terminator, and
 // the prompts, the learning store's brief and the round-cap extension name

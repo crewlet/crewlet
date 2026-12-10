@@ -17,7 +17,7 @@
   - `internal/browser/boxhelper/control.TestAHoldLapsesWhenItsRenewalsStop`
   - `internal/browser/screen.TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire`
   - `internal/browser/boxhelper/live.TestARelayRestatesAHoldOnlyForWhatItsAnswerLeftIt`
-  - `internal/browser/control.TestEveryEndQueuesTheEnginesWordsOnce`
+  - `internal/browser/control.TestEveryEndQueuesTheEnginesWordsOnceAndAnUntoldEnd`
   - `internal/browser/control.TestAnEndReadOnlyAfterItsLeaseTurnedUnreadIsStillQueued`
   - `internal/browser/boxhelper/live.TestTheRelayHandsAHoldOverBeforeItsCommandsAndItsEndAfter`
   - `internal/browser/boxhelper/live.TestTheRelayMovesItsCursorOnlyOnceItHandedTheCommandsOver`

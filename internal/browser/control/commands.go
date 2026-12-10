@@ -11,8 +11,8 @@ import (
 
 // commandQueue is a job's commands for its box (the package doc's "The
 // commands"): numbered from 1, each waiting until a poll's after passes it, at
-// most coord.MaxBrowserControlEnds of them ended, the newest kept and none
-// refused. Its job's mu guards it.
+// most coord.MaxBrowserControlEnds of them ended and as many told, the newest
+// of each kept and none refused. Its job's mu guards it.
 type commandQueue struct {
 	// seq is the newest number a command took, 0 before the first.
 	seq     int64
@@ -23,16 +23,31 @@ type commandQueue struct {
 // ended waiting past coord.MaxBrowserControlEnds: the box keeps no more
 // untold either.
 func (q *commandQueue) ended(epoch int64, words string) {
+	q.push(browser.Command{Kind: browser.CommandEnded, Epoch: epoch, Words: words})
+}
+
+// told queues that a wait told the model how epoch ended ([Job.Wait]),
+// dropping the oldest told waiting past coord.MaxBrowserControlEnds: the box
+// keeps no more untold ends for one to drop.
+func (q *commandQueue) told(epoch int64) {
+	q.push(browser.Command{Kind: browser.CommandTold, Epoch: epoch})
+}
+
+// push numbers c next and queues it, dropping the oldest command of its kind
+// waiting past coord.MaxBrowserControlEnds.
+func (q *commandQueue) push(c browser.Command) {
 	q.seq++
-	q.waiting = append(q.waiting, browser.Command{Seq: q.seq, Kind: browser.CommandEnded, Epoch: epoch, Words: words})
-	ended := 0
-	for _, c := range q.waiting {
-		if c.Kind == browser.CommandEnded {
-			ended++
+	c.Seq = q.seq
+	q.waiting = append(q.waiting, c)
+	same := func(w browser.Command) bool { return w.Kind == c.Kind }
+	kept := 0
+	for _, w := range q.waiting {
+		if same(w) {
+			kept++
 		}
 	}
-	if ended > coord.MaxBrowserControlEnds {
-		at := slices.IndexFunc(q.waiting, func(c browser.Command) bool { return c.Kind == browser.CommandEnded })
+	if kept > coord.MaxBrowserControlEnds {
+		at := slices.IndexFunc(q.waiting, same)
 		q.waiting = slices.Delete(q.waiting, at, at+1)
 	}
 }

@@ -10,8 +10,8 @@ import (
 )
 
 // handedBack is a tenure the job's own compare-and-set ended as its person
-// handed the browser back: its epoch and what they said, their note kept only
-// until the end is told and traced.
+// handed the browser back: its epoch and what they said, their note kept here
+// only until the end is queued, kept untold and traced.
 type handedBack struct {
 	epoch  int64
 	result browser.HandBackResult

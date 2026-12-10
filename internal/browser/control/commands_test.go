@@ -32,24 +32,54 @@ func endedOf(seq, epoch int64, words string) browser.Command {
 	return browser.Command{Seq: seq, Kind: browser.CommandEnded, Epoch: epoch, Words: words}
 }
 
+// toldOf is the told command a job queues for epoch, numbered seq: a wait
+// told the model of its end.
+func toldOf(seq, epoch int64) browser.Command {
+	return browser.Command{Seq: seq, Kind: browser.CommandTold, Epoch: epoch}
+}
+
+// tenureAt is the tenure of launch's lease on s that e, an end a wait
+// answered, tells of: the one whose holder, start, end and how it ended it
+// names, each tenure a case reads this way held by a seat of its own.
+func tenureAt(t *testing.T, s *store, launch uuid.UUID, e End) coord.BrowserControlTenure {
+	t.Helper()
+	control, found, err := s.Backend.BrowserControl(t.Context(), launch)
+	if err != nil || !found {
+		t.Fatalf("read launch %s's browser control: %v, %v", launch, found, err)
+	}
+	tenures := control.Earlier
+	if control.Current != nil {
+		tenures = append(slices.Clone(tenures), *control.Current)
+	}
+	for _, tenure := range tenures {
+		if tenure.Holder.Seat == e.By && tenure.TakenAt.Equal(e.From) && tenure.EndedAt.Equal(e.To) &&
+			tenure.EndedBy == e.EndedBy && tenure.Ended() {
+			return tenure
+		}
+	}
+	t.Fatalf("launch %s's record carries no tenure a wait's end %+v tells of", launch, e)
+	return coord.BrowserControlTenure{}
+}
+
 // sameCommands reports whether a and b carry the same commands in order: a
 // batch's events make a command no == compares.
 func sameCommands(a, b []browser.Command) bool {
 	return slices.EqualFunc(a, b, func(x, y browser.Command) bool { return reflect.DeepEqual(x, y) })
 }
 
-// EVERY END QUEUES THE ENGINE'S WORDS ONCE: a person's control the job read
-// live and then reads ended, by a write the watch hears, has an ended queued,
-// its epoch and the engine's words for that end, in the move that drops its
-// hold, so the first answer stating no hold already carries it; reads after
-// it, a watch begun again among them, queue nothing more for that epoch; with
-// nothing passed, the newest coord.MaxBrowserControlEnds ended wait, numbered
-// from 1 in order, none refused; and a poll's after passes them, leaving the
-// cursor at the newest numbered.
+// EVERY END QUEUES THE ENGINE'S WORDS ONCE, AND AN UNTOLD END: a person's
+// control the job read live and then reads ended, by a write the watch hears,
+// has an ended queued, its epoch and the engine's words, in the move that
+// drops its hold, so the first answer stating no hold carries it; later reads,
+// a watch begun again among them, queue nothing more for that epoch; a wait
+// after six ends answers the newest coord.MaxBrowserControlEnds each once,
+// oldest first; with nothing passed, the newest that many endeds wait, and of
+// five waits' tolds, numbered from 1, none refused; a poll's after passes them.
 //
-// Mutations, each red: queue an ended at every read that finds the record's
-// tenure ended; drop the hold before queueing its end's words.
-func TestEveryEndQueuesTheEnginesWordsOnce(t *testing.T) {
+// Mutations, each red: queue an ended, or keep an untold end, at every read
+// that finds the record's tenure ended; drop the hold before queueing its
+// end's words; keep every untold end, or every told.
+func TestEveryEndQueuesTheEnginesWordsOnceAndAnUntoldEnd(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newStore()
@@ -104,23 +134,59 @@ func TestEveryEndQueuesTheEnginesWordsOnce(t *testing.T) {
 		}
 
 		var want []browser.Command
-		for seq := int64(2); seq <= 6; seq++ {
-			owner, epoch := take(t, s, launch, "kim")
+		epochs := []int64{epoch}
+		for i, holder := range []string{"kim", "lee", "max", "ned", "oli"} {
+			seq := int64(2 + i)
+			owner, epoch := take(t, s, launch, holder)
 			synctest.Wait()
 			end(t, s, launch, owner, epoch, coord.ControlRevoked)
 			synctest.Wait()
 			want = append(want, endedOf(seq, epoch, endWords(j.boundary, tenureOf(t, s, launch, epoch))))
+			epochs = append(epochs, epoch)
+		}
+		got, err := j.Wait(t.Context(), time.Minute)
+		var told []int64
+		for _, e := range got.Ends {
+			told = append(told, tenureAt(t, s, launch, e).Epoch)
+		}
+		if newest := epochs[len(epochs)-coord.MaxBrowserControlEnds:]; err != nil ||
+			got.Outcome != OutcomeEnded || !slices.Equal(told, newest) {
+			t.Errorf("a wait after six ends answered %s with the ends of epochs %v (%v), want the newest %d, %v, "+
+				"one an end, oldest first", got.Outcome, told, err, coord.MaxBrowserControlEnds, newest)
 		}
 		want = want[len(want)-coord.MaxBrowserControlEnds:]
+		for i, epoch := range epochs[len(epochs)-coord.MaxBrowserControlEnds:] {
+			want = append(want, toldOf(int64(7+i), epoch))
+		}
 		p, err := j.Poll(0, browser.MaxPollAnswerBytes)
-		if err != nil || !sameCommands(p.Commands, want) || p.Cursor != 6 {
-			t.Errorf("six ends none passed left %+v at cursor %d (%v), want the newest %d, %+v at 6", p.Commands,
-				p.Cursor, err, coord.MaxBrowserControlEnds, want)
+		if err != nil || !sameCommands(p.Commands, want) || p.Cursor != 10 {
+			t.Errorf("six ends none passed and a wait told left %+v at cursor %d (%v), want the newest %d of each, "+
+				"%+v at 10", p.Commands, p.Cursor, err, coord.MaxBrowserControlEnds, want)
 		}
 		if p, err := j.Poll(p.Cursor, browser.MaxPollAnswerBytes); err != nil || len(p.Commands) != 0 ||
-			p.Commands == nil || p.Cursor != 6 {
-			t.Errorf("a poll naming cursor 6 was answered %#v at cursor %d (%v), want no commands, [] not nil, "+
-				"at 6", p.Commands, p.Cursor, err)
+			p.Commands == nil || p.Cursor != 10 {
+			t.Errorf("a poll naming cursor 10 was answered %#v at cursor %d (%v), want no commands, [] not nil, "+
+				"at 10", p.Commands, p.Cursor, err)
+		}
+
+		want = nil
+		for i, holder := range []string{"pia", "quin", "ray", "sam", "tia"} {
+			owner, epoch := take(t, s, launch, holder)
+			synctest.Wait()
+			end(t, s, launch, owner, epoch, coord.ControlReleased)
+			synctest.Wait()
+			j.Report(reportOf(epoch, 0, i+1))
+			if got, err := j.Wait(t.Context(), time.Minute); err != nil || len(got.Ends) != 1 {
+				t.Fatalf("a wait after %s's reported end answered %+v (%v), want her end alone", holder, got, err)
+			}
+			seq := int64(11 + 2*i)
+			want = append(want, endedOf(seq, epoch, endWords(j.boundary, tenureOf(t, s, launch, epoch))),
+				toldOf(seq+1, epoch))
+		}
+		if p, err := j.Poll(10, browser.MaxPollAnswerBytes); err != nil || !sameCommands(p.Commands, want[2:]) ||
+			p.Cursor != 20 {
+			t.Errorf("five ends each told by a wait, none passed, left %+v at cursor %d (%v), want the newest %d "+
+				"of each kind, %+v at 20", p.Commands, p.Cursor, err, coord.MaxBrowserControlEnds, want[2:])
 		}
 	})
 }
