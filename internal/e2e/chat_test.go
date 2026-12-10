@@ -71,10 +71,9 @@ func speaker(t *testing.T, handle string) chatlet.Actor {
 // "no such record" that says nothing about what it was testing.
 func room(t *testing.T, n *node, actor chatlet.Actor, in chatlet.NewChannel) chatlet.Written {
 	t.Helper()
-	written, err := n.engine.ChatStore().CreateChannel(t.Context(), actor, in)
-	if err != nil {
-		t.Fatalf("create #%s: %v", in.Name, err)
-	}
+	written := admitted(t, "create #"+in.Name, func() (chatlet.Written, error) {
+		return n.engine.ChatStore().CreateChannel(t.Context(), actor, in)
+	})
 	if written.Outcome.Outcome == statelog.OutcomeUnknown {
 		t.Fatalf("creating #%s resolved to %q on the node that made it",
 			in.Name, written.Outcome.Outcome)
@@ -116,10 +115,9 @@ func sayWhole(t *testing.T, n *node, actor chatlet.Actor, channelID, key string,
 
 	t.Helper()
 	actor.OpKey = statelog.DeriveOpID(chatKeysBegan, "", "crewlet.e2e.chat", key)
-	written, err := n.engine.ChatStore().Post(t.Context(), actor, channelID, in)
-	if err != nil {
-		t.Fatalf("post to %s: %v", channelID, err)
-	}
+	written := admitted(t, "post to "+channelID, func() (chatlet.Written, error) {
+		return n.engine.ChatStore().Post(t.Context(), actor, channelID, in)
+	})
 	if written.Outcome.Outcome == statelog.OutcomeUnknown {
 		t.Fatalf("the post resolved to %q on the node that made it",
 			written.Outcome.Outcome)
@@ -170,6 +168,71 @@ func readTranscript(t *testing.T, n *node, viewer, channelID string) (chatlet.Tr
 func notYet(err error) bool {
 	var refused *statelog.Refused
 	return errors.As(err, &refused) && refused.Code.Retryable()
+}
+
+// admitted is one write of the case, sent again while the node refuses it
+// for now ([notYetWritten]), under the same operation: the refusal says
+// nothing was appended. That is the product's own caller's retry: a person's
+// write answers 503 with a Retry-After, and `crewlet chatlet` tells them to
+// run it again under the same -op-id (cmd/crewlet/keyedwrite.go:152,
+// keyedWrite.settle). Any other error fails the case.
+func admitted(t *testing.T, what string, write func() (chatlet.Written, error)) chatlet.Written {
+	t.Helper()
+	var (
+		written chatlet.Written
+		last    error
+	)
+	waitFor(t, what+" admitted", func() bool {
+		var err error
+		written, err = write()
+		switch {
+		case notYetWritten(err):
+			last = err
+			return false
+		case err != nil:
+			t.Fatalf("%s: %v", what, err)
+		}
+		return true
+	}, func() string { return fmt.Sprintf("last refused: %v", last) })
+	return written
+}
+
+// notYetWritten reports whether err is a write the node refused for now: a
+// refusal whose reason clears on this node without anybody acting
+// ([statelog.Reason.Retryable]), as a log's usage its broker did not read in
+// time is (`usage_unknown`), which appended nothing.
+func notYetWritten(err error) bool {
+	var refused *statelog.Unavailable
+	return errors.As(err, &refused) && refused.Reason.Retryable()
+}
+
+// A WRITE REFUSED FOR NOW IS SENT AGAIN, AND ANY OTHER ERROR FAILS THE CASE.
+//
+// Under load a member's read of a log's usage can go unanswered past its
+// budget, and the write is refused `usage_unknown` with nothing appended,
+// which sending it again answers: a prune that failed on it failed the
+// fleet's chat claim (crewlet/crewlet#2037). A refusal no wait clears, or an
+// error that is no refusal, still fails.
+//
+// Mutation: send again on any refusal, or on none, and this goes red.
+func TestAWriteRefusedForNowIsSentAgain(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"a log's usage left unread", fmt.Errorf("chat: %w",
+			&statelog.Unavailable{Reason: statelog.ReasonUsageUnknown}), true},
+		{"a full log", &statelog.Unavailable{Reason: statelog.ReasonLogFull}, false},
+		{"a record too large", &statelog.Unavailable{Reason: statelog.ReasonRecordTooLarge}, false},
+		{"an error that is no refusal", errors.New("no such room"), false},
+		{"no error", nil, false},
+	} {
+		if got := notYetWritten(tc.err); got != tc.want {
+			t.Errorf("%s: notYetWritten is %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }
 
 // A POLL READS A REFUSAL ASKING AGAIN CAN ANSWER AS NOT YET, AND ANY OTHER
@@ -480,12 +543,11 @@ func claimAMessageOnOneNodeWakesASeatOnAnotherAndTheFleetAgrees(t *testing.T, c 
 	// write as the person or credential that sent them, the retention duty as
 	// the engine ([chatlet.AuthorSystem]), and the guard admits no agent, so a
 	// turn can never delete a year of decisions as a side effect.
-	pruned, err := c.nodes[0].engine.ChatStore().Prune(t.Context(),
-		speaker(t, "founder"), statelog.NewOpID(time.Now(), "prune-"+made.ID),
-		made.ID, time.Now().UTC())
-	if err != nil {
-		t.Fatalf("prune: %v", err)
-	}
+	pruneOp, cutoff := statelog.NewOpID(time.Now(), "prune-"+made.ID), time.Now().UTC()
+	pruned := admitted(t, "prune", func() (chatlet.Written, error) {
+		return c.nodes[0].engine.ChatStore().Prune(t.Context(), speaker(t, "founder"), pruneOp,
+			made.ID, cutoff)
+	})
 	for i, n := range c.nodes {
 		if err := n.engine.WaitReached(t.Context(), pruned.Outcome.Position); err != nil {
 			t.Fatalf("member %d never applied the prune: %v", i, err)
