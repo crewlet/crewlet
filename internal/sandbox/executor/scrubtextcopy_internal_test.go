@@ -200,7 +200,9 @@ func (p *chunkPins) see(tokens []*mediaToken) {
 // is scanned conservatively (the runtime's scanConservative), so a stale word
 // there keeps any object one cycle more, likelier on a loaded parallel run
 // (#2479). A chunk anything still references outlives every collection, so
-// the further ones end only a false hold.
+// the further ones end only a false hold. Ten, since a false hold must recur
+// at every one, each time a preempted frame holding a stale word into the
+// same chunk, and they run only once a check finds a chunk dropped.
 const pinCollections = 10
 
 // handedBack is how many chunks seen, held by no copy of tokens, are left after
