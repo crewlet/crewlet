@@ -196,18 +196,6 @@ type Broker interface {
 	Serve(ctx context.Context, subject string, answers int, h queue.AnswerFunc) (queue.Unsubscribe, error)
 }
 
-// Roster is the fleet's membership: the presence leases (internal/coord,
-// ListLive's node class).
-type Roster interface {
-	// Present says whether a node is still in the fleet. (false, nil) is a
-	// node definitively gone; an error is a store that could not say, which
-	// is never read as gone.
-	Present(ctx context.Context, node string) (bool, error)
-	// Nodes is every node in the fleet now: how many answers a probe waits
-	// for.
-	Nodes(ctx context.Context) ([]string, error)
-}
-
 // Server is the running node's half: the service that holds its turns. The
 // assistant's service implements it.
 type Server interface {
@@ -244,8 +232,9 @@ const (
 	// and the client asks again.
 	ReachUnreachable Reach = "unreachable"
 	// ReachGone is a runner that is gone: its node said it is not running
-	// the turn, or its node has left the fleet. The turn died with it and is
-	// closed interrupted.
+	// the turn, or no process of its node holds a runner lease
+	// ([coord.ClassAssistantRunner]). The turn died with it and is closed
+	// interrupted.
 	ReachGone Reach = "gone"
 )
 
@@ -255,8 +244,8 @@ var Reaches = []Reach{ReachServed, ReachUnreachable, ReachGone}
 // Valid reports whether r is a reach this build knows.
 func (r Reach) Valid() bool { return slices.Contains(Reaches, r) }
 
-// FleetOptions is what a [Fleet] is built from. Every field but AskBudget and
-// Now is REQUIRED.
+// FleetOptions is what a [Fleet] is built from. Every field but AskBudget,
+// Metrics and Now is REQUIRED.
 type FleetOptions struct {
 	// Node is this node's id: what a request names to reach it, and what
 	// its frames say they came from.
@@ -265,7 +254,11 @@ type FleetOptions struct {
 	// names it (config.NewIncarnation), the one a stop must name.
 	Incarnation string
 	Broker      Broker
-	Roster      Roster
+	// Leases is the coordination store this process holds its runner lease
+	// in and reads every other process's from ([runnerLease]).
+	Leases Leases
+	// LeaseTTL is the runner lease's TTL: the deployment's seat lease TTL.
+	LeaseTTL time.Duration
 	// Cipher encrypts every frame and replayed page (internal/secrets).
 	Cipher Cipher
 	// Frames, Replays and Stops are the three channels, built by the
@@ -275,10 +268,6 @@ type FleetOptions struct {
 	Frames  *signedask.OneWay[Sealed]
 	Replays *signedask.Channel[ReplayRequest, ReplayReply]
 	Stops   *signedask.Channel[StopRequest, StopReply]
-	// Taken is this node's own file as the stop channel's guard keeps the id
-	// of every stop it takes in it, so a stop replayed after a restart is
-	// refused ([StopRequest.Writes]).
-	Taken signedask.Ledger
 	// AskBudget bounds one ask; zero is [DefaultAskBudget]. It must exceed
 	// the margin a replay's answer is given to cross the broker (replyMargin),
 	// or every replay would read nothing.
@@ -303,12 +292,12 @@ type Fleet struct {
 	incarnation string
 	metrics     *metrics.Recorder
 	broker      Broker
-	roster      Roster
+	leases      Leases
+	leaseTTL    time.Duration
 	cipher      Cipher
 	frames      *signedask.OneWay[Sealed]
 	replays     *signedask.Channel[ReplayRequest, ReplayReply]
 	stops       *signedask.Channel[StopRequest, StopReply]
-	taken       signedask.Ledger
 	held        signedask.Meter
 	askBudget   time.Duration
 	answers     *queue.AnswerBudget
@@ -317,8 +306,9 @@ type Fleet struct {
 
 	// out is the publish backlog the sender drains in order.
 	out chan wire.Frame
-	// replayTaken and stopTaken are the request ids this node has taken;
-	// stopTaken is built over taken at [Fleet.Start].
+	// replayTaken and stopTaken are the request ids this process has taken,
+	// in memory: a copy replayed after a restart names an earlier boot, and
+	// a stop is taken only by the boot it names ([StopRequest.To]).
 	replayTaken, stopTaken *signedask.Guard
 	// twins is, per node, the last pair of boots logged answering a stop as
 	// it at once ([Fleet.twinBoots]).
@@ -326,6 +316,7 @@ type Fleet struct {
 
 	mu      sync.Mutex
 	server  Server
+	runner  *runnerLease
 	stopped []queue.Unsubscribe
 	cancel  context.CancelFunc
 	sending sync.WaitGroup
@@ -336,9 +327,9 @@ func NewFleet(o FleetOptions) (*Fleet, error) {
 	var missing []string
 	for name, absent := range map[string]bool{
 		"Node": strings.TrimSpace(o.Node) == "", "Broker": o.Broker == nil,
-		"Roster": o.Roster == nil, "Cipher": o.Cipher == nil, "Frames": o.Frames == nil,
-		"Replays": o.Replays == nil, "Stops": o.Stops == nil, "Answers": o.Answers == nil,
-		"Taken": o.Taken == nil,
+		"Leases": o.Leases == nil, "LeaseTTL": o.LeaseTTL <= 0, "Cipher": o.Cipher == nil,
+		"Frames": o.Frames == nil, "Replays": o.Replays == nil, "Stops": o.Stops == nil,
+		"Answers": o.Answers == nil,
 	} {
 		if absent {
 			missing = append(missing, name)
@@ -371,15 +362,16 @@ func NewFleet(o FleetOptions) (*Fleet, error) {
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	return &Fleet{node: o.Node, incarnation: o.Incarnation, metrics: o.Metrics, broker: o.Broker,
-		roster: o.Roster, cipher: o.Cipher, frames: o.Frames, replays: o.Replays, stops: o.Stops,
-		taken: o.Taken, askBudget: budget,
-		answers: o.Answers, held: o.Held, now: now, log: logging.Get("assistant.live"),
-		out: make(chan wire.Frame, PublishBacklog), replayTaken: o.Replays.Guard(o.Held)}, nil
+		leases: o.Leases, leaseTTL: o.LeaseTTL, cipher: o.Cipher, frames: o.Frames, replays: o.Replays,
+		stops: o.Stops, askBudget: budget, answers: o.Answers, held: o.Held, now: now,
+		log: logging.Get("assistant.live"), out: make(chan wire.Frame, PublishBacklog),
+		replayTaken: o.Replays.Guard(o.Held), stopTaken: o.Stops.Guard(o.Held)}, nil
 }
 
-// Start makes this node an answerer of its peers' replays and Stops for the
-// turns server holds, and starts the sender that tells the fleet this node's
-// frames. Once.
+// Start claims this process's runner lease, makes this node an answerer of its
+// peers' replays and Stops for the turns server holds, and starts the sender
+// that tells the fleet this node's frames. Once. NOT SERVED where the runner
+// lease is not held ([claimRunner]): the error ends the node's start.
 func (f *Fleet) Start(ctx context.Context, server Server) error {
 	if server == nil {
 		return errors.New("live: a fleet answers for a server, and none was given")
@@ -389,13 +381,10 @@ func (f *Fleet) Start(ctx context.Context, server Server) error {
 	if f.server != nil {
 		return errors.New("live: the fleet half is already started")
 	}
-	// NOT SERVED where the file cannot say which stops this node took
-	// before it restarted: the error ends the node's start.
-	stopTaken, err := f.stops.KeptGuard(ctx, f.taken, f.now(), f.held)
+	runner, err := claimRunner(ctx, f.leases, f.incarnation, f.leaseTTL, f.log)
 	if err != nil {
-		return fmt.Errorf("live: %w", err)
+		return err
 	}
-	f.stopTaken = stopTaken
 	for _, s := range []struct {
 		subject string
 		answer  queue.AnswerFunc
@@ -410,11 +399,11 @@ func (f *Fleet) Start(ctx context.Context, server Server) error {
 			// The answerers already serving are withdrawn, and a failure to
 			// withdraw one is reported beside the failure to serve.
 			return errors.Join(fmt.Errorf("live: serve %s: %w", s.subject, err),
-				f.withdrawLocked(context.WithoutCancel(ctx)))
+				f.withdrawLocked(context.WithoutCancel(ctx)), runner.release(ctx))
 		}
 		f.stopped = append(f.stopped, stop)
 	}
-	f.server = server
+	f.server, f.runner = server, runner
 	sendCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	f.cancel = cancel
 	f.sending.Add(1)
@@ -422,18 +411,23 @@ func (f *Fleet) Start(ctx context.Context, server Server) error {
 	return nil
 }
 
-// Close withdraws this node as an answerer and stops its sender, before the
-// broker closes. The frames still in the backlog are not sent: every follower
-// of them falls back to the transcript.
+// Close withdraws this node as an answerer, stops its sender and releases its
+// runner lease, before the broker closes, once the service has ended every
+// turn it ran (cmd/crewlet's closeAssistant). The frames still in the backlog
+// are not sent: every follower of them falls back to the transcript.
 func (f *Fleet) Close(ctx context.Context) error {
 	f.mu.Lock()
-	cancel := f.cancel
+	cancel, runner := f.cancel, f.runner
+	f.runner = nil
 	err := f.withdrawLocked(ctx)
 	f.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
 	f.sending.Wait()
+	if runner != nil {
+		err = errors.Join(err, runner.release(ctx))
+	}
 	return err
 }
 
@@ -659,9 +653,8 @@ func (f *Fleet) catchUp(ctx context.Context, owner, turn uuid.UUID, node string,
 
 // Stop asks the process to stop owner's turn, its incarnation as the turn's
 // row names it ([StopRequest.To]), answering the state it ended in. It is
-// asked first, whatever the roster says, since a draining node holds no
-// presence lease and still runs its turns; the roster is read only when
-// nobody answers ([Fleet.absent]). A node that restarted since answers
+// asked first, and the runner leases are read only when nobody answers
+// ([Fleet.absent]). A node that restarted since answers
 // [AnswerRestarted] with the boot it runs now, asked ONCE more at once, since
 // a turn retried after a restart keeps its id; a `restarted` answering that
 // follow is two processes as one node ([Fleet.twinBoots]), believed in
@@ -768,19 +761,21 @@ func (t *twinsLog) fresh(node, pair string) bool {
 	return before != pair
 }
 
-// absent is what a request nobody answered found: a runner whose node has
-// left the fleet is gone, and one the roster still counts, or cannot say it
-// does not, is unreachable. A roster that cannot answer is logged rather than
+// absent is what a request to node nobody answered found: gone where no
+// process of node holds a runner lease, and unreachable where one does, or the
+// store cannot say. Any process of the node, not only the boot a stop named:
+// a later boot runs a turn retried after a restart under the same id, and a
+// replay names a node. A store that cannot answer is logged rather than
 // returned: the turn is left open, never ended on a guess.
 func (f *Fleet) absent(ctx context.Context, node string) Reach {
-	present, err := f.roster.Present(ctx, node)
+	running, err := runners(ctx, f.leases)
 	if err != nil {
 		f.log.WarnContext(ctx, "assistant_runner_unknown", "node", node, "error", err,
-			"detail", "the runner did not answer and the fleet's roster could not say "+
-				"whether its node is still present; the turn is left open")
+			"detail", "the runner did not answer and the coordination store could not say "+
+				"whether a process of its node still runs turns; the turn is left open")
 		return ReachUnreachable
 	}
-	if present {
+	if running[node] {
 		return ReachUnreachable
 	}
 	return ReachGone

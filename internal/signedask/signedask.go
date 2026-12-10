@@ -284,10 +284,10 @@ type Request interface {
 	// for its answer.
 	Binding() (id string, deadline time.Time)
 
-	// Writes reports whether carrying the request out changes anything a
-	// second run would change again: a write as the actor it names, a voter
-	// removed, a note offered, a turn stopped. Its id is then kept in the
-	// node's own file until its window ends ([Channel.KeptGuard]).
+	// Writes reports whether carrying the request out changes anything a second
+	// run would change again: a write as the actor it names, a voter removed, a
+	// note offered. Its id is then kept in the node's own file until its window
+	// ends ([Channel.KeptGuard]).
 	Writes() bool
 }
 

@@ -42,21 +42,25 @@
 // before it answers (channels.go, `not_yours`) and which only the node a
 // request names answers. A stop names the process the turn's row recorded at
 // its start (assistantdomain.Turn.Incarnation), its node's presence lease's
-// owner then (`{node}:{boot}`), and is asked whatever the roster says, since a
-// draining node gives up its lease and still runs its turns. Another boot of
-// the node answers `restarted` naming the boot it runs now, asked once more,
-// and a second `restarted` is two processes under one node id, believed in
-// nothing ([Fleet.Stop]); a row naming no boot, an older build's, leaves the
-// stop unavailable, never gone. A replay carries its asker's wait, which the
-// running node counts from the request's arrival on its own clock to end its
-// read a reply's margin before the asker stops listening, whatever either clock
-// reads; one carrying none is refused. Each channel admits a request until its
+// owner then (`{node}:{boot}`), and is asked first. Another boot of the node
+// answers `restarted` naming the boot it runs now, asked once more, and a
+// second `restarted` is two processes under one node id, believed in nothing
+// ([Fleet.Stop]); a row naming no boot, an older build's, leaves the stop
+// unavailable, never gone. A replay carries its asker's wait, which the running
+// node counts from the request's arrival on its own clock to end its read a
+// reply's margin before the asker stops listening, whatever either clock reads;
+// one carrying none is refused. Each channel admits a request until its
 // deadline and two clocks' allowance ([ReplayClockAllowance],
-// [StopClockAllowance]). A request nobody answers is a runner gone only when
-// the roster says its node left the fleet; a roster that cannot be read is
-// never gone, since a live runner would be misreported as dead. A runner that
-// died is answered by the persisted transcript as a snapshot, and the turn is
-// closed interrupted by exactly one node.
+// [StopClockAllowance]), and a copy inside it is refused by the process that
+// took it; after a restart a stop's copy names an earlier boot. A request
+// nobody answers is a runner gone only when no process of its node holds a
+// runner lease (coord.ClassAssistantRunner, runner.go): every process holds one
+// from its fleet's start until it has ended every turn it ran, through a drain
+// that gives presence up, so a draining node's turns are never read as gone
+// while they run. A store that cannot be read is never gone, since a live
+// runner would be misreported as dead. A runner that died is answered by the
+// persisted transcript as a snapshot, and the turn is closed interrupted by
+// exactly one node.
 //
 // # One numbering across the fleet
 //

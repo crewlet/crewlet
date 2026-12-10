@@ -30,21 +30,6 @@ import (
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
-// present is the fleet's roster: the nodes named are present.
-type present map[string]bool
-
-func (p present) Present(_ context.Context, node string) (bool, error) { return p[node], nil }
-
-func (p present) Nodes(context.Context) ([]string, error) {
-	var out []string
-	for n, ok := range p {
-		if ok {
-			out = append(out, n)
-		}
-	}
-	return out, nil
-}
-
 // bootOf is node's incarnation in these cases.
 func bootOf(node string) string { return node + ":boot-1" }
 
@@ -62,7 +47,7 @@ func fleetAsking(t *testing.T, budget time.Duration, a, b evals.RigOptions) (*as
 
 	t.Helper()
 	broker := queuememory.NewBroker()
-	roster := present{"node-a": true, "node-b": true}
+	leases := memory.New()
 	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1",
 		Keys: map[string][]byte{"k1": bytes.Repeat([]byte{7}, 32)}})
 	if err != nil {
@@ -88,9 +73,9 @@ func fleetAsking(t *testing.T, budget time.Duration, a, b evals.RigOptions) (*as
 			t.Fatal(err)
 		}
 		f, err := live.NewFleet(live.FleetOptions{Held: signedasktest.Uncounted, Node: node,
-			Incarnation: bootOf(node), Broker: q, Roster: roster,
+			Incarnation: bootOf(node), Broker: q, Leases: leases, LeaseTTL: time.Hour,
 			Cipher: cipher, Frames: frames, Replays: replays, Stops: stops, AskBudget: budget,
-			Taken: signedasktest.NewLedger(), Answers: queue.NewAnswerBudget(nil)})
+			Answers: queue.NewAnswerBudget(nil)})
 		if err != nil {
 			t.Fatal(err)
 		}

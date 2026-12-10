@@ -374,29 +374,32 @@ flowchart TD
   appliers through, because it reaches dashboards as chat messages and datastore
   documents. A node takes each request once and refuses its replay until the
   request's deadline, plus the allowance its channel gives two nodes' clocks,
-  has passed. It keeps the id of every request whose replay
-  would write (an estate write, a broker removal, an Ask Crewlet stop) in its
-  own file until then, committed before the request runs, so a replay after a
-  restart is refused too, and a write whose id the file refuses runs nothing
-  there. The ids that arrive while one commit is in flight share the next, so a
-  burst of writes costs one fsync per commit, not one per write. An estate
-  request and every fleet broker request also name the node they are asked of as
-  it runs now, the owner of its presence lease, and only that node under that
-  boot takes one: a copy reaching another node runs nothing there and takes no
-  id, and a node restarted since its asker read the fleet's presence answers
-  that it ran nothing, naming its own boot in its signed answer. An Ask Crewlet
-  stop names the process its turn's row recorded when the turn started, so a
-  node draining with its presence lease given up still stops its turns, and a
-  row an older build wrote, naming no boot, leaves the stop unavailable and the
-  turn open. A restart is no fault: the asker asks the boot the answer names
-  once more at once, inside the same wait, and never counts the node as silent.
-  The answer names the boot because after a crash the old process's presence
-  lease stays live until it lapses (up to the lease TTL, 45 seconds by default),
-  and the fleet's presence names the old boot until then. If another boot then
-  answers the same way, two live processes run under one node id, and the asker
-  does not believe the answer: a write that may run only once ends with its
-  outcome unknown rather than being asked of another node, and the asker logs a
-  warning naming both boots and counts `crewlet.estate.duplicate_boots`
+  has passed. It keeps the id of every request whose replay would write (an
+  estate write, a broker removal) in its own file until then, committed before
+  the request runs, so a replay after a restart is refused too, and a write
+  whose id the file refuses runs nothing there. The ids that arrive while one
+  commit is in flight share the next, so a burst of writes costs one fsync per
+  commit, not one per write. An estate request and every fleet broker request
+  also name the node they are asked of as it runs now, the owner of its presence
+  lease, and only that node under that boot takes one: a copy reaching another
+  node runs nothing there and takes no id, and a node restarted since its asker
+  read the fleet's presence answers that it ran nothing, naming its own boot in
+  its signed answer. An Ask Crewlet stop names the process its turn's row
+  recorded when the turn started, so a node draining with its presence lease
+  given up still stops its turns, and a row an older build wrote, naming no
+  boot, leaves the stop unavailable and the turn open. A stop or a replay nobody
+  answers reads the turn's runner gone only once no process of its node holds an
+  Ask Crewlet runner lease, which a process holds from its start until it has
+  ended every turn it ran, through a drain; until then the turn stays open. A
+  restart is no fault: the asker asks the boot the answer names once more at
+  once, inside the same wait, and never counts the node as silent. The answer
+  names the boot because after a crash the old process's presence lease stays
+  live until it lapses (up to the lease TTL, 45 seconds by default), and the
+  fleet's presence names the old boot until then. If another boot then answers
+  the same way, two live processes run under one node id, and the asker does not
+  believe the answer: a write that may run only once ends with its outcome
+  unknown rather than being asked of another node, and the asker logs a warning
+  naming both boots and counts `crewlet.estate.duplicate_boots`
   (`crewlet.broker.duplicate_boots` for a broker request,
   `crewlet.assistant.duplicate_boots` for a stop). So does an answer whose boot
   there was no time left to ask, without the warning: the boot first asked may

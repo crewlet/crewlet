@@ -98,9 +98,9 @@ func TestAStopNotForThisProcessRunsNothingAndKeepsNoID(t *testing.T) {
 		{to: ":boot-1"},
 		{to: "node-a:boot-0", restarted: true},
 	} {
-		file := signedasktest.NewLedger()
+		held := &signedasktest.Held{}
 		srv := running()
-		here, _ := nodeOver(t, memory.NewBroker(), "node-a", fleet, srv, file)
+		here, _ := nodeAs(t, memory.NewBroker(), bootOf("node-a"), fleet, srv, nodeOpts{held: held.Meter})
 		id := signedask.NewID()
 		stop, err := here.stops.SealRequest(StopRequest{V: FleetWireVersion, ID: id,
 			Deadline: time.Now().Add(time.Minute), To: tc.to, Owner: owner, Turn: turnB})
@@ -108,7 +108,7 @@ func TestAStopNotForThisProcessRunsNothingAndKeepsNoID(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, err := here.answerStop(t.Context(), stop)
-		if n := file.Len(StopChannel); n != 0 || len(srv.stopped) != 0 {
+		if n := held.Taken(StopChannel); n != 0 || len(srv.stopped) != 0 {
 			t.Errorf("a stop to %q kept %d ids and stopped %v; want neither", tc.to, n, srv.stopped)
 		}
 		if !tc.restarted {
@@ -136,7 +136,7 @@ func TestAStopFollowsARestartOnce(t *testing.T) {
 	b := memory.NewBroker()
 	fleet := keysOf(t, "fleet-material", 1)
 	srv := running()
-	nodeAs(t, b, "node-a:boot-2", fleet, srv, signedasktest.NewLedger(), nil, twoNodes)
+	nodeAs(t, b, "node-a:boot-2", fleet, srv, nodeOpts{})
 	asker, _ := node(t, b, "node-b", fleet, &server{})
 	state, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-a"))
 	if err != nil || reach != ReachServed || state != wire.TurnStopped || len(srv.stopped) != 1 {
@@ -157,8 +157,7 @@ func TestTwoProcessesUnderOneNodeIDLeaveAStopUnknown(t *testing.T) {
 	b := memory.NewBroker()
 	fleet := keysOf(t, "fleet-material", 1)
 	logged := &aboveDebug{}
-	asker, _ := nodeAs(t, b, bootOf("node-b"), fleet, &server{}, signedasktest.NewLedger(),
-		slog.New(logged), twoNodes)
+	asker, _ := nodeAs(t, b, bootOf("node-b"), fleet, &server{}, nodeOpts{logger: slog.New(logged)})
 	rec, err := metrics.New()
 	if err != nil {
 		t.Fatal(err)

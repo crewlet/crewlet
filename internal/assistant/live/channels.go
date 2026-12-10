@@ -124,11 +124,11 @@ type StopRequest struct {
 // Binding is the request's id and deadline (internal/signedask).
 func (r StopRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
-// Writes is true: a stop ends a turn, and a turn's id is its client's
-// idempotency key's, so a turn retried on the node after a restart is the
-// turn a replayed stop names (internal/signedask). Kept only in a data node's
-// durable file: only ingress serves stops, and ingress requires data.
-func (r StopRequest) Writes() bool { return true }
+// Writes is false: a stop is taken only by the boot it names ([StopRequest.To]),
+// so a copy replayed after a restart, even of a turn retried under the same id,
+// is answered `restarted` and stops nothing, and the in-memory guard refuses a
+// copy inside one process (internal/signedask).
+func (r StopRequest) Writes() bool { return false }
 
 // StopReply is the running node's answer: the state the turn ended in, where
 // Answer is [AnswerDone]. A state and nothing a person wrote.
@@ -277,11 +277,12 @@ func askEach[Q addressed, R reply, PQ binder[Q]](ctx context.Context, f *Fleet,
 // LastSeq is the newest seq any node of the fleet numbered for owner's turn,
 // and the node that holds it, zero and empty where none did: the floor a
 // node opening the turn's next segment numbers after ([Hub.Open]), and where
-// a stream of a turn no record names the newest segment of is answered. Every node the roster counts is asked at once,
-// and the probe ends as soon as each has answered; a roster that cannot be
-// read leaves it to wait out its budget for whoever answers.
+// a stream of a turn no record names the newest segment of is answered. Every
+// node is asked at once, and the probe ends as soon as each node a runner lease
+// names ([runners]) has answered; a store that cannot be read leaves it to wait
+// out its budget for whoever answers.
 func (f *Fleet) LastSeq(ctx context.Context, owner, turn uuid.UUID) (string, uint64, error) {
-	nodes, err := f.roster.Nodes(ctx)
+	nodes, err := runners(ctx, f.leases)
 	if err != nil {
 		f.log.WarnContext(ctx, "assistant_probe_roster_unread", "turn", turn, "error", err,
 			"detail", "the probe waits out its budget for every node that answers")
@@ -446,7 +447,7 @@ func (f *Fleet) answerReplay(ctx context.Context, raw []byte) ([]byte, error) {
 	}
 	if req.Probe {
 		// EVERY NODE ANSWERS A PROBE, one that knows nothing of the turn
-		// included, so the asker can stop as soon as the roster has.
+		// included, so the asker can stop as soon as every runner has.
 		last, probeErr := server.LastHere(ctx, req.Owner, req.Turn)
 		switch {
 		case errors.Is(probeErr, ErrNotRunning):
@@ -482,8 +483,8 @@ func (f *Fleet) answerReplay(ctx context.Context, raw []byte) ([]byte, error) {
 		out.Answer = AnswerNotYours
 	case err != nil:
 		// A FAULT this node cannot answer through, answered by nobody: the
-		// asker hears a runner that did not answer, which the roster
-		// tells from one that is gone.
+		// asker hears a runner that did not answer, which the runner
+		// leases tell from one that is gone.
 		return nil, fmt.Errorf("live: replay turn %s: %w", req.Turn, err)
 	default:
 		page := pageOf(frames, ended)
