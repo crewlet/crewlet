@@ -104,7 +104,7 @@ func TestAParkedStreamWritesWhatOneNeverParkedDoes(t *testing.T) {
 // saying the same.
 func sameAnswer(a, b error) bool {
 	if a == nil || b == nil {
-		return a == b
+		return a == nil && b == nil
 	}
 	return a.Error() == b.Error() && errors.Is(a, redact.ErrDecidedEarly) == errors.Is(b, redact.ErrDecidedEarly)
 }
