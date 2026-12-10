@@ -111,7 +111,7 @@ type Blocks struct {
 	// on every turn rather than a fixed section of every prompt.
 	Systems      string
 	SystemsNamed int
-	// SystemsLate says the atlas read missed [SystemsTimeout], so Systems
+	// SystemsLate says the atlas read missed its [Systems.Deadline], so Systems
 	// is [UnreadSystemsHint]: counted, since a deadline missed on every turn
 	// is a fleet whose atlas the seats never see.
 	SystemsLate bool

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -57,7 +58,7 @@ func (e *Engine) atlasLog(context.Context) (builtin.AtlasLogReads, bool) {
 // listings are this node's watched copy, never the store's: a turn's read
 // would wait on each crossing a link (unread until the watch answers).
 func (e *Engine) atlasRecords(ctx context.Context) gather.Sources {
-	var src gather.Sources
+	src := gather.Sources{Coordination: e.coordinationTopology()}
 	if e.backends != nil {
 		if e.backends.Fleet != nil {
 			src.Listings, src.SignIns, src.ServerTests = e, e.backends.Fleet, e.backends.Fleet
@@ -216,6 +217,17 @@ func (e *Engine) turnReadsAtlas(ctx context.Context, company *Company, handle st
 	return d.Allowed
 }
 
+// coordinationTopology is the topology of the broker this node's coordination
+// store runs on, the flag that store is built with (coordinationStoresOf): it sets
+// how long a listing of it may take ([gather.ListingBound]). Solo where the
+// node has no bootstrap, which waits the longer term.
+func (e *Engine) coordinationTopology() jsprovision.Clustered {
+	if e == nil || e.boot == nil {
+		return false
+	}
+	return jsprovision.Clustered(clusteredStream(e.boot))
+}
+
 // atlasSystems is the atlas a turn's prompt names entries from, as the seat
 // reads it, a private address only within its own reach. Gitlet's
 // repositories are left to the atlas tools: they read as the seat under its
@@ -232,6 +244,12 @@ func (s atlasSystems) Systems(ctx context.Context, r prefetch.Request) (atlas.Vi
 		statelog.Freshness{Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)}, time.Now().UTC())
 	view, _ := builtin.AtlasForSeat(answer.View, settings.Company, r.Seat)
 	return view, true, nil
+}
+
+// Deadline is the most the read behind [atlasSystems.Systems] waits on this
+// node's coordination store ([gather.ReadDeadline]).
+func (s atlasSystems) Deadline() time.Duration {
+	return gather.ReadDeadline(s.engine.coordinationTopology())
 }
 
 // AtlasSettingsFor is the settings deps reads, and false where it reads none.

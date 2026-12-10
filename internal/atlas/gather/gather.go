@@ -34,6 +34,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -65,6 +66,11 @@ type Sources struct {
 	AccessLog    AccessLog
 	Usage        Usage
 	Alarms       Alarms
+
+	// Coordination is the topology of the broker the coordination sources
+	// are read from, which sets how long a listing may take ([ListingBound]).
+	// The zero value, solo, waits the longer term.
+	Coordination jsprovision.Clustered
 }
 
 // Request is one read of the atlas.

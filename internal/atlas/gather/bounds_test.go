@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -96,24 +97,42 @@ func (b *bounded) ServerToolCalls(ctx context.Context, q usage.ServerToolCallsQu
 	return b.base.Usage.ServerToolCalls(ctx, q)
 }
 
-// EVERY STORE READ OF AN ATLAS READ IS ASKED UNDER THE BOUND OF ITS KIND, AND
-// THERE ARE AS MANY AS A CALLER IS SIZED FOR: a caller waiting on a read (the
-// systems prefetch's SystemsTimeout) counts its waits as [gather.ReadWaves] of
-// the longest bound, so a read asked under no bound or another kind's, or one
-// more store read than [gather.StoreReads], waits longer than it was sized
-// for. The MCP listings are this node's memory, no store read, and take no
-// bound or slot.
+// EVERY STORE READ OF AN ATLAS READ IS ASKED UNDER THE BOUND OF ITS KIND ON
+// ITS BROKER, AND THERE ARE AS MANY AS A CALLER IS SIZED FOR: a caller waiting
+// on a read waits [gather.ReadDeadline], [gather.ReadWaves] of the longest
+// bound, so a read asked under no bound or another kind's, a listing under
+// another topology's ask term, or one more store read than
+// [gather.StoreReads], waits longer than it was sized for. The MCP listings
+// are this node's memory, no store read, and take no bound or slot.
 //
-// Mutation: ask a read under the read's own context or under the estate
-// bound where it lists, or add a store read without counting it: red.
+// Mutation: ask a read under the read's own context, under the estate bound
+// where it lists, or under a cluster's term on a solo broker, or add a store
+// read without counting it: red.
 func TestEveryStoreReadOfAnAtlasReadHasTheBoundOfItsKind(t *testing.T) {
 	t.Parallel()
 	if want := (gather.StoreReads + gather.ReadsInFlight - 1) / gather.ReadsInFlight; gather.ReadWaves != want {
 		t.Errorf("ReadWaves is %d, want %d store reads in waves of %d: %d", gather.ReadWaves,
 			gather.StoreReads, gather.ReadsInFlight, want)
 	}
+	for _, topology := range []jsprovision.Clustered{false, true} {
+		t.Run(topologyName(topology), func(t *testing.T) {
+			t.Parallel()
+			storeReadsBoundedOn(t, topology)
+		})
+	}
+}
+
+func topologyName(c jsprovision.Clustered) string {
+	if c {
+		return "clustered"
+	}
+	return "solo"
+}
+
+func storeReadsBoundedOn(t *testing.T, topology jsprovision.Clustered) {
 	c := company()
 	base := records(t, c)
+	base.Coordination = topology
 	synctest.Test(t, func(t *testing.T) {
 		b := &bounded{base: base}
 		src := base
@@ -123,7 +142,8 @@ func TestEveryStoreReadOfAnAtlasReadHasTheBoundOfItsKind(t *testing.T) {
 		// each read's own bound ends its bound from here.
 		began := time.Now()
 		gather.Read(t.Context(), src, gather.Request{Company: c, Revision: "r1", Now: now})
-		bounds := map[string]time.Duration{"listing": gather.ListingBound, "estate": gather.EstateBound}
+		bounds := map[string]time.Duration{"listing": jsprovision.LookupBudget + topology.AskTerm(),
+			"estate": gather.EstateBound}
 		stores := 0
 		for _, r := range b.reads {
 			bound, store := bounds[r.kind]
@@ -167,16 +187,17 @@ func TestASourcePastItsBoundIsLeftOutAloneAndNamed(t *testing.T) {
 	want := gather.Read(context.Background(), base, gather.Request{Company: c, Revision: "r1", Now: now})
 	synctest.Test(t, func(t *testing.T) {
 		src := base
-		src.NodeStatuses = stalledStatuses{}
+		src.NodeStatuses, src.Coordination = stalledStatuses{}, true
+		listing := gather.ListingBound(src.Coordination)
 		began := time.Now()
 		got := gather.Read(t.Context(), src, gather.Request{Company: c, Revision: "r1", Now: now})
-		if took := time.Since(began); took != gather.ListingBound {
-			t.Errorf("the read answered %s in, want at the stalled listing's bound, %s", took, gather.ListingBound)
+		if took := time.Since(began); took != listing {
+			t.Errorf("the read answered %s in, want at the stalled listing's bound, %s", took, listing)
 		}
 		for i, cov := range got.Coverage {
 			switch {
 			case cov.Source == gather.SourceNodes:
-				if cov.Complete || !strings.Contains(cov.Reason, "within its bound of "+gather.ListingBound.String()) {
+				if cov.Complete || !strings.Contains(cov.Reason, "within its bound of "+listing.String()) {
 					t.Errorf("the late source reads %+v, want incomplete and naming its bound", cov)
 				}
 			case cov != want.Coverage[i]:
@@ -188,4 +209,28 @@ func TestASourcePastItsBoundIsLeftOutAloneAndNamed(t *testing.T) {
 				len(got.View.Entries), len(want.View.Entries))
 		}
 	})
+}
+
+// AN ATLAS READ'S DEADLINE IS EVERY WAIT IT IS MADE OF, ON ITS BROKER: the
+// settings' read, then its store reads in waves of [gather.ReadsInFlight],
+// each wave up to the longest of their bounds, the listing's at the broker's
+// own ask term. Shorter, a store answering every read inside its bound would
+// still cost a caller the read; longer, a wedged store holds the caller past
+// any read's bound. 165 s on a cluster, 210 s solo, from the constants.
+//
+// Mutation: move StoreReads past a wave, ReadsInFlight, a bound or a
+// topology's term without moving the deadline, and this goes red.
+func TestAnAtlasReadsDeadlineIsEveryWaitOfItOnItsBroker(t *testing.T) {
+	t.Parallel()
+	for _, topology := range []jsprovision.Clustered{false, true} {
+		listing := jsprovision.LookupBudget + jsprovision.AskTerm(bool(topology))
+		longest := max(listing, 2*statelog.ReadBudget+time.Second)
+		waves := (gather.StoreReads + gather.ReadsInFlight - 1) / gather.ReadsInFlight
+		want := jsprovision.LookupBudget + time.Duration(waves)*longest
+		if got := gather.ReadDeadline(topology); got != want {
+			t.Errorf("%s: the read's deadline is %s, want the settings' read (%s) and %d waves of %d "+
+				"store reads, each up to %s: %s", topologyName(topology), got, jsprovision.LookupBudget,
+				waves, gather.ReadsInFlight, longest, want)
+		}
+	}
 }

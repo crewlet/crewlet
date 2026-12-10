@@ -18,13 +18,18 @@ import (
 )
 
 // stalledAtlas answers only once its read is called off, as a store that
-// does not answer does.
-type stalledAtlas struct{}
+// does not answer does, and says it waits deadline at most.
+type stalledAtlas struct{ deadline time.Duration }
 
 func (stalledAtlas) Systems(ctx context.Context, _ prefetch.Request) (atlas.View, bool, error) {
 	<-ctx.Done()
 	return atlas.View{}, false, ctx.Err()
 }
+
+func (s stalledAtlas) Deadline() time.Duration { return s.deadline }
+
+// stalledDeadline is a clustered fleet's atlas read's deadline.
+var stalledDeadline = gather.ReadDeadline(true)
 
 // lockedBuffer takes log lines from every goroutine of a fetch.
 type lockedBuffer struct {
@@ -45,7 +50,7 @@ func (b *lockedBuffer) String() string {
 }
 
 // AN ATLAS READ PAST ITS DEADLINE COSTS THE TURN THE DEADLINE, AND SAYS SO:
-// the turn starts once [prefetch.SystemsTimeout] has passed, its prompt says
+// the turn starts once the read's deadline has passed, its prompt says
 // in one line that the atlas could not be read this turn, the block reports
 // itself late for the engine to count, and the node logs it. A store that
 // does not answer held every turn's start for as long as the turn's own
@@ -62,9 +67,9 @@ func TestAnAtlasReadPastItsDeadlineSaysSoAndStartsTheTurn(t *testing.T) {
 	r := systemsRequest(t, "Checkout answers 502 behind api.acme.example since this morning")
 	synctest.Test(t, func(t *testing.T) {
 		began := time.Now()
-		blocks := prefetch.New(prefetch.Sources{Systems: stalledAtlas{}}).Fetch(t.Context(), r)
-		if took := time.Since(began); took != prefetch.SystemsTimeout {
-			t.Errorf("the turn started %s in, want at the systems deadline, %s", took, prefetch.SystemsTimeout)
+		blocks := prefetch.New(prefetch.Sources{Systems: stalledAtlas{stalledDeadline}}).Fetch(t.Context(), r)
+		if took := time.Since(began); took != stalledDeadline {
+			t.Errorf("the turn started %s in, want at the systems deadline, %s", took, stalledDeadline)
 		}
 		if blocks.Systems != prefetch.UnreadSystemsHint || strings.Count(blocks.Systems, "\n") != 0 {
 			t.Errorf("the block is %q, want the one line saying the atlas went unread, %q",
@@ -93,23 +98,5 @@ func TestAnAtlasReadInTimeIsNotMarkedLate(t *testing.T) {
 	if blocks.SystemsLate || blocks.SystemsNamed != 1 {
 		t.Errorf("an atlas read in time reports late=%v named=%d, want on time and one entry",
 			blocks.SystemsLate, blocks.SystemsNamed)
-	}
-}
-
-// THE SYSTEMS DEADLINE IS THE MOST THE ATLAS READ BEHIND IT WAITS: the
-// settings' read, then the read's store reads in waves of gather's
-// ReadsInFlight, each wave up to the longest of their bounds. Shorter, a store
-// answering every read inside its own bound would still cost the turn the
-// block; longer, a wedged store holds the turn's start past any read's bound.
-//
-// Mutation: move gather's StoreReads past a wave, its ReadsInFlight, or a
-// bound, without moving the deadline, and this goes red.
-func TestTheSystemsDeadlineIsEveryWaitOfTheAtlasRead(t *testing.T) {
-	t.Parallel()
-	longest := max(gather.ListingBound, gather.EstateBound)
-	if want := gather.SettingsBound + gather.ReadWaves*longest; prefetch.SystemsTimeout != want {
-		t.Errorf("the systems deadline is %s, want the atlas read's settings read (%s) and %d waves of %d "+
-			"store reads, each up to %s: %s", prefetch.SystemsTimeout, gather.SettingsBound, gather.ReadWaves,
-			gather.ReadsInFlight, longest, want)
 	}
 }

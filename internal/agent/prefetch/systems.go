@@ -25,18 +25,6 @@ import (
 
 // The block's bounds, each its reason beside it.
 const (
-	// SystemsTimeout bounds the atlas read behind the block by the waits it is
-	// made of: the settings' read (internal/atlas/gather's SettingsBound,
-	// 30 s), then its StoreReads (11), ReadsInFlight (4) at a time, ReadWaves
-	// (3) waves each at most its longest bound (ListingBound, 45 s): 165 s, a
-	// test holding the figures together. So a WEDGED STORE HOLDS A TURN'S
-	// START UP TO 165 s before the block says the atlas went unread
-	// ([UnreadSystemsHint]), and that is right: every read waits on its own
-	// honest bound, and the turn's own reads of that store would wait as
-	// long. A source past its bound drops alone; the prefetch has no shared
-	// budget to take a share of, its wall clock being its slowest block.
-	SystemsTimeout = 165 * time.Second
-
 	// MaxSystems is the most entries the block lists: eight, the most one
 	// piece of work names before it is about the company at large, which the
 	// atlas tools read better than a prompt does.
@@ -52,6 +40,12 @@ const (
 // own reach. It answers false where the turn may read none of it.
 type Systems interface {
 	Systems(ctx context.Context, r Request) (atlas.View, bool, error)
+	// Deadline is the most Systems waits, which the block waits and no more:
+	// the read's own sum of its bounds (internal/atlas/gather's ReadDeadline),
+	// so a wedged store holds the turn's start that long and the block then
+	// says the atlas went unread ([UnreadSystemsHint]). The prefetch has no
+	// shared budget to take a share of; its wall clock is its slowest block.
+	Deadline() time.Duration
 }
 
 // SystemsLead opens the block: what the entries are, and what to do next.
@@ -61,7 +55,7 @@ var SystemsLead = "Your work item, or what you were asked, names these entries o
 	"server or a vendor for what the company already knows."
 
 // UnreadSystemsHint is the block when the atlas was not read within
-// [SystemsTimeout]: the entries the work names may exist, so the seat looks
+// its [Systems.Deadline]: the entries the work names may exist, so the seat looks
 // before it probes a server or a vendor, as [UnreadableThreadHint] says of a
 // thread.
 var UnreadSystemsHint = "(the company's atlas could not be read in time this turn, so the systems your " +
@@ -69,7 +63,7 @@ var UnreadSystemsHint = "(the company's atlas could not be read in time this tur
 	toolname.AtlasGet + "` before probing a server or a vendor)"
 
 // systemsBlock is the block, how many entries it lists, and whether the atlas
-// read missed [SystemsTimeout].
+// read missed its [Systems.Deadline].
 type systemsBlock struct {
 	text  string
 	named int
@@ -84,14 +78,16 @@ func (f *Fetcher) systems(ctx context.Context, r Request) systemsBlock {
 		(strings.TrimSpace(asked) == "" && len(r.Linked) == 0) {
 		return systemsBlock{}
 	}
-	// ITS OWN DEADLINE, layered under the turn's: see [SystemsTimeout].
-	read, cancel := context.WithTimeout(ctx, SystemsTimeout)
+	// ITS OWN DEADLINE, layered under the turn's ([Systems.Deadline]): a
+	// turn cancelled or ended elsewhere ends the read at once.
+	deadline := f.src.Systems.Deadline()
+	read, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	view, readable, err := f.src.Systems.Systems(read, r)
 	if read.Err() != nil && ctx.Err() == nil {
 		// A view read past its deadline is what its sources answered by
 		// then, which says nothing of what the work names.
-		log.WarnContext(ctx, "prefetch_systems_late", "seat", r.Seat.Handle(), "deadline", SystemsTimeout,
+		log.WarnContext(ctx, "prefetch_systems_late", "seat", r.Seat.Handle(), "deadline", deadline,
 			"detail", "the atlas was not read in time; the block says so and the seat reads it with its tools")
 		return systemsBlock{text: UnreadSystemsHint, late: true}
 	}

@@ -112,7 +112,7 @@ func windowAt(now time.Time, loc *time.Location) window {
 }
 
 // The bounds of one atlas read's store reads, which a caller waiting on a
-// [Read] is sized from (internal/agent/prefetch's SystemsTimeout). Each read
+// [Read] is sized from ([ReadDeadline]). Each read
 // waits its own bound, then the atlas answers without it, its coverage naming
 // the source and the bound.
 const (
@@ -146,10 +146,24 @@ const (
 // runningRevision): a leader's read asked again to the lookup ceiling.
 const SettingsBound = jsprovision.LookupBudget
 
-// ListingBound is a coordination listing's: its key index read asked again
-// to the lookup ceiling (jsprovision.LookupBudget), then its consumer's
-// create at a fleet's ask term (jsprovision.AskTerm), 45 s.
-var ListingBound = jsprovision.LookupBudget + jsprovision.AskTerm(true)
+// ListingBound is a coordination listing's on a broker of topology c: its key
+// index read asked again to the lookup ceiling (jsprovision.LookupBudget),
+// then its consumer's create at the broker's own ask term (jsprovision.AskTerm,
+// the term internal/coord/kv asks it under): 45 s on a cluster, 60 s solo,
+// where a create can honestly take the solo budget.
+func ListingBound(c jsprovision.Clustered) time.Duration {
+	return jsprovision.LookupBudget + c.AskTerm()
+}
+
+// ReadDeadline is the most a [Read] over a coordination store of topology c
+// waits, settings' read included: SettingsBound, then ReadWaves waves each at
+// most the longest bound. A WEDGED STORE HOLDS ITS CALLER THAT LONG (165 s
+// clustered, 210 s solo), and that is right: every read waits on its own
+// honest bound, a source past it drops alone, and the caller's own reads of
+// that store would wait as long. A test holds the figures together.
+func ReadDeadline(c jsprovision.Clustered) time.Duration {
+	return SettingsBound + ReadWaves*max(ListingBound(c), EstateBound)
+}
 
 // storeReads runs a read's store reads side by side, at most [ReadsInFlight]
 // at once, each under its own bound: in sequence, a turn's atlas read was the
@@ -224,20 +238,21 @@ func readRecords(reads *storeReads, src Sources, s derive.Settings, req Request,
 		accessLogReadable    = src.AccessLog != nil
 		usageReadable        = src.Usage != nil
 	)
+	listing := ListingBound(src.Coordination)
 	if integrationsReadable {
-		reads.read(ListingBound, &statesErr, func(ctx context.Context) (err error) {
+		reads.read(listing, &statesErr, func(ctx context.Context) (err error) {
 			states, err = src.Integrations.LoadIntegrations(ctx)
 			return err
 		})
 	}
 	if seatAccessReadable {
-		reads.read(ListingBound, &ledgerErr, func(ctx context.Context) (err error) {
+		reads.read(listing, &ledgerErr, func(ctx context.Context) (err error) {
 			ledger, err = src.SeatAccess.AllRecords(ctx)
 			return err
 		})
 	}
 	if src.Nodes != nil {
-		reads.read(ListingBound, &leaseErr, func(ctx context.Context) (err error) {
+		reads.read(listing, &leaseErr, func(ctx context.Context) (err error) {
 			leases, err = src.Nodes.ListLive(ctx, coord.ClassNode)
 			return err
 		})
@@ -245,19 +260,19 @@ func readRecords(reads *storeReads, src Sources, s derive.Settings, req Request,
 	if toolServersReadable {
 		// THIS NODE'S WATCHED COPY, from memory: no store read, so no slot.
 		listings, listErr = src.Listings.MCPListings(reads.ctx)
-		reads.read(ListingBound, &grantErr, func(ctx context.Context) (err error) {
+		reads.read(listing, &grantErr, func(ctx context.Context) (err error) {
 			grants, err = src.SignIns.ListOAuthGrants(ctx, coord.MCPGrantFamily)
 			return err
 		})
 	}
 	if src.NodeStatuses != nil {
-		reads.read(ListingBound, &statusErr, func(ctx context.Context) (err error) {
+		reads.read(listing, &statusErr, func(ctx context.Context) (err error) {
 			statuses, err = src.NodeStatuses.NodeStatusRecords(ctx, coord.NodeStatusRead{MCP: true, Models: true})
 			return err
 		})
 	}
 	if serverTestsReadable {
-		reads.read(ListingBound, &testsErr, func(ctx context.Context) (err error) {
+		reads.read(listing, &testsErr, func(ctx context.Context) (err error) {
 			tests, err = src.ServerTests.ListSSHTests(ctx)
 			return err
 		})
