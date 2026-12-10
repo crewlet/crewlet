@@ -62,6 +62,9 @@ type puller struct {
 	// fetch is never behind by more than one wake and the callback never
 	// blocks.
 	wake chan struct{}
+	// woken, when a test sets it before a take, runs as ask is woken and
+	// before it takes mu: the seam that orders a delivery behind a waking take.
+	woken func()
 
 	mu sync.Mutex
 	// buffered is what has been delivered and no fetch has taken, in
@@ -465,6 +468,9 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 		case <-ctx.Done():
 			p.mu.Lock()
 			return got, false, ctx.Err()
+		}
+		if p.woken != nil {
+			p.woken()
 		}
 		p.mu.Lock()
 	}

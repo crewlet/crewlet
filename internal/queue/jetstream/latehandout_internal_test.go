@@ -342,8 +342,8 @@ func TestALateAnswerPastOneTakeIsHandedBack(t *testing.T) {
 }
 
 // THE RECORD A WAITING TAKE IS WOKEN FOR IS THAT TAKE'S, NOT A LATER ONE'S: a
-// late answer right behind it waits in the buffer for the next take, whichever
-// of the two reaches the buffer's lock first (#2486). A pull given up and the
+// late answer right behind it waits in the buffer for the next take, even one
+// that reaches the buffer's lock before the woken take does (#2486). A pull given up and the
 // take's own cross a mended link back to back, and the first record ends the
 // take's request here, since a record names none.
 //
@@ -373,28 +373,46 @@ func TestALateAnswerBehindAWaitingTakesRecordWaitsForTheNextTake(t *testing.T) {
 		got []mail
 		err error
 	}
+	// HELD AS IT WAKES, before it takes the buffer's lock, until the second
+	// record is in: the interleaving that handed the second back.
+	p := box.(standingMailbox).p
+	woken, resume := make(chan struct{}, 1), make(chan struct{})
+	p.mu.Lock()
+	p.woken = func() {
+		select {
+		case woken <- struct{}{}:
+		default:
+		}
+		<-resume
+	}
+	p.mu.Unlock()
 	done := make(chan taken, 1)
 	go func() {
 		got, _, err := box.take(ctx, 1, time.Minute)
 		done <- taken{got, err}
 	}()
-	p := box.(standingMailbox).p
 	waitUntil(t, "the take's request to stand", func() bool {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		return len(p.requests) == 1
 	})
-	// Delivered from here, back to back, so the take is at most waking as the
-	// second arrives: the race the inbox's own goroutine runs.
-	for seq, pending := range []uint64{1, 0} {
-		p.deliver(&nats.Msg{Subject: p.sub.Subject, Sub: p.sub, Data: []byte("{}"), Reply: fmt.Sprintf(
-			"$JS.ACK.%s.%s.1.%d.%d.0.%d", stream, consumer, seq+1, seq+1, pending)})
+	record := func(seq, pending uint64) *nats.Msg {
+		return &nats.Msg{Subject: p.sub.Subject, Sub: p.sub, Data: []byte("{}"), Reply: fmt.Sprintf(
+			"$JS.ACK.%s.%s.1.%d.%d.0.%d", stream, consumer, seq, seq, pending)}
 	}
+	p.deliver(record(1, 1))
+	select {
+	case <-woken:
+	case <-time.After(lateHandoutWithin): //fixedwait:liveness
+		t.Fatalf("the take was not woken by the record that ended its request within %v", lateHandoutWithin)
+	}
+	p.deliver(record(2, 0))
+	close(resume)
 	var res taken
 	select {
 	case res = <-done:
 	case <-time.After(lateHandoutWithin): //fixedwait:liveness
-		t.Fatalf("the take was not woken by the record that ended its request within %v", lateHandoutWithin)
+		t.Fatalf("the take did not return within %v of its resuming", lateHandoutWithin)
 	}
 	if res.err != nil || len(res.got) != 1 || streamSeqOf(t, res.got[0]) != 1 {
 		t.Fatalf("the take returned %d records (%v), want the first alone", len(res.got), res.err)
