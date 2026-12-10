@@ -156,27 +156,33 @@ async function draw(files: ReturnType<typeof stackOf>, coloured: boolean, source
   }
 }
 
-test("the real stack of five files, plain and coloured, and with one file at the threshold", async ({
-  bench,
-}) => {
-  const small = stackOf(64);
+// ONE BENCH A TEST: a bench takes its count of draws however long each takes,
+// and `vitest bench` gives a test 60 s (`test/source.ts`): on a loaded machine
+// the three together took all of it, the threshold's 23 draws 40 s. A bench's
+// warm-up draws load what a first draw does, so no draw comes before them.
+test("the real stack of five files, plain", async ({ bench }) => {
   const plain = stackOf(64, true);
-  // 800 LINES, A QUARTER EDITED: the window's 1,000 rows, and the fold's 400 changed lines.
-  const large = stackOf(800);
-  expect(800 * 1.25).toBe(WINDOW_FROM_ROWS);
-  expect(800 / 2).toBe(FOLD_FROM_LINES);
-  await draw(small, true);
-  expect(document.querySelectorAll(".code-file .code-file__diff")).toHaveLength(5);
-  cleanup();
-
   await bench("plain", async () => {
     await draw(plain, false);
     cleanup();
   }).run(bounded);
+});
+
+test("the real stack of five files, coloured", async ({ bench }) => {
+  const small = stackOf(64);
   await bench("coloured", async () => {
     await draw(small, true);
     cleanup();
   }).run(bounded);
+});
+
+test("the real stack of five files, coloured, with one file at the threshold", async ({
+  bench,
+}) => {
+  // 800 LINES, A QUARTER EDITED: the window's 1,000 rows, and the fold's 400 changed lines.
+  const large = stackOf(800);
+  expect(800 * 1.25).toBe(WINDOW_FROM_ROWS);
+  expect(800 / 2).toBe(FOLD_FROM_LINES);
   await bench("coloured, one file at the threshold", async () => {
     await draw(large, true);
     cleanup();
