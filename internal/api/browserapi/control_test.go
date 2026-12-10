@@ -134,9 +134,11 @@ func (c *controls) RunSeat(run sandbox.PendingRun) (builtin.RunSeat, func()) {
 }
 
 // views answers each launch's view as a case set it, else a ready browser
-// whose box checked in and plays a hold, free; and keeps each change to a
-// launch's control it was told of, with the control the store then held and
-// how many gesture records had been published.
+// whose box checked in and plays a hold, free; each told, as screen.Reader
+// tells it, may_control where the question admits the asker's take and the
+// view is one a take can hold; and keeps each change to a launch's control it
+// was told of, with the control the store then held and how many gesture
+// records had been published.
 type views struct {
 	store *controls
 	audit *audit
@@ -173,12 +175,14 @@ func (v *views) toldSince(n int) []told {
 func (v *views) View(_ context.Context, q screen.ViewQuery) (screen.Status, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if st, ok := v.by[q.LaunchID]; ok {
-		return st, nil
+	st, ok := v.by[q.LaunchID]
+	if !ok {
+		st = screen.Status{V: screen.StatusVersion, TurnID: q.TurnID, LaunchID: q.LaunchID,
+			Outcome: screen.OutcomeReady, Checkin: &screen.Checkin{Connected: true}, ControlServed: true,
+			Control: &screen.StatusControl{Phase: control.PhaseFree}}
 	}
-	return screen.Status{V: screen.StatusVersion, TurnID: q.TurnID, LaunchID: q.LaunchID,
-		Outcome: screen.OutcomeReady, Checkin: &screen.Checkin{Connected: true}, ControlServed: true,
-		Control: &screen.StatusControl{Phase: control.PhaseFree}}, nil
+	st.MayControl = q.TakeAdmitted && st.Takable()
+	return st, nil
 }
 
 // run records a running job on a run of its own, whose sealed anchor and

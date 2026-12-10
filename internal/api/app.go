@@ -994,7 +994,9 @@ func New(opts Options) (*App, error) {
 	// TAKEN by a person who may steer the seat, where the engine's store
 	// offers the control class: decided on the run's record and the holder's
 	// view, which a node with followers always reads, so browserapi.New
-	// refuses a control missing either rather than mounting none.
+	// refuses a control missing either rather than mounting none. Whether the
+	// person asking may take it is offered on `executor_browser` too, its
+	// reader asked with the take's own admission (browserapi.Service.Offering).
 	if watches := opts.Runtime.BrowserWatches(); watches != nil {
 		o := browserapi.Options{Watches: watches, Decide: sources.MayWatchBrowser,
 			Recheck: sources.WatchDecision, Holds: a.stream, Credentials: a.guard,
@@ -1013,6 +1015,7 @@ func New(opts Options) (*App, error) {
 		if err != nil {
 			return nil, fmt.Errorf("api: %w", err)
 		}
+		sources.ExecutorBrowser = a.browser.Offering(sources.ExecutorBrowser)
 	}
 	// Only the engine knows which parsers registered and what its ${VAR}s
 	// resolved to, so both are read off the runtime rather than taken from

@@ -501,17 +501,18 @@ func (s *Service) audit(ctx context.Context, g gesture, phase types.ControlPhase
 }
 
 // refuseUntakable answers a take the holder's view refuses, and reports
-// whether it did: `ready` with a control takes; a ready browser that cannot
-// hold its agent off is 409 control_unavailable naming the holder or the box,
-// or 503 before the box's helper first checked in, its relay's own check-in
-// (its supervisor absent) naming nothing it plays; owner_silent is 503;
-// not_running and every other outcome are refused as a watch is.
+// whether it did: `ready` with a control takes (screen.Status.Takable, which
+// may_control is told beside); a ready browser that cannot hold its agent off
+// is 409 control_unavailable naming the holder or the box, or 503 before the
+// box's helper first checked in, its relay's own check-in (its supervisor
+// absent) naming nothing it plays; owner_silent is 503; not_running and every
+// other outcome are refused as a watch is.
 func refuseUntakable(w http.ResponseWriter, st screen.Status) bool {
 	unavailableWhy := func(why string) {
 		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeControlUnavailable, httpjson.Detail{"why": why})
 	}
 	switch {
-	case st.Outcome == screen.OutcomeReady && st.Control != nil:
+	case st.Takable():
 		return false
 	case st.Outcome == screen.OutcomeReady && !st.ControlServed:
 		unavailableWhy("holder")

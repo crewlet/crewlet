@@ -114,11 +114,13 @@ type fakeRuntime struct {
 	// tails reads a running executor's live output, nil for an engine that
 	// built no reader.
 	tails queries.ExecutorTails
-	// browsers reads a seat's browser's state, a stub where a case sets none
-	// so every route walk sees the question; readsNone is an engine that
-	// built no reader of a seat's browser at all, and followsNone one that
-	// built no followers of one, so mounts no stream of it.
-	browsers    queries.ExecutorBrowsers
+	// browsers reads a seat's browser's state, the one reader
+	// executor_browser asks and a take reads and tells, as the engine's is,
+	// a stub where a case sets none so every route walk sees the question;
+	// readsNone is an engine that built no reader of a seat's browser at all,
+	// and followsNone one that built no followers of one, so mounts no stream
+	// of it.
+	browsers    browserapi.Views
 	readsNone   bool
 	followsNone bool
 	// controls is the store's control of a seat's browser, none by default:
@@ -209,12 +211,15 @@ func (launchingBrowsers) View(_ context.Context, q screen.ViewQuery) (screen.Sta
 // Forget has no shared read to end: the stand-in asks no holder.
 func (launchingBrowsers) Forget(uuid.UUID) {}
 
-// BrowserViews is the stand-in that finds every launch still starting, and
-// none for an engine that built no reader: what a take decides on the view,
-// and what it tells it, is held by browserapi's own suite.
+// BrowserViews is the reader ExecutorBrowsers answers, as the engine's runtime
+// answers one reader for both: what a take decides on the view, and what it
+// tells it, is held by browserapi's own suite.
 func (f *fakeRuntime) BrowserViews() browserapi.Views {
-	if f.readsNone {
+	switch {
+	case f.readsNone:
 		return nil
+	case f.browsers != nil:
+		return f.browsers
 	}
 	return launchingBrowsers{}
 }
