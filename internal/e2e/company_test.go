@@ -413,14 +413,11 @@ func startNode(t *testing.T, spec nodeSpec) *node {
 // engine's appliers announce into it and its teardown closes the broker its
 // answerer subscribes on. Both on [context.WithoutCancel], as the boot context
 // has often ended. Returned on failure too. The caller starts the engine.
-//
-// EVERY NODE ON THE MEMORY A FIXTURE'S GITLET IS TOLD IT HAS
-// (brokertest.GitletMemoryIn), beside the lanes its Tier A declares
-// (brokertest.GitletCacheIn): declared here, the one engine.New of the
-// package, so no boot path can leave it to the runner.
 func newEngine(ctx context.Context, opts engine.Options) (
 	*engine.Engine, *api.EngineChatLive, []func(), error) {
 
+	// Every node on the memory a fixture's Gitlet is told it has, declared
+	// here, the package's one engine.New, so no boot path leaves it to the runner.
 	e, err := engine.New(brokertest.GitletMemoryIn(ctx), opts)
 	if err != nil {
 		return nil, nil, nil, err
