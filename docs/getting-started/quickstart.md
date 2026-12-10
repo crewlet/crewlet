@@ -174,6 +174,10 @@ roles:
     manages: [ceo]              # BY HANDLE. A `manages:` entry names a seat by
                                 # its handle and a unit by its key — never by a
                                 # display name, which is prose you will edit
+    contact:
+      # Your identity on the vendor chat you connect later, so agents can
+      # @-mention you there: your Slack member ID (`U…`).
+      slack_user_id: "${SLACK_FOUNDER_USER_ID}"
 
   - name: CEO
     handle: ceo
@@ -325,6 +329,7 @@ export CREWLET_SECRET_KEY_2026_01="<the base64 key it printed>"
 export CREWLET_API_TOKEN_FOUNDER="$(openssl rand -hex 32)"
 export ANTHROPIC_API_KEY="sk-ant-..."   # the `default` entry's key (auth.mode api-key)
 export OPENAI_API_KEY="sk-..."          # embeddings
+export SLACK_FOUNDER_USER_ID="U0FOUNDER" # your Slack member ID (the human seat)
 ```
 
 Validate the Tier B YAML first (this reads no environment: `${VAR}` references are checked as references, so it works before any secret is exported):

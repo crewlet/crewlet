@@ -561,7 +561,8 @@ const jiraOnDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
   "integrations": {
-    "jira": {"url": "https://jira.example.com", "token": "${JIRA_TOKEN}"}
+    "jira": {"url": "https://jira.example.com", "token": "${JIRA_TOKEN}",
+             "webhook_secret": "${JIRA_WEBHOOK_SECRET}"}
   },
   "roles": [
     {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",

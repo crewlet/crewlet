@@ -479,7 +479,7 @@ var wireTags = map[string][]string{
 	"tool_skill_page_changed":       {"backend", "container", "page_id", "walk"},
 	"operator_tools_changed":        {},
 	"raw_webhook":                   {"body", "body_raw", "first_party", "forge_atlassian_id", "handle", "headers", "replayed", "trigger"},
-	"inbound_delivery":              {"body", "channel", "delivery_key", "label", "recipient", "replayed", "route", "summary"},
+	"inbound_delivery":              {"body", "delivery_key", "label", "recipient", "route", "summary"},
 	"iam_session_started":           {"expires_at", "lineage", "login", "method", "person", "remote", "second_factor"},
 	"iam_session_ended":             {"by", "lineage", "operator_id", "person", "reason"},
 	"iam_login_failures":            {"minute", "overflow", "sources"},
