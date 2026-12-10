@@ -397,7 +397,8 @@ func TestAPullTheServerWouldRefuseIsRefusedByName(t *testing.T) {
 }
 
 // A PULL NOBODY SERVES IS THE SERVER'S `503` ENDING IT, NOT THE READER'S OWN
-// FAILURE, through [jsapi.Pulls.Next] and [jsapi.Pulls.Ready] alike.
+// FAILURE, through [jsapi.Pulls.Next] and [jsapi.Pulls.Ready] alike, naming
+// the stream, the consumer and the server a reader gives up on.
 //
 // The client hands a status-only `503` over as nats.ErrNoResponders, which
 // refused a seat's memory a fresh consumer would have served
@@ -405,8 +406,8 @@ func TestAPullTheServerWouldRefuseIsRefusedByName(t *testing.T) {
 // broker does not serve, so the server itself answers each with its `503`;
 // Ready's is in by the connection's round trip, which follows that answer.
 //
-// Mutation: hand nats.ErrNoResponders back as Next's and Ready's error, and
-// this goes red.
+// Mutation: hand nats.ErrNoResponders back as Next's and Ready's error, or
+// leave the server out of the refusal, and this goes red.
 func TestAPullNobodyServesIsRefusedAsTheServerEndedIt(t *testing.T) {
 	t.Parallel()
 	_, nc, js := pullServer(t)
@@ -421,6 +422,10 @@ func TestAPullNobodyServesIsRefusedAsTheServerEndedIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(p.Stop)
+	server := nc.ConnectedServerName()
+	if server == "" {
+		t.Fatal("the connection names no server")
+	}
 
 	for _, read := range []struct {
 		name string
@@ -458,6 +463,13 @@ func TestAPullNobodyServesIsRefusedAsTheServerEndedIt(t *testing.T) {
 		for _, want := range []error{jsapi.ErrPullRefused, jsapi.ErrPullUnserved, nats.ErrNoResponders} {
 			if !errors.Is(refusal, want) {
 				t.Errorf("%s: the refusal %v is not %v", read.name, refusal, want)
+			}
+		}
+		for _, named := range []string{pulledStream, "unserved", server} {
+			if !strings.Contains(ev.Description, named) || !strings.Contains(refusal.Error(), named) {
+				t.Errorf("%s: the refusal says %q (%v), want it to name the stream, the consumer "+
+					"and the server the pull was asked through, %q among them", read.name,
+					ev.Description, refusal, named)
 			}
 		}
 	}

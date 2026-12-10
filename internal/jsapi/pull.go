@@ -1,6 +1,7 @@
 package jsapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -204,7 +205,9 @@ type Pulls struct {
 	// subject is the subject the consumer's pulls are asked on, in the API
 	// the connection speaks.
 	subject string
-	sub     *nats.Subscription
+	// stream and consumer are what a pull nobody serves names ([Unserved]).
+	stream, consumer string
+	sub              *nats.Subscription
 	// arrived is the consumer's count of the last delivery the reader
 	// took.
 	arrived uint64
@@ -228,7 +231,8 @@ func NewPulls(nc *nats.Conn, api API, stream string, cons jetstream.Consumer,
 	if err != nil {
 		return nil, fmt.Errorf("subscribe the pulls of %s: %w", stream, err)
 	}
-	return &Pulls{nc: nc, cons: cons, timing: timing, subject: next, sub: sub}, nil
+	return &Pulls{nc: nc, cons: cons, timing: timing, subject: next, stream: stream,
+		consumer: cons.CachedInfo().Name, sub: sub}, nil
 }
 
 // Stop ends the reader's pulls: a delivery that arrives after it is dropped,
@@ -327,12 +331,23 @@ func (p *Pulls) word(msg *nats.Msg, err error) (Event, error) {
 	switch {
 	case errors.Is(err, nats.ErrNoResponders):
 		p.open = openPull{}
-		return Event{Kind: Refused, Code: statusNoResponders, Ended: true,
-			refusal: fmt.Errorf("%w: %w", ErrPullRefused, ErrPullUnserved)}, nil
+		return Unserved(p.stream, p.consumer, p.nc.ConnectedServerName()), nil
 	case err != nil:
 		return Event{}, err
 	}
 	return p.read(msg)
+}
+
+// Unserved is the [Refused] end of a pull of stream's consumer that nobody
+// serving it answered (`503`), asked through the broker server names. The
+// client drops the status line ([Pulls.word]), so its Description is this
+// reader's: the stream, the consumer and the server, which a reader that
+// gives up on them reports.
+func Unserved(stream, consumer, server string) Event {
+	said := fmt.Sprintf("nobody serves stream %s's consumer %s, asked through server %s",
+		stream, consumer, cmp.Or(server, "none, the connection being down"))
+	return Event{Kind: Refused, Code: statusNoResponders, Description: said, Ended: true,
+		refusal: fmt.Errorf("%w: %w: %s", ErrPullRefused, ErrPullUnserved, said)}
 }
 
 // read is msg, the next word on the reader's inbox, as an [Event], counted
