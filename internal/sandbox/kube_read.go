@@ -22,7 +22,7 @@ import (
 // path again, refused where it names another file. The identity is `stat -L -c` of the open's
 // /proc descriptor, which GNU coreutils' and BusyBox's stat both answer: POSIX
 // has no tool that names an inode with its times.
-//
+
 // THE ENGINE SIZES EVERY READ, NEVER THE BOX'S SHELL: its integers may be
 // 32 bits (mksh wraps at 2³¹), so a size the open's stat gives is never summed
 // or compared there. The read's script says the open's identity and waits on
