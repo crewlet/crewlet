@@ -548,17 +548,17 @@ func TestEveryOpenCodePackTrimsAtTheTakesBounds(t *testing.T) {
 	for name, c := range map[string]struct{ script, want string }{
 		"end": {openCodeCapture(p, times), bareReleaseShell(trimRelVar) + openCodePackAt(p, p.SessionStaging(),
 			p.SessionCapture(), `--server "$url"`, fmt.Sprintf("bounded export %d - ", secs(times.sessionCall)),
-			false, trimAt)},
+			false, trimAt())},
 		"stop": {stop, openCodePackAt(p, p.SessionPackStaging("1"), p.SessionPackHeld("1"), "--standalone", "",
-			true, trimAt)},
+			true, trimAt())},
 		"save": {save, openCodePackAt(p, p.SessionSaveStaging("t", "1"), p.SessionSave("t", "1"), "--standalone",
-			"", true, trimAt)},
+			"", true, trimAt())},
 	} {
 		if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, fmt.Sprint(trimPlainPoint)) {
 			t.Errorf("the %s pack does not trim at the take's bounds by its release", name)
 		}
 	}
-	staged := trimStaged(OpenCode{}, trimAt, shellword.Quote(p.SessionPackStaging("1")+"/export.json"))
+	staged := trimStaged(OpenCode{}, trimAt(), shellword.Quote(p.SessionPackStaging("1")+"/export.json"))
 	if trim, bound := strings.Index(stop, staged), strings.Index(stop, "a kept session's scrub reads"); trim < 0 ||
 		bound < trim {
 		t.Error("a pack on demand bounds its export before it trims it")

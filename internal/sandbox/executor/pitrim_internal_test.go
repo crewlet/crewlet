@@ -342,12 +342,12 @@ func TestEveryPiPackTrimsAtTheTakesBounds(t *testing.T) {
 	}
 	for name, c := range map[string]struct{ script, want string }{
 		"end": {piCapture(p), trimRelVar + "=$n\n" +
-			piPackAt(p, packAt{staged: p.SessionStaging(), dest: p.SessionCapture()}, trimAt)},
+			piPackAt(p, packAt{staged: p.SessionStaging(), dest: p.SessionCapture()}, trimAt())},
 		"stop": {Pi{}.Pack(p, piTrimSession, p.SessionPackStaging("1"), p.SessionPackHeld("1"), true),
 			piPackAt(p, packAt{staged: p.SessionPackStaging("1"), dest: p.SessionPackHeld("1"), working: true},
-				trimAt)},
+				trimAt())},
 		"save": {save, piPackAt(p, packAt{staged: p.SessionSaveStaging("t", "1"), dest: p.SessionSave("t", "1"),
-			working: true}, trimAt)},
+			working: true}, trimAt())},
 	} {
 		if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, fmt.Sprint(trimPlainPoint)) {
 			t.Errorf("the %s pack does not trim at the take's bounds by its release", name)

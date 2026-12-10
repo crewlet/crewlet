@@ -234,9 +234,10 @@ const (
 	ExecutorBoxMemoryCorrectedBytes = "crewlet.executor.box_memory.corrected_bytes"
 	ExecutorBoxMemoryReclaimed      = "crewlet.executor.box_memory.reclaimed"
 
-	ExecutorSessionNotContinued = "crewlet.executor.session.not_continued"
-	ExecutorSessionTrimmed      = "crewlet.executor.session.trimmed"
-	ExecutorCollectWithheld     = "crewlet.executor.collect.withheld"
+	ExecutorSessionNotContinued  = "crewlet.executor.session.not_continued"
+	ExecutorSessionTrimmed       = "crewlet.executor.session.trimmed"
+	ExecutorSessionCarryFallback = "crewlet.executor.session.carry_fallback"
+	ExecutorCollectWithheld      = "crewlet.executor.collect.withheld"
 
 	ExecutorHomeCuts = "crewlet.executor.home.cuts"
 )

@@ -660,7 +660,7 @@ func (c *Coordinator) takeSave(ctx context.Context, job saveJob, point string, i
 		out.unplaced = "take"
 		return end(saveFailed, "the save was gone from its box when it was taken")
 	}
-	defer func() { _ = taken.Body.Close() }()
+	defer c.closeTaken(taken)
 	hold, held := c.heldTaker()
 	if !held {
 		return end(saveNotYet, takerUnheld)
