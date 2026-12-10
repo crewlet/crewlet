@@ -2455,7 +2455,7 @@ A run whose browser is ready is told, among its standing instructions ([What a h
 
 A run whose box relays its browser's screen ([How its screen leaves the box](#how-its-screen-leaves-the-box)), the one browser a person can take, is told beside it:
 
-> The people who lead you can take control of your browser: while a person has it, your browser tools are refused with a message saying who has it and since when. Do other work until they hand it back. Never end your run because a person has your browser. When their control ends, your next browser call is refused once, saying how it ended. Take a fresh snapshot before you act: the page may have changed while they had it.
+> The people who lead you can take control of your browser: while a person has it, your browser tools are refused with a message saying who has it and since when. Do other work until they hand it back. Never end your run because a person has your browser. When their control ends, your next browser call is refused once, saying how it ended and giving you any note of theirs that reached your browser. Take a fresh snapshot before you act: the page may have changed while they had it.
 
 A run whose browser is withheld is told so instead, the reason in the engine's words and with no remedy, since the model cannot change its seat:
 

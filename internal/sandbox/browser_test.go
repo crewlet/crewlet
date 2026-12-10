@@ -1297,14 +1297,15 @@ func TestTheBriefTellsAReadyBrowserAndAWithheldOneInTheEnginesWords(t *testing.T
 // THE BRIEF TELLS A BROWSER SEAT HOW A PERSON TAKES ITS BROWSER, in the words
 // it is told as it happens: every call refused while a person holds it, closed
 // as each refusal is (browser.OtherWorkWords); one call refused as their
-// control ends, closed as that refusal is (browser.SnapshotWords); and never
-// ending its run for it (browser.GoOnWords). All ASCII, and promising nothing
-// a harness may withhold. A ready browser below the floor relays no screen,
-// so nobody can take it, and is told none of it.
+// control ends, giving the note they handed it back with, closed as that
+// refusal is (browser.SnapshotWords); and never ending its run for it
+// (browser.GoOnWords). All ASCII, and promising nothing a harness may
+// withhold. A ready browser below the floor relays no screen, so nobody can
+// take it, and is told none of it.
 //
-// Mutations, each red: drop the call refused once; write the refusal's close
-// as a literal of other words; say "where your harness allows"; tell every
-// ready browser of a take.
+// Mutations, each red: drop the call refused once, or its note; write the
+// refusal's close as a literal of other words; say "where your harness
+// allows"; tell every ready browser of a take.
 func TestTheBriefTellsABrowserSeatHowAPersonTakesItsBrowser(t *testing.T) {
 	t.Parallel()
 	below := BrowserOutcome{}
@@ -1318,8 +1319,8 @@ func TestTheBriefTellsABrowserSeatHowAPersonTakesItsBrowser(t *testing.T) {
 	for _, said := range []string{
 		"while a person has it, your browser tools are refused with a message saying who has it and since " +
 			"when. " + browser.OtherWorkWords,
-		"When their control ends, your next browser call is refused once, saying how it ended. " +
-			browser.SnapshotWords,
+		"When their control ends, your next browser call is refused once, saying how it ended and giving " +
+			"you any note of theirs that reached your browser. " + browser.SnapshotWords,
 		browser.GoOnWords,
 	} {
 		if strings.Count(brief, said) != 1 {

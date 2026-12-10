@@ -381,13 +381,15 @@ const browserReadyBrief = "**Your browser.** This box has a web browser: a headl
 // browserControlBrief is what a run whose box relays its browser's screen is
 // told of a person taking it: every call refused while they hold it, closed by
 // the words that close each refusal; one call refused as their control ends,
-// saying how, closed by the words that close it; and that their control never
-// ends the run. Such a box this build launches plays the hold, whose helper
-// this build writes; one below the floor relays nothing, so nobody takes it.
+// saying how and giving the note they handed it back with where it reached the
+// box (a hand-back the seat's holder never heard loses its note: browserapi's
+// doc), closed by the words that close it; and that their control never ends
+// the run. Such a box this build launches plays the hold, whose helper this
+// build writes; one below the floor relays nothing, so nobody takes it.
 const browserControlBrief = "The people who lead you can take control of your browser: while a person has it, " +
 	"your browser tools are refused with a message saying who has it and since when. " + browser.OtherWorkWords +
 	" " + browser.GoOnWords + " When their control ends, your next browser call is refused once, saying how it " +
-	"ended. " + browser.SnapshotWords
+	"ended and giving you any note of theirs that reached your browser. " + browser.SnapshotWords
 
 // browserWithheldWords is why the box cannot run the seat's browser, for the
 // model: one clause a reason, no remedy, since the model cannot change its
