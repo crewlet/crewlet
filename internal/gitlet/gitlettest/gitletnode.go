@@ -176,6 +176,10 @@ type GitOptions struct {
 	// MaxTransfers and MaxProcesses are the pool's transfer and read lanes;
 	// 0 is the pool's default.
 	MaxTransfers, MaxProcesses int
+	// Memory is the memory the node declares to its pool, which sizes its
+	// lanes and its cache's background budget by it (gitproc.Options.Memory);
+	// 0 is nodeMemory, never the machine's.
+	Memory int64
 	// CacheMaxBytes is the cache's budget; 0 is defaultCacheMaxBytes.
 	CacheMaxBytes int64
 	// GitPath is the git the pool runs; "" is the one on PATH, held to the
@@ -292,6 +296,16 @@ func (n *gitIncarnation) GitRead(ctx context.Context, q gitlet.GitQuery) (gitlet
 	return n.query.Read(ctx, q)
 }
 
+// nodeMemory is what every suite node declares (GitOptions.Memory's zero), so
+// a case's outcome never turns on the machine running it. Read off the
+// machine, a node in a 4.5 GB container keeps more than that for its
+// transfers and serving share, gives its background work nothing, and every
+// expunge is refused for memory (#2492). 16 GiB is CI's ubuntu-24.04 runner,
+// where the suite was sized: past the fleet's 24 transfers (5.25 GiB) and the
+// serving share at its widest (7 GiB) it leaves 3.75 GiB, a dozen times the
+// estimate F49's expunge was refused at (314 577 540 bytes).
+const nodeMemory int64 = 16 << 30
+
 // StartGitletNode starts a Gitlet node. It stops with t.
 func StartGitletNode(t testing.TB, o GitOptions) *GitletNode {
 	t.Helper()
@@ -303,6 +317,9 @@ func StartGitletNode(t testing.TB, o GitOptions) *GitletNode {
 	}
 	if o.Faults == nil {
 		o.Faults = &gitletfault.Script{}
+	}
+	if o.Memory == 0 {
+		o.Memory = nodeMemory
 	}
 	if o.Timing == (host.Timing{}) {
 		o.Timing = host.Production
@@ -351,7 +368,8 @@ func (g *GitletNode) start(t testing.TB) *gitIncarnation {
 	}
 	defer layout.Release()
 	if n.pool, err = gitproc.New(ctx, gitproc.Options{Path: g.o.GitPath, Home: layout.Home,
-		MaxProcesses: g.o.MaxProcesses, MaxTransfers: g.o.MaxTransfers, Metrics: n.metrics}); err != nil {
+		MaxProcesses: g.o.MaxProcesses, MaxTransfers: g.o.MaxTransfers, Memory: g.o.Memory,
+		Metrics: n.metrics}); err != nil {
 		t.Fatalf("gitlettest: %s's git pool: %v", n.id, err)
 	}
 	objects, err := objstore.NewStore(g.o.Objects())

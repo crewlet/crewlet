@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -23,4 +24,14 @@ func (d *DataNode) Gesture(t testing.TB, node string,
 
 	t.Helper()
 	return d.gesture(t, node, op, name)
+}
+
+// NodeMemory is what a suite node declares unless its case says otherwise.
+const NodeMemory = nodeMemory
+
+// PoolMemory is the memory g's running incarnation's pool sized its lanes by.
+func PoolMemory(g *GitletNode) nodememory.Memory {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.cur.pool.Memory()
 }
