@@ -571,7 +571,7 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 		h.n = 1e18
 		h.mu.Unlock()
 		s, err := buildViewServer(ViewServerOptions{Node: nodeID, Owner: owner, Broker: noServer{}, Wires: wires,
-			Openings: &openingsOf{verdict: httprelay.Serve, hub: h}, Answers: budget})
+			Held: signedasktest.Uncounted, Openings: &openingsOf{verdict: httprelay.Serve, hub: h}, Answers: budget})
 		if err != nil {
 			t.Fatal(err)
 		}
