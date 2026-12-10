@@ -12,10 +12,10 @@ import { isObject } from "./common.mjs"
 export const VERSION = 1
 
 // FROM_RELAY and FROM_SUPERVISOR are the types each end sends, so the other
-// reads them and nothing else: a relay's hold, ended and batch are a
+// reads them and nothing else: a relay's hold, ended, told and batch are a
 // person's, which the control beside the live view reads, and a supervisor's
 // hold_report and outcome that control's, which the relay posts.
-export const FROM_RELAY = Object.freeze(["hello", "watch", "frame_ack", "bye", "hold", "ended", "batch"])
+export const FROM_RELAY = Object.freeze(["hello", "watch", "frame_ack", "bye", "hold", "ended", "told", "batch"])
 export const FROM_SUPERVISOR = Object.freeze(["hello", "refused", "frame", "state", "checkin", "hold_report", "outcome"])
 
 // record is header and payload as one record's bytes.

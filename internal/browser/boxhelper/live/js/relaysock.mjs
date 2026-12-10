@@ -24,9 +24,9 @@ const BOOT = /^[0-9a-f]{16}$/
 // served, answer() the hello's boot and chromium; relay(conn) is told each
 // accepted connection, conn {job, send, close}, and watch(conn, {on, fps}),
 // ack(conn, boot, seq), bye(conn) and gone(conn) what it says and its end;
-// control(conn, header), where set, takes a hold, an ended or a batch record
-// or answers why the connection ends, and without it each ends it as no
-// record after a hello.
+// control(conn, header), where set, takes a hold, an ended, a told or a batch
+// record or answers why the connection ends, and without it each ends it as
+// no record after a hello.
 export async function listen(o) {
   await fsp.rm(o.socket, { force: true })
   const sockets = new Set()
@@ -109,6 +109,7 @@ function connection(o, sock, accept) {
           return o.bye(conn)
         case "hold":
         case "ended":
+        case "told":
         case "batch": {
           if (o.control === undefined) return end("not_after_hello")
           const refused = o.control(conn, header)

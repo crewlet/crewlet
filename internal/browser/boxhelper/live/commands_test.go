@@ -2,6 +2,7 @@ package live_test
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +21,12 @@ func endWords(epoch int64) string {
 // endedCmd is a hub's ended command for epoch, in words.
 func endedCmd(epoch int64, words string) browser.Command {
 	return browser.Command{Kind: browser.CommandEnded, Epoch: epoch, Words: words}
+}
+
+// toldCmd is a hub's told command for epoch: a run's wait told the model of
+// that end.
+func toldCmd(epoch int64) browser.Command {
+	return browser.Command{Kind: browser.CommandTold, Epoch: epoch}
 }
 
 // endedRecord is an ended record on relay.sock, as a relay hands one on.
@@ -41,9 +48,9 @@ func nextEnded(t *testing.T, c *boxhelpertest.RelaySock, what string, epoch int6
 	return e
 }
 
-// handedOn is what of a person's control c carried, in order: each hold by
-// its epoch and each ended by its epoch, and any other record by its type,
-// its hello and watches aside.
+// handedOn is what of a person's control c carried, in order: each hold,
+// ended and told by its epoch, and any other record by its type, its hello
+// and watches aside.
 func handedOn(t *testing.T, c *boxhelpertest.RelaySock) []string {
 	t.Helper()
 	var out []string
@@ -51,7 +58,7 @@ func handedOn(t *testing.T, c *boxhelpertest.RelaySock) []string {
 		var e endedRecord
 		switch rec.T {
 		case "hello", "watch":
-		case "hold", "ended":
+		case "hold", "ended", "told":
 			rec.Decode(t, &e)
 			out = append(out, fmt.Sprintf("%s %d", rec.T, e.Epoch))
 		default:
@@ -63,15 +70,16 @@ func handedOn(t *testing.T, c *boxhelpertest.RelaySock) []string {
 
 // THE RELAY HANDS A HOLD OVER BEFORE ITS COMMANDS AND ITS END AFTER: from one
 // answer stating a hold and an ended of an earlier epoch, the supervisor's
-// side reads the hold first, then the ended; from one stating none with an
-// ended of that hold's epoch, the ended first, then the hold of epoch 0, so
-// the end reaches the box in the engine's words before the hold that carried
-// none is let go; and a command of a kind this build does not read is logged
-// and handed on to nothing, the commands after it handed on all the same. On
-// each Node, on a fake bridge and a stand-in supervisor.
+// side reads the hold, then the ended; from one stating none with an ended of
+// that hold's epoch and a told of it, the ended, the told (its epoch alone),
+// then the hold of epoch 0, so the end reaches the box in the engine's words
+// before the hold that carried none is let go; a kind this build does not read
+// is logged and handed on to nothing, the commands after it handed on all the
+// same. On each Node, on a fake bridge and a stand-in supervisor.
 //
-// Mutations, each red: hand the commands on before the hold; hand the release
-// on before the commands; hand a kind this build does not read on.
+// Mutations, each red: hand the commands on before the hold, or the release
+// before the commands; hand on a kind this build does not read, a told as
+// one, or a told with words.
 func TestTheRelayHandsAHoldOverBeforeItsCommandsAndItsEndAfter(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		r := relayOn(t, env, boxhelpertest.Options{})
@@ -81,8 +89,13 @@ func TestTheRelayHandsAHoldOverBeforeItsCommandsAndItsEndAfter(t *testing.T) {
 		if e := nextEnded(t, r.conn, "epoch 1's ended", 1); e.V != 1 || e.Words != endWords(1) {
 			t.Errorf("epoch 1's ended was handed on as %+v, want its words whole", e)
 		}
-		r.bridge.Release(endedCmd(2, endWords(2)))
+		r.bridge.Release(endedCmd(2, endWords(2)), toldCmd(2))
 		nextEnded(t, r.conn, "epoch 2's ended", 2)
+		var told map[string]any
+		r.conn.Next("told", "epoch 2's told", func(boxhelpertest.Record) bool { return true }).Decode(t, &told)
+		if want := map[string]any{"t": "told", "v": 1.0, "epoch": 2.0}; !maps.Equal(told, want) {
+			t.Errorf("epoch 2's told was handed on as %v, want %v: its epoch alone", told, want)
+		}
 		r.bridge.Command(browser.Command{Kind: "later", Epoch: 2}, endedCmd(3, endWords(3)))
 		nextEnded(t, r.conn, "epoch 3's ended, after a kind this build does not read", 3)
 		for _, what := range []string{"the release after epoch 2's ended", "the release after epoch 3's ended"} {
@@ -93,7 +106,7 @@ func TestTheRelayHandsAHoldOverBeforeItsCommandsAndItsEndAfter(t *testing.T) {
 			})
 		}
 		r.relay.AwaitLog("the kind this build does not read, logged", "command_unread")
-		want := []string{"hold 0", "hold 2", "ended 1", "ended 2", "hold 0", "ended 3", "hold 0"}
+		want := []string{"hold 0", "hold 2", "ended 1", "ended 2", "told 2", "hold 0", "ended 3", "hold 0"}
 		if got := handedOn(t, r.conn); !slices.Equal(got, want) {
 			t.Errorf("the relay handed its supervisor %q, want %q: a hold first, its commands in order, a "+
 				"release last, and no kind it does not read", got, want)
