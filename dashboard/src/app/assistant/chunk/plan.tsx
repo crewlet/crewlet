@@ -318,6 +318,14 @@ const ASKED_HOW =
 const stillAnswering = (press: string): string =>
   `An answer was still running in this conversation, so this step did not start. Press ${press} once it ends.`;
 
+/** The person's press that starts `act` on its step: a change's own, else Try again. */
+const pressOf = (act: OneShot): string =>
+  act.kind === "prepare"
+    ? ASSISTANT_PLAN_LABEL_PREPARE
+    : act.kind === "fill"
+      ? ASSISTANT_PLAN_LABEL_DO_IT
+      : ASSISTANT_PLAN_LABEL_RETRY;
+
 /**
  * What a step says that the runner took in another tab or window of the
  * person's, naming `press`, the press the step offers there: Continue, or
@@ -1442,14 +1450,7 @@ export function Plan({
     ) {
       return;
     }
-    // NAMING THE PRESS THAT STARTS IT: a change's own, else Try again.
-    const press =
-      act.kind === "prepare"
-        ? ASSISTANT_PLAN_LABEL_PREPARE
-        : act.kind === "fill"
-          ? ASSISTANT_PLAN_LABEL_DO_IT
-          : ASSISTANT_PLAN_LABEL_RETRY;
-    refuseAct(step, act, stillAnswering(press), began);
+    refuseAct(step, act, stillAnswering(pressOf(act)), began);
   }
 
   /**
@@ -1507,16 +1508,17 @@ export function Plan({
   }
 
   /**
-   * The person's own `press` (Prepare or Do it) on `step`, whose change
-   * `then` asks of Ask Crewlet: a step held for their press is told it was
-   * pressed first, so its change may be prepared. The press is out, drawn
-   * waiting, until the engine refused it or its question was answered, and
-   * the step takes no press meanwhile ([noteOut]).
+   * The person's own press on change step `step` for its `act` (Prepare or
+   * Do it, [pressOf]), which `then` asks of Ask Crewlet: a step held for
+   * their press is told it was pressed first, so its change may be asked
+   * for ([afterLift]). The press is out, drawn waiting, until the engine
+   * refused it or its claim, or its question was answered, and the step
+   * takes no press meanwhile ([noteOut]).
    */
-  function pressChange(step: AssistantPlanStep, press: string, then: () => Promise<void>) {
+  function pressChange(step: AssistantPlanStep, act: OneShot, then: () => Promise<void>) {
     const began = send();
-    noteOut(plan.plan_id, step.id, began, press);
-    void afterLift(step, then).finally(() => noteBack(plan.plan_id, step.id, began));
+    noteOut(plan.plan_id, step.id, began, pressOf(act));
+    void afterLift(step, act, began, then).finally(() => noteBack(plan.plan_id, step.id, began));
   }
 
   /**
@@ -1573,13 +1575,38 @@ export function Plan({
   }
 
   /**
-   * Do `then` for a press on `step`: at once, or, where the step is held for
-   * the press (the engine's mark, one this view saw, or a revision after the
-   * person's choice), once the engine took the press as lifting the hold.
+   * Do `then`, the person's `act` on `step` begun at `began` in the send
+   * order: at once, or, where the step is held for the press (the engine's
+   * mark, one this view saw, or a revision after the person's choice), once
+   * the engine took the press as lifting the hold. WHERE THE PLAN RUNS BY
+   * ITSELF, THAT PRESS ASKS FOR THE STEP'S ACT as a Continue does ([resume]):
+   * a card still drawn takes it, claimed for this tab ([claimed]), so no view
+   * asks it again for the press; a card no longer drawn leaves it to the card
+   * that draws the step next; and a press a hold drawn since spent asks
+   * nothing ([arm]). Walked through, nothing works the plan by itself.
    */
-  async function afterLift(step: AssistantPlanStep, then: () => Promise<void>): Promise<void> {
+  async function afterLift(
+    step: AssistantPlanStep,
+    act: OneShot,
+    began: number,
+    then: () => Promise<void>,
+  ): Promise<void> {
     if (!waits(step) && !sawMarkOn(plan.plan_id, step.id)) return then();
-    if ((await move("resume", step.id)) && alive.current) await then();
+    const took = await move("resume", step.id);
+    if (!took) return;
+    if (took.mode !== "auto") {
+      if (alive.current) await then();
+      return;
+    }
+    arm(plan.plan_id, { own: [step.id], at: took.version ?? 0 }, began);
+    startedOver(plan.plan_id, step.id);
+    if (
+      alive.current &&
+      claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act), began) &&
+      (await claimed(step, act, began))
+    ) {
+      await then();
+    }
   }
 
   /** Approve a goal step's change with its screen open, ringing what it changed once applied. */
@@ -2331,7 +2358,7 @@ export function Plan({
                   watchEnded={stoppedHere(s) !== undefined}
                   elsewhere={elsewhereOf(s)}
                   act={{
-                    do: () => pressChange(s, ASSISTANT_PLAN_LABEL_DO_IT, () => doIt(s)),
+                    do: () => pressChange(s, { kind: "fill" }, () => doIt(s)),
                     show: () => showField(s),
                     open: (link) => {
                       offer(s);
@@ -2342,7 +2369,7 @@ export function Plan({
                     watch: watcher.lookNow,
                     skip: () => void move("skip", s.id),
                     prepare: () =>
-                      pressChange(s, ASSISTANT_PLAN_LABEL_PREPARE, async () => {
+                      pressChange(s, { kind: "prepare" }, async () => {
                         const refused = await askAbout(s, "prepare");
                         if (refused && alive.current) setRefused(refused.sentence);
                       }),

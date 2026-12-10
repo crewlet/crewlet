@@ -8,14 +8,15 @@
  *
  * ARMED BY THE PERSON'S RECORDED PRESS: each step's one-shot action runs
  * once, and again only at a press that asks for that step: Let Ask Crewlet do
- * it (the step current then), Continue and Try again on it, or Do it again on
- * it or a step before it. The engine counts each press that asks for a step
- * again, the same asked of Ask Crewlet in the chat included, and a view
- * follows one it did not make from the count rising ([sawPresses]), a key's
- * save apart. So a plan read again (a focus, a turn ending, a file
- * arriving) never repeats an action, and a refusal (the app's question
- * declined, a confirmation closed) parks the step with one press to try
- * again. The choice takes the plan as it stood on the revision the person
+ * it (the step current then), Continue and Try again on it, a change's own
+ * Prepare or Do it on it while it is held for a press, which is that act
+ * itself, or Do it again on it or a step before it. The engine counts each
+ * press that asks for a step again, the same asked of Ask Crewlet in the chat
+ * included, and a view follows one it did not make from the count rising
+ * ([sawPresses]), a key's save apart. So a plan read again (a focus, a turn
+ * ending, a file arriving) never repeats an action, and a refusal (the app's
+ * question declined, a confirmation closed) parks the step with one press to
+ * try again. The choice takes the plan as it stood on the revision the person
  * saw, whatever text its author read first, so a step unchanged since runs by
  * itself, a key's save included. A step made current again by anything else
  * (Ask Crewlet's own reopen), and one a revision added or changed after the
@@ -498,8 +499,9 @@ interface Runs {
   ran: Map<string, "own" | "later" | undefined>;
   /**
    * The steps a press asked for: `own` where the press was on the step itself
-   * (Continue, Try again, its Do it again), which no wait holds back, and
-   * `later` for the steps after it, which only this view's hold does not.
+   * (Continue, Try again, a held change's own Prepare or Do it, its Do it
+   * again), which no wait holds back, and `later` for the steps after it,
+   * which only this view's hold does not.
    */
   asked: Map<string, "own" | "later">;
   /**
@@ -655,10 +657,11 @@ function changed(): void {
 }
 
 /**
- * The person pressed, on the steps `own` (Continue, Try again, Do it again on
- * it) and for the steps `later` (Let Ask Crewlet do it for the step under
- * way, the steps after one done again): each may act once again, an `own` step
- * whatever holds it, a `later` one unless the engine holds it for a press.
+ * The person pressed, on the steps `own` (Continue, Try again, a held
+ * change's own Prepare or Do it, Do it again on it) and for the steps `later`
+ * (Let Ask Crewlet do it for the step under way, the steps after one done
+ * again): each may act once again, an `own` step whatever holds it, a `later`
+ * one unless the engine holds it for a press.
  * The engine answered the press at version `at` of the plan, so a hold of an
  * `own` step drawn at a later one spends what it asked ([sawMarked]). The
  * press began at `from` in the send order ([nextSend]), by default the next

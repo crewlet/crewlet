@@ -3439,6 +3439,243 @@ test.each([
   },
 );
 
+// A CHANGE'S OWN PRESS MADE AS ASK CREWLET CLOSES IS WORKED ONCE IT OPENS
+// AGAIN (ADR-0186): Prepare, or a setup's Do it, on a change step held for
+// the person's press (a revision changed it after their choice, or Ask
+// Crewlet made it current again) is pressed and the card closes before the
+// engine's answer comes back. The engine took the press, so the card drawn
+// next takes the change up, claiming it and asking Ask Crewlet once, through
+// a read and after; the closed card takes nothing. Mutation: arm nothing at a
+// change's press whose card closed, and the step waits for that press again.
+test.each([
+  ["Prepare", "a revision changed"],
+  ["Prepare", "Ask Crewlet made current again"],
+  ["Do it", "a revision changed"],
+] as const)(
+  "%s on a change step %s, pressed as Ask Crewlet closes, is worked once it opens again",
+  async (label, how) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const change = changeUnderWay(label === "Prepare");
+    const revised = how === "a revision changed";
+    const engine = leaseEngine(
+      revised
+        ? change.held({ revision: 2, revised: { edited: [change.id], reason: "another value" } })
+        : change.moved({ state: "done" }),
+    );
+    // THE PRESS IS TAKEN AT ONCE, and its answer comes back once `answered` opens.
+    const answered = gateOpen();
+    const engineCall = call.getMockImplementation()!;
+    call.mockImplementation(async (route: string, ...rest: unknown[]) => {
+      const answer = await engineCall(route, ...rest);
+      if (route === "POST /assistant/cards/{id}/plan/resume") await answered.wait;
+      return answer;
+    });
+    installDesktop(["browser.begin"]);
+    const using = { ...handlers(), askInBrowser: vi.fn() };
+    const says = () => ({
+      resumes: call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/resume")
+        .length,
+      claims: engine.claims().map((c) => c.act),
+      asked: using.askForPlan.mock.calls,
+    });
+    try {
+      drawOpen(engine.now(), true, using as typeof on);
+      await wait(700);
+      if (!revised) {
+        // ASK CREWLET'S REOPEN of the step drawn done here: current again, and held.
+        engine.set(change.held({ version: 2 }));
+        act(() => void window.dispatchEvent(new Event("focus")));
+        await wait(700);
+      }
+      expect(says()).toEqual({ resumes: 0, claims: [], asked: [] });
+      fireEvent.click(within(stepItem(change.title)).getByRole("button", { name: label }));
+      await wait(0);
+      // ASK CREWLET CLOSES before the engine's answer to the press comes back.
+      cleanup();
+      await act(async () => answered.open());
+      expect(says()).toEqual({ resumes: 1, claims: [], asked: [] });
+      drawOpen(engine.now(), true, using as typeof on);
+      await wait(700);
+      const goes = {
+        resumes: 1,
+        claims: [change.act],
+        asked: [[{ card_id: "plan-1", step: change.id, act: change.act }]],
+      };
+      expect(says()).toEqual(goes);
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(30_000);
+      expect(says()).toEqual(goes);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A HELD CHANGE'S OWN PRESS TAKES ITS ACT AS CONTINUE DOES (ADR-0186):
+// Prepare, or a setup's Do it, on the change step under way that Ask Crewlet
+// held (its reopen of a step before holds every step from there on) claims
+// the act for this tab once the engine took the press, before Ask Crewlet is
+// asked, so no other tab of the person's, following the press, takes it
+// again. Nor does the plan take anything more for that press by itself: not
+// once the answer ends with no change prepared, or the fill is put back, nor
+// in the card drawn when Ask Crewlet opens again, through a read and after.
+// Mutation: ask without claiming the act, or without taking it as run here,
+// and this fails.
+test.each(["Prepare", "Do it"] as const)(
+  "%s on a change step Ask Crewlet held claims its act for this tab before asking, once",
+  async (label) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const change = changeUnderWay(label === "Prepare");
+    const engine = leaseEngine(change.held({}));
+    // EACH QUESTION STARTS AN ANSWER, which the case ends; what the plan
+    // records of the step as it is asked is kept.
+    const claimedAtAsk: (string | undefined)[] = [];
+    const askForPlan = vi.fn(async (_: AssistantPlanStepRequest): Promise<SendRefusal | null> => {
+      claimedAtAsk.push(engine.now().steps.find((s) => s.id === change.id)?.claim?.act);
+      holdAnswer(true);
+      return null;
+    });
+    installDesktop(["browser.begin"]);
+    const using = { ...handlers(), askForPlan, askInBrowser: vi.fn() } as typeof on;
+    const says = () => ({
+      resumes: call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/resume")
+        .length,
+      claims: engine.claims().map((c) => c.act),
+      asked: askForPlan.mock.calls.map(([r]) => r.act),
+      claimedAtAsk,
+    });
+    try {
+      drawOpen(engine.now(), true, using);
+      await wait(700);
+      expect(says()).toEqual({ resumes: 0, claims: [], asked: [], claimedAtAsk: [] });
+      fireEvent.click(within(stepItem(change.title)).getByRole("button", { name: label }));
+      await wait(700);
+      const once = {
+        resumes: 1,
+        claims: [change.act],
+        asked: [change.act],
+        claimedAtAsk: [change.act],
+      };
+      expect(says()).toEqual(once);
+      // THE ANSWER ENDS WITH NO CHANGE PREPARED, or the fill it asked for is put back.
+      if (change.act === "fill") act(() => proposalMoved(declinedFill, "declined"));
+      act(() => holdAnswer(false));
+      await wait(700);
+      expect(says()).toEqual(once);
+      cleanup();
+      drawOpen(engine.now(), true, using);
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(30_000);
+      expect(says()).toEqual(once);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+// A HELD CHANGE WALKED THROUGH IS ASKED FOR WITH NO CLAIM (ADR-0186): walked
+// through, no view works the plan by itself, so the person's Prepare, or a
+// setup's Do it, on a change step Ask Crewlet's reopen held tells the engine
+// of the press and asks Ask Crewlet, claiming nothing, which the engine
+// refuses on a plan it does not run. Mutation: claim the act walked through
+// too, and nothing is asked.
+test.each(["Prepare", "Do it"] as const)(
+  "%s on a held change step of a plan walked through asks Ask Crewlet with no claim",
+  async (label) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const change = changeUnderWay(label === "Prepare");
+    let now: AssistantPlanCard = change.held({ mode: "guide" });
+    let claims = 0;
+    call.mockImplementation(async (route: string) => {
+      if (route === "POST /assistant/cards/{id}/plan/claim") {
+        claims++;
+        throw new LeaseError(409, { error: "invalid_input", message: "walked" }, null, true);
+      }
+      if (route === "POST /assistant/cards/{id}/plan/resume") {
+        now = {
+          ...now,
+          steps: now.steps.map((s) =>
+            s.id === change.id
+              ? { ...s, awaits_press: undefined, presses: (s.presses ?? 0) + 1 }
+              : s,
+          ),
+        };
+      }
+      return now;
+    });
+    installDesktop(["browser.begin"]);
+    const using = { ...handlers(), askInBrowser: vi.fn() };
+    try {
+      drawOpen(now, true, using as typeof on);
+      await wait(700);
+      fireEvent.click(within(stepItem(change.title)).getByRole("button", { name: label }));
+      await wait(700);
+      expect({
+        resumes: call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/resume")
+          .length,
+        claims,
+        asked: using.askForPlan.mock.calls.map(([r]) => r.act),
+      }).toEqual({ resumes: 1, claims: 0, asked: [change.act] });
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
+/**
+ * A running plan whose change step is under way: a goal's to prepare
+ * (`prepare`), or a setup's to fill. `moved` draws it with `step` on the
+ * step and `patch` on the plan, and `held` held for the person's press.
+ */
+function changeUnderWay(prepare: boolean) {
+  const start: AssistantPlanCard = prepare
+    ? prepareNext()
+    : {
+        ...browserPlan,
+        mode: "auto",
+        proceeded: 1,
+        steps: browserPlan.steps.map((s) =>
+          s.id === "enabled"
+            ? { ...s, state: "next" as const }
+            : s.id === "reader"
+              ? { ...s, state: "waiting" as const }
+              : s,
+        ),
+      };
+  const id = prepare ? "cap" : "enabled";
+  const moved = (
+    step: Partial<AssistantPlanStep>,
+    patch: Partial<AssistantPlanCard> = {},
+  ): AssistantPlanCard => ({
+    ...start,
+    version: 1,
+    ...patch,
+    steps: start.steps.map((s) => (s.id === id ? { ...s, ...step } : s)),
+  });
+  return {
+    id,
+    title: prepare ? "Cap the release agent" : "Turn Google Play on",
+    act: prepare ? ("prepare" as const) : ("fill" as const),
+    moved,
+    held: (patch: Partial<AssistantPlanCard>) => moved({ awaits_press: true }, patch),
+  };
+}
+
+/** The fill a setup's Do it asked for, as its proposal comes back declined. */
+const declinedFill = {
+  ...capProposal,
+  proposal_id: "0193a5c0-0000-7000-8000-00000000a0f1",
+  tool: "do_setup_step",
+  title: "Turn Google Play on",
+  changes: [{ kind: "changed", field: "enabled", label: "Let agents reach Google Play" }],
+} as unknown as AssistantProposalCard;
+
 // WHAT A CLOSED CARD'S ACT COMES BACK WITH IS THE PLAN'S (ADR-0186): the
 // plan's own claim of a step's run, or its check before the run, is out as
 // Ask Crewlet closes, after a press made elsewhere or none. A claim granted
@@ -10043,9 +10280,10 @@ test("a switch to Walk me through it while the key is being saved saves nothing"
 });
 
 // A HELD CHANGE IS PREPARED AT THE PERSON'S OWN PRESS: Prepare on a change step
-// the engine holds tells the engine it was pressed before asking, so the
-// change may be prepared. Mutation: ask without lifting the hold, and the
-// engine refuses the preparation.
+// the engine holds tells the engine it was pressed, and claims the change for
+// this tab, before asking, so the change may be prepared, here alone.
+// Mutation: ask without lifting the hold, and the engine refuses the
+// preparation.
 test("Prepare on a change step the engine holds lifts the hold before asking", async () => {
   const held = {
     ...capNext(),
@@ -10067,6 +10305,7 @@ test("Prepare on a change step the engine holds lifts the hold before asking", a
   await waitFor(() => expect(using.askForPlan).toHaveBeenCalledOnce());
   expect(order.filter((r) => r !== "GET /assistant/cards/{id}/plan")).toEqual([
     "POST /assistant/cards/{id}/plan/resume",
+    "POST /assistant/cards/{id}/plan/claim",
     "ask",
   ]);
 });
@@ -10189,9 +10428,9 @@ test("Continue on a held step checked before its run starts the run once the che
 
 // PREPARE ON A CHANGE A REVISION ADDED AFTER THE CHOICE TELLS THE ENGINE FIRST:
 // the step is held for the person's press though the answer carries no mark,
-// so the press is told to the engine before the change is asked for.
-// Mutation: tell the engine only of a step it marked, and the question goes
-// first.
+// so the press is told to the engine, and the change claimed for this tab,
+// before the change is asked for. Mutation: tell the engine only of a step it
+// marked, and the question goes first.
 test("Prepare on a change a revision added after the choice lifts the hold before asking", async () => {
   const held = { ...capNext(), mode: "auto" as const, proceeded: 1 };
   const order: string[] = [];
@@ -10209,6 +10448,7 @@ test("Prepare on a change a revision added after the choice lifts the hold befor
   await waitFor(() => expect(using.askForPlan).toHaveBeenCalledOnce());
   expect(order.filter((r) => r !== "GET /assistant/cards/{id}/plan")).toEqual([
     "POST /assistant/cards/{id}/plan/resume",
+    "POST /assistant/cards/{id}/plan/claim",
     "ask",
   ]);
 });
