@@ -341,6 +341,82 @@ func TestALateAnswerPastOneTakeIsHandedBack(t *testing.T) {
 	}
 }
 
+// THE RECORD A WAITING TAKE IS WOKEN FOR IS THAT TAKE'S, NOT A LATER ONE'S: a
+// late answer right behind it waits in the buffer for the next take, whichever
+// of the two reaches the buffer's lock first (#2486). A pull given up and the
+// take's own cross a mended link back to back, and the first record ends the
+// take's request here, since a record names none.
+//
+// Mutation: leave the standing take out of the room (deliver), and the answer
+// behind it is handed back, a delivery spent, while the take is still waking.
+func TestALateAnswerBehindAWaitingTakesRecordWaitsForTheNextTake(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	q := newQueue(t)
+	topic, group := "late.standing", "grp"
+	if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
+		t.Fatalf("EnsureSubscription: %v", err)
+	}
+	stream, consumer := q.mustStream(t, topic), consumerName(topic, group)
+	box, err := q.mailboxFor(stream, consumer)
+	if err != nil {
+		t.Fatalf("mailbox: %v", err)
+	}
+	var mu sync.Mutex
+	var handedBack []mail
+	box.lend(func(m mail) {
+		mu.Lock()
+		defer mu.Unlock()
+		handedBack = append(handedBack, m)
+	})
+	type taken struct {
+		got []mail
+		err error
+	}
+	done := make(chan taken, 1)
+	go func() {
+		got, _, err := box.take(ctx, 1, time.Minute)
+		done <- taken{got, err}
+	}()
+	p := box.(standingMailbox).p
+	waitUntil(t, "the take's request to stand", func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return len(p.requests) == 1
+	})
+	// Delivered from here, back to back, so the take is at most waking as the
+	// second arrives: the race the inbox's own goroutine runs.
+	for seq, pending := range []uint64{1, 0} {
+		p.deliver(&nats.Msg{Subject: p.sub.Subject, Sub: p.sub, Data: []byte("{}"), Reply: fmt.Sprintf(
+			"$JS.ACK.%s.%s.1.%d.%d.0.%d", stream, consumer, seq+1, seq+1, pending)})
+	}
+	var res taken
+	select {
+	case res = <-done:
+	case <-time.After(lateHandoutWithin): //fixedwait:liveness
+		t.Fatalf("the take was not woken by the record that ended its request within %v", lateHandoutWithin)
+	}
+	if res.err != nil || len(res.got) != 1 || streamSeqOf(t, res.got[0]) != 1 {
+		t.Fatalf("the take returned %d records (%v), want the first alone", len(res.got), res.err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if held := box.held(); len(handedBack) != 0 || len(held) != 1 || streamSeqOf(t, held[0]) != 2 {
+		t.Fatalf("the mailbox holds %d late answers and handed back %d, want the second "+
+			"held: the waiting take's record left it no room", len(held), len(handedBack))
+	}
+}
+
+// streamSeqOf is m's stream sequence.
+func streamSeqOf(t *testing.T, m mail) uint64 {
+	t.Helper()
+	md, err := m.Metadata()
+	if err != nil {
+		t.Fatalf("metadata: %v", err)
+	}
+	return md.Sequence.Stream
+}
+
 // AN IDLE PULL ENDS AN ACK WINDOW PAST ITS NEWEST REQUEST, whoever deleted its
 // consumer: by then the broker has redelivered any handout to it, and it holds
 // the attachment that gave it back no longer. Read at chosen instants
