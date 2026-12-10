@@ -591,3 +591,97 @@ func TestAnMCPTestCrossesWithItsAskersWait(t *testing.T) {
 		}
 	})
 }
+
+// A NODE ADMITS AN MCP TEST UNTIL ITS DEADLINE PLUS THE CHANNEL'S ALLOWANCE
+// FOR TWO CLOCKS, by its own clock: a node whose clock stands ahead of its
+// asker's by up to twice objstore.AssumedClockSkew takes the test and waits
+// for its weight of the answer budget to run it, and one further ahead takes
+// nothing.
+//
+// Mutation: build the channel with no allowance, red.
+//
+// In a synctest bubble, so the held budget's wait ends at once.
+func TestAnMCPTestIsAdmittedUntilItsDeadlinePlusTheChannelsAllowance(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		past  time.Duration // the node's clock, past the request's deadline
+		takes bool
+	}{
+		"a nanosecond inside the allowance": {past: twoClocks - time.Nanosecond, takes: true},
+		"at the allowance":                  {past: twoClocks},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				held := &signedasktest.Held{}
+				checks, err := newMCPChecks(recordseal.OneKey("k1", "the engine cases' fleet key material"), held.Meter)
+				if err != nil {
+					t.Fatal(err)
+				}
+				const wait = mcpCheckSlack + 10*time.Second
+				ask := mcpCheckAsk{Version: mcpCheckWire, ID: signedask.NewID(), Deadline: time.Now().Add(wait),
+					BudgetMS: signedask.WaitMS(wait), Asker: "node-a", Nodes: []string{"node-b"}, Server: "files"}
+				checks.now = func() time.Time { return ask.Deadline.Add(tc.past) }
+				answers := queue.NewAnswerBudget(nil)
+				release, err := answers.Acquire(t.Context(), queue.AnswerHistory, queue.AnswerBudgetBytes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+				e := &Engine{mcpChecks: checks, answerBudget: answers, testNode: "node-b"}
+				sealed, err := checks.wire.SealRequest(ask)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = e.answerMCPCheck(t.Context(), sealed)
+				taken := held.Taken(mcpCheckChannel)
+				switch {
+				case tc.takes && (!errors.Is(err, queue.ErrAnswerBudget) || taken != 1):
+					t.Fatalf("a test %v past its deadline by the node's clock = %v with %d ids taken, want it "+
+						"taken and waiting for its weight to run", tc.past, err, taken)
+				case !tc.takes && (err == nil || !strings.Contains(err.Error(), "had passed") || taken != 0):
+					t.Fatalf("a test %v past its deadline by the node's clock = %v with %d ids taken, want it "+
+						"refused as past its deadline, taking nothing", tc.past, err, taken)
+				}
+			})
+		})
+	}
+}
+
+// A NODE AN MCP TEST DOES NOT ASK KEEPS NO ID OF IT: the request reaches every
+// node, and one outside a shared server's Nodes, the asker itself, or a node
+// on another wire version takes nothing for the request's window and tests
+// nothing.
+//
+// Mutation: judge the request's address after the take, red.
+func TestANodeAnMCPTestDoesNotAskKeepsNoID(t *testing.T) {
+	t.Parallel()
+	for name, ask := range map[string]mcpCheckAsk{
+		"a node outside its Nodes": {Version: mcpCheckWire, Asker: "node-a", Nodes: []string{"node-c"}},
+		"the asker itself":         {Version: mcpCheckWire, Asker: "node-b", Nodes: []string{"node-b"}},
+		"another wire version":     {Version: mcpCheckWire + 1, Asker: "node-a", Nodes: []string{"node-b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			held := &signedasktest.Held{}
+			checks, err := newMCPChecks(recordseal.OneKey("k1", "the engine cases' fleet key material"), held.Meter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := &Engine{mcpChecks: checks, answerBudget: queue.NewAnswerBudget(nil), testNode: "node-b"}
+			ask.ID, ask.Deadline, ask.BudgetMS, ask.Server = signedask.NewID(), time.Now().Add(time.Minute),
+				signedask.WaitMS(time.Minute), "files"
+			sealed, err := checks.wire.SealRequest(ask)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reply, err := e.answerMCPCheck(t.Context(), sealed); reply != nil || !errors.Is(err, errMCPCheckNotHere) {
+				t.Fatalf("an MCP test not asking node-b answered %d bytes and %v there, want errMCPCheckNotHere",
+					len(reply), err)
+			}
+			if taken := held.Taken(mcpCheckChannel); taken != 0 {
+				t.Fatalf("node-b, not asked, took %d ids, want none", taken)
+			}
+		})
+	}
+}

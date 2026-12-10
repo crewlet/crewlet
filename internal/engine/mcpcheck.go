@@ -113,10 +113,10 @@ const mcpCheckChannel = "mcp.check"
 // an answering node's stand apart: twice [objstore.AssumedClockSkew], the most
 // two machines differ before `clock_skew` is raised. A node admits a request
 // until its deadline plus this by its own clock, and only where the request
-// asks it; its test runs on the request's wait ([mcpCheckAsk.BudgetMS]). A
-// copy inside the window is refused by the guard at the process that took it;
-// after a restart one copy may run the test once more there
-// ([mcpCheckAsk.Writes] says why that is accepted).
+// asks it ([mcpCheckAddressed]); its test runs on the request's wait
+// ([mcpCheckAsk.BudgetMS]). A copy inside the window is refused by the guard
+// at the process that took it; after a restart one copy may run the test once
+// more there ([mcpCheckAsk.Writes] says why that is accepted).
 const mcpCheckClockAllowance = 2 * objstore.AssumedClockSkew
 
 // mcpCheckWire is the request and reply version this build speaks; a node
@@ -162,6 +162,9 @@ func (a mcpCheckAsk) Binding() (string, time.Time) { return a.ID, a.Deadline }
 // tools and stops it, so a replay repeats a probe a person asked for and
 // changes no state. And every node answers one, data or not, and a node
 // without data has no durable file to keep an id in (store.ErrScratchLedger).
+// So a node that restarted inside a request's window ([mcpCheckClockAllowance])
+// may run its test once more, a draft's included: the test a person with
+// authority over the entry asked for, on a node the request names.
 func (a mcpCheckAsk) Writes() bool { return false }
 
 // mcpValueAsk is a value under test as it crosses the broker, sealed.
@@ -501,6 +504,16 @@ func (e *Engine) askPeersMCPCheck(ctx context.Context, ask mcpCheckAsk, peers []
 // nodes, or for a seat it does not hold.
 var errMCPCheckNotHere = errors.New("engine: the MCP test is for other nodes")
 
+// mcpCheckAddressed is whether ask is for self: one in this build's version,
+// asked by another node, of self among a shared server's Nodes or of every
+// node for a seat's test (only its holder then runs it, [Engine.testHere]).
+// Judged BEFORE THE TAKE ([signedask.Channel.AdmitTo]), so a node not asked
+// keeps no id.
+func mcpCheckAddressed(ask mcpCheckAsk, self string) bool {
+	return ask.Version == mcpCheckWire && ask.Asker != self &&
+		(ask.Seat != uuid.Nil || slices.Contains(ask.Nodes, self))
+}
+
 // answerMCPCheck is the serve handler: one test request, answered only where
 // the fleet signed it and it names this node (or a seat this node holds).
 func (e *Engine) answerMCPCheck(ctx context.Context, raw []byte) ([]byte, error) {
@@ -508,9 +521,13 @@ func (e *Engine) answerMCPCheck(ctx context.Context, raw []byte) ([]byte, error)
 	// wait for a slot (queue.Arrived), on the runtime clock the test is
 	// counted on; the channel's own clock admits it.
 	arrived := queue.Arrived(ctx)
-	admitted := e.mcpChecks.wire.Admit(ctx, raw, e.mcpChecks.taken, e.mcpChecks.now())
+	self := e.selfNode()
+	admitted := e.mcpChecks.wire.AdmitTo(ctx, raw, e.mcpChecks.taken, e.mcpChecks.now(),
+		func(ask mcpCheckAsk) bool { return mcpCheckAddressed(ask, self) })
 	switch admitted.Disposition {
 	case signedask.Admitted:
+	case signedask.NotAddressed:
+		return nil, errMCPCheckNotHere
 	case signedask.Tampered:
 		log.ErrorContext(ctx, "mcp_check_refused", "disposition", string(admitted.Disposition),
 			"detail", admitted.Why+"; nothing was tested")
@@ -519,11 +536,6 @@ func (e *Engine) answerMCPCheck(ctx context.Context, raw []byte) ([]byte, error)
 		return nil, fmt.Errorf("engine: an MCP test not to be taken: %s", admitted.Why)
 	}
 	ask := admitted.Request
-	self := e.selfNode()
-	if ask.Version != mcpCheckWire || ask.Asker == self ||
-		(ask.Seat == uuid.Nil && !slices.Contains(ask.Nodes, self)) {
-		return nil, errMCPCheckNotHere
-	}
 	// ITS ANSWER HAS TO REACH THE ASKER WHILE IT WAITS, so the test ends a
 	// reply's round trip before the wait, counted from arrival, runs out.
 	due, nobody := signedask.Due(arrived, ask.BudgetMS, time.Now())
