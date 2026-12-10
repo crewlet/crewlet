@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
@@ -109,10 +110,96 @@ func windowAt(now time.Time, loc *time.Location) window {
 	}
 }
 
+// readsInFlight is the most of one atlas read's store reads in flight at once
+// ([readRecords]). FOUR, a client's share of the store's reader pool, whose
+// floor of eight is sized at four queries a client (api/stream's
+// MaxInFlightQueries): the usage and access reads draw on it, and each
+// coordination listing asks the metadata group for an ordered consumer, which
+// a loaded fleet answers slowest. Every turn's prompt reads the atlas, so a
+// read may not take the whole of either.
+const readsInFlight = 4
+
 // readRecords reads every record source this node serves, each into the
 // closed projections derive takes, and says how each read went.
+//
+// CONCURRENTLY, at most [readsInFlight] at once: in sequence, a turn's atlas
+// read was the sum of a dozen store round trips, 12 to 44 s on a loaded
+// three-member fleet (crewlet/crewlet#2037). Every read is answered before
+// this returns, and each stops with ctx.
 func readRecords(ctx context.Context, src Sources, s derive.Settings, req Request, pushes []derive.RepoPush,
 	pushesRead bool) (derive.Records, []Coverage) {
+	w := windowAt(req.Now, s.Location())
+	var (
+		wg    sync.WaitGroup
+		slots = make(chan struct{}, readsInFlight)
+	)
+	read := func(f func()) {
+		wg.Go(func() {
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-ctx.Done():
+			}
+			f()
+		})
+	}
+	var (
+		states               []integration.State
+		statesErr            error
+		ledger               map[integration.Kind]map[string]seataccess.Record
+		ledgerErr            error
+		leases               []coord.Lease
+		leaseErr             = ErrNoSource
+		listings             []coord.MCPListing
+		listErr              error
+		grants               []coord.OAuthGrant
+		grantErr             error
+		statuses             []coord.NodeStatusRecord
+		statusErr            = ErrNoSource
+		tests                []coord.SSHTest
+		testsErr             error
+		use                  []accessdomain.HostUse
+		useErr               error
+		models               []derive.ModelUse
+		tools                []derive.ToolUse
+		modelErr, toolErr    error
+		toolServersReadable  = src.Listings != nil && src.SignIns != nil
+		integrationsReadable = src.Integrations != nil
+		seatAccessReadable   = src.SeatAccess != nil
+		serverTestsReadable  = src.ServerTests != nil
+		accessLogReadable    = src.AccessLog != nil
+		usageReadable        = src.Usage != nil
+	)
+	if integrationsReadable {
+		read(func() { states, statesErr = src.Integrations.LoadIntegrations(ctx) })
+	}
+	if seatAccessReadable {
+		read(func() { ledger, ledgerErr = src.SeatAccess.AllRecords(ctx) })
+	}
+	if src.Nodes != nil {
+		read(func() { leases, leaseErr = src.Nodes.ListLive(ctx, coord.ClassNode) })
+	}
+	if toolServersReadable {
+		read(func() { listings, listErr = src.Listings.MCPListings(ctx) })
+		read(func() { grants, grantErr = src.SignIns.ListOAuthGrants(ctx, coord.MCPGrantFamily) })
+	}
+	if src.NodeStatuses != nil {
+		read(func() {
+			statuses, statusErr = src.NodeStatuses.NodeStatusRecords(ctx, coord.NodeStatusRead{MCP: true, Models: true})
+		})
+	}
+	if serverTestsReadable {
+		read(func() { tests, testsErr = src.ServerTests.ListSSHTests(ctx) })
+	}
+	if accessLogReadable {
+		read(func() { use, useErr = src.AccessLog.HostUse(ctx, w.week, w.month, req.Fresh) })
+	}
+	if usageReadable {
+		read(func() { models, modelErr = modelCalls(ctx, src.Usage, w) })
+		read(func() { tools, toolErr = toolCalls(ctx, src.Usage, s.ToolServers(), w) })
+	}
+	wg.Wait()
+
 	var r derive.Records
 	var cov []Coverage
 	note := func(name SourceName, err error) {
@@ -122,26 +209,23 @@ func readRecords(ctx context.Context, src Sources, s derive.Settings, req Reques
 		}
 		cov = append(cov, c)
 	}
-	w := windowAt(req.Now, s.Location())
 
-	if src.Integrations == nil {
+	if !integrationsReadable {
 		note(SourceIntegrations, ErrNoSource)
 	} else {
-		states, err := src.Integrations.LoadIntegrations(ctx)
 		for _, st := range states {
 			r.Integrations = append(r.Integrations, derive.IntegrationStatus{Kind: st.Kind, Endpoint: st.Endpoint,
 				Blocked: st.Outcome == integration.OutcomeBlocked, Failing: st.LastError != "",
 				Since: cmp.Or(st.LastAttemptAt, st.SettledAt)})
 		}
-		note(SourceIntegrations, err)
+		note(SourceIntegrations, statesErr)
 	}
-	if src.SeatAccess == nil {
+	if !seatAccessReadable {
 		note(SourceSeatAccess, ErrNoSource)
 	} else {
 		r.Holders = []derive.AccountHolder{}
-		all, err := src.SeatAccess.AllRecords(ctx)
 		for _, kind := range integration.Kinds {
-			for _, rec := range all[kind] {
+			for _, rec := range ledger[kind] {
 				for lane, l := range rec.Lanes {
 					r.Holders = append(r.Holders, derive.AccountHolder{Kind: kind, Seat: rec.Handle, Lane: string(lane),
 						Level: l.Observed.Level, Exists: l.Observed.Exists, Enabled: l.Observed.Enabled,
@@ -149,23 +233,15 @@ func readRecords(ctx context.Context, src Sources, s derive.Settings, req Reques
 				}
 			}
 		}
-		note(SourceSeatAccess, err)
-	}
-	var leases []coord.Lease
-	var leaseErr error
-	if src.Nodes == nil {
-		leaseErr = ErrNoSource
-	} else {
-		leases, leaseErr = src.Nodes.ListLive(ctx, coord.ClassNode)
+		note(SourceSeatAccess, ledgerErr)
 	}
 	switch {
-	case src.Listings == nil || src.SignIns == nil:
+	case !toolServersReadable:
 		note(SourceToolServers, ErrNoSource)
 	case leaseErr != nil:
 		note(SourceToolServers, fmt.Errorf("a listing counts only while its node is live, and the nodes are unread: %w",
 			leaseErr))
 	default:
-		listings, listErr := src.Listings.MCPListings(ctx)
 		for _, l := range coord.LiveMCPListings(listings, leases) {
 			p := derive.ToolServerListing{Server: l.Server, ToolCount: len(l.Tools), At: l.At}
 			if l.Info != nil {
@@ -173,7 +249,6 @@ func readRecords(ctx context.Context, src Sources, s derive.Settings, req Reques
 			}
 			r.Listings = append(r.Listings, p)
 		}
-		grants, grantErr := src.SignIns.ListOAuthGrants(ctx, coord.MCPGrantFamily)
 		for _, g := range grants {
 			p := derive.ToolServerSignIn{Server: g.Name, Issuer: g.Issuer}
 			if g.Expiry != nil {
@@ -193,18 +268,13 @@ func readRecords(ctx context.Context, src Sources, s derive.Settings, req Reques
 		// against its presence. A store that cannot answer leaves every node
 		// drawn from its presence alone — its id and its broker — and says
 		// the source was not read whole.
-		var statuses map[string]coord.NodeStatusRecord
-		statusErr := ErrNoSource
-		if src.NodeStatuses != nil {
-			var records []coord.NodeStatusRecord
-			if records, statusErr = src.NodeStatuses.NodeStatusRecords(ctx,
-				coord.NodeStatusRead{MCP: true, Models: true}); statusErr == nil {
-				statuses = coord.LiveNodeStatuses(records, leases)
-			}
+		var live map[string]coord.NodeStatusRecord
+		if statusErr == nil {
+			live = coord.LiveNodeStatuses(statuses, leases)
 		}
 		for _, lease := range leases {
 			id, _ := coord.ClassNode.Name(lease.Resource)
-			status, ok := statuses[id]
+			status, ok := live[id]
 			r.Fleet = append(r.Fleet, fleetNode(lease, status.Infra))
 			if !ok {
 				continue
@@ -229,31 +299,27 @@ func readRecords(ctx context.Context, src Sources, s derive.Settings, req Reques
 		}
 		note(SourceNodes, statusErr)
 	}
-	if src.ServerTests == nil {
+	if !serverTestsReadable {
 		note(SourceServerTests, ErrNoSource)
 	} else {
-		tests, err := src.ServerTests.ListSSHTests(ctx)
 		r.ServerTests = currentTests(tests, s)
-		note(SourceServerTests, err)
+		note(SourceServerTests, testsErr)
 	}
-	if src.AccessLog == nil {
+	if !accessLogReadable {
 		note(SourceAccessLog, ErrNoSource)
 	} else {
-		use, err := src.AccessLog.HostUse(ctx, w.week, w.month, req.Fresh)
-		if err == nil {
+		if useErr == nil {
 			r.Commands = make([]derive.HostUse, 0, len(use))
 			for _, u := range use {
 				r.Commands = append(r.Commands, derive.HostUse{Host: u.Host, Seat: u.Handle, Week: u.Week,
 					Month: u.Month, Last: u.Last})
 			}
 		}
-		note(SourceAccessLog, err)
+		note(SourceAccessLog, useErr)
 	}
-	if src.Usage == nil {
+	if !usageReadable {
 		note(SourceUsage, ErrNoSource)
 	} else {
-		models, modelErr := modelCalls(ctx, src.Usage, w)
-		tools, toolErr := toolCalls(ctx, src.Usage, s.ToolServers(), w)
 		if modelErr == nil {
 			r.ModelCalls = models
 		}

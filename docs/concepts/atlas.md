@@ -107,7 +107,7 @@ A **signal** is something on an entry that needs attention now. It is read from 
 
 Records are read as closed projections: the fields a map needs. An email address is never read, whether a vendor account's name, the account an agent's lane observed, who signed a tool server in, who ran a test or a model plan's sign-in account; ownership and use name seats.
 
-Every read says which sources it read in full and why not where it did not. A failing source leaves the rest answering. A company that keeps no code in Gitlet has nothing there to read, so its Gitlet is read in full for every reader, and no repository of its own is judged by pushes Gitlet never saw.
+Every read says which sources it read in full and why not where it did not. A failing source leaves the rest answering. A read asks its sources side by side, at most four store reads at once (a client's share of the store's reader pool, and of the ordered consumers a coordination listing asks for), and reads the seat access ledger in one listing. A company that keeps no code in Gitlet has nothing there to read, so its Gitlet is read in full for every reader, and no repository of its own is judged by pushes Gitlet never saw.
 
 ### What integrations read
 
