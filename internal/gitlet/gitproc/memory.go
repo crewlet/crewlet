@@ -118,7 +118,7 @@ func (p *Pool) Reserved() int64 { return p.reserved }
 
 // ReservedAt is what Options.Reserve keeps of a node of memory bytes: what the
 // node would keep beside Gitlet given that memory, as a short node is told to
-// have (internal/gitlet/cache's code_cache_memory_short). Never negative.
+// have (internal/gitlet/cache's MemoryNeeded). Never negative.
 func (p *Pool) ReservedAt(memory int64) int64 {
 	if p.reserve == nil {
 		return 0

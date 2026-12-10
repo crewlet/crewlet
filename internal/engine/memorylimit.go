@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/testbinary"
 )
 
@@ -21,11 +22,15 @@ import (
 
 // gitletMemory is what a node serving Gitlet holds outside this process: the
 // memory its lanes were sized by, what its git transfers and background work
-// may hold of it (buildGitletHost), and the lines it kept beside Gitlet.
+// may hold of it (buildGitletHost), its transfer slots, the lines it kept
+// beside Gitlet, and the memory that keeps its background's floor at those
+// transfers (cache.MemoryNeeded).
 type gitletMemory struct {
-	memory nodememory.Memory
-	git    int64
-	lines  nodebudget.Lines
+	memory    nodememory.Memory
+	git       int64
+	transfers int
+	lines     nodebudget.Lines
+	needed    int64
 }
 
 // budgetNode is what this node's memory lines are computed from: the
@@ -56,7 +61,8 @@ var explicitLimitSaid sync.Once
 // limitMemory sets the runtime's memory limit for the runtime being built: by
 // what Gitlet holds and kept where it serves Gitlet, else by the node's memory
 // read now less its page cache and its boxes' line (nodebudget.Limit). A node
-// short of its boxes' floor is refused ([Engine.keepBoxes]); an unreadable
+// short of its boxes' floor is refused ([Engine.keepBoxes]), and a Gitlet node
+// short of its background's floor ([maintenanceFits]); an unreadable
 // memory sets none and says so. In a test binary it applies a limit only where its case
 // asks ([Options.setMemoryLimit], [SizedByTheMachine]): the suite runs many
 // engines in one process, each sized by its case.
@@ -77,6 +83,11 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 	outside = held + lines.Outside()
 	if err := e.keepBoxes(boot, m, lines); err != nil {
 		return err
+	}
+	if git != nil {
+		if err := maintenanceFits(boot, git, e.profile.Roles.Has(placement.RoleSeats)); err != nil {
+			return err
+		}
 	}
 	limit := nodebudget.Limit(m.Bytes, outside)
 	if v, ok := os.LookupEnv("GOMEMLIMIT"); ok {

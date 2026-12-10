@@ -466,9 +466,11 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	// WHAT THE NODE HOLDS OUTSIDE THIS PROCESS, which the runtime's memory
 	// limit leaves it ([Engine.limitMemory]): each admitted transfer, the
 	// background budget the cache opened with, and the lines it kept.
+	transfers := pool.Slots(gitproc.ClassTransfer)
 	memory := gitletMemory{memory: pool.Memory(),
-		git:   int64(pool.Slots(gitproc.ClassTransfer))*gitproc.TransferMemory + c.BackgroundBudget(),
-		lines: budget.Of(pool.Memory().Bytes, pool.Slots(gitproc.ClassRead))}
+		git:       int64(transfers)*gitproc.TransferMemory + c.BackgroundBudget(),
+		transfers: transfers, lines: budget.Of(pool.Memory().Bytes, pool.Slots(gitproc.ClassRead)),
+		needed: cache.MemoryNeeded(transfers, pool.ReservedAt)}
 	return gitletHostParts{host: h, reads: reads, previews: previews, cache: c, size: size, compactor: compactor,
 		home: homeLoop, mirrors: mirrors, checks: checks, withdrawStatus: withdraw, withdrawSearch: withdrawSearch,
 		memory: memory}, nil

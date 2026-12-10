@@ -233,6 +233,16 @@ func TestANodeKeepsTheExecutorsPoolsBeforeGitlet(t *testing.T) {
 // with t.
 func bootSizedCodeNode(t *testing.T, roles []string, memory int64, with ...func(*Options)) *Engine {
 	t.Helper()
+	e, err := newSizedCodeNode(t, roles, memory, with...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return e
+}
+
+// newSizedCodeNode is [bootSizedCodeNode] handing New's refusal back.
+func newSizedCodeNode(t *testing.T, roles []string, memory int64, with ...func(*Options)) (*Engine, error) {
+	t.Helper()
 	b := testBootstrap(t)
 	dir := brokertest.TempDir(t)
 	b.Store.Path = filepath.Join(dir, "crewlet.db")
@@ -247,11 +257,10 @@ func bootSizedCodeNode(t *testing.T, roles []string, memory int64, with ...func(
 		w(&opts)
 	}
 	e, err := New(nodememory.Declare(t.Context(), nodememory.Fixed(memory)), opts)
-	if err != nil {
-		t.Fatalf("New: %v", err)
+	if err == nil {
+		t.Cleanup(func() { e.Stop(context.Background()) })
 	}
-	t.Cleanup(func() { e.Stop(context.Background()) })
-	return e
+	return e, err
 }
 
 // presenceRow starts e and is its presence lease as every peer reads it off

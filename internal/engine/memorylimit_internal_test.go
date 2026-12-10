@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"runtime/metrics"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -54,9 +56,10 @@ func runtimeOverhead() int64 {
 // A GITLET NODE'S RESERVE AND ITS GO MEMORY LIMIT KEEP THE SAME LINES, at every
 // shape the concept page's table sizes that holds what it keeps: Gitlet keeps
 // the runtime's share, the page cache and the read lane from its background
-// work, the limit takes the page cache and the read lane out beside git's
-// transfers and that budget, and so the limit holds the executor's pools with
-// the heap's room and the runtime's own overhead.
+// work, its serving share giving way for the budget's floor, the limit takes
+// the page cache and the read lane out beside git's transfers and that budget,
+// and so the limit holds the executor's pools with the heap's room and the
+// runtime's own overhead.
 //
 // Mutations, each red: drop the read lane, the page cache or the tenth from
 // what Gitlet keeps, or the read lane or the page cache from what the limit
@@ -88,11 +91,12 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 			transfers := TestGitTransfers * gitproc.TransferMemory
 			left := max(0, shape.memory-kept)
 			serving := min(int64(shape.cores)*cache.ServingMemoryPerCore,
-				left/(gitproc.CoreMemory>>20)*(cache.ServingMemoryPerCore>>20))
+				left/(gitproc.CoreMemory>>20)*(cache.ServingMemoryPerCore>>20),
+				max(0, shape.memory-kept-transfers-cache.MaintenanceFloor()))
 			budget := n.gitCache.BackgroundBudget()
 			if want := max(0, shape.memory-kept-transfers-serving); budget != want {
 				t.Errorf("the background budget is %d, want %d: the memory less every line (%+v), the transfers "+
-					"and the serving share", budget, want, lines)
+					"and the serving share, given way for the floor", budget, want, lines)
 			}
 			limit := (shape.memory - transfers - budget - lines.PageCache - lines.ReadLane) / 10 * 9
 			if got := l.seen(); !slices.Equal(got, []int64{limit}) {
@@ -106,6 +110,25 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A GITLET NODE SHORT OF ITS BACKGROUND'S FLOOR IS REFUSED AS IT BOOTS, never
+// booted to log code_cache_memory_short: 2 GiB running seats beside Gitlet keeps
+// more than its memory for its lines and its one transfer, and 4 GiB holds them
+// with the floor beside them ([maintenanceFits]).
+//
+// Mutation: drop the check from limitMemory, and the 2 GiB node boots.
+func TestAGitletNodeShortOfItsFloorIsRefusedAsItBoots(t *testing.T) {
+	t.Parallel()
+	one := func(o *Options) { o.Bootstrap.Gitlet.MaxProcesses, o.Bootstrap.Gitlet.MaxTransfers = 1, 1 }
+	_, err := newSizedCodeNode(t, nil, 2<<30, one)
+	if !errors.Is(err, ErrMaintenanceFloorShort) || !strings.Contains(err.Error(), "MiB short") {
+		t.Fatalf("2 GiB running seats beside Gitlet booted as %v, want ErrMaintenanceFloorShort naming its "+
+			"shortfall", err)
+	}
+	bootSizedCodeNode(t, nil, 4<<30, func(o *Options) {
+		o.Bootstrap.Gitlet.MaxProcesses, o.Bootstrap.Gitlet.MaxTransfers = 2, 2
+	})
 }
 
 // A NODE WITHOUT GITLET LIMITS ITS HEAP TO NINE TENTHS OF ITS MEMORY LESS ITS

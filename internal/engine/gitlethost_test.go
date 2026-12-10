@@ -624,26 +624,28 @@ func TestTheGitHalfIsServedOnceAnApplyBuildsGitlet(t *testing.T) {
 // A GITLET NODE'S OWN ALARMS NAME A BITMAP ITS CACHE REFUSED FOR MEMORY:
 // code_maintenance_refused stands on that node once it holds a pack, never
 // from its configuration alone. The memory is arithmetic, not the machine's:
-// the pool is told 8 GiB (nodememory.Declare) and gitlet.max_transfers is one
-// more than that holds at gitproc.TransferMemory each, leaving background work
-// no budget. The cache budget is explicit so free disk decides nothing either
-// (37 transfers' spools take 2 368 MiB of a derived budget's room,
-// host.SpoolAllowance).
+// the node boots on the 8 GiB it is told it has (nodememory.Declare), which
+// holds its background work's floor, and is then lowered in place to 512 MiB,
+// less than its four transfers keep at gitproc.TransferMemory each, leaving
+// background work no budget: a node short of its floor at boot is refused.
 //
 // Mutation: drop r.code from the reading's assembly (retentionreport.go), or
 // fill nothing from the cache in codeReading, and the alarm never fires.
 func TestTheGitCachesMaintenanceAlarmFiresOnItsNode(t *testing.T) {
 	t.Parallel()
 	gittest.RequireNode(t)
-	const memory = int64(8) << 30
+	const lowered = int64(512) << 20
 	b := gitletNodeBootstrap(t, nil)
-	b.Gitlet.MaxTransfers = int(memory/gitproc.TransferMemory) + 1
-	b.Gitlet.CacheMaxBytes = config.GitletCacheMaxBytesFloor
-	if kept := int64(b.Gitlet.MaxTransfers) * gitproc.TransferMemory; kept <= memory {
+	if kept := int64(b.Gitlet.MaxTransfers) * gitproc.TransferMemory; kept <= lowered {
 		t.Fatalf("%d transfers keep %d bytes of a %d-byte node, which leaves its background work a "+
-			"budget", b.Gitlet.MaxTransfers, kept, memory)
+			"budget", b.Gitlet.MaxTransfers, kept, lowered)
 	}
-	e, err := engine.New(nodememory.Declare(t.Context(), nodememory.Fixed(memory)), engine.Options{
+	var memory atomic.Int64
+	memory.Store(brokertest.GitletMemory)
+	ctx := nodememory.Declare(t.Context(), func() (nodememory.Memory, error) {
+		return nodememory.Memory{Bytes: memory.Load(), From: "the case"}, nil
+	})
+	e, err := engine.New(ctx, engine.Options{
 		Bootstrap: b, Company: parsedCompany(t, gitCompany),
 		ActivatedAt: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 		GitHook:     gitlettest.HookCommand(t),
@@ -667,6 +669,7 @@ func TestTheGitCachesMaintenanceAlarmFiresOnItsNode(t *testing.T) {
 	if pushed := founder.Push(t.Context(), dir, url, "HEAD:refs/heads/main"); !pushed.OK("refs/heads/main") {
 		t.Fatalf("the founder's push did not land:\n%s", pushed)
 	}
+	memory.Store(lowered)
 
 	// A MAINTAINER PASS AND AN EVALUATION; the minute is room for a loaded
 	// machine, never the expected wait.
