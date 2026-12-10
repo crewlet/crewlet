@@ -7,18 +7,6 @@ package metaterm
 // request cannot hide in an old one's place and a fixed one cannot leave its
 // entry behind.
 var inventory = map[string]int{
-	// queue/jetstream (piece 3).
-	"internal/queue/jetstream/attach.go":       1,
-	"internal/queue/jetstream/copyread.go":     2,
-	"internal/queue/jetstream/datapath.go":     1,
-	"internal/queue/jetstream/deadletter.go":   1,
-	"internal/queue/jetstream/domainlog.go":    4,
-	"internal/queue/jetstream/embedded.go":     3,
-	"internal/queue/jetstream/failuremarks.go": 1,
-	"internal/queue/jetstream/peer.go":         6,
-	"internal/queue/jetstream/pullrequest.go":  1,
-	"internal/queue/jetstream/queue.go":        3,
-
 	// objstore/natsobj and learning/memsync (piece 4).
 	"internal/learning/memsync/replay.go":  1,
 	"internal/learning/memsync/sync.go":    2,

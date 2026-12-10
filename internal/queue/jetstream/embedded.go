@@ -21,6 +21,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
@@ -1075,6 +1076,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		}
 		askCtx, cancel := context.WithTimeout(ctx, r.ask)
 		defer cancel()
+		//metaterm:bound a readiness poll, each ask clusterReadyAsk (a read's term) inside its timeout
 		_, answered = js.AccountInfo(askCtx)
 		return answered == nil
 	}
@@ -1143,6 +1145,7 @@ func (e *embeddedServer) awaitLinked(ctx context.Context, js jetstream.JetStream
 	for time.Now().Before(deadline) {
 		if e.linked(account) {
 			askCtx, cancel := context.WithTimeout(ctx, r.ask)
+			//metaterm:bound a readiness poll, each ask clusterReadyAsk (a read's term) inside its timeout
 			_, last = js.AccountInfo(askCtx)
 			cancel()
 			if last == nil {
@@ -1592,18 +1595,27 @@ func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.Str
 
 	q.noteConsumerProposal()
 	// The caller's context bounds the create; consCtx, detached so the feed
-	// outlives the call, bounds only the subscription's life.
-	cons, err := q.js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
-		FilterSubject: pattern,
-		// From here on: replaying history on every browser refresh would be
-		// unusable, and the durable half is answered by a query.
-		DeliverPolicy: jetstream.DeliverNewPolicy,
-		// No acks: a dashboard must never be able to hold a message.
-		AckPolicy: jetstream.AckNonePolicy,
-		// Ephemeral: the server cleans it up after the client goes away,
-		// even without an Unsubscribe.
-		InactiveThreshold: ephemeralInactive,
-	})
+	// outlives the call, bounds only the subscription's life. NAMED HERE, so
+	// the create is asked again while unanswered ([Queue.askWrite]): a second
+	// ask of one name finds the first's consumer, not a second (#2482).
+	name := "feed_" + nuid.Next()
+	var cons jetstream.Consumer
+	err = q.askWrite(ctx, func(ctx context.Context) error {
+		var err error
+		cons, err = q.js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
+			Name:          name,
+			FilterSubject: pattern,
+			// From here on: replaying history on every browser refresh would be
+			// unusable, and the durable half is answered by a query.
+			DeliverPolicy: jetstream.DeliverNewPolicy,
+			// No acks: a dashboard must never be able to hold a message.
+			AckPolicy: jetstream.AckNonePolicy,
+			// Ephemeral: the server cleans it up after the client goes away,
+			// even without an Unsubscribe.
+			InactiveThreshold: ephemeralInactive,
+		})
+		return err
+	}, func(int) { q.noteConsumerProposal() })
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("create stream consumer on %s: %w", pattern, q.brokerFailed(ctx, err))

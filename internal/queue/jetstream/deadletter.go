@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -289,7 +290,9 @@ func (q *Queue) DropDeadLetter(ctx context.Context, subject string, seq uint64) 
 	if err != nil || gone {
 		return err
 	}
-	st, err := q.js.Stream(ctx, letters.stream)
+	st, err := jsprovision.ReadWith(ctx, q.provisioning(), func(ctx context.Context) (jetstream.Stream, error) {
+		return q.js.Stream(ctx, letters.stream)
+	}, nil)
 	if err != nil {
 		return fmt.Errorf("drop dead letter %d on %s: %w", seq, subject, q.brokerFailed(ctx, err))
 	}
