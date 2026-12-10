@@ -205,7 +205,7 @@ func backUp(t *testing.T, conn *nats.Conn) (string, backup.Manifest) {
 	t.Cleanup(func() { _ = db.Close() })
 	fleet := memory.NewFleet()
 	service, err := backup.New(backup.Options{
-		Store: db, Estate: backup.HoldsNodeOnly, Conn: conn, API: jsapi.Embedded(),
+		Store: db, Estate: backup.HoldsNodeOnly, Conn: conn, API: jsapi.Embedded(), Timing: soloTiming,
 		NodeID: "restore-probe", Holds: fleet, Backups: fleet,
 	})
 	if err != nil {

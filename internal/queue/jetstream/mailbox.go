@@ -36,6 +36,11 @@ type mailbox interface {
 	// zero reads what the consumer holds now, ended by the broker's answer
 	// ([puller.ask]).
 	take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error)
+	// asked is how many requests the reader has sent; emptiedAfter reports
+	// whether the broker answered one sent after the asked-th with nothing
+	// left to deliver, on time or late ([puller.emptiedAfter]).
+	asked() uint64
+	emptiedAfter(asked uint64) bool
 	// late is what earlier requests delivered and no take returned, taken
 	// out; held is the same, left in.
 	late() []mail
@@ -90,8 +95,10 @@ func (b standingMailbox) take(ctx context.Context, n int, wait time.Duration) ([
 	return asMail(msgs), answered, err
 }
 
-func (b standingMailbox) late() []mail { return asMail(b.p.drained()) }
-func (b standingMailbox) held() []mail { return asMail(b.p.held()) }
+func (b standingMailbox) asked() uint64                  { return b.p.asked() }
+func (b standingMailbox) emptiedAfter(asked uint64) bool { return b.p.emptiedAfter(asked) }
+func (b standingMailbox) late() []mail                   { return asMail(b.p.drained()) }
+func (b standingMailbox) held() []mail                   { return asMail(b.p.held()) }
 
 func (b standingMailbox) lend(handBack func(mail)) {
 	b.p.mu.Lock()

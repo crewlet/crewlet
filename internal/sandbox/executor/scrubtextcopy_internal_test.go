@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"weak"
@@ -117,8 +118,14 @@ func TestARunsCopyIsHeldWithinWhatTheStreamItselfHolds(t *testing.T) {
 				t.Fatalf("%s: %v", tc.name, err)
 			}
 			if pins.see(m.w.tokens); at%(1<<20) < 32<<10 {
-				if pinned := pins.handedBack(m.w.tokens); pinned > 0 {
-					t.Fatalf("%s: %d chunks of a copy handed back are still held", tc.name, pinned)
+				pinned, collections := pins.handedBack(m.w.tokens)
+				if pinned > 0 {
+					t.Fatalf("%s: %d chunks of a copy handed back are still held after %d collections",
+						tc.name, pinned, collections)
+				}
+				if collections > 1 {
+					t.Logf("%s: a chunk handed back outlived %d collections before it went", tc.name,
+						collections-1)
 				}
 			}
 			copies := m.w.chunks * copyChunkBytes
@@ -187,27 +194,41 @@ func (p *chunkPins) see(tokens []*mediaToken) {
 	}
 }
 
-// handedBack is how many chunks seen, held by no copy of tokens, a collection
-// leaves; dropped counts those it found held by none.
-func (p *chunkPins) handedBack(tokens []*mediaToken) int {
+// pinCollections is how many collections a chunk handed back must outlive to
+// count as held. Go promises no collection clears a weak pointer
+// (weak.Pointer): the innermost frame of a goroutine preempted where it stood
+// is scanned conservatively (the runtime's scanConservative), so a stale word
+// there keeps any object one cycle more, likelier on a loaded parallel run
+// (#2479). A chunk anything still references outlives every collection, so
+// the further ones end only a false hold. Ten, since a false hold must recur
+// at every one, each time a preempted frame holding a stale word into the
+// same chunk, and they run only once a check finds a chunk dropped.
+const pinCollections = 10
+
+// handedBack is how many chunks seen, held by no copy of tokens, are left after
+// pinCollections collections, and how many it took to clear them; dropped
+// counts those it found held by none.
+func (p *chunkPins) handedBack(tokens []*mediaToken) (pinned, collections int) {
 	live := map[weak.Pointer[byte]]struct{}{}
 	for _, tok := range tokens {
 		for _, c := range tok.copy.chunks {
 			live[weak.Make(&c[:1][0])] = struct{}{}
 		}
 	}
-	runtime.GC()
-	pinned := 0
+	var held []weak.Pointer[byte]
 	for w := range p.seen {
 		if _, ok := live[w]; !ok {
 			p.dropped++
-			if w.Value() != nil {
-				pinned++
-			}
+			held = append(held, w)
 			delete(p.seen, w)
 		}
 	}
-	return pinned
+	for len(held) > 0 && collections < pinCollections {
+		runtime.GC()
+		collections++
+		held = slices.DeleteFunc(held, func(w weak.Pointer[byte]) bool { return w.Value() == nil })
+	}
+	return len(held), collections
 }
 
 var _ = holdsScrubTerm("runs", "TestATextTokenQueuesNothingBehindARun")

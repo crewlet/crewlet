@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -112,18 +113,28 @@ func (q *Queue) Waiting(ctx context.Context, topic, group string) (queue.Waiting
 // delivered and unacknowledged. A consumer the broker does not hold has
 // nothing.
 func (q *Queue) unfinished(ctx context.Context, stream, name string) (int, error) {
-	cons, err := q.js.Consumer(ctx, stream, name)
+	info, err := q.consumerInfo(ctx, stream, name)
 	if errors.Is(err, jetstream.ErrConsumerNotFound) {
 		return 0, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("inspect consumer %s: %w", name, q.brokerFailed(ctx, err))
-	}
-	info, err := cons.Info(ctx)
-	if err != nil {
 		return 0, fmt.Errorf("consumer info %s: %w", name, q.brokerFailed(ctx, err))
 	}
 	return int(info.NumPending) + info.NumAckPending, nil
+}
+
+// consumerInfo is a durable consumer's info, read as every metadata read is
+// ([jsprovision.ReadWith]): the lookup's own reply carries it, so one request
+// is asked where a lookup and then an info asked two, each held to the
+// client's five seconds (#2482).
+func (q *Queue) consumerInfo(ctx context.Context, stream, name string) (*jetstream.ConsumerInfo, error) {
+	return jsprovision.ReadWith(ctx, q.provisioning(), func(ctx context.Context) (*jetstream.ConsumerInfo, error) {
+		cons, err := q.js.Consumer(ctx, stream, name)
+		if err != nil {
+			return nil, err
+		}
+		return cons.CachedInfo(), nil
+	}, nil)
 }
 
 // runningOn is the mail this client's handlers on one subscription are running
@@ -144,15 +155,11 @@ func (q *Queue) runningOn(key attachKey) (priority, background int) {
 // others too.
 func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, most int, aside asideHeld,
 	inHand int) ([]*events.Event, error) {
-	cons, err := q.js.Consumer(ctx, stream, name)
+	info, err := q.consumerInfo(ctx, stream, name)
 	if err != nil {
 		if errors.Is(err, jetstream.ErrConsumerNotFound) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("inspect consumer: %w", err)
-	}
-	info, err := cons.Info(ctx)
-	if err != nil {
 		return nil, fmt.Errorf("consumer info: %w", err)
 	}
 	stored, lastSeq, err := q.storedOn(ctx, stream, topic)
@@ -219,13 +226,16 @@ func (q *Queue) DeadLetters(ctx context.Context, topic, group string) ([]*events
 // and the stream's last sequence: synchronous with a publish, since the server
 // stores before it acks, which nothing derived from a consumer is (Backlog).
 func (q *Queue) storedOn(ctx context.Context, stream, subject string) (int, uint64, error) {
-	st, err := q.js.Stream(ctx, stream)
-	if err != nil {
-		return 0, 0, fmt.Errorf("inspect stream %s: %w", stream, err)
-	}
 	// The per-subject map is populated ONLY for a requested filter, so the
-	// filter is what makes the count exist.
-	info, err := st.Info(ctx, jetstream.WithSubjectFilter(subject))
+	// filter is what makes the count exist. Both requests are asked as every
+	// metadata read is ([jsprovision.ReadWith]).
+	info, err := jsprovision.ReadWith(ctx, q.provisioning(), func(ctx context.Context) (*jetstream.StreamInfo, error) {
+		st, err := q.js.Stream(ctx, stream)
+		if err != nil {
+			return nil, err
+		}
+		return st.Info(ctx, jetstream.WithSubjectFilter(subject))
+	}, nil)
 	if err != nil {
 		return 0, 0, fmt.Errorf("stream info %s: %w", stream, err)
 	}
@@ -243,10 +253,6 @@ const peekPage = 256
 // and on an interest-retention stream keeps messages the real subscription
 // acked: an inspection that changes what the stream retains.
 const peekBackstop = 30 * time.Second
-
-// peekCleanup bounds the delete, which runs on a context that may already be
-// cancelled.
-const peekCleanup = 5 * time.Second
 
 // peek reads up to limit messages from subjects, in the stream's order,
 // starting at a stream sequence, WITHOUT consuming them — through a throwaway

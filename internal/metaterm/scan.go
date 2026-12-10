@@ -94,23 +94,14 @@ type Site struct {
 
 func (s Site) String() string { return fmt.Sprintf("%s:%d: %s", s.File, s.Line, s.Method) }
 
-// Report is what [Scan] found: every request it counts, by file, and every
-// marker it refuses.
+// Report is what [Scan] found: every request it counts and every marker it
+// refuses.
 type Report struct {
 	Sites   []Site
 	Refused []string
 	// Packages is how many packages were judged, so a walk that judged none
 	// cannot pass.
 	Packages int
-}
-
-// Counts is how many requests each file holds.
-func (r *Report) Counts() map[string]int {
-	out := map[string]int{}
-	for _, s := range r.Sites {
-		out[s.File]++
-	}
-	return out
 }
 
 // Scan type-checks every package of the module rooted at root that is not

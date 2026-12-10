@@ -225,6 +225,11 @@ type attachment struct {
 	// [attachment.keepHeld] renews them under.
 	spacedMu sync.Mutex
 	spaced   []spacedReturn
+	// spacedFrom is how many pulls cons had sent before the first fetch
+	// since the newest of them was owed, marked by that fetch
+	// ([attachment.sendSpacedIfEmptied]).
+	spacedFrom   uint64
+	spacedMarked bool
 
 	// aside is what this attachment holds aside ([queue.OutcomeAside]),
 	// readmitted what a Readmit handed back for the next drain, and readmits
@@ -418,6 +423,11 @@ func (a *attachment) stop() {
 // One request stands for exactly wait ([puller.ask]); an answer that comes later
 // reaches a later fetch, and a refusal (jsapi.PullStatus) fails this one.
 func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, error) {
+	a.spacedMu.Lock()
+	if len(a.spaced) > 0 && !a.spacedMarked {
+		a.spacedFrom, a.spacedMarked = a.cons.asked(), true
+	}
+	a.spacedMu.Unlock()
 	msgs, answered, err := a.cons.take(a.fetching, n, wait)
 	for _, msg := range msgs {
 		take(msg)
@@ -793,6 +803,7 @@ func (q *Queue) findConsumer(ctx context.Context, stream, topic, group, name str
 				"on a fleet that is a metadata group that has not settled")
 	})
 	consumer := func(ctx context.Context) (jetstream.Consumer, error) {
+		//metaterm:bound handed whole to jsprovision.ReadWith and SettleWith below
 		return q.js.Consumer(ctx, stream, name)
 	}
 	_, err := jsprovision.ReadWith(lookupCtx, q.provisioning(), consumer, nil)
@@ -872,9 +883,12 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 		took = true
 		a.dispatchOne(ctx, msg, false, h)
 	})
-	if answered && !took {
+	switch {
+	case answered && !took:
 		a.sendSpaced()
 		a.readmitBehind()
+	case !took:
+		a.sendSpacedIfEmptied()
 	}
 	if err != nil {
 		a.logFetchErr(ctx, err)
@@ -1293,6 +1307,7 @@ func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
 	}
 	a.spacedMu.Lock()
 	a.spaced = append(a.spaced, spacedReturn{msg: msg, delay: delay})
+	a.spacedMarked = false
 	a.spacedMu.Unlock()
 	return false
 }
@@ -1307,22 +1322,41 @@ type spacedReturn struct {
 // sendSpaced sends the spaced returns the loop owes. The loop calls it once its
 // next cycle holds a delivery or the broker answered that none waited, or once
 // it will take none (gated, or ending), so each comes back BEHIND the mail that
-// waited (package doc, "What it costs, measured"); a fetch refused or never
-// sent keeps them owed, that mail still waiting. Sent at once, a return's
-// backoff raced the next pull, which a loaded node or a leaf's link loses, and
-// the broker serves a due redelivery before new mail. Owed for a fetch, or a
+// waited (package doc, "What it costs, measured"); a fetch refused, never sent
+// or presumed gone keeps them owed, that mail still waiting. Sent at once, a
+// return's backoff raced the next pull, which a loaded node or a leaf's link
+// loses, and the broker serves a due redelivery before new mail. Owed for a fetch, or a
 // drain's later handlers and the next drain, as that drain's own mail waits.
 // Sent under spacedMu, so no renewal of [attachment.keepHeld] follows its
 // return and restarts the window in place of the return's backoff.
 func (a *attachment) sendSpaced() {
 	a.spacedMu.Lock()
 	defer a.spacedMu.Unlock()
+	a.sendSpacedLocked()
+}
+
+// sendSpacedIfEmptied sends the spaced returns the loop owes once the broker
+// has answered, with nothing left to deliver, a pull sent after the newest was
+// owed: one whose answer came after its fetch presumed it gone. A presumption
+// is no answer ([puller.ask]), and taken for one under a stalled member it
+// sent a return the broker served ahead of the mail still waiting (#2480). A
+// pull lost outright, never answered, is no strand: the next fetch's pull is
+// sent after the return was owed, and its answer, mail or nothing, sends it.
+func (a *attachment) sendSpacedIfEmptied() {
+	a.spacedMu.Lock()
+	defer a.spacedMu.Unlock()
+	if len(a.spaced) > 0 && a.spacedMarked && a.cons.emptiedAfter(a.spacedFrom) {
+		a.sendSpacedLocked()
+	}
+}
+
+func (a *attachment) sendSpacedLocked() {
 	for _, r := range a.spaced {
 		if err := r.msg.NakWithDelay(r.delay); err != nil {
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
 	}
-	a.spaced = nil
+	a.spaced, a.spacedMarked = nil, false
 }
 
 // keepHeld restarts, every third of the ack window, the window of every
