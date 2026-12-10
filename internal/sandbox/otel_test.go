@@ -192,7 +192,7 @@ func TestOtelTokensAreRefusedEveryWayTheyCanBeWrong(t *testing.T) {
 	clock := at
 	tokens := otelTokens(t, sandbox.OtelTokenOptions{
 		Material: runtoken.OneKey("k", "a-shared-signing-key"),
-		Now:      func() time.Time { return clock },
+		Clock:    runtoken.LocalClock(func() time.Time { return clock }),
 	})
 	good := minted(t, tokens, "trace-abc", 10*time.Minute)
 	if tokens.Validate(good) != "trace-abc" {

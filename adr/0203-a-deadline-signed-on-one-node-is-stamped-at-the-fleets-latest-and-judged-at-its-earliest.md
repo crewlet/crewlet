@@ -1,0 +1,72 @@
+# ADR-0203: A deadline signed on one node is stamped at the fleet's latest and judged at its earliest
+
+- **Status:** accepted
+- **Authority:** `docs/guides/deployment.md`
+- **Enforced-by:**
+  - `internal/coord.TestFleetTimeBracketsTheFleetsClockOnlyWhileAMeasureBoundsIt`
+  - `internal/runtoken.TestATokenIsStampedAtTheLatestAndJudgedAtTheEarliest`
+  - `internal/iam/session.TestADeadlineAnotherNodeSignedIsNeverReadAsPassedEarly`
+  - `internal/artifactserve/ticket.TestATicketAnotherNodeMintedIsNeverExpiredEarly`
+  - `internal/engine.TestASignInLandsOnANodeWhoseClockRunsAhead`
+  - `internal/slack.TestASpentLinkStaysSpentWhileAnyNodeHonoursItsState`
+  - `internal/gitlet/checkrun.TestAHomeAheadOfTheFleetNeverEndsALiveCheckEarly`
+  - `internal/gitlet/checkrun.TestARunnerStampsItsClaimOnTheFleetsTime`
+  - `internal/gitlet/host.TestACheckTokenNamesItsAttempt`
+  - `internal/api/auth.TestASessionsStandingIsJudgedAtTheFleetsEarliest`
+  - `internal/api/authapi.TestEndingANamedSessionJudgesItOnTheFleetsTime`
+  - `internal/api/iamapi.TestASessionIsListedLiveOnTheFleetsTime`
+- **Tag-status:** unreleased
+
+## The decision
+
+**A deadline one node signs and another judges is read on fleet time as an
+interval** (`coord.FleetTime`, over ADR-0201's offset and its bound `within`):
+the signing node stamps at its **latest**, its clock less its offset plus
+`within`, and the judging node reads at its **earliest**, its clock less its
+offset less `within`. A deadline `L` is then honoured over
+`[L, L + 2(w_sign + w_judge)]` of the fleet's time: late by the two bounds,
+never early. The signer's bound rides inside the instant it stamps, so no
+token or record carries a new field (a run token stays `rt1`), and a rolling
+upgrade mixes builds freely.
+
+It covers a person's session (idle and absolute deadlines, and its row's
+standing: a session's name, a named sign-out, the sessions listing), an artifact's
+ticket and preview, an MCP server's OAuth sign-in (the state and the
+coordination record), a seat's Slack install link (the state, and its nonce's
+claims, held for `coord.MaxClaimTTL` with each side's bound capped at a
+quarter of that less the link's life, so the spent claim outlives every
+honoured state), and a check's running attempt (its `StartedAt` stamped at
+the runner's latest, aged by the home's sweep at its earliest). A check box's
+token is a backstop the attempt's row gates, so it is taken twice
+`objstore.AssumedClockSkew` past its expiry on the verifying node's own clock
+(`host.CheckTokenAllowance`): honest only because the row's ending is itself
+clock-safe.
+
+**Unmeasured, both edges are the node's own clock**, today's rule, never a
+corrected one: the first beats after a boot, a node that cannot reach the
+register, or a measure erring past `objstore.AssumedClockSkew` (or past a
+tighter cap a window asks, `FleetTime.WithinAtMost`). Then a deadline is
+honoured late or refused early by the two raw clocks' difference, and an
+unmeasured signer ahead of the fleet stamps a later expiry than it should.
+
+## Why the obvious alternative is wrong
+
+- **Read both sides at the fleet's estimate alone**: the two estimates err
+  by up to `w_sign + w_judge` the wrong way, so a deadline can be refused
+  early, which no deadline a person is given may be.
+- **Carry the signer's `within` in the token**: a new field or format the
+  older peer of a rolling upgrade cannot read, for nothing the stamped instant
+  does not already hold.
+- **Add an allowance on the judging side alone**: an allowance wide enough to
+  cover raw clocks (two hours) keeps a fifteen-minute token alive nine
+  times its life; fleet time keeps it within seconds.
+
+## What this does not decide
+
+A deadline a node signs and judges itself (the assistant's grants, held by a
+node-local registry), tokens with no expiry or a lifelong one (the fleet's
+own signatures, the MCP bridge's), and the long-lived box and OTLP tokens,
+which stay on the verifying node's clock. Records the coordination store
+times on its own clock (leases, `coord.StoodFor`) are ADR-0201's sibling and
+stay as they are. Other coordination records judged on a reader's clock are
+not covered here.

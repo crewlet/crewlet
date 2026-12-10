@@ -44,6 +44,9 @@ type SweeperOptions struct {
 	// Logger nil is the package's own; Now nil the wall clock in UTC.
 	Logger *slog.Logger
 	Now    func() time.Time
+	// Clock is the fleet's time a runner's StartedAt is aged on; nil is Now,
+	// this node's own clock alone.
+	Clock Clock
 }
 
 // Sweeper is a repository's HOME's sweep of the checks whose runner is gone:
@@ -146,12 +149,23 @@ func (s *Sweeper) lost(row gitlet.CheckRow, order []string) string {
 	case !slices.Contains(order, row.Runner):
 		return fmt.Sprintf("its runner %s left the repository's Gitlet nodes while it ran", row.Runner)
 	}
+	// AGED AT THE EARLIEST the fleet's time can be: another node stamped the
+	// claim, at the latest, so a sweep ahead of it never ends a live check.
 	budget := time.Duration(row.TimeoutSeconds)*time.Second + gitlet.CheckBoxGrace + SweepPolls*s.o.Poll
-	if s.now().Sub(row.StartedAt) > budget {
+	if held := s.earliest().Sub(row.StartedAt); held > budget {
 		return fmt.Sprintf("its runner %s held it %s past its timeout and its box's setup without ending it",
-			row.Runner, (s.now().Sub(row.StartedAt) - budget + SweepPolls*s.o.Poll).Round(time.Second))
+			row.Runner, (held - budget + SweepPolls*s.o.Poll).Round(time.Second))
 	}
 	return ""
+}
+
+// earliest is the earliest the fleet's time can be now, this node's own clock
+// where SweeperOptions names no fleet time.
+func (s *Sweeper) earliest() time.Time {
+	if s.o.Clock == nil {
+		return s.now()
+	}
+	return s.o.Clock.Earliest()
 }
 
 // end records row's attempt `errored runner_lost` with why.
@@ -160,7 +174,7 @@ func (s *Sweeper) end(ctx context.Context, row gitlet.CheckRow, why string) erro
 		strconv.Itoa(row.Attempt), row.Runner)
 	res, err := s.o.Estate.Checks(ctx, gitlet.ChecksRequest{OpID: opID, Finished: &gitlet.CheckFinished{
 		CheckKey: row.CheckKey, State: gitlet.CheckStateErrored, Reason: gitlet.CheckReasonRunnerLost,
-		DurationMs: max(s.now().Sub(row.StartedAt).Milliseconds(), 0), Summary: summaryOf(why),
+		DurationMs: max(s.earliest().Sub(row.StartedAt).Milliseconds(), 0), Summary: summaryOf(why),
 		FinishedAt: s.now()}})
 	switch {
 	case err != nil:

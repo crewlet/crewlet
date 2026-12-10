@@ -147,7 +147,7 @@ func newSocketNode(t *testing.T, now func() time.Time) *socketNode {
 	signer, err := session.New(session.Options{
 		Material: runtoken.Material{ActiveID: "k1",
 			Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "the-socket-signing-key"}}},
-		Now: now,
+		Clock: runtoken.LocalClock(now),
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)

@@ -24,7 +24,7 @@ func (c *clock) now() time.Time { return c.at }
 
 func codec(t *testing.T, c *clock, m runtoken.Material) *ticket.Codec {
 	t.Helper()
-	out, err := ticket.New(m, c.now)
+	out, err := ticket.New(m, runtoken.LocalClock(c.now))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestAnotherDomainsTokenIsNoTicket(t *testing.T) {
 		t.Fatalf("Mint: %v", err)
 	}
 	subject := strings.Split(good, ".")[2]
-	other, err := runtoken.New(runtoken.Options{Domain: "crewlet.otel.v1", Material: m, Now: c.now})
+	other, err := runtoken.New(runtoken.Options{Domain: "crewlet.otel.v1", Material: m, Clock: runtoken.LocalClock(c.now)})
 	if err != nil {
 		t.Fatalf("runtoken.New: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestASignedSubjectNoMintWritesIsRefused(t *testing.T) {
 	c := start()
 	m := runtoken.OneKey(k1.ID, k1.Material)
 	tickets := codec(t, c, m)
-	signer, err := runtoken.New(runtoken.Options{Domain: ticket.Domain, Material: m, Now: c.now})
+	signer, err := runtoken.New(runtoken.Options{Domain: ticket.Domain, Material: m, Clock: runtoken.LocalClock(c.now)})
 	if err != nil {
 		t.Fatalf("runtoken.New: %v", err)
 	}
@@ -335,5 +335,52 @@ func TestACodecNeedsAKeyringThatCanSign(t *testing.T) {
 	t.Parallel()
 	if _, err := ticket.New(runtoken.Material{}, nil); !errors.Is(err, runtoken.ErrNoKeyring) {
 		t.Fatalf("New with no keyring = %v, want ErrNoKeyring", err)
+	}
+}
+
+// edges is a node's fleet time: the earliest and the latest the fleet's clock
+// can read, its measure's error either side.
+type edges struct{ earliest, latest time.Time }
+
+func (e *edges) Latest() time.Time   { return e.latest }
+func (e *edges) Earliest() time.Time { return e.earliest }
+
+// A TICKET ANOTHER NODE MINTED IS NEVER EXPIRED EARLY: the minting node's Now
+// is the latest the fleet's time can be, which a ticket's expiry is counted
+// from, and the serving node judges it at the earliest, so two measures'
+// errors lengthen a ticket and never shorten it (ADR-0203).
+// Mutation: judge at the latest, or count from the earliest, and a ticket
+// inside its lifetime by the fleet's time is answered expired.
+func TestATicketAnotherNodeMintedIsNeverExpiredEarly(t *testing.T) {
+	t.Parallel()
+	fleet := start().at
+	minting := &edges{earliest: fleet.Add(-2 * time.Second), latest: fleet.Add(2 * time.Second)}
+	serving := &edges{}
+	m := runtoken.OneKey(k1.ID, k1.Material)
+	minter, err := ticket.New(m, minting)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	server, err := ticket.New(m, serving)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if !minter.Now().Equal(minting.latest) {
+		t.Fatalf("the minting node's Now = %s, want its latest %s", minter.Now(), minting.latest)
+	}
+	in := claims(&clock{at: minter.Now()})
+	tok, err := minter.Mint(in)
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+	// The lifetime's end by the fleet's time, on a server erring 2 s.
+	end := fleet.Add(artifacts.TicketLifetime)
+	serving.earliest, serving.latest = end.Add(-2*time.Second), end.Add(2*time.Second)
+	if _, verdict, _ := server.Open(tok); verdict != ticket.Valid {
+		t.Errorf("at its lifetime's end by the fleet's time: %v, want valid", verdict)
+	}
+	serving.earliest, serving.latest = end.Add(2*time.Second), end.Add(2*time.Second)
+	if _, verdict, _ := server.Open(tok); verdict != ticket.Expired {
+		t.Errorf("once the server's earliest reaches the minter's latest expiry: %v, want expired", verdict)
 	}
 }

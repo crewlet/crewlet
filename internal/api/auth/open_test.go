@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
 // openRig is a signed-in person whose session outlives its idle deadline, on a
@@ -30,7 +31,7 @@ func newOpenRig(t *testing.T) *openRig {
 	clock := s.at
 	signer, err := session.New(session.Options{
 		Material: sessionKeyring(),
-		Now:      func() time.Time { return clock },
+		Clock:    runtoken.LocalClock(func() time.Time { return clock }),
 	})
 	if err != nil {
 		t.Fatalf("build a signer: %v", err)

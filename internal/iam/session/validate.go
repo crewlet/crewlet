@@ -403,7 +403,9 @@ func (s *Signer) validate(ctx context.Context, directory Directory,
 	if err != nil {
 		return Validation{Row: RowMalformed, Detail: err.Error()}
 	}
-	now, limits := s.now(), s.limits()
+	// JUDGED AT THE EARLIEST the fleet's time can be: another node signed
+	// the deadlines, at the latest (ADR-0203).
+	now, limits := s.clock.Earliest(), s.limits()
 	ends := b.EndsUnder(limits)
 
 	// THE DEADLINES FIRST, because they need nothing and because the
@@ -558,7 +560,7 @@ func (s *Signer) served(v Validation, identity Identity, now time.Time,
 	if now.Sub(b.IssuedAt) < reissueAfter(window) {
 		return out
 	}
-	fresh, err := s.issue(b, now, window)
+	fresh, err := s.issue(b, s.clock.Latest(), window)
 	if err != nil {
 		// A RE-ISSUE THAT CANNOT BE SIGNED DOES NOT REFUSE THE REQUEST.
 		// The bearer in hand has already verified and has not expired,

@@ -43,7 +43,7 @@ func (s *Service) GetSessions(w http.ResponseWriter, r *http.Request) {
 		s.unavailable(w, r, "read a person's sessions", err)
 		return
 	}
-	now := s.now()
+	now := s.fleet.Earliest()
 	out := make([]sessionView, 0, len(held))
 	for _, row := range held {
 		out = append(out, sessionView{

@@ -1596,7 +1596,10 @@ A captured cookie is bounded by the **idle deadline** (from last use), the
 **absolute deadline** (from sign-in), both the company's
 ([below](#the-company-sets-its-sign-in-policy-within-each-nodes-limits)), and
 one write that ends it everywhere at once: the person's revocation epoch
-through **sign out everywhere**, or the fleet's generation. A replay rule keyed
+through **sign out everywhere**, or the fleet's generation. Both deadlines are
+stamped and judged on
+[fleet time](../guides/deployment.md#signed-on-one-node-judged-on-another), so a
+node whose clock runs ahead ends no session early. A replay rule keyed
 on clock skew (`session.rotate_after`) is gone: it signed honest people out.
 
 ### Validation is three-valued, twice

@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -447,7 +448,7 @@ func (s *signedIn) signerAt(at time.Time) {
 	s.t.Helper()
 	signer, err := session.New(session.Options{
 		Material: sessionKeyring(),
-		Now:      func() time.Time { return at },
+		Clock:    runtoken.LocalClock(func() time.Time { return at }),
 	})
 	if err != nil {
 		s.t.Fatalf("build a signer: %v", err)
@@ -462,7 +463,7 @@ func (s *signedIn) aheadOfTheClock(t *testing.T) string {
 	t.Helper()
 	future, err := session.New(session.Options{
 		Material: sessionKeyring(),
-		Now:      func() time.Time { return s.at.Add(4 * time.Hour) },
+		Clock:    runtoken.LocalClock(func() time.Time { return s.at.Add(4 * time.Hour) }),
 	})
 	if err != nil {
 		t.Fatalf("build a future-clocked signer: %v", err)

@@ -55,7 +55,7 @@ func newSignedIn(t *testing.T) *signedIn {
 	at := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
 	signer, err := session.New(session.Options{
 		Material: sessionKeyring(),
-		Now:      func() time.Time { return at },
+		Clock:    runtoken.LocalClock(func() time.Time { return at }),
 	})
 	if err != nil {
 		t.Fatalf("build a signer: %v", err)

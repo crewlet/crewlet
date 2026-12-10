@@ -225,7 +225,7 @@ func NewDelegations(m runtoken.Material, standings SessionStandings,
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	signer, err := runtoken.New(runtoken.Options{Domain: AssistDomain, Material: m, Now: now})
+	signer, err := runtoken.New(runtoken.Options{Domain: AssistDomain, Material: m, Clock: runtoken.LocalClock(now)})
 	if err != nil {
 		return nil, fmt.Errorf("auth: assistant grants: %w", err)
 	}
