@@ -154,6 +154,7 @@ func (b settledBucket) watch(ctx context.Context, keys string, from watchFrom,
 	// counted against it before it is.
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	//metaterm:bound the push context's wait, the bucket's ask term (jsapi.API.Push), or ctx's deadline
 	sub, err := push.Subscribe(w.pre+keys, w.deliver, opts...)
 	if err != nil {
 		return nil, err

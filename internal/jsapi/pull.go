@@ -223,6 +223,7 @@ func NewPulls(nc *nats.Conn, api API, stream string, cons jetstream.Consumer,
 	if nc == nil {
 		return nil, errors.New("jsapi: a NATS connection is required for a consumer's pulls")
 	}
+	//metaterm:bound a pull, which the server holds for its own expiry (Pulls.Ask refuses none)
 	next, err := api.Subject(fmt.Sprintf(server.JSApiRequestNextT, stream, cons.CachedInfo().Name))
 	if err != nil {
 		return nil, fmt.Errorf("address the pulls of %s: %w", stream, err)

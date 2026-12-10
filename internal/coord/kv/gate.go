@@ -239,6 +239,7 @@ func (v *gateView) ensure(ctx context.Context) (*gateRun, error) {
 	v.halt()
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	l := v.s.leases
+	//metaterm:bound a settled bucket's own watch, whose create waits the ask term (settledBucket.watch)
 	w, err := l.list.WatchAll(ctx)
 	if err != nil {
 		cancel()
