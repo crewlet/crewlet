@@ -177,6 +177,13 @@ type LaunchRequest struct {
 	// a run reads names its own loss. Nil hands Brief as it is.
 	FreshFor func(verdict *executorkeep.NotContinued) FreshBrief
 
+	// RefusedFor is Brief told under the resume_refused a box whose runner
+	// refuses a session at its script stamps ([ResumeRefuser],
+	// [RunRequest.RefusedBrief]): a telling the box may hand in the fresh
+	// brief's place, never the one the launch hands, so the caller keeps it
+	// apart from FreshFor's. Nil tells none, and such a box hands FreshFor's.
+	RefusedFor func(verdict *executorkeep.NotContinued) FreshBrief
+
 	// Task is what the launching turn's work is read by, in a person's
 	// words, redacted (what it was asked, or the line a feed shows its
 	// trigger by), carried onto the row ([PendingRun.TaskDescription]) as
@@ -1199,7 +1206,11 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	continued := c.continueSession(ctx, req, opened, box, runner, reused, begun)
 	defer continued.release()
 	if req.Decided != nil {
-		req.Decided(continued.decision())
+		decided := continued.decision()
+		if continued.refused != "" {
+			decided.Refusal = NewBoxRefusal(box, refuser(runner))
+		}
+		req.Decided(decided)
 	}
 	// THE ENVIRONMENT THE JOB IS STARTED WITH, the launch's own with the
 	// run's telemetry and the paths it is handed in this box, read once: it
@@ -1225,13 +1236,14 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		freshWiring = fresh
 	}
 	handle, err := runner.Start(ctx, box, RunRequest{
-		System:      buildSystem(req, browserOut),
-		Brief:       continued.brief,
-		FreshBrief:  continued.fresh,
-		FreshWiring: freshWiring,
-		Resume:      continued.session,
-		Carried:     continued.carried,
-		Env:         jobEnv,
+		System:       buildSystem(req, browserOut),
+		Brief:        continued.brief,
+		FreshBrief:   continued.fresh,
+		RefusedBrief: continued.refused,
+		FreshWiring:  freshWiring,
+		Resume:       continued.session,
+		Carried:      continued.carried,
+		Env:          jobEnv,
 		// FROM THE SPEC, which is where the provider default and the
 		// seat's override have already been reconciled. A Limits the
 		// caller passed alongside would be a second answer to the same

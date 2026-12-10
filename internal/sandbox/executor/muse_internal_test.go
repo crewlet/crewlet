@@ -806,7 +806,7 @@ func TestAMuseServerNameStaysWholeUpTo19Characters(t *testing.T) {
 
 // A KILLED MUSE RUN'S PLUGIN RECORDS COME BACK AS THE HOME HELD THEM: the
 // script's remove and install drop a person's reject of the nested hook, which
-// the run left out (D709); the clear puts the home's own
+// the run left out; the clear puts the home's own
 // `plugin:crewlet-notes:*` capabilities back from the held settings, the run's
 // approvals gone, and leaves every other capability as the file holds it.
 //
@@ -870,7 +870,7 @@ func TestAMuseCopyIsCheckedAgainstTheSkillsMuseListsBesideIt(t *testing.T) {
 }
 
 // A RUN THAT REINSTALLS THE PLUGIN HOLDS THE SETTINGS A NESTED REJECT IS IN,
-// AND ONLY SUCH A RUN (D709): with skill loads alone, and no standing text,
+// AND ONLY SUCH A RUN: with skill loads alone, and no standing text,
 // the reinstall drops a person's reject of the nested hook, so the launch
 // holds the home's settings for the script to put back whole; with neither
 // notes nor loads the plugin is left alone and nothing is held. Either way the

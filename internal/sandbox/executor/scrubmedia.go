@@ -310,6 +310,9 @@ type mediaPlan struct {
 	found  []mediaAt
 	texts  []mediaText
 	taken  int64
+	// room is where a string's text is held while its class is read, by
+	// either way, one unit at a time ([payloadHeldBytes]).
+	room []byte
 }
 
 // mediaAt is one payload kept apart: where the spool holds it, its length,

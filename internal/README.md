@@ -312,6 +312,7 @@
 | `sourcetree/decltype` | Types a Go expression from the declarations it reaches, read from source with no type checker: the one walk every static gate that judges a value by its type is built on |
 | `scenario` | Test-only: synthetic timelines of a company's work, each the shape of a measured operating pattern and nothing else, held to a closed vocabulary so no company data enters; imports no engine package. |
 | `conflictmarkers` | A test-only package that fails the build when a file in the tree still carries a merge conflict's markers; its package doc has the reasoning. |
+| `decisioncites` | Test-only: refuses a design decision cited by a bare number in the tree's comments, scripts and pages, where no reader can look it up; its package doc has the reasoning. |
 | `adr` | The gate behind `adr/`: checks every decision record's fields, Authority, Enforced-by and citations, and that the index lists each |
 | `version` | What the binary calls itself: the stamped release tag, else the module build info, else `dev`; `IsDevelopment` allowlists the unversioned spellings so the credential-free development principal never runs on an unknown one. |
 | `testbinary` | Says whether this process is a test binary, for the few rules shipping code holds only a test to, and names the directories a test broker keeps its store in. |

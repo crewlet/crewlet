@@ -423,8 +423,8 @@ func endsCut(file *os.File, size int64) bool {
 
 // keepSkipped appends lines to the run's [skippedLog] under state's lock, as
 // a firing keeps its own: what a nested adapter's answer left out past its
-// harness's bound, or the runner's lines a launch carries (its `skipped`,
-// D709); its trouble on stderr.
+// harness's bound, or the runner's lines a launch carries (its `skipped`);
+// its trouble on stderr.
 func keepSkipped(state string, lines []string, stderr io.Writer) {
 	if len(lines) == 0 {
 		return

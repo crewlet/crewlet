@@ -52,6 +52,10 @@ const scrubMarker = redact.Marker + "engine-secret]"
 // ([credentialKey]).
 const credentialMarker = redact.Marker + "credential]"
 
+// undecidedMarker is what the rest of a run kept as text becomes where the
+// take cut it before its redaction had decided it ([mediaPieces.overflow]).
+const undecidedMarker = redact.Marker + "undecided]"
+
 // minScrubBytes is the shortest value taken out by value.
 //
 // EIGHT BYTES. A value shorter is as likely to be ordinary text in a transcript
@@ -266,14 +270,13 @@ func (l *lineRun) done() {
 	}
 }
 
+// streamHeldBytes is one redact.Stream, as redact derives it from its table
+// and its own test holds every stream to.
+func streamHeldBytes() int64 { return int64(redact.StreamHeldBytes()) }
+
 // The figures [scrubHeldBytes] adds up, each the most one part of the scrub
 // holds.
 const (
-	// streamHeldBytes is one redact.Stream: its stages' windows, at most
-	// about 21 MiB of text and 28 MiB of what they keep beside it, as
-	// redact's package doc states and its own test holds (21,589 and 29,109
-	// KiB), and for a moment the 484 KiB its keys' stage outgrows: 49.98 MiB.
-	streamHeldBytes = 50 << 20
 	// scannerHeldBytes is one jsonscan.Scanner: its read buffer and its
 	// struct, the open containers' bits among it, as jsonscan's package doc
 	// states and its own test holds. The scrub never captures a value, so
@@ -335,18 +338,20 @@ type scrubTerm struct {
 }
 
 // scrubTerms are the parts [scrubHeldBytes] adds up: two text scrubs, each a
-// redaction's stream, its stage's chunk, a [valueStream] (fewer bytes than the
-// longest value held, and beside them a copy of those joined to twice it read
-// of the next piece) and a string's encoder (a rune's bytes and the most of a
-// text the cut reads); a string value held while the JSON way reads it for a
-// payload ([payloadHeldBytes]); two JSON rewrites; the archive's readers and
-// writers; the spool's ([spoolHeldBytes]); and the plan, a sixteenth of the
-// plaintext ([tarPlan]), beside its blocks.
+// redaction's stream, its stage's chunk, a [valueStream] (the text it holds,
+// gathered in three times the longest value) and a string's encoder (a rune's
+// bytes and the most of a text the cut reads); the room a string's text is held
+// in while either way reads its class ([payloadHeldBytes]), beside the copies a
+// unit kept as text alone keeps of its runs ([textCopyMaxBytes]), which the
+// JSON way never holds, and the runs themselves ([textRunsHeldBytes]); two JSON
+// rewrites; the archive's readers and writers; the spool's ([spoolHeldBytes]);
+// and the plan, a sixteenth of the plaintext ([tarPlan]), beside its blocks.
 var scrubTerms = []scrubTerm{
-	{"streams", func(int64, int) int64 { return 2 * streamHeldBytes }},
+	{"streams", func(int64, int) int64 { return 2 * streamHeldBytes() }},
 	{"pieces", func(int64, int) int64 { return 2 * pieceHeldBytes }},
-	{"payloads", func(int64, int) int64 { return int64(payloadHeldBytes) }},
-	{"values", func(_ int64, longest int) int64 { return 2 * 4 * int64(longest) }},
+	{"payloads", func(int64, int) int64 { return int64(payloadHeldBytes) + textCopyMaxBytes() }},
+	{"runs", func(plain int64, _ int) int64 { return textRunsHeldBytes(plain) }},
+	{"values", func(_ int64, longest int) int64 { return 2 * 3 * int64(longest) }},
 	{"encoders", func(int64, int) int64 { return 2 * (utf8.UTFMax + providerToolNameMax + 1) }},
 	{"rewrites", func(int64, int) int64 { return 2 * rewriteHeldBytes }},
 	{"archive", func(int64, int) int64 { return archiveHeldBytes }},
@@ -452,26 +457,37 @@ func (s scrubber) apply(text string) string {
 }
 
 // valueStream is the by-value pass over a text that arrives in pieces, cut
-// anywhere: what it writes to w, put together, is [scrubber.apply] of the
-// whole text, however the text was cut, once Close has written the last of it.
-// It decides a place at a time as the replacer does, a value taken out
-// leftmost and longest first, and holds fewer bytes than the longest value
-// from one piece to the next. The package doc's "The scrub holds no value
-// whole" says why.
+// anywhere: what it writes to w, put together, is [scrubber.apply] of the whole
+// text, however the text was cut, once Close has written the last of it. It
+// decides a place at a time as the replacer does, a value taken out leftmost
+// and longest first, and holds fewer bytes than twice the longest value from
+// one piece to the next. The package doc's "The scrub holds no value whole"
+// says why.
 type valueStream struct {
 	w      io.Writer
 	values *valueTable
-	// held is the text past the last place decided, fewer bytes than the
-	// longest value.
+	// held is the text past the last place decided, gathered with the next
+	// pieces until it is twice the longest value: one buffer, three times
+	// that long ([valueStream.Write]).
 	held []byte
-	// joined is held and the start of the next piece, read together.
-	joined []byte
 	// err is the first error of w, which ends the stream.
 	err error
 	// in is where in the text the next byte it writes of comes from, and
 	// split, where set, where its writes part ([valueSplit]).
 	in    int64
 	split *valueSplit
+	// edits, where set, is told of each value as it is taken out, before
+	// its marker is written ([valueEdits]).
+	edits valueEdits
+}
+
+// valueEdits is told, by a [valueStream], of each value it takes out: n bytes
+// of the text, from where its next write's stand, which that write's marker
+// replaces. So a reader of what the stream writes places each byte in the
+// text as it came from the stream's own record, never by reading its markers
+// back.
+type valueEdits interface {
+	took(n int64)
 }
 
 // valueSplit parts what a [valueStream] writes: what it decides of the text
@@ -515,7 +531,14 @@ func (s scrubber) stream(w io.Writer) *valueStream {
 }
 
 // Write reads the next piece of the text, and writes what of the text it has
-// decided.
+// decided. A SHORT PIECE IS GATHERED, never joined to what is held on every
+// write: a place is decided once a value's length follows it, so a pass that
+// joined its held bytes to each piece would copy the longest value's length
+// to decide a piece's few bytes, and a text written two bytes at a time (a
+// unit kept as text, cut at every token) would cost its length times the
+// longest value. Held bytes and the pieces after them fill one buffer, decided
+// once it holds twice the longest value, so each decision copies fewer bytes
+// than it decides; a long piece with nothing held is decided where it lies.
 func (v *valueStream) Write(p []byte) (int, error) {
 	if v.err != nil {
 		return 0, v.err
@@ -523,27 +546,56 @@ func (v *valueStream) Write(p []byte) (int, error) {
 	if v.values == nil {
 		return v.result(len(p), v.literal(p))
 	}
-	n := len(p)
-	if len(v.held) > 0 {
-		// Every place in held is decided on held and the first twice the
-		// longest value's length of p: a value read from a place in held
-		// ends within the longest value's length past it.
-		take := min(len(p), 2*v.values.longest)
-		v.joined = append(append(v.joined[:0], v.held...), p[:take]...)
-		if take == len(p) {
-			at, err := v.step(v.joined, len(v.joined), false)
-			v.held = append(v.held[:0], v.joined[at:]...)
+	n, long := len(p), v.values.longest
+	for len(p) > 0 {
+		if len(v.held) == 0 && len(p) >= 2*long {
+			at, err := v.step(p, len(p), false)
+			if err == nil {
+				err = v.gather(p[at:])
+			}
 			return v.result(n, err)
 		}
-		at, err := v.step(v.joined, len(v.held), false)
+		k := min(len(p), 3*long-len(v.held))
+		if err := v.gather(p[:k]); err != nil {
+			return v.result(n, err)
+		}
+		if len(v.held) < 2*long {
+			return n, nil
+		}
+		at, err := v.step(v.held, len(v.held), false)
 		if err != nil {
 			return v.result(n, err)
 		}
-		p = p[at-len(v.held):]
+		if left := len(v.held) - at; left <= k {
+			// What is left came from p: read it there again.
+			v.held, p = v.held[:0], p[k-left:]
+		} else {
+			v.held, p = v.held[:copy(v.held, v.held[at:])], p[k:]
+		}
 	}
-	at, err := v.step(p, len(p), false)
-	v.held = append(v.held[:0], p[at:]...)
-	return v.result(n, err)
+	return n, nil
+}
+
+// gather appends b to what the stream holds, growing it as a slice grows but
+// never past three times the longest value: a text far shorter than its
+// longest value holds no more than itself. A piece that would carry it past
+// that is refused, never held. Write cannot reach the refusal (it gathers at
+// most what fills the three, and a step leaves at most one value's length
+// undecided); it holds the figure the "values" term counts against a caller
+// that breaks that.
+func (v *valueStream) gather(b []byte) error {
+	most := 3 * v.values.longest
+	if len(v.held) > most || len(b) > most-len(v.held) {
+		return fmt.Errorf("sandbox: the value pass was handed %d bytes beside the %d it holds, past the %d, "+
+			"three times the longest value, it may hold", len(b), len(v.held), most)
+	}
+	if need := len(v.held) + len(b); need > cap(v.held) {
+		grown := make([]byte, len(v.held), min(max(need, 2*cap(v.held)), most))
+		copy(grown, v.held)
+		v.held = grown
+	}
+	v.held = append(v.held, b...)
+	return nil
 }
 
 // Close decides every place still held, as the text's end decides them, and
@@ -582,6 +634,9 @@ func (v *valueStream) step(text []byte, stop int, ended bool) (int, error) {
 		}
 		if err := v.literal(text[last:at]); err != nil {
 			return at, err
+		}
+		if v.edits != nil {
+			v.edits.took(int64(matched))
 		}
 		if _, err := io.WriteString(v.to(), scrubMarker); err != nil {
 			return at, err
@@ -1279,7 +1334,7 @@ func measureFile(name string, body io.Reader, s scrubber, plan *tarPlan) (size i
 		return measureDocument(body, s, plan)
 	case textAlone:
 		n := &counted{w: plan.spool}
-		err = rewriteText(n, body, s, pieceGate{})
+		err = rewriteTextBy(n, body, pieceGate{}, s.alone)
 		return n.n, err
 	}
 	asText, asJSON := plan.candidate(textWay), plan.candidate(jsonWay)
@@ -1729,13 +1784,17 @@ func measureLines(src io.Reader, s scrubber, plan *tarPlan) (int64, error) {
 			ways = plan.unitAhead()
 		}
 		asText := &counted{w: plan.spool}
-		var text *textScrub
+		var text unitText
 		var textC, jsonC *candidate
 		if ways == bothWays {
 			textC = plan.candidate(textWay)
 			asText.w = textC
 		}
-		if ways != jsonAlone {
+		switch ways {
+		case textAlone:
+			text = s.way(textWay).alone(asText)
+			l.tee = text
+		case bothWays:
 			text = s.way(textWay).text(asText)
 			l.tee = text
 		}
@@ -1768,7 +1827,7 @@ func measureLines(src io.Reader, s scrubber, plan *tarPlan) (int64, error) {
 		}
 		if text != nil {
 			textErr = text.Close()
-			asText.tally(text.taken)
+			asText.tally(text.took())
 		}
 		keptAsText, err := lineKeptAs(ways == textAlone, jsonErr, textErr)
 		switch {
@@ -1926,10 +1985,15 @@ func keptString(scrub scrubber, s string) string {
 // rather than to a line or a stretch of it, and to gate's slot once the text
 // is past the base ([pieceGate.pieces]).
 func rewriteText(dst io.Writer, src io.Reader, s scrubber, gate pieceGate) error {
+	return rewriteTextBy(dst, src, gate, func(w io.Writer) unitText { return s.text(w) })
+}
+
+// rewriteTextBy is [rewriteText] through the text's scrub open makes.
+func rewriteTextBy(dst io.Writer, src io.Reader, gate pieceGate, open func(io.Writer) unitText) error {
 	src, done := gate.pieces(src, false)
 	defer done()
 	w := bufio.NewWriterSize(dst, 64<<10)
-	text := s.text(w)
+	text := open(w)
 	if _, err := io.Copy(text, src); err != nil {
 		return err
 	}
@@ -1939,6 +2003,6 @@ func rewriteText(dst io.Writer, src io.Reader, s scrubber, gate pieceGate) error
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	tallyOnto(dst, text.taken)
+	tallyOnto(dst, text.took())
 	return nil
 }

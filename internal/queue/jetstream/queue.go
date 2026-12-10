@@ -261,6 +261,12 @@ type Config struct {
 	// ([errUnanswered]), with no such stall. Set by this package's own tests
 	// and nothing else, as clock is.
 	readFault func(drainRead) error
+
+	// beforeGate, when set, is called at each consume loop's top just before
+	// its gate is read ([attachment.atTop]), so a case can reopen a gate a
+	// handler's outcome shut before the loop reads it, which no verb can time.
+	// Set by this package's own tests and nothing else, as clock is.
+	beforeGate func()
 }
 
 // TLS is the transport material for an external NATS server.

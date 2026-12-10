@@ -64,16 +64,16 @@ func TestEveryScrubTermIsHeldByATestOfItsOwn(t *testing.T) {
 	}
 }
 
-var _ = holdsScrubTerm("values", "TestAValueStreamHoldsAtMostFourTimesTheLongestValue")
+var _ = holdsScrubTerm("values", "TestAValueStreamHoldsAtMostThreeTimesTheLongestValue")
 
-// A VALUE STREAM HOLDS AT MOST FOUR TIMES THE LONGEST VALUE: fewer bytes than
-// it from one piece to the next, and beside them a copy of those joined to
-// twice it read of the next piece, however the text is cut. The "values" term
-// counts that for each of a reading's two texts.
+// A VALUE STREAM HOLDS AT MOST THREE TIMES THE LONGEST VALUE: the text past
+// its last decided place gathered with the pieces after it in one buffer,
+// however the text is cut. The "values" term counts that for each of a
+// reading's two texts.
 //
-// Mutation: count the term at three times the longest value, the joined copy
-// left out, and the stream holds past it.
-func TestAValueStreamHoldsAtMostFourTimesTheLongestValue(t *testing.T) {
+// Mutation: count the term at twice the longest value, or let the buffer grow
+// past its three, and the stream holds past it.
+func TestAValueStreamHoldsAtMostThreeTimesTheLongestValue(t *testing.T) {
 	t.Parallel()
 	value := randomBase64(1172, 4<<10)
 	s := newScrubber([]string{longValue, value})
@@ -88,7 +88,7 @@ func TestAValueStreamHoldsAtMostFourTimesTheLongestValue(t *testing.T) {
 			t.Fatal(err)
 		}
 		at += n
-		most = max(most, len(v.held)+len(v.joined))
+		most = max(most, cap(v.held))
 	}
 	if err := v.Close(); err != nil {
 		t.Fatal(err)
@@ -256,5 +256,30 @@ func TestTheSpoolHoldsItsBufferAndAUnitsTwoWays(t *testing.T) {
 	held := int64(spool.bw.Size() + cap(plan.candidates[textWay]) + cap(plan.candidates[jsonWay]))
 	if held > figure {
 		t.Errorf("the spool held %d bytes, past the %d its term counts", held, figure)
+	}
+}
+
+// A VALUE STREAM REFUSES A PIECE THAT WOULD CARRY IT PAST THREE TIMES THE
+// LONGEST VALUE, never holding it: the "values" term counts that much, so a
+// caller handing more fails the pass rather than outgrowing the figure. Write
+// itself never hands such a piece ([valueStream.gather]).
+//
+// Mutation: drop the refusal, and the piece is held past the figure.
+func TestAValueStreamRefusesAPiecePastThreeTimesTheLongestValue(t *testing.T) {
+	t.Parallel()
+	v := newScrubber([]string{longValue}).stream(io.Discard)
+	most := 3 * v.values.longest
+	if err := v.gather(bytes.Repeat([]byte("x"), most-1)); err != nil {
+		t.Fatalf("the premise: a piece one byte short of the figure was refused: %v", err)
+	}
+	if err := v.gather([]byte("xy")); err == nil {
+		t.Errorf("a piece of 2 bytes beside %d held was taken, past the %d the stream may hold", most-1, most)
+	}
+	if len(v.held) != most-1 || cap(v.held) > most {
+		t.Errorf("the refused piece left %d bytes held in %d of room, want %d within %d", len(v.held),
+			cap(v.held), most-1, most)
+	}
+	if err := v.gather([]byte("x")); err != nil {
+		t.Errorf("a piece that fills the stream to its figure exactly was refused: %v", err)
 	}
 }

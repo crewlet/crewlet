@@ -592,7 +592,12 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 // whose release the resume was not read in, whose own telling the run's guard
 // and its published prompt then follow.
 func sessionDecision(d sandbox.LaunchDecision) runner.SessionDecision {
-	return runner.SessionDecision{Continues: d.Brief.Continues(), Kept: d.Kept, Base: d.Base,
+	decided := runner.SessionDecision{Continues: d.Brief.Continues(), Kept: d.Kept, Base: d.Base,
 		NewBox: d.Brief == sandbox.BriefContinuedNewBox || d.Brief == sandbox.BriefContinuedConversation,
 		Exact:  d.Exact, Summarized: d.Summarized, Unheld: d.Unheld}
+	// A nil *BoxRefusal stays a nil reader, never one holding a nil pointer.
+	if d.Refusal != nil {
+		decided.Refusal = d.Refusal
+	}
+	return decided
 }

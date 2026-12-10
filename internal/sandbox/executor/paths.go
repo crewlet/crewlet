@@ -768,9 +768,8 @@
 // A [valueStream] writes what strings.Replacer writes of the whole text
 // ([scrubber.apply]), however it is cut: a value taken out leftmost, and
 // longest first at one place, as [newScrubber] orders the replacer's pairs.
-// It HOLDS FEWER BYTES THAN THE LONGEST VALUE between pieces: a place is
-// decided once that many bytes past it are read, or the text has ended, and a
-// value taken out lies within them.
+// It HOLDS UNDER TWICE THE LONGEST VALUE between pieces, short ones gathered:
+// a place is decided once that many bytes past it are read, or at the end.
 //
 // TWO READINGS, THE SECOND A COPY. What a line, or a `.json` file, is, JSON or
 // text, is known only at its end, and what a transcript's line loses of its
@@ -844,14 +843,13 @@
 // measures nothing (meterContained); each is told under
 // panics.ScopeSessionTake.
 //
-// AT MOST [scrubHeldBytes] IS HELD: two text scrubs at once (a line or a
-// `.json` file read both ways), each its redaction's stages (redact.Stream's
-// figure) beside its stage's chunk, a [valueStream] and a string's encoder; a
-// payload's hold ([payloadHeldBytes]); two JSON rewrites, each its scanner,
-// its read buffer and a frame a container open; the readers and writers of the
-// archive's gzip and tar, and of the spool; a unit's two ways; and the plan, a
-// sixteenth of the plaintext. About 136 MiB at the bound and
-// [scrubLongestMax], 16 MiB of it the plan and 15 MiB that value, near nothing
+// AT MOST [scrubHeldBytes] IS HELD, the parts [scrubTerms] lists: two text
+// scrubs at once (a line or a `.json` file read both ways), each a redaction's
+// stages (redact.StreamHeldBytes); a string's class held, and a unit kept as
+// text's copies of its runs; two JSON rewrites; the archive's and the spool's
+// readers and writers; a unit's two ways; and the plan, a sixteenth of the
+// plaintext. About 167 MiB at the bound and
+// [scrubLongestMax], 16 MiB of it the plan and 11 MiB that value, near nothing
 // in a real session. A test holds it at a smaller bound, and
 // BenchmarkTheScrubAtThePlaintextBound measures it at the real one, both
 // readings from disk.
@@ -871,11 +869,12 @@
 // # A kept session's media is kept apart
 //
 // A payload, well-formed base64 of a mebibyte or more as it came, is a gzip
-// member alone ([memberSplit], [payloadScrub]). No content-shape rule applies
-// inside it or a payload-like run ([payloadBreak]): configured values are
-// still taken out and keyed and credential rules apply; nor reads the text
-// way's keyed rule a value after `key: [`. ADR-0073, "a payload is classed as
-// it came".
+// member alone ([memberSplit], [payloadScrub]), in a unit kept as text too
+// ([mediaTextScrub]). No content-shape rule applies inside it or a
+// payload-like run ([payloadBreak]): configured values are still taken out and
+// keyed and credential rules apply; nor reads the text way's keyed rule a
+// value after `key: [`. ADR-0073's amendments from "a payload is classed as it
+// came" say why, and what is left.
 //
 // # A definition the scrub renamed is cut out of its line
 //
@@ -1484,6 +1483,12 @@ func (p Paths) Brief() string { return p.WorkDir() + "/brief.md" }
 // neither held by its box nor restorable, and starts a new one — so a new
 // session is never handed a brief written for a model that remembers.
 func (p Paths) FreshBrief() string { return p.WorkDir() + "/brief-fresh.md" }
+
+// RefusedBrief is where a run whose script refuses a session its harness would
+// not load has the fresh brief told under that refusal written
+// ([sandbox.RunRequest.RefusedBrief]): its script hands it in [Paths.FreshBrief]'s
+// place on that verdict alone.
+func (p Paths) RefusedBrief() string { return p.WorkDir() + "/brief-refused.md" }
 
 // System is where a run's standing instructions ([sandbox.RunRequest.System])
 // are written for its harness to add to its own system prompt: named on Claude

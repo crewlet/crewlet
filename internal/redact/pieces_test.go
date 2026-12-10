@@ -9,12 +9,12 @@ import (
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
-// piecesOf is text written to a piece stream in pieces of 1 to most bytes,
-// drawn from r: the pieces it handed, in order.
+// piecesOf is text written to a match stream in pieces of 1 to most bytes,
+// drawn from r: the pieces it handed, in order, each with its match.
 func piecesOf(t *testing.T, r *rand.Rand, text string, most int) []piece {
 	t.Helper()
 	var log pieceLog
-	s := redact.NewPieceStream(&log)
+	s := redact.NewMatchStream(&log)
 	for at := 0; at < len(text); {
 		n := min(len(text)-at, 1+r.IntN(most))
 		if _, err := s.Write([]byte(text[at : at+n])); err != nil {
@@ -29,15 +29,15 @@ func piecesOf(t *testing.T, r *rand.Rand, text string, most int) []piece {
 }
 
 type piece struct {
-	text     string
-	from, to int
-	marker   bool
+	text            string
+	from, to, match int
+	marker          bool
 }
 
 type pieceLog struct{ pieces []piece }
 
-func (l *pieceLog) WritePiece(text []byte, from, to int, marker bool) error {
-	l.pieces = append(l.pieces, piece{string(text), from, to, marker})
+func (l *pieceLog) WriteMatch(text []byte, from, to, match int, marker bool) error {
+	l.pieces = append(l.pieces, piece{string(text), from, to, match, marker})
 	return nil
 }
 
@@ -46,10 +46,12 @@ func (l *pieceLog) WritePiece(text []byte, from, to int, marker bool) error {
 // is cut, over the package's keys in every wrapping, the stages' shapes, and
 // texts too short for the stages to hold whole; and they stand for the text
 // as written end to end in order, each that is no marker the written bytes it
-// names, each marker one, so a reader can place every byte it writes.
+// names, each marker one, so a reader can place every byte it writes; and each
+// names its match at or before where it stands, a piece that is no marker
+// where it stands (NewMatchStream, which NewPieceStream is but for the match).
 //
-// Mutation: hand no edit for a key block's marker, or name a marker's stretch
-// short, and a case goes red.
+// Mutation: hand no edit for a key block's marker, name a marker's stretch
+// short, or a match past where its marker stands, and a case goes red.
 func TestAPieceStreamWritesWhatSecretsDoesAndNamesWhatEachPieceStandsFor(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1029, 5))
@@ -74,6 +76,9 @@ func TestAPieceStreamWritesWhatSecretsDoesAndNamesWhatEachPieceStandsFor(t *test
 					t.Fatalf("%s, piece %d stands for %d..%d, want it to begin at %d", name, k, p.from, p.to, at)
 				case p.marker && !strings.Contains(p.text, redact.Marker):
 					t.Fatalf("%s, piece %d is a marker without one: %.60q", name, k, p.text)
+				case p.match > p.from || !p.marker && p.match != p.from:
+					t.Fatalf("%s, piece %d stands for %d..%d and names its match at %d", name, k, p.from, p.to,
+						p.match)
 				case !p.marker && p.text != text[p.from:p.to]:
 					t.Fatalf("%s, piece %d is %.60q, not the written bytes %d..%d it names", name, k, p.text,
 						p.from, p.to)

@@ -714,7 +714,7 @@ type TaskPatch struct {
 	// Mint is the counter value this record took, and THE ONLY WAY A
 	// PATCH MAY WRITE A KEY OR A RANK.
 	//
-	// Both have exactly two producers (D144): a record carrying a counter
+	// Both have exactly two producers: a record carrying a counter
 	// value minted in that project, and a record on its rankorder subject.
 	// A `Key *string` field could name a key another task holds, and a
 	// `Rank *Rank` would race every drag. The applier derives both from the
