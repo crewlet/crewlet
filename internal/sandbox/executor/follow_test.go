@@ -401,3 +401,67 @@ func TestALiveReadWritesThroughOneOfTheNodesSetsAndGivesItBack(t *testing.T) {
 		}
 	})
 }
+
+// A LIVE READ HOLDS NO SET WHILE IT READS THE BOX: a read whose box stalls
+// mid-stream leaves the node's one set of stage buffers free the while, and
+// once the box answers it redacts what it read and shows it.
+//
+// Mutation: take the set before reading the box rather than around each
+// batch's redaction ([liveStream.redacting]), and a take while the box stalls
+// finds none free.
+func TestALiveReadHoldsNoSetWhileItReadsTheBox(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		runner := executor.NewOpenCode()
+		b := box(t, runner)
+		p := paths(b)
+		stall := make(chan struct{})
+		b.Streams = func(name string, r io.Reader) io.Reader {
+			if name != p.Result() {
+				return r
+			}
+			return stalled{gate: stall, r: r}
+		}
+		b.Put(p.Result(), textEvent("first"))
+		sets := redact.NewStageBuffers(1)
+		reading := runner.Follow(sandbox.RunHandle{}, sets)
+		got := make(chan sandbox.LiveRead, 1)
+		go func() {
+			r, err := reading.Read(t.Context(), b)
+			if err != nil {
+				t.Errorf("the read of a stalled box: %v", err)
+			}
+			got <- r
+		}()
+		synctest.Wait()
+		select {
+		case r := <-got:
+			t.Fatalf("the premise: the read of a stalled box read %q", r.Text)
+		default:
+		}
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		set, err := sets.Take(ended)
+		if err != nil {
+			t.Fatalf("while the box stalled the read held the node's one set: %v", err)
+		}
+		s := redact.NewLiveStream(io.Discard)
+		s.Resume(set)
+		s.Park()
+		close(stall)
+		if r := <-got; r.Text != "first\n" {
+			t.Fatalf("the read, once the box answered, read %q", r.Text)
+		}
+	})
+}
+
+// stalled is r, each read waiting for gate to close.
+type stalled struct {
+	gate <-chan struct{}
+	r    io.Reader
+}
+
+func (s stalled) Read(p []byte) (int, error) {
+	<-s.gate
+	return s.r.Read(p)
+}

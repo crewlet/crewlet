@@ -41,6 +41,14 @@ const liveReadShare = time.Duration(float64(sandbox.TailReadBudget)*sandbox.BoxR
 // box, and the answer's own composing.
 const liveAnswerRoom = 500 * time.Millisecond
 
+// liveBatchBytes is how much of the box a read reads before it redacts it
+// through a set of stage buffers, taken for that batch alone: a take and a
+// park copy what the text holds (about 4.4 MiB after 4 MiB of a session,
+// 0.6 ms measured), against about 10 ms to redact 128 KiB, so 6% where a
+// batch of one piece (failureReadPiece) would cost a quarter; and a read
+// waiting for a set holds no more than this.
+const liveBatchBytes = 4 * failureReadPiece
+
 // liveRangeAll asks [sandbox.Sandbox.OpenRange] for all a file holds past an
 // offset, short of overflowing one.
 const liveRangeAll = math.MaxInt64 / 2
@@ -188,34 +196,36 @@ func (s *liveStream) read(ctx context.Context, box sandbox.Sandbox, path string,
 	}
 	defer func() { _ = body.Close() }()
 	s.size = size
-	if s.pos < size || done {
-		// A READ WRITES THROUGH ONE OF THE NODE'S SETS of stage buffers,
-		// and the text parks after it, keeping only what it holds.
-		if err := s.text.resume(ctx, s.sets); err != nil {
-			return fmt.Errorf("executor: reading the %s: %w", s.account, err)
-		}
-		defer s.text.park()
-	}
-	buf := make([]byte, min(failureReadPiece, max(size-s.pos, 1)))
+	buf := make([]byte, min(liveBatchBytes, max(size-s.pos, 1)))
 	src := io.LimitReader(body, size-s.pos)
-	for s.pos < size && !s.text.declined {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("executor: reading the %s: %w", s.account, ctxErr)
+	for ended := false; s.pos < size && !s.text.declined && !ended; {
+		n, late := 0, false
+		for n < len(buf) {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				// Unfed, the batch is read again from s.pos next time.
+				return fmt.Errorf("executor: reading the %s: %w", s.account, ctxErr)
+			}
+			if late = !now().Before(by); late {
+				// ON TIME, never an error: the next read resumes here.
+				break
+			}
+			k, readErr := src.Read(buf[n:min(len(buf), n+failureReadPiece)])
+			n += k
+			if ended = errors.Is(readErr, io.EOF); ended {
+				break
+			}
+			if readErr != nil {
+				return fmt.Errorf("executor: reading the %s: %w", s.account, readErr)
+			}
 		}
-		if !now().Before(by) {
-			// ON TIME, never an error: the next read resumes here.
-			return nil
-		}
-		n, readErr := src.Read(buf)
 		if n > 0 {
-			s.feed(buf[:n])
+			if err := s.redacting(ctx, func() { s.feed(buf[:n]) }); err != nil {
+				return err
+			}
 			s.pos += int64(n)
 		}
-		if errors.Is(readErr, io.EOF) {
-			break
-		}
-		if readErr != nil {
-			return fmt.Errorf("executor: reading the %s: %w", s.account, readErr)
+		if late {
+			return nil
 		}
 	}
 	if s.text.declined {
@@ -230,8 +240,21 @@ func (s *liveStream) read(ctx context.Context, box sandbox.Sandbox, path string,
 		// TWO VERSIONS ARE NEVER JOINED: the next read begins anew.
 		s.restart()
 	case done && change == sandbox.FileUnchanged:
-		s.end()
+		return s.redacting(ctx, s.end)
 	}
+	return nil
+}
+
+// redacting runs f, which writes the text, with its redaction resumed with
+// one of the node's sets of stage buffers and parked after, the set waited
+// for under ctx: a set is held while a read decodes and redacts, never while
+// it reads the box.
+func (s *liveStream) redacting(ctx context.Context, f func()) error {
+	if err := s.text.resume(ctx, s.sets); err != nil {
+		return fmt.Errorf("executor: reading the %s: %w", s.account, err)
+	}
+	defer s.text.park()
+	f()
 	return nil
 }
 
