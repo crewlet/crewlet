@@ -279,7 +279,9 @@ type FleetOptions struct {
 	// of every stop it takes in it, so a stop replayed after a restart is
 	// refused ([StopRequest.Writes]).
 	Taken signedask.Ledger
-	// AskBudget bounds one ask; zero is [DefaultAskBudget].
+	// AskBudget bounds one ask; zero is [DefaultAskBudget]. It must exceed
+	// the margin a replay's answer is given to cross the broker (replyMargin),
+	// or every replay would read nothing.
 	AskBudget time.Duration
 	// Answers is the node's answer budget a replay holds its weight of
 	// ([replayWeight]).
@@ -356,8 +358,13 @@ func NewFleet(o FleetOptions) (*Fleet, error) {
 		return nil, fmt.Errorf("live: the keyring cannot encrypt a frame: %w", err)
 	}
 	budget := o.AskBudget
-	if budget <= 0 {
+	switch {
+	case budget == 0:
 		budget = DefaultAskBudget
+	case budget <= replyMargin:
+		return nil, fmt.Errorf("live: FleetOptions.AskBudget %s is not above the %s a replay "+
+			"answer is given to cross the broker; set it above that, or zero for %s", budget,
+			replyMargin, DefaultAskBudget)
 	}
 	now := o.Now
 	if now == nil {

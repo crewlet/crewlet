@@ -550,6 +550,46 @@ func TestADrainingNodeStillStopsItsTurns(t *testing.T) {
 	}
 }
 
+// AN ASK BUDGET NOT ABOVE THE REPLY'S MARGIN IS REFUSED: a replay's read ends
+// that margin before its asker's wait does, so such a budget leaves every
+// replay no time to read in.
+//
+// Mutation: drop the check, red: NewFleet builds every such fleet.
+func TestAnAskBudgetNotAboveTheReplyMarginIsRefused(t *testing.T) {
+	t.Parallel()
+	keys := keysOf(t, "fleet-material", 1)
+	build := func(budget time.Duration) error {
+		frames, err := signedask.NewOneWay[Sealed](FrameChannel, keys.ring, FrameClockAllowance)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replays, err := signedask.New[ReplayRequest, ReplayReply](ReplayChannel, keys.ring,
+			ReplayClockAllowance)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stops, err := signedask.New[StopRequest, StopReply](StopChannel, keys.ring, StopClockAllowance)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = NewFleet(FleetOptions{Held: signedasktest.Uncounted, Node: "node-a",
+			Incarnation: bootOf("node-a"), Broker: memory.NewBroker().Client(), Roster: twoNodes,
+			Cipher: keys.cipher, Frames: frames, Replays: replays, Stops: stops,
+			Taken: signedasktest.NewLedger(), Answers: queue.NewAnswerBudget(nil), AskBudget: budget})
+		return err
+	}
+	for _, budget := range []time.Duration{-time.Second, replyMargin / 2, replyMargin} {
+		if err := build(budget); err == nil || !strings.Contains(err.Error(), "FleetOptions.AskBudget") {
+			t.Errorf("an ask budget of %s built a fleet (err %v), want it refused by name", budget, err)
+		}
+	}
+	for _, budget := range []time.Duration{0, replyMargin + time.Millisecond} {
+		if err := build(budget); err != nil {
+			t.Errorf("an ask budget of %s was refused: %v", budget, err)
+		}
+	}
+}
+
 // unknownRoster is a roster whose store cannot say who is present.
 type unknownRoster struct{}
 
