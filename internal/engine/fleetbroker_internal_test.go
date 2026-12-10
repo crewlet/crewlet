@@ -179,7 +179,7 @@ func (f *brokerFleet) nodeOn(t *testing.T, profile placement.NodeProfile, member
 
 	t.Helper()
 	ctx := t.Context()
-	e := &Engine{id: profile.ID, profile: profile, brokerWire: mustBrokerWire(t, ring),
+	e := &Engine{id: profile.ID, incarnation: testBoot(profile.ID), profile: profile, brokerWire: mustBrokerWire(t, ring),
 		backends: &Backends{Queue: f.client(t), Coord: f.leases, broker: member, Store: file}}
 	f.engines[profile.ID] = e
 	f.present(t, profile)
@@ -194,7 +194,7 @@ func (f *brokerFleet) nodeOn(t *testing.T, profile placement.NodeProfile, member
 func (f *brokerFleet) present(t *testing.T, profile placement.NodeProfile) {
 	t.Helper()
 	if _, _, err := f.leases.TryAcquire(t.Context(), coord.NodeResource(profile.ID),
-		coord.AcquireOptions{Owner: profile.ID + ":boot-1", TTL: time.Minute,
+		coord.AcquireOptions{Owner: testBoot(profile.ID), TTL: time.Minute,
 			Meta: profile.Meta()}); err != nil {
 		t.Fatal(err)
 	}
@@ -775,7 +775,10 @@ func TestASignedRemovalIsCarriedOutOnce(t *testing.T) {
 // A REMOVAL REPLAYED AT A MEMBER THAT RESTARTED REMOVES NOTHING: the voter it
 // removed rejoined under its name, as a restarted member does, and the member
 // that carried the removal restarted too. Its own file still holds the
-// request's id, so the replay is refused as stale, never proposed again.
+// request's id, so the replay is refused as stale, never proposed again. The
+// member comes back under the SAME incarnation here, so its file alone refuses
+// it: under a new one the request names a boot it no longer runs
+// (TestABrokerRequestToAnEarlierBootRunsNothingAndIsAskedAgain).
 //
 // Mutations: brokerRequest.Writes answers false for a removal, or KeptGuard
 // starts empty: the replay removes node-c a second time, red.
@@ -1002,4 +1005,209 @@ func (c *capturingQueue) payloads() [][]byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Clone(c.sent)
+}
+
+// A BROKER REQUEST IS ADMITTED ONLY BY THE MEMBER IT NAMES, AS IT RUNS NOW: a
+// copy delivered to another member, one naming this member under an earlier
+// boot and one naming no member each run nothing there and take no id, in its
+// guard or its file, and each says which it was: another member's, a restart
+// the asker tells apart from a fault, a request no build of this one sends.
+//
+// Mutations, each red: answerBroker admits with Admit (the member ignored: the
+// copy for node-b removes node-c here); the member compared by node alone
+// (the earlier boot's request runs); a request naming no member admitted.
+func TestABrokerRequestIsTakenOnlyByTheMemberItNamesAsItRunsNow(t *testing.T) {
+	t.Parallel()
+	fleet := newBrokerFleet(t)
+	a := &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
+	node := fleet.node(t, member("node-a", placement.RoleData), a)
+	wire := mustBrokerWire(t, brokerRing)
+	for name, tc := range map[string]struct {
+		member, code string
+	}{
+		"another member's":           {member: testBoot("node-b"), code: brokerCodeNotAddressed},
+		"this member's earlier boot": {member: "node-a:boot-0", code: brokerCodeRestarted},
+		"no member":                  {member: "", code: brokerCodeStale},
+	} {
+		ledger, held := signedasktest.NewLedger(), &signedasktest.Held{}
+		taken, err := wire.KeptGuard(t.Context(), ledger, time.Now(), held.Meter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := wire.SealRequest(brokerRequest{ID: signedask.NewID(), Deadline: time.Now().Add(time.Minute),
+			Member: tc.member, Op: brokerOpRemove, Peer: jetstream.PeerIDOf("node-c"), Node: "node-c",
+			From: "leaf-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := node.answerBroker(t.Context(), raw, taken, time.Now())
+		if reply.Code != tc.code || reply.Request == "" {
+			t.Errorf("%s: answered %+v, want %q bound to the request", name, reply, tc.code)
+		}
+		if wantBoot := map[bool]string{true: testBoot("node-a")}[tc.code == brokerCodeRestarted]; reply.Boot != wantBoot {
+			t.Errorf("%s: the reply names the boot %q, want %q", name, reply.Boot, wantBoot)
+		}
+		if n, rose := ledger.Len(fleetBrokerChannel), held.Taken(fleetBrokerChannel); n != 0 || rose != 0 {
+			t.Errorf("%s: node-a's file keeps %d ids and its guard took %d, want none", name, n, rose)
+		}
+	}
+	if len(a.removed) != 0 {
+		t.Fatalf("node-a removed %v on requests that did not name it as it runs", a.removed)
+	}
+}
+
+// A BROKER REQUEST TO A MEMBER'S EARLIER BOOT RUNS NOTHING, AND THE BOOT IT
+// NAMES IS ASKED: node-a restarted. After a CRASH its old presence is live
+// until it lapses, so the removal is asked of the boot before, refused with
+// nothing run, and asked at once of the boot the signed reply names, without
+// the presence moving: it lands, exactly once. After a GRACEFUL stop the
+// presence was given back and claimed again, so the first ask lands.
+//
+// Mutations, each red: the named boot not followed (the crash's removal is not
+// carried); the boot ignored at the member (the first ask runs it, and no
+// `restarted` is heard).
+func TestABrokerRequestToAnEarlierBootRunsNothingAndTheBootItNamesIsAsked(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		presence string
+		codes    []string
+	}{
+		"a crash, the old presence still live": {presence: testBoot("node-a"),
+			codes: []string{brokerCodeRestarted, ""}},
+		"a graceful stop, presence claimed again": {presence: "node-a:boot-2", codes: []string{""}},
+	} {
+		fleet := newBrokerFleet(t)
+		a := &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
+		profile := member("node-a", placement.RoleData)
+		if _, _, err := fleet.leases.TryAcquire(t.Context(), coord.NodeResource("node-a"),
+			coord.AcquireOptions{Owner: tc.presence, TTL: time.Minute, Meta: profile.Meta()}); err != nil {
+			t.Fatal(err)
+		}
+		// THE NEW BOOT, serving under a boot of its own.
+		after := &Engine{id: "node-a", incarnation: "node-a:boot-2", profile: profile,
+			brokerWire: mustBrokerWire(t, brokerRing), backends: &Backends{Queue: fleet.client(t),
+				Coord: fleet.leases, broker: a, Store: memberFile(t, filepath.Join(t.TempDir(), "node-a.db"))}}
+		if err := after.serveFleetBroker(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { after.stopServingFleetBroker(context.WithoutCancel(t.Context())) })
+
+		leaf := fleet.node(t, placement.NodeProfile{ID: "leaf-1",
+			Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
+		asked := &answeredQueue{EventQueue: leaf.backends.Queue, wire: mustBrokerWire(t, brokerRing)}
+		leaf.backends.Queue = asked
+		if _, err := leaf.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-c"}); err != nil {
+			t.Fatalf("%s: the removal = %v, want it carried by node-a's new boot", name, err)
+		}
+		if got := a.removedSoFar(); !slices.Equal(got, []string{"node-c"}) {
+			t.Errorf("%s: node-a removed %v, want node-c exactly once", name, got)
+		}
+		if got := asked.codesFor(brokerOpRemove); !slices.Equal(got, tc.codes) {
+			t.Errorf("%s: the removal was answered %q, want %q", name, got, tc.codes)
+		}
+	}
+}
+
+// A RESTART REPLY IS FOLLOWED ONCE, AND ONLY TO THE MEMBER ASKED: a member
+// answering `restarted` is asked again only under a new boot of its own node.
+// One naming another node's boot, none or the boot already asked is
+// malformed, and is not followed; a second `restarted` from the boot it named,
+// naming yet another, is its answer, and is not followed again.
+//
+// Mutations, each red: the named boot followed whatever node it names; followed
+// again after a second restart (a third request).
+func TestABrokerRestartReplyIsFollowedOnceAndOnlyToTheMemberAsked(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		boot  string
+		fresh bool
+		want  []string
+	}{
+		"another node's boot":    {boot: testBoot("node-b"), want: []string{testBoot("node-a")}},
+		"no boot":                {boot: "", want: []string{testBoot("node-a")}},
+		"the boot already asked": {boot: testBoot("node-a"), want: []string{testBoot("node-a")}},
+		"restarted again":        {fresh: true, want: []string{testBoot("node-a"), "node-a:boot-2"}},
+	} {
+		fleet := newBrokerFleet(t)
+		wire := mustBrokerWire(t, brokerRing)
+		var mu sync.Mutex
+		var addressed []string
+		stop, err := fleet.client(t).Serve(t.Context(), fleetBrokerSubject("node-a"), queue.ConcurrentAnswers,
+			func(ctx context.Context, raw []byte) ([]byte, error) {
+				admitted := wire.AdmitTo(ctx, raw, wire.Guard(signedasktest.Uncounted), time.Now(), nil)
+				mu.Lock()
+				addressed = append(addressed, admitted.Request.Member)
+				boot := tc.boot
+				if tc.fresh {
+					boot = fmt.Sprintf("node-a:boot-%d", len(addressed)+1)
+				}
+				mu.Unlock()
+				return wire.SealReply(brokerReply{Node: "node-a", Request: admitted.ID,
+					Code: brokerCodeRestarted, Boot: boot})
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+		fleet.present(t, member("node-a", placement.RoleData))
+		leaf := fleet.node(t, placement.NodeProfile{ID: "leaf-1",
+			Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		_, _, _ = leaf.FleetBroker().ask(ctx, askedMember{node: "node-a", owner: testBoot("node-a")},
+			brokerRequest{Op: brokerOpGroup, From: "leaf-1"})
+		cancel()
+		mu.Lock()
+		got := slices.Clone(addressed)
+		mu.Unlock()
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: asked %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// removedSoFar is what the member has removed, read under its lock.
+func (f *fakeMember) removedSoFar() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.removed)
+}
+
+// answeredQueue forwards every ask and keeps, for each, the op it asked and
+// the code of the reply the member signed: what a case orders its moves by.
+type answeredQueue struct {
+	queue.EventQueue
+	wire *brokerWire
+
+	mu      sync.Mutex
+	answers []answeredAsk
+}
+
+// answeredAsk is one ask an [answeredQueue] forwarded.
+type answeredAsk struct{ op, code string }
+
+func (q *answeredQueue) Ask(ctx context.Context, subject string, request []byte,
+	want int) ([][]byte, error) {
+	req := q.wire.AdmitTo(ctx, request, q.wire.Guard(signedasktest.Uncounted), time.Now(), nil).Request
+	replies, err := q.EventQueue.Ask(ctx, subject, request, want)
+	for _, raw := range replies {
+		if reply, why, err := q.wire.OpenReply(raw, req.ID); err == nil && why == "" {
+			q.mu.Lock()
+			q.answers = append(q.answers, answeredAsk{op: req.Op, code: reply.Code})
+			q.mu.Unlock()
+		}
+	}
+	return replies, err
+}
+
+// codesFor is the code of every reply to an ask of op, in order.
+func (q *answeredQueue) codesFor(op string) []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	var codes []string
+	for _, a := range q.answers {
+		if a.op == op {
+			codes = append(codes, a.code)
+		}
+	}
+	return codes
 }
