@@ -96,16 +96,14 @@ func sizesUnheld(script string) []string {
 	return unheld
 }
 
-// EVERY BOX SCRIPT HOLDS ITS SIZES IN A SHELL OF 32-BIT INTEGERS: a box's sh
-// may be mksh, whose integers wrap at 2³¹, so a size of 2 GiB or more compared
-// or summed as it reads would wrap into one a bound holds. Every script that
-// reads a size (each harness's packs, a run's, one on demand, one beside a
-// working harness and a save, the run's measure of OpenCode's context,
+// EVERY BOX SCRIPT HOLDS ITS SIZES IN A SHELL OF 32-BIT INTEGERS: mksh wraps
+// at 2³¹, so a size of 2 GiB or more compared or summed would wrap into one a
+// bound holds. Every script that reads a size (each harness's packs, a run's,
+// one on demand, one beside a working harness and a save, OpenCode's context,
 // Copilot's relaunch, a read of a box's files and of a chat's point)
-// multiplies nothing in its shell, sums and compares no count off wc but
-// after a test of its digits ([sizePast], [sizeWithin], [sizeBelow]), and is
-// handed no number of 2³¹ or more; and every file whose scripts read a size
-// off wc has its scripts read here.
+// multiplies nothing, sums and compares no count off wc but after a test of
+// its digits ([sizePast], [sizeWithin], [sizeBelow]), is handed no number of
+// 2³¹ or more, and every file whose scripts read a size off wc is read here.
 //
 // Mutation: compare a size off wc in a test again, multiply the save's need
 // in the shell, read OpenCode's context page as $((ctxsize)), or Copilot's
