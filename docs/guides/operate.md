@@ -114,7 +114,7 @@ A write is recorded as `operate`, of kind `operator`: a name no login can take, 
 
 | Gauge | Counts |
 |---|---|
-| `running_turns` | The agent turns running now, on every node: a turn from its executor's launch until its run ends, while the executor works in its box and while the engine resumes it, but not while it waits on a person's answer. Read from the executors' run records in the coordination store, so it does not see a turn's first moments before its executor launches (a seat's first-turn onboarding pass). |
+| `running_turns` | The agent turns running now, on every node: a turn from its executor's launch until its run's ending is decided, while the executor works in its box, while it waits on its own calls and while the engine resumes it, but not while it waits on a person's answer or on another run (which counts itself). Read from the executors' run records in the coordination store, so it does not see a turn's first moments before its executor launches (a seat's first-turn onboarding pass), and a run on a node that stopped is counted until its seat's next holder takes it over. |
 | `agent_seats` | The agent seats the active revision declares, in `roles:` and in every unit, as [`max_agent_seats`](#limits) counts them; human seats are not agent seats. 0 before the first revision. |
 | `people` | Every person in the directory but a retired one: invited, enrolling, active and suspended, the members [`GET /operate/v1/members`](#what-version-1-serves) lists less those who left. Not a service account, which is a credential, and not an open invitation, which is nobody until it is redeemed; so not what `max_people` counts, which keeps a retired person's place and counts open invitations. |
 

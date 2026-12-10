@@ -29,12 +29,14 @@ type operateRuns interface {
 }
 
 // runningTurns is how many of the fleet's unfinished runs are turns running
-// now: every one but a run waiting on a person ([sandbox.Awaiting]). The
-// package doc says why the run record and not each node's turn slots.
+// now: every live one but a run waiting on a person, or on another run, which
+// counts itself. A run whose ending is decided is over. The package doc says
+// why the run record and not each node's turn slots.
 func runningTurns(runs []sandbox.PendingRun) int {
 	running := 0
 	for _, run := range runs {
-		if !slices.Contains(sandbox.Awaiting, run.Status) {
+		waitsOnRun := slices.Contains(sandbox.Awaiting, run.Status) && run.WaitsFor != nil
+		if run.Ending == nil && !run.WaitsOnPerson() && !waitsOnRun {
 			running++
 		}
 	}

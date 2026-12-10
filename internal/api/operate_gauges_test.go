@@ -107,6 +107,36 @@ func TestTheGaugesCountTurnsRunningOnEveryNode(t *testing.T) {
 	}
 }
 
+// statedRuns is a run record listing the runs a case states.
+type statedRuns []sandbox.PendingRun
+
+func (r statedRuns) ListActive(context.Context) ([]sandbox.PendingRun, error) { return r, nil }
+
+// A TURN WAITING ON ITS OWN CALLS IS STILL RUNNING; one waiting on another run
+// is not, since that run counts itself; and a run whose ending is decided is
+// over, whatever its status still says.
+//
+// Mutation: count by status alone, and the call park drops out while the
+// ended run and the wait on a run come in.
+func TestTheGaugesCountAParkOnItsOwnCallsAndNoEndedRun(t *testing.T) {
+	t.Parallel()
+	opts := api.Options{}
+	opts.Operate.Runs = statedRuns{
+		{TurnID: "own-calls", Status: sandbox.StatusAwaiting,
+			ParkedCalls: []sandbox.CallWait{{Tool: "deploy", Seq: 1, Ask: true}}},
+		{TurnID: "waits-on-a-run", Status: sandbox.StatusAwaiting, WaitsFor: &sandbox.RunWait{Turn: "awaited"}},
+		{TurnID: "awaited", Status: sandbox.StatusRunning},
+		{TurnID: "ended", Status: sandbox.StatusRunning, Ending: &sandbox.RecordedEnding{ID: "end-1"}},
+		{TurnID: "asks-a-person", Status: sandbox.StatusAwaiting},
+	}
+	w := newOperateWorld(t, opts)
+	got := gaugesAnswer(t, do(t, w.app, http.MethodGet, "/operate/v1/gauges", operateCredential))
+	if got.RunningTurns != 2 {
+		t.Errorf("%d turns running, want 2: the park on its own calls and the run it is "+
+			"not waiting on", got.RunningTurns)
+	}
+}
+
 // THE AGENT SEATS ARE THE ACTIVE REVISION'S, counted as the agent seat limit
 // counts them: every agent seat in `roles:` and in every unit, never a human
 // seat, and none before the first revision. The people are the directory's
