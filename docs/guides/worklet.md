@@ -42,9 +42,12 @@ one late during a rollout, leaves the newer names alone.
 - **Every project is attempted on every pass.** One the node could not write (a
   full stream, a write of unknown outcome) does not stop the rest. A pass that
   left any behind logs `tracker_chart_not_applied` naming each project that
-  failed and each it wrote, and is retried by the next apply or restart. Until
-  then a project the chart names but no node has written refuses work filed
-  into it.
+  failed and each it wrote, and is retried by the next apply or restart. A pass
+  whose only failures the stream refused for now (a broker stall) logs nothing:
+  the reconciler's next tick runs it again until it lands ([What follows a published
+  company](../concepts/configuration.md#what-follows-a-published-company)).
+  Until then a project the chart names but no node has written refuses work
+  filed into it.
 
 A numbering **gap** is normal and permanent. `ENG-7` exists, `ENG-8` never did,
 `ENG-9` is next: the counter moves before the task lands, so a crash between

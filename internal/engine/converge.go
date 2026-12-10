@@ -50,14 +50,20 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 	// Projects, containers, chart-staffed rooms and declared repositories
 	// before any mail is released: a new unit's seats first file work into
 	// its project and talk in its room.
-	e.applyChart(ctx, c)
+	e.followStep(ctx, "tracker_projects", was, func(ctx context.Context, run *followRun) {
+		e.applyChart(ctx, c, run)
+	})
 	steps = append(steps, "tracker_projects")
-	e.applyContainers(ctx, c)
+	e.followStep(ctx, "knowledge_containers", was, func(ctx context.Context, run *followRun) {
+		e.applyContainers(ctx, c, run)
+	})
 	steps = append(steps, "knowledge_containers")
 	e.followStep(ctx, "unit_rooms", was, func(ctx context.Context, run *followRun) {
 		e.applyUnitRooms(ctx, c, run)
 	})
-	e.applyAutoJoinRooms(ctx, c)
+	e.followStep(ctx, "auto_join_rooms", was, func(ctx context.Context, run *followRun) {
+		e.applyAutoJoinRooms(ctx, c, run)
+	})
 	steps = append(steps, "chat_rooms")
 	// Stamped with the company's activation and decided beside the apply,
 	// not inside it: see [Engine.applyCodeRepos].
@@ -65,7 +71,9 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 	steps = append(steps, "code_repos")
 	// The first person, while nobody is enrolled: the seat must be the
 	// company's, so it follows the chart. See founder.go.
-	e.seedFounder(ctx, c)
+	e.followStep(ctx, "founder_seed", was, func(ctx context.Context, run *followRun) {
+		e.seedFounder(ctx, c, run)
+	})
 	steps = append(steps, "founder_seed")
 
 	if e.node != nil {
