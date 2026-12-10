@@ -782,8 +782,11 @@ each object's whole cumulative value. A day holds:
   fire of the schedule ran in their place;
 - its seats' busy time: every turn segment's span that falls in the day, a
   segment still running counted to each publish;
-- its meters: the day's ended turns, its busy time, its seats' and people's
-  input and output tokens, and its MCP tool calls, which the
+- its seats' working time: their turns' wall time in the day, parks on their
+  runs included, less what the runs waited on a person;
+- its meters: the day's ended turns, its busy time, each seat's working time,
+  its seats' and people's input and output tokens, and its MCP tool calls,
+  which the
   [usage totals](operate.md#usage-totals) sum and which outlive the 181 days the
   rest of the day is kept.
 
