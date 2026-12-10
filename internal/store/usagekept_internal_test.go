@@ -40,6 +40,7 @@ func TestEveryUsageCountSeeksItsWindow(t *testing.T) {
 		{"the spend", usageTokensSQL},
 		{"a person's spend", usagePeopleSQL},
 		{"the ended turns", usageEndedTurnsSQL},
+		{"the turn segments", usageSegmentsSQL},
 		{"the reads", usageReadsSQL},
 		{"the repository reads", usageRepoReadsSQL},
 		{"the changes and reviews", usageCodeSQL},

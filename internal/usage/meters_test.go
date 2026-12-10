@@ -91,10 +91,11 @@ func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 					{Phase: "review", Model: "m-1", Input: 500, Output: 50, CacheRead: 400, Total: 550, Calls: 1},
 				},
 				Turns: store.UsageTurns{Count: 2, Failed: 1, Durations: []time.Duration{1500 * time.Millisecond,
-					2700 * time.Millisecond}}},
+					2700 * time.Millisecond}, Busy: 4200 * time.Millisecond}},
 			{AgentID: "seat-2", Tokens: []store.UsageTokens{{Phase: "execute", Model: "m-1", Input: 7, Output: 3,
 				Total: 10, Calls: 1}},
-				Turns: store.UsageTurns{Count: 1, Durations: []time.Duration{999 * time.Millisecond}}},
+				Turns: store.UsageTurns{Count: 1, Durations: []time.Duration{999 * time.Millisecond},
+					Busy: 999 * time.Millisecond}},
 		},
 		People: []store.UsagePerson{{Handle: "founder", Role: "Founder", Tokens: []store.UsageTokens{
 			{Phase: "auxiliary", Worker: "answer_knowledge", Model: "m-2", Input: 40, Output: 2, Total: 42, Calls: 1}}}},

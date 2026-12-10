@@ -216,6 +216,11 @@ type PublisherDeps struct {
 	// false for every seat.
 	Handle func(agentID string) (string, bool)
 
+	// Running is the turn segments this node runs now, read once a tick: each
+	// counts as busy from its start until its completion states its span
+	// (ADR-0202). Nil runs none.
+	Running func() []store.RunningSegment
+
 	// Now is the clock. Nil is [time.Now].
 	Now func() time.Time
 
@@ -536,6 +541,7 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 		failed = append(failed, err)
 		return false, errors.Join(failed...)
 	}
+	live := p.live(now)
 
 	// THE MARKS ARE READ BEFORE ANY DAY IS DERIVED, so a settle that lands
 	// after the read is either in a derivation below or stamped above the
@@ -581,7 +587,7 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 		older, olderSettled = nil, false
 	}
 	for _, day := range older {
-		settled, err := p.rederiveDay(ctx, day, now)
+		settled, err := p.rederiveDay(ctx, day, now, live)
 		failed = append(failed, err)
 		olderSettled = olderSettled && settled
 	}
@@ -591,7 +597,7 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 			unsettled = append(unsettled, day)
 			continue
 		}
-		settled, err := p.flushDay(ctx, day)
+		settled, err := p.flushDay(ctx, day, live)
 		failed = append(failed, err)
 		if !settled {
 			unsettled = append(unsettled, day)
@@ -926,20 +932,46 @@ func (p *Publisher) olderDays(ctx context.Context, from time.Time, yesterday per
 // usageWindow is a day as the store's reads take it, with the two review
 // decisions a turn whose ending record states no tally is counted in — the
 // turn loop's own words, which the store cannot import.
-func usageWindow(day period.Window) store.UsageWindow {
+func usageWindow(day period.Window, live *store.UsageLive) store.UsageWindow {
 	return store.UsageWindow{Start: day.Start, End: day.End,
-		Accepted: string(phase.Done), SentBack: string(phase.SelfIterate)}
+		Accepted: string(phase.Done), SentBack: string(phase.SelfIterate), Live: live}
+}
+
+// live is the turn segments this node runs at now, nil for none.
+func (p *Publisher) live(now time.Time) *store.UsageLive {
+	if p.deps.Running == nil {
+		return nil
+	}
+	running := p.deps.Running()
+	if len(running) == 0 {
+		return nil
+	}
+	return &store.UsageLive{Now: now, Running: running}
+}
+
+// runsIn reports whether a segment live counts began before day ends: its busy
+// time there grows with every tick, which no row of the day says.
+func runsIn(live *store.UsageLive, day period.Window) bool {
+	if live == nil {
+		return false
+	}
+	for _, r := range live.Running {
+		if r.StartedAt.Before(day.End) {
+			return true
+		}
+	}
+	return false
 }
 
 // flushDay re-derives one day of the two a tick fingerprints if it moved, and
 // publishes each object that changed — reporting whether the day settled.
-func (p *Publisher) flushDay(ctx context.Context, day period.Window) (bool, error) {
-	w := usageWindow(day)
+func (p *Publisher) flushDay(ctx context.Context, day period.Window, live *store.UsageLive) (bool, error) {
+	w := usageWindow(day, live)
 	mark, err := p.deps.Store.UsageMark(ctx, w)
 	if err != nil {
 		return false, fmt.Errorf("usage: fingerprint %s: %w", day.Label, err)
 	}
-	if last, seen := p.marks[day.Label]; seen && last == mark {
+	if last, seen := p.marks[day.Label]; seen && last == mark && !runsIn(live, day) {
 		return true, nil
 	}
 	derived, err := p.deps.Store.UsageForDay(ctx, w)
@@ -965,8 +997,9 @@ func (p *Publisher) flushDay(ctx context.Context, day period.Window) (bool, erro
 // that has not published the day yet publishes every object of it (see the
 // file's header). A day older than the dispatch ledger keeps a fire is derived
 // without its schedules; see the file's header.
-func (p *Publisher) rederiveDay(ctx context.Context, day period.Window, now time.Time) (bool, error) {
-	derived, err := p.deps.Store.UsageForDay(ctx, usageWindow(day))
+func (p *Publisher) rederiveDay(ctx context.Context, day period.Window, now time.Time,
+	live *store.UsageLive) (bool, error) {
+	derived, err := p.deps.Store.UsageForDay(ctx, usageWindow(day, live))
 	if err != nil {
 		return false, fmt.Errorf("usage: derive %s again: %w", day.Label, err)
 	}
@@ -1068,15 +1101,13 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 				rec.Handle = handle
 			}
 		}
-		var busy time.Duration
 		for _, d := range s.Turns.Durations {
 			rec.Turns.Durations.Add(d)
-			busy += d
 		}
-		// ONLY A DAY WITH TURNS CARRIES IT: one with none was busy for
-		// none, and stays the format every build reads.
-		if s.Turns.Count > 0 {
-			busyMS := busy.Milliseconds()
+		// ONLY A DAY BUSY OR WITH TURNS CARRIES IT: one with neither stays
+		// the format every build reads.
+		if s.Turns.Count > 0 || s.Turns.Busy > 0 {
+			busyMS := s.Turns.Busy.Milliseconds()
 			rec.Turns.BusyMS = &busyMS
 		}
 		for _, t := range s.Tokens {

@@ -1196,6 +1196,10 @@ type Engine struct {
 	turnHolds          runningTurns
 	stopCodeHoldsServe queue.Unsubscribe
 
+	// busy is the turn segments this process runs now, whose busy time the
+	// usage publisher counts while they run (busysegments.go).
+	busy busySegments
+
 	// executorTails answers a running executor's live output from the node
 	// that owns it, sandboxFeeds is this node's readings of the runs it owns,
 	// and stopTailServe withdraws this node as an answerer (executortail.go).

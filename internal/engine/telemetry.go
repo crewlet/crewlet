@@ -462,6 +462,7 @@ func (e *Engine) publishTurnStarted(ctx context.Context, t turnTelemetry,
 	// A copy, never the caller's backing array: the request that holds it
 	// outlives this publish, and a listener handed the event keeps it.
 	ev.DelegationChain = slices.Clone(chain)
+	e.busy.begin(t)
 	e.publishEvent(ctx, ev, t.role)
 }
 
@@ -477,6 +478,9 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 	spend runner.Spend, res turn.Result, err error, ended time.Time,
 ) {
 	ended = ended.UTC()
+	// BEFORE THE RECORD that states the segment's span, so no derivation
+	// counts it twice; one between the two keeps the fleet's figure (ADR-0202).
+	e.busy.end(t)
 	// A STOPPED TURN DID NOT FAIL, though it ended on an error (how the stop
 	// reached here): read as failed, its seat would be drawn as in trouble.
 	stopped := turn.Stopped(err)

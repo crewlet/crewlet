@@ -20,7 +20,8 @@ type Meters struct {
 	// turns [Turns.Count] counts.
 	AgentRuns int64 `json:"agent_runs"`
 
-	// BusyMS is the sum of those turns' durations ([Turns.BusyMS]).
+	// BusyMS is the seats' busy time that day ([Turns.BusyMS]): every turn
+	// segment's span inside it, counted as it passes (ADR-0202).
 	BusyMS int64 `json:"busy_ms"`
 
 	// InputTokens and OutputTokens are every model call's, seats and

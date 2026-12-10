@@ -129,13 +129,22 @@
 // day ([Meters]): the sum of its seat and person records as published, each
 // joined with the fleet's, plus what the fleet holds of every seat and person
 // the derivation lost whole, so a log that lost rows still adds what it holds:
-// ended turns and their busy time, input and output tokens, and MCP tool calls
+// ended turns, busy time, input and output tokens, and MCP tool calls
 // counted before a seat-day's entries are capped. It is itself joined with the
 // fleet's meters, and the apply replaces the node-day's row in
 // `usage_meter_days` under the head row's version. The horizon never sweeps
 // that table, so [MeterTotals], its sum, only grows. The record is version 10:
 // a build that cannot read it retains it, so no copy's rows depend on which
 // build swept a day. A day that counted nothing publishes none.
+//
+// # Busy time as it passes (ADR-0202)
+//
+// A seat-day's busy time is the part of each turn segment's span inside the
+// day, read off the segment's own completion, not the turn's tally: a segment
+// crossing midnight counts on both days, and a turn's days sum to its tally
+// once it ends. A segment the node still runs ([PublisherDeps.Running]) counts
+// from its start to the tick, and a day it overlaps is derived every tick, so
+// a long turn's seconds reach the totals as they pass.
 //
 // # Reading a window, a page at a time
 //

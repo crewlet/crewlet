@@ -61,6 +61,7 @@ func (e *Engine) startUsage(ctx context.Context, s *stateLog) {
 		// the company's timezone moves the next day's cut with it.
 		Zone:    e.Zone,
 		Handle:  e.seatHandle,
+		Running: e.busy.running,
 		Every:   e.usageEvery,
 		Settled: e.usageSettled,
 		// The sweep's retention for the dispatch ledger: a re-derived day
