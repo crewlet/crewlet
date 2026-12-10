@@ -198,20 +198,10 @@ func TestAPollReadsARetryableRefusalAsNotYet(t *testing.T) {
 	}
 }
 
-// threadOf is one thread as this node holds it, its replies oldest first: the
-// one place a reply is read, since a room's transcript holds its posts only.
-// SESSION, for [transcript]'s reason.
-func threadOf(t *testing.T, n *node, viewer, channelID, root string) chatlet.Thread {
-	t.Helper()
-	thread, err := readThread(t, n, viewer, channelID, root)
-	if err != nil {
-		t.Fatalf("read the thread of %s in %s back: %v", root, channelID, err)
-	}
-	return thread
-}
-
-// polledThread is [threadOf] for a poll ([waitFor]), false for a read the
-// node refused for now ([notYet]).
+// polledThread is one thread as this node holds it, its replies oldest first:
+// the one place a reply is read, since a room's transcript holds its posts
+// only. SESSION, for [transcript]'s reason. Read in a poll ([waitFor]), it is
+// false for a read the node refused for now ([notYet]).
 func polledThread(t *testing.T, n *node, viewer, channelID, root string) (chatlet.Thread, bool) {
 	t.Helper()
 	thread, err := readThread(t, n, viewer, channelID, root)
