@@ -398,10 +398,11 @@ const (
 	// ([brokerRequest.Member]): nothing taken and nothing ran, so the asker
 	// asks the next member.
 	brokerCodeNotAddressed = "not_addressed"
-	// brokerCodeRestarted is a request naming this member under a boot it no
-	// longer runs: it restarted since the asker read its presence. Nothing
-	// taken and nothing ran, and NO FAULT: the reply names the boot that
-	// answered ([brokerReply.Boot]), which the asker asks once more.
+	// brokerCodeRestarted is a request naming this member under another boot:
+	// it restarted since the asker read its presence. Nothing taken and nothing
+	// ran, and NO FAULT: the reply names the boot that answered
+	// ([brokerReply.Boot]), which the asker asks once more. It never reaches a
+	// gesture: one answering that follow is not believed ([FleetBroker.ask]).
 	brokerCodeRestarted = "restarted"
 	// brokerCodeUnconfirmed is a removal the member proposed and couldn't
 	// then confirm ([jetstream.ErrRemovalUnconfirmed]): it may have landed,
@@ -421,11 +422,6 @@ const (
 // ([brokerCodeUnrecorded]): nothing ran, so another member may carry it.
 var errUnverifiedRequest = errors.New("engine: the member ran nothing it was sent")
 
-// errMemberRestarted is a member's answer that it restarted since its asker
-// read its presence ([brokerCodeRestarted]), given again to the boot it named
-// ([FleetBroker.ask]): it ran nothing, so another member may carry it.
-var errMemberRestarted = errors.New("engine: the member restarted since its presence was read, and ran nothing")
-
 // errorOf turns a member's refusal back into the sentinel it answered from,
 // so a caller's errors.Is holds across the wire.
 func (r brokerReply) errorOf() error {
@@ -434,8 +430,6 @@ func (r brokerReply) errorOf() error {
 		return nil
 	case brokerCodeUnauthenticated, brokerCodeStale, brokerCodeUnrecorded, brokerCodeNotAddressed:
 		return fmt.Errorf("%w (%s)", errUnverifiedRequest, r.Detail)
-	case brokerCodeRestarted:
-		return fmt.Errorf("%w (%s)", errMemberRestarted, r.Detail)
 	case brokerCodeNoGroup:
 		return fmt.Errorf("%w (%s)", jetstream.ErrNoMetaGroup, r.Detail)
 	case brokerCodeGroupDown:
@@ -577,17 +571,21 @@ func (e *Engine) answerBroker(ctx context.Context, raw []byte, taken *signedask.
 
 // brokerNotAddressed answers a request the fleet signed for some member other
 // than this one as it runs now, which took no id and ran nothing: one naming no
-// member is refused as stale; one naming this member under an earlier boot says
-// it restarted, which its asker tells apart from a fault; one naming another
-// member says so.
+// member, or no member's boot ([config.SplitIncarnation]), is refused as
+// stale; one naming this member under another boot says it restarted, which
+// its asker tells apart from a fault; one naming another member says so.
 func (e *Engine) brokerNotAddressed(ctx context.Context, admitted signedask.Admission[brokerRequest]) brokerReply {
 	req := admitted.Request
 	out := brokerReply{Node: e.id, Request: admitted.ID}
+	to, _, ok := config.SplitIncarnation(req.Member)
 	switch {
 	case req.Member == "":
 		out.Code, out.Detail = brokerCodeStale, fmt.Sprintf("%s: the request names no member "+
 			"to carry it (an older build's asker: finish the upgrade)", e.id)
-	case config.IncarnationNode(req.Member) == e.id:
+	case !ok:
+		out.Code, out.Detail = brokerCodeStale, fmt.Sprintf("%s: the request names %q, which "+
+			"is no member's boot", e.id, req.Member)
+	case to == e.id:
 		out.Code, out.Boot = brokerCodeRestarted, e.incarnation
 		out.Detail = fmt.Sprintf("%s restarted since the asker read its presence: the request "+
 			"names a boot it no longer runs", e.id)
@@ -596,7 +594,7 @@ func (e *Engine) brokerNotAddressed(ctx context.Context, admitted signedask.Admi
 		return out
 	default:
 		out.Code, out.Detail = brokerCodeNotAddressed, fmt.Sprintf("%s is not %s, the member "+
-			"the request names", e.id, config.IncarnationNode(req.Member))
+			"the request names", e.id, to)
 	}
 	log.WarnContext(ctx, "fleet_broker_request_refused", "node", e.id, "op", req.Op,
 		"from", req.From, "detail", out.Detail)
@@ -722,8 +720,8 @@ const (
 // outcome unknown. A MEMBER THAT RESTARTED since its presence was read ran
 // nothing and is no fault: it is asked ONCE more, at once, under the boot its
 // signed reply names ([followMember]), since after a crash its presence names
-// the old boot until that lease lapses; a second restart is its answer, unless
-// it names the boot first asked ([FleetBroker.twinBoots]).
+// the old boot until that lease lapses. A `restarted` answering that follow
+// ([FleetBroker.twinBoots]) or a follow not sent ([unsentAsk]) is not believed.
 func (f *FleetBroker) ask(ctx context.Context, member askedMember, req brokerRequest) (brokerReply, asked, error) {
 	wire := f.e.brokerWire
 	if wire == nil {
@@ -734,16 +732,15 @@ func (f *FleetBroker) ask(ctx context.Context, member askedMember, req brokerReq
 		return brokerReply{}, askNotSent, errors.New("engine: a question to a member is " +
 			"asked within a deadline, which is how long the member remembers it")
 	}
-	first := member.owner
 	for followed := false; ; followed = true {
 		req.Member, req.ID, req.Deadline = member.owner, signedask.NewID(), deadline
 		body, err := wire.SealRequest(req)
 		if err != nil {
-			return brokerReply{}, askNotSent, err
+			return unsentAsk(member, followed, err)
 		}
 		replies, err := f.e.backends.Queue.Ask(ctx, fleetBrokerSubject(member.node), body, 1)
 		if err != nil {
-			return brokerReply{}, askNotSent, fmt.Errorf("engine: ask %s: %w", member.node, err)
+			return unsentAsk(member, followed, fmt.Errorf("engine: ask %s: %w", member.node, err))
 		}
 		if len(replies) == 0 {
 			return brokerReply{}, askSilent, nil
@@ -757,11 +754,12 @@ func (f *FleetBroker) ask(ctx context.Context, member askedMember, req brokerReq
 			return brokerReply{}, askAnswered, fmt.Errorf("engine: %s answered, and %s", member.node, why)
 		case reply.Code != brokerCodeRestarted:
 			return reply, askAnswered, nil
-		case followed && reply.Node == member.node && reply.Boot == first:
-			return brokerReply{}, askAnswered, fmt.Errorf("engine: %s",
-				f.twinBoots(ctx, member.node, first, member.owner))
+		case reply.Node != member.node:
+			return brokerReply{}, askAnswered, fmt.Errorf("engine: %s said it restarted, for a "+
+				"request asked of %s", reply.Node, member.node)
 		case followed:
-			return reply, askAnswered, nil
+			return brokerReply{}, askAnswered, fmt.Errorf("engine: %s",
+				f.twinBoots(ctx, member.node, reply.Boot, member.owner))
 		}
 		if member.owner, why = followMember(member, reply); why != "" {
 			return brokerReply{}, askAnswered, fmt.Errorf("engine: %s answered, and %s", member.node, why)
@@ -769,19 +767,32 @@ func (f *FleetBroker) ask(ctx context.Context, member askedMember, req brokerReq
 	}
 }
 
-// twinBoots is why a reply is not believed when the boot an ask first asked
-// answers `restarted` again once the ask followed the member's named boot: two
-// live processes answer as the member, so the first request may have run there.
-// It warns once per pair of boots and counts every time ([twinsLog]).
-func (f *FleetBroker) twinBoots(ctx context.Context, member, first, followed string) string {
+// unsentAsk is how an ask ends whose request could not be sent: not sent,
+// unless it is the follow of a `restarted` reply. The boot first asked may
+// still be alive and have acted ([FleetBroker.twinBoots]), so that reply is an
+// answer not believed.
+func unsentAsk(member askedMember, followed bool, err error) (brokerReply, asked, error) {
+	if !followed {
+		return brokerReply{}, askNotSent, err
+	}
+	return brokerReply{}, askAnswered, fmt.Errorf("engine: %s said it restarted as %s, which "+
+		"could not then be asked, so whether the request ran is unknown: %w",
+		member.node, member.owner, err)
+}
+
+// twinBoots is why a reply is not believed when an ask's follow, asked of the
+// member's boot followed, is answered `restarted` naming named: only a process
+// other than followed answers so, while followed, or the boot first asked, may
+// have acted. It warns once per pair of boots and counts every time ([twinsLog]).
+func (f *FleetBroker) twinBoots(ctx context.Context, member, named, followed string) string {
 	f.e.metrics.Add(metrics.BrokerDuplicateBoots, 1, metrics.Attrs{"member": member})
-	pair := strings.Join(slices.Sorted(slices.Values([]string{first, followed})), " ")
+	pair := strings.Join(slices.Sorted(slices.Values([]string{named, followed})), " ")
 	if f.e.brokerTwins.fresh(member, pair) {
 		log.WarnContext(ctx, "fleet_broker_duplicate_boots", "member", member, "boots", pair,
 			"hint", "two live processes answer as this node id; stop one of them")
 	}
 	return fmt.Sprintf("two processes answer as %s (%s and %s), so whether the "+
-		"request ran is unknown", member, first, followed)
+		"request ran is unknown", member, named, followed)
 }
 
 // twinsLog is, per member, the last pair of boots logged answering as it at
@@ -807,18 +818,13 @@ func (t *twinsLog) fresh(member, pair string) bool {
 }
 
 // followMember is the boot a [brokerCodeRestarted] reply from member names,
-// asked once more, or why it is not believed: the reply must be member's own,
-// and the boot member's node's (config.IncarnationNode) and not the one already
-// asked. A reply from another node, or naming none, another node's or the same
-// boot, is malformed, as an unbelieved reply is.
+// asked once more, or why it is not believed: another boot of member's node
+// ([config.SplitIncarnation]) than the one asked. One naming none, a malformed
+// boot, another node's or the same boot is malformed, as an unbelieved reply is.
 func followMember(member askedMember, reply brokerReply) (string, string) {
-	if reply.Node != member.node {
-		return "", fmt.Sprintf("%s said it restarted, for a request asked of %s",
-			reply.Node, member.node)
-	}
-	if reply.Boot == "" || reply.Boot == member.owner || config.IncarnationNode(reply.Boot) != member.node {
-		return "", fmt.Sprintf("it said it restarted, naming the boot %q, which is not a new "+
-			"boot of %s", reply.Boot, member.node)
+	if of, _, ok := config.SplitIncarnation(reply.Boot); !ok || of != member.node || reply.Boot == member.owner {
+		return "", fmt.Sprintf("it said it restarted, naming the boot %q, which is not "+
+			"another boot of %s", reply.Boot, member.node)
 	}
 	return reply.Boot, ""
 }
@@ -1014,12 +1020,11 @@ func (f *FleetBroker) Remove(ctx context.Context, req BrokerRemoval) (BrokerRemo
 		return BrokerRemoved{Node: node, Peer: peer, By: reply.Node, Group: reply.Group}
 	}
 	// cannotCarry is an answer that says nothing about the group: no metadata
-	// group, an unknown operation, or a request it could not verify, was not
-	// addressed or restarted under and so ran nothing of. The next member is
-	// asked.
+	// group, an unknown operation, or a request it could not verify or was not
+	// addressed and so ran nothing of. The next member is asked.
 	cannotCarry := func(reply brokerReply, err error) bool {
 		return errors.Is(err, jetstream.ErrNoMetaGroup) || errors.Is(err, jetstream.ErrMetaGroupDown) ||
-			errors.Is(err, errUnverifiedRequest) || errors.Is(err, errMemberRestarted) ||
+			errors.Is(err, errUnverifiedRequest) ||
 			reply.Code == brokerCodeUnknownOp
 	}
 

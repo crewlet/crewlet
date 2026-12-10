@@ -1014,13 +1014,15 @@ func (c *capturingQueue) payloads() [][]byte {
 
 // A BROKER REQUEST IS ADMITTED ONLY BY THE MEMBER IT NAMES, AS IT RUNS NOW: a
 // copy delivered to another member, one naming this member under an earlier
-// boot and one naming no member each run nothing there and take no id, in its
-// guard or its file, and each says which it was: another member's, a restart
-// the asker tells apart from a fault, a request no build of this one sends.
+// boot, one naming no member and one naming no well-formed boot each run
+// nothing there and take no id, in its guard or its file, and each says which
+// it was: another member's, a restart the asker tells apart from a fault, a
+// request no build of this one sends.
 //
 // Mutations, each red: answerBroker admits with Admit (the member ignored: the
 // copy for node-b removes node-c here); the member compared by node alone
-// (the earlier boot's request runs); a request naming no member admitted.
+// (the earlier boot's request runs); a request naming no member admitted; a
+// malformed boot read as this member's earlier boot.
 func TestABrokerRequestIsTakenOnlyByTheMemberItNamesAsItRunsNow(t *testing.T) {
 	t.Parallel()
 	fleet := newBrokerFleet(t)
@@ -1033,6 +1035,9 @@ func TestABrokerRequestIsTakenOnlyByTheMemberItNamesAsItRunsNow(t *testing.T) {
 		"another member's":           {member: testBoot("node-b"), code: brokerCodeNotAddressed},
 		"this member's earlier boot": {member: "node-a:boot-0", code: brokerCodeRestarted},
 		"no member":                  {member: "", code: brokerCodeStale},
+		"this member with no boot":   {member: "node-a", code: brokerCodeStale},
+		"this member, an empty boot": {member: "node-a:", code: brokerCodeStale},
+		"an empty member":            {member: ":boot-1", code: brokerCodeStale},
 	} {
 		ledger, held := signedasktest.NewLedger(), &signedasktest.Held{}
 		taken, err := wire.KeptGuard(t.Context(), ledger, time.Now(), held.Meter)
@@ -1113,32 +1118,34 @@ func TestABrokerRequestToAnEarlierBootRunsNothingAndTheBootItNamesIsAsked(t *tes
 	}
 }
 
-// A RESTART REPLY IS FOLLOWED ONCE, AND ONLY TO THE MEMBER ASKED: a member
-// answering `restarted` is asked again only where it signed the reply itself,
-// for this request, naming a new boot of its own node. A reply validly signed
-// by another node, one bound to another request, or one naming another node's
-// boot, none or the boot already asked is not followed; a second `restarted`
-// from the boot it named, naming yet another, is its answer, and is not
-// followed again.
+// A RESTART REPLY IS FOLLOWED ONCE, AND ONLY TO THE MEMBER ASKED: only a reply
+// the member signed, for this request, naming another well-formed boot of its
+// own node. A second `restarted` (another live process answering as the
+// member) and a follow not sent are each an answer not believed, never "not
+// sent".
 //
-// Mutations, each red: the replying node unchecked (followMember's reply.Node);
-// the reply's request id unchecked (signedask.Channel.OpenReply's Answers
-// check); the named boot followed whatever node it names; followed again after
-// a second restart (a third request).
+// Mutations, each red: the replying node or the request id unchecked
+// (OpenReply's Answers check); another node's boot or a malformed one
+// (config.SplitIncarnation) followed; followed again after a second restart;
+// that restart believed; the follow not sent reported as never sent.
 func TestABrokerRestartReplyIsFollowedOnceAndOnlyToTheMemberAsked(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		from, answers string
 		boot          string
 		fresh         bool
+		failFollow    bool
 		want          []string
 	}{
 		"signed by another node":   {from: "node-b", boot: "node-a:boot-2", want: []string{testBoot("node-a")}},
 		"bound to another request": {answers: "r-earlier", boot: "node-a:boot-2", want: []string{testBoot("node-a")}},
 		"another node's boot":      {boot: testBoot("node-b"), want: []string{testBoot("node-a")}},
+		"a boot with no separator": {boot: "node-a", want: []string{testBoot("node-a")}},
+		"an empty boot":            {boot: "node-a:", want: []string{testBoot("node-a")}},
 		"no boot":                  {boot: "", want: []string{testBoot("node-a")}},
 		"the boot already asked":   {boot: testBoot("node-a"), want: []string{testBoot("node-a")}},
 		"restarted again":          {fresh: true, want: []string{testBoot("node-a"), "node-a:boot-2"}},
+		"the follow not sent":      {boot: "node-a:boot-2", failFollow: true, want: []string{testBoot("node-a")}},
 	} {
 		fleet := newBrokerFleet(t)
 		wire := mustBrokerWire(t, brokerRing)
@@ -1164,8 +1171,11 @@ func TestABrokerRestartReplyIsFollowedOnceAndOnlyToTheMemberAsked(t *testing.T) 
 		fleet.present(t, member("node-a", placement.RoleData))
 		leaf := fleet.node(t, placement.NodeProfile{ID: "leaf-1",
 			Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
+		if tc.failFollow {
+			leaf.backends.Queue = &onceQueue{EventQueue: leaf.backends.Queue}
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-		_, _, _ = leaf.FleetBroker().ask(ctx, askedMember{node: "node-a", owner: testBoot("node-a")},
+		_, how, err := leaf.FleetBroker().ask(ctx, askedMember{node: "node-a", owner: testBoot("node-a")},
 			brokerRequest{Op: brokerOpGroup, From: "leaf-1"})
 		cancel()
 		mu.Lock()
@@ -1174,84 +1184,117 @@ func TestABrokerRestartReplyIsFollowedOnceAndOnlyToTheMemberAsked(t *testing.T) 
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("%s: asked %v, want %v", name, got, tc.want)
 		}
+		if how != askAnswered || err == nil {
+			t.Errorf("%s: the ask ended (%v, %v), want an answer not believed", name, how, err)
+		}
 	}
 }
 
+// onceQueue sends the first ask and refuses every later one, as a queue that
+// stopped between them.
+type onceQueue struct {
+	queue.EventQueue
+
+	mu   sync.Mutex
+	sent bool
+}
+
+func (q *onceQueue) Ask(ctx context.Context, subject string, request []byte, want int) ([][]byte, error) {
+	q.mu.Lock()
+	sent := q.sent
+	q.sent = true
+	q.mu.Unlock()
+	if sent {
+		return nil, errors.New("the queue is not live")
+	}
+	return q.EventQueue.Ask(ctx, subject, request, want)
+}
+
 // TWO LIVE PROCESSES UNDER ONE MEMBER'S NODE ID ARE NO WORSE THAN ONE: node-a
-// runs as its presence's boot and as node-a:boot-2, each handed every request,
-// and the process asked acts while its twin's `restarted`, naming itself,
-// answers first. The ask follows once, so at most the two act, and the boot
-// first asked answering `restarted` in turn is not believed: the outcome is
-// unknown, never "did not act". Each sighting is counted, and logged once per
-// pair.
+// runs as two of its boots, each handed every request: either its presence's
+// boot and node-a:boot-2, or, with the presence on a dead boot, boot-2 and
+// boot-3. The process asked acts while its twin's `restarted`, naming itself,
+// answers first. The ask follows once, so at most the two act, and any
+// `restarted` answering the follow is not believed: the outcome is unknown,
+// never "did not act". Each sighting is counted, and logged once per pair.
 //
-// Mutations, each red: that reply taken as the member's refusal; the count
-// dropped; the log line dropped.
+// Mutations, each red: that reply taken as the member's refusal; a third
+// boot's reply believed, as one naming the boot first asked alone is not; the
+// count dropped; the log line dropped.
 func TestTwoProcessesUnderOneMemberIDActAtMostTwice(t *testing.T) {
 	logs := &syncBuffer{}
 	logging.Configure(slog.LevelInfo, logging.FormatText, logs)
 	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
 
-	fleet := newBrokerFleet(t)
-	wire := mustBrokerWire(t, brokerRing)
-	boots := []string{testBoot("node-a"), "node-a:boot-2"}
-	var mu sync.Mutex
-	var acted []string
-	stop, err := fleet.client(t).Serve(t.Context(), fleetBrokerSubject("node-a"), queue.ConcurrentAnswers,
-		func(ctx context.Context, raw []byte) ([]byte, error) {
-			admitted := wire.AdmitTo(ctx, raw, wire.Guard(signedasktest.Uncounted), time.Now(), nil)
+	for name, live := range map[string][]string{
+		"the presence on one of them": {testBoot("node-a"), "node-a:boot-2"},
+		"the presence on a dead boot": {"node-a:boot-2", "node-a:boot-3"},
+	} {
+		fleet := newBrokerFleet(t)
+		wire := mustBrokerWire(t, brokerRing)
+		var mu sync.Mutex
+		var acted []string
+		stop, err := fleet.client(t).Serve(t.Context(), fleetBrokerSubject("node-a"), queue.ConcurrentAnswers,
+			func(ctx context.Context, raw []byte) ([]byte, error) {
+				admitted := wire.AdmitTo(ctx, raw, wire.Guard(signedasktest.Uncounted), time.Now(), nil)
+				twin := live[0]
+				if i := slices.Index(live, admitted.Request.Member); i >= 0 {
+					mu.Lock()
+					acted = append(acted, live[i])
+					mu.Unlock()
+					twin = live[1-i]
+				}
+				return wire.SealReply(brokerReply{Node: "node-a", Request: admitted.ID,
+					Code: brokerCodeRestarted, Boot: twin})
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+		fleet.present(t, member("node-a", placement.RoleData))
+		leaf := fleet.node(t, placement.NodeProfile{ID: "leaf-1",
+			Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
+		rec, err := metrics.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf.metrics = rec
+		lines := strings.Count(logs.String(), "fleet_broker_duplicate_boots")
+		wantActed := live
+		if live[0] != testBoot("node-a") {
+			wantActed = live[:1]
+		}
+		const asks = 3
+		for i := range asks {
 			mu.Lock()
-			acted = append(acted, admitted.Request.Member)
+			before := len(acted)
 			mu.Unlock()
-			twin := boots[0]
-			if admitted.Request.Member == boots[0] {
-				twin = boots[1]
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			_, got, err := leaf.FleetBroker().ask(ctx, askedMember{node: "node-a", owner: testBoot("node-a")},
+				brokerRequest{Op: brokerOpGroup, From: "leaf-1"})
+			cancel()
+			mu.Lock()
+			asked := slices.Clone(acted[before:])
+			mu.Unlock()
+			if !slices.Equal(asked, wantActed) {
+				t.Errorf("%s, ask %d: acted on %v, want %v and nothing more", name, i, asked, wantActed)
 			}
-			return wire.SealReply(brokerReply{Node: "node-a", Request: admitted.ID,
-				Code: brokerCodeRestarted, Boot: twin})
-		})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
-	fleet.present(t, member("node-a", placement.RoleData))
-	leaf := fleet.node(t, placement.NodeProfile{ID: "leaf-1",
-		Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
-	rec, err := metrics.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	leaf.metrics = rec
-	const asks = 3
-	for i := range asks {
-		mu.Lock()
-		before := len(acted)
-		mu.Unlock()
-		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-		_, got, err := leaf.FleetBroker().ask(ctx, askedMember{node: "node-a", owner: boots[0]},
-			brokerRequest{Op: brokerOpGroup, From: "leaf-1"})
-		cancel()
-		mu.Lock()
-		asked := slices.Clone(acted[before:])
-		mu.Unlock()
-		if !slices.Equal(asked, boots) {
-			t.Errorf("ask %d: acted on %v, want %v and nothing more", i, asked, boots)
+			if got != askAnswered || err == nil || !strings.Contains(err.Error(), "two processes answer as node-a") {
+				t.Errorf("%s, ask %d: %v (%v), want the answer not believed", name, i, err, got)
+			}
 		}
-		if got != askAnswered || err == nil || !strings.Contains(err.Error(), "two processes answer as node-a") {
-			t.Errorf("ask %d: %v (%v), want the answer not believed", i, err, got)
+		var counted uint64
+		for _, s := range rec.Read() {
+			if s.Name == metrics.BrokerDuplicateBoots && s.Attrs["member"] == "node-a" {
+				counted = s.Total
+			}
 		}
-	}
-	var counted uint64
-	for _, s := range rec.Read() {
-		if s.Name == metrics.BrokerDuplicateBoots && s.Attrs["member"] == "node-a" {
-			counted = s.Total
+		if counted != asks {
+			t.Errorf("%s: counted %d sightings of two processes, want %d", name, counted, asks)
 		}
-	}
-	if counted != asks {
-		t.Errorf("counted %d sightings of two processes, want %d", counted, asks)
-	}
-	if got := strings.Count(logs.String(), "fleet_broker_duplicate_boots"); got != 1 {
-		t.Errorf("logged two processes %d times for one pair, want once:\n%s", got, logs.String())
+		if got := strings.Count(logs.String(), "fleet_broker_duplicate_boots") - lines; got != 1 {
+			t.Errorf("%s: logged two processes %d times for one pair, want once:\n%s", name, got, logs.String())
+		}
 	}
 }
 
