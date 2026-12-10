@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, onTestFinished, test } from "vitest";
 import { DataGrid } from "@crewlethq/ui";
 import { sheetRules } from "~/test/sheets.ts";
 
@@ -60,12 +60,19 @@ function installSheets() {
   document.head.append(style);
 }
 
+/**
+ * How many times [zOf] substitutes a z-index's var()s before it refuses the
+ * value: far past the one level the grid's sheets nest, so only a var() that
+ * names itself, directly or through others, runs this far.
+ */
+const VAR_PASSES = 11;
+
 /** A z-index as the cascade leaves it, its var() and calc() resolved. */
 function zOf(element: Element): number | "auto" {
   let value = getComputedStyle(element).zIndex.trim();
   if (value === "" || value === "auto") return "auto";
   for (let pass = 0; /var\(/.test(value); pass++) {
-    if (pass > 10) throw new Error(`unresolved z-index: ${value}`);
+    if (pass === VAR_PASSES) throw new Error(`unresolved z-index: ${value}`);
     value = value.replace(
       /var\((--[\w-]+)(?:,\s*([^()]*))?\)/g,
       (_, name: string, fallback?: string) => {
@@ -174,4 +181,24 @@ test("a group's stuck head paints over its rows' editable cells, and the column 
   }
   // A SUB-BAND'S HEAD SLIDES UNDER ITS PARENT'S as it leaves, never over it.
   expect(paintsOver(band!, sub!)).toBe(true);
+});
+
+// A Z-INDEX NESTED PAST zOf's PASSES is refused in its words rather than
+// resolved for ever, as a var() that names itself would be. The longer chain
+// ends a level past them, so a give-up gone fails the case rather than
+// hanging it, and the shorter one ends within them. Mutations: never give up,
+// or a pass sooner or later, and the case fails.
+test("a z-index whose var()s nest past zOf's passes is refused, and one within them resolved", () => {
+  const nested = (levels: number): Element => {
+    const box = document.createElement("div");
+    box.style.zIndex = "var(--z0)";
+    for (let level = 0; level < levels; level++) {
+      box.style.setProperty(`--z${level}`, level + 1 < levels ? `var(--z${level + 1})` : "3");
+    }
+    document.body.append(box);
+    onTestFinished(() => box.remove());
+    return box;
+  };
+  expect(zOf(nested(VAR_PASSES))).toBe(3);
+  expect(() => zOf(nested(VAR_PASSES + 1))).toThrow(`unresolved z-index: var(--z${VAR_PASSES})`);
 });
