@@ -752,7 +752,7 @@ var bucketKeyArg = map[string]int{"Put": 1, "PutString": 1, "Update": 1, "Create
 var endsIn = map[string]bool{"fmt.Errorf": true, "errors.New": true, "errors.Is": true, "errors.As": true,
 	"strings.HasPrefix": true, "strings.HasSuffix": true, "strings.Contains": true, "strings.Count": true,
 	"strings.Compare": true, "strings.EqualFold": true, "strings.Index": true, "strings.LastIndex": true,
-	"slices.Contains": true, "slices.Index": true, "slices.Equal": true}
+	"slices.Contains": true, "slices.ContainsFunc": true, "slices.Index": true, "slices.Equal": true}
 
 // keepsIn is every function of another package whose text holds the key it
 // is handed, which goes on as that key.
@@ -964,7 +964,8 @@ func isAssignedTo(n ast.Node, e ast.Expr) bool {
 // its keys (a map's, where keys) or its elements: out of every range over
 // it, and, for its elements, out of every index into it. c is a variable of
 // f's function, or a field, followed through every function of the package
-// that uses that field of that type. A use that hands c on whole is lost.
+// that uses that field of that type. A list handed on whole to a call goes on
+// as its keys would ([classGate.reach]); a map handed on whole is lost.
 func (g *classGate) reachContainer(f frame, c ast.Expr, keys bool, depth int, seen map[string]bool) flow {
 	type use struct {
 		fn   *ast.FuncDecl
@@ -1033,6 +1034,10 @@ func (g *classGate) reachContainer(f frame, c ast.Expr, keys bool, depth int, se
 			continue // a key is looked up, or a value set or read
 		case *ast.CallExpr:
 			if id, ok := p.Fun.(*ast.Ident); ok && (id.Name == "len" || id.Name == "delete" || id.Name == "clear") {
+				continue
+			}
+			if !keys && p.Fun != u.node {
+				out.merge(g.reach(frame{fn: u.fn}, u.node, depth+1, seen))
 				continue
 			}
 		case *ast.AssignStmt:

@@ -372,6 +372,16 @@ func (b settledBucket) quiet(keys string) time.Duration {
 	return passIdle + jsapi.Sending(sized+kvHeaderBytes, b.pace)
 }
 
+// quietUnder is [settledBucket.quiet] of a pass over several filters: the
+// widest's, since any of their values may be the one still crossing.
+func (b settledBucket) quietUnder(keys []string) time.Duration {
+	var quiet time.Duration
+	for _, k := range keys {
+		quiet = max(quiet, b.quiet(k))
+	}
+	return quiet
+}
+
 // Reach is how a node's connection reaches the coordination buckets' streams,
 // which decides how long a write's bytes are given to cross ([settledBucket]).
 // The opener STATES it (the engine, by its broker's kind), since nothing here
