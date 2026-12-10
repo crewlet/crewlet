@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,14 @@ import (
 // path again, refused where it names another file. The identity is `stat -L -c` of the open's
 // /proc descriptor, which GNU coreutils' and BusyBox's stat both answer: POSIX
 // has no tool that names an inode with its times.
+//
+// THE ENGINE SIZES EVERY READ, NEVER THE BOX'S SHELL: its integers may be
+// 32 bits (mksh wraps at 2³¹), so a size the open's stat gives is never summed
+// or compared there. The read's script says the open's identity and waits on
+// its stdin for one line, the blocks dd skips and reads, which the engine
+// works out from the size that identity carries ([kubeSeekLine]); a read the
+// engine refuses (a whole file past its cap) gets no line, and the box's read
+// of its stdin fails and ends it.
 
 // kubeStatFormat is the identity a box's stat prints: device, inode, size,
 // link count and both times in seconds, then both times as text, whose
@@ -35,17 +44,15 @@ const kubeEnd = "crewlet-end"
 func kubeStat(at string) string { return "stat -L -c " + shellword.Quote(kubeStatFormat) + " " + at }
 
 // kubeOpen is the script that opens the file at p once, as fd 3, and says
-// what it is: absent, not a regular file (a link at it included), or a file
-// whose open's identity sets i and its size n. refuse runs once n is known,
-// before the header; read then reads fd 3 to stdout, failing the exec where
-// it fails; and the identity of fd 3 once read goes to stderr.
-func kubeOpen(p, refuse, read string) string {
+// what it is: absent, not a regular file (a link at it included), or a file,
+// with its open's identity. read then reads fd 3 to stdout, failing the exec
+// where it fails; and the identity of fd 3 once read goes to stderr.
+func kubeOpen(p, read string) string {
 	return "p=" + shellword.Quote(p) + "\n" +
 		`if [ ! -e "$p" ] && [ ! -L "$p" ]; then echo ` + kubeAbsent + "; exit 0; fi\n" +
 		`if [ -L "$p" ] || [ ! -f "$p" ]; then ` + kubeKind + `; echo "` + kubeNotRegular + ` $k"; exit 0; fi` + "\n" +
 		`exec 3< "$p" || exit 1` + "\n" +
-		`i=$(` + kubeStat("/proc/$$/fd/3") + `) || exit 1; set -- $i; n=$3` + "\n" +
-		refuse + `echo "` + kubeFile + ` $i"` + "\n" +
+		`i=$(` + kubeStat("/proc/$$/fd/3") + `) || exit 1; echo "` + kubeFile + ` $i"` + "\n" +
 		read + " || exit 1\n" +
 		`i=$(` + kubeStat("/proc/$$/fd/3") + `) || exit 1; echo "` + kubeEnd + ` $i" >&2` + "\n"
 }
@@ -54,15 +61,23 @@ func kubeOpen(p, refuse, read string) string {
 // and the engine drops the bytes before the offset within one.
 const kubeBlock = 64 << 10
 
-// kubeRange is the read of n bytes of fd 3 from off: dd from the block holding
-// off for the blocks the range spans, nothing where off is at or past the
-// open's size.
-func kubeRange(off, n int64) string {
-	dd := "dd bs=" + strconv.Itoa(kubeBlock) + " skip=" + strconv.FormatInt(off/kubeBlock, 10)
-	if span := off%kubeBlock + n; span >= 0 && span < 1<<60 {
-		dd += " count=" + strconv.FormatInt((span+kubeBlock-1)/kubeBlock, 10)
+// kubeSought is the read of fd 3 the engine sizes: the line on stdin
+// ([kubeSeekLine]), its two words handed to dd as they are. Where stdin closes
+// with no line, the engine having let the read go, it reads nothing and fails.
+var kubeSought = `{ IFS=' ' read -r skip count || exit 1; ` +
+	`dd bs=` + strconv.Itoa(kubeBlock) + ` skip="$skip" count="$count" <&3 2> /dev/null; }`
+
+// kubeSeekLine is the line a [kubeSought] read is handed for the range
+// from..from+most of its open: the blocks dd skips to the one holding from and
+// the blocks the range spans from there. Two numbers of digits alone: a range
+// that has none (a negative bound, or one past int64) is refused, never
+// written as a sign or a wrapped count the box's dd would take another way.
+func kubeSeekLine(from, most int64) (string, error) {
+	if from < 0 || most < 0 || most > math.MaxInt64-2*kubeBlock {
+		return "", fmt.Errorf("sandbox: a kubernetes read of %d bytes from %d is no range", most, from)
 	}
-	return `{ [ ` + strconv.FormatInt(off, 10) + ` -ge "$n" ] || ` + dd + " <&3 2> /dev/null; }"
+	return strconv.FormatInt(from/kubeBlock, 10) + " " +
+		strconv.FormatInt((from%kubeBlock+most+kubeBlock-1)/kubeBlock, 10) + "\n", nil
 }
 
 // parseKubeIdentity reads a [kubeStatFormat] line: each time is its seconds
@@ -101,16 +116,34 @@ func kubeNanos(text string) int64 {
 	return 0
 }
 
+// kubeSpan names the range of a file a read takes, by the size of its open:
+// from where, and at most how many bytes. An error refuses the read before
+// the box reads any of it.
+type kubeSpan func(size int64) (from, most int64, err error)
+
 // open runs script, a [kubeOpen], and answers the open's identity and the
 // stream after its first line, which runs until closed. A file that is absent
-// answers an absent identity and no stream.
-func (b *kubeBox) open(ctx context.Context, p, script string) (FileIdentity, *kubeStream, error) {
+// answers an absent identity and no stream. Where span is set, script reads
+// [kubeSought] and is handed the range span names once the identity is read
+// ([kubeSeekLine]); refused, it is handed nothing, and its stdin closes.
+func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (FileIdentity, *kubeStream, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
 	s := &kubeStream{r: bufio.NewReader(pr), pr: pr, cancel: cancel, done: make(chan struct{})}
+	var payload io.Reader
+	if span != nil {
+		seek, sought := io.Pipe()
+		payload, s.seek = seek, sought
+		defer func() { _ = sought.Close() }()
+	}
 	go func() {
 		defer close(s.done)
-		code, err := b.run(ctx, b.script(script, ExecOptions{Cwd: DefaultHome}), nil, pw, &s.stderr)
+		code, err := b.run(ctx, b.script(script, ExecOptions{Cwd: DefaultHome}), payload, pw, &s.stderr)
+		if s.seek != nil {
+			// An exec that ended reads its stdin no more: the line's write is
+			// let go, never left waiting on a reader that is gone.
+			_ = s.seek.CloseWithError(io.ErrClosedPipe)
+		}
 		if err == nil && code != 0 {
 			err = fmt.Errorf("sandbox: kubernetes box %s could not read %s (exit %d): %s", b.id, p, code,
 				strings.TrimSpace(s.stderr.String()))
@@ -137,12 +170,12 @@ func (b *kubeBox) open(ctx context.Context, p, script string) (FileIdentity, *ku
 			kind = "something other than a file"
 		}
 		return FileIdentity{}, nil, &NotRegularFileError{Path: p, Kind: kind}
-	case kubeTooLarge:
-		_ = s.Close()
-		size, _ := strconv.ParseInt(value, 10, 64)
-		return FileIdentity{}, nil, &FileTooLargeError{Path: p, Limit: readLimit(b.readCap), Size: size}
 	case kubeFile:
 		if id, perr := parseKubeIdentity(value); perr == nil {
+			if err := s.sought(span, id.Size); err != nil {
+				_ = s.Close()
+				return FileIdentity{}, nil, err
+			}
 			return id, s, nil
 		}
 	}
@@ -160,6 +193,29 @@ type kubeStream struct {
 	done   chan struct{}
 	stderr capture
 	once   sync.Once
+	// seek is the exec's stdin after its script's line, a [kubeSought]
+	// read's; nil for a read that sizes itself.
+	seek *io.PipeWriter
+}
+
+// sought hands a [kubeSought] read the range span names of an open of size
+// bytes, and closes its stdin; nothing where span is nil.
+func (s *kubeStream) sought(span kubeSpan, size int64) error {
+	if span == nil {
+		return nil
+	}
+	from, most, err := span(size)
+	if err != nil {
+		return err
+	}
+	line, err := kubeSeekLine(from, most)
+	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(s.seek, line); err != nil {
+		return fmt.Errorf("sandbox: a kubernetes read's exec ended before it was told what to read: %w", err)
+	}
+	return s.seek.Close()
 }
 
 func (s *kubeStream) Read(p []byte) (int, error) { return s.r.Read(p) }
@@ -281,7 +337,7 @@ func (r *kubeRead) ReadAgain(p []byte, off int64) (int, error) {
 	}
 	want := min(int64(len(p)), r.most-off)
 	start := r.from + off
-	id, s, err := r.box.open(r.ctx, r.path, kubeOpen(r.path, "", kubeRange(start, want)))
+	id, s, err := r.box.open(r.ctx, r.path, kubeOpen(r.path, kubeSought), kubeRange(start, want))
 	if notRegular := (*NotRegularFileError)(nil); errors.As(err, &notRegular) {
 		return 0, fmt.Errorf("%w: %s is no longer the file the read opened", ErrCannotReadAgain, r.path)
 	}
@@ -306,22 +362,31 @@ func (r *kubeRead) ReadAgain(p []byte, off int64) (int, error) {
 	return n, err
 }
 
-// opened is a read of p through script, a [kubeOpen], of the range span names
-// by the open's size, an absent file's being [absentFile].
-func (b *kubeBox) opened(ctx context.Context, p string, script func(abs string) string,
-	span func(size int64) (from, most int64)) (io.ReadCloser, int64, error) {
+// kubeRange is the span of n bytes from off, within the open: none where off
+// is at or past its size.
+func kubeRange(off, n int64) kubeSpan {
+	return func(size int64) (int64, int64, error) { from := min(off, size); return from, min(n, size-from), nil }
+}
+
+// opened is a read of p, a [kubeSought] one, of the range span names by the
+// open's size, an absent file's being [absentFile].
+func (b *kubeBox) opened(ctx context.Context, p string, span kubeSpan) (io.ReadCloser, int64, error) {
 	abs, err := b.inHome(p)
 	if err != nil {
 		return nil, 0, err
 	}
-	id, s, err := b.open(ctx, p, script(abs))
+	var from, most int64
+	id, s, err := b.open(ctx, p, kubeOpen(abs, kubeSought), func(size int64) (int64, int64, error) {
+		f, m, refused := span(size)
+		from, most = f, m
+		return f, m, refused
+	})
 	switch {
 	case err != nil:
 		return nil, 0, err
 	case id.Absent:
 		return absentFile(), 0, nil
 	}
-	from, most := span(id.Size)
 	r, err := b.newKubeRead(ctx, abs, id, s, from, most)
 	if err != nil {
 		return nil, 0, err
@@ -341,15 +406,17 @@ func (b *kubeBox) ReadFile(ctx context.Context, p string) ([]byte, error) {
 	return io.ReadAll(r)
 }
 
-// OpenWhole implements [Sandbox]: the cap is judged in the box, against the
-// size of the one open, so a file past it costs no transfer.
+// OpenWhole implements [Sandbox]: the cap is judged against the size of the
+// one open before the box reads any of it, so a file past it costs no
+// transfer.
 func (b *kubeBox) OpenWhole(ctx context.Context, p string) (io.ReadCloser, int64, error) {
-	limit := strconv.Itoa(readLimit(b.readCap))
-	return b.opened(ctx, p, func(abs string) string {
-		return kubeOpen(abs, `if [ "$n" -gt `+limit+` ]; then echo "`+kubeTooLarge+` $n"; exit 0; fi`+"\n",
-			`{ dd bs=`+strconv.Itoa(kubeBlock)+` count=$(((n + `+strconv.Itoa(kubeBlock-1)+`) / `+
-				strconv.Itoa(kubeBlock)+`)) <&3 2> /dev/null; }`)
-	}, func(size int64) (int64, int64) { return 0, size })
+	limit := readLimit(b.readCap)
+	return b.opened(ctx, p, func(size int64) (int64, int64, error) {
+		if size > int64(limit) {
+			return 0, 0, &FileTooLargeError{Path: p, Limit: limit, Size: size}
+		}
+		return 0, size, nil
+	})
 }
 
 // OpenFile implements [Sandbox]: the file front to back, as it grows.
@@ -358,7 +425,7 @@ func (b *kubeBox) OpenFile(ctx context.Context, p string) (io.ReadCloser, error)
 	if err != nil {
 		return nil, err
 	}
-	id, s, err := b.open(ctx, p, kubeOpen(abs, "", "cat <&3"))
+	id, s, err := b.open(ctx, p, kubeOpen(abs, "cat <&3"), nil)
 	switch {
 	case err != nil:
 		return nil, err
@@ -382,14 +449,14 @@ func (b *kubeBox) ReadTail(ctx context.Context, p string, n int) (FileTail, erro
 }
 
 // OpenTail implements [Sandbox]: dd seeks to the block holding the tail's
-// start, computed in the box from the size of its one open.
+// start, which the size of its one open sets, so bytes the file gained since
+// are not the tail.
 func (b *kubeBox) OpenTail(ctx context.Context, p string, n int64) (io.ReadCloser, int64, error) {
 	n = max(n, 0)
-	block := strconv.Itoa(kubeBlock)
-	return b.opened(ctx, p, func(abs string) string {
-		return kubeOpen(abs, "", `{ s=$((n - `+strconv.FormatInt(n, 10)+`)); if [ "$s" -lt 0 ]; then s=0; fi; `+
-			`dd bs=`+block+` skip=$((s / `+block+`)) <&3 2> /dev/null; }`)
-	}, func(size int64) (int64, int64) { from := max(size-n, 0); return from, size - from })
+	return b.opened(ctx, p, func(size int64) (int64, int64, error) {
+		from := max(size-n, 0)
+		return from, size - from, nil
+	})
 }
 
 // OpenRange implements [Sandbox]: dd seeks to the block holding off and reads
@@ -398,6 +465,5 @@ func (b *kubeBox) OpenRange(ctx context.Context, p string, off, n int64) (io.Rea
 	if err := rangeRefused(p, off, n); err != nil {
 		return nil, 0, err
 	}
-	return b.opened(ctx, p, func(abs string) string { return kubeOpen(abs, "", kubeRange(off, n)) },
-		func(size int64) (int64, int64) { from := min(off, size); return from, min(n, size-from) })
+	return b.opened(ctx, p, kubeRange(off, n))
 }
