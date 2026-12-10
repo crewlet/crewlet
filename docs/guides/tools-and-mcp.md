@@ -551,6 +551,24 @@ the same requester its `conversation` kind, `this_conversation`, `branch`,
 a `reason` and the `branch` the run pushed, records the wait, and tells the run
 to end its turn.
 
+**Nor is `wait_for_browser`,** offered on a browser seat's executor run's
+surface beside `ask_and_wait`, for the run to wait while a person has taken its
+browser ([Taking control of a seat's
+browser](../concepts/code-sandbox.md#taking-control-of-a-seats-browser)). It
+takes nothing and answers `outcome` (`ended`, `still_held`, `not_taken` or
+`unavailable`), `ends` and `next`, what to do now. Each end is one the node
+holding the seat saw since it last launched or picked up the run's job, and has
+not told the run of, up to the four most recent, oldest first: `by` (the
+person's seat handle), `from`, `to`, `ended_by`, a hand-back's `result` and
+`note`, the note fenced as the person's words, and `tabs`, the tabs `opened` and
+`closed` while they held it with `more` past those listed, each title and origin
+fenced as a page's, `null` where no report of the box's came in time. An earlier
+end, as before a park, a seat move or a restart of that node, is told at the
+run's next browser call, where its box kept it. It answers at once where there
+are ends to tell, once the box has reported each or 10 seconds after it, and
+where that node knows nobody can take the browser at all, and otherwise waits
+up to four minutes for the hold it finds, or one taken meanwhile, to end.
+
 **Every revision is a commit id or a ref.** A whole or abbreviated commit id
 (7 or more hex digits) costs nothing; anything else — a branch, a tag, a
 whole ref, `HEAD` — is resolved to the commit it points at as part of the
