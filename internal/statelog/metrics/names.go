@@ -247,6 +247,12 @@ const (
 	AuxiliaryDeclined = "crewlet.auxiliary.declined"
 )
 
+// A TURN'S PREFETCH, which internal/agent/prefetch renders and internal/engine
+// records once per turn.
+const (
+	PrefetchSystemsLate = "crewlet.prefetch.systems.late"
+)
+
 // THE NODE'S ANSWER BUDGET'S INSTRUMENTS, which internal/queue measures and
 // internal/engine records: every payload answer's wait for its weight, and the
 // bytes the budget holds.

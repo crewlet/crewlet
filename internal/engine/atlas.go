@@ -166,7 +166,11 @@ func (e *Engine) runningRevision(ctx context.Context, c *Company) string {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return ""
 	}
-	target, found, err := e.backends.Fleet.Target(ctx)
+	// BOUNDED at [gather.SettingsBound], as each of the read's store reads is
+	// at its own: a caller waiting on the read is sized from them.
+	read, cancel := context.WithTimeout(ctx, gather.SettingsBound)
+	defer cancel()
+	target, found, err := e.backends.Fleet.Target(read)
 	if err != nil {
 		log.WarnContext(ctx, "atlas_revision_unread", "error", err,
 			"detail", "the fleet's activation could not be read, so this atlas read names no revision "+
@@ -224,7 +228,7 @@ func (s atlasSystems) Systems(ctx context.Context, r prefetch.Request) (atlas.Vi
 	if !running {
 		return atlas.View{}, false, nil
 	}
-	answer, _ := deps.AtlasRead(ctx, nil, "", gitlet.Principal{},
+	answer := deps.AtlasReadAs(ctx, settings, nil, "", gitlet.Principal{},
 		statelog.Freshness{Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)}, time.Now().UTC())
 	view, _ := builtin.AtlasForSeat(answer.View, settings.Company, r.Seat)
 	return view, true, nil

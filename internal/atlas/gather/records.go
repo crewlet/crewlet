@@ -141,6 +141,11 @@ const (
 	ReadWaves = (StoreReads + ReadsInFlight - 1) / ReadsInFlight
 )
 
+// SettingsBound is the read of the settings an atlas read is asked with, made
+// before it (the fleet's activation pointer, internal/engine's
+// runningRevision): a leader's read asked again to the lookup ceiling.
+const SettingsBound = jsprovision.LookupBudget
+
 // ListingBound is a coordination listing's: its key index read asked again
 // to the lookup ceiling (jsprovision.LookupBudget), then its consumer's
 // create at a fleet's ask term (jsprovision.AskTerm), 45 s.
