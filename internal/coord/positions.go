@@ -106,6 +106,15 @@ type NodePositions struct {
 	// reader takes as nothing measured.
 	StoredAt time.Time `json:"-"`
 
+	// AckWithin is how long this node's PREVIOUS write of its row took from
+	// its stamp (At) to the store's acknowledgement, on its monotonic clock:
+	// the most its row's offset (StoredAt less At) can err by, which a clock
+	// measure's error bound reads (internal/engine, fleetclock.go). The
+	// previous write's, since a write learns its own only once stored, and
+	// the two cross the same link to the same leader a beat apart. Zero is a
+	// row with no earlier write timed, or one an older build wrote.
+	AckWithin time.Duration `json:"ack_within,omitempty"`
+
 	// Domains is this node's position on each log it runs, keyed by the
 	// log's domain name.
 	Domains map[string]DomainPosition `json:"domains"`
@@ -189,6 +198,9 @@ func (p NodePositions) Validate() error {
 	case len(p.Domains) > MaxLogDomains:
 		return fmt.Errorf("coord: node %s offers positions on %d logs, past the %d a row holds",
 			p.NodeID, len(p.Domains), MaxLogDomains)
+	case p.AckWithin < 0:
+		return fmt.Errorf("coord: node %s's positions row says its last write was acknowledged %v "+
+			"before its stamp", p.NodeID, p.AckWithin)
 	case !plainWithin(p.EngineVersion, MaxEngineVersionBytes):
 		return fmt.Errorf("coord: node %s's engine version is past %d plain bytes", p.NodeID,
 			MaxEngineVersionBytes)

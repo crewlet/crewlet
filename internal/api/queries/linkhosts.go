@@ -16,12 +16,11 @@ import (
 // values this file states rather than from whatever a row happens to say.
 type LinkHostKind string
 
-// The apps a link host can belong to: the code hosts, the chat, and the
-// tracker and wiki on an Atlassian site.
+// The apps a link host can belong to: the code hosts, and the tracker and
+// wiki on an Atlassian site.
 const (
 	LinkHostGitHub     LinkHostKind = "github"
 	LinkHostGitLab     LinkHostKind = "gitlab"
-	LinkHostMattermost LinkHostKind = "mattermost"
 	LinkHostJira       LinkHostKind = "jira"
 	LinkHostConfluence LinkHostKind = "confluence"
 )
@@ -29,7 +28,7 @@ const (
 // LinkHostKinds is every kind this answer sends, the closed set the
 // dashboard's `LinkHostKind` declares.
 var LinkHostKinds = []LinkHostKind{
-	LinkHostGitHub, LinkHostGitLab, LinkHostMattermost, LinkHostJira, LinkHostConfluence,
+	LinkHostGitHub, LinkHostGitLab, LinkHostJira, LinkHostConfluence,
 }
 
 // Valid reports whether k is one of the kinds this answer sends.
@@ -79,9 +78,6 @@ func (s Sources) linkHosts(_ context.Context, _ Params) (any, error) {
 			groups, projects = []string{p.Group}, p.Projects
 		}
 		add(LinkHostGitLab, expand(in.GitLab.URL), config.CodeOwners(groups, projects, expand))
-	}
-	if in.Mattermost != nil {
-		add(LinkHostMattermost, expand(in.Mattermost.URL), nil)
 	}
 	// THE SHAREABLE BASE, never the REST one: a cloud id's API gateway is
 	// not a place a browser goes, and a cloud id with no site URL has no

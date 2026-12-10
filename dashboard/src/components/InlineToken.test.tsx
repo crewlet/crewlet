@@ -371,7 +371,6 @@ describe.each([
   const COMPANY: LinkHost[] = [
     { kind: "github", url: "https://github.com", owners: ["acme"] },
     { kind: "jira", url: "https://acme.atlassian.net" },
-    { kind: "mattermost", url: "https://chat.example.com" },
   ];
   const hrefs = (el: Element) => [...el.querySelectorAll("a")].map((a) => a.getAttribute("href"));
 
@@ -413,8 +412,7 @@ describe.each([
     const el = await draw(
       md(
         "https://github.com/acme/backend/pull/14?ref=x#discussion_r1 and " +
-          "https://acme.atlassian.net/browse/GP-1?atl=1 and " +
-          "[the room](https://chat.example.com/team/channels/design-review?leak=1)",
+          "[the task](https://acme.atlassian.net/browse/GP-1?atl=1)",
         options,
       ),
       { hosts: COMPANY },
@@ -422,7 +420,6 @@ describe.each([
     expect(hrefs(el)).toEqual([
       "https://github.com/acme/backend/pull/14",
       "https://acme.atlassian.net/browse/GP-1",
-      "https://chat.example.com/team/channels/design-review",
     ]);
   });
 

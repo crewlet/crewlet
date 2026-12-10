@@ -527,7 +527,7 @@ func TestAPersonMintsTheirOwnTokenFromTheirSession(t *testing.T) {
 	signer, err := session.New(session.Options{
 		Material: runtoken.Material{ActiveID: "k1",
 			Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "the-active-key-material"}}},
-		Now: func() time.Time { return at },
+		Clock: runtoken.LocalClock(func() time.Time { return at }),
 	})
 	if err != nil {
 		t.Fatal(err)

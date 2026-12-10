@@ -40,9 +40,6 @@ var (
 	glabKeys         = []SeatKey{{Field: "TOKEN", Env: "GITLAB_TOKEN", Header: "Private-Token"}}
 	gitlabServerKeys = []SeatKey{{Field: "TOKEN", Env: "GITLAB_PERSONAL_ACCESS_TOKEN", Header: "Private-Token"}}
 	slackKeys        = []SeatKey{{Field: "BOT_TOKEN", Env: "SLACK_MCP_XOXB_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
-	mattermostKeys   = []SeatKey{{Field: "BOT_TOKEN", Env: "MATTERMOST_TOKEN"}}
-	// Mattermost's server reads the instance's address beside each bot token.
-	mattermostOrgKeys = []OrgKey{{Field: "URL", Env: "MATTERMOST_URL"}}
 	// The scw CLI's own server reads the agent's API key as the CLI does:
 	// the secret, and the access key that names it.
 	scalewayKeys      = []SeatKey{{Field: "SECRET_KEY", Env: "SCW_SECRET_KEY"}, {Field: "ACCESS_KEY", Env: "SCW_ACCESS_KEY"}}
@@ -362,29 +359,6 @@ var curated = sync.OnceValue(func() []Entry {
 			Release:   "1.3.0",
 			Package:   "slack-mcp-server",
 			recognise: []recognition{{match: launches("slack-mcp-server"), keys: slackKeys}},
-		},
-		{
-			ID: "mattermost", Name: "mattermost", Title: "Mattermost", Vendor: "mattermost",
-			Description: "Channels, posts and threads, as each agent's own Mattermost bot.",
-			Transport:   TransportStdio, Command: "uvx", Args: []string{"mcp-server-mattermost==0.6.1"},
-			Env: []Input{
-				{Name: "MATTERMOST_URL", Required: true, FromIntegration: true, Format: "https://chat.example.com",
-					Description: "The Mattermost server's address: the Mattermost integration's own where it is on."},
-				{Name: "MATTERMOST_TOKEN", Required: true, Secret: true, FromIntegration: true,
-					Description: "Each agent's own bot token, which the Mattermost integration hands it."},
-			},
-			ToolPrefix:  "mattermost_",
-			Auth:        []AuthMethod{AuthIntegration},
-			Integration: "mattermost",
-			Docs:        "https://pypi.org/project/mcp-server-mattermost/",
-			ReadAt:      "2026-10-13",
-			// Read at this release: the tool names the bundled skills trigger
-			// on, the variables its page names, and the two tools that reach
-			// the engine host's disk.
-			Release: "0.6.1",
-			Package: "mcp-server-mattermost",
-			recognise: []recognition{{match: launches("mcp-server-mattermost"), keys: mattermostKeys,
-				org: mattermostOrgKeys}},
 		},
 		{
 			ID: "atlassian", Name: "atlassian", Title: "Jira and Confluence", Vendor: "atlassian",

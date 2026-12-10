@@ -138,8 +138,9 @@ func (l *Lineages) session(ctx context.Context, name string, need session.Need) 
 		// session's name stands for anybody here.
 		return iam.Principal{}, iam.Anonymous
 	}
-	now := s.now()
-	owner, live, err := l.standing.SessionStanding(ctx, raw, now)
+	// JUDGED AT THE FLEET'S EARLIEST, as the cookie is: another node
+	// stamped the row's absolute expiry at the fleet's latest (ADR-0203).
+	owner, live, err := l.standing.SessionStanding(ctx, raw, s.signer.Earliest())
 	switch {
 	case err != nil:
 		log.Log(ctx, UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,

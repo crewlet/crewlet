@@ -103,19 +103,6 @@ Per-agent Confluence credentials go through `role.mcp_env` on the `atlassian` MC
 
 ---
 
-## Mattermost
-
-Conventions used by the [Mattermost integration](../integrations/mattermost.md) and its provisioning/bootstrap tooling. Apart from `MATTERMOST_PUBLIC_URL` (read by `docker-compose.yml`, the bootstrap script and `crewlet mattermost doctor`), these are `${VAR}` references in the company YAML or names the engine seals values under.
-
-| Variable | Description | Where to get it |
-|----------|-------------|-----------------|
-| `MATTERMOST_URL` | Mattermost instance base URL (`integrations.mattermost.url`, and the `MATTERMOST_URL` each role's MCP server reads): the address the engine reaches the server at, which may be another route than `MATTERMOST_PUBLIC_URL` (an in-cluster name, say) under the same path, answered without a redirect (see [The address the engine dials](../integrations/mattermost.md#the-address-the-engine-dials)) | Written to `.env` by `scripts/mattermost-dev-bootstrap.sh` locally; your deployment's URL otherwise |
-| `MATTERMOST_PUBLIC_URL` | **The address browsers use.** Read by the bundled `docker-compose.yml` (it becomes `MM_SERVICESETTINGS_SITEURL`), by the bootstrap script, and by [`crewlet mattermost doctor`](cli.md#crewlet-mattermost-doctor) as `-browser-url`'s default, which holds the server's Site URL to it. A wrong value costs every human live updates while the engine keeps working; see [The Site URL](../integrations/mattermost.md#the-site-url). Defaults to `http://localhost:8065`; the bootstrap defaults it to the address you reached the host on over SSH. | You: the address in your browser's address bar |
-| `MATTERMOST_ADMIN_TOKEN` | The system-admin personal access token the engine provisions each agent's bot with (`integrations.mattermost.provisioning.admin_token`); `crewlet mattermost doctor` also reads it (`-admin-token` overrides) | Mattermost profile > Security > Personal Access Tokens (system-admin account) |
-| `MATTERMOST_BOT_TOKEN_<HANDLE>` | Per-agent bot personal access token, sealed by the engine under this name when the agent is turned on in the Agents tab (e.g. `MATTERMOST_BOT_TOKEN_PM`); never written in the company document | Minted by the engine |
-
----
-
 ## GitLab
 
 Conventions used by the [GitLab integration](../integrations/gitlab.md). Apart from the operator credential (read from the environment only, never the secret store), these are `${VAR}` references in the company YAML, resolved through the [secret store first and the environment behind it](../concepts/secret-store.md). [`crewlet gitlab provision`](cli.md#crewlet-gitlab-provision) mints the PAT values into whichever sink you name.
@@ -206,7 +193,7 @@ A keyring lets you retire the per-secret env vars on this page (`OPENAI_API_KEY`
 
 Either way, `${VAR}` references the store does not answer still resolve from the environment.
 
-**Those are the only two sources. The engine does not read a `.env` file.** `crewlet … provision -env-file PATH` writes one for an operator to `source`, and the values reach the engine only once in the process environment, so an `-env-file` run that recorded something tells you to source it and restart: on its `Next:` line for GitLab, Mattermost and Slack, and in the note naming the minted secret for GitHub, Jira and Confluence. A dotenv loader would be a third source able to override the Tier A keyring that opens the store. `-secret-store` needs no file and no restart: the values land in the fleet's encrypted store, and `POST /config/reload` to a node that is up makes a running fleet re-read them; a stopped node reads them when it starts ([where a command reads the company's values](cli.md#where-a-command-reads-the-companys-values)). [`crewlet config activate`](cli.md#crewlet-config-activate) opens the node's own store, so it runs only while that engine is stopped, and a running fleet never needs it.
+**Those are the only two sources. The engine does not read a `.env` file.** `crewlet … provision -env-file PATH` writes one for an operator to `source`, and the values reach the engine only once in the process environment, so an `-env-file` run that recorded something tells you to source it and restart: on its `Next:` line for GitLab and Slack, and in the note naming the minted secret for GitHub, Jira and Confluence. A dotenv loader would be a third source able to override the Tier A keyring that opens the store. `-secret-store` needs no file and no restart: the values land in the fleet's encrypted store, and `POST /config/reload` to a node that is up makes a running fleet re-read them; a stopped node reads them when it starts ([where a command reads the company's values](cli.md#where-a-command-reads-the-companys-values)). [`crewlet config activate`](cli.md#crewlet-config-activate) opens the node's own store, so it runs only while that engine is stopped, and a running fleet never needs it.
 
 **Nothing in Tier A can move into the store**, `CREWLET_SECRET_KEY_<ID>` above all. Tier A locates and decrypts the store, so it is always env- or file-sourced and resolves with the store switched off.
 

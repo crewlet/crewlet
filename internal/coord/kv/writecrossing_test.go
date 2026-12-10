@@ -705,7 +705,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 				}
 			}
 		}
-		standing, err := beginPass(t.Context(), store.js, store.runs, runRecordKeys, "the runs' standing", true)
+		standing, err := beginPass(t.Context(), store.js, store.runs, []string{runRecordKeys}, "the runs' standing", true)
 		if err != nil {
 			t.Fatalf("begin a pass of the runs' standing %s: %v", reach, err)
 		}

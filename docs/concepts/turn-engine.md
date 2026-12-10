@@ -110,9 +110,9 @@ The engine checks the executor's account against its own record three times (`in
 
 **What counts as a delivery, and where it lands** is one rule. A tool delivers (`turn.Deliverable`) when it is **MCP-served and not positively annotated read-only**, or a **first-party tool the engine registered as one that reaches somebody**: Worklet's writes and Doclet's and Chatlet's three posting tools (`post_message`, `reply_in_thread`, `send_dm`) do; `reflect_and_persist` and `use_skill` do not. The flag is set at registration, not derived from annotations, because a diary write and a work-item comment are annotated identically. Each is **scoped to its own source** (below), so a chat post does not discharge an obligation the tracker raised. A **reaction is not a delivery**, deliberately: it wakes nobody and obliges nothing, so if an emoji counted every addressed turn could close itself with a thumb. "Not a known read" is POSITIVE: an unannotated MCP tool counts as a possible delivery (fail-closed; the alternative exempts every tool a server forgot to [annotate](tool-capabilities.md)). Only SUCCESSFUL calls count: a failed post did not post, and counting it would close the check on the turn that needs to iterate.
 
-Each delivering tool also declares **which surface it reaches**: an MCP tool's is its own server (`mattermost`, `slack`, `github`), an engine builtin's is the change feed's own source: `work` for Worklet, `page` for Doclet, `chat` for Chatlet. These are the names an inbound notification reports its source under, and the gate compares the two, because "did this turn reach anybody" and "did the person waiting get told" differ, and only the second matters to the asker (asking the first let a row in the tracker close out a founder's Mattermost DM).
+Each delivering tool also declares **which surface it reaches**: an MCP tool's is its own server (`slack`, `github`), an engine builtin's is the change feed's own source: `work` for Worklet, `page` for Doclet, `chat` for Chatlet. These are the names an inbound notification reports its source under, and the gate compares the two, because "did this turn reach anybody" and "did the person waiting get told" differ, and only the second matters to the asker (asking the first let a row in the tracker close out a founder's Slack DM).
 
-**A notification may owe a surface other than its own source.** The answer to a [decision](../guides/worklet.md#asking-for-a-decision) whose asker promised to report the outcome in a chat channel arrives from Worklet (`work`), and on its source alone a comment on the item would close the turn. So the asker's copy carries `owes` (the chat surface the decision's `inform` named), and the obligation is raised there instead: the turn is sent back until a tool on `slack`, `mattermost` or the engine's own `chat` has run, whether or not Worklet read the wake as addressed. Only the asker's copy owes it, a merge of wakes carries it through, and Worklet partitions an owing wake apart from the rest of the item's conversation, so one turn never owes two surfaces.
+**A notification may owe a surface other than its own source.** The answer to a [decision](../guides/worklet.md#asking-for-a-decision) whose asker promised to report the outcome in a chat channel arrives from Worklet (`work`), and on its source alone a comment on the item would close the turn. So the asker's copy carries `owes` (the chat surface the decision's `inform` named), and the obligation is raised there instead: the turn is sent back until a tool on `slack` or the engine's own `chat` has run, whether or not Worklet read the wake as addressed. Only the asker's copy owes it, a merge of wakes carries it through, and Worklet partitions an owing wake apart from the rest of the item's conversation, so one turn never owes two surfaces.
 
 The surface check **narrows only where it can**; the two fallbacks are the design, not leniency:
 
@@ -865,10 +865,7 @@ ends, it waits for a turn of its own; the model never decides it
 
 A turn triggered by a chat message raises a **working status** in that thread
 ("*Agent SWE is thinking…*" under the composer) while the agent is on it. The
-turn engine owns the lifecycle, the same on both chat backends; only what the
-indicator can *say* differs (see
-[Mattermost § Working status](../integrations/mattermost.md#working-status),
-whose indicator carries no text):
+turn engine owns the lifecycle, the same on every chat backend:
 
 | Point in the turn | Effect |
 |---|---|
@@ -912,8 +909,7 @@ lapse.
 Taking an indicator down stops its heartbeat **between** posts, not in the
 middle of one: a request already sent is finished, and only then is the clear
 sent. Abandoning it would not withdraw it, since the chat server could apply it
-after the clear, leaving "is thinking…" over an ended turn (on Mattermost, a
-typing indicator after the reply). Each request (raise, re-assertion, clear)
+after the clear, leaving "is thinking…" over an ended turn. Each request (raise, re-assertion, clear)
 has five seconds, so a teardown waits at most one of each however many
 indicators it takes down, and the clear goes out even when the turn, drain or
 shutdown that asked for it is already cancelled. A request that times out is
@@ -926,8 +922,7 @@ dead one). The decision is the backend driver's: the turn says who it is and
 what woke it, and each chat surface answers for its own conversations. On Slack
 the wording comes from per-phase pools that `integrations.slack.status_phrases`
 can replace. See
-[Slack § Working Status](../integrations/slack.md#working-status-is-thinking)
-and [Mattermost § Working status](../integrations/mattermost.md#working-status).
+[Slack § Working Status](../integrations/slack.md#working-status-is-thinking).
 On the engine's [own chat](chatlet.md) the setting is
 `chat.chatlet.typing_status`, same two values and default; the indicator shows
 in the dashboard room, raised on the node running the turn as the seat's member

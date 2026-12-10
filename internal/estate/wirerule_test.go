@@ -541,7 +541,7 @@ func TestAViewedMarkThisBuildDoesNotDeclareIsRefusedUnread(t *testing.T) {
 func TestAChecksReadAskingWhereChecksStandIsAskedOfABuildThatReadsIt(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t, "data-a", "data-b")
-	nodes, _ := f.placement.Holders()
+	nodes := f.placement.names()
 	order := f.client.order(opCodeRead.spec, nodes)
 	older, newer := f.nodes[order[0]], f.nodes[order[1]]
 	older.set(func(n *fakeNode) { n.undeclared = []string{"args.checks.standing"} })
@@ -566,7 +566,7 @@ func TestAChecksReadAskingWhereChecksStandIsAskedOfABuildThatReadsIt(t *testing.
 func TestAQueueReadAskingForTrainsIsAskedOfABuildThatReadsIt(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t, "data-a", "data-b")
-	nodes, _ := f.placement.Holders()
+	nodes := f.placement.names()
 	order := f.client.order(opCodeRead.spec, nodes)
 	older, newer := f.nodes[order[0]], f.nodes[order[1]]
 	older.set(func(n *fakeNode) { n.undeclared = []string{"args.trains"} })
@@ -1149,7 +1149,7 @@ func TestEveryAnswerReadWholeIsOneACallerCarriesIntoAnotherRequest(t *testing.T)
 func TestAChangesListingNarrowedByReadinessIsAskedOfABuildThatReadsIt(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t, "data-a", "data-b")
-	nodes, _ := f.placement.Holders()
+	nodes := f.placement.names()
 	order := f.client.order(opCodeRead.spec, nodes)
 	older, newer := f.nodes[order[0]], f.nodes[order[1]]
 	older.set(func(n *fakeNode) {

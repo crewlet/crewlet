@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -372,7 +373,7 @@ func TestClockSkewBetweenNodesNeverEndsASession(t *testing.T) {
 			// The other node: the same keyring, its own clock.
 			elsewhere := &clock{at: rig.clock.now().Add(skew)}
 			other, err := session.New(session.Options{
-				Material: keyring(), Now: elsewhere.now,
+				Material: keyring(), Clock: runtoken.LocalClock(elsewhere.now),
 			})
 			if err != nil {
 				t.Fatalf("build the other node's signer: %v", err)

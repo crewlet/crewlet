@@ -28,7 +28,7 @@ export function longCompany(): CompanyDocument {
   const doc = fixtureCompany();
   doc.integrations = {
     ...doc.integrations,
-    mattermost: { enabled: true, url: "https://chat.example.com", team: "acme" },
+    slack: { enabled: true },
   };
   const engineering = doc.units![0]!;
   engineering.roles![1] = {
@@ -37,7 +37,7 @@ export function longCompany(): CompanyDocument {
     goal: "Build",
     integrations: {
       github: { app_slug: "acme-dev", private_key: `\${${LONG_SECRET}}` },
-      mattermost: { bot_token: "${DEV_MM_TOKEN}", username: "dev-bot" },
+      slack: { bot_token: "${DEV_SLACK_TOKEN}" },
     },
   };
   engineering.children![0]!.name = LONG_UNIT;

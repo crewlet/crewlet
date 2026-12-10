@@ -290,11 +290,9 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		e.reconcileJira(ctx, next)
 		e.reconcileGitLab(ctx, next)
 		e.reconcileGitHub(ctx, next)
-		// The chat surfaces too, or a surface connected after boot routes
-		// every delivery to nobody until a restart. See [Engine.reconcileSlack]
-		// for why one rebuilds unconditionally and the other does not.
+		// The chat surface too, or one connected after boot routes every
+		// delivery to nobody until a restart ([Engine.reconcileSlack]).
 		e.reconcileSlack(ctx, next)
-		e.reconcileMattermost(ctx, next)
 		// The engine's own chat's indicator: its mode is live founder policy
 		// and a revision can switch its surface ([Engine.applyChatStatus]).
 		e.applyChatStatus(ctx, next)

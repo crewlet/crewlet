@@ -420,6 +420,39 @@ func (f *Fleet) PutCaptureStamp(_ context.Context, r coord.CaptureStampRecord) e
 	return nil
 }
 
+// PutClock writes a node's clock row, stored at the twin's own instant. See
+// the KV backend.
+func (f *Fleet) PutClock(_ context.Context, c coord.NodeClock) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if err := holdRecord(coord.ClockKey(c.NodeID), c, coord.SmallValueBytes); err != nil {
+		return err
+	}
+	if c.At.IsZero() {
+		c.At = time.Now().UTC()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.clocks == nil {
+		f.clocks = map[string]coord.NodeClock{}
+	}
+	c.StoredAt = f.storedNow()
+	f.clocks[c.NodeID] = c
+	return nil
+}
+
+// Clocks reads every node's clock row, by node.
+func (f *Fleet) Clocks(_ context.Context) ([]coord.NodeClock, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]coord.NodeClock, 0, len(f.clocks))
+	for _, id := range slices.Sorted(maps.Keys(f.clocks)) {
+		out = append(out, f.clocks[id])
+	}
+	return out, nil
+}
+
 // CaptureStamps reads every node's capture stamp record, by node.
 func (f *Fleet) CaptureStamps(_ context.Context) ([]coord.CaptureStampRecord, error) {
 	f.mu.Lock()

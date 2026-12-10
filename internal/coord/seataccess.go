@@ -20,6 +20,12 @@ type SeatAccess interface {
 	// "cannot tell" send a sync down opposite paths.
 	SeatAccessRecords(ctx context.Context, kind string) (map[string][]byte, error)
 
+	// AllSeatAccessRecords returns every record of every integration, keyed
+	// by integration then seat handle, in ONE listing of the class: a reader
+	// of the whole ledger (the atlas) made one per integration, each a pass
+	// over the bucket. RAISES on an unreachable store, as the listing does.
+	AllSeatAccessRecords(ctx context.Context) (map[string]map[string][]byte, error)
+
 	// SeatAccessRecord is one seat's record at one integration, false where
 	// it has none: one key, where a listing would carry every other seat's
 	// record too. RAISES on an unreachable store, as the listing does.
@@ -56,6 +62,20 @@ func SeatAccessKey(kind, handle string) string {
 
 // SeatAccessFilter selects every record of one integration.
 func SeatAccessFilter(kind string) string { return DocumentFilter(SeatAccessClass, kind) }
+
+// SeatAccessClassFilter selects every record of every integration.
+func SeatAccessClassFilter() string { return DocumentFilter(SeatAccessClass) }
+
+// SeatAccessKindHandle recovers the integration and the seat's handle from a
+// key of the class, false for a key of another class and for one this
+// grammar did not write.
+func SeatAccessKindHandle(key string) (kind, handle string, ok bool) {
+	segments, ok := DocumentSegments(key)
+	if !ok || len(segments) != 3 || segments[0] != SeatAccessClass || segments[1] == "" || segments[2] == "" {
+		return "", "", false
+	}
+	return segments[1], segments[2], true
+}
 
 // SeatAccessHandle recovers the seat's handle from a key of kind's records. It
 // reports false for a key of another class or integration, and for one this

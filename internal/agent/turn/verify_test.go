@@ -207,7 +207,7 @@ func TestAppendCorrectionPutsTheEnginesWordLast(t *testing.T) {
 
 // THE INCIDENT, AS A TEST.
 //
-// A founder asked the CEO seat a question in a Mattermost DM. The seat created
+// A founder asked the CEO seat a question in a Slack DM. The seat created
 // a work item and told nobody. Every layer passed: a tracker write is a real
 // delivery, so the flat check saw one and the reviewer's `done` stood. The
 // founder was left holding a clarification question they had already been
@@ -215,13 +215,13 @@ func TestAppendCorrectionPutsTheEnginesWordLast(t *testing.T) {
 func TestATrackerWriteDoesNotAnswerSomebodyWaitingInChat(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{
-		Catalogue: []string{"create_work_item", "mattermost_post_message"},
+		Catalogue: []string{"create_work_item", "slack_post_message"},
 		Deliveries: map[string]string{
-			"create_work_item":        "tracker",
-			"mattermost_post_message": "mattermost",
+			"create_work_item":   "tracker",
+			"slack_post_message": "slack",
 		},
 	}
-	asked := turn.ToolReply("mattermost")
+	asked := turn.ToolReply("slack")
 	filedATask := []ledger.Call{{Name: "create_work_item"}}
 
 	if turn.DeliveredTo(filedATask, s, asked) {
@@ -234,7 +234,7 @@ func TestATrackerWriteDoesNotAnswerSomebodyWaitingInChat(t *testing.T) {
 			"this narrowed the wrong question")
 	}
 	// The post on the awaited surface is what counts.
-	if !turn.DeliveredTo([]ledger.Call{{Name: "mattermost_post_message"}}, s, asked) {
+	if !turn.DeliveredTo([]ledger.Call{{Name: "slack_post_message"}}, s, asked) {
 		t.Error("a post on the surface the ask arrived from did not count")
 	}
 	// And the correction has to NAME the surface, because "no tool was
@@ -244,7 +244,7 @@ func TestATrackerWriteDoesNotAnswerSomebodyWaitingInChat(t *testing.T) {
 	if !override {
 		t.Fatal("the reviewer's done stood over a turn that answered nobody waiting")
 	}
-	if !strings.Contains(correction, "mattermost") {
+	if !strings.Contains(correction, "slack") {
 		t.Errorf("correction = %q, want it to name the surface", correction)
 	}
 }
@@ -269,7 +269,7 @@ func TestTheSurfaceCheckFallsBackWhereItCannotJudge(t *testing.T) {
 	// there however many rounds it spent, so there is nothing to enforce —
 	// and insisting would turn an operator's missing integration into a
 	// seat that fails every turn.
-	if !turn.DeliveredTo(filedATask, s, turn.ToolReply("mattermost")) {
+	if !turn.DeliveredTo(filedATask, s, turn.ToolReply("slack")) {
 		t.Error("a seat was held to a surface it holds no tool for, which it " +
 			"can only satisfy by never finishing")
 	}
@@ -284,13 +284,13 @@ func TestDeliverersForNamesOnlyTheAwaitedSurface(t *testing.T) {
 	t.Parallel()
 	s := turn.Surface{
 		Deliveries: map[string]string{
-			"create_work_item":        "tracker",
-			"write_page":              "pages",
-			"mattermost_post_message": "mattermost",
+			"create_work_item":   "tracker",
+			"write_page":         "pages",
+			"slack_post_message": "slack",
 		},
 	}
-	got := turn.DeliverersFor(s, turn.ToolReply("mattermost"))
-	if len(got) != 1 || got[0] != "mattermost_post_message" {
+	got := turn.DeliverersFor(s, turn.ToolReply("slack"))
+	if len(got) != 1 || got[0] != "slack_post_message" {
 		t.Errorf("DeliverersFor = %v, want only the tool that reaches the asker", got)
 	}
 	// Where the engine cannot judge, everything is citable — the same
@@ -309,7 +309,7 @@ func TestDeliverersForNamesOnlyTheAwaitedSurface(t *testing.T) {
 func TestAReplyRoundTripsThroughItsStoredForm(t *testing.T) {
 	t.Parallel()
 	for _, want := range []turn.Reply{
-		turn.NoReply(), turn.EngineReply(), turn.ToolReply(""), turn.ToolReply("mattermost"),
+		turn.NoReply(), turn.EngineReply(), turn.ToolReply(""), turn.ToolReply("slack"),
 	} {
 		if got := turn.ParseReply(want.String()); got != want {
 			t.Errorf("ParseReply(%q) = %+v, want %+v", want.String(), got, want)
@@ -355,14 +355,14 @@ func TestAnsweredOnlyConsultsTheRecordWhenAToolOwesTheAnswer(t *testing.T) {
 func trackerSurface() turn.Surface {
 	return turn.Surface{
 		Catalogue: []string{"get_work_item", "comment_on_work_item", "update_work_item",
-			"mattermost_post_message"},
+			"slack_post_message"},
 		Deliveries: map[string]string{
-			"comment_on_work_item":    "work",
-			"update_work_item":        "work",
-			"mattermost_post_message": "mattermost",
+			"comment_on_work_item": "work",
+			"update_work_item":     "work",
+			"slack_post_message":   "slack",
 		},
 		KnownReads:   []string{"get_work_item"},
-		Discoverable: []string{"mattermost_post_message"},
+		Discoverable: []string{"slack_post_message"},
 	}
 }
 
@@ -430,7 +430,7 @@ func TestAnEarlierRoundsDeliveryStillAnswersTheTurn(t *testing.T) {
 	// And the surface still matters across rounds: an earlier chat post does
 	// not answer somebody waiting on the item.
 	chat := []ledger.Iteration{{Iteration: 1,
-		Calls: []ledger.Call{{Name: "mattermost_post_message"}}}}
+		Calls: []ledger.Call{{Name: "slack_post_message"}}}}
 	if override, _ := turn.OverrideDone(reread, chat, asked, s); !override {
 		t.Error("an earlier round's chat post answered somebody waiting on the tracker")
 	}
@@ -810,7 +810,7 @@ func TestAnActIsNotCalledADeliveryElsewhere(t *testing.T) {
 		t.Errorf("Check = %+v, want a correction that does not say the turn filed the work "+
 			"elsewhere: it only asked a colleague", v)
 	}
-	if v := turn.Check(claim("mattermost_post_message"), nil, asked, s); !strings.Contains(v.Correction,
+	if v := turn.Check(claim("slack_post_message"), nil, asked, s); !strings.Contains(v.Correction,
 		"somewhere else") {
 		t.Errorf("Check = %+v, want the correction to say the chat post went somewhere else", v)
 	}
@@ -831,14 +831,14 @@ func TestTheRemedyNamesTheToolsThatDeliverWhereTheAskerIs(t *testing.T) {
 			t.Errorf("tracker remedy = %q, want it to name %q", onTracker, want)
 		}
 	}
-	for _, wrong := range []string{"list_mcp_server_tools", "activate_tool", "mattermost"} {
+	for _, wrong := range []string{"list_mcp_server_tools", "activate_tool", "slack"} {
 		if strings.Contains(onTracker, wrong) {
 			t.Errorf("tracker remedy = %q, sends the seat to %q", onTracker, wrong)
 		}
 	}
 
-	inChat := turn.Remedy(s, turn.ToolReply("mattermost"))
-	for _, want := range []string{"`mattermost` MCP server", "list_mcp_server_tools", "activate_tool"} {
+	inChat := turn.Remedy(s, turn.ToolReply("slack"))
+	for _, want := range []string{"`slack` MCP server", "list_mcp_server_tools", "activate_tool"} {
 		if !strings.Contains(inChat, want) {
 			t.Errorf("chat remedy = %q, want it to name %q", inChat, want)
 		}
@@ -894,7 +894,7 @@ func TestOverrideDoneClaimsAWriteElsewhereOnlyWhenThereWasOne(t *testing.T) {
 		t.Errorf("correction = %q, claims a write a read-only turn never made", read)
 	}
 	_, chat := turn.OverrideDone(turn.Work{Outcome: turn.OutcomeDelivered,
-		Calls: []ledger.Call{{Name: "mattermost_post_message"}}}, nil, asked, s)
+		Calls: []ledger.Call{{Name: "slack_post_message"}}}, nil, asked, s)
 	if !strings.Contains(chat, "reached somebody") {
 		t.Errorf("correction = %q, want it to say the turn wrote somewhere else", chat)
 	}
@@ -936,7 +936,7 @@ func TestAPresumedWriteElsewhereIsNotCalledOne(t *testing.T) {
 	}
 
 	posted := turn.Work{Outcome: turn.OutcomeDelivered, Summary: "posted it",
-		Calls: []ledger.Call{{Name: "mattermost_post_message"}}}
+		Calls: []ledger.Call{{Name: "slack_post_message"}}}
 	if v := turn.Check(posted, nil, asked, s); !strings.Contains(v.Correction, "Filing the work somewhere else") {
 		t.Errorf("correction = %q, want a write elsewhere the engine knows of called one", v.Correction)
 	}
@@ -957,12 +957,12 @@ func TestAFailedPostElsewhereIsNoWriteElsewhere(t *testing.T) {
 	t.Parallel()
 	s := trackerSurface()
 	asked := turn.ToolReply("work")
-	failed := []ledger.Call{{Name: "mattermost_post_message", Failed: true}}
+	failed := []ledger.Call{{Name: "slack_post_message", Failed: true}}
 	if turn.KnownDelivered(failed, s) {
 		t.Error("a failed chat post counted as a write elsewhere the engine knows of")
 	}
-	if !turn.KnownDelivered([]ledger.Call{{Name: "mattermost_post_message", Failed: true},
-		{Name: "mattermost_post_message"}}, s) {
+	if !turn.KnownDelivered([]ledger.Call{{Name: "slack_post_message", Failed: true},
+		{Name: "slack_post_message"}}, s) {
 		t.Error("a retry that succeeded did not count")
 	}
 

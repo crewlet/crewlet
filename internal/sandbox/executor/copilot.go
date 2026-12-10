@@ -233,6 +233,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 const copilotRelease = `v=$(copilot --version < /dev/null 2> /dev/null | head -n 1); n=${v#"${v%%[0-9]*}"}; n=${n%%[!0-9.]*}; n=${n%.}
 a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r#*.}; c=${c%%.*}
 case "$n" in [0-9]*.[0-9]*.[0-9]*) ;; *) a= ;; esac
+[ ${#a} -le 9 ] && [ ${#b} -le 9 ] && [ ${#c} -le 9 ] || a=
 at() { [ -z "$a" ] || [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "$2" ] || { [ "$b" -eq "$2" ] && [ "$c" -ge "$3" ]; }; }; }; }
 `
 
@@ -399,9 +400,11 @@ const copilotUsageMark = "crewlet.usage"
 // copilotJournalAtLaunch is the part of a run's script that keeps, before its
 // harness starts, what the session's journal "$ev" then held, which the usage
 // after it is read past ([copilotUsage]): its events.jsonl's line count (el) and
-// its highest rotated file (en, [copilotLastRotated]).
+// its highest rotated file (en, [copilotLastRotated]). The count is read by
+// awk, or compared by its digits ([sizeBelow]), never summed in the shell.
 func copilotJournalAtLaunch() string {
-	return `el=0; if [ -f "$ev" ]; then el=$(wc -l < "$ev") || el=0; fi` + "\n" + copilotLastRotated("en") + "\n"
+	return `el=0; if [ -f "$ev" ]; then el=$(wc -l < "$ev" | tr -d ' '); case $el in ''|*[!0-9]*) el=0;; esac; fi` +
+		"\n" + copilotLastRotated("en") + "\n"
 }
 
 // copilotUsage is the part of a run's script that adds to its stream (the
@@ -420,9 +423,9 @@ func copilotUsage() string {
   printf '%s\n' '{"type":"` + copilotUsageMark + `"}'
   if [ -f "$ev" ]; then
     set -- "$ev"; uh=$ev; ` + copilotLastRotated("i") + `
-    [ "$i" -le "$((en))" ] || uh=${ev%.jsonl}.$((en + 1)).jsonl
-    while [ "$i" -gt "$((en))" ]; do if [ -f "${ev%.jsonl}.$i.jsonl" ]; then set -- "${ev%.jsonl}.$i.jsonl" "$@"; fi; i=$((i - 1)); done
-    uh=$uh awk -v el="$((el))" '(FILENAME != ENVIRON["uh"] || FNR > el) && index($0, "{\"type\":\"session.usage_record\"") == 1' "$@" 2> /dev/null
+    [ "$i" -le "$en" ] || uh=${ev%.jsonl}.$((en + 1)).jsonl
+    while [ "$i" -gt "$en" ]; do if [ -f "${ev%.jsonl}.$i.jsonl" ]; then set -- "${ev%.jsonl}.$i.jsonl" "$@"; fi; i=$((i - 1)); done
+    uh=$uh awk -v el="$el" '(FILENAME != ENVIRON["uh"] || FNR > el) && index($0, "{\"type\":\"session.usage_record\"") == 1' "$@" 2> /dev/null
   fi
 else
   echo 'crewlet: this box has no awk, so the run'"'"'s own usage was not read from its session' >&2
@@ -441,9 +444,10 @@ fi
 // el, and then in events.jsonl: none read twice, none an earlier run's (measured).
 // Copilot's other files there never match: a torn line's repair keeps
 // `events.jsonl.backup-before-recovery-<hex>`, a rotation writes `.tmp.<uuid>`.
+// A number of ten digits or more, which mksh's integers would wrap, is none.
 func copilotLastRotated(v string) string {
-	return v + `=0; for rf in "${ev%.jsonl}".*.jsonl; do rn=${rf##*/events.}; rn=${rn%.jsonl}; case $rn in ''|*[!0-9]*) ;; *) [ "$rn" -le "$` +
-		v + `" ] || ` + v + `=$rn;; esac; done`
+	return v + `=0; for rf in "${ev%.jsonl}".*.jsonl; do rn=${rf##*/events.}; rn=${rn%.jsonl}; case $rn in ''|*[!0-9]*) ;; *) ` +
+		`[ ${#rn} -gt 9 ] || [ "$rn" -le "$` + v + `" ] || ` + v + `=$rn;; esac; done`
 }
 
 // copilotArchiveFormat is the layout a Copilot run packs its session in
@@ -533,7 +537,7 @@ func copilotCapture(paths Paths) string {
 
 // copilotPack is ONE PACK, the run's end's, a pack on demand's and a save's, at
 // the bounds a take keeps ([trimAt]): [copilotPackAt].
-func copilotPack(paths Paths, at packAt) string { return copilotPackAt(paths, at, trimAt) }
+func copilotPack(paths Paths, at packAt) string { return copilotPackAt(paths, at, trimAt()) }
 
 // copilotPackAt packs the session s names into at.staged and moves it over
 // at.dest, its digest kept ([packDigest]) and its trim past trim said beside it
@@ -564,8 +568,9 @@ func copilotPackAt(paths Paths, at packAt, trim trimPoints) string {
 	}
 	tar = trimTar(Copilot{}, trim, q(home), dir+"/events.jsonl", at.staged, tar)
 	line(`    rm -rf %s; if mkdir -p %s && %s && %s && %s && mv -f %s %s; then packed=1; %s; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
-		q(at.staged), q(at.staged), tar, packDigest(paths, "s", at.staged), trimUnmark(at.dest),
-		q(at.staged+"/capture"), q(at.dest), trimMarked(at.dest), q(at.staged+"/error"))
+		q(at.staged), q(at.staged), tar, packDigest(paths, "s", at.staged), packUnmark(at.dest),
+		q(at.staged+"/capture"), q(at.dest), trimMarked(at.dest)+"; "+wholeKept(paths, "s", at.staged, at.dest),
+		q(at.staged+"/error"))
 	line(`    rm -rf %s`, q(at.staged))
 	line(`  else`)
 	line(`    echo 'crewlet: this box has no tar and gzip, so the session was not packed to be continued in another box' >&2`)

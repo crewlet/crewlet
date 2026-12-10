@@ -80,7 +80,7 @@ type signedIn struct {
 func signIn(t *testing.T) *signedIn {
 	t.Helper()
 	at := time.Now().UTC()
-	signer, err := session.New(session.Options{Material: keyring(), Now: time.Now})
+	signer, err := session.New(session.Options{Material: keyring(), Clock: runtoken.LocalClock(time.Now)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func keyring() runtoken.Material {
 // guard resolves each person's cookie through s.
 func (s *signedIn) guard(t *testing.T, b *config.Bootstrap) *auth.Guard {
 	t.Helper()
-	signer, err := session.New(session.Options{Material: keyring(), Now: time.Now})
+	signer, err := session.New(session.Options{Material: keyring(), Clock: runtoken.LocalClock(time.Now)})
 	if err != nil {
 		t.Fatal(err)
 	}

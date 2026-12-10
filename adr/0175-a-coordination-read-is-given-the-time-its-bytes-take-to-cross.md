@@ -135,7 +135,7 @@
   - `internal/coord.TestARowsTextIsHeldToItsBoundAsStored`
   - `internal/coord/kv.TestAnUndecodableStatusRowIsSkippedNotRaised`
   - `internal/engine.TestTheStatusRecordFollowsChangesAndOutlivesNoReconcile`
-  - `internal/coord.TestANodeReadAcrossPassesIsCountedWholeOrNotAtAll`
+  - `internal/coord.TestANodeWithARowAtALaterEpochIsNotCountedInPart`
   - `internal/engine.TestARowWhoseWriteLostItsAnswerIsRemovedOnceDropped`
   - `internal/api/queries.TestACutListOfUnlistedKeysIsCountedPastWhatItNames`
   - `internal/api/queries.TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow`
@@ -143,6 +143,7 @@
   - `internal/coord/kv.TestEveryKeyClassThePackageWritesWithIsDeclaredForItsBucket`
   - `internal/coord/kv.TestContract`
   - `internal/coord/kv.TestNodeStatusRecordContract`
+  - `internal/coord/kv.TestANodeStatusListingIsOnePassWhateverItsClasses`
   - `internal/config.TestAnObjectStoresIdentityFitsTheFleetsRecordOfIt`
   - `internal/coord.TestASessionClaimHoldsEverySessionIDABoxMayName`
   - `internal/notify.TestEveryFollowReasonFitsWhatAFollowHolds`
@@ -479,10 +480,10 @@ A reader lists the own rows and the classes it needs, never the bucket: the
 retry, the credential page and the Models page the model rows; the MCP pages
 the MCP rows; the atlas both, and the alarm beat both where each is
 configured; the Advisor's notices the growth rows; the runners page and the
-resume alarm the own rows alone. It reads the own rows again after the other
-classes and counts a node whole or not at all: one whose own row went or
-moved epoch in between, or with a row at a later epoch than its own, is not
-counted on that read. The writer writes each row that moved or whose
+resume alarm the own rows alone. It reads them in ONE pass, one key index
+read and one consumer filtered to those classes, never a pass per class, and
+counts a node whole or not at all: one with a row at a later epoch than its
+own is not counted on that read. The writer writes each row that moved or whose
 reconcile is due, the own row last, a write never landing over a later
 epoch's row; it removes the rows of a server or entry no longer configured
 up to its epoch, a row whose write's answer was lost among them, and a clean

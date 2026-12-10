@@ -911,7 +911,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 	}
 	// A REPLACEMENT CONTINUES ITS SESSION'S SIGN-IN AND DEADLINE, so a step-up
 	// never stretches a session past the lifetime it signed in under.
-	signedIn := s.now()
+	signedIn := s.signer.Now()
 	expires := signedIn.Add(s.policy().SessionLifetime)
 	if !how.absolute.IsZero() {
 		signedIn, expires = how.signedIn, how.absolute

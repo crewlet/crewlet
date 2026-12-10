@@ -147,7 +147,7 @@ var omittedInventory = map[string][]string{
 		"ExecutorCollected.pushed_refs_elided", "ExecutorCollected.session_taken_bytes",
 		"ExternalNotification.addressed", "ExternalNotification.subject_is_label",
 		"IAMLoginFailures.overflow", "IAMPasswordReset.first", "IAMPasswordResetIssued.first",
-		"InboundDelivery.replayed", "KnowledgeReadPage.rank", "MCPServerActed.draft",
+		"KnowledgeReadPage.rank", "MCPServerActed.draft",
 		"MCPServerActed.dry_run", "MCPServerActed.failed", "ModelActed.dry_run", "ModelActed.failed",
 		"OperatorActed.failed", "PromptSection.headed", "ProviderFallback.from_subscription",
 		"RawWebhook.first_party", "RawWebhook.replayed", "SeatPaused.stop_running",

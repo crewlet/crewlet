@@ -37,7 +37,7 @@ func BenchmarkTheScrubAtThePlaintextBound(b *testing.B) {
 	bounds := plainBounds(scrubPlainMax)
 	// Room for the tar's header and its end, and the line's own words.
 	body := int(bounds.plain) - 64<<10
-	s := newScrubber([]string{longValue})
+	s := newScrubber([]string{longValue}).cuttingDefinitions(true)
 	for _, bc := range []struct {
 		name   string
 		member string

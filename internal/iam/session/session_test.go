@@ -58,7 +58,7 @@ func newSignedIn(t *testing.T) *signedIn {
 	// A FIXED INSTANT, so a deadline is a value the test names rather than
 	// something it has to wait for.
 	c := &clock{at: time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)}
-	signer, err := session.New(session.Options{Material: keyring(), Now: c.now})
+	signer, err := session.New(session.Options{Material: keyring(), Clock: runtoken.LocalClock(c.now)})
 	if err != nil {
 		t.Fatalf("build a signer: %v", err)
 	}
@@ -272,7 +272,7 @@ func TestABearerSignedUnderADroppedKeyIsRefused(t *testing.T) {
 	// The same fleet, after the operator dropped k2 and kept k1 active.
 	dropped, err := session.New(session.Options{
 		Material: runtoken.OneKey("k1", "the-previous-key-material"),
-		Now:      rig.clock.now,
+		Clock:    runtoken.LocalClock(rig.clock.now),
 	})
 	if err != nil {
 		t.Fatalf("build the rotated signer: %v", err)
@@ -301,7 +301,7 @@ func TestAddingAKeyLogsNobodyOutAndTheReissueMovesThem(t *testing.T) {
 	// The fleet before k2 existed mints the cookie...
 	before, err := session.New(session.Options{
 		Material: runtoken.OneKey("k1", "the-previous-key-material"),
-		Now:      rig.clock.now,
+		Clock:    runtoken.LocalClock(rig.clock.now),
 	})
 	if err != nil {
 		t.Fatalf("build the old signer: %v", err)

@@ -145,10 +145,9 @@ func TestAssemblyIsDeterministic(t *testing.T) {
 		{key: "mcp:slack", mcpServer: "slack", summary: "S", phases: worker},
 		{key: "mcp:github", mcpServer: "github", summary: "G", phases: worker},
 		{key: "mcp:atlassian", mcpServer: "atlassian", summary: "A", phases: worker},
-		{key: "mcp:mattermost", mcpServer: "mattermost", summary: "M", phases: worker},
 	}}
 	in := SubagentInput{ParentSystemPrompt: "P", Skills: cat, MCPServers: []string{
-		"slack", "custom-b", "github", "mattermost", "gitlab", "custom-a", "atlassian",
+		"slack", "custom-b", "github", "gitlab", "custom-a", "atlassian",
 	}}
 
 	const builds = 200
@@ -160,7 +159,7 @@ func TestAssemblyIsDeterministic(t *testing.T) {
 	}
 	// Guard: the catalogue rendered, so the builds had something to differ on.
 	contains(t, first, "- `mcp:atlassian` — A", "- `mcp:slack` — S")
-	order(t, first, "mcp:atlassian", "mcp:github", "mcp:mattermost", "mcp:slack")
+	order(t, first, "mcp:atlassian", "mcp:github", "mcp:slack")
 }
 
 // A system prompt is a pure function of turn-start inputs, and a round

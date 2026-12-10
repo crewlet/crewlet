@@ -418,7 +418,11 @@ func (f fakeUsage) TurnLedger(context.Context, usage.SpendQuery) ([]usage.TurnLe
 }
 
 func (f fakeUsage) ServerToolCalls(_ context.Context, q usage.ServerToolCallsQuery) ([]usage.ServerToolCallsRow, error) {
-	return []usage.ServerToolCallsRow{{Tool: q.Server + ".search", AgentID: f.name, Calls: 2}}, nil
+	var out []usage.ServerToolCallsRow
+	for _, server := range q.Servers {
+		out = append(out, usage.ServerToolCallsRow{Server: server, Tool: server + ".search", AgentID: f.name, Calls: 2})
+	}
+	return out, nil
 }
 
 func (f fakeUsage) ToolsElided(context.Context, string, string) (int64, error) { return 7, nil }
@@ -580,16 +584,55 @@ type fakePlacement struct {
 	unanswered []string
 	// reads counts the Holders and Listings it answered.
 	reads int
+	// owners is the boot it names a node running under where a case moved
+	// it ([fakePlacement.boot]); [bootOf] otherwise.
+	owners map[string]string
 }
 
-func (p *fakePlacement) Holders() ([]string, error) {
+// bootOf is node's incarnation in these cases: the owner a placement names it
+// running under, and the one its server admits requests naming.
+func bootOf(node string) string { return node + ":boot-1" }
+
+func (p *fakePlacement) Holders() ([]Holder, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.reads++
 	if p.err != nil {
 		return nil, p.err
 	}
-	return slices.Clone(p.nodes), nil
+	out := make([]Holder, 0, len(p.nodes))
+	for _, n := range p.nodes {
+		owner, moved := p.owners[n]
+		if !moved {
+			owner = bootOf(n)
+		}
+		out = append(out, Holder{Node: n, Owner: owner})
+	}
+	return out, nil
+}
+
+// names is the node ids it names, as [fakePlacement.Holders] reads them.
+func (p *fakePlacement) names() []string {
+	holders, _ := p.Holders()
+	nodes, _ := holderNodes(holders)
+	return nodes
+}
+
+// boot moves node to owner, as a restarted node's presence does.
+func (p *fakePlacement) boot(node, owner string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.owners == nil {
+		p.owners = map[string]string{}
+	}
+	p.owners[node] = owner
+}
+
+// unansweredSoFar is every node a router reported unanswered.
+func (p *fakePlacement) unansweredSoFar() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.unanswered)
 }
 
 // readsSoFar is how many times Holders or Listing has been asked.
@@ -653,7 +696,7 @@ func newFleet(t *testing.T, names ...string) *fleet {
 		node := &fakeNode{name: name, units: chartOf(name)}
 		f.nodes[name] = node
 		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
-			Held: signedasktest.Uncounted, Self: name, Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes,
+			Held: signedasktest.Uncounted, Incarnation: bootOf(name), Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		})
 		if err != nil {
 			t.Fatalf("serve %s: %v", name, err)
@@ -825,7 +868,7 @@ func chartOf(string) worklet.Units { return &namedChart{} }
 // nodes the placement names.
 func (f *fleet) first(t *testing.T, r *Router) (string, *fakeNode) {
 	t.Helper()
-	nodes, _ := f.placement.Holders()
+	nodes := f.placement.names()
 	ordered := r.order(opTasks.spec, nodes)
 	if len(ordered) == 0 {
 		t.Fatalf("no node to ask among %v", nodes)
@@ -2860,7 +2903,7 @@ func TestAWrongUsageCopyAnswersNoSpendScreen(t *testing.T) {
 		t.Fatalf("reads elided = (%d, %v), want 3", elided, err)
 	}
 	calls, err := u.ServerToolCalls(ctx, usage.ServerToolCallsQuery{From: "2026-10-01", To: "2026-10-02",
-		Server: "linear"})
+		Servers: []string{"linear"}})
 	if err != nil || len(calls) != 1 || calls[0].Tool != "linear.search" || calls[0].AgentID == "data-self" ||
 		calls[0].Calls != 2 {
 		t.Fatalf("a server's tool calls = (%+v, %v), want a peer's row for the server asked about", calls, err)

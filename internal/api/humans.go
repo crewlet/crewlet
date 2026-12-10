@@ -190,6 +190,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	}
 	signer, err := session.New(session.Options{
 		Material: material,
+		Clock:    e.FleetTime(),
 		Limits:   sessionLimits(policy),
 	})
 	if err != nil {
@@ -363,7 +364,7 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 			"Set `secrets.keys` in this node's config file")
 	}
 	surface, err := iamapi.New(iamapi.Options{
-		Directory: reader,
+		Directory: reader, Fleet: e.FleetTime(),
 		// ONE WRITER PER CALLER. The node's own writer acts as the
 		// DEPLOYMENT, which is right for a bootstrap and wrong for
 		// everything here: a directory whose author field is the node

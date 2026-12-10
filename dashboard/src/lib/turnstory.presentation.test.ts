@@ -59,12 +59,12 @@ describe("a heading over a turn", () => {
     // The turn this was measured on. A reviewer asked to account for a turn's
     // calls writes one sentence per call, and all four landed in an `<h1>`.
     const summary =
-      "Founder posted a test message in Mattermost. Since the task was " +
+      "Founder posted a test message in Slack. Since the task was " +
       "delivered directly, I need to reply in the thread rather than staying " +
-      "silent. Activating mattermost_post_message to reply to founder's test " +
-      "message Replying to founder's test message to confirm Mattermost " +
+      "silent. Activating slack_post_message to reply to founder's test " +
+      "message Replying to founder's test message to confirm Slack " +
       "integration works";
-    expect(lead(summary)).toBe("Founder posted a test message in Mattermost.");
+    expect(lead(summary)).toBe("Founder posted a test message in Slack.");
   });
 
   test("leaves a summary that is already one sentence, stop and all", () => {
@@ -88,7 +88,7 @@ describe("a heading over a turn", () => {
       "Bumped the client to v1.2 and re-ran the suite",
     );
     expect(lead("Took 1m 52.4s to answer")).toBe("Took 1m 52.4s to answer");
-    expect(lead("Called mattermost_post_message once")).toBe("Called mattermost_post_message once");
+    expect(lead("Called slack_post_message once")).toBe("Called slack_post_message once");
   });
 
   test("ends at a question or an exclamation too", () => {

@@ -285,10 +285,10 @@ var categories = map[string]placement{
 	// wake. Stored for the turn ledger's held count, and never fed.
 	"wake_held": {"notification", RateAuthenticated},
 
-	// Webhook: one inbound delivery presented to one seat, from either edge
-	// — a webhook route or a chat socket. Its own category rather than
-	// `notification`, because it records what ARRIVED, before anything was
-	// decided about it, and the integration counts read exactly this set.
+	// Webhook: one inbound delivery presented to one seat by a webhook route
+	// or the Forge relay. Its own category rather than `notification`,
+	// because it records what ARRIVED, before anything was decided about
+	// it, and the integration counts read exactly this set.
 	// The row is filed under the delivery's own label rather than this
 	// type (internal/observe), so this is the one type whose rows never
 	// carry its name.
@@ -530,10 +530,10 @@ var excluded = map[string]Exclusion{
 		"for the batch would describe the transport and repeat every event " +
 		"in it — and on the node that published it, it would be handed to " +
 		"custody in a batch of its own"},
-	"raw_webhook": {Cause: CauseAlreadyRecorded, Reason: "the delivery is ALREADY a row: both inbound edges — the " +
-		"webhook receiver and the Mattermost socket — publish inbound_delivery " +
-		"beside it, filed under the provider's own label with the provider's " +
-		"bytes as its payload. This event is the wake an edge publishes for the " +
+	"raw_webhook": {Cause: CauseAlreadyRecorded, Reason: "the delivery is ALREADY a row: the webhook " +
+		"receiver publishes inbound_delivery beside it, filed under the " +
+		"provider's own label with the provider's bytes as its payload. This " +
+		"event is the wake the edge publishes for the " +
 		"transports to route, so categorising it would write a second row per " +
 		"delivery saying the same thing under a different id"},
 }
@@ -684,9 +684,9 @@ func Excluded(eventType string) string { return excluded[eventType].Reason }
 //
 // Its rows are the one family whose type column is not the event's type: an
 // inbound_delivery is filed under the delivery's own label (`webhook:push`,
-// `forge:avi:jira:created:issue`, `socket:posted`) with the provider's bytes as its
-// payload — see internal/observe — because that is what an operator matches
-// against their provider's console. Named rather than spelled in the map, since
+// `forge:avi:jira:created:issue`) with the provider's bytes as its payload —
+// see internal/observe — because that is what an operator matches against
+// their provider's console. Named rather than spelled in the map, since
 // the integration counts (internal/api/queries) and the dashboard's delivery
 // panels select on this value.
 const WebhookCategory = "webhook"

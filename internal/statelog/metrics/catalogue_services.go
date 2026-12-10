@@ -434,9 +434,15 @@ func serviceInstruments() []Instrument {
 		},
 		{
 			Name: ExecutorSessionTrimmed, Kind: KindCounter, Unit: UnitCount,
-			Attributes: []string{"harness"},
+			Attributes: []string{"harness", "whole"},
 			Shows: "Executor session captures kept trimmed, by the `harness` " +
-				"that wrote them: a pack past a kept session's bound (256 MiB " +
+				"that wrote them and why the `whole` archive its pack kept beside " +
+				"the trimmed one was not kept instead (`bound`, a take at the " +
+				"text bound; `text`, its text not provably within 48 MiB; " +
+				"`size`, past 94 MiB; `plain`, cut past 256 MiB of plaintext; " +
+				"`room` or `counter`, the box's room or count failed; " +
+				"`unsaid`, its box said nothing this build reads): a pack past " +
+				"a kept session's bound (256 MiB " +
 				"of plaintext, or 48 MiB packed) kept only what the harness's " +
 				"resume loads, leaving out history from before its newest " +
 				"compaction that the resume does not read, so Sessions and the " +
@@ -447,6 +453,28 @@ func serviceInstruments() []Instrument {
 				"`crewlet.executor.session.not_continued` as `too_large`. A " +
 				"steady rate is long sessions working as designed; one harness " +
 				"rising alone is its sessions growing faster between compactions.",
+		},
+		{
+			Name: ExecutorSessionCarryFallback, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"harness", "reason"},
+			Shows: "Takes at the kept bound whose scrub refused, as more than " +
+				"48 MiB of text, the whole archive a pack kept beside a trimmed " +
+				"one after its box had held that text within the bound, by the " +
+				"`harness` that wrote it and `reason`: `fell_back`, the take " +
+				"priced the trimmed archive's scrub at the read and scrub paces " +
+				"it measured of the whole one's, found its time left held it, " +
+				"and kept the trimmed archive (counted trimmed too, `whole` " +
+				"`text`); `no_time`, its time left did not, and the take was " +
+				"refused as before (`crewlet.executor.session.not_continued` " +
+				"`too_large`); `overran`, the trimmed archive's scrub was still " +
+				"running at the take's deadline, which ended it as any take; " +
+				"`refused`, the trimmed archive failed otherwise (moved since " +
+				"the take sized it, or its scrub refused it), and the take was " +
+				"refused with that error, which the log line carries. " +
+				"Each logs `executor_session_carry_fallback` with the box's " +
+				"room, the text found, both paces, the trimmed archive's need " +
+				"and the time left. Any count is the box's estimate of a " +
+				"session's text proved wrong: report it with the log line.",
 		},
 		{
 			Name: ExecutorHomeCuts, Kind: KindCounter, Unit: UnitCount,
@@ -479,6 +507,19 @@ func serviceInstruments() []Instrument {
 				"coordination store unreachable from this node.",
 		},
 
+		// ---- a turn's prefetch ------------------------------------------
+		{
+			Name: PrefetchSystemsLate, Kind: KindCounter, Unit: UnitCount,
+			Shows: "Turns whose prompt did not list the systems their work " +
+				"names because this node's read of the company's atlas missed " +
+				"its deadline: the prompt says so in one line and the seat " +
+				"reads the atlas with its tools. Each of the read's store " +
+				"reads is bounded on its own and a late one is left out, and " +
+				"the deadline is the settings' read and every wave of them at " +
+				"their bounds, so a rise is a coordination store that stopped " +
+				"answering, not one that was slow. The " +
+				"`prefetch_systems_late` line names the seat.",
+		},
 		// ---- the node's answer budget ------------------------------------
 		{
 			Name: QueueAnswerWait, Kind: KindHistogram, Unit: UnitMilliseconds,
@@ -522,6 +563,28 @@ func serviceInstruments() []Instrument {
 				"channel's request rate times its window: a climb with flat " +
 				"traffic is ids held past their window, and a channel's count " +
 				"rising with its traffic is the memory it needs.",
+		},
+		{
+			Name: EstateDuplicateBoots, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"node"},
+			Shows: "Estate requests this node asked whose answers showed two " +
+				"live processes running as one data node id, by `node`: the " +
+				"boot a `restarted` answer named was asked, and another boot " +
+				"answered that it had restarted too. The request may have run, " +
+				"so the asker does not believe the answer, and a write that may " +
+				"run only once ends unknown. The `estate_duplicate_boots` line " +
+				"names both boots, once per pair. Above zero is a " +
+				"misconfiguration: stop one of the two processes.",
+		},
+		{
+			Name: BrokerDuplicateBoots, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"member"},
+			Shows: "Fleet broker requests this node asked whose answers showed " +
+				"two live processes running as one member's node id, by " +
+				"`member`, as `crewlet.estate.duplicate_boots` counts them for " +
+				"the estate. The `fleet_broker_duplicate_boots` line names both " +
+				"boots, once per pair. Above zero is a misconfiguration: stop " +
+				"one of the two processes.",
 		},
 	}
 }

@@ -172,9 +172,8 @@ func TestASeatARevisionAddsHasAMailboxBeforeItCanBeWoken(t *testing.T) {
 
 // A NODE THAT CANNOT MAKE THE INBOUND EDGE'S MAILBOX DOES NOT BOOT.
 //
-// The change feeds and the Mattermost transport publish onto the edge before
-// the router attaches to it, so the boot makes the edge's mailbox itself,
-// ahead of them. A refusal stops the boot: a node that cannot hold its inbound
+// The change feeds publish onto the edge before the router attaches to it, so
+// the boot makes the edge's mailbox itself, ahead of them. A refusal stops the boot: a node that cannot hold its inbound
 // mail routes nothing while looking healthy.
 //
 // Mutation: drop the edge's own ensure from the boot and from

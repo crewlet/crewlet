@@ -1318,9 +1318,7 @@ func parseOverrides(t *testing.T, args []string) (*flag.FlagSet, string, string,
 //
 // Nothing connects the switch in runIn() to the text in usage(), so a command
 // added to one and not the other works perfectly and is discoverable only by
-// reading the source. A vendor CLI shipped that way for the whole of the
-// rewrite: provisioning, import and resync all worked, and the only list of
-// commands an operator ever sees named GitLab and Mattermost.
+// reading the source.
 //
 // The dispatch is read out of the source rather than exercised, because a
 // switch's cases cannot be enumerated at runtime — which is the same reason

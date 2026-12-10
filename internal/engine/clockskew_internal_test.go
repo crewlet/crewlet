@@ -87,7 +87,7 @@ func (f *aheadRegister) Positions(ctx context.Context) ([]coord.NodePositions, e
 // Kept in beats, the alarm stands, its since unmoved, through slow listings and
 // one blind beat; two blind beats drop it, and a clock back in time clears it.
 //
-// Mutation: drop skewReading from retention.reading or measure a stamp against
+// Mutation: drop the clock's reading from retention.reading or measure a stamp against
 // its previous one (never fires); drop a measure by age, at the first miss, or
 // keep it past two (the slow, between and blind arms fail).
 func TestTheClockSkewAlarmFiresOnARunningNode(t *testing.T) {
@@ -424,10 +424,10 @@ func TestClockSkewNamesTheClockThatMoved(t *testing.T) {
 		},
 	} {
 		for node, want := range c.views {
-			s := &stateLog{nodeID: node}
-			s.recordSkew(s.measureSkew(c.rows))
+			clock := newFleetClock()
+			clock.held(measuredBy(node, c.rows))
 			var reading statelog.Reading
-			s.skewReading(&reading)
+			clock.skewReading(&reading)
 			fired, up := alarmOf(statelog.Report{Alarms: statelog.Evaluate(reading)},
 				statelog.KindClockSkew)
 			if fires := len(want.says) > 0; up != fires {
@@ -457,7 +457,7 @@ func TestClockSkewNamesTheClockThatMoved(t *testing.T) {
 		"this node's row with no instant from the store": {
 			{NodeID: "a", At: base}, row("b", drift, 0, 0)},
 	} {
-		if measured := (&stateLog{nodeID: "a"}).measureSkew(rows); measured != nil {
+		if measured := measuredBy("a", rows); measured != nil {
 			t.Errorf("%s: measured %+v, want nothing", name, *measured)
 		}
 	}
@@ -470,16 +470,14 @@ func TestClockSkewNamesTheClockThatMoved(t *testing.T) {
 // beat took is reported after the loop ended.
 func TestAHeartbeatThatStoppedHoldsNoClockMeasure(t *testing.T) {
 	t.Parallel()
-	s := &stateLog{heartbeatNudge: make(chan struct{}, 1)}
+	s := &stateLog{heartbeatNudge: make(chan struct{}, 1), clock: newFleetClock()}
 	ctx, stop := context.WithCancel(t.Context())
 	measured := make(chan struct{}, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		s.beat(ctx, time.Hour, func(context.Context) {
-			s.publishing.Lock()
-			s.recordSkew(&skewMeasure{node: 2 * time.Hour, nodes: 3})
-			s.publishing.Unlock()
+			s.clock.held(&skewMeasure{node: 2 * time.Hour, nodes: 3, joined: true})
 			measured <- struct{}{}
 		})
 	}()
@@ -489,7 +487,7 @@ func TestAHeartbeatThatStoppedHoldsNoClockMeasure(t *testing.T) {
 		t.Fatal("waited 10s for the heartbeat's first beat")
 	}
 	var held statelog.Reading
-	s.skewReading(&held)
+	s.clock.skewReading(&held)
 	if held.ClockSkew != 2*time.Hour {
 		t.Fatalf("a beating heartbeat's measure reads %v, want 2h: this case measures nothing",
 			held.ClockSkew)
@@ -497,7 +495,7 @@ func TestAHeartbeatThatStoppedHoldsNoClockMeasure(t *testing.T) {
 	stop()
 	<-done
 	var after statelog.Reading
-	s.skewReading(&after)
+	s.clock.skewReading(&after)
 	if after.ClockSkew != 0 || after.BrokerClockSkew != 0 || after.ClockSkewNodes != 0 ||
 		after.ClockSkewBound != 0 {
 		t.Errorf("a heartbeat that has stopped still reports a measure of %v (the member %v, "+
@@ -514,10 +512,10 @@ func TestAHeartbeatThatStoppedHoldsNoClockMeasure(t *testing.T) {
 // leave the misses counted across a measure, and a step below fails.
 func TestAClockMeasureStandsUntilTwoBeatsInARowCannotRenewIt(t *testing.T) {
 	t.Parallel()
-	s := &stateLog{}
+	clock := newFleetClock()
 	held := func() time.Duration {
 		var r statelog.Reading
-		s.skewReading(&r)
+		clock.skewReading(&r)
 		return r.ClockSkew
 	}
 	for i, step := range []struct {
@@ -533,7 +531,7 @@ func TestAClockMeasureStandsUntilTwoBeatsInARowCannotRenewIt(t *testing.T) {
 		{nil, 0},
 		{&skewMeasure{node: time.Hour}, time.Hour}, // measured again
 	} {
-		s.recordSkew(step.measured)
+		clock.held(step.measured)
 		if got := held(); got != step.want {
 			t.Errorf("after beat %d (measured %v) the reading holds %v, want %v",
 				i+1, step.measured != nil, got, step.want)
@@ -602,4 +600,29 @@ func kindsOf(report statelog.Report) []statelog.Kind {
 		out = append(out, a.Kind)
 	}
 	return out
+}
+
+// measuredBy is the alarm's measure node takes off rows, its own read back
+// among them and joining the median, as a data node's does.
+func measuredBy(node string, rows []coord.NodePositions) *skewMeasure {
+	var own *clockRow
+	var peers []clockRow
+	for _, row := range rows {
+		if c := positionsClock(row); row.NodeID == node {
+			own = &c
+		} else {
+			peers = append(peers, c)
+		}
+	}
+	if own == nil || own.at.IsZero() || own.stored.IsZero() {
+		return nil
+	}
+	return measureSkew(*own, peers, true)
+}
+
+// held records one beat whose alarm measure is m, nil a miss, as a beat does.
+func (c *fleetClock) held(m *skewMeasure) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.record(clockReading{skew: m}, "the case measured nothing")
 }

@@ -249,7 +249,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "speech-worker":
 		// The literal is speech.WorkerCommand, held together as mcp-relay's.
 		return speech.RunWorker(rest, os.Stdin, stdout, stderr)
-	case "gitlab", "github", "jira", "slack", "confluence", "mattermost":
+	case "gitlab", "github", "jira", "slack", "confluence":
 		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
 		usage(stderr)
@@ -325,7 +325,6 @@ Usage:
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
   crewlet slack <cmd>         Retired: each agent's Slack app is the reconcile loop's
   crewlet confluence <cmd>    Register the inbound hooks; publish markdown and tool skills into spaces
-  crewlet mattermost <cmd>    Diagnose a Mattermost install
   crewlet version             Print the version
   crewlet help                Show this message
 

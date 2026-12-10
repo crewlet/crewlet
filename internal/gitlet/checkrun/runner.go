@@ -211,10 +211,21 @@ type Options struct {
 	Metrics *metrics.Recorder
 	Logger  *slog.Logger
 	Now     func() time.Time
+	// Clock is the fleet's time a claim stamps its row's StartedAt on; nil is
+	// Now, this node's own clock alone.
+	Clock Clock
 	// Unread reports an error the estate answers where nothing ran a request and a data node
 	// refused a key it carries; an ending so refused is sent again without its counts. Nil sends
 	// no ending again without its counts.
 	Unread func(error) bool
+}
+
+// Clock is the fleet's time a running attempt's StartedAt is stamped on, at
+// the latest, and aged on by another node's sweep, at the earliest, so a
+// sweep never ends a live check early (coord.FleetTime, ADR-0203).
+type Clock interface {
+	Latest() time.Time
+	Earliest() time.Time
 }
 
 // ErrOptions is an Options value New refuses, wrapped naming every field.
@@ -546,8 +557,8 @@ func (r *Runner) consider(ctx context.Context, w *walking, c gitlet.RunnableChec
 	if !room || !r.reserve(c.CheckKey, bounded) {
 		return time.Time{}
 	}
-	started := r.now()
-	if !r.claim(ctx, c, started) {
+	started, stamped := r.now(), r.stamp()
+	if !r.claim(ctx, c, stamped) {
 		r.release(c.CheckKey)
 		return time.Time{}
 	}
@@ -555,7 +566,7 @@ func (r *Runner) consider(ctx context.Context, w *walking, c gitlet.RunnableChec
 	go func() { //nolint:contextcheck // The run is the runner's, not this walk's: it runs under r.life, so a walk that ends never cuts the box it started, and records its ending under Stop's context.
 		defer r.wg.Done()
 		defer r.release(c.CheckKey)
-		r.run(c, started)
+		r.run(c, started, stamped)
 	}()
 	return time.Time{}
 }
@@ -725,6 +736,16 @@ func (r *Runner) runs(attempt gitlet.CheckKey) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.running[attempt]
+}
+
+// stamp is the instant a claim writes on its row, which the home's sweep ages
+// on another node: the fleet's latest, this node's own clock where Options
+// names no fleet time.
+func (r *Runner) stamp() time.Time {
+	if r.o.Clock == nil {
+		return r.now()
+	}
+	return r.o.Clock.Latest()
 }
 
 // claim asks for c claimed by this node at started, and answers whether this

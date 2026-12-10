@@ -642,3 +642,27 @@ func TestARunnerTakesAWholeTimingOrNone(t *testing.T) {
 		}
 	}
 }
+
+// A RUNNER STAMPS ITS CLAIM ON THE FLEET'S TIME: the running row's StartedAt is
+// the latest its fleet time reads, which another node's sweep ages, never its
+// own clock, here 40 minutes off; and the record naming its box repeats that
+// claim, so the box is named.
+//
+// Mutation: stamp the claim, or the box's record, on the runner's own clock,
+// and the row's StartedAt, or its box, is wrong, red.
+func TestARunnerStampsItsClaimOnTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	stamp := time.Now().UTC().Add(-40 * time.Minute).Truncate(time.Second)
+	o := f.options("git-a", 1, &order{nodes: []string{"git-a"}})
+	o.Clock = fleetAt{earliest: stamp.Add(-2 * time.Second), latest: stamp}
+	f.runner(o)
+	check := f.queue(oidOf("a"), def("unit", time.Minute))
+	box := f.container.box(t)
+	running := f.await(check, "named its box", func(r gitlet.CheckRow) bool { return r.Box == box.ID() })
+	if !running.StartedAt.Equal(stamp) {
+		t.Errorf("the running row's StartedAt = %s, want the fleet's latest %s", running.StartedAt, stamp)
+	}
+	f.container.end(box, 0, "ok\n")
+	f.ended(check)
+}

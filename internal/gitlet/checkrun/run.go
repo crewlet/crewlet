@@ -75,14 +75,14 @@ const logContentType = "text/plain; charset=utf-8"
 // run is one claimed attempt, from its box to its ending, under the runner's
 // life. It records an ending on every path but two: the row ended by somebody
 // else, which needs none, and a fault the suites inject at the claim.
-func (r *Runner) run(c gitlet.RunnableCheck, claimed time.Time) {
+func (r *Runner) run(c gitlet.RunnableCheck, claimed, stamped time.Time) {
 	ctx := r.life
 	if r.o.Faults != nil {
 		if err := r.o.Faults.Hit(ctx, gitletfault.CheckAfterClaim, 0); err != nil {
 			return
 		}
 	}
-	a := &attempt{r: r, c: c, claimed: claimed}
+	a := &attempt{r: r, c: c, claimed: claimed, stamped: stamped}
 	f, opID := a.run(ctx)
 	if f == nil {
 		return
@@ -114,6 +114,9 @@ type attempt struct {
 	r       *Runner
 	c       gitlet.RunnableCheck
 	claimed time.Time
+	// stamped is the claim's StartedAt on the row, on the fleet's time: what a
+	// record repeating the claim names, never a deadline of this node's.
+	stamped time.Time
 	// timeout is the check's own, held to the company's.
 	timeout time.Duration
 }
@@ -344,7 +347,7 @@ func (a *attempt) nameBox(ctx context.Context, box string) bool {
 	r := a.r
 	res, err := r.o.Estate.Checks(ctx, gitlet.ChecksRequest{OpID: statelog.NewOpID(r.now(), "code_check_box"),
 		Started: &gitlet.CheckStarted{CheckKey: a.c.CheckKey, Runner: r.o.NodeID,
-			Placement: gitlet.PlacementContainer, Box: box, StartedAt: a.claimed}})
+			Placement: gitlet.PlacementContainer, Box: box, StartedAt: a.stamped}})
 	switch {
 	case err != nil:
 		r.log.WarnContext(ctx, "code_check_box_unnamed", "repo_id", a.c.RepoID, "check", a.c.Name, "box", box,
