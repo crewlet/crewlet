@@ -591,7 +591,8 @@ type TurnTally struct {
 	// DurationMS is every segment's own span summed — each from its start
 	// to its end, the time it held a seat — and so not the wall clock from
 	// the first start to the last end, which would count the turn's park
-	// on its executor as work.
+	// on its executor as work. The usage domain's busy time counts the
+	// same spans off each segment's own record, as they pass (ADR-0202).
 	DurationMS int `json:"duration_ms"`
 	// Failed is whether the turn failed: an error, or a failed decision,
 	// and never a person's stop — the rule [AgentTurnCompleted.Failed]

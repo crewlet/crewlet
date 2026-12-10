@@ -40,6 +40,7 @@ func TestEveryUsageCountSeeksItsWindow(t *testing.T) {
 		{"the spend", usageTokensSQL},
 		{"a person's spend", usagePeopleSQL},
 		{"the ended turns", usageEndedTurnsSQL},
+		{"the turn segments", usageSegmentsSQL},
 		{"the reads", usageReadsSQL},
 		{"the repository reads", usageRepoReadsSQL},
 		{"the changes and reviews", usageCodeSQL},
@@ -277,6 +278,19 @@ func seeksWindowProbingEachRow(t *testing.T, name, plan string) {
 			strings.HasPrefix(step, "SCAN u"), strings.Contains(step, "LIST SUBQUERY"),
 			strings.Contains(step, "custody_unsettled_rows") && !strings.HasPrefix(step, "SEARCH u "):
 			t.Errorf("%s: the plan is %q: step %q walks what it should seek", name, plan, step)
+		case strings.HasPrefix(step, "SEARCH e ") && strings.Contains(step, "crewlet_events_segment_start_idx"):
+			logSteps++
+			if !strings.Contains(step, "segment_start>") || !strings.Contains(step, "segment_start<") {
+				t.Errorf("%s: the plan is %q: step %q does not seek the segments' starts within "+
+					"both bounds, so it walks every segment that began before the day", name, plan, step)
+			}
+		case strings.HasPrefix(step, "SEARCH e ") && strings.Contains(step, "crewlet_events_segment_ms_idx"):
+			// THE SEGMENTS LONGER THAN A DAY, the one seek bounded below alone.
+			logSteps++
+			if !strings.Contains(step, "segment_ms>") {
+				t.Errorf("%s: the plan is %q: step %q does not seek the segments by their span",
+					name, plan, step)
+			}
 		case strings.HasPrefix(step, "SEARCH e ") || strings.HasPrefix(step, "SEARCH crewlet_events"):
 			logSteps++
 			if !strings.Contains(step, "event_time>") || !strings.Contains(step, "event_time<") {

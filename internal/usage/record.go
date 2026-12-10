@@ -582,10 +582,10 @@ type Turns struct {
 	// Durations is every ended turn's duration, as a histogram.
 	Durations Hist `json:"duration_hist"`
 
-	// BusyMS is the sum of every ended turn's duration, in milliseconds:
-	// the seat's busy time that day on its node, exact rather than read off
-	// the histogram's bins. Nil on a record a build before it published,
-	// which said nothing of it, so a reader tells "not measured" from none.
+	// BusyMS is the seat's busy time that day on its node, in milliseconds:
+	// the part of every turn segment's span inside the day, a running one's
+	// included, whichever turns they belong to (ADR-0202). Nil on a record a
+	// build before it published, so a reader tells "not measured" from none.
 	BusyMS *int64 `json:"busy_ms,omitempty"`
 
 	LastEndedAt time.Time `json:"last_ended_at,omitzero"`

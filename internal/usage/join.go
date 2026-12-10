@@ -547,8 +547,8 @@ func joinTurns(d, a *Turns) *Turns {
 	return &t
 }
 
-// joinBusy is the larger busy time of two values of one day, as the turns
-// that ended only grow; one a record did not measure yields to the other.
+// joinBusy is the larger busy time of two values of one day, as the segments
+// counted in it only grow; one a record did not measure yields to the other.
 func joinBusy(d, a *int64) *int64 {
 	switch {
 	case d == nil:

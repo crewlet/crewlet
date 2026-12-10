@@ -1331,7 +1331,8 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// here every path publishes the completion below, so each start this
 	// frame makes is paired. A resume gathers no context of its own, so
 	// nothing slow is being skipped by waiting.
-	e.publishTurnStarted(ctx, tel, in.Run.DelegationDepth, in.Run.DelegationChain, true)
+	abandon := e.publishTurnStarted(ctx, tel, in.Run.DelegationDepth, in.Run.DelegationChain, true)
+	defer abandon()
 	// AND WHAT IT HOLDS, answered for by this node while the segment runs,
 	// as on the dispatch path — the row carries them too. See codeholds.go.
 	defer e.turnHolds.running(tel.holds)()
