@@ -778,7 +778,7 @@ The **audit summary** is prefilled from the changes and recorded with the revisi
 
 A save whose answer is lost (a dropped connection, a gateway timeout) may still have been stored. The builder never assumes either way: it reads the revision history and treats the save as done when it finds a revision whose parent is the draft's base and whose summary carries the write id. It walks back from the active revision, so it also finds a save somebody has built on since; it then says "Saved. Revision `<id>`, built on it, is active now.", naming that later revision, which every node applies with your changes in it. If the save did not land, it says so and offers to save again. If the engine cannot be asked, editing pauses and the review offers **Check again** and **Save again**; a second save carries the same write id, so a first save that did land is recognized as yours rather than replayed on top of itself.
 
-The same holds when you leave the builder, or the tab reloads, before the answer arrives. The kept draft is marked with the save's write id before the save is sent, so the next time the builder opens in this tab it settles that save first. If it landed, the builder says "Your last save was stored and is being applied" (or, when a revision built on it is active by then, "Your last save was stored. Revision `<id>`, built on it, is active now.") and does not offer the draft again, since replaying it onto its own revision would apply every change twice. If it did not, the draft comes back as any kept draft does. While the engine still cannot say, editing stays paused, with **Check again**. Coming back while that save is still on its way, the builder waits for its own answer before settling anything.
+The same holds when you leave the builder, or the tab reloads, before the answer arrives. The kept draft is marked with the save's write id before the save is sent, so the next time the builder opens in this tab it settles that save first. If it landed, the builder says "Your last save was stored and is being applied" (or, when a revision built on it is active by then, "Your last save was stored. Revision `<id>`, built on it, is active now.") and does not offer the draft again, since replaying it onto its own revision would apply every change twice. If it did not, the draft comes back as any kept draft does. While the engine still cannot say, editing stays paused, with **Check again**; when it names a wait, the builder asks again by itself once the wait is out. Coming back while that save is still on its way, the builder waits for its own answer before settling anything.
 
 ### After saving
 
@@ -873,9 +873,10 @@ setup flow in Company › Integrations) is found at the next check, not at the
 save. The status reads "The configuration changed", editing pauses, and a
 banner offers **Show what changed** (the newer revision against the draft's
 base, to a reader who may read the company document) and **Update my draft**.
-A builder with no changes moves onto the newer revision by itself. An open
-editor keeps what you typed and the selection stays, so an unapplied edit
-applies to the newer revision.
+A builder with no changes moves onto the newer revision by itself, asking
+again once any wait the engine names is out. An open editor keeps what you
+typed and the selection stays, so an unapplied edit applies to the newer
+revision.
 
 Updating replays each change onto the revision the engine holds now, with one
 of three outcomes:

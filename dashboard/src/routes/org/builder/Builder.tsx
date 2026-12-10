@@ -155,8 +155,8 @@ import { ReviewSaveDialog } from "./ReviewSaveDialog.tsx";
 import { AfterSaveStrip, shortRevision } from "./AfterSaveStrip.tsx";
 import { CreateCompany, managedModelSentence, NextSteps } from "./CreateCompany.tsx";
 import { clearSavedRevision, recordSavedRevision, useSavedRevision } from "./savedRevision.ts";
-import { answerThroughWaits, configTransport } from "~/protocol/configWrite.ts";
-import { browserClock, randomKeys, sessionDraftStorage } from "./runtime.ts";
+import { configTransport } from "~/protocol/configWrite.ts";
+import { browserClock, randomKeys, sessionDraftStorage, throughWaits } from "./runtime.ts";
 import { useSave, type Landed, type SaveEvents } from "./useSave.ts";
 import { useCheck } from "./useCheck.ts";
 import { useDraftKeeping } from "./useDraftKeeping.ts";
@@ -873,6 +873,10 @@ function BuilderScreen({
         : scopedTransport(transport, state.scope, () => companyName.current),
     [transport, state.scope],
   );
+  // The same, for a request no press asked for: one the engine refused naming
+  // a wait is made again once the wait is out, on the builder's clock.
+  const readWaiting = useMemo(() => throughWaits(readTransport, clock), [readTransport, clock]);
+  const draftWaiting = useMemo(() => throughWaits(draftTransport, clock), [draftTransport, clock]);
 
   const [read, setRead] = useState<{
     answer: HttpAnswer;
@@ -896,11 +900,7 @@ function BuilderScreen({
       // A READ THE ENGINE REFUSED NAMING A WAIT is made again once it is out
       // on the builder's clock, what is drawn standing meanwhile, as a
       // screen's own read is.
-      answerThroughWaits(
-        (signal) => readTransport.current(signal),
-        controller.signal,
-        (fire, ms) => clock.setTimer(fire, ms),
-      ).then(
+      readWaiting.current(controller.signal).then(
         (answer) => {
           if (reading.current?.seq !== seq) return;
           reading.current = null;
@@ -911,7 +911,7 @@ function BuilderScreen({
         },
       );
     },
-    [readTransport, scope, refusedRead, clock],
+    [readWaiting, scope, refusedRead],
   );
 
   // Nothing is read before it is known WHAT to read: a lead's first read of
@@ -1082,7 +1082,7 @@ function BuilderScreen({
     onConflict: () => {},
     onRefused: () => {},
   });
-  const save = useSave({ stateRef, transport: draftTransport, keys, events: saveEvents });
+  const save = useSave({ stateRef, transport: draftTransport, clock, keys, events: saveEvents });
 
   // A SAVE A PREVIOUS VISIT NEVER HEARD BACK FROM is settled before its kept
   // log is offered: it may have landed, and the log replayed onto its own
@@ -1439,7 +1439,7 @@ function BuilderScreen({
       setUpdateNote({ busy: true, message: null });
       try {
         const ready = await readyToUpdate(
-          draftTransport,
+          stand ? draftWaiting : draftTransport,
           { baseRevision: base, conflictRevisionId },
           controller.signal,
           stateRef.current.scope,
@@ -1471,7 +1471,7 @@ function BuilderScreen({
         // Aborted: the Builder went away, or a newer attempt replaced this one.
       }
     },
-    [draftTransport],
+    [draftTransport, draftWaiting],
   );
 
   const conflict = status === "conflict" ? conflictOf(state) : null;
@@ -1487,7 +1487,8 @@ function BuilderScreen({
   // once) it would pause editing behind a banner offering to update nothing.
   // A kept draft still waiting for its decision is left alone: it was offered
   // against this base, and moving the base under the offer would refuse its
-  // Keep.
+  // Keep. No press asks for this update, so it waits out a wait the engine
+  // names, the banner standing meanwhile ([throughWaits]).
   //
   // THROUGH THE UPDATE, NEVER A PLAIN READ. A plain read replaces the draft
   // whole, so an open editor with a typed, unapplied form was drawn as gone

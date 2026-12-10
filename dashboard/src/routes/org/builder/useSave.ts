@@ -29,16 +29,25 @@
  * reloaded, leaves the mark behind, and the next visit hands that attempt to
  * [Save.resume], which settles it exactly as a lost answer is settled here.
  * A save this page still has OUT is waited for first (see [outstanding]).
+ * No press of that visit asked for its settling, so its reads wait out a wait
+ * the engine names, as a screen's own read does ([throughWaits]), for as long
+ * as the Builder stays and no press settles it first.
  */
 
-import { useCallback, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import type { Derived } from "~/protocol/index.ts";
 import { managedSentence } from "~/protocol/configAnswer.ts";
 import { toDocument, type IndexedDocument } from "./model/document.ts";
 import type { KeySource } from "./model/keys.ts";
 import type { BuilderState } from "./model/reducer.ts";
 import type { CheckOutcome, ConflictReason, SettledCheck } from "./model/scheduler.ts";
-import { saveRequest, type BuilderMode, type ConfigTransport } from "./model/transport.ts";
+import {
+  saveRequest,
+  type BuilderMode,
+  type Clock,
+  type ConfigTransport,
+} from "./model/transport.ts";
+import { throughWaits } from "./runtime.ts";
 import { configGuardedReason } from "~/lib/useWriteAccess.ts";
 import {
   classifySave,
@@ -140,11 +149,14 @@ function refusalMessage(outcome: CheckOutcome): string {
 export function useSave({
   stateRef,
   transport,
+  clock,
   keys,
   events,
 }: {
   stateRef: MutableRefObject<BuilderState>;
   transport: ConfigTransport;
+  /** The clock a settle no press asked for waits the engine's wait out on. */
+  clock: Clock;
   keys: KeySource;
   events: MutableRefObject<SaveEvents>;
 }): Save {
@@ -156,6 +168,12 @@ export function useSave({
   const lastAttempt = useRef<SaveAttempt | null>(null);
   // Whether the last attempt is one a previous visit sent (see `resume`).
   const resumed = useRef(false);
+  // A SETTLE NO PRESS ASKED FOR is this visit's: it ends when a later settle
+  // begins or the Builder goes, and the next visit settles what is still
+  // marked. Any other settle runs to its end, as the write it follows does.
+  const waiting = useMemo(() => throughWaits(transport, clock), [transport, clock]);
+  const unasked = useRef<AbortController | null>(null);
+  useEffect(() => () => unasked.current?.abort(), []);
 
   const markUnsettled = (value: boolean) => {
     unsettledRef.current = value;
@@ -185,15 +203,25 @@ export function useSave({
   );
 
   const settle = useCallback(
-    async (attempt: SaveAttempt, currentRevisionId: string | null) => {
+    async (attempt: SaveAttempt, currentRevisionId: string | null, asked = true) => {
       setPhase({ kind: "settling" });
-      const signal = new AbortController().signal;
+      unasked.current?.abort();
+      unasked.current = asked ? null : new AbortController();
+      const signal = unasked.current?.signal ?? new AbortController().signal;
       // A lead's save is found by the unit it sent, which is the draft as it
       // stands: nothing is recorded while an outcome is unknown. A save a
       // previous visit sent has no draft on screen yet (its log waits in
       // storage), so there is nothing to compare.
       const sent = resumed.current ? null : toDocument(stateRef.current.draft).document;
-      const result = await settleUnknownWrite(transport, attempt, currentRevisionId, signal, sent);
+      let result: Awaited<ReturnType<typeof settleUnknownWrite>>;
+      try {
+        const through = asked ? transport : waiting;
+        result = await settleUnknownWrite(through, attempt, currentRevisionId, signal, sent);
+      } catch (err) {
+        // Ended unasked: a later settle took it over, or the Builder went.
+        if (signal.aborted) return;
+        throw err;
+      }
       switch (result.kind) {
         case "landed":
           landed({
@@ -240,7 +268,7 @@ export function useSave({
           return;
       }
     },
-    [transport, landed, events, stateRef],
+    [transport, waiting, landed, events, stateRef],
   );
 
   const save = useCallback(
@@ -354,7 +382,7 @@ export function useSave({
         // Its own answer first, when this page still has the save out: the
         // write may not be stored yet, and settling beside it would say so.
         await outstanding.get(attempt.writeId)?.catch(() => undefined);
-        await settle(attempt, null);
+        await settle(attempt, null, false);
       })();
     },
     [settle, stateRef],

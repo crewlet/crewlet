@@ -8,7 +8,8 @@
  *
  * - The TRANSPORT is not here: it is `protocol/configWrite.ts`'s
  *   `configTransport`, the one path every screen that writes the company
- *   document takes, and the model's `ConfigTransport` is its shape.
+ *   document takes, and the model's `ConfigTransport` is its shape. What is
+ *   here is its form for a request no press asked for ([throughWaits]).
  * - The CLOCK is monotonic (`performance.now`), because the check's debounce
  *   and backoff, and the wait the engine names for a read, are durations and
  *   a wall clock moved by NTP or a suspended laptop would fire them early or
@@ -20,9 +21,10 @@
  *   accessor itself can throw (a sandboxed frame, blocked site data).
  */
 
+import { answerThroughWaits } from "~/protocol/configWrite.ts";
 import type { DraftStorage } from "./model/persistence.ts";
 import type { KeySource } from "./model/keys.ts";
-import type { Clock } from "./model/transport.ts";
+import { isCheckRequest, type Clock, type ConfigTransport } from "./model/transport.ts";
 
 /** A monotonic clock and one-shot timers. */
 export const browserClock: Clock = {
@@ -32,6 +34,27 @@ export const browserClock: Clock = {
     return () => clearTimeout(timer);
   },
 };
+
+/**
+ * `transport` for the builder's requests no press asked for: the document's
+ * read, a save a previous visit sent settled, a draft with no work stood on
+ * a newer revision. A read or a dry run the engine refused naming a wait is
+ * made again once the wait is out on `clock`, as often as it names one,
+ * until its signal ends ([answerThroughWaits]), as a screen's own read is. A
+ * save goes as it is: a write is never sent again unasked.
+ */
+export function throughWaits(transport: ConfigTransport, clock: Clock): ConfigTransport {
+  const again: typeof answerThroughWaits = (read, signal) =>
+    answerThroughWaits(read, signal, (fire, ms) => clock.setTimer(fire, ms));
+  return {
+    send: (request, signal) =>
+      isCheckRequest(request)
+        ? again((s) => transport.send(request, s), signal)
+        : transport.send(request, signal),
+    current: (signal) => again((s) => transport.current(s), signal),
+    revision: (id, signal) => again((s) => transport.revision(id, s), signal),
+  };
+}
 
 /**
  * How many random bytes a minted token carries. Sixteen bytes is 128 bits,

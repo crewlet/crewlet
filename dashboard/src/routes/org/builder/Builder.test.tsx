@@ -27,6 +27,7 @@ import {
   mountBuilder,
   openTab,
   refusal,
+  type SentRequest,
 } from "./testkit.tsx";
 import { withDerived } from "~/test/org.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
@@ -1366,6 +1367,96 @@ describe("a revision saved by somebody else", () => {
     expect(await screen.findByText("Configuration OK")).toBeDefined();
     expect(screen.queryByText("The configuration changed since you started editing.")).toBeNull();
     expect(screen.getByText("editable")).toBeDefined();
+  });
+
+  // NO PRESS ASKS FOR THAT UPDATE, so a read or a dry run of it the engine
+  // refused naming a wait is made again once the wait is out on the
+  // builder's clock, and no sooner, the banner standing meanwhile; made once,
+  // the banner stayed, over the engine's words, until Update my draft was
+  // pressed. Mutations: update as a press does, wait out its reads alone, or
+  // wait on the browser's timer rather than the builder's clock, and this
+  // fails.
+  test.each([
+    ["its read", (r: SentRequest) => r.method === "GET" && r.path === "/config"],
+    [
+      "its dry run",
+      (r: SentRequest) => r.query.get("dry_run") === "true" && r.headers["If-Match"] === '"r2"',
+    ],
+  ])(
+    "an untouched draft is stood on the newer revision once the wait the engine named for %s is out",
+    async (_, refused) => {
+      const engine = new Engine(company());
+      const { store, advance } = mountBuilder({ engine, org: named });
+      await screen.findByText("Configuration OK");
+      await settled(() => engine.requests.length);
+      const next = company();
+      next.roles![1]!.goal = "Design things";
+      engine.document = next;
+      engine.revision = "r2";
+      let refusals = 0;
+      engine.script = (r) => {
+        if (refusals > 0 || !refused(r)) return null;
+        refusals++;
+        return json(
+          { error: "unavailable", message: "The engine cannot serve this right now." },
+          503,
+          { "Retry-After": "2" },
+        );
+      };
+      const from = engine.requests.length;
+      const asked = () => engine.requests.slice(from).filter(refused).length;
+      act(() => store.applyOrg(withDerived({ name: "Acme", roles: [], units: [] })));
+      await settled(() => engine.requests.length);
+      expect(refusals).toBe(1);
+      expect(asked()).toBe(1);
+      advance(1_999);
+      await settled(() => engine.requests.length);
+      expect(asked()).toBe(1);
+      expect(
+        screen.getByText("The configuration changed since you started editing."),
+      ).toBeDefined();
+      advance(1);
+      await settled(() => engine.requests.length);
+      expect(asked()).toBeGreaterThanOrEqual(2);
+      await waitFor(() =>
+        expect(
+          screen.queryByText("The configuration changed since you started editing."),
+        ).toBeNull(),
+      );
+      expect(await screen.findByText("Configuration OK")).toBeDefined();
+      expect(engine.checks().at(-1)!.headers["If-Match"]).toBe('"r2"');
+      expect(screen.getByText("editable")).toBeDefined();
+    },
+  );
+
+  // ...FOR AS LONG AS THE BUILDER STAYS: left during the wait, the update
+  // asks nothing more. Mutation: keep the update's wait past the Builder's
+  // going, and this fails.
+  test("an untouched draft's update waiting out the engine asks nothing more once the builder is left", async () => {
+    const engine = new Engine(company());
+    const { store, clock } = mountBuilder({ engine, org: named });
+    await screen.findByText("Configuration OK");
+    await settled(() => engine.requests.length);
+    engine.document = company();
+    engine.revision = "r2";
+    let refusals = 0;
+    engine.script = (r) => {
+      if (refusals > 0 || r.method !== "GET" || r.path !== "/config") return null;
+      refusals++;
+      return json(
+        { error: "unavailable", message: "The engine cannot serve this right now." },
+        503,
+        { "Retry-After": "2" },
+      );
+    };
+    act(() => store.applyOrg(withDerived({ name: "Acme", roles: [], units: [] })));
+    await settled(() => engine.requests.length);
+    expect(refusals).toBe(1);
+    const reads = engine.sent("GET", "/config").length;
+    cleanup();
+    act(() => clock.advance(30_000));
+    await settled(() => engine.requests.length);
+    expect(engine.sent("GET", "/config")).toHaveLength(reads);
   });
 
   test("a draft with work is not moved: the change is offered as an update", async () => {
