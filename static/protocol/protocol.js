@@ -5491,7 +5491,7 @@ function writeFailed(err) {
 		kind: "unknown",
 		reason: err.status === 0 ? CONNECTION_DROPPED : `The answer was lost (status ${err.status}).`
 	};
-	const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+	const wait = engineWaitMs(err);
 	const retryable = wait !== null;
 	const detail = code !== "" && WORDED_FOR_A_PERSON.has(code) ? err.detail : "";
 	return {
@@ -5781,7 +5781,7 @@ async function attempt(tool, args, opId, options) {
 function refusalOf(tool, opId, err, floors) {
 	const failed = writeFailed(err);
 	if (failed.kind === "unknown") {
-		const wait = err.retryHint === null ? null : retryAfterMs(err.retryHint);
+		const wait = engineWaitMs(err);
 		return {
 			kind: "unknown",
 			tool,
