@@ -500,7 +500,7 @@ refused naming its field, a report's lists and errors cut to fit.
 
 | Bucket | Its records at their widest |
 |---|---|
-| leases, duties | a lease: resource, owner and preferred node each `coord.MaxLeaseNameBytes` (256 bytes) beside its 8 KiB Meta, 9,190 bytes; the widest a writer names is a person's control of a browser, 118 bytes, and a growth act's lease is its account's SHA-256, whatever the account |
+| leases, duties | a lease: resource, owner and preferred node each `coord.MaxLeaseNameBytes` (256 bytes) beside its 9 KiB Meta, 10,214 bytes; the widest a writer names is a person's control of a browser, 118 bytes, and a growth act's lease is its account's SHA-256, whatever the account |
 | epochs | a resource's epoch and preferred node, 571 bytes |
 | sandbox runs | a run's record and each of its three parts, each a class of its own at a run's value; a session's claim, each part `coord.MaxSessionClaimPartBytes` (128 bytes, a box's session id's own bound), 420 bytes |
 | config-apply status | three revisions and a status of `coord.MaxApplyNameBytes` (64 bytes) and an error cut to 2,000, 12,460 bytes |
