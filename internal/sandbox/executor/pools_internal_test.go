@@ -48,6 +48,11 @@ func TestANodeKeepsThePoolsItRunsWithTheLimitsRoom(t *testing.T) {
 				got, want)
 		}
 	}
+	more := boxes
+	more.LiveAdvances++
+	if got, want := LiveAdvancePoolBytes(), more.MemoryPools(16<<30)-boxes.MemoryPools(16<<30); got != want {
+		t.Errorf("one more set of stage buffers is said to add %d bytes to the pools, and adds %d", got, want)
+	}
 }
 
 // THE LARGE SLOT IS COUNTED AT THE LARGER OF ITS TWO HOLDERS, never their sum:
@@ -106,9 +111,13 @@ func TestTheScrubsLongestValueIsWithinItsBound(t *testing.T) {
 // Mutation: drop the cores' cap, or the floor of one.
 func TestLiveReadingsRedactAtTheTurnsAtMostTheCores(t *testing.T) {
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
-	for _, tc := range []struct{ turns, want int }{{32, 4}, {4, 4}, {3, 3}, {1, 1}, {0, 1}} {
-		if got := LiveAdvances(tc.turns); got != tc.want {
-			t.Errorf("%d turns on 4 cores redact %d reads at once, want %d", tc.turns, got, tc.want)
+	for _, tc := range []struct {
+		turns, want int
+		by          string
+	}{{32, 4, "cores"}, {5, 4, "cores"}, {4, 4, "turns"}, {3, 3, "turns"}, {1, 1, "turns"}, {0, 1, "turns"}} {
+		if got, by := LiveAdvancesAtMost(tc.turns); got != tc.want || by != tc.by {
+			t.Errorf("%d turns on 4 cores redact %d reads at once, bounded by %s, want %d by %s",
+				tc.turns, got, by, tc.want, tc.by)
 		}
 	}
 }

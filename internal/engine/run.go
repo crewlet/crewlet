@@ -1100,10 +1100,15 @@ type Engine struct {
 	// before the node: the reads of its runs' boxes it makes at once
 	// ([sandbox.CoordinatorOptions.Collections]).
 	turns int
-	// liveAdvances is executor.LiveAdvances of turns, read once at boot: the
-	// sets of stage buffers its live readings redact through, and the sets
-	// its memory lines count for them (gitWork).
-	liveAdvances int
+	// liveAdvancesAtMost is executor.LiveAdvancesAtMost of turns, read once
+	// at boot, and liveAdvancesBy what bounds it: the most sets of stage
+	// buffers its memory lines may keep ([Engine.budgetNode]).
+	liveAdvancesAtMost int
+	liveAdvancesBy     string
+	// stageSets are the sets its live readings redact through, made once
+	// with its memory lines and as many as they count
+	// ([Engine.keepLiveAdvances]); nil until then.
+	stageSets atomic.Pointer[stageSets]
 
 	// history is the fleet's turn-level history reader, and stopHistoryServe
 	// withdraws this node as an answerer (history.go).
@@ -1776,7 +1781,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		usageSettled:        opts.usageSettled,
 		resumeGate:          opts.resumeGate,
 		turns:               node.TurnsAtOnce(opts.Bootstrap.Node.MaxConcurrent),
-		liveAdvances:        executor.LiveAdvances(node.TurnsAtOnce(opts.Bootstrap.Node.MaxConcurrent)),
 		sandboxSeats:        map[string]bool{},
 		bridge:              bridge,
 		boxTokens:           boxTokens,
@@ -1799,6 +1803,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
+	e.liveAdvancesAtMost, e.liveAdvancesBy = executor.LiveAdvancesAtMost(e.turns)
 	e.nextStart = opts.NextStart
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)

@@ -19,8 +19,9 @@ type NodeWork struct {
 	// once for its peers (the engine's boxReadsHeld): the base tier's count,
 	// on a node hosting boxes.
 	Turns, PeerReads int
-	// LiveAdvances is how many reads of its live readings redact at once
-	// ([LiveAdvances]), a set of stage buffers each, on a node hosting boxes.
+	// LiveAdvances is how many reads of its live readings redact at once, a
+	// set of stage buffers each, on a node hosting boxes: what the node's
+	// memory backs of [LiveAdvancesAtMost] (internal/nodebudget's Node.Of).
 	LiveAdvances int
 	// PersonReads is whether the node answers people's reads of transcripts,
 	// as its API does on a node serving ingress.
@@ -48,8 +49,8 @@ func (w NodeWork) MemoryPools(memory int64) int64 {
 
 // liveAdvanceHeldBytes is what a read of a live reading holds past what the
 // reading keeps: the set of stage buffers its redaction writes through
-// (redact.StageSetBytes), of which the node's readings take [LiveAdvances]
-// at most, each kept once filled. What a reading keeps between reads
+// (redact.StageSetBytes), of which the node's readings take
+// [NodeWork.LiveAdvances] at most, each kept once filled. What a reading keeps between reads
 // (redact.Stream.Retained) is the reading's.
 func liveAdvanceHeldBytes() int64 { return int64(redact.StageSetBytes()) }
 
@@ -97,11 +98,20 @@ func (w NodeWork) transcriptReads() int {
 // leaves internal/sandbox's SessionScrubWait 21 s.
 const limitHeadroomHalves = 3
 
-// LiveAdvances is how many reads of a node of turns' live readings redact at
-// once, the free list's sets (sandbox.LiveFeedsOptions.Advances) and the sets
-// [NodeWork.MemoryPools] counts: its turns, at most GOMAXPROCS, at least one.
-// A read holding a set is CPU work, so holders past the cores add memory, not
-// throughput. GOMAXPROCS follows the container's CPU limit; the engine reads
-// this once, at boot, for both, so a later change of the runtime's leaves the
-// list at what the budget counted.
-func LiveAdvances(turns int) int { return max(1, min(turns, runtime.GOMAXPROCS(0))) }
+// LiveAdvancesAtMost is the most reads of a node of turns' live readings
+// redact at once, and what bounds it ("turns" or "cores"): its turns, at most
+// GOMAXPROCS, at least one. A read holding a set is CPU work, so holders past
+// the cores add memory, not throughput. The node's memory may bound it lower
+// (internal/nodebudget's Lines.LiveAdvances). GOMAXPROCS follows the
+// container's CPU limit; the engine reads this once, at boot, so a later
+// change of the runtime's leaves the sets where the budget counted them.
+func LiveAdvancesAtMost(turns int) (int, string) {
+	if cores := runtime.GOMAXPROCS(0); cores < turns {
+		return max(1, cores), "cores"
+	}
+	return max(1, turns), "turns"
+}
+
+// LiveAdvancePoolBytes is what one more set of stage buffers adds to
+// [NodeWork.MemoryPools]: the set with the heap's room under the limit.
+func LiveAdvancePoolBytes() int64 { return liveAdvanceHeldBytes() * limitHeadroomHalves / 2 }

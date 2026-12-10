@@ -1090,6 +1090,17 @@ leaves is for what no line counts: native fragmentation. `engine_memory_limit`
 logs the limit, the memory and where it was read, what git holds, everything
 held outside the runtime and the boxes' line.
 
+A node running seats keeps one **set of stage buffers** (38 MiB of its
+runtime's line) for the reads of its [live readings](../concepts/code-sandbox.md#watching-a-run-live)
+beside its other floors; a node whose boxes run on its own host and whose memory
+cannot hold it beside them and its boxes' floor is refused at boot, naming the
+shortfall. It keeps one set more
+for each 38 MiB its memory leaves past those floors (its boxes' line past its
+floor, or past Gitlet's 2 GiB a core or the engine's own share), up to its
+turns and its cores. `engine_live_advances` logs how many and what bounded
+them (`turns`, `cores` or `memory`); where memory did, it names the memory one
+more set and every set up to the cap would need.
+
 Inside the limit, the payload answers a node builds for its peers (a read of
 a box, a history or memory page, an assistant replay, a live relay's batches,
 a bridged call's frame, a run's tail, a code search's part, a knowledge
@@ -1121,7 +1132,9 @@ the memory leaves, in this order of keeping:
 4. on a Gitlet node, Gitlet's 2 GiB for each core the rest backs whole, and never
    less than the 512 MiB of the one transfer it always runs
    ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node));
-5. the boxes, everything left.
+5. the live readings' sets of stage buffers past the first, 38 MiB each, up to
+   the node's turns and cores ([The engine's memory limit](#the-engines-memory-limit));
+6. the boxes, everything left.
 
 A node hosting no such runs keeps no line, and sizes everything as before.
 
@@ -1976,7 +1989,7 @@ Every figure above is of the memory the executor's pools, the answers in flight,
 [page cache](#the-page-cache) and the read lane leave: a Gitlet node keeps them first and sizes
 Gitlet by what is left
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), 107 MiB for the
-transcript reads its API answers and 1 959 MiB and 38 MiB more a core where it runs seats too, 284 MiB for the answers in flight, a
+transcript reads its API answers and 1 997 MiB where it runs seats too, and 38 MiB for each further set of stage buffers its memory backs past its floors, 284 MiB for the answers in flight, a
 sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
 running seats also holds its harness calls and boxes
 ([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools

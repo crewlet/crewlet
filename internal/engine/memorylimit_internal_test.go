@@ -99,7 +99,7 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 				t.Errorf("the node set limits %v, want [%d]: nine tenths of the memory less the transfers, the "+
 					"budget, the page cache and the read lane", got, limit)
 			}
-			pools := gitWork(boot.Profile("node-a"), &boot, e.liveAdvances).MemoryPools(shape.memory)
+			pools := gitWork(boot.Profile("node-a"), &boot).MemoryPools(shape.memory)
 			if overhead := runtimeOverhead(); limit < pools+overhead {
 				t.Errorf("the limit %d is short of the pools %d with the runtime's overhead %d", limit, pools,
 					overhead)
