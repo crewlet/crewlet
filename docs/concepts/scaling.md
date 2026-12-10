@@ -380,9 +380,9 @@ flowchart TD
   restart is refused too, and a write whose id the file refuses runs nothing
   there. The ids that arrive while one commit is in flight share the next, so a
   burst of writes costs one fsync per commit, not one per write. An estate
-  request and every fleet broker request also name the node they are asked of as
-  it runs now, the owner of its presence lease, and only that node under that
-  boot takes one: a copy reaching another node runs nothing there and takes no
+  request, every fleet broker request and an Ask Crewlet stop also name the node
+  they are asked of as it runs now, the owner of its presence lease, and only
+  that node under that boot takes one: a copy reaching another node runs nothing there and takes no
   id, and a node restarted since its asker read the fleet's presence answers
   that it ran nothing, naming its own boot in its signed answer. That is no
   fault: the asker asks that boot once more at once, inside the same wait, and
@@ -394,7 +394,7 @@ flowchart TD
   run only once ends with its outcome unknown rather than being asked of another
   node, and the asker logs a warning naming both boots and counts
   `crewlet.estate.duplicate_boots` (`crewlet.broker.duplicate_boots` for a
-  broker request). So does an answer whose boot there was no time left to ask,
+  broker request, `crewlet.assistant.duplicate_boots` for a stop). So does an answer whose boot there was no time left to ask,
   without the warning: the boot first asked may be alive. Every id is also held
   in memory, about 20 bytes each, in five-minute buckets freed as each ends, so
   a channel's memory is its request rate times its window. There is no cap: one
@@ -417,9 +417,10 @@ A read waits up to fifteen seconds on one data node before the next is asked, a
 write up to a minute (or the caller's own deadline); none is ever longer than
 the caller's deadline. The request carries that wait, and the data node counts
 it from the request's arrival on its own clock, so a node whose clock stands
-ahead of the asker's still has all of it; it takes the request only until the
-asker's deadline by its own clock, so one ahead by more than the wait refuses
-it ([Every machine's clock](../guides/deployment.md#every-machines-clock)).
+ahead of the asker's still has all of it; it takes the request until the
+asker's deadline by the asker's clock and two hours more by its own, so only
+one ahead by more than those two hours and the wait refuses it
+([Every machine's clock](../guides/deployment.md#every-machines-clock)).
 Every request carries the asking node's own writes as a floor, so the
 answering node has applied them or says it is behind; see
 [Read Consistency](../guides/consistency.md#reading-your-own-write-back). It says

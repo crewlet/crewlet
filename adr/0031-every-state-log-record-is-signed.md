@@ -49,6 +49,22 @@
   - `internal/browser/screen.TestAFollowerTakesOnlyTheHubItsReplyNamedAndOnlyNewer`
   - `internal/browser/screen.TestANodeAsksOneLaunchsHolderAtMostOnceAFloor`
   - `internal/browser/screen.TestAnAskOutlivesTheReaderThatStartedIt`
+  - `internal/estate.TestARequestIsAdmittedUntilItsDeadlinePlusTheEstatesAllowance`
+  - `internal/codesearch.TestASearchIsAdmittedUntilItsDeadlinePlusTheChannelsAllowance`
+  - `internal/codesearch.TestAGitletNodeASearchDoesNotAssignKeepsNoID`
+  - `internal/engine.TestAnMCPTestIsAdmittedUntilItsDeadlinePlusTheChannelsAllowance`
+  - `internal/engine.TestANodeAnMCPTestDoesNotAskKeepsNoID`
+  - `internal/engine.TestARelayAskIsAdmittedUntilItsDeadlinePlusTheChannelsAllowance`
+  - `internal/engine.TestANoteIsAdmittedUntilItsDeadlinePlusTheChannelsAllowance`
+  - `internal/engine.TestABrokerRequestIsAdmittedUntilItsDeadlinePlusTheChannelsAllowance`
+  - `internal/httprelay.TestARelayedRequestIsAdmittedUntilItsDeadlinePlusItsChannelsAllowance`
+  - `internal/assistant/live.TestAReplayAndAStopAreAdmittedUntilTheirDeadlinePlusTheChannelsAllowance`
+  - `internal/assistant/live.TestAStopNotForThisProcessRunsNothingAndKeepsNoID`
+  - `internal/assistant/live.TestAStopReplayedAfterARestartStopsNothing`
+  - `internal/assistant/live.TestAStopFollowsARestartOnce`
+  - `internal/assistant/live.TestTwoProcessesUnderOneNodeIDLeaveAStopUnknown`
+  - `internal/assistant/live.TestAReplaysReadEndsWithItsAskersWait`
+  - the compiler: the allowance is an argument of `signedask.New` and `signedask.NewOneWay`, so a channel built without one does not compile
 - **Cost-when-tried:** both readers shipped handing the frame on, and neither failed as a signature bug. The applier put the framed bytes on `Record.Payload`, which every domain decodes, so every record came back `invalid character 'c' looking for beginning of value` from inside the apply transaction — the position never moved, health read the node as BEHIND rather than broken, and it shed its seats to a peer that would have done the same. The change feed read the same bytes and acknowledged each one under its own rule for a record it cannot decode, so every notification in the company stopped.
 - **Tag-status:** unreleased
 
@@ -344,7 +360,7 @@ node's clock, and two machines' clocks stand up to two hours apart before
 `clock_skew` is raised, so a follower whose clock ran more than the validity
 ahead refused every frame and showed the turn only at each keepalive's replay.
 The channel states an allowance for two clocks (`live.FrameClockAllowance`,
-two hours, the option `signedask.NewOneWay` takes as `signedask.New` does), and
+two hours, an argument of `signedask.NewOneWay` as of `signedask.New`), and
 a follower believes a frame until its validity and that allowance have passed
 by its own clock. A copy replayed inside them, which opens on its own turn
 alone, shows nothing twice and nothing out of order: a follower writes a frame
@@ -425,7 +441,7 @@ with nothing between them. Two machines' clocks stand apart — each up to
 `clock_skew`, so two of them up to twice that — and a taking node ahead of its
 sender by more than a request's wait refused every request as stale, and the
 sender heard silence. A channel now states how far it lets the two clocks
-stand apart (`signedask.ClockAllowance`, an option of `signedask.New`), and its
+stand apart (an argument of `signedask.New`), and its
 taking node admits a request until the deadline plus that allowance by its own
 clock.
 
@@ -488,3 +504,40 @@ reader, and none of them leaving cuts it short. So over the two hours the holder
 keeps an id, one launch and viewer node leave it at most 7,200 ids of watches
 and unwatches and 720 of reads, 7,920 in all, about 0.8 MB at about a hundred
 bytes an id; a follower renewing at its pace, every ten seconds, leaves 720.
+
+## Amendment: every request channel states its allowance
+
+The allowance for two clocks is an argument of `signedask.New` and
+`signedask.NewOneWay`, with no default, so a channel built without one does not
+compile; a negative one is refused. This replaces "zero unless a channel states
+one" above: a channel that stated none judged its sender's deadline on the
+taking node's clock alone, so a taking node ahead of its sender by more than
+the request's wait refused every request, and its sender heard silence. Each
+channel names its allowance as a constant in its own package, beside what a
+request taken inside it does there.
+
+Ten channels take two hours (`2 * objstore.AssumedClockSkew`): the estate's,
+code search's, an MCP server's test, the live relay, a note to a running turn,
+the box bridge's opens and frames, Ask Crewlet's replay and stop, and the fleet
+broker's. The box read, the browser's two channels, presence and Ask Crewlet's
+frames keep the allowances their amendments weighed.
+
+What the wider window admits is held per channel:
+
+- A code search and an MCP server's test are judged addressed before the take
+  (`signedask.Channel.AdmitTo`): a Gitlet node the search assigns no
+  repository, and a node the test does not name, keep no id. A node that
+  restarted inside a test's window has forgotten the ids it took, so it may run
+  that test once more, a draft's included: the test a person with authority
+  over the entry asked for, on a node the request names.
+- An Ask Crewlet stop names the process it is for (`{node}:{boot}`, the owner
+  of the running node's presence lease), as an estate request and a fleet broker
+  request do, and only that process takes it. Another boot of the node answers
+  `restarted`, naming the boot it runs now, which the asker asks once more; a
+  second `restarted` is two processes under one node id, not believed, logged
+  once per pair of boots and counted (`crewlet.assistant.duplicate_boots`). A
+  stop naming no node, or no node's boot, stops nothing anywhere.
+- An Ask Crewlet replay carries its asker's wait, which the running node counts
+  from the request's arrival on its own clock to end its read while the asker
+  still listens, whatever either clock reads. A replay carrying no wait is
+  refused.
