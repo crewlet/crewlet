@@ -87,12 +87,21 @@ const openCodeClock = "date +%s"
 // it printed FROM, read off the two readings' last six digits, so a shell of
 // 32-bit integers (mksh), which wraps the clock itself from 2038-01-19, meets
 // no number past 2·10⁶. Exact for every wait it bounds, each far below 10⁶
-// seconds; 0 where either reading is empty or no number, which ends no wait.
+// seconds; 0 where either reading is empty or no number, or where it reads
+// past [sinceMostSeconds], none of which ends a wait.
 func sinceShell(clock string) string {
 	return `crewlet_since() { cn=$(` + clock + `); case $cn:$1 in :*|*:|*[!0-9:]*) echo 0;; *) ` +
 		`cn=000000$cn cb=000000$1; cn=${cn#"${cn%??????}"} cb=${cb#"${cb%??????}"}; ` +
-		`case ${#cn}${#cb} in 66) echo $(( (1$cn - 1$cb + 1000000) % 1000000 ));; *) echo 0;; esac;; esac; }` + "\n"
+		`case ${#cn}${#cb} in 66) ce=$(( (1$cn - 1$cb + 1000000) % 1000000 )); ` +
+		`[ "$ce" -le ` + strconv.Itoa(sinceMostSeconds) + ` ] || ce=0; echo "$ce";; *) echo 0;; esac;; esac; }` + "\n"
 }
+
+// sinceMostSeconds is the most crewlet_since reads as time gone by: a day,
+// past every wait a box script bounds with it, a minute at most
+// ([openCodeRunTimes], [codexRunTimes]). A clock stepped back between its
+// readings reads as nearly 10⁶ off the six digits, which would end every wait
+// at once; past this it is read as such a step, 0, and ends none.
+const sinceMostSeconds = 24 * 60 * 60
 
 // openCodeMCPWait bounds the wait for the run's declared MCP servers to
 // connect before the brief is sent. OpenCode gives one server thirty seconds
