@@ -370,7 +370,7 @@ func (c *Cache) backgroundRefused(s Synced, step backgroundStep, mem int64) {
 	}
 	m := c.nodeMemory()
 	c.log.Warn(step.line, "repo", cmp.Or(s.Repo.Name, e.id), "step", step.name, "estimate", mem,
-		"budget", c.maint.budgetNow(), "memory", m.Bytes, "memory_from", m.From, "reserved", c.memReserve)
+		"budget", c.maint.budgetNow(), "memory", m.Bytes, "memory_from", m.From, "reserved", c.reserveAt(m.Bytes))
 	if c.metrics != nil {
 		c.metrics.Add(metrics.CodeCacheMaintenanceRefusals, 1,
 			metrics.Attrs{"reason": refusedForMemory, "step": step.name})

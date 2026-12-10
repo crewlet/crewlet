@@ -63,6 +63,7 @@ import (
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/observe"
@@ -577,14 +578,22 @@ type Engine struct {
 	// outside this package's tests) reads the node's disk ([Engine.cacheVolume]).
 	cacheDisk *cacheVolume
 
+	// gitCores is Options.gitCores, kept likewise: 0 (every engine built
+	// outside this package's tests) sizes an unset gitlet.max_processes by
+	// runtime.GOMAXPROCS (gitproc.Options.Cores).
+	gitCores int
+
 	// sizedByTheMachine is the reason [SizedByTheMachine] put on the context
 	// New was given, kept likewise: "" holds Gitlet in a test to declared
 	// figures ([Engine.undeclaredCodeCache]).
 	sizedByTheMachine string
 
-	// gitMemory is Options.gitMemory, kept likewise: zero has the git pool
-	// read the node's own memory ([Engine.buildGitletHost]).
-	gitMemory int64
+	// gitMemory is how nodememory.Declare, on the context New was given, has
+	// the git pool read the node's memory, kept likewise: its lanes and the
+	// code cache's background work are sized by it ([Engine.buildGitletHost]);
+	// nil reads the node's own, which a test binary refuses
+	// ([Engine.undeclaredCodeCache]).
+	gitMemory nodememory.Reader
 
 	// setMemoryLimit is Options.setMemoryLimit, kept likewise ([Engine.limitMemory]).
 	setMemoryLimit func(int64) int64
@@ -1436,10 +1445,10 @@ type Options struct {
 	// free space.
 	cacheDisk *cacheVolume
 
-	// gitMemory is the memory, in bytes, the git pool sizes its lanes by and
-	// the code cache budgets its background work from in place of the node's
-	// own ([gitproc.Options.Memory]), zero for the node's own.
-	gitMemory int64
+	// gitCores is the cores an unset gitlet.max_processes is sized by in
+	// place of runtime.GOMAXPROCS, 0 for those, so a case about a node of
+	// many cores is not decided by the machine's.
+	gitCores int
 
 	// setMemoryLimit is what sets the runtime's memory limit in place of
 	// debug.SetMemoryLimit, so a case reads the limit its node would set; nil
@@ -1774,8 +1783,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryRefresh:    opts.DirectoryRefresh,
 		gitHookArgv:         slices.Clone(opts.GitHook),
 		cacheDisk:           opts.cacheDisk,
+		gitCores:            opts.gitCores,
 		sizedByTheMachine:   sizedByTheMachine(ctx),
-		gitMemory:           opts.gitMemory,
+		gitMemory:           nodememory.Declared(ctx),
 		setMemoryLimit:      opts.setMemoryLimit,
 		compactorEstate:     opts.compactorEstate,
 		homeSeams:           opts.homeSeams,

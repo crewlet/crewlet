@@ -20,6 +20,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
@@ -459,15 +460,15 @@ func TestTheLaneSizesAreResolvedHere(t *testing.T) {
 		o                      gitproc.Options
 		read, maint, transfers int
 	}{
-		{gitproc.Options{Memory: plenty}, cores, (cores + 1) / 2, gitproc.TransfersPerProcess * cores},
-		{gitproc.Options{MaxProcesses: 3, Memory: plenty}, 3, 2, 12},
-		{gitproc.Options{MaxProcesses: 1, Memory: plenty}, 1, 1, 4},
-		{gitproc.Options{MaxProcesses: 3, MaxTransfers: 5, Memory: plenty}, 3, 2, 5},
-		{gitproc.Options{MaxProcesses: 4, Memory: 4 * gitproc.CoreMemory}, 4, 2, 16},
-		{gitproc.Options{MaxProcesses: 64, Memory: 16 << 30}, 64, 32, 32},
-		{gitproc.Options{MaxProcesses: 4, Memory: 1 << 30}, 4, 2, 2},
-		{gitproc.Options{MaxProcesses: 4, Memory: 100 << 20}, 4, 2, 1},
-		{gitproc.Options{MaxProcesses: 64, MaxTransfers: 300, Memory: 16 << 30}, 64, 32, 300},
+		{gitproc.Options{ReadMemory: nodememory.Fixed(plenty)}, cores, (cores + 1) / 2, gitproc.TransfersPerProcess * cores},
+		{gitproc.Options{MaxProcesses: 3, ReadMemory: nodememory.Fixed(plenty)}, 3, 2, 12},
+		{gitproc.Options{MaxProcesses: 1, ReadMemory: nodememory.Fixed(plenty)}, 1, 1, 4},
+		{gitproc.Options{MaxProcesses: 3, MaxTransfers: 5, ReadMemory: nodememory.Fixed(plenty)}, 3, 2, 5},
+		{gitproc.Options{MaxProcesses: 4, ReadMemory: nodememory.Fixed(4 * gitproc.CoreMemory)}, 4, 2, 16},
+		{gitproc.Options{MaxProcesses: 64, ReadMemory: nodememory.Fixed(16 << 30)}, 64, 32, 32},
+		{gitproc.Options{MaxProcesses: 4, ReadMemory: nodememory.Fixed(1 << 30)}, 4, 2, 2},
+		{gitproc.Options{MaxProcesses: 4, ReadMemory: nodememory.Fixed(100 << 20)}, 4, 2, 1},
+		{gitproc.Options{MaxProcesses: 64, MaxTransfers: 300, ReadMemory: nodememory.Fixed(16 << 30)}, 64, 32, 300},
 	} {
 		p := fakePool(t, "exit 0", tc.o)
 		if r, m, x := p.Slots(gitproc.ClassRead), p.Slots(gitproc.ClassMaintenance), p.Slots(gitproc.ClassTransfer); r != tc.read || m != tc.maint || x != tc.transfers {
@@ -484,7 +485,7 @@ func TestTheLaneSizesAreResolvedHere(t *testing.T) {
 	}{
 		{gitproc.Options{MaxProcesses: -1}, "gitlet.max_processes"},
 		{gitproc.Options{MaxTransfers: -1}, "gitlet.max_transfers"},
-		{gitproc.Options{Memory: -1}, "Memory"},
+		{gitproc.Options{ReadMemory: nodememory.Fixed(-1)}, "memory"},
 	} {
 		tc.o.Path, tc.o.Home = fake, filepath.Join(t.TempDir(), "home")
 		if _, err := gitproc.New(t.Context(), tc.o); err == nil || !strings.Contains(err.Error(), tc.name) {

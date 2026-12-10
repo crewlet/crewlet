@@ -5,8 +5,9 @@
 // of its boxes. Gitlet's reserve (internal/gitlet/gitproc's
 // Options.Reserve) and the Go runtime's memory limit (internal/engine's
 // limitMemory) read the same [Lines], so the two cannot disagree on a node's
-// memory, and a short node is told so once (internal/gitlet/cache's
-// code_cache_memory_short).
+// memory; a node whose lines leave Gitlet's background less than its floor is
+// refused at boot (limitMemory), and one whose memory is lowered short in
+// place is told so once (internal/gitlet/cache's code_cache_memory_short).
 //
 // # The Go runtime's share and the limit
 //
