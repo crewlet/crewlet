@@ -1972,11 +1972,10 @@ type Coordination struct {
 	// It bounds nothing else (coord.HeldToSeatTTL): a fleet duty's TTL follows its own
 	// tick and a tracker walk's claim its own heartbeat, up to coord.MaxDutyTTL, which
 	// is why every lease but a seat's and a presence lease has a bucket of its own.
-	// The exception is by choice: an engine process's taker lease (coord.ClassTaker)
-	// asks for this TTL so a stopped process's executor sessions settle as fast as
-	// its seats move, held to coord.MaxDutyTTL (the sandbox asks for that instead
-	// once this is longer).
-	LeaseTTLSeconds float64 `yaml:"lease_ttl_seconds,omitempty" json:"lease_ttl_seconds,omitempty" js:"min=0" desc:"Seat and presence lease TTL, which each engine process's taker lease follows up to three hours; 0 takes the measured default, anything else is at least 15. Every other lease (a fleet duty, a Worklet walk's claim) sizes its own."`
+	// By choice, an engine process's taker and Ask Crewlet runner leases (coord.ClassTaker,
+	// coord.ClassAssistantRunner) ask for this TTL, held to coord.MaxDutyTTL, so a
+	// stopped process's sessions settle and its turns read gone as fast as its seats move.
+	LeaseTTLSeconds float64 `yaml:"lease_ttl_seconds,omitempty" json:"lease_ttl_seconds,omitempty" js:"min=0" desc:"Seat and presence lease TTL, which each engine process's taker and Ask Crewlet runner leases follow up to three hours; 0 takes the measured default, anything else is at least 15. Every other lease (a fleet duty, a Worklet walk's claim) sizes its own."`
 }
 
 // MinLeaseTTL is the shortest seat and presence lease TTL a deployment may set.
