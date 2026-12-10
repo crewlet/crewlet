@@ -4,6 +4,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 	"unsafe"
 )
@@ -65,6 +66,78 @@ func TestAParkedStreamHoldsNoBufferOfItsSet(t *testing.T) {
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A SET KEEPS NO BUFFER PAST WHAT IT IS COUNTED AT ([stageSlots], a piece
+// for the carry): a stage's input or the carried piece grown past its count,
+// however it came to, is dropped as the stream parks, its slot left to be
+// filled again, while one grown to its count is kept; so the set never holds
+// more than [StageSetBytes]. Each in turn is handed a buffer a page past its
+// count, then one at it, and the stream writes on through the set after.
+//
+// Mutations, each red: keep a stage's buffer, or the carry, past its count
+// ([feed.park], [pipeline.park]).
+func TestASetKeepsNoBufferPastWhatItIsCountedAt(t *testing.T) {
+	t.Parallel()
+	slots := stageSlots()
+	// Past the length a text is redacted whole below, so its stages are built.
+	past := []byte(strings.Repeat("a\n", wholeBytes/2+1))
+	for i := range len(slots) + 1 {
+		most := pieceBytes // the carry's, past the stages' inputs
+		if i < len(slots) {
+			most = slots[i]
+		}
+		for _, over := range []bool{true, false} {
+			sets := NewStageBuffers(1)
+			set, err := sets.Take(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := NewLiveStream(io.Discard)
+			s.Resume(set)
+			_, _ = s.Write(past)
+			if s.p == nil || len(s.p.feeds()) != len(slots) {
+				t.Fatalf("the premise: a live stream's stages are the %d its set is counted for", len(slots))
+			}
+			// THE SEAM: the stage's input, or the carry, moved to a larger
+			// buffer, as one outgrowing its slot moves it.
+			size := most
+			if over {
+				size += 8 << 10
+			}
+			if i < len(slots) {
+				f := s.p.feeds()[i]
+				grown, held := make([]byte, size), f.end-f.base+f.staged
+				copy(grown, f.buf[f.off:f.off+held])
+				f.buf, f.off = grown, 0
+			} else {
+				s.p.carry = append(make([]byte, 0, size), s.p.carry...)
+			}
+			s.Park()
+			kept, got := pages(cap(set.carry)), cap(set.carry)
+			for _, b := range set.bufs {
+				kept += pages(cap(b))
+			}
+			if i < len(slots) {
+				got = cap(set.bufs[i])
+			}
+			if got > most || !over && got != most || kept > StageSetBytes() {
+				t.Errorf("buffer %d grown to %d bytes, its count %d: the set keeps %d for it and %d in all, "+
+					"want none past its count, its count where it grew to it, and %d at most in all", i, size,
+					most, got, kept, StageSetBytes())
+			}
+			set, err = sets.Take(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Resume(set)
+			_, _ = s.Write([]byte("b\n"))
+			s.Park()
+			if err := s.Close(); err != nil {
+				t.Errorf("buffer %d grown to %d bytes: the stream wrote on to %v", i, size, err)
+			}
+		}
 	}
 }
 
