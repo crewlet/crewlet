@@ -38,7 +38,7 @@ The routes are versioned by path, `/operate/v1/...`. An engine serves its curren
   "features": ["operate.health", "operate.revision", "operate.fleet", "operate.integrations",
                "operate.usage", "operate.members", "operate.schedule", "operate.backup",
                "operate.drain", "operate.stop_boxes", "operate.limits", "operate.usage_totals",
-               "operate.storage_limit", "operate.notices"]
+               "operate.storage_limit", "operate.notices", "operate.gauges"]
 }
 ```
 
@@ -56,6 +56,7 @@ Every route below needs the grant. What it reads is how the company runs; what i
 | `GET /operate/v1/integrations` | `integrations`: each integration tool's `key`, `state` (`connected`; `attention`, a person has to act; `not_connected`, not working yet with nobody to act; `not_in_use`) and `label`, the state in words. No ids, addresses or vendor wording. |
 | `GET /operate/v1/usage` | Model usage per company day, every seat and person summed: `since`, `until`, and `days`, each `day` with its tokens, cache share, calls and reported cost. The window is `days=N` (1 to 90) or `since` and `until` (two company dates, both inclusive), as the spend questions take it; without one, today. A day with no usage is absent. |
 | `GET /operate/v1/usage/totals` | The company's cumulative usage: `source`, `epoch`, `observed_at` and `meters`, each `{"name", "total"}` (see [Usage totals](#usage-totals)). |
+| `GET /operate/v1/gauges` | What the company holds and does now: `observed_at`, `running_turns`, `agent_seats` and `people` (see [Gauges](#gauges)). |
 | `GET /operate/v1/members` | One page of the company's people: `members`, each `id`, `role` (`admin` or `member`), `state` (`invited`, `enrolling`, `active`, `suspended`, `retired`) and `updated_at`, and `next`, the `?after=` of the following page, absent at the end. `?limit=` is 50 by default and at most 200. Service accounts are not members and are left out. |
 | `GET /operate/v1/schedule` | `next_fire_at`: the soonest any schedule fires next, absent when none will. |
 | `POST /operate/v1/backup` | A backup, as [`POST /backup`](../reference/api-endpoints.md#post-backup) takes one, into a new directory under `operate.backup_dir` named for its UTC start (`20261201T083000.000000000Z`). The caller names no path. With `operate.backup_limit` such directories already there, it is refused `409 backup_limit` and writes nothing: move one away or remove it first. A `backup_dir` that cannot take a backup is `500 backup_failed` with a fixed hint, its path in this node's log alone. Otherwise it answers and refuses as `POST /backup` does, and is recorded in the same audit with the caller's address. |
@@ -102,6 +103,25 @@ A write is recorded as `operate`, of kind `operator`: a name no login can take, 
 - **A total counted too high stays**: the engine never lowers one within an epoch. A day a node publishes above what it keeps ([Replication](replication.md#two-compacted-domains-the-embeddings-and-each-data-nodes-day)) keeps that figure, so whoever copies the totals corrects an over-count on its own side.
 - **On an estate that ran an earlier engine**, the totals begin with the days each data node publishes once it runs this one. A node [restored under another node id](backup.md#restoring) derives the days its event log holds again under the new id, beside the backup's rows under the old one, so those days count twice ([#2325](https://github.com/crewlet/crewlet/issues/2325)); restore under the node's own id where the totals matter.
 - A node that cannot read the totals, their series, the largest totals answered under it or the box meter answers `503 unavailable`, never part of the body.
+
+## Gauges
+
+`GET /operate/v1/gauges` answers what the company holds and does now, the whole fleet's whichever node answers, for a caller that reads it beside the [usage totals](#usage-totals) (`operate.gauges` in the capabilities document says this engine serves it):
+
+```json
+{"observed_at": "2026-12-01T08:30:00Z", "running_turns": 2, "agent_seats": 9, "people": 4}
+```
+
+| Gauge | Counts |
+|---|---|
+| `running_turns` | The agent turns running now, on every node: a turn from its executor's launch until its run ends, while the executor works in its box and while the engine resumes it, but not while it waits on a person's answer. Read from the executors' run records in the coordination store, so it does not see a turn's first moments before its executor launches (a seat's first-turn onboarding pass). |
+| `agent_seats` | The agent seats the active revision declares, in `roles:` and in every unit, as [`max_agent_seats`](#limits) counts them; human seats are not agent seats. 0 before the first revision. |
+| `people` | Every person in the directory but a retired one: invited, enrolling, active and suspended, the members [`GET /operate/v1/members`](#what-version-1-serves) lists less those who left. Not a service account, which is a credential, and not an open invitation, which is nobody until it is redeemed; so not what `max_people` counts, which keeps a retired person's place and counts open invitations. |
+
+- **Counts only**: no turn, seat or person is named. A later engine may add gauges; ignore members you do not know.
+- **`observed_at`** is the answering node's clock when it answered.
+- **Every node answers the same** for the turns and the seats, which come from the coordination store and the fleet's active revision. The people come from the answering node's copy of the directory, counted only where that copy holds every change the identity log held when asked.
+- A node that cannot read a gauge answers `503 unavailable`, never part of the body: the run records or the active revision unreadable, or a directory copy behind the identity log or absent (a node without the `data` role holds none).
 
 ## Limits
 
