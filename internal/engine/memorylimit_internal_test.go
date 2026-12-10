@@ -12,7 +12,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
+	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -86,9 +88,9 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 			}
 			boot := testBootstrap(t)
 			boot.Node.Roles = shape.roles
-			lines := e.budgetNode(&boot).Of(shape.memory, shape.cores)
-			kept := lines.Kept()
 			transfers := TestGitTransfers * gitproc.TransferMemory
+			lines := e.budgetNode(&boot).WithSets(shape.memory, shape.cores, transfers+cache.MaintenanceFloor())
+			kept := lines.Kept()
 			left := max(0, shape.memory-kept)
 			serving := min(int64(shape.cores)*cache.ServingMemoryPerCore,
 				left/(gitproc.CoreMemory>>20)*(cache.ServingMemoryPerCore>>20),
@@ -109,6 +111,70 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 					overhead)
 			}
 		})
+	}
+}
+
+// A GITLET NODE'S DEFAULT LANES ARE SIZED BEFORE ITS SETS OF STAGE BUFFERS
+// PAST THE FIRST (nodebudget's package doc, "Gitlet's lanes come first"): a
+// node running seats half a set past four transfers' shares runs those four
+// on its two cores and keeps sets past the first, the cache keeping them
+// beside Gitlet; one half a set past one transfer and the floor keeps one set
+// and its background at the floor. Read through the limit each sets, which
+// takes out its transfers, its budget and its lines held outside.
+//
+// Mutations, each red: count the sets in Gitlet's reserve (a transfer is
+// lost); size them before the lanes or the floor; keep them from the cache.
+func TestAGitletNodesDefaultLanesAreSizedBeforeItsSets(t *testing.T) {
+	t.Parallel()
+	const cores = 2
+	unset := func(o *Options) {
+		o.gitCores, o.Bootstrap.Gitlet.MaxProcesses, o.Bootstrap.Gitlet.MaxTransfers = cores, 0, 0
+	}
+	ctx := SizedByTheMachine(t.Context(), "this case is about the lanes a Gitlet node derives from its memory")
+	boot := func(memory int64, with ...func(*Options)) *Engine {
+		e, err := newSizedCodeNodeIn(ctx, t, nil, memory, append([]func(*Options){unset}, with...)...)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		return e
+	}
+	bootstrap := testBootstrap(t)
+	node := boot(16 << 30).budgetNode(&bootstrap)
+	one := node.Of(0, cores)
+	if one.Boxes != 0 || node.PageCacheSized || node.LiveAdvancesAtMost < 2 {
+		t.Fatalf("the premise: a seats node keeping no box line, its page cache unsized, with room for two "+
+			"sets: %+v at most %d", one, node.LiveAdvancesAtMost)
+	}
+	half, floor := executor.LiveAdvancePoolBytes()*10/9/2, cache.MaintenanceFloor()
+	for _, tc := range []struct {
+		name      string
+		memory    int64
+		transfers int
+		sets      bool
+	}{
+		{"half a set past four transfers' shares", one.Kept() + 4*gitproc.TransferShare + half, 4, true},
+		{"half a set past one transfer and the floor", one.Kept() + gitproc.TransferMemory + floor + half, 1,
+			false},
+	} {
+		var l limitsSet
+		e := boot(tc.memory, l.option)
+		transfers := int64(tc.transfers) * gitproc.TransferMemory
+		lines := node.WithSets(tc.memory, cores, transfers+floor)
+		left := tc.memory - lines.Kept()
+		serving := min(cores*cache.ServingMemoryPerCore,
+			left/(gitproc.CoreMemory>>20)*(cache.ServingMemoryPerCore>>20), max(0, left-transfers-floor))
+		budget := left - transfers - serving
+		limit := nodebudget.Limit(tc.memory, transfers+budget+lines.Outside())
+		kept := 0
+		if s := e.stageSets.Load(); s != nil {
+			kept = s.n
+		}
+		if got := e.native.Load().gitCache.BackgroundBudget(); got != budget || got < floor ||
+			!slices.Equal(l.seen(), []int64{limit}) || kept != lines.LiveAdvances || (kept > 1) != tc.sets {
+			t.Errorf("%s: a budget of %d, limits %v and %d sets; want %d transfers on %d cores, a budget of "+
+				"%d, no less than the floor, a limit of %d, and the %d sets past them (more than one: %v)",
+				tc.name, got, l.seen(), kept, tc.transfers, cores, budget, limit, lines.LiveAdvances, tc.sets)
+		}
 	}
 }
 

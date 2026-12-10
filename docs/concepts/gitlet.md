@@ -2122,7 +2122,10 @@ that limit's nine tenths: 107 MiB for the
 [transcript reads](code-sandbox.md#reading-a-seats-sessions) its API answers,
 and on a node running seats too 1 997 MiB at the default `node.max_concurrent`
 (its collections of runs and reads of its boxes for its peers, 8.5 MiB a
-turn, the sessions it takes from boxes, its seats' reads, and one set of the stage buffers its [live readings](code-sandbox.md#watching-a-run-live) redact through), and 38 MiB more for each set past the first that what its memory leaves past these lines, its boxes' floor and Gitlet's 2 GiB a core backs, up to its cores and turns. A Gitlet node
+turn, the sessions it takes from boxes, its seats' reads, and one set of the stage buffers its [live readings](code-sandbox.md#watching-a-run-live) redact through), and 38 MiB more for each set past the first that its memory
+backs past these lines, its boxes' floor, and Gitlet's transfers and its
+background's floor, sized once its lanes are, so they never change them, up to
+its cores and turns. A Gitlet node
 always serves ingress (git is served on the API listener, which only an
 ingress node mounts), so every Gitlet node keeps the transcript reads' pool,
 with seats or without; on a node of 2 GiB of memory a core in all, that costs
@@ -2220,11 +2223,11 @@ At the default lanes, with and without seats beside Gitlet (MiB, rounded):
 | 2 GiB, one core | no | 107 | 284 | 128 | 128 | 2 | 4 | 578 | 375 | about 100 000 |
 | 2 GiB, one core | yes | 1 997 | 284 | 128 | 128 | 1 | none | 0 | 0 | refused at boot |
 | 4 GiB, two cores | no | 107 | 284 | 256 | 256 | 6 | 12 | 1 397 | 452 | about 201 000 |
-| 4 GiB, two cores | yes | 1 997 | 284 | 256 | 256 | 2 | 4 | 479 | 375 | about 100 000 |
+| 4 GiB, two cores | yes | 2 035 | 284 | 256 | 256 | 2 | 4 | 441 | 375 | about 100 000 |
 | 8 GiB, four cores | no | 107 | 284 | 512 | 512 | 13 | 28 | 2 965 | 900 | about 796 000 |
-| 8 GiB, four cores | yes | 1 997 | 284 | 512 | 512 | 9 | 20 | 2 138 | 733 | about 574 000 |
+| 8 GiB, four cores | yes | 2 112 | 284 | 512 | 512 | 9 | 20 | 2 088 | 668 | about 488 000 |
 | 16 GiB, eight cores | no | 107 | 284 | 1 024 | 1 024 | 27 | 60 | 6 101 | 1 796 | about 1 985 000 |
-| 16 GiB, eight cores | yes | 1 997 | 284 | 1 024 | 1 024 | 23 | 52 | 5 274 | 1 629 | about 1 763 000 |
+| 16 GiB, eight cores | yes | 2 265 | 284 | 1 024 | 1 024 | 23 | 52 | 5 156 | 1 478 | about 1 563 000 |
 
 Its pools, page cache and read lane alone outgrow 2 GiB, and a node keeps at
 least one transfer, so 2 GiB running seats beside Gitlet is refused at boot,

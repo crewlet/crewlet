@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/node"
-	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -212,14 +211,11 @@ func TestANodeKeepsTheExecutorsPoolsBeforeGitlet(t *testing.T) {
 		boot := testBootstrap(t)
 		boot.Node.Roles = roles
 		work := gitWork(boot.Profile("node-a"), &boot)
-		kept := 0
+		// At the sets of stage buffers the node kept.
 		if sets := e.stageSets.Load(); sets != nil {
-			kept = sets.n
+			work.LiveAdvances = sets.n
 		}
-		// At the sets of stage buffers the node kept, which its cores and
-		// what its memory leaves past Gitlet's shape decide.
-		return n.gitCache.BackgroundBudget(), nodebudget.Node{Work: work, LiveAdvancesAtMost: kept}.Of(memory,
-			0).Runtime
+		return n.gitCache.BackgroundBudget(), work.MemoryPools(memory) * 10 / 9
 	}
 	seats, seatsPools := sized(nil, memory)
 	alone, alonePools := sized(withoutSeats, memory)
@@ -250,6 +246,13 @@ func bootSizedCodeNode(t *testing.T, roles []string, memory int64, with ...func(
 // newSizedCodeNode is [bootSizedCodeNode] handing New's refusal back.
 func newSizedCodeNode(t *testing.T, roles []string, memory int64, with ...func(*Options)) (*Engine, error) {
 	t.Helper()
+	return newSizedCodeNodeIn(t.Context(), t, roles, memory, with...)
+}
+
+// newSizedCodeNodeIn is [newSizedCodeNode] booted under ctx.
+func newSizedCodeNodeIn(ctx context.Context, t *testing.T, roles []string, memory int64,
+	with ...func(*Options)) (*Engine, error) {
+	t.Helper()
 	b := testBootstrap(t)
 	dir := brokertest.TempDir(t)
 	b.Store.Path = filepath.Join(dir, "crewlet.db")
@@ -263,9 +266,9 @@ func newSizedCodeNode(t *testing.T, roles []string, memory int64, with ...func(*
 	for _, w := range with {
 		w(&opts)
 	}
-	e, err := New(nodememory.Declare(t.Context(), nodememory.Fixed(memory)), opts)
+	e, err := New(nodememory.Declare(ctx, nodememory.Fixed(memory)), opts)
 	if err == nil {
-		t.Cleanup(func() { e.Stop(context.Background()) })
+		t.Cleanup(func() { e.Stop(context.WithoutCancel(ctx)) })
 	}
 	return e, err
 }

@@ -1121,9 +1121,11 @@ runtime's line) for the reads of its [live readings](../concepts/code-sandbox.md
 beside its other floors; a node whose boxes run on its own host and whose memory
 cannot hold it beside them and its boxes' floor is refused at boot, naming the
 shortfall. It keeps one set more
-for each 38 MiB its memory leaves past those floors (its boxes' line past its
-floor, or past Gitlet's 2 GiB a core or the engine's own share), up to its
-turns and its cores. `engine_live_advances` logs how many and what bounded
+for each 38 MiB its memory leaves past those floors, up to its turns and its
+cores: its boxes' line past its floor; on a Gitlet node, past the transfers its
+lanes were sized to and its background's floor, counted once the lanes are, so
+a node's default lanes are the same whatever sets it keeps; elsewhere past the
+engine's own share. `engine_live_advances` logs how many and what bounded
 them (`turns`, `cores` or `memory`); where memory did, it names the memory one
 more set and every set up to the cap would need.
 
@@ -1156,7 +1158,8 @@ the memory leaves, in this order of keeping:
    keeps for those holders on each core it serves;
 3. one run at that peak, the least a node running seats exists for;
 4. on a Gitlet node, Gitlet's 2 GiB for each core the rest backs whole, and never
-   less than the 512 MiB of the one transfer it always runs
+   less than the one transfer it always runs (224 MiB) and its background's
+   floor beside it (375 MiB), 599 MiB
    ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node));
 5. the live readings' sets of stage buffers past the first, 38 MiB each, up to
    the node's turns and cores ([The engine's memory limit](#the-engines-memory-limit));

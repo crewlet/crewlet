@@ -174,7 +174,7 @@ func TestALiveReadingsSetPastTheFloorsIsKeptOnlyWhereTheMemoryBacksIt(t *testing
 		Conns: 32, PageCacheSized: true, Harnesses: []string{"claude-code", "opencode"},
 		LiveAdvancesAtMost: 2, LiveAdvancesAtMostBy: "cores"}
 	floor, by := node.BoxFloor()
-	l := node.Of(memory, 0)
+	l := node.WithSets(memory, 0, 0)
 	if err := boxesFit(&config.Bootstrap{}, memory, l.Kept()-l.Boxes, floor, by, false); err != nil {
 		t.Fatalf("the 4 GiB node is refused: %v", err)
 	}

@@ -83,7 +83,7 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 			e.keepLiveAdvances(boot, nodememory.Memory{}, nil)
 			return nil
 		}
-		lines = e.budgetNode(boot).Of(m.Bytes, 0)
+		lines = e.budgetNode(boot).WithSets(m.Bytes, 0, 0)
 	}
 	outside = held + lines.Outside()
 	if err := e.keepBoxes(boot, m, lines); err != nil {
