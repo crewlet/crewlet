@@ -523,5 +523,17 @@ func serviceInstruments() []Instrument {
 				"traffic is ids held past their window, and a channel's count " +
 				"rising with its traffic is the memory it needs.",
 		},
+		{
+			Name: EstateDuplicateBoots, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"node"},
+			Shows: "Estate requests this node asked whose answers showed two " +
+				"live processes running as one data node id, by `node`: a " +
+				"restarted boot was asked, and the boot first asked answered " +
+				"that it had restarted too. The request may have run on either, " +
+				"so the asker does not believe the answer, and a write that may " +
+				"run only once ends unknown. The `estate_duplicate_boots` line " +
+				"names both boots, once per pair. Above zero is a " +
+				"misconfiguration: stop one of the two processes.",
+		},
 	}
 }

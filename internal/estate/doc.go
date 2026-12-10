@@ -9,7 +9,7 @@
 // ESTATE and SERVES it over the broker ([Serve]); every node's tools, the
 // engine's record of its runs ([ExecutorWrites]) and the operator's surfaces get
 // facades of one [Router], which answers in-process where this node's copy serves
-// and asks another data node otherwise. The operator included: read off the
+// and asks another data node otherwise. The operator too: read off the
 // node's copy, it was answered from one the node had stopped serving.
 //
 // # One node per request, never a scatter
@@ -22,8 +22,8 @@
 // where its copy serves, then the node that answered the domain last, then
 // [internal/rendezvous]'s order of this node's id, a node whose copy said out of
 // service after the rest and a silent node last (reported by [Placement.Unanswered]
-// only after a wait of the router's own, since a caller that hung up said nothing
-// about it). The [Placement] answers from a WATCHED view of the presence leases,
+// only after a wait of the router's own: a caller that hung up said nothing).
+// The [Placement] answers from a WATCHED view of the presence leases,
 // never a per-call read of the coordination store, and says UNKNOWN rather than an
 // empty or stale fleet. A push is asked in its repository's order, a read of git
 // objects in its order over the Gitlet nodes, and a data node asks its own copy
@@ -53,8 +53,8 @@
 // and a re-append of the WHOLE batch. So `code.propose` is asked of the
 // repository's COMMITTER, the first node in [rendezvous.Order] of the repository's
 // id over every live data node (which every node computes alike), and of its
-// runner-up when it runs nothing. No sticky node: the key decides. Two nodes with
-// different views of the fleet both commit SAFELY, only less efficiently.
+// runner-up when it runs nothing. No sticky node: the key decides. Two nodes
+// viewing the fleet differently both commit SAFELY, only less efficiently.
 //
 // Keyed by the repository the same way, each under its asker's operation id (from
 // which derived ids come, so no retry repeats the effect): `code.compact`, which
@@ -66,8 +66,8 @@
 // committer that refuses before appending anything ran nothing, so the runner-up
 // is asked with the same push id and the refuser is asked LAST for the next
 // [suspectFor]. A committer answers INSIDE THE ATTEMPT that asked it, busy and
-// undecided once a batch and its answer no longer fit, so an asker never hands a
-// push to the runner-up while the first committer is still deciding it. Proposals
+// undecided once a batch and its answer no longer fit, so an asker never hands
+// the runner-up a push the committer is still deciding. Proposals
 // are answered on a LANE OF THEIR OWN (`crewlet.estate.<node>.proposals`, only the
 // operations declared on it, [op.answeredOn]) because a proposal WAITS holding its
 // answer slot, and queued pushes on the shared registration took every slot.
@@ -80,8 +80,8 @@
 // what the read had paid for ([statelog.Refused.Spent]) and every node asked after
 // is handed that ([request.Spent], [statelog.WithSpent]), so none re-waits a
 // position already waited out. When no data node runs the operation it is refused
-// as [ErrUnserved], never an empty answer, which would say the company has none of
-// what was asked for. A WRITE some node never answered may have run, so the walk
+// as [ErrUnserved], never an empty answer, which would say the company has none.
+// A WRITE some node never answered may have run, so the walk
 // ends in [ErrOutcomeUnknown] and the same operation id is the retry.
 //
 // # Who originates a write: a surface, or the engine
@@ -228,15 +228,16 @@
 // A data node runs a write AS THE ACTOR ITS REQUEST NAMES and a chat read FOR
 // THE VIEWER IT NAMES, so an unsigned request was ADR-0031's unsigned record
 // one hop earlier. Every request and reply is signed under the fleet keyring
-// ([recordseal.Signer], [Envelopes]), internal/signedask's rule: a request that
-// does not verify is never dispatched, and a key a node does not hold is "did
-// not run". A request carries an id and a deadline under the signature, so a
-// replay is refused, and names its node as it runs now ([request.To]), which
-// alone admits it. A restarted node answers [unservedRestarted] naming its new
-// boot, asked at once: after a crash its presence names the old boot until its
-// lease lapses. A reply names its request; one it cannot believe is no answer,
-// never "did not run", so a once-write met with one is [ErrOutcomeUnknown]. Its
-// wait crosses as a duration counted from arrival on the serving node's clock
+// ([recordseal.Signer], [Envelopes]), internal/signedask's rule: an unverified
+// request is never dispatched, and a key a node lacks is "did not run". A
+// request carries an id and a deadline under the signature, so a replay is
+// refused, and names its node as it runs now ([request.To]), which alone admits
+// it. A restarted node answers [unservedRestarted] naming its new boot, asked
+// once at once, as after a crash its presence names the old boot until its
+// lease lapses; the old boot answering so in turn is two live processes as one
+// node, not believed. A reply names its request; one not believed is no answer,
+// never "did not run": a once-write met with one is [ErrOutcomeUnknown]. Its
+// wait crosses as a duration from arrival on the serving node's clock
 // ([request.BudgetMS]).
 //
 // # What does not cross the wire, and who supplies it

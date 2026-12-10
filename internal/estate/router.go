@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/rendezvous"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/words"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -131,6 +132,10 @@ type RouterOptions struct {
 	// every node. Every field is required, and no attempt may end before the
 	// serving node can answer ([Timing]).
 	Timing Timing
+
+	// Metrics counts what the router sees of the fleet
+	// ([metrics.EstateDuplicateBoots]). Nil counts nothing.
+	Metrics *metrics.Recorder
 }
 
 // Timing is every duration the router waits on that a test must be able to
@@ -280,6 +285,8 @@ type Router struct {
 	// timing is how long each attempt waits ([RouterOptions.Timing]).
 	timing Timing
 
+	metrics *metrics.Recorder
+
 	mu sync.Mutex
 	// sticky is, per set of copies an operation reads ([opSpec.copies]) —
 	// one domain's for nearly every operation — the node that answered such
@@ -303,6 +310,11 @@ type Router struct {
 	// only as the last resort ([Router.markBehindConfig]). Per NODE: serving the
 	// company's configuration is the node's posture, not a copy's.
 	behindConfig map[string]time.Time
+	// twinsLogged is, per node, the last pair of boots logged answering as it
+	// at once ([Router.twinBoots]). One entry per node id asked, so the fleet's
+	// own size; the last pair is enough, since two processes answer as the same
+	// pair until one of them stops, and a later pair is a new fact to log.
+	twinsLogged map[string]string
 	// admitted caches a REMOTE node's answer to the admission question —
 	// see [Router.Serves] — nil until one has been asked.
 	admitted *admission
@@ -364,8 +376,8 @@ func NewRouter(opts RouterOptions) (*Router, error) {
 	return &Router{
 		self: opts.Self, queue: opts.Queue, placement: opts.Placement,
 		local: opts.Local, session: opts.Session, seams: opts.Seams, env: opts.Envelopes, now: now,
-		gitPlacement: opts.Git, localGit: opts.LocalGit, timing: opts.Timing,
-		sticky: map[string]string{}, suspect: map[string]time.Time{},
+		gitPlacement: opts.Git, localGit: opts.LocalGit, timing: opts.Timing, metrics: opts.Metrics,
+		sticky: map[string]string{}, suspect: map[string]time.Time{}, twinsLogged: map[string]string{},
 		passedOver: map[nodeCopy]time.Time{}, declined: map[nodeOp]time.Time{},
 		unread: map[nodeOp]unreadKeys{}, behindConfig: map[string]time.Time{},
 	}, nil
@@ -1417,19 +1429,20 @@ func (r *Router) floorsFor(spec *opSpec) []statelog.Position {
 // a whole attempt of its class (whole); a caller that hung up says nothing about
 // it. A node that RESTARTED since its placement read it ran nothing and is no
 // fault: it is asked ONCE more, at once, under the boot its signed reply names
-// ([followBoot]); a second restart is its answer. Package doc, "Every envelope
-// is signed, and bound to its question".
+// ([followBoot]); a second restart is its answer, unless it names the boot
+// first asked ([Router.twinBoots]). Package doc, "Every envelope is signed,
+// and bound to its question".
 func (r *Router) ask(ctx context.Context, node, owner, subject string, req request,
 	budget, whole time.Duration) (reply, heard, error) {
 
 	attempt, cancel := attemptContext(ctx, budget)
 	defer cancel()
 	deadline, bounded := attempt.Deadline()
-	var restarted *reply
+	var restarted *followed
 	for {
 		wait := time.Until(deadline)
 		if bounded && wait <= 0 && restarted != nil {
-			return *restarted, heard{replied: true}, nil
+			return restarted.reply, heard{replied: true}, nil
 		}
 		if bounded && wait <= 0 {
 			// NOTHING LEFT TO ASK WITH: a request carrying no wait is refused.
@@ -1464,14 +1477,47 @@ func (r *Router) ask(ctx context.Context, node, owner, subject string, req reque
 			return reply{}, heard{replied: true,
 				unbelieved: "its reply cannot be decoded by this build: " + err.Error()}, nil
 		}
-		if why != "" || rep.Unserved != unservedRestarted || restarted != nil {
+		if why != "" || rep.Unserved != unservedRestarted {
 			return rep, heard{replied: true, unbelieved: why}, nil
 		}
+		if restarted != nil {
+			if rep.Node == node && rep.Boot == restarted.first {
+				return reply{}, heard{replied: true, unbelieved: r.twinBoots(ctx, node, rep.Boot, owner)}, nil
+			}
+			return rep, heard{replied: true}, nil
+		}
+		asked := owner
 		if owner, why = followBoot(node, owner, rep); why != "" {
 			return rep, heard{replied: true, unbelieved: why}, nil
 		}
-		restarted = &rep
+		restarted = &followed{reply: rep, first: asked}
 	}
+}
+
+// followed is the `restarted` reply an attempt followed, with the boot it
+// was first addressed to.
+type followed struct {
+	reply
+	first string
+}
+
+// twinBoots is why a reply is not believed when the boot an attempt first
+// asked answers `restarted` again once the attempt followed node's named boot:
+// two live processes answer as node, so the first request may have run there.
+// It warns once per pair of boots and counts every time ([twinsLogged]).
+func (r *Router) twinBoots(ctx context.Context, node, first, followed string) string {
+	r.metrics.Add(metrics.EstateDuplicateBoots, 1, metrics.Attrs{"node": node})
+	pair := strings.Join(slices.Sorted(slices.Values([]string{first, followed})), " ")
+	r.mu.Lock()
+	logged := r.twinsLogged[node] == pair
+	r.twinsLogged[node] = pair
+	r.mu.Unlock()
+	if !logged {
+		log.WarnContext(ctx, "estate_duplicate_boots", "node", node, "boots", pair,
+			"hint", "two live processes answer as this node id; stop one of them")
+	}
+	return fmt.Sprintf("two processes answer as %s (%s and %s), so whether the "+
+		"request ran is unknown", node, first, followed)
 }
 
 // followBoot is the boot a [unservedRestarted] reply from node names, asked
