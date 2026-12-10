@@ -1,6 +1,7 @@
 package jsapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,10 +41,11 @@ const (
 const (
 	// StatusHeartbeat is an idle heartbeat (`100`), sent while the
 	// consumer holds a pull asked with one and has nothing to deliver.
-	StatusHeartbeat = "100"
-	statusNoMsgs    = "404"
-	statusTimeout   = "408"
-	statusConflict  = "409"
+	StatusHeartbeat    = "100"
+	statusNoMsgs       = "404"
+	statusTimeout      = "408"
+	statusConflict     = "409"
+	statusNoResponders = "503"
 )
 
 // PullStatus reads a delivery as a status: empty for a record, and for a
@@ -98,6 +100,13 @@ func batchCompleted(msg *nats.Msg) bool {
 // ErrPullRefused is a pull the server ended as a failure rather than by
 // running out of time or filling a bound.
 var ErrPullRefused = errors.New("jsapi: pull refused")
+
+// ErrPullUnserved is a pull nobody serving the consumer received (`503`): its
+// leader not yet elected, its interest not yet across the route the pull
+// took, or the consumer gone. A [Refused] event's refusal wraps it beside
+// [ErrPullRefused], and it wraps [nats.ErrNoResponders], so a reader that
+// reads that error as a request nobody answered still does.
+var ErrPullUnserved = fmt.Errorf("jsapi: nobody serves the consumer's pulls: %w", nats.ErrNoResponders)
 
 // ErrDeliveryLost is a delivery whose consumer counted one before it that
 // never reached the reader: a reader that went on past it would take the next
@@ -196,7 +205,9 @@ type Pulls struct {
 	// subject is the subject the consumer's pulls are asked on, in the API
 	// the connection speaks.
 	subject string
-	sub     *nats.Subscription
+	// stream and consumer are what a pull nobody serves names ([Unserved]).
+	stream, consumer string
+	sub              *nats.Subscription
 	// arrived is the consumer's count of the last delivery the reader
 	// took.
 	arrived uint64
@@ -220,7 +231,8 @@ func NewPulls(nc *nats.Conn, api API, stream string, cons jetstream.Consumer,
 	if err != nil {
 		return nil, fmt.Errorf("subscribe the pulls of %s: %w", stream, err)
 	}
-	return &Pulls{nc: nc, cons: cons, timing: timing, subject: next, sub: sub}, nil
+	return &Pulls{nc: nc, cons: cons, timing: timing, subject: next, stream: stream,
+		consumer: cons.CachedInfo().Name, sub: sub}, nil
 }
 
 // Stop ends the reader's pulls: a delivery that arrives after it is dropped,
@@ -284,11 +296,7 @@ func (p *Pulls) ask(n, maxBytes int, expires, heartbeat time.Duration, toEnd boo
 // THE CONSUMER'S OWN COUNT GUARDS EVERY DELIVERY: one it counted that never
 // arrived fails the read at the delivery after it ([ErrDeliveryLost]).
 func (p *Pulls) Next(ctx context.Context) (Event, error) {
-	msg, err := p.sub.NextMsgWithContext(ctx)
-	if err != nil {
-		return Event{}, err
-	}
-	return p.read(msg)
+	return p.word(p.sub.NextMsgWithContext(ctx))
 }
 
 // Ready is the next word already on the reader's inbox, as [Pulls.Next] reads
@@ -304,14 +312,42 @@ func (p *Pulls) Ready() (Event, bool, error) {
 	// subscription first, and otherwise answers its timeout at once
 	// (nats.go's Subscription.NextMsg).
 	msg, err := p.sub.NextMsg(0)
-	switch {
-	case errors.Is(err, nats.ErrTimeout):
+	if errors.Is(err, nats.ErrTimeout) {
 		return Event{}, false, nil
-	case err != nil:
-		return Event{}, false, err
 	}
-	ev, err := p.read(msg)
+	ev, err := p.word(msg, err)
 	return ev, err == nil, err
+}
+
+// word is what the inbox handed over, msg or err, as an [Event].
+//
+// A `503` ARRIVES AS AN ERROR: the client takes a status-only `503` off a
+// subscription as [nats.ErrNoResponders] and drops the message
+// (nats.go's processNextMsgDelivered), so [PullStatus] never sees it. It is
+// still the server ending the pull, the [Refused] end this file names for it,
+// and a reader handed it as its own failure refuses work a fresh consumer
+// would do (crewlet/crewlet#2037).
+func (p *Pulls) word(msg *nats.Msg, err error) (Event, error) {
+	switch {
+	case errors.Is(err, nats.ErrNoResponders):
+		p.open = openPull{}
+		return Unserved(p.stream, p.consumer, p.nc.ConnectedServerName()), nil
+	case err != nil:
+		return Event{}, err
+	}
+	return p.read(msg)
+}
+
+// Unserved is the [Refused] end of a pull of stream's consumer that nobody
+// serving it answered (`503`), asked through the broker server names. The
+// client drops the status line ([Pulls.word]), so its Description is this
+// reader's: the stream, the consumer and the server, which a reader that
+// gives up on them reports.
+func Unserved(stream, consumer, server string) Event {
+	said := fmt.Sprintf("nobody serves stream %s's consumer %s, asked through server %s",
+		stream, consumer, cmp.Or(server, "none, the connection being down"))
+	return Event{Kind: Refused, Code: statusNoResponders, Description: said, Ended: true,
+		refusal: fmt.Errorf("%w: %w: %s", ErrPullRefused, ErrPullUnserved, said)}
 }
 
 // read is msg, the next word on the reader's inbox, as an [Event], counted
