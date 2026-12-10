@@ -547,7 +547,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 // within the bound.
 func TestASizeOfAnyDigitsIsHeldToItsBound(t *testing.T) {
 	t.Parallel()
-	bound := trimAt.plain
+	bound := trimAt().plain
 	b := strconv.FormatInt(bound, 10)
 	for _, tc := range []struct {
 		n            string

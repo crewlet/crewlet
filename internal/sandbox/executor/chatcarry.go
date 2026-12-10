@@ -154,7 +154,7 @@ func chatCapture(paths Paths, cfg string, t recordTrimmer) string {
 // chatPack is ONE PACK of t's chat file, the run's end's, a pack on demand's
 // and a save's, at the bounds a take keeps ([trimAt]): [chatPackAt].
 func chatPack(paths Paths, at packAt, cfg string, t recordTrimmer) string {
-	return chatPackAt(paths, at, cfg, t, trimAt)
+	return chatPackAt(paths, at, cfg, t, trimAt())
 }
 
 // chatPackAt is the pack of the session "$s" names whose chat file is cm,

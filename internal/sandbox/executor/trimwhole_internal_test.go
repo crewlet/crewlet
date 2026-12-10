@@ -477,7 +477,7 @@ func TestTheBoxHoldsTheTextToTheGrowthExactly(t *testing.T) {
 // read a plaintext of any digits, and a case goes red.
 func TestTheBoxsTextCheckHoldsInAShellOf32BitIntegers(t *testing.T) {
 	t.Parallel()
-	check := wholeCheck(trimAt, "a.gz", "echo 0")
+	check := wholeCheck(trimAt(), "a.gz", "echo 0")
 	for _, arith := range regexp.MustCompile(`\$\(\((.*?)\)\)`).FindAllStringSubmatch(check, -1) {
 		if strings.Contains(arith[1], "*") {
 			t.Errorf("the box's check multiplies in its shell: $((%s))", arith[1])

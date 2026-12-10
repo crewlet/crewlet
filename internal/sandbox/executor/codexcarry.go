@@ -173,7 +173,7 @@ func codexCapture(paths Paths) string {
 // codexPack is ONE PACK, the run's script's at its end, a pack on demand and a
 // save alike, at the bounds a take keeps ([trimAt]): [codexPackAt].
 func codexPack(paths Paths, staged, dest, nothing, compressed string) string {
-	return codexPackAt(paths, staged, dest, nothing, compressed, trimAt)
+	return codexPackAt(paths, staged, dest, nothing, compressed, trimAt())
 }
 
 // codexPackAt is a pack trimmed past at: the rollout of the thread whose id is

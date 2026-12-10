@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -100,9 +101,13 @@ func linesPast(n, file string) string {
 // production; a test's own, small enough to reach).
 type trimPoints struct{ plain, packed, kept, room int64 }
 
-// trimAt is every pack's: the bounds a take holds an archive to.
-var trimAt = trimPoints{plain: trimPlainPoint, packed: trimPackedPoint, kept: executorkeep.SessionKeptMaxBytes,
-	room: wholeTextRoom()}
+// trimAt is every pack's: the bounds a take holds an archive to. Built at
+// first use: its room reads the redaction's rules ([wholeTextRoom]), which no
+// process that packs nothing (a push's hook) should pay for at init.
+var trimAt = sync.OnceValue(func() trimPoints {
+	return trimPoints{plain: trimPlainPoint, packed: trimPackedPoint, kept: executorkeep.SessionKeptMaxBytes,
+		room: wholeTextRoom()}
+})
 
 // trimmer is a [carrier] whose pack trims its session past the bound, to what
 // its harness's resume loads as measured on one release, and leaves its word

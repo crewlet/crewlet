@@ -520,7 +520,7 @@ func museCapture(paths Paths) string {
 
 // musePack is ONE PACK, the run's end's, a pack on demand's and a save's, at
 // the bounds a take keeps ([trimAt]): [musePackAt].
-func musePack(paths Paths, at packAt) string { return musePackAt(paths, at, trimAt) }
+func musePack(paths Paths, at packAt) string { return musePackAt(paths, at, trimAt()) }
 
 // musePackedRecord is a pack's record, the first of its members, named from
 // [Paths.MuseSessions] down: a shell word.

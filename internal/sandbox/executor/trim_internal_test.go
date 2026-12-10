@@ -90,9 +90,9 @@ func TestTheTrimPointsAreTheTakesBounds(t *testing.T) {
 		t.Errorf("the points are %d plaintext and %d packed, want %d and %d", trimPlainPoint, trimPackedPoint,
 			scrubPlainMax-trimTarSlack, executorkeep.SessionMaxBytes)
 	}
-	if trimAt != (trimPoints{plain: trimPlainPoint, packed: trimPackedPoint, kept: executorkeep.SessionKeptMaxBytes,
+	if trimAt() != (trimPoints{plain: trimPlainPoint, packed: trimPackedPoint, kept: executorkeep.SessionKeptMaxBytes,
 		room: wholeTextRoom()}) {
-		t.Errorf("every pack trims at %+v, not the take's bounds", trimAt)
+		t.Errorf("every pack trims at %+v, not the take's bounds", trimAt())
 	}
 	// A MEMBER AT THE POINT, tarred: its header, a long name's header pair,
 	// its padding to the block and the archive's end.
@@ -268,13 +268,13 @@ func TestEveryCodexPackTrimsAtTheTakesBounds(t *testing.T) {
 	nothing, failed := fmt.Sprintf("exit %d", packNothing), fmt.Sprintf("exit %d", packFailed)
 	for name, c := range map[string]struct{ script, want string }{
 		"end": {codexCapture(p), trimRelVar + "=$n\n" +
-			codexPackAt(p, p.SessionStaging(), p.SessionCapture(), ":", ":", trimAt)},
+			codexPackAt(p, p.SessionStaging(), p.SessionCapture(), ":", ":", trimAt())},
 		"stop": {Codex{}.Pack(p, codexThread, p.SessionPackStaging("1"), p.SessionPackHeld("1"), true),
-			codexPackAt(p, p.SessionPackStaging("1"), p.SessionPackHeld("1"), nothing, failed, trimAt)},
+			codexPackAt(p, p.SessionPackStaging("1"), p.SessionPackHeld("1"), nothing, failed, trimAt())},
 		"save": {save, codexPackAt(p, p.SessionSaveStaging("t", "1"), p.SessionSave("t", "1"), nothing, failed,
-			trimAt)},
+			trimAt())},
 	} {
-		if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, trimStaged(Codex{}, trimAt, `"$trm"`)) {
+		if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, trimStaged(Codex{}, trimAt(), `"$trm"`)) {
 			t.Errorf("the %s pack does not trim at the take's bounds by its release", name)
 		}
 	}

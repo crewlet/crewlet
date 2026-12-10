@@ -198,7 +198,7 @@ func TestAGrokPackBelowThePointsOrOnAnotherReleaseIsWhole(t *testing.T) {
 		release string
 		at      trimPoints
 	}{
-		"below the points":  {grokSupported(), trimAt},
+		"below the points":  {grokSupported(), trimAt()},
 		"another release":   {"2.0.16", trimEverything},
 		"an unread release": {"", trimEverything},
 	} {
@@ -300,11 +300,11 @@ func TestEveryGrokPackTrimsAtTheTakesBounds(t *testing.T) {
 	}
 	for name, c := range map[string]struct{ script, want string }{
 		"end": {grokCapture(p), bareReleaseShell(trimRelVar) +
-			grokPackAt(p, packAt{staged: p.SessionStaging(), dest: p.SessionCapture()}, trimAt)},
+			grokPackAt(p, packAt{staged: p.SessionStaging(), dest: p.SessionCapture()}, trimAt())},
 		"stop": {Grok{}.Pack(p, grokCompacted, p.SessionPackStaging("1"), p.SessionPackHeld("1"), true),
-			grokPackAt(p, packAt{staged: p.SessionPackStaging("1"), dest: p.SessionPackHeld("1")}, trimAt)},
+			grokPackAt(p, packAt{staged: p.SessionPackStaging("1"), dest: p.SessionPackHeld("1")}, trimAt())},
 		"save": {save, grokPackAt(p, packAt{staged: p.SessionSaveStaging("t", "1"), dest: p.SessionSave("t", "1")},
-			trimAt)},
+			trimAt())},
 	} {
 		if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, fmt.Sprint(trimPlainPoint)) {
 			t.Errorf("the %s pack does not trim at the take's bounds by its release", name)

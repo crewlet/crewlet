@@ -900,7 +900,7 @@ func openCodeCapture(paths Paths, times openCodeTimes) string {
 // openCodePack is ONE PACK for [openCodeCapture] and [openCodePackNow], at the
 // bounds a take keeps ([trimAt]): [openCodePackAt].
 func openCodePack(paths Paths, staged, dest, server, call string, bounded bool) string {
-	return openCodePackAt(paths, staged, dest, server, call, bounded, trimAt)
+	return openCodePackAt(paths, staged, dest, server, call, bounded, trimAt())
 }
 
 // openCodePackAt exports sid through server, the run's own (`--server "$url"`)

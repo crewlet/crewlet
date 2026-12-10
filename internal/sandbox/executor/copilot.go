@@ -537,7 +537,7 @@ func copilotCapture(paths Paths) string {
 
 // copilotPack is ONE PACK, the run's end's, a pack on demand's and a save's, at
 // the bounds a take keeps ([trimAt]): [copilotPackAt].
-func copilotPack(paths Paths, at packAt) string { return copilotPackAt(paths, at, trimAt) }
+func copilotPack(paths Paths, at packAt) string { return copilotPackAt(paths, at, trimAt()) }
 
 // copilotPackAt packs the session s names into at.staged and moves it over
 // at.dest, its digest kept ([packDigest]) and its trim past trim said beside it

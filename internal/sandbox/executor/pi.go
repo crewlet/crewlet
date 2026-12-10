@@ -417,7 +417,7 @@ func piCapture(paths Paths) string {
 
 // piPack is ONE PACK, the run's end's, a pack on demand's and a save's, at the
 // bounds a take keeps ([trimAt]): [piPackAt].
-func piPack(paths Paths, at packAt) string { return piPackAt(paths, at, trimAt) }
+func piPack(paths Paths, at packAt) string { return piPackAt(paths, at, trimAt()) }
 
 // piPackAt packs the session s names into at.staged and moves it over at.dest,
 // its digest kept ([packDigest]) and its trim past trim said beside it

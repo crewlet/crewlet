@@ -445,7 +445,7 @@ func grokCapture(paths Paths) string {
 
 // grokPack is ONE PACK for a run's script and a pack on demand, at the bounds
 // a take keeps ([trimAt]): [grokPackAt].
-func grokPack(paths Paths, at packAt) string { return grokPackAt(paths, at, trimAt) }
+func grokPack(paths Paths, at packAt) string { return grokPackAt(paths, at, trimAt()) }
 
 // trimRelease is the release Grok Build's trim was measured on ([trimmer]):
 // the one release a session continues on ([grokSupported]).

@@ -151,7 +151,7 @@ func hermesFinish(paths Paths) string {
 // hermesPack is ONE PACK, the run's script's, a pack on demand and a save
 // alike, at the bounds a take keeps ([trimAt]): [hermesPackAt].
 func hermesPack(paths Paths, staged, dest, nothing string) string {
-	return hermesPackAt(paths, staged, dest, nothing, trimAt)
+	return hermesPackAt(paths, staged, dest, nothing, trimAt())
 }
 
 // hermesPackAt is a pack trimmed past at: the session titled sid dumped by
