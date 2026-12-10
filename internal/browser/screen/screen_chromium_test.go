@@ -583,8 +583,10 @@ func TestTheBoxsScreenReachesAPersonsStreamAcrossTheFleet(t *testing.T) {
 // crossHolding is a box of one pin whose model is on a held page, its job's
 // hub asking a control of the job's lease on the memory twin (S4's class),
 // the real bridge's routes over the hub, and the job's real relay; the job's
-// control as its holder carries out a hand-back, and its session's fence.
+// control as its holder carries out a hand-back and its run's wait, and its
+// session's fence.
 type crossHolding struct {
+	box      *boxhelpertest.Box
 	page     *boxhelpertest.HeldPage
 	model    *boxhelpertest.MCP
 	hub      *heardHub
@@ -628,6 +630,7 @@ func crossHold(t *testing.T, env boxhelpertest.Env, o boxhelpertest.Options) *cr
 	if got := box.Ensure(t); got.Verdict != browser.EnsureReady {
 		t.Fatalf("ensure answered %+v", got)
 	}
+	c.box = box
 	c.model = box.MCP(t, crossJob)
 	c.model.Initialize("2025-11-25", map[string]any{})
 	if r := c.model.Call("browser_navigate", map[string]any{"url": c.page.URL()}); r.Error != nil || r.IsError {
@@ -727,18 +730,18 @@ func (c *crossHolding) stated(t *testing.T) browser.Hold {
 	return *answer.Hold
 }
 
-// A TAKEN BROWSER HOLDS THE AGENT OFF AND TELLS IT ONCE ACROSS THE WIRE, on the
-// real supervisor, relay and bridge, the hub asking the job's control of its
-// lease on the memory twin: a take while the model's call awaits its page holds
-// once that call returns whole; a call while held gets the hub's refusal; the
-// lease ended, or handed back with a note through the job's control, the next
-// call is refused once with the hub's words for that end, the note fenced as
-// the person's, and the closing words, byte for byte, the one after runs, and
-// the trace carries the box's report, the result and the note. With the arming
-// bound shortened, a stuck call gets the hub's cut. Both pins, each its Node.
+// A TAKEN BROWSER HOLDS THE AGENT OFF AND TELLS IT ONCE ACROSS THE WIRE, both
+// pins, each its Node, on the real supervisor, relay and bridge, the hub asking
+// the job's control of its lease on the memory twin: a take while the model's
+// call awaits its page holds once that call returns whole; a call while held
+// gets the hub's refusal; an ended lease, or a hand-back with a note, has the
+// next call refused once in the hub's words, byte for byte, the note fenced as
+// the person's, the trace keeping the box's report, the result and the note;
+// an end the run's wait told, the box drops; a stuck call gets the hub's cut.
 //
-// Mutations, each red: no hold, or no ended; nothing refused while held; no cut
-// at the bound; no deny-once; no report; no note, or one fenced as a page's.
+// Mutations, each red: no hold, or no ended; nothing refused while held; no
+// cut; no deny-once, report or note; the note fenced as a page's; no told, or
+// no end the box drops for it.
 func TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire(t *testing.T) {
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
 		c := crossHold(t, env, boxhelpertest.Options{})
@@ -810,6 +813,35 @@ func TestATakenBrowserHoldsTheAgentOffAndTellsItOnceAcrossTheWire(t *testing.T) 
 		if handed := c.traced(t, "once the hand-back ended the lease", epoch); handed.Tenure.EndedBy !=
 			coord.ControlHandedBack || handed.Result != browser.HandBackDone || handed.Note != note {
 			t.Errorf("the hand-back was traced as %+v, want it handed back, done, with the note", handed)
+		}
+
+		// THE WAIT, over a third take: it answers every end no wait told, the
+		// third's with the box's report of it, and the box, told so, drops that
+		// end, which no call was refused for.
+		owner, epoch = c.take(t)
+		c.boxSays(t, "the box holding the third take", epoch, browser.HoldHeld)
+		if _, ended, err := c.leases.EndBrowserControl(t.Context(), c.launch, owner, epoch,
+			coord.ControlReleased); err != nil || !ended {
+			t.Fatalf("release the third control on the twin: %v, %v", ended, err)
+		}
+		c.boxSays(t, "the box letting go once the third lease ended", 0, "")
+		got, err := c.job.Wait(t.Context(), crossWithin)
+		if err != nil || got.Outcome != control.OutcomeEnded || len(got.Ends) != 3 ||
+			got.Ends[1].EndedBy != coord.ControlHandedBack || got.Ends[2].EndedBy != coord.ControlReleased ||
+			got.Ends[2].By != "jane" || got.Ends[2].Tabs == nil {
+			t.Fatalf("the run's wait answered %+v (%v), want the three ends no wait told, oldest first, the "+
+				"third's with its box's report", got, err)
+		}
+		c.box.AwaitLogged(t, "the box dropping the end the wait told", "wait_told", func(f json.RawMessage) bool {
+			var told struct {
+				Epoch   int64 `json:"epoch"`
+				Dropped bool  `json:"dropped"`
+			}
+			return json.Unmarshal(f, &told) == nil && told.Epoch == epoch && told.Dropped
+		})
+		if r := c.model.Call("browser_snapshot", nil); r.Error != nil || r.IsError {
+			t.Errorf("the first call once the wait told the third end was answered %+v %q, want it run",
+				r.Error, r.Text())
 		}
 
 		short := crossHold(t, env, boxhelpertest.Options{Config: map[string]any{
