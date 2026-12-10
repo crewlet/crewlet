@@ -146,7 +146,7 @@ func geminiScript(req sandbox.RunRequest, session Session, paths Paths) string {
 		strings.TrimSuffix(chatSessionGate(session, paths, geminiGate(paths, fresh)), "\n"),
 		// WHERE THE RUN BEGINS IN ITS SESSION, once the gate cut it back: its
 		// lines and their digest ([chatRunStartFrom]).
-		chatRunStartFrom,
+		chatRunStartFrom(),
 		// THE RUN'S SETTINGS IN THE HOME'S OWN FILE ([Paths.GeminiHomeSettings]),
 		// once the gate has chosen the wiring.
 		"node " + q(paths.GeminiHelper()) + " settings " + q(paths.GeminiSettings()) + " " +

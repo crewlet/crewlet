@@ -77,6 +77,23 @@ func sizeBelow(a, b string) string {
 		`[ "$%[1]s" -lt "$%[2]s" ]; };; esac;; esac; }`, a, b)
 }
 
+// countHeld is the shell test that the count in the shell variable v, digits
+// only, has at most nine: under 10⁹, so a shell of 32-bit integers (mksh) adds
+// two such counts, or one and a number the engine wrote, unwrapped. A line
+// count or number of more digits cuts nothing by it, and one that is empty or
+// no number is not held either.
+func countHeld(v string) string {
+	return fmt.Sprintf(`{ case $%[1]s in ''|*[!0-9]*) false;; *) [ ${#%[1]s} -le 9 ];; esac; }`, v)
+}
+
+// linesPast is the shell that writes the lines of file (a shell word) past
+// the first n, n the shell variable holding a line count (0 or more, digits
+// only): tail reads the count itself, so a shell of 32-bit integers adds
+// nothing to it, as $((n + 1)) would.
+func linesPast(n, file string) string {
+	return fmt.Sprintf(`{ if [ "$%[1]s" = 0 ]; then cat %[2]s; else tail -n +"$%[1]s" %[2]s | tail -n +2; fi; }`, n, file)
+}
+
 // trimPoints are the two points a pack trims past, and the two bounds the
 // archive it cut is kept within beside the trimmed one ([wholeCheck]): the
 // kept bound, and the text a take keeps inline once scrubbed ([trimAt] in
@@ -189,13 +206,14 @@ func trimTar(t recordTrimmer, at trimPoints, root, rel, staged, tar string) stri
 	q := shellword.Quote
 	in, capture, errs := q(staged+"/in"), q(staged+"/capture"), q(staged+"/error")
 	record, member := root+"/"+rel, in+"/"+rel
-	stage := fmt.Sprintf(`trn=$(wc -l < %[1]s | tr -d ' ') && [ "$trn" -gt 0 ] && mkdir -p "$(dirname %[2]s)" && head -n "$trn" %[1]s > %[2]s`,
-		record, member)
+	stage := fmt.Sprintf(`trn=$(wc -l < %[1]s | tr -d ' ') && %[3]s && mkdir -p "$(dirname %[2]s)" && head -n "$trn" %[1]s > %[2]s`,
+		record, member, sizePast("trn", 0))
 	cut := fmt.Sprintf(`( shift; tar -czf %[1]s -C %[2]s %[3]s ${1+-C} ${1+%[4]s} "$@" < /dev/null > /dev/null 2>> %[5]s )`,
 		capture, in, rel, root, errs)
 	retar := cut + ` || { trw=; ` + tar + `; }`
-	unpack := fmt.Sprintf(`rm -rf %[1]s && mkdir %[1]s && tar -xzf %[2]s -C %[1]s < /dev/null > /dev/null && trn=$(wc -l < %[3]s | tr -d ' ') && [ "$trn" -gt 0 ] && `+
-		`{ [ -z "$(tail -c 1 %[3]s)" ] || { head -n "$trn" %[3]s > %[3]s.w && mv -f %[3]s.w %[3]s; }; }`, in, capture, member)
+	unpack := fmt.Sprintf(`rm -rf %[1]s && mkdir %[1]s && tar -xzf %[2]s -C %[1]s < /dev/null > /dev/null && trn=$(wc -l < %[3]s | tr -d ' ') && %[4]s && `+
+		`{ [ -z "$(tail -c 1 %[3]s)" ] || { head -n "$trn" %[3]s > %[3]s.w && mv -f %[3]s.w %[3]s; }; }`, in, capture, member,
+		sizePast("trn", 0))
 	repack := fmt.Sprintf(`tar -czf %s -C %s "$@" < /dev/null > /dev/null 2>> %s`, capture, in, errs)
 	ours := fmt.Sprintf(`[ "$%s" = %s ]`, trimRelVar, q(t.trimRelease()))
 	return fmt.Sprintf(`{ trw= twk= twy=%[10]s; if %[1]s && tsz=$(wc -c < %[2]s | tr -d ' ') && %[3]s 2> /dev/null && { %[4]s; } 2> /dev/null; then %[5]s; %[6]s; else %[7]s; fi; } && { [ -n "$trw" ] || ! %[1]s || { tsz=$(wc -c < %[8]s | tr -d ' ') && %[9]s; } 2> /dev/null || { { %[14]s; } 2> /dev/null && { %[11]s; %[5]s; }; [ -z "$trw" ] || { %[12]s; %[13]s || { trw=; %[7]s; }; }; }; }`,

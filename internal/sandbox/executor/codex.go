@@ -115,6 +115,7 @@ const codexReleaseRead = "v=$(codex --version < /dev/null 2> /dev/null)\n"
 // the package allocates before main.
 func codexReleaseParse() string {
 	return bareReleaseShell("n") + `a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r##*.}
+[ ${#a} -le 9 ] && [ ${#b} -le 9 ] && [ ${#c} -le 9 ] || n=
 at() { [ -n "$n" ] && { [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "$2" ] || { [ "$b" -eq "$2" ] && [ "$c" -ge "$3" ]; }; }; }; }; }
 `
 }
@@ -217,13 +218,14 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`codex app-server --listen %s %s ${hk:+-c "$hp" -c "$hs"} < /dev/null > %s 2>&1 &`,
 		q("unix://"+paths.CodexSocket()), strings.Join(codexPosture(req), " "), serverLog)
 	line(`apid=$!`)
-	line(`deadline=$(( $(%s) + %d ))`, times.clock, secs(times.listen))
+	b.WriteString(sinceShell(times.clock))
+	line(`wfrom=$(%s)`, times.clock)
 	line(`until [ -S %s ]; do`, sock)
 	line(`  [ -z "$endasked" ] || endbefore`)
 	line(`  if ! kill -0 "$apid" 2> /dev/null; then echo 'crewlet: codex app-server exited before it listened:' >&2; cat %s >&2; exit 1; fi`,
 		serverLog)
-	line(`  if [ "$(%s)" -ge "$deadline" ]; then echo 'crewlet: codex app-server did not listen on its socket within %s' >&2; exit 1; fi`,
-		times.clock, times.listen)
+	line(`  if [ "$(crewlet_since "$wfrom")" -ge %d ]; then echo 'crewlet: codex app-server did not listen on its socket within %s' >&2; exit 1; fi`,
+		secs(times.listen), times.listen)
 	line(`  sleep 0.1`)
 	line(`done`)
 
@@ -429,7 +431,7 @@ func codexRunStart(paths Paths, thread string) string {
 // ([codexEvents.keepRollout]). A compressed rollout alone is no resume's, so
 // it holds no line of the run's, and is passed over, as finish passes it.
 func codexAborted(paths Paths) string {
-	return fmt.Sprintf(`aborted() { as=${tid:-$sid}; [ -n "$as" ] || return 1; af=$(find %s -type f -name "rollout-*-$as.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); [ -n "$af" ] && tail -n +$((before + 1)) "$af" | grep -E '"type": *"turn_aborted"' | grep -qE '"reason": *"interrupted"'; }`+"\n",
+	return fmt.Sprintf(`aborted() { as=${tid:-$sid}; [ -n "$as" ] || return 1; af=$(find %s -type f -name "rollout-*-$as.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); [ -n "$af" ] && `+linesPast("before", `"$af"`)+` | grep -E '"type": *"turn_aborted"' | grep -qE '"reason": *"interrupted"'; }`+"\n",
 		shellword.Quote(paths.CodexSessions()))
 }
 
@@ -446,7 +448,7 @@ func codexFinish(paths Paths) string {
 	b.WriteString(`[ -z "$tid" ] || sid=$tid` + "\n")
 	fmt.Fprintf(&b, `r=; [ -z "$sid" ] || r=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1)`+"\n",
 		shellword.Quote(paths.CodexSessions()))
-	fmt.Fprintf(&b, `[ -z "$r" ] || tail -n +$((before + 1)) "$r" | grep -E '%s' | sed 's/^/{"type":"%s","line":/; s/$/}/'`+"\n",
+	fmt.Fprintf(&b, `[ -z "$r" ] || `+linesPast("before", `"$r"`)+` | grep -E '%s' | sed 's/^/{"type":"%s","line":/; s/$/}/'`+"\n",
 		codexRolloutKinds, codexRolloutEvent)
 	b.WriteString(codexCapture(paths))
 	b.WriteString("}\n")

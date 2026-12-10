@@ -105,7 +105,7 @@ func chatSessionGate(session Session, paths Paths, g chatGate) string {
 	line(`rm -f %s`, carried)
 	line(`if [ -z "$w" ]; then`)
 	line(`  %s`, g.locate)
-	line(`  %s`, tornCut)
+	line(`  %s`, tornCut())
 	line(`  [ -z "$cf" ] || torn "$cf"`)
 	if g.cut != "" {
 		line(`  %s`, g.cut)
@@ -136,8 +136,11 @@ func chatSessionGate(session Session, paths Paths, g chatGate) string {
 // whole line where its last byte is no newline, as wc counts it (a command
 // substitution drops a NUL, which GNU tar pads a shrunk member with), and
 // leaves a file with no whole line as it is ([claudeSessionGate]).
-const tornCut = `torn() { if [ -s "$1" ] && [ "$(tail -c 1 "$1" | wc -l)" -eq 0 ]; then cl=$(wc -l < "$1"); ` +
-	`if [ "$cl" -gt 0 ] 2> /dev/null; then head -n $cl "$1" > "$1.cut" && mv -f "$1.cut" "$1"; fi; fi; }`
+func tornCut() string {
+	return `torn() { if [ -s "$1" ] && [ "$(tail -c 1 "$1" | wc -l | tr -d ' ')" = 0 ]; then ` +
+		`cl=$(wc -l < "$1" | tr -d ' '); if ` + sizePast("cl", 0) + `; then head -n "$cl" "$1" > "$1.cut" && ` +
+		`mv -f "$1.cut" "$1"; fi; fi; }`
+}
 
 // chatCapture is the part of a run's script that packs its session once its
 // harness has exited ([chatPack]), trimmed by the box's bare release
@@ -301,6 +304,7 @@ func releaseGate(harness, supported string) string {
 		`r=${tk%%[!0-9.]*} ro=1; rM=${r%%.*} rr=${r#*.}; rn=${rr%%.*} rp=${rr#*.}` + "\n" +
 		`case "$r" in *.*.*) ;; *) ro= ;; esac` + "\n" +
 		`for x in "$rM" "$rn" "$rp"; do case "$x" in ''|*[!0-9]*) ro= ;; esac; done` + "\n" +
+		`[ ${#rM} -le 9 ] && [ ${#rn} -le 9 ] && [ ${#rp} -le 9 ] || ro=` + "\n" +
 		fmt.Sprintf(`if [ -z "$ro" ] || [ "$rM" -lt %d ] || { [ "$rM" -eq %d ] && { [ "$rn" -lt %d ] || `+
 			`{ [ "$rn" -eq %d ] && { [ "$rp" -lt %d ] || { [ "$rp" -eq %d ] && [ "$tk" != "$r" ]; }; }; }; }; }; `+
 			`then printf '%%s\n' %s >&2; exit 1; fi`,

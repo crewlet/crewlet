@@ -248,17 +248,17 @@ func museGuard(paths Paths, own []string) string {
 		return "museguard() { :; }\n"
 	}
 	var b strings.Builder
-	b.WriteString(`gb=0; for gy in ` + sessions + `/*/*/*/"$s"; do [ -s "$gy/session.jsonl" ] && [ ! -L "$gy" ] && gb=$(wc -l < "$gy/session.jsonl"); done
+	b.WriteString(`gb=0; for gy in ` + sessions + `/*/*/*/"$s"; do [ -s "$gy/session.jsonl" ] && [ ! -L "$gy" ] && gb=$(wc -l < "$gy/session.jsonl" | tr -d ' '); done
 museguard() {
 gs= gm=
 while [ -z "$endhalted" ] && kill -0 "$harness" 2> /dev/null; do
 [ -n "$gs" ] || for gy in ` + sessions + `/*/*/*/"$s"; do [ -s "$gy/session.jsonl" ] && [ ! -L "$gy" ] && gs=$gy/session.jsonl; done
-[ -z "$gs" ] || gm=$(tail -n +"$((gb + 1))" "$gs" 2> /dev/null | grep -n -F '"kind":"model_request_configured"' | head -n 1)
+[ -z "$gs" ] || gm=$(` + linesPast("gb", `"$gs"`) + ` 2> /dev/null | grep -n -F '"kind":"model_request_configured"' | head -n 1)
 [ -z "$gm" ] || break
 sleep 0.1
 done
 [ -z "$endhalted" ] && [ -n "$gm" ] || return 0
-gl=$(sed -n "$((gb + ${gm%%:*}))p" "$gs" 2> /dev/null); gk=; gn=
+gl=${gm#*:}; gk=; gn=
 while IFS= read -r gx; do case "$gx" in ` + strings.Join(names, "|") + `) gk=1; gt=$(printf '%s' "$gx" | tr - _); case "$gl" in *"\"mcp__${gt}__"*) gn=1 ;; esac ;; esac; done < ` + q(paths.MuseServersAdded()) + ` 2> /dev/null
 [ -n "$gk" ] && [ -z "$gn" ] || return 0
 gf=; gd=$(pwd -P); gr=$(git rev-parse --show-toplevel 2> /dev/null)
@@ -280,6 +280,7 @@ end "$harness"
 const museRelease = `v=$(muse --version < /dev/null 2> /dev/null | head -n 1); n=${v#"${v%%[0-9]*}"}; n=${n%%[!0-9.]*}; n=${n%.}
 a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r#*.}; c=${c%%.*}
 case "$n" in [0-9]*.[0-9]*.[0-9]*) ;; *) a= ;; esac
+[ ${#a} -le 9 ] && [ ${#b} -le 9 ] && [ ${#c} -le 9 ] || a=
 at() { [ -z "$a" ] || [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "$2" ] || { [ "$b" -eq "$2" ] && [ "$c" -ge "$3" ]; }; }; }; }
 `
 
@@ -397,8 +398,8 @@ func museChildUsage(paths Paths) (before, after string) {
 		lines + " 2> /dev/null; fi\n"
 	after = museFind(paths) + "printf '%s\\n' " + q(`{"payload_type":"`+museChildMark+`"}`) + "\n" +
 		`if [ -n "$x" ] && [ -d "$x/subagent" ]; then find "$x/subagent" -type f -name session.jsonl 2> /dev/null | ` +
-		`while IFS= read -r f; do n=$(sed -n "s|^ *\([0-9][0-9]*\) $f\$|\1|p" ` + lines + ` | head -n 1); ` +
-		`tail -n +"$((${n:-0} + 1))" "$f" | grep -F '"kind":"model_completed"'; done; fi` + "\n"
+		`while IFS= read -r f; do n=$(sed -n "s|^ *\([0-9][0-9]*\) $f\$|\1|p" ` + lines + ` | head -n 1); n=${n:-0}; ` +
+		linesPast("n", `"$f"`) + ` | grep -F '"kind":"model_completed"'; done; fi` + "\n"
 	return before, after
 }
 
@@ -409,9 +410,9 @@ func museChildUsage(paths Paths) (before, after string) {
 func museTraces(paths Paths) (before, after string) {
 	q := shellword.Quote
 	sessions := q(paths.MuseSessions())
-	before = `mb=0; for y in ` + sessions + `/*/*/*/"$s"; do [ -s "$y/session.jsonl" ] && [ ! -L "$y" ] && mb=$(wc -l < "$y/session.jsonl"); done
+	before = `mb=0; for y in ` + sessions + `/*/*/*/"$s"; do [ -s "$y/session.jsonl" ] && [ ! -L "$y" ] && mb=$(wc -l < "$y/session.jsonl" | tr -d ' '); done
 `
-	after = museFind(paths) + `if [ -n "$x" ]; then tail -n +"$((mb + 1))" "$x/session.jsonl" | grep -F ` +
+	after = museFind(paths) + `if [ -n "$x" ]; then ` + linesPast("mb", `"$x/session.jsonl"`) + ` | grep -F ` +
 		q(museTraceNeedle) + ` | sed 's/^/{"payload_type":"` + museTraceEvent + `","line":/; s/$/}/'; fi
 `
 	return before, after

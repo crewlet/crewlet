@@ -258,6 +258,7 @@ const grokRelease = `v=$(grok --version < /dev/null 2> /dev/null | head -n 1); r
 n=${r%%[!0-9.]*}; a=${n%%.*}; t=${n#*.}; b=${t%%.*}; c=${t#*.}
 case "$n" in [0-9]*.[0-9]*.[0-9]*) ;; *) n= ;; esac
 for z in "$a" "$b" "$c"; do case "$z" in ''|*[!0-9]*) n= ;; esac; done
+[ ${#a} -le 9 ] && [ ${#b} -le 9 ] && [ ${#c} -le 9 ] || n=
 at() { [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "$2" ] || { [ "$b" -eq "$2" ] && { [ "$c" -gt "$3" ] || { [ "$c" -eq "$3" ] && [ "$r" = "$n" ]; }; }; }; }; }; }
 `
 

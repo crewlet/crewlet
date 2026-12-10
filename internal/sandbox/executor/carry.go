@@ -177,10 +177,13 @@ var chatRunStartMax = len(strconv.Itoa(sandbox.MaxRunStartLines)) + len(strconv.
 // the POSIX cksum of exactly those lines, "" where the run did not continue,
 // the file holds no whole line or the digest was not taken; and the trim's
 // start ([trimStartVar]) to the lines from names, 0 where the run starts its
-// own session, unset where neither.
-const chatRunStartFrom = `n=0 from= ` + trimStartVar + `=; if [ -n "$cf" ]; then n=$(wc -l < "$cf" | tr -d ' ') || n=0; ` +
-	`if [ "$k" = yes ] && [ "$n" -gt 0 ] 2> /dev/null && c=$(head -n "$n" "$cf" | cksum); then from="$n $c" ` +
-	trimStartVar + `=$n; fi; elif [ "$k" = no ]; then ` + trimStartVar + `=0; fi`
+// own session, unset where neither. The count is held to its digits
+// ([sizePast]), never read wrapped.
+func chatRunStartFrom() string {
+	return `n=0 from= ` + trimStartVar + `=; if [ -n "$cf" ]; then n=$(wc -l < "$cf" | tr -d ' ') || n=0; ` +
+		`if [ "$k" = yes ] && ` + sizePast("n", 0) + ` && c=$(head -n "$n" "$cf" | cksum); then from="$n $c" ` +
+		trimStartVar + `=$n; fi; elif [ "$k" = no ]; then ` + trimStartVar + `=0; fi`
+}
 
 // chatRecordFrom is the record's `from` line, written only where the run
 // recorded one ([chatRunStartFrom]), between `why` and `release`.

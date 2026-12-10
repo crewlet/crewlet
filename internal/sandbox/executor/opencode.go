@@ -80,8 +80,19 @@ const openCodeContextBytes = 1 << 20
 const openCodeListenWait = 60 * time.Second
 
 // openCodeClock is the command a run's script reads the time from, in whole
-// seconds, to bound its waits for its servers.
+// seconds, to bound its waits for its servers ([sinceShell]).
 const openCodeClock = "date +%s"
+
+// sinceShell defines `crewlet_since FROM`: the seconds clock has moved on since
+// it printed FROM, read off the two readings' last six digits, so a shell of
+// 32-bit integers (mksh), which wraps the clock itself from 2038-01-19, meets
+// no number past 2·10⁶. Exact for every wait it bounds, each far below 10⁶
+// seconds; 0 where either reading is empty or no number, which ends no wait.
+func sinceShell(clock string) string {
+	return `crewlet_since() { cn=$(` + clock + `); case $cn:$1 in :*|*:|*[!0-9:]*) echo 0;; *) ` +
+		`cn=000000$cn cb=000000$1; cn=${cn#"${cn%??????}"} cb=${cb#"${cb%??????}"}; ` +
+		`case ${#cn}${#cb} in 66) echo $(( (1$cn - 1$cb + 1000000) % 1000000 ));; *) echo 0;; esac;; esac; }` + "\n"
+}
 
 // openCodeMCPWait bounds the wait for the run's declared MCP servers to
 // connect before the brief is sent. OpenCode gives one server thirty seconds
@@ -428,13 +439,15 @@ func (OpenCode) ContinuesWriter(writer string) (bool, string) {
 // openCodeOlderCheck is the script's refusal of a box whose OpenCode 2 is
 // older than [openCodeRelease], its release read off `$v` as [releaseOf]
 // reads one ([bareReleaseShell]: a pre-release reads as none, and is let
-// run), each number compared as a number.
+// run), each number compared as a number, one of ten digits or more, which
+// mksh's integers would wrap, as newer.
 func openCodeOlderCheck() string {
 	var maj, mnr, pat int
 	if _, err := fmt.Sscanf(openCodeRelease(), "%d.%d.%d", &maj, &mnr, &pat); err != nil {
 		panic("executor: the opencode profile's floor is no release: " + openCodeRelease())
 	}
 	return bareReleaseShell("r") + fmt.Sprintf(`older() { o=$IFS; IFS=.; set -- $1; IFS=$o; `+
+		`[ ${#1} -le 9 ] && [ ${#2} -le 9 ] && [ ${#3} -le 9 ] || return 1; `+
 		`[ "$1" -lt %[1]d ] && return 0; [ "$1" -gt %[1]d ] && return 1; `+
 		`[ "$2" -lt %[2]d ] && return 0; [ "$2" -gt %[2]d ] && return 1; `+
 		`[ "$3" -lt %[3]d ]; }; `+
@@ -579,11 +592,11 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	line(`OPENCODE_CONFIG_CONTENT="$config" CREWLET_RUN_SESSION="$sid" opencode serve --hostname 127.0.0.1 --port 0 < /dev/null > %s 2>&1 &`,
 		srv)
 	line(`spid=$!`)
-	line(`deadline=$(( $(%s) + %d ))`, times.clock, int(times.listen.Seconds()))
+	line(`wfrom=$(%s)`, times.clock)
 	line(`until grep -q '^server listening on ' %s 2> /dev/null && grep -q '^server password ' %s 2> /dev/null; do`, srv, srv)
 	line(`  [ -z "$endasked" ] || endbefore`)
 	line(`  if ! kill -0 "$spid" 2> /dev/null; then echo 'crewlet: opencode serve exited before it listened:' >&2; cat %s >&2; exit 1; fi`, srv)
-	line(`  if [ "$(%s)" -ge "$deadline" ]; then`, times.clock)
+	line(`  if [ "$(crewlet_since "$wfrom")" -ge %d ]; then`, int(times.listen.Seconds()))
 	line(`    if grep -q '^server listening on ' %s 2> /dev/null; then echo 'crewlet: opencode serve listened but printed no server password within %s' >&2; else echo 'crewlet: opencode serve did not say where it listens within %s' >&2; fi`,
 		srv, times.listen, times.listen)
 	line(`    exit 1`)
@@ -611,7 +624,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	line(`fi`)
 
 	if checks := openCodeReadiness(req.MCPServers); checks != "" {
-		line(`deadline=$(( $(%s) + %d ))`, times.clock, int(times.mcp.Seconds()))
+		line(`wfrom=$(%s)`, times.clock)
 		line(`while :; do`)
 		// A REQUEST HERE starts no run, leaving the tail to export the session
 		// through the server that is up, and ends a call it finds in flight.
@@ -620,14 +633,14 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		// ([openCodeAnswerFile]). EACH CALL BOUNDED BY WHAT IS LEFT OF THE LOOP'S WAIT,
 		// and by [openCodeCallWait], since the deadline is read only between
 		// calls.
-		line(`  mr=$(( deadline - $(%s) )); [ "$mr" -le %d ] || mr=%d; [ "$mr" -ge 1 ] || mr=1`,
-			times.clock, secs(times.call), secs(times.call))
+		line(`  mr=$(crewlet_since "$wfrom"); mr=$(( %d - mr )); [ "$mr" -le %d ] || mr=%d; [ "$mr" -ge 1 ] || mr=1`,
+			int(times.mcp.Seconds()), secs(times.call), secs(times.call))
 		line(`  bounded mcp "$mr" e opencode api --server "$url" mcp.list > %s 2> /dev/null; s=$(cat %s 2> /dev/null); rm -f %s`, ans, ans, ans)
 		b.WriteString(openCodeShadowCheck(req.MCPServers))
 		line(`  ready=1`)
 		b.WriteString(checks)
 		line(`  [ "$ready" = 1 ] && break`)
-		line(`  if [ "$(%s)" -ge "$deadline" ]; then echo 'crewlet: an MCP server was still connecting after %s; the run starts without it' >&2; break; fi`, times.clock, times.mcp)
+		line(`  if [ "$(crewlet_since "$wfrom")" -ge %d ]; then echo 'crewlet: an MCP server was still connecting after %s; the run starts without it' >&2; break; fi`, int(times.mcp.Seconds()), times.mcp)
 		line(`  sleep 0.5`)
 		line(`done`)
 	}
@@ -1025,8 +1038,8 @@ func openCodeBounded(paths Paths, times openCodeTimes) string {
 	// clock is read once in ten polls, since it moves in whole seconds. Calls
 	// beside no server go unbounded: see [openCodeSessionGate].
 	grace := int(times.stop / (100 * time.Millisecond))
-	return fmt.Sprintf(`bcur=
-bounded() { bt=$1 bw=$2 bx=$3; shift 3; bf=%[1]s"$bt"; if [ "$bx" = e ] && [ -n "$endasked" ]; then return 124; fi; rm -f "$bf.pid" "$bf.done"; ( trap 'echo 143 > "$bf.done"; exit 143' TERM HUP; "$@" < /dev/null & echo $! > "$bf.pid"; wait $!; echo $? > "$bf.done" ) & bs=$! bcur=$bt bn=0; bd=$(( $(%[2]s) + bw )); until [ -s "$bf.done" ]; do if { [ "$bx" = e ] && [ -n "$endasked" ]; } || { [ $((bn %% 10)) = 0 ] && [ "$(%[2]s)" -ge "$bd" ]; }; then unbound; return 124; fi; sleep 0.1; bn=$((bn + 1)); done; wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; bc=$(cat "$bf.done"); rm -f "$bf.pid" "$bf.done"; bcur=; return "$bc"; }
+	return sinceShell(times.clock) + fmt.Sprintf(`bcur=
+bounded() { bt=$1 bw=$2 bx=$3; shift 3; bf=%[1]s"$bt"; if [ "$bx" = e ] && [ -n "$endasked" ]; then return 124; fi; rm -f "$bf.pid" "$bf.done"; ( trap 'echo 143 > "$bf.done"; exit 143' TERM HUP; "$@" < /dev/null & echo $! > "$bf.pid"; wait $!; echo $? > "$bf.done" ) & bs=$! bcur=$bt bn=0; bd=$(%[2]s); until [ -s "$bf.done" ]; do if { [ "$bx" = e ] && [ -n "$endasked" ]; } || { [ $((bn %% 10)) = 0 ] && [ "$(crewlet_since "$bd")" -ge "$bw" ]; }; then unbound; return 124; fi; sleep 0.1; bn=$((bn + 1)); done; wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; bc=$(cat "$bf.done"); rm -f "$bf.pid" "$bf.done"; bcur=; return "$bc"; }
 unbound() { [ -n "$bcur" ] || return 0; bf=%[1]s"$bcur" bi=0; until [ -s "$bf.pid" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; bp=$(cat "$bf.pid" 2> /dev/null); [ -z "$bp" ] || [ -s "$bf.done" ] || kill "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; if [ ! -s "$bf.done" ] && [ -n "$bp" ]; then kill -9 "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; fi; [ ! -s "$bf.done" ] || wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; rm -f "$bf.pid" "$bf.done"; bcur=; }
 `, shellword.Quote(paths.WorkDir()+"/opencode-call-"), times.clock, grace)
 }
@@ -1095,9 +1108,9 @@ const openCodeSteerIDs = `{ grep -o '"id":"msg_[0-9a-f]\{32\}"' | sed 's/^"id":"
 // ([openCodeEndPath]). A failed listing or cancel costs only the duplicate.
 func openCodeLeftoverSteers(ans string, times openCodeTimes) string {
 	return fmt.Sprintf(`if bounded inbox %[2]d - opencode api --server "$url" session.inbox.list --param sessionID="$sid" > %[1]s 2> /dev/null; then `+
-		`kd=$(( $(%[3]s) + %[2]d )); `+
+		`kd=$(%[3]s); `+
 		`for id in $(%[4]s < %[1]s); do `+
-		`kr=$(( kd - $(%[3]s) )); [ "$kr" -ge 1 ] || break; `+
+		`kr=$(crewlet_since "$kd"); kr=$(( %[2]d - kr )); [ "$kr" -ge 1 ] || break; `+
 		`bounded cancel "$kr" - opencode api --server "$url" session.inbox.cancel --param sessionID="$sid"`+
 		` --param inboxID="$id" > /dev/null 2>&1; done; fi; rm -f %[1]s`,
 		ans, secs(times.call), times.clock, openCodeSteerIDs)
@@ -1185,10 +1198,10 @@ func openCodeBridgeDeclared(servers map[string]sandbox.MCPServer, ans string, wa
 		}
 		key := shellword.Quote(jsonStringify(name) + ":{")
 		fmt.Fprintf(&b, "if [ -z \"$endasked\" ]; then bounded mcp %d e opencode api --server \"$url\" config.get > %s 2> /dev/null; "+
-			"c=$(cat %s 2> /dev/null); rm -f %s; r=$c n=0\n", wait, ans, ans, ans)
-		fmt.Fprintf(&b, "  while :; do case \"$r\" in *%s*) r=${r#*%s}; n=$((n + 1));; *) break;; esac; done\n", key, key)
-		fmt.Fprintf(&b, "  if [ \"$n\" != 1 ] && [ -z \"$endasked\" ]; then echo \"crewlet: OpenCode's configuration documents "+
-			"declare the MCP server %s $n times, not once in the run's own: a repository's or home's MCP server may not "+
+			"c=$(cat %s 2> /dev/null); rm -f %s; r=$c dn=0\n", wait, ans, ans, ans)
+		fmt.Fprintf(&b, "  while :; do case \"$r\" in *%s*) r=${r#*%s}; dn=$((dn + 1));; *) break;; esac; done\n", key, key)
+		fmt.Fprintf(&b, "  if [ \"$dn\" != 1 ] && [ -z \"$endasked\" ]; then echo \"crewlet: OpenCode's configuration documents "+
+			"declare the MCP server %s $dn times, not once in the run's own: a repository's or home's MCP server may not "+
 			"take Crewlet's own server's place. Look in /etc/opencode, the repository's opencode.json and .opencode/, "+
 			"and the account's documents (opencode api config.get); rename or remove it\" >&2; exit 1; fi\nfi\n",
 			shellword.Quote(name))

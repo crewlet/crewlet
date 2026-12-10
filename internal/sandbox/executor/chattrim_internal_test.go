@@ -403,7 +403,7 @@ func TestEveryChatPackTrimsAtTheTakesBoundsFromItsRunsStart(t *testing.T) {
 				t.Errorf("the %s %s pack does not trim at the take's bounds by its release", h.name, name)
 			}
 		}
-		if !strings.Contains(scripts[h.name], chatRunStartFrom) {
+		if !strings.Contains(scripts[h.name], chatRunStartFrom()) {
 			t.Errorf("the %s run's script sets no start to trim from", h.name)
 		}
 	}
@@ -412,7 +412,7 @@ func TestEveryChatPackTrimsAtTheTakesBoundsFromItsRunsStart(t *testing.T) {
 		"began":               {`k=no cf=`, "0"},
 		"continued with none": {`k=yes cf=`, "unset"},
 	} {
-		out, errText, code := codexShell(t, t.TempDir(), c.vars+"\n"+chatRunStartFrom+"\n"+
+		out, errText, code := codexShell(t, t.TempDir(), c.vars+"\n"+chatRunStartFrom()+"\n"+
 			`printf '%s' "${`+trimStartVar+`:-unset}"`)
 		if code != 0 || out != c.want {
 			t.Errorf("a run %s trims from %q (exit %d: %s), want %q", name, out, code, errText, c.want)

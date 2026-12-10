@@ -197,8 +197,8 @@ func codexPackAt(paths Paths, staged, dest, nothing, compressed string, at trimP
 	line(`case "$sid" in ''|*[!A-Za-z0-9_-]*) ;; *) if command -v find > /dev/null 2>&1; then pz=$(find %s -type f -name "rollout-*-$sid.jsonl.zst" 2> /dev/null | LC_ALL=C sort | head -n 1); if [ -z "$pz" ]; then :; elif [ ! -f %s ]; then zw=%s; elif ! { %s; }; then zw=%s; fi; pf=$(find %s -type f -name "rollout-*-$sid.jsonl" 2> /dev/null | LC_ALL=C sort | head -n 1); else echo 'crewlet: this box has no find, so the session was not packed to be continued in another box' >&2; fi;; esac`,
 		q(paths.CodexSessions()), q(paths.CodexNoteHelper()), q(codexCompressedNoHelper),
 		codexMaterialize(paths, `"$sid"`), q(codexCompressedUnread), q(paths.CodexSessions()))
-	line(`if [ -n "$pf" ] && [ -f "$pf" ] && [ ! -L "$pf" ]; then pn=$(wc -l < "$pf" 2> /dev/null) || pn=0; fi`)
-	line(`if [ "$pn" -gt 0 ] 2> /dev/null; then`)
+	line(`if [ -n "$pf" ] && [ -f "$pf" ] && [ ! -L "$pf" ]; then pn=$(wc -l < "$pf" 2> /dev/null | tr -d ' '); fi`)
+	line(`if %s; then`, sizePast("pn", 0))
 	line(`  if command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
 	line(`    trm=%s/%s`, in, member)
 	line(`    rm -rf %[1]s; if mkdir -p %[2]s && head -n "$pn" "$pf" > "$trm" 2> %[3]s && %[4]s && %[5]s && %[6]s && %[7]s && %[8]s && mv -f %[9]s %[10]s; then packed=1; %[11]s; else echo "crewlet: the session $sid was not packed to be continued in another box: $(cat %[3]s 2> /dev/null)" >&2; fi`,
@@ -228,8 +228,8 @@ func (Codex) trimRelease() string { return codexCarryRelease }
 // whole one did; docs/concepts/code-sandbox.md). Each is matched as the
 // release starts its line, so no payload naming either matches.
 func (Codex) trimRecord(src, dst string) string {
-	return fmt.Sprintf(`trb=$(grep -n -o '^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"compacted","payload":' %[1]s | tail -n 1) && trb=${trb%%%%:*} && [ "$trb" -gt 2 ] 2> /dev/null && head -n 1 %[1]s | grep -q '^[{]"timestamp":"[^"]*","ordinal":0,"type":"session_meta","payload":' && { head -n 1 %[1]s && tail -n "+$trb" %[1]s; } > %[2]s`,
-		src, dst)
+	return fmt.Sprintf(`trb=$(grep -n -o '^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"compacted","payload":' %[1]s | tail -n 1) && trb=${trb%%%%:*} && %[3]s && head -n 1 %[1]s | grep -q '^[{]"timestamp":"[^"]*","ordinal":0,"type":"session_meta","payload":' && { head -n 1 %[1]s && tail -n "+$trb" %[1]s; } > %[2]s`,
+		src, dst, sizePast("trb", 2))
 }
 
 // CodexConfig is where the runner writes a Codex run's configuration, and
@@ -311,7 +311,8 @@ func codexSessionGate(session Session, paths Paths, rewired bool) string {
 	// here, the box's copy and every archive of it agree. Torn is where the
 	// last byte is no newline, as wc counts it ([claudeSessionGate]'s torn).
 	line(`  rf=$(%s)`, codexRolloutPath(paths, session.ID))
-	line(`  if [ -n "$rf" ] && [ -s "$rf" ] && [ "$(tail -c 1 "$rf" | wc -l)" -eq 0 ]; then cl=$(wc -l < "$rf"); if [ "$cl" -gt 0 ] 2> /dev/null; then head -n "$cl" "$rf" > "$rf.cut" && mv -f "$rf.cut" "$rf"; fi; fi`)
+	line(`  %s`, tornCut())
+	line(`  [ -z "$rf" ] || torn "$rf"`)
 	// THE RUN'S OWN STANDING INSTRUCTIONS, in place of the ones the rollout
 	// replays: Codex hands a resumed thread's model the developer message its
 	// first turn recorded, whatever config.toml or thread/resume now says

@@ -287,14 +287,14 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 //
 // A VERSION IT CANNOT READ IS TAKEN FOR A CURRENT RELEASE: every release prints
 // `MAJOR.MINOR.PATCH (Claude Code)`, so anything else is newer than this script,
-// and a missing harness fails at the run itself.
-//
-// POSIX expansion, case and test alone (dash, bash, busybox ash): no awk, no
-// sort -V. The version is cut at its first non-digit, non-dot character and read
-// only with three digit-led parts, else as current ([releaseAtLeast] does too).
+// and a missing harness fails at the run itself. POSIX expansion, case and test
+// alone (dash, bash, busybox ash): no awk, no sort -V. The version is cut at its
+// first non-digit, non-dot character and read only with three digit-led parts of
+// at most nine digits (mksh wraps more), else as current ([releaseAtLeast] too).
 const claudeRelease = `v=$(claude --version < /dev/null 2> /dev/null); n=${v%%[!0-9.]*}
 a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r#*.}; c=${c%%.*}
 case "$n" in [0-9]*.[0-9]*.[0-9]*) ;; *) a= ;; esac
+[ ${#a} -le 9 ] && [ ${#b} -le 9 ] && [ ${#c} -le 9 ] || a=
 at() { [ -z "$a" ] || [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "$2" ] || { [ "$b" -eq "$2" ] && [ "$c" -ge "$3" ]; }; }; }; }
 `
 
@@ -523,7 +523,7 @@ func claudeSessionGate(session Session, paths Paths, rewired bool) string {
 	// substitution reads it, which drops a NUL (measured). GNU tar NUL-pads a member
 	// that shrank mid-read (2.1.310 rewrites a transcript in place to withdraw a
 	// message); read as text, the padding would pass for a whole last line.
-	line(`  torn() { if [ -s "$1" ] && [ "$(tail -c 1 "$1" | wc -l)" -eq 0 ]; then cl=$(wc -l < "$1"); if [ "$cl" -gt 0 ] 2> /dev/null; then head -n $cl "$1" > "$1.cut" && mv -f "$1.cut" "$1"; fi; fi; }`)
+	line(`  %s`, tornCut())
 	line(`  for cf in %s/projects/*/%s; do torn "$cf"; done`, q(cfg), q(session.ID+".jsonl"))
 	line(`  for sd in %s/projects/*/%s; do if [ -d "$sd" ] && [ ! -L "$sd" ]; then if command -v find > /dev/null 2>&1; then find "$sd" -type f -name '*.jsonl' 2> /dev/null | while IFS= read -r cf; do torn "$cf"; done; else echo "crewlet: this box has no find, so no subagent's thread of the session was cut back to its last whole line before the harness resumed it" >&2; fi; fi; done`,
 		q(cfg), q(session.ID))
