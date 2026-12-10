@@ -247,6 +247,12 @@ const (
 	AuxiliaryDeclined = "crewlet.auxiliary.declined"
 )
 
+// THE CONFIG APPLY'S FOLLOW STEPS a refusal for now keeps pending, which
+// internal/engine re-runs on the reconciler's tick (followpending.go).
+const (
+	FollowStepsPending = "crewlet.config.follow_steps.pending"
+)
+
 // THE NODE'S ANSWER BUDGET'S INSTRUMENTS, which internal/queue measures and
 // internal/engine records: every payload answer's wait for its weight, and the
 // bytes the budget holds.

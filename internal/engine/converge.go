@@ -19,6 +19,8 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 		return nil
 	}
 	steps := make([]string, 0, 8)
+	// A NEWER PASS SUPERSEDES what an older one left pending ([pendingStep]).
+	was := e.supersedeFollowSteps()
 	if !e.indexes(c) {
 		// The party registry answers for one org permanently. An apply
 		// indexes it before publishing; a boot has only this moment.
@@ -52,7 +54,9 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 	steps = append(steps, "tracker_projects")
 	e.applyContainers(ctx, c)
 	steps = append(steps, "knowledge_containers")
-	e.applyUnitRooms(ctx, c)
+	e.followStep(ctx, "unit_rooms", was, func(ctx context.Context, run *followRun) {
+		e.applyUnitRooms(ctx, c, run)
+	})
 	e.applyAutoJoinRooms(ctx, c)
 	steps = append(steps, "chat_rooms")
 	// Stamped with the company's activation and decided beside the apply,

@@ -455,6 +455,9 @@ type Engine struct {
 	// which it guards, refuses an apply once a drain has begun.
 	applying sync.Mutex
 	stopped  bool
+	// followPending is the follow steps a refusal for now keeps pending, in
+	// the pass's order, which applying also guards ([pendingStep]).
+	followPending []*pendingStep
 
 	// watchdog ends this process when the seat host's heartbeat stops turning
 	// past the lease TTL. On the engine, not the seat host, for

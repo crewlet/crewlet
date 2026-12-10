@@ -556,6 +556,10 @@ func selfStatus(failedAttempts int) configplane.ApplyStatus {
 func (r *Reconciler) Tick(ctx context.Context) error {
 	r.engine.following.Lock()
 	defer r.engine.following.Unlock()
+	// THE PENDING FOLLOW STEPS FIRST, before the pointer is read, so neither
+	// an unreachable pointer nor a company never activated keeps them waiting
+	// ([Engine.retryFollowSteps]).
+	r.engine.retryFollowSteps(ctx)
 	target, found, err := r.plane.Target(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: reconcile: %w", err)
