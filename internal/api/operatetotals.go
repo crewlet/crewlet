@@ -214,7 +214,7 @@ func settleUsageTotals(mark coord.UsageTotalsMark, copied usage.Totals, boxes ma
 	// THE MARK'S POSITION IS ITS NEWEST CONTRIBUTOR'S, so any copy at or past
 	// it holds at least every total the mark does.
 	if (at.Generation == mark.Generation && at.Seq > mark.Sequence) ||
-		(at.Generation > mark.Generation && !below(seen, mark.Totals)) {
+		(at.Generation > mark.Generation && !below(seen, mark.Totals) && !below(seenAgents, mark.Agents)) {
 		next.Generation, next.Sequence = at.Generation, at.Seq
 	}
 	return next, elided, true, false

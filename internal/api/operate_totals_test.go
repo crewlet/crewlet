@@ -472,3 +472,28 @@ func TestTheAgentsListStopsAtItsBoundAndSaysWhatItLeftOut(t *testing.T) {
 		t.Fatalf("the mark holds %d agents (%v), want %d", len(held.Epoch.Agents), err, coord.MaxUsageAgents)
 	}
 }
+
+// A COPY ON A NEWER GENERATION HOLDING LESS OF AN AGENT NEVER TAKES THE MARK'S
+// POSITION: taken, any later copy at it holding as little would read as the
+// totals gone back and mint an epoch. Mutation: judge the meters alone there.
+func TestACopyOnANewerGenerationHoldingLessOfAnAgentLeavesTheMarksPosition(t *testing.T) {
+	t.Parallel()
+	fleet := coordmemory.NewFleet()
+	a := totalsWorld(t, copyAt(100, usage.Meters{AgentRuns: 3, Agents: map[string]int64{agentA: 9_000}}), fleet)
+	first := totalsAnswer(t, do(t, a.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	newer := &stateTotals{totals: usage.Totals{Meters: usage.Meters{AgentRuns: 4,
+		Agents: map[string]int64{agentA: 4_000, agentB: 6_000}},
+		At: statelog.Position{Stream: "CREWLET_USAGE_LOG", Generation: 2, Seq: 5}}}
+	b := totalsWorld(t, newer, fleet)
+	got := totalsAnswer(t, do(t, b.app, http.MethodGet, "/operate/v1/usage/totals", operateCredential))
+	held, err := fleet.AgreeUsageTotals(context.Background(), coord.MintUsageTotalsSeries(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Epoch != first.Epoch || agentsOf(got)[agentA] != 9 || held.Epoch.Generation != 1 ||
+		held.Epoch.Sequence != 100 {
+		t.Fatalf("a newer generation's copy holding less of an agent answered %+v and left the mark at "+
+			"generation %d, %d; want agent a at 9 and the mark where it was", got, held.Epoch.Generation,
+			held.Epoch.Sequence)
+	}
+}
