@@ -224,7 +224,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`  [ -z "$endasked" ] || endbefore`)
 	line(`  if ! kill -0 "$apid" 2> /dev/null; then echo 'crewlet: codex app-server exited before it listened:' >&2; cat %s >&2; exit 1; fi`,
 		serverLog)
-	line(`  if [ "$(crewlet_since "$wfrom")" -ge %d ]; then echo 'crewlet: codex app-server did not listen on its socket within %s' >&2; exit 1; fi`,
+	line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then echo 'crewlet: codex app-server did not listen on its socket within %s' >&2; exit 1; fi`,
 		secs(times.listen), times.listen)
 	line(`  sleep 0.1`)
 	line(`done`)

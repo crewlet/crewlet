@@ -223,10 +223,6 @@ var (
 	expansion    = regexp.MustCompile(`\$\{[^}]*\}`)
 )
 
-// heldSources are the helpers whose output is a number held in a shell of
-// 32-bit integers ([sinceShell]).
-var heldSources = []string{"$(crewlet_since "}
-
 // shellNumbers reads a script's numbers as a shell of 32-bit integers would
 // meet them ([TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers]).
 type shellNumbers struct {
@@ -280,8 +276,7 @@ func newShellNumbers(script string) *shellNumbers {
 
 // held reports whether op, standing at at, is a number no shell of 32-bit
 // integers wraps: one the engine wrote within 2³¹, a length, a variable a digit
-// test holds or the engine's own arithmetic sets ([shellNumbers.varHeld]), or a
-// held helper's output.
+// test holds or the engine's own arithmetic sets ([shellNumbers.varHeld]).
 func (n *shellNumbers) held(op string, at int, seen map[string]bool) bool {
 	op = strings.Trim(op, `"`)
 	switch {
@@ -298,8 +293,6 @@ func (n *shellNumbers) held(op string, at int, seen map[string]bool) bool {
 				return false
 			}
 		}
-		return true
-	case slices.ContainsFunc(heldSources, func(s string) bool { return strings.HasPrefix(op, s) }):
 		return true
 	}
 	if m := positional.FindStringSubmatch(op); m != nil {

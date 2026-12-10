@@ -83,24 +83,28 @@ const openCodeListenWait = 60 * time.Second
 // seconds, to bound its waits for its servers ([sinceShell]).
 const openCodeClock = "date +%s"
 
-// sinceShell defines `crewlet_since FROM`: the seconds clock has moved on since
-// it printed FROM, read off the two readings' last six digits, so a shell of
-// 32-bit integers (mksh), which wraps the clock itself from 2038-01-19, meets
-// no number past 2·10⁶. Exact for every wait it bounds, each far below 10⁶
-// seconds; 0 where either reading is empty or no number, or where it reads
-// past [sinceMostSeconds], none of which ends a wait.
+// sinceShell defines `crewlet_since VAR`: ce, the seconds the clock has moved
+// on since it printed the reading VAR holds, read off the two readings' last
+// six digits, so a shell of 32-bit integers (mksh), which wraps the clock
+// itself from 2038-01-19, meets no number past 2·10⁶. Exact for every wait it
+// bounds, each far below 10⁶ seconds. 0 where either reading is empty or no
+// number; and past [sinceMostSeconds], a step of the clock, which also sets
+// VAR to the reading now, so the wait starts again from it. Named, not
+// handed, so it can restart the wait; called in the script's own shell.
 func sinceShell(clock string) string {
-	return `crewlet_since() { cn=$(` + clock + `); case $cn:$1 in :*|*:|*[!0-9:]*) echo 0;; *) ` +
-		`cn=000000$cn cb=000000$1; cn=${cn#"${cn%??????}"} cb=${cb#"${cb%??????}"}; ` +
+	return `crewlet_since() { ca=$(` + clock + `); eval "cb=\${$1}"; case $ca:$cb in :*|*:|*[!0-9:]*) ce=0;; *) ` +
+		`cn=000000$ca cb=000000$cb; cn=${cn#"${cn%??????}"} cb=${cb#"${cb%??????}"}; ` +
 		`case ${#cn}${#cb} in 66) ce=$(( (1$cn - 1$cb + 1000000) % 1000000 )); ` +
-		`[ "$ce" -le ` + strconv.Itoa(sinceMostSeconds) + ` ] || ce=0; echo "$ce";; *) echo 0;; esac;; esac; }` + "\n"
+		`[ "$ce" -le ` + strconv.Itoa(sinceMostSeconds) + ` ] || { ce=0; eval "$1=\$ca"; };; *) ce=0;; esac;; esac; }` +
+		"\n"
 }
 
 // sinceMostSeconds is the most crewlet_since reads as time gone by: a day,
 // past every wait a box script bounds with it, a minute at most
-// ([openCodeRunTimes], [codexRunTimes]). A clock stepped back between its
-// readings reads as nearly 10⁶ off the six digits, which would end every wait
-// at once; past this it is read as such a step, 0, and ends none.
+// ([openCodeRunTimes], [codexRunTimes]). Past it the clock stepped between
+// the readings, back (nearly 10⁶ off the six digits) or forward by more than
+// a day, and neither is time the wait spent: it reads 0 and the wait starts
+// again from the reading now, so either step costs one wait at most.
 const sinceMostSeconds = 24 * 60 * 60
 
 // openCodeMCPWait bounds the wait for the run's declared MCP servers to
@@ -605,7 +609,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	line(`until grep -q '^server listening on ' %s 2> /dev/null && grep -q '^server password ' %s 2> /dev/null; do`, srv, srv)
 	line(`  [ -z "$endasked" ] || endbefore`)
 	line(`  if ! kill -0 "$spid" 2> /dev/null; then echo 'crewlet: opencode serve exited before it listened:' >&2; cat %s >&2; exit 1; fi`, srv)
-	line(`  if [ "$(crewlet_since "$wfrom")" -ge %d ]; then`, int(times.listen.Seconds()))
+	line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then`, int(times.listen.Seconds()))
 	line(`    if grep -q '^server listening on ' %s 2> /dev/null; then echo 'crewlet: opencode serve listened but printed no server password within %s' >&2; else echo 'crewlet: opencode serve did not say where it listens within %s' >&2; fi`,
 		srv, times.listen, times.listen)
 	line(`    exit 1`)
@@ -642,14 +646,14 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		// ([openCodeAnswerFile]). EACH CALL BOUNDED BY WHAT IS LEFT OF THE LOOP'S WAIT,
 		// and by [openCodeCallWait], since the deadline is read only between
 		// calls.
-		line(`  mr=$(crewlet_since "$wfrom"); mr=$(( %d - mr )); [ "$mr" -le %d ] || mr=%d; [ "$mr" -ge 1 ] || mr=1`,
+		line(`  crewlet_since wfrom; mr=$(( %d - ce )); [ "$mr" -le %d ] || mr=%d; [ "$mr" -ge 1 ] || mr=1`,
 			int(times.mcp.Seconds()), secs(times.call), secs(times.call))
 		line(`  bounded mcp "$mr" e opencode api --server "$url" mcp.list > %s 2> /dev/null; s=$(cat %s 2> /dev/null); rm -f %s`, ans, ans, ans)
 		b.WriteString(openCodeShadowCheck(req.MCPServers))
 		line(`  ready=1`)
 		b.WriteString(checks)
 		line(`  [ "$ready" = 1 ] && break`)
-		line(`  if [ "$(crewlet_since "$wfrom")" -ge %d ]; then echo 'crewlet: an MCP server was still connecting after %s; the run starts without it' >&2; break; fi`, int(times.mcp.Seconds()), times.mcp)
+		line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then echo 'crewlet: an MCP server was still connecting after %s; the run starts without it' >&2; break; fi`, int(times.mcp.Seconds()), times.mcp)
 		line(`  sleep 0.5`)
 		line(`done`)
 	}
@@ -1048,7 +1052,7 @@ func openCodeBounded(paths Paths, times openCodeTimes) string {
 	// beside no server go unbounded: see [openCodeSessionGate].
 	grace := int(times.stop / (100 * time.Millisecond))
 	return sinceShell(times.clock) + fmt.Sprintf(`bcur=
-bounded() { bt=$1 bw=$2 bx=$3; shift 3; bf=%[1]s"$bt"; if [ "$bx" = e ] && [ -n "$endasked" ]; then return 124; fi; rm -f "$bf.pid" "$bf.done"; ( trap 'echo 143 > "$bf.done"; exit 143' TERM HUP; "$@" < /dev/null & echo $! > "$bf.pid"; wait $!; echo $? > "$bf.done" ) & bs=$! bcur=$bt bn=0; bd=$(%[2]s); until [ -s "$bf.done" ]; do if { [ "$bx" = e ] && [ -n "$endasked" ]; } || { [ $((bn %% 10)) = 0 ] && [ "$(crewlet_since "$bd")" -ge "$bw" ]; }; then unbound; return 124; fi; sleep 0.1; bn=$((bn + 1)); done; wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; bc=$(cat "$bf.done"); rm -f "$bf.pid" "$bf.done"; bcur=; return "$bc"; }
+bounded() { bt=$1 bw=$2 bx=$3; shift 3; bf=%[1]s"$bt"; if [ "$bx" = e ] && [ -n "$endasked" ]; then return 124; fi; rm -f "$bf.pid" "$bf.done"; ( trap 'echo 143 > "$bf.done"; exit 143' TERM HUP; "$@" < /dev/null & echo $! > "$bf.pid"; wait $!; echo $? > "$bf.done" ) & bs=$! bcur=$bt bn=0; bd=$(%[2]s); until [ -s "$bf.done" ]; do if { [ "$bx" = e ] && [ -n "$endasked" ]; } || { [ $((bn %% 10)) = 0 ] && crewlet_since bd && [ "$ce" -ge "$bw" ]; }; then unbound; return 124; fi; sleep 0.1; bn=$((bn + 1)); done; wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; bc=$(cat "$bf.done"); rm -f "$bf.pid" "$bf.done"; bcur=; return "$bc"; }
 unbound() { [ -n "$bcur" ] || return 0; bf=%[1]s"$bcur" bi=0; until [ -s "$bf.pid" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; bp=$(cat "$bf.pid" 2> /dev/null); [ -z "$bp" ] || [ -s "$bf.done" ] || kill "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; if [ ! -s "$bf.done" ] && [ -n "$bp" ]; then kill -9 "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; fi; [ ! -s "$bf.done" ] || wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; rm -f "$bf.pid" "$bf.done"; bcur=; }
 `, shellword.Quote(paths.WorkDir()+"/opencode-call-"), times.clock, grace)
 }
@@ -1119,7 +1123,7 @@ func openCodeLeftoverSteers(ans string, times openCodeTimes) string {
 	return fmt.Sprintf(`if bounded inbox %[2]d - opencode api --server "$url" session.inbox.list --param sessionID="$sid" > %[1]s 2> /dev/null; then `+
 		`kd=$(%[3]s); `+
 		`for id in $(%[4]s < %[1]s); do `+
-		`kr=$(crewlet_since "$kd"); kr=$(( %[2]d - kr )); [ "$kr" -ge 1 ] || break; `+
+		`crewlet_since kd; kr=$(( %[2]d - ce )); [ "$kr" -ge 1 ] || break; `+
 		`bounded cancel "$kr" - opencode api --server "$url" session.inbox.cancel --param sessionID="$sid"`+
 		` --param inboxID="$id" > /dev/null 2>&1; done; fi; rm -f %[1]s`,
 		ans, secs(times.call), times.clock, openCodeSteerIDs)
