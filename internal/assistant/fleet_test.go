@@ -467,6 +467,50 @@ func TestAResumedTurnContinuesItsNumberingOnAnotherNode(t *testing.T) {
 	}
 }
 
+// A STOP OF A RESUMED TURN REACHES THE RESUMING PROCESS: a turn parked on
+// node-a and approved on node-b runs on node-b, so its row names node-b's
+// process from the resume, and a stop pressed on node-a is carried out there.
+// A row still naming node-a's would be answered "not running" and the turn
+// closed interrupted while node-b runs it.
+//
+// Mutation: Resume records no incarnation (ResumeTurn(..., s.node, "")), red:
+// the stop is unavailable.
+func TestAStopOfAResumedTurnReachesTheResumingProcess(t *testing.T) {
+	t.Parallel()
+	opts := proposing(t)
+	streamed, hold := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	a, b := fleetOf(t, opts, evals.RigOptions{Tools: opts.Tools, Acts: opts.Acts,
+		Rounds: []evals.Round{{Text: "Created it.", Input: 100, Output: 20, Streamed: streamed,
+			Hold: hold}}})
+	accepted, err := a.Ask("propose", "File a task to rotate keys", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parked := evals.Last(a.Follow(accepted.TurnID, 0), wire.EventDone); parked == nil ||
+		parked.Done.State != wire.TurnWaitingForApproval {
+		t.Fatalf("the proposing turn ended %+v, want waiting_for_approval", parked)
+	}
+	proposals := a.Store.Proposals()
+	ctx := iam.WithPrincipal(context.Background(), b.Person)
+	if _, err := b.Svc.Resume(ctx, approval.Resumption{Owner: b.Person.ID,
+		Conversation: b.Conversation, Turn: accepted.TurnID, Proposal: proposals[0].ID,
+		Read: b.Grant("approve"), State: wire.ProposalApplied,
+		Receipt: &wire.Receipt{Summary: wire.Plain("Created ENG-7.")},
+		Card:    cardAt(proposals[0], wire.ProposalApplied)}); err != nil {
+		t.Fatal(err)
+	}
+	<-streamed
+	if row, err := a.Store.Turn(t.Context(), a.Person.ID, accepted.TurnID); err != nil ||
+		row.Incarnation != bootOf("node-b") {
+		t.Fatalf("the resumed turn's row names %q, %v; want node-b's process", row.Incarnation, err)
+	}
+	answer, err := a.Svc.Stop(t.Context(), a.Person.ID, accepted.TurnID, evals.Key("stop-resumed"))
+	if err != nil || answer.State != wire.TurnStopped {
+		t.Fatalf("a stop on node-a of the turn node-b resumed = %+v, %v; want it stopped there", answer, err)
+	}
+}
+
 // A TURN WHOSE CLOSE DID NOT LAND IS SETTLED: the runner retries its close
 // under the same operation until it lands, so the conversation is free for
 // the next question rather than holding a turn that reads running forever.
