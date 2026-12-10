@@ -64,6 +64,12 @@
   - `internal/assistant/live.TestAStopFollowsARestartOnce`
   - `internal/assistant/live.TestTwoProcessesUnderOneNodeIDLeaveAStopUnknown`
   - `internal/assistant/live.TestAReplaysReadEndsWithItsAskersWait`
+  - `internal/assistant/live.TestADrainingNodeStillStopsItsTurns`
+  - `internal/assistant/live.TestASilentRunnerIsGoneOnlyOnceItsLeaseIs`
+  - `internal/assistant/live.TestAStopOfARowNamingNoProcessIsAnError`
+  - `internal/assistant.TestAStopOfAResumedTurnReachesTheResumingProcess`
+  - `internal/engine.TestANodeANoteIsNotForKeepsNoID`
+  - `internal/engine.TestASeatsMCPTestIsTakenOnlyByItsHolder`
   - the compiler: the allowance is an argument of `signedask.New` and `signedask.NewOneWay`, so a channel built without one does not compile
 - **Cost-when-tried:** both readers shipped handing the frame on, and neither failed as a signature bug. The applier put the framed bytes on `Record.Payload`, which every domain decodes, so every record came back `invalid character 'c' looking for beginning of value` from inside the apply transaction — the position never moved, health read the node as BEHIND rather than broken, and it shed its seats to a peer that would have done the same. The change feed read the same bytes and acknowledged each one under its own rule for a record it cannot decode, so every notification in the company stopped.
 - **Tag-status:** unreleased
@@ -524,19 +530,27 @@ frames keep the allowances their amendments weighed.
 
 What the wider window admits is held per channel:
 
-- A code search and an MCP server's test are judged addressed before the take
-  (`signedask.Channel.AdmitTo`): a Gitlet node the search assigns no
-  repository, and a node the test does not name, keep no id. A node that
-  restarted inside a test's window has forgotten the ids it took, so it may run
-  that test once more, a draft's included: the test a person with authority
-  over the entry asked for, on a node the request names.
-- An Ask Crewlet stop names the process it is for (`{node}:{boot}`, the owner
-  of the running node's presence lease), as an estate request and a fleet broker
-  request do, and only that process takes it. Another boot of the node answers
-  `restarted`, naming the boot it runs now, which the asker asks once more; a
-  second `restarted` is two processes under one node id, not believed, logged
-  once per pair of boots and counted (`crewlet.assistant.duplicate_boots`). A
-  stop naming no node, or no node's boot, stops nothing anywhere.
+- A code search, an MCP server's test and a note to a running turn are judged
+  addressed before the take (`signedask.Channel.AdmitTo`): a Gitlet node the
+  search assigns no repository, a node a shared server's test does not name, a
+  node not holding the seat a seat's test names, and a node that neither runs
+  nor remembers a note's turn keep no id. A node that restarted inside a test's
+  window has forgotten the ids it took, so it may run that test once more, a
+  draft's included: the test a person with authority over the entry asked for,
+  on a node the request names.
+- An Ask Crewlet stop names the process the turn's row recorded
+  (`{node}:{boot}`, the owner of its node's presence lease when the turn started
+  or resumed), and only that process takes it, in memory: a copy replayed after
+  a restart names an earlier boot, so no file keeps its id. Another boot of the
+  node answers `restarted`, naming the boot it runs now, which the asker asks
+  once more; a second `restarted` is two processes under one node id, not
+  believed, logged once per pair of boots and counted
+  (`crewlet.assistant.duplicate_boots`). A stop naming no node, or no node's
+  boot, stops nothing anywhere, and a row naming none leaves the stop
+  unavailable. A stop or replay nobody answers reads the runner gone only once
+  no process of its node holds an Ask Crewlet runner lease
+  (`coord.ClassAssistantRunner`), which a process holds from its fleet's start
+  until it has ended every turn it ran, through a drain that gives presence up.
 - An Ask Crewlet replay carries its asker's wait, which the running node counts
   from the request's arrival on its own clock to end its read while the asker
   still listens, whatever either clock reads. A replay carrying no wait is
