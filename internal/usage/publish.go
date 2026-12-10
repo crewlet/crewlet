@@ -33,9 +33,11 @@ import (
 
 // A tick, every [FlushInterval], fingerprints today and yesterday (a turn that
 // ended at 23:59:58 is written after midnight) and re-derives only a day whose
-// fingerprint moved. Only an object whose content changed since this process
-// last published it is published. A record carries the object's whole
-// cumulative value, so a failed publish is repeated by the next tick.
+// fingerprint moved or a live turn segment overlaps ([PublisherDeps.Segments]),
+// whose busy time grows with no row. Only an object whose content changed
+// since this process last published it is published. A record carries the
+// object's whole cumulative value, so a failed publish is repeated by the next
+// tick.
 
 // An older day whose kept rows changed. A day counts the rows this node KEEPS
 // ([store.DB.UsageForDay]): counted on two nodes, a custody batch would be
