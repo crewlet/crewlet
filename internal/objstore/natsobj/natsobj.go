@@ -771,9 +771,9 @@ func (b *Backend) Raise(ctx context.Context, maxBytes int64) (int64, error) {
 	cfg.MaxBytes = maxBytes
 	var stream jetstream.Stream
 	err = b.timing.Write(ctx, func(ctx context.Context) error {
-		var err error
-		stream, err = b.js.UpdateStream(ctx, cfg)
-		return err
+		var updateErr error
+		stream, updateErr = b.js.UpdateStream(ctx, cfg)
+		return updateErr
 	}, nil)
 	switch {
 	case jsprovision.OutOfCapacity(err):
@@ -808,8 +808,8 @@ func (b *Backend) Seal(ctx context.Context) error {
 	cfg := info.Config
 	cfg.Sealed = true
 	if err := b.timing.Write(ctx, func(ctx context.Context) error {
-		_, err := b.js.UpdateStream(ctx, cfg)
-		return err
+		_, updateErr := b.js.UpdateStream(ctx, cfg)
+		return updateErr
 	}, nil); err != nil {
 		return fmt.Errorf("natsobj: seal the %s stream: %w", Stream, err)
 	}
