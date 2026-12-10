@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // THE FAILURE MARKS: which of a subscription's messages failed AS THEMSELVES,
@@ -126,7 +127,9 @@ func (q *Queue) failureStream(ctx context.Context) (jetstream.Stream, error) {
 	q.marks.mu.Lock()
 	defer q.marks.mu.Unlock()
 	if q.marks.stream == nil {
-		st, err := q.js.Stream(ctx, stream)
+		st, err := jsprovision.ReadWith(ctx, q.provisioning(), func(ctx context.Context) (jetstream.Stream, error) {
+			return q.js.Stream(ctx, stream)
+		}, nil)
 		if err != nil {
 			return nil, fmt.Errorf("open %s: %w", stream, q.brokerFailed(ctx, err))
 		}

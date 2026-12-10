@@ -30,6 +30,9 @@ func (k quietKV) Watch(context.Context, string, ...jetstream.WatchOpt) (jetstrea
 	return stubWatcher{ch: ch}, nil
 }
 
+// askTerm is the wrapped bucket's, so its sweep purges as the bucket's own would.
+func (k quietKV) askTerm() time.Duration { return k.KeyValue.(askTermer).askTerm() }
+
 // watchHeaders is [quietKV.Watch]: the sweep's pass goes quiet the same way.
 func (k quietKV) watchHeaders(ctx context.Context, keys string, _ time.Duration) (jetstream.KeyWatcher, error) {
 	return k.Watch(ctx, keys)

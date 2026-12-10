@@ -208,8 +208,8 @@ func TestACreateWaitsOutTheLeadersInFlightAnswer(t *testing.T) {
 // Mutation: return an already settled handle whatever holding is passed.
 func TestABucketSettledAgainKeepsOneHolding(t *testing.T) {
 	t.Parallel()
-	once := settled(nil, named{bucket: "runs"}, InProcess, runsHolding)
-	if again := settled(nil, once, InProcess, runsHolding); !again.(settledBucket).holding.same(runsHolding) {
+	once := settled(nil, named{bucket: "runs"}, InProcess, false, runsHolding)
+	if again := settled(nil, once, InProcess, false, runsHolding); !again.(settledBucket).holding.same(runsHolding) {
 		t.Errorf("settled again with its own holding, the handle holds %+v", again.(settledBucket).holding)
 	}
 	defer func() {
@@ -217,5 +217,5 @@ func TestABucketSettledAgainKeepsOneHolding(t *testing.T) {
 			t.Error("a bucket settled again with another holding kept its first without a word")
 		}
 	}()
-	settled(nil, once, InProcess, claimHolding)
+	settled(nil, once, InProcess, false, claimHolding)
 }

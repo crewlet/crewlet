@@ -138,6 +138,7 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 				a.sendSpaced()
 				return a.behindUnlessHead(nil, opts.EffectiveMaxBatch())
 			}
+			a.sendSpacedIfEmptied()
 			return nil
 		}
 	}

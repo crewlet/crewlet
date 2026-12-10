@@ -100,7 +100,10 @@
 //                                          attaches, its close recorded;
 //                                          "hold", one whose attach waits for
 //                                          the release op; "live", the live
-//                                          view (live.mjs)
+//                                          view (live.mjs); "control", the
+//                                          live view with a person's control
+//                                          (control.mjs), as helper.mjs
+//                                          composes them
 //   {"op":"attached","until":U}            answer once "record" has recorded
 //                                          a call whose fields hold U's values
 //   {"op":"advance","ms":N}                move the clock N ms, every timer due
@@ -453,7 +456,8 @@
 //                                          page t1 in view of boot
 //                                          0123456789abcdef, every frame named
 //                                          one of t1 at 1280 by 800, a select
-//                                          s1 offered on it; "batch" [J, B]
+//                                          s1 offered on it and an alert d1 its
+//                                          dialog events answer; "batch" [J, B]
 //                                          hands it job J's batch B, a tab
 //                                          event's see logged as a call; "held"
 //                                          [J, E, P] sets the hold it reads,
@@ -463,22 +467,58 @@
 //                                          with F's fields over it, none for
 //                                          null, a press on it landing on a
 //                                          popup select in a frame of another
-//                                          process where F has framed (its
-//                                          read and that frame's session's
+//                                          process where F has framed, offered
+//                                          (its read and that frame's session's
 //                                          detach each a call on the page);
 //                                          "frame" [F] sets F's fields
 //                                          over every frame; "dialog" [D] has a
-//                                          dialog open on it or not; "launched"
-//                                          a relaunch; "stall" [O] leaves each
+//                                          dialog open on it or not; "found"
+//                                          [F...] has the guard's checks find
+//                                          each F in turn, the last for the
+//                                          rest, each check a call "check" on
+//                                          the page, the person's words
+//                                          guard.mjs's own; "launched" a
+//                                          relaunch; "stall" [O] leaves each
 //                                          later call on the page, or those of
 //                                          the kinds O lists, to "apply_done";
 //                                          and "advance" [N] moves the clock:
 //                                          what it answered, the records it
-//                                          sent, each call on the page and
-//                                          every log entry so far
+//                                          sent, each call on the page, each
+//                                          event's word to the prompts that it
+//                                          touched the page, true where it
+//                                          closes a popup, and every log entry
+//                                          so far
 //   {"op":"input_lists"}                   every kind of event, and each
 //                                          closed list's values, the input
-//                                          reads a batch's events against
+//                                          reads a batch's events against,
+//                                          and its reasons (REASONS)
+//   {"op":"classify","facts":F}            the guard's class (guard.mjs) of a
+//                                          field that says F of itself in its
+//                                          frame's world, whether its
+//                                          segments take typed digits as keys,
+//                                          whether it takes inserted text, and
+//                                          its picker
+//   {"op":"focused"}                       the guard's finding on the page in
+//                                          view of the supervisor the
+//                                          supervise op runs with "control":
+//                                          its class, whether it is typed key
+//                                          by key, whether it takes inserted
+//                                          text, its picker, an unknown
+//                                          field's id; null with no page in
+//                                          view
+//   {"op":"field_ids","next":N}            the guard's ids (guard.mjs) of
+//                                          fields a, b and a again from N,
+//                                          beside a registry of boot
+//                                          00000000000000f0 that draws
+//                                          00000000000000a1 next, the boot
+//                                          after them, and its finding on a
+//                                          page whose every DevTools call
+//                                          fails, with how many descents it
+//                                          tried and what it logged
+//   {"op":"field_words"}                   whether a person's word on f1,
+//                                          said for job J's epoch 1, holds for
+//                                          that hold, for epoch 2, and once
+//                                          the registry draws a new boot
 // Each screen op answers what the screen did so far, in order, each by the
 // probe's own word for it, so a case spells no DevTools method: a session
 // told metrics, captured (a capture), started {params} (the screencast),
@@ -541,6 +581,7 @@ const { record: recordOf } = await module("frames.mjs")
 const { Hold } = await module("hold.mjs")
 const { Prompts } = await module("prompts.mjs")
 const input = await module("input.mjs")
+const guard = await module("guard.mjs")
 const { control } = await module("control.mjs")
 
 const answer = (fields) => process.stdout.write(JSON.stringify(fields) + "\n")
@@ -703,10 +744,12 @@ let supervisor
 let edits
 // holding is the hold op's hold, with every cut it asked, end it told and
 // entry it logged; controlling is the control op's control, and inputting the
-// input op's input, likewise.
+// input op's input, likewise; attachedControl is the control the "control"
+// attachment composed into the supervise op's live view.
 let holding
 let controlling
 let inputting
+let attachedControl
 // gateSays is what the edit op's stand-in gate answers its next call, and
 // flights each count of the calls in flight the probe's edits told it.
 let gateSays
@@ -787,6 +830,15 @@ const attachments = {
   },
   live: {
     attach: (s) => liveView().attach(s),
+  },
+  control: {
+    attach: (s) =>
+      liveView({
+        control: (supervisor, view) => {
+          attachedControl = control(supervisor, view)
+          return attachedControl
+        },
+      }).attach(s),
   },
 }
 
@@ -1980,19 +2032,31 @@ const commands = {
     }
   },
   // input is a person's input over a stand-in page in view, t1, of boot
-  // 0123456789abcdef, whose every frame named is one of it at 1280 by 800 and
-  // whose select s1 is offered, any value chosen:
+  // 0123456789abcdef, whose every frame named is one of it at 1280 by 800,
+  // whose select s1 is offered, any value chosen, and whose alert d1 a dialog
+  // event answers:
   // new, with bounds over config.json's control; batch(job, b); held(job,
   // epoch, phase), the hold, none without a job, an end or another epoch
   // telling the input it ended, as the control's over does; view(fields), t1
   // with fields over it in view, none for null, framed where they say so;
-  // frame(fields) over every frame; dialog(open); launched(); stall(on), each
+  // frame(fields) over every frame; dialog(open); found(...findings), the
+  // guard's in turn, the last for the rest; launched(); stall(on), each
   // later call on the page, or of the kinds on lists, left to apply_done to
   // finish; and advance(ms) on the clock.
   async input({ call, args }) {
     if (call === "new") {
       const config = await readConfig(folder)
-      const n = { sent: [], logged: [], applied: [], stalled: [], stall: false, hold: undefined, dialog: false }
+      const n = {
+        sent: [],
+        logged: [],
+        applied: [],
+        touched: [],
+        stalled: [],
+        stall: false,
+        hold: undefined,
+        dialog: false,
+      }
+      n.findings = [{ class: "safe", typed: false, inserts: true, picker: "" }]
       const touch = (kind) => (...a) => {
         n.applied.push({ kind, args: a, at: clock.now() })
         const stalls = n.stall === true || (Array.isArray(n.stall) && n.stall.includes(kind))
@@ -2020,7 +2084,13 @@ const commands = {
       const frames = [{}, {}]
       const page = {
         mouse: { move: touch("move"), down: touch("down"), up: touch("up"), wheel: touch("wheel") },
-        keyboard: { down: touch("key_down"), up: touch("key_up") },
+        keyboard: {
+          down: touch("key_down"),
+          up: touch("key_up"),
+          press: touch("key_press"),
+          insertText: touch("insert_text"),
+          type: touch("type"),
+        },
         goBack: touch("back"),
         goForward: touch("forward"),
         reload: touch("reload"),
@@ -2031,25 +2101,36 @@ const commands = {
       const t1 = { id: "t1", page, crashed: false, closed: false }
       n.viewed = ({ framed: on, ...fields }) => ({ ...t1, session: on ? framed : undefined, ...fields })
       n.view = n.viewed({})
+      const pages = {
+        boot: "0123456789abcdef",
+        get view() {
+          return n.view
+        },
+        byID: (id) => (id === n.view?.id ? n.view : undefined),
+      }
+      const guarding = new guard.Guard({ pages, log: () => {}, bounds: config.control })
+      guarding.check = async (record, options = {}) => {
+        const found = n.findings.length > 1 ? n.findings.shift() : n.findings[0]
+        await touch("check")(options)
+        return structuredClone(found)
+      }
       n.input = new input.Input({
         clock,
         log: (kind, fields = {}) => n.logged.push({ kind, ...fields, at: clock.now() }),
         bounds: { ...config.control, ...args[0] },
         deviceMax: config.frames.device_max,
-        pages: {
-          boot: "0123456789abcdef",
-          get view() {
-            return n.view
-          },
-          byID: (id) => (id === n.view?.id ? n.view : undefined),
-        },
+        pages,
         prompts: {
           dialogOn: () => n.dialog,
-          touched: () => {},
+          touched: (page, closes = true) => void n.touched.push(closes),
           opening: () => ({ opened: new Promise(() => {}), stop() {} }),
+          offer: () => {},
           offerOn: (id) => (id === "s1" ? n.view?.page : undefined),
           choose: async () => undefined,
+          typeOf: (id) => (id === "d1" ? "alert" : undefined),
+          answer: async () => undefined,
         },
+        guard: guarding,
         frame: (boot, seq) => {
           return { boot, seq, tab: "t1", device_width: 1280, device_height: 800, page_scale: 1, ...n.frame }
         },
@@ -2077,6 +2158,9 @@ const commands = {
       dialog: (open) => {
         n.dialog = open
       },
+      found: (...findings) => {
+        n.findings = findings
+      },
       stall: (on) => {
         n.stall = on
       },
@@ -2087,10 +2171,12 @@ const commands = {
     }
     const answered = call === "new" ? undefined : calls[call](...args)
     await settledChains()
-    return { answered: answered ?? null, sent: n.sent, applied: n.applied, logged: n.logged, now: clock.now() }
+    const { sent, applied, touched, logged } = n
+    return { answered: answered ?? null, sent, applied, touched, logged, now: clock.now() }
   },
   // input_lists is every kind of event, and every value of each closed list,
-  // the box reads a batch's events against.
+  // the box reads a batch's events against, and every reason it refuses one
+  // with.
   input_lists() {
     return {
       kinds: Object.keys(input.KINDS),
@@ -2099,7 +2185,55 @@ const commands = {
       modifiers: input.MODIFIERS,
       nav_actions: input.NAV_ACTIONS,
       dialog_actions: input.DIALOG_ACTIONS,
+      key_actions: input.KEY_ACTIONS,
+      named_keys: input.NAMED_KEYS,
+      key_codes: input.KEY_CODES,
+      text_sources: input.TEXT_SOURCES,
+      reasons: input.REASONS,
     }
+  },
+  classify({ facts }) {
+    return guard.classify(facts)
+  },
+  async focused() {
+    const record = attachedControl?.view.pages.view
+    return { focused: record === undefined ? null : await attachedControl.guard.check(record) }
+  },
+  // field_ids is the guard's ids of fields a, b and a again from next,
+  // beside a registry of boot 00000000000000f0 that draws 00000000000000a1
+  // next, and its finding on a page whose every DevTools call fails, each
+  // descent starting at the frame tree.
+  async field_ids({ next }) {
+    const logged = []
+    const boots = ["00000000000000a1", "00000000000000b2"]
+    const pages = new Pages({ boot: "00000000000000f0", newBoot: () => boots.shift(), log: () => {}, onChange: () => {} })
+    const log = (kind, fields) => logged.push({ kind, ...fields })
+    const g = new guard.Guard({ pages, log, bounds: (await readConfig(folder)).control })
+    g.restart()
+    g.next = next
+    const ids = [g.idOf("a"), g.idOf("b"), g.idOf("a")]
+    let tried = 0
+    const failing = {
+      send: async (method) => {
+        if (method === "Page.getFrameTree") tried++
+        throw new Error(`the probe's page answers no ${method}`)
+      },
+    }
+    const failed = await g.check({ id: "t1", session: failing })
+    return { ids, boot: pages.boot, failed, tried, logged }
+  },
+  // field_words is whether a person's word on f1, said for job J's epoch 1,
+  // holds for that hold, for epoch 2, and once the registry, of boot
+  // 00000000000000f0, draws a new boot.
+  async field_words() {
+    const pages = new Pages({ boot: "00000000000000f0", newBoot: () => "00000000000000a1", log: () => {}, onChange: () => {} })
+    const g = new guard.Guard({ pages, log: () => {}, bounds: (await readConfig(folder)).control })
+    const job = aCheckin.job
+    g.confirm(job, 1, "f1")
+    const held = g.confirmed(job, 1, "f1")
+    const next = g.confirmed(job, 2, "f1")
+    pages.renew()
+    return { held, next, renewed: g.confirmed(job, 1, "f1") }
   },
   dialog_ids({ next, open, tabs, tabs_from: from = 1 }) {
     const logged = []

@@ -75,6 +75,7 @@ func restoreStream(ctx context.Context, conn *nats.Conn, api jsapi.API, dir stri
 	// library has no restore call, and a raw subject formed against the
 	// account's own API is answered by nothing on a broker serving its
 	// JetStream under a domain.
+	//metaterm:bound asked once (a repeat begins a second restore) at restoreChunkWait, past any write's term
 	subject, err := api.Subject(fmt.Sprintf(server.JSApiStreamRestoreT, a.Name))
 	if err != nil {
 		return fmt.Errorf("restore: address the restore of %s: %w", a.Name, err)

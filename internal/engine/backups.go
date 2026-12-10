@@ -1,6 +1,9 @@
 package engine
 
-import "github.com/crewlet/crewlet/internal/backup"
+import (
+	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/jsprovision"
+)
 
 // BackupOptions is this node's backup service as the engine alone can wire it,
 // so `crewlet run` and every suite standing a node up build the one service.
@@ -21,6 +24,9 @@ func (e *Engine) BackupOptions() (backup.Options, error) {
 		// backed up there.
 		Conn: e.backends.Conn(),
 		API:  e.backends.API(),
+		// The stream's topology's terms; an engine with no bootstrap is the
+		// one embedded server HoldsEstate takes it for.
+		Timing: jsprovision.Clustered(e.boot != nil && clusteredStream(e.boot)).Timing(),
 		// The trim-hold register, and where a finished copy is announced: the
 		// one fleet store the trim's backup term and the backup alarm read.
 		Holds:   e.backends.Fleet,

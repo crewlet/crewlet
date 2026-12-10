@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,6 +63,9 @@ type puller struct {
 	// fetch is never behind by more than one wake and the callback never
 	// blocks.
 	wake chan struct{}
+	// woken, when a test sets it before a take, runs as ask is woken and
+	// before it takes mu: the seam that orders a delivery behind a waking take.
+	woken func()
 
 	mu sync.Mutex
 	// buffered is what has been delivered and no fetch has taken, in
@@ -80,6 +84,10 @@ type puller struct {
 	requests []*standingRequest
 	// sent numbers the requests, naming each one's reply subject.
 	sent uint64
+	// emptied is the newest request, by its number, the broker answered
+	// with nothing left to deliver it, on time or after a fetch presumed it
+	// gone ([puller.emptiedAfter]).
+	emptied uint64
 	// failure is a status that ended a request as a failure, for the next
 	// fetch to report — handing back what the buffer held with it.
 	failure error
@@ -94,7 +102,10 @@ type puller struct {
 	lent  bool
 	// room is the most one take has asked for ([puller.ask]): what the next
 	// take hands over, and so all a late answer may wait in the buffer for.
-	room int
+	// standing is what the take waiting in ask still hands over: records it
+	// is woken to take are not waiting for a later one (#2486).
+	room     int
+	standing int
 	// key is the consumer this pull reads, and gen how many times its queue
 	// had deleted it when the pull was made ([pullPool]).
 	key pullKey
@@ -121,6 +132,7 @@ type standingRequest struct {
 
 // newPuller subscribes the standing inbox of one consumer.
 func (q *Queue) newPuller(stream, consumer string) (*puller, error) {
+	//metaterm:bound a pull, which the server holds for its own expiry
 	subject, err := q.API().Subject(fmt.Sprintf(server.JSApiRequestNextT, stream, consumer))
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: address the pulls on %s: %w", consumer, err)
@@ -280,7 +292,7 @@ func (p *puller) deliver(msg *nats.Msg) {
 				p.requests = p.requests[1:]
 			}
 		}
-		if owner := p.owner; owner != nil && (!p.lent || len(p.buffered) >= max(p.room, 1)) {
+		if owner := p.owner; owner != nil && (!p.lent || len(p.buffered) >= p.standing+max(p.room, 1)) {
 			p.mu.Unlock()
 			owner(msg)
 			return
@@ -291,6 +303,9 @@ func (p *puller) deliver(msg *nats.Msg) {
 		p.mu.Unlock()
 		return
 	default:
+		if n, ours := p.requestNumber(msg.Subject); ours && jsapi.NothingWaited(status) {
+			p.emptied = max(p.emptied, n)
+		}
 		// THE REQUEST THE STATUS NAMES, wherever it stands, and none if it
 		// names one no longer counted. Matching the oldest was wrong: a
 		// request with a byte bound whose batch fills is followed by a
@@ -407,7 +422,9 @@ var errUnanswered = errors.New("jetstream: the broker did not answer a read of w
 
 // ask is an attachment's fetch: up to n records, the buffer's first, then one
 // request standing up to wait, returned once it ends or is presumed gone so none
-// stands while a handler runs. answered is false for one refused or never sent.
+// stands while a handler runs. answered is the broker having answered it: false
+// for one refused, never sent or presumed gone, which a stalled member had not
+// yet served, so mail waiting for it was not yet in hand (#2480).
 //
 // A WAIT OF ZERO IS A READ OF WHAT THE CONSUMER HOLDS NOW, ended by the
 // broker's answer alone (its 404 or 408, the batch filled, or a refusal):
@@ -435,6 +452,8 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 	if readNow {
 		r.until = p.lastSent.Add(unanswered)
 	}
+	p.standing = n - len(got)
+	defer func() { p.standing = 0 }()
 	timer := time.NewTimer(time.Until(r.until))
 	defer timer.Stop()
 	for {
@@ -451,7 +470,7 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 				return got, false, fmt.Errorf("%w (consumer %s, %s)", errUnanswered,
 					p.key.consumer, unanswered)
 			}
-			return got, true, nil
+			return got, ended, nil
 		}
 		p.mu.Unlock()
 		select {
@@ -461,8 +480,37 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 			p.mu.Lock()
 			return got, false, ctx.Err()
 		}
+		if p.woken != nil {
+			p.woken()
+		}
 		p.mu.Lock()
 	}
+}
+
+// asked is how many requests p has sent; emptiedAfter reports whether the
+// broker answered one sent after the asked-th with nothing left to deliver it,
+// on time or after its fetch presumed it gone. A pull sent after a return was
+// owed and answered empty is what puts the mail waiting then ahead of it.
+func (p *puller) asked() uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sent
+}
+
+func (p *puller) emptiedAfter(asked uint64) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.emptied > asked
+}
+
+// requestNumber is the number of p's request whose reply subject is subject.
+func (p *puller) requestNumber(subject string) (uint64, bool) {
+	suffix, ours := strings.CutPrefix(subject, p.inbox+".")
+	if !ours {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(suffix, 10, 64)
+	return n, err == nil
 }
 
 // held is what the buffer holds, left in it; drained is the same, taken out.

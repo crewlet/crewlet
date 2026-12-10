@@ -1660,7 +1660,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		return nil, err
 	}
 	incarnation := config.NewIncarnation(nodeID)
-	steers, err := newSteerDesk(nodeID, records)
+	steers, err := newSteerDesk(nodeID, records, idsHeld(opts.Metrics))
 	if err != nil {
 		return nil, err
 	}
@@ -1905,7 +1905,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// fleet and every box is its own.
 	if backends.Queue != nil {
 		if e.boxReads, err = newBoxReads(records, nodeID, backends.Queue,
-			e.sandboxCoordinator); err != nil {
+			e.sandboxCoordinator, idsHeld(e.metrics)); err != nil {
 			if ownsBackends {
 				backends.Close(ctx)
 			}
@@ -1913,7 +1913,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		}
 		// A test of an MCP server where it runs starts a process or dials as the
 		// company, so it is signed too (mcpcheck.go).
-		if e.mcpChecks, err = newMCPChecks(records); err != nil {
+		if e.mcpChecks, err = newMCPChecks(records, idsHeld(e.metrics)); err != nil {
 			if ownsBackends {
 				backends.Close(ctx)
 			}

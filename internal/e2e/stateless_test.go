@@ -431,7 +431,10 @@ func TestASeatOnAStatelessNodeAnswersInARoomTheFleetHolds(t *testing.T) {
 
 	var page chatlet.Transcript
 	waitFor(t, "the seat's answer in the room, as the data node holds it", func() bool {
-		page = transcript(t, p.data, alice.seat, made.Channel)
+		var read bool
+		if page, read = polledTranscript(t, p.data, alice.seat, made.Channel); !read {
+			return false
+		}
 		return slices.ContainsFunc(page.Messages, func(v chatlet.MessageView) bool {
 			return v.Message.Author == "ceo"
 		})
@@ -501,7 +504,10 @@ func TestASeatWokenInAThreadOnAStatelessNodeIsHandedTheThread(t *testing.T) {
 	var thread chatlet.Thread
 	var answered chatlet.MessageView
 	waitFor(t, "the seat's answer, as the data node holds it", func() bool {
-		thread = threadOf(t, p.data, alice.seat, made.Channel, root)
+		var read bool
+		if thread, read = polledThread(t, p.data, alice.seat, made.Channel, root); !read {
+			return false
+		}
 		i := slices.IndexFunc(thread.Replies, func(v chatlet.MessageView) bool {
 			return v.Message.Author == "ceo"
 		})

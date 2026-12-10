@@ -503,6 +503,9 @@ func (k replayKV) Watch(context.Context, string, ...jetstream.WatchOpt) (jetstre
 	return stubWatcher{ch: ch}, nil
 }
 
+// askTerm is the wrapped bucket's, so its sweep purges as the bucket's own would.
+func (k replayKV) askTerm() time.Duration { return k.KeyValue.(askTermer).askTerm() }
+
 // watchHeaders is [replayKV.Watch]: a recorded pass is handed whole.
 func (k replayKV) watchHeaders(ctx context.Context, keys string, _ time.Duration) (jetstream.KeyWatcher, error) {
 	return k.Watch(ctx, keys)

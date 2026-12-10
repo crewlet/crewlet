@@ -138,7 +138,8 @@ func TestAnEngineWriteTheRuleAdmitsCrossesTheWireAtItsBound(t *testing.T) {
 	f.nodes["git-a"] = node
 	sized := &sizer{q: f.start(t)}
 	stop, err := Serve(t.Context(), sized, ServerOptions{Taken: signedasktest.NewLedger(), Self: "git-a", Local: node,
-		Git: gitHalf{node: &fakeGit{name: "git-a"}}, Seams: node.seams(), Envelopes: fleetEnvelopes})
+		Held: signedasktest.Uncounted,
+		Git:  gitHalf{node: &fakeGit{name: "git-a"}}, Seams: node.seams(), Envelopes: fleetEnvelopes})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +212,7 @@ func serveHeldGit(t *testing.T, f *fleet, half *heldGit) {
 	node := &fakeNode{name: "git-a", units: chartOf("git-a")}
 	f.nodes["git-a"] = node
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(), Self: "git-a", Local: node, Git: half,
-		Seams: node.seams(), Envelopes: fleetEnvelopes})
+		Held: signedasktest.Uncounted, Seams: node.seams(), Envelopes: fleetEnvelopes})
 	if err != nil {
 		t.Fatal(err)
 	}

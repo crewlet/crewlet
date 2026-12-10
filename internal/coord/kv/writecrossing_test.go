@@ -196,7 +196,7 @@ func TestACoordinationWriteIsGivenItsBytesCrossingOnlyAcrossALink(t *testing.T) 
 
 				d := &deadlined{}
 				b := settled(termed{term: jsapi.RequestTerm, publish: d.publish},
-					named{KeyValue: d, bucket: "crossing"}, c.reach, wholeValues)
+					named{KeyValue: d, bucket: "crossing"}, c.reach, false, wholeValues)
 				write := func(ctx context.Context) {
 					t.Helper()
 					if _, err := b.Put(ctx, key, value); err != nil {
@@ -281,7 +281,7 @@ func TestASettledWriteMetByInFlightAnswersForeverEndsUndecidedAtItsBound(t *test
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		r := &refusingInFlight{past: start.Add(bound)}
-		b := settled(termed{term: jsapi.RequestTerm, publish: r.publish}, r, AcrossLink, wholeValues)
+		b := settled(termed{term: jsapi.RequestTerm, publish: r.publish}, r, AcrossLink, false, wholeValues)
 		_, err := b.Update(context.Background(), key, value, 1)
 		var undecided *jsinflight.Undecided
 		if !errors.As(err, &undecided) || !errors.Is(err, context.DeadlineExceeded) {
@@ -374,7 +374,7 @@ func TestARunsValueIsGivenItsCrossingOnlyAcrossALink(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		d := &deadlined{}
-		b := settled(termed{term: jsapi.RequestTerm}, d, AcrossLink, runsHolding)
+		b := settled(termed{term: jsapi.RequestTerm}, d, AcrossLink, false, runsHolding)
 		key := strings.Repeat("k", longestRunKey)
 		if _, err := b.Put(context.Background(), key, make([]byte, coord.MaxValueBytes)); err != nil {
 			t.Fatalf("put a value at what one key holds: %v", err)
@@ -816,7 +816,7 @@ func TestASmallClassCrossesTheFloorInsideTheReadTerm(t *testing.T) {
 func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	t.Parallel()
 	d := &deadlined{}
-	b := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: d, bucket: "config"}, AcrossLink, configHolding)
+	b := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: d, bucket: "config"}, AcrossLink, false, configHolding)
 	value := make([]byte, coord.MaxPointerBytes+1)
 	_, err := b.Put(t.Context(), activationKey, value)
 	if !errors.Is(err, coord.ErrValueTooLarge) || !strings.Contains(err.Error(), "8192") {
@@ -837,7 +837,7 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	// small values read at the term, past coord.SmallValueBytes, while a
 	// model check beside them, under its own class, is written.
 	p := &deadlined{}
-	positions := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: p, bucket: "positions"}, AcrossLink,
+	positions := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: p, bucket: "positions"}, AcrossLink, false,
 		positionsHolding)
 	small := make([]byte, coord.SmallValueBytes+1)
 	for _, key := range []string{coord.AtlasWakeKey("sre", "entry"), coord.PositionKey("node-a")} {
@@ -860,7 +860,7 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	// AND IN THE UPLOADS BUCKET: the reservation ledger past its bound,
 	// while an upload's record of the same size, under its own, is written.
 	u := &deadlined{}
-	uploads := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: u, bucket: "uploads"}, AcrossLink,
+	uploads := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: u, bucket: "uploads"}, AcrossLink, false,
 		uploadsHolding)
 	ledger := make([]byte, coord.MaxUploadLedgerBytes+1)
 	_, err = uploads.Put(t.Context(), coord.UploadLedgerKey, ledger)
@@ -882,7 +882,7 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	// of another shape, the rest, past a small value, while a record at its
 	// bound is written.
 	c := &deadlined{}
-	reads := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: c, bucket: "chat_reads"}, AcrossLink,
+	reads := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: c, bucket: "chat_reads"}, AcrossLink, false,
 		chatReadsHolding)
 	record := make([]byte, coord.MaxChatReadBytes+1)
 	_, err = reads.Put(t.Context(), coord.ChatReadKey("founder"), record)
@@ -907,7 +907,7 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	// AND IN THE SECRETS BUCKET, every key a credential's record: one past
 	// its bound refused, one at it written.
 	k := &deadlined{}
-	credentials := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: k, bucket: "secrets"}, AcrossLink,
+	credentials := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: k, bucket: "secrets"}, AcrossLink, false,
 		secretsHolding)
 	sealed := make([]byte, coord.MaxSecretRecordBytes+1)
 	_, err = credentials.Put(t.Context(), encodeKey("GITLAB_TOKEN"), sealed)
@@ -928,7 +928,7 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	// its misses take the same bytes; and a code scan standing past
 	// coord.SmallValueBytes.
 	a := &deadlined{}
-	sources := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: a, bucket: "atlas_sources"}, AcrossLink,
+	sources := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: a, bucket: "atlas_sources"}, AcrossLink, false,
 		atlasSourcesHolding)
 	standing := make([]byte, coord.MaxAtlasSourceStandingBytes+1)
 	_, err = sources.Put(t.Context(), coord.AtlasSourceStandingKey("cloudflare"), standing)
@@ -942,7 +942,7 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 			err, len(a.writes))
 	}
 	s := &deadlined{}
-	scans := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: s, bucket: "atlas_code_scans"}, AcrossLink,
+	scans := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: s, bucket: "atlas_code_scans"}, AcrossLink, false,
 		atlasSmallHolding)
 	_, err = scans.Put(t.Context(), coord.AtlasCodeScanKey("github", ""), make([]byte, coord.SmallValueBytes+1))
 	if !errors.Is(err, coord.ErrValueTooLarge) || len(s.writes) != 0 {
@@ -953,7 +953,7 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	// AND IN THE INTEGRATIONS BUCKET: a surface's status past its bound,
 	// while its findings, a class of their own, take the same bytes.
 	g := &deadlined{}
-	statuses := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: g, bucket: "integrations"}, AcrossLink,
+	statuses := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: g, bucket: "integrations"}, AcrossLink, false,
 		integrationsHolding)
 	status := make([]byte, coord.SmallValueBytes+1)
 	_, err = statuses.Put(t.Context(), coord.IntegrationStatusKey("gitlab"), status)
@@ -974,7 +974,7 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	// AND IN THE NODE STATUS BUCKET: every class of row one byte past its
 	// bound, and at it written.
 	n := &deadlined{}
-	rows := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: n, bucket: "node_status"}, AcrossLink,
+	rows := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: n, bucket: "node_status"}, AcrossLink, false,
 		nodeStatusHolding)
 	for _, class := range coord.NodeStatusClasses {
 		key := coord.NodeStatusRowKey{Class: class, Node: "n1"}

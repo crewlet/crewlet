@@ -476,7 +476,8 @@ func (c *Config) buckets() EpochsConfig {
 type lane struct {
 	// kv is the bucket over the HOLD client, settled: every write.
 	kv jetstream.KeyValue
-	// list is the bucket over the READ client: every listing and watch.
+	// list is the bucket over the READ client, settled: every listing and
+	// watch, through this package's own watcher ([settledBucket.watch]).
 	list jetstream.KeyValue
 
 	// stream names the bucket's backing stream, resolved at Open. storeNow reads
@@ -601,14 +602,15 @@ func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store
 	}
 
 	var lanes [2]struct {
-		kv         jetstream.KeyValue
+		kv, list   jetstream.KeyValue
 		read, look *leaderReader
 	}
 	for i, bucket := range []jetstream.KeyValue{leases, duties} {
+		lanes[i].list = settled(js, bucket, cfg.Reach, cfg.Clustered, leaseHolding)
 		if lanes[i].look, err = newLeaderReader(js, bucket); err != nil {
 			return nil, fmt.Errorf("coord/kv: address %s's leader: %w", bucket.Bucket(), err)
 		}
-		if lanes[i].kv, lanes[i].read, err = bindHold(ctx, hold, bucket, cfg.Reach, leaseHolding); err != nil {
+		if lanes[i].kv, lanes[i].read, err = bindHold(ctx, hold, bucket, cfg.Reach, cfg.Clustered, leaseHolding); err != nil {
 			return nil, err
 		}
 	}
@@ -624,7 +626,7 @@ func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store
 		// bucket, so any other number accepts deadlines the bucket won't honour.
 		leases: &lane{
 			kv:         lanes[0].kv,
-			list:       leases,
+			list:       lanes[0].list,
 			read:       lanes[0].read,
 			look:       lanes[0].look,
 			stream:     leaseFacts.stream,
@@ -634,7 +636,7 @@ func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store
 		// The duty bucket's ceiling is the CONTRACT's; openDuties made its age cover it.
 		duties: &lane{
 			kv:         lanes[1].kv,
-			list:       duties,
+			list:       lanes[1].list,
 			read:       lanes[1].read,
 			look:       lanes[1].look,
 			stream:     dutyFacts.stream,
@@ -654,7 +656,7 @@ func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store
 // fleet's JetStream. Re-asked while the bucket is not yet visible where hold
 // reaches ([jsprovision.Settle]).
 func bindHold(ctx context.Context, hold jetstream.JetStream, bucket jetstream.KeyValue,
-	reach Reach, h holding) (jetstream.KeyValue, *leaderReader, error) {
+	reach Reach, clustered bool, h holding) (jetstream.KeyValue, *leaderReader, error) {
 
 	name := bucket.Bucket()
 	kv, err := jsprovision.Settle(ctx, func(ctx context.Context) (jetstream.KeyValue, error) {
@@ -663,7 +665,7 @@ func bindHold(ctx context.Context, hold jetstream.JetStream, bucket jetstream.Ke
 	if err != nil {
 		return nil, nil, fmt.Errorf("coord/kv: look %s up over the hold client: %w", name, err)
 	}
-	kv = settled(hold, kv, reach, h)
+	kv = settled(hold, kv, reach, clustered, h)
 	read, err := newLeaderReader(hold, kv)
 	if err != nil {
 		return nil, nil, fmt.Errorf("coord/kv: address %s's leader: %w", name, err)
@@ -1194,8 +1196,8 @@ func (s *Store) yield(ctx context.Context, resource string, want leaseValue, pro
 // abandon gives back the claiming record a TryAcquire wrote and could not
 // commit, so the resource is claimable at once rather than dark for its TTL;
 // cause is why the claim failed. A teardown, so it runs WithoutCancel (the
-// failure undone is often the cancellation), bounded by the client's API
-// timeout instead.
+// failure undone is often the cancellation), bounded by the request term
+// instead: a give-back is a publish, and that term is its acknowledgement's.
 //
 // [Store.giveBack] is EXACT: it takes back only a record carrying this call's
 // claim, and where the claiming write has not landed yet (a cancelled

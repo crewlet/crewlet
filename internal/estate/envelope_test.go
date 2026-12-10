@@ -34,6 +34,10 @@ func mustEnvelopes(ring recordseal.Keyring) *Envelopes {
 	return env
 }
 
+// guard is a guard over no file, which takes no write: for a case that admits
+// a read.
+func (e *Envelopes) guard() *signedask.Guard { return e.channel.Guard(signedasktest.Uncounted) }
+
 // signed is req as a fleet member sends it, with an id, and a deadline and
 // the wait to it of its own, where the case named none.
 func signed(t *testing.T, env *Envelopes, req request) (request, []byte) {
@@ -116,7 +120,7 @@ func sealUnbound(t *testing.T, req request) []byte {
 func opened(ctx context.Context, sealed []byte) request {
 	// A WRITE IS UNRECORDED at a guard that keeps nothing, and verified all
 	// the same.
-	admitted := fleetEnvelopes.admit(ctx, sealed, signedask.NewGuard(), time.Now())
+	admitted := fleetEnvelopes.admit(ctx, sealed, fleetEnvelopes.guard(), time.Now())
 	if admitted.Disposition != signedask.Admitted && admitted.Disposition != signedask.Unrecorded {
 		return request{}
 	}
@@ -410,7 +414,7 @@ func TestAWriteTheNodesFileWillNotKeepRunsNothing(t *testing.T) {
 func serveOver(t *testing.T, f *fleet, node *fakeNode, file signedask.Ledger) queue.Unsubscribe {
 	t.Helper()
 	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Self: node.name,
-		Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes, Taken: file})
+		Held: signedasktest.Uncounted, Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes, Taken: file})
 	if err != nil {
 		t.Fatalf("serve %s: %v", node.name, err)
 	}
@@ -477,7 +481,7 @@ func TestEnvelopeDomainsNeverVerifyAsEachOther(t *testing.T) {
 		t.Error("a request opened as a reply")
 	}
 	for name, sealed := range map[string][]byte{"a reply": rep, "a tracker record": asRecord} {
-		if got := fleetEnvelopes.admit(t.Context(), sealed, signedask.NewGuard(), time.Now()); got.Disposition != signedask.Tampered {
+		if got := fleetEnvelopes.admit(t.Context(), sealed, fleetEnvelopes.guard(), time.Now()); got.Disposition != signedask.Tampered {
 			t.Errorf("%s opened as a request: %s", name, got.Disposition)
 		}
 	}
@@ -496,7 +500,7 @@ func TestNothingIsBuiltWithoutEnvelopes(t *testing.T) {
 		t.Errorf("a router with no envelopes = %v, want it refused", err)
 	}
 	if _, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-a",
-		Local: &fakeNode{}}); !errors.Is(err, errNoEnvelopes) {
+		Held: signedasktest.Uncounted, Local: &fakeNode{}}); !errors.Is(err, errNoEnvelopes) {
 		t.Errorf("a server with no envelopes = %v, want it refused", err)
 	}
 	if _, err := NewEnvelopes(recordseal.Keyring{}); !errors.Is(err, recordseal.ErrUnsigned) {
@@ -509,7 +513,7 @@ func serveAs(t *testing.T, f *fleet, node *fakeNode, env *Envelopes) {
 	t.Helper()
 	f.nodes[node.name] = node
 	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: node.name, Local: node, Seams: node.seams(), Envelopes: env,
+		Held: signedasktest.Uncounted, Self: node.name, Local: node, Seams: node.seams(), Envelopes: env,
 	})
 	if err != nil {
 		t.Fatalf("serve %s: %v", node.name, err)

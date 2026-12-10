@@ -131,8 +131,16 @@ func (r *reading) fill(ctx context.Context) error {
 		case jsapi.Expired, jsapi.BatchCompleted:
 			return nil
 		default:
-			// REFUSED: the consumer deleted under the pull, its leader
-			// moving, nobody answering. Made again.
+			// NOBODY SERVING IT is a request nobody answered
+			// ([jsprovision.Unanswered]), the read's error: [reading.again]
+			// asks a remade consumer again a [quietWait] apart within the
+			// read's stall. Read as lost, it would be remade at once, inside
+			// that remaking, unpaced and past the stall.
+			if errors.Is(ev.Refusal(), jsapi.ErrPullUnserved) {
+				return ev.Refusal()
+			}
+			// REFUSED: the consumer deleted under the pull, or its leader
+			// moving. Made again.
 			return fmt.Errorf("%w: %w", errLost, ev.Refusal())
 		}
 	}
