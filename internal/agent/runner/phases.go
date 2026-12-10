@@ -1024,7 +1024,8 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 		// AND WHAT THE RUN WAS NEVER GIVEN, for its reviewer: a reply refused as too
 		// large is in no call.
 		RefusedReplies: w.run.RefusedReplies,
-		// AND WHO HELD ITS BROWSER, while its browser tools did nothing there.
+		// AND WHO HELD ITS BROWSER, while its browser tools did nothing there
+		// apart from a call started before the take reached its box.
 		BrowserHolds:        w.run.BrowserHolds,
 		BrowserHoldsDropped: w.run.BrowserHoldsDropped,
 		Rescued:             !submitted,

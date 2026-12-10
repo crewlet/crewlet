@@ -995,7 +995,8 @@ func runRecordOf(run sandbox.PendingRun, account runAccount) runner.RunRecord {
 		RefusedReplies: refusedRepliesOf(run.RoundRefusals),
 	}
 	// AND WHO HELD ITS BROWSER IN THE ROUND, which none of the run's calls
-	// show: while they held it, the agent's browser tools did nothing there.
+	// show: while they held it, the agent's browser tools did nothing there
+	// apart from a call the agent had started before the take reached its box.
 	holds, dropped := run.RoundBrowserHolds()
 	for _, h := range holds {
 		record.BrowserHolds = append(record.BrowserHolds, turn.BrowserHold{Seat: h.Seat, From: h.From, To: h.To,

@@ -109,7 +109,8 @@ at the job's end. An end no job read live, as one that came while the seat
 moved, is completed by the seat's next job as it first reads the lease, so
 no reviewer reads an ended hold as lasting until its job ended. The
 round's reviewer is shown who held the browser, from when to when and how
-it ended, as no doing of the agent's browser tools.
+it ended, as no doing of the agent's browser tools apart from a call the
+agent had started before the take reached its box.
 
 ## Why the obvious alternatives are wrong
 
