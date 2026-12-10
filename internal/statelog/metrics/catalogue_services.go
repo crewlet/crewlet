@@ -507,6 +507,19 @@ func serviceInstruments() []Instrument {
 				"coordination store unreachable from this node.",
 		},
 
+		// ---- a turn's prefetch ------------------------------------------
+		{
+			Name: PrefetchSystemsLate, Kind: KindCounter, Unit: UnitCount,
+			Shows: "Turns whose prompt did not list the systems their work " +
+				"names because this node's read of the company's atlas missed " +
+				"its deadline: the prompt says so in one line and the seat " +
+				"reads the atlas with its tools. Each of the read's store " +
+				"reads is bounded on its own and a late one is left out, and " +
+				"the deadline is the settings' read and every wave of them at " +
+				"their bounds, so a rise is a coordination store that stopped " +
+				"answering, not one that was slow. The " +
+				"`prefetch_systems_late` line names the seat.",
+		},
 		// ---- the node's answer budget ------------------------------------
 		{
 			Name: QueueAnswerWait, Kind: KindHistogram, Unit: UnitMilliseconds,

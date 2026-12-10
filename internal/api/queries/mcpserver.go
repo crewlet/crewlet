@@ -569,7 +569,7 @@ func (s Sources) mcpActivity(ctx context.Context, server string) (MCPServerUsage
 	usageOut := MCPServerUsage{Since: window.First.Label, Until: window.Last.Label,
 		Days: window.Days(), Tools: []MCPToolUsage{}}
 	rows, err := s.Usage.ServerToolCalls(ctx, usage.ServerToolCallsQuery{
-		From: window.First.Label, To: window.Last.Label, Server: server})
+		From: window.First.Label, To: window.Last.Label, Servers: []string{server}})
 	if err != nil {
 		return MCPServerUsage{}, MCPServerCalls{}, usageErr(err)
 	}
