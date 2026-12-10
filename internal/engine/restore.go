@@ -198,7 +198,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 			return report, err
 		}
 		if broker.External() {
-			if err = noLiveNodes(ctx, broker); err != nil {
+			if err = noLiveNodes(ctx, broker, clusteredStream(b)); err != nil {
 				return report, err
 			}
 		}
@@ -670,8 +670,8 @@ func logsRestored(ctx context.Context, broker *jetstream.Coordination, m backup.
 // noLiveNodes refuses a restore onto an external broker while any node holds
 // a presence lease on it: that node is using the streams the restore replaces.
 // Read-only ([kv.LivePresences]), so a dry run changes nothing on the broker.
-func noLiveNodes(ctx context.Context, broker *jetstream.Coordination) error {
-	ids, err := kv.LivePresences(ctx, broker.JetStream(), "")
+func noLiveNodes(ctx context.Context, broker *jetstream.Coordination, clustered bool) error {
+	ids, err := kv.LivePresences(ctx, broker.JetStream(), "", clustered)
 	if err != nil {
 		return fmt.Errorf("engine: read the presence leases on %s: %w", broker.Where(), err)
 	}
