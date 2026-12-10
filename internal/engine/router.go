@@ -62,7 +62,7 @@ func (e *Engine) newRouter(q estate.Asker, nodeID string,
 		Self: nodeID, Queue: q, Placement: e.estatePlacement(), Git: e.gitPlacement(),
 		Session: estate.NewSession(), Seams: e.serverSeams(),
 		Timing:    estate.Production(),
-		Envelopes: envelopes,
+		Envelopes: envelopes, Metrics: e.metrics,
 	}
 	if e.local != nil {
 		opts.Local = e.local

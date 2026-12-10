@@ -535,5 +535,15 @@ func serviceInstruments() []Instrument {
 				"names both boots, once per pair. Above zero is a " +
 				"misconfiguration: stop one of the two processes.",
 		},
+		{
+			Name: BrokerDuplicateBoots, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"member"},
+			Shows: "Fleet broker requests this node asked whose answers showed " +
+				"two live processes running as one member's node id, by " +
+				"`member`, as `crewlet.estate.duplicate_boots` counts them for " +
+				"the estate. The `fleet_broker_duplicate_boots` line names both " +
+				"boots, once per pair. Above zero is a misconfiguration: stop " +
+				"one of the two processes.",
+		},
 	}
 }

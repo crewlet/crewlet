@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -24,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -1170,6 +1174,84 @@ func TestABrokerRestartReplyIsFollowedOnceAndOnlyToTheMemberAsked(t *testing.T) 
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("%s: asked %v, want %v", name, got, tc.want)
 		}
+	}
+}
+
+// TWO LIVE PROCESSES UNDER ONE MEMBER'S NODE ID ARE NO WORSE THAN ONE: node-a
+// runs as its presence's boot and as node-a:boot-2, each handed every request,
+// and the process asked acts while its twin's `restarted`, naming itself,
+// answers first. The ask follows once, so at most the two act, and the boot
+// first asked answering `restarted` in turn is not believed: the outcome is
+// unknown, never "did not act". Each sighting is counted, and logged once per
+// pair.
+//
+// Mutations, each red: that reply taken as the member's refusal; the count
+// dropped; the log line dropped.
+func TestTwoProcessesUnderOneMemberIDActAtMostTwice(t *testing.T) {
+	logs := &syncBuffer{}
+	logging.Configure(slog.LevelInfo, logging.FormatText, logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+
+	fleet := newBrokerFleet(t)
+	wire := mustBrokerWire(t, brokerRing)
+	boots := []string{testBoot("node-a"), "node-a:boot-2"}
+	var mu sync.Mutex
+	var acted []string
+	stop, err := fleet.client(t).Serve(t.Context(), fleetBrokerSubject("node-a"), queue.ConcurrentAnswers,
+		func(ctx context.Context, raw []byte) ([]byte, error) {
+			admitted := wire.AdmitTo(ctx, raw, wire.Guard(signedasktest.Uncounted), time.Now(), nil)
+			mu.Lock()
+			acted = append(acted, admitted.Request.Member)
+			mu.Unlock()
+			twin := boots[0]
+			if admitted.Request.Member == boots[0] {
+				twin = boots[1]
+			}
+			return wire.SealReply(brokerReply{Node: "node-a", Request: admitted.ID,
+				Code: brokerCodeRestarted, Boot: twin})
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+	fleet.present(t, member("node-a", placement.RoleData))
+	leaf := fleet.node(t, placement.NodeProfile{ID: "leaf-1",
+		Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf.metrics = rec
+	const asks = 3
+	for i := range asks {
+		mu.Lock()
+		before := len(acted)
+		mu.Unlock()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		_, got, err := leaf.FleetBroker().ask(ctx, askedMember{node: "node-a", owner: boots[0]},
+			brokerRequest{Op: brokerOpGroup, From: "leaf-1"})
+		cancel()
+		mu.Lock()
+		asked := slices.Clone(acted[before:])
+		mu.Unlock()
+		if !slices.Equal(asked, boots) {
+			t.Errorf("ask %d: acted on %v, want %v and nothing more", i, asked, boots)
+		}
+		if got != askAnswered || err == nil || !strings.Contains(err.Error(), "two processes answer as node-a") {
+			t.Errorf("ask %d: %v (%v), want the answer not believed", i, err, got)
+		}
+	}
+	var counted uint64
+	for _, s := range rec.Read() {
+		if s.Name == metrics.BrokerDuplicateBoots && s.Attrs["member"] == "node-a" {
+			counted = s.Total
+		}
+	}
+	if counted != asks {
+		t.Errorf("counted %d sightings of two processes, want %d", counted, asks)
+	}
+	if got := strings.Count(logs.String(), "fleet_broker_duplicate_boots"); got != 1 {
+		t.Errorf("logged two processes %d times for one pair, want once:\n%s", got, logs.String())
 	}
 }
 

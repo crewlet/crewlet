@@ -810,6 +810,10 @@ type Engine struct {
 	// any node asks ([newBrokerWire]).
 	brokerWire *brokerWire
 
+	// brokerTwins is the last pair of boots logged answering as each member
+	// at once ([FleetBroker.twinBoots]).
+	brokerTwins twinsLog
+
 	// dataView watches the fleet's presence leases and answers every
 	// per-request question about data nodes: which one a stateless node's tool
 	// call goes to, and which divide a search. Nil without coordination. Built

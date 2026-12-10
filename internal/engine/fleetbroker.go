@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -18,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -720,7 +722,8 @@ const (
 // outcome unknown. A MEMBER THAT RESTARTED since its presence was read ran
 // nothing and is no fault: it is asked ONCE more, at once, under the boot its
 // signed reply names ([followMember]), since after a crash its presence names
-// the old boot until that lease lapses; a second restart is its answer.
+// the old boot until that lease lapses; a second restart is its answer, unless
+// it names the boot first asked ([FleetBroker.twinBoots]).
 func (f *FleetBroker) ask(ctx context.Context, member askedMember, req brokerRequest) (brokerReply, asked, error) {
 	wire := f.e.brokerWire
 	if wire == nil {
@@ -731,6 +734,7 @@ func (f *FleetBroker) ask(ctx context.Context, member askedMember, req brokerReq
 		return brokerReply{}, askNotSent, errors.New("engine: a question to a member is " +
 			"asked within a deadline, which is how long the member remembers it")
 	}
+	first := member.owner
 	for followed := false; ; followed = true {
 		req.Member, req.ID, req.Deadline = member.owner, signedask.NewID(), deadline
 		body, err := wire.SealRequest(req)
@@ -751,13 +755,55 @@ func (f *FleetBroker) ask(ctx context.Context, member askedMember, req brokerReq
 				"something unreadable: %w", member.node, err)
 		case why != "":
 			return brokerReply{}, askAnswered, fmt.Errorf("engine: %s answered, and %s", member.node, why)
-		case reply.Code != brokerCodeRestarted || followed:
+		case reply.Code != brokerCodeRestarted:
+			return reply, askAnswered, nil
+		case followed && reply.Node == member.node && reply.Boot == first:
+			return brokerReply{}, askAnswered, fmt.Errorf("engine: %s",
+				f.twinBoots(ctx, member.node, first, member.owner))
+		case followed:
 			return reply, askAnswered, nil
 		}
 		if member.owner, why = followMember(member, reply); why != "" {
 			return brokerReply{}, askAnswered, fmt.Errorf("engine: %s answered, and %s", member.node, why)
 		}
 	}
+}
+
+// twinBoots is why a reply is not believed when the boot an ask first asked
+// answers `restarted` again once the ask followed the member's named boot: two
+// live processes answer as the member, so the first request may have run there.
+// It warns once per pair of boots and counts every time ([twinsLog]).
+func (f *FleetBroker) twinBoots(ctx context.Context, member, first, followed string) string {
+	f.e.metrics.Add(metrics.BrokerDuplicateBoots, 1, metrics.Attrs{"member": member})
+	pair := strings.Join(slices.Sorted(slices.Values([]string{first, followed})), " ")
+	if f.e.brokerTwins.fresh(member, pair) {
+		log.WarnContext(ctx, "fleet_broker_duplicate_boots", "member", member, "boots", pair,
+			"hint", "two live processes answer as this node id; stop one of them")
+	}
+	return fmt.Sprintf("two processes answer as %s (%s and %s), so whether the "+
+		"request ran is unknown", member, first, followed)
+}
+
+// twinsLog is, per member, the last pair of boots logged answering as it at
+// once. One entry per member asked, so the fleet's own size; the last pair is
+// enough, since two processes answer as the same pair until one of them stops,
+// and a later pair is a new fact to log.
+type twinsLog struct {
+	mu   sync.Mutex
+	last map[string]string
+}
+
+// fresh records pair as member's last and reports whether it differs from the
+// one before.
+func (t *twinsLog) fresh(member, pair string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.last == nil {
+		t.last = map[string]string{}
+	}
+	before := t.last[member]
+	t.last[member] = pair
+	return before != pair
 }
 
 // followMember is the boot a [brokerCodeRestarted] reply from member names,

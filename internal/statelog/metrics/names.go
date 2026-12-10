@@ -258,5 +258,6 @@ const (
 // TWO PROCESSES UNDER ONE NODE ID, as an asker meets them: internal/estate's
 // router and internal/engine's fleet broker record these.
 const (
+	BrokerDuplicateBoots = "crewlet.broker.duplicate_boots"
 	EstateDuplicateBoots = "crewlet.estate.duplicate_boots"
 )

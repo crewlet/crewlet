@@ -389,7 +389,12 @@ flowchart TD
   counts the node as silent. The answer names the boot because after a crash
   the old process's presence lease stays live until it lapses (up to the lease
   TTL, 45 seconds by default), and the fleet's presence names the old boot
-  until then. Every id is
+  until then. If the old boot then answers the same way, two live processes
+  run under one node id: the asker does not believe the answer, so a write
+  that may run only once ends with its outcome unknown rather than being
+  asked of another node, and the asker logs a warning naming both boots and
+  counts `crewlet.estate.duplicate_boots` (`crewlet.broker.duplicate_boots`
+  for a broker removal). Every id is
   also held in memory, about 20 bytes each, in five-minute buckets freed as each
   ends, so a channel's memory is its request rate times its window. There is no
   cap: one would refuse honest requests under load or forget an id inside its
