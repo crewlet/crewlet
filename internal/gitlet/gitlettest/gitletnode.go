@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/query"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -177,7 +178,7 @@ type GitOptions struct {
 	// 0 is the pool's default.
 	MaxTransfers, MaxProcesses int
 	// Memory is the memory the node declares to its pool, which sizes its
-	// lanes and its cache's background budget by it (gitproc.Options.Memory);
+	// lanes and its cache's background budget by it (gitproc.Options.ReadMemory);
 	// 0 is nodeMemory, never the machine's.
 	Memory int64
 	// CacheMaxBytes is the cache's budget; 0 is defaultCacheMaxBytes.
@@ -369,7 +370,7 @@ func (g *GitletNode) start(t testing.TB) *gitIncarnation {
 	}
 	defer layout.Release()
 	if n.pool, err = gitproc.New(ctx, gitproc.Options{Path: g.o.GitPath, Home: layout.Home,
-		MaxProcesses: g.o.MaxProcesses, MaxTransfers: g.o.MaxTransfers, Memory: g.o.Memory,
+		MaxProcesses: g.o.MaxProcesses, MaxTransfers: g.o.MaxTransfers, ReadMemory: nodememory.Fixed(g.o.Memory),
 		Metrics: n.metrics}); err != nil {
 		t.Fatalf("gitlettest: %s's git pool: %v", n.id, err)
 	}

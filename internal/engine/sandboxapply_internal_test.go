@@ -386,7 +386,7 @@ func newSandboxNodeIn(t testing.TB, company *config.Company, environment config.
 	// no activation named reconciles nothing it declares (no project,
 	// container or code.repos repository) until its first activation
 	// ([Engine.applyCodeRepos]).
-	e, err := New(t.Context(), Options{
+	e, err := New(brokertest.GitletMemoryIn(t.Context()), Options{
 		Bootstrap: &b, Company: company,
 		ActivatedAt:         time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 		SandboxPollInterval: 50 * time.Millisecond,

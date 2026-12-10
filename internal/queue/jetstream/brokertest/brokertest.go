@@ -93,7 +93,12 @@
 // is accounting, and it changes neither the budget the cache is held to nor the
 // case's outcome.
 //
-// A test binary's node that builds Gitlet with either left unset refuses
+// Gitlet's memory and process slots are declared beside them ([GitletMemoryIn],
+// [GitProcesses]): a Gitlet node short of its background work's floor is
+// refused at boot, so a node sized by the runner's memory and cores passed on
+// one runner and was refused on another.
+//
+// A test binary's node that builds Gitlet with any of them left unset refuses
 // to (engine.ErrUndeclaredCodeCache), at the build, so a fixture that boots
 // Gitlet by any route is held to it. The budget is not asked of a case that
 // stands in for the cache's volume itself (internal/engine's cacheDisk), whose
@@ -134,7 +139,12 @@
 // figure, and the directory, without either.
 package brokertest
 
-import "github.com/crewlet/crewlet/internal/config"
+import (
+	"context"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/nodememory"
+)
 
 // StoreMaxBytes is the storage limit a test broker declares: an embedded one
 // through `stream.store_max_bytes`, an external one (externaltest's server) as
@@ -180,11 +190,32 @@ const CodeCacheMaxBytes = config.GitletCacheMaxBytesFloor
 // property of the machine running the suite, never of the case.
 const GitTransfers = 4
 
-// GitletCacheIn declares g's code cache budget and transfer lane, for a node
-// fixture whose broker [StoreIn] sized on the same volume — see the package
-// doc. A fixture that never hosts code keeps both unread, and one whose subject
-// is the derived budget, or the lane, boots under engine.SizedByTheMachine.
+// GitProcesses is the git process slots a node fixture declares: four, the
+// concept page's 8 GiB, four-core node. Unset, they follow the machine's
+// cores, and each keeps a read lane's 128 MiB of the node's memory, so on a
+// many-core runner a declared memory was all read lane.
+const GitProcesses = 4
+
+// GitletMemory is the memory a node fixture's Gitlet is told it has
+// ([GitletMemoryIn]): the concept page's 8 GiB, four-core node, which holds
+// seats beside Gitlet, its four transfers and its background work's floor.
+// Unread, it is the runner's, and a node short of that floor is refused.
+const GitletMemory = 8 << 30
+
+// GitletCacheIn declares g's code cache budget, transfer lane and process
+// slots, for a node fixture whose broker [StoreIn] sized on the same volume —
+// see the package doc — and booted under [GitletMemoryIn]. A fixture that
+// never hosts code keeps them unread, and one whose subject is the derived
+// budget, or the lanes, boots under engine.SizedByTheMachine.
 func GitletCacheIn(g *config.Gitlet) {
 	g.CacheMaxBytes = CodeCacheMaxBytes
 	g.MaxTransfers = GitTransfers
+	g.MaxProcesses = GitProcesses
+}
+
+// GitletMemoryIn is ctx declaring [GitletMemory] as the memory of a node
+// booted under it (nodememory.Declare): what a fixture beside [GitletCacheIn]
+// hands engine.New.
+func GitletMemoryIn(ctx context.Context) context.Context {
+	return nodememory.Declare(ctx, nodememory.Fixed(GitletMemory))
 }

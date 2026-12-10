@@ -244,12 +244,12 @@ func (e *Engine) buildGitletHost(ctx context.Context, nodeID string, boot *confi
 	defer layout.Release()
 
 	// 2. GIT, the node's own: the pool resolves its lanes once (code_git_ready),
-	// sized by the node's memory ([Options.gitMemory] in this package's tests)
+	// sized by the node's memory (as a test declares it: [Engine.gitMemory])
 	// less what this node keeps beside Gitlet: its memory lines
 	// ([Engine.budgetNode]), which its runtime's memory limit reads too.
 	budget := e.budgetNode(boot)
 	pool, err := gitproc.New(ctx, gitproc.Options{
-		MaxProcesses: boot.Gitlet.MaxProcesses, MaxTransfers: boot.Gitlet.MaxTransfers, Memory: e.gitMemory,
+		MaxProcesses: boot.Gitlet.MaxProcesses, MaxTransfers: boot.Gitlet.MaxTransfers, ReadMemory: e.gitMemory,
 		Reserve: func(memory int64, reads int) int64 { return budget.Of(memory, reads).Kept() },
 		Home:    layout.Home, Metrics: e.metrics,
 	})

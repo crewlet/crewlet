@@ -364,7 +364,7 @@ func startNode(t *testing.T, spec nodeSpec) *node {
 	if ln == nil {
 		ln = bridgeListener(t)
 	}
-	e, chatLive, engineStops, err := newEngine(t.Context(), engine.Options{
+	e, chatLive, engineStops, err := newEngine(brokertest.GitletMemoryIn(t.Context()), engine.Options{
 		Bootstrap: &boot, Company: cfg, ActivatedAt: harnessActivation,
 		Environment: nodeEnvironment(spec.env), SandboxPollInterval: runPollInterval,
 		BoxHostURL: listenerURL(ln),

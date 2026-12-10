@@ -82,16 +82,13 @@ func defaultTransfers(cores, memory int64) int64 {
 	return min(TransfersPerProcess*cores, max(1, memory/TransferShare))
 }
 
-// resolveMemory is what New sizes the lanes by: o's figure when it gives one,
-// else the node's own, read now by read (nodememory.Read but in the suite).
-func resolveMemory(o Options, read func() (nodememory.Memory, error)) (nodememory.Memory, error) {
-	switch {
-	case o.Memory < 0:
-		return nodememory.Memory{}, fmt.Errorf("gitproc: Memory %d is negative: 0 reads the node's own", o.Memory)
-	case o.Memory > 0:
-		return nodememory.Memory{Bytes: o.Memory, From: "gitproc.Options.Memory"}, nil
-	}
+// resolveMemory is what New sizes the lanes by: the node's memory, read now by
+// read (Options.ReadMemory, nodememory.Read but in the suite).
+func resolveMemory(read nodememory.Reader) (nodememory.Memory, error) {
 	m, err := read()
+	if err == nil && m.Bytes <= 0 {
+		err = fmt.Errorf("it read as %d bytes from %s", m.Bytes, m.From)
+	}
 	if err != nil {
 		return nodememory.Memory{}, fmt.Errorf("gitproc: the node's memory could not be read, and the transfer lane "+
 			"is sized by it (a transfer holds up to %d bytes, and %d an object of its repository): %w",
@@ -129,18 +126,12 @@ func (p *Pool) ReservedAt(memory int64) int64 {
 	return max(0, p.reserve(memory, p.Slots(ClassRead)))
 }
 
-// Memory is the node's memory as New read it — or as Options.Memory gave
-// it — and what the pool's lanes were sized by.
+// Memory is the node's memory as New read it, and what the pool's lanes were
+// sized by.
 func (p *Pool) Memory() nodememory.Memory { return p.memory }
 
-// ReadMemory is the node's memory now: read again where New read it, or
-// Options.Memory's figure, which a pool holds for its life. A budget holder
-// (the cache's maintenance) rereads it rather than keeping New's, so a
-// container resized in place is held to its new limit before a restart
-// resizes the lanes.
-func (p *Pool) ReadMemory() (nodememory.Memory, error) {
-	if p.fixedMemory {
-		return p.memory, nil
-	}
-	return nodememory.Read()
-}
+// ReadMemory is the node's memory now, read again as New read it
+// (Options.ReadMemory). A budget holder (the cache's maintenance) rereads it
+// rather than keeping New's, so a container resized in place is held to its
+// new limit before a restart resizes the lanes.
+func (p *Pool) ReadMemory() (nodememory.Memory, error) { return p.readMemory() }

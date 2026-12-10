@@ -492,8 +492,9 @@ func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i in
 	}
 	// THE ENGINE AND ITS CHAT HUB, as on every node ([newEngine]) — the hub
 	// stopped in the engine's own phase and before it, since the hub answers
-	// on the broker the engine stops with.
-	e, chatLive, engineStops, err := newEngine(ctx, engine.Options{
+	// on the broker the engine stops with — on the memory the member's Gitlet,
+	// declared by brokertest.GitletCacheIn, is told it has.
+	e, chatLive, engineStops, err := newEngine(brokertest.GitletMemoryIn(ctx), engine.Options{
 		Bootstrap: boot, Company: cfg, ActivatedAt: harnessActivation,
 		Environment: nodeEnvironment(nil), Backends: backends, Metrics: recorder,
 		SandboxPollInterval: runPollInterval, BoxHostURL: listenerURL(ln),

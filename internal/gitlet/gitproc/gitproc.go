@@ -353,13 +353,13 @@ type Options struct {
 	// MaxProcesses.
 	MaxTransfers int
 
-	// Memory is the node's memory in bytes, which bounds the TRANSFER
-	// lane's default: 0 (the engine's setting) has New read the node's own,
-	// the least of its physical memory and its cgroups' limits ([Pool.Memory],
-	// [Pool.ReadMemory]), refusing a node whose memory cannot be read; above
-	// zero is held for the pool's life, so a suite sizes a lane independent
-	// of its machine; negative is refused.
-	Memory int64
+	// ReadMemory reads the node's memory, which bounds the TRANSFER lane's
+	// default and which a budget holder reads again ([Pool.Memory],
+	// [Pool.ReadMemory]): nil reads the node's own, the least of its physical
+	// memory and its cgroups' limits (nodememory.Read); a suite passes its
+	// figure (nodememory.Fixed), so a lane is sized independent of its machine.
+	// A memory that cannot be read, or reads as nothing, refuses the pool.
+	ReadMemory nodememory.Reader
 
 	// Reserve is what the node keeps of its memory, given the memory read and
 	// the read lane's width, for holders beside Gitlet before the lanes are
@@ -415,11 +415,10 @@ type Pool struct {
 
 	read, maint, transfer *lane
 
-	// memory is the node's memory the lanes were sized by; fixedMemory says
-	// Options.Memory gave it, so ReadMemory answers it rather than reading
-	// the node.
-	memory      nodememory.Memory
-	fixedMemory bool
+	// memory is the node's memory the lanes were sized by, and readMemory how
+	// it is read again ([Pool.ReadMemory]).
+	memory     nodememory.Memory
+	readMemory nodememory.Reader
 	// reserved is what Options.Reserve kept of memory ([Pool.Reserved]), and
 	// reserve the function itself ([Pool.ReservedAt]).
 	reserved int64
@@ -540,7 +539,11 @@ func New(ctx context.Context, o Options) (*Pool, error) {
 	if o.MaxTransfers < 0 {
 		return nil, fmt.Errorf("gitproc: gitlet.max_transfers %d is negative: 0 is %d for each process slot", o.MaxTransfers, TransfersPerProcess)
 	}
-	memory, err := resolveMemory(o, nodememory.Read)
+	readMemory := o.ReadMemory
+	if readMemory == nil {
+		readMemory = nodememory.Read
+	}
+	memory, err := resolveMemory(readMemory)
 	if err != nil {
 		return nil, err
 	}
@@ -621,12 +624,12 @@ func New(ctx context.Context, o Options) (*Pool, error) {
 			// error event is no region and is written at any depth.
 			"GIT_TRACE2_EVENT_NESTING=1",
 		},
-		memory:      memory,
-		fixedMemory: o.Memory > 0,
-		reserved:    reserved,
-		reserve:     o.Reserve,
-		read:        newLane(ClassRead, cpuSlots),
-		maint:       newLane(ClassMaintenance, (cpuSlots+1)/2),
+		memory:     memory,
+		readMemory: readMemory,
+		reserved:   reserved,
+		reserve:    o.Reserve,
+		read:       newLane(ClassRead, cpuSlots),
+		maint:      newLane(ClassMaintenance, (cpuSlots+1)/2),
 		// THE TRANSFER LANE GRANTS BY SHARE (share.go): a held slot is
 		// charged the share of a core it stands for on this shape
 		// (occupancyRate), and a coding box's class is capped at half

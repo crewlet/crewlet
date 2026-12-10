@@ -705,7 +705,7 @@ func TestOpenHoldsTheBackgroundWorkToTheNodesMemory(t *testing.T) {
 	}
 	l := lines[0]
 	memory, from := int64(numberOf(t, l, "memory")), l["memory_from"]
-	if memory != w.pool.Memory().Bytes || from != w.pool.Memory().From || from == "gitproc.Options.Memory" {
+	if memory != w.pool.Memory().Bytes || from != w.pool.Memory().From || from == "declared" {
 		t.Errorf("the open read the memory as %d bytes from %v, want the machine's as its pool read it, %+v", memory,
 			from, w.pool.Memory())
 	}

@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -132,7 +133,7 @@ func newGitletNode(t *testing.T, b *config.Bootstrap, doc string) (*engine.Engin
 // the boot a git of its own.
 func bootGitletNode(t *testing.T, b *config.Bootstrap, doc string) (*engine.Engine, error) {
 	t.Helper()
-	e, err := engine.New(t.Context(), engine.Options{
+	e, err := engine.New(brokertest.GitletMemoryIn(t.Context()), engine.Options{
 		Bootstrap: b, Company: parsedCompany(t, doc),
 		ActivatedAt: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 		GitHook:     gitlettest.HookCommand(t),
@@ -289,7 +290,7 @@ func TestAVolumeWithNoRoomRefusesGitletByName(t *testing.T) {
 	gittest.RequireNode(t)
 	const gib = int64(1) << 30
 	boot := func(b *config.Bootstrap) (*engine.Engine, error) {
-		e, err := engine.New(t.Context(), engine.WithCacheDisk(engine.Options{
+		e, err := engine.New(brokertest.GitletMemoryIn(t.Context()), engine.WithCacheDisk(engine.Options{
 			Bootstrap: b, Company: parsedCompany(t, gitCompany),
 			ActivatedAt: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 			GitHook:     gitlettest.HookCommand(t),
@@ -311,7 +312,7 @@ func TestAVolumeWithNoRoomRefusesGitletByName(t *testing.T) {
 	}
 	for _, want := range []string{"no room for the code cache", "gitlet.cache_dir",
 		"gitlet.cache_max_bytes", "stream.store_max_bytes", "gitlet.max_transfers",
-		fmt.Sprintf("its %d transfers'", engine.TestGitTransfers)} {
+		fmt.Sprintf("its %d transfers'", brokertest.GitTransfers)} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal does not say %q: %v", want, err)
 		}
@@ -552,7 +553,7 @@ func TestTheGitHalfIsServedOnceAnApplyBuildsGitlet(t *testing.T) {
 	t.Parallel()
 	gittest.RequireNode(t)
 	b := gitletNodeBootstrap(t, nil)
-	e, err := engine.New(t.Context(), engine.Options{Bootstrap: b, GitHook: gitlettest.HookCommand(t)})
+	e, err := engine.New(brokertest.GitletMemoryIn(t.Context()), engine.Options{Bootstrap: b, GitHook: gitlettest.HookCommand(t)})
 	if err != nil {
 		t.Fatalf("an engine with no company was refused: %v", err)
 	}
@@ -623,7 +624,7 @@ func TestTheGitHalfIsServedOnceAnApplyBuildsGitlet(t *testing.T) {
 // A GITLET NODE'S OWN ALARMS NAME A BITMAP ITS CACHE REFUSED FOR MEMORY:
 // code_maintenance_refused stands on that node once it holds a pack, never
 // from its configuration alone. The memory is arithmetic, not the machine's:
-// the pool is told 8 GiB (engine.WithGitMemory) and gitlet.max_transfers is one
+// the pool is told 8 GiB (nodememory.Declare) and gitlet.max_transfers is one
 // more than that holds at gitproc.TransferMemory each, leaving background work
 // no budget. The cache budget is explicit so free disk decides nothing either
 // (37 transfers' spools take 2 368 MiB of a derived budget's room,
@@ -642,11 +643,11 @@ func TestTheGitCachesMaintenanceAlarmFiresOnItsNode(t *testing.T) {
 		t.Fatalf("%d transfers keep %d bytes of a %d-byte node, which leaves its background work a "+
 			"budget", b.Gitlet.MaxTransfers, kept, memory)
 	}
-	e, err := engine.New(t.Context(), engine.WithGitMemory(engine.Options{
+	e, err := engine.New(nodememory.Declare(t.Context(), nodememory.Fixed(memory)), engine.Options{
 		Bootstrap: b, Company: parsedCompany(t, gitCompany),
 		ActivatedAt: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 		GitHook:     gitlettest.HookCommand(t),
-	}, memory))
+	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -736,7 +737,7 @@ func TestTheCompactionBehindAlarmFiresOnItsNode(t *testing.T) {
 	b := gitletNodeBootstrap(t, nil)
 	engine.RequireNodeGit(t, b, parsedCompany(t, gitCompany))
 	var listings atomic.Int64
-	e, err := engine.New(t.Context(), engine.WithCompactorEstate(engine.Options{
+	e, err := engine.New(brokertest.GitletMemoryIn(t.Context()), engine.WithCompactorEstate(engine.Options{
 		Bootstrap: b, Company: parsedCompany(t, gitCompany),
 		ActivatedAt: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 		GitHook:     gitlettest.HookCommand(t),
@@ -860,7 +861,7 @@ func TestTheCommitBusyAlarmFiresOnItsDataNode(t *testing.T) {
 	const past = 3
 	b := gitletNodeBootstrap(t, []string{"data", "ingress", "seats", "workers"})
 	held := &heldPublisher{entered: make(chan struct{}, 1), release: make(chan struct{})}
-	e, err := engine.New(t.Context(), engine.WithCommitterPublisher(engine.Options{
+	e, err := engine.New(brokertest.GitletMemoryIn(t.Context()), engine.WithCommitterPublisher(engine.Options{
 		Bootstrap: b, Company: parsedCompany(t, busyCompany),
 		ActivatedAt: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 	}, func(inner gitlet.Publisher) gitlet.Publisher {
@@ -1073,7 +1074,7 @@ func serveWeb(t *testing.T, b *config.Bootstrap, e *engine.Engine) string {
 func TestTheBacklogAlarmBorrowsEachChecksTimeout(t *testing.T) {
 	t.Parallel()
 	b := gitletNodeBootstrap(t, []string{"data", "ingress", "seats", "workers"})
-	e, err := engine.New(t.Context(), engine.Options{
+	e, err := engine.New(brokertest.GitletMemoryIn(t.Context()), engine.Options{
 		Bootstrap: b, Company: parsedCompany(t, gitCompany),
 		ActivatedAt: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
 	})

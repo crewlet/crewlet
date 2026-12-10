@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
@@ -13,13 +14,14 @@ import (
 )
 
 // A POOL KNOWS THE MEMORY ITS LANES WERE SIZED BY: the node's own, positive
-// and named, read at New when nothing gives a figure and again on demand; a
-// figure the options give is held for the pool's life, so a suite's lanes and
-// budgets never follow the machine it runs on.
+// and named, read at New when nothing gives a reader and again on demand; a
+// reader the options give is asked instead, at New and again, so a suite's
+// lanes and budgets never follow the machine it runs on and a case can lower
+// a node's memory in place.
 func TestAPoolKnowsTheMemoryItsLanesWereSizedBy(t *testing.T) {
 	t.Parallel()
 	node := fakePool(t, "exit 0", gitproc.Options{})
-	if m := node.Memory(); m.Bytes <= 0 || m.From == "" || m.From == "gitproc.Options.Memory" {
+	if m := node.Memory(); m.Bytes <= 0 || m.From == "" || m.From == "declared" {
 		t.Errorf("a pool given no memory sized its lanes by %+v, want the node's own, named", m)
 	}
 	again, err := node.ReadMemory()
@@ -27,32 +29,36 @@ func TestAPoolKnowsTheMemoryItsLanesWereSizedBy(t *testing.T) {
 		t.Errorf("reading the node's memory again = %+v, %v; want the node's own", again, err)
 	}
 
-	given := fakePool(t, "exit 0", gitproc.Options{Memory: 3 << 30})
-	want := nodememory.Memory{Bytes: 3 << 30, From: "gitproc.Options.Memory"}
-	if m := given.Memory(); m != want {
-		t.Errorf("a pool given 3 GiB sized its lanes by %+v, want %+v", m, want)
+	var now atomic.Int64
+	now.Store(3 << 30)
+	given := fakePool(t, "exit 0", gitproc.Options{ReadMemory: func() (nodememory.Memory, error) {
+		return nodememory.Memory{Bytes: now.Load(), From: "the case"}, nil
+	}})
+	if m := given.Memory(); m != (nodememory.Memory{Bytes: 3 << 30, From: "the case"}) {
+		t.Errorf("a pool given 3 GiB sized its lanes by %+v, want the reader's", m)
 	}
-	if m, err := given.ReadMemory(); err != nil || m != want {
-		t.Errorf("a pool given 3 GiB read its memory again as %+v, %v; want the figure it was given", m, err)
+	now.Store(2 << 30)
+	if m, err := given.ReadMemory(); err != nil || m.Bytes != 2<<30 {
+		t.Errorf("a pool whose reader now says 2 GiB read its memory again as %+v, %v; want the reader's", m, err)
 	}
 }
 
-// A MEMORY THAT CANNOT BE READ REFUSES THE POOL, naming what could not be
-// read and why it matters — never a lane guessed from nothing, which is the
-// OOM the bound exists to prevent.
+// A MEMORY THAT CANNOT BE READ, OR READS AS NOTHING, REFUSES THE POOL, naming
+// what could not be read and why it matters — never a lane guessed from
+// nothing, which is the OOM the bound exists to prevent.
 func TestAMemoryThatCannotBeReadRefusesThePool(t *testing.T) {
 	t.Parallel()
-	_, err := gitproc.ResolveMemory(gitproc.Options{}, func() (nodememory.Memory, error) {
+	_, err := gitproc.ResolveMemory(func() (nodememory.Memory, error) {
 		return nodememory.Memory{}, errors.New("reading /proc/meminfo: no such file")
 	})
 	if err == nil || !strings.Contains(err.Error(), "/proc/meminfo") || !strings.Contains(err.Error(), "transfer lane") {
 		t.Fatalf("a node whose memory cannot be read = %v, want a refusal naming what and the lane it sizes", err)
 	}
-	m, err := gitproc.ResolveMemory(gitproc.Options{Memory: 1 << 30}, func() (nodememory.Memory, error) {
-		return nodememory.Memory{}, errors.New("never asked")
-	})
-	if err != nil || m.Bytes != 1<<30 {
-		t.Errorf("a figure the options give = %+v, %v; want it, the node never read", m, err)
+	if _, err := gitproc.ResolveMemory(nodememory.Fixed(0)); err == nil {
+		t.Errorf("a memory read as nothing sized a pool")
+	}
+	if m, err := gitproc.ResolveMemory(nodememory.Fixed(1 << 30)); err != nil || m.Bytes != 1<<30 {
+		t.Errorf("a figure the reader gives = %+v, %v; want it", m, err)
 	}
 }
 
@@ -87,8 +93,10 @@ func TestANodeKeepsItsReserveBeforeSizingItsTransfers(t *testing.T) {
 		var asked int64
 		asksReads := -1
 		var logs logBuffer
-		o := gitproc.Options{MaxProcesses: tc.cores, MaxTransfers: tc.maxTransfers, Memory: tc.memory,
-			Logger: logs.logger()}
+		o := gitproc.Options{MaxProcesses: tc.cores, MaxTransfers: tc.maxTransfers, Logger: logs.logger()}
+		if tc.memory > 0 {
+			o.ReadMemory = nodememory.Fixed(tc.memory)
+		}
 		if tc.reserve > 0 {
 			o.Reserve = func(memory int64, reads int) int64 { asked, asksReads = memory, reads; return tc.reserve }
 		}
@@ -111,7 +119,7 @@ func TestANodeKeepsItsReserveBeforeSizingItsTransfers(t *testing.T) {
 		}
 	}
 	o := gitproc.Options{Path: gittest.Fake(t, fakeVersion, "exit 0"), Home: filepath.Join(t.TempDir(), "home"),
-		Memory: 2 << 30, Reserve: func(int64, int) int64 { return -1 }}
+		ReadMemory: nodememory.Fixed(2 << 30), Reserve: func(int64, int) int64 { return -1 }}
 	if _, err := gitproc.New(t.Context(), o); err == nil || !strings.Contains(err.Error(), "Options.Reserve") {
 		t.Errorf("New with a negative reserve = %v, want a refusal naming Options.Reserve", err)
 	}
