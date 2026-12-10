@@ -99,8 +99,9 @@ var ErrMaintenanceFloorShort = errors.New("engine: this node's memory cannot hol
 // maintenanceFits refuses a Gitlet node short of its background's floor, its
 // serving share given way (cache.FloorShortfall): it would refuse the
 // compaction of a repository its transfers serve, and in time its pushes. A
-// hand-set gitlet.max_transfers past the most that keep the floor is named
-// with that most; otherwise the memory is short, by MiB rounded up.
+// hand-set gitlet.max_processes, then gitlet.max_transfers, past the most that
+// keep the floor is named with that most; otherwise the memory is short, by
+// MiB rounded up. Each refusal says when it is made ([refusedWhen]).
 func maintenanceFits(boot *config.Bootstrap, git *gitletMemory, seats bool) error {
 	memory, kept := git.memory.Bytes, git.lines.Kept()
 	short := cache.FloorShortfall(memory, kept, git.transfers)
@@ -108,24 +109,46 @@ func maintenanceFits(boot *config.Bootstrap, git *gitletMemory, seats bool) erro
 		return nil
 	}
 	floor, transfers := cache.MaintenanceFloor(), int64(git.transfers)*gitproc.TransferMemory
+	if boot.Gitlet.MaxProcesses > 0 && git.held > 0 {
+		return fmt.Errorf("%w: gitlet.max_processes is %d, past the %d this node's memory holds with their "+
+			"read lane and transfers and its background work's floor beside them: it has %d MiB and keeps %d "+
+			"MiB for the engine's lines and the read lane and %d MiB for the transfers, %d MiB short of the %d "+
+			"MiB one compaction of a repository of %d objects needs. Set gitlet.max_processes to %d, unset it, "+
+			"or give the node more memory%s", ErrMaintenanceFloorShort, boot.Gitlet.MaxProcesses, git.held,
+			memory>>20, kept>>20, transfers>>20, mibUp(short), floor>>20, cache.FloorObjects, git.held,
+			refusedWhen)
+	}
 	if held := cache.TransfersHeld(memory, kept); boot.Gitlet.MaxTransfers > 0 && held > 0 {
 		return fmt.Errorf("%w: gitlet.max_transfers is %d, past the %d this node's memory holds with its "+
 			"background work's floor beside them: it has %d MiB and keeps %d MiB for the engine's lines and %d "+
 			"MiB for the transfers, %d MiB short of the %d MiB one compaction of a repository of %d objects "+
-			"needs. Set gitlet.max_transfers to %d or fewer, unset it, or give the node more memory",
+			"needs. Set gitlet.max_transfers to %d or fewer, unset it, or give the node more memory%s",
 			ErrMaintenanceFloorShort, boot.Gitlet.MaxTransfers, held, memory>>20, kept>>20, transfers>>20,
-			mibUp(short), floor>>20, cache.FloorObjects, held)
+			mibUp(short), floor>>20, cache.FloorObjects, held, refusedWhen)
 	}
-	levers := "give the node more memory (its container's or EngineClass's memory limit)"
+	levers, boxes := "give the node more memory (its container's or EngineClass's memory limit)", ""
 	if seats {
 		levers += ", lower node.max_concurrent"
 	}
-	return fmt.Errorf("%w: it has %d MiB and keeps %d MiB for the engine's lines and %d MiB for %d git "+
+	if git.lines.Boxes > 0 {
+		boxes = fmt.Sprintf(" (%d MiB of them for its boxes' harness runs)", git.lines.Boxes>>20)
+		if boot.Node.MaxBoxRuns > 0 {
+			levers += fmt.Sprintf(", lower node.max_box_runs from %d", boot.Node.MaxBoxRuns)
+		}
+	}
+	return fmt.Errorf("%w: it has %d MiB and keeps %d MiB for the engine's lines%s and %d MiB for %d git "+
 		"transfer(s), %d MiB short of the %d MiB one compaction of a repository of %d objects needs beside "+
-		"them, %d MiB in all: %s, or run Gitlet on a node of its own", ErrMaintenanceFloorShort, memory>>20,
-		kept>>20, transfers>>20, git.transfers, mibUp(short), floor>>20, cache.FloorObjects, mibUp(git.needed),
-		levers)
+		"them, %d MiB in all: %s, or run Gitlet on a node of its own%s", ErrMaintenanceFloorShort, memory>>20,
+		kept>>20, boxes, transfers>>20, git.transfers, mibUp(short), floor>>20, cache.FloorObjects,
+		mibUp(git.needed), levers, refusedWhen)
 }
+
+// refusedWhen ends each of maintenanceFits' refusals, made once a process
+// where the node sizes its lines: as it boots on a company or, on a node that
+// has run none, at the activation that first sizes them, whose retries would
+// size the same memory the same way ([applyRetries]).
+const refusedWhen = " (refused as the node boots on a company or, on a node that has run none, at the " +
+	"activation that first sizes its lines, which no retry of that activation clears)"
 
 // mibUp is n bytes in whole mebibytes, rounded up: a shortfall named one less
 // would leave the node short.

@@ -112,6 +112,35 @@ func resolveReserve(o Options, memory int64, readSlots int) (int64, error) {
 	return kept, nil
 }
 
+// processesHeld is the most read slots, of most or fewer, whose lanes a node
+// of memory bytes holds beside what it keeps for them (Options.Reserve, the
+// read lane among it) and Options.Background: their transfers,
+// Options.MaxTransfers where set and their default otherwise. Zero where not
+// even one does. The largest is found from the top, as more slots can keep
+// less: a node's box line gives way to Gitlet's shape (internal/nodebudget).
+func processesHeld(o Options, memory int64, most int) (int, error) {
+	for slots := most; slots >= 1; slots-- {
+		kept, err := resolveReserve(o, memory, slots)
+		if err != nil {
+			return 0, err
+		}
+		transfers := int64(o.MaxTransfers)
+		if transfers == 0 {
+			transfers = defaultTransfers(int64(slots), max(0, memory-kept))
+		}
+		if kept+transfers*TransferMemory+o.Background <= memory {
+			return slots, nil
+		}
+	}
+	return 0, nil
+}
+
+// ProcessesHeld is the most read slots, of Options.MaxProcesses or, unset, of
+// the cores, whose lanes the node's memory held as New read it, with
+// Options.Background beside them; zero where not even one did. An unset
+// MaxProcesses is sized to it, and at least one.
+func (p *Pool) ProcessesHeld() int { return p.held }
+
 // Reserved is what New kept of the node's memory beside Gitlet before sizing
 // the lanes (Options.Reserve), fixed for the pool's life as the lanes are.
 func (p *Pool) Reserved() int64 { return p.reserved }

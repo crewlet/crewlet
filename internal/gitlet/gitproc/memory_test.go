@@ -124,3 +124,52 @@ func TestANodeKeepsItsReserveBeforeSizingItsTransfers(t *testing.T) {
 		t.Errorf("New with a negative reserve = %v, want a refusal naming Options.Reserve", err)
 	}
 }
+
+// AN UNSET PROCESS COUNT IS CAPPED BY THE NODE'S MEMORY: one a core, but no
+// more than the memory holds with their read lane (through Options.Reserve)
+// and their transfers beside Options.Background, and at least one, so a node
+// of many cores and little memory boots at the slots its memory holds rather
+// than refusing for its cores. code_git_ready says which bound it. On 8 GiB
+// keeping 1 000 MiB and 128 MiB a slot, beside 375 MiB of background: 51
+// slots and their one transfer hold 8 127 MiB, 52 would take 8 255. A count
+// set by hand is kept as written, and ProcessesHeld names the most at or
+// below it that would fit.
+//
+// Mutations, each red: size an unset count by the cores alone; leave the
+// background out of the fit; log no bound.
+func TestAnUnsetProcessCountIsCappedByTheNodesMemory(t *testing.T) {
+	t.Parallel()
+	const mib = int64(1) << 20
+	reserve := func(_ int64, reads int) int64 { return 1000*mib + int64(reads)*gitproc.ReadMemory }
+	for _, tc := range []struct {
+		name             string
+		cores, processes int
+		memory           int64
+		read, held       int
+		by               string
+	}{
+		{"64 cores on 8 GiB", 64, 0, 8 << 30, 51, 51, "memory"},
+		{"four cores on 8 GiB", 4, 0, 8 << 30, 4, 4, "cores"},
+		{"one core on 1 GiB", 1, 0, 1 << 30, 1, 0, "memory"},
+		{"64 set by hand on 8 GiB", 4, 64, 8 << 30, 64, 51, "gitlet.max_processes"},
+	} {
+		var logs logBuffer
+		p := fakePool(t, "exit 0", gitproc.Options{Cores: tc.cores, MaxProcesses: tc.processes,
+			ReadMemory: nodememory.Fixed(tc.memory), Reserve: reserve, Background: 375 * mib,
+			Logger: logs.logger()})
+		if got, held := p.Slots(gitproc.ClassRead), p.ProcessesHeld(); got != tc.read || held != tc.held {
+			t.Errorf("%s: %d read slots holding %d, want %d holding %d", tc.name, got, held, tc.read, tc.held)
+		}
+		if logs.lines("code_git_ready", " read_slots_by="+tc.by+" ", fmt.Sprintf(" cores=%d ", tc.cores),
+			fmt.Sprintf(" processes_held=%d ", tc.held)) != 1 {
+			t.Errorf("%s: code_git_ready does not say read_slots_by=%s, cores=%d and processes_held=%d: %s",
+				tc.name, tc.by, tc.cores, tc.held, logs.String())
+		}
+	}
+	for _, o := range []gitproc.Options{{Cores: -1}, {Background: -1}} {
+		o.Path, o.Home = gittest.Fake(t, fakeVersion, "exit 0"), filepath.Join(t.TempDir(), "home")
+		if _, err := gitproc.New(t.Context(), o); err == nil {
+			t.Errorf("New(%+v) took a negative figure", o)
+		}
+	}
+}

@@ -60,10 +60,51 @@ func TestAGitletNodeShortOfItsBackgroundFloorIsRefused(t *testing.T) {
 	}
 	err := maintenanceFits(boot(4), node(memory, 4), false)
 	for _, want := range []string{"gitlet.max_transfers is 4, past the 3", "Set gitlet.max_transfers to 3 or fewer",
-		fmt.Sprintf("%d MiB short", gitproc.TransferMemory/mib)} {
+		fmt.Sprintf("%d MiB short", gitproc.TransferMemory/mib), refusedWhen} {
 		if !errors.Is(err, ErrMaintenanceFloorShort) || !strings.Contains(fmt.Sprint(err), want) {
 			t.Errorf("gitlet.max_transfers one past the most that keep the floor: %v, want %v saying %q", err,
 				ErrMaintenanceFloorShort, want)
+		}
+	}
+}
+
+// A HAND-SET gitlet.max_processes PAST THE MOST WHOSE LANES KEEP THE FLOOR IS
+// REFUSED NAMING THAT MOST (gitproc.Pool.ProcessesHeld), before the transfers
+// it sets too; where not even one slot keeps it, the memory is what is short.
+// A short seats node names its boxes' line among the engine's, and
+// node.max_box_runs where it is set. Every refusal says when it is made.
+//
+// Mutations, each red: name max_transfers before max_processes; name a
+// process count where none holds; leave the boxes' line or a lever unsaid;
+// drop when it is refused.
+func TestAGitletNodePastTheProcessesItsMemoryHoldsIsRefusedNamingThem(t *testing.T) {
+	t.Parallel()
+	const mib = int64(1) << 20
+	lines := nodebudget.Lines{Runtime: 2000 * mib}
+	short := lines.Kept() + 2*gitproc.TransferMemory + cache.MaintenanceFloor() - mib
+	node := func(held int, l nodebudget.Lines) *gitletMemory {
+		return &gitletMemory{memory: nodememory.Memory{Bytes: short}, transfers: 2, lines: l, held: held}
+	}
+	b := &config.Bootstrap{}
+	b.Gitlet.MaxProcesses, b.Gitlet.MaxTransfers = 8, 2
+	err := maintenanceFits(b, node(5, lines), false)
+	for _, want := range []string{"gitlet.max_processes is 8, past the 5", "Set gitlet.max_processes to 5,",
+		"1 MiB short", refusedWhen} {
+		if !errors.Is(err, ErrMaintenanceFloorShort) || !strings.Contains(fmt.Sprint(err), want) {
+			t.Errorf("gitlet.max_processes past the five that keep the floor: %v, want %v saying %q", err,
+				ErrMaintenanceFloorShort, want)
+		}
+	}
+	b.Gitlet.MaxTransfers, b.Node.MaxBoxRuns = 0, 3
+	boxed := lines
+	boxed.Boxes = 600 * mib
+	boxed.Runtime -= boxed.Boxes
+	err = maintenanceFits(b, node(0, boxed), true)
+	for _, want := range []string{"(600 MiB of them for its boxes' harness runs)", "lower node.max_concurrent",
+		"lower node.max_box_runs from 3", refusedWhen} {
+		if !errors.Is(err, ErrMaintenanceFloorShort) || !strings.Contains(fmt.Sprint(err), want) ||
+			strings.Contains(fmt.Sprint(err), "gitlet.max_processes is") {
+			t.Errorf("a seats node no process count holds: %v, want the memory short, saying %q", err, want)
 		}
 	}
 }

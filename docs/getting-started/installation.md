@@ -15,8 +15,8 @@ a file that exists). Use a glibc base, or the published container image
 
 **Memory, for Gitlet beside seats.** A node that hosts code on
 [Gitlet](../guides/gitlet.md) and runs seats too needs 4 GiB of memory or more
-at the default `node.max_concurrent`; on less it is refused at boot, naming the
-shortfall ([the sizes](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
+at the default `node.max_concurrent`; on less it is refused at boot, or at the
+activation that brings Gitlet up, naming the shortfall ([the sizes](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
 
 Also worth having, for what runs around it:
 

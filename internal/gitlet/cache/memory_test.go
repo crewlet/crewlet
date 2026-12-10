@@ -15,8 +15,10 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
+	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	enginenode "github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/sourcetree"
@@ -886,6 +888,17 @@ func TestTheEnginesPoolsAreKeptBeforeGitletsShares(t *testing.T) {
 func TestANodeWhoseMemoryIsLoweredPastItsFloorSaysSoOnce(t *testing.T) {
 	t.Parallel()
 	floor := cache.MaintenanceFloor()
+	// OPENED SHORT, as only a case opens a cache: the line is for a memory
+	// lowered in place, which a node opened short has not been.
+	opened := newWorld(t)
+	opened.processes, opened.memory, opened.reserve = 2, 1<<30, gitletKeeps(t, true, 2)
+	if c := opened.open(t); c.BackgroundBudget() >= floor {
+		t.Fatalf("the premise: 1 GiB beside seats opened with a budget of %d, the floor's %d or more",
+			c.BackgroundBudget(), floor)
+	}
+	if lines := opened.logs.lines(t, "code_cache_memory_short"); len(lines) != 0 {
+		t.Errorf("a node opened short of its floor logged code_cache_memory_short at Open: %v", lines)
+	}
 	for _, node := range []struct {
 		name   string
 		seats  bool
@@ -1375,36 +1388,57 @@ func seatsBesideGitlet(t *testing.T) []string {
 		fmt.Sprintf("the node's [answer budget](../guides/deployment.md#the-engines-memory-limit) over the "+
 			"limit's nine tenths, %s MiB", mib(nodebudget.AnswersLine)),
 	}
+	type shape struct {
+		cores  int
+		memory int64
+		seats  bool
+	}
+	// Each size of CoreMemory a core, with seats and without, and the
+	// smallest a node without seats is refused at.
+	shapes := []shape{{1, 1 << 30, false}}
 	for _, cores := range []int{1, 2, 4, 8} {
-		memory := int64(cores) * gitproc.CoreMemory
 		for _, seats := range []bool{false, true} {
-			keeps := gitletKeeps(t, seats, cores)
-			lines := budgetNode(t, nodeWork(seats), cores).Of(memory, cores)
-			reserve := keeps(memory)
-			transfers := lanesOf(t, cores, memory, keeps)
-			kept := cache.MemoryReserve(transfers, cores, memory, reserve)
-			serving := kept - reserve - int64(transfers)*gitproc.TransferMemory
-			yes, plural := "no", "s"
-			if seats {
-				yes = "yes"
-			}
-			if cores == 1 {
-				plural = ""
-			}
-			background := max(0, memory-kept)
-			largest, ceiling := maintains(t, background), fmt.Sprint(cache.TransfersHeld(memory, reserve))
-			if background < cache.MaintenanceFloor() {
-				largest, ceiling = "refused at boot", "none"
-			}
-			want = append(want, fmt.Sprintf("| %s, %s core%s | %s | %s | %s | %s | %s | %d | %s | %s | %s | %s |",
-				amount(t, memory), word(t, cores), plural, yes, mib(lines.Runtime), mib(lines.Answers),
-				mib(lines.PageCache), mib(lines.ReadLane), transfers, ceiling, mib(serving), mib(background),
-				largest))
-			if seats && cores == 1 {
-				want = append(want, fmt.Sprintf("so %s running seats beside Gitlet is refused at boot, %s MiB "+
-					"short of its lines, its one transfer and its background budget's floor", amount(t, memory),
-					mib(kept+cache.MaintenanceFloor()-memory)))
-			}
+			shapes = append(shapes, shape{cores, int64(cores) * gitproc.CoreMemory, seats})
+		}
+	}
+	for _, sh := range shapes {
+		cores, memory, seats := sh.cores, sh.memory, sh.seats
+		keeps := gitletKeeps(t, seats, cores)
+		lines := budgetNode(t, nodeWork(seats), cores).Of(memory, cores)
+		reserve := keeps(memory)
+		transfers := lanesOf(t, cores, memory, keeps)
+		kept := cache.MemoryReserve(transfers, cores, memory, reserve)
+		serving := kept - reserve - int64(transfers)*gitproc.TransferMemory
+		yes, plural := "no", "s"
+		if seats {
+			yes = "yes"
+		}
+		if cores == 1 {
+			plural = ""
+		}
+		background := max(0, memory-kept)
+		largest, ceiling := maintains(t, background), fmt.Sprint(cache.TransfersHeld(memory, reserve))
+		if background < cache.MaintenanceFloor() {
+			largest, ceiling = "refused at boot", "none"
+		}
+		want = append(want, fmt.Sprintf("| %s, %s core%s | %s | %s | %s | %s | %s | %d | %s | %s | %s | %s |",
+			amount(t, memory), word(t, cores), plural, yes, mib(lines.Runtime), mib(lines.Answers),
+			mib(lines.PageCache), mib(lines.ReadLane), transfers, ceiling, mib(serving), mib(background),
+			largest))
+		if seats && cores == 1 {
+			want = append(want, fmt.Sprintf("so %s running seats beside Gitlet is refused at boot, %s MiB "+
+				"short of its lines, its one transfer and its background budget's floor", amount(t, memory),
+				mib(kept+cache.MaintenanceFloor()-memory)))
+		}
+		if !seats && memory < gitproc.CoreMemory {
+			want = append(want, fmt.Sprintf("and %s without seats, %s MiB short", amount(t, memory),
+				mib(kept+cache.MaintenanceFloor()-memory)))
+		}
+		// THE ROW'S LANES ARE THE DEFAULT'S: an unset gitlet.max_processes
+		// runs every core the row names where its memory holds them.
+		if got := defaultReads(t, seats, cores, memory); got != cores {
+			t.Errorf("a node of %d cores and %d MiB (seats %v) defaults to %d read slots, not the %d its "+
+				"row is sized at", cores, memory>>20, seats, got, cores)
 		}
 	}
 	return append(want,
@@ -1490,6 +1524,27 @@ func seatsFloor(t *testing.T) int64 {
 	}
 	t.Fatal("no node of up to 64 cores at CoreMemory a core holds what a node running seats keeps")
 	return 0
+}
+
+// defaultReads is the read slots a real pool gives a Gitlet node of cores and
+// memory bytes, with seats or without, its gitlet.max_processes unset: the
+// engine's own options, its lines and its background work's floor.
+func defaultReads(t *testing.T, seats bool, cores int, memory int64) int {
+	t.Helper()
+	layout, err := cache.Prepare(t.Context(), filepath.Join(t.TempDir(), "c"))
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	t.Cleanup(layout.Release)
+	gittest.RequireNode(t)
+	n := budgetNode(t, nodeWork(seats), cores)
+	pool, err := gitproc.New(t.Context(), gitproc.Options{Home: layout.Home, Cores: cores,
+		ReadMemory: nodememory.Fixed(memory), Background: cache.MaintenanceFloor(),
+		Reserve: func(memory int64, reads int) int64 { return n.Of(memory, reads).Kept() }})
+	if err != nil {
+		t.Fatalf("gitproc.New: %v", err)
+	}
+	return pool.Slots(gitproc.ClassRead)
 }
 
 // lanesOf is the transfer slots a real pool gives a node of cores read slots

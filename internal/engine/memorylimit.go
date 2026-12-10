@@ -24,13 +24,15 @@ import (
 // memory its lanes were sized by, what its git transfers and background work
 // may hold of it (buildGitletHost), its transfer slots, the lines it kept
 // beside Gitlet, and the memory that keeps its background's floor at those
-// transfers (cache.MemoryNeeded).
+// transfers (cache.MemoryNeeded), and the most read slots whose lanes keep
+// that floor (gitproc.Pool.ProcessesHeld).
 type gitletMemory struct {
 	memory    nodememory.Memory
 	git       int64
 	transfers int
 	lines     nodebudget.Lines
 	needed    int64
+	held      int
 }
 
 // budgetNode is what this node's memory lines are computed from: the

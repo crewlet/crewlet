@@ -2198,7 +2198,11 @@ restart.
 
 An operator's `gitlet.max_transfers` is kept as written, not sized to the
 memory, and the node refuses to boot on a figure past the most transfers that
-leave the background work its floor, naming that most (the table's column). A
+leave the background work its floor, naming that most (the table's column).
+An unset `gitlet.max_processes` is one a core, but no more than the memory holds
+with their read lane and their transfers beside that floor, and at least one: on
+8 GiB, a node of 64 cores runs the read slots its memory holds rather than 64. A
+figure set past that most is refused at boot, naming it. A
 memory lowered in place after the node booted takes the serving share first:
 the budget falls short of the floor once the memory is less than the node's
 lines, its transfers' 224 MiB each and the floor, and to nothing once it is
@@ -2212,6 +2216,7 @@ At the default lanes, with and without seats beside Gitlet (MiB, rounded):
 
 | Node | Seats | Executor's pools | Answers in flight | Store's page cache | Read lane | Transfers | Most `gitlet.max_transfers` | Kept for the broker, the engine's own heap and the rest of the store | Background budget | Largest repository maintained (objects) |
 |---|---|---|---|---|---|---|---|---|---|---|
+| 1 GiB, one core | no | 107 | 284 | 64 | 128 | 1 | none | 0 | 217 | refused at boot |
 | 2 GiB, one core | no | 107 | 284 | 128 | 128 | 2 | 4 | 578 | 375 | about 100 000 |
 | 2 GiB, one core | yes | 1 943 | 284 | 128 | 128 | 1 | none | 0 | 0 | refused at boot |
 | 4 GiB, two cores | no | 107 | 284 | 256 | 256 | 6 | 12 | 1 397 | 452 | about 201 000 |
@@ -2223,7 +2228,8 @@ At the default lanes, with and without seats beside Gitlet (MiB, rounded):
 
 Its pools, page cache and read lane alone outgrow 2 GiB, and a node keeps at
 least one transfer, so 2 GiB running seats beside Gitlet is refused at boot,
-1 034 MiB short of its lines, its one transfer and its background budget's floor:
+1 034 MiB short of its lines, its one transfer and its background budget's floor,
+and 1 GiB without seats, 158 MiB short:
 at the default `node.max_concurrent`, a node running seats beside Gitlet needs
 4 GiB of memory or more in all, or Gitlet on a node of its own.
 
@@ -4901,7 +4907,7 @@ revised is one click from the terminal that pushed it.
 | `code_git_unavailable` | `WARN` | A git request could not read the code log here (no quorum, a single member's stalled write, a copy out of service, no data node answering), answered 503. Only the code log's own failure is logged so. |
 | `code_object_store_unavailable` | `WARN` | A fetch's sync could not read a pack from the object store for a reason that is no answer about the pack — a timeout, a throttle past its retries, the store unreachable, answered 503. A pack the store lacks or holds damaged is `code_pack_missing`. |
 | `code_cache_sized` | `INFO` | The node built Gitlet and sized its cache: `dir`, budget in `bytes`, whether `derived` from the volume or set as `gitlet.cache_max_bytes`, and every input. `room` is the volume's `free` space plus what the cache already `held`, less what an embedded `broker` on the volume may still write under its limit, the request `spools`' allowance (64 MiB per pool `transfers`) and the revision facts' `patches` (two at once up to 256 MiB each, 512 MiB); `dedicated` says whether the volume is the cache's own (seven eighths of the room) or shared (half). `WARN`, with a `detail` naming what to change, when a derived budget is under 1 GiB or an explicit one exceeds the room. A room of nothing is never logged here: the node refuses to build Gitlet, and the error names the same figures and what to change. |
-| `code_git_ready` | `INFO` | The node's git is 2.55 or newer (the node floor, `gitproc.NodeMinVersion`) and its process pool is built: `path`, `version`, `read_slots`, `maintenance_slots`, `transfer_slots`, the empty `home` every git process runs with, the `memory` the lanes were sized by and where it was read (`memory_from`: `/proc/meminfo`, a cgroup's limit file, or `sysctl hw.memsize`), what it kept of it before sizing them (`reserved`: the Go runtime's share for the executor's pools the node runs and the answers in flight, its store's page cache and its read lane), and the trace2 event stream format (`trace_evt`), from which a failure's damage is read. |
+| `code_git_ready` | `INFO` | The node's git is 2.55 or newer (the node floor, `gitproc.NodeMinVersion`) and its process pool is built: `path`, `version`, `read_slots` and what set them (`read_slots_by`: `gitlet.max_processes`, the `cores`, or the `memory`, which holds `processes_held` of them beside the background work's floor), `maintenance_slots`, `transfer_slots`, the empty `home` every git process runs with, the `memory` the lanes were sized by and where it was read (`memory_from`: `/proc/meminfo`, a cgroup's limit file, or `sysctl hw.memsize`), what it kept of it before sizing them (`reserved`: the Go runtime's share for the executor's pools the node runs and the answers in flight, its store's page cache and its read lane), and the trace2 event stream format (`trace_evt`), from which a failure's damage is read. |
 | `code_git_killed` | `WARN` | The node ended a git process (`class`, `command`) past its deadline (`reason`: `deadline`), or after it read and wrote nothing for its stall bound (`stall`): a minute for a transfer, twelve of git's keepalives. `DEBUG` when its caller ended it (`caller`): a client that hung up, a node stopping. |
 | `code_git_straggler_killed`, `code_git_pipe_held` | `WARN` | Something a git process started outlived it: still in its process group, and killed; or outside it and holding git's output open, which the node closed after 5 seconds. |
 | `code_git_signal_withheld`, `code_git_signal_failed` | `WARN` | The node could not read the kernel's record of a git process's group, so sent no signal rather than risk signalling a stranger; or sending one failed. |

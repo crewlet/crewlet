@@ -131,6 +131,48 @@ func TestAGitletNodeShortOfItsFloorIsRefusedAsItBoots(t *testing.T) {
 	})
 }
 
+// AN UNSET gitlet.max_processes BOOTS AT THE READ SLOTS THE MEMORY HOLDS: a
+// node of 64 cores on 8 GiB, whose one slot a core would take all of it for
+// the read lane alone, runs the most whose lanes keep its background work's
+// floor (gitproc's default). Set by hand to 64 it is refused naming that most;
+// set to it, it boots with the lanes and the limit the unset count sized; one
+// past it is refused naming it again.
+//
+// Mutation: size an unset count by the cores alone, and the 64-core node is
+// refused.
+func TestAnUnsetProcessCountBootsAtWhatTheMemoryHolds(t *testing.T) {
+	t.Parallel()
+	const memory = 8 << 30
+	withoutSeats := []string{"data", "gitlet", "ingress", "workers"}
+	processes := func(set int) func(*Options) {
+		return func(o *Options) { o.gitCores, o.Bootstrap.Gitlet.MaxProcesses = 64, set }
+	}
+	var unset limitsSet
+	bootSizedCodeNode(t, withoutSeats, memory, unset.option, processes(0))
+	_, err := newSizedCodeNode(t, withoutSeats, memory, processes(64))
+	const says = "gitlet.max_processes is 64, past the "
+	i := strings.Index(fmt.Sprint(err), says)
+	if !errors.Is(err, ErrMaintenanceFloorShort) || i < 0 {
+		t.Fatalf("64 processes set by hand on 8 GiB booted as %v, want %v saying %q", err,
+			ErrMaintenanceFloorShort, says)
+	}
+	var held int
+	if _, scan := fmt.Sscanf(fmt.Sprint(err)[i+len(says):], "%d", &held); scan != nil || held < 1 || held >= 64 {
+		t.Fatalf("the refusal names %d processes (%v), want the most below 64 that 8 GiB holds: %v", held, scan, err)
+	}
+	var at limitsSet
+	bootSizedCodeNode(t, withoutSeats, memory, at.option, processes(held))
+	if len(unset.seen()) != 1 || !slices.Equal(unset.seen(), at.seen()) {
+		t.Errorf("the unset count set limits %v, and %d set by hand %v: want the lanes the most held sizes",
+			unset.seen(), held, at.seen())
+	}
+	_, err = newSizedCodeNode(t, withoutSeats, memory, processes(held+1))
+	want := fmt.Sprintf("gitlet.max_processes is %d, past the %d", held+1, held)
+	if !errors.Is(err, ErrMaintenanceFloorShort) || !strings.Contains(fmt.Sprint(err), want) {
+		t.Errorf("one process past the most booted as %v, want %v saying %q", err, ErrMaintenanceFloorShort, want)
+	}
+}
+
 // A NODE WITHOUT GITLET LIMITS ITS HEAP TO NINE TENTHS OF ITS MEMORY LESS ITS
 // PAGE CACHE, read as the node's (nodememory), since no git process shares it.
 //

@@ -63,7 +63,8 @@ func sizedByTheMachine(ctx context.Context) string {
 // undeclaredCodeCache is [ErrUndeclaredCodeCache] for Gitlet built over
 // boot, or nil: outside a test binary, for a node booted under
 // [SizedByTheMachine], and where the case declares every figure — the budget
-// not asked of a cache whose volume the case stands in for.
+// not asked of a cache whose volume the case stands in for, nor the process
+// count of a node whose cores it states (Options.gitCores).
 func (e *Engine) undeclaredCodeCache(boot *config.Bootstrap) error {
 	if !testbinary.Running() || e.sizedByTheMachine != "" {
 		return nil
@@ -75,7 +76,7 @@ func (e *Engine) undeclaredCodeCache(boot *config.Bootstrap) error {
 	if boot.Gitlet.MaxTransfers == 0 {
 		unset = append(unset, "gitlet.max_transfers")
 	}
-	if boot.Gitlet.MaxProcesses == 0 {
+	if boot.Gitlet.MaxProcesses == 0 && e.gitCores == 0 {
 		unset = append(unset, "gitlet.max_processes")
 	}
 	if e.gitMemory == nil {

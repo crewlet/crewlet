@@ -805,7 +805,7 @@ each), then wire them in:
   token -login` mints one) as git's password. [Hosting Code on Gitlet](../guides/gitlet.md)
   walks through it, and it runs beside a GitLab or GitHub connection rather
   than in place of one. A node hosting it beside its seats needs 4 GiB of
-  memory or more
+  memory or more ([the sizes](../concepts/gitlet.md#the-cache-on-a-gitlet-node))
 - Fill in the [founder seat](../concepts/humans-in-the-org.md#the-founder-seat)
   you already have at the root: add the `contact` identities for each
   surface you connect (`slack_user_id`, `atlassian_account_id`,
