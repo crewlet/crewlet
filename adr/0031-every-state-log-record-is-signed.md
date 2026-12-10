@@ -73,6 +73,7 @@
   - the compiler: the allowance is an argument of `signedask.New` and `signedask.NewOneWay`, so a channel built without one does not compile
   - `internal/estate.TestAWriteReplayedAfterItsNodeRestartsRunsOnce`
   - `internal/engine.TestARemovalReplayedAfterTheMemberRestartsRemovesNothing`
+  - `internal/engine.TestEverySignedAskChannelSaysWhatAReplayAfterARestartDoes`
 - **Cost-when-tried:** both readers shipped handing the frame on, and neither failed as a signature bug. The applier put the framed bytes on `Record.Payload`, which every domain decodes, so every record came back `invalid character 'c' looking for beginning of value` from inside the apply transaction — the position never moved, health read the node as BEHIND rather than broken, and it shed its seats to a peer that would have done the same. The change feed read the same bytes and acknowledged each one under its own rule for a record it cannot decode, so every notification in the company stopped.
 - **Tag-status:** unreleased
 
@@ -557,7 +558,10 @@ What the wider window admits is held per channel:
 - An estate request and a fleet broker request name the process they are asked
   of (`{node}:{boot}`, the owner of its node's presence lease), judged before
   the take: a copy replayed after a restart names an earlier boot and runs
-  nothing, so a write runs once though its id is held in memory alone.
+  nothing, so a write runs once though its id is held in memory alone. Every
+  signed channel the tree builds either names the boot a replay would have to
+  reach, with a test showing a later boot runs nothing, or states why a copy
+  run again after a restart is accepted; an unlisted channel fails the suite.
 - An Ask Crewlet replay carries its asker's wait, which the running node counts
   from the request's arrival on its own clock to end its read while the asker
   still listens, whatever either clock reads. A replay carrying no wait is
