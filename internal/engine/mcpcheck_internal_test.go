@@ -687,3 +687,57 @@ func TestANodeAnMCPTestDoesNotAskKeepsNoID(t *testing.T) {
 		})
 	}
 }
+
+// A SEAT'S MCP TEST IS TAKEN ONLY BY ITS HOLDER: the request reaches every
+// node, and only the node holding the seat it names takes its id, judged
+// before the take; the others keep none. The holder's take waits for its
+// weight of the answer budget, held here so no server is started.
+//
+// Mutations, each red: address a seat's test to every node (the non-holder
+// takes an id); to none (the holder takes nothing); holdsSeat ignoring held().
+//
+// In a synctest bubble, so the held budget's wait ends at once.
+func TestASeatsMCPTestIsTakenOnlyByItsHolder(t *testing.T) {
+	t.Parallel()
+	for name, holds := range map[string]bool{"the seat's holder": true, "a node not holding it": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			company := twoSeatCompany(t, nil)
+			synctest.Test(t, func(t *testing.T) {
+				held := &signedasktest.Held{}
+				checks, err := newMCPChecks(recordseal.OneKey("k1", "the engine cases' fleet key material"), held.Meter)
+				if err != nil {
+					t.Fatal(err)
+				}
+				answers := queue.NewAnswerBudget(nil)
+				release, err := answers.Acquire(t.Context(), queue.AnswerHistory, queue.AnswerBudgetBytes)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+				e := &Engine{mcpChecks: checks, answerBudget: answers, testNode: "node-b",
+					mcp: mcp.NewBridge(nil, mcp.Supervision{})}
+				e.epoch.current.Store(company)
+				heldSeatChildren(t, e, "ceo", func() bool { return holds })
+				ceoID, _ := company.Org.AgentIDFor(company.Org.AgentSeatByHandle("ceo"))
+				const wait = mcpCheckSlack + 10*time.Second
+				sealed, err := checks.wire.SealRequest(mcpCheckAsk{Version: mcpCheckWire, ID: signedask.NewID(),
+					Deadline: time.Now().Add(wait), BudgetMS: signedask.WaitMS(wait), Asker: "node-a",
+					Seat: ceoID, Server: "tracker"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = e.answerMCPCheck(t.Context(), sealed)
+				taken := held.Taken(mcpCheckChannel)
+				switch {
+				case holds && (!errors.Is(err, queue.ErrAnswerBudget) || taken != 1):
+					t.Fatalf("the holder answered %v with %d ids taken, want it taken and waiting to run",
+						err, taken)
+				case !holds && (!errors.Is(err, errMCPCheckNotHere) || taken != 0):
+					t.Fatalf("a node not holding the seat answered %v with %d ids taken, want nothing taken",
+						err, taken)
+				}
+			})
+		})
+	}
+}
