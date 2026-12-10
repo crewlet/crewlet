@@ -22,7 +22,6 @@ const (
 	VendorGitlet       Vendor = "gitlet"
 	VendorGoogle       Vendor = "google"
 	VendorGoogleCloud  Vendor = "google_cloud"
-	VendorMattermost   Vendor = "mattermost"
 	VendorMeta         Vendor = "meta"
 	VendorOpenAI       Vendor = "openai"
 	VendorScaleway     Vendor = "scaleway"
@@ -35,7 +34,7 @@ const (
 var Vendors = []Vendor{
 	VendorAWS, VendorAnthropic, VendorApple, VendorAtlassian, VendorCloudflare,
 	VendorDatadog, VendorDigitalOcean, VendorExpo, VendorGitHub,
-	VendorGitLab, VendorGitlet, VendorGoogle, VendorGoogleCloud, VendorMattermost, VendorMeta,
+	VendorGitLab, VendorGitlet, VendorGoogle, VendorGoogleCloud, VendorMeta,
 	VendorOpenAI, VendorScaleway, VendorSlack, VendorXAI, VendorOther,
 }
 

@@ -12,35 +12,35 @@ import (
 func TestAnAgentOnALaneThatRequiresAScopeMustNameOne(t *testing.T) {
 	t.Parallel()
 	on := true
-	role := func(channels ...string) *Role {
+	role := func(projects ...string) *Role {
 		return &Role{Name: "SRE", Handle: "sre", Integrations: RoleIntegrations{
-			Mattermost: &RoleMattermost{Enabled: &on, Channels: channels}}}
+			Jira: &RoleJira{Enabled: &on, Projects: projects}}}
 	}
-	mattermost := func(lane string) bool { return lane == "mattermost" }
+	jira := func(lane string) bool { return lane == "jira" }
 	none := func(string) bool { return false }
-	here := field("roles.integrations.mattermost")
+	here := field("roles.integrations.jira")
 
 	var p problems
-	checkScopeChosen(&p, here, role(), "mattermost", mattermost)
+	checkScopeChosen(&p, here, role(), "jira", jira)
 	err := p.err()
-	if !errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), "channels") ||
+	if !errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), "projects") ||
 		!strings.Contains(err.Error(), "reach nothing") {
-		t.Fatalf("no channels: %v, want a missing scope at its channels", err)
+		t.Fatalf("no projects: %v, want a missing scope at its projects", err)
 	}
 	for name, tc := range map[string]struct {
 		role     *Role
 		required func(string) bool
 	}{
-		"a channel chosen":              {role("ops"), mattermost},
+		"a project chosen":              {role("OPS"), jira},
 		"a lane that requires no scope": {role(), none},
 	} {
 		var p problems
-		checkScopeChosen(&p, here, tc.role, "mattermost", tc.required)
+		checkScopeChosen(&p, here, tc.role, "jira", tc.required)
 		if err := p.err(); err != nil {
 			t.Errorf("%s: refused: %v", name, err)
 		}
 	}
-	if key, entries := role("ops").SeatScope("mattermost"); key != "channels" || len(entries) != 1 {
+	if key, entries := role("OPS").SeatScope("jira"); key != "projects" || len(entries) != 1 {
 		t.Errorf("SeatScope = %q %v", key, entries)
 	}
 	if key, entries := role().SeatScope("datadog"); key != "" || entries != nil {

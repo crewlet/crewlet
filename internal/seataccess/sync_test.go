@@ -602,8 +602,8 @@ func TestSyncReportsACompanyTheVendorRefusesAsOneFinding(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
 	h.v.OpenErr = &seataccess.Refusal{
-		Said: `Mattermost has no team "eng"`, Remedy: "Create the team, or correct the team name",
-		Actor: seataccess.ByYou, ActionURL: "https://chat.example.com/admin_console/user_management/teams",
+		Said: "Datadog refuses the organization's API key", Remedy: "Make a new API key, or correct the one named",
+		Actor: seataccess.ByYou, ActionURL: "https://app.datadoghq.com/organization-settings/api-keys",
 	}
 	report := h.sync(t, company(&config.RoleDatadog{Enabled: yes(), Role: "a"}), nil)
 	if len(report.Findings) != 1 {
@@ -611,7 +611,7 @@ func TestSyncReportsACompanyTheVendorRefusesAsOneFinding(t *testing.T) {
 	}
 	f := report.Findings[0]
 	if f.Kind != integration.FindingIdentityFailed || f.Subject != "" ||
-		f.Detail != `Mattermost has no team "eng"` || f.Remedy == "" || f.ActionURL == "" {
+		f.Detail != "Datadog refuses the organization's API key" || f.Remedy == "" || f.ActionURL == "" {
 		t.Errorf("finding = %+v, want the vendor's reason, remedy and page on the integration", f)
 	}
 	if len(h.v.Applied) != 0 || len(report.Records) != 0 {

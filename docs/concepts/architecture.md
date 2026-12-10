@@ -32,11 +32,11 @@ flowchart TB
 
     MCPS["<b>MCP servers</b><br/>stdio children this process supervises,<br/>or remote http endpoints"]
 
-    SURF["<b>Where the work happens</b><br/><i>all optional, all independent</i><br/><b>Chat</b> — Slack · Mattermost<br/><b>Tracker + knowledge base</b> — Jira · Confluence<br/><b>Code host</b> — GitHub · GitLab"]
+    SURF["<b>Where the work happens</b><br/><i>all optional, all independent</i><br/><b>Chat</b> — Slack<br/><b>Tracker + knowledge base</b> — Jira · Confluence<br/><b>Code host</b> — GitHub · GitLab"]
 
     FOUNDER -->|"YAML seed · REST · dashboard"| NODE
     HUMANS --- SURF
-    SURF -->|"webhook — or, for Mattermost,<br/>an outbound websocket"| NODE
+    SURF -->|"webhook"| NODE
     NODE -->|"tool calls, made as each agent"| MCPS
     MCPS -->|"the agent's own credentials"| SURF
 ```
@@ -436,18 +436,12 @@ publishes hangs beneath it, so a delivery and the turn it woke are one story at
 the collector. The same ids are columns on the event rows whether or not a
 collector exists.
 
-**There are two inbound edges.** Six third-party apps plus Atlassian's Forge
+**Every app arrives on one edge.** Six third-party apps plus Atlassian's Forge
 relay arrive as verified HTTP on `/webhooks/*` and take every step above. Five
 are verified by an HMAC over the body; Datadog by a constant-time
 comparison of a shared token, because its provider attaches only fixed-value
 headers, with nothing varying with the payload to sign.
-Mattermost holds **one websocket per seat** on every node, outbound,
-so it needs no public URL and no signing secret. It joins only
-at the republish onto `crewlet.notifications.inbound`, after a
-fleet-wide claim like the webhook edge's, because every node reads every seat's
-socket and only one may deliver each post
-([Running on a fleet](../integrations/mattermost.md#running-on-a-fleet)).
-Both edges record each delivery as an `inbound_delivery` event. From that subject onward everything is identical.
+Each delivery is recorded as an `inbound_delivery` event.
 
 A schedule firing, an `a2a_ask` from a colleague and a completed executor launch
 enter further down: they publish straight to
@@ -939,7 +933,7 @@ here.
 |---|---|---|
 | The org chart, seats, handles | `internal/org` | [Organization model](organization-model.md) · [Humans in the org chart](humans-in-the-org.md) |
 | The two config tiers, the apply | `internal/config` | [Configuration](configuration.md) |
-| Webhook routes, verification, parsers | `internal/api/webhooks`, `internal/whsec` | [Jira](../integrations/jira.md) · [Confluence](../integrations/confluence.md) · [GitHub](../integrations/github.md) · [GitLab](../integrations/gitlab.md) · [Slack](../integrations/slack.md) · [Mattermost](../integrations/mattermost.md) |
+| Webhook routes, verification, parsers | `internal/api/webhooks`, `internal/whsec` | [Jira](../integrations/jira.md) · [Confluence](../integrations/confluence.md) · [GitHub](../integrations/github.md) · [GitLab](../integrations/gitlab.md) · [Slack](../integrations/slack.md) |
 | Routing a delivery to a seat | `internal/notify` | [Event system](event-system.md) |
 | Subjects, streams, delivery semantics | `internal/queue`, `internal/events` | [Event system](event-system.md) |
 | Inbox batching and coalescing | `internal/queue` (drain, partition), `internal/agent/inbox` (guard order), `internal/notify` (merge; defines both keys, inbox partition and conversation identity), `internal/engine` (which of the three runs when) | [Event system](event-system.md#inbox-batching--coalescing) |

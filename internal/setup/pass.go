@@ -39,9 +39,9 @@ type Pass interface {
 	Run(ctx context.Context, in PassInput) ([]integration.Finding, error)
 
 	// Needs reports the transient third-party app credential this pass requires,
-	// or nil. A group Owner token or a Mattermost admin PAT is asked for on
-	// every run and never stored: it can create accounts, and a permanently held
-	// one turns a one-time grant into a standing power.
+	// or nil. A GitLab group Owner token is asked for on every run and never
+	// stored: it can create accounts, and a permanently held one turns a
+	// one-time grant into a standing power.
 	Needs() *Requirement
 }
 
@@ -50,8 +50,8 @@ type Pass interface {
 // OPTIONAL: membership is whether this engine PUT something at the surface, so
 // a kind that gains a read-only pass gains one without a teardown (Slack, whose
 // apps are made from the command line, has no pass at all). A webhook is not
-// what decides it: Mattermost withdraws none yet revokes tokens and disables
-// bots, which is destructive too. A type assertion asks, keeping each app's
+// what decides it: Scaleway's withdraws none yet deletes an IAM application
+// with its policy and key, which is destructive too. A type assertion asks, keeping each app's
 // answer in its own package rather than in a list here.
 type Teardowner interface {
 	Pass

@@ -275,7 +275,6 @@ COMPANY ?=
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
         check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
-        mattermost-up mattermost-down \
         gitlab-up gitlab-down \
         snapshot clean require-node
 
@@ -1189,13 +1188,6 @@ bench: git ## measure the object store, the state log's write path, a stream lea
 	  -p 1 -v $(BENCH_PKGS)
 
 ##@ Local vendor loops
-
-mattermost-up: ## start Mattermost and bootstrap it (profile: mattermost)
-	$(COMPOSE) --profile mattermost up -d
-	scripts/mattermost-dev-bootstrap.sh
-
-mattermost-down: ## stop the Mattermost stack
-	$(COMPOSE) --profile mattermost down
 
 gitlab-up: ## start GitLab and bootstrap it (profile: gitlab)
 	$(COMPOSE) --profile gitlab up -d

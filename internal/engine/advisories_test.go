@@ -13,8 +13,7 @@ import (
 )
 
 // advisoryCompanyDoc applies cleanly and raises two advisories: one about a
-// seat (a human seat with no account on the declared, disabled Mattermost
-// workspace) and one about no seat (a day ceiling the week ceiling makes
+// seat (a human seat with no account on the declared Slack workspace) and one about no seat (a day ceiling the week ceiling makes
 // unable to refuse a turn). Its dangling `manages:` entry is a warning of
 // another kind and must not be logged as an advisory. The embeddings block
 // lets [advisoryRefusedDoc] be refused at build while still validating.
@@ -36,10 +35,7 @@ token_budget:
   day: 20000000
   week: 10000000
 integrations:
-  mattermost:
-    enabled: false
-    url: https://chat.example.com
-    team: acme
+  slack: {}
 roles:
   - name: Founder
     handle: founder

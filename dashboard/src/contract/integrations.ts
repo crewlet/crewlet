@@ -175,11 +175,10 @@ export interface IntegrationRow {
   configured: boolean;
   /**
    * Deliveries that arrived at this row's own ingress — one delivery presented
-   * to one seat, counted once across the fleet: a verified webhook, or a
-   * Mattermost post its socket claimed. Counted by INGRESS rather than by
-   * integration, so a Forge-relayed Jira event counts once, under `forge`, and
-   * a card summing its surfaces counts it once. Zero when nothing was
-   * measured, which `traffic_known` says.
+   * to one seat, counted once across the fleet: a verified webhook. Counted
+   * by INGRESS rather than by integration, so a Forge-relayed Jira event
+   * counts once, under `forge`, and a card summing its surfaces counts it
+   * once. Zero when nothing was measured, which `traffic_known` says.
    */
   inbound?: number;
   /**
@@ -232,7 +231,6 @@ export interface IntegrationRow {
  */
 export const INTEGRATION_TOOLS = {
   slack: ["slack"],
-  mattermost: ["mattermost"],
   atlassian: ["atlassian", "confluence", "jira", "forge"],
   github: ["github"],
   gitlab: ["gitlab"],
@@ -262,7 +260,6 @@ export const INTEGRATION_TOOLS = {
  */
 export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, string> = {
   slack: "Slack",
-  mattermost: "Mattermost",
   atlassian: "Atlassian",
   github: "GitHub",
   gitlab: "GitLab",
@@ -337,7 +334,7 @@ export interface IntegrationsAnswer {
  * The apps a link can belong to, as `link_hosts` names them
  * (`queries.LinkHostKind`).
  */
-export type LinkHostKind = "github" | "gitlab" | "mattermost" | "jira" | "confluence";
+export type LinkHostKind = "github" | "gitlab" | "jira" | "confluence";
 
 /**
  * Where one of the company's apps lives in a browser: its kind and base

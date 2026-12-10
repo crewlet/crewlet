@@ -98,7 +98,7 @@ func companyAt(t *testing.T, doc, vendor string) string {
 }
 
 // readerCompanyDoc is a company every reader of the company has work in: a
-// GitLab seat, a Mattermost bot, a Slack app, a GitHub, Jira and Confluence
+// GitLab seat, a Slack app, a GitHub, Jira and Confluence
 // block, each signing secret a whole ${VAR}, every vendor at VENDOR — GitHub's
 // with an organization to register its hook on, without which a run registers
 // none.
@@ -133,10 +133,6 @@ integrations:
     email: ops@example.com
     token: a-confluence-token
     webhook_secret: "${CONFLUENCE_WEBHOOK_SECRET}"
-  mattermost:
-    enabled: true
-    url: VENDOR
-    team: nimbus
 roles:
   - name: CEO
     handle: ceo
@@ -145,9 +141,6 @@ roles:
       gitlab:
         GITLAB_TOKEN: "${GITLAB_TOKEN_CEO}"
     integrations:
-      mattermost:
-        enabled: false
-        bot_token: "${MM_TOKEN_CEO}"
       slack:
         enabled: false
         bot_token: "${SLACK_BOT_TOKEN_CEO}"
@@ -281,7 +274,6 @@ func readersOfTheCompany() []readerRun {
 		vendorRun("confluence provision", sink, public, "-recreate-webhooks"),
 		vendorRun("confluence import"),
 		vendorRun("confluence resync"),
-		vendorRun("mattermost doctor", "-admin-token=mm-admin"),
 		llmRun("list"),
 		llmRun("status"),
 		llmRun("export"),
@@ -347,8 +339,8 @@ func TestARunThatReadsNoStoredValueDecidesNoRoute(t *testing.T) {
 	cfg := clusterMemberConfig(t)
 	vendor := untouchedVendor(t)
 	company := companyAt(t, readerCompanyDoc, vendor)
-	empty := companyAt(t, "name: Nimbus\nintegrations:\n  mattermost:\n    enabled: true\n"+
-		"    url: VENDOR\n    team: nimbus\n  confluence:\n    url: VENDOR\n    email: ops@example.com\n"+
+	empty := companyAt(t, "name: Nimbus\nintegrations:\n"+
+		"  confluence:\n    url: VENDOR\n    email: ops@example.com\n"+
 		"    token: t\n    webhook_secret: \"${CONFLUENCE_WEBHOOK_SECRET}\"\nroles:\n"+
 		"  - name: CEO\n    handle: ceo\n", vendor)
 	for _, args := range [][]string{
@@ -951,7 +943,7 @@ func TestASecretStoreSinkReadsBackThroughTheRunsRoute(t *testing.T) {
 // records installed, which is the only one an install can spare, so a run
 // whose app nobody has installed asks for none either, whatever the store
 // holds. Each run here stops after the reads, before it reaches the vendor:
-// GitLab and Mattermost at the provisioning token they were not given — the
+// GitLab at the provisioning token it was not given — the
 // invocation's environment holds none, whatever the process exports
 // ([operatorCredential]) — Slack at the deployment address no Tier A and no
 // -public-url gives it.
@@ -974,7 +966,7 @@ func TestAProvisioningRunAsksForItsSeatsTokensInItsFirstBatch(t *testing.T) {
 		for _, fresh := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, fresh %v", tc.name, fresh), func(t *testing.T) {
 				held := map[string]string{"GITLAB_SIGNING_SECRET": storedSigningSecret,
-					"GITLAB_TOKEN_CEO": "glpat-ceo", "MM_TOKEN_CEO": "mm-ceo",
+					"GITLAB_TOKEN_CEO":    "glpat-ceo",
 					"SLACK_BOT_TOKEN_CEO": "xoxb-ceo"}
 				node := newRevealNode(t, held)
 				args := append(tc.args(untouchedVendor(t)), "-secret-store", "-api", node.server.URL,

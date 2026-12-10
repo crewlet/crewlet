@@ -168,7 +168,6 @@ export function docHref(entry: Entry): string {
  */
 const SURFACE_NAMES: Record<string, string> = {
   slack: "Slack",
-  mattermost: "Mattermost",
   atlassian: "Organization",
   confluence: "Confluence",
   jira: "Jira",
@@ -217,14 +216,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.slack,
     surfaces: surfacesOf("slack"),
     doc: "slack",
-  },
-  {
-    key: "mattermost",
-    name: "Mattermost",
-    description: "Self-hosted chat: mentions, channels and direct messages.",
-    vendor: INTEGRATION_VENDORS.mattermost,
-    surfaces: surfacesOf("mattermost"),
-    doc: "mattermost",
   },
   {
     key: "atlassian",
@@ -1473,7 +1464,7 @@ export function stuckOn(
  * route, the Forge relay, or a chat socket.
  */
 export function deliveryEvent(type: string): string {
-  return type.replace(/^(webhook|forge|socket):/, "");
+  return type.replace(/^(webhook|forge):/, "");
 }
 
 export function SurfaceDeliveries({ surface, name }: { surface: string; name: string }) {

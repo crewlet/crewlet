@@ -574,6 +574,6 @@ export function scheduleVerb(run: FeedScheduleRun): string {
 
 /** A chat surface's name as a reader knows it. */
 export function surfaceName(surface: string): string {
-  const known: Record<string, string> = { slack: "Slack", mattermost: "Mattermost" };
+  const known: Record<string, string> = { slack: "Slack" };
   return known[surface] ?? surface.charAt(0).toUpperCase() + surface.slice(1);
 }

@@ -20,7 +20,6 @@ import (
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
-	"github.com/crewlet/crewlet/internal/mattermost"
 	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/scaleway"
 	"github.com/crewlet/crewlet/internal/searchconsole"
@@ -56,7 +55,6 @@ func SetupProbes() map[integration.Kind]setup.Probe {
 		integration.KindGoogleAds:       googleads.Probe(nil),
 		integration.KindGooglePlay:      googleplay.Probe(nil),
 		integration.KindJira:            jira.Probe(nil),
-		integration.KindMattermost:      mattermost.Probe(nil, nil),
 		integration.KindScaleway:        scaleway.Probe(nil),
 		integration.KindSearchConsole:   searchconsole.Probe(nil),
 		integration.KindSlack:           slack.Probe(nil),
