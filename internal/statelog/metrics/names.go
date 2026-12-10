@@ -251,7 +251,7 @@ const (
 // THE CONFIG APPLY'S FOLLOW STEPS a refusal for now keeps pending, which
 // internal/engine re-runs on the reconciler's tick (followpending.go).
 const (
-	FollowStepsPending = "crewlet.config.follow_steps.pending"
+	FollowStepsPending = "crewlet.config_apply.follow_steps.pending"
 )
 
 // A TURN'S PREFETCH, which internal/agent/prefetch renders and internal/engine
