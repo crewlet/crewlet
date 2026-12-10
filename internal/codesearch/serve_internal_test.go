@@ -2,6 +2,8 @@ package codesearch
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -9,11 +11,17 @@ import (
 
 	"github.com/crewlet/crewlet/internal/codeindex"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
+
+// twoClocks is how far two nodes' clocks may stand apart while neither raises
+// clock_skew, each objstore.AssumedClockSkew off the fleet's: the allowance a
+// channel must give them, held here apart from the channel's own constant.
+const twoClocks = 2 * objstore.AssumedClockSkew
 
 // servedUntil is a node's reads that answer at once, keeping each read's
 // context's deadline: the instant the node serves the read until.
@@ -102,4 +110,92 @@ func TestANodeAheadOfItsAskerReadsForItsAskersWholeWait(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A GITLET NODE ADMITS A SEARCH UNTIL ITS DEADLINE PLUS THE CHANNEL'S
+// ALLOWANCE FOR TWO CLOCKS, by its own clock: a node whose clock stands ahead
+// of its asker's by up to twice objstore.AssumedClockSkew still reads, and one
+// further ahead reads nothing.
+//
+// Mutation: build the wire with no allowance, red.
+func TestASearchIsAdmittedUntilItsDeadlinePlusTheChannelsAllowance(t *testing.T) {
+	t.Parallel()
+	ring := recordseal.OneKey("k1", "the code search suite's fleet key material")
+	for name, tc := range map[string]struct {
+		past  time.Duration // the node's clock, past the request's deadline
+		reads bool
+	}{
+		"a nanosecond inside the allowance": {past: twoClocks - time.Nanosecond, reads: true},
+		"at the allowance":                  {past: twoClocks},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wire, err := NewWire(ring)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reads := &servedUntil{}
+			srv, err := NewServer(wire, "git-a", reads, 4, queue.NewAnswerBudget(nil), signedasktest.Uncounted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := searchOf(map[string][]Assigned{"git-a": {{RepoID: "id-a", Name: "a", Home: true}}})
+			srv.now = func() time.Time { return req.Deadline.Add(tc.past) }
+			sealed, err := wire.SealRequest(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := srv.Answer(t.Context(), sealed)
+			reads.mu.Lock()
+			read := len(reads.deadlines)
+			reads.mu.Unlock()
+			switch {
+			case tc.reads && (err != nil || raw == nil || read != 1):
+				t.Fatalf("a search %v past its deadline by the node's clock answered (%d bytes, %v) and "+
+					"read %d repositories, want it admitted and read", tc.past, len(raw), err, read)
+			case !tc.reads && (raw != nil || read != 0 || err == nil || !strings.Contains(err.Error(), "had passed")):
+				t.Fatalf("a search %v past its deadline by the node's clock answered (%d bytes, %v) and "+
+					"read %d repositories, want it refused as past its deadline", tc.past, len(raw), err, read)
+			}
+		})
+	}
+}
+
+// A GITLET NODE A SEARCH DOES NOT ASSIGN KEEPS NO ID OF IT: the scatter
+// reaches every Gitlet node, and only the nodes it assigns a repository take
+// it, so the others hold nothing for its window and read nothing.
+//
+// Mutation: admit a request whatever it assigns, red.
+func TestAGitletNodeASearchDoesNotAssignKeepsNoID(t *testing.T) {
+	t.Parallel()
+	wire, err := NewWire(recordseal.OneKey("k1", "the code search suite's fleet key material"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := &signedasktest.Held{}
+	reads := &servedUntil{}
+	srv, err := NewServer(wire, "git-b", reads, 4, queue.NewAnswerBudget(nil), held.Meter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := wire.SealRequest(searchOf(map[string][]Assigned{"git-a": {{RepoID: "id-a", Name: "a", Home: true}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := srv.Answer(t.Context(), sealed)
+	if raw != nil || !errors.Is(err, errNotAsked) {
+		t.Fatalf("a search assigning git-b nothing was answered (%d bytes, %v) there, want errNotAsked", len(raw), err)
+	}
+	if taken := held.Taken(Channel); taken != 0 || len(reads.deadlines) != 0 {
+		t.Fatalf("git-b, assigned nothing, took %d ids and read %d repositories, want none", taken, len(reads.deadlines))
+	}
+}
+
+// searchOf is a bound search carrying its wait, assigned as assign says.
+func searchOf(assign map[string][]Assigned) Request {
+	return Request{Version: Protocol, ID: signedask.NewID(), Deadline: time.Now().Add(RoundBudget),
+		BudgetMS: signedask.WaitMS(RoundBudget),
+		Asker:    gitlet.Principal{Kind: gitlet.PrincipalOperator, OperatorID: "token:ceo", Seat: "ceo"},
+		Search:   gitlet.SearchQuery{Text: "needle", Mode: codeindex.ModeLiteral},
+		Assign:   assign}
 }
