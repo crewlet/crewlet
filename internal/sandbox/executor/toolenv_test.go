@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -46,7 +47,7 @@ const bridgeToken = "bridge-token-placeholder"
 func launchEnv(t *testing.T, name string, runner sandbox.Runner, b sandbox.Sandbox,
 	env map[string]string) map[string]string {
 	t.Helper()
-	tokens, err := sandbox.NewOtelTokens(sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain,
+	tokens, err := sandbox.NewOtelTokens(sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain,
 		Material: runtoken.OneKey("k1", "material")})
 	if err != nil {
 		t.Fatal(err)

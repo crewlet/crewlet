@@ -28,6 +28,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
@@ -304,7 +305,7 @@ func launchRigRestoring(t *testing.T, c *Company, bridge *mcpbridge.Bridge,
 // launchReadyEngine is [launchRig] over a bridge with somewhere to dial.
 func launchReadyEngine(t *testing.T, c *Company) *Engine {
 	t.Helper()
-	e, _ := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, _ := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	return e
@@ -400,7 +401,7 @@ func TestAnEntrysWebDenialReachesItsExecutor(t *testing.T) {
 				t.Parallel()
 				c, seat := chainCompany(t, chainMember{key: "api", agent: agent,
 					model: "anthropic/claude-golden", webDenied: denied})
-				e, runners := launchRigRunners(t, c, bridgeFor(t, mcpbridge.Options{
+				e, runners := launchRigRunners(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 					Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 				}))
 				l := launcherOn(e, c, seat, "t1")
@@ -431,7 +432,7 @@ func TestALaunchFallsPastASpentHeadToTheNextMemberAndRunsOnIt(t *testing.T) {
 		chainMember{key: "plan", agent: "claude-code", model: "opus", spent: true},
 		chainMember{key: "spare", agent: "claude-code", model: "haiku"},
 	)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	l := launcherOn(e, c, seat, "t1")
@@ -478,7 +479,7 @@ func TestALaunchRunsOnItsMembersOwnHarness(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
-			e, runners := launchRigRunners(t, c, bridgeFor(t, mcpbridge.Options{
+			e, runners := launchRigRunners(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 				Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 			}))
 			l := launcherOn(e, c, seat, "t1")
@@ -513,7 +514,7 @@ func TestALaunchPassesOverAMemberWithNoRunnerAndAnnouncesNothing(t *testing.T) {
 		chainMember{key: "house", agent: "custom", model: "house-golden"},
 		chainMember{key: "api", agent: "claude-code", model: "claude-golden"},
 	)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	l := launcherOn(e, c, seat, "t1")
@@ -540,7 +541,7 @@ func TestALaunchPassesOverAMemberWithNoRunnerAndAnnouncesNothing(t *testing.T) {
 func TestALaunchWithEveryRunnerSittingOutIsAnExhaustedChain(t *testing.T) {
 	t.Parallel()
 	c, seat := chainCompany(t, chainMember{key: "plan", agent: "claude-code", model: "opus", spent: true})
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	l := launcherOn(e, c, seat, "t1")
@@ -573,7 +574,7 @@ func TestAChainWithNoRunnerMemberIsRefusedNamingIt(t *testing.T) {
 	t.Parallel()
 	c, seat := chainCompany(t, chainMember{key: "house", agent: "custom", model: "house-golden"},
 		chainMember{key: "gateway", agent: "custom", model: "gateway-golden"})
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	l := launcherOn(e, c, seat, "t1")
@@ -601,7 +602,7 @@ func TestAChainWithNoRunnerMemberIsRefusedNamingIt(t *testing.T) {
 func TestALaunchForACompanyWithNoModelsIsConfiguration(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	c.Models = nil
@@ -654,7 +655,7 @@ func TestASeatThatMovesWhileItsExecutorLaunchesIsHandedOn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := executorCompany(t)
-			e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+			e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 				Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 			}))
 			pending := e.sandbox.Load().pending
@@ -782,7 +783,7 @@ func TestALaunchBelowTheExecutorFloorIsABudgetRefusal(t *testing.T) {
 	c, seat := executorCompany(t)
 	seat.TokenBudget = org.TokenCeilings{period.Day: 70000}
 	fleet := coordmemory.NewFleet()
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	e.backends.Fleet = fleet
@@ -818,7 +819,7 @@ func TestALaunchTheFloorRefusesAnnouncesNoHandOff(t *testing.T) {
 	)
 	seat.TokenBudget = org.TokenCeilings{period.Day: 70000}
 	fleet := coordmemory.NewFleet()
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	e.backends.Fleet = fleet
@@ -897,7 +898,7 @@ func (r staticRemaining) Remaining(context.Context) (int, error) { return r.left
 func TestAStoppedSeatLaunchesNothing(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	id, _ := c.Org.AgentIDFor(seat)
@@ -922,7 +923,7 @@ func TestAStoppedSeatLaunchesNothing(t *testing.T) {
 func TestALaunchedRunIsToldHowToGetAPersonsAnswer(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	l := launcherOn(e, c, seat, "t1")
@@ -949,7 +950,7 @@ func TestALaunchHandsTheJobItsBoxFilesPathsInItsBox(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
 	seat.Sandbox = &org.RoleSandbox{Env: map[string]string{"CLI_OWN_FILE": "/srv/own"}}
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	e.environ = config.MapSource{"VENDOR_TOKEN": "a-token"}
@@ -987,7 +988,7 @@ func TestALaunchHandsTheJobItsBoxFilesPathsInItsBox(t *testing.T) {
 func TestALaunchPlacesItsBoxByItsEpochsCatalogue(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	// THE NEXT REVISION'S CATALOGUE, live on the node: another default
@@ -1034,7 +1035,7 @@ func TestALaunchCarriesItsTurnsDeadline(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := executorCompany(t)
-			e, _ := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+			e, _ := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 				Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 			}))
 			l := launcherOn(e, c, seat, "t1")
@@ -1059,7 +1060,7 @@ func TestALaunchCarriesItsTurnsDeadline(t *testing.T) {
 func TestALaunchAsksItsTurnsOwnFence(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	l := launcherOn(e, c, seat, "t1")
@@ -1103,7 +1104,7 @@ func TestAnExecutorIsRefusedWithoutACatalogueForItsCompany(t *testing.T) {
 	}
 
 	dropped, seat := executorCompany(t)
-	e, jobs := launchRig(t, dropped, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, dropped, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	dropped.Config.Providers.Sandbox = nil
@@ -1130,7 +1131,7 @@ func TestEachRunsBoxIsGivenItsOwnJobsEndpoint(t *testing.T) {
 	t.Parallel()
 	c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code",
 		model: "claude-golden", runIn: config.PlacementContainer})
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	roomForRuns(seat, 2)
@@ -1408,10 +1409,10 @@ func composed(t *testing.T, cfg *config.Company) *Company {
 func TestAnExecutorIsRefusedOnANodeThatServesNoBridge(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
-	e.bridge = bridgeFor(t, mcpbridge.Options{
+	e.bridge = bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	})
 	l := launcherOn(e, c, seat, "t1")
@@ -1438,7 +1439,7 @@ func TestAnExecutorIsRefusedOnANodeThatServesNoBridge(t *testing.T) {
 func TestAnExecutorOnASurfaceWithNoSeatIsRefusedAsAnAssemblyFault(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	l := launcherOn(e, c, seat, "t1")
@@ -1463,7 +1464,7 @@ func TestAnExecutorOnASurfaceWithNoSeatIsRefusedAsAnAssemblyFault(t *testing.T) 
 func TestAnExecutorRunCarriesTheSeatsSystemPromptApartFromItsAsk(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
-	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	l := launcherOn(e, c, seat, "t1")
@@ -1524,7 +1525,7 @@ func TestARunRecordsTheAgentIDOfItsPinnedTurn(t *testing.T) {
 func TestTheBridgeFollowsTheSeat(t *testing.T) {
 	t.Parallel()
 	c, seat := executorCompany(t)
-	bridge := bridgeFor(t, mcpbridge.Options{
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	})
 	e, _ := launchRig(t, c, bridge)

@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -82,7 +83,7 @@ func TestOnlyARunnerWhoseHarnessExportsIsHandedTheTelemetry(t *testing.T) {
 	t.Parallel()
 	receiver, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
 		BaseURL:  "https://engine.internal",
-		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
+		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
 		TokenTTL: sandbox.OtelTokenTTL,
 	})
 	if err != nil {
@@ -135,7 +136,7 @@ func TestAnOtelTokenVerifiesInAnotherProcess(t *testing.T) {
 		},
 	}
 	opts := func(m runtoken.Material) sandbox.OtelTokenOptions {
-		return sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: m}
+		return sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: m}
 	}
 
 	minter := otelTokens(t, opts(material))
@@ -192,7 +193,7 @@ func TestOtelTokensAreRefusedEveryWayTheyCanBeWrong(t *testing.T) {
 	clock := at
 	tokens := otelTokens(t, sandbox.OtelTokenOptions{
 		Material: runtoken.OneKey("k", "a-shared-signing-key"),
-		Clock:    runtoken.LocalClock(func() time.Time { return clock }),
+		Clock:    fleettime.New(func() time.Time { return clock }, nil),
 	})
 	good := minted(t, tokens, "trace-abc", 10*time.Minute)
 	if tokens.Validate(good) != "trace-abc" {
@@ -224,7 +225,7 @@ func TestOtelTokensAreRefusedEveryWayTheyCanBeWrong(t *testing.T) {
 // A TOKEN IS SCOPED TO ONE TRACE, so one run's endpoint is not another's.
 func TestOtelTokensAreScopedToTheirRun(t *testing.T) {
 	t.Parallel()
-	tokens := otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")})
+	tokens := otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")})
 	first := minted(t, tokens, "trace-one", time.Hour)
 	second := minted(t, tokens, "trace-two", time.Hour)
 	if first == second {
@@ -285,7 +286,7 @@ func TestTheUpstreamCredentialIsAddedOutsideTheSandbox(t *testing.T) {
 
 	receiver, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
 		BaseURL:          "https://engine.internal",
-		Tokens:           otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
+		Tokens:           otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
 		TokenTTL:         time.Hour,
 		UpstreamEndpoint: server.URL,
 		UpstreamHeaders:  map[string]string{"Authorization": "Bearer ingest-secret"},
@@ -321,7 +322,7 @@ func TestAReceiverWithNoUpstreamAcceptsAndDrops(t *testing.T) {
 	t.Parallel()
 	receiver, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
 		BaseURL:  "https://engine.internal",
-		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
+		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
 		TokenTTL: time.Hour,
 	})
 	if err != nil {
@@ -347,7 +348,7 @@ func TestAFailingUpstreamNeverRaises(t *testing.T) {
 
 	receiver, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
 		BaseURL:          "https://engine.internal",
-		Tokens:           otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
+		Tokens:           otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
 		TokenTTL:         time.Hour,
 		UpstreamEndpoint: server.URL,
 	})
@@ -366,7 +367,7 @@ func TestTheRunEnvironmentCarriesNoCredential(t *testing.T) {
 	t.Parallel()
 	receiver, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
 		BaseURL:  "https://engine.internal/",
-		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
+		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
 		TokenTTL: time.Hour,
 		// A real upstream, whose credential must NOT appear below.
 		UpstreamEndpoint: "https://collector.example",
@@ -417,7 +418,7 @@ func TestARunWithNoTraceGetsNoEndpoint(t *testing.T) {
 	t.Parallel()
 	receiver, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
 		BaseURL:  "https://engine.internal",
-		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
+		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
 		TokenTTL: time.Hour,
 	})
 	if err != nil {
@@ -439,7 +440,7 @@ func TestATraceNoTokenCanCarryGetsNoEndpoint(t *testing.T) {
 	t.Parallel()
 	receiver, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
 		BaseURL:  "https://engine.internal",
-		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
+		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
 		TokenTTL: time.Hour,
 	})
 	if err != nil {
@@ -474,7 +475,7 @@ func TestATraceNoTokenCanCarryGetsNoEndpoint(t *testing.T) {
 // Mutation: mint with any other span, or default a zero TTL, and a check fails.
 func TestARunsEndpointLivesItsTokenTTL(t *testing.T) {
 	t.Parallel()
-	tokens := otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")})
+	tokens := otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")})
 	if _, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
 		BaseURL: "https://engine.internal", Tokens: tokens,
 	}); err == nil {
@@ -507,7 +508,7 @@ func TestARunsEndpointLivesItsTokenTTL(t *testing.T) {
 func TestAReceiverNeedsAnAddressTheBoxCanReach(t *testing.T) {
 	t.Parallel()
 	if _, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
-		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
+		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
 		TokenTTL: time.Hour,
 	}); err == nil {
 		t.Fatal("a receiver with no base URL was built")
@@ -562,7 +563,7 @@ func TestTheReceiverIsBuiltFromTheEnvironment(t *testing.T) {
 	env := map[string]string{}
 	lookup := func(name string) string { return env[name] }
 
-	got, err := sandbox.BuildOtelReceiver(lookup, runtoken.Material{}, "")
+	got, err := sandbox.BuildOtelReceiver(lookup, runtoken.Material{}, "", fleettime.New(nil, nil))
 	if err != nil || got != nil {
 		t.Fatalf("an unset receiver URL built %v (%v)", got, err)
 	}
@@ -574,11 +575,11 @@ func TestTheReceiverIsBuiltFromTheEnvironment(t *testing.T) {
 	// A KEYRING THAT CANNOT SIGN FOR THE FLEET IS REFUSED, not given a key of
 	// this process's own, which validates only at the minting node. Mutation: fall
 	// back to a per-process key and this builds a receiver.
-	if got, err = sandbox.BuildOtelReceiver(lookup, runtoken.Material{}, ""); !errors.Is(err, runtoken.ErrNoKeyring) || got != nil {
+	if got, err = sandbox.BuildOtelReceiver(lookup, runtoken.Material{}, "", fleettime.New(nil, nil)); !errors.Is(err, runtoken.ErrNoKeyring) || got != nil {
 		t.Fatalf("a receiver with no keyring = %v, %v, want the refusal", got, err)
 	}
 
-	got, err = sandbox.BuildOtelReceiver(lookup, runtoken.OneKey("k1", "material"), "")
+	got, err = sandbox.BuildOtelReceiver(lookup, runtoken.OneKey("k1", "material"), "", fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,7 +593,7 @@ func TestTheReceiverIsBuiltFromTheEnvironment(t *testing.T) {
 	// AND A SET ADDRESS NO EXPORTER CAN USE IS AN ERROR, not a receiver that
 	// mints every run an endpoint with no scheme.
 	env[sandbox.OtelReceiverURLVar] = "engine.internal:443"
-	got, err = sandbox.BuildOtelReceiver(lookup, runtoken.OneKey("k1", "material"), "")
+	got, err = sandbox.BuildOtelReceiver(lookup, runtoken.OneKey("k1", "material"), "", fleettime.New(nil, nil))
 	if err == nil || got != nil {
 		t.Fatalf("a receiver URL with no scheme built %v (%v)", got, err)
 	}
@@ -641,7 +642,7 @@ func TestABoxOnTheHostExportsToItsNodeWhereTheNodeForwards(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			receiver, err := sandbox.BuildOtelReceiver(func(name string) string { return tc.env[name] },
-				runtoken.OneKey("k1", "material"), host)
+				runtoken.OneKey("k1", "material"), host, fleettime.New(nil, nil))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -677,7 +678,7 @@ func TestABoxOnTheHostExportsToItsNodeWhereTheNodeForwards(t *testing.T) {
 // host address, and the container rows read the node's loopback.
 func TestTheRunsCellPicksTheAddressItExportsTo(t *testing.T) {
 	t.Parallel()
-	tokens := otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")})
+	tokens := otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")})
 	both, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
 		BaseURL: "http://127.0.0.1:9000", HostURL: "http://127.0.0.1:8080", Tokens: tokens, TokenTTL: time.Hour,
 	})
@@ -734,7 +735,7 @@ func TestTheOperatorsTelemetryEnvironmentWins(t *testing.T) {
 	t.Parallel()
 	receiver, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
 		BaseURL:  "https://engine.internal",
-		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
+		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
 		TokenTTL: time.Hour,
 	})
 	if err != nil {
@@ -794,7 +795,7 @@ func TestTheRunsEndpointIsTheReceiverAsTheBoxDialsIt(t *testing.T) {
 	t.Parallel()
 	receiver, err := sandbox.NewOtelReceiver(sandbox.OtelReceiverOptions{
 		BaseURL:  "http://127.0.0.1:8000",
-		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
+		Tokens:   otelTokens(t, sandbox.OtelTokenOptions{Clock: fleettime.New(nil, nil), Domain: sandbox.OtelKeyDomain, Material: runtoken.OneKey("k", "k")}),
 		TokenTTL: time.Hour,
 	})
 	if err != nil {

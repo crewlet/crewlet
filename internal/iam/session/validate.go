@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -298,8 +299,8 @@ type Validation struct {
 // Ends is when a session ends: its absolute deadline, and the idle one its
 // next request must come before.
 type Ends struct {
-	Absolute time.Time
-	Idle     time.Time
+	Absolute fleettime.Deadline
+	Idle     fleettime.Deadline
 }
 
 // EndsUnder is when b ends under l: the deadlines it was signed with, or its
@@ -307,16 +308,9 @@ type Ends struct {
 // applies at once and a raised one never stretches a session signed before it.
 func (b Bearer) EndsUnder(l Limits) Ends {
 	return Ends{
-		Absolute: earliest(b.AbsoluteExpiresAt, b.SignedInAt.Add(l.Lifetime)),
-		Idle:     earliest(b.IdleExpiresAt, b.IssuedAt.Add(l.Idle)),
+		Absolute: b.AbsoluteExpiresAt.Sooner(b.SignedInAt.Deadline(l.Lifetime)),
+		Idle:     b.IdleExpiresAt.Sooner(b.IssuedAt.Deadline(l.Idle)),
 	}
-}
-
-func earliest(a, b time.Time) time.Time {
-	if b.Before(a) {
-		return b
-	}
-	return a
 }
 
 // EnrolmentOnly reports whether the session this bearer names may do nothing
@@ -403,9 +397,9 @@ func (s *Signer) validate(ctx context.Context, directory Directory,
 	if err != nil {
 		return Validation{Row: RowMalformed, Detail: err.Error()}
 	}
-	// JUDGED AT THE EARLIEST the fleet's time can be: another node signed
-	// the deadlines, at the latest (ADR-0203).
-	now, limits := s.clock.Earliest(), s.limits()
+	// JUDGED ON THE FLEET'S TIME: another node signed the deadlines, and a
+	// Deadline is never read as passed early (ADR-0203).
+	limits := s.limits()
 	ends := b.EndsUnder(limits)
 
 	// THE DEADLINES FIRST, because they need nothing and because the
@@ -413,10 +407,10 @@ func (s *Signer) validate(ctx context.Context, directory Directory,
 	// and never this, so a session that has reached it is over however
 	// recently it was used.
 	switch {
-	case !now.Before(ends.Absolute):
+	case ends.Absolute.Passed(s.clock):
 		return Validation{Row: RowEnded, Bearer: b, Ends: ends,
 			Detail: "the absolute deadline has passed"}
-	case !open && !now.Before(ends.Idle):
+	case !open && ends.Idle.Passed(s.clock):
 		return Validation{Row: RowEnded, Bearer: b, Ends: ends,
 			Detail: "the idle deadline has passed"}
 	}
@@ -437,7 +431,7 @@ func (s *Signer) validate(ctx context.Context, directory Directory,
 	// proof, so both must move the idle deadline: an arm that served
 	// without re-issuing would let a session in continuous use on a
 	// lagging node expire on the deadline it was minted with.
-	return s.served(v, identity, now, limits)
+	return s.served(v, identity, limits)
 }
 
 // standing is the row one read of the estate puts a bearer on — the half of
@@ -550,17 +544,16 @@ func StandingByName(lineage uuid.UUID, person string, identity Identity, err err
 // why the throttle exists at all. Its idle window is the shorter of the one it
 // was issued with and the limit in force, so a raised limit stretches no
 // session signed in before it.
-func (s *Signer) served(v Validation, identity Identity, now time.Time,
-	limits Limits) Validation {
+func (s *Signer) served(v Validation, identity Identity, limits Limits) Validation {
 
 	b := v.Bearer
 	out := Validation{Row: v.Row, Bearer: b, Ends: v.Ends, Person: identity.Person,
 		Session: identity.Session, Detail: v.Detail}
-	window := min(b.IdleExpiresAt.Sub(b.IssuedAt), limits.Idle)
-	if now.Sub(b.IssuedAt) < reissueAfter(window) {
+	window := min(b.idle, limits.Idle)
+	if b.IssuedAt.Age(s.clock) < reissueAfter(window) {
 		return out
 	}
-	fresh, err := s.issue(b, s.clock.Latest(), window)
+	fresh, err := s.issue(b, window)
 	if err != nil {
 		// A RE-ISSUE THAT CANNOT BE SIGNED DOES NOT REFUSE THE REQUEST.
 		// The bearer in hand has already verified and has not expired,

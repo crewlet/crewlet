@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactserve/ticket"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -99,7 +100,7 @@ type Frames struct {
 }
 
 // NewFrames builds the frame minter, on the ticket codec's clock: a frame's
-// expiry is the ticket's, so both read one instant ([ticket.Codec.Now]).
+// expiry is the ticket's, so both read one fleet time ([ticket.Codec.Clock]).
 func NewFrames(tickets *ticket.Codec, origins Origins) (*Frames, error) {
 	if tickets == nil {
 		return nil, errors.New("artifactserve: frames need the ticket codec")
@@ -159,17 +160,16 @@ func (f *Frames) For(r FrameRequest) (artifacts.Frame, error) {
 	if owner == "" || strings.TrimSpace(r.Lineage) == "" {
 		return artifacts.Frame{}, fmt.Errorf("%w (record %q)", ErrNoLineage, owner)
 	}
-	now := f.tickets.Now()
 	lifetime := artifacts.TicketLifetime
 	if preview {
 		lifetime = artifacts.PreviewTicketLifetime
 	}
-	expires := now.Add(lifetime)
-	if !r.Until.IsZero() && r.Until.Before(expires) {
-		expires = r.Until
+	fleet := f.tickets.Clock()
+	expires := wholeSeconds(fleet.DeadlineIn(lifetime))
+	if !r.Until.IsZero() {
+		expires = expires.Sooner(wholeSeconds(credentialEnd(r.Until)))
 	}
-	expires = time.Unix(expires.Unix(), 0).UTC()
-	if !expires.After(now) {
+	if expires.Passed(fleet) {
 		return artifacts.Frame{}, ErrCredentialEnding
 	}
 	nonce, err := randomToken()
@@ -196,7 +196,7 @@ func (f *Frames) For(r FrameRequest) (artifacts.Frame, error) {
 		URL:       origin + ticketPath + token + "/" + escapePath(doc) + "#n=" + nonce,
 		Origin:    origin,
 		Version:   v.Number,
-		ExpiresAt: expires,
+		ExpiresAt: expires.Shown(),
 		Sandbox:   strings.Join(f.origins.Sandbox(), " "),
 		// EMPTY IN THIS RELEASE: no device capability is served, so the
 		// frame delegates no feature at all.
@@ -209,6 +209,21 @@ func (f *Frames) For(r FrameRequest) (artifacts.Frame, error) {
 		Capabilities: canonicalGrant(r.Granted),
 	}, nil
 }
+
+// wholeSeconds is dl cut to the whole seconds a ticket's claims are signed in
+// (ticket.Mint), so what a frame answers is what its ticket carries.
+//
+//fleettime:decode
+func wholeSeconds(dl fleettime.Deadline) fleettime.Deadline {
+	return fleettime.StoredDeadline(time.Unix(dl.Shown().Unix(), 0))
+}
+
+// credentialEnd is the viewer's credential's own end as internal/api/auth
+// hands it over, a time it read back from the credential (a session's
+// bearer, a token's row): rebuilt as the deadline it was.
+//
+//fleettime:decode
+func credentialEnd(until time.Time) fleettime.Deadline { return fleettime.StoredDeadline(until) }
 
 // canonicalGrant is a grant in the canonical order, each capability once, and
 // an empty list rather than nil for none: the order the runtime element

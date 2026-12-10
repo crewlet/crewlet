@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -71,7 +72,7 @@ func TestARetriedSessionStartHandsOutNoCounters(t *testing.T) {
 	lineage := uuid.Must(uuid.NewV7()).String()
 	start := iamdomain.SessionStart{
 		Lineage: lineage, Person: person,
-		AbsoluteExpiresAt: brokerAt.Add(24 * time.Hour),
+		AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour)),
 		OpID:              statelog.StepOpID(lineage, "session"),
 	}
 	if err := rig.during(func() error {
@@ -199,7 +200,7 @@ func TestAWriteAboutARemovedPersonIsRefusedBeforeItIsPublished(t *testing.T) {
 	err = rig.during(func() error {
 		_, err := rig.writer.OpenSession(rig.t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person,
-			AbsoluteExpiresAt: brokerAt.Add(24 * time.Hour),
+			AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour)),
 			OpID:              statelog.StepOpID(lineage, "session"),
 		})
 		return err
@@ -251,7 +252,7 @@ func TestARetriedIssueOfACollectedInvitationIsAKeyAlreadyUsed(t *testing.T) {
 	}
 	rig.drain()
 	if err := rig.during(func() error {
-		_, err := rig.sweeper(time.Now()).Sweep(t.Context(), defaultHorizons)
+		_, err := sweepOn(t.Context(), rig.sweeper(time.Now()), defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)
@@ -308,7 +309,7 @@ func TestEveryOperationAGestureDerivesCarriesItsMintInstant(t *testing.T) {
 	lineage := uuid.Must(uuid.NewV7()).String()
 	if err := rig.during(func() error {
 		_, err := rig.writer.OpenSession(rig.t.Context(), iamdomain.SessionStart{
-			Lineage: lineage, Person: person, AbsoluteExpiresAt: wall.Add(time.Hour),
+			Lineage: lineage, Person: person, AbsoluteExpiresAt: fleettime.StoredDeadline(wall.Add(time.Hour)),
 			OpID: statelog.StepOpID(lineage, "session"),
 		})
 		return err
@@ -318,7 +319,7 @@ func TestEveryOperationAGestureDerivesCarriesItsMintInstant(t *testing.T) {
 	sweeper := rig.sweeper(wall.Add(defaultHorizons.Sessions + 25*time.Hour))
 	var report iamdomain.SweepReport
 	if err := rig.during(func() error {
-		report, err = sweeper.Sweep(t.Context(), defaultHorizons)
+		report, err = sweepOn(t.Context(), sweeper, defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)

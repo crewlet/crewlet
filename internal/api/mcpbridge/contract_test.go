@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -32,7 +33,7 @@ func TestTheBridgeKeepsTheToolSessionContract(t *testing.T) {
 		mux := http.NewServeMux()
 		server := httptest.NewServer(mux)
 		t.Cleanup(server.Close)
-		bridge := bridgeFor(t, mcpbridge.Options{
+		bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 			Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL,
 		})
 		mux.Handle(mcpbridge.PathPrefix+"{token}", bridge.Handler())

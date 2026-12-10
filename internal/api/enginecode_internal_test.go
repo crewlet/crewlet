@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -109,11 +110,11 @@ func TestTheEnginesCodeSurfaceTellsABoxWhyOnlyByTheFleetsKeyring(t *testing.T) {
 // keyring, as every node of the fleet that holds it builds them.
 func tokensOver(t *testing.T, keyring runtoken.Material) (*host.BoxTokens, *host.CheckTokens) {
 	t.Helper()
-	boxes, err := host.NewBoxTokens(keyring, nil)
+	boxes, err := host.NewBoxTokens(keyring, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	checks, err := host.NewCheckTokens(keyring, nil)
+	checks, err := host.NewCheckTokens(keyring, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

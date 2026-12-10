@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/iamapi"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
@@ -180,7 +181,7 @@ func TestNodeTokensOverAnUnreadableDirectoryAreUnavailable(t *testing.T) {
 // has nothing to bind.
 func TestTheDirectoryNeedsTheNodesTokenLabels(t *testing.T) {
 	t.Parallel()
-	_, err := iamapi.New(iamapi.Options{
+	_, err := iamapi.New(iamapi.Options{Fleet: fleettime.New(nil, nil),
 		Directory: &fakeDirectory{},
 		Authority: func(iam.Principal) iamapi.Writer { return &fakeWriter{} },
 		Opener:    fakeOpener{},

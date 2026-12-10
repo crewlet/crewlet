@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	gitletcompact "github.com/crewlet/crewlet/internal/gitlet/compact"
@@ -195,13 +196,13 @@ func TestACompanyWithoutGitletBuildsNoHost(t *testing.T) {
 func TestAGitletNodeVerifiesABoxsTokenWithOrWithoutItsHost(t *testing.T) {
 	t.Parallel()
 	ref := host.BoxRunRef{TurnID: uuid.Must(uuid.NewV7()).String(), LaunchID: uuid.NewString()}
-	stranger, err := host.NewBoxTokens(runtoken.OneKey("k", "another fleet's key"), nil)
+	stranger, err := host.NewBoxTokens(runtoken.OneKey("k", "another fleet's key"), fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	check := host.CheckRunRef{Repo: "web", Attempt: gitlet.CheckKey{RepoID: uuid.NewString(),
 		OID: strings.Repeat("ab", 20), Target: "refs/heads/main", Name: "unit", Attempt: 1}}
-	strangerChecks, err := host.NewCheckTokens(runtoken.OneKey("k", "another fleet's key"), nil)
+	strangerChecks, err := host.NewCheckTokens(runtoken.OneKey("k", "another fleet's key"), fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +228,7 @@ func TestAGitletNodeVerifiesABoxsTokenWithOrWithoutItsHost(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			peer, err := host.NewBoxTokens(material, nil)
+			peer, err := host.NewBoxTokens(material, fleettime.New(nil, nil))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -253,7 +254,7 @@ func TestAGitletNodeVerifiesABoxsTokenWithOrWithoutItsHost(t *testing.T) {
 			if checks == nil {
 				t.Fatal("the node holds no check tokens")
 			}
-			peerChecks, err := host.NewCheckTokens(material, nil)
+			peerChecks, err := host.NewCheckTokens(material, fleettime.New(nil, nil))
 			if err != nil {
 				t.Fatal(err)
 			}

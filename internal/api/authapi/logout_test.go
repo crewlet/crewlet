@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -59,7 +60,7 @@ func TestASignOutEndsTheBearerUnderEitherName(t *testing.T) {
 			ActiveID: "k1",
 			Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}},
 		},
-		Clock: runtoken.LocalClock(func() time.Time { return clock }),
+		Clock: fleettime.New(func() time.Time { return clock }, nil),
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)
@@ -75,7 +76,7 @@ func TestASignOutEndsTheBearerUnderEitherName(t *testing.T) {
 	const person = "018f3a9c-0000-7000-8000-0000000000a1"
 	bearer, err := signer.Mint(session.Mint{
 		Lineage: lineage, Person: person, StartPosition: 1,
-		SignedInAt: clock, AbsoluteExpiresAt: clock.Add(time.Hour),
+		SignedInAt: fleettime.StoredStarted(clock), AbsoluteExpiresAt: fleettime.StoredDeadline(clock.Add(time.Hour)),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)
@@ -180,7 +181,7 @@ func TestASignOutEndsOnlyASessionStillLive(t *testing.T) {
 					ActiveID: "k1",
 					Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}},
 				},
-				Clock: runtoken.LocalClock(func() time.Time { return minted }),
+				Clock: fleettime.New(func() time.Time { return minted }, nil),
 			})
 			if err != nil {
 				t.Fatalf("session.New: %v", err)
@@ -192,7 +193,7 @@ func TestASignOutEndsOnlyASessionStillLive(t *testing.T) {
 			}
 			cookie, err := signer.Mint(session.Mint{
 				Lineage: lineage, Person: r.estate.person.ID, StartPosition: 1,
-				Epoch: 3, Generation: 2, SignedInAt: clock, AbsoluteExpiresAt: clock.Add(72 * time.Hour),
+				Epoch: 3, Generation: 2, SignedInAt: fleettime.StoredStarted(clock), AbsoluteExpiresAt: fleettime.StoredDeadline(clock.Add(72 * time.Hour)),
 			})
 			if err != nil {
 				t.Fatalf("mint: %v", err)
@@ -422,34 +423,27 @@ func TestANamedSessionThisNodeCannotProveAbsentIsNotEnded(t *testing.T) {
 // lineage it holds no row for is one it cannot say nobody holds.
 type behindDirectory struct{ authapi.Directory }
 
-func (behindDirectory) SessionStanding(context.Context, string, time.Time) (
+func (behindDirectory) SessionStanding(context.Context, string, fleettime.Clock) (
 	string, bool, error) {
 
 	return "", false, fmt.Errorf("%w: %w", statelog.ErrUnavailable,
 		iamdomain.ErrNotCurrent)
 }
 
-// judgedAt is a directory that records the instant each session standing it
-// is asked is judged at.
+// judgedAt is a directory that records the fleet time each session standing
+// it is asked is judged on.
 type judgedAt struct {
 	authapi.Directory
 	mu sync.Mutex
-	at []time.Time
+	on []fleettime.Clock
 }
 
-func (d *judgedAt) SessionStanding(ctx context.Context, lineage string, now time.Time) (string, bool, error) {
+func (d *judgedAt) SessionStanding(ctx context.Context, lineage string, fleet fleettime.Clock) (string, bool, error) {
 	d.mu.Lock()
-	d.at = append(d.at, now)
+	d.on = append(d.on, fleet)
 	d.mu.Unlock()
-	return d.Directory.SessionStanding(ctx, lineage, now)
+	return d.Directory.SessionStanding(ctx, lineage, fleet)
 }
-
-// fleetEdges is a node's fleet time: the earliest and the latest the fleet's
-// clock can read.
-type fleetEdges struct{ earliest, latest time.Time }
-
-func (e fleetEdges) Latest() time.Time   { return e.latest }
-func (e fleetEdges) Earliest() time.Time { return e.earliest }
 
 // ENDING A NAMED SESSION JUDGES IT AT THE FLEET'S EARLIEST, as its cookie is:
 // another node stamped its absolute expiry at the fleet's latest, so a node
@@ -462,7 +456,10 @@ func TestEndingANamedSessionJudgesItOnTheFleetsTime(t *testing.T) {
 	signer, err := session.New(session.Options{
 		Material: runtoken.Material{ActiveID: "k1",
 			Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}}},
-		Clock: fleetEdges{earliest: clock, latest: clock.Add(2 * time.Second)},
+		// THE FLEET'S EARLIEST IS clock: the signer reads a second on, known
+		// within a second.
+		Clock: fleettime.New(func() time.Time { return clock.Add(time.Second) },
+			func() (time.Duration, time.Duration, bool) { return 0, time.Second, true }),
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)
@@ -479,7 +476,11 @@ func TestEndingANamedSessionJudgesItOnTheFleetsTime(t *testing.T) {
 	}
 	dir.mu.Lock()
 	defer dir.mu.Unlock()
-	if len(dir.at) != 1 || !dir.at[0].Equal(clock) {
-		t.Errorf("the standing was judged at %v, want the fleet's earliest %s", dir.at, clock)
+	if len(dir.on) != 1 {
+		t.Fatalf("the standing was asked %d times, want once", len(dir.on))
+	}
+	if judged := dir.on[0]; fleettime.StoredDeadline(clock.Add(time.Nanosecond)).Passed(judged) ||
+		!fleettime.StoredDeadline(clock).Passed(judged) {
+		t.Errorf("the standing was not judged at the fleet's earliest, %s", clock)
 	}
 }

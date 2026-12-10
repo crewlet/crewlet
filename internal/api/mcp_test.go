@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/authz"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -52,7 +53,7 @@ func TestTheBridgeRouteIsAbsentWithoutABridge(t *testing.T) {
 func TestTheBridgeRouteIsReachableWithoutABearerToken(t *testing.T) {
 	t.Parallel()
 	a := newApp(t, api.Options{
-		Bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "k"), BaseURL: "http://x"}),
+		Bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "k"), BaseURL: "http://x"}),
 	})
 	res := probe(a, http.MethodPost, mcpbridge.PathPrefix+"not-a-token")
 	if res.StatusCode != http.StatusUnauthorized {
@@ -67,7 +68,7 @@ func TestTheBridgeRouteIsReachableWithoutABearerToken(t *testing.T) {
 // route.
 func TestTheBridgeRouteAnswersEveryTransportVerb(t *testing.T) {
 	t.Parallel()
-	bridge := bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "k"), BaseURL: "http://x"})
+	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "k"), BaseURL: "http://x"})
 	// The app first: mounting the route is what lets the bridge open a
 	// session at all.
 	a := newApp(t, api.Options{Bridge: bridge})
