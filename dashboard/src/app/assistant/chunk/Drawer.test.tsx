@@ -1292,6 +1292,49 @@ test("the recent conversations the engine refused naming a wait are read again o
   expect(screen.getByText("Hiring plan")).toBeDefined();
 });
 
+// THE MENU'S READ ENDS WITH THE MENU, and the wait the engine named for it
+// with it: the menu closed, or the panel gone, during that wait, nothing is
+// read once it is out. Mutation: drop the abort as the menu closes, or the one
+// as the panel goes, and the case for it fails.
+test.each([
+  {
+    left: "the menu closed",
+    leave: () => fireEvent.click(screen.getByRole("button", { name: "Conversations" })),
+  },
+  { left: "the panel went", leave: (panel: { unmount: () => void }) => panel.unmount() },
+])(
+  "recent conversations are not read again once $left during the engine's wait",
+  async ({ leave }) => {
+    let lists = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (new URL(url).pathname !== "/assistant/conversations") {
+          return json({ error: "not_found" }, 404);
+        }
+        lists++;
+        return new Response(JSON.stringify({ error: "unavailable", message: "Not yet." }), {
+          status: 503,
+          headers: { "Content-Type": "application/json", "Retry-After": "2", ...ENGINE_HEADERS },
+        });
+      }),
+    );
+    const panel = mount();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
+    });
+    await afterMicrotasks();
+    expect(lists).toBe(1);
+    await act(async () => {
+      leave(panel);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await afterMicrotasks();
+    expect(lists).toBe(1);
+  },
+);
+
 // THE RECENT CONVERSATIONS THE ENGINE REFUSED are said in the menu's head, in
 // its words, until a read answers: an empty menu told the refusal as a reader
 // with no conversations. Mutation: draw a refused read as an empty list.

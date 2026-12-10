@@ -78,8 +78,9 @@ test("a directory the engine refused naming a wait loads, and is read again once
   expect(tree.result.current.levels.get("")?.entries.map((e) => e.path)).toEqual(["go.mod"]);
 });
 
-// A TREE LEFT DURING THE WAIT reads nothing more. Mutation: wait on a timer
-// the leaving does not end, and this fails.
+// A TREE LEFT DURING THE WAIT reads nothing more: its last reader's going
+// ends its reads ([release]), and their waits with them. Mutation: drop that
+// abort, and this fails.
 test("a directory whose tree was left during the engine's wait is not read again", async () => {
   const asked = stubCodeEngine({ "/query/code_tree": refusedFor(2) });
   const tree = renderHook(() => useRepoTree("web", A, [""]));
@@ -227,8 +228,8 @@ test("standing findings the engine refused naming a wait are read again once it 
   expect(read.result.current.findings?.map((f) => f.id)).toEqual(["f1"]);
 });
 
-// A DIALOG CLOSED DURING THE WAIT reads nothing more. Mutation: wait on a
-// timer its closing does not end, and this fails.
+// A DIALOG CLOSED DURING THE WAIT reads nothing more: its closing ends the
+// read, and the wait with it. Mutation: drop that abort, and this fails.
 test("standing findings whose dialog closed during the engine's wait are not read again", async () => {
   const asked = stubCodeEngine({ "/query/code_change": refusedFor(2) });
   const read = renderHook(() => useStandingFindings(CHANGE, "ada"));

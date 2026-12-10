@@ -158,8 +158,8 @@ test("the list the engine refused naming a wait is read again once it is out", a
   expect(history.result.current).toMatchObject({ failed: null, loading: false });
 });
 
-// A PAGE LEFT DURING THE WAIT reads nothing more. Mutation: wait on a timer the
-// leaving does not end, and this fails.
+// A PAGE LEFT DURING THE WAIT reads nothing more: its going ends the list's
+// read, and the wait with it. Mutation: drop that abort, and this fails.
 test("the list whose page was left during the engine's wait is not read again", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const asked = listRefusedFor(2);
