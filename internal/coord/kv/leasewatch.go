@@ -2,6 +2,7 @@ package kv
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -24,16 +25,16 @@ func (s *Store) WatchLive(ctx context.Context, class coord.Class) (<-chan coord.
 		return nil, err
 	}
 	l := s.laneOf(class)
-	// STARTING IT IS BOUNDED by the store's request budget when ctx has no
-	// deadline, or a silent broker would hold a lifetime-scoped caller. The
-	// client reads this context only to create the consumer, so cancelling
-	// it afterwards ends nothing the watch needs.
-	start, cancelStart := ctx, context.CancelFunc(func() {})
-	if _, bounded := ctx.Deadline(); !bounded {
-		start, cancelStart = context.WithTimeout(ctx, s.view.Options().DefaultTimeout)
+	// ON ctx ITSELF, the watch's life: the client unsubscribes when the
+	// context it was created under ends, so a start context of its own would
+	// end the watch as it began. The create waits a metadata write's term
+	// ([settledBucket.watch]).
+	u, ok := l.list.(updateWatcher)
+	if !ok {
+		return nil, fmt.Errorf("coord/kv: watch the %s leases: %s is not a bucket settled "+
+			"where it was opened, so nothing watches its writes alone", class, l.list.Bucket())
 	}
-	w, err := l.list.Watch(start, coord.DocumentFilter(string(class)), jetstream.UpdatesOnly())
-	cancelStart()
+	w, err := u.watchUpdates(ctx, coord.DocumentFilter(string(class)))
 	if err != nil {
 		return nil, unavailable("watch the "+string(class)+" leases", err)
 	}

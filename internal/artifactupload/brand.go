@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifacts/brandformat"
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
@@ -199,14 +201,16 @@ func (s *Service) AdoptBrand(ctx context.Context, c artifactsdomain.Call, kit ar
 	if err != nil {
 		return artifactsdomain.Written{}, err
 	}
-	r := &run{s: s, c: c, principal: principal, op: operationOf(c, digest), kind: artifacts.KindBrand,
-		files: map[string]*pending{}, removes: map[string]bool{}, vendored: map[string]bool{},
+	r := &run{s: s, c: c, principal: principal, op: operationOf(c, digest),
+		claim: claimant{Run: uuid.NewString()}, kind: artifacts.KindBrand, files: map[string]*pending{},
+		removes:  map[string]bool{},
+		vendored: map[string]bool{},
 		versions: map[int]artifactsdomain.Version{}}
 	if c.OpKey != "" {
-		if r.stage, r.stageNew, err = s.stageFor(ctx, c, r.op, principal, "brand:"+kit.String(),
-			artifacts.ID{}); err != nil {
+		if err = r.takeStage(ctx, "brand:"+kit.String(), artifacts.ID{}); err != nil {
 			return artifactsdomain.Written{}, err
 		}
+		defer r.end(ctx)
 	}
 	if done, ok := r.answered(); ok {
 		return artifactsdomain.Written{Result: done.Published.Result}, nil
@@ -231,11 +235,15 @@ func (s *Service) AdoptBrand(ctx context.Context, c artifactsdomain.Call, kit ar
 		in.Uploaded = append(in.Uploaded, f.entry.Object.Key)
 		named.Files = append(named.Files, f.entry)
 	}
+	if err = r.fence(); err != nil {
+		return artifactsdomain.Written{}, r.fail(ctx, err)
+	}
 	written, err := s.writes.AdoptBrand(ctx, c, in)
 	if err != nil {
 		return written, r.fail(ctx, err)
 	}
-	r.close(ctx, artifactsdomain.Published{Artifact: kit, Number: version, Result: written.Result}, named)
+	_ = r.close(ctx, artifactsdomain.Published{Artifact: kit, Number: version, Result: written.Result},
+		named) // its own version: the answer, whoever holds the record
 	return written, nil
 }
 

@@ -975,8 +975,16 @@ const hermesFixtureRoute = `{"model": {"provider": "openrouter", "base_url": "ht
 
 // hermesGate runs a continued run's session gate in a box at home, its Hermes
 // having printed release, its configuration config, a carried archive of
-// member, and returns sid, k and w.
+// member, and returns sid, k, w and refused.
 func hermesGate(t *testing.T, home, release, config string, req sandbox.RunRequest, member []byte) []string {
+	t.Helper()
+	return hermesGateWith(t, home, release, config, req, member, hermesCarryRun(Paths{Home: home}), "")
+}
+
+// hermesGateWith is [hermesGate] with carry as the script's carry function
+// ([hermesCarryRun]) and after run once the gate has.
+func hermesGateWith(t *testing.T, home, release, config string, req sandbox.RunRequest, member []byte,
+	carry, after string) []string {
 	t.Helper()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	bin := hermesLauncherStandIn(t)
@@ -1002,8 +1010,9 @@ func hermesGate(t *testing.T, home, release, config string, req sandbox.RunReque
 	if err := os.WriteFile(paths.System(), []byte("THIS RUN'S OWN INSTRUCTIONS"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	script := "n=" + shellword.Quote(release) + "\n" + hermesStopGateway(paths, time.Second) + hermesCarryRun(paths) +
-		hermesSystemWithCheckouts(paths) + hermesSessionGate(req, session, paths, false) + `printf '%s|%s|%s' "$sid" "$k" "$w"`
+	script := "n=" + shellword.Quote(release) + "\n" + hermesStopGateway(paths, time.Second) + carry +
+		hermesSystemWithCheckouts(paths) + hermesSessionGate(req, session, paths, false) + after +
+		`printf '%s|%s|%s|%s' "$sid" "$k" "$w" "$refused"`
 	cmd := exec.Command(sh, "-c", script)
 	cmd.Dir = home
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HERMES_HOME="+paths.HermesHome())
@@ -1011,7 +1020,7 @@ func hermesGate(t *testing.T, home, release, config string, req sandbox.RunReque
 	if err != nil {
 		t.Fatalf("the gate failed: %v", err)
 	}
-	return strings.SplitN(string(out), "|", 3)
+	return strings.SplitN(string(out), "|", 4)
 }
 
 // A CARRIED HERMES SESSION IS RESTORED AND CONTINUED ONLY UNDER THE LAUNCH IT

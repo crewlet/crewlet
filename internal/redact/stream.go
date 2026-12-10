@@ -742,9 +742,7 @@ func (e *endSink) putString(s string) {
 func (e *endSink) putRepeat(c byte, n int) {
 	for n > 0 {
 		k := min(n, len(e.scratch))
-		for i := range k {
-			e.scratch[i] = c
-		}
+		fill(e.scratch[:k], c)
 		e.put(e.scratch[:k])
 		n -= k
 	}
@@ -855,9 +853,7 @@ func (f *feed) reserve(n int) []byte {
 		}
 		copy(f.buf, old[f.off:f.off+held])
 		if fresh {
-			for i := range old {
-				old[i] = 0xFF
-			}
+			fill(old, 0xFF)
 		}
 		f.off = 0
 	}
@@ -870,10 +866,18 @@ func (f *feed) put(b []byte) { copy(f.reserve(len(b)), b) }
 
 func (f *feed) putString(s string) { copy(f.reserve(len(s)), s) }
 
-func (f *feed) putRepeat(c byte, n int) {
-	b := f.reserve(n)
-	for i := range b {
-		b[i] = c
+func (f *feed) putRepeat(c byte, n int) { fill(f.reserve(n), c) }
+
+// fill sets every byte of b to c by doubling copies: a byte loop is a race
+// detector's call per byte, which held the poisoned window test at minutes
+// under -race (each take fills a bound-sized buffer), and a copy is one call.
+func fill(b []byte, c byte) {
+	if len(b) == 0 {
+		return
+	}
+	b[0] = c
+	for n := 1; n < len(b); n *= 2 {
+		copy(b[n:], b[:n])
 	}
 }
 

@@ -836,18 +836,20 @@ func TestTheClosingWordsAreTheSnapshotAndNotRunSentences(t *testing.T) {
 	}
 }
 
-// ENDED IS THE ONE KIND OF COMMAND THIS BUILD QUEUES: CommandKinds names ended
-// alone, and only it is valid, so a kind a later build adds, told among them,
-// and none at all, read off the wire, are values this build knows it does not
-// queue.
+// AN END AND A BATCH ARE THE KINDS OF COMMAND THIS BUILD CARRIES:
+// CommandKinds names ended and batch, and only they are valid, so a kind a
+// later build adds, told among them, and none at all, read off the wire, are
+// values this build knows it does not carry.
 //
 // Mutations, each red: list told among the kinds; take any kind as valid.
-func TestEndedIsTheOneKindOfCommandThisBuildQueues(t *testing.T) {
+func TestAnEndAndABatchAreTheKindsOfCommandThisBuildCarries(t *testing.T) {
 	t.Parallel()
-	if got := browser.CommandKinds(); !slices.Equal(got, []browser.CommandKind{browser.CommandEnded}) {
-		t.Errorf("the kinds of command this build queues are %q, want ended alone", got)
+	want := []browser.CommandKind{browser.CommandEnded, browser.CommandBatch}
+	if got := browser.CommandKinds(); !slices.Equal(got, want) {
+		t.Errorf("the kinds of command this build carries are %q, want %q", got, want)
 	}
-	for kind, valid := range map[browser.CommandKind]bool{browser.CommandEnded: true, "told": false, "": false} {
+	for kind, valid := range map[browser.CommandKind]bool{browser.CommandEnded: true, browser.CommandBatch: true,
+		"told": false, "": false} {
 		if kind.Valid() != valid {
 			t.Errorf("the kind %q is valid %v, want %v", kind, kind.Valid(), valid)
 		}

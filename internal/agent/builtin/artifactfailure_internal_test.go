@@ -3,10 +3,14 @@ package builtin
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -39,5 +43,32 @@ func TestArtifactWriteFailuresFallBackToTheDomainsTable(t *testing.T) {
 					tools.RefusalOf(got), c.want)
 			}
 		}
+	}
+}
+
+// A CALL AN EARLIER ATTEMPT OF IT IS STILL RUNNING IS NOT YET ANSWERED: that
+// attempt may still publish, so the model is told whether it published is not
+// known, to make the same call again shortly, and never that nothing was
+// published, which sends it to publish under a new operation, a second version
+// beside the first. It is classed unavailable, a wait, never a conflict.
+//
+// Mutation: drop publishFailure's ErrStillRunning case, and the answer falls
+// to the internal fault's "could not be made".
+func TestACallAnEarlierAttemptStillRunsIsToldToMakeItAgain(t *testing.T) {
+	t.Parallel()
+	err := fmt.Errorf("artifactupload: claim upload u-1 for this publish: %w",
+		&artifactupload.StillRunning{Record: "u-1", RetryAfter: time.Second})
+	got := publishFailure(t.Context(), PublishArtifactTool, artifactCaller{key: "a-key",
+		turn: &turnctx.Turn{}}, err)
+	if !got.Failed || tools.RefusalOf(got) != tools.RefusalUnavailable {
+		t.Errorf("answered failed %v class %q, want an unavailable wait", got.Failed, tools.RefusalOf(got))
+	}
+	for _, says := range []string{"still running", "not known yet", "Make the same call again"} {
+		if !strings.Contains(got.Output, says) {
+			t.Errorf("told the model %q, want it to say %q", got.Output, says)
+		}
+	}
+	if strings.Contains(strings.ToLower(got.Output), "nothing was published") {
+		t.Errorf("told the model %q, which says nothing was published", got.Output)
 	}
 }

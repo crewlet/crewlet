@@ -187,7 +187,7 @@ func TestAPersonsAtlasWriteFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	f := newFleet(t)
 	desk := &atlasDesk{}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: "data-d", Local: desk, Envelopes: fleetEnvelopes,
+		Held: signedasktest.Uncounted, Self: "data-d", Local: desk, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -252,7 +252,7 @@ func TestAnAgentsAtlasRecordFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	f := newFleet(t)
 	desk := &atlasDesk{}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: "data-d", Local: desk, Envelopes: fleetEnvelopes,
+		Held: signedasktest.Uncounted, Self: "data-d", Local: desk, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -296,7 +296,7 @@ func TestTheAtlasLogReadFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	f := newFleet(t)
 	desk := &atlasDesk{}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: "data-d", Local: desk, Envelopes: fleetEnvelopes,
+		Held: signedasktest.Uncounted, Self: "data-d", Local: desk, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)

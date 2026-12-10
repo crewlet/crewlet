@@ -185,27 +185,31 @@ func (c *Coordinator) closeTaken(taken TakenSession) {
 }
 
 // finalNotContinued is a collected launch's final verdict on its session: the
-// launch's own ([LaunchRecord.NotContinued]), or, where its box's restore
-// failed and its script started a session of its own ([Result.FellBack]),
-// [executorkeep.LossRestoreFailed] with the script's reason, of the base's turn
-// where the launch continued its conversation's.
+// launch's own ([LaunchRecord.NotContinued]), or, where its box fell back and
+// its script started a session of its own ([Result.FellBack]), [fellBack]'s
+// with the script's reason, of the base's turn where the launch continued its
+// conversation's.
 func finalNotContinued(run PendingRun, facts LaunchRecord, result Result) *executorkeep.NotContinued {
 	if result.FellBack == "" {
 		return facts.NotContinued
 	}
-	fitted := fellBack(facts.Brief, run.Base, BoundFellBack(result.FellBack)).Fit()
+	fitted := fellBack(facts.Brief, run.Base, result.FellBackRefused, BoundFellBack(result.FellBack)).Fit()
 	return &fitted
 }
 
 // launchVerdict is the current job's final verdict as its run's record says it:
-// [executorkeep.LossRestoreFailed] where its box started a session of its own
-// in place of the one its brief continued ([LaunchRecord.SessionStart]), else
-// the launch's own ([LaunchRecord.NotContinued]).
+// [fellBack]'s where its box started a session of its own in place of the one
+// its brief continued ([LaunchRecord.SessionStart]), else the launch's own
+// ([LaunchRecord.NotContinued]).
 func (r PendingRun) launchVerdict() *executorkeep.NotContinued {
 	if !r.Launch.Brief.Continues() || r.Launch.SessionStart != SessionStartFresh {
 		return r.Launch.NotContinued
 	}
-	return fellBack(r.Launch.Brief, r.Base,
+	if r.Launch.FellBackRefused {
+		return fellBack(r.Launch.Brief, r.Base, true,
+			"the box's harness would not load the session it was handed, and its script started a session of its own")
+	}
+	return fellBack(r.Launch.Brief, r.Base, false,
 		"the box's restore of the session it was handed failed, and its script started a session of its own")
 }
 
