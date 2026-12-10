@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A server's calls per tool, as the fleet holds them: every data node's
@@ -76,17 +77,17 @@ func ServerToolCalls(ctx context.Context, estate Estate, q ServerToolCallsQuery)
 		return nil, err
 	}
 	if len(q.Servers) == 0 || slices.ContainsFunc(q.Servers, func(s string) bool { return strings.TrimSpace(s) == "" }) {
-		return nil, fmt.Errorf("usage: a read of servers' tool calls names each server, got %q", q.Servers)
+		return nil, fmt.Errorf("usage: a read of servers' tool calls names each server, got %s", words.And(q.Servers))
 	}
 	// ONCE EACH: a server named twice would join its rows twice and double
 	// every sum.
-	servers, err := json.Marshal(slices.Compact(slices.Sorted(slices.Values(q.Servers))))
-	if err != nil {
-		return nil, fmt.Errorf("usage: encode the servers %q: %w", q.Servers, err)
+	servers, encodeErr := json.Marshal(slices.Compact(slices.Sorted(slices.Values(q.Servers))))
+	if encodeErr != nil {
+		return nil, fmt.Errorf("usage: encode the servers %s: %w", words.And(q.Servers), encodeErr)
 	}
-	named := strings.Join(q.Servers, ", ")
+	named := words.And(q.Servers)
 	var out []ServerToolCallsRow
-	err = estate.Read(ctx, func(tx *sql.Tx) error {
+	if err := estate.Read(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, serverToolCallsSQL, string(servers), q.From, q.To)
 		if err != nil {
 			return err
@@ -111,8 +112,7 @@ func ServerToolCalls(ctx context.Context, estate Estate, q ServerToolCallsQuery)
 			out = append(out, r)
 		}
 		return rows.Err()
-	})
-	if err != nil {
+	}); err != nil {
 		return nil, fmt.Errorf("usage: read the calls to the tools of %s for %s..%s: %w",
 			named, q.From, q.To, err)
 	}
