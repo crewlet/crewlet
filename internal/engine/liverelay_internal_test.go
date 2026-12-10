@@ -938,3 +938,46 @@ func TestARelayServerAnswersOnlyAnAskTheFleetSigned(t *testing.T) {
 		t.Error("a relay with no envelopes served its subject, answering unsigned")
 	}
 }
+
+// A SERVER ADMITS AN ASK UNTIL ITS DEADLINE PLUS THE RELAY'S ALLOWANCE FOR TWO
+// CLOCKS, by its own clock: a server whose clock stands ahead of its
+// follower's by up to twice objstore.AssumedClockSkew answers the batch, and
+// one further ahead answers nothing.
+//
+// Mutation: build the relay's wire with no allowance, red.
+func TestARelayAskIsAdmittedUntilItsDeadlinePlusTheChannelsAllowance(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		past    time.Duration // the server's clock, past the ask's deadline
+		answers bool
+	}{
+		"a nanosecond inside the allowance": {past: twoClocks - time.Nanosecond, answers: true},
+		"at the allowance":                  {past: twoClocks},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			wire := relayWireFor(t, relayRing)
+			r := newLiveRelay("a", nil, wire, nil, liveDomains(),
+				func(context.Context, ...string) []string { return nil }, nil, nil, nil, nil,
+				wire.Guard(signedasktest.Uncounted))
+			first, _ := r.answerNow(ctx, relayAsk{})
+			r.record(liveBatch{Chat: posted("m-1")})
+			ask := relayAsk{Epoch: first.Epoch, After: first.Head, From: "b", ID: signedask.NewID(),
+				Deadline: time.Now().Add(time.Minute)}
+			sealed, err := wire.SealRequest(ask)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := r.answerSealed(ctx, sealed, ask.Deadline.Add(tc.past))
+			switch {
+			case tc.answers && (got.Unserved || len(got.Batches) != 1 || got.Request != ask.ID):
+				t.Fatalf("an ask %v past its deadline by the server's clock was answered %+v, want the "+
+					"batch after it, bound to its id", tc.past, got)
+			case !tc.answers && (!got.Unserved || len(got.Batches) != 0):
+				t.Fatalf("an ask %v past its deadline by the server's clock was answered %+v, want "+
+					"unserved and nothing", tc.past, got)
+			}
+		})
+	}
+}
