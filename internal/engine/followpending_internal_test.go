@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -198,6 +200,136 @@ func TestADrainedEngineRunsNoPendingStep(t *testing.T) {
 			t.Errorf("a drained engine ran a pending step, %d runs", s.runs)
 		}
 	})
+}
+
+// stalledStep is a follow step under a broker stall: refused for now at once
+// on its first run, and on every later run while stalled only after a write's
+// whole barrier wait ([statelog.ElectionBarrierBudget]).
+type stalledStep struct {
+	stalled *bool
+	runs    int
+}
+
+// stalledRun is one run of the step.
+//
+//fixedwait:bubble
+func (s *stalledStep) stalledRun(_ context.Context, run *followRun) {
+	s.runs++
+	if s.runs == 1 {
+		_ = run.note(errUsageUnknown)
+		return
+	}
+	if *s.stalled {
+		time.Sleep(statelog.ElectionBarrierBudget)
+		_ = run.note(errUsageUnknown)
+	}
+}
+
+// A TICK STOPS AT THE FIRST STEP REFUSED AGAIN: the stall has not cleared, so
+// every step after it would wait out the same barrier to be refused the same
+// way, holding the tick five waits long. The rest stay due, and the next tick
+// starts with another step, so none always shadows the others.
+//
+// Mutation: go on after a refusal for now, or run the due steps in the pass's
+// order rather than the longest due first, and this goes red.
+func TestATickStopsAtTheFirstStepRefusedAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, rec := followEngine(t)
+		stalled := true
+		steps := make([]*stalledStep, 5)
+		for i := range steps {
+			steps[i] = &stalledStep{stalled: &stalled}
+			e.followStep(t.Context(), fmt.Sprint("step ", i), nil, steps[i].stalledRun)
+		}
+		runs := func() []int {
+			out := make([]int, len(steps))
+			for i, s := range steps {
+				out[i] = s.runs
+			}
+			return out
+		}
+
+		time.Sleep(configplane.ReconcileInterval)
+		start := time.Now()
+		e.retryFollowSteps(t.Context())
+		if took := time.Since(start); took != statelog.ElectionBarrierBudget {
+			t.Errorf("the tick took %v, want one barrier wait (%v)", took,
+				statelog.ElectionBarrierBudget)
+		}
+		if got := runs(); !slices.Equal(got, []int{2, 1, 1, 1, 1}) {
+			t.Errorf("the steps ran %v times after one stalled tick, want only "+
+				"the first again", got)
+		}
+		if got := pendingGauge(t, rec); got != 5 {
+			t.Errorf("the gauge reads %v pending, want all 5", got)
+		}
+
+		followTick(t.Context(), e)
+		if got := runs(); !slices.Equal(got, []int{2, 2, 1, 1, 1}) {
+			t.Errorf("the steps ran %v times after a second stalled tick, want "+
+				"the second step next", got)
+		}
+
+		stalled = false
+		followTick(t.Context(), e)
+		if got := runs(); !slices.Equal(got, []int{3, 3, 2, 2, 2}) ||
+			len(e.followPending) != 0 {
+			t.Errorf("the steps ran %v times with %d pending once the stall "+
+				"cleared, want every one once more and none", got, len(e.followPending))
+		}
+	})
+}
+
+// targetPlane is the coordination store's activation pointer, read through
+// Target alone, counting its reads.
+type targetPlane struct {
+	coord.Plane
+	err   error
+	reads int
+}
+
+func (p *targetPlane) Target(context.Context) (coord.Activation, bool, error) {
+	p.reads++
+	return coord.Activation{}, false, p.err
+}
+
+// A TICK RUNS ITS PENDING STEPS AFTER ITS OWN WORK, on each way out of it: a
+// pending step's wait under a stall must not hold the pointer's read, and a
+// node whose pointer is unreadable or never set still runs its steps.
+//
+// Mutation: run the pending steps before the pointer's read, or only past it,
+// and this goes red.
+func TestATickRunsItsPendingStepsAfterItsOwnWork(t *testing.T) {
+	t.Parallel()
+	for name, err := range map[string]error{
+		"nothing activated":     nil,
+		"an unreadable pointer": errors.New("coordination store unreachable"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e, _ := followEngine(t)
+				plane := &targetPlane{err: err}
+				readsSeen := -1
+				e.followStep(t.Context(), "step", nil, func(_ context.Context, run *followRun) {
+					if readsSeen == -1 {
+						readsSeen = 0
+						_ = run.note(errUsageUnknown)
+						return
+					}
+					readsSeen = plane.reads
+				})
+				time.Sleep(configplane.ReconcileInterval)
+				_ = (&Reconciler{engine: e, plane: plane}).Tick(t.Context())
+				if readsSeen != 1 || len(e.followPending) != 0 {
+					t.Errorf("the pending step ran having seen %d pointer read(s), "+
+						"with %d pending, want after the tick's one read and none",
+						readsSeen, len(e.followPending))
+				}
+			})
+		})
+	}
 }
 
 // refusingRooms is one node's unit-room writer that hands each write's attempts

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/authz"
@@ -93,66 +94,79 @@ func (e *Engine) followStep(ctx context.Context, name string, was map[string]boo
 
 	p := &pendingStep{name: name, step: step, run: &followRun{}}
 	step(ctx, p.run)
-	e.settleFollowStep(ctx, p, was[name])
-}
-
-// retryFollowSteps runs every pending step that is due, on the reconciler's
-// tick ([Reconciler.Tick]). Nothing runs once a drain has begun.
-func (e *Engine) retryFollowSteps(ctx context.Context) {
-	e.applying.Lock()
-	defer e.applying.Unlock()
-	if e.stopped || len(e.followPending) == 0 {
-		return
-	}
-	now := time.Now()
-	steps := e.followPending
-	e.followPending = nil
-	for _, p := range steps {
-		if p.due.After(now) || ctx.Err() != nil {
-			e.followPending = append(e.followPending, p)
-			continue
-		}
-		p.run.refused = nil
-		p.step(ctx, p.run)
-		if ctx.Err() != nil {
-			// A run cut short by the process ending says nothing of the
-			// store: kept as it was.
-			e.followPending = append(e.followPending, p)
-			continue
-		}
-		e.settleFollowStep(ctx, p, true)
-	}
-	e.recordFollowPending()
-}
-
-// settleFollowStep keeps p pending if its run met a refusal for now, logging
-// each change of standing once: going pending, and clearing.
-func (e *Engine) settleFollowStep(ctx context.Context, p *pendingStep, was bool) {
 	refused := p.run.refused
 	if refused == nil {
-		if was {
-			log.InfoContext(ctx, "follow_step_cleared", "step", p.name,
-				"detail", "no write in it is refused for now any more; a "+
-					"failure for good is logged by the step itself")
+		if was[name] {
+			logFollowCleared(ctx, name)
 		}
-		e.recordFollowPending()
 		return
 	}
-	// AS FAR APART AS THE REFUSAL ASKS ([statelog.RetryAfter]), the undecided
-	// scale where it asks nothing. The tick is what runs it, so the spacing is
-	// the longer of that and the reconcile interval (15 s,
-	// [configplane.ReconcileInterval]): a 2 s hint is honoured at the next
-	// tick, and no timer of its own runs it sooner.
-	p.due = time.Now().Add(statelog.RetryAfter(refused,
-		time.Duration(authz.RetryUndecidedSeconds)*time.Second))
+	p.schedule()
 	e.followPending = append(e.followPending, p)
 	e.recordFollowPending()
-	if !was {
-		log.InfoContext(ctx, "follow_step_pending", "step", p.name,
+	if !was[name] {
+		log.InfoContext(ctx, "follow_step_pending", "step", name,
 			"reason", string(refused.Reason), "error", refused.Error(),
 			"detail", "the reconciler's tick runs the step again until it "+
 				"lands or a newer config apply replaces it")
 	}
+}
+
+// retryFollowSteps runs the pending steps that are due, the longest due
+// first, so no step always shadows the others, on the reconciler's tick
+// ([Reconciler.Tick]). It STOPS AT THE FIRST REFUSED FOR NOW AGAIN: the
+// condition has not cleared, and each step after it would wait as long (a
+// broker election, under a stall) to be refused the same way; they stay due
+// for the next tick. A step that lands, or is refused for good, lets the run
+// go on. Nothing runs once a drain has begun.
+func (e *Engine) retryFollowSteps(ctx context.Context) {
+	e.applying.Lock()
+	defer e.applying.Unlock()
+	if e.stopped {
+		return
+	}
+	now := time.Now()
+	due := make([]*pendingStep, 0, len(e.followPending))
+	for _, p := range e.followPending {
+		if !p.due.After(now) {
+			due = append(due, p)
+		}
+	}
+	slices.SortStableFunc(due, func(a, b *pendingStep) int { return a.due.Compare(b.due) })
+	defer e.recordFollowPending()
+	for _, p := range due {
+		p.run.refused = nil
+		p.step(ctx, p.run)
+		switch {
+		case ctx.Err() != nil:
+			// Cut short by the process ending, which says nothing of the
+			// store: kept, still due.
+			return
+		case p.run.refused != nil:
+			p.schedule()
+			return
+		}
+		e.followPending = slices.DeleteFunc(e.followPending,
+			func(held *pendingStep) bool { return held == p })
+		logFollowCleared(ctx, p.name)
+	}
+}
+
+// schedule sets when p is due again: AS FAR APART AS ITS REFUSAL
+// ASKS ([statelog.RetryAfter]), the undecided scale where it asks nothing. The
+// tick is what runs it, so the spacing is the longer of that and the reconcile
+// interval (15 s, [configplane.ReconcileInterval]): a 2 s hint is honoured at
+// the next tick, and no timer of its own runs it sooner.
+func (p *pendingStep) schedule() {
+	p.due = time.Now().Add(statelog.RetryAfter(p.run.refused,
+		time.Duration(authz.RetryUndecidedSeconds)*time.Second))
+}
+
+// logFollowCleared says a pending step is no longer pending.
+func logFollowCleared(ctx context.Context, name string) {
+	log.InfoContext(ctx, "follow_step_cleared", "step", name,
+		"detail", "no write in it is refused for now any more; a failure for "+
+			"good is logged by the step itself")
 }
 
 // recordFollowPending publishes how many follow steps are pending.
