@@ -2,8 +2,11 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"path/filepath"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -16,6 +19,8 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
 // errUsageUnknown is the refusal a broker stall gives a write: one that clears
@@ -329,6 +334,67 @@ func TestATickRunsItsPendingStepsAfterItsOwnWork(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// attemptingPlane names an activation this node has not applied, whose body
+// is gone, so a tick reaches the apply and the apply fails at its first read;
+// with activation nil, nothing is activated.
+type attemptingPlane struct {
+	coord.Plane
+	activation *coord.Activation
+	bodies     int
+}
+
+func (p *attemptingPlane) Target(context.Context) (coord.Activation, bool, error) {
+	if p.activation == nil {
+		return coord.Activation{}, false, nil
+	}
+	return *p.activation, true, nil
+}
+
+func (p *attemptingPlane) Body(context.Context, coord.Activation) (json.RawMessage, bool, error) {
+	p.bodies++
+	return nil, false, nil
+}
+
+func (p *attemptingPlane) RecordApply(context.Context, coord.NodeApply) error { return nil }
+
+// A TICK THAT ATTEMPTS AN APPLY RUNS NO PENDING STEP, even one that is due and
+// even when the apply fails: the next tick that attempts none runs it.
+//
+// Mutation: drop the attempt's mark or the guard on it, and this goes red.
+func TestATickThatAttemptsAnApplyLeavesPendingStepsToTheNext(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
+	t.Cleanup(func() { _ = db.Close() })
+	e, _ := followEngine(t)
+	plane := &attemptingPlane{activation: &coord.Activation{Epoch: 1, RevisionID: "r1"}}
+	r := &Reconciler{engine: e, configs: db.Configs(), plane: plane,
+		log: slog.New(slog.DiscardHandler), now: time.Now}
+	runs := 0
+	e.followStep(t.Context(), "step", nil, func(_ context.Context, run *followRun) {
+		if runs++; runs == 1 {
+			_ = run.note(errUsageUnknown)
+		}
+	})
+	e.followPending[0].due = time.Time{} // due now, whatever its refusal's hint
+
+	if err := r.Tick(t.Context()); !errors.Is(err, store.ErrNoRevision) || plane.bodies != 1 {
+		t.Fatalf("the tick answered %v after %d body read(s), want an apply "+
+			"attempted and failed on the missing body", err, plane.bodies)
+	}
+	if runs != 1 || len(e.followPending) != 1 {
+		t.Errorf("a tick that attempted an apply ran the pending step: %d run(s), "+
+			"%d pending, want 1 and 1", runs, len(e.followPending))
+	}
+	plane.activation = nil
+	if err := r.Tick(t.Context()); err != nil {
+		t.Fatalf("a tick with nothing activated: %v", err)
+	}
+	if runs != 2 || len(e.followPending) != 0 {
+		t.Errorf("the next tick, which attempted no apply, left the step at %d "+
+			"run(s) with %d pending, want 2 and none", runs, len(e.followPending))
 	}
 }
 
