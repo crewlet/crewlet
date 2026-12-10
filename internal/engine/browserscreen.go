@@ -3,9 +3,12 @@ package engine
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
@@ -16,8 +19,9 @@ import (
 
 // browserOpening is a job's browser as the bridge holds it, the session's
 // Browser: its hub, which serves the relay's verbs, and the job's control the
-// hub asks, nil where the node follows no control, which the input server
-// reaches through the bridge's verdict as the view server reaches the hub.
+// hub asks, nil where the node follows no control, which the input server and
+// a run's wait_for_browser reach through the bridge's verdict as the view
+// server reaches the hub.
 type browserOpening struct {
 	*screen.Hub
 	control *control.Job
@@ -94,6 +98,40 @@ func (h heldControls) Opening(seat uuid.UUID, turn, launch string) (*control.Job
 		return o.control, verdict
 	}
 	return nil, verdict
+}
+
+// runBrowserWaits is where a run's `wait_for_browser` waits
+// ([builtin.BrowserWaits]): on the control of the job whose bridge made the
+// call, found through the bridge's verdict as the view and input servers find
+// it, on the seat the bridge keys its sessions by. A job this node does not
+// serve, its seat moving, is unknown, never an end. Nobody can take the
+// browser of a job with none, whose hub never serves, or with no control or a
+// box that cannot hold ([control.Job.Wait]). A HUB NOT SERVING AS ITS JOB CALLS
+// NEVER WILL: its launch tells it before the job starts
+// ([sandbox.Opening.BrowserReady]), so its browser, withheld or below the
+// floor, relays nothing to take. A turn naming no agent seat, which the tool
+// refuses before it asks, is a fault.
+type runBrowserWaits struct{ engine *Engine }
+
+var _ builtin.BrowserWaits = runBrowserWaits{}
+
+func (w runBrowserWaits) Wait(ctx context.Context, turn *turnctx.Turn, launch string,
+	bound time.Duration) (control.Ends, error) {
+
+	seat, err := uuid.Parse(turn.AgentID())
+	if err != nil {
+		return control.Ends{}, fmt.Errorf("engine: wait on the browser of job %s: %w: %w", launch,
+			mcpbridge.ErrSeatless, err)
+	}
+	b, verdict := w.engine.bridge.ScreenOf(seat, turn.RunID, launch)
+	if verdict != httprelay.Serve {
+		return control.Unavailable(), nil
+	}
+	o, _ := b.(*browserOpening)
+	if o == nil || !o.Serving() {
+		return control.Untakable(), nil
+	}
+	return o.control.Wait(ctx, bound)
 }
 
 // armBrowserScreens builds this node's reader of its seats' browsers' state,

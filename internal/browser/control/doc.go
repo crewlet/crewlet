@@ -186,9 +186,9 @@
 //
 // # A run waits for a hand-back
 //
-// A run waits for a hand-back through [Job.Wait], for a bound its caller
-// sets. Every end a job queues words for stays untold until a wait answers
-// it, the newest
+// A run's wait_for_browser waits through [Job.Wait] (internal/agent/builtin),
+// for a bound inside the tightest clock a call runs under. Every end a job
+// queues words for stays untold until a wait answers it, the newest
 // [coord.MaxBrowserControlEnds] as the box keeps its own, a hand-back's note
 // with it: a wait answers them all at once, oldest first, each once its trace
 // is published, with the box's report or at [HoldReportWait] without it, so
@@ -204,7 +204,14 @@
 // so does a job whose box cannot hold, once no end is untold: its newest
 // check-in says the box's supervisor answers, and none named the hold among
 // what it plays, which a take refuses as the box's, a launch's helper never
-// changing; a wait in hand is answered as such a check-in comes.
+// changing; a wait in hand is answered as such a check-in comes. The engine
+// answers so without asking the job where its hub never serves, its browser
+// withheld or below the live view's floor: the launch tells the hub before the
+// job starts, so one not serving as its run waits never will. So a wait says
+// nobody can take the browser only where no read offers anybody a take of it
+// (internal/browser/screen's Status.Takable): its hub tells no control, or its
+// record decides the outcome. Where a read may yet offer one, as before the
+// box's first check-in, it waits.
 //
 // The untold ends are the job's own: an end an earlier launch's job queued, as
 // before a park or a relaunch, or an earlier opening's, as before a seat move

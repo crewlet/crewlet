@@ -115,8 +115,11 @@ const (
 )
 
 // WaitForBrowser waits, within one call, for a person who took a browser
-// seat's browser to hand it back (internal/browser/control's Wait), whose
-// answers name it.
+// seat's browser to hand it back (internal/browser/control's Wait): offered on
+// the executor run's surface of a browser seat alone, beside [AskAndWait], and
+// named by no authority row. The builtins implement it, the engine hands it to
+// the runner, and the words a person's hold refuses a browser call with name
+// it.
 const WaitForBrowser = "wait_for_browser"
 
 // The onboarding pass's two tools, which the builtins implement. The runner

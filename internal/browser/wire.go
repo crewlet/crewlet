@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // The wire a box's relay posts its browser on (the package doc, "The box's
@@ -815,8 +817,9 @@ const (
 // browser, which the brief a run with a browser is given repeats, so what it
 // is promised is what it is told: true of every hold, however it ends.
 const (
-	// OtherWorkWords tells the model what to do while a person holds it.
-	OtherWorkWords = "Do other work until they hand it back."
+	// OtherWorkWords tells the model what to do while a person holds it: its
+	// other work, or the wait its run's surface offers a browser seat.
+	OtherWorkWords = "Do other work, or call " + toolname.WaitForBrowser + " to wait until they hand it back."
 	// GoOnWords tells it a person's control never ends its run.
 	GoOnWords = "Never end your run because a person has your browser."
 )

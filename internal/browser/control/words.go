@@ -21,7 +21,8 @@ const (
 	notTakenWords = "Nobody has your browser. Call " + toolname.WaitForBrowser + " again to go on waiting " +
 		"for a person to take it and hand it back, or go on with your work."
 	// untakableWords is a wait nobody can take the browser for: its node
-	// follows no control, or its box cannot hold.
+	// follows no control, its hub serves no browser to take, or its box
+	// cannot hold.
 	untakableWords = "Nobody can take your browser now, so there is nothing to wait for."
 	// unknownWords is a wait at its bound while the lease is unread, or with
 	// no opening of the job's to ask: unknown is no end.

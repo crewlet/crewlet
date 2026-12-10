@@ -24,8 +24,11 @@ type bounded interface {
 // callFloor is the bound of a tool that declares none: the engine's one-call
 // ceiling ([crewletmcp.DefaultRequestTimeout], five minutes), so a tool has one
 // ceiling whatever the transport. Every engine builtin bounds itself under it,
-// the longest a Gitlet code write: two attempts of up to 112 seconds each
-// (internal/estate's Timing.GitWriteAttemptFor), 224 seconds.
+// the longest `wait_for_browser`: four minutes, and up to ten seconds past
+// them for the report of an end it answers (internal/agent/builtin's
+// waitForBrowserBound, internal/browser/control's HoldReportWait); next a
+// Gitlet code write, two attempts of up to 112 seconds each (internal/estate's
+// Timing.GitWriteAttemptFor), 224 seconds.
 const callFloor = crewletmcp.DefaultRequestTimeout
 
 // callMargin covers the bridge's fixed waits around a tool, about nineteen

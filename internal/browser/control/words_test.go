@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // holdSentences is every sentence a hold carries for holder since since,
@@ -286,13 +287,14 @@ var worstNote = strings.Repeat("\U0001F600", browser.MaxNoteChars)
 // THE WORDS OF EVERY END FIT THE BOX'S BOUND: every sentence a hold carries,
 // every end's and a hand-back's with its note, at its worst, is at least a
 // byte and at most browser.MaxHoldWordsBytes, the bound the box refuses a
-// hold's words and an end's past. Its worst is a holder whose seat handle, at
+// hold's words and an end's past, and the refusal and the cut still name the
+// wait for a hand-back there. Its worst is a holder whose seat handle, at
 // iam.MaxLogin, spells the job's session fence four times over, each
 // neutralised to the longer marker of a token removed: no letter a handle may
 // hold grows further; and the note at worstNote.
 //
 // Mutations, each red: lower the bound under the stopped call's words; let a
-// note run to 2,000 characters.
+// note run to 2,000 characters; close the refusal without naming the wait.
 func TestTheWordsOfEveryEndFitTheBoxsBound(t *testing.T) {
 	t.Parallel()
 	b := provenance.NewBoundary()
@@ -306,6 +308,9 @@ func TestTheWordsOfEveryEndFitTheBoxsBound(t *testing.T) {
 		if len(words) == 0 || len(words) > browser.MaxHoldWordsBytes {
 			t.Errorf("the %s words run %d bytes at their worst, past 1 to %d", kind, len(words),
 				browser.MaxHoldWordsBytes)
+		}
+		if (kind == "refusal" || kind == "cut") && !strings.Contains(words, "call "+toolname.WaitForBrowser) {
+			t.Errorf("the %s words at their worst name no %s: %q", kind, toolname.WaitForBrowser, words)
 		}
 		if len(words) > longest {
 			longest, which = len(words), kind

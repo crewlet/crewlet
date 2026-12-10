@@ -72,7 +72,8 @@ type Tab struct {
 func Unavailable() Ends { return Ends{Outcome: OutcomeUnavailable, Ends: []End{}, Next: unknownWords} }
 
 // Untakable is a wait's answer where nobody can take the browser: a job whose
-// node follows no control, or whose box cannot hold ([Job.Wait]).
+// node follows no control or whose box cannot hold ([Job.Wait]), or whose hub
+// never serves, which its caller answers without asking it.
 func Untakable() Ends { return Ends{Outcome: OutcomeNotTaken, Ends: []End{}, Next: untakableWords} }
 
 // untoldEnd is an end of a person's control the job told its box of that no
