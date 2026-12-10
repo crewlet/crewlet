@@ -36,6 +36,40 @@ import (
 // fraction is the nanoseconds (parseKubeIdentity).
 const kubeStatFormat = "%d %i %s %h %Y %Z|%y|%z"
 
+// kubeHeaderMost is the longest first line a read's exec may print, the
+// [kubeFile] word and its open's identity ([kubeStatFormat]): six numbers of at
+// most 20 characters (a 64-bit value and its sign), two times as text of at
+// most 48 (a year of 12 digits and its sign, the nanoseconds and the zone),
+// their separators and the newline, 237 bytes; doubled, for a stat that pads a
+// field. A longer line is no identity: it is refused once the buffer of this
+// size it is read through fills ([kubeHeader]).
+const kubeHeaderMost = 2 * (len(kubeFile) + 1 + 6*20 + 5 + 2*(1+48) + 1)
+
+// kubeHeaderLongError is a read's first line past [kubeHeaderMost].
+type kubeHeaderLongError struct {
+	box, path string
+}
+
+func (e *kubeHeaderLongError) Error() string {
+	return fmt.Sprintf("sandbox: kubernetes box %s answered a read of %s with a first line past the %d bytes "+
+		"an open's identity takes", e.box, e.path, kubeHeaderMost)
+}
+
+// kubeHeaderReader is the reader a read's exec is read through: one of
+// [kubeHeaderMost] bytes, which holds its first line ([kubeHeader]); a read of
+// the stream past it at least that long goes to the exec directly.
+func kubeHeaderReader(r io.Reader) *bufio.Reader { return bufio.NewReaderSize(r, kubeHeaderMost) }
+
+// kubeHeader is the first line of r, a [kubeHeaderReader], read no further
+// than its buffer: a longer one is refused.
+func kubeHeader(r *bufio.Reader, box, path string) (string, error) {
+	line, err := r.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) || len(line) > kubeHeaderMost {
+		return "", &kubeHeaderLongError{box: box, path: path}
+	}
+	return string(line), err
+}
+
 // kubeEnd is the word of a read's last line on stderr: the open's identity
 // once it read.
 const kubeEnd = "crewlet-end"
@@ -129,7 +163,7 @@ type kubeSpan func(size int64) (from, most int64, err error)
 func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (FileIdentity, *kubeStream, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
-	s := &kubeStream{r: bufio.NewReader(pr), pr: pr, cancel: cancel, done: make(chan struct{})}
+	s := &kubeStream{r: kubeHeaderReader(pr), pr: pr, cancel: cancel, done: make(chan struct{})}
 	var payload io.Reader
 	if span != nil {
 		seek, sought := io.Pipe()
@@ -150,7 +184,7 @@ func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (Fi
 		}
 		pw.CloseWithError(err)
 	}()
-	header, err := s.r.ReadString('\n')
+	header, err := kubeHeader(s.r, b.id, p)
 	if err != nil {
 		_ = s.Close()
 		if errors.Is(err, io.EOF) {

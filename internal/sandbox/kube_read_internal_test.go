@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -74,4 +76,51 @@ func TestAKubernetesReadSizesNothingInTheBox(t *testing.T) {
 				len(read), err, len(tc.want), tc.fails)
 		}
 	}
+}
+
+// A KUBERNETES READ'S IDENTITY LINE IS HELD TO ITS BOUND ([kubeHeaderMost]):
+// a first line of the bound is read whole, and one a byte past it, or far past
+// it, is refused, having read no more of the exec than the bound.
+//
+// Mutation: read the line with ReadString, or through a larger buffer, and the
+// line past the bound is read on.
+func TestAKubernetesReadsIdentityLineIsHeldToItsBound(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		line    int
+		refused bool
+	}{
+		"at the bound":     {line: kubeHeaderMost},
+		"a byte past it":   {line: kubeHeaderMost + 1, refused: true},
+		"far past the end": {line: 1 << 20, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			line := kubeFile + " " + strings.Repeat("9", tc.line-len(kubeFile)-2) + "\n"
+			out := &readCount{r: strings.NewReader(line + "the file's bytes")}
+			got, err := kubeHeader(kubeHeaderReader(out), "b", "/home/user/f")
+			var long *kubeHeaderLongError
+			switch {
+			case tc.refused && !errors.As(err, &long):
+				t.Errorf("a first line of %d bytes was answered %d bytes (%v), want it refused", tc.line, len(got), err)
+			case !tc.refused && (err != nil || got != line):
+				t.Errorf("a first line of %d bytes was answered %d bytes (%v), want it whole", tc.line, len(got), err)
+			}
+			if out.n > kubeHeaderMost {
+				t.Errorf("the line's read took %d bytes of the exec, past the %d bound", out.n, kubeHeaderMost)
+			}
+		})
+	}
+}
+
+// readCount is r, counting the bytes read from it.
+type readCount struct {
+	r io.Reader
+	n int
+}
+
+func (c *readCount) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += n
+	return n, err
 }
