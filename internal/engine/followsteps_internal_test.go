@@ -338,3 +338,60 @@ func TestAFounderSeedRefusedForNowIsIssuedOnItsNextRun(t *testing.T) {
 		t.Error("the new seed's invitation is not open after a second run")
 	}
 }
+
+// FOLLOWCOMPANY'S FIVE STORE WRITES ARE RETRIED, in its order, and the
+// repositories' reconcile, which keeps a backoff of its own, is not: a step
+// left out of the pending set waits for the next apply after a stall, and one
+// moved changes what a released inbox finds written.
+//
+// Mutation: flip any step's retried, or move one, and this goes red.
+func TestFollowCompanyRetriesItsFiveStoreWritesInOrder(t *testing.T) {
+	t.Parallel()
+	var names, retried, reports []string
+	for _, w := range (&Engine{}).followWrites(&Company{}) {
+		names = append(names, w.name)
+		if w.retried {
+			retried = append(retried, w.name)
+		}
+		if w.report != "" {
+			reports = append(reports, w.report)
+		}
+	}
+	for _, tc := range []struct {
+		what      string
+		got, want []string
+	}{
+		{"the steps", names, []string{"tracker_projects", "knowledge_containers",
+			"unit_rooms", "auto_join_rooms", "code_repos", "founder_seed"}},
+		{"the retried steps", retried, []string{"tracker_projects", "knowledge_containers",
+			"unit_rooms", "auto_join_rooms", "founder_seed"}},
+		{"what the apply records", reports, []string{"tracker_projects",
+			"knowledge_containers", "chat_rooms", "code_repos", "founder_seed"}},
+	} {
+		if !slices.Equal(tc.got, tc.want) {
+			t.Errorf("%s are %v, want %v", tc.what, tc.got, tc.want)
+		}
+	}
+}
+
+// A RETRIED WRITE GOES THROUGH THE PENDING SET AND NO OTHER DOES, whatever the
+// table holds ([TestFollowCompanyRetriesItsFiveStoreWritesInOrder]).
+//
+// Mutation: run a retried write directly, or every write through the set,
+// and this goes red.
+func TestOnlyARetriedFollowWriteIsKeptPending(t *testing.T) {
+	t.Parallel()
+	e, _ := followEngine(t)
+	refused := func(_ context.Context, run *followRun) { _ = run.note(errUsageUnknown) }
+	reported := e.runFollowWrites(t.Context(), []followWrite{
+		{"a", "a", true, refused}, {"b", "", false, refused}, {"c", "bc", true, refused},
+	}, nil)
+	var pending []string
+	for _, p := range e.followPending {
+		pending = append(pending, p.name)
+	}
+	if !slices.Equal(pending, []string{"a", "c"}) || !slices.Equal(reported, []string{"a", "bc"}) {
+		t.Errorf("pending %v, reported %v; want a and c pending, a and bc reported",
+			pending, reported)
+	}
+}
