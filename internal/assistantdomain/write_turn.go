@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -148,6 +149,9 @@ func (w *Writer) OpenTurn(ctx context.Context, c Call, t NewTurn) (int, statelog
 			return 0, statelog.Result{}, err
 		}
 	}
+	if err := checkIncarnation(t.Node, t.Incarnation); err != nil {
+		return 0, statelog.Result{}, err
+	}
 	pageTitle, pageScreen, err := w.sealPage(t.Page,
 		AAD(t.Conversation, RecordTurn, t.Turn, ColumnPageTitle))
 	if err != nil {
@@ -187,12 +191,10 @@ func (w *Writer) OpenTurn(ctx context.Context, c Call, t NewTurn) (int, statelog
 			}
 			seq = row.turns + 1
 			return decision(stamp, c.By, subject, OpTurnOpened, scope, c.OpID, TurnOpened{
-				V: baseRecordVersion, Turn: t.Turn.String(), Owner: c.Owner.String(),
-				Seq: seq, Node: t.Node, Incarnation: t.Incarnation, PromptVersion: t.PromptVersion,
-				Model:       t.Model,
-				ProviderKey: t.ProviderKey, TraceID: t.TraceID,
-				PageTitleSealed: pageTitle, PageScreen: pageScreen, Browser: t.Browser,
-				Asked: t.Asked,
+				V: baseRecordVersion, Turn: t.Turn.String(), Owner: c.Owner.String(), Seq: seq,
+				Node: t.Node, Incarnation: t.Incarnation,
+				PromptVersion: t.PromptVersion, Model: t.Model, ProviderKey: t.ProviderKey, TraceID: t.TraceID,
+				PageTitleSealed: pageTitle, PageScreen: pageScreen, Browser: t.Browser, Asked: t.Asked,
 			}, at)
 		}))
 	return seq, res, err
@@ -462,13 +464,24 @@ func (w *Writer) ParkTurn(ctx context.Context, c Call, turn uuid.UUID, parked []
 		})
 }
 
+// checkIncarnation refuses an incarnation that is not a boot of node: a stop
+// from another node is addressed to it, and one naming no process, or another
+// node's, would leave the turn unstoppable or stop nothing.
+func checkIncarnation(node, process string) error {
+	if of, _, ok := incarnation.Split(process); !ok || of != node {
+		return invalid("the incarnation %q is not a boot of the node %q", process, node)
+	}
+	return nil
+}
+
 // ResumeTurn hands a parked turn to the runner on node, in the process
 // incarnation names ([NewTurn.Incarnation]).
 func (w *Writer) ResumeTurn(ctx context.Context, c Call, turn uuid.UUID, node, incarnation string) (statelog.Result,
 	error) {
 
 	if err := errors.Join(checkText("the node", node, TitleMaxBytes),
-		checkText("the incarnation", incarnation, TitleMaxBytes)); err != nil {
+		checkText("the incarnation", incarnation, TitleMaxBytes),
+		checkIncarnation(node, incarnation)); err != nil {
 		return statelog.Result{}, err
 	}
 	return w.onTurn(ctx, c, turn, OpTurnResumed, statelog.PatternArbitrated,
