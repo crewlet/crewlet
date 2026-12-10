@@ -453,8 +453,8 @@ func (l *DomainLog) SetMaxBytes(ctx context.Context, maxBytes uint64) error {
 	// ASKED AS A METADATA WRITE ([Queue.askWrite]): the same whole
 	// configuration applied twice is applied once.
 	err = l.q.askWrite(ctx, func(ctx context.Context) error {
-		_, err := l.js.UpdateStream(ctx, config)
-		return err
+		_, updateErr := l.js.UpdateStream(ctx, config)
+		return updateErr
 	}, nil)
 	if jsprovision.OutOfCapacity(err) {
 		// NAMED, as a refused create is: the broker answers a raise it

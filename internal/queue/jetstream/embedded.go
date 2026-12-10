@@ -1601,8 +1601,8 @@ func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.Str
 	name := "feed_" + nuid.Next()
 	var cons jetstream.Consumer
 	err = q.askWrite(ctx, func(ctx context.Context) error {
-		var err error
-		cons, err = q.js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
+		var createErr error
+		cons, createErr = q.js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
 			Name:          name,
 			FilterSubject: pattern,
 			// From here on: replaying history on every browser refresh would be
@@ -1614,7 +1614,7 @@ func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.Str
 			// even without an Unsubscribe.
 			InactiveThreshold: ephemeralInactive,
 		})
-		return err
+		return createErr
 	}, func(int) { q.noteConsumerProposal() })
 	if err != nil {
 		cancel()
