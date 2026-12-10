@@ -1891,6 +1891,127 @@ test.each([
   }
 });
 
+// A PRESS A HOLD SPENT TAKES NO RUN (ADR-0186): Continue on a held browser
+// step, its check inside the engine's gap, is taken by the engine, but Ask
+// Crewlet's reopen of the step before, which holds both and clears the
+// step's check, is drawn before the press's answer, which it spends. Once the
+// step before is done again and the gap is out, the step waits for Continue,
+// drawing no run's page, and Continue checks it before the app is asked.
+// Mutation: keep the run the spent press took, and the step draws its run's
+// page and Continue asks the app with no check.
+test("a press a hold spent before its answer came back takes no run, so Continue checks the step first", async () => {
+  vi.useFakeTimers();
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const missing = () => ({ outcome: "missing" as const, said: "", at: new Date().toISOString() });
+  let now: AssistantPlanCard = {
+    ...browserPlan,
+    mode: "auto",
+    proceeded: 1,
+    version: 1,
+    steps: browserPlan.steps.map((s) =>
+      s.id === "reader"
+        ? {
+            ...s,
+            watch: "check" as const,
+            state: "failed" as const,
+            check: missing(),
+            awaits_press: true,
+          }
+        : s,
+    ),
+  };
+  const set = (moves: Record<string, (s: AssistantPlanStep) => AssistantPlanStep>) => {
+    now = {
+      ...now,
+      version: (now.version ?? 0) + 1,
+      steps: now.steps.map((s) => moves[s.id]?.(s) ?? s),
+    };
+  };
+  // A PRESS IS TAKEN AT ONCE and answered once `answered` opens; a check is
+  // recorded once `recorded` opens; a claim of a held step is refused.
+  const answered = gateOpen();
+  const recorded = gateOpen();
+  let checks = 0;
+  let claims = 0;
+  call.mockImplementation(
+    async (route: string, body: { step?: string; act?: AssistantPlanAct; tab?: string }) => {
+      const id = body?.step ?? "";
+      if (route === "POST /assistant/cards/{id}/plan/check") {
+        checks++;
+        await recorded.wait;
+        set({
+          [id]: ({ awaits_press: _held, ...s }) => ({ ...s, state: "failed", check: missing() }),
+        });
+      } else if (route === "POST /assistant/cards/{id}/plan/claim") {
+        claims++;
+        if (now.steps.find((s) => s.id === id)?.awaits_press) {
+          throw new LeaseError(409, { error: "invalid_input", message: "held" }, null, true);
+        }
+        set({ [id]: (s) => ({ ...s, claim: { act: body.act!, tab: body.tab! } }) });
+      } else if (route === "POST /assistant/cards/{id}/plan/resume") {
+        set({
+          [id]: ({ claim: _claim, awaits_press: _held, ...s }) => ({
+            ...s,
+            presses: (s.presses ?? 0) + 1,
+          }),
+        });
+        const answer = now;
+        await answered.wait;
+        return answer;
+      }
+      return now;
+    },
+  );
+  const desk = declinableDesktop(false);
+  const step = () => stepItem("Invite the company reader");
+  const says = () => ({
+    checks,
+    claims,
+    asked: desk.pending.length,
+    page:
+      within(step()).queryByRole("article", { name: "Play Console › Users and permissions" }) !==
+      null,
+  });
+  const read = async () => {
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await wait(700);
+  };
+  try {
+    drawOpen(now, true);
+    await wait(700);
+    fireEvent.click(within(step()).getByRole("button", { name: "Continue" }));
+    await wait(0);
+    // THE MODEL'S REOPEN of the step before, drawn while the press's answer is out.
+    set({
+      enabled: (s) => ({ ...s, state: "next", awaits_press: true }),
+      reader: ({ check: _check, claim: _claim, run: _run, ...s }) => ({
+        ...s,
+        state: "waiting",
+        awaits_press: true,
+      }),
+    });
+    await read();
+    await act(async () => answered.open());
+    await wait(700);
+    set({
+      enabled: ({ awaits_press: _held, ...s }) => ({ ...s, state: "done" }),
+      reader: (s) => ({ ...s, state: "next" }),
+    });
+    await read();
+    await wait(11_000);
+    expect(says()).toEqual({ checks: 0, claims: 0, asked: 0, page: false });
+    fireEvent.click(within(step()).getByRole("button", { name: "Continue" }));
+    await wait(700);
+    expect(says()).toEqual({ checks: 1, claims: 0, asked: 0, page: false });
+    await act(async () => recorded.open());
+    await wait(700);
+    expect(says()).toEqual({ checks: 1, claims: 1, asked: 1, page: true });
+  } finally {
+    vi.useRealTimers();
+    removeDesktop();
+  }
+});
+
 /** What the engine says of a check it cannot record now, naming no wait. */
 const NO_CHECK = "This node cannot record a check now.";
 

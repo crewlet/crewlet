@@ -1536,21 +1536,25 @@ export function Plan({
     // not, so this view may claim its act once more; a press on the step's
     // first run takes it, the step's act until the press's own claim is read
     // ([takeRun]). A card no longer drawn claims nothing, but for the app's
-    // question it already asked, which goes on as the app answers ([claimed]).
+    // question it already asked, which goes on as the app answers ([claimed]),
+    // and nor does a press a hold drawn since spent ([arm]).
     const run = isFirstRun(act);
     const takes = run ? () => takeRun(plan.plan_id, step.id, began) : undefined;
     const taken = move("resume", step.id, takes).then(async (took) => {
-      const goes = alive.current || atPress;
-      if (took && !goes && run) tookRun(plan.plan_id, step.id, began, null);
-      if (!took || !goes) return false;
-      // ASKED FROM THE PRESS, so what its own act answers is its own, and
-      // where the engine took it, so a hold since spends it ([arm]).
-      arm(plan.plan_id, { own: [step.id], at: took.version ?? 0 }, began);
-      startedOver(plan.plan_id, step.id);
-      return (
-        claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act), began) &&
-        (await claimed(step, act, began, atPress))
-      );
+      if (!took) return false;
+      if (alive.current || atPress) {
+        // ASKED FROM THE PRESS, so what its own act answers is its own, and
+        // where the engine took it, so a hold since spends it ([arm]).
+        arm(plan.plan_id, { own: [step.id], at: took.version ?? 0 }, began);
+        startedOver(plan.plan_id, step.id);
+        if (claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act), began)) {
+          return claimed(step, act, began, atPress);
+        }
+      }
+      // NO CLAIM FOLLOWS, so the run the press took holds none: the step's
+      // act is the plan's to say at once, its check where a reopen cleared it.
+      if (run) tookRun(plan.plan_id, step.id, began, null);
+      return false;
     });
     // THE PRESS IS BACK where the engine refused it or its claim, or as its
     // act is under way ([runAct]), so no frame offers it in between: with its
