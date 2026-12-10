@@ -285,7 +285,7 @@ type request struct {
 	Op string `json:"op"`
 
 	// To is the node asked, as it runs now: its incarnation, as its presence
-	// lease names it (config.NewIncarnation, [Holder.Owner]). A node admits
+	// lease names it (incarnation.New, [Holder.Owner]). A node admits
 	// only a request naming itself as it runs now ([Envelopes.admit]): another
 	// node's is [unservedNotAddressed], another boot's [unservedRestarted].
 	// REQUIRED: a request naming no node runs nowhere, as an older unreleased
@@ -467,7 +467,7 @@ type reply struct {
 	Detail   string         `json:"detail,omitempty"`
 
 	// Boot is, on a [unservedRestarted] reply and only there, the boot that
-	// answered (config.NewIncarnation): the one its asker asks again
+	// answered (incarnation.New): the one its asker asks again
 	// ([Router.ask]).
 	Boot string `json:"boot,omitempty"`
 

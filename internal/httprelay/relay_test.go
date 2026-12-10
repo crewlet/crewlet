@@ -18,12 +18,18 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
+
+// twoClocks is how far two nodes' clocks may stand apart while neither raises
+// clock_skew, each objstore.AssumedClockSkew off the fleet's: the allowance a
+// channel must give them, held here apart from the channel's own constant.
+const twoClocks = 2 * objstore.AssumedClockSkew
 
 // --- fixture ---------------------------------------------------------------
 
@@ -242,7 +248,7 @@ type pushed struct {
 
 func newPushedEntry(t *testing.T) *pushedEntry {
 	t.Helper()
-	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring)
+	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring, frameClockAllowance)
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
@@ -417,7 +423,7 @@ func startedOn(t *testing.T, broker *memory.Broker) *memory.Queue {
 // openChannel is the fleet's OPEN channel, as the case's relays sign it.
 func openChannel(t *testing.T) *signedask.Channel[openRequest, openReply] {
 	t.Helper()
-	opens, err := signedask.New[openRequest, openReply]("testrelay.open", ring)
+	opens, err := signedask.New[openRequest, openReply]("testrelay.open", ring, openClockAllowance)
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
@@ -525,7 +531,7 @@ func forAnotherRequest(int, openRequest) openReply {
 // one frame, "served", and reports whether the entry acknowledged it.
 func pushResponse(t *testing.T, broker *memory.Broker, exchange string) bool {
 	t.Helper()
-	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring)
+	frames, err := signedask.New[frameRequest, frameReply]("testrelay.frame", ring, frameClockAllowance)
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
@@ -1658,7 +1664,8 @@ func TestAnOpenTheFleetDidNotSignRunsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var ran atomic.Bool
 		rl := bubbledHolder(t, serveAll, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran.Store(true) }))
-		other, err := signedask.New[openRequest, openReply]("testrelay.open", recordseal.OneKey("k", "another-fleet"))
+		other, err := signedask.New[openRequest, openReply]("testrelay.open", recordseal.OneKey("k", "another-fleet"),
+			openClockAllowance)
 		if err != nil {
 			t.Fatalf("signedask.New: %v", err)
 		}
@@ -2341,4 +2348,92 @@ func (rl *Relay) answering(n int) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 	return len(rl.served) == n && len(rl.ended) > 0
+}
+
+// A HOLDER ADMITS AN OPEN, AND AN ENTRY A FRAME, UNTIL ITS DEADLINE PLUS ITS
+// CHANNEL'S ALLOWANCE FOR TWO CLOCKS, by its own clock: a node whose clock
+// stands ahead of its peer's by up to twice objstore.AssumedClockSkew takes
+// it, and one further ahead takes nothing. A CLOSE stands for the OPEN
+// channel, which admits both alike.
+//
+// Mutation: build either channel with no allowance, red.
+func TestARelayedRequestIsAdmittedUntilItsDeadlinePlusItsChannelsAllowance(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		frame bool
+		past  time.Duration // the taking node's clock, past the deadline
+		takes bool
+	}{
+		"an OPEN a nanosecond inside the allowance": {past: twoClocks - time.Nanosecond, takes: true},
+		"an OPEN at the allowance":                  {past: twoClocks},
+		"a frame a nanosecond inside the allowance": {frame: true, past: twoClocks - time.Nanosecond,
+			takes: true},
+		"a frame at the allowance": {frame: true, past: twoClocks},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clock := newManualTime()
+			deadline := clock.Now().Add(-tc.past)
+			entry, holder := fleet(t, http.NotFoundHandler(), func(rl *Relay) { rl.time = clock })
+			var err error
+			if tc.frame {
+				err = pushedAt(t, entry.relay, deadline)
+			} else {
+				err = closedAt(t, holder.relay, deadline)
+			}
+			switch {
+			case tc.takes && err != nil:
+				t.Fatalf("%v past its deadline by the taking node's clock: %v, want it taken", tc.past, err)
+			case !tc.takes && (err == nil || !strings.Contains(err.Error(), "had passed")):
+				t.Fatalf("%v past its deadline by the taking node's clock: %v, want it refused as past "+
+					"its deadline", tc.past, err)
+			}
+		})
+	}
+}
+
+// pushedAt pushes rl's entry of a fresh exchange its first frame, bound to
+// deadline, and answers why it was not acknowledged.
+func pushedAt(t *testing.T, rl *Relay, deadline time.Time) error {
+	t.Helper()
+	in := newInbound(rl, "EX")
+	go func() {
+		for d := range in.frames {
+			d.done <- true
+		}
+	}()
+	defer close(in.frames)
+	id := signedask.NewID()
+	sealed, err := rl.frames.SealRequest(frameRequest{ID: id, Deadline: deadline, Exchange: "EX", Seq: 1,
+		Status: http.StatusOK, Body: []byte("one")})
+	if err != nil {
+		t.Fatalf("SealRequest: %v", err)
+	}
+	raw, err := in.answer(t.Context(), sealed)
+	if err != nil {
+		return err
+	}
+	if ack, why, err := rl.frames.OpenReply(raw, id); err != nil || why != "" || ack.Seq != 1 {
+		return fmt.Errorf("acknowledged as (%+v, %q): %w", ack, why, err)
+	}
+	return nil
+}
+
+// closedAt sends rl a CLOSE of an exchange, bound to deadline, and answers why
+// it was not served.
+func closedAt(t *testing.T, rl *Relay, deadline time.Time) error {
+	t.Helper()
+	q := openRequest{ID: signedask.NewID(), Deadline: deadline, Kind: kindClose, Owner: rl.owner, Exchange: "EX"}
+	sealed, err := rl.opens.SealRequest(q)
+	if err != nil {
+		t.Fatalf("SealRequest: %v", err)
+	}
+	raw, err := rl.answer(t.Context(), sealed)
+	if err != nil {
+		return err
+	}
+	if rep, why, err := rl.opens.OpenReply(raw, q.ID); err != nil || why != "" || rep.Verdict != Serve {
+		return fmt.Errorf("answered (%+v, %q): %w", rep, why, err)
+	}
+	return nil
 }

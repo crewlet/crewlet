@@ -18,10 +18,10 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/holderask"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httprelay"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -71,7 +71,7 @@ func serveHolder(t *testing.T, broker *memory.Broker, owner string, answer func(
 	t.Helper()
 	s := &standIn{answer: answer}
 	guard := suiteWires().views.Guard(signedasktest.Uncounted)
-	unsub, err := startedClient(t, broker).Serve(t.Context(), viewSubject(config.IncarnationNode(owner)),
+	unsub, err := startedClient(t, broker).Serve(t.Context(), viewSubject(incarnation.Node(owner)),
 		queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
 			admitted := suiteWires().views.Admit(ctx, raw, guard, time.Now())
 			if admitted.Disposition != signedask.Admitted {

@@ -125,7 +125,7 @@ func (m fleetMember) applyPages() {
 // signs under a key no node of any case holds.
 func listenerSeatControls(opts operator.Options) operator.Options {
 	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel,
-		recordseal.OneKey("k1", "the listener cases' seat-control key material"))
+		recordseal.OneKey("k1", "the listener cases' seat-control key material"), steer.ClockAllowance)
 	if err != nil {
 		panic(err)
 	}

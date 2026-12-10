@@ -597,5 +597,16 @@ func serviceInstruments() []Instrument {
 				"boots, once per pair. Above zero is a misconfiguration: stop " +
 				"one of the two processes.",
 		},
+		{
+			Name: AssistantDuplicateBoots, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"node"},
+			Shows: "Ask Crewlet stops this node asked whose answers showed two " +
+				"live processes running as one node id, by `node`, as " +
+				"`crewlet.estate.duplicate_boots` counts them for the estate. " +
+				"Whether the turn stopped is unknown, so the stop is answered " +
+				"unavailable. The `assistant_duplicate_boots` line names both " +
+				"boots, once per pair. Above zero is a misconfiguration: stop " +
+				"one of the two processes.",
+		},
 	}
 }

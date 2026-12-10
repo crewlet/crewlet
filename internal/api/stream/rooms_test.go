@@ -111,7 +111,7 @@ func newRoomNode(t *testing.T, broker *memory.Broker, name string, acc *access,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = q.Stop(context.Background()) })
-	wire, err := signedask.NewOneWay[presence.Frame](presence.Channel, roomRing)
+	wire, err := signedask.NewOneWay[presence.Frame](presence.Channel, roomRing, presence.FrameClockAllowance)
 	if err != nil {
 		t.Fatal(err)
 	}

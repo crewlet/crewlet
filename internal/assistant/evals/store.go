@@ -454,7 +454,7 @@ func (s *Store) openTurn(w assistant.Write, t assistantdomain.NewTurn) (int, err
 	c.LastTurnState = wire.TurnRunning
 	s.turns[t.Turn] = &storedTurn{Turn: assistantdomain.Turn{ID: t.Turn,
 		Conversation: t.Conversation, Owner: w.Owner, Seq: c.Turns, State: wire.TurnRunning,
-		Node: t.Node, StartedAt: s.now().UTC(), PromptVersion: t.PromptVersion, Model: t.Model,
+		Node: t.Node, Incarnation: t.Incarnation, StartedAt: s.now().UTC(), PromptVersion: t.PromptVersion, Model: t.Model,
 		ProviderKey: t.ProviderKey, TraceID: t.TraceID, Page: t.Page, Browser: t.Browser}}
 	return c.Turns, nil
 }
@@ -556,7 +556,7 @@ func (s *Store) ParkTurn(_ context.Context, w assistant.Write, turn uuid.UUID, p
 }
 
 // ResumeTurn implements [assistant.Records].
-func (s *Store) ResumeTurn(_ context.Context, w assistant.Write, turn uuid.UUID, node string) error {
+func (s *Store) ResumeTurn(_ context.Context, w assistant.Write, turn uuid.UUID, node, incarnation string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.keep(w, "turn_resumed", node); err != nil {
@@ -564,7 +564,7 @@ func (s *Store) ResumeTurn(_ context.Context, w assistant.Write, turn uuid.UUID,
 	}
 	_, t, err := s.move(w.Owner, turn, wire.TurnRunning, wire.TurnWaitingForApproval)
 	if err == nil {
-		t.Node = node
+		t.Node, t.Incarnation = node, incarnation
 	}
 	return err
 }

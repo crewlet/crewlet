@@ -131,7 +131,8 @@ func withdrawnAnswerersLeaveTheGauge(t *testing.T, backends *Backends) {
 	ask := func() {
 		t.Helper()
 		sealed, err := wire.SealRequest(codesearch.Request{Version: codesearch.Protocol, ID: signedask.NewID(),
-			Deadline: time.Now().Add(time.Minute), BudgetMS: signedask.WaitMS(time.Minute)})
+			Deadline: time.Now().Add(time.Minute), BudgetMS: signedask.WaitMS(time.Minute),
+			Assign: map[string][]codesearch.Assigned{"git-a": {{RepoID: "id-a", Name: "a"}}}})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -10,9 +10,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/backoff"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/httprelay"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -209,7 +209,7 @@ func (b *Bridge) forward(w http.ResponseWriter, r *http.Request, sub subject, f 
 			// included: one path decides every call, and a node's own
 			// relay answers it as a peer's would.
 			outcome, reason := f.relay.Forward(ctx, w, req, owner, waiting.Done())
-			node := config.IncarnationNode(owner)
+			node := incarnation.Node(owner)
 			switch outcome {
 			case httprelay.Served:
 				return

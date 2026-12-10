@@ -92,17 +92,19 @@
 // deadline refuses it anyway.
 //
 // THE DEADLINE IS THE SENDING NODE'S INSTANT, JUDGED ON THE TAKING NODE'S
-// CLOCK, and two machines' clocks stand apart. A channel says how far it lets
-// them ([ClockAllowance]): its taking node admits a request until the deadline
-// plus that allowance by its own clock, and remembers the id as long — the
-// memory moves with the admission, or a replay arriving after the id was
-// forgotten, but inside the allowance, would be taken again. A channel built
-// without one judges the deadline on the taking node's clock alone. It is the
-// channel's to state, and none unless it does, because what a wider window
-// costs is a longer replay window, and what a replay does is the channel's
-// receiver's to weigh. A [Guard] is one per serving node and channel, never
-// shared: a scatter hands one request to every node, and each must take it
-// once.
+// CLOCK, and two machines' clocks stand apart. So EVERY CHANNEL STATES ITS
+// ALLOWANCE, an argument of [New] with no default: its taking node admits a
+// request until the deadline plus that allowance by its own clock, and
+// remembers the id as long. The memory moves with the admission, or a replay
+// arriving after the id was forgotten, but inside the allowance, would be
+// taken again. A channel built with none does not compile: judged on the
+// taking node's clock alone, a request from a node whose clock stands behind
+// by more than its wait is refused every time. What the allowance costs is a
+// longer replay window, and what a replay does is the channel's receiver's to
+// weigh, so each channel's allowance is a constant in its own package whose
+// comment says what a replay inside it does. A [Guard] is one per serving node
+// and channel, never shared: a scatter hands one request to every node, and
+// each must take it once.
 //
 // THE WAIT CROSSES AS A DURATION, never as the deadline: read on the taking
 // node's clock, the asker's instant cut the work it bounds short by the
@@ -221,13 +223,12 @@
 //
 // THE EXPIRY IS THE SENDING NODE'S INSTANT, JUDGED ON THE RECEIVING NODE'S
 // CLOCK, as a request's deadline is, so a one-way channel states its allowance
-// for two clocks as a request channel does ([ClockAllowance], which [NewOneWay]
-// takes as [New] does), and a receiver believes a frame until its expiry plus
-// that allowance. A receiver remembers no frame, so every copy of one is
-// believed as long as the original: what keeps a copy harmless inside the
-// allowance is what the channel's receiver makes of it, which is the channel's
-// to weigh before it states one. A channel built without one judges the expiry
-// on the receiving node's clock alone.
+// for two clocks as a request channel does (an argument of [NewOneWay], as of
+// [New]), and a receiver believes a frame until its expiry plus that
+// allowance. A receiver remembers no frame, so every copy of one is believed
+// as long as the original: what keeps a copy harmless inside the allowance is
+// what the channel's receiver makes of it, which is the channel's to weigh
+// before it states one.
 //
 // # And a read whose answer is shown
 //
@@ -283,10 +284,10 @@ type Request interface {
 	// for its answer.
 	Binding() (id string, deadline time.Time)
 
-	// Writes reports whether carrying the request out changes anything a
-	// second run would change again: a write as the actor it names, a voter
-	// removed, a note offered, a turn stopped. Its id is then kept in the
-	// node's own file until its window ends ([Channel.KeptGuard]).
+	// Writes reports whether carrying the request out changes anything a second
+	// run would change again: a write as the actor it names, a voter removed, a
+	// note offered. Its id is then kept in the node's own file until its window
+	// ends ([Channel.KeptGuard]).
 	Writes() bool
 }
 
@@ -316,51 +317,23 @@ type Channel[Q Request, R Reply] struct {
 	repliesOpened  *recordseal.Verifier
 
 	// apart is how far this channel lets the sending and the taking node's
-	// clocks stand apart ([ClockAllowance]); zero unless it was built with
-	// one.
+	// clocks stand apart, as [New] was given it.
 	apart time.Duration
 }
 
-// Option is a choice a channel is built with ([New], [NewOneWay]).
-type Option func(*options)
-
-// options is what the [Option]s a channel was built with chose.
-type options struct {
-	apart time.Duration
-}
-
-// ClockAllowance is how far apart, at most, the clocks of the node that sends a
-// request or a frame and the node that takes it may stand. A request's taking
-// node admits it until its deadline plus apart by its own clock, and remembers
-// its id exactly as long — or a replay arriving after it forgot the id, inside
-// the allowance, would be taken again. A one-way frame's receiver believes it
-// until its expiry plus apart, remembering nothing. Each channel states its
-// own, because a wider window keeps every id longer (a write's in the node's
-// file too) and is a longer one for a replay: of a frame, or of a read at a
-// node that restarted inside it, whose harm is the channel's to weigh. A
-// channel built without it judges the sender's instant on its own clock alone.
-// [New] and [NewOneWay] refuse a negative one.
-func ClockAllowance(apart time.Duration) Option {
-	return func(o *options) { o.apart = apart }
-}
-
-// choose is what opts choose for the channel name, refusing a negative clock
-// allowance, which would refuse a request before its deadline or a frame before
-// its expiry, and is a wiring fault in the channel that states it.
-func choose(name string, opts []Option) (options, error) {
-	var chosen options
-	for _, opt := range opts {
-		opt(&chosen)
+// refuseNegative refuses a negative allowance for the channel name: it would
+// refuse a request before its deadline or a frame before its expiry, and is a
+// wiring fault in the channel that states it.
+func refuseNegative(name string, apart time.Duration) error {
+	if apart < 0 {
+		return fmt.Errorf("signedask: %s: a clock allowance of %v is negative; it is how "+
+			"far two nodes' clocks may stand apart, zero or more", name, apart)
 	}
-	if chosen.apart < 0 {
-		return chosen, fmt.Errorf("signedask: %s: a clock allowance of %v is negative — it is how "+
-			"far two nodes' clocks may stand apart, zero or more", name, chosen.apart)
-	}
-	return chosen, nil
+	return nil
 }
 
 // allowed is the clause a stale sentence names its channel's clock allowance
-// in, empty where the channel states none.
+// in, empty where the channel allows zero.
 func allowed(apart time.Duration) string {
 	if apart <= 0 {
 		return ""
@@ -368,25 +341,28 @@ func allowed(apart time.Duration) string {
 	return fmt.Sprintf(", and the %v this channel allows two nodes' clocks to stand apart,", apart)
 }
 
-// New builds a node's half of the channel name from the fleet keyring — Tier A
+// New builds a node's half of the channel name from the fleet keyring (Tier A
 // `secrets.keys` and `secrets.active_key_id`, the ring every state-log record
-// is signed under — with the choices opts make ([ClockAllowance]). It refuses
-// a keyring that names no active key or holds no key at all, for the state
-// log's reason: a node that signed under nothing would be refused by every
-// peer, one request at a time, for ever. And it refuses a negative clock
-// allowance, which would refuse a request before its own deadline and is a
-// wiring fault in the channel that states it.
-func New[Q Request, R Reply](name string, ring recordseal.Keyring, opts ...Option) (*Channel[Q, R], error) {
+// is signed under), allowing the sending and the taking node's clocks to stand
+// up to apart: a request is admitted until its deadline plus apart by the
+// taking node's clock, and its id remembered as long (package doc, "A
+// signature can be replayed, so it is bound"). It refuses a keyring that names
+// no active key or holds no key at all, for the state log's reason: a node
+// that signed under nothing would be refused by every peer, one request at a
+// time, for ever. And it refuses a negative apart, which would refuse a
+// request before its own deadline and is a wiring fault in the channel that
+// states it.
+func New[Q Request, R Reply](name string, ring recordseal.Keyring, apart time.Duration) (*Channel[Q, R], error) {
 	if name == "" {
-		return nil, errors.New("signedask: a channel needs a name — it is the key domain " +
+		return nil, errors.New("signedask: a channel needs a name: it is the key domain " +
 			"its envelopes are signed under")
 	}
-	chosen, err := choose(name, opts)
-	if err != nil {
+	if err := refuseNegative(name, apart); err != nil {
 		return nil, err
 	}
 	c := &Channel[Q, R]{name: name, requestDomain: name + ".request", replyDomain: name + ".reply",
-		apart: chosen.apart}
+		apart: apart}
+	var err error
 	if c.requests, err = recordseal.NewSigner(c.requestDomain, ring); err != nil {
 		return nil, fmt.Errorf("signedask: %s: sign the requests this node sends: %w", name, err)
 	}
@@ -484,7 +460,7 @@ type Admission[Q Request] struct {
 
 // Admit opens one request a serving node was sent and decides what it may do
 // with it, judging its deadline on now — this node's clock — within the
-// allowance the channel gives two nodes' clocks ([ClockAllowance]), and its id
+// allowance the channel gives two nodes' clocks ([New]'s apart), and its id
 // against what seen has taken. An id is TAKEN only when the request is
 // admitted — and taken whether or not the caller then runs it, because every
 // asker mints a fresh id for every ask: a second arrival of one id is a replay
@@ -588,7 +564,7 @@ func (c *Channel[Q, R]) OpenReply(sealed []byte, asked string) (rep R, why strin
 
 // Guard is the ids of the requests one serving node has taken on one channel,
 // each until its channel would refuse it anyway: its deadline plus the
-// allowance the channel gives two nodes' clocks ([ClockAllowance]). A request
+// allowance the channel gives two nodes' clocks ([New]'s apart). A request
 // whose id it holds is a replay, and one past that instant is refused before it
 // is looked up, so an id forgotten then is refused either way. A write's id is
 // kept in the node's file as well (package doc, "A write's id outlives a

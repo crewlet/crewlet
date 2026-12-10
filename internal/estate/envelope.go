@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
 )
@@ -26,6 +27,17 @@ import (
 // channelName is the estate's channel, and so the stem of its two key domains.
 const channelName = "estate"
 
+// clockAllowance is how far the estate lets an asker's clock and a data node's
+// stand apart: twice [objstore.AssumedClockSkew], the most two machines differ
+// before `clock_skew` is raised. A data node admits a request until its
+// deadline plus this by its own clock; the work runs on the request's wait
+// ([request.BudgetMS]), never on the deadline. A copy inside the window is a
+// replay the guard refuses at the process that took it. After a restart it
+// names the node's earlier boot ([request.To]), so it is not addressed, and a
+// write's id is kept in the node's file besides. A read's answer crosses the
+// broker in clear, as the domain's state-log records do.
+const clockAllowance = 2 * objstore.AssumedClockSkew
+
 // Envelopes signs and verifies the estate's envelopes for one node: the
 // requests its router sends and the replies its server answers, and the
 // opposite halves of both. One value serves both halves, since a node both asks
@@ -45,7 +57,7 @@ type Envelopes struct {
 // key at all, for the state log's reason: a node that signed under nothing
 // would be refused by every peer, one request at a time, for ever.
 func NewEnvelopes(ring recordseal.Keyring) (*Envelopes, error) {
-	channel, err := signedask.New[request, reply](channelName, ring)
+	channel, err := signedask.New[request, reply](channelName, ring, clockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("estate: %w", err)
 	}

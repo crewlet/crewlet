@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
-	"github.com/crewlet/crewlet/internal/store"
 )
 
 // THE DASHBOARD ASSISTANT ACROSS THE FLEET: this node's half of a turn's
@@ -35,10 +34,15 @@ func AssistantFleet(e *Engine) (*live.Fleet, error) {
 	if err != nil {
 		return nil, err
 	}
-	return live.NewFleet(live.FleetOptions{Node: e.Node().ID(), Broker: e.backends.Queue,
-		Roster: nodeRoster{coord: e.backends.Coord}, Cipher: e.cipher, Frames: wires.frames,
-		Replays: wires.replays, Stops: wires.stops, Answers: e.answerBudget, Held: idsHeld(e.metrics),
-		Taken: store.NewTakenRequests(e.backends.Store),
+	return live.NewFleet(live.FleetOptions{Node: e.Node().ID(), Incarnation: e.incarnation,
+		Metrics: e.metrics, Broker: e.backends.Queue,
+		// THIS PROCESS'S RUNNER LEASE, beside its seats and its taker lease,
+		// at the seat lease TTL so a stopped process's turns read as gone as
+		// fast as its seats move; given back through [holdLeases], as the
+		// taker's is.
+		Leases: holdLeases{Backend: e.backends.Coord, engine: e}, LeaseTTL: e.leaseTTL,
+		Cipher: e.cipher, Frames: wires.frames, Replays: wires.replays, Stops: wires.stops,
+		Answers: e.answerBudget, Held: idsHeld(e.metrics),
 		// THE FLEET'S READ BUDGET, the one every scatter a person waits on
 		// is bounded by: a resumed stream waits no longer for the running
 		// node than a history read does.
@@ -47,9 +51,10 @@ func AssistantFleet(e *Engine) (*live.Fleet, error) {
 
 // assistantWires are the assistant's three channels across the fleet, each
 // over the fleet keyring in a key domain of its own: a turn's frames, sealed
-// one way and believed within the allowance the assistant states for two
-// nodes' clocks ([live.FrameClockAllowance]), and the replay and stop a node
-// asks the running node for.
+// one way, and the replay and stop a node asks the running node for, each with
+// the allowance the assistant states for two nodes' clocks
+// ([live.FrameClockAllowance], [live.ReplayClockAllowance],
+// [live.StopClockAllowance]).
 type assistantWires struct {
 	frames  *signedask.OneWay[live.Sealed]
 	replays *signedask.Channel[live.ReplayRequest, live.ReplayReply]
@@ -66,20 +71,23 @@ func newAssistantWires(ring recordseal.Keyring) (assistantWires, error) {
 		err error
 	)
 	if w.frames, err = signedask.NewOneWay[live.Sealed](live.FrameChannel, ring,
-		signedask.ClockAllowance(live.FrameClockAllowance)); err != nil {
+		live.FrameClockAllowance); err != nil {
 		return assistantWires{}, fmt.Errorf("engine: the assistant's frame channel: %w", err)
 	}
-	if w.replays, err = signedask.New[live.ReplayRequest, live.ReplayReply](live.ReplayChannel, ring); err != nil {
+	if w.replays, err = signedask.New[live.ReplayRequest, live.ReplayReply](live.ReplayChannel, ring,
+		live.ReplayClockAllowance); err != nil {
 		return assistantWires{}, fmt.Errorf("engine: the assistant's replay channel: %w", err)
 	}
-	if w.stops, err = signedask.New[live.StopRequest, live.StopReply](live.StopChannel, ring); err != nil {
+	if w.stops, err = signedask.New[live.StopRequest, live.StopReply](live.StopChannel, ring,
+		live.StopClockAllowance); err != nil {
 		return assistantWires{}, fmt.Errorf("engine: the assistant's stop channel: %w", err)
 	}
 	return w, nil
 }
 
-// nodeRoster is the fleet's roster as the assistant asks it: whether a node
-// still holds its presence lease (internal/coord's node class).
+// nodeRoster is the fleet's roster as the sandbox's waiter and box meter ask
+// it: whether a node still holds its presence lease (internal/coord's node
+// class).
 type nodeRoster struct{ coord coord.Backend }
 
 // Present reports whether node holds its presence lease now. An unreachable
@@ -90,21 +98,6 @@ func (r nodeRoster) Present(ctx context.Context, node string) (bool, error) {
 		return false, fmt.Errorf("engine: read node %s's presence: %w", node, err)
 	}
 	return lease != nil, nil
-}
-
-// Nodes is every node holding its presence lease now.
-func (r nodeRoster) Nodes(ctx context.Context) ([]string, error) {
-	leases, err := r.coord.ListLive(ctx, coord.ClassNode)
-	if err != nil {
-		return nil, fmt.Errorf("engine: list the fleet's nodes: %w", err)
-	}
-	nodes := make([]string, 0, len(leases))
-	for _, l := range leases {
-		if id, ok := coord.NodeID(l.Resource); ok {
-			nodes = append(nodes, id)
-		}
-	}
-	return nodes, nil
 }
 
 // AssistantTurnRate is the fleet's counter a person's turn starts are counted

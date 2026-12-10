@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -314,6 +315,30 @@ func TestAReplayedNoteIsAnsweredByNobody(t *testing.T) {
 	}
 	if out, err := d.answer(t.Context(), sealed); err == nil || out != nil {
 		t.Fatalf("a replayed note was answered %q", out)
+	}
+}
+
+// A NODE A NOTE IS NOT FOR KEEPS NO ID OF IT: every node hears a scattered
+// note, and only the one running or remembering its turn takes it, judged
+// before the take, so the id is never held anywhere it was not offered. Seen
+// here as the same note offered later, once the desk holds the turn.
+//
+// Mutation: answer with Admit instead of AdmitTo, red: the first hearing
+// keeps the id and the later offer is refused as a replay.
+func TestANodeANoteIsNotForKeepsNoID(t *testing.T) {
+	t.Parallel()
+	d := mustSteerDesk(t, steerRing)
+	_, sealed := sealedNote(t, d.wire, founderNote("run-1"))
+	if out, err := d.answer(t.Context(), sealed); !errors.Is(err, errNotThisNode) || out != nil {
+		t.Fatalf("a note for a turn this desk does not hold answered %q, %v; want nothing", out, err)
+	}
+	box := steer.New()
+	d.register("run-1", steerSeat{agent: sweAgent, handle: "swe"}, box, nil)
+	if _, err := d.answer(t.Context(), sealed); err != nil {
+		t.Fatalf("the note, once its turn is here, was refused: %v", err)
+	}
+	if notes := box.Drain(); len(notes) != 1 {
+		t.Fatalf("the turn holds %d notes, want the one offered", len(notes))
 	}
 }
 
@@ -752,5 +777,46 @@ func TestALaunchThatFailsAfterItsWriteLeavesItsNotesToTheRecordsEnding(t *testin
 	status, _, _, err := d.offer(t.Context(), "run-1", steer.Note{ID: "late", Text: "x", By: "founder"})
 	if err != nil || status != steer.StatusAccepted {
 		t.Errorf("a late note after the close answered (%s, %v), want it filed on the record", status, err)
+	}
+}
+
+// THE RUNNING NODE ADMITS A NOTE UNTIL ITS DEADLINE PLUS THE STEER WIRE'S
+// ALLOWANCE FOR TWO CLOCKS, by its own clock: a node whose clock stands ahead
+// of the asking node's by up to twice objstore.AssumedClockSkew answers, and
+// one further ahead answers nothing.
+//
+// Mutation: build the desk's wire with no allowance, red.
+func TestANoteIsAdmittedUntilItsDeadlinePlusTheChannelsAllowance(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		past    time.Duration // the running node's clock, past the note's deadline
+		answers bool
+	}{
+		"a nanosecond inside the allowance": {past: twoClocks - time.Nanosecond, answers: true},
+		"at the allowance":                  {past: twoClocks},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := mustSteerDesk(t, steerRing)
+			d.register("run-1", steerSeat{agent: sweAgent, handle: "swe"}, steer.New(), nil)
+			probe, raw := sealedNote(t, d.wire, steer.Request{Version: steer.WireVersion,
+				TurnID: "run-1", Probe: true})
+			d.now = func() time.Time { return probe.Deadline.Add(tc.past) }
+			out, err := d.answer(t.Context(), raw)
+			if !tc.answers {
+				if out != nil || err == nil || !strings.Contains(err.Error(), "had passed") {
+					t.Fatalf("a note %v past its deadline by the running node's clock answered (%q, %v), "+
+						"want nothing, refused as past its deadline", tc.past, out, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("a note %v past its deadline by the running node's clock was refused: %v", tc.past, err)
+			}
+			if reply, why, err := d.wire.OpenReply(out, probe.ID); err != nil || why != "" ||
+				reply.Status != steer.StatusAccepted {
+				t.Fatalf("the answer = (%+v, %q, %v), want the probe accepted", reply, why, err)
+			}
+		})
 	}
 }

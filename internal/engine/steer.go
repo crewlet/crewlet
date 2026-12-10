@@ -114,7 +114,7 @@ type endedTurn struct {
 // only on a bootstrap [config.Bootstrap.Validate] would already have refused.
 // Its guard counts the ids it holds where held binds it.
 func newSteerDesk(node string, ring recordseal.Keyring, held signedask.Meter) (*steerDesk, error) {
-	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel, ring)
+	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel, ring, steer.ClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the steer channel's envelopes: %w", err)
 	}
@@ -378,8 +378,10 @@ func (d *steerDesk) probe(turnID string) (steer.Status, steerSeat, error) {
 // [steer.Channel] wire). Anything else is answered by nobody, like a turn not
 // on this node, except a key this node does not hold ([steerDesk.unverified]).
 func (d *steerDesk) answer(ctx context.Context, raw []byte) ([]byte, error) {
-	admitted := d.wire.Admit(ctx, raw, d.taken, d.now())
+	admitted := d.wire.AdmitTo(ctx, raw, d.taken, d.now(), d.addressed)
 	switch admitted.Disposition {
+	case signedask.NotAddressed:
+		return nil, errNotThisNode
 	case signedask.Tampered:
 		// Logged at ERROR: no node will ever take it, so its sender reached
 		// the broker without being the fleet.
@@ -397,9 +399,6 @@ func (d *steerDesk) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	}
 	req := admitted.Request
 	turnID := strings.TrimSpace(req.TurnID)
-	if turnID == "" {
-		return nil, errors.New("engine: a steer request names no turn")
-	}
 	var (
 		status steer.Status
 		reads  steer.Reads
@@ -428,6 +427,14 @@ func (d *steerDesk) answer(ctx context.Context, raw []byte) ([]byte, error) {
 		Version: steer.WireVersion, Request: req.ID, TurnID: turnID,
 		Agent: seat.agent, AgentHandle: seat.handle, Status: status, Reads: reads,
 	})
+}
+
+// addressed is whether a note is for a turn this desk runs or remembers:
+// judged BEFORE THE TAKE ([signedask.Channel.AdmitTo]), so a node the note is
+// not for keeps no id of it.
+func (d *steerDesk) addressed(q steer.Request) bool {
+	turnID := strings.TrimSpace(q.TurnID)
+	return turnID != "" && d.find(turnID).present
 }
 
 // unverified answers a request signed under a key this node does not hold, for

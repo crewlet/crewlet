@@ -30,20 +30,8 @@ import (
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
-// present is the fleet's roster: the nodes named are present.
-type present map[string]bool
-
-func (p present) Present(_ context.Context, node string) (bool, error) { return p[node], nil }
-
-func (p present) Nodes(context.Context) ([]string, error) {
-	var out []string
-	for n, ok := range p {
-		if ok {
-			out = append(out, n)
-		}
-	}
-	return out, nil
-}
+// bootOf is node's incarnation in these cases.
+func bootOf(node string) string { return node + ":boot-1" }
 
 // fleetOf is a fleet of two rigs, node-a and node-b, on one in-memory broker
 // and one replicated store, each with its fleet half started over its service.
@@ -59,7 +47,7 @@ func fleetAsking(t *testing.T, budget time.Duration, a, b evals.RigOptions) (*as
 
 	t.Helper()
 	broker := queuememory.NewBroker()
-	roster := present{"node-a": true, "node-b": true}
+	leases := memory.New()
 	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1",
 		Keys: map[string][]byte{"k1": bytes.Repeat([]byte{7}, 32)}})
 	if err != nil {
@@ -72,21 +60,22 @@ func fleetAsking(t *testing.T, budget time.Duration, a, b evals.RigOptions) (*as
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = q.Stop(context.Background()) })
-		frames, err := signedask.NewOneWay[live.Sealed](live.FrameChannel, ring)
+		frames, err := signedask.NewOneWay[live.Sealed](live.FrameChannel, ring, live.FrameClockAllowance)
 		if err != nil {
 			t.Fatal(err)
 		}
-		replays, err := signedask.New[live.ReplayRequest, live.ReplayReply](live.ReplayChannel, ring)
+		replays, err := signedask.New[live.ReplayRequest, live.ReplayReply](live.ReplayChannel, ring, live.ReplayClockAllowance)
 		if err != nil {
 			t.Fatal(err)
 		}
-		stops, err := signedask.New[live.StopRequest, live.StopReply](live.StopChannel, ring)
+		stops, err := signedask.New[live.StopRequest, live.StopReply](live.StopChannel, ring, live.StopClockAllowance)
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, err := live.NewFleet(live.FleetOptions{Held: signedasktest.Uncounted, Node: node, Broker: q, Roster: roster,
+		f, err := live.NewFleet(live.FleetOptions{Held: signedasktest.Uncounted, Node: node,
+			Incarnation: bootOf(node), Broker: q, Leases: leases, LeaseTTL: time.Hour,
 			Cipher: cipher, Frames: frames, Replays: replays, Stops: stops, AskBudget: budget,
-			Taken: signedasktest.NewLedger(), Answers: queue.NewAnswerBudget(nil)})
+			Answers: queue.NewAnswerBudget(nil)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -375,11 +364,36 @@ func orphan(t *testing.T, r *assistanttest.Rig) uuid.UUID {
 	turn := evals.ID("turn/orphan")
 	if _, err := r.Store.OpenTurn(t.Context(), assistant.Write{Owner: r.Person.ID,
 		By: iam.ActorFor(r.Person), Key: evals.Key("orphan")}, assistantdomain.NewTurn{
-		Conversation: r.Conversation, Turn: turn, Node: "node-gone",
+		Conversation: r.Conversation, Turn: turn, Node: "node-gone", Incarnation: bootOf("node-gone"),
 		PromptVersion: assistant.PromptVersion}); err != nil {
 		t.Fatal(err)
 	}
 	return turn
+}
+
+// A STOP OF A TURN WHOSE ROW NAMES NO PROCESS IS UNAVAILABLE, NEVER GONE: a
+// row an older build wrote mid-upgrade names its node and no boot, so a stop
+// from another node has nothing to address. It sends nothing, answers
+// unavailable and leaves the turn open; closing it interrupted would end a turn
+// its node may still run.
+//
+// Mutation: Fleet.Stop addresses the node and an empty boot, and the stop is
+// sent, unanswered and read gone off the roster, red.
+func TestAStopOfARowNamingNoProcessLeavesTheTurnOpen(t *testing.T) {
+	t.Parallel()
+	a, b := fleetOf(t, evals.RigOptions{}, evals.RigOptions{})
+	turn := evals.ID("turn/no-boot")
+	if _, err := a.Store.OpenTurn(t.Context(), assistant.Write{Owner: a.Person.ID,
+		By: iam.ActorFor(a.Person), Key: evals.Key("no-boot")}, assistantdomain.NewTurn{
+		Conversation: a.Conversation, Turn: turn, Node: "node-gone",
+		PromptVersion: assistant.PromptVersion}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Svc.Stop(t.Context(), b.Person.ID, turn, evals.Key("stop-no-boot")); !errors.Is(err,
+		assistant.ErrUnavailable) || a.Store.Closes(turn) != 0 {
+		t.Fatalf("a stop of a row naming no process = %v with %d closes; want unavailable, the "+
+			"turn left open", err, a.Store.Closes(turn))
+	}
 }
 
 // proposing is a rig whose turn proposes a task and parks on it, and whose
@@ -450,6 +464,50 @@ func TestAResumedTurnContinuesItsNumberingOnAnotherNode(t *testing.T) {
 	}
 	if d := evals.Last(frames, wire.EventDone); d == nil || d.Done.State != wire.TurnCompleted {
 		t.Fatalf("node-a's stream ended %v, want the resumed turn completed", kinds(frames))
+	}
+}
+
+// A STOP OF A RESUMED TURN REACHES THE RESUMING PROCESS: a turn parked on
+// node-a and approved on node-b runs on node-b, so its row names node-b's
+// process from the resume, and a stop pressed on node-a is carried out there.
+// A row still naming node-a's would be answered "not running" and the turn
+// closed interrupted while node-b runs it.
+//
+// Mutation: Resume records no incarnation (ResumeTurn(..., s.node, "")), red:
+// the stop is unavailable.
+func TestAStopOfAResumedTurnReachesTheResumingProcess(t *testing.T) {
+	t.Parallel()
+	opts := proposing(t)
+	streamed, hold := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	a, b := fleetOf(t, opts, evals.RigOptions{Tools: opts.Tools, Acts: opts.Acts,
+		Rounds: []evals.Round{{Text: "Created it.", Input: 100, Output: 20, Streamed: streamed,
+			Hold: hold}}})
+	accepted, err := a.Ask("propose", "File a task to rotate keys", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parked := evals.Last(a.Follow(accepted.TurnID, 0), wire.EventDone); parked == nil ||
+		parked.Done.State != wire.TurnWaitingForApproval {
+		t.Fatalf("the proposing turn ended %+v, want waiting_for_approval", parked)
+	}
+	proposals := a.Store.Proposals()
+	ctx := iam.WithPrincipal(context.Background(), b.Person)
+	if _, err := b.Svc.Resume(ctx, approval.Resumption{Owner: b.Person.ID,
+		Conversation: b.Conversation, Turn: accepted.TurnID, Proposal: proposals[0].ID,
+		Read: b.Grant("approve"), State: wire.ProposalApplied,
+		Receipt: &wire.Receipt{Summary: wire.Plain("Created ENG-7.")},
+		Card:    cardAt(proposals[0], wire.ProposalApplied)}); err != nil {
+		t.Fatal(err)
+	}
+	<-streamed
+	if row, err := a.Store.Turn(t.Context(), a.Person.ID, accepted.TurnID); err != nil ||
+		row.Incarnation != bootOf("node-b") {
+		t.Fatalf("the resumed turn's row names %q, %v; want node-b's process", row.Incarnation, err)
+	}
+	answer, err := a.Svc.Stop(t.Context(), a.Person.ID, accepted.TurnID, evals.Key("stop-resumed"))
+	if err != nil || answer.State != wire.TurnStopped {
+		t.Fatalf("a stop on node-a of the turn node-b resumed = %+v, %v; want it stopped there", answer, err)
 	}
 }
 
