@@ -318,6 +318,30 @@ func TestAReplayedNoteIsAnsweredByNobody(t *testing.T) {
 	}
 }
 
+// A NODE A NOTE IS NOT FOR KEEPS NO ID OF IT: every node hears a scattered
+// note, and only the one running or remembering its turn takes it, judged
+// before the take, so the id is never held anywhere it was not offered. Seen
+// here as the same note offered later, once the desk holds the turn.
+//
+// Mutation: answer with Admit instead of AdmitTo, red: the first hearing
+// keeps the id and the later offer is refused as a replay.
+func TestANodeANoteIsNotForKeepsNoID(t *testing.T) {
+	t.Parallel()
+	d := mustSteerDesk(t, steerRing)
+	_, sealed := sealedNote(t, d.wire, founderNote("run-1"))
+	if out, err := d.answer(t.Context(), sealed); !errors.Is(err, errNotThisNode) || out != nil {
+		t.Fatalf("a note for a turn this desk does not hold answered %q, %v; want nothing", out, err)
+	}
+	box := steer.New()
+	d.register("run-1", steerSeat{agent: sweAgent, handle: "swe"}, box, nil)
+	if _, err := d.answer(t.Context(), sealed); err != nil {
+		t.Fatalf("the note, once its turn is here, was refused: %v", err)
+	}
+	if notes := box.Drain(); len(notes) != 1 {
+		t.Fatalf("the turn holds %d notes, want the one offered", len(notes))
+	}
+}
+
 // A NOTE REPLAYED AT A NODE THAT RESTARTED OFFERS NOTHING, which is why a
 // note's id is kept in memory only (steer.Request.Writes): the restarted desk
 // holds no turn of the process before it, and every turn it runs is under a
