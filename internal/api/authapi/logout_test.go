@@ -428,3 +428,58 @@ func (behindDirectory) SessionStanding(context.Context, string, time.Time) (
 	return "", false, fmt.Errorf("%w: %w", statelog.ErrUnavailable,
 		iamdomain.ErrNotCurrent)
 }
+
+// judgedAt is a directory that records the instant each session standing it
+// is asked is judged at.
+type judgedAt struct {
+	authapi.Directory
+	mu sync.Mutex
+	at []time.Time
+}
+
+func (d *judgedAt) SessionStanding(ctx context.Context, lineage string, now time.Time) (string, bool, error) {
+	d.mu.Lock()
+	d.at = append(d.at, now)
+	d.mu.Unlock()
+	return d.Directory.SessionStanding(ctx, lineage, now)
+}
+
+// fleetEdges is a node's fleet time: the earliest and the latest the fleet's
+// clock can read.
+type fleetEdges struct{ earliest, latest time.Time }
+
+func (e fleetEdges) Latest() time.Time   { return e.latest }
+func (e fleetEdges) Earliest() time.Time { return e.earliest }
+
+// ENDING A NAMED SESSION JUDGES IT AT THE FLEET'S EARLIEST, as its cookie is:
+// another node stamped its absolute expiry at the fleet's latest, so a node
+// whose own clock runs 50 minutes ahead never reads a live session as already
+// over (ADR-0203).
+//
+// Mutation: judge the standing on the node's own clock, or at the latest.
+func TestEndingANamedSessionJudgesItOnTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	signer, err := session.New(session.Options{
+		Material: runtoken.Material{ActiveID: "k1",
+			Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}}},
+		Clock: fleetEdges{earliest: clock, latest: clock.Add(2 * time.Second)},
+	})
+	if err != nil {
+		t.Fatalf("session.New: %v", err)
+	}
+	var dir *judgedAt
+	r := newSignInRigWith(t, func(o *authapi.Options) {
+		dir = &judgedAt{Directory: o.Directory}
+		o.Directory, o.Signer = dir, signer
+		o.Now = func() time.Time { return clock.Add(50 * time.Minute) }
+	})
+	r.estate.owner = r.estate.person.ID
+	if rec := r.asPerson(http.MethodPost, "/auth/logout/0192f00d-0000-7000-8000-0000000000bb", ""); rec.Code != http.StatusOK {
+		t.Fatalf("status %d (%s)", rec.Code, rec.Body)
+	}
+	dir.mu.Lock()
+	defer dir.mu.Unlock()
+	if len(dir.at) != 1 || !dir.at[0].Equal(clock) {
+		t.Errorf("the standing was judged at %v, want the fleet's earliest %s", dir.at, clock)
+	}
+}

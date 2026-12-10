@@ -12,6 +12,9 @@
   - `internal/gitlet/checkrun.TestAHomeAheadOfTheFleetNeverEndsALiveCheckEarly`
   - `internal/gitlet/checkrun.TestARunnerStampsItsClaimOnTheFleetsTime`
   - `internal/gitlet/host.TestACheckTokenNamesItsAttempt`
+  - `internal/api/auth.TestASessionsStandingIsJudgedAtTheFleetsEarliest`
+  - `internal/api/authapi.TestEndingANamedSessionJudgesItOnTheFleetsTime`
+  - `internal/api/iamapi.TestASessionIsListedLiveOnTheFleetsTime`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -26,7 +29,8 @@ never early. The signer's bound rides inside the instant it stamps, so no
 token or record carries a new field (a run token stays `rt1`), and a rolling
 upgrade mixes builds freely.
 
-It covers a person's session (idle and absolute deadlines), an artifact's
+It covers a person's session (idle and absolute deadlines, and its row's
+standing: a session's name, a named sign-out, the sessions listing), an artifact's
 ticket and preview, an MCP server's OAuth sign-in (the state and the
 coordination record), a seat's Slack install link (the state, and its nonce's
 claims, held for `coord.MaxClaimTTL` with each side's bound capped at a

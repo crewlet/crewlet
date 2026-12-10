@@ -36,12 +36,15 @@ type standings struct {
 	live  bool
 	err   error
 	asked []string
+	// at is the instant each ask judged the standing at.
+	at []time.Time
 }
 
-func (s *standings) SessionStanding(_ context.Context, lineage string, _ time.Time) (string, bool, error) {
+func (s *standings) SessionStanding(_ context.Context, lineage string, now time.Time) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.asked = append(s.asked, lineage)
+	s.at = append(s.at, now)
 	return s.owner, s.live, s.err
 }
 
@@ -306,5 +309,40 @@ func TestARendersNameStandsForNobodyOnTheOrigin(t *testing.T) {
 	name := artifactrender.LineagePrefix + uuid.NewString()
 	if got, how := l.Principal(t.Context(), name); how != iam.Anonymous {
 		t.Fatalf("%q resolved %v to %+v, want anonymous", name, how, got)
+	}
+}
+
+// fleetEdges is a node's fleet time: the earliest and the latest the fleet's
+// clock can read, its measure's error either side.
+type fleetEdges struct{ earliest, latest time.Time }
+
+func (e fleetEdges) Latest() time.Time   { return e.latest }
+func (e fleetEdges) Earliest() time.Time { return e.earliest }
+
+// A SESSION'S STANDING IS JUDGED AT THE FLEET'S EARLIEST, as its cookie is:
+// another node stamped the row's absolute expiry at the fleet's latest, so a
+// node whose own clock runs 50 minutes ahead never reads a live session's
+// name as ended (ADR-0203).
+//
+// Mutation: judge the standing on the node's own clock, or at the latest, and
+// it is asked at the wrong instant.
+func TestASessionsStandingIsJudgedAtTheFleetsEarliest(t *testing.T) {
+	t.Parallel()
+	s := newSignedIn(t)
+	fleet := s.at
+	signer, err := session.New(session.Options{Material: sessionKeyring(),
+		Clock: fleetEdges{earliest: fleet, latest: fleet.Add(2 * time.Second)}})
+	if err != nil {
+		t.Fatalf("build a signer: %v", err)
+	}
+	s.signer = signer
+	g := s.guard()
+	s.at = fleet.Add(50 * time.Minute)
+	st := &standings{owner: sessionPerson, live: true}
+	if _, how := lineages(t, g, st).Principal(t.Context(), iam.SessionName(s.lineage.String())); how != iam.Resolved {
+		t.Fatalf("a live session's name resolved %v", how)
+	}
+	if len(st.at) != 1 || !st.at[0].Equal(fleet) {
+		t.Errorf("the standing was judged at %v, want the fleet's earliest %s", st.at, fleet)
 	}
 }

@@ -147,6 +147,11 @@ type Mint struct {
 // latest the fleet's time can be, since other nodes judge them (ADR-0203).
 func (s *Signer) Now() time.Time { return s.clock.Latest() }
 
+// Earliest is the earliest the fleet's time can be now: what a session's
+// deadlines are judged at, its row's absolute expiry included, wherever they
+// were stamped (ADR-0203).
+func (s *Signer) Earliest() time.Time { return s.clock.Earliest() }
+
 // Mint issues a bearer for a session that has just started.
 func (s *Signer) Mint(m Mint) (string, error) {
 	switch {

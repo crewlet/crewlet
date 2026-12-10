@@ -321,7 +321,7 @@ fleet](fleet.md#watching-a-fleet) says how to read the alarm across the nodes.
 
 A deadline one node signs and another judges is read on **fleet time** where
 the measure holds: a person's [session](../concepts/identity-and-access.md#the-session-cookie) (its idle
-and absolute deadlines), an artifact's ticket and preview, an MCP server's
+and absolute deadlines, wherever its row's standing is read), an artifact's ticket and preview, an MCP server's
 OAuth sign-in (its state and its record) and a seat's
 [Slack install link](../integrations/slack.md#per-agent-access-from-the-agents-tab) (its state and the claims on
 its nonce). The signing node stamps the deadline at the latest the fleet's

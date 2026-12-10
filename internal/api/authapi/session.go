@@ -463,7 +463,7 @@ func (s *Service) LogoutOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	owner, live, err := s.directory.SessionStanding(r.Context(), lineage, s.now())
+	owner, live, err := s.directory.SessionStanding(r.Context(), lineage, s.signer.Earliest())
 	if err != nil {
 		auth.UnavailableIdentity(w, err)
 		return

@@ -304,7 +304,19 @@ type Options struct {
 
 	// Now is the clock, injectable so a case can pin an expiry.
 	Now func() time.Time
+
+	// Fleet is the fleet's time a session's liveness is judged at, its
+	// earliest, as the session's own standing is (ADR-0203); nil is Now.
+	Fleet Clock
 }
+
+// Clock is the fleet's time (coord.FleetTime), read at its earliest.
+type Clock interface{ Earliest() time.Time }
+
+// localClock is Now read as the fleet's time, for a service given none.
+type localClock func() time.Time
+
+func (c localClock) Earliest() time.Time { return c() }
 
 // Mailer queues an invitation's mail: the engine names the company and the
 // inviter as the chart does, and refuses (platformmail.ErrRefused,
@@ -329,6 +341,7 @@ type Service struct {
 	audit     Audit
 	mail      Mailer
 	now       func() time.Time
+	fleet     Clock
 }
 
 // New builds it, or says which half is missing.
@@ -369,9 +382,13 @@ func New(opts Options) (*Service, error) {
 		audit:   opts.Audit,
 		mail:    opts.Mail,
 		now:     opts.Now,
+		fleet:   opts.Fleet,
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }
+	}
+	if s.fleet == nil {
+		s.fleet = localClock(s.now)
 	}
 	return s, nil
 }
