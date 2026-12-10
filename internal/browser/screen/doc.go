@@ -271,8 +271,13 @@
 // follower hands a stream what it takes at once, a reply's view and frame and
 // what it heard of the reply's hub before it, in one hand, as it hands a
 // joining stream the view and frame the job's streams show, so a reader never
-// takes a frame before the view that came with it. Its view marks its person
-// among the watchers, naming nobody by id ([StreamView]).
+// takes a frame before the view that came with it. Its view tells its person
+// what the query would ([tell]), naming nobody by id, with the page as the box
+// last reported it ([StreamView]): the hub's account of the box, who controls
+// the browser and the file chooser a hold lists among it, comes only beside
+// the hub's own ready or helper_silent, never beside an outcome the record
+// decides, a park's included, which ends a person's hold, nor a holder silent
+// or serving no screen.
 //
 // # The query carries no page words
 //

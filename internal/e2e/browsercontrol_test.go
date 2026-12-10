@@ -43,15 +43,15 @@ import (
 // A PERSON TAKES A SEAT'S BROWSER FROM ITS AGENT, LETS IT GO, AND LOSES IT TO
 // THE RUN'S PARK, in a real container box on the watch case's harness: the
 // lead takes it through REST with her session and her reader named, waiting
-// out the box's first check-in; the agent's next call, a script on its page
-// the case names, is refused in her words; she renews and lets go; she takes
-// again while the agent waits, and the run parks on its question, ending her
-// hold job_ended, so her next renewal is refused naming it and the run's
-// record keeps both holds; the continued job's first call is refused once
-// with both ends, the second in the words for an end its box never heard, and
-// its next is not; each take and the release are audited once. Mutations,
-// each red: no hold restated to the box; a park leaving the hold's lease live;
-// a release left unaudited; the call the case names left unmade.
+// out the box's first check-in; the agent's next call, a script the case
+// names, is refused in her words; she renews and lets go; she takes again,
+// her stream showing it, and the run parks, ending her hold job_ended: her
+// stream's paused view shows no control, her renewal is refused naming it, the
+// record keeps both holds; the continued job's first call is refused once with
+// both ends, the second in the words for an end its box never heard, its next
+// is not; each take and the release audited once. Mutations, each red: no hold
+// restated to the box; a park leaving the hold's lease live; a release left
+// unaudited; the call the case names left unmade; a paused stream told a hold.
 func TestAPersonTakesASeatsBrowserFromItsAgentInAContainer(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("a container runs Linux, and the newest Chromium pin is this host's build")
@@ -116,14 +116,30 @@ func TestAPersonTakesASeatsBrowserFromItsAgentInAContainer(t *testing.T) {
 		t.Errorf("her release answered %d %s, want 204", status, body)
 	}
 
-	// THE SECOND TAKE while the agent waits, and the park on its question.
+	// THE SECOND TAKE while the agent waits, her stream showing it, and the
+	// park on its question, whose view tells no hold, as the state read does.
 	second := hand.take(t, l1)
 	since2 := hand.held(t, l1, second)
+	stream := watchOf(t, n.node, jane, hand.reader, l1)
+	stream.next(t, "a view of her hold", 0, func(r streamed) bool {
+		v := r.head.View
+		return v != nil && v.Outcome == screen.OutcomeReady && v.Control != nil &&
+			v.Control.Phase == control.PhaseHeld && v.Control.Epoch == second.epoch && v.Control.You
+	})
 	releaseRun(t, home)
 	waitFor(t, "the run to park, its box paused", func() bool {
 		runs := n.activeRuns(t)
 		return len(runs) == 1 && runs[0].Status == sandbox.StatusAwaiting && boxPaused(t, rt, box)
 	}, n.diagnose)
+	paused, _ := stream.next(t, "a view of the paused box", 0, func(r streamed) bool {
+		return r.head.View != nil && r.head.View.Outcome == screen.OutcomeBoxPaused
+	})
+	if v := paused.head.View; v.Control != nil || v.Checkin != nil || v.Running != "" || v.RelaySeen != nil ||
+		len(v.Watchers) != 0 {
+		t.Errorf("her stream shows the paused box with control %+v, check-in %+v, running %q, relay seen %v and "+
+			"watchers %+v, want none of the hub's, as the state read tells", v.Control, v.Checkin, v.Running,
+			v.RelaySeen, v.Watchers)
+	}
 	holds := heldOnRecord(t, n, l1, 2)
 	for i, want := range []sandbox.BrowserHold{
 		{Launch: l1.LaunchID, Epoch: first.epoch, Seat: janeSeat, EndedBy: coord.ControlReleased},

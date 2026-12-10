@@ -43,20 +43,23 @@ type Status struct {
 	// Browser is the launch's browser as its record has it, nil where the
 	// record names none of this launch's.
 	Browser *Browser `json:"browser"`
-	// Running, Checkin, RelaySeen and the watchers are the holder's account
-	// of the box where it was asked: what the browser is doing, whether the
-	// job's connection holds it, when the relay was last heard (null before
-	// the hub hears it, as a check-in is null before the first), and who
-	// watches, at most MaxViewWatchers of them and a count of the rest.
+	// Running, Checkin, RelaySeen and the watchers are the hub's account of
+	// the box, told beside its own ready or helper_silent alone ([tell]):
+	// what the browser is doing, whether the job's connection holds it, when
+	// the relay was last heard (null before the hub hears it, as a check-in
+	// is null before the first), and who watches, at most MaxViewWatchers of
+	// them and a count of the rest.
 	Running      browser.RunState `json:"running"`
 	Checkin      *Checkin         `json:"checkin"`
 	RelaySeen    *time.Time       `json:"relay_seen"`
 	Watchers     []StatusWatcher  `json:"watchers"`
 	WatchersMore int              `json:"watchers_more"`
-	// Control is a person's control of the browser where the holder serves
-	// it and the box plays a hold: who holds it, by their seat's handle, and
-	// whether that is the person asking; null otherwise. ControlServed,
-	// which no client is told, is whether the holder serves control at all.
+	// Control is a person's control of the browser, of the hub's account,
+	// where the holder serves it and the box plays a hold: who holds it, by
+	// their seat's handle, and whether that is the person asking; null
+	// otherwise. ControlServed, which no client is told, is that account's
+	// word on whether the holder serves control at all, and false wherever
+	// the account is not told.
 	Control       *StatusControl `json:"control"`
 	ControlServed bool           `json:"-"`
 }
@@ -165,20 +168,14 @@ type ViewQuery struct {
 // does not answer is an outcome, owner_silent.
 func (r *Reader) View(ctx context.Context, q ViewQuery) (Status, error) {
 	v := judge(q.Run, q.Found, q.LaunchID)
-	st := Status{V: StatusVersion, TurnID: q.TurnID, LaunchID: q.LaunchID, Outcome: v.outcome,
-		RecordStatus: v.status, Floor: browser.MinChromiumMajor, Browser: v.browser, Watchers: []StatusWatcher{}}
 	if v.outcome != "" {
-		return st, nil
+		return tell(v, word{}, nil).statusFor(q.TurnID, q.LaunchID, q.Viewer), nil
 	}
 	h, err := r.heard(ctx, q.Run, q.LaunchID)
 	if err != nil {
 		return Status{}, err
 	}
-	st.Outcome, st.Node = h.shown()
-	if view := h.Reply.View; h.Answered && view != nil {
-		st.withView(*view, q.Viewer)
-	}
-	return st, nil
+	return tell(v, h.word(), h.Reply.View).statusFor(q.TurnID, q.LaunchID, q.Viewer), nil
 }
 
 // heard is what the holder of run's seat says of launch in read mode: what the
@@ -223,6 +220,17 @@ func (r *Reader) ask(ctx context.Context, shared *read, run sandbox.PendingRun, 
 	defer r.mu.Unlock()
 	shared.heard, shared.err, shared.at = h, err, time.Now()
 	close(shared.done)
+}
+
+// statusFor is t as viewer is told it, a read's answer or a stream's
+// ([follower.viewFor]): the hub's account of the box only where t tells one.
+func (t told) statusFor(turnID string, launch, viewer uuid.UUID) Status {
+	st := Status{V: StatusVersion, TurnID: turnID, LaunchID: launch, Outcome: t.outcome, RecordStatus: t.status,
+		Node: t.node, Floor: browser.MinChromiumMajor, Browser: t.browser, Watchers: []StatusWatcher{}}
+	if t.hub != nil {
+		st.withView(*t.hub, viewer)
+	}
+	return st
 }
 
 // withView sets st's account of the box from a holder's view, each watcher
