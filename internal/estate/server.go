@@ -82,10 +82,11 @@ type ServerOptions struct {
 // push it commits a whole write attempt, and a Gitlet node missing its git
 // reads or engine writes ([gitLanes]) would be a silent home to every walk.
 func Serve(ctx context.Context, q Server, opts ServerOptions) (queue.Unsubscribe, error) {
+	_, _, incarnated := config.SplitIncarnation(opts.Incarnation)
 	switch {
 	case q == nil || opts.Local == nil:
 		return nil, errors.New("estate: serve needs a queue and this node's backends")
-	case config.IncarnationNode(opts.Incarnation) == opts.Incarnation:
+	case !incarnated:
 		return nil, fmt.Errorf("estate: serve needs this node's incarnation, its id and its boot "+
 			"(config.NewIncarnation), and was given %q: its id is the subject other nodes ask, and "+
 			"its boot the one a request must name", opts.Incarnation)
@@ -337,18 +338,23 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 
 // notAddressed answers a request the fleet signed for some node other than
 // this one as it runs now, which took no id and ran nothing: one naming no
-// node is refused as one carrying no wait is ([signedask.Due]); one naming this
-// node under an earlier boot says it restarted and names the boot that
+// node, or no node's boot ([config.SplitIncarnation]), is refused as one
+// carrying no wait is ([signedask.Due]); one naming this
+// node under another boot says it restarted and names the boot that
 // answered, which its asker asks again ([unservedRestarted]); one naming
 // another node says so.
 func (s server) notAddressed(ctx context.Context, admitted signedask.Admission[request]) reply {
 	req := admitted.Request
 	out := reply{Node: s.self, Request: admitted.ID}
+	to, _, ok := config.SplitIncarnation(req.To)
 	switch {
 	case req.To == "":
 		out.Unserved, out.Detail = unservedStale, fmt.Sprintf("%s: the request names no node to "+
 			"run it (an older build's asker: finish the upgrade)", s.self)
-	case config.IncarnationNode(req.To) == s.self:
+	case !ok:
+		out.Unserved, out.Detail = unservedStale, fmt.Sprintf("%s: the request names %q, which "+
+			"is no node's boot", s.self, req.To)
+	case to == s.self:
 		out.Unserved, out.Boot = unservedRestarted, s.incarnation
 		out.Detail = fmt.Sprintf("%s restarted since the asker's view of the fleet named it: "+
 			"the request names a boot it no longer runs", s.self)
@@ -357,7 +363,7 @@ func (s server) notAddressed(ctx context.Context, admitted signedask.Admission[r
 		return out
 	default:
 		out.Unserved, out.Detail = unservedNotAddressed, fmt.Sprintf("%s is not %s, the node the "+
-			"request names", s.self, config.IncarnationNode(req.To))
+			"request names", s.self, to)
 	}
 	log.WarnContext(ctx, "estate_request_refused", "node", s.self, "from", req.From,
 		"op", req.Op, "detail", out.Detail)

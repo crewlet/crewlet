@@ -497,10 +497,10 @@ func (c *Channel[Q, R]) Admit(ctx context.Context, sealed []byte, seen *Guard, n
 
 // AdmitTo is [Channel.Admit] on a channel whose requests each name the node
 // they are for (scattered to every node, or asked of one node as it runs now):
-// addressed says whether this node is the one. It is asked only of a request the fleet signed, after it decoded,
-// so nothing unsigned learns which node holds what; and BEFORE the take, so a
-// request for another node is [NotAddressed], taking no id and writing no row.
-// Nil addresses every request.
+// addressed says whether this node is the one. It is asked only of a request
+// the fleet signed, after it decoded, so nothing unsigned learns which node
+// holds what; and BEFORE the take, so a request for another node is
+// [NotAddressed], taking no id and writing no row. Nil addresses every request.
 func (c *Channel[Q, R]) AdmitTo(ctx context.Context, sealed []byte, seen *Guard, now time.Time,
 	addressed func(Q) bool) Admission[Q] {
 

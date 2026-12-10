@@ -527,9 +527,9 @@ func serviceInstruments() []Instrument {
 			Name: EstateDuplicateBoots, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"node"},
 			Shows: "Estate requests this node asked whose answers showed two " +
-				"live processes running as one data node id, by `node`: a " +
-				"restarted boot was asked, and the boot first asked answered " +
-				"that it had restarted too. The request may have run on either, " +
+				"live processes running as one data node id, by `node`: the " +
+				"boot a `restarted` answer named was asked, and another boot " +
+				"answered that it had restarted too. The request may have run, " +
 				"so the asker does not believe the answer, and a write that may " +
 				"run only once ends unknown. The `estate_duplicate_boots` line " +
 				"names both boots, once per pair. Above zero is a " +

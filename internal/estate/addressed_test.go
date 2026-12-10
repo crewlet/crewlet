@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -85,50 +86,59 @@ func TestAWriteAskedOfARestartedNodeLandsOnceAtTheBootItNames(t *testing.T) {
 	}
 }
 
-// A RESTART REPLY IS FOLLOWED ONCE, AND ONLY TO THE NODE ASKED: the boot a
-// `restarted` reply names is asked only where the node addressed signed the
-// reply, for this request, naming a new boot of its own. A reply validly signed
-// by another node or bound to another request, or naming another node's boot,
-// none or the one asked, is not followed; a second `restarted`, naming yet
-// another boot, is the node's answer, and the write ends unserved with the
-// node never suspected.
+// A RESTART REPLY IS FOLLOWED ONCE, AND ONLY TO THE NODE ASKED: only a reply
+// the node addressed signed, for this request, naming another well-formed boot
+// of its own. A second `restarted` (another live process answering as the
+// node) and a follow not sent are not believed: a once-write ends unknown, a
+// repeatable write too once no node is left, and the node is never suspected.
 //
-// Mutations, each red: the replying node unchecked (followBoot's rep.Node);
-// the reply's request id unchecked (signedask.Channel.OpenReply's Answers
-// check); the named boot followed whatever node it names; followed whether or
-// not it is new; followed again after a second restart (a third request).
+// Mutations, each red: the replying node or the request id unchecked
+// (OpenReply's Answers check); another node's boot, a malformed one
+// (config.SplitIncarnation) or the one asked followed; followed again after a
+// second restart; that restart, or the follow not sent, believed (unserved).
 func TestARestartReplyIsFollowedOnceAndOnlyToTheNodeAsked(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		from, answers string
 		boot          string
 		fresh         bool
+		failFollow    error
 		want          []string
 	}{
 		"signed by another node":   {from: "data-b", boot: "data-a:boot-2", want: []string{bootOf("data-a")}},
 		"bound to another request": {answers: "r-earlier", boot: "data-a:boot-2", want: []string{bootOf("data-a")}},
 		"another node's boot":      {boot: "data-b:boot-2", want: []string{bootOf("data-a")}},
+		"a boot with no separator": {boot: "data-a", want: []string{bootOf("data-a")}},
+		"an empty boot":            {boot: "data-a:", want: []string{bootOf("data-a")}},
 		"no boot":                  {boot: "", want: []string{bootOf("data-a")}},
 		"the boot already asked":   {boot: bootOf("data-a"), want: []string{bootOf("data-a")}},
 		"restarted again":          {fresh: true, want: []string{bootOf("data-a"), "data-a:boot-2"}},
+		"the follow not sent": {boot: "data-a:boot-2", failFollow: errors.New("the queue is not live"),
+			want: []string{bootOf("data-a"), "data-a:boot-2"}},
 	} {
-		asker := &restartingAsker{from: tc.from, answers: tc.answers, boot: tc.boot, fresh: tc.fresh}
-		r, err := NewRouter(RouterOptions{Self: "agent-1", Queue: asker,
-			Placement: &fakePlacement{nodes: []string{"data-a"}}, Git: &fakePlacement{},
-			Session: NewSession(), Timing: Production(), Envelopes: fleetEnvelopes})
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = r.WriterAs(swe).CreateTask(t.Context(), "op-follow", worklet.Task{Project: "ENG"}, nil)
-		var unserved *ErrUnserved
-		if err == nil || (tc.fresh && !errors.As(err, &unserved)) {
-			t.Errorf("%s: the write = %v, want it refused", name, err)
-		}
-		if asked := asker.addressed(); !slices.Equal(asked, tc.want) {
-			t.Errorf("%s: asked %v, want %v", name, asked, tc.want)
-		}
-		if r.suspected("data-a") {
-			t.Errorf("%s: data-a was suspected for a restart", name)
+		for _, write := range []string{"once", "repeatable"} {
+			asker := &restartingAsker{from: tc.from, answers: tc.answers, boot: tc.boot, fresh: tc.fresh,
+				failFollow: tc.failFollow}
+			r, err := NewRouter(RouterOptions{Self: "agent-1", Queue: asker,
+				Placement: &fakePlacement{nodes: []string{"data-a"}}, Git: &fakePlacement{},
+				Session: NewSession(), Timing: Production(), Envelopes: fleetEnvelopes})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if write == "once" {
+				_, err = r.Pages().Create(t.Context(), doclet.Actor{}, doclet.NewPage{Container: "ENG", Title: "Runbook"})
+			} else {
+				_, err = r.WriterAs(swe).CreateTask(t.Context(), "op-follow", worklet.Task{Project: "ENG"}, nil)
+			}
+			if !errors.Is(err, ErrOutcomeUnknown) {
+				t.Errorf("%s, a %s write: %v, want its outcome unknown", name, write, err)
+			}
+			if asked := asker.addressed(); !slices.Equal(asked, tc.want) {
+				t.Errorf("%s, a %s write: asked %v, want %v", name, write, asked, tc.want)
+			}
+			if r.suspected("data-a") {
+				t.Errorf("%s, a %s write: data-a was suspected for a restart", name, write)
+			}
 		}
 	}
 }
@@ -136,10 +146,12 @@ func TestARestartReplyIsFollowedOnceAndOnlyToTheNodeAsked(t *testing.T) {
 // restartingAsker is data-a answering every request `restarted`, naming boot,
 // or, where fresh, a boot it has not named before: a node restarting again.
 // Its validly signed reply comes from from and answers answers where set.
+// failFollow, where set, is the error every request after the first meets.
 type restartingAsker struct {
 	from, answers string
 	boot          string
 	fresh         bool
+	failFollow    error
 
 	mu sync.Mutex
 	to []string
@@ -149,11 +161,14 @@ func (a *restartingAsker) Ask(ctx context.Context, _ string, payload []byte, _ i
 	req := opened(ctx, payload)
 	a.mu.Lock()
 	a.to = append(a.to, req.To)
-	boot := a.boot
+	boot, follow := a.boot, len(a.to) > 1
 	if a.fresh {
 		boot = fmt.Sprintf("data-a:boot-%d", len(a.to)+1)
 	}
 	a.mu.Unlock()
+	if follow && a.failFollow != nil {
+		return nil, a.failFollow
+	}
 	return [][]byte{fleetEnvelopes.sealReply(reply{Node: cmp.Or(a.from, "data-a"),
 		Request: cmp.Or(a.answers, req.ID), Unserved: unservedRestarted, Boot: boot})}, nil
 }
@@ -167,13 +182,14 @@ func (a *restartingAsker) addressed() []string {
 
 // A REQUEST IS ADMITTED ONLY BY THE NODE IT NAMES, AS IT RUNS NOW: a copy of a
 // write delivered to a node it does not name, one naming that node's earlier
-// boot and one naming no node each run nothing there and take no id, in its
-// guard or its file, each answering which it was: the earlier boot's naming
-// the boot that answered.
+// boot, one naming no node and one naming no well-formed boot each run nothing
+// there and take no id, in its guard or its file, each answering which it was:
+// the earlier boot's naming the boot that answered.
 //
 // Mutations, each red: the server admits with Admit (the target ignored: the
 // copy for data-b runs here); the target compared by node alone (the earlier
-// boot's runs); a request naming no node admitted.
+// boot's runs); a request naming no node admitted; a malformed boot read as
+// this node's earlier boot (notAddressed's SplitIncarnation check).
 func TestARequestIsTakenOnlyByTheNodeItNamesAsItRunsNow(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -183,6 +199,9 @@ func TestARequestIsTakenOnlyByTheNodeItNamesAsItRunsNow(t *testing.T) {
 		"another node's":           {to: bootOf("data-b"), want: unservedNotAddressed},
 		"this node's earlier boot": {to: "data-a:boot-0", want: unservedRestarted},
 		"no node":                  {to: "", want: unservedStale},
+		"this node with no boot":   {to: "data-a", want: unservedStale},
+		"this node, an empty boot": {to: "data-a:", want: unservedStale},
+		"an empty node":            {to: ":boot-1", want: unservedStale},
 	} {
 		f := newFleet(t)
 		node := &fakeNode{name: "data-a", units: chartOf("data-a")}

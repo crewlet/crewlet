@@ -1429,38 +1429,35 @@ func (r *Router) floorsFor(spec *opSpec) []statelog.Position {
 // a whole attempt of its class (whole); a caller that hung up says nothing about
 // it. A node that RESTARTED since its placement read it ran nothing and is no
 // fault: it is asked ONCE more, at once, under the boot its signed reply names
-// ([followBoot]); a second restart is its answer, unless it names the boot
-// first asked ([Router.twinBoots]). Package doc, "Every envelope is signed,
-// and bound to its question".
+// ([followBoot]). A `restarted` answering that follow ([Router.twinBoots]), or a
+// follow that cannot be sent ([unsent]), is not believed. Package doc, "Every
+// envelope is signed, and bound to its question".
 func (r *Router) ask(ctx context.Context, node, owner, subject string, req request,
 	budget, whole time.Duration) (reply, heard, error) {
 
 	attempt, cancel := attemptContext(ctx, budget)
 	defer cancel()
 	deadline, bounded := attempt.Deadline()
-	var restarted *followed
+	followed := false
 	for {
 		wait := time.Until(deadline)
-		if bounded && wait <= 0 && restarted != nil {
-			return restarted.reply, heard{replied: true}, nil
-		}
 		if bounded && wait <= 0 {
 			// NOTHING LEFT TO ASK WITH: a request carrying no wait is refused.
-			return reply{}, heard{}, fmt.Errorf("no time left to ask %s: %w", node,
-				cmp.Or(context.Cause(attempt), context.DeadlineExceeded))
+			return unsent(node, owner, followed, fmt.Errorf("no time left to ask %s: %w", node,
+				cmp.Or(context.Cause(attempt), context.DeadlineExceeded)))
 		}
 		req.To, req.ID = owner, signedask.NewID()
 		req.Deadline, req.BudgetMS = deadline, signedask.WaitMS(wait)
 		sealed, err := r.env.sealRequest(req)
 		if err != nil {
-			return reply{}, heard{}, err
+			return unsent(node, owner, followed, err)
 		}
 		sent := r.now()
 		replies, err := r.queue.Ask(attempt, subject, sealed, 1)
 		if err != nil {
 			// THE ASK COULD NOT BE MADE AT ALL: a queue that is not live,
 			// a request over the size limit.
-			return reply{}, heard{}, err
+			return unsent(node, owner, followed, err)
 		}
 		if len(replies) == 0 {
 			if attempt.Err() == nil || errors.Is(context.Cause(attempt), errAttemptSpent) ||
@@ -1477,37 +1474,43 @@ func (r *Router) ask(ctx context.Context, node, owner, subject string, req reque
 			return reply{}, heard{replied: true,
 				unbelieved: "its reply cannot be decoded by this build: " + err.Error()}, nil
 		}
-		if why != "" || rep.Unserved != unservedRestarted {
+		switch {
+		case why != "" || rep.Unserved != unservedRestarted:
 			return rep, heard{replied: true, unbelieved: why}, nil
+		case rep.Node != node:
+			return rep, heard{replied: true, unbelieved: fmt.Sprintf("%s answered that it "+
+				"restarted, for a request asked of %s", rep.Node, node)}, nil
+		case followed:
+			return reply{}, heard{replied: true, unbelieved: r.twinBoots(ctx, node, rep.Boot, owner)}, nil
 		}
-		if restarted != nil {
-			if rep.Node == node && rep.Boot == restarted.first {
-				return reply{}, heard{replied: true, unbelieved: r.twinBoots(ctx, node, rep.Boot, owner)}, nil
-			}
-			return rep, heard{replied: true}, nil
-		}
-		asked := owner
 		if owner, why = followBoot(node, owner, rep); why != "" {
 			return rep, heard{replied: true, unbelieved: why}, nil
 		}
-		restarted = &followed{reply: rep, first: asked}
+		followed = true
 	}
 }
 
-// followed is the `restarted` reply an attempt followed, with the boot it
-// was first addressed to.
-type followed struct {
-	reply
-	first string
+// unsent is how an ask ends that could not send its request: err, the request
+// not made, unless it is the follow of a `restarted` reply. The boot first
+// asked may still be alive and have run it ([Router.twinBoots]), so that reply
+// is not believed.
+func unsent(node, boot string, followed bool, err error) (reply, heard, error) {
+	if !followed {
+		return reply{}, heard{}, err
+	}
+	return reply{}, heard{replied: true, unbelieved: fmt.Sprintf("%s answered that it restarted "+
+		"as %s, which could not then be asked (%v), so whether the request ran is unknown",
+		node, boot, err)}, nil
 }
 
-// twinBoots is why a reply is not believed when the boot an attempt first
-// asked answers `restarted` again once the attempt followed node's named boot:
-// two live processes answer as node, so the first request may have run there.
-// It warns once per pair of boots and counts every time ([twinsLogged]).
-func (r *Router) twinBoots(ctx context.Context, node, first, followed string) string {
+// twinBoots is why a reply is not believed when an attempt's follow, asked of
+// node's boot followed, is answered `restarted` naming named: only a process
+// other than followed answers so, while followed, or the boot first asked, may
+// have run the request. It warns once per pair of boots and counts every time
+// ([twinsLogged]).
+func (r *Router) twinBoots(ctx context.Context, node, named, followed string) string {
 	r.metrics.Add(metrics.EstateDuplicateBoots, 1, metrics.Attrs{"node": node})
-	pair := strings.Join(slices.Sorted(slices.Values([]string{first, followed})), " ")
+	pair := strings.Join(slices.Sorted(slices.Values([]string{named, followed})), " ")
 	r.mu.Lock()
 	logged := r.twinsLogged[node] == pair
 	r.twinsLogged[node] = pair
@@ -1517,22 +1520,17 @@ func (r *Router) twinBoots(ctx context.Context, node, first, followed string) st
 			"hint", "two live processes answer as this node id; stop one of them")
 	}
 	return fmt.Sprintf("two processes answer as %s (%s and %s), so whether the "+
-		"request ran is unknown", node, first, followed)
+		"request ran is unknown", node, named, followed)
 }
 
 // followBoot is the boot a [unservedRestarted] reply from node names, asked
-// once more in place of asked, or why it is not believed: the reply must be
-// node's own, and the boot node's (config.IncarnationNode) and not the one
-// already asked. A reply from another node, or naming none, another node's or
-// the same boot, is malformed, and is no answer ([Router.unheard]).
+// once more in place of asked, or why it is not believed: another boot of node
+// ([config.SplitIncarnation]) than the one asked. One naming none, a malformed
+// boot, another node's or the same boot is no answer ([Router.unheard]).
 func followBoot(node, asked string, rep reply) (string, string) {
-	if rep.Node != node {
-		return "", fmt.Sprintf("%s answered that it restarted, for a request asked of %s",
-			rep.Node, node)
-	}
-	if rep.Boot == "" || rep.Boot == asked || config.IncarnationNode(rep.Boot) != node {
+	if of, _, ok := config.SplitIncarnation(rep.Boot); !ok || of != node || rep.Boot == asked {
 		return "", fmt.Sprintf("it answered that it restarted, naming the boot %q, "+
-			"which is not a new boot of %s", rep.Boot, node)
+			"which is not another boot of %s", rep.Boot, node)
 	}
 	return rep.Boot, ""
 }

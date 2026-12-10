@@ -21,35 +21,41 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// TWO LIVE PROCESSES UNDER ONE NODE ID ARE NO WORSE THAN ONE: data-a runs as
-// data-a:boot-1, which the placement names, and as data-a:boot-2, and core
-// NATS hands every request to both. A once-write runs at most on the two of
-// them, never on data-b besides, and ends written or unknown, never "did not
-// run" after it ran: the follow's second `restarted`, from the boot first
-// asked, is not believed. Each sighting is counted, and logged once per pair.
+// TWO LIVE PROCESSES UNDER ONE NODE ID ARE NO WORSE THAN ONE: core NATS hands
+// every request to both, and the lease names one of them (boot-1, beside
+// boot-2) or a dead boot (boot-1, while boot-2 and boot-3 serve). A once-write
+// runs at most on the two, never on data-b besides, and ends written or
+// unknown, never "did not run" after it ran: any `restarted` answering the
+// follow is not believed. Each sighting is counted, and logged once per pair.
 // A repeatable write moves on to data-b under its operation id.
 //
-// Mutations, each red: that reply ends the attempt refused (data-b runs the
-// write a third time); the count dropped; the log line dropped.
+// Mutations, each red: that reply ends the attempt refused; a third boot's
+// reply believed (data-b runs it with the lease on a dead boot); the count
+// dropped; the log line dropped.
 func TestTwoProcessesUnderOneNodeIDRunAWriteAtMostTwice(t *testing.T) {
 	logs := &lockedLog{}
 	logging.Configure(slog.LevelInfo, logging.FormatText, logs)
 	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
 
+	alive, dead := []string{bootOf("data-a"), "data-a:boot-2"}, []string{"data-a:boot-2", "data-a:boot-3"}
 	for name, tc := range map[string]struct {
+		boots         []string
 		refusalFirst  bool
 		runs, counted int
 		unknown       bool
 	}{
-		"the refusal answers first": {refusalFirst: true, runs: 2, counted: 1, unknown: true},
-		"the write answers first":   {runs: 1},
+		"the refusal answers first":             {boots: alive, refusalFirst: true, runs: 2, counted: 1, unknown: true},
+		"the write answers first":               {boots: alive, runs: 1},
+		"a dead boot leased, the refusal first": {boots: dead, refusalFirst: true, runs: 1, counted: 1, unknown: true},
+		"a dead boot leased, the write first":   {boots: dead, runs: 1},
 	} {
 		rec, err := metrics.New()
 		if err != nil {
 			t.Fatal(err)
 		}
-		fleet := newTwinFleet(t, tc.refusalFirst)
+		fleet := newTwinFleet(t, tc.refusalFirst, tc.boots...)
 		r := fleet.router(t, rec)
+		lines := strings.Count(logs.String(), "estate_duplicate_boots")
 		const writes = 3
 		for i := range writes {
 			before := fleet.runs()
@@ -65,12 +71,13 @@ func TestTwoProcessesUnderOneNodeIDRunAWriteAtMostTwice(t *testing.T) {
 		if got := duplicateBoots(rec, "data-a"); got != uint64(tc.counted*writes) {
 			t.Errorf("%s: counted %d sightings of two processes, want %d", name, got, tc.counted*writes)
 		}
-	}
-	if got := strings.Count(logs.String(), "estate_duplicate_boots"); got != 1 {
-		t.Errorf("logged two processes %d times for one pair, want once:\n%s", got, logs.String())
+		if got := strings.Count(logs.String(), "estate_duplicate_boots") - lines; got != min(tc.counted, 1) {
+			t.Errorf("%s: logged two processes %d times for one pair, want %d:\n%s", name, got,
+				min(tc.counted, 1), logs.String())
+		}
 	}
 
-	fleet := newTwinFleet(t, true)
+	fleet := newTwinFleet(t, true, alive...)
 	r := fleet.router(t, nil)
 	if _, err := r.WriterAs(swe).CreateTask(t.Context(), "op-twin", worklet.Task{Project: "ENG"}, nil); err != nil {
 		t.Fatalf("a repeatable write = %v, want it written by data-b", err)
@@ -80,32 +87,36 @@ func TestTwoProcessesUnderOneNodeIDRunAWriteAtMostTwice(t *testing.T) {
 	}
 }
 
-// twinFleet serves data-a as two live processes and data-b as one, handing a
+// twinFleet serves data-a as a process per boot and data-b as one, handing a
 // request to every server of its subject, as core NATS does, and answering
-// its asker with the `restarted` refusal first where refusalFirst.
+// its asker with the `restarted` refusals first where refusalFirst. Every
+// router's placement names data-a as bootOf("data-a"), served or not.
 type twinFleet struct {
 	refusalFirst bool
-	boot1, boot2 *fakeNode
+	a            []*fakeNode
 	b            *fakeNode
 
 	mu       sync.Mutex
 	handlers map[string][]queue.AnswerFunc
 }
 
-func newTwinFleet(t *testing.T, refusalFirst bool) *twinFleet {
+func newTwinFleet(t *testing.T, refusalFirst bool, boots ...string) *twinFleet {
 	t.Helper()
 	f := &twinFleet{refusalFirst: refusalFirst, handlers: map[string][]queue.AnswerFunc{},
-		boot1: &fakeNode{name: "data-a", units: chartOf("data-a")},
-		boot2: &fakeNode{name: "data-a", units: chartOf("data-a")},
-		b:     &fakeNode{name: "data-b", units: chartOf("data-b")}}
-	for incarnation, node := range map[string]*fakeNode{bootOf("data-a"): f.boot1,
-		"data-a:boot-2": f.boot2, bootOf("data-b"): f.b} {
+		b: &fakeNode{name: "data-b", units: chartOf("data-b")}}
+	serve := func(incarnation string, node *fakeNode) {
 		if _, err := Serve(t.Context(), f, ServerOptions{Taken: signedasktest.NewLedger(),
 			Held: signedasktest.Uncounted, Incarnation: incarnation, Local: node, Seams: node.seams(),
 			Envelopes: fleetEnvelopes}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	for _, boot := range boots {
+		node := &fakeNode{name: "data-a", units: chartOf("data-a")}
+		f.a = append(f.a, node)
+		serve(boot, node)
+	}
+	serve(bootOf("data-b"), f.b)
 	return f
 }
 
@@ -128,7 +139,14 @@ func (f *twinFleet) router(t *testing.T, rec *metrics.Recorder) *Router {
 	return nil
 }
 
-func (f *twinFleet) runs() int { return f.boot1.times("page_create") + f.boot2.times("page_create") }
+// runs is how many times data-a's processes ran a page create.
+func (f *twinFleet) runs() int {
+	n := 0
+	for _, node := range f.a {
+		n += node.times("page_create")
+	}
+	return n
+}
 
 func (f *twinFleet) Serve(_ context.Context, subject string, _ int,
 	h queue.AnswerFunc) (queue.Unsubscribe, error) {
@@ -139,7 +157,8 @@ func (f *twinFleet) Serve(_ context.Context, subject string, _ int,
 	return func(context.Context) error { return nil }, nil
 }
 
-// Ask hands payload to every server of subject, each running it whole.
+// Ask hands payload to every server of subject, each running it whole, in
+// the order they began serving.
 func (f *twinFleet) Ask(ctx context.Context, subject string, payload []byte, want int) ([][]byte, error) {
 	f.mu.Lock()
 	handlers := slices.Clone(f.handlers[subject])

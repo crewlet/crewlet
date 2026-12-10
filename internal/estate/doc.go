@@ -232,13 +232,13 @@
 // request is never dispatched, and a key a node lacks is "did not run". A
 // request carries an id and a deadline under the signature, so a replay is
 // refused, and names its node as it runs now ([request.To]), which alone admits
-// it. A restarted node answers [unservedRestarted] naming its new boot, asked
+// it. A restarted node answers [unservedRestarted] naming its own boot, asked
 // once at once, as after a crash its presence names the old boot until its
-// lease lapses; the old boot answering so in turn is two live processes as one
-// node, not believed. A reply names its request; one not believed is no answer,
-// never "did not run": a once-write met with one is [ErrOutcomeUnknown]. Its
-// wait crosses as a duration from arrival on the serving node's clock
-// ([request.BudgetMS]).
+// lease lapses. A follow answered so, or not sent, is not believed: two
+// processes may run as one node. A reply names its request; one not believed
+// is no answer, never "did not run": a once-write met with one is
+// [ErrOutcomeUnknown]. Its wait crosses as a duration from arrival on the
+// serving node's clock ([request.BudgetMS]).
 //
 // # What does not cross the wire, and who supplies it
 //

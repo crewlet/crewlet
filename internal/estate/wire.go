@@ -287,7 +287,7 @@ type request struct {
 	// To is the node asked, as it runs now: its incarnation, as its presence
 	// lease names it (config.NewIncarnation, [Holder.Owner]). A node admits
 	// only a request naming itself as it runs now ([Envelopes.admit]): another
-	// node's is [unservedNotAddressed], an earlier boot's [unservedRestarted].
+	// node's is [unservedNotAddressed], another boot's [unservedRestarted].
 	// REQUIRED: a request naming no node runs nowhere, as an older unreleased
 	// build gets no compatibility.
 	To string `json:"to"`
@@ -429,11 +429,13 @@ const (
 	// this one took nothing and ran nothing. Every class moves on.
 	unservedNotAddressed unservedReason = "not_addressed"
 
-	// unservedRestarted: the request names this node under a boot it no longer
-	// runs ([request.To]): it restarted since the asker's placement read it. It
-	// took nothing and ran nothing, names the boot that answered ([reply.Boot]),
-	// and is NO FAULT of the node: the asker asks that boot once, inside the
-	// same attempt, and never suspects it ([Router.ask]).
+	// unservedRestarted: the request names this node under another boot
+	// ([request.To]): it restarted since the asker's placement read it. It took
+	// nothing and ran nothing, names the boot that answered ([reply.Boot]), and
+	// is NO FAULT of the node: the asker asks that boot once, inside the same
+	// attempt, and never suspects it. It never reaches the walk as a reason: one
+	// answering that follow, or one whose follow cannot be sent, is a reply not
+	// believed ([Router.ask]).
 	unservedRestarted unservedReason = "restarted"
 )
 
