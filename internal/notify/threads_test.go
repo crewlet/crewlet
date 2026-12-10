@@ -52,7 +52,7 @@ func (m *memFollows) Following(_ context.Context, backend, handle, channel, thre
 
 func threads(t *testing.T, store notify.FollowStore) *notify.ThreadTracker {
 	t.Helper()
-	tr, err := notify.NewThreadTracker(literal, store)
+	tr, err := notify.NewThreadTracker(markup, store)
 	if err != nil {
 		t.Fatalf("NewThreadTracker: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestATopLevelMessageAlwaysReaches(t *testing.T) {
 	store := newFollows()
 	tr := threads(t, store)
 
-	got, err := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "", "morning all"), t0)
+	got, err := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "", "morning all"), t0)
 	if err != nil || !got.Deliver {
 		t.Fatalf("a top-level message did not reach the seat: %+v, %v", got, err)
 	}
@@ -87,13 +87,13 @@ func TestAThreadReplyNeedsAFollow(t *testing.T) {
 	store := newFollows()
 	tr := threads(t, store)
 
-	got, _ := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "any thoughts?"), t0)
+	got, _ := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "any thoughts?"), t0)
 	if got.Deliver {
 		t.Fatal("an unfollowed thread reply reached the seat")
 	}
 
 	// A mention in the thread follows it AND delivers.
-	got, err := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "@agent-swe thoughts?"), t0)
+	got, err := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "<@U123> thoughts?"), t0)
 	if err != nil {
 		t.Fatalf("mention: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestAThreadReplyNeedsAFollow(t *testing.T) {
 	}
 
 	// Every later reply in that thread now reaches it, mention or not.
-	got, _ = tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "any thoughts?"), t0)
+	got, _ = tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "any thoughts?"), t0)
 	if !got.Deliver || got.Reason != notify.FollowMention {
 		t.Fatalf("a followed thread's reply produced %+v", got)
 	}
@@ -110,7 +110,7 @@ func TestAThreadReplyNeedsAFollow(t *testing.T) {
 		t.Fatal("riding an existing follow reported establishing one")
 	}
 	// A different thread in the same channel is untouched.
-	got, _ = tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T2", "unrelated"), t0)
+	got, _ = tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T2", "unrelated"), t0)
 	if got.Deliver {
 		t.Fatal("following one thread delivered another's replies")
 	}
@@ -123,11 +123,11 @@ func TestACollectiveAddressFollowsTheThread(t *testing.T) {
 	store := newFollows()
 	tr := threads(t, store)
 
-	got, _ := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "@here standup"), t0)
+	got, _ := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "<!here> standup"), t0)
 	if !got.Deliver || got.Reason != notify.FollowCollective {
 		t.Fatalf("a collective address produced %+v", got)
 	}
-	got, _ = tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "plain reply"), t0)
+	got, _ = tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "plain reply"), t0)
 	if !got.Deliver {
 		t.Fatal("the thread was not followed after a collective address")
 	}
@@ -140,25 +140,25 @@ func TestAMentionUpgradesACollectiveFollow(t *testing.T) {
 	store := newFollows()
 	tr := threads(t, store)
 
-	tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "@channel heads up"), t0)
-	tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "@agent-swe over to you"), t0)
+	tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "<!channel> heads up"), t0)
+	tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "<@U123> over to you"), t0)
 
-	got, _ := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "plain"), t0)
+	got, _ := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "plain"), t0)
 	if got.Reason != notify.FollowMention {
 		t.Fatalf("the follow reason is %q, want the stronger mention", got.Reason)
 	}
 }
 
 // A BROADCAST NEVER DOWNGRADES A NAMED FOLLOW. The reason decides whether a
-// reply obliges an answer, so an @here in a thread the seat was named in
+// reply obliges an answer, so a broadcast in a thread the seat was named in
 // must leave it there because it was named — the message itself reaches it
 // as the broadcast it is, and the thread stays the seat's.
 func TestABroadcastDoesNotDowngradeANamedFollow(t *testing.T) {
 	store := newFollows()
 	tr := threads(t, store)
 
-	tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "@agent-swe over to you"), t0)
-	got, err := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "@here status?"), t0.Add(time.Minute))
+	tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "<@U123> over to you"), t0)
+	got, err := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "<!here> status?"), t0.Add(time.Minute))
 	if err != nil {
 		t.Fatalf("Reaches: %v", err)
 	}
@@ -168,14 +168,14 @@ func TestABroadcastDoesNotDowngradeANamedFollow(t *testing.T) {
 	if got.Following != notify.FollowMention {
 		t.Errorf("after the broadcast the seat is in the thread for %q, want the mention", got.Following)
 	}
-	if held := store.rows[key("mattermost", "swe", "C1", "T1")]; held != string(notify.FollowMention) {
+	if held := store.rows[key("slack", "swe", "C1", "T1")]; held != string(notify.FollowMention) {
 		t.Fatalf("the broadcast rewrote the follow as %q", held)
 	}
 	// It still refreshed it: the broadcast is activity in the thread.
-	if at := store.at[key("mattermost", "swe", "C1", "T1")]; !at.Equal(t0.Add(time.Minute)) {
+	if at := store.at[key("slack", "swe", "C1", "T1")]; !at.Equal(t0.Add(time.Minute)) {
 		t.Errorf("the follow was last stamped %v, want the broadcast's instant", at)
 	}
-	reply, _ := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "anyone?"), t0)
+	reply, _ := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "anyone?"), t0)
 	if reply.Reason != notify.FollowMention || !reply.Reason.Addresses() {
 		t.Fatalf("the next reply rides the follow as %q", reply.Reason)
 	}
@@ -187,11 +187,11 @@ func TestABroadcastDoesNotDowngradeANamedFollow(t *testing.T) {
 // the same.
 func TestAReasonThisBuildDoesNotKnowIsKept(t *testing.T) {
 	store := newFollows()
-	k := key("mattermost", "swe", "C1", "T1")
+	k := key("slack", "swe", "C1", "T1")
 	store.rows[k] = "authored"
 	tr := threads(t, store)
 
-	got, err := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "@agent-swe look"), t0)
+	got, err := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "<@U123> look"), t0)
 	if err != nil {
 		t.Fatalf("Reaches: %v", err)
 	}
@@ -213,17 +213,17 @@ func TestParticipationFollowsTheThread(t *testing.T) {
 	if err := tr.Participated(t.Context(), "swe", "C1", "T1", t0); err != nil {
 		t.Fatalf("Participated: %v", err)
 	}
-	got, _ := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "plain reply"), t0)
+	got, _ := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "plain reply"), t0)
 	if !got.Deliver || got.Reason != notify.FollowParticipated {
 		t.Fatalf("after participating, a reply produced %+v", got)
 	}
 
 	// It does NOT downgrade a stronger reason already held.
-	tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T2", "@agent-swe look"), t0)
+	tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T2", "<@U123> look"), t0)
 	if err := tr.Participated(t.Context(), "swe", "C1", "T2", t0); err != nil {
 		t.Fatalf("Participated: %v", err)
 	}
-	got, _ = tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T2", "plain"), t0)
+	got, _ = tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T2", "plain"), t0)
 	if got.Reason != notify.FollowMention {
 		t.Fatalf("participation downgraded the reason to %q", got.Reason)
 	}
@@ -234,10 +234,10 @@ func TestParticipationFollowsTheThread(t *testing.T) {
 	if err := tr.Participated(t.Context(), "swe", "C1", "T2", posted); err != nil {
 		t.Fatalf("Participated: %v", err)
 	}
-	if at := store.at[key("mattermost", "swe", "C1", "T2")]; !at.Equal(posted) {
+	if at := store.at[key("slack", "swe", "C1", "T2")]; !at.Equal(posted) {
 		t.Fatalf("the follow was last stamped %v after the seat posted at %v", at, posted)
 	}
-	if held := store.rows[key("mattermost", "swe", "C1", "T2")]; held != string(notify.FollowMention) {
+	if held := store.rows[key("slack", "swe", "C1", "T2")]; held != string(notify.FollowMention) {
 		t.Fatalf("the refresh rewrote the reason as %q", held)
 	}
 	// A message with no thread is not a thread to follow.
@@ -261,8 +261,8 @@ func TestATopLevelTriggerFollowsItsOwnThreadForItsReason(t *testing.T) {
 		text   string
 		reason notify.FollowReason
 	}{
-		{"named", "@agent-swe can you take this", notify.FollowMention},
-		{"a broadcast", "@here standup in five", notify.FollowCollective},
+		{"named", "<@U123> can you take this", notify.FollowMention},
+		{"a broadcast", "<!here> standup in five", notify.FollowCollective},
 	}
 	for _, c := range cases {
 		store := newFollows()
@@ -270,17 +270,17 @@ func TestATopLevelTriggerFollowsItsOwnThreadForItsReason(t *testing.T) {
 		top := msg("C1", "", c.text)
 		top.ID = "P1"
 
-		got, err := tr.Reaches(t.Context(), "swe", "agent-swe", top, t0)
+		got, err := tr.Reaches(t.Context(), "swe", "U123", top, t0)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		if !got.Deliver || got.Reason != c.reason || !got.Followed {
 			t.Fatalf("%s: a top-level trigger produced %+v", c.name, got)
 		}
-		if held := store.rows[key("mattermost", "swe", "C1", "P1")]; held != string(c.reason) {
+		if held := store.rows[key("slack", "swe", "C1", "P1")]; held != string(c.reason) {
 			t.Fatalf("%s: the thread it starts is followed as %q, want %q", c.name, held, c.reason)
 		}
-		reply, _ := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "P1", "here you go"), t0)
+		reply, _ := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "P1", "here you go"), t0)
 		if !reply.Deliver || reply.Reason != c.reason {
 			t.Fatalf("%s: a reply under it produced %+v", c.name, reply)
 		}
@@ -295,10 +295,10 @@ func TestATopLevelTriggerFollowsItsOwnThreadForItsReason(t *testing.T) {
 	tr := threads(t, store)
 	plain := msg("C1", "", "morning all")
 	plain.ID = "P2"
-	if got, _ := tr.Reaches(t.Context(), "swe", "agent-swe", plain, t0); !got.Deliver || got.Followed {
+	if got, _ := tr.Reaches(t.Context(), "swe", "U123", plain, t0); !got.Deliver || got.Followed {
 		t.Fatalf("a passive top-level message produced %+v", got)
 	}
-	if got, _ := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "", "@agent-swe look"), t0); got.Followed {
+	if got, _ := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "", "<@U123> look"), t0); got.Followed {
 		t.Fatalf("a top-level message with no id reported a follow: %+v", got)
 	}
 	if store.writes != 0 {
@@ -313,11 +313,11 @@ func TestATopLevelTriggerFollowsItsOwnThreadForItsReason(t *testing.T) {
 func TestAnUnreadableStoreDeliversNothingItCannotJustify(t *testing.T) {
 	boom := errors.New("store unreachable")
 	store := newFollows()
-	store.rows[key("mattermost", "swe", "C1", "T1")] = string(notify.FollowMention)
+	store.rows[key("slack", "swe", "C1", "T1")] = string(notify.FollowMention)
 	store.failRead = boom
 	tr := threads(t, store)
 
-	got, err := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "plain reply"), t0)
+	got, err := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "plain reply"), t0)
 	if !errors.Is(err, boom) {
 		t.Fatalf("the store failure was swallowed: %v", err)
 	}
@@ -335,7 +335,7 @@ func TestAMentionSurvivesAnUnwritableStore(t *testing.T) {
 	store.failWrite = boom
 	tr := threads(t, store)
 
-	got, err := tr.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "@agent-swe look"), t0)
+	got, err := tr.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "<@U123> look"), t0)
 	if !errors.Is(err, boom) {
 		t.Fatalf("the write failure was swallowed: %v", err)
 	}
@@ -353,14 +353,14 @@ func TestATrackerNeedsBothHalves(t *testing.T) {
 	if _, err := notify.NewThreadTracker(nil, newFollows()); err == nil {
 		t.Fatal("a tracker was built with no grammar")
 	}
-	if _, err := notify.NewThreadTracker(literal, nil); err == nil {
+	if _, err := notify.NewThreadTracker(markup, nil); err == nil {
 		t.Fatal("a tracker was built with no store")
 	}
-	nameless := notify.LiteralGrammar{Collectives: []string{"all"}}
+	nameless := notify.MarkupGrammar{User: markup.User, Collective: markup.Collective}
 	if _, err := notify.NewThreadTracker(nameless, newFollows()); err == nil {
 		t.Fatal("a grammar that names no backend was accepted")
 	}
-	if got := threads(t, newFollows()).Backend(); got != "mattermost" {
+	if got := threads(t, newFollows()).Backend(); got != "slack" {
 		t.Fatalf("Backend = %q", got)
 	}
 }
@@ -369,18 +369,20 @@ func TestATrackerNeedsBothHalves(t *testing.T) {
 // guaranteed distinct, so one must never satisfy the other's lookup.
 func TestBackendsDoNotShareThreads(t *testing.T) {
 	store := newFollows()
-	mm := threads(t, store)
-	sl, err := notify.NewThreadTracker(markup, store)
+	sl := threads(t, store)
+	other, err := notify.NewThreadTracker(notify.MarkupGrammar{
+		Name: "chat", User: markup.User, Collective: markup.Collective,
+	}, store)
 	if err != nil {
 		t.Fatalf("NewThreadTracker: %v", err)
 	}
 
-	if _, err := mm.Reaches(t.Context(), "swe", "agent-swe", msg("C1", "T1", "@agent-swe look"), t0); err != nil {
+	if _, err := sl.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "<@U123> look"), t0); err != nil {
 		t.Fatalf("Reaches: %v", err)
 	}
-	got, _ := sl.Reaches(t.Context(), "swe", "U1", msg("C1", "T1", "plain"), t0)
+	got, _ := other.Reaches(t.Context(), "swe", "U123", msg("C1", "T1", "plain"), t0)
 	if got.Deliver {
-		t.Fatal("a Mattermost follow delivered a Slack thread reply")
+		t.Fatal("a Slack follow delivered another backend's thread reply")
 	}
 }
 
@@ -395,25 +397,25 @@ func TestTheBackendsTargetingOutranksTheText(t *testing.T) {
 		reason    notify.FollowReason
 	}{
 		// The ordinary case: no backend answer, the text decides alone.
-		{"unknown, named", "@agent-swe look", notify.TargetingUnknown, true, notify.FollowMention},
+		{"unknown, named", "<@U123> look", notify.TargetingUnknown, true, notify.FollowMention},
 		{"unknown, silent", "chatting", notify.TargetingUnknown, false, ""},
 
 		// A VETO. The backend resolved the addressees and this seat is
 		// not among them, which outranks anything the text seems to say
 		// — a stale identity making a pattern match somebody else's name
 		// must not wake this seat.
-		{"excluded despite a mention", "@agent-swe look", notify.TargetingExcluded, false, ""},
+		{"excluded despite a mention", "<@U123> look", notify.TargetingExcluded, false, ""},
 
 		// A DM: nobody else it could be for, so even a collective
 		// address typed into one is addressed personally.
 		{"personal", "chatting", notify.TargetingPersonal, true, notify.FollowMention},
-		{"personal, broadcast text", "@channel heads up", notify.TargetingPersonal, true, notify.FollowMention},
+		{"personal, broadcast text", "<!channel> heads up", notify.TargetingPersonal, true, notify.FollowMention},
 
 		// Included says WHETHER; the text still says WHY, so a broadcast
 		// stays a broadcast rather than being promoted to a personal
 		// address — which is exactly what the status modes turn on.
-		{"included, broadcast text", "@channel heads up", notify.TargetingIncluded, true, notify.FollowCollective},
-		{"included, named", "@agent-swe look", notify.TargetingIncluded, true, notify.FollowMention},
+		{"included, broadcast text", "<!channel> heads up", notify.TargetingIncluded, true, notify.FollowCollective},
+		{"included, named", "<@U123> look", notify.TargetingIncluded, true, notify.FollowMention},
 		// A group or keyword mention the text cannot show still counts.
 		{"included, silent text", "the deploy broke", notify.TargetingIncluded, true, notify.FollowMention},
 	}
@@ -423,7 +425,7 @@ func TestTheBackendsTargetingOutranksTheText(t *testing.T) {
 		m := msg("C1", "T1", c.text)
 		m.Targeting = c.targeting
 
-		got, err := tr.Reaches(t.Context(), "swe", "agent-swe", m, t0)
+		got, err := tr.Reaches(t.Context(), "swe", "U123", m, t0)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}

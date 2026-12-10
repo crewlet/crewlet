@@ -161,14 +161,13 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 		{"LocalSandbox", "chromium_sandbox", strs(browser.ChromiumSandboxes())},
 		{"MCPServer", "transport", strs(MCPTransports)},
 		{"Chat", "backend", strs(ChatBackends)},
-		// THE SAME CLOSED SET ON ALL THREE CHAT SURFACES, which is why it
-		// is one type — and why all three rows are here: "is somebody
-		// waiting on this seat" is a property of the message rather than of
-		// the product carrying it, and a rename that updated two of these
-		// tags and not the third would leave enums that agree today and
-		// drift on the next value.
+		// THE SAME CLOSED SET ON BOTH CHAT SURFACES, which is why it is one
+		// type — and why both rows are here: "is somebody waiting on this
+		// seat" is a property of the message rather than of the product
+		// carrying it, and a rename that updated one of these tags and not
+		// the other would leave enums that agree today and drift on the
+		// next value.
 		{"Slack", "typing_status", strs(WorkingStatuses)},
-		{"Mattermost", "typing_status", strs(WorkingStatuses)},
 		{"ChatletConfig", "typing_status", strs(WorkingStatuses)},
 		{"GitLabProvisioning", "group_webhook", strs(ContainerWebhookModes)},
 		// The same closed set on both code hosts, which is why it is one
@@ -716,12 +715,9 @@ learning:
   skill_synthesis: {scheduler_enabled: true}
 scheduling: {enabled: true, tick_seconds: 10}
 integrations:
-  mattermost:
-    enabled: true
-    url: https://mm.example.com
-    team: acme
+  slack:
     typing_status: addressed
-    provisioning: {username_prefix: agent-, channels: [town-square], display_name_suffix: " (AI)"}
+    status_phrases: {execute: ["is working on it"]}
   gitlab:
     enabled: true
     url: https://gitlab.com
@@ -760,7 +756,7 @@ units:
       - name: CTO
         handle: cto
         llm: [oc, default]
-        integrations: {mattermost: {enabled: false, bot_token: "${MATTERMOST_BOT_TOKEN_CTO}", username: cto-bot}, gitlab: {enabled: true, access_level: 30}}
+        integrations: {slack: {enabled: false, bot_token: "${SLACK_BOT_TOKEN_CTO}", signing_secret: "${SLACK_SIGNING_SECRET_CTO}"}, gitlab: {enabled: true, access_level: 30}}
         sandbox:
           max_turns: 0
           pause_ttl_seconds: 600
@@ -1087,31 +1083,8 @@ units:
 			name: "a unit id written as a reference", tier: TierCompany, editorCatches: true,
 			yaml: "name: Acme\nunits:\n  - {name: Core, id: \"${UNIT_ID}\"}\n",
 		},
-		// A POINTER FIELD is the one Tier B exception: its consumer resolves
-		// one WHOLE reference, so the schema admits exactly that beside the
-		// field's own rule — and nothing looser, because a reference inside
-		// other text is sent to the server as written.
-		{
-			name: "a Mattermost username named by a reference", tier: TierCompany,
-			yaml: "name: Acme\nroles:\n  - {name: CTO, integrations: {mattermost: " +
-				"{enabled: false, bot_token: \"${MM_CTO}\", username: \"${MM_CTO_USERNAME}\"}}}\n",
-		},
-		{
-			name: "a Mattermost username with a reference inside it", tier: TierCompany, editorCatches: true,
-			yaml: "name: Acme\nroles:\n  - {name: CTO, integrations: {mattermost: " +
-				"{bot_token: \"${MM_CTO}\", username: \"bot-${MM_SUFFIX}\"}}}\n",
-		},
-		{
-			name: "space around a Mattermost username's reference", tier: TierCompany, editorCatches: true,
-			yaml: "name: Acme\nroles:\n  - {name: CTO, integrations: {mattermost: " +
-				"{bot_token: \"${MM_CTO}\", username: \" ${MM_CTO_USERNAME}\"}}}\n",
-		},
 		// A token has no pattern for the schema to hang the rule on, so the
-		// same refusal on a bot token is the validator's alone.
-		{
-			name: "a Mattermost bot token with a reference inside it", tier: TierCompany, validatorOnly: true,
-			yaml: "name: Acme\nroles:\n  - {name: CTO, integrations: {mattermost: {enabled: false, bot_token: \"tok-${MM_CTO}\"}}}\n",
-		},
+		// refusal of a reference inside other text is the validator's alone.
 		{
 			name: "a Slack bot token with a reference inside it", tier: TierCompany, validatorOnly: true,
 			yaml: "name: Acme\nroles:\n  - {name: CEO, integrations: {slack: " +
@@ -1292,7 +1265,7 @@ units:
 		{
 			name: "a chat backend that is a product name", tier: TierCompany,
 			editorCatches: true,
-			yaml:          "name: Acme\nchat: {backend: mattermost}\n",
+			yaml:          "name: Acme\nchat: {backend: slack}\n",
 		},
 		// A UNIT CHANNEL IS AN ADDRESS, and the pattern is on the field, so
 		// an editor catches the `#` an author renders it with before the
@@ -1316,10 +1289,10 @@ units:
 		// a block's mere presence — the same shape of rule the knowledge
 		// and tracker axes leave to the validator alone.
 		{
-			name: "Chatlet beside a mattermost workspace", tier: TierCompany,
+			name: "Chatlet beside a Slack workspace", tier: TierCompany,
 			validatorOnly: true,
 			yaml: "name: Acme\nchat: {backend: chatlet}\nintegrations:\n" +
-				"  mattermost: {enabled: true, url: \"https://chat.example.com\", team: acme}\n",
+				"  slack: {typing_status: addressed}\n",
 		},
 		{
 			name: "unknown bootstrap key", tier: TierBootstrap, editorCatches: true,
@@ -1529,11 +1502,10 @@ func TestTheSchemaBoundsLabelsWhereTheValidatorDoes(t *testing.T) {
 // ${VAR} the tier admits beside it: a reference is as long as its name, which
 // says nothing about the value it resolves to, so a schema that bounded the
 // whole text would flag a file the engine runs. No field carries that shape
-// today, so this holds the generator to it directly, on both tiers' kinds of
-// reference.
+// today, so this holds the generator to it directly.
 //
 // Mutation: drop textSchema's no-pattern branch, so the bound lands on the
-// whole text, and both arms fail.
+// whole text, and the case fails.
 func TestALengthBoundLeavesAReferenceBesideItUnbounded(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1543,7 +1515,6 @@ func TestALengthBoundLeavesAReferenceBesideItUnbounded(t *testing.T) {
 		reference  string
 	}{
 		{"a Tier A field", true, map[string]string{"maxlen": "8"}, referencePattern},
-		{"a Tier B pointer", false, map[string]string{"maxlen": "8", "pointer": ""}, wholeReferencePattern},
 	} {
 		out := newSchemaGen(tc.resolves).textSchema(tc.directives)
 		if out["maxLength"] != nil {

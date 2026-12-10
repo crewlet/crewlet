@@ -240,7 +240,7 @@ func TestARewritesFrameIsWithinTheFigureTheScrubStates(t *testing.T) {
 func TestTheScrubWritesTheSameHoweverItsInputIsCut(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(1170, 5))
-	s := newScrubber([]string{longValue, ltServer})
+	s := newScrubber([]string{longValue, ltServer}).cuttingDefinitions(true)
 	long := base64Run(r, 3*textWholeBytes, 10, textWholeBytes-3, 2*textWholeBytes+1)
 	lines := []string{
 		`{"type":"user","message":{"content":"` + long + `"}}`,
@@ -361,7 +361,7 @@ func slicesEqual(a, b []bool) bool {
 // edit before it, and the plan or the size is otherwise.
 func TestTheFirstReadingDecidesALinesCutAndTheSecondAppliesIt(t *testing.T) {
 	t.Parallel()
-	s := newScrubber([]string{ltServer})
+	s := newScrubber([]string{ltServer}).cuttingDefinitions(true)
 	first := `{"a":1}`
 	record := ltRecord("2.1.310", "", ltEcho, ltRenamed, ltSend, ltRenamed)
 	twice := strings.Replace(record, `"entries":[`, `"entries":[`+ltRenamed+`],"entries":[`, 1)
@@ -892,7 +892,7 @@ var (
 // none, and the plan holds past the figure.
 func TestThePlanHoldsAtMostASixteenthOfThePlaintext(t *testing.T) {
 	t.Parallel()
-	s := newScrubber([]string{longValue})
+	s := newScrubber([]string{longValue}).cuttingDefinitions(true)
 	cut := `{"attachment":{"type":"deferred_tools_record","entries":[1]},"m":"[REDACTED:x]"}` + "\n"
 	for name, members := range map[string][]tarMember{
 		"a transcript of 20,000 lines that each lose a definition": {{h: tar.Header{

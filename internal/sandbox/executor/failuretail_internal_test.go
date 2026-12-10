@@ -218,6 +218,63 @@ func TestAFailuresTailTheRedactionDeclinesIsNotShown(t *testing.T) {
 	}
 }
 
+// A TAIL ITS REDACTION'S STAGE REFUSED IS WITHHELD AND THE RESULT KEPT: a
+// redaction stream answering [redact.ErrStageBound], at a write or at its
+// close, withholds the error stream's tail as refused, saying why and showing
+// none of what it wrote, and the collection returns the run's result, as it
+// does for any refusal.
+//
+// Mutation: classify only ErrDecidedEarly as a refusal, and the collection
+// fails.
+func TestATailItsRedactionsStageRefusedIsWithheldAndTheResultKept(t *testing.T) {
+	t.Parallel()
+	const words = "the box's own words\n"
+	for when, atWrite := range map[string]bool{"at a write": true, "at its close": false} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			runner := New(OpenCode{})
+			runner.newTailRedaction = func(w io.Writer) liveRedaction {
+				return &stageRefusingRedaction{w: w, atWrite: atWrite}
+			}
+			b := sandbox.NewFakeSandbox("box-1")
+			p := PathsFor(b)
+			b.Put(p.Result(), "not a result\n")
+			b.Put(p.Err(), words)
+			b.Put(p.ExitCode(), "1")
+			b.Put(p.SessionRecord(), "9a8b7c6d-0000-4000-8000-000000000002 0\n")
+			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+			if err != nil {
+				t.Fatalf("Collect: %v; want the run's result, its error stream's tail withheld", err)
+			}
+			refused := sandbox.Withholding{Piece: sandbox.WithheldErrorStream, Reason: sandbox.WithheldRefused}
+			if strings.Contains(res.Transcript+res.Error, words) || !strings.Contains(res.Transcript,
+				redactionStageRefused) || !slices.Contains(res.Withheld, refused) {
+				t.Errorf("a tail refused %s: transcript %q, error %q, withheld %v; want none of it shown, "+
+					"saying why, and %v returned", when, res.Transcript, res.Error, res.Withheld, refused)
+			}
+		})
+	}
+}
+
+// stageRefusingRedaction is a failure tail's redaction that answers
+// [redact.ErrStageBound] at a write, or else at its close, having written
+// what it was handed unredacted.
+type stageRefusingRedaction struct {
+	w       io.Writer
+	atWrite bool
+}
+
+func (s *stageRefusingRedaction) Write(p []byte) (int, error) {
+	if s.atWrite {
+		return 0, redact.ErrStageBound
+	}
+	return s.w.Write(p)
+}
+
+func (s *stageRefusingRedaction) Flush() (int64, int, error) { return 0, 0, redact.ErrStageBound }
+
+func (s *stageRefusingRedaction) Close() error { return redact.ErrStageBound }
+
 // A FAILURE'S TAIL HOLDS ITS BOUND, NEVER ITS STREAM: the read takes the
 // stream a piece at a time ([failureReadPiece]) and its end in a ring of
 // keep+1 bytes, so a stream of tens of mebibytes is read whole, to the size

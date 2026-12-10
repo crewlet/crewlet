@@ -24,7 +24,6 @@ import (
 	_ "github.com/crewlet/crewlet/internal/googleanalytics"
 	_ "github.com/crewlet/crewlet/internal/googlecloud"
 	_ "github.com/crewlet/crewlet/internal/googleplay"
-	_ "github.com/crewlet/crewlet/internal/mattermost"
 	_ "github.com/crewlet/crewlet/internal/metaads"
 	_ "github.com/crewlet/crewlet/internal/searchconsole"
 	_ "github.com/crewlet/crewlet/internal/slack"
@@ -59,9 +58,8 @@ func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 	t.Parallel()
 	listed := &config.Company{
 		Integrations: config.Integrations{
-			GitLab:     &config.GitLab{Provisioning: &config.GitLabProvisioning{Projects: []string{"acme/api"}}},
-			GitHub:     &config.GitHub{Provisioning: &config.GitHubProvisioning{Repos: []string{"acme/web"}}},
-			Mattermost: &config.Mattermost{Provisioning: &config.MattermostProvisioning{Channels: []string{" ops ", "ops"}}},
+			GitLab: &config.GitLab{Provisioning: &config.GitLabProvisioning{Projects: []string{"acme/api"}}},
+			GitHub: &config.GitHub{Provisioning: &config.GitHubProvisioning{Repos: []string{"acme/web"}}},
 		},
 		Roles: []config.Role{{Name: "SRE", Handle: "sre", Project: "ENG", Space: "OPS"}},
 	}
@@ -80,7 +78,6 @@ func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 	}{
 		{seataccess.LaneGitLab, []string{"acme/api"}},
 		{seataccess.LaneGitHub, []string{"acme/web"}},
-		{seataccess.LaneMattermost, []string{"ops"}},
 		{seataccess.LaneJira, []string{"ENG"}},
 		{seataccess.LaneConfluence, []string{"OPS"}},
 	} {

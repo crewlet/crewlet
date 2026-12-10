@@ -96,21 +96,18 @@ type FrameRequest struct {
 type Frames struct {
 	tickets *ticket.Codec
 	origins Origins
-	now     func() time.Time
 }
 
-// NewFrames builds the frame minter. now is the clock; nil takes UTC wall time.
-func NewFrames(tickets *ticket.Codec, origins Origins, now func() time.Time) (*Frames, error) {
+// NewFrames builds the frame minter, on the ticket codec's clock: a frame's
+// expiry is the ticket's, so both read one instant ([ticket.Codec.Now]).
+func NewFrames(tickets *ticket.Codec, origins Origins) (*Frames, error) {
 	if tickets == nil {
 		return nil, errors.New("artifactserve: frames need the ticket codec")
 	}
 	if !origins.mode.Valid() {
 		return nil, errors.New("artifactserve: frames need the artifact origin")
 	}
-	if now == nil {
-		now = func() time.Time { return time.Now().UTC() }
-	}
-	return &Frames{tickets: tickets, origins: origins, now: now}, nil
+	return &Frames{tickets: tickets, origins: origins}, nil
 }
 
 // For mints one frame: a ticket for the viewer, the version and the grant, and
@@ -162,7 +159,7 @@ func (f *Frames) For(r FrameRequest) (artifacts.Frame, error) {
 	if owner == "" || strings.TrimSpace(r.Lineage) == "" {
 		return artifacts.Frame{}, fmt.Errorf("%w (record %q)", ErrNoLineage, owner)
 	}
-	now := f.now()
+	now := f.tickets.Now()
 	lifetime := artifacts.TicketLifetime
 	if preview {
 		lifetime = artifacts.PreviewTicketLifetime

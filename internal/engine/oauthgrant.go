@@ -187,7 +187,8 @@ func signInAAD(f coord.GrantFamily, id uuid.UUID) string {
 	return secrets.AADForVar(strings.ReplaceAll(f.SignInClass, "_", "-") + "/" + id.String())
 }
 
-// oauthSigner is the fleet keyring's signer for sign-in states.
+// oauthSigner is the fleet keyring's signer for sign-in states, on fleet time:
+// the callback lands on whichever node the browser reaches (ADR-0203).
 func (e *Engine) oauthSigner() (*runtoken.Signer, error) {
 	e.oauth.signerOnce.Do(func() {
 		material, err := tokenMaterial(e.boot)
@@ -196,7 +197,7 @@ func (e *Engine) oauthSigner() (*runtoken.Signer, error) {
 			return
 		}
 		e.oauth.signer, e.oauth.signerErr = runtoken.New(runtoken.Options{
-			Domain: oauthDomain, Material: material, Now: e.now})
+			Domain: oauthDomain, Material: material, Clock: e.FleetTime()})
 	})
 	return e.oauth.signer, e.oauth.signerErr
 }
@@ -263,7 +264,8 @@ func (e *Engine) startSignIn(ctx context.Context, st signInStart, by iam.Actor) 
 		return SignInStarted{}, err
 	}
 	fam := st.kind.family()
-	now := e.now()
+	// AT THE FLEET'S LATEST, as the state is: the callback's node judges both.
+	now := e.FleetTime().Latest()
 	record := coord.OAuthSignIn{
 		ID: uuid.New(), Name: st.name, Status: coord.OAuthSignInPending,
 		StartedAt: now, ExpiresAt: now.Add(SignInTTL),
@@ -429,7 +431,7 @@ func (e *Engine) signInByID(ctx context.Context, fam coord.GrantFamily, id uuid.
 		return coord.OAuthSignIn{}, fmt.Errorf("engine: read the sign-ins: %w", err)
 	}
 	for _, s := range all {
-		if s.ID == id && !s.Lapsed(e.now()) {
+		if s.ID == id && !s.Lapsed(e.FleetTime().Earliest()) {
 			return s, nil
 		}
 	}
@@ -582,7 +584,8 @@ func (e *Engine) spendSignIn(ctx context.Context, fam coord.GrantFamily, name st
 		return coord.OAuthSignIn{}, &SignInRefusal{Status: http.StatusServiceUnavailable,
 			Reason: "this engine could not confirm the sign-in was unused",
 			Remedy: "Go back and approve it again in a moment"}
-	case !found || held.ID != id || held.Status != coord.OAuthSignInPending || e.now().After(held.ExpiresAt):
+	case !found || held.ID != id || held.Status != coord.OAuthSignInPending ||
+		e.FleetTime().Earliest().After(held.ExpiresAt):
 		return coord.OAuthSignIn{}, refusedState
 	}
 	held.Status = coord.OAuthSignInCompleting

@@ -5,8 +5,7 @@
  * keeps the form open with its reason; closing a changed form asks first,
  * whichever field changed, and one Escape closes only the question; a field
  * for a tool is drawn only where the company connected the tool, with the
- * consequences a seat's code access and a Mattermost username carry said
- * beside them; the engine's problems sit beside the fields they name; and no
+ * consequences a seat's code access carries said beside it; the engine's problems sit beside the fields they name; and no
  * credential, masked or referenced, reaches the page.
  */
 
@@ -125,7 +124,6 @@ function connected(): CompanyDocument {
     ...doc.integrations,
     github: { enabled: true, webhook_secret: "__redacted__" },
     slack: {},
-    mattermost: { enabled: true, url: "https://chat.example.com", team: "acme" },
   };
   doc.units![0]!.roles![1] = {
     name: "Dev",
@@ -143,7 +141,6 @@ function connected(): CompanyDocument {
         bot_token: "Bearer sk-live-${SUFFIX}",
         signing_secret: "${DEV_SLACK_SECRET}",
       },
-      mattermost: { bot_token: "${DEV_MM_TOKEN}", channel: "eng", username: "dev-bot" },
     },
   };
   return doc;
@@ -1170,7 +1167,7 @@ describe("integrations", () => {
     edit(keyedState(fixtureCompany()), "seat:dev");
     tab("Integrations");
     // ONE LINE for every tool the company does not use, never a section each.
-    const unused = screen.getByText("GitHub, Slack and Mattermost: not in use.").closest("p")!;
+    const unused = screen.getByText("GitHub and Slack: not in use.").closest("p")!;
     expect(within(unused).getByRole("link").getAttribute("href")).toBe("#/company/integrations");
     expect(screen.queryByRole("region", { name: "GitHub" })).toBeNull();
     // Nothing reads a seat's code access here: the company runs no Gitlet.
@@ -1223,19 +1220,6 @@ describe("integrations", () => {
     // refuses on every save.
     expect(screen.getByText(/speaks as its own Slack app, in its unit's channel/)).toBeDefined();
     expect(screen.queryByLabelText(labelled("Slack channel ID"))).toBeNull();
-    const mattermost = screen.getByRole("region", { name: "Mattermost" });
-    expect((within(mattermost).getByLabelText(labelled("Channel")) as HTMLInputElement).value).toBe(
-      "eng",
-    );
-    expect(screen.queryByLabelText(labelled("Bot username"))).toBeNull();
-    // A locked row says why it is locked, read after its value.
-    const username = within(mattermost)
-      .getByText("Bot username")
-      .closest(".crewlet-fact-list__row")!;
-    expect(username.textContent).toContain("dev-bot");
-    expect(username.textContent).toContain(
-      "Managed by the engine. Changing it would create a second bot.",
-    );
     // Already enrolled: its block exists, so nothing asks for its app to be created.
     expect(screen.queryByText(/Create its GitHub app in Integrations/)).toBeNull();
     // GITHUB NEVER READS A CODE ACCESS. The seat holds a tier, but the company
@@ -1248,11 +1232,6 @@ describe("integrations", () => {
     expect(app.textContent).toContain("GitHub's Agents tab sets what it may do");
   });
 
-  // A LITERAL TOKEN IS A BOT SOMEBODY MANAGES. The provisioner only mints into
-  // the secret store entry a whole ${VAR} names; every other seat it notes and
-  // leaves alone. A literal reaches this screen as its mask, so a screen that
-  // read "has a token" as "is provisioned" locked the username of a bot the
-  // engine never touches, with copy saying the opposite.
   // ONE STATUS VOCABULARY: a tool's card carries the Integrations screen's own
   // roll-up, word and tone, and a seat's own app state is a row inside it.
   test("a connected tool's card says its company-wide state in the Integrations screen's words", async () => {
@@ -1276,28 +1255,8 @@ describe("integrations", () => {
     expect(within(slack).getByText("Connected")).toBeDefined();
     // A tool the engine has not rolled up yet says nothing rather than guess.
     expect(
-      within(screen.getByRole("region", { name: "Mattermost" })).queryByText(/Connected|needed/),
+      within(screen.getByRole("region", { name: "GitLab" })).queryByText(/Connected|needed/),
     ).toBeNull();
-  });
-
-  test("a bot whose token is a literal is managed by hand, and its username stays editable", () => {
-    const doc = connected();
-    doc.integrations!.mattermost = {
-      enabled: true,
-      url: "https://chat.example.com",
-      team: "acme",
-      provisioning: { username_prefix: "Agent-" },
-    };
-    doc.units![0]!.roles![1]!.integrations!.mattermost = {
-      bot_token: "__redacted__",
-      channel: "eng",
-    };
-    edit(keyedState(doc), "seat:dev");
-    tab("Integrations");
-    const username = field("Bot username") as HTMLInputElement;
-    expect(username.disabled).toBe(false);
-    expect(username.value).toBe("");
-    expect(screen.getByText("Managed by hand. Leave empty for agent-dev.")).toBeDefined();
   });
 
   // THE ACCESS IS GITLET'S, NOT THE SEAT'S GITHUB BLOCK'S. On a company that
@@ -1331,7 +1290,7 @@ describe("integrations", () => {
     doc.code = { backend: "gitlet" };
     const view = edit(keyedState(doc), "seat:dev");
     tab("Integrations");
-    expect(screen.getByText("GitHub, Slack and Mattermost: not in use.")).toBeDefined();
+    expect(screen.getByText("GitHub and Slack: not in use.")).toBeDefined();
     choose("Code access", "Full access");
     apply();
     expect(seatData(view.state(), "seat:dev").code).toEqual({ access: "full_access" });
@@ -1341,9 +1300,6 @@ describe("integrations", () => {
     edit(keyedState(connected()), "seat:sre");
     tab("Integrations");
     expect(screen.getByText(/has no Slack app of its own/)).toBeDefined();
-    // The same for a Mattermost channel, which a bot of the seat's own carries.
-    expect(screen.queryByLabelText(labelled("Channel"))).toBeNull();
-    expect(screen.getByText(/No Mattermost bot for this seat\./)).toBeDefined();
     tab("Advanced");
     const fallback = () =>
       screen.getByText("Datadog fallback").closest(".crewlet-fact-list__row")!.textContent;
@@ -1373,7 +1329,6 @@ describe("integrations", () => {
         "sk-live",
         "DEV_GITHUB_KEY",
         "DEV_SLACK_SECRET",
-        "DEV_MM_TOKEN",
         "TRACKER_URL",
       ]) {
         expect(html, `${label}: ${secret}`).not.toContain(secret);

@@ -75,10 +75,10 @@ func askMachineToken(t *testing.T, node *fakeNode, id, keyID string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := server{self: node.name, local: node, env: fleetEnvelopes, now: time.Now,
+	srv := server{self: node.name, incarnation: bootOf(node.name), local: node, env: fleetEnvelopes, now: time.Now,
 		seen: fleetEnvelopes.guard()}
 	req, sealed := signed(t, fleetEnvelopes, request{Op: opIdentityMachineToken.spec.name,
-		Args: args})
+		Args: args, To: bootOf(node.name)})
 	rep, why, err := fleetEnvelopes.openReply(srv.answer(t.Context(), laneShared, sealed), req.ID)
 	if err != nil || why != "" {
 		t.Fatalf("the answer was not believed: %q, %v", why, err)

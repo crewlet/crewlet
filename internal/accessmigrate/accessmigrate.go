@@ -21,9 +21,8 @@
 //   - The company role copied into each enabled seat's access, in the vendor's
 //     own terms: a Datadog role id looked up live by the old role's name (D7),
 //     a GitLab access level, GitHub permissions from the tier's own table,
-//     a Mattermost bot's channels written out, since an empty list now means
-//     none, and Jira and Confluence as "Product access only" (the empty
-//     level), which is all the old engine granted: no role is invented.
+//     and Jira and Confluence as "Product access only" (the empty level),
+//     which is all the old engine granted: no role is invented.
 //   - Where the engine provisions the integration, each seat's credential
 //     re-sealed under the name the engine derives for it
 //     ([seataccess.SinkName]). Where the old variable is also named by a
@@ -436,8 +435,6 @@ type companyAccess struct {
 	// integers the document now stores.
 	gitlabDefault int
 	gitlabBySeat  map[string]int
-	// mattermostChannels are the channels every bot was added to.
-	mattermostChannels []string
 }
 
 // readCompanyAccess reads the retired company fields.
@@ -457,9 +454,6 @@ func readCompanyAccess(integrations map[string]any, resolve ResolveLevel) *compa
 		for handle, level := range object(gl["access_levels"]) {
 			c.gitlabBySeat[handle] = gitlabLevel(text(level))
 		}
-	}
-	if mm := object(object(integrations["mattermost"])["provisioning"]); mm != nil {
-		c.mattermostChannels = strings2(mm["channels"])
 	}
 	return c
 }
@@ -538,25 +532,6 @@ func (c *companyAccess) desired(lane seataccess.Lane, seat map[string]any, handl
 		if held {
 			d.Level = observed.Level
 		}
-	case seataccess.LaneMattermost:
-		// EVERY BOT THE OLD ENGINE MADE WAS A MEMBER (`system_user`), the one
-		// role it ever gave one: written out, since a bot that is on states
-		// its roles. A bot somebody gave more keeps what it holds.
-		d.Level = config.MattermostSystemUser
-		if held {
-			d.Level = observed.Level
-		}
-		// AN EMPTY LIST IS NOW NO CHANNELS, so the channels the old plan put
-		// the bot in are written out: the company's list and the seat's own,
-		// or, where the plan named none, the ones the bot is in today.
-		channels := slices.Clone(c.mattermostChannels)
-		if own := text(block["channel"]); own != "" {
-			channels = append(channels, own)
-		}
-		if len(channels) == 0 {
-			channels = slices.Clone(have.Scope)
-		}
-		d.Scope = channels
 	}
 	return d.Normalized(), nil
 }
@@ -615,17 +590,14 @@ func cmpOr(a, b string) string {
 
 // wasOn is the old rule for whether a seat was in a vendor's plan: its own
 // credential named where that vendor's pass looked (a key in `mcp_env` for
-// Datadog, GitLab and Atlassian; the seat block's token for Mattermost and
-// Slack), or, for GitHub, a seat block at all, which is a seat that opted in.
+// Datadog, GitLab and Atlassian; the seat block's token for Slack), or, for
+// GitHub, a seat block at all, which is a seat that opted in.
 func wasOn(lane seataccess.Lane, block map[string]any, found []position) bool {
 	switch lane {
 	case seataccess.LaneGitHub:
 		return len(block) > 0
 	case seataccess.LaneSlack:
 		return text(block["bot_token"]) != ""
-	case seataccess.LaneMattermost:
-		_, whole := envref.Whole(text(block["bot_token"]))
-		return whole
 	}
 	return slices.ContainsFunc(found, func(p position) bool {
 		return p.kind == lane.Kind() && p.field == primaryField[p.kind]

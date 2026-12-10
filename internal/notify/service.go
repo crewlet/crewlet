@@ -72,9 +72,8 @@ type Routed struct {
 	//
 	// Nil takes an id derived from the delivery's and the recipient's
 	// ([DeliveryWakeID]); redeliveries and replays handle a delivery again,
-	// and a random id woke the seat each time. The engine's producers and the
-	// Mattermost socket set it, since their first dedupe layer fails open by
-	// design; a derived id lets the inbox dedupe and completion ledger catch
+	// and a random id woke the seat each time. The engine's producers set
+	// it, since their first dedupe layer fails open by design; a derived id lets the inbox dedupe and completion ledger catch
 	// what slips through. PER RECIPIENT: one change makes several wakes, and
 	// a shared id would deduplicate all but the first. See [changefeed.WakeID].
 	WakeID uuid.UUID

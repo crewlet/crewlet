@@ -204,6 +204,7 @@ const piReleaseRead = "v=$(pi --version < /dev/null 2> /dev/null)\n"
 // when a script is, never at init.
 func piReleaseParse() string {
 	return bareReleaseShell("n") + `a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r##*.}
+[ ${#a} -le 9 ] && [ ${#b} -le 9 ] && [ ${#c} -le 9 ] || n=
 at() { [ -n "$n" ] && { [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "$2" ] || { [ "$b" -eq "$2" ] && [ "$c" -ge "$3" ]; }; }; }; }; }
 `
 }
@@ -416,7 +417,7 @@ func piCapture(paths Paths) string {
 
 // piPack is ONE PACK, the run's end's, a pack on demand's and a save's, at the
 // bounds a take keeps ([trimAt]): [piPackAt].
-func piPack(paths Paths, at packAt) string { return piPackAt(paths, at, trimAt) }
+func piPack(paths Paths, at packAt) string { return piPackAt(paths, at, trimAt()) }
 
 // piPackAt packs the session s names into at.staged and moves it over at.dest,
 // its digest kept ([packDigest]) and its trim past trim said beside it
@@ -437,8 +438,9 @@ func piPackAt(paths Paths, at packAt, trim trimPoints) string {
 	}
 	tar = trimTar(Pi{}, trim, q(home), `.pi/sessions/"$s".jsonl`, at.staged, tar)
 	line(`    rm -rf %s; if mkdir -p %s && %s && %s && %s && mv -f %s %s; then packed=1; %s; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
-		q(at.staged), q(at.staged), tar, packDigest(paths, "s", at.staged), trimUnmark(at.dest),
-		q(at.staged+"/capture"), q(at.dest), trimMarked(at.dest), q(at.staged+"/error"))
+		q(at.staged), q(at.staged), tar, packDigest(paths, "s", at.staged), packUnmark(at.dest),
+		q(at.staged+"/capture"), q(at.dest), trimMarked(at.dest)+"; "+wholeKept(paths, "s", at.staged, at.dest),
+		q(at.staged+"/error"))
 	line(`    rm -rf %s`, q(at.staged))
 	line(`  else`)
 	line(`    echo 'crewlet: this box has no tar and gzip, so the session was not packed to be continued in another box' >&2`)

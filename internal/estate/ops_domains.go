@@ -476,11 +476,11 @@ var opUsageReadsElided = define("usage.reads_elided", opRead, usageDomain, false
 		return b.Usage.ReadsElided(ctx, a.From, a.To)
 	}).oneAnswer().floorless()
 
-// A SERVER'S TOOL CALLS ARE ONE ANSWER, NOT PAGED: one row per (tool, seat)
-// summed across nodes and days, so a longer window adds no row. At a couple of
-// hundred bytes a row, one message ([queue.MaxPayloadBytes]) holds some forty
-// thousand: a hundred tools called by four hundred seats. A reply past it is
-// refused, never dropped ([server.encodeReply]).
+// SERVERS' TOOL CALLS ARE ONE ANSWER, NOT PAGED: one row per (server, tool,
+// seat) summed across nodes and days, so a longer window adds no row. At a
+// couple of hundred bytes a row, one message ([queue.MaxPayloadBytes]) holds
+// some forty thousand: a hundred tools of the servers asked, called by four
+// hundred seats. A reply past it is refused, never dropped ([server.encodeReply]).
 var opUsageServerToolCalls = define("usage.server_tool_calls", opRead, usageDomain, false,
 	func(ctx context.Context, b Backend, _ *Actor, q usage.ServerToolCallsQuery) ([]usage.ServerToolCallsRow, error) {
 		if b.Usage == nil {

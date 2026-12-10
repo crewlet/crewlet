@@ -64,8 +64,11 @@ func TestTheArtifactOriginIsBuiltOverTheEngine(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	if _, _, err := engine.ArtifactServing(nil); err == nil {
+	if _, _, err := engine.ArtifactServing(e, nil); err == nil {
 		t.Error("the origin was built with no Tier A")
+	}
+	if _, _, err := engine.ArtifactServing(nil, boot); err == nil {
+		t.Error("the origin was built with no engine to read the fleet's time from")
 	}
 	unset := *boot
 	unset.API.Artifacts.ExternalURL = ""

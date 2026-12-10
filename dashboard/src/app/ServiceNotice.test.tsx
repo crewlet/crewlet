@@ -202,9 +202,6 @@ test("an address under Chatlet names where the company talks instead", async () 
   expect(await screen.findByText("This company talks on Slack")).toBeTruthy();
   expect(screen.getByText("Chatlet is not in use here.")).toBeTruthy();
   expect(noticeTitle("chat", slack)).toBe("This company talks on a vendor's chat");
-  expect(noticeTitle("chat", slack, ["mattermost", "slack"])).toBe(
-    "This company talks on Mattermost and Slack",
-  );
   expect(noticeTitle("chat", { ...slack, chat: "none" })).toBe("This company runs no chat");
 });
 

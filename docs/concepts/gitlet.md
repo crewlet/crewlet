@@ -1761,7 +1761,9 @@ that left the fleet), or whose claim is older than its check's timeout plus the
 ten minutes of setup and two minutes more (the minute to read a run's reports
 and keep its log, the half minute to record the ending; this covers a node that
 restarted mid-run and is in the order again holding nothing), is ended
-`errored` `runner_lost`. The sweep kills nothing: the box is the runner node's
+`errored` `runner_lost`. The claim is stamped and aged on
+[fleet time](../guides/deployment.md#signed-on-one-node-judged-on-another),
+so a home whose clock runs ahead of the runner's never ends a live attempt. The sweep kills nothing: the box is the runner node's
 own, which no other node's catalogue records, and that node reclaims it (below). The home
 queues such an attempt again, so **a dead runner's check runs at most three
 attempts**. A runner that was only slow and ends its attempt after

@@ -94,7 +94,7 @@ func TestTheChatPromptCarriesTheTriageRules(t *testing.T) {
 	}
 	// NOTHING NAMES A TOOL: the deployed MCP server's tool names are not
 	// knowable by the engine, so the prompt describes the capability.
-	for _, tool := range []string{"mattermost_post", "slack_post", "create_post("} {
+	for _, tool := range []string{"slack_post", "create_post("} {
 		if strings.Contains(got, tool) {
 			t.Errorf("the prompt names a tool: %q", tool)
 		}

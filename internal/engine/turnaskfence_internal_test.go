@@ -8,7 +8,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/mattermost"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/slack"
@@ -55,7 +54,6 @@ func TestTheTurnsAskIsFencedAsItsTriggerIs(t *testing.T) {
 	// it is — in the trigger, and so in the ask.
 	for _, id := range []struct{ namespace, external, handle string }{
 		{slack.Backend, "U0ANA", "ada"},
-		{mattermost.Backend, "u-ana", "ada"},
 		{github.Backend, "mallory", "bo"},
 	} {
 		if err := reg.Register(id.namespace, id.external, id.handle); err != nil {

@@ -147,7 +147,7 @@ Disconnecting **disables** the accounts this engine created when you tick "also 
 - The marker is what lets a reconnect turn the account back on. It lives on the **account**, not the integration's status row (forgotten once the disconnect succeeds), so it survives the disconnect, a fleet losing its coordination store, and a restore from backup. Accounts disabled before the marker existed carry none and stay manual.
 - **The marker is written whatever state the account is in, and before the disable**, so a disconnect retried after a partial failure, or over an account somebody had already disabled, still records that this engine turned it off. An interrupted run leaves an account **marked but still enabled**, which the next connect clears.
 
-Every app that disables rather than deletes follows this rule; see [three apps disable rather than delete](../concepts/integration-reconcile.md#three-apps-disable-rather-than-delete-and-one-rule-covers-all-three).
+Every app that disables rather than deletes follows this rule; see [two apps disable rather than delete](../concepts/integration-reconcile.md#two-apps-disable-rather-than-delete-and-one-rule-covers-both).
 
 
 ## Configuration

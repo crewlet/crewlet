@@ -71,7 +71,7 @@ func signerAt(t *testing.T, at time.Time) *session.Signer {
 	t.Helper()
 	signer, err := session.New(session.Options{
 		Material: cookieKeyring(),
-		Now:      func() time.Time { return at },
+		Clock:    runtoken.LocalClock(func() time.Time { return at }),
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)

@@ -20,18 +20,19 @@ import (
 
 // chatTrimRecord is the cut of a chat file at src into dst ([recordTrimmer]):
 // boundary, an awk program printing the line its newest compaction opens on
-// (failing where there is none), finds B; the cut leaves out lines 2 to
-// C = min(B-1, [trimStartVar]) and keeps the rest, where C is 2 or more, so a
-// start below 2 lines, or none, cuts nothing and reads nothing. It sets trp
-// to the cut copy's first lines that held the run's start,
-// `<lines> <crc> <bytes>` as [chatRunStartFrom] writes `from`, for the take
-// to check in its place ([parseTrimMark]).
+// (failing where there is none), finds B; the cut leaves out lines 2 to C =
+// min(B-1, [trimStartVar]) and keeps the rest, where C is 2 or more, so a start
+// below 2 lines, or none, cuts nothing and reads nothing; nor does a start or a
+// B of ten digits or more ([countHeld]). It sets trp to the cut copy's first
+// lines that held the run's start, `<lines> <crc> <bytes>` as
+// [chatRunStartFrom] writes `from`, for the take to check in its place
+// ([parseTrimMark]).
 func chatTrimRecord(boundary, src, dst string) string {
-	return fmt.Sprintf(`[ "$%[4]s" -ge 2 ] 2> /dev/null && trb=$(LC_ALL=C awk %[3]s %[1]s) && trc=$((trb - 1)) && `+
+	return fmt.Sprintf(`%[5]s && [ "$%[4]s" -ge 2 ] && trb=$(LC_ALL=C awk %[3]s %[1]s) && %[6]s && trc=$((trb - 1)) && `+
 		`{ [ "$trc" -le "$%[4]s" ] || trc=$%[4]s; } && [ "$trc" -ge 2 ] && `+
 		`{ head -n 1 %[1]s && tail -n "+$((trc + 1))" %[1]s; } > %[2]s && trl=$((%[4]s - trc + 1)) && `+
 		`trp="$trl $(head -n "$trl" %[2]s | cksum)"`,
-		src, dst, shellword.Quote(boundary), trimStartVar)
+		src, dst, shellword.Quote(boundary), trimStartVar, countHeld(trimStartVar), countHeld("trb"))
 }
 
 // geminiBoundaryAwk prints the line Gemini CLI 0.70.0's newest compaction

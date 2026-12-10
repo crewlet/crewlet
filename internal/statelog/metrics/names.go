@@ -234,9 +234,10 @@ const (
 	ExecutorBoxMemoryCorrectedBytes = "crewlet.executor.box_memory.corrected_bytes"
 	ExecutorBoxMemoryReclaimed      = "crewlet.executor.box_memory.reclaimed"
 
-	ExecutorSessionNotContinued = "crewlet.executor.session.not_continued"
-	ExecutorSessionTrimmed      = "crewlet.executor.session.trimmed"
-	ExecutorCollectWithheld     = "crewlet.executor.collect.withheld"
+	ExecutorSessionNotContinued  = "crewlet.executor.session.not_continued"
+	ExecutorSessionTrimmed       = "crewlet.executor.session.trimmed"
+	ExecutorSessionCarryFallback = "crewlet.executor.session.carry_fallback"
+	ExecutorCollectWithheld      = "crewlet.executor.collect.withheld"
 
 	ExecutorHomeCuts = "crewlet.executor.home.cuts"
 )
@@ -253,10 +254,23 @@ const (
 	FollowStepsPending = "crewlet.config.follow_steps.pending"
 )
 
+// A TURN'S PREFETCH, which internal/agent/prefetch renders and internal/engine
+// records once per turn.
+const (
+	PrefetchSystemsLate = "crewlet.prefetch.systems.late"
+)
+
 // THE NODE'S ANSWER BUDGET'S INSTRUMENTS, which internal/queue measures and
 // internal/engine records: every payload answer's wait for its weight, and the
 // bytes the budget holds.
 const (
 	QueueAnswerHeldBytes = "crewlet.queue.answers.held_bytes"
 	QueueAnswerWait      = "crewlet.queue.answers.wait"
+)
+
+// TWO PROCESSES UNDER ONE NODE ID, as an asker meets them: internal/estate's
+// router and internal/engine's fleet broker record these.
+const (
+	BrokerDuplicateBoots = "crewlet.broker.duplicate_boots"
+	EstateDuplicateBoots = "crewlet.estate.duplicate_boots"
 )

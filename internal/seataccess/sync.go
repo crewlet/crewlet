@@ -122,8 +122,8 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 	}
 	sess, err := in.Vendor.Open(ctx, in.Open)
 	if r, ok := RefusalOf(err); ok {
-		// THE VENDOR REFUSES THE COMPANY AS CONFIGURED (a Mattermost team
-		// that does not exist, say), which stops every seat alike and only
+		// THE VENDOR REFUSES THE COMPANY AS CONFIGURED (an App Store Connect
+		// agreement nobody accepted, say), which stops every seat alike and only
 		// a person can fix: one finding on the integration with the
 		// vendor's reason and remedy, no seat observed and nothing changed.
 		// Reported, not raised, because the pass ran and found exactly
@@ -1131,8 +1131,6 @@ func LaneName(lane Lane) string {
 		return "Confluence"
 	case LaneSlack:
 		return "Slack"
-	case LaneMattermost:
-		return "Mattermost"
 	case LaneCloudflare:
 		return "Cloudflare"
 	case LaneExpo:

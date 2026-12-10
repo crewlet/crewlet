@@ -197,9 +197,10 @@ func ordinary() iam.Principal {
 }
 
 type fakeDirectory struct {
-	people map[string]iamdomain.PersonRow
-	creds  map[string][]iamdomain.CredentialRow
-	err    error
+	people   map[string]iamdomain.PersonRow
+	creds    map[string][]iamdomain.CredentialRow
+	sessions []iamdomain.SessionRecord
+	err      error
 
 	// history is the trail `GET /iam/audit` pages.
 	history []iamdomain.HistoryRow
@@ -312,7 +313,7 @@ func (d *fakeDirectory) Credentials(_ context.Context, person string) (
 func (d *fakeDirectory) Sessions(context.Context, string) (
 	[]iamdomain.SessionRecord, error) {
 
-	return nil, d.err
+	return d.sessions, d.err
 }
 
 func (d *fakeDirectory) History(context.Context, iamdomain.HistoryQuery) (

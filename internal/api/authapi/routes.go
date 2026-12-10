@@ -144,7 +144,7 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
-	signedIn := s.now()
+	signedIn := s.signer.Now()
 	expires := signedIn.Add(tokenLifetime)
 	opID := sessionOpID(lineage)
 	s.endEveryHeld(r)

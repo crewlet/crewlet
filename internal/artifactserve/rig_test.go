@@ -414,7 +414,7 @@ func (r *rig) put(data []byte) objstore.Object {
 func (r *rig) build() {
 	r.t.Helper()
 	var err error
-	r.tickets, err = ticket.New(r.keyring, r.clock.now)
+	r.tickets, err = ticket.New(r.keyring, runtoken.LocalClock(r.clock.now))
 	if err != nil {
 		r.t.Fatalf("ticket.New: %v", err)
 	}
@@ -423,7 +423,7 @@ func (r *rig) build() {
 	if err != nil {
 		r.t.Fatalf("NewOrigins: %v", err)
 	}
-	r.frames, err = artifactserve.NewFrames(r.tickets, r.origins, r.clock.now)
+	r.frames, err = artifactserve.NewFrames(r.tickets, r.origins)
 	if err != nil {
 		r.t.Fatalf("NewFrames: %v", err)
 	}

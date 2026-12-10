@@ -27,7 +27,7 @@ func said(handle, external, name, body string) types.InboundInteraction {
 	return types.InboundInteraction{
 		Sender: types.CanonicalIdentity{
 			Handle: handle, ExternalID: external,
-			Platform: "mattermost", DisplayName: name,
+			Platform: "slack", DisplayName: name,
 		},
 		Body: body, ChannelKind: types.ChannelPublic,
 	}
@@ -60,7 +60,7 @@ func TestATraitsPatchIsMergedIntoTheProfile(t *testing.T) {
 	}
 
 	got, ok, err := c.Get(context.Background(), "dev",
-		learning.Subject{ExternalID: "u-sam", Platform: "mattermost", Name: "Sam"})
+		learning.Subject{ExternalID: "u-sam", Platform: "slack", Name: "Sam"})
 	if err != nil || !ok {
 		t.Fatalf("Get: %v (found=%v)", err, ok)
 	}
@@ -82,7 +82,7 @@ func TestNothingNewStillCountsTheInteraction(t *testing.T) {
 		t.Fatalf("Reflect: %v", err)
 	}
 	got, ok, _ := c.Get(context.Background(), "dev",
-		learning.Subject{ExternalID: "u-sam", Platform: "mattermost", Name: "Sam"})
+		learning.Subject{ExternalID: "u-sam", Platform: "slack", Name: "Sam"})
 	if !ok || got.InteractionCount != 1 {
 		t.Fatalf("profile = %+v (found=%v), want one counted interaction", got, ok)
 	}
@@ -102,7 +102,7 @@ func TestAnUnreachableModelRecordsNothing(t *testing.T) {
 		t.Fatal("an unreachable model was reported as a successful pass")
 	}
 	if _, ok, _ := c.Get(context.Background(), "dev",
-		learning.Subject{ExternalID: "u-sam", Platform: "mattermost", Name: "Sam"}); ok {
+		learning.Subject{ExternalID: "u-sam", Platform: "slack", Name: "Sam"}); ok {
 		t.Error("a profile was written from a call that never happened")
 	}
 }
@@ -247,7 +247,7 @@ func TestAProseAnswerRecordsTheInteractionAndNoTraits(t *testing.T) {
 		t.Fatalf("Reflect: %v", err)
 	}
 	got, ok, _ := c.Get(context.Background(), "dev",
-		learning.Subject{ExternalID: "u-sam", Platform: "mattermost", Name: "Sam"})
+		learning.Subject{ExternalID: "u-sam", Platform: "slack", Name: "Sam"})
 	if !ok || got.InteractionCount != 1 || len(got.Traits) != 0 {
 		t.Fatalf("profile = %+v (found=%v)", got, ok)
 	}
@@ -265,7 +265,7 @@ func TestOnlyFlatScalarTraitsAreKept(t *testing.T) {
 		t.Fatalf("Reflect: %v", err)
 	}
 	got, _, _ := c.Get(context.Background(), "dev",
-		learning.Subject{ExternalID: "u-sam", Platform: "mattermost", Name: "Sam"})
+		learning.Subject{ExternalID: "u-sam", Platform: "slack", Name: "Sam"})
 	for _, dropped := range []string{"prefs", "tags", "blank"} {
 		if _, ok := got.Traits[dropped]; ok {
 			t.Errorf("%q survived as %v", dropped, got.Traits[dropped])
@@ -306,7 +306,7 @@ func TestARedeliveredTurnDoesNotCountTwice(t *testing.T) {
 	t.Parallel()
 	c := counterparties(t)
 	w := profiler(t, says(`{"reply_style":"short"}`, `{"reply_style":"short"}`), c)
-	subject := learning.Subject{ExternalID: "u-sam", Platform: "mattermost", Name: "Sam"}
+	subject := learning.Subject{ExternalID: "u-sam", Platform: "slack", Name: "Sam"}
 
 	payloads, err := w.Reflect(context.Background(), cpTurn())
 	if err != nil {
@@ -354,7 +354,7 @@ func TestASecondTurnCountsAgain(t *testing.T) {
 		t.Fatalf("second Reflect: %v", err)
 	}
 	profile, _, _ := c.Get(context.Background(), "dev",
-		learning.Subject{ExternalID: "u-sam", Platform: "mattermost", Name: "Sam"})
+		learning.Subject{ExternalID: "u-sam", Platform: "slack", Name: "Sam"})
 	if profile.InteractionCount != 2 {
 		t.Fatalf("interaction count = %d after two turns, want 2",
 			profile.InteractionCount)

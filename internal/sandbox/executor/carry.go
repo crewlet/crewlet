@@ -177,10 +177,13 @@ var chatRunStartMax = len(strconv.Itoa(sandbox.MaxRunStartLines)) + len(strconv.
 // the POSIX cksum of exactly those lines, "" where the run did not continue,
 // the file holds no whole line or the digest was not taken; and the trim's
 // start ([trimStartVar]) to the lines from names, 0 where the run starts its
-// own session, unset where neither.
-const chatRunStartFrom = `n=0 from= ` + trimStartVar + `=; if [ -n "$cf" ]; then n=$(wc -l < "$cf" | tr -d ' ') || n=0; ` +
-	`if [ "$k" = yes ] && [ "$n" -gt 0 ] 2> /dev/null && c=$(head -n "$n" "$cf" | cksum); then from="$n $c" ` +
-	trimStartVar + `=$n; fi; elif [ "$k" = no ]; then ` + trimStartVar + `=0; fi`
+// own session, unset where neither. The count is held to its digits
+// ([sizePast]), never read wrapped.
+func chatRunStartFrom() string {
+	return `n=0 from= ` + trimStartVar + `=; if [ -n "$cf" ]; then n=$(wc -l < "$cf" | tr -d ' ') || n=0; ` +
+		`if [ "$k" = yes ] && ` + sizePast("n", 0) + ` && c=$(head -n "$n" "$cf" | cksum); then from="$n $c" ` +
+		trimStartVar + `=$n; fi; elif [ "$k" = no ]; then ` + trimStartVar + `=0; fi`
+}
 
 // chatRecordFrom is the record's `from` line, written only where the run
 // recorded one ([chatRunStartFrom]), between `why` and `release`.
@@ -317,26 +320,67 @@ func (r *Runner) captured(ctx context.Context, box sandbox.Sandbox, paths Paths,
 func (r *Runner) archiveAt(ctx context.Context, box sandbox.Sandbox, path string,
 	rec sessionRecord) (*sandbox.SessionArchive, error) {
 
-	if _, ok := r.harness.(carrier); !ok || rec.id == "" {
+	if !r.archives(rec) {
 		return nil, nil
 	}
 	end, err := box.ReadTail(ctx, path, 0)
-	if errors.Is(err, sandbox.ErrNotRegularFile) {
-		log.WarnContext(ctx, "harness_capture_unread", "harness", r.harness.Name(), "session", rec.id,
-			"detail", "the path the run's session is packed to holds something other than a file, "+
-				"so the session was not captured", "error", err.Error())
-		return nil, nil
-	}
 	if err != nil {
-		return nil, err
+		return nil, r.archiveUnread(ctx, rec, err)
 	}
-	if end.Size == 0 {
-		return nil, nil
+	return r.archiveOf(rec, path, end.Size), nil
+}
+
+// openArchiveAt is [Runner.archiveAt] with the archive opened, for a read of
+// its bytes: ONE OPEN, SIZED BY IT, whose stream is at most what that open
+// found, so an archive moved over the path once it was sized is never read
+// as the one described. The caller closes the reader; nil where there is none.
+func (r *Runner) openArchiveAt(ctx context.Context, box sandbox.Sandbox, path string,
+	rec sessionRecord) (*sandbox.SessionArchive, io.ReadCloser, error) {
+
+	if !r.archives(rec) {
+		return nil, nil, nil
+	}
+	body, size, err := box.OpenTail(ctx, path, math.MaxInt64)
+	if err != nil {
+		return nil, nil, r.archiveUnread(ctx, rec, err)
+	}
+	archive := r.archiveOf(rec, path, size)
+	if archive == nil {
+		_ = body.Close()
+		return nil, nil, nil
+	}
+	return archive, body, nil
+}
+
+// archives reports whether the session rec names has an archive to read: its
+// harness carries sessions and the record names one.
+func (r *Runner) archives(rec sessionRecord) bool {
+	_, ok := r.harness.(carrier)
+	return ok && rec.id != ""
+}
+
+// archiveUnread is err, a read of rec's archive that failed, as
+// [Runner.archiveAt] answers it: nil for a path that is no regular file, said
+// in the log, which costs only the capture.
+func (r *Runner) archiveUnread(ctx context.Context, rec sessionRecord, err error) error {
+	if !errors.Is(err, sandbox.ErrNotRegularFile) {
+		return err
+	}
+	log.WarnContext(ctx, "harness_capture_unread", "harness", r.harness.Name(), "session", rec.id,
+		"detail", "the path the run's session is packed to holds something other than a file, "+
+			"so the session was not captured", "error", err.Error())
+	return nil
+}
+
+// archiveOf describes rec's archive of size bytes at path; nil for none.
+func (r *Runner) archiveOf(rec sessionRecord, path string, size int64) *sandbox.SessionArchive {
+	if size == 0 {
+		return nil
 	}
 	archive := r.recorded(rec)
-	archive.Size, archive.Path, archive.Unshadowed = end.Size, path, rec.unshadowedBy(r.harness)
+	archive.Size, archive.Path, archive.Unshadowed = size, path, rec.unshadowedBy(r.harness)
 	archive.RunStart, archive.Prefix = rec.runStart(r.harness)
-	return &archive, nil
+	return &archive
 }
 
 // OpenCapture streams the session archive the box's last run packed when its
@@ -368,13 +412,12 @@ func (r *Runner) openCapture(ctx context.Context, box sandbox.Sandbox, bound str
 	if refusal != "" {
 		return sandbox.SessionArchive{}, nil, nil
 	}
-	described, err := r.captured(ctx, box, paths, rec)
-	if err != nil || described == nil {
-		return sandbox.SessionArchive{}, nil, err
-	}
-	body, err := box.OpenFile(ctx, described.Path)
+	described, body, err := r.openArchiveAt(ctx, box, paths.SessionCapture(), rec)
 	if err != nil {
 		return sandbox.SessionArchive{}, nil, fmt.Errorf("executor: opening the session the run packed: %w", err)
+	}
+	if described == nil {
+		return sandbox.SessionArchive{}, nil, nil
 	}
 	return *described, body, nil
 }
