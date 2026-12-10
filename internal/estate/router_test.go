@@ -418,7 +418,11 @@ func (f fakeUsage) TurnLedger(context.Context, usage.SpendQuery) ([]usage.TurnLe
 }
 
 func (f fakeUsage) ServerToolCalls(_ context.Context, q usage.ServerToolCallsQuery) ([]usage.ServerToolCallsRow, error) {
-	return []usage.ServerToolCallsRow{{Tool: q.Server + ".search", AgentID: f.name, Calls: 2}}, nil
+	var out []usage.ServerToolCallsRow
+	for _, server := range q.Servers {
+		out = append(out, usage.ServerToolCallsRow{Server: server, Tool: server + ".search", AgentID: f.name, Calls: 2})
+	}
+	return out, nil
 }
 
 func (f fakeUsage) ToolsElided(context.Context, string, string) (int64, error) { return 7, nil }
@@ -2899,7 +2903,7 @@ func TestAWrongUsageCopyAnswersNoSpendScreen(t *testing.T) {
 		t.Fatalf("reads elided = (%d, %v), want 3", elided, err)
 	}
 	calls, err := u.ServerToolCalls(ctx, usage.ServerToolCallsQuery{From: "2026-10-01", To: "2026-10-02",
-		Server: "linear"})
+		Servers: []string{"linear"}})
 	if err != nil || len(calls) != 1 || calls[0].Tool != "linear.search" || calls[0].AgentID == "data-self" ||
 		calls[0].Calls != 2 {
 		t.Fatalf("a server's tool calls = (%+v, %v), want a peer's row for the server asked about", calls, err)

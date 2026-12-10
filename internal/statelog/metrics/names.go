@@ -234,9 +234,10 @@ const (
 	ExecutorBoxMemoryCorrectedBytes = "crewlet.executor.box_memory.corrected_bytes"
 	ExecutorBoxMemoryReclaimed      = "crewlet.executor.box_memory.reclaimed"
 
-	ExecutorSessionNotContinued = "crewlet.executor.session.not_continued"
-	ExecutorSessionTrimmed      = "crewlet.executor.session.trimmed"
-	ExecutorCollectWithheld     = "crewlet.executor.collect.withheld"
+	ExecutorSessionNotContinued  = "crewlet.executor.session.not_continued"
+	ExecutorSessionTrimmed       = "crewlet.executor.session.trimmed"
+	ExecutorSessionCarryFallback = "crewlet.executor.session.carry_fallback"
+	ExecutorCollectWithheld      = "crewlet.executor.collect.withheld"
 
 	ExecutorHomeCuts = "crewlet.executor.home.cuts"
 )
@@ -245,6 +246,12 @@ const (
 // optional pass that calls a model (learningbudget.go).
 const (
 	AuxiliaryDeclined = "crewlet.auxiliary.declined"
+)
+
+// A TURN'S PREFETCH, which internal/agent/prefetch renders and internal/engine
+// records once per turn.
+const (
+	PrefetchSystemsLate = "crewlet.prefetch.systems.late"
 )
 
 // THE NODE'S ANSWER BUDGET'S INSTRUMENTS, which internal/queue measures and

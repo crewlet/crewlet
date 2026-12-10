@@ -145,6 +145,7 @@ const hermesReleaseRead = "v=$(hermes --version < /dev/null 2> /dev/null)\n"
 func hermesReleaseRefusal() string {
 	floor := hermesFloor()
 	return bareReleaseShell("n") + `a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r##*.}
+[ ${#a} -le 9 ] && [ ${#b} -le 9 ] && [ ${#c} -le 9 ] || n=
 at() { [ -n "$n" ] && { [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "$2" ] || { [ "$b" -eq "$2" ] && [ "$c" -ge "$3" ]; }; }; }; }; }
 ` + fmt.Sprintf(`[ -n "$n" ] || { echo "crewlet: this box's hermes --version printed '$(printf '%%s' "$v" | head -n 1)', which names no release the hermes runner reads (a bare MAJOR.MINOR.PATCH, never a pre-release); it drives Hermes Agent %[1]s — install it in the box image" >&2; exit 1; }
 at %[2]s || { echo "crewlet: this box runs Hermes Agent $n; the hermes runner drives %[1]s or later — install %[1]s in the box image" >&2; exit 1; }
@@ -310,7 +311,7 @@ const hermesRequestEvent = "crewlet.hermes_request"
 // has exited is not (`gwgone`, reading its stat as internal/procgroup does).
 func hermesStopGateway(paths Paths, gateway time.Duration) string {
 	return fmt.Sprintf(`endgw() { gp=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' %[1]s 2> /dev/null | head -n 1); [ -n "$gp" ] || return 0; gs=$(sed -n 's/.*"start_time": *\([0-9][0-9]*\).*/\1/p' %[1]s 2> /dev/null | head -n 1); if [ -r /proc/"$gp"/stat ]; then [ -n "$gs" ] && [ "$(sed 's/.*) //' /proc/"$gp"/stat | cut -d' ' -f20)" = "$gs" ] || return 0; else case "$(ps -o args= -p "$gp" 2> /dev/null)" in *'gateway run'*) ;; *) return 0;; esac; fi; kill -s TERM -- "-$gp" 2> /dev/null || kill -s TERM "$gp" 2> /dev/null || return 0; i=0; while ! gwgone && [ "$i" -lt %[2]d ]; do sleep 0.1; i=$((i+1)); done; gwgone || kill -s KILL -- "-$gp" 2> /dev/null || kill -s KILL "$gp" 2> /dev/null; return 0; }
-gwgone() { ! kill -0 "$gp" 2> /dev/null || if [ -r /proc/self/stat ]; then { read -r gt < /proc/"$gp"/stat; } 2> /dev/null || return 0; set -- ${gt##*) }; case "$1" in [Xx]) true;; Z) [ "${18}" -le 1 ] 2> /dev/null;; *) false;; esac; else case "$(ps -o stat= -p "$gp" 2> /dev/null)" in Z*) true;; *) false;; esac; fi; }
+gwgone() { ! kill -0 "$gp" 2> /dev/null || if [ -r /proc/self/stat ]; then { read -r gt < /proc/"$gp"/stat; } 2> /dev/null || return 0; set -- ${gt##*) }; case "$1" in [Xx]) true;; Z) case "${18}" in 0|1) true;; *) false;; esac;; *) false;; esac; else case "$(ps -o stat= -p "$gp" 2> /dev/null)" in Z*) true;; *) false;; esac; fi; }
 `, shellword.Quote(paths.HermesGatewayPID()), int(gateway/(100*time.Millisecond)))
 }
 

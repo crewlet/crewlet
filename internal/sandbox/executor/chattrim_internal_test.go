@@ -390,20 +390,20 @@ func TestEveryChatPackTrimsAtTheTakesBoundsFromItsRunsStart(t *testing.T) {
 			t.Fatal(err)
 		}
 		end := bareReleaseShell(trimRelVar) + chatPackAt(p, packAt{staged: p.SessionStaging(),
-			dest: p.SessionCapture()}, h.cfg(p), h.t, trimAt)
+			dest: p.SessionCapture()}, h.cfg(p), h.t, trimAt())
 		for name, c := range map[string]struct{ script, want string }{
 			"end": {scripts[h.name], strings.TrimSuffix(end, "\n")},
 			"stop": {carrier.Pack(p, session, p.SessionPackStaging("1"), p.SessionPackHeld("1"), true),
 				chatPackAt(p, packAt{staged: p.SessionPackStaging("1"), dest: p.SessionPackHeld("1"), working: true},
-					h.cfg(p), h.t, trimAt)},
+					h.cfg(p), h.t, trimAt())},
 			"save": {save, chatPackAt(p, packAt{staged: p.SessionSaveStaging("t", "1"), dest: p.SessionSave("t", "1"),
-				working: true}, h.cfg(p), h.t, trimAt)},
+				working: true}, h.cfg(p), h.t, trimAt())},
 		} {
 			if !strings.Contains(c.script, c.want) || !strings.Contains(c.want, fmt.Sprint(trimPlainPoint)) {
 				t.Errorf("the %s %s pack does not trim at the take's bounds by its release", h.name, name)
 			}
 		}
-		if !strings.Contains(scripts[h.name], chatRunStartFrom) {
+		if !strings.Contains(scripts[h.name], chatRunStartFrom()) {
 			t.Errorf("the %s run's script sets no start to trim from", h.name)
 		}
 	}
@@ -412,7 +412,7 @@ func TestEveryChatPackTrimsAtTheTakesBoundsFromItsRunsStart(t *testing.T) {
 		"began":               {`k=no cf=`, "0"},
 		"continued with none": {`k=yes cf=`, "unset"},
 	} {
-		out, errText, code := codexShell(t, t.TempDir(), c.vars+"\n"+chatRunStartFrom+"\n"+
+		out, errText, code := codexShell(t, t.TempDir(), c.vars+"\n"+chatRunStartFrom()+"\n"+
 			`printf '%s' "${`+trimStartVar+`:-unset}"`)
 		if code != 0 || out != c.want {
 			t.Errorf("a run %s trims from %q (exit %d: %s), want %q", name, out, code, errText, c.want)

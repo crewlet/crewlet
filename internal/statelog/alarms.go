@@ -593,6 +593,10 @@ type Reading struct {
 	ClockSkew, BrokerClockSkew time.Duration
 	ClockSkewNodes             int
 	ClockSkewBound             time.Duration
+	// ClockSkewApart is a measure whose ClockSkewNodes leave this node out: a
+	// node without `data`, measured off a clock row its own that never joins
+	// the median, leaving the member's half to the data nodes.
+	ClockSkewApart bool
 
 	// BoxLineHarness is the harness this node's company runs in boxes on its
 	// host whose run resuming the largest session it resumes would hold more
@@ -1778,6 +1782,7 @@ var table = []rule{
 		// the one to fix; measured against the member alone, a node read the
 		// member's drift as its own.
 		kind:  KindClockSkew,
+		local: true,
 		title: "A server clock is wrong",
 		person: "A server's clock is far off the others', so cleanup may delete files in use " +
 			"and timed decisions go wrong. Turn on time sync there.",
@@ -1788,7 +1793,7 @@ var table = []rule{
 			// Two clauses, not a list: each has its own verb and the second reads
 			// the first's fleet as "it", joined by ", and"; words.And would run
 			// them together without the comma.
-			fleet := fleetClock(r.ClockSkewNodes)
+			fleet := fleetClock(r.ClockSkewNodes, r.ClockSkewApart)
 			var off string
 			if magnitude(r.ClockSkew) > r.ClockSkewBound {
 				off = fmt.Sprintf("this node's clock runs %s %s %s",
@@ -1814,8 +1819,8 @@ var table = []rule{
 		},
 		remedy: "Run an NTP client (chrony, systemd-timesyncd) on the machine whose clock " +
 			"the alarm names. Where it names this node's clock, that is this node. Where it " +
-			"names the clock of the broker member leading the position register, every node " +
-			"raises it alike and the clock to fix is that member's alone: on an embedded " +
+			"names the clock of the broker member leading the position register, every data " +
+			"node raises it alike and the clock to fix is that member's alone: on an embedded " +
 			"broker one of the data nodes — the one also raising this alarm about its own " +
 			"clock — and on an external NATS cluster the server leading the register's " +
 			"stream, which `nats stream info KV_crewlet_statelog_positions` names. With two " +
@@ -1831,7 +1836,10 @@ var table = []rule{
 			"read on every heartbeat: each data node's row carries the instant the node stamped on it and the " +
 			"instant the broker stored it, so each says how far that node's clock stands from " +
 			"the member's, and the median of them is the fleet's clock, off by no more than a " +
-			"heartbeat's own work between the two instants. See docs/guides/deployment.md.",
+			"heartbeat's own work between the two instants. A node without the `data` role writes " +
+			"a clock row of its own in the same register every heartbeat and is measured against " +
+			"that median, which its row never joins, so it raises this alarm about its own clock " +
+			"and leaves the member's to the data nodes. See docs/guides/deployment.md.",
 	},
 	{
 		// Judged against the line the node kept at its start and the harnesses
@@ -3036,8 +3044,15 @@ func clockSide(d time.Duration) string {
 
 // fleetClock names the fleet's clock a `clock_skew` measure stands against:
 // the median of the data nodes' clocks the position register holds a recent
-// row of, which with one node is that node's own.
-func fleetClock(nodes int) string {
+// row of, which with one node is that node's own, or, apart from them, the
+// one data node's.
+func fleetClock(nodes int, apart bool) string {
+	if apart {
+		if nodes == 1 {
+			return "the fleet's clock (its one data node's)"
+		}
+		return fmt.Sprintf("the fleet's clock (the median of %d data nodes')", nodes)
+	}
 	if nodes <= 1 {
 		return "the fleet's clock (this node's own: the register holds no other data " +
 			"node's recent row)"

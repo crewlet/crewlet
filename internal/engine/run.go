@@ -1025,6 +1025,10 @@ type Engine struct {
 	// node and once stopped ([Engine.startLocalAlarms]).
 	localAlarms atomic.Pointer[localAlarms]
 
+	// fleetTime is this node's clock against the fleet's, every node's
+	// whatever its roles, written by the beat the node runs (fleetclock.go).
+	fleetTime *fleetClock
+
 	// accessReviews is this node's debounce of its seats' access reviews
 	// (accessreview.go). Atomic: armed by Start while an apply may already
 	// kick it, stopped by the drain.
@@ -1715,10 +1719,11 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 
 	e := &Engine{
-		cloudIDs: atlassian.NewCloudIDs(atlassian.CloudIDOptions{}),
-		boot:     opts.Bootstrap,
-		environ:  environ,
-		refusals: newRefusalLatch(),
+		fleetTime: newFleetClock(),
+		cloudIDs:  atlassian.NewCloudIDs(atlassian.CloudIDOptions{}),
+		boot:      opts.Bootstrap,
+		environ:   environ,
+		refusals:  newRefusalLatch(),
 		// Set once, before anything reads it: the admission handshake asks it
 		// whether this node publishes and whether its broker is a member, and the
 		// node is handed this exact value. The bootstrap's accessor parses roles

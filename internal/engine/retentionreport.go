@@ -526,7 +526,7 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	// FLEET'S, as the position heartbeat last measured them — read back,
 	// since the heartbeat is the loop that holds the register's instants and
 	// decides how long a measure stands (clockskew.go).
-	r.state.skewReading(&out)
+	r.state.clockOf().skewReading(&out)
 	return out
 }
 

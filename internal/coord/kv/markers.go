@@ -228,6 +228,7 @@ func newLeaderPurge(js jetstream.JetStream, kv jetstream.KeyValue) (*leaderPurge
 	if err != nil {
 		return nil, err
 	}
+	//metaterm:bound the purge waits its bucket's ask term (leaderPurge.term)
 	subject, err := api.Subject(fmt.Sprintf(server.JSApiStreamPurgeT, bucketStream(kv)))
 	if err != nil {
 		return nil, err

@@ -401,7 +401,9 @@ row says, in the engine's one sentence (`trimmed_note`), that the history before
 that compaction was trimmed and its transcript begins there; a seat's
 `read_session` and `list_sessions` say the same. The session is kept and continues
 as the whole one would: nothing is lost to the next turn, only to a reader of its
-earlier history.
+earlier history. A session whose bulk is large payloads (files the harness read
+whole) and whose text fits is kept whole instead, at the kept bound, and reads as
+any other ([At the kept bound](code-sandbox.md#each-launchs-session-kept)).
 
 ## Schedules
 

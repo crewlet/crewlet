@@ -113,7 +113,7 @@ func kimiSessionGate(session Session, paths Paths, rewired bool) string {
 		"tar -xzf " + carried + " -C " + in + " < /dev/null > /dev/null 2>&1",
 		`x=$(for y in ` + in + `/*/"$s"; do [ -d "$y" ] && printf '%s\n' "$y"; done)`,
 		`[ -n "$x" ]`,
-		`[ "$(printf '%s\n' "$x" | wc -l)" -eq 1 ]`,
+		`[ "$(printf '%s\n' "$x" | wc -l | tr -d ' ')" = 1 ]`,
 		`[ ! -L "$x" ]`, `[ -f "$x/state.json" ]`, `[ -f "$x/agents/main/wire.jsonl" ]`,
 		// NO LINK ANYWHERE IN IT: the session's files are moved into the
 		// home and written by the harness, so one could reach past it.

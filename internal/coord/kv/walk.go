@@ -54,6 +54,16 @@ func eachEntry(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 func eachEntryUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue,
 	keys, what string, visit func(jetstream.KeyValueEntry) error) error {
 
+	return eachEntryUnderAny(ctx, js, kv, []string{keys}, what, visit)
+}
+
+// eachEntryUnderAny is [eachEntryUnder] over the keys matching any of several
+// filters, in ONE pass: several classes of one bucket read together cost one
+// index read and one consumer, never a pass each, and the pass is one read of
+// every row it hands on.
+func eachEntryUnderAny(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue,
+	keys []string, what string, visit func(jetstream.KeyValueEntry) error) error {
+
 	// Resolved BEFORE the pass, though only a listing that lost a key uses it:
 	// a client on an API this engine does not speak would otherwise fail only
 	// on the listings that raced a write, reading as a flaky broker.
@@ -75,14 +85,14 @@ func listHeadersUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.
 	if err != nil {
 		return fmt.Errorf("coord/kv: read %s: %w", what, err)
 	}
-	return listUnder(ctx, js, read, kv, keys, what, true, visit)
+	return listUnder(ctx, js, read, kv, []string{keys}, what, true, visit)
 }
 
 // listUnder is [eachEntryUnder] with its certifying reads handed in, so a
 // test can point them somewhere the index read does not go; headers passes
 // over the keys' headers alone ([listHeadersUnder]).
 func listUnder(ctx context.Context, js jetstream.JetStream, read *leaderReader, kv jetstream.KeyValue,
-	keys, what string, headers bool, visit func(jetstream.KeyValueEntry) error) error {
+	keys []string, what string, headers bool, visit func(jetstream.KeyValueEntry) error) error {
 
 	p, err := beginPass(ctx, js, kv, keys, what, headers)
 	if err != nil {
@@ -121,7 +131,7 @@ func watchUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyVal
 	if err != nil {
 		return nil, nil, fmt.Errorf("coord/kv: read %s: %w", what, err)
 	}
-	p, err := beginPass(ctx, js, kv, keys, what, false)
+	p, err := beginPass(ctx, js, kv, []string{keys}, what, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -145,8 +155,8 @@ type pass struct {
 	quiet time.Duration // how long it may go without a delivery ([passQuiet])
 }
 
-// beginPass reads the key index under keys, then opens the watcher the pass
-// reads: an index taken before the reads that act on it is valid. headers
+// beginPass reads the key index under the filters keys, then opens the watcher
+// the pass reads: an index taken before the reads that act on it is valid. headers
 // watches each key's headers alone, through a bucket settled where it was
 // opened ([headerWatcher]); any other is refused, as [watchWalk] refuses it.
 //
@@ -155,14 +165,17 @@ type pass struct {
 // value had started crossing it waited the minutes that value takes and was
 // re-asked every second until the lookup ceiling failed the listing.
 func beginPass(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue,
-	keys, what string, headers bool) (*pass, error) {
+	keys []string, what string, headers bool) (*pass, error) {
 
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("coord/kv: read %s names no filter, and none is read as every key", what)
+	}
 	h, ok := kv.(headerWatcher)
 	if headers && !ok {
 		return nil, fmt.Errorf("coord/kv: read %s: %s is not a bucket settled where it was opened, "+
 			"so nothing watches its headers alone", what, kv.Bucket())
 	}
-	names, err := keysUnder(ctx, js, kv, keys)
+	names, err := keysUnderAny(ctx, js, kv, keys)
 	if err != nil {
 		return nil, unavailable("read "+what, fmt.Errorf("read its key index to certify the pass: %w", err))
 	}
@@ -171,14 +184,20 @@ func beginPass(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 	// read's run at its bound, and ended then it would read every record left
 	// whole ([certify]).
 	quiet := passQuiet(kv, keys)
-	// Watch rather than WatchAll, so the filter narrows server-side too. NOT
-	// IgnoreDeletes: a key removed mid-pass arrives as its value then its
-	// marker, and dropping the marker would list the value it replaced.
+	// Watch (WatchFiltered for several) rather than WatchAll, so the filters
+	// narrow server-side too. NOT IgnoreDeletes: a key removed mid-pass
+	// arrives as its value then its marker, and dropping the marker would
+	// list the value it replaced.
 	var w jetstream.KeyWatcher
-	if headers {
+	switch {
+	case headers:
 		w, err = h.watchHeaders(ctx, keys, quiet)
-	} else {
-		w, err = kv.Watch(ctx, keys)
+	case len(keys) == 1:
+		//metaterm:bound a settled bucket's own watch, whose create waits the ask term (settledBucket.watch)
+		w, err = kv.Watch(ctx, keys[0])
+	default:
+		//metaterm:bound a settled bucket's own watch, whose create waits the ask term (settledBucket.watch)
+		w, err = kv.WatchFiltered(ctx, keys)
 	}
 	if err != nil {
 		return nil, unavailable("read "+what, err)
@@ -207,7 +226,7 @@ func watchWalk(ctx context.Context, kv jetstream.KeyValue, keys, what string) (m
 			"so nothing watches its headers alone", what, kv.Bucket())
 	}
 	// Markers included, for [beginPass]'s reasons: the sweep is after them.
-	w, err := h.watchHeaders(ctx, keys, passIdle)
+	w, err := h.watchHeaders(ctx, []string{keys}, passIdle)
 	if err != nil {
 		return nil, unavailable("read "+what, err)
 	}
@@ -272,9 +291,9 @@ const passIdle = 5 * time.Second
 // else [passIdle]. Across a link a run's value at its bound takes three
 // minutes to cross, so at passIdle a pass that met one ended before it
 // arrived and read every record after it again, one leader read each.
-func passQuiet(kv jetstream.KeyValue, keys string) time.Duration {
+func passQuiet(kv jetstream.KeyValue, keys []string) time.Duration {
 	if b, ok := kv.(settledBucket); ok {
-		return b.quiet(keys)
+		return b.quietUnder(keys)
 	}
 	return passIdle
 }
@@ -287,6 +306,26 @@ func keep(latest map[string]jetstream.KeyValueEntry, kve jetstream.KeyValueEntry
 		return
 	}
 	latest[kve.Key()] = kve
+}
+
+// keysUnderAny is [keysUnder] of the keys under any of several filters, in ONE
+// index read: under the filter itself where there is one, else under every
+// key, keeping those a filter matches. The index carries names, never values,
+// so the wider read costs the other classes' names alone, where a read per
+// filter would cost a request each.
+func keysUnderAny(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue, keys []string) ([]string, error) {
+	if len(keys) == 1 {
+		return keysUnder(ctx, js, kv, keys[0])
+	}
+	names, err := keysUnder(ctx, js, kv, jetstream.AllKeys)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(names, func(name string) bool {
+		return !slices.ContainsFunc(keys, func(filter string) bool {
+			return server.SubjectMatchesFilter(name, filter)
+		})
+	}), nil
 }
 
 // keysUnder reads the stream's per-subject index: every key under the filter

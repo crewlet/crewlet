@@ -95,6 +95,45 @@ type SessionArchive struct {
 type ArchiveTrim struct {
 	RecordBytes, KeptBytes int64
 	Prefix                 LinePrefix
+	// Whole is why the take keeps the trimmed archive rather than the whole
+	// one its pack kept beside it (internal/sandbox/executor's trimwhole.go):
+	// the pack's word, or the take's own bound.
+	Whole WholeOutcome
+}
+
+// WholeOutcome is what came of the whole archive a pack that trimmed at the
+// packed point kept beside the trimmed one: kept, or why not.
+type WholeOutcome string
+
+const (
+	// WholeKept is a whole archive kept, which a take at the kept bound reads.
+	WholeKept WholeOutcome = "whole"
+	// WholeText is one whose text the box could not hold within the text bound
+	// once scrubbed, or which the take's scrub found past it where the box
+	// held it within ([CarryFellBack]).
+	WholeText WholeOutcome = "text"
+	// WholeSize is one past the kept bound.
+	WholeSize WholeOutcome = "size"
+	// WholePlain is a pack cut at the plaintext point, past what any take reads.
+	WholePlain WholeOutcome = "plain"
+	// WholeRoom is one the box had no room for, or failed to move or record.
+	WholeRoom WholeOutcome = "room"
+	// WholeCounter is a box whose count of its media failed (no awk, gzip).
+	WholeCounter WholeOutcome = "counter"
+	// WholeBound is a whole archive a take at the text bound did not read.
+	WholeBound WholeOutcome = "bound"
+	// WholeUnsaid is a trimmed archive whose box said nothing of a whole one
+	// this build reads: an older pack, or a word naming another archive.
+	WholeUnsaid WholeOutcome = "unsaid"
+)
+
+// Valid reports whether o is one of the outcomes.
+func (o WholeOutcome) Valid() bool {
+	switch o {
+	case WholeKept, WholeText, WholeSize, WholePlain, WholeRoom, WholeCounter, WholeBound, WholeUnsaid:
+		return true
+	}
+	return false
 }
 
 // Trimmed reports whether t says the pack kept less than it held.
@@ -480,7 +519,8 @@ type SessionTake struct {
 // take's room before the spool writes them and refuses past it, and Give,
 // which gives them back as they leave the disk, to the TAKE's room, never the
 // node's, so the take's sealed spools write into what its second reading
-// drained; and Spooled, told once the first reading has written all it keeps.
+// drained; and Spooled, told once the first reading has written all it keeps
+// (again for a take that falls back to a trimmed archive, [CarryFellBack]).
 // Every byte is given back before the take's body ends.
 type SessionSpool struct {
 	Dir     string
@@ -566,6 +606,45 @@ type TakenSession struct {
 	// claudeResumeRead), false for every other harness's: only such a Claude
 	// Code capture is raised ([SessionCapture.placeAtNewest]).
 	ResumeRead bool
+
+	// Fallback is, once Body has been read to its end, what came of a whole
+	// archive ([ArchiveTrim.Whole]) the take's scrub refused as too large to
+	// keep, "" where it refused none; and, where it fell back
+	// ([CarryFellBack]), the trimmed archive it kept in its place, which the
+	// capture's outcome stamps as it stamps Archive. Nil from a taker that
+	// reads no whole archive.
+	Fallback func() (CarryFallback, SessionArchive)
+}
+
+// CarryFallback is what a take did where its scrub refused, as too large to
+// keep, the whole archive a pack kept beside a trimmed one, the box having
+// held its text within the text bound (internal/sandbox/executor's
+// trimwhole.go): priced the trimmed one's scrub at the paces it measured of
+// the whole one's and took it, or did not.
+type CarryFallback string
+
+const (
+	// CarryFellBack is a take that kept the trimmed archive in the whole one's
+	// place.
+	CarryFellBack CarryFallback = "fell_back"
+	// CarryNoTime is one whose time left could not hold the trimmed archive's
+	// scrub at those paces: refused, as it was before.
+	CarryNoTime CarryFallback = "no_time"
+	// CarryOverran is one whose scrub of the trimmed archive was still running
+	// at the take's deadline: ended there, as any take is.
+	CarryOverran CarryFallback = "overran"
+	// CarryRefused is one whose trimmed archive failed otherwise (moved since
+	// the take sized it, refused by its scrub): refused with that error.
+	CarryRefused CarryFallback = "refused"
+)
+
+// Valid reports whether f is one of the outcomes.
+func (f CarryFallback) Valid() bool {
+	switch f {
+	case CarryFellBack, CarryNoTime, CarryOverran, CarryRefused:
+		return true
+	}
+	return false
 }
 
 // SessionPackWait bounds a runner's on-demand pack of a session in its box

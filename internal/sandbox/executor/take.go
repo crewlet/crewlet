@@ -201,12 +201,28 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 			"a session is kept at: %w", archive.Size, take.MaxBytes, executorkeep.ErrSessionTooLarge)
 	}
 	// WHAT ITS PACK TRIMMED, the box's word beside the archive (trim.go), and
-	// so where a chat file's run began in the copy the cut left.
+	// so where a chat file's run began in the copy the cut left; at the kept
+	// bound, the whole archive the pack kept beside it is read in its place
+	// ([Runner.wholeRead]).
 	archive.Trim = r.trimOf(ctx, box, archive)
+	// AND THE TRIMMED ONE, which a scrub that finds the whole one's text past
+	// the bound may fall back to (carryfallback.go).
+	var cut *sandbox.SessionArchive
 	if archive.Trim.Trimmed() {
-		archive.Prefix = trimmedPrefix(archive.Trim, archive.Prefix)
+		trimmed := archive
+		trimmed.Prefix = trimmedPrefix(archive.Trim, archive.Prefix)
+		if whole := r.wholeRead(ctx, box, &archive, take.MaxBytes); whole != nil {
+			_ = body.Close()
+			body = whole
+			trimmed.Trim.Whole = sandbox.WholeText
+			cut = &trimmed
+		} else {
+			archive.Prefix = trimmed.Prefix
+		}
 	}
 	logTrim(ctx, r.harness.Name(), archive)
+	reads := &boxReads{now: r.now}
+	body = reads.timed(body)
 	// ONE PASS, the scrub and its meter: held to the base, past it the one
 	// large slot both share while either holds a piece past it (the package
 	// doc's "A collection's read of a thread"). Each one's wait for it ends
@@ -222,16 +238,21 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	// THE PLAINTEXT THE ARCHIVE EXPANDS TO, as the scrub reads it: what a
 	// resume of the session loads, which the node's memory weighs it by.
 	plain := new(plainSeen)
-	bounds := plainBounds(scrubPlainMax).gatedBy(scrubbing, large).remembering(remembered).
-		spooling(spoolPlace{dir: take.Spool.Dir, take: take.Spool.Take, give: take.Spool.Give,
-			spooled: take.Spool.Spooled}).tallying(tally).counting(plain)
-	scrub := newScrubber(take.Scrub)
+	scrub := takeScrubber(carries, take.Scrub)
 	archive.RunStart = keptRunStart(scrub, archive.RunStart)
 	// WHERE A CHAT FILE'S RUN BEGAN, checked against the raw bytes the scrub
 	// reads, the only place they exist: the kept archive is rewritten.
 	prefix := newPrefixCheck(archive.Prefix)
-	bounds = bounds.checking(prefix)
 	read, write := io.Pipe()
+	boundsOf := func() scrubBounds {
+		b := plainBounds(scrubPlainMax).gatedBy(scrubbing, large).remembering(remembered).
+			spooling(spoolPlace{dir: take.Spool.Dir, take: take.Spool.Take, give: take.Spool.Give,
+				spooled: take.Spool.Spooled}).tallying(tally).counting(plain).checking(prefix)
+		if take.MediaApart {
+			b = b.splitting(write, take.MaxBytes, take.KeepPaceMiB).keepingText(r.textKept())
+		}
+		return b
+	}
 	out := &takenBody{PipeReader: read, done: make(chan struct{}), stopScrub: stopScrub, stopMeter: stopMeter}
 	if !out.reading(body) {
 		_ = body.Close()
@@ -250,8 +271,30 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	kept := io.MultiWriter(write, sum, meter)
 	if take.MediaApart {
 		kept = io.MultiWriter(sum, meter)
-		bounds = bounds.splitting(write, take.MaxBytes, take.KeepPaceMiB)
 	}
+	// scrubOf scrubs first, the archive of size bytes at path, onto kept
+	// within b.
+	scrubOf := func(first io.Reader, path string, size int64, b scrubBounds) error {
+		reopen := func() (io.ReadCloser, error) {
+			again, openErr := openSized(scrubbing, box, path, size)
+			if openErr != nil {
+				return nil, openErr
+			}
+			again = reads.timed(again)
+			if !out.reading(again) {
+				_ = again.Close()
+				return nil, errTakeClosed
+			}
+			return again, nil
+		}
+		return plainTooLarge(scrubContained(ctx, func() error {
+			return scrubArchive(carries.layout(), first, reopen, kept, scrub, b)
+		}))
+	}
+	var (
+		fallback sandbox.CarryFallback
+		keptCut  sandbox.SessionArchive
+	)
 	scrubbingStarted = true
 	go func() {
 		defer close(out.done)
@@ -262,20 +305,39 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 			<-meter.done
 			stopMeter()
 		}()
-		reopen := func() (io.ReadCloser, error) {
-			again, openErr := box.OpenFile(ctx, archive.Path)
-			if openErr != nil {
-				return nil, openErr
+		began := r.now()
+		scrubErr := scrubOf(body, archive.Path, archive.Size, boundsOf())
+		if refused := (*textPastError)(nil); cut != nil && errors.As(scrubErr, &refused) {
+			// NOTHING WRITTEN YET: the refusal comes before the scrub writes a
+			// byte, so the trimmed archive's scrub starts its counts afresh.
+			try, fits := tryFallback(ctx, r.now(), refused, priceOf(reads, r.now().Sub(began), plain.bytes(), *cut))
+			fallback = sandbox.CarryNoTime
+			var tryErr error
+			if fits {
+				// UNDER scrubbing, as every open of the scrub's: one the box
+				// stalls ends with the take's reader ([takenBody]).
+				trimmed, openErr := openSized(scrubbing, box, cut.Path, cut.Size)
+				if openErr == nil {
+					trimmed = reads.timed(trimmed)
+					if !out.reading(trimmed) {
+						_ = trimmed.Close()
+						openErr = errTakeClosed
+					}
+				}
+				// ONE NOT OPENED leaves the whole one's refusal the take's.
+				tryErr = openErr
+				if openErr == nil {
+					tally, plain, prefix = newScrubTally(carries, archive.SessionID), new(plainSeen),
+						newPrefixCheck(cut.Prefix)
+					scrubErr = scrubOf(trimmed, cut.Path, cut.Size, boundsOf())
+					tryErr = scrubErr
+				}
+				if fallback = fallbackEnded(ctx, tryErr); fallback == sandbox.CarryFellBack {
+					keptCut = *cut
+				}
 			}
-			if !out.reading(again) {
-				_ = again.Close()
-				return nil, errTakeClosed
-			}
-			return again, nil
+			r.logFallback(ctx, archive, *cut, try, fallback, tryErr)
 		}
-		scrubErr := plainTooLarge(scrubContained(ctx, func() error {
-			return scrubArchive(carries.layout(), body, reopen, kept, scrub, bounds)
-		}))
 		logMemoUse(ctx, remembered)
 		out.finished(scrubErr, sum.String())
 		// THE METER ENDS BEFORE THE READER DOES, so a caller that has read the
@@ -310,10 +372,16 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 		}
 		return plain.bytes()
 	}
-	return sandbox.TakenSession{Archive: archive, Body: out, Framed: take.MediaApart, Keep: keep, Context: meter.context,
-		Count: meter.count, CountProvider: meter.countProvider, Next: meter.next, RunLines: runLines,
-		Plain:      askedPlain(take.CountPlain, plainBytes),
-		ResumeRead: r.resumeRead(archive.Version)}, nil
+	taken := sandbox.TakenSession{Archive: archive, Body: out, Framed: take.MediaApart, Keep: keep,
+		Context: meter.context, Count: meter.count, CountProvider: meter.countProvider, Next: meter.next,
+		RunLines: runLines, Plain: askedPlain(take.CountPlain, plainBytes), ResumeRead: r.resumeRead(archive.Version)}
+	if cut != nil {
+		taken.Fallback = func() (sandbox.CarryFallback, sandbox.SessionArchive) {
+			<-out.done
+			return fallback, keptCut
+		}
+	}
+	return taken, nil
 }
 
 // askedPlain is the take's plaintext count where it was asked for one
@@ -483,9 +551,29 @@ func (f *prefixFeed) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// errTakeClosed is a scrub whose reader was closed before it reopened the
-// box's archive for its second pass.
+// errTakeClosed is a scrub whose reader was closed before it opened the box's
+// archive again.
 var errTakeClosed = errors.New("executor: the session's reader was closed while it was taken")
+
+// errArchiveResized is an archive a take opened again that is no longer the
+// size the take found it at: moved over, or written on, since.
+var errArchiveResized = errors.New("executor: the session's archive changed size while it was taken")
+
+// openSized opens the archive at path again as a take sized it, in ONE OPEN,
+// SIZED BY IT ([Runner.openArchiveAt]): at most size bytes, refused where the
+// box's file is no longer size bytes, so a file moved over the path is never
+// read as the one the take sized.
+func openSized(ctx context.Context, box sandbox.Sandbox, path string, size int64) (io.ReadCloser, error) {
+	body, now, err := box.OpenTail(ctx, path, size)
+	if err != nil {
+		return nil, err
+	}
+	if now != size {
+		_ = body.Close()
+		return nil, fmt.Errorf("%w: %d bytes, not the %d it was taken at", errArchiveResized, now, size)
+	}
+	return body, nil
+}
 
 // takenBody is [Runner.TakeSession]'s reader: the scrub's pipe, and the box's
 // archive the scrub is reading now, which a close ends too.
@@ -493,14 +581,16 @@ var errTakeClosed = errors.New("executor: the session's reader was closed while 
 // ITS CLOSE ENDS EVERYTHING AND WAITS FOR IT. A read of the pipe in flight is
 // ended by the pipe's close, a write the scrub had blocked on it fails, and a
 // read of the box's archive the scrub had blocked on is ended by closing that
-// archive — so the scrub's goroutine returns, and the close waits for it: no
-// goroutine of a take outlives the reader the caller was handed.
+// archive, and an open of one by ending the scrub's context — so the scrub's
+// goroutine returns, and the close waits for it: no goroutine of a take
+// outlives the reader the caller was handed.
 type takenBody struct {
 	*io.PipeReader
 	done chan struct{}
-	// stopScrub ends the scrub's wait for a large slot ([passBudget]), and
-	// stopMeter the meter's, where the scrub did not write the whole take:
-	// the meter of one that did walks its tail whatever the reader does.
+	// stopScrub ends the scrub's wait for a large slot ([passBudget]) and its
+	// opens of the box's archives, and stopMeter the meter's wait, where the
+	// scrub did not write the whole take: the meter of one that did walks its
+	// tail whatever the reader does.
 	stopScrub, stopMeter context.CancelFunc
 
 	mu     sync.Mutex
@@ -621,7 +711,7 @@ func (r *Runner) packCapture(ctx context.Context, box sandbox.Sandbox, working b
 	pack := uuid.NewString()
 	paths := PathsFor(box)
 	staged, dest := paths.SessionPackStaging(pack), paths.SessionPackHeld(pack)
-	release := func(ctx context.Context) { r.dropPack(ctx, box, staged, trimMarkOf(dest), dest) }
+	release := func(ctx context.Context) { r.dropPack(ctx, box, append([]string{staged}, packFiles(dest)...)...) }
 	// A pack that fails is an error, never "no session": the capture is
 	// stamped refused so a later launch does not read an older capture as the
 	// last; the pack says which by its exit ([packNothing]). A working job is
@@ -640,18 +730,16 @@ func (r *Runner) packCapture(ctx context.Context, box sandbox.Sandbox, working b
 		release(ctx)
 		return sandbox.SessionArchive{}, nil, nil, err
 	}
-	described, err := r.archiveAt(ctx, box, dest, rec)
-	if err == nil && described == nil {
+	described, body, err := r.openArchiveAt(ctx, box, dest, rec)
+	switch {
+	case err != nil:
+		err = fmt.Errorf("executor: opening the session the run packed: %w", err)
+	case described == nil:
 		err = fmt.Errorf("executor: %s's session %s was packed and left no archive behind", r.harness.Name(), rec.id)
 	}
 	if err != nil {
 		release(ctx)
 		return sandbox.SessionArchive{}, nil, nil, err
-	}
-	body, err := box.OpenFile(ctx, described.Path)
-	if err != nil {
-		release(ctx)
-		return sandbox.SessionArchive{}, nil, nil, fmt.Errorf("executor: opening the session the run packed: %w", err)
 	}
 	return *described, body, release, nil
 }
@@ -757,7 +845,7 @@ func (r *Runner) PackSave(ctx context.Context, box sandbox.Sandbox, taker, sessi
 		err = fmt.Errorf("executor: %s's session %s was saved and left no archive behind", r.harness.Name(), rec.id)
 	}
 	if err != nil {
-		r.dropPack(ctx, box, staged, trimMarkOf(dest), dest)
+		r.dropPack(ctx, box, append([]string{staged}, packFiles(dest)...)...)
 		return sandbox.SessionArchive{}, err
 	}
 	return *described, nil
@@ -803,7 +891,7 @@ func (r *Runner) ReleaseSave(ctx context.Context, box sandbox.Sandbox, path stri
 		return fmt.Errorf("executor: %q is no save a runner packed in the box, and a release removes a save "+
 			"and nothing else", path)
 	}
-	r.dropPack(ctx, box, trimMarkOf(path), path)
+	r.dropPack(ctx, box, packFiles(path)...)
 	return nil
 }
 
@@ -822,20 +910,20 @@ func (r *Runner) openSave(ctx context.Context, box sandbox.Sandbox, path, bound 
 		return sandbox.SessionArchive{}, nil, nil, fmt.Errorf("executor: %q is no save a runner packed in the "+
 			"box, and a take of a save streams one and nothing else", path)
 	}
-	release := func(ctx context.Context) { r.dropPack(ctx, box, trimMarkOf(path), path) }
+	release := func(ctx context.Context) { r.dropPack(ctx, box, packFiles(path)...) }
 	rec, refusal, err := r.readSessionRecord(ctx, box, paths, bound)
-	var described *sandbox.SessionArchive
+	var (
+		described *sandbox.SessionArchive
+		body      io.ReadCloser
+	)
 	if err == nil && refusal == "" {
-		described, err = r.archiveAt(ctx, box, path, rec)
+		if described, body, err = r.openArchiveAt(ctx, box, path, rec); err != nil {
+			err = fmt.Errorf("executor: opening the session the run saved: %w", err)
+		}
 	}
 	if err != nil || described == nil {
 		release(ctx)
 		return sandbox.SessionArchive{}, nil, nil, err
-	}
-	body, err := box.OpenFile(ctx, described.Path)
-	if err != nil {
-		release(ctx)
-		return sandbox.SessionArchive{}, nil, nil, fmt.Errorf("executor: opening the session the run saved: %w", err)
 	}
 	return *described, body, release, nil
 }

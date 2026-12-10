@@ -79,6 +79,11 @@ func PullStatus(msg *nats.Msg) (string, error) {
 		ErrPullRefused, code, description)
 }
 
+// NothingWaited reports a status that ended a pull with nothing left to
+// deliver it: the wait running out (`408`) or a no-wait request finding
+// nothing (`404`).
+func NothingWaited(status string) bool { return status == statusTimeout || status == statusNoMsgs }
+
 // pastMaxBytes reports a status that ended a pull because the next record
 // would pass the pull's byte bound — the `409` whose text says so, which the
 // server sends in place of that record rather than deliver it (nats-server
@@ -223,6 +228,7 @@ func NewPulls(nc *nats.Conn, api API, stream string, cons jetstream.Consumer,
 	if nc == nil {
 		return nil, errors.New("jsapi: a NATS connection is required for a consumer's pulls")
 	}
+	//metaterm:bound a pull, which the server holds for its own expiry (Pulls.Ask refuses none)
 	next, err := api.Subject(fmt.Sprintf(server.JSApiRequestNextT, stream, cons.CachedInfo().Name))
 	if err != nil {
 		return nil, fmt.Errorf("address the pulls of %s: %w", stream, err)
@@ -363,7 +369,7 @@ func (p *Pulls) read(msg *nats.Msg) (Event, error) {
 		ev.Kind, ev.refusal = Refused, failure
 	case code == StatusHeartbeat:
 		ev.Kind, ev.Ended = Heartbeat, false
-	case code == statusTimeout, code == statusNoMsgs:
+	case NothingWaited(code):
 		ev.Kind = Expired
 	case pastMaxBytes(msg):
 		ev.Kind = PastMaxBytes

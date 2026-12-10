@@ -244,7 +244,9 @@ var alarmMeaning = map[Kind]string{
 		"node's position heartbeat off the register: each node's row carries the instant " +
 		"the node stamped on it and the instant the broker stored it. A node whose own " +
 		"clock moved raises it about itself; a member whose clock moved is raised about " +
-		"by every node. Each rule that judges an instant one machine stamped by another " +
+		"by every data node. A node without the `data` role writes a clock row of its own " +
+		"in the same register and is measured against that median, which its row never " +
+		"joins. Each rule that judges an instant one machine stamped by another " +
 		"machine's clock, the object collector's grace and Gitlet's retired-pack sweep " +
 		"among them, holds only while every node and that member keep within that hour " +
 		"of the fleet's clock.",

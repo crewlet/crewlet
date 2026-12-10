@@ -187,7 +187,7 @@ func service(t *testing.T, db *store.DB, nc *nats.Conn) *backup.Service {
 	t.Helper()
 	fleet := memory.NewFleet()
 	return build(t, backup.Options{
-		Store: db, Estate: backup.HoldsReplicated, Conn: nc, API: jsapi.Embedded(), NodeID: "node-0", Holds: fleet, Backups: fleet,
+		Store: db, Estate: backup.HoldsReplicated, Conn: nc, API: jsapi.Embedded(), Timing: soloTiming, NodeID: "node-0", Holds: fleet, Backups: fleet,
 		Now: func() time.Time { return clock },
 	})
 }
@@ -512,7 +512,8 @@ func TestANodeOnAnExternalBrokerBacksUpItsStoreAlone(t *testing.T) {
 // nodes named through CREWLET_NODE_ID would share one hold and announce a point
 // the register refuses. A node holding the replicated estate needs the KEYRING
 // its records are signed under (refused at New, not at a record) and the
-// build's REGISTER of logs, or its manifest names only logs holding a checkpoint.
+// build's REGISTER of logs, or its manifest names only logs holding a checkpoint;
+// one with a broker connection, the TIMING its metadata requests are asked at.
 func TestNewRefusesAMissingStoreOrRegister(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
@@ -531,6 +532,8 @@ func TestNewRefusesAMissingStoreOrRegister(t *testing.T) {
 		// NO REGISTER, on a node whose manifest names every registered log.
 		"Logs": {NodeID: "n", Store: db, Estate: held, Holds: fleet, Backups: fleet,
 			Keyring: suiteRing},
+		"Timing": {NodeID: "n", Store: db, Estate: backup.HoldsNodeOnly, Holds: fleet, Backups: fleet,
+			Conn: new(nats.Conn), API: jsapi.Embedded()},
 	} {
 		svc, err := backup.New(opts)
 		if err == nil {

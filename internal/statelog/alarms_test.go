@@ -855,14 +855,13 @@ func TestCodeRefsNearLimitFiresAtTheBound(t *testing.T) {
 // WHICH CLOCK — this node's own, or the broker member's leading the position
 // register — and one inside it, or measured against no bound, does not.
 //
-// The bound is the one the deletions were sized against,
-// objstore.AssumedClockSkew, handed in with the node's measure (this framework
-// imports neither the object store nor Gitlet): the alarm fires
-// exactly where a clock stops being one the collector's grace and the
-// retired-pack sweep hold on, and is silent AT it. THE DETAIL NAMES THE CLOCK
-// to fix: how far, which way, against the median of how many data nodes.
-// Mutation: fire at the bound or past a zero bound, or name the wrong clock or
-// direction, and a case below fails.
+// The bound is objstore.AssumedClockSkew, handed in with the measure: the
+// alarm fires exactly where a clock stops being one the collector's grace and
+// the retired-pack sweep hold on, and is silent AT it. THE DETAIL NAMES THE
+// CLOCK to fix: how far, which way, against the median of how many data nodes;
+// a node apart from the median (no `data`) never as a fleet of its own.
+// Mutation: fire at the bound or past a zero bound, name the wrong clock or
+// direction, or read a node apart as a fleet of its own, and a case fails.
 func TestAClockOffTheFleetsRaisesClockSkew(t *testing.T) {
 	t.Parallel()
 	const bound = time.Hour
@@ -905,6 +904,20 @@ func TestAClockOffTheFleetsRaisesClockSkew(t *testing.T) {
 				"1h 1m behind the fleet's clock (this node's own: the register holds no other " +
 				"data node's recent row)"},
 			never: []string{thisNode},
+		},
+		"a node without `data` an hour and a minute ahead, apart from the median": {
+			reading: statelog.Reading{ClockSkew: past, ClockSkewNodes: 3, ClockSkewApart: true,
+				ClockSkewBound: bound},
+			says: []string{"this node's clock runs 1h 1m ahead of the fleet's clock " +
+				"(the median of 3 data nodes'), past the 1h"},
+			never: []string{member},
+		},
+		"a node without `data` behind a fleet's one data node": {
+			reading: statelog.Reading{ClockSkew: -past, ClockSkewNodes: 1, ClockSkewApart: true,
+				ClockSkewBound: bound},
+			says: []string{"this node's clock runs 1h 1m behind the fleet's clock " +
+				"(its one data node's)"},
+			never: []string{member, "this node's own"},
 		},
 		"fifty-nine minutes off, either clock and either way": {
 			reading: statelog.Reading{ClockSkew: 59 * time.Minute, BrokerClockSkew: -59 * time.Minute,

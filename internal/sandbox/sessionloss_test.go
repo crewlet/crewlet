@@ -218,6 +218,7 @@ type carrySpy struct {
 	told      []*executorkeep.NotContinued
 	handovers []SummaryHandover
 	trimmed   []string
+	fallbacks []string
 }
 
 func (s *carrySpy) SessionCarried(verdict *executorkeep.NotContinued, handover SummaryHandover) {
@@ -226,10 +227,22 @@ func (s *carrySpy) SessionCarried(verdict *executorkeep.NotContinued, handover S
 	s.told, s.handovers = append(s.told, verdict), append(s.handovers, handover)
 }
 
-func (s *carrySpy) SessionTrimmed(harness string) {
+func (s *carrySpy) SessionTrimmed(harness string, _ WholeOutcome) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.trimmed = append(s.trimmed, harness)
+}
+
+func (s *carrySpy) SessionFallback(harness string, fallback CarryFallback) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fallbacks = append(s.fallbacks, harness+" "+string(fallback))
+}
+
+func (s *carrySpy) fallen() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.fallbacks)
 }
 
 func (s *carrySpy) trims() []string {

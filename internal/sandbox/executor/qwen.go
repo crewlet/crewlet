@@ -119,7 +119,7 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// ([chatRunStartFrom]), which its notes are confirmed past too: a continued
 	// session holds an earlier job's records of notes, which a note of the
 	// same text this run is handed was never delivered as.
-	line(chatRunStartFrom)
+	line(chatRunStartFrom())
 	// THE RECORD, before the harness starts ([parseSessionRecord]).
 	line(`{ printf 'id %s\ncontinued %s\nwhy %s\n' "$s" "$k" "$w"; ` + chatRecordFrom +
 		`; printf 'release %s\n' "$v"; } > ` + q(paths.SessionRecord()))

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -189,6 +190,85 @@ func TestAUnitWhoseTextWasLetGoIsReadAgainAsTextAlone(t *testing.T) {
 	}
 }
 
+// AN ARCHIVE A TAKE READS AGAIN IS THE ONE IT SIZED: a unit read again as
+// text alone opens the box's archive once more, in one open sized by the
+// take's ([openSized]), so a file moved over the path at another size since
+// is refused, never read as the archive the take sized.
+//
+// Mutation: open it again unsized, and the moved file is read.
+func TestAnArchiveATakeReadsAgainIsTheOneItSized(t *testing.T) {
+	t.Parallel()
+	line := `{"text":"` + longValue + ` ` + randomBase64(22, 8<<20)
+	archive := tarOf(t, map[string]string{"sessions/s.jsonl": "no JSON\n" + line + "\n"})
+	other := tarOf(t, map[string]string{"sessions/s.jsonl": "no JSON\n" + line + " and more\n"})
+	for name, over := range map[string][]byte{"left as it was": nil, "moved over at another size": other} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := sandbox.NewFakeSandbox("box-1")
+			paths := PathsFor(fake)
+			fake.Put(paths.SessionRecord(), "id "+codexThread+"\ncontinued yes\nwhy \nrelease codex-cli 0.171.0\n")
+			fake.Put(paths.SessionCapture(), string(archive))
+			box := &movedOnReopen{FakeSandbox: fake, path: paths.SessionCapture(), over: over}
+			taken, err := NewCodex().TakeSession(t.Context(), box, sandbox.SessionTake{
+				Spool: unboundSpool(t.TempDir()), MaxBytes: executorkeep.SessionMaxBytes, Session: codexThread,
+				Scrub: []string{longValue}})
+			if err != nil || taken.Body == nil {
+				t.Fatalf("the take: %+v, %v", taken, err)
+			}
+			_, readErr := io.Copy(io.Discard, taken.Body)
+			_ = taken.Body.Close()
+			if box.opened() < 2 {
+				t.Fatalf("the take opened the archive %d times (%v), never reading the unit again", box.opened(),
+					readErr)
+			}
+			if over == nil && readErr != nil {
+				t.Errorf("the take of an archive left as it was ended %v", readErr)
+			}
+			if over != nil && !errors.Is(readErr, errArchiveResized) {
+				t.Errorf("the take of an archive moved over ended %v, want it refused as resized", readErr)
+			}
+		})
+	}
+}
+
+// movedOnReopen is a box whose file at path over is moved over just before
+// its second open, where over is set, counting its opens.
+type movedOnReopen struct {
+	*sandbox.FakeSandbox
+	path string
+	over []byte
+
+	mu    sync.Mutex
+	opens int
+}
+
+func (b *movedOnReopen) opening(p string) {
+	if p != b.path {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.opens++; b.opens == 2 && b.over != nil {
+		b.Put(p, string(b.over))
+	}
+}
+
+func (b *movedOnReopen) opened() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.opens
+}
+
+func (b *movedOnReopen) OpenTail(ctx context.Context, p string, n int64) (io.ReadCloser, int64, error) {
+	b.opening(p)
+	return b.FakeSandbox.OpenTail(ctx, p, n)
+}
+
+func (b *movedOnReopen) OpenFile(ctx context.Context, p string) (io.ReadCloser, error) {
+	b.opening(p)
+	return b.FakeSandbox.OpenFile(ctx, p)
+}
+
 // A SCRUB LEAVES NO SPOOL, HOWEVER IT ENDS: one that keeps the session, one
 // whose box's archive fails in the middle of a unit, as a take's closed
 // reader ends it, and one that panics there leave nothing in the spool's
@@ -301,7 +381,7 @@ func TestTheSpoolIsHeldToItsRoom(t *testing.T) {
 // after a first element cut, and a case's bytes or its copy go red.
 func TestTheCutTakesTheBytesItCountedWhereverItsElementsLie(t *testing.T) {
 	t.Parallel()
-	s := newScrubber([]string{ltServer})
+	s := newScrubber([]string{ltServer}).cuttingDefinitions(true)
 	for name, tc := range map[string]struct{ all, kept []string }{
 		"first":          {[]string{ltRenamed, ltEcho, ltSend}, []string{ltEcho, ltSend}},
 		"middle":         {[]string{ltEcho, ltRenamed, ltSend}, []string{ltEcho, ltSend}},

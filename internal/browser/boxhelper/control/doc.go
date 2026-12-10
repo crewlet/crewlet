@@ -4,28 +4,28 @@
 // (internal/browser/control; ADR-0191), that person's input, and what the
 // browser's pages ask them. Its modules, js/*.mjs ([Modules]), are written
 // into the helper's folder after the live view's and before the helper's
-// entry, under the helper's one Version, and helper.mjs composes them into
-// the live view (internal/browser/boxhelper/live) as it attaches to the
+// entry, under the helper's one Version, and helper.mjs composes them into the
+// live view (internal/browser/boxhelper/live) as it attaches to the
 // supervisor, which imports nothing of either. The live view only reads the
-// browser; the control acts, answering the model's calls in the server's
-// place, applying the person's input and closing a dialog nobody would
-// answer, so what acts is kept apart from what only reads.
+// browser; the control, kept apart from it, acts, answering the model's calls
+// in the server's place, applying the person's input and closing a dialog
+// nobody would answer.
 //
 // # What attaches
 //
 // The control is no attachment of its own. The live view builds it beside
 // itself, on the supervisor's clock and log, hands it relay.sock's hold, ended
 // and batch records, each relay's hello, each browser the supervisor serves,
-// its registry of pages and the frames its screen sent, tells it the model
-// connection's job, lets it observe its pages and send its job's relay a
-// record, puts its hold and what pages ask in each state, and names in each
-// check-in what it plays, hold and batch (internal/browser's Play). The
-// supervisor asks it of each call of an allowed tool, the call carrying its
-// connection's fence, tells it how many run, cuts them off at its word, and
-// makes its tab calls on a model connection, their answers kept from the
-// model (internal/browser/boxhelper's "Serving the browser"). A live view
-// built without it ends a relay's connection on a hold, an ended or a batch
-// record, as on any record it does not read after the hello.
+// its registry of pages, the frames its screen sent and the model connection's
+// job, lets it observe its pages and send its job's relay a record, puts its
+// hold and what pages ask in each state, and names in each check-in what it
+// plays, hold and batch (internal/browser's Play). The supervisor asks it of
+// each call of an allowed tool, which carries its connection's fence, tells it
+// how many run, cuts them off at its word, and makes its tab calls on a model
+// connection, their answers kept from the model (internal/browser/boxhelper's
+// "Serving the browser"). A live view built without it ends a relay's
+// connection on a hold, ended or batch record, as on any record it does not
+// read after the hello.
 //
 // # The hold
 //
@@ -38,58 +38,58 @@
 // MaxHoldWordsBytes). A record off that shape, or setting a key the box does
 // not declare, ends the relay's connection: it would be carried out short.
 // While the hold lives, every call of an allowed tool on its job's model
-// connection is answered with the refusal, as an error, never fenced and never
-// forwarded. The hold arms while a call of the job runs, as the supervisor
-// counts them, and holds once none does, so a take completes only once the
-// model has the answer to the call it made first. One still arming
-// control.arm_limit_ms after it was placed (internal/browser's ArmLimit: a
-// script awaiting its page's own promise has no bound of the server's) cuts
-// the job's running calls off with the cut, each cancelled toward the server,
-// and holds: the words say the call may have partly run.
+// connection is answered with the refusal, an error never fenced or forwarded.
+// The hold arms while a call of the job runs, as the supervisor counts them,
+// and holds once none does, so a take completes only once the model has the
+// answer to the call it made first. One still arming control.arm_limit_ms
+// after it was placed (internal/browser's ArmLimit: a script awaiting its
+// page's own promise has no bound of the server's) cuts the job's running
+// calls off with the cut, each cancelled toward the server, and holds: the
+// words say the call may have partly run.
 //
 // Each poll's answer restates the hold, which renews it: its time to live
-// starts again, and its sentences are the restated ones. It ends at an ended
-// of its epoch; at a hold of epoch 0, which a relay hands on for an answer
-// stating none; at a later epoch, which is then placed; at the hello of
-// another job's relay or model connection, since a box runs one job at a time
-// and a hold outliving its job would refuse the next; at the supervisor's
-// stop; and once its time to live passes unrestated, which is how a dead
-// relay, an ended job or a silent seat holder leaves it. A relay's bye or its
-// connection's close ends nothing: after its next hello the relay restates
-// what is left of it (internal/browser/boxhelper/live). An earlier epoch of
-// the job is ignored, so a stale hub cannot place an older lease's hold, and
-// the same epoch is placed again once its hold has gone, as a hub restates a
-// lease it reads live again, but never once its ended came. The state reports
-// the hold, its job, epoch and phase, so the seat's holder hears it arm and
-// hold. Every timer is the supervisor's clock's: a box paused under a hold
-// lapses it as it resumes. The log names each hold by its epoch and phase, and
-// each end by why, never by words.
+// starts again, its sentences the restated ones. It ends at an ended of its
+// epoch; at a hold of epoch 0, which a relay hands on for an answer stating
+// none; at a later epoch, which is then placed; at the hello of another job's
+// relay or model connection, since a box runs one job at a time and a hold
+// outliving its job would refuse the next; at the supervisor's stop; and once
+// its time to live passes unrestated, which is how a dead relay, an ended job
+// or a silent seat holder leaves it. A relay's bye or its connection's close
+// ends nothing: after its next hello the relay restates what is left of it
+// (internal/browser/boxhelper/live). An earlier epoch of the job is ignored,
+// so a stale hub cannot place an older lease's hold, and the same epoch is
+// placed again once its hold has gone, as a hub restates a lease it reads live
+// again, but never once its ended came. The state reports the hold, its job,
+// epoch and phase, so the seat's holder hears it arm and hold. Every timer is
+// the supervisor's clock's: a box paused under a hold lapses it as it resumes.
+// The log names each hold by its epoch and phase, and each end by why, never
+// by words.
 //
 // # What the model is told
 //
-// Every end of a hold, whatever ended it, and every ended record of an epoch
-// the box never placed, leaves the model an untold end of its epoch, in the
-// engine's words: those of an ended record of its epoch off relay.sock
-// (internal/browser's Command), and the hold's own words for an end the box
-// never heard otherwise, true of a lapse, a run's end and any end it missed.
-// The first call of an allowed tool on any model connection, with no hold of
-// its job live, is answered with every untold end's words, the oldest first, a
-// blank line between, then the tabs their holds' reports name, and
-// words.closing once after them (internal/browser's ClosingWords), as an error
-// never forwarded, and every untold end is cleared: deny-once. The engine's
-// words are never fenced; the tabs are told in its words too (words.tabs,
-// opened, closed and more), each tab's title and origin, a page's words,
-// inside the call's own connection's fence, the first control.report_tabs each
-// way across the ends, the rest counted; an epoch's hold placed again after it
-// lapsed adds its tabs to that epoch's untold end, as the seat's holder merges
-// the two reports. A call refused while held tells nothing, so its end is told
-// after it. Untold ends are the supervisor's, not a job's, since the next
-// job's model works in the browser a person left; at most control.untold are
-// kept (coord's MaxBrowserControlEnds, read where it is declared), one an
-// epoch of a job, the newest. An ended applies once an epoch: one for an end
-// the model was told of in the hold's own words is kept anew, so the engine's
-// account still reaches it, and a repeat changes nothing. The log counts what
-// it tells, never its words.
+// Every end of a hold, and every ended record of an epoch the box never
+// placed, leaves the model an untold end of its epoch in the engine's words:
+// an ended record's of its epoch off relay.sock (internal/browser's Command),
+// else the hold's own words for an end the box never heard, true of a lapse, a
+// run's end and any end it missed. The first call of an allowed tool on any
+// model connection, with no hold of its job live, is answered with every
+// untold end's words, the oldest first, a blank line between, then the tabs
+// their holds' reports name, and words.closing once after them
+// (internal/browser's ClosingWords), as an error never forwarded, and every
+// untold end is cleared: deny-once. The engine's words are never fenced; the
+// tabs are told in its words too (words.tabs, opened, closed and more), each
+// tab's title and origin, a page's words, inside the call's own connection's
+// fence, the first control.report_tabs each way across the ends, the rest
+// counted; an epoch's hold placed again after it lapsed adds its tabs to that
+// epoch's untold end, as the seat's holder merges the two reports. A call
+// refused while held tells nothing, so its end is told after it. Untold ends
+// are the supervisor's, not a job's, since the next job's model works in the
+// browser a person left; at most control.untold are kept (coord's
+// MaxBrowserControlEnds, read where it is declared), one an epoch of a job,
+// the newest. An ended applies once an epoch: one for an end the model was
+// told of in the hold's own words is kept anew, so the engine's account still
+// reaches it, and a repeat changes nothing. The log counts what it tells,
+// never its words.
 //
 // # The hold report
 //
@@ -130,23 +130,76 @@
 // Each event, and each call to the browser it makes, applies only while the
 // hold of the batch's epoch holds, so one under way as the hold ends stops at
 // its next call, not_held; the first refused is answered by its index, none
-// after it applied. A pointer event's point is read on the frame it names,
-// one of the last frames.kept the screen sent of this boot, and refused where
-// that frame's tab left view, past its viewport or under an open dialog; it
-// is rounded once to the whole pixel the mouse is sent to, the modifiers it
-// names held through it. A call is done as it returns, as a dialog opens on
-// its page or at once while one is open there, since the browser holds a
-// press or a choice whose page opens a dialog, and a wheel while one is open
-// (the wheel's own move may open it), until it is answered (measured on both
-// pins), or at control.event_ms, page_unresponsive, left to run and its late
-// failure logged; a navigation is done as it commits, nav_failed past that
-// bound. Everything pressed is let go, the last first, at a release event, a
-// tab event, a gap timed out and every end of the hold, whose hand-back waits
-// for it and for the event under way (below), so nothing stays down under
-// the model's next click; a relaunch forgets it, its browser holding none.
-// Each answer goes to the batch's relay as an outcome, which it posts; a
-// batch not applied whole is logged by its epoch, seq, kind counts and
-// outcome, never by a value or a point.
+// after it applied. A pointer event's point is read on the frame it names, one
+// of the last frames.kept the screen sent of this boot, and refused where that
+// frame's tab left view, past its viewport or under an open dialog; it is
+// rounded once to the whole pixel the mouse is sent to, the modifiers it names
+// held through it, as a key event's are. A call is done as it returns, as a
+// dialog opens on its page or at once while one is open there, since the
+// browser holds a press or a choice whose page opens a dialog, and a wheel
+// while one is open (the wheel's own move may open it), until it is answered
+// (both pins), or at control.event_ms, page_unresponsive, left to run and its
+// late failure logged; a navigation is done as it commits, nav_failed past
+// that bound. Everything pressed is let go, the last first, at a release
+// event, a tab event, a gap timed out and every end of the hold, so nothing
+// stays down under the model's next click; a relaunch forgets it, its browser
+// holding none. Each answer goes to the batch's relay as an outcome, which it
+// posts; a batch not applied whole is logged by its epoch, seq, kind counts
+// and outcome, with a refused field's id, never by a word, a key, a value, a
+// point or what a copy read.
+//
+// # The guard
+//
+// The control finds the field a person's typing would reach through the
+// helper's own DevTools sessions, never in the page's world, whose script could
+// answer for it: in an isolated world of its own per frame and document, it
+// follows the focus through open shadow roots, closed ones DevTools shows and
+// frames, one of another process on a session of its own kept while it lives.
+// Past control.guard_frames frames or control.guard_roots closed roots
+// ([GuardFrames], [GuardRoots]), in a frame it cannot enter, or where a check
+// fails twice, logged without a word of the page, the field is unknown. A check
+// takes two to five round trips a document, frame or root, two more on a
+// writable date or time input, each about a millisecond (both pins).
+//
+// What the element says of itself in that world classes it. Sensitive: an input
+// of type password, a computed -webkit-text-security but none, an autocomplete
+// token of a credential or a card (guard.mjs's SENSITIVE_TOKENS), or a text
+// field, editable element or scripted textbox named by one, or holding a word
+// of a closed list (SENSITIVE_WORDS) as whole words, a card's or a code's
+// phrase also as one, in its name, id or autocomplete, split at digits and
+// punctuation, and again at case changes, or its aria-label, placeholder or
+// labels. Unknown: an editable element other than a native field, a canvas, an
+// embed, object or frame not entered, a fenced frame always, an element a
+// script draws with any role of a textbox, searchbox or combobox, a custom
+// element with no native field inside. Safe: the rest. An unknown field is
+// named f and a number of the boot, the same while among the last thousand
+// named.
+//
+// Each key, text and copy event but a held key's up, which types nothing, waits
+// for the guard's finding on the page in view, never asked under a dialog open
+// there (dialog_open), read within control.event_ms (page_unresponsive), the
+// hold checked after (not_held): at a batch's first of them and at each copy,
+// with its selection, and kept while that page stays in view until an event
+// that may move the focus: a mouse event but a move (a release clicks, and
+// sends a press held back), a release event, a Tab, Enter or Escape, a key
+// under Alt, Control or Meta (a shortcut may focus a field), a tab, a
+// navigation, a dialog's answer or a choice. Read at each key, 64 keys two
+// out-of-process frames deep outlast an answer's 1.5 s; kept, 0.36 s (both
+// pins). A sensitive field takes none (sensitive_field); an unknown one takes
+// no key or text (unknown_field, naming its id) until a confirm_field names it
+// for that hold, as a prompt's answer, words in a field the guard cannot see,
+// waits for one naming its dialog. Text is inserted whole, as an input method
+// commits it, whatever the layout, only into a text field, an editable element,
+// or a fenced frame or field the guard could not read once named: elsewhere the
+// browser would commit it at a selection the focus left, perhaps in another
+// field (both pins). A date or time input's segments take no inserted text
+// (both pins): its printable ASCII alone, which Playwright presses, goes a key
+// a call while the hold holds and no dialog is open. A copy reads the focused
+// field's selection, else its document's, followed through shadow roots, closed
+// ones too, to the field holding it, unshown once the focus left; a sensitive
+// one refuses it. The outcome hands back its first control.text_chars code
+// points (internal/browser's MaxTextChars), controls but LF and TAB stripped,
+// cut where more followed; none selected is no_selection.
 //
 // # The tab the model acts on
 //
@@ -158,89 +211,98 @@
 // tab calls of its own on the model's connection, a list and then a select of
 // the page's index once the list agrees with the mirror; with no model
 // connection of the job, a tab event brings its page to the front. As a held
-// hold ends, its job's calls are refused in the hold's words until those calls
-// and the end's letting go of what the person pressed are done, or
-// control.event_ms passes, so the model's next call reads the tab the person
-// left; then the view follows the model's moves again, which supervisor.log
-// records as hold_settled, late where the bound came first.
+// hold ends, its job's calls are refused in the hold's words until those
+// calls, the person's event under way and the end's letting go of what they
+// pressed are done, or control.event_ms passes, so the model's next call reads
+// the tab the person left; then the view follows the model's moves again,
+// which supervisor.log records as hold_settled, late where the bound came
+// first.
 //
 // # Dialogs, selects and the file chooser
 //
 // The control listens on every context of each browser the supervisor serves,
-// from its start, for each dialog a page opens and closes: a dialog the
-// model's last call raised before a take is Playwright MCP's to answer, and a
-// person taking the browser to unstick the page must see it, which a listener
-// added at the take would never hear of. Any listener stops Playwright's own
-// default, a beforeunload accepted and any other dismissed, so the control
-// applies it itself to a dialog nobody would answer: one that opens while no
-// hold lives with no listener but its own on its page or context (Playwright
-// MCP listens on each page its model connection uses), and, once no hold
-// lives, each still open with none. A later epoch placed over a hold is one
-// change of it, never a moment with no hold, so its person would answer what
-// the last was shown. The page then goes on as it would without the control's
-// listener. The state lists the open dialogs (internal/browser's Dialog), the
-// page in view's first and then the newest, at most control.dialogs, each on a
-// tab it lists: a message's first control.dialog_chars characters, its lines
-// kept and its other controls stripped, marked cut where more followed, and a
-// prompt's default's first control.default_chars, its controls stripped. The
-// box reads no further, since a page writes a default as long as it likes and
-// no Chromium bounds one. Ids run in the registry's boot, which draws a new
-// one past nine digits, as for tabs. A dialog event accepts or dismisses one
-// by its id, a prompt accepted with its default, as one accepted untouched is.
+// from its start, for each dialog a page opens and closes, so a person taking
+// the browser to unstick a page sees one the model's last call raised before
+// the take, which a listener added at the take never hears of. Any listener
+// stops Playwright's own default, a beforeunload accepted and any other
+// dismissed, so the control applies it itself to a dialog nobody would answer:
+// one that opens while no hold lives with no listener but its own on its page
+// or context (Playwright MCP listens on each page its model connection uses),
+// and, once no hold lives, each still open with none. A later epoch placed over
+// a hold is one change of it, never a moment with no hold, so its person would
+// answer what the last was shown. The state lists the open dialogs
+// (internal/browser's Dialog), the page in view's first and then the newest, at
+// most control.dialogs, each on a tab it lists: a message's first
+// control.dialog_chars characters, its lines kept and its other controls
+// stripped, marked cut where more followed, and a prompt's default's first
+// control.default_chars, its controls stripped, as no Chromium bounds one. Ids
+// run in the registry's boot, which draws a new one past nine digits, as for
+// tabs. A dialog event accepts or dismisses one by its id, a prompt accepted
+// with the person's text (above), else its default, as one accepted untouched
+// is.
 //
 // While a hold lives the control listens on each page for its file chooser,
 // which a listener makes Playwright hold back from the browser, as Playwright
 // MCP's own does while the model is connected, so listening only then changes
 // nothing outside a hold. The state names the chooser, its tab and whether it
 // takes several files, until that tab's next navigation, the person's next
-// event on it, or the hold's end.
-// Nothing is ever set on it: the control reads only whether it takes several
-// files, so nothing reaches the box from a person watching.
+// event on it, or the hold's end. Nothing is ever set on it, so nothing
+// reaches the box from a person watching.
 //
-// A person's left press on an enabled select that draws its options as a
-// popup, which the screencast never draws (measured on both pins), is offered
-// instead of dispatched: the control finds what the press lands on as the
-// browser's mouse does, through sessions of its own, entering frames in and
-// out of process and open and closed shadow roots, and reads the select in an
-// isolated world of its own, which no script of the page reaches. The state
-// offers it under an id of the boot: at most control.options options
-// (internal/browser's MaxSelectOptions), an option whose value runs past
-// control.value_bytes or repeats an earlier one's left out, either marking it
-// cut, each label's first control.label_chars. A select event chooses one
-// value offered enabled, as a call of a press is made, set in that world with
-// the events a person's choice fires, input bubbling and composed and change
-// bubbling alone; any other value is option_unknown, the offer kept. Its
-// choice, a press, a wheel, a navigation, a dialog's answer, another select
-// offered, its page leaving view or closing, a relaunch and each change of
-// the hold withdraw it; a move does not, the pointer crossing to the menu. A
-// listbox takes the press as any element does. A press on a date, time or
-// colour input's indicator is dispatched as any other: one capture draws the
-// picker it opens about 0.5 s later, the screencast hides it about 0.55 s
-// after that while it stays open, and a press where it was drawn closes it and
-// lands on the page beneath (measured on both pins).
+// A person's left press on an enabled select that draws its options as a popup,
+// which the screencast never draws (both pins), is offered instead of
+// dispatched: the control finds what the press lands on as the browser's mouse
+// does, through frames and shadow roots, and reads the select in its own
+// isolated world, as the guard reads a field. The state offers it under an id
+// of the boot: at most control.options options (internal/browser's
+// MaxSelectOptions), an option whose value runs past control.value_bytes or
+// repeats an earlier one's left out, either marking it cut, each label's first
+// control.label_chars. A select event chooses one value offered enabled, as a
+// call of a press is made, set in that world with the events a person's choice
+// fires, input bubbling and composed and change bubbling alone; any other value
+// is option_unknown, the offer kept. Its choice, a press, a wheel, a key, text,
+// a navigation, a dialog's answer, another select offered, its page leaving
+// view or closing, a relaunch and each change of the hold withdraw it; a move
+// does not, the pointer crossing to the menu, nor a copy. A listbox takes the
+// press as any element does.
+//
+// A date or time input's picker and a colour input's show in one capture about
+// 0.5 s after opening, then hide from the screencast while open, taking every
+// key, as a select's popup does throughout; a press where one showed closes it,
+// the value unchanged. So what would open one is refused, picker_hidden,
+// unsent: a left press on a writable date or time input's indicator, on an
+// enabled colour input or its label, slotted content too (not a closed shadow
+// root's, hidden from script); and, on such an input or a popup select the
+// guard finds focused, a key or typed space that opens its picker (input.mjs's
+// OPENING), never a key let go. A left press on interactive content in such a
+// label waits for its release, refused where the browser's click on the nearest
+// element holding both falls in the label, never sent where its point holds
+// another node by then (input.mjs's pressBack). A press on the segments is
+// dispatched: a person types a date or time there, picks a select's option as
+// offered, and cannot set a colour, which the model can (browser_fill_form).
+// All measured on both pins.
 //
 // # The box's claim, not a boundary
 //
 // The model holds a shell in its box and can reach the browser around the
 // helper, so the hold coordinates a cooperating model and is no boundary: the
-// state's hold is the box's word, which the seat's holder takes as a claim.
+// state's hold is the box's word, which the seat's holder takes as a claim. So
+// is the guard's class of a field, which a page's script may outrun, moving
+// the focus between a check and the keys it lets through or opening a picker
+// itself (showPicker).
 //
 // # The suite
 //
-// Real-browser cases run on the newest pair alone (boxhelpertest.Newest): the
-// hold and the tab the model acts on are the supervisor's, which no Node or
-// Chromium moves. Those of dialogs, the file chooser, a person's pointer and
-// selects run on each pin (boxhelpertest.Each), what the browser does with
-// them being the pin's. They speak relay.sock as a relay would
+// Real-browser cases run on the newest pair alone (boxhelpertest.Newest) where
+// the supervisor decides, the hold and the tab the model acts on, and on each
+// pin (boxhelpertest.Each) where the browser does: dialogs, the file chooser
+// and a person's input. They speak relay.sock as a relay would
 // (boxhelpertest.Box.DialRelay), or run the job's relay against a stand-in
-// bridge whose commands carry the engine's batches (boxhelpertest.FakeBridge),
-// and drive the model through the shim, holding a call open
-// (boxhelpertest.MCP.Begin) on a page whose request the case lets go
-// (boxhelpertest.HeldPage), which also serves a case's pages on two sites and
-// counts what they beacon. The arming bound, the lapse and the ends run on the
-// probe's clock over the hold alone, a batch's order, gap, record, bounds and
-// hold over the input alone, what the model is told, the report and a
-// hand-back's wait on the model's server and the person's event over the
-// control, its pages and its server's answers the probe's, and
-// internal/browser/screen carries a hold across the real bridge from a lease.
+// bridge carrying the engine's batches (boxhelpertest.FakeBridge), and drive
+// the model through the shim, holding a call open (boxhelpertest.MCP.Begin) on
+// a page whose request the case lets go (boxhelpertest.HeldPage). The probe
+// runs the guard on a supervisor of its own, and the hold, the input, the
+// classifier and the control over its clock and stand-ins
+// (boxhelper_probe.mjs); internal/browser/screen carries a hold across the real
+// bridge from a lease.
 package control

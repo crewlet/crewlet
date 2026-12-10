@@ -106,10 +106,14 @@ func (c *Coordinator) placingPolicy(ctx context.Context, by time.Time) (SessionP
 // (`crewlet.executor.session.not_continued`) and records the session_carry
 // objective (internal/objectives); this package links no state log. It is
 // told too of each capture kept trimmed ([SessionCapture.Trimmed]), by the
-// harness that wrote it (`crewlet.executor.session.trimmed`).
+// harness that wrote it and why its whole archive was not kept instead
+// (`crewlet.executor.session.trimmed`); and of each take whose scrub refused a
+// whole archive as too large, by its harness and what the take did
+// ([CarryFallback], `crewlet.executor.session.carry_fallback`).
 type SessionMeter interface {
 	SessionCarried(verdict *executorkeep.NotContinued, handover SummaryHandover)
-	SessionTrimmed(harness string)
+	SessionTrimmed(harness string, whole WholeOutcome)
+	SessionFallback(harness string, fallback CarryFallback)
 }
 
 // ConversationTeller says in a turn's conversation the verdict its runs' sessions
@@ -160,7 +164,24 @@ func (c *Coordinator) meterTrim(stamp SessionCapture) {
 	if c.sessionMeter == nil || !stamp.Trimmed {
 		return
 	}
-	c.sessionMeter.SessionTrimmed(stamp.Harness)
+	whole := stamp.trimWhole
+	if !whole.Valid() {
+		whole = WholeUnsaid
+	}
+	c.sessionMeter.SessionTrimmed(stamp.Harness, whole)
+}
+
+// closeTaken closes a take's body, which ends its scrub, and then tells the
+// meter what came of a whole archive the scrub refused as too large
+// ([TakenSession.Fallback]), once a take, whatever became of its capture.
+func (c *Coordinator) closeTaken(taken TakenSession) {
+	_ = taken.Body.Close()
+	if c.sessionMeter == nil || taken.Fallback == nil {
+		return
+	}
+	if fallback, _ := taken.Fallback(); fallback.Valid() {
+		c.sessionMeter.SessionFallback(taken.Archive.Harness, fallback)
+	}
 }
 
 // finalNotContinued is a collected launch's final verdict on its session: the
