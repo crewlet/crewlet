@@ -570,6 +570,17 @@ func (t Timing) Ask(ctx context.Context, one func(context.Context) error, again 
 	}
 }
 
+// Write asks one idempotent metadata write ([Timing.Ask]): each request at
+// t.AskTerm, asked again while unanswered, within ctx's deadline or t.Budget,
+// whichever is sooner. A caller with no deadline is held to the budget, never
+// to the client's five seconds, which a loaded member's file-store work
+// outlasts, nor to no bound at all (#2482).
+func (t Timing) Write(ctx context.Context, one func(context.Context) error, again func(asks int)) error {
+	ctx, cancel := context.WithTimeout(ctx, t.Budget)
+	defer cancel()
+	return t.Ask(ctx, one, again)
+}
+
 // Ask is [Timing.Ask] at the production cadence, each request asked for term.
 func Ask(ctx context.Context, term time.Duration,
 	one func(context.Context) error, again func(asks int)) error {

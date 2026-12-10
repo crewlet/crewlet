@@ -636,18 +636,6 @@ func (q *Queue) provisioning() jsprovision.Timing {
 	return q.Clustered().Timing()
 }
 
-// askWrite asks one idempotent metadata write ([jsprovision.Timing.Ask]): each
-// request at a write's term, asked again while unanswered, within ctx's
-// deadline or the provisioning budget, whichever is sooner. A caller with no
-// deadline is held to the budget, never to the client's five seconds, which a
-// loaded member's file-store work outlasts, nor to no bound at all (#2482).
-func (q *Queue) askWrite(ctx context.Context, one func(context.Context) error, again func(asks int)) error {
-	t := q.provisioning()
-	ctx, cancel := context.WithTimeout(ctx, t.Budget)
-	defer cancel()
-	return t.Ask(ctx, one, again)
-}
-
 // Clustered is whether this queue's broker has peers, which is the fact every
 // provisioning budget branches on.
 //
@@ -1750,10 +1738,10 @@ func (q *Queue) ensureDurableConsumer(ctx context.Context, stream string,
 }
 
 // deleteConsumer deletes a durable consumer as a metadata write is asked
-// ([Queue.askWrite]): a second ask of one already applied is answered not
-// found, which every caller reads as gone.
+// ([jsprovision.Timing.Write]): a second ask of one already applied is answered
+// not found, which every caller reads as gone.
 func (q *Queue) deleteConsumer(ctx context.Context, stream, name string) error {
-	return q.askWrite(ctx, func(ctx context.Context) error {
+	return q.provisioning().Write(ctx, func(ctx context.Context) error {
 		return q.js.DeleteConsumer(ctx, stream, name)
 	}, nil)
 }
