@@ -230,6 +230,10 @@ type PublisherDeps struct {
 	// counted as busy until the store holds their records (ADR-0202). Nil runs none.
 	Segments Segments
 
+	// Parked is the turns parked on runs whose seats this node holds, read
+	// once a tick, each counted as working from its park (ADR-0204). Nil is none.
+	Parked func() []store.RunningPark
+
 	// Now is the clock. Nil is [time.Now].
 	Now func() time.Time
 
@@ -955,14 +959,18 @@ func usageWindow(day period.Window, live *store.UsageLive) store.UsageWindow {
 
 // live is the turn segments this node runs at now, nil for none.
 func (p *Publisher) live(now time.Time) *store.UsageLive {
-	if p.deps.Segments == nil {
+	var live store.UsageLive
+	if p.deps.Segments != nil {
+		live.Running = p.deps.Segments.Running()
+	}
+	if p.deps.Parked != nil {
+		live.Parked = p.deps.Parked()
+	}
+	if len(live.Running) == 0 && len(live.Parked) == 0 {
 		return nil
 	}
-	running := p.deps.Segments.Running()
-	if len(running) == 0 {
-		return nil
-	}
-	return &store.UsageLive{Now: now, Running: running}
+	live.Now = now
+	return &live
 }
 
 // runsIn reports whether a live segment overlaps day, whose busy time then
@@ -972,7 +980,16 @@ func runsIn(live *store.UsageLive, day period.Window) bool {
 		return false
 	}
 	for _, r := range live.Running {
-		if r.StartedAt.Before(day.End) && (r.EndedAt.IsZero() || r.EndedAt.After(day.Start)) {
+		from := r.StartedAt
+		if r.Park != nil && r.Park.Since.Before(from) {
+			from = r.Park.Since
+		}
+		if from.Before(day.End) && (r.EndedAt.IsZero() || r.EndedAt.After(day.Start)) {
+			return true
+		}
+	}
+	for _, r := range live.Parked {
+		if r.Park.Since.Before(day.End) && r.Until.After(day.Start) {
 			return true
 		}
 	}
@@ -1127,6 +1144,10 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 		if s.Turns.Count > 0 || s.Turns.Busy > 0 {
 			busyMS := s.Turns.Busy.Milliseconds()
 			rec.Turns.BusyMS = &busyMS
+		}
+		if s.Turns.Working > 0 {
+			workingMS := s.Turns.Working.Milliseconds()
+			rec.Turns.WorkingMS = &workingMS
 		}
 		for _, t := range s.Tokens {
 			rec.Tokens = append(rec.Tokens, Tokens{
@@ -1634,8 +1655,8 @@ func summary(r Record) string {
 			len(r.RepoReads)+r.RepoReadersElided, reads, bytes)
 	}
 	if m := r.Meters; m != nil {
-		out += fmt.Sprintf(" agent_runs=%d busy_ms=%d input_tokens=%d output_tokens=%d tool_calls=%d",
-			m.AgentRuns, m.BusyMS, m.InputTokens, m.OutputTokens, m.ToolCalls)
+		out += fmt.Sprintf(" agent_runs=%d busy_ms=%d input_tokens=%d output_tokens=%d tool_calls=%d agents=%d",
+			m.AgentRuns, m.BusyMS, m.InputTokens, m.OutputTokens, m.ToolCalls, len(m.Agents))
 	}
 	return out
 }

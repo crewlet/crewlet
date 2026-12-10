@@ -3,16 +3,23 @@ package usage_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
 )
+
+// agentOne is a seat by a derived id, which the totals name an agent by.
+const agentOne = "0f0a7c1e-1a2b-5c3d-8e4f-000000000001"
 
 // metersRecord is node's meters for day.
 func metersRecord(node, day string, m usage.Meters) usage.Record {
@@ -75,8 +82,10 @@ func applied(t *testing.T, db *store.DB, s usage.Subject) (usage.Record, bool) {
 }
 
 // A DAY'S METERS COUNT EVERY TURN, TOKEN AND TOOL CALL, seats' and people's,
-// tool calls before the 512-entry cap and cache reads never added to input.
-// Mutation: count tool calls off the capped record.
+// tool calls before the 512-entry cap and cache reads never added to input,
+// and each agent's working time by its seat's derived id; a seat under any
+// other id names no agent and refuses nothing. Mutation: count tool calls off
+// the capped record, or name the seat whose id is no UUID.
 func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 	t.Parallel()
 	tools := []store.UsageTool{{Server: "github", Tool: "github_get_issue", Calls: 5}}
@@ -85,29 +94,30 @@ func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 	}
 	db := flushFixed(t, store.UsageDay{
 		Seats: []store.UsageSeat{
-			{AgentID: "seat-1", Tools: tools,
+			{AgentID: agentOne, Tools: tools,
 				Tokens: []store.UsageTokens{
 					{Phase: "execute", Model: "m-1", Input: 1_000, Output: 100, CacheRead: 600, Total: 1_100, Calls: 2},
 					{Phase: "review", Model: "m-1", Input: 500, Output: 50, CacheRead: 400, Total: 550, Calls: 1},
 				},
 				Turns: store.UsageTurns{Count: 2, Failed: 1, Durations: []time.Duration{1500 * time.Millisecond,
-					2700 * time.Millisecond}, Busy: 4200 * time.Millisecond}},
+					2700 * time.Millisecond}, Busy: 4200 * time.Millisecond, Working: 9 * time.Second}},
 			{AgentID: "seat-2", Tokens: []store.UsageTokens{{Phase: "execute", Model: "m-1", Input: 7, Output: 3,
 				Total: 10, Calls: 1}},
 				Turns: store.UsageTurns{Count: 1, Durations: []time.Duration{999 * time.Millisecond},
-					Busy: 999 * time.Millisecond}},
+					Busy: 999 * time.Millisecond, Working: 5 * time.Second}},
 		},
 		People: []store.UsagePerson{{Handle: "founder", Role: "Founder", Tokens: []store.UsageTokens{
 			{Phase: "auxiliary", Worker: "answer_knowledge", Model: "m-2", Input: 40, Output: 2, Total: 42, Calls: 1}}}},
 	})
-	if seat, _ := applied(t, db, usage.Subject{Kind: usage.KindSeat, Seat: "seat-1"}); len(seat.Tools) !=
+	if seat, _ := applied(t, db, usage.Subject{Kind: usage.KindSeat, Seat: agentOne}); len(seat.Tools) !=
 		usage.ToolsPerSeatDay || seat.ToolsElided != 89 {
 		t.Errorf("seat-1's day holds %d tools and elides %d, want the cap's %d and 89", len(seat.Tools),
 			seat.ToolsElided, usage.ToolsPerSeatDay)
 	}
 	meters, held := applied(t, db, usage.Subject{Kind: usage.KindMeters})
-	want := usage.Meters{AgentRuns: 3, BusyMS: 5_199, InputTokens: 1_547, OutputTokens: 155, ToolCalls: 605}
-	if !held || *meters.Meters != want {
+	want := usage.Meters{AgentRuns: 3, BusyMS: 5_199, InputTokens: 1_547, OutputTokens: 155, ToolCalls: 605,
+		Agents: map[string]int64{agentOne: 9_000}}
+	if !held || !reflect.DeepEqual(*meters.Meters, want) {
 		t.Fatalf("the day's meters are %+v (held %v), want %+v", meters.Meters, held, want)
 	}
 
@@ -169,7 +179,7 @@ func TestADaysMetersAreTheSumOfItsRowsAfterTheLogLostSome(t *testing.T) {
 				t.Fatalf("flush the short day: %v", err)
 			}
 			got, rows := totals(t, fleet), rowTotals(t, fleet)
-			if got != rows || got.AgentRuns != c.runs || got.InputTokens != c.inputTk {
+			if !reflect.DeepEqual(got, rows) || got.AgentRuns != c.runs || got.InputTokens != c.inputTk {
 				t.Errorf("after the loss the meters are %+v and the rows sum to %+v, want both %d runs and %d "+
 					"input tokens", got, rows, c.runs, c.inputTk)
 			}
@@ -211,7 +221,7 @@ func TestEachNodesDayIsCountedOnceAndTheTotalsAreTheirSum(t *testing.T) {
 	if got.InputTokens != 1_550 || got.OutputTokens != 250 || got.ToolCalls != 4 {
 		t.Errorf("the totals are %+v, want 1550 input, 250 output and 4 tool calls, each counted once", got)
 	}
-	if rows := rowTotals(t, fleet); got != rows {
+	if rows := rowTotals(t, fleet); !reflect.DeepEqual(got, rows) {
 		t.Errorf("the totals are %+v, and the seat and person rows the same records wrote sum to %+v", got, rows)
 	}
 
@@ -238,6 +248,31 @@ func rowTotals(t *testing.T, db *store.DB) usage.Meters {
 	t.Helper()
 	var m usage.Meters
 	if err := db.Replicated().Read(t.Context(), func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(t.Context(),
+			`SELECT agent_id, SUM(working_ms) FROM usage_turns WHERE working_ms > 0 GROUP BY agent_id`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var (
+				id string
+				ms int64
+			)
+			if err := rows.Scan(&id, &ms); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if parsed, err := uuid.Parse(id); err != nil || parsed.String() != id {
+				continue
+			}
+			if m.Agents == nil {
+				m.Agents = map[string]int64{}
+			}
+			m.Agents[id] = ms
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
 		for _, q := range []struct {
 			sql  string
 			dest []any
@@ -284,7 +319,7 @@ func TestTheTotalsOutliveTheHorizonAndNeverFall(t *testing.T) {
 	if err := applyRecord(t.Context(), db, recordAt(t, metersRecord("node-a", old, early), 1)); err != nil {
 		t.Fatal(err)
 	}
-	if got := totals(t, db); got != whole {
+	if got := totals(t, db); !reflect.DeepEqual(got, whole) {
 		t.Fatalf("after an older record replayed the totals are %+v, want the newer %+v", got, whole)
 	}
 	other := usage.Meters{AgentRuns: 2, BusyMS: 500, InputTokens: 7, OutputTokens: 3}
@@ -296,7 +331,7 @@ func TestTheTotalsOutliveTheHorizonAndNeverFall(t *testing.T) {
 			d["usage_turns"], d["usage_meter_days"])
 	}
 	want := usage.Meters{AgentRuns: 6, BusyMS: 9_500, InputTokens: 407, OutputTokens: 43, ToolCalls: 12}
-	if got := totals(t, db); got != want {
+	if got := totals(t, db); !reflect.DeepEqual(got, want) {
 		t.Errorf("past the horizon the totals are %+v, want %+v: the sweep lowers nothing", got, want)
 	}
 }
@@ -312,9 +347,9 @@ func TestARestartedNodeNeverPublishesItsMetersBelowTheFleets(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := &events{t: t, db: own}
-	ev.launch(local(9, 0), "seat-1", "t1", 100, 10)
-	ev.turn(local(9, 1), "seat-1", "dev", "t1", false, time.Second, "done")
-	ev.turnCalling(local(9, 2), "seat-1", "dev", "t2",
+	ev.launch(local(9, 0), agentOne, "t1", 100, 10)
+	ev.turn(local(9, 1), agentOne, "dev", "t1", false, time.Second, "done")
+	ev.turnCalling(local(9, 2), agentOne, "dev", "t2",
 		map[string]any{"server": "github", "tool": "github_get_issue", "calls": 2})
 	p, log := newPublisher(t, "node-a", own, own, local(12, 0))
 	log.seq = 10
@@ -323,7 +358,8 @@ func TestARestartedNodeNeverPublishesItsMetersBelowTheFleets(t *testing.T) {
 	}
 	want := held
 	want.ToolCalls = 2
-	if got := totals(t, own); got != want {
+	want.Agents = map[string]int64{agentOne: 2_000}
+	if got := totals(t, own); !reflect.DeepEqual(got, want) {
 		t.Errorf("after a short derivation the totals are %+v, want the fleet's %+v raised by the new calls", got,
 			want)
 	}
@@ -342,8 +378,16 @@ func TestAMetersRecordIsOneAnOlderBuildRetains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if env.V != 10 || usage.RecordVersion != 10 {
-		t.Errorf("a meters record is stamped %d and this build reads %d, want both 10", env.V, usage.RecordVersion)
+	if env.V != 10 || usage.RecordVersion != 11 {
+		t.Errorf("a meters record is stamped %d and this build reads %d, want 10 and 11", env.V,
+			usage.RecordVersion)
+	}
+	worked := metersRecord("node-a", "2026-09-23", usage.Meters{AgentRuns: 1,
+		Agents: map[string]int64{agentOne: 1_000}})
+	if body, err := worked.Encode(); err != nil {
+		t.Fatal(err)
+	} else if env, err := usage.DecodeEnvelope(body); err != nil || env.V != 11 {
+		t.Errorf("a meters record naming its agents' working time is stamped %d (%v), want 11", env.V, err)
 	}
 	prefix := coord.DocumentKey("node-a", "2026-09-23") + coord.KeySeparator
 	if !strings.HasPrefix(env.SubjectID, prefix) || len(env.SubjectID) == len(prefix) {

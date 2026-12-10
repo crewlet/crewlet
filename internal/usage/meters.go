@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -32,24 +35,48 @@ type Meters struct {
 	// ToolCalls is the seats' MCP tool calls, counted before a seat-day's
 	// entries are capped at [ToolsPerSeatDay].
 	ToolCalls int64 `json:"tool_calls"`
+
+	// Agents is each seat's working time that day in milliseconds, by its
+	// derived id ([Turns.WorkingMS], ADR-0204): what the totals' per-agent
+	// figures and `busy_seconds` sum. Only seats that worked are named.
+	Agents map[string]int64 `json:"agents,omitempty"`
 }
 
-// Join is the larger of m and o in every figure.
+// Join is the larger of m and o in every figure, each agent's included.
 func (m Meters) Join(o Meters) Meters {
+	agents := maps.Clone(m.Agents)
+	for id, ms := range o.Agents {
+		if ms > agents[id] {
+			if agents == nil {
+				agents = map[string]int64{}
+			}
+			agents[id] = ms
+		}
+	}
 	return Meters{AgentRuns: max(m.AgentRuns, o.AgentRuns), BusyMS: max(m.BusyMS, o.BusyMS),
 		InputTokens: max(m.InputTokens, o.InputTokens), OutputTokens: max(m.OutputTokens, o.OutputTokens),
-		ToolCalls: max(m.ToolCalls, o.ToolCalls)}
+		ToolCalls: max(m.ToolCalls, o.ToolCalls), Agents: agents}
 }
 
-// plus is m and o summed, figure by figure.
+// plus is m and o summed, figure by figure and agent by agent.
 func (m Meters) plus(o Meters) Meters {
+	agents := maps.Clone(m.Agents)
+	for id, ms := range o.Agents {
+		if agents == nil {
+			agents = map[string]int64{}
+		}
+		agents[id] += ms
+	}
 	return Meters{AgentRuns: m.AgentRuns + o.AgentRuns, BusyMS: m.BusyMS + o.BusyMS,
 		InputTokens: m.InputTokens + o.InputTokens, OutputTokens: m.OutputTokens + o.OutputTokens,
-		ToolCalls: m.ToolCalls + o.ToolCalls}
+		ToolCalls: m.ToolCalls + o.ToolCalls, Agents: agents}
 }
 
 // zero reports a day that counted nothing, which publishes no record.
-func (m Meters) zero() bool { return m == Meters{} }
+func (m Meters) zero() bool {
+	return m.AgentRuns == 0 && m.BusyMS == 0 && m.InputTokens == 0 && m.OutputTokens == 0 &&
+		m.ToolCalls == 0 && len(m.Agents) == 0
+}
 
 // validateMeters refuses meters on any kind but a meters record, a meters
 // record carrying anything else or no meters, and a negative figure.
@@ -74,7 +101,22 @@ func (r Record) validateMeters() error {
 		return fmt.Errorf("usage: the meters record on %s counts %+v, and no figure of a day is below zero",
 			r.Subject, *m)
 	}
+	for id, ms := range m.Agents {
+		if !agentNamed(id) || ms <= 0 {
+			return fmt.Errorf("usage: the meters record on %s counts agent %q at %d ms; an agent is its "+
+				"seat's derived id, a UUID, and only one that worked is named", r.Subject, id, ms)
+		}
+	}
 	return nil
+}
+
+// agentNamed reports a seat id the totals name an agent by: its derived UUID
+// (ADR-0013), in the canonical form every node derives. A seat record under
+// any other id counts toward no agent, so one bad id never refuses a node's
+// day or the totals' answer (ADR-0204).
+func agentNamed(id string) bool {
+	parsed, err := uuid.Parse(id)
+	return err == nil && parsed.String() == id
 }
 
 // countOf is what one seat or person record counts toward its day's meters:
@@ -88,6 +130,9 @@ func countOf(r Record, uncapped int64) Meters {
 			m.AgentRuns = r.Turns.Count
 			if r.Turns.BusyMS != nil {
 				m.BusyMS = *r.Turns.BusyMS
+			}
+			if w := r.Turns.WorkingMS; w != nil && *w > 0 && agentNamed(r.Subject.Seat) {
+				m.Agents = map[string]int64{r.Subject.Seat: *w}
 			}
 		}
 		var calls int64
@@ -110,7 +155,7 @@ func countOf(r Record, uncapped int64) Meters {
 // counts as the estate holds them, are read by.
 const (
 	heldSeatCountsSQL = `
-		SELECT t.agent_id, t.turns, COALESCE(t.busy_ms, 0),
+		SELECT t.agent_id, t.turns, COALESCE(t.busy_ms, 0), COALESCE(t.working_ms, 0),
 		       (SELECT COALESCE(SUM(k.input), 0) FROM usage_tokens AS k
 		         WHERE k.day = t.day AND k.node = t.node AND k.agent_id = t.agent_id),
 		       (SELECT COALESCE(SUM(k.output), 0) FROM usage_tokens AS k
@@ -127,6 +172,10 @@ const (
 	appliedMetersSQL = `
 		SELECT agent_runs, busy_ms, input_tokens, output_tokens, tool_calls
 		  FROM usage_meter_days WHERE day = ? AND node = ?`
+	appliedAgentsSQL = `
+		SELECT agent_id, working_ms FROM usage_meter_agent_days WHERE day = ? AND node = ?`
+	agentTotalsSQL = `
+		SELECT agent_id, SUM(working_ms) FROM usage_meter_agent_days GROUP BY agent_id`
 	meterTotalsSQL = `
 		SELECT COALESCE(SUM(agent_runs), 0), COALESCE(SUM(busy_ms), 0),
 		       COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
@@ -145,13 +194,17 @@ func heldCounts(ctx context.Context, estate Estate, node, day string) (map[Subje
 		}
 		for seats.Next() {
 			var (
-				seat string
-				m    Meters
+				seat    string
+				m       Meters
+				working int64
 			)
-			if err = seats.Scan(&seat, &m.AgentRuns, &m.BusyMS, &m.InputTokens, &m.OutputTokens,
+			if err = seats.Scan(&seat, &m.AgentRuns, &m.BusyMS, &working, &m.InputTokens, &m.OutputTokens,
 				&m.ToolCalls); err != nil {
 				_ = seats.Close()
 				return err
+			}
+			if working > 0 && agentNamed(seat) {
+				m.Agents = map[string]int64{seat: working}
 			}
 			out[Subject{Kind: KindSeat, Node: node, Day: day, Seat: seat}] = m
 		}
@@ -193,7 +246,34 @@ func appliedMeters(ctx context.Context, tx *sql.Tx, s Subject) (Meters, bool, er
 	case err != nil:
 		return Meters{}, false, err
 	}
+	if m.Agents, err = agentFigures(ctx, tx, appliedAgentsSQL, s.Day, s.Node); err != nil {
+		return Meters{}, false, err
+	}
 	return m, true, nil
+}
+
+// agentFigures reads (agent, working ms) rows into a map, nil for none.
+func agentFigures(ctx context.Context, tx *sql.Tx, query string, args ...any) (map[string]int64, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out map[string]int64
+	for rows.Next() {
+		var (
+			id string
+			ms int64
+		)
+		if err := rows.Scan(&id, &ms); err != nil {
+			return nil, err
+		}
+		if out == nil {
+			out = map[string]int64{}
+		}
+		out[id] = ms
+	}
+	return out, rows.Err()
 }
 
 // Totals are the meters every node-day the estate holds sums to, and the
@@ -211,6 +291,10 @@ func MeterTotals(ctx context.Context, estate Estate) (Totals, error) {
 	err := estate.Read(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, meterTotalsSQL).Scan(&out.AgentRuns, &out.BusyMS, &out.InputTokens,
 			&out.OutputTokens, &out.ToolCalls); err != nil {
+			return err
+		}
+		var err error
+		if out.Agents, err = agentFigures(ctx, tx, agentTotalsSQL); err != nil {
 			return err
 		}
 		prefix, err := statelog.PrefixIn(ctx, tx, Domain{})

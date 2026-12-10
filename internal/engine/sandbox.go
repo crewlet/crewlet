@@ -2238,7 +2238,7 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	// The iteration rides BESIDE the blob: the coordinator files each
 	// launch's own record under it and never decodes the state.
 	suspended, err := rt.pending.MarkSuspended(ctx, turnID, sandbox.Suspension{
-		State: blob, Iteration: suspension.State.Round,
+		State: blob, Iteration: suspension.State.Round, At: charge.ended,
 	})
 	if errors.Is(err, sandbox.ErrRunEnding) || (err == nil && !suspended) {
 		// THE RUN WAS ENDED UNDER ITS LAUNCH. Where a person's stop ended

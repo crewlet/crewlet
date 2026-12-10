@@ -55,7 +55,7 @@ Every route below needs the grant. What it reads is how the company runs; what i
 | `GET /operate/v1/fleet` | The answer [`GET /fleet`](../reference/api-endpoints.md#get-fleet) gives an administrator, whole: every live node, its roles, posture, drain and the revision it runs, and which node holds each seat. |
 | `GET /operate/v1/integrations` | `integrations`: each integration tool's `key`, `state` (`connected`; `attention`, a person has to act; `not_connected`, not working yet with nobody to act; `not_in_use`) and `label`, the state in words. No ids, addresses or vendor wording. |
 | `GET /operate/v1/usage` | Model usage per company day, every seat and person summed: `since`, `until`, and `days`, each `day` with its tokens, cache share, calls and reported cost. The window is `days=N` (1 to 90) or `since` and `until` (two company dates, both inclusive), as the spend questions take it; without one, today. A day with no usage is absent. |
-| `GET /operate/v1/usage/totals` | The company's cumulative usage: `source`, `epoch`, `observed_at` and `meters`, each `{"name", "total"}` (see [Usage totals](#usage-totals)). |
+| `GET /operate/v1/usage/totals` | The company's cumulative usage: `source`, `epoch`, `observed_at`, `meters`, each `{"name", "total"}`, and `agents`, each `{"agent_id", "busy_seconds"}` (see [Usage totals](#usage-totals)). |
 | `GET /operate/v1/gauges` | What the company holds and does now: `observed_at`, `running_turns`, `agent_seats` and `people` (see [Gauges](#gauges)). |
 | `GET /operate/v1/members` | One page of the company's people: `members`, each `id`, `role` (`admin` or `member`), `state` (`invited`, `enrolling`, `active`, `suspended`, `retired`) and `updated_at`, and `next`, the `?after=` of the following page, absent at the end. `?limit=` is 50 by default and at most 200. Service accounts are not members and are left out. |
 | `GET /operate/v1/schedule` | `next_fire_at`: the soonest any schedule fires next, absent when none will. |
@@ -69,7 +69,7 @@ A write is recorded as `operate`, of kind `operator`: a name no login can take, 
 
 ## Usage totals
 
-`GET /operate/v1/usage/totals` answers what the company has used since its totals began, every data node, seat and person summed, for a caller that copies the figures somewhere and must never see one fall:
+`GET /operate/v1/usage/totals` answers what the company has used since its totals began, every data node, seat and person summed, and each agent's busy seconds, for a caller that copies the figures somewhere and must never see one fall:
 
 ```json
 {
@@ -79,9 +79,13 @@ A write is recorded as `operate`, of kind `operator`: a name no login can take, 
   "meters": [{"name": "agent_runs", "total": 1840},
              {"name": "box_cpu_above_default_millicore_seconds", "total": 26400000},
              {"name": "box_memory_above_default_mib_seconds", "total": 51200000},
-             {"name": "box_seconds", "total": 96120}, {"name": "compute_seconds", "total": 512330},
+             {"name": "box_seconds", "total": 96120}, {"name": "busy_seconds", "total": 1730415},
+             {"name": "compute_seconds", "total": 512330},
              {"name": "llm_input_tokens", "total": 98213004}, {"name": "llm_output_tokens", "total": 4120577},
-             {"name": "tool_calls", "total": 22918}]
+             {"name": "tool_calls", "total": 22918}],
+  "agents": [{"agent_id": "3f1c9a52-7d0e-5b8a-8f47-2a6d1e9b7c40", "busy_seconds": 1204410},
+             {"agent_id": "8a0e4b11-2c3d-5e6f-9a1b-4c7d2e8f0a63", "busy_seconds": 526005}],
+  "agents_elided": 0
 }
 ```
 
@@ -91,17 +95,22 @@ A write is recorded as `operate`, of kind `operator`: a name no login can take, 
 | `box_cpu_above_default_millicore_seconds` | The CPU the [kubernetes boxes](../concepts/code-sandbox.md#counting-what-the-boxes-use) used above their default size, in millicore-seconds, from the cluster's resource metrics. |
 | `box_memory_above_default_mib_seconds` | The memory the kubernetes boxes held above their default size, in MiB-seconds. |
 | `box_seconds` | The time the kubernetes boxes' pods ran, from each pod's own record. |
+| `busy_seconds` | The time agent turns were in progress, from each turn's start to its end, less the time its run waited on a person's answer, in whole seconds: the time it held a seat and the time it was parked on its run, its executor running in its box or waiting on another run or its own calls, counted as it passes. The sum of `agents`' figures ([ADR-0204](../../adr/0204-busy-seconds-are-a-turns-wall-time-less-its-wait-on-a-person-counted-per-agent.md)). |
 | `compute_seconds` | The time agent turns held a seat, in whole seconds, rounded down, counted as it passes: a running turn's seconds appear at each publish, and once a turn ends its seconds equal its duration. The time a turn waits while its executor runs in its box, or on a person, is not counted (the box's own time is `box_seconds`). |
 | `llm_input_tokens` | Every model call's input tokens, seats and people alike. The cached prefix is already part of it. |
 | `llm_output_tokens` | Every model call's output tokens. |
 | `tool_calls` | Every MCP tool call a turn made, however many tools a seat called that day. |
 
 - **Every meter is always listed**, at 0 before any use, sorted by name. A later engine may add meters; ignore names and members you do not know.
+- **`agents`** is each agent's `busy_seconds` since the epoch began, sorted by `agent_id`, the agent's seat's id: derived from the organisation's name and the seat's handle ([ADR-0013](../../adr/0013-a-seats-identity-is-derived.md)), never a display name or a person, and the same across revisions. An agent is listed once it has worked; a seat removed from the company keeps its total, frozen, and a seat given a new handle, or a renamed organisation, starts a new id while the old one keeps its total. Each agent's figure is rounded down on its own, so the agents sum to `busy_seconds` exactly while `agents_elided` is 0.
+- **What each agent holds**: `agent_id` is 1 to 36 bytes, a UUID; `busy_seconds` a whole number of at least 0. At most 4,096 agents are listed, which keeps the largest answered totals the coordination store holds for them under 256 KiB, read on every answer; an estate that has counted more lists the 4,096 with the largest totals and says in `agents_elided` how many it left out, whose seconds stay in `busy_seconds`.
 - **What each member holds**: `source` is 1 to 253 bytes; `epoch` is 1 to 63 characters, each a letter, a digit, `.`, `_` or `-`; a meter's `name` matches `^[a-z][a-z0-9_]{0,62}$`, unique, at most 32 of them; a `total` is a whole number of at least 0. `observed_at` is the answering node's clock when it answered, never a point the totals are current to.
 - **Within one `source` and `epoch` no total ever decreases**, whichever node answers. Each data node's day is [replicated](replication.md#two-compacted-domains-the-embeddings-and-each-data-nodes-day) and kept past the 181-day history the other usage rows keep, so a restart, a drain, a node leaving or the sweep lowers nothing, and each unit is counted once, on the node that kept it. A node publishes its day every 15 seconds. The epoch also keeps the largest totals any node has answered under it, in the coordination store, and every answer is the larger, meter by meter, of what the answering node's copy holds and those, raised first where the copy holds more: a node whose copy is behind answers the largest totals already answered. The box meters are the fleet's one [box meter](../concepts/code-sandbox.md#counting-what-the-boxes-use), read from the coordination store after those, so every node answers the same.
 - **`source`** names the company's estate: minted by the first read of the totals and kept from then on, it survives restarts, upgrades and changes of nodes. **`epoch`** changes only when the totals go back: a [restore](backup.md#restoring) mints a new one, since the totals return to the backup's (by hand, purge the epoch as [Restoring by hand](backup.md#restoring-by-hand) says), and so does a node whose copy has applied the usage log, on the same generation, at least as far as the copy that last raised the largest totals yet holds less, which proves they went back, and so does a box meter holding less than those totals; it logs `operate_usage_totals_went_back`. Treat a new epoch as a new series that begins at its first answer.
+- **No agent's total ever decreases either**, under the same rules: each data node's day keeps each agent's working time past the 181-day history, and the epoch keeps each agent's largest answered total beside the meters'. A copy that has applied the usage log as far as the one that last raised them yet holds less of an agent begins a new epoch, as for a meter.
 - **A total counted too high stays**: the engine never lowers one within an epoch. A day a node publishes above what it keeps ([Replication](replication.md#two-compacted-domains-the-embeddings-and-each-data-nodes-day)) keeps that figure, so whoever copies the totals corrects an over-count on its own side.
 - **Busy time lands on the days and publishes it passed in** ([ADR-0202](../../adr/0202-busy-time-is-counted-a-segment-at-a-time-as-it-passes.md)): a turn running across midnight counts on each day, so differences of `compute_seconds` between two reads are the seat time that passed between them, give or take one publish. A turn running on a node without `data` counts when it parks or ends, on the days its seconds fell on. A running segment counts to its measured end until its record is stored, so a turn's days settle at its duration. A node that stops mid-turn keeps the seconds it published, and its day's later busy time fills them before it adds more.
+- **Busy seconds land as they pass too** ([ADR-0204](../../adr/0204-busy-seconds-are-a-turns-wall-time-less-its-wait-on-a-person-counted-per-agent.md)): a turn parked on its run counts on the node holding its seat, from its park to that node's last listing of the fleet's runs, at most one listing pass (15 seconds) behind, and the segment that resumes or closes it states the park on its record. A seat that moves to another node counts its parks from the move; what the node it left counted stays. A run that fails without its turn resuming keeps the park counted as it passed.
 - **On an estate that ran an earlier engine**, the totals begin with the days each data node publishes once it runs this one. A node [restored under another node id](backup.md#restoring) derives the days its event log holds again under the new id, beside the backup's rows under the old one, so those days count twice ([#2325](https://github.com/crewlet/crewlet/issues/2325)); restore under the node's own id where the totals matter. While data nodes run engines from before and after busy time was counted a segment at a time, a turn whose segments ran on both can count twice: a node of the earlier engine counts the whole turn on the day it ends, and one of this engine counts each segment it keeps. A day published before the upgrade keeps the busy time it was published with, since this engine reads no span off the segments recorded before it.
 - A node that cannot read the totals, their series, the largest totals answered under it or the box meter answers `503 unavailable`, never part of the body.
 

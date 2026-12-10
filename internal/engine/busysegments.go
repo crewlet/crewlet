@@ -50,7 +50,7 @@ func (b *busySegments) begin(t turnTelemetry) (abandon func()) {
 		return func() {}
 	}
 	b.runs[key] = store.RunningSegment{TurnID: t.runID, AgentID: t.agentID, Handle: t.handle, Role: t.role,
-		StartedAt: t.startedAt}
+		StartedAt: t.startedAt, Park: t.park}
 	return func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()

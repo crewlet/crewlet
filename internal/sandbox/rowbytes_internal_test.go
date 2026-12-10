@@ -1085,6 +1085,9 @@ func worstRow(t *testing.T) PendingRun {
 		// THE WEIGHT ITS BOX HOLDS of the node's box line, and when its launch
 		// began waiting for it.
 		BoxWeight: math.MaxInt64, MemoryWaitSince: worstAt,
+		// WHEN ITS TURN PARKED AND WHEN ITS OWNER TOOK IT OVER, which busy
+		// time counts its park from.
+		ParkedAt: worstAt, ClaimedAt: worstAt,
 		Lost: &JobLoss{Cause: LossCause(plain(32)), Node: plain(64), At: worstAt}, RoundLosses: math.MaxInt,
 		Round: uuid.NewString(), AnsweredJob: uuid.NewString(),
 		HeldFor: Condition(plain(32)), HeldUntil: worstAt, Holds: math.MaxUint64,
