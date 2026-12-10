@@ -14,18 +14,14 @@
 // # What attaches
 //
 // The control is no attachment of its own. The live view builds it beside
-// itself, on the supervisor's clock and log, hands it relay.sock's hold, ended
-// and batch records, each relay's hello, each browser the supervisor serves,
-// its registry of pages, the frames its screen sent and the model connection's
-// job, lets it observe its pages and send its job's relay a record, puts its
-// hold and what pages ask in each state, and names in each check-in what it
-// plays, hold and batch (internal/browser's Play). The supervisor asks it of
-// each call of an allowed tool, which carries its connection's fence, tells it
-// how many run, cuts them off at its word, and makes its tab calls on a model
-// connection, their answers kept from the model (internal/browser/boxhelper's
-// "Serving the browser"). A live view built without it ends a relay's
-// connection on a hold, ended or batch record, as on any record it does not
-// read after the hello.
+// itself, on the supervisor's clock and log, hands it relay.sock's hold, ended,
+// told and batch records, each relay's hello, each browser the supervisor
+// serves, its registry of pages, the frames its screen sent and the model
+// connection's job, lets it observe its pages and send its job's relay a
+// record, puts its hold and what pages ask in each state, and names in each
+// check-in what it plays, hold and batch (internal/browser's Play). It builds
+// on the supervisor's hooks for the model's calls (internal/browser/boxhelper's
+// "Serving the browser").
 //
 // # The hold
 //
@@ -90,6 +86,14 @@
 // told of in the hold's own words is kept anew, so the engine's account still
 // reaches it, and a repeat changes nothing. The log counts what it tells,
 // never its words.
+//
+// A told record says a run's wait told the model of an epoch's end: its untold
+// end is dropped, so deny-once does not tell it again. One that comes first,
+// its ended overtaken or its hold still live here, is kept, the newest
+// control.untold of them, and that end records nothing. A told needs no hold
+// and applies once an epoch; one off its shape or with an undeclared key ends
+// the relay's connection. A call that comes before the told is refused once all
+// the same.
 //
 // # The hold report
 //

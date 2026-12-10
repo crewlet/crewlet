@@ -20,6 +20,12 @@ func endedOf(epoch int, words string) map[string]any {
 	return map[string]any{"t": "ended", "v": 1, "epoch": epoch, "words": words}
 }
 
+// toldOf is the told record a relay of the job hands on for epoch, as a poll's
+// answer carries the command: the model was told of that end.
+func toldOf(epoch int) map[string]any {
+	return map[string]any{"t": "told", "v": 1, "epoch": epoch}
+}
+
 // endWordsOf is the engine's words for the end of epoch, a text no page or
 // server writes.
 func endWordsOf(epoch int) string {
@@ -203,6 +209,66 @@ func TestTheFirstCallAfterAnUntoldEndIsRefusedOnceWithEveryEnd(t *testing.T) {
 		t.Errorf("after the end was told the browser showed %q, want the page the model was on: neither call "+
 			"answered in the server's place ran", r.Text())
 	}
+}
+
+// A WAIT'S TOLD DROPS ITS END, AND ONE BEFORE ITS END LEAVES NONE: of two
+// untold ends, a told of the first, sent twice, leaves the next call answered
+// with the second alone; a told of a live hold, its calls still refused, keeps
+// its ended from being told, as one does a lapse after it, or an ended of an
+// epoch never placed, so the next call goes on, unless control.untold newer
+// tolds came between; and a told of epoch 0, or one carrying words, is
+// answered bad_told, which ends the relay's connection. On each Node's probe
+// clock.
+//
+// Mutations, each red: keep an end a told came for; record an end whose told
+// came first; keep every told; take a told with a key the box does not
+// declare.
+func TestAWaitsToldDropsItsEndAndOneBeforeItsEndLeavesNone(t *testing.T) {
+	t.Parallel()
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		w := boxhelpertest.Start(t, env, boxhelpertest.Options{Route: boxhelpertest.NoChromium}).Probe(t)
+		controlDo(t, w, "new")
+		for epoch := 1; epoch <= 2; epoch++ {
+			controlDo(t, w, "record", jobA, holdOf(jobA, epoch))
+			controlDo(t, w, "record", jobA, endedOf(epoch, endWordsOf(epoch)))
+		}
+		controlDo(t, w, "record", jobA, released)
+		controlDo(t, w, "record", jobA, toldOf(1))
+		controlDo(t, w, "record", jobA, toldOf(1))
+		if got, want := told(t, w, jobB), closingAfter(endWordsOf(2)); got != want {
+			t.Errorf("two ends, the first told by a wait, were answered %q, want the second alone, %q", got, want)
+		}
+		controlDo(t, w, "record", jobA, holdOf(jobA, 3))
+		controlDo(t, w, "record", jobA, toldOf(3))
+		if got := told(t, w, jobA); got != refusal {
+			t.Fatalf("a call while epoch 3 lives, a told of it come first, was answered %q, want its refusal", got)
+		}
+		at(t, "epoch 3's ended after its told", controlDo(t, w, "record", jobA, endedOf(3, endWordsOf(3))), "", 0, "")
+		controlDo(t, w, "record", jobA, holdOf(jobA, 4))
+		controlDo(t, w, "record", jobA, toldOf(4))
+		advance(w, 30_000)
+		controlDo(t, w, "record", jobA, toldOf(5))
+		controlDo(t, w, "record", jobA, endedOf(5, endWordsOf(5)))
+		if got := told(t, w, jobA); got != "" {
+			t.Errorf("the call after ends whose told came first, an ended, a lapse and an epoch never placed, "+
+				"was answered %q, want it to go on", got)
+		}
+		for epoch := 7; epoch <= 11; epoch++ {
+			controlDo(t, w, "record", jobA, toldOf(epoch))
+		}
+		controlDo(t, w, "record", jobA, endedOf(7, endWordsOf(7)))
+		if got, want := told(t, w, jobA), closingAfter(endWordsOf(7)); got != want {
+			t.Errorf("epoch 7's ended after its told and four newer was answered %q, want it told, %q: the box "+
+				"keeps the newest control.untold told", got, want)
+		}
+		for _, bad := range []map[string]any{{"t": "told", "v": 1, "epoch": 0},
+			{"t": "told", "v": 1, "epoch": 6, "words": endWordsOf(6)}} {
+			if seen := controlDo(t, w, "record", jobA, bad); string(seen.Answered) != `"bad_told"` {
+				t.Errorf("the told %v was answered %s, want bad_told, which ends the relay's connection", bad,
+					seen.Answered)
+			}
+		}
+	})
 }
 
 // UNTOLD ENDS WAIT WHILE A HOLD OF THE CALL'S JOB LIVES: with an end the model
