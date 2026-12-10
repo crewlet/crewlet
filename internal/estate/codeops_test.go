@@ -778,7 +778,7 @@ func (g deskGit) MergePreview(_ context.Context, q gitlet.MergePreviewQuery) (gi
 // fleet's placements name.
 func serveDesk(t *testing.T, f *fleet, d *codeDesk) {
 	t.Helper()
-	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-d", Local: d,
+	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(), Incarnation: bootOf("data-d"), Local: d,
 		Held: signedasktest.Uncounted, Git: deskGit{d: d}, Envelopes: fleetEnvelopes})
 	if err != nil {
 		t.Fatal(err)
@@ -2226,7 +2226,7 @@ func TestASeatsReadOnANodeWithNoChartIsAnsweredByAPeer(t *testing.T) {
 		}
 		return gitlet.Served{Reader: r}
 	}
-	nodes, _ := f.placement.Holders()
+	nodes := f.placement.names()
 	order := f.client.order(opCodeRead.spec, nodes)
 	chartless, charted := f.nodes[order[0]], f.nodes[order[1]]
 	chartless.set(func(n *fakeNode) { n.codeHalf = half(nil) })

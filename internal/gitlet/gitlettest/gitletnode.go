@@ -534,12 +534,14 @@ type GitPlacement struct {
 // Listing is the Placement's own listing — one read of it — with what each Gitlet
 // node it lists says beside it.
 func (p GitPlacement) Listing() (estate.GitListing, error) {
-	nodes, err := p.Holders()
+	holders, err := p.Holders()
 	if err != nil {
 		return estate.GitListing{}, err
 	}
-	listing := estate.GitListing{Nodes: nodes, Budgets: map[string]int64{}}
-	for _, id := range nodes {
+	listing := estate.GitListing{Budgets: map[string]int64{}}
+	for _, h := range holders {
+		id := h.Node
+		listing.Nodes = append(listing.Nodes, id)
 		g := p.Node(id)
 		if g == nil {
 			continue
