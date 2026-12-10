@@ -633,12 +633,15 @@ const (
 	// CarryOverran is one whose scrub of the trimmed archive was still running
 	// at the take's deadline: ended there, as any take is.
 	CarryOverran CarryFallback = "overran"
+	// CarryRefused is one whose trimmed archive failed otherwise (moved since
+	// the take sized it, refused by its scrub): refused with that error.
+	CarryRefused CarryFallback = "refused"
 )
 
 // Valid reports whether f is one of the outcomes.
 func (f CarryFallback) Valid() bool {
 	switch f {
-	case CarryFellBack, CarryNoTime, CarryOverran:
+	case CarryFellBack, CarryNoTime, CarryOverran, CarryRefused:
 		return true
 	}
 	return false

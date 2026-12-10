@@ -467,7 +467,10 @@ func serviceInstruments() []Instrument {
 				"`text`); `no_time`, its time left did not, and the take was " +
 				"refused as before (`crewlet.executor.session.not_continued` " +
 				"`too_large`); `overran`, the trimmed archive's scrub was still " +
-				"running at the take's deadline, which ended it as any take. " +
+				"running at the take's deadline, which ended it as any take; " +
+				"`refused`, the trimmed archive failed otherwise (moved since " +
+				"the take sized it, or its scrub refused it), and the take was " +
+				"refused with that error, which the log line carries. " +
 				"Each logs `executor_session_carry_fallback` with the box's " +
 				"room, the text found, both paces, the trimmed archive's need " +
 				"and the time left. Any count is the box's estimate of a " +

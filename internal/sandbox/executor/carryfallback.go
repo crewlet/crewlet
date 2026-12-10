@@ -20,8 +20,9 @@ import (
 // whole one's (the box's reads, and the rest), unrounded, and takes it where
 // the deadline holds that ([sandbox.CarryFellBack]); else it is refused as
 // before ([sandbox.CarryNoTime]). One still running at the deadline ends
-// there as any take ([sandbox.CarryOverran]). Waits, wire and row are any
-// take's: the outcome stamps the archive kept.
+// there as any take ([sandbox.CarryOverran]); one failing otherwise is
+// refused ([sandbox.CarryRefused]). Waits, wire and row are any take's: the
+// outcome stamps the archive kept.
 
 // textKept is the most text r's takes keep inline ([Runner.keptText]).
 func (r *Runner) textKept() int64 {
@@ -160,9 +161,9 @@ func openCut(ctx context.Context, box sandbox.Sandbox, cut sandbox.SessionArchiv
 	return body, nil
 }
 
-// fallbackEnded is what came of a fall back that took the trimmed archive: its
-// scrub's error err nil, kept; the take's deadline passed, overran; "" where
-// it failed otherwise, which the take's refusal says as any take's.
+// fallbackEnded is what came of a fall back that tried the trimmed archive,
+// err being its open's or its scrub's: nil, kept; the take's deadline passed,
+// overran; any other, refused, which the take's refusal says as any take's.
 func fallbackEnded(ctx context.Context, err error) sandbox.CarryFallback {
 	switch {
 	case err == nil:
@@ -170,7 +171,7 @@ func fallbackEnded(ctx context.Context, err error) sandbox.CarryFallback {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return sandbox.CarryOverran
 	}
-	return ""
+	return sandbox.CarryRefused
 }
 
 // logFallback says what came of a take's fall back (executor_session_carry_fallback).

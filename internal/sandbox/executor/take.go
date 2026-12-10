@@ -313,7 +313,6 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 			fallback = sandbox.CarryNoTime
 			var tryErr error
 			if fits {
-				fallback = ""
 				trimmed, openErr := openCut(ctx, box, *cut)
 				if openErr == nil {
 					trimmed = reads.timed(trimmed)
@@ -328,9 +327,9 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 					tally, plain, prefix = newScrubTally(carries, archive.SessionID), new(plainSeen),
 						newPrefixCheck(cut.Prefix)
 					scrubErr = scrubOf(trimmed, cut.Path, boundsOf())
-					tryErr, fallback = scrubErr, fallbackEnded(ctx, scrubErr)
+					tryErr = scrubErr
 				}
-				if fallback == sandbox.CarryFellBack {
+				if fallback = fallbackEnded(ctx, tryErr); fallback == sandbox.CarryFellBack {
 					keptCut = *cut
 				}
 			}

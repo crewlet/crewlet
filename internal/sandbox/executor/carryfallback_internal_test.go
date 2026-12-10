@@ -19,13 +19,14 @@ import (
 // WHERE THE TIME LEFT HOLDS IT AT THE PACES THE TAKE MEASURED, though not at
 // the floor's (`fell_back`); is refused as too large where it does not
 // (`no_time`); and ends at the deadline where the trimmed one's scrub is still
-// running (`overran`). The whole one's history before its compaction holds
-// text the trim cut, and the case keeps a byte inline. The box's reads and
-// the scrub's spool advance the case's clock at its paces, and the time left
-// is set as the whole archive's first reading is spooled, before its refusal.
+// running (`overran`); one whose trimmed archive changed size since the take
+// sized it is refused (`refused`). The whole one's history before its
+// compaction holds text the trim cut, and the case keeps a byte inline. The
+// box's reads and spool advance the case's clock at its paces, and the time
+// left is set as the whole archive's first reading is spooled.
 //
 // Mutation: price at the floor paces (`fell_back` goes red), ignore the time
-// left (`no_time`), or leave an overrun unsaid (`overran`).
+// left (`no_time`), or leave an overrun (`overran`) or a refusal unsaid.
 func TestAWholeArchiveWhoseTextTheBoxGotWrongFallsBackToTheTrimmedOne(t *testing.T) {
 	t.Parallel()
 	pack := packedWholeOf(t, wordyBeforeCompaction(t))
@@ -36,11 +37,13 @@ func TestAWholeArchiveWhoseTextTheBoxGotWrongFallsBackToTheTrimmedOne(t *testing
 	for name, c := range map[string]struct {
 		readPace float64
 		expire   bool
+		grown    bool
 		want     sandbox.CarryFallback
 	}{
-		"fits at the measured paces":  {readPace: fast, want: sandbox.CarryFellBack},
-		"past the time left":          {readPace: 1 << 18, want: sandbox.CarryNoTime},
-		"overruns once it is started": {readPace: fast, expire: true, want: sandbox.CarryOverran},
+		"fits at the measured paces":    {readPace: fast, want: sandbox.CarryFellBack},
+		"past the time left":            {readPace: 1 << 18, want: sandbox.CarryNoTime},
+		"overruns once it is started":   {readPace: fast, expire: true, want: sandbox.CarryOverran},
+		"grown since the take sized it": {readPace: fast, grown: true, want: sandbox.CarryRefused},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -48,8 +51,11 @@ func TestAWholeArchiveWhoseTextTheBoxGotWrongFallsBackToTheTrimmedOne(t *testing
 			ctx := &takeDeadline{Context: t.Context(), done: make(chan struct{})}
 			box := &pacedBox{FakeSandbox: pack.boxed(pack.word), clock: clock, pace: c.readPace, ctx: ctx}
 			box.cut = PathsFor(box).SessionCapture()
-			if c.expire {
+			switch {
+			case c.expire:
 				box.cutOpened = ctx.expire
+			case c.grown:
+				box.cutOpening = func() { box.Put(box.cut, string(pack.trimmed)+"\n") }
 			}
 			r := NewCodex()
 			r.now, r.keptText = clock.now, 1
@@ -77,7 +83,7 @@ func TestAWholeArchiveWhoseTextTheBoxGotWrongFallsBackToTheTrimmedOne(t *testing
 					t.Errorf("the take kept %+v (%v), want the trimmed archive of %d bytes, whole refused for its "+
 						"text", kept, readErr, len(pack.trimmed))
 				}
-			case sandbox.CarryNoTime:
+			case sandbox.CarryNoTime, sandbox.CarryRefused:
 				if !errors.Is(readErr, executorkeep.ErrSessionTooLarge) || kept.Path != "" {
 					t.Errorf("the take ended %v, keeping %+v; want it refused as too large", readErr, kept)
 				}
@@ -174,15 +180,17 @@ func (d *takeDeadline) leave(now time.Time, left time.Duration) {
 func (d *takeDeadline) expire() { d.once.Do(func() { close(d.done) }) }
 
 // pacedBox is a box whose reads advance clock at pace bytes a second and fail
-// once ctx has ended, as a real box's stream does; cutOpened, where set, runs
-// as the take opens the trimmed archive at cut sized ([openCut]).
+// once ctx has ended, as a real box's stream does; cutOpening and cutOpened,
+// where set, run as the take opens the trimmed archive at cut sized
+// ([openCut]): before the open and after it.
 type pacedBox struct {
 	*sandbox.FakeSandbox
-	clock     *takeClock
-	pace      float64
-	ctx       context.Context
-	cut       string
-	cutOpened func()
+	clock      *takeClock
+	pace       float64
+	ctx        context.Context
+	cut        string
+	cutOpening func()
+	cutOpened  func()
 }
 
 func (b *pacedBox) paced(body io.ReadCloser) io.ReadCloser {
@@ -190,11 +198,15 @@ func (b *pacedBox) paced(body io.ReadCloser) io.ReadCloser {
 }
 
 func (b *pacedBox) OpenTail(ctx context.Context, p string, n int64) (io.ReadCloser, int64, error) {
+	sized := p == b.cut && n != math.MaxInt64
+	if sized && b.cutOpening != nil {
+		b.cutOpening()
+	}
 	body, size, err := b.FakeSandbox.OpenTail(ctx, p, n)
 	if err != nil {
 		return nil, 0, err
 	}
-	if p == b.cut && n != math.MaxInt64 && b.cutOpened != nil {
+	if sized && b.cutOpened != nil {
 		b.cutOpened()
 	}
 	return b.paced(body), size, nil

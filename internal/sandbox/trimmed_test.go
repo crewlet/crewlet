@@ -53,14 +53,14 @@ func TestACaptureKeptTrimmedSaysSoAndIsCountedOnce(t *testing.T) {
 // where the take's scrub refused the whole archive and kept the trimmed one
 // beside it, the capture the log records and the row keeps says so, trimmed
 // and of the trimmed one's size, and the meter is told of the trim and of the
-// fall back, once each; a take that overran is counted as one and stamped as
-// nothing it did not keep; and one that refused no whole archive, neither.
+// fall back, once each; a take that overran or was refused is counted as one
+// and stamped as nothing it did not keep; one that refused no whole, neither.
 //
 // Mutation: stamp the take's archive rather than the one it fell back to, or
 // leave a fall back or an overrun uncounted, and a case goes red.
 func TestATakeThatFellBackIsStampedAsTheTrimmedArchiveAndCounted(t *testing.T) {
 	t.Parallel()
-	for _, fallback := range []CarryFallback{CarryFellBack, CarryOverran, ""} {
+	for _, fallback := range []CarryFallback{CarryFellBack, CarryOverran, CarryRefused, ""} {
 		t.Run(cmp.Or(string(fallback), "none"), func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
