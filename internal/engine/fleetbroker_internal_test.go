@@ -1214,7 +1214,7 @@ func TestABrokerRestartReplyWithNoTimeLeftToFollowIsNotBelieved(t *testing.T) {
 	fleet.present(t, member("node-a", placement.RoleData))
 	leaf := fleet.node(t, placement.NodeProfile{ID: "leaf-1",
 		Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
-	stalled := &stallingQueue{EventQueue: leaf.backends.Queue, outlive: t.Context()}
+	stalled := &stallingQueue{EventQueue: leaf.backends.Queue}
 	leaf.backends.Queue = stalled
 	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
 	defer cancel()
@@ -1228,12 +1228,11 @@ func TestABrokerRestartReplyWithNoTimeLeftToFollowIsNotBelieved(t *testing.T) {
 	}
 }
 
-// stallingQueue asks the first time under outlive, so the reply comes back
-// whatever the asker's deadline, and hands it over only once the asker's
-// context has ended. Every later ask is forwarded.
+// stallingQueue asks the first time without the asker's cancellation, so
+// the reply comes back whatever the asker's deadline, and hands it over only
+// once the asker's context has ended. Every later ask is forwarded.
 type stallingQueue struct {
 	queue.EventQueue
-	outlive context.Context
 
 	mu sync.Mutex
 	n  int
@@ -1247,7 +1246,7 @@ func (q *stallingQueue) Ask(ctx context.Context, subject string, request []byte,
 	if !first {
 		return q.EventQueue.Ask(ctx, subject, request, want)
 	}
-	replies, err := q.EventQueue.Ask(q.outlive, subject, request, want)
+	replies, err := q.EventQueue.Ask(context.WithoutCancel(ctx), subject, request, want)
 	<-ctx.Done()
 	return replies, err
 }
