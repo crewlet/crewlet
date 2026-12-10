@@ -72,7 +72,10 @@ func (e *Engine) atlasRecords(ctx context.Context) gather.Sources {
 	} else {
 		log.WarnContext(ctx, "atlas_integrations_unread", "error", err)
 	}
-	if ledger, err := e.SeatAccessLedger(); err == nil {
+	// THE LEDGER ITSELF, read whole in one listing: SeatAccessLedger's
+	// review wrapper only measures writes, and its interface lists one
+	// integration at a time.
+	if ledger, err := e.seatAccessReads(); err == nil {
 		src.SeatAccess = ledger
 	} else {
 		log.WarnContext(ctx, "atlas_seat_access_unread", "error", err)

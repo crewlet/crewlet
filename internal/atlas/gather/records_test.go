@@ -45,8 +45,8 @@ func (f fakeIntegrations) LoadIntegrations(context.Context) ([]integration.State
 
 type fakeLedger map[integration.Kind]map[string]seataccess.Record
 
-func (f fakeLedger) Records(_ context.Context, k integration.Kind) (map[string]seataccess.Record, error) {
-	return f[k], nil
+func (f fakeLedger) AllRecords(context.Context) (map[integration.Kind]map[string]seataccess.Record, error) {
+	return f, nil
 }
 
 type fakeTools struct {

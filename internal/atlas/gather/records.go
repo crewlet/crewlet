@@ -29,9 +29,12 @@ type IntegrationStates interface {
 }
 
 // SeatAccess is the ledger of the accounts the engine made for agents at each
-// integration (seataccess.CoordLedger).
+// integration (seataccess.CoordLedger), read whole in one listing: one per
+// integration was a pass over the bucket each, in sequence, on every turn's
+// atlas read (crewlet/crewlet#2037). An integration it could not decode is
+// left out beside the error naming it.
 type SeatAccess interface {
-	Records(ctx context.Context, kind integration.Kind) (map[string]seataccess.Record, error)
+	AllRecords(ctx context.Context) (map[integration.Kind]map[string]seataccess.Record, error)
 }
 
 // Listings is what each node's MCP server instances listed, as this node
@@ -136,14 +139,9 @@ func readRecords(ctx context.Context, src Sources, s derive.Settings, req Reques
 		note(SourceSeatAccess, ErrNoSource)
 	} else {
 		r.Holders = []derive.AccountHolder{}
-		var failed []error
+		all, err := src.SeatAccess.AllRecords(ctx)
 		for _, kind := range integration.Kinds {
-			records, err := src.SeatAccess.Records(ctx, kind)
-			if err != nil {
-				failed = append(failed, fmt.Errorf("%s: %w", kind, err))
-				continue
-			}
-			for _, rec := range records {
+			for _, rec := range all[kind] {
 				for lane, l := range rec.Lanes {
 					r.Holders = append(r.Holders, derive.AccountHolder{Kind: kind, Seat: rec.Handle, Lane: string(lane),
 						Level: l.Observed.Level, Exists: l.Observed.Exists, Enabled: l.Observed.Enabled,
@@ -151,7 +149,7 @@ func readRecords(ctx context.Context, src Sources, s derive.Settings, req Reques
 				}
 			}
 		}
-		note(SourceSeatAccess, errors.Join(failed...))
+		note(SourceSeatAccess, err)
 	}
 	var leases []coord.Lease
 	var leaseErr error
