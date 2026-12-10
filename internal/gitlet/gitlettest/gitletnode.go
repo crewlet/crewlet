@@ -300,10 +300,11 @@ func (n *gitIncarnation) GitRead(ctx context.Context, q gitlet.GitQuery) (gitlet
 // a case's outcome never turns on the machine running it. Read off the
 // machine, a node in a 4.5 GB container keeps more than that for its
 // transfers and serving share, gives its background work nothing, and every
-// expunge is refused for memory (#2492). 16 GiB is CI's ubuntu-24.04 runner,
-// where the suite was sized: past the fleet's 24 transfers (5.25 GiB) and the
-// serving share at its widest (7 GiB) it leaves 3.75 GiB, a dozen times the
-// estimate F49's expunge was refused at (314 577 540 bytes).
+// expunge is refused for memory (#2492). 16 GiB keeps the background budget
+// positive at the fleet's widest, whatever the machine's cores: past its 24
+// transfers (5.25 GiB) and the serving share's cap (7 GiB, reached at eight
+// read slots) it leaves 3.75 GiB, a dozen times the estimate F49's expunge
+// was refused at (314 577 540 bytes).
 const nodeMemory int64 = 16 << 30
 
 // StartGitletNode starts a Gitlet node. It stops with t.
