@@ -363,7 +363,8 @@ type liveText struct {
 	declined bool
 }
 
-// liveRedaction is a live [redact.Stream].
+// liveRedaction is a [redact.Stream] read as it is written: a live one, or a
+// failure's tail's ([settledTail]).
 type liveRedaction interface {
 	io.Writer
 	Flush() (final int64, held int, err error)

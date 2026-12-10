@@ -488,6 +488,12 @@ type Runner struct {
 	// bound. A field so a case refuses a whole archive's text in kilobytes
 	// where its box held it within the bound ([sandbox.CarryFallback]).
 	keptText int64
+
+	// newTailRedaction is the stream a failure's tail is redacted through
+	// ([Runner.tailRedaction]): nil, [redact.NewStream], in every runner New
+	// builds; a field so a case stands a stream that refuses in a way no text
+	// reaches.
+	newTailRedaction func(io.Writer) liveRedaction
 }
 
 var _ sandbox.Runner = (*Runner)(nil)
