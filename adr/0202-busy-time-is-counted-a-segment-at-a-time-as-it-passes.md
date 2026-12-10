@@ -9,6 +9,7 @@
   - `internal/store.TestARunningSegmentCountsUntilItsRecordStatesItsSpan`
   - `internal/store.TestAKeptSettleOfALongSegmentMarksTheDayItStarted`
   - `internal/engine.TestASegmentRunsFromItsStartUntilItsCompletion`
+- **Measured:** reading a busy day's segments (forty seats, a thousand turns) adds about 30 ms to its derivation (207 against 177 ms, `internal/store.BenchmarkUsageForDay` at `-benchtime 10x -count 3` on twelve vCPUs of an AMD EPYC Rome), inside the 150 ms a derived day may add to the fifteen-second tick; a day a running segment overlaps is derived every tick, as a day whose turns keep moving its fingerprint already is.
 - **Tag-status:** unreleased
 
 ## The decision

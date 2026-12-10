@@ -84,6 +84,7 @@ func seedUsageDay(b *testing.B, db *store.DB, day time.Time, fetches int) {
 				n++
 			}
 			end := encode(types.TurnCompleted{Agent: agent, AgentHandle: handle, RoleName: "Dev", TurnID: id,
+				StartedAt: when.Add(-56 * time.Second), EndedAt: when.Add(4 * time.Second),
 				DurationMS: 60_000, Turn: &types.TurnTally{DurationMS: 60_000, Reviews: 1}})
 			summary := encode(types.AgentTurnCompleted{Agent: agent, RoleName: "Dev", TurnID: id,
 				TotalTokens: 13_200})
