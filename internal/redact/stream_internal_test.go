@@ -838,7 +838,7 @@ func TestAStreamLetsAnyOtherPanicGoOn(t *testing.T) {
 		_ = s.Close()
 		return nil
 	}()
-	if got != own {
-		t.Errorf("a stream whose writer panicked with %v let %v go on", own, got)
+	if err, ok := got.(error); !ok || !errors.Is(err, own) {
+		t.Errorf("a stream whose writer panicked with %v let %v (%T) go on", own, got, got)
 	}
 }
