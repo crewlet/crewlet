@@ -115,6 +115,13 @@ func (f *listingsHeld) Positions(ctx context.Context) ([]coord.NodePositions, er
 	return f.wrappedFleet.Positions(ctx)
 }
 
+func (f *listingsHeld) Clocks(ctx context.Context) ([]coord.NodeClock, error) {
+	if err := f.hold(ctx); err != nil {
+		return nil, err
+	}
+	return f.wrappedFleet.Clocks(ctx)
+}
+
 func (f *listingsHeld) Holds(ctx context.Context) ([]coord.TrimHold, error) {
 	if err := f.hold(ctx); err != nil {
 		return nil, err
