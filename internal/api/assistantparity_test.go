@@ -44,6 +44,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -572,7 +573,7 @@ func (a *assistApp) withCookie(r *http.Request) { r.AddCookie(a.cookie) }
 func (a *assistApp) tokenSession(t *testing.T) *http.Cookie {
 	t.Helper()
 	signer, err := session.New(session.Options{Material: a.keys,
-		Now: func() time.Time { return clock }})
+		Clock: runtoken.LocalClock(func() time.Time { return clock })})
 	if err != nil {
 		t.Fatal(err)
 	}

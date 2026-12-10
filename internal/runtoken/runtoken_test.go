@@ -167,7 +167,7 @@ func TestAForgedMalformedOrExpiredTokenIsRefused(t *testing.T) {
 	const domain = "crewlet.test.v1"
 	now := time.Unix(1_700_000_000, 0)
 	s, err := runtoken.New(runtoken.Options{
-		Domain: domain, Material: ring("k1", k1), Now: func() time.Time { return now },
+		Domain: domain, Material: ring("k1", k1), Clock: runtoken.LocalClock(func() time.Time { return now }),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -226,7 +226,7 @@ func TestATokenWithNoExpiryLivesOnlyInADomainThatSaysSo(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	clock := func() time.Time { return now }
 	build := func(domain string, lifelong bool) *runtoken.Signer {
-		s, err := runtoken.New(runtoken.Options{Domain: domain, Material: ring("k1", k1), Now: clock,
+		s, err := runtoken.New(runtoken.Options{Domain: domain, Material: ring("k1", k1), Clock: runtoken.LocalClock(clock),
 			Lifelong: lifelong})
 		if err != nil {
 			t.Fatalf("New: %v", err)
@@ -407,4 +407,56 @@ func tagOf(token string) string {
 		return ""
 	}
 	return parts[1]
+}
+
+// edges is a clock read as an interval: the latest and the earliest the
+// fleet's time can be, which two nodes' measures make differ.
+type edges struct{ earliest, latest time.Time }
+
+func (e *edges) Latest() time.Time   { return e.latest }
+func (e *edges) Earliest() time.Time { return e.earliest }
+
+// A TOKEN ANOTHER NODE MINTED IS NEVER REFUSED EARLY: its expiry is stamped at
+// the latest the minter's clock says the fleet's time can be, and judged at
+// the earliest the judge's says, so the two measures' errors lengthen it and
+// never shorten it. Its allowance is past the expiry, never before it.
+func TestATokenIsStampedAtTheLatestAndJudgedAtTheEarliest(t *testing.T) {
+	t.Parallel()
+	const domain = "crewlet.test.v1"
+	fleet := time.Unix(1_700_000_000, 0)
+	minter := &edges{earliest: fleet.Add(-2 * time.Second), latest: fleet.Add(2 * time.Second)}
+	judge := &edges{}
+	build := func(c runtoken.Clock, allowance time.Duration) *runtoken.Signer {
+		s, err := runtoken.New(runtoken.Options{Domain: domain, Material: ring("k1", k1), Clock: c,
+			Allowance: allowance})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		return s
+	}
+	token := mint(t, build(minter, 0), "subject", time.Minute)
+	strict, lenient := build(judge, 0), build(judge, time.Hour)
+	for _, tc := range []struct {
+		name            string
+		earliest        time.Time
+		strict, lenient bool
+	}{
+		{"a minute of the fleet's time later, by a judge erring 2 s", fleet.Add(time.Minute - time.Second), true, true},
+		{"once the judge's earliest passes the minter's latest plus the minute",
+			fleet.Add(time.Minute + 2*time.Second), false, true},
+		{"inside the allowance", fleet.Add(time.Minute + 59*time.Minute), false, true},
+		{"past the allowance", fleet.Add(2*time.Minute + time.Hour), false, false},
+	} {
+		judge.earliest, judge.latest = tc.earliest, tc.earliest.Add(4*time.Second)
+		if got := strict.Validate(token) != ""; got != tc.strict {
+			t.Errorf("%s: a signer with no allowance took it: %v, want %v", tc.name, got, tc.strict)
+		}
+		if got := lenient.Validate(token) != ""; got != tc.lenient {
+			t.Errorf("%s: a signer allowing an hour took it: %v, want %v", tc.name, got, tc.lenient)
+		}
+	}
+	if _, err := runtoken.New(runtoken.Options{Domain: domain, Material: ring("k1", k1),
+		Allowance: -time.Second}); err == nil {
+		t.Error("a signer was built that refuses a token before its expiry")
+	}
 }

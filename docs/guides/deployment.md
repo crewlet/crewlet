@@ -317,6 +317,31 @@ NATS cluster disagree with the one it reads, so run an NTP client (chrony,
 systemd-timesyncd) everywhere the engine or its broker runs. [Watching a
 fleet](fleet.md#watching-a-fleet) says how to read the alarm across the nodes.
 
+#### Signed on one node, judged on another
+
+A deadline one node signs and another judges is read on **fleet time** where
+the measure holds: a person's [session](../concepts/identity-and-access.md#the-session-cookie) (its idle
+and absolute deadlines), an artifact's ticket and preview, an MCP server's
+OAuth sign-in (its state and its record) and a seat's
+[Slack install link](../integrations/slack.md#per-agent-access-from-the-agents-tab) (its state and the claims on
+its nonce). The signing node stamps the deadline at the latest the fleet's
+time can be (its clock less its offset, plus the most the measure can err
+by) and the judging node reads it at the earliest, so two clocks' errors make
+a deadline late by at most twice the sum of the two bounds and never early,
+however far either clock stands from the fleet's. A check's
+[running attempt](../concepts/gitlet.md#who-runs-a-check) is stamped and aged the same
+way, so a home whose clock runs ahead never ends a live check; a check box's
+own token is taken two hours past its expiry, since the attempt's row is what
+ends its reads. The reasoning is
+[ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md).
+
+**Unmeasured, each side reads its own clock**, as before fleet time: the
+first beats after a node boots, while it cannot reach the register, or while
+its measure errs by more than an hour (a Slack install link: by more than
+3 minutes 45 seconds). Then a deadline is honoured late, or refused early, by
+the difference between the two raw clocks, and a signing node ahead of the
+fleet stamps a later expiry than it should.
+
 ### The room the stream's volume needs
 
 The engine keeps fourteen ordered logs on the stream: the tracker's mutation

@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
 // limitsRig is a signed-in session whose signer reads limits a case changes
@@ -23,7 +24,7 @@ func newLimitsRig(t *testing.T, at session.Limits) *limitsRig {
 	t.Helper()
 	r := &limitsRig{limits: at}
 	c := &clock{at: time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)}
-	signer, err := session.New(session.Options{Material: keyring(), Now: c.now, Limits: r.current})
+	signer, err := session.New(session.Options{Material: keyring(), Clock: runtoken.LocalClock(c.now), Limits: r.current})
 	if err != nil {
 		t.Fatalf("build a signer: %v", err)
 	}

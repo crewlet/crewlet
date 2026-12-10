@@ -143,6 +143,10 @@ type Mint struct {
 	Issuer bool
 }
 
+// Now is the instant a session starting now counts its deadlines from: the
+// latest the fleet's time can be, since other nodes judge them (ADR-0203).
+func (s *Signer) Now() time.Time { return s.clock.Latest() }
+
 // Mint issues a bearer for a session that has just started.
 func (s *Signer) Mint(m Mint) (string, error) {
 	switch {
@@ -158,7 +162,7 @@ func (s *Signer) Mint(m Mint) (string, error) {
 		return "", errors.New("session: a bearer needs its sign-in instant, " +
 			"which a lowered lifetime is measured from")
 	}
-	now := s.now()
+	now := s.Now()
 	return s.issue(Bearer{
 		Generation:        m.Generation,
 		Lineage:           m.Lineage,

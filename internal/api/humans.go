@@ -190,6 +190,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	}
 	signer, err := session.New(session.Options{
 		Material: material,
+		Clock:    e.FleetTime(),
 		Limits:   sessionLimits(policy),
 	})
 	if err != nil {

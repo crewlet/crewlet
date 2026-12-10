@@ -346,15 +346,13 @@ type Options struct {
 	// fleet is REFUSED — see the package doc.
 	Material runtoken.Material
 
-	// Now is the clock.
-	//
-	// WALL CLOCK, NOT MONOTONIC, and there is no choice about it: every
-	// instant a bearer carries was written by another process on another
-	// node, and a monotonic reading's epoch is per-boot — meaningless
-	// anywhere but where it was taken. What that costs is a deadline read
-	// on a node whose clock is off by the difference, and no more: nothing
-	// here turns a disagreement between two clocks into a revocation.
-	Now func() time.Time
+	// Clock is the fleet's time (nil: the wall clock). Every instant a
+	// bearer carries was written on another node, so it is stamped at the
+	// latest the fleet's time can be and judged at the earliest: an idle
+	// deadline is never read as passed early, and honoured late by the two
+	// nodes' measured errors alone (ADR-0203). WALL CLOCK, NOT MONOTONIC: a
+	// monotonic reading's epoch is per-boot.
+	Clock runtoken.Clock
 
 	// Limits are the company's lifetime and idle limits as this node holds
 	// them, read on every mint, re-issue and validation. Nil is the engine's
@@ -370,7 +368,7 @@ type Options struct {
 type Signer struct {
 	activeTag string
 	keys      map[string][]byte
-	now       func() time.Time
+	clock     runtoken.Clock
 	limits    func() Limits
 }
 
@@ -382,15 +380,15 @@ func New(opts Options) (*Signer, error) {
 			"`secrets.active_key_id` to it: %w",
 			ErrNoKeyring, errNoActiveKey(opts.Material))
 	}
-	s := &Signer{keys: map[string][]byte{}, now: opts.Now, limits: opts.Limits}
+	s := &Signer{keys: map[string][]byte{}, clock: opts.Clock, limits: opts.Limits}
 	if s.limits == nil {
 		s.limits = func() Limits {
 			p := config.DefaultSignInPolicy()
 			return Limits{Lifetime: p.SessionLifetime, Idle: p.IdleTimeout}
 		}
 	}
-	if s.now == nil {
-		s.now = time.Now
+	if s.clock == nil {
+		s.clock = runtoken.LocalClock(time.Now)
 	}
 	for _, key := range opts.Material.Keys {
 		tag := runtoken.KeyTag(SigningDomain, key.ID)

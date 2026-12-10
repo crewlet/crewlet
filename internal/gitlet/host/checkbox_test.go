@@ -40,17 +40,16 @@ func aCheck(id, repo, oid, name string, attempt int) host.CheckRunRef {
 }
 
 // A CHECK'S TOKEN NAMES ITS ATTEMPT: it verifies back to the attempt's key and
-// the repository's name the box was given — a check's name and a scratch
-// repository's each holding a `.`, which is a token's own separator, carried
-// whole — and to nothing past its check's timeout and the box's grace; a
-// token of another domain over the same keyring is refused, as is one minted
-// under another keyring; and a ref no attempt has, or a timeout no check runs
-// for, is a caller's bug, refused by name and no token at all. The token is
-// known by its shape to redaction, as every per-run token is.
+// the repository's name, a `.` (a token's own separator) in a check's or a
+// scratch repository's name carried whole, and to nothing past its check's
+// timeout, the box's grace and the two clocks' allowance (the attempt's row
+// ends a box's reads); a token of another domain or keyring is refused; a ref
+// no attempt has, or a timeout no check runs for, is a caller's bug, refused
+// by name. Redaction knows the token by its shape, as every per-run token.
 //
 // Mutations: carry the names raw in the subject — a dotted name's token no
 // longer verifies, red; mint for the timeout alone — the token is refused
-// inside its grace, red.
+// inside its grace, red; drop the allowance — it is refused inside it, red.
 func TestACheckTokenNamesItsAttempt(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
@@ -69,8 +68,8 @@ func TestACheckTokenNamesItsAttempt(t *testing.T) {
 		after time.Duration
 		valid bool
 	}{
-		{10*time.Minute + gitlet.CheckBoxGrace - time.Second, true},
-		{10*time.Minute + gitlet.CheckBoxGrace + time.Second, false},
+		{10*time.Minute + gitlet.CheckBoxGrace + host.CheckTokenAllowance - time.Second, true},
+		{10*time.Minute + gitlet.CheckBoxGrace + host.CheckTokenAllowance + time.Second, false},
 	} {
 		later := checkTokens(t, boxRing("k1", k), func() time.Time { return now.Add(at.after) })
 		if _, ok := later.Verify(token); ok != at.valid {
@@ -82,7 +81,7 @@ func TestACheckTokenNamesItsAttempt(t *testing.T) {
 	if got, ok := other.Verify(token); ok {
 		t.Errorf("a node over another keyring admitted a check token: %+v", got)
 	}
-	bridge, err := runtoken.New(runtoken.Options{Domain: "crewlet.mcp.v1", Material: boxRing("k1", k), Now: clock})
+	bridge, err := runtoken.New(runtoken.Options{Domain: "crewlet.mcp.v1", Material: boxRing("k1", k), Clock: runtoken.LocalClock(clock)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -78,7 +78,7 @@ func newAssistAppWith(t *testing.T, grants []iam.Grant, more func(*api.Options))
 	authorize(&out.b, config.APIToken{ID: "fixture", Token: fixtureToken})
 	out.b.API.ExternalURL = "http://127.0.0.1:8080"
 	now := func() time.Time { return clock }
-	signer, err := session.New(session.Options{Material: out.keys, Now: now})
+	signer, err := session.New(session.Options{Material: out.keys, Clock: runtoken.LocalClock(now)})
 	if err != nil {
 		t.Fatal(err)
 	}

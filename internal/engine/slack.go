@@ -156,6 +156,7 @@ func (e *Engine) SlackInstalls(material runtoken.Material) (*slack.Installs, err
 	return slack.NewInstalls(slack.InstallOptions{
 		Material: material,
 		Claims:   e.backends.Fleet,
+		Clock:    e.FleetTime(),
 		Base:     func() string { return e.webhookBase },
 		Resolve:  func(ref string) string { return e.resolver().Value(ref) },
 		Sink: func(context.Context) (provision.TokenSink, error) {

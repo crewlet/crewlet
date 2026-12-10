@@ -208,9 +208,33 @@ func (m Material) Usable() bool {
 type Signer struct {
 	activeTag string
 	keys      map[string][]byte
-	now       func() time.Time
+	clock     Clock
+	allowance time.Duration
 	lifelong  bool
 }
+
+// Clock is the time a signer mints and judges by: an expiry is stamped at the
+// latest the fleet's time can be, and judged at the earliest, so a token
+// another node minted is never refused early (coord.FleetTime, ADR-0203).
+//
+// WALL CLOCK, NOT MONOTONIC, because the expiry travels between processes and
+// a monotonic reading's epoch is per-boot — meaningless anywhere but where it
+// was taken.
+type Clock interface {
+	Latest() time.Time
+	Earliest() time.Time
+}
+
+// LocalClock is a [Clock] read on one node alone, both edges its reading: for
+// a token minted and judged by the same process, or one whose expiry is a
+// backstop judged with an [Options.Allowance].
+type LocalClock func() time.Time
+
+// Latest is the clock's reading.
+func (c LocalClock) Latest() time.Time { return c() }
+
+// Earliest is the clock's reading.
+func (c LocalClock) Earliest() time.Time { return c() }
 
 // Options configure [New].
 type Options struct {
@@ -225,12 +249,15 @@ type Options struct {
 	// is refused ([ErrNoKeyring]).
 	Material Material
 
-	// Now is the clock. Nil takes wall-clock time.
-	//
-	// WALL CLOCK, NOT MONOTONIC, because the expiry travels between
-	// processes and a monotonic reading's epoch is per-boot — meaningless
-	// anywhere but where it was taken.
-	Now func() time.Time
+	// Clock is the time tokens are minted and judged by. Nil is the wall
+	// clock on both edges.
+	Clock Clock
+
+	// Allowance is how long past its expiry a token is still taken, by the
+	// judging node's [Clock.Earliest]: zero for a token whose lifetime is a
+	// bound, twice objstore.AssumedClockSkew for one whose lifetime is a
+	// backstop something else bounds (ADR-0203). Never negative.
+	Allowance time.Duration
 
 	// Lifelong lets this domain's tokens carry no expiry of their own
 	// ([Signer.MintLifelong]): the tool bridge's alone (package doc, "Every
@@ -252,11 +279,15 @@ func New(opts Options) (*Signer, error) {
 			"secrets.keys, so a %s token has no key to be signed under",
 			ErrNoKeyring, opts.Material.ActiveID, opts.Domain)
 	}
-	now := opts.Now
-	if now == nil {
-		now = time.Now
+	if opts.Allowance < 0 {
+		return nil, fmt.Errorf("runtoken: a %s signer's allowance is %v; a token is "+
+			"never refused before its own expiry", opts.Domain, opts.Allowance)
 	}
-	s := &Signer{keys: map[string][]byte{}, now: now, lifelong: opts.Lifelong}
+	clock := opts.Clock
+	if clock == nil {
+		clock = LocalClock(time.Now)
+	}
+	s := &Signer{keys: map[string][]byte{}, clock: clock, allowance: opts.Allowance, lifelong: opts.Lifelong}
 	for _, key := range opts.Material.Keys {
 		tag := KeyTag(opts.Domain, key.ID)
 		s.keys[tag] = DeriveKey(opts.Domain, key.ID, key.Material)
@@ -292,7 +323,7 @@ const lifelong = "0"
 // what redaction keys on"), persisted as printed. An error, never a panic: a
 // subject can carry what a person named.
 func (s *Signer) Mint(subject string, ttl time.Duration) (string, error) {
-	return s.mint(subject, strconv.FormatInt(s.now().Add(max(ttl, minTTL)).Unix(), 10))
+	return s.mint(subject, strconv.FormatInt(s.clock.Latest().Add(max(ttl, minTTL)).Unix(), 10))
 }
 
 // MintLifelong is [Signer.Mint] for a token with no expiry of its own, which
@@ -370,7 +401,7 @@ func (s *Signer) Validate(token string) string {
 		return parts[2]
 	}
 	expiry, err := strconv.ParseInt(parts[3], 10, 64)
-	if err != nil || !s.now().Before(time.Unix(expiry, 0)) {
+	if err != nil || !s.clock.Earliest().Before(time.Unix(expiry, 0).Add(s.allowance)) {
 		return ""
 	}
 	return parts[2]

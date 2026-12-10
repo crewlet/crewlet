@@ -77,22 +77,28 @@ const (
 // of the keyring, the claims and the clock.
 type Codec struct {
 	signer *runtoken.Signer
-	now    func() time.Time
+	clock  runtoken.Clock
 }
 
 // New builds a codec over the fleet's keyring, or refuses one that cannot sign
-// for the fleet (runtoken.ErrNoKeyring). now is the clock; nil takes UTC wall
-// time.
-func New(m runtoken.Material, now func() time.Time) (*Codec, error) {
-	if now == nil {
-		now = func() time.Time { return time.Now().UTC() }
+// for the fleet (runtoken.ErrNoKeyring). clock is the fleet's time (nil: the
+// wall clock): a ticket is minted on the node serving its frame and opened on
+// whichever node serves its origin, so its expiry is stamped at the latest the
+// fleet's time can be and judged at the earliest (ADR-0203).
+func New(m runtoken.Material, clock runtoken.Clock) (*Codec, error) {
+	if clock == nil {
+		clock = runtoken.LocalClock(time.Now)
 	}
-	signer, err := runtoken.New(runtoken.Options{Domain: Domain, Material: m, Now: now})
+	signer, err := runtoken.New(runtoken.Options{Domain: Domain, Material: m, Clock: clock})
 	if err != nil {
 		return nil, fmt.Errorf("ticket: %w", err)
 	}
-	return &Codec{signer: signer, now: now}, nil
+	return &Codec{signer: signer, clock: clock}, nil
 }
+
+// Now is the instant a mint counts a ticket's lifetime from: the latest the
+// fleet's time can be, which a frame's expiry is built on.
+func (c *Codec) Now() time.Time { return c.clock.Latest().UTC() }
 
 // Mint signs claims into a ticket.
 //
@@ -111,7 +117,7 @@ func (c *Codec) Mint(claims artifacts.TicketClaims) (string, error) {
 	if err := check(claims); err != nil {
 		return "", err
 	}
-	now := c.now()
+	now := c.Now()
 	switch {
 	case !claims.Expires.After(now):
 		return "", fmt.Errorf("%w: expires %s, which is not after now (%s)",
@@ -161,7 +167,7 @@ func (c *Codec) Open(token string) (artifacts.TicketClaims, Verdict, error) {
 	if err != nil {
 		return artifacts.TicketClaims{}, Invalid, err
 	}
-	if !c.now().Before(claims.Expires) {
+	if !c.clock.Earliest().Before(claims.Expires) {
 		return claims, Expired, nil
 	}
 	return claims, Valid, nil

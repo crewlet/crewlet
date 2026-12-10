@@ -59,7 +59,7 @@ func TestASignOutEndsTheBearerUnderEitherName(t *testing.T) {
 			ActiveID: "k1",
 			Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}},
 		},
-		Now: func() time.Time { return clock },
+		Clock: runtoken.LocalClock(func() time.Time { return clock }),
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)
@@ -180,7 +180,7 @@ func TestASignOutEndsOnlyASessionStillLive(t *testing.T) {
 					ActiveID: "k1",
 					Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}},
 				},
-				Now: func() time.Time { return minted },
+				Clock: runtoken.LocalClock(func() time.Time { return minted }),
 			})
 			if err != nil {
 				t.Fatalf("session.New: %v", err)
