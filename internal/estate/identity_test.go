@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
-	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -168,7 +167,7 @@ func TestABindingCrossesWithoutItsCredentials(t *testing.T) {
 
 	// THE WIRE ITSELF, not the decoded answer: what the serving node sent.
 	srv := server{self: "data-a", local: f.nodes["data-a"], env: fleetEnvelopes,
-		now: time.Now, seen: signedask.NewGuard()}
+		now: time.Now, seen: fleetEnvelopes.guard()}
 	req, sealed := signed(t, fleetEnvelopes, request{Op: opIdentityBinding.spec.name,
 		Args: json.RawMessage(`{"Login":"jane.doe"}`)})
 	rep, why, err := fleetEnvelopes.openReply(srv.answer(t.Context(), laneShared, sealed), req.ID)

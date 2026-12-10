@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -94,11 +95,12 @@ func TestATakenWritesIDOutlivesTheNodeFilesRestart(t *testing.T) {
 }
 
 // THE TABLE IS BOUNDED BY THE WINDOW, NOT BY HOW MANY WRITES EVER RAN: a
-// guard over the node file that takes many short writes and then sweeps leaves
-// only the writes still inside their windows on the disk.
+// guard over the node file that takes short writes and then drops the bucket
+// their windows ended in leaves only the writes still inside their windows on
+// the disk.
 //
-// Mutation: Guard.take skips the Forget after a sweep: every short write's row
-// stays, red.
+// Mutation: Guard.take skips the Forget for a dropped bucket: every short
+// write's row stays, red.
 func TestTheNodeFileHoldsOnlyTheWritesInsideTheirWindows(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
@@ -107,7 +109,7 @@ func TestTheNodeFileHoldsOnlyTheWritesInsideTheirWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt)
+	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,12 +123,13 @@ func TestTheNodeFileHoldsOnlyTheWritesInsideTheirWindows(t *testing.T) {
 			t.Fatalf("%s = %+v", id, got)
 		}
 	}
-	// THE GUARD SWEEPS AT 1024 IDS (signedask's sweep floor): 1024 short
-	// writes reach it, and the next admission, past all their windows, sweeps.
-	for i := range 1024 {
+	// THE GUARD DROPS A BUCKET ONCE IT ENDS (signedask's five-minute
+	// buckets): the next admission ten minutes on, past the end of the bucket
+	// every short write's window ended in, drops it.
+	for i := range 3 {
 		admit(fmt.Sprintf("w-%d", i), takenAt.Add(time.Second), takenAt)
 	}
-	later := takenAt.Add(time.Minute)
+	later := takenAt.Add(10 * time.Minute)
 	admit("w-after", later.Add(time.Minute), later)
 	var rows int
 	if err := db.Read(t.Context(), func(tx *sql.Tx) error {
@@ -136,7 +139,7 @@ func TestTheNodeFileHoldsOnlyTheWritesInsideTheirWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rows != 1 {
-		t.Errorf("the node file holds %d rows after a sweep, want the one write still inside "+
+		t.Errorf("the node file holds %d rows after the bucket was dropped, want the one write still inside "+
 			"its window", rows)
 	}
 }
@@ -153,7 +156,7 @@ func TestAWriteTheNodeFileRefusesIsUnrecorded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt)
+	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +171,7 @@ func TestAWriteTheNodeFileRefusesIsUnrecorded(t *testing.T) {
 	if got.Disposition != signedask.Unrecorded || !strings.Contains(got.Why, "could not keep") {
 		t.Fatalf("a write the closed file refused = %+v, want it unrecorded", got)
 	}
-	if _, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt); err == nil ||
+	if _, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, signedasktest.Uncounted); err == nil ||
 		!errors.Is(err, store.ErrNoEstate) {
 		t.Errorf("a guard over a closed file started: %v", err)
 	}
@@ -187,7 +190,7 @@ func TestAScratchNodeFileStartsNoGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt); !errors.Is(err, store.ErrScratchLedger) {
+	if _, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, signedasktest.Uncounted); !errors.Is(err, store.ErrScratchLedger) {
 		t.Fatalf("a guard over a scratch node file = %v, want %v", err, store.ErrScratchLedger)
 	}
 	if _, err := store.NewTakenRequests(db).Keep(t.Context(), "test.taken", "w-1", takenAt.Add(time.Minute)); !errors.Is(err, store.ErrScratchLedger) {
@@ -414,7 +417,7 @@ func TestAWriteWhoseAskerLeftTheLineWritesNothing(t *testing.T) {
 		t.Fatal(got.err)
 	}
 	file := store.NewTakenRequests(db)
-	g, err := c.KeptGuard(t.Context(), file, takenAt)
+	g, err := c.KeptGuard(t.Context(), file, takenAt, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -568,7 +571,7 @@ func TestACommitThatFailsAdmitsNoneOfItsBatch(t *testing.T) {
 	if got := within(t, "the lone first keep", first); got.err != nil {
 		t.Fatal(got.err)
 	}
-	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt)
+	g, err := c.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -650,7 +653,7 @@ func TestNoWriteIsAdmittedWhoseIDIsNotOnTheDisk(t *testing.T) {
 			if got := within(t, "the lone first keep", first); got.err != nil {
 				t.Fatal(got.err)
 			}
-			g, err := ch.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt)
+			g, err := ch.KeptGuard(t.Context(), store.NewTakenRequests(db), takenAt, signedasktest.Uncounted)
 			if err != nil {
 				t.Fatal(err)
 			}

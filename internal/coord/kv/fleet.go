@@ -568,7 +568,7 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 		reportRetention(ctx, name, ttl, facts)
 		// EVERY CONDITIONAL WRITE TO IT IS DECIDED BY THE LEADER — see
 		// settle.go for the third answer a compare-and-set can get.
-		return settled(js, bucket, cfg.Reach, h), facts, nil
+		return settled(js, bucket, cfg.Reach, cfg.Clustered, h), facts, nil
 	}
 
 	store := &FleetStore{

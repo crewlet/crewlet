@@ -2,7 +2,9 @@ package metrics
 
 import (
 	"math"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -387,6 +389,75 @@ func TestAnUnsetGaugeIsAbsentFromBothReaders(t *testing.T) {
 	}
 }
 
+// A GAUGE SEVERAL WRITERS SHARE READS THEIR SUM ([Recorder.Tally]): each
+// writer's handle is the series' one, so their moves add up and a writer that
+// ends takes away only its share; the windowed reading keeps the highest sum a
+// reader took. A counter has no tally, since it only ever rises, and a
+// tallied gauge outlives an Unset its writers would count on past.
+//
+// Mutation: Tally answers a new handle per caller: the second writer's 4 is
+// all a reading sees, red.
+func TestAGaugeSeveralWritersShareReadsTheirSum(t *testing.T) {
+	t.Parallel()
+	rec, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := Attrs{"domain": "tracker"}
+	first, second := rec.Tally(StatelogLogBytesPerDay, at), rec.Tally(StatelogLogBytesPerDay, at)
+	first.Shift(3)
+	second.Shift(4)
+	rec.Read()
+	second.Shift(-2)
+	rec.Unset(StatelogLogBytesPerDay, at)
+	if c := rec.Tally(StatelogBarrierAppends, at); c != nil {
+		t.Errorf("a counter answered a tally: %p", c)
+	}
+	for name, read := range map[string][]Snapshot{
+		"cumulative": rec.Read(), "windowed": rec.ReadWindow(),
+	} {
+		want := map[string]float64{"cumulative": 5, "windowed": 7}[name]
+		found := false
+		for _, s := range read {
+			if s.Name == StatelogLogBytesPerDay {
+				found = true
+				if s.Value != want {
+					t.Errorf("the %s reading is %v, want %v", name, s.Value, want)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("the %s reader carries no tallied gauge", name)
+		}
+	}
+}
+
+// A TALLY MOVES WITHOUT THE RECORDER'S LOCK, which a writer on a hot path
+// (every signed request a guard takes) would otherwise queue on behind every
+// other write and read in the process. It holds its count and nothing else,
+// so no move can reach the recorder or its lock; asked of its shape, so a
+// handle that grew a way back to the recorder fails here at once rather than
+// deadlocking a test until its timeout.
+//
+// Mutation: give Tally a *Recorder to lock in Shift: two fields, red.
+func TestATallyMovesWithoutTheRecordersLock(t *testing.T) {
+	t.Parallel()
+	shape := reflect.TypeFor[Tally]()
+	if shape.NumField() != 1 || shape.Field(0).Type != reflect.TypeFor[atomic.Int64]() {
+		t.Errorf("a Tally is %v, want its count alone (one atomic.Int64)", shape)
+	}
+	rec, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tally := rec.Tally(StatelogLogBytesPerDay, Attrs{"domain": "tracker"})
+	tally.Shift(2)
+	tally.Shift(1)
+	if n := tally.n.Load(); n != 3 {
+		t.Errorf("the tally reads %d, want 3", n)
+	}
+}
+
 // A node run without metrics holds a nil Recorder, and every write to it is a
 // no-op rather than a panic at an unguarded write site.
 func TestANilRecorderRecordsNothing(t *testing.T) {
@@ -398,5 +469,6 @@ func TestANilRecorderRecordsNothing(t *testing.T) {
 	r.Observe(WorkPickups, time.Second, nil)
 	r.ObserveValue(WorkPickups, 1, nil)
 	r.Set(WorkPickups, 1, nil)
+	r.Tally(WorkPickups, nil).Shift(1)
 	r.Unset(WorkPickups, nil)
 }

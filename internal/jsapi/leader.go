@@ -109,10 +109,12 @@ func NewLeader(js jetstream.JetStream, stream string) (*Leader, error) {
 	if err != nil {
 		return nil, err
 	}
+	//metaterm:bound a Leader's read, hedged at the read term (ReadBoundedWith; the type's doc)
 	msgGet, err := api.Subject(fmt.Sprintf(server.JSApiMsgGetT, stream))
 	if err != nil {
 		return nil, err
 	}
+	//metaterm:bound a Leader's read, hedged at the read term (ReadBoundedWith; the type's doc)
 	info, err := api.Subject(fmt.Sprintf(server.JSApiStreamInfoT, stream))
 	if err != nil {
 		return nil, err

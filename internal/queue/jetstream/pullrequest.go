@@ -62,6 +62,9 @@ type puller struct {
 	// fetch is never behind by more than one wake and the callback never
 	// blocks.
 	wake chan struct{}
+	// woken, when a test sets it before a take, runs as ask is woken and
+	// before it takes mu: the seam that orders a delivery behind a waking take.
+	woken func()
 
 	mu sync.Mutex
 	// buffered is what has been delivered and no fetch has taken, in
@@ -94,7 +97,10 @@ type puller struct {
 	lent  bool
 	// room is the most one take has asked for ([puller.ask]): what the next
 	// take hands over, and so all a late answer may wait in the buffer for.
-	room int
+	// standing is what the take waiting in ask still hands over: records it
+	// is woken to take are not waiting for a later one (#2486).
+	room     int
+	standing int
 	// key is the consumer this pull reads, and gen how many times its queue
 	// had deleted it when the pull was made ([pullPool]).
 	key pullKey
@@ -280,7 +286,7 @@ func (p *puller) deliver(msg *nats.Msg) {
 				p.requests = p.requests[1:]
 			}
 		}
-		if owner := p.owner; owner != nil && (!p.lent || len(p.buffered) >= max(p.room, 1)) {
+		if owner := p.owner; owner != nil && (!p.lent || len(p.buffered) >= p.standing+max(p.room, 1)) {
 			p.mu.Unlock()
 			owner(msg)
 			return
@@ -435,6 +441,8 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 	if readNow {
 		r.until = p.lastSent.Add(unanswered)
 	}
+	p.standing = n - len(got)
+	defer func() { p.standing = 0 }()
 	timer := time.NewTimer(time.Until(r.until))
 	defer timer.Stop()
 	for {
@@ -460,6 +468,9 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 		case <-ctx.Done():
 			p.mu.Lock()
 			return got, false, ctx.Err()
+		}
+		if p.woken != nil {
+			p.woken()
 		}
 		p.mu.Lock()
 	}

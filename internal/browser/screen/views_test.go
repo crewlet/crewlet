@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // The holder's half of a watch: the view server answering only for the
@@ -88,7 +89,7 @@ func (m *answerMeter) holding() int64 {
 func newViewServer(t *testing.T, openings Openings, budget *queue.AnswerBudget) *viewServer {
 	t.Helper()
 	s, err := buildViewServer(ViewServerOptions{Node: "node-b", Owner: viewOwner, Broker: noServer{},
-		Wires: suiteWires(), Openings: openings, Answers: budget})
+		Held: signedasktest.Uncounted, Wires: suiteWires(), Openings: openings, Answers: budget})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +571,7 @@ func TestAViewAnswerHoldsItsWeightOfTheNodesBudget(t *testing.T) {
 		h.n = 1e18
 		h.mu.Unlock()
 		s, err := buildViewServer(ViewServerOptions{Node: nodeID, Owner: owner, Broker: noServer{}, Wires: wires,
-			Openings: &openingsOf{verdict: httprelay.Serve, hub: h}, Answers: budget})
+			Held: signedasktest.Uncounted, Openings: &openingsOf{verdict: httprelay.Serve, hub: h}, Answers: budget})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -771,7 +772,7 @@ func TestARenewalAtItsWidestSealsUnder32KiB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := wires.views.Admit(t.Context(), sealed, signedask.NewGuard(), time.Now()); got.Disposition != signedask.Admitted {
+	if got := wires.views.Admit(t.Context(), sealed, wires.views.Guard(signedasktest.Uncounted), time.Now()); got.Disposition != signedask.Admitted {
 		t.Fatalf("the widest renewal was not admitted: %s, %s", got.Disposition, got.Why)
 	}
 	if len(sealed) >= 32<<10 {

@@ -211,7 +211,7 @@ func (e *Engine) serveEstate(ctx context.Context) error {
 	}
 	opts := estate.ServerOptions{
 		Self: e.id, Local: e.local, Seams: e.serverSeams(), Envelopes: e.envelopes,
-		Answers: e.answerBudget, Taken: store.NewTakenRequests(e.backends.Store),
+		Answers: e.answerBudget, Taken: store.NewTakenRequests(e.backends.Store), Held: idsHeld(e.metrics),
 	}
 	if e.profile.Roles.Has(placement.RoleGitlet) {
 		opts.Git = e.localGit()
