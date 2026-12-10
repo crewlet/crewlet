@@ -616,9 +616,12 @@ func boundBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision
 	held jetstream.StreamConfig, maxBytes int64) (jetstream.Stream, error) {
 
 	held.MaxBytes = maxBytes
-	updateCtx, cancel := context.WithTimeout(ctx, timing.Budget)
-	defer cancel()
-	stream, err := js.UpdateStream(updateCtx, held)
+	var stream jetstream.Stream
+	err := timing.Write(ctx, func(ctx context.Context) error {
+		var err error
+		stream, err = js.UpdateStream(ctx, held)
+		return err
+	}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("natsobj: bound the %s bucket at %d bytes "+
 			"(store.objects.nats_max_bytes): %w", Bucket, maxBytes, err)
@@ -766,7 +769,12 @@ func (b *Backend) Raise(ctx context.Context, maxBytes int64) (int64, error) {
 			"is never raised: its files moved to another store", Bucket)
 	}
 	cfg.MaxBytes = maxBytes
-	stream, err := b.js.UpdateStream(ctx, cfg)
+	var stream jetstream.Stream
+	err = b.timing.Write(ctx, func(ctx context.Context) error {
+		var err error
+		stream, err = b.js.UpdateStream(ctx, cfg)
+		return err
+	}, nil)
 	switch {
 	case jsprovision.OutOfCapacity(err):
 		return held, fmt.Errorf("natsobj: raise the %s bucket from %d to %d bytes: %w: %w",
@@ -799,7 +807,10 @@ func (b *Backend) Seal(ctx context.Context) error {
 	}
 	cfg := info.Config
 	cfg.Sealed = true
-	if _, err := b.js.UpdateStream(ctx, cfg); err != nil {
+	if err := b.timing.Write(ctx, func(ctx context.Context) error {
+		_, err := b.js.UpdateStream(ctx, cfg)
+		return err
+	}, nil); err != nil {
 		return fmt.Errorf("natsobj: seal the %s stream: %w", Stream, err)
 	}
 	return nil
@@ -1276,11 +1287,13 @@ func (r *reading) createOnce(ctx context.Context) (jetstream.Consumer, error) {
 // the consumer again at every pull.
 func (r *reading) made(ctx context.Context) (jetstream.Consumer, error) {
 	if !r.b.across {
+		//metaterm:bound asked by createOnce at the write's term, or once in a listing's begin
 		return r.b.stream.OrderedConsumer(ctx, r.cfg)
 	}
 	cfg := jetstream.ConsumerConfig{DeliverPolicy: r.cfg.DeliverPolicy, OptStartSeq: r.cfg.OptStartSeq,
 		FilterSubjects: r.cfg.FilterSubjects, HeadersOnly: r.cfg.HeadersOnly,
 		AckPolicy: jetstream.AckNonePolicy, InactiveThreshold: consumerReap, Replicas: 1, MemoryStorage: true}
+	//metaterm:bound asked by createOnce at the write's term, or once in a listing's begin
 	return r.b.stream.CreateConsumer(ctx, cfg)
 }
 
@@ -1422,6 +1435,7 @@ func (r *reading) from(ctx, wait, until context.Context) (*message, error) {
 // as one that never had a pull; one that cannot be asked before wait ends is
 // not known to lack one, and is waited on.
 func (r *reading) unpulled(wait context.Context) bool {
+	//metaterm:bound bounded by the reading's stall: unanswered, it is waited on (its doc)
 	info, err := r.cons.Info(wait)
 	switch {
 	case errors.Is(err, jetstream.ErrConsumerNotFound):
@@ -1731,16 +1745,25 @@ func (b *Backend) Delete(ctx context.Context, name string) error {
 	case err != nil && !errors.Is(err, objstore.ErrCorrupt):
 		return fmt.Errorf("natsobj: delete %s: %w", name, err)
 	}
-	if err := b.stream.Purge(ctx, jetstream.WithPurgeSubject(metaSubject(name))); err != nil {
+	if err := b.purge(ctx, metaSubject(name)); err != nil {
 		return fmt.Errorf("natsobj: delete %s: purge its metadata: %w", name, err)
 	}
 	if info.NUID == "" {
 		return nil
 	}
-	if err := b.stream.Purge(ctx, jetstream.WithPurgeSubject(pieceSubject(info.NUID))); err != nil {
+	if err := b.purge(ctx, pieceSubject(info.NUID)); err != nil {
 		return fmt.Errorf("natsobj: delete %s: purge its pieces: %w", name, err)
 	}
 	return nil
+}
+
+// purge removes every message on subject, asked as a metadata write is
+// ([jsprovision.Timing.Write]): a purge of a subject asked twice removes what
+// it removed once.
+func (b *Backend) purge(ctx context.Context, subject string) error {
+	return b.timing.Write(ctx, func(ctx context.Context) error {
+		return b.stream.Purge(ctx, jetstream.WithPurgeSubject(subject))
+	}, nil)
 }
 
 // metaSubjects is every subject the bucket keeps an object's metadata on:
@@ -1763,11 +1786,12 @@ const listResets = 5
 // 13.6 s on a volume 98% full), since the broker first reads the blocks.
 const listBeginPace = 100 * time.Millisecond
 
-// listBegin is how long a listing of a bucket of bytes is given to begin: the
-// client's own bound on one request, and [Backend.beginPace] for each
-// mebibyte begun, which the broker reads before it makes the consumer.
+// listBegin is how long a listing of a bucket of bytes is given to begin: a
+// metadata write's term, since the consumer's create is one (#2482), and
+// [Backend.beginPace] for each mebibyte begun, which the broker reads before
+// it makes the consumer.
 func (b *Backend) listBegin(bytes uint64) time.Duration {
-	return b.js.Options().DefaultTimeout +
+	return b.timing.AskTerm +
 		time.Duration((bytes+objstore.MiB-1)/objstore.MiB)*b.beginPace
 }
 
@@ -1959,7 +1983,7 @@ func (b *Backend) Abandon(ctx context.Context, p objstore.Pending) error {
 	if p.ID == "" || strings.ContainsAny(p.ID, ".*> \t\r\n") {
 		return fmt.Errorf("natsobj: abandon %q: not a piece identifier", p.ID)
 	}
-	if err := b.stream.Purge(ctx, jetstream.WithPurgeSubject(pieceSubject(p.ID))); err != nil {
+	if err := b.purge(ctx, pieceSubject(p.ID)); err != nil {
 		return fmt.Errorf("natsobj: abandon the pieces %s: %w", p.ID, err)
 	}
 	return nil
@@ -1975,6 +1999,7 @@ func (b *Backend) drop(ctx context.Context, cons jetstream.Consumer) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dropBudget)
 	defer cancel()
+	//metaterm:bound best effort: one unanswered is reaped by the broker within consumerReap
 	_ = b.stream.DeleteConsumer(ctx, info.Name)
 }
 
