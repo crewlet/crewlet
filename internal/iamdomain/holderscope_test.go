@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -155,7 +156,7 @@ func TestASessionCloseIsFiledUnderItsPersonsBucket(t *testing.T) {
 	if err := rig.draining(func() error {
 		_, err := rig.writer.OpenSession(rig.t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person,
-			AbsoluteExpiresAt: brokerAt.Add(time.Hour), OpID: "op-open",
+			AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)), OpID: "op-open",
 		})
 		return err
 	}); err != nil {

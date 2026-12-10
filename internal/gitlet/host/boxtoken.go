@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -125,10 +126,6 @@ func validRef(ref BoxRunRef) bool {
 		!strings.ContainsAny(ref.TurnID, "."+boxSubjectSep) && !strings.ContainsFunc(ref.TurnID, unicode.IsSpace)
 }
 
-// localClock is now as a clock read on this node alone, nil the wall clock.
-func localClock(now func() time.Time) runtoken.Clock {
-	if now == nil {
-		return nil
-	}
-	return runtoken.LocalClock(now)
-}
+// localClock is now as a clock read on this node alone, nil the wall clock:
+// a box token is minted and judged by the node that serves its box.
+func localClock(now func() time.Time) fleettime.Clock { return fleettime.New(now, nil) }

@@ -655,13 +655,13 @@ func TestARunnerStampsItsClaimOnTheFleetsTime(t *testing.T) {
 	f := newFleet(t)
 	stamp := time.Now().UTC().Add(-40 * time.Minute).Truncate(time.Second)
 	o := f.options("git-a", 1, &order{nodes: []string{"git-a"}})
-	o.Clock = fleetAt{earliest: stamp.Add(-2 * time.Second), latest: stamp}
+	o.Clock = fleetAt(stamp.Add(-time.Second), time.Second)
 	f.runner(o)
 	check := f.queue(oidOf("a"), def("unit", time.Minute))
 	box := f.container.box(t)
 	running := f.await(check, "named its box", func(r gitlet.CheckRow) bool { return r.Box == box.ID() })
-	if !running.StartedAt.Equal(stamp) {
-		t.Errorf("the running row's StartedAt = %s, want the fleet's latest %s", running.StartedAt, stamp)
+	if !running.StartedAt.Shown().Equal(stamp) {
+		t.Errorf("the running row's StartedAt = %s, want the fleet's latest %s", running.StartedAt.Shown(), stamp)
 	}
 	f.container.end(box, 0, "ok\n")
 	f.ended(check)

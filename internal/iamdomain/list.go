@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -491,7 +492,7 @@ type SessionRecord struct {
 	PersonID  string
 	Epoch     uint64
 	CreatedAt time.Time
-	ExpiresAt time.Time
+	ExpiresAt fleettime.Deadline
 	EndedAt   time.Time
 	EndedWhy  string
 
@@ -514,12 +515,20 @@ type SessionRecord struct {
 }
 
 // Live reports a session nothing has ended: not ended, not past its absolute
-// deadline, not superseded. [Reader.SessionStanding] decides a named sign-out
-// by it too, so a screen never offers to end a session the engine calls over.
-func (s SessionRecord) Live(now time.Time) bool {
+// deadline on the fleet's time, not superseded. [Reader.SessionStanding]
+// decides a named sign-out by it too, so a screen never offers to end a
+// session the engine calls over. A row with no absolute deadline has none to
+// pass, unlike the zero [fleettime.Deadline], which has passed.
+func (s SessionRecord) Live(fleet fleettime.Clock) bool {
 	return s.EndedAt.IsZero() && !s.Superseded &&
-		(s.ExpiresAt.IsZero() || now.Before(s.ExpiresAt))
+		(s.ExpiresAt.IsZero() || !s.ExpiresAt.Passed(fleet))
 }
+
+// deadlineAt is a deadline column read back: Unix milliseconds, zero for
+// none ([fromMillis]).
+//
+//fleettime:decode
+func deadlineAt(ms int64) fleettime.Deadline { return fleettime.StoredDeadline(fromMillis(ms)) }
 
 // sessionSuperseded is whether a counter has ended a session: it opened (at
 // start) before the company's last invalidation, or carries a revocation epoch
@@ -596,7 +605,7 @@ func (r *Reader) Sessions(ctx context.Context, personID string) (
 				}
 			}
 			row.CreatedAt = fromMillis(created)
-			row.ExpiresAt = fromMillis(expires)
+			row.ExpiresAt = deadlineAt(expires)
 			row.EndedAt = fromMillis(ended)
 			out = append(out, row)
 		}

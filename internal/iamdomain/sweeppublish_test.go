@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/store"
@@ -222,7 +223,7 @@ func (r *writeRig) openSession(person string, expires time.Time) string {
 	lineage := uuid.Must(uuid.NewV7()).String()
 	if err := r.during(func() error {
 		_, err := r.writer.OpenSession(r.t.Context(), iamdomain.SessionStart{
-			Lineage: lineage, Person: person, AbsoluteExpiresAt: expires,
+			Lineage: lineage, Person: person, AbsoluteExpiresAt: fleettime.StoredDeadline(expires),
 			OpID: "session:" + lineage,
 		})
 		return err

@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -225,7 +226,7 @@ func NewDelegations(m runtoken.Material, standings SessionStandings,
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	signer, err := runtoken.New(runtoken.Options{Domain: AssistDomain, Material: m, Clock: runtoken.LocalClock(now)})
+	signer, err := runtoken.New(runtoken.Options{Domain: AssistDomain, Material: m, Clock: fleettime.New(now, nil)})
 	if err != nil {
 		return nil, fmt.Errorf("auth: assistant grants: %w", err)
 	}

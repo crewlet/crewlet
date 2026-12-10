@@ -3,7 +3,13 @@
 - **Status:** accepted
 - **Authority:** `docs/guides/deployment.md`
 - **Enforced-by:**
-  - `internal/coord.TestFleetTimeBracketsTheFleetsClockOnlyWhileAMeasureBoundsIt`
+  - `internal/fleettime.TestAClockBracketsTheFleetsTimeOnlyWhileAMeasureBoundsIt`
+  - `internal/fleettime.TestADeadlineAnotherNodeStampedIsNeverPassedEarly`
+  - `internal/fleettime.TestALapseAnotherNodeStampedIsNeverHonouredLate`
+  - `internal/fleettime.TestAStartAnotherNodeStampedIsNeverAgedEarly`
+  - `internal/fleettime.TestAProofAnotherNodeStampedIsNeverFreshLate`
+  - `internal/fleettime.TestTheCompilerRefusesAStampWherePolarityWouldBreak`
+  - `internal/fleettime.TestAZeroDeadlineHasPassed`
   - `internal/runtoken.TestATokenIsStampedAtTheLatestAndJudgedAtTheEarliest`
   - `internal/iam/session.TestADeadlineAnotherNodeSignedIsNeverReadAsPassedEarly`
   - `internal/artifactserve/ticket.TestATicketAnotherNodeMintedIsNeverExpiredEarly`
@@ -20,7 +26,7 @@
 ## The decision
 
 **A deadline one node signs and another judges is read on fleet time as an
-interval** (`coord.FleetTime`, over ADR-0201's offset and its bound `within`):
+interval** (`internal/fleettime`, over ADR-0201's offset and its bound `within`):
 the signing node stamps at its **latest**, its clock less its offset plus
 `within`, and the judging node reads at its **earliest**, its clock less its
 offset less `within`. A deadline `L` is then honoured over
@@ -28,6 +34,15 @@ offset less `within`. A deadline `L` is then honoured over
 never early. The signer's bound rides inside the instant it stamps, so no
 token or record carries a new field (a run token stays `rt1`), and a rolling
 upgrade mixes builds freely.
+
+**The edge is the type's, never the caller's.** No raw edge leaves
+`internal/fleettime`; an instant leaves as one of four stamps, each minting
+and judging on the edges its promise needs, none converting to another nor
+comparing with a raw time: a `Deadline` promises its holder at least `L`
+(never early), a `Lapse` its grantor at most `L` (never late), a `Started` an
+age for its holder (never aged early) and a `Proved` one for its grantor
+(never fresh late). A zero `Deadline` or `Lapse` has passed, a zero `Started`
+is never older and a zero `Proved` never fresh, and a zero `Clock` panics.
 
 It covers a person's session (idle and absolute deadlines, and its row's
 standing: a session's name, a named sign-out, the sessions listing), an artifact's
@@ -45,7 +60,7 @@ clock-safe.
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the
 register, or a measure erring past `objstore.AssumedClockSkew` (or past a
-tighter cap a window asks, `FleetTime.WithinAtMost`). Then a deadline is
+tighter cap a window asks, `fleettime.Clock.WithinAtMost`). Then a deadline is
 honoured late or refused early by the two raw clocks' difference, and an
 unmeasured signer ahead of the fleet stamps a later expiry than it should.
 

@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -432,7 +433,7 @@ func (e *Engine) AnyPerson(ctx context.Context) (bool, error) {
 // administrator a stolen laptop's session had ended. An unreadable log end is
 // unknown too.
 func (e *Engine) SessionStanding(ctx context.Context, lineage string,
-	now time.Time) (string, bool, error) {
+	fleet fleettime.Clock) (string, bool, error) {
 
 	c := e.core.Load()
 	if c == nil {
@@ -442,7 +443,7 @@ func (e *Engine) SessionStanding(ctx context.Context, lineage string,
 	if err != nil {
 		return "", false, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
 	}
-	return c.iamReader.SessionStanding(ctx, lineage, now, end)
+	return c.iamReader.SessionStanding(ctx, lineage, fleet, end)
 }
 
 // SessionsToSignOut is the sessions a back-channel logout ends, proved at the

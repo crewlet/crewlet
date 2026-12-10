@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -127,7 +128,7 @@ func fixtureSigner(t *testing.T) *session.Signer {
 			ActiveID: "k1",
 			Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "a-fixture-signing-key"}},
 		},
-		Clock: runtoken.LocalClock(func() time.Time { return clock }),
+		Clock: fleettime.New(func() time.Time { return clock }, nil),
 	})
 	if err != nil {
 		t.Fatalf("session.New: %v", err)
@@ -162,7 +163,7 @@ func (stubDirectory) InvitationByID(context.Context, string) (iamdomain.Invitati
 	return iamdomain.InvitationRow{Vouched: true}, nil
 }
 
-func (stubDirectory) SessionStanding(context.Context, string, time.Time) (string, bool, error) {
+func (stubDirectory) SessionStanding(context.Context, string, fleettime.Clock) (string, bool, error) {
 	return "", false, nil
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -316,9 +317,9 @@ type signInDirectory struct {
 }
 
 func (d signInDirectory) SessionStanding(ctx context.Context, lineage string,
-	now time.Time) (string, bool, error) {
+	fleet fleettime.Clock) (string, bool, error) {
 
-	return d.engine.SessionStanding(ctx, lineage, now)
+	return d.engine.SessionStanding(ctx, lineage, fleet)
 }
 
 func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,

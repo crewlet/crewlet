@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -58,7 +59,7 @@ func newSignedIn(t *testing.T) *signedIn {
 	// A FIXED INSTANT, so a deadline is a value the test names rather than
 	// something it has to wait for.
 	c := &clock{at: time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)}
-	signer, err := session.New(session.Options{Material: keyring(), Clock: runtoken.LocalClock(c.now)})
+	signer, err := session.New(session.Options{Material: keyring(), Clock: fleettime.New(c.now, nil)})
 	if err != nil {
 		t.Fatalf("build a signer: %v", err)
 	}
@@ -68,7 +69,7 @@ func newSignedIn(t *testing.T) *signedIn {
 	}
 	cookie, err := signer.Mint(session.Mint{
 		Lineage: lineage, Person: personID, Epoch: 3, Generation: 1,
-		StartPosition: startPos, SignedInAt: c.at, AbsoluteExpiresAt: c.at.Add(absolute),
+		StartPosition: startPos, SignedInAt: fleettime.StoredStarted(c.at), AbsoluteExpiresAt: fleettime.StoredDeadline(c.at.Add(absolute)),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)
@@ -272,7 +273,7 @@ func TestABearerSignedUnderADroppedKeyIsRefused(t *testing.T) {
 	// The same fleet, after the operator dropped k2 and kept k1 active.
 	dropped, err := session.New(session.Options{
 		Material: runtoken.OneKey("k1", "the-previous-key-material"),
-		Clock:    runtoken.LocalClock(rig.clock.now),
+		Clock:    fleettime.New(rig.clock.now, nil),
 	})
 	if err != nil {
 		t.Fatalf("build the rotated signer: %v", err)
@@ -301,7 +302,7 @@ func TestAddingAKeyLogsNobodyOutAndTheReissueMovesThem(t *testing.T) {
 	// The fleet before k2 existed mints the cookie...
 	before, err := session.New(session.Options{
 		Material: runtoken.OneKey("k1", "the-previous-key-material"),
-		Clock:    runtoken.LocalClock(rig.clock.now),
+		Clock:    fleettime.New(rig.clock.now, nil),
 	})
 	if err != nil {
 		t.Fatalf("build the old signer: %v", err)
@@ -309,7 +310,7 @@ func TestAddingAKeyLogsNobodyOutAndTheReissueMovesThem(t *testing.T) {
 	cookie, err := before.Mint(session.Mint{
 		Lineage: rig.lineage, Person: personID, Epoch: 3, Generation: 1,
 		StartPosition: startPos,
-		SignedInAt:    rig.clock.now(), AbsoluteExpiresAt: rig.clock.now().Add(absolute),
+		SignedInAt:    fleettime.StoredStarted(rig.clock.now()), AbsoluteExpiresAt: fleettime.StoredDeadline(rig.clock.now().Add(absolute)),
 	})
 	if err != nil {
 		t.Fatalf("mint under the old key: %v", err)
@@ -349,11 +350,11 @@ func TestAMintMissingAFactANodeNeedsIsRefused(t *testing.T) {
 	rig := newSignedIn(t)
 	for name, in := range map[string]session.Mint{
 		"no lineage at all": {
-			Person: personID, SignedInAt: rig.clock.now(), AbsoluteExpiresAt: rig.clock.now().Add(absolute),
+			Person: personID, SignedInAt: fleettime.StoredStarted(rig.clock.now()), AbsoluteExpiresAt: fleettime.StoredDeadline(rig.clock.now().Add(absolute)),
 		},
 		"no person": {
 			Lineage:           rig.lineage,
-			AbsoluteExpiresAt: rig.clock.now().Add(absolute),
+			AbsoluteExpiresAt: fleettime.StoredDeadline(rig.clock.now().Add(absolute)),
 		},
 		"no absolute deadline": {Lineage: rig.lineage, Person: personID},
 	} {
@@ -426,7 +427,7 @@ func TestTheCookieCarriesEveryAttributeThatMakesItSafe(t *testing.T) {
 		write func(w http.ResponseWriter, external string)
 	}{
 		{"an issued cookie's", func(w http.ResponseWriter, external string) {
-			session.Issue(w, external, "v2.value", expires)
+			session.Issue(w, external, "v2.value", fleettime.StoredDeadline(expires))
 		}},
 	} {
 		got := oneCookie(t, writer.name, func(w http.ResponseWriter) { writer.write(w, https) })
@@ -525,7 +526,7 @@ func TestOnlyASignOutEmptiesTheBrowsersCache(t *testing.T) {
 			empties string
 		}{
 			{"an issued cookie", func(w http.ResponseWriter) {
-				session.Issue(w, external, "v3.value", expires)
+				session.Issue(w, external, "v3.value", fleettime.StoredDeadline(expires))
 			}, ""},
 			{"a refused session's end", func(w http.ResponseWriter) { session.End(w, external) }, ""},
 			{"a sign-out", func(w http.ResponseWriter) { session.SignOut(w, external) }, `"cache"`},

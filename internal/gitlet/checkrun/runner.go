@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/gitletfault"
 	"github.com/crewlet/crewlet/internal/httpx"
@@ -211,21 +212,14 @@ type Options struct {
 	Metrics *metrics.Recorder
 	Logger  *slog.Logger
 	Now     func() time.Time
-	// Clock is the fleet's time a claim stamps its row's StartedAt on; nil is
-	// Now, this node's own clock alone.
-	Clock Clock
+	// Clock is the fleet's time a claim stamps its row's StartedAt on, which
+	// another node's sweep ages (ADR-0203); zero is Now, this node's own
+	// clock alone.
+	Clock fleettime.Clock
 	// Unread reports an error the estate answers where nothing ran a request and a data node
 	// refused a key it carries; an ending so refused is sent again without its counts. Nil sends
 	// no ending again without its counts.
 	Unread func(error) bool
-}
-
-// Clock is the fleet's time a running attempt's StartedAt is stamped on, at
-// the latest, and aged on by another node's sweep, at the earliest, so a
-// sweep never ends a live check early (coord.FleetTime, ADR-0203).
-type Clock interface {
-	Latest() time.Time
-	Earliest() time.Time
 }
 
 // ErrOptions is an Options value New refuses, wrapped naming every field.
@@ -321,6 +315,9 @@ func New(o Options) (*Runner, error) {
 	}
 	if r.now == nil {
 		r.now = func() time.Time { return time.Now().UTC() }
+	}
+	if r.o.Clock.IsZero() {
+		r.o.Clock = fleettime.New(r.now, nil)
 	}
 	r.life, r.cancel = context.WithCancel(context.Background())
 	return r, nil
@@ -738,15 +735,10 @@ func (r *Runner) runs(attempt gitlet.CheckKey) bool {
 	return r.running[attempt]
 }
 
-// stamp is the instant a claim writes on its row, which the home's sweep ages
-// on another node: the fleet's latest, this node's own clock where Options
-// names no fleet time.
-func (r *Runner) stamp() time.Time {
-	if r.o.Clock == nil {
-		return r.now()
-	}
-	return r.o.Clock.Latest()
-}
+// stamp is the start a claim writes on its row, which the home's sweep ages
+// on another node: on the fleet's time, this node's own clock where Options
+// names none.
+func (r *Runner) stamp() fleettime.Started { return r.o.Clock.Started() }
 
 // claim asks for c claimed by this node at started, and answers whether this
 // node holds it: applied with this node the holder the join kept, or,
@@ -754,8 +746,8 @@ func (r *Runner) stamp() time.Time {
 // claim refused, lost or unreadable starts no box (package doc, "The claim
 // before the box"); an attempt held with nothing run is ended by the home's
 // sweep once its claim outlives its check's timeout.
-func (r *Runner) claim(ctx context.Context, c gitlet.RunnableCheck, started time.Time) bool {
-	res, err := r.o.Estate.Checks(ctx, gitlet.ChecksRequest{OpID: statelog.NewOpID(started, "code_check_claim"),
+func (r *Runner) claim(ctx context.Context, c gitlet.RunnableCheck, started fleettime.Started) bool {
+	res, err := r.o.Estate.Checks(ctx, gitlet.ChecksRequest{OpID: statelog.NewOpID(started.Shown(), "code_check_claim"),
 		Started: &gitlet.CheckStarted{CheckKey: c.CheckKey, Runner: r.o.NodeID,
 			Placement: gitlet.PlacementContainer, StartedAt: started}})
 	switch {
@@ -784,7 +776,7 @@ func (r *Runner) claim(ctx context.Context, c gitlet.RunnableCheck, started time
 	}
 	row := back.Checks[0]
 	return row.State == gitlet.CheckStateRunning && row.Runner == r.o.NodeID &&
-		row.StartedAt.UnixMicro() == started.UnixMicro()
+		row.StartedAt.Shown().UnixMicro() == started.Shown().UnixMicro()
 }
 
 // endUnrun ends c `errored defs_invalid` with why, unclaimed: a check of a

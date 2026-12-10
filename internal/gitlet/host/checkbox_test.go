@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
@@ -81,7 +82,7 @@ func TestACheckTokenNamesItsAttempt(t *testing.T) {
 	if got, ok := other.Verify(token); ok {
 		t.Errorf("a node over another keyring admitted a check token: %+v", got)
 	}
-	bridge, err := runtoken.New(runtoken.Options{Domain: "crewlet.mcp.v1", Material: boxRing("k1", k), Clock: runtoken.LocalClock(clock)})
+	bridge, err := runtoken.New(runtoken.Options{Domain: "crewlet.mcp.v1", Material: boxRing("k1", k), Clock: fleettime.New(clock, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +251,7 @@ func queueCheck(t *testing.T, f *gitlettest.SoloFleet, key gitlet.CheckKey) {
 			Purpose: gitlet.PurposeTip, Reason: gitlet.QueueDispatch, QueuedAt: time.Now(),
 			Def: &gitlet.CheckDef{Name: key.Name, Run: "make test", TimeoutSeconds: 600}}},
 		{OpID: statelog.NewOpID(time.Now(), "code_check_claim"), Started: &gitlet.CheckStarted{CheckKey: key,
-			Runner: "git-a", Placement: gitlet.PlacementContainer, StartedAt: time.Now()}},
+			Runner: "git-a", Placement: gitlet.PlacementContainer, StartedAt: fleettime.StoredStarted(time.Now())}},
 	} {
 		if res, err := served.PublishChecks(t.Context(), req); err != nil || res.Row == nil {
 			t.Fatalf("publish a check record: %+v %v", res, err)

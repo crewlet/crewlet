@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -28,8 +29,8 @@ func TestAttributesOutOfPlaceAreMalformedEvenSigned(t *testing.T) {
 	fixed := Bearer{
 		KeyTag: signer.activeTag, Generation: 1, Lineage: lineage,
 		Person: "token:ops", StartPosition: 9,
-		AbsoluteExpiresAt: time.Unix(2_000_000_000, 0).UTC(),
-		IdleExpiresAt:     time.Unix(2_000_000_000, 0).UTC(),
+		AbsoluteExpiresAt: fleettime.StoredDeadline(time.Unix(2_000_000_000, 0).UTC()),
+		IdleExpiresAt:     fleettime.StoredDeadline(time.Unix(2_000_000_000, 0).UTC()),
 	}.payload()
 	signed := func(attrs ...string) string {
 		payload := strings.Join(append([]string{fixed}, attrs...), ".")

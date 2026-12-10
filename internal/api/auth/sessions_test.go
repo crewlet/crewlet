@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -55,7 +56,7 @@ func newSignedIn(t *testing.T) *signedIn {
 	at := time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)
 	signer, err := session.New(session.Options{
 		Material: sessionKeyring(),
-		Clock:    runtoken.LocalClock(func() time.Time { return at }),
+		Clock:    fleettime.New(func() time.Time { return at }, nil),
 	})
 	if err != nil {
 		t.Fatalf("build a signer: %v", err)
@@ -63,7 +64,7 @@ func newSignedIn(t *testing.T) *signedIn {
 	lineage := lineageAt(t, at)
 	cookie, err := signer.Mint(session.Mint{
 		Lineage: lineage, Person: sessionPerson, Epoch: 3, Generation: 1,
-		StartPosition: sessionStart, SignedInAt: at, AbsoluteExpiresAt: at.Add(8 * time.Hour),
+		StartPosition: sessionStart, SignedInAt: fleettime.StoredStarted(at), AbsoluteExpiresAt: fleettime.StoredDeadline(at.Add(8 * time.Hour)),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)

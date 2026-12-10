@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -236,7 +237,7 @@ func TestEveryHolderOnTheProposalLaneHasItsShareAtOnce(t *testing.T) {
 					RepoID: fmt.Sprintf("019a0c2e-0000-7000-8000-%012d", 200_000+i),
 					OID:    "1111111111111111111111111111111111111111", Name: "unit", Attempt: 1},
 					Runner: "git-1", Placement: gitlet.PlacementContainer,
-					StartedAt: time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)}})
+					StartedAt: fleettime.StoredStarted(time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC))}})
 			return err
 		})
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -31,7 +32,7 @@ func TestTheSessionsALogoutEndsAreReadAtTheLogsEnd(t *testing.T) {
 		if err := rig.draining(func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 				Lineage: lineage, Person: person, IssuerSession: under,
-				AbsoluteExpiresAt: time.Now().UTC().Add(time.Hour),
+				AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
 				OpID:              "session:" + lineage,
 			})
 			return err
@@ -127,7 +128,7 @@ func TestALogoutEndsSessionsFromBeforeAReanchor(t *testing.T) {
 		if err := rig.draining(func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 				Lineage: lineage, Person: person,
-				AbsoluteExpiresAt: time.Now().UTC().Add(time.Hour),
+				AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
 				OpID:              "session:" + lineage,
 			})
 			return err

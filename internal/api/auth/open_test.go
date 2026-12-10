@@ -12,9 +12,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
-	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
 // openRig is a signed-in person whose session outlives its idle deadline, on a
@@ -31,7 +31,7 @@ func newOpenRig(t *testing.T) *openRig {
 	clock := s.at
 	signer, err := session.New(session.Options{
 		Material: sessionKeyring(),
-		Clock:    runtoken.LocalClock(func() time.Time { return clock }),
+		Clock:    fleettime.New(func() time.Time { return clock }, nil),
 	})
 	if err != nil {
 		t.Fatalf("build a signer: %v", err)
@@ -41,7 +41,7 @@ func newOpenRig(t *testing.T) *openRig {
 	absolute := s.at.Add(config.DefaultIdleTimeout + 12*time.Hour)
 	cookie, err := signer.Mint(session.Mint{
 		Lineage: s.lineage, Person: sessionPerson, Epoch: 3, Generation: 1,
-		StartPosition: sessionStart, SignedInAt: s.at, AbsoluteExpiresAt: absolute,
+		StartPosition: sessionStart, SignedInAt: fleettime.StoredStarted(s.at), AbsoluteExpiresAt: fleettime.StoredDeadline(absolute),
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)

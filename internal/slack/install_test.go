@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -85,7 +85,7 @@ func (r *installRig) build(t *testing.T, registry slack.Claims) *slack.Installs 
 		Sink:     func(context.Context) (provision.TokenSink, error) { return r.sink, nil },
 		Admin:    slack.NewAdmin(rewriting(t, r.ws)),
 		HTTP:     rewriting(t, r.ws),
-		Clock:    coord.NewFleetTime(func() time.Time { return r.now }, r.offset),
+		Clock:    fleettime.New(func() time.Time { return r.now }, r.offset),
 	})
 	if err != nil {
 		t.Fatal(err)

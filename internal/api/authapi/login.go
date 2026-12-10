@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -776,8 +777,8 @@ type signIn struct {
 	// sign-in and deadline, which the replacement keeps — see [Service.StepUp].
 	stepUp   bool
 	replaces string
-	signedIn time.Time
-	absolute time.Time
+	signedIn fleettime.Started
+	absolute fleettime.Deadline
 
 	// provedAt is when this sign-in's person proved who they are where that
 	// was NOT here and now; nil for every way in that was (password, second
@@ -911,8 +912,8 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 	}
 	// A REPLACEMENT CONTINUES ITS SESSION'S SIGN-IN AND DEADLINE, so a step-up
 	// never stretches a session past the lifetime it signed in under.
-	signedIn := s.signer.Now()
-	expires := signedIn.Add(s.policy().SessionLifetime)
+	signedIn := s.signer.Clock().Started()
+	expires := signedIn.Deadline(s.policy().SessionLifetime)
 	if !how.absolute.IsZero() {
 		signedIn, expires = how.signedIn, how.absolute
 	}
@@ -1070,7 +1071,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		s.audit.Emit(r.Context(), types.IAMSessionStarted{
 			Person: held.ID, Login: held.Login, Method: how.method,
 			Lineage: lineage.String(), Remote: s.sourceOf(r),
-			SecondFactor: how.factor, ExpiresAt: expires,
+			SecondFactor: how.factor, ExpiresAt: expires.Shown(),
 		})
 	}
 	status := statusSignedIn
@@ -1079,7 +1080,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 	}
 	return loginResponse{
 		Person: held.ID, Login: held.Login, Seat: held.Seat,
-		ExpiresAt: expires, Position: at.String(), Status: status,
+		ExpiresAt: expires.Shown(), Position: at.String(), Status: status,
 	}, true
 }
 

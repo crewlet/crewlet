@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -192,7 +193,7 @@ func TestOtelTokensAreRefusedEveryWayTheyCanBeWrong(t *testing.T) {
 	clock := at
 	tokens := otelTokens(t, sandbox.OtelTokenOptions{
 		Material: runtoken.OneKey("k", "a-shared-signing-key"),
-		Clock:    runtoken.LocalClock(func() time.Time { return clock }),
+		Clock:    fleettime.New(func() time.Time { return clock }, nil),
 	})
 	good := minted(t, tokens, "trace-abc", 10*time.Minute)
 	if tokens.Validate(good) != "trace-abc" {

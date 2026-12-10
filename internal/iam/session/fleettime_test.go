@@ -7,34 +7,37 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 )
 
-// edges is a node's fleet time: the earliest and the latest the fleet's clock
-// can read, its measure's error either side.
+// edges is a node's fleet time: its clock reads the fleet's own, its measure
+// erring by err either side.
 type edges struct {
-	mu               sync.Mutex
-	earliest, latest time.Time
+	mu  sync.Mutex
+	at  time.Time
+	err time.Duration
 }
 
-func (e *edges) Latest() time.Time {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.latest
-}
-
-func (e *edges) Earliest() time.Time {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.earliest
+// clock is e as a node's fleet time.
+func (e *edges) clock() fleettime.Clock {
+	return fleettime.New(func() time.Time {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return e.at
+	}, func() (time.Duration, time.Duration, bool) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return 0, e.err, true
+	})
 }
 
 // reads sets the edges to the fleet's time at, erring by err either side.
 func (e *edges) reads(at time.Time, err time.Duration) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.earliest, e.latest = at.Add(-err), at.Add(err)
+	e.at, e.err = at, err
 }
 
 // A DEADLINE ANOTHER NODE SIGNED IS NEVER READ AS PASSED EARLY: the signing
@@ -58,18 +61,18 @@ func TestADeadlineAnotherNodeSignedIsNeverReadAsPassedEarly(t *testing.T) {
 		limits := func() session.Limits { return tc.limits }
 		signing, judging := &edges{}, &edges{}
 		signing.reads(fleet, 3*time.Second)
-		signer, err := session.New(session.Options{Material: keyring(), Clock: signing, Limits: limits})
+		signer, err := session.New(session.Options{Material: keyring(), Clock: signing.clock(), Limits: limits})
 		if err != nil {
 			t.Fatalf("%s: build the signing node's signer: %v", tc.name, err)
 		}
-		judge, err := session.New(session.Options{Material: keyring(), Clock: judging, Limits: limits})
+		judge, err := session.New(session.Options{Material: keyring(), Clock: judging.clock(), Limits: limits})
 		if err != nil {
 			t.Fatalf("%s: build the judging node's signer: %v", tc.name, err)
 		}
-		signedIn := signer.Now()
+		signedIn := signer.Clock().Started()
 		cookie, err := signer.Mint(session.Mint{
 			Lineage: uuid.Must(uuid.NewV7()), Person: personID, Epoch: 3, Generation: 1, StartPosition: startPos,
-			SignedInAt: signedIn, AbsoluteExpiresAt: signedIn.Add(tc.limits.Lifetime),
+			SignedInAt: signedIn, AbsoluteExpiresAt: signedIn.Deadline(tc.limits.Lifetime),
 		})
 		if err != nil {
 			t.Fatalf("%s: mint: %v", tc.name, err)

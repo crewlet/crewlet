@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -91,7 +92,7 @@ type InstallOptions struct {
 
 	// Clock is the fleet's time; the zero value is the wall clock. A link is
 	// minted on one node and landed on whichever the browser reaches.
-	Clock coord.FleetTime
+	Clock fleettime.Clock
 }
 
 // Installs mints install links and completes the installs they return.
@@ -108,6 +109,9 @@ func NewInstalls(opts InstallOptions) (*Installs, error) {
 		return nil, errors.New("slack: no claim registry to record install links in")
 	case opts.Base == nil || opts.Resolve == nil || opts.Sink == nil:
 		return nil, errors.New("slack: an install needs the public base, the sealed store and a sink")
+	}
+	if opts.Clock.IsZero() {
+		opts.Clock = fleettime.New(nil, nil)
 	}
 	opts.Clock = opts.Clock.WithinAtMost(installClockErr)
 	if opts.Admin == nil {
@@ -189,7 +193,9 @@ func (i *Installs) Link(ctx context.Context, handle, appID string) (string, erro
 	// fleet never handed out is still refused at the landing. And after the
 	// state is minted, so a subject the signer refuses records no nonce: a
 	// state not recorded is one never handed out.
-	first, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), claimAge, i.opts.Clock.Latest())
+	// THE REGISTRY TAKES AN INSTANT, not a stamp: the issued claim is
+	// stamped where a Started is, at the fleet's latest, shown.
+	first, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), claimAge, i.opts.Clock.Started().Shown())
 	if err != nil {
 		return "", registryDown("this engine could not record the install link", err)
 	}
@@ -258,8 +264,9 @@ func (i *Installs) open(state string) (handle, appID, nonce string, ok bool) {
 // cannot answer.
 func (i *Installs) spend(ctx context.Context, nonce string) error {
 	// JUDGED AT THE EARLIEST, the spent claim stamped there too: the bound
-	// on [installClockErr] is worked for exactly that.
-	now := i.opts.Clock.Earliest()
+	// on [installClockErr] is worked for exactly that. The registry takes
+	// an instant, so it is the one a Proved stamps at, shown.
+	now := i.opts.Clock.Proved().Shown()
 	unissued, err := i.opts.Claims.Claim(ctx, issuedKey(nonce), claimAge, now)
 	if err != nil {
 		return registryDown(unusedUnconfirmed, err)

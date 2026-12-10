@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
 )
@@ -180,7 +181,7 @@ type Session struct {
 
 	// AbsoluteExpiresAt is the deadline no re-issue moves. The idle deadline
 	// rides in the bearer's own signature, so moving it costs no store write.
-	AbsoluteExpiresAt time.Time `json:"absolute_expires_at,omitzero"`
+	AbsoluteExpiresAt fleettime.Deadline `json:"absolute_expires_at,omitzero"`
 
 	// ProvedAt is when the holder proved who they are to open this session (a
 	// password and second factor, or an invitation), which a step-up surface
