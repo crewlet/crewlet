@@ -474,20 +474,20 @@ func checkIncarnation(node, process string) error {
 	return nil
 }
 
-// ResumeTurn hands a parked turn to the runner on node, in the process
-// incarnation names ([NewTurn.Incarnation]).
-func (w *Writer) ResumeTurn(ctx context.Context, c Call, turn uuid.UUID, node, incarnation string) (statelog.Result,
+// ResumeTurn hands a parked turn to the runner on node, in process, its
+// incarnation ([NewTurn.Incarnation]).
+func (w *Writer) ResumeTurn(ctx context.Context, c Call, turn uuid.UUID, node, process string) (statelog.Result,
 	error) {
 
 	if err := errors.Join(checkText("the node", node, TitleMaxBytes),
-		checkText("the incarnation", incarnation, TitleMaxBytes),
-		checkIncarnation(node, incarnation)); err != nil {
+		checkText("the incarnation", process, TitleMaxBytes),
+		checkIncarnation(node, process)); err != nil {
 		return statelog.Result{}, err
 	}
 	return w.onTurn(ctx, c, turn, OpTurnResumed, statelog.PatternArbitrated,
 		[]wire.TurnState{wire.TurnWaitingForApproval},
 		func(uuid.UUID) (any, error) {
-			return TurnResumed{V: baseRecordVersion, Node: node, Incarnation: incarnation}, nil
+			return TurnResumed{V: baseRecordVersion, Node: node, Incarnation: process}, nil
 		})
 }
 
