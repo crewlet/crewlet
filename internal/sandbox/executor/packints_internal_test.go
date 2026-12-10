@@ -100,20 +100,24 @@ func sizesUnheld(script string) []string {
 // may be mksh, whose integers wrap at 2³¹, so a size of 2 GiB or more compared
 // or summed as it reads would wrap into one a bound holds. Every script that
 // reads a size (each harness's packs, a run's, one on demand, one beside a
-// working harness and a save, and the run's measure of OpenCode's context)
+// working harness and a save, the run's measure of OpenCode's context,
+// Copilot's relaunch, a read of a box's files and of a chat's point)
 // multiplies nothing in its shell, sums and compares no count off wc but
 // after a test of its digits ([sizePast], [sizeWithin], [sizeBelow]), and is
-// handed no number of 2³¹ or more.
+// handed no number of 2³¹ or more; and every file whose scripts read a size
+// off wc has its scripts read here.
 //
 // Mutation: compare a size off wc in a test again, multiply the save's need
-// in the shell, or read OpenCode's context page as $((ctxsize)), and a script
-// goes red.
+// in the shell, read OpenCode's context page as $((ctxsize)), or Copilot's
+// attempt from $((so + 1)), and a script goes red.
 func TestEveryBoxScriptHoldsItsSizesInAShellOf32BitIntegers(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/home/user"}
 	const id = "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b"
 	staged, dest := p.SessionPackStaging("t"), p.SessionPackHeld("t")
-	scripts := map[string]string{"OpenCode's context": openCodeContext(p, openCodeTimes{})}
+	scripts := map[string]string{"OpenCode's context": openCodeContext(p, openCodeTimes{}),
+		"Copilot's attempts": copilotAttempts(p, "copilot"), "a read of a box's files": boxFilesCommand([]string{"a"}),
+		"a chat's point": chatPointScript(p, chatPointRead{context: true})}
 	for name, c := range map[string]interface {
 		carrier
 		saver
@@ -132,6 +136,27 @@ func TestEveryBoxScriptHoldsItsSizesInAShellOf32BitIntegers(t *testing.T) {
 	for which, script := range scripts {
 		for _, unheld := range sizesUnheld(script) {
 			t.Errorf("%s %s", which, unheld)
+		}
+	}
+	// The files whose scripts the case reads: a new one reading a size off wc
+	// joins them, its scripts above.
+	read := map[string]bool{"boxread.go": true, "chatpoint.go": true, "claudecode.go": true, "copilotrepo.go": true,
+		"grok.go": true, "opencode.go": true, "trim.go": true, "trimwhole.go": true}
+	files, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		name := f.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(src), "wc -c") && !read[name] {
+			t.Errorf("%s reads a size off wc in a script this case does not read", name)
 		}
 	}
 }

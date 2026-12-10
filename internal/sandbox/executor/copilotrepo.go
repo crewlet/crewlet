@@ -133,8 +133,12 @@ func copilotAttempts(paths Paths, harness string) string {
 	line(`[ ! -s %s ] || [ ! -d "$rr" ] || cat %[1]s >> "$rr/skipped"`, q(paths.CopilotExtensionOff()))
 	line(`ks=%s/"$s"/%s; kf=-keep kv=-1 n=0 at=0`, sessions, copilotKeptSets)
 	line(`[ "$k" = no ] || { kf=-kept; kv=$ks; }`)
-	line(`refused() { tail -c +"$((so + 1))" %[1]s 2> /dev/null | grep -qF '"warningType":"%[2]s"' && `+
-		`! tail -c +"$((so + 1))" %[1]s 2> /dev/null | grep -qF '"type":"assistant.message"'; }`, res, copilotStaticBlocked)
+	// WHAT THIS ATTEMPT WROTE, past the so bytes the result held at its launch:
+	// from the last of them, which the second tail drops, so the shell adds
+	// nothing to a size (mksh's integers wrap at 2³¹).
+	line(`fresh() { if [ "$so" = 0 ]; then cat %[1]s; else tail -c +"$so" %[1]s | tail -c +2; fi 2> /dev/null; }`, res)
+	line(`refused() { fresh | grep -qF '"warningType":"%[1]s"' && ! fresh | grep -qF '"type":"assistant.message"'; }`,
+		copilotStaticBlocked)
 	// THE STORE CHECK'S NODE, asked only once a relaunch is due: node:sqlite
 	// loads without a flag from Node 22.13 and 23.4, and Copilot names no floor
 	// (a standalone Copilot needs no node at all), so a launch that fits needs none.
@@ -149,7 +153,7 @@ func copilotAttempts(paths Paths, harness string) string {
 	b.WriteString(copilotLaunchCompose(paths, `"$kf" "$kv"`))
 	line(`printf '%%s\n' "$at" > %s && rm -f %s || exit 1`, q(paths.CopilotAttempt()), q(paths.CopilotArmed()))
 	line(`[ "$at" = 1 ] || exec < "$bf"`)
-	line(`so=$(wc -c < %s 2> /dev/null) || so=0`, res)
+	line(`so=$(wc -c < %s 2> /dev/null | tr -d ' '); case $so in ''|*[!0-9]*) so=0;; esac`, res)
 	b.WriteString(launchHarness(harness, paths))
 	line(`{ [ -z "$endedas" ] && [ "$code" != 0 ] && refused; } || break`)
 	line(`if [ "$k" = yes ]; then %s; break; fi`, refused("resume"))
