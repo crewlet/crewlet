@@ -19,7 +19,8 @@ import (
 
 // THE STAND-IN WHOSE BROWSER A PERSON TAKES: [ModeTaken], [ModeBrowse]'s run
 // making the calls its case expects refused while a person holds the
-// browser, and as their control ends, and filing each answer for the case.
+// browser, and as their control ends, waiting for it back once, and filing
+// each answer for the case.
 
 // browseScript is what a browse mode's runs do: the first run's, which asks,
 // and the script of the run carrying it on.
@@ -34,9 +35,10 @@ var browseScripts = map[string]browseScript{
 	ModeTaken:  {ask: takenAsk, carryOn: takenCarryOn},
 }
 
-// TakenCall is one browser call a [ModeTaken] run made, as it files it in
-// [TakenCalls]: the tool it called, whether it was answered as an error, as
-// the box answers a call it refused or stopped, and the text it was answered.
+// TakenCall is one browser call a [ModeTaken] run made, or its wait for the
+// browser back, as it files it in [TakenCalls]: the tool it called, whether it
+// was answered as an error, as the box answers a call it refused or stopped,
+// and the text it was answered.
 type TakenCall struct {
 	Tool  string `json:"tool"`
 	Error bool   `json:"error"`
@@ -95,8 +97,10 @@ func takenAsk(ctx context.Context, args codingArgs, hooks codingHooks, thread *c
 }
 
 // takenCarryOn is a [ModeTaken] run carrying on one that asked: it makes two
-// calls, holds until released, makes a third, its first since its case
-// handed its browser back, holds again, then submits as [browseCarryOn] does.
+// calls, holds until released, waits for its browser back over the bridge,
+// holds again, makes a third call, its first since its wait was answered,
+// holds again, makes a fourth, its first since its case next handed its
+// browser back, holds again, then submits as [browseCarryOn] does.
 func takenCarryOn(ctx context.Context, args codingArgs, hooks codingHooks, thread *codingSessionThread,
 	stream codingStream) error {
 	s, err := openBrowse(ctx, args)
@@ -104,7 +108,7 @@ func takenCarryOn(ctx context.Context, args codingArgs, hooks codingHooks, threa
 		return err
 	}
 	defer s.close()
-	stream.init([]string{"browser_tabs", toolname.SubmitWork})
+	stream.init([]string{"browser_tabs", toolname.WaitForBrowser, toolname.SubmitWork})
 	release := os.Getenv(ReleaseEnv)
 	for range 2 {
 		if err = s.file(ctx, hooks, thread, stream, release); err != nil {
@@ -114,8 +118,16 @@ func takenCarryOn(ctx context.Context, args codingArgs, hooks codingHooks, threa
 	if err = browseHold(release); err != nil {
 		return err
 	}
-	if err = s.file(ctx, hooks, thread, stream, release); err != nil {
+	if err = s.waitFiled(ctx, hooks, thread, stream, release); err != nil {
 		return err
+	}
+	for range 2 {
+		if err = browseHold(release); err != nil {
+			return err
+		}
+		if err = s.file(ctx, hooks, thread, stream, release); err != nil {
+			return err
+		}
 	}
 	if err = browseHold(release); err != nil {
 		return err
@@ -143,16 +155,38 @@ func (s browseSessions) file(ctx context.Context, hooks codingHooks, thread *cod
 	}
 	text := CallText(res)
 	stream.toolResult(id, text, res.IsError)
-	raw, err := json.Marshal(TakenCall{Tool: call.Tool, Error: res.IsError, Text: text})
+	return fileTaken(release, TakenCall{Tool: call.Tool, Error: res.IsError, Text: text})
+}
+
+// fileTaken appends call to the [TakenCalls] file beside release, a JSON line.
+func fileTaken(release string, call TakenCall) error {
+	raw, err := json.Marshal(call)
 	if err != nil {
 		return err
 	}
 	f, err := os.OpenFile(TakenCalls(release), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return fmt.Errorf("filing the browser's answer: %w", err)
+		return fmt.Errorf("filing the %s answer: %w", call.Tool, err)
 	}
 	_, err = f.Write(append(raw, '\n'))
 	return errors.Join(err, f.Close())
+}
+
+// waitFiled calls the seat's wait for its browser back over the bridge, as
+// [browseSessions.ask] asks, and files its answer in [TakenCalls] beside
+// release, refused or not, as [browseSessions.file] files a browser call's.
+func (s browseSessions) waitFiled(ctx context.Context, hooks codingHooks, thread *codingSessionThread,
+	stream codingStream, release string) error {
+	id := ClaudeID("toolu_")
+	input := map[string]any{}
+	stream.toolUse(id, toolname.WaitForBrowser, input)
+	out, failed, err := callOverBridge(ctx, hooks, thread, s.bridge, toolServerName, id, toolname.WaitForBrowser,
+		input)
+	if err != nil {
+		return err
+	}
+	stream.toolResult(id, out, failed)
+	return fileTaken(release, TakenCall{Tool: toolname.WaitForBrowser, Error: failed, Text: out})
 }
 
 // nextCall is the call the [NextCall] file beside release names, removed once
