@@ -157,19 +157,17 @@ func (a API) String() string {
 }
 
 // RequestTerm is how long one request of a client [API.Client] builds waits
-// for its answer when its caller set no deadline: the client's DefaultTimeout,
-// the client library's own five seconds, stated here so a release cannot move
-// what the engine is sized against: a hedged read's bound ([Leader]), a
-// coordination compare-and-set's wait on a leader's in-flight answer
-// (internal/jsinflight's Decide), boot steps and duty ticks.
-//
-// A PUBLISH'S ACKNOWLEDGEMENT is milliseconds (a raft commit, ~1.5 ms idle),
-// so one unanswered at five seconds will never be answered; it cannot be
-// re-asked (a second publish is a second write), so it holds ONE request, and
-// one across a link is given more ([WriteSends], [WriteBound], [Budget]).
-// NOT A METADATA WRITE: a stream's or consumer's create, update or delete is
-// file-store work a loaded member takes seconds over, and waits
-// [jsprovision.AskTerm] (#2468); a metadata read waits [jsprovision.ReadTerm].
+// for its answer when its caller set no deadline: the client library's own
+// five seconds, stated here so a release cannot move what the engine is sized
+// against: a hedged read's bound ([Leader]), a coordination compare-and-set's
+// wait on a leader's in-flight answer (internal/jsinflight's Decide), boot
+// steps and duty ticks. IT IS A PUBLISH'S ACKNOWLEDGEMENT'S: milliseconds (a
+// raft commit), never answered if not by then, and never re-asked (a second
+// publish is a second write); one across a link is given more ([WriteSends],
+// [WriteBound], [Budget]). NOT A METADATA WRITE'S: a stream's or consumer's
+// create, update or delete is file-store work a loaded member takes seconds
+// over, and waits [jsprovision.AskTerm] (#2468); a metadata read waits
+// [jsprovision.ReadTerm].
 const RequestTerm = 5 * time.Second
 
 // WindowCrossing is the longest the bytes a link's window holds out, both
