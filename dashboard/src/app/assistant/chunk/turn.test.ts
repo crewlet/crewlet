@@ -672,6 +672,95 @@ describe("a reloaded transcript's compliance reads", () => {
   });
 });
 
+describe("a conversation read again", () => {
+  /** The engine's transcript of conversation `id`, one question for each of `turns`, none open. */
+  const read = (id: string, ...turns: string[]): TurnEvent => ({
+    type: "transcript",
+    transcript: {
+      conversation: {
+        id,
+        title: "Spend",
+        title_set_by: "model",
+        last_turn_state: null,
+        open_turn_id: null,
+        last_turn_browsing: false,
+        last_turn_needs_input: false,
+        created_at: "2026-10-24T09:00:00Z",
+        updated_at: "2026-10-24T09:05:00Z",
+        last_activity_at: "2026-10-24T09:05:00Z",
+      },
+      messages: turns.map((turn, i) => ({
+        id: `m${i}`,
+        turn_id: turn,
+        role: "user" as const,
+        text: "Who spent most?",
+        created_at: "2026-10-24T09:00:00Z",
+      })),
+      steps: [],
+      cards: [],
+      open_turn: null,
+      audit_reads: [],
+      turns: turns.map((turn) => ({ turn_id: turn, state: "completed" as const })),
+    },
+  });
+  const busy = {
+    code: "assistant_busy",
+    sentence: "Question limit reached.",
+    hint: null,
+    retryAfterSeconds: 30,
+    remedy: null,
+  };
+
+  // THIS TAB'S QUESTIONS THE ENGINE NEVER TOOK are in no read: those ending
+  // the conversation, on their way or turned away, stay at its end after
+  // what the read holds, a refusal's words with them; one the engine took is
+  // the read's to hold, one the thread went on past goes, as a reload drops
+  // it, and a transcript of another conversation keeps none. Mutation: draw
+  // the read's turns alone, or keep every question never taken, and this fails.
+  test("keeps this tab's questions the engine never took at its end, and a transcript of another keeps none", () => {
+    const OTHER = "99999999-9999-4999-8999-999999999999";
+    const TAKEN = "88888888-8888-4888-8888-888888888888";
+    const shown = after(read(CONV, TURN), {
+      ...SENT[0]!,
+      key: "k2",
+    } as TurnEvent);
+    const refused = reduce(reduce(shown, { type: "refused", key: "k2", refusal: busy }), {
+      ...SENT[0]!,
+      key: "k3",
+    } as TurnEvent);
+    const again = reduce(refused, read(CONV, TURN));
+    expect(again.turns.map((t) => [t.key, t.phase])).toEqual([
+      [TURN, "completed"],
+      ["k2", "refused"],
+      ["k3", "sending"],
+    ]);
+    expect(again.turns[1]!.refusal).toEqual(busy);
+    const taken = reduce(again, { type: "accepted", key: "k3", turnId: TAKEN, afterSeq: 0 });
+    expect(reduce(taken, read(CONV, TURN)).turns.map((t) => t.key)).toEqual([TURN]);
+    expect(reduce(refused, read(OTHER, TURN)).turns.map((t) => t.key)).toEqual([TURN]);
+  });
+
+  // A READ THE ENGINE ANSWERED AFTER TAKING THIS TAB'S QUESTION, before the
+  // answer to the question came, holds its turn: that is the question, and
+  // the one on its way leaves as the answer names it. Mutation: name the one
+  // on its way whatever the read holds, and the question is drawn twice.
+  test("draws once a question whose turn a read drew before the engine's answer to it came", () => {
+    const TAKEN = "88888888-8888-4888-8888-888888888888";
+    const sending = after(read(CONV, TURN), { ...SENT[0]!, key: "k2" } as TurnEvent);
+    const drawn = reduce(sending, read(CONV, TURN, TAKEN));
+    expect(drawn.turns.map((t) => [t.id, t.phase])).toEqual([
+      [TURN, "completed"],
+      [TAKEN, "completed"],
+      ["", "sending"],
+    ]);
+    const taken = reduce(drawn, { type: "accepted", key: "k2", turnId: TAKEN, afterSeq: 0 });
+    expect(taken.turns.map((t) => [t.id, t.phase])).toEqual([
+      [TURN, "completed"],
+      [TAKEN, "completed"],
+    ]);
+  });
+});
+
 describe("a reloaded transcript", () => {
   test("is grouped by turn, the page each question carried kept, and the open turn left open", () => {
     const view = after({

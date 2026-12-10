@@ -271,8 +271,8 @@ export interface ConversationView {
   /** The conversation was deleted while open here (in another tab, or found gone on a send). */
   deleted: boolean;
   /**
-   * Why this conversation, read again, could not be, with no read of it due:
-   * what is drawn may be behind until a read answers.
+   * Why this conversation, read again, could not be, for a reason no wait
+   * clears: what is drawn may be behind until a read answers.
    */
   behind: string | null;
 }
@@ -327,8 +327,8 @@ export type TurnEvent =
   | { type: "transcript"; transcript: AssistantTranscript }
   | { type: "opening"; id: string }
   | { type: "open_failed"; id: string; missing: boolean; sentence: string | null }
-  /** A read of conversation `id` again failed: `sentence` says why, or is null while one is due. */
-  | { type: "reread_failed"; id: string; sentence: string | null }
+  /** A read of conversation `id` again failed for a reason no wait clears, which `sentence` says. */
+  | { type: "reread_failed"; id: string; sentence: string }
   | { type: "renamed"; id: string; title: string }
   | { type: "deleted"; id: string }
   | { type: "reset" };
@@ -588,6 +588,19 @@ function applyFrame(turn: TurnView, frame: AssistantNarrowFrame): TurnView {
   }
 }
 
+/** `view` without question `key` on its way, if it is. */
+function withoutSending(view: ConversationView, key: string): ConversationView {
+  const turns = view.turns.filter((t) => t.key !== key || t.phase !== "sending");
+  return turns.length === view.turns.length ? view : { ...view, turns };
+}
+
+/** The questions at the end of `turns` the engine never took: on their way, or turned away. */
+function unsentTail(turns: readonly TurnView[]): TurnView[] {
+  let from = turns.length;
+  while (from > 0 && turns[from - 1]!.id === "") from -= 1;
+  return turns.slice(from);
+}
+
 /** A turn as a reloaded transcript describes it. */
 function fromTranscript(transcript: AssistantTranscript): TurnView[] {
   const order: string[] = [];
@@ -720,6 +733,10 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
         ],
       };
     case "accepted": {
+      // THE QUESTION'S TURN DRAWN ALREADY, by a read the engine answered after
+      // taking it: that is the question, as the engine holds it, and the one
+      // on its way leaves rather than drawing it twice.
+      if (view.turns.some((t) => t.id === event.turnId)) return withoutSending(view, event.key);
       const accepted = withTurn(
         view,
         (t) => t.key === event.key && t.phase === "sending",
@@ -745,13 +762,11 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
         (t) => t.key === event.key && t.phase === "sending",
         (t) => ({ ...t, phase: "refused", refusal: event.refusal }),
       );
-    case "withdrawn": {
+    case "withdrawn":
       // A QUESTION THE ENGINE TURNED AWAY FOR AN ANSWER STILL RUNNING leaves the
       // thread: its words wait to go next (`session.ts`'s queue), and a refusal
       // standing for them would draw them twice, once as turned away.
-      const turns = view.turns.filter((t) => t.key !== event.key || t.phase !== "sending");
-      return turns.length === view.turns.length ? view : { ...view, turns };
-    }
+      return withoutSending(view, event.key);
     case "frame": {
       const { frame } = event;
       const withTitle =
@@ -869,12 +884,18 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
           return moved ? { ...turn, proposals } : turn;
         }),
       };
-    case "transcript":
+    case "transcript": {
+      const id = event.transcript.conversation.id;
+      // THE QUESTIONS ENDING THE THREAD THAT THE ENGINE NEVER TOOK stay at
+      // the end of the conversation read again: no read holds one on its way
+      // or turned away, and a refusal's notice and wait are the box's
+      // (`bounce.ts`). One the thread went on past goes, as a reload drops it.
+      const unsent = view.id === id ? unsentTail(view.turns) : [];
       return {
-        id: event.transcript.conversation.id,
+        id,
         title: event.transcript.conversation.title ?? "",
         auditReads: event.transcript.audit_reads,
-        turns: fromTranscript(event.transcript),
+        turns: [...fromTranscript(event.transcript), ...unsent],
         stream: "closed",
         reconnectingSince: null,
         fault: null,
@@ -882,6 +903,7 @@ function move(view: ConversationView, event: TurnEvent): ConversationView {
         deleted: false,
         behind: null,
       };
+    }
     case "opening":
       // NOTHING OF THE CONVERSATION LEFT is drawn under the one asked for.
       return { ...EMPTY, opening: { id: event.id, state: "reading", sentence: null } };

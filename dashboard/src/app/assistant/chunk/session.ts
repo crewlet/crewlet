@@ -142,18 +142,36 @@ export const drawerDraft: DraftBox = createDraftBox();
 let generation = 0;
 
 /**
- * The conversation's read made again once the wait the engine named for the
- * last one is out ([readAgainAt]), and who waits on it. ITS [generation]'S
- * ALONE: whatever begins the next drops it ([supersede]), and so does the
- * conversation's own stream ([follow]), which a read made under it would
- * close. Neither the panel closing nor the tab hidden stops it, as neither
- * stops that stream.
+ * Stamps, in the order they happened, each read of the conversation sent,
+ * each question of this tab's the engine took and each move another tab told
+ * of it while it was being opened: an answer or a refusal is weighed by when
+ * its read was sent, never by when it came back ([reread]).
+ */
+let stamped = 0;
+
+/** The stamp of the newest read of the shown conversation sent: only that read is weighed. */
+let newestRead = 0;
+
+/** This tab's newest question the engine took in the shown conversation, stamped as it was. */
+let ownQuestion: { turn: string; at: number } | null = null;
+
+/** The stamp of the newest move another tab told of the conversation while it was being opened. */
+let movedWhileOpening = 0;
+
+/**
+ * The wait the engine named for the conversation's last read, and who waits
+ * on it ([readAgainAt]): a reread's, or an opening's. ITS [generation]'S
+ * ALONE: whatever begins the next drops it ([supersede]), as does a newer
+ * move, which reads at once ([reread]). Neither the panel closing nor the tab
+ * hidden stops it, as neither stops the conversation's stream.
  */
 let due: { timer: ReturnType<typeof setTimeout>; out: (ran: boolean) => void } | null = null;
 
-/** Begin the conversation's next [generation], dropping the read the last one had [due]. */
+/** Begin the conversation's next [generation], dropping what its reads stood at and the read [due]. */
 function supersede(): number {
   generation += 1;
+  ownQuestion = null;
+  movedWhileOpening = 0;
   dropDue();
   return generation;
 }
@@ -258,22 +276,24 @@ function heard(data: unknown): void {
   if (told.kind === "deleted") {
     queues.delete(told.conversation);
     if (view.id !== told.conversation && view.opening?.id !== told.conversation) return;
-    supersede();
-    closeStreams();
-    endScopesBesides({ conversation: null });
-    dispatch({ type: "deleted", id: told.conversation });
+    gone(told.conversation);
+    return;
+  }
+  // A CONVERSATION BEING OPENED is read again once drawn, where it moved after
+  // the read it is drawn from was sent ([openConversation]).
+  if (view.opening?.id === told.conversation && view.opening.state === "reading") {
+    movedWhileOpening = ++stamped;
     return;
   }
   if (view.id !== told.conversation || !behind(told.turn)) return;
-  void reread(told.conversation, told.turn);
+  void reread(told.conversation);
 }
 
 /**
  * Whether this tab missed what another says moved: a turn it does not hold, or
- * holds open with no stream reading it. Its own question on its way is kept.
+ * holds open with no stream reading it.
  */
 function behind(turn: string | undefined): boolean {
-  if (view.turns.at(-1)?.phase === "sending") return false;
   if (turn === undefined) return true;
   const held = view.turns.find((t) => t.id === turn);
   if (held === undefined) return true;
@@ -281,56 +301,80 @@ function behind(turn: string | undefined): boolean {
 }
 
 /**
- * Read conversation `id` again from the engine, as another tab moved it
- * (`turn`, where it named one), or as the engine named a wait for the last
- * read of it ([rereadFailed]).
+ * Read shown conversation `id` again from the engine, now: another tab moved
+ * it, the engine refused a question for an answer this tab does not show, or
+ * the wait it named for the last read is out ([rereadFailed]). ONLY THE
+ * NEWEST READ SENT IS WEIGHED, as the REST loader's newer read is, and a wait
+ * named for an earlier one goes. ITS ANSWER IS DRAWN, the running turn
+ * followed from it in place of the conversation's stream, which goes on until
+ * then, as an earlier turn's receipt read beside it goes on after ([asides]);
+ * an answer sent before this tab's own question was taken that lacks it is
+ * read again instead, as drawing it would drop that question and its stream.
  */
-async function reread(id: string, turn?: string): Promise<void> {
-  const mine = supersede();
-  closeStreams();
+async function reread(id: string): Promise<void> {
+  dropDue();
+  const mine = generation;
+  const at = ++stamped;
+  newestRead = at;
+  let transcript: AssistantTranscript;
   try {
-    const transcript = await call("GET /assistant/conversations/{id}", null, { id });
-    if (mine === generation) shown(transcript);
+    transcript = await call("GET /assistant/conversations/{id}", null, { id });
   } catch (err) {
-    if (mine !== generation) return;
+    if (mine !== generation || at !== newestRead) return;
     // GONE ONLY WHERE THE ENGINE SAYS SO: a gateway's 404 is no word about the
     // conversation ([RestError.unanswered]).
     if (err instanceof RestError && err.status === 404 && !err.unanswered) {
-      dispatch({ type: "deleted", id });
+      gone(id);
       return;
     }
-    rereadFailed(id, turn, err);
+    rereadFailed(id, err);
+    return;
   }
+  if (mine !== generation || at !== newestRead) return;
+  const own = ownQuestion;
+  if (own !== null && own.at > at && !transcript.turns.some((t) => t.turn_id === own.turn)) {
+    await reread(id);
+    return;
+  }
+  stream?.close();
+  stream = null;
+  shown(transcript);
 }
 
 /**
- * A read of shown conversation `id` that `err` failed (`turn`: the move it
- * was read for). WHERE THE ENGINE NAMED A WAIT it is read again once that is
- * out, quietly, as the loader's hinted retry is (`lib/useRest.ts`): the
- * conversation kept as drawn and nothing said, unless by then this tab's own
- * question is on its way, whose stream [behind] leaves it to. Any other
- * failure is said under the conversation in the engine's words
- * ([openFailure]) until a read answers, and ends the wait a refused message
- * held for the read ([readLanded]), as the read made again does once it lands.
+ * A read of shown conversation `id` that `err` failed. WHERE THE ENGINE
+ * NAMED A WAIT it is read again once that is out ([readAgainAt]), quietly, as
+ * the loader's hinted retry is (`lib/useRest.ts`): what is drawn, and what
+ * was said of an earlier failure, stand meanwhile. Any other failure is said
+ * under the conversation in the engine's words ([openFailure]) until a read
+ * answers, and ends the wait a refused message held for the read
+ * ([readLanded]), as the read made again does once it lands.
  */
-function rereadFailed(id: string, turn: string | undefined, err: unknown): void {
+function rereadFailed(id: string, err: unknown): void {
   const wait = engineWaitMs(err);
-  if (wait === null) readLanded(id);
-  dispatch({
-    type: "reread_failed",
-    id,
-    sentence: wait === null ? (openFailure(err).sentence ?? NOT_SENT) : null,
-  });
-  if (wait === null) return;
-  void readAgainAt(wait).then((out) => {
-    if (!out) return;
-    if (!view.deleted && behind(turn)) {
-      void reread(id, turn);
-      return;
-    }
-    readLanded(id);
-    settle();
-  });
+  if (wait !== null) {
+    void readAgainAt(wait).then((ran) => {
+      if (ran) void reread(id);
+    });
+    return;
+  }
+  readLanded(id);
+  dispatch({ type: "reread_failed", id, sentence: openFailure(err).sentence ?? NOT_SENT });
+}
+
+/**
+ * Conversation `id`, shown or being opened, is gone, as another tab told or
+ * a read or question of this tab's found: said so, its queued message and
+ * the read due dropped, no read of it sent before weighed, and none of its
+ * streams followed. The scopes of its turns end here, as no frame of theirs
+ * comes to end them: the engine stops the turns of a conversation it clears.
+ */
+function gone(id: string): void {
+  queues.delete(id);
+  supersede();
+  closeStreams();
+  endScopesBesides({ conversation: null });
+  dispatch({ type: "deleted", id });
 }
 
 /** How many moves other tabs told of, and renames here: a value a list of conversations reads again on. */
@@ -620,12 +664,8 @@ function heldReport(conversation: string): { held_files?: AssistantHeldFile[] } 
   return files.length > 0 ? { held_files: files } : {};
 }
 
-/**
- * Read `turn` at `streamUrl`, resuming after `lastEventId` where one is held:
- * the conversation's own stream, in place of a read of it [due].
- */
+/** Read `turn` at `streamUrl`, resuming after `lastEventId` where one is held. */
 function follow(turn: string, streamUrl: string, lastEventId: string | undefined): void {
-  dropDue();
   stream?.close();
   stream = read(turn, streamUrl, lastEventId, true);
 }
@@ -893,8 +933,14 @@ async function post(
     endScopesBesides({ turn: accepted.turn_id });
     asked.add(accepted.turn_id);
     askedIn(accepted.turn_id);
+    // DRAWN ALREADY by a read the engine answered after taking it, which
+    // follows the turn where it still runs ([shown]).
+    const drawn = view.turns.some((t) => t.id === accepted.turn_id);
     dispatch({ type: "accepted", key, turnId: accepted.turn_id, afterSeq: accepted.after_seq });
     tell({ kind: "moved", conversation: id, turn: accepted.turn_id });
+    // NEWER WORD OF THE CONVERSATION than a read sent before it ([reread]).
+    ownQuestion = { turn: accepted.turn_id, at: ++stamped };
+    if (drawn) return null;
     follow(
       accepted.turn_id,
       accepted.stream_url,
@@ -942,10 +988,9 @@ async function post(
     // THE CONVERSATION IS GONE (deleted in another tab or on another device):
     // said as that, and the conversation takes no more questions.
     if (err instanceof RestError && err.status === 404 && !err.unanswered && view.id !== null) {
-      const gone = view.id;
-      queues.delete(gone);
+      const deleted = view.id;
       dispatch({ type: "refused", key, refusal: DELETED_REFUSAL });
-      dispatch({ type: "deleted", id: gone });
+      gone(deleted);
       return DELETED_REFUSAL;
     }
     const refusal =
@@ -1400,7 +1445,8 @@ export function newConversation(): void {
  * running in it. The view says it is opening, then why it failed; the promise
  * rejects. A read the engine refused naming a wait is made again once that is
  * out ([readAgainAt]), the conversation still drawn as opening, as a reread
- * is ([rereadFailed]); left before then, the promise resolves.
+ * is ([rereadFailed]); left before then, the promise resolves. One another
+ * tab told moved after the read it is drawn from was sent is read again.
  */
 export async function openConversation(id: string): Promise<void> {
   parkPending();
@@ -1409,6 +1455,7 @@ export async function openConversation(id: string): Promise<void> {
   closeStreams();
   dispatch({ type: "opening", id });
   for (;;) {
+    const at = ++stamped;
     let transcript: AssistantTranscript;
     try {
       transcript = await call("GET /assistant/conversations/{id}", null, { id });
@@ -1422,7 +1469,9 @@ export async function openConversation(id: string): Promise<void> {
       if (await readAgainAt(wait)) continue;
       return;
     }
-    if (mine === generation) shown(transcript);
+    if (mine !== generation) return;
+    shown(transcript);
+    if (movedWhileOpening > at) void reread(id);
     return;
   }
 }
@@ -1571,8 +1620,8 @@ function decisionKey(keys: Map<string, string>, id: string): string {
  * state now, told for that conversation, and the resumed turn's stream,
  * FOLLOWED ONLY WHILE THAT CONVERSATION IS SHOWN, and not deleted ([rejoin]).
  * One left before the answer came reads its running turn when it is opened
- * again ([shown]); followed here, it would be read in place of the shown
- * conversation's stream, and drop the read that one has due ([follow]).
+ * again ([shown]); followed here, it would be read in place of the stream of
+ * the conversation shown or opening.
  */
 function decided(
   proposal: AssistantProposalCard,
