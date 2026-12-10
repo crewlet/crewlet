@@ -415,16 +415,16 @@ func (l *DomainLog) Stats(ctx context.Context) (LogStats, error) {
 // gate concluded may go.
 //
 // Nothing here re-decides: the gate's minimum is taken where it can be tested
-// without a broker, and the only judgement here is that removing nothing is
-// not worth a round trip. A purge at N leaves N itself, so a caller that
-// established every node committed THROUGH N − 1 passes N as it is. Asked
-// as a metadata write ([Queue.askWrite]): a purge below N asked twice removes
-// what it removed once.
+// without a broker, and the only judgement here is that removing nothing is not
+// worth a round trip. A purge at N leaves N itself, so a caller that
+// established every node committed THROUGH N − 1 passes N as it is. Asked as a
+// metadata write ([jsprovision.Timing.Write]): a purge below N asked twice
+// removes what it removed once.
 func (l *DomainLog) Purge(ctx context.Context, upTo uint64) error {
 	if upTo == 0 {
 		return nil
 	}
-	if err := l.q.askWrite(ctx, func(ctx context.Context) error {
+	if err := l.q.provisioning().Write(ctx, func(ctx context.Context) error {
 		return l.stream.Purge(ctx, jetstream.WithPurgeSequence(upTo))
 	}, nil); err != nil {
 		return fmt.Errorf("jetstream: purge %q below %d: %w", l.name, upTo, err)
@@ -450,9 +450,9 @@ func (l *DomainLog) SetMaxBytes(ctx context.Context, maxBytes uint64) error {
 	}
 	config := info.Config
 	config.MaxBytes = int64(maxBytes)
-	// ASKED AS A METADATA WRITE ([Queue.askWrite]): the same whole
+	// ASKED AS A METADATA WRITE ([jsprovision.Timing.Write]): the same whole
 	// configuration applied twice is applied once.
-	err = l.q.askWrite(ctx, func(ctx context.Context) error {
+	err = l.q.provisioning().Write(ctx, func(ctx context.Context) error {
 		_, updateErr := l.js.UpdateStream(ctx, config)
 		return updateErr
 	}, nil)
@@ -743,7 +743,7 @@ func (w *DomainWatch) begin(ctx context.Context, gen uint64) error {
 	reconnects := w.l.js.Conn().Stats().Reconnects
 	w.l.q.noteConsumerProposal()
 	var cons jetstream.Consumer
-	err := w.l.q.askWrite(ctx, func(ctx context.Context) error {
+	err := w.l.q.provisioning().Write(ctx, func(ctx context.Context) error {
 		var err error
 		cons, err = w.l.js.CreateConsumer(ctx, w.l.name, w.config(name))
 		return err

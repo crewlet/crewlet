@@ -23,8 +23,8 @@ import (
 // reader die first.
 //
 // NAMED HERE, so the create is asked again while unanswered
-// ([Queue.askWrite]): a second ask of one name is answered with the consumer
-// the first made, where an unnamed one would make a second (#2482).
+// ([jsprovision.Timing.Write]): a second ask of one name is answered with the
+// consumer the first made, where an unnamed one would make a second (#2482).
 func (q *Queue) throwaway(ctx context.Context, stream string,
 	cfg jetstream.ConsumerConfig) (jetstream.Consumer, func(), error) {
 
@@ -35,7 +35,7 @@ func (q *Queue) throwaway(ctx context.Context, stream string,
 	}
 	var cons jetstream.Consumer
 	q.noteConsumerProposal()
-	err := q.askWrite(ctx, func(ctx context.Context) error {
+	err := q.provisioning().Write(ctx, func(ctx context.Context) error {
 		var err error
 		cons, err = q.js.CreateConsumer(ctx, stream, cfg)
 		return err
@@ -50,7 +50,7 @@ func (q *Queue) throwaway(ctx context.Context, stream string,
 		// the stream retains until then.
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), peekBackstop)
 		defer stop()
-		_ = q.askWrite(cleanup, func(ctx context.Context) error {
+		_ = q.provisioning().Write(cleanup, func(ctx context.Context) error {
 			return q.js.DeleteConsumer(ctx, stream, cfg.Name)
 		}, nil)
 	}, nil

@@ -1596,11 +1596,12 @@ func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.Str
 	q.noteConsumerProposal()
 	// The caller's context bounds the create; consCtx, detached so the feed
 	// outlives the call, bounds only the subscription's life. NAMED HERE, so
-	// the create is asked again while unanswered ([Queue.askWrite]): a second
-	// ask of one name finds the first's consumer, not a second (#2482).
+	// the create is asked again while unanswered ([jsprovision.Timing.Write]):
+	// a second ask of one name finds the first's consumer, not a second
+	// (#2482).
 	name := "feed_" + nuid.Next()
 	var cons jetstream.Consumer
-	err = q.askWrite(ctx, func(ctx context.Context) error {
+	err = q.provisioning().Write(ctx, func(ctx context.Context) error {
 		var createErr error
 		cons, createErr = q.js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
 			Name:          name,

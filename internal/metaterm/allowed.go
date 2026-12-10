@@ -7,12 +7,6 @@ package metaterm
 // request cannot hide in an old one's place and a fixed one cannot leave its
 // entry behind.
 var inventory = map[string]int{
-	// objstore/natsobj and learning/memsync (piece 4).
-	"internal/learning/memsync/replay.go":  1,
-	"internal/learning/memsync/sync.go":    2,
-	"internal/objstore/natsobj/natsobj.go": 10,
-	"internal/objstore/natsobj/put.go":     1,
-
 	// engine and backup (piece 5).
 	"internal/backup/replay.go":         1,
 	"internal/backup/restorestreams.go": 1,
