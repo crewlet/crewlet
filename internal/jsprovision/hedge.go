@@ -63,7 +63,7 @@ func ReadBoundedWith[T any](ctx context.Context, t Timing, bound time.Duration,
 	// ASKED past the span, only waited for: past the ceiling every request sent
 	// inside it is answered or was dropped past recovering, and another would
 	// queue behind the bytes the first waits on. No link: time alone.
-	if err := t.unset(); err != nil {
+	if err := t.Unset(); err != nil {
 		var zero T
 		return zero, err
 	}
