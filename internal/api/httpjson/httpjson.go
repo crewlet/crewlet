@@ -985,8 +985,14 @@ const (
 	// gone; another caller's answers exactly this. 404.
 	CodeUploadNotFound Code = "upload_not_found"
 	// CodeUploadConsumed is an upload a publish has used or is using, or a file
-	// already transferred. 409.
+	// already transferred. 409; [KeyReason] [ReasonKeyReused] where another
+	// publish under the same Idempotency-Key used it.
 	CodeUploadConsumed Code = "upload_consumed"
+	// CodeStillRunning is a publish whose record an earlier attempt of it, or a
+	// publish claiming its upload, holds while it runs: not yet answered, never
+	// refused. 409 with a Retry-After ([StillRunning]): the same request again,
+	// unchanged, once that one has answered.
+	CodeStillRunning Code = "still_running"
 	// CodeMediaTypeRefused is a file whose type an artifact may not publish. 415,
 	// the detail naming the path.
 	CodeMediaTypeRefused Code = "media_type_refused"
@@ -1626,6 +1632,9 @@ var codes = map[Code]string{
 	CodeUploadNotFound: "There is no such upload. Begin a new one.",
 	CodeUploadConsumed: "That upload or file has already been used. Begin a " +
 		"new upload for any change.",
+	CodeStillRunning: "An earlier attempt of this request, or another using the " +
+		"same upload, is still running. Send this request again, unchanged, " +
+		"after the wait Retry-After gives.",
 	CodeMediaTypeRefused: "An artifact can't publish a file of that type. The " +
 		"detail names the file.",
 	CodeCapabilityUnknown: "This engine doesn't offer a capability the page " +
@@ -1997,11 +2006,11 @@ const EngineHeaderValue = "1"
 // `READER_HEADER` in dashboard/src/contract/identity.ts.
 const ReaderHeader = "X-Crewlet-Reader"
 
-// RequestIDHeader is the header a write's request id travels in, both ways: the
-// API reads a caller's (or proxy's) and answers one back on every write (the
-// caller's where it is one token, else a minted UUID), so a reported refusal can
-// be found in the engine's log. Here so the API and the CORS policy that lets a
-// browser read it name one header.
+// RequestIDHeader is the header a request's id travels in, both ways: every
+// listener reads a caller's (or proxy's) and answers one back ([RequestIDs]),
+// so a reported answer can be found in the engine's log by its `request_id`.
+// Here so the middleware and the CORS policy that lets a browser read it name
+// one header.
 const RequestIDHeader = "X-Request-Id"
 
 // Marked reports whether an answer's headers carry the engine's mark
@@ -2097,8 +2106,23 @@ func Throttled(w http.ResponseWriter, retryAfter time.Duration) {
 // with a detail (the artifact datastore's write budget). THE SAME ONE WRITER of
 // a 429 underneath, so every 429 carries the Retry-After.
 func ThrottledWith(w http.ResponseWriter, code Code, retryAfter time.Duration, detail Detail) {
-	w.Header().Set("Retry-After", strconv.Itoa(max(RetrySeconds(retryAfter), 1)))
+	setRetryAfter(w, retryAfter)
 	FailWithFields(w, http.StatusTooManyRequests, code, detail)
+}
+
+// StillRunning writes `409 still_running`, carrying the wait before the same
+// request is sent again as a Retry-After. ONE WRITER, for [Throttled]'s
+// reason: with no wait a client resends at once into the same answer.
+func StillRunning(w http.ResponseWriter, retryAfter time.Duration, detail Detail) {
+	setRetryAfter(w, retryAfter)
+	FailWithFields(w, http.StatusConflict, CodeStillRunning, detail)
+}
+
+// setRetryAfter is a wait as the Retry-After a client waits before it asks
+// again: ROUNDED UP and never below a second, since zero reads as "do not
+// retry", which no wait means.
+func setRetryAfter(w http.ResponseWriter, wait time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(max(RetrySeconds(wait), 1)))
 }
 
 // UnavailableWith is [Unavailable] carrying a detail (what could not be read, the

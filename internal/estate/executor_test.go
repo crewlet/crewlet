@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -97,7 +98,8 @@ func sessionOf(handle, turn, conversationKey string) executordomain.Session {
 		Harness: "claude-code", HarnessVersion: "2.1.0", Entry: "0123456789abcdef0123456789abcdef",
 		SessionID: "sess-1", Object: objstore.Object{Key: sessionKey, Hash: objstore.HashOf([]byte(turn)), Size: 42},
 		ContentKey: "k1", ArchiveFormat: 1, Media: []executorkeep.MediaObject{mediaOf()}, ArchiveBytes: 3 << 20,
-		LaunchSeq: 2, CaptureSeq: 3,
+		PlainBytes: 9 << 20,
+		LaunchSeq:  2, CaptureSeq: 3,
 		Home: "/home/agent", Workspace: "/work", ContextTokens: 61_000, Interrupted: true, Trimmed: true,
 		CapturedAt: crossedAt, ReadThrough: atLog(4), Absorbs: []string{endedTurn},
 		BaseTurn: endedTurn, RetiredBy: endedTurn, RetiredLoss: executorkeep.LossRequestRefused,
@@ -117,6 +119,7 @@ func captureOf(turn string) executordomain.NewCapture {
 		ContentKey: "k1", ArchiveFormat: 1, LaunchSeq: 1, CaptureSeq: 2,
 		Home: "/home/agent", Workspace: "/work", ContextTokens: 61_000, Interrupted: true, Trimmed: true,
 		Media: []executordomain.NewMedia{{MediaObject: mediaOf(), Carried: true}}, ArchiveBytes: 3 << 20,
+		PlainBytes:  9 << 20,
 		ReadThrough: atLog(4), Absorbs: []string{endedTurn},
 		SeatBudget: 64 << 20,
 	}
@@ -160,7 +163,7 @@ func sameHere[R any](t *testing.T, what string, routed, local R, err error) {
 // serveExecutor makes local answer the fleet as the data node name, on q.
 func serveExecutor(t *testing.T, q Server, name string, local LocalBackends) {
 	t.Helper()
-	stop, err := Serve(t.Context(), q, ServerOptions{Self: name, Local: local, Envelopes: fleetEnvelopes})
+	stop, err := Serve(t.Context(), q, ServerOptions{Held: signedasktest.Uncounted, Taken: signedasktest.NewLedger(), Self: name, Local: local, Envelopes: fleetEnvelopes})
 	if err != nil {
 		t.Fatalf("serve %s: %v", name, err)
 	}
@@ -1100,7 +1103,7 @@ func TestTheExecutorFacadesAskExactlyTheExecutorOperations(t *testing.T) {
 				t.Errorf("%s.%s asked %d operations, want one", v.Type().Name(), method, len(sent))
 				continue
 			}
-			got[opened(sent[0].payload).Op] = true
+			got[opened(t.Context(), sent[0].payload).Op] = true
 		}
 		want := map[string]bool{}
 		for name, spec := range registry {

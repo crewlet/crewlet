@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 var checkingJane = iam.Actor{Name: "jane.doe", Kind: iam.ActorHuman, OperatorID: "session:abc"}
@@ -437,7 +438,7 @@ roles:
 // Mutation, red: test on after the hold is refused.
 func TestAnMCPTestsAnswerHoldsItsWeightBeforeItTests(t *testing.T) {
 	t.Parallel()
-	checks, err := newMCPChecks(recordseal.OneKey("k1", "the engine cases' fleet key material"))
+	checks, err := newMCPChecks(recordseal.OneKey("k1", "the engine cases' fleet key material"), signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,7 +490,7 @@ func TestAnMCPTestOnANodeAheadOfItsAskerMayRunForItsAskersWholeWait(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				checks, err := newMCPChecks(recordseal.OneKey("k1", "the engine cases' fleet key material"))
+				checks, err := newMCPChecks(recordseal.OneKey("k1", "the engine cases' fleet key material"), signedasktest.Uncounted)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -543,7 +544,7 @@ func TestAnMCPTestCrossesWithItsAskersWait(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ring := recordseal.OneKey("k1", "the engine cases' fleet key material")
-		checks, err := newMCPChecks(ring)
+		checks, err := newMCPChecks(ring, signedasktest.Uncounted)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -556,8 +557,8 @@ func TestAnMCPTestCrossesWithItsAskersWait(t *testing.T) {
 			t.Cleanup(func() { _ = q.Stop(context.Background()) })
 		}
 		heard := make(chan mcpCheckAsk, 2)
-		stop, err := peer.Serve(t.Context(), topics.MCPCheck, 1, func(_ context.Context, raw []byte) ([]byte, error) {
-			heard <- checks.wire.Admit(raw, signedask.NewGuard(), time.Now()).Request
+		stop, err := peer.Serve(t.Context(), topics.MCPCheck, 1, func(ctx context.Context, raw []byte) ([]byte, error) {
+			heard <- checks.wire.Admit(ctx, raw, checks.wire.Guard(signedasktest.Uncounted), time.Now()).Request
 			return nil, errors.New("this peer only listens")
 		})
 		if err != nil {

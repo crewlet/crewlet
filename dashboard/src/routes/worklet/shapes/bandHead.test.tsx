@@ -6,16 +6,16 @@
  * a z-index on it once put the status pill, the priority bars and the avatar
  * of a group's first row over the group's own name. jsdom lays nothing out,
  * so `elementFromPoint` cannot answer here; what decides it is the paint
- * order, worked out from the cascade the kit's grid sheet and this
- * dashboard's rule give each element (CSS 2.1 Appendix E, for positioned
- * boxes and stacking contexts).
+ * order, worked out from the cascade the design system's tokens, the kit's
+ * grid sheet and this dashboard's rule give each element (CSS 2.1 Appendix
+ * E, for positioned boxes and stacking contexts).
  */
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, expect, onTestFinished, test } from "vitest";
+import { afterEach, expect, test } from "vitest";
 import { DataGrid } from "@crewlethq/ui";
 import { sheetRules } from "~/test/sheets.ts";
 
@@ -26,14 +26,15 @@ afterEach(() => {
 
 const resolve = createRequire(join(process.cwd(), "package.json")).resolve;
 const KIT = dirname(resolve("@crewlethq/ui/styles.css"));
-const TOKENS = new Map(
-  [
-    ...readFileSync(resolve("@crewlethq/tokens/css"), "utf8").matchAll(/(--[\w-]+):\s*([^;]+);/g),
-  ].map(([, name, value]) => [name!, value!.trim()]),
-);
 
-/** The kit's grid sheet and this dashboard's `.cell-edit`, one selector to a rule (jsdom scores a list by its widest member). */
+/**
+ * The design system's tokens, the kit's grid sheet and this dashboard's
+ * `.cell-edit`, one selector to a rule (jsdom scores a list by its widest
+ * member). The tokens are a sheet as a page loads them: the cascade resolves
+ * a z-index's var() at computed time, and one it cannot resolve is `auto`.
+ */
 function installSheets() {
+  const tokens = readFileSync(resolve("@crewlethq/tokens/css"), "utf8");
   const kit = readFileSync(
     join(
       KIT,
@@ -56,36 +57,14 @@ function installSheets() {
       );
   const style = document.createElement("style");
   style.dataset.bandHead = "";
-  style.textContent = split(kit) + "\n" + own;
+  style.textContent = tokens + "\n" + split(kit) + "\n" + own;
   document.head.append(style);
 }
 
-/**
- * How many times [zOf] substitutes a z-index's var()s before it refuses the
- * value: far past the one level the grid's sheets nest, so only a var() that
- * names itself, directly or through others, runs this far.
- */
-const VAR_PASSES = 11;
-
-/** A z-index as the cascade leaves it, its var() and calc() resolved. */
+/** A z-index as the cascade leaves it, its calc() worked out. */
 function zOf(element: Element): number | "auto" {
-  let value = getComputedStyle(element).zIndex.trim();
+  const value = getComputedStyle(element).zIndex.trim();
   if (value === "" || value === "auto") return "auto";
-  for (let pass = 0; /var\(/.test(value); pass++) {
-    if (pass === VAR_PASSES) throw new Error(`unresolved z-index: ${value}`);
-    value = value.replace(
-      /var\((--[\w-]+)(?:,\s*([^()]*))?\)/g,
-      (_, name: string, fallback?: string) => {
-        for (let at: Element | null = element; at; at = at.parentElement) {
-          const own = getComputedStyle(at).getPropertyValue(name).trim();
-          if (own) return own;
-        }
-        const resolved = TOKENS.get(name) ?? fallback;
-        if (resolved === undefined) throw new Error(`${name} has no value`);
-        return resolved;
-      },
-    );
-  }
   const arithmetic = value.replace(/calc\(/g, "(");
   if (!/^[\d\s+\-*/().]+$/.test(arithmetic)) throw new Error(`not a number: ${value}`);
   return Function(`return (${arithmetic});`)() as number;
@@ -181,24 +160,4 @@ test("a group's stuck head paints over its rows' editable cells, and the column 
   }
   // A SUB-BAND'S HEAD SLIDES UNDER ITS PARENT'S as it leaves, never over it.
   expect(paintsOver(band!, sub!)).toBe(true);
-});
-
-// A Z-INDEX NESTED PAST zOf's PASSES is refused in its words rather than
-// resolved for ever, as a var() that names itself would be. The longer chain
-// ends a level past them, so a give-up gone fails the case rather than
-// hanging it, and the shorter one ends within them. Mutations: never give up,
-// or a pass sooner or later, and the case fails.
-test("a z-index whose var()s nest past zOf's passes is refused, and one within them resolved", () => {
-  const nested = (levels: number): Element => {
-    const box = document.createElement("div");
-    box.style.zIndex = "var(--z0)";
-    for (let level = 0; level < levels; level++) {
-      box.style.setProperty(`--z${level}`, level + 1 < levels ? `var(--z${level + 1})` : "3");
-    }
-    document.body.append(box);
-    onTestFinished(() => box.remove());
-    return box;
-  };
-  expect(zOf(nested(VAR_PASSES))).toBe(3);
-  expect(() => zOf(nested(VAR_PASSES + 1))).toThrow(`unresolved z-index: var(--z${VAR_PASSES})`);
 });

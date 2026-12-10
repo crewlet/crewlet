@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // --- fixture ---------------------------------------------------------------
@@ -83,6 +84,7 @@ func fleet(t *testing.T, h http.Handler, tune func(*Relay)) (entry, holder *node
 		n := &node{}
 		n.verdict.Store(Serve)
 		rl, err := New(Options{
+			Held:   signedasktest.Uncounted,
 			Fabric: muteable{Fabric: q, mute: &n.mute, answered: &n.answered}, Name: "testrelay", Node: id, Owner: id + ":incarnation", Keyring: ring,
 			Admit: func(*http.Request) Verdict {
 				if hold := n.admitting.Load(); hold != nil {
@@ -158,6 +160,7 @@ func bubbledOn(t *testing.T, fabric Fabric, admit func(*http.Request) Verdict, h
 	tune func(*Relay)) *Relay {
 	t.Helper()
 	rl, err := New(Options{
+		Held:   signedasktest.Uncounted,
 		Fabric: fabric, Name: "testrelay", Node: "holder", Owner: "holder:incarnation", Keyring: ring,
 		Admit: admit, Handler: h, Answers: queue.NewAnswerBudget(nil),
 	})
@@ -177,6 +180,12 @@ func bubbledOn(t *testing.T, fabric Fabric, admit func(*http.Request) Verdict, h
 
 // serveAll is an Admit that serves every request.
 func serveAll(*http.Request) Verdict { return Serve }
+
+// ownedBy is a tune that has a holder answer as the incarnation owner, as a
+// process booted anew does.
+func ownedBy(owner string) func(*Relay) {
+	return func(rl *Relay) { rl.owner = owner }
+}
 
 // pushedEntry is a broker for a case in a bubble, on which one exchange's entry
 // answers what the holder pushes as the case sets it ([entryState]), and which
@@ -237,7 +246,7 @@ func newPushedEntry(t *testing.T) *pushedEntry {
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
-	return &pushedEntry{frames: frames, guard: signedask.NewGuard(), state: reading}
+	return &pushedEntry{frames: frames, guard: frames.Guard(signedasktest.Uncounted), state: reading}
 }
 
 // answering has the entry answer every push from now on as s has it.
@@ -259,7 +268,7 @@ func (e *pushedEntry) seen() []pushed {
 // for its bound: a holder that pushes again at once then reads red, rather than
 // spinning where the bubble's clock cannot move.
 func (e *pushedEntry) Ask(ctx context.Context, _ string, raw []byte, _ int) ([][]byte, error) {
-	admitted := e.frames.Admit(raw, e.guard, time.Now())
+	admitted := e.frames.Admit(ctx, raw, e.guard, time.Now())
 	if admitted.Disposition != signedask.Admitted {
 		return nil, fmt.Errorf("a frame not to be taken: %s", admitted.Why)
 	}
@@ -344,16 +353,19 @@ func (f forwarded) wroteNothing() bool {
 func forwardInABubble(t *testing.T, c entryCase) forwarded {
 	t.Helper()
 	broker := memory.NewBroker()
-	asks := &nodeAsks{Fabric: startedOn(t, broker), opens: openChannel(t), guard: signedask.NewGuard(),
+	asksOpens := openChannel(t)
+	asks := &nodeAsks{Fabric: startedOn(t, broker), opens: asksOpens, guard: asksOpens.Guard(signedasktest.Uncounted),
 		refusing: c.refusing}
 	rl, err := New(Options{
+		Held:   signedasktest.Uncounted,
 		Fabric: asks, Name: "testrelay", Node: "entry", Owner: "entry:incarnation", Keyring: ring,
 		Admit: serveAll, Handler: http.NotFoundHandler(), Answers: queue.NewAnswerBudget(nil),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	holder := &holderNode{answer: c.answer, holding: c.holding, opens: openChannel(t), guard: signedask.NewGuard()}
+	holderOpens := openChannel(t)
+	holder := &holderNode{answer: c.answer, holding: c.holding, opens: holderOpens, guard: holderOpens.Guard(signedasktest.Uncounted)}
 	if c.answer != nil || c.holding {
 		holder.serve(t, broker)
 	}
@@ -436,7 +448,7 @@ func (a *nodeAsks) Ask(ctx context.Context, subject string, raw []byte, want int
 	if subject != nodeSubject("testrelay", "holder") {
 		return a.Fabric.Ask(ctx, subject, raw, want)
 	}
-	q := a.opens.Admit(raw, a.guard, time.Now()).Request
+	q := a.opens.Admit(ctx, raw, a.guard, time.Now()).Request
 	a.mu.Lock()
 	a.asked = append(a.asked, askedNode{at: time.Now(), kind: q.Kind})
 	a.mu.Unlock()
@@ -472,7 +484,7 @@ func (h *holderNode) serve(t *testing.T, broker *memory.Broker) {
 	t.Helper()
 	stop, err := startedOn(t, broker).Serve(t.Context(), nodeSubject("testrelay", "holder"),
 		queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
-			admitted := h.opens.Admit(raw, h.guard, time.Now())
+			admitted := h.opens.Admit(ctx, raw, h.guard, time.Now())
 			if admitted.Disposition != signedask.Admitted {
 				return nil, fmt.Errorf("a request not to be taken: %s", admitted.Why)
 			}
@@ -956,6 +968,35 @@ func TestAHolderThatDoesNotServeWritesNothing(t *testing.T) {
 	}
 }
 
+// AN EXCHANGE'S FRAME IDS LEAVE THE NODE'S COUNT WHEN IT ENDS: each exchange
+// builds a frame guard of its own, so one left counted would keep its ids in
+// the channel's gauge for as long as the node runs, one more set per relayed
+// call. Once Forward returns, the frames it took are counted no more.
+//
+// Mutation: Forward does not close its exchange's guard: the count keeps the
+// frames' ids, red.
+func TestAnExchangesFrameIDsLeaveTheCountWhenItEnds(t *testing.T) {
+	t.Parallel()
+	held := &signedasktest.Held{}
+	entry, holder := fleet(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "served")
+	}), func(rl *Relay) { rl.held = held.Meter })
+	req, err := Read(httptest.NewRequest(http.MethodGet, "/x", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	if outcome, why := entry.relay.Forward(t.Context(), w, req, holder.relay.Owner(), nil); outcome != Served {
+		t.Fatalf("outcome = %q (%s), want served", outcome, why)
+	}
+	if n := held.Taken("testrelay.frame"); n == 0 {
+		t.Fatal("the exchange took no frame, so its count shows nothing")
+	}
+	if n := held.Of("testrelay.frame"); n != 0 {
+		t.Errorf("after the exchange ended the frame count reads %d, want 0", n)
+	}
+}
+
 // A HOLDER THAT RESTARTED IS ANOTHER PROCESS, and answers for nothing its
 // predecessor was asked: an OPEN names the incarnation the entry's routing
 // found, and any other is told to route again.
@@ -1009,6 +1050,60 @@ func TestARepeatedOpenRunsTheRequestOnce(t *testing.T) {
 		synctest.Wait()
 		if n := runs.Load(); n != 1 {
 			t.Errorf("past every timer the handler had run %d times for one exchange, want 1", n)
+		}
+	})
+}
+
+// AN OPEN REPLAYED AT A HOLDER THAT RESTARTED RUNS NOTHING, which is why the
+// relay keeps no id in the node's file (openRequest.Writes): an open names the
+// holder's incarnation, new at every boot, and the restarted process, with a
+// fresh guard that never took the open, answers it elsewhere.
+//
+// Mutation: drop the incarnation check in Relay.answer, so the restarted
+// holder starts the exchange: the handler runs twice, red.
+func TestAnOpenReplayedAtARestartedHolderRunsNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var runs atomic.Int32
+		release := make(chan struct{})
+		defer close(release)
+		handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			runs.Add(1)
+			<-release
+		})
+		before := bubbledOn(t, silentFabric{}, serveAll, handler, ownedBy("holder:before-the-restart"))
+		id := signedask.NewID()
+		sealed, err := before.opens.SealRequest(openRequest{
+			ID: id, Deadline: time.Now().Add(time.Minute), Kind: kindOpen,
+			Owner: before.owner, Exchange: "EXCHANGE", Request: &Request{Method: http.MethodPost, URI: "/x"},
+		})
+		if err != nil {
+			t.Fatalf("SealRequest: %v", err)
+		}
+		answer := func(rl *Relay) Verdict {
+			raw, err := rl.answer(t.Context(), sealed)
+			if err != nil {
+				t.Fatalf("answer: %v", err)
+			}
+			rep, why, err := rl.opens.OpenReply(raw, id)
+			if err != nil || why != "" {
+				t.Fatalf("OpenReply: %q, %v", why, err)
+			}
+			return rep.Verdict
+		}
+		if v := answer(before); v != Serve {
+			t.Fatalf("the first open = %s, want serve", v)
+		}
+		synctest.Wait()
+		after := bubbledOn(t, silentFabric{}, serveAll, handler, ownedBy("holder:after-the-restart"))
+		if v := answer(after); v != Elsewhere {
+			t.Errorf("the open replayed at the restarted holder = %s, want elsewhere", v)
+		}
+		synctest.Wait()
+		time.Sleep(pastEveryTimer(after))
+		synctest.Wait()
+		if n := runs.Load(); n != 1 {
+			t.Errorf("the handler ran %d times, want once: a replay ran at the restarted holder", n)
 		}
 	})
 }
@@ -2161,7 +2256,7 @@ func TestAPushEndsWithItsExchange(t *testing.T) {
 				entry := newPushedEntry(t)
 				write := make(chan string)
 				rl, err := New(Options{Fabric: entry, Name: "testrelay", Node: "holder", Owner: "holder:incarnation",
-					Keyring: ring, Admit: serveAll, Answers: queue.NewAnswerBudget(nil),
+					Held: signedasktest.Uncounted, Keyring: ring, Admit: serveAll, Answers: queue.NewAnswerBudget(nil),
 					Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						w.WriteHeader(http.StatusOK)
 						http.NewResponseController(w).Flush()

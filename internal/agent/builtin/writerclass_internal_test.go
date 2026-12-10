@@ -181,6 +181,8 @@ var domainErrors = map[string]map[string]classRow{
 		"AlreadyExists":     {err: &artifactsdomain.AlreadyExists{What: "a-1"}, means: taken},
 		"ErrFutureVersion": {err: &artifactsdomain.ErrFutureVersion{},
 			why: "a record a newer build wrote, which the framework defers rather than refuses"},
+		"ErrUnasked": {err: artifactsdomain.ErrUnasked,
+			why: "a rolling upgrade's condition, the state log's unavailability, which the upgrade clears"},
 		"QuotaExceeded": {err: &artifactsdomain.QuotaExceeded{}, means: companyQuota},
 		"VersionMoved":  {err: &artifactsdomain.VersionMoved{}, means: staleRead},
 

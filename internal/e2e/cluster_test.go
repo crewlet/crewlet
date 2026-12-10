@@ -477,7 +477,7 @@ func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i in
 
 	// THE MEMBER'S BRIDGE LISTENER, bound before its engine names it — see
 	// [listenForBridge] — and closed with the attempt if no server took it.
-	ln, err := listenForBridge("")
+	ln, err := listenForBridge()
 	if err != nil {
 		return fail(err)
 	}

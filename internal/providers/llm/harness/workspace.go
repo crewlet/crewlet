@@ -370,9 +370,9 @@ func (w *Workspace) Acquire(ctx context.Context, seat, callID string, store logi
 // key, in the key home of the seat and the entry ([Workspace.KeySeatDir]).
 //
 // A HOME APART FROM THE LOGIN'S: a harness may keep what a key signs it in to in
-// its login's own file (Cursor Agent writes the session and key to auth.json and
-// next prefers that key to the variable). Carried back it would overwrite the
-// login of record and sign every subscription seat in with the key. So a key
+// its login's own file and next prefer that key to the variable. Carried back
+// it would overwrite the login of record and sign every subscription seat in
+// with the key. So a key
 // home is never seeded with the login and nothing is carried out: each
 // generation opens and closes it with no credential file ([Workspace.dropCopies]).
 func (w *Workspace) AcquireForKey(
@@ -2030,7 +2030,7 @@ func (w *Workspace) HasLogin(ctx context.Context) (bool, error) {
 // keeps its login in that holds none, by its profile's
 // [harnessprofile.Profile.HoldsLogin]. Copilot writes `firstLaunchAt` into the
 // config.json its plaintext login lives in on its first start, signed in or
-// not, and Cursor Agent's cli-config.json is written on every run.
+// not.
 //
 // Such a file is still the login's — read, seeded into a seat's home, carried
 // out and written with the rest, as the harness keeps it. It is just not a login:

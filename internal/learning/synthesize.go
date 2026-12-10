@@ -346,7 +346,8 @@ func parseSkillDraft(c *llm.Completion) (skillDraft, bool) {
 		// WARN, not debug: a synthesizer that has stopped decoding is
 		// indistinguishable from a model with nothing to draft, and the
 		// second needs no attention while the first does.
-		log.Warn("skill_draft_undecodable", "response", body)
+		log.Warn("skill_draft_undecodable", "response_bytes", len(body))
+		log.Debug("skill_draft_response", "response", body)
 		return skillDraft{}, false
 	}
 	draft.Name = strings.TrimSpace(draft.Name)

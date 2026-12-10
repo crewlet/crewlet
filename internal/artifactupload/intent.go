@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -81,6 +80,27 @@ func (s *Service) intend(ctx context.Context, c artifactsdomain.Call, id artifac
 			return artifacts.UploadIntent{}, fmt.Errorf("%w: %s", artifactsdomain.ErrTrashed, id)
 		}
 	}
+	upload := uuid.NewString()
+	if c.OpKey != "" {
+		digest, err := requestDigest(id, req) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
+		if err != nil {
+			return artifacts.UploadIntent{}, err
+		}
+		upload = uuid.NewSHA1(UploadNamespace, []byte(principal+"\n"+c.OpKey+"\n"+digest)).String()
+		// A RETRY OF AN INTENT THAT WROTE ITS RECORD is answered from it,
+		// before anything is planned: the same keys, nothing reserved or
+		// charged twice, and the files it planned to upload still uploaded,
+		// never carried because the publish it began has landed them. The
+		// publish its caller then sends is the request the first sent.
+		if r, _, err := s.readRecord(ctx, upload); err != nil {
+			return artifacts.UploadIntent{}, err
+		} else if r != nil {
+			if r.Principal != principal {
+				return artifacts.UploadIntent{}, fmt.Errorf("%w: %s", ErrUploadNotFound, upload)
+			}
+			return s.intentFor(ctx, r)
+		}
+	}
 	plan, err := s.planIntent(ctx, p, id, req)
 	if err != nil {
 		return artifacts.UploadIntent{}, err
@@ -90,25 +110,6 @@ func (s *Service) intend(ctx context.Context, c artifactsdomain.Call, id artifac
 	}
 	if err := checkStrings(c.Authority.Actor.Kind, declaredPaths(plan)); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 		return artifacts.UploadIntent{}, err
-	}
-
-	upload := uuid.NewString()
-	if c.OpKey != "" {
-		digest, err := requestDigest(id, req) //nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
-		if err != nil {
-			return artifacts.UploadIntent{}, err
-		}
-		upload = uuid.NewSHA1(UploadNamespace, []byte(principal+"\n"+c.OpKey+"\n"+digest)).String()
-		// A RETRY OF AN INTENT THAT WROTE ITS RECORD is answered from it:
-		// the same keys, nothing reserved twice, nothing charged twice.
-		if r, _, err := s.readRecord(ctx, upload); err != nil {
-			return artifacts.UploadIntent{}, err
-		} else if r != nil {
-			if r.Principal != principal {
-				return artifacts.UploadIntent{}, fmt.Errorf("%w: %s", ErrUploadNotFound, upload)
-			}
-			return s.intentFor(ctx, r)
-		}
 	}
 
 	var total, largest int64
@@ -126,10 +127,10 @@ func (s *Service) intend(ctx context.Context, c artifactsdomain.Call, id artifac
 		return artifacts.UploadIntent{}, fmt.Errorf("artifactupload: read the company's usage: %w", err)
 	}
 
-	now := s.now()
+	now, term := s.now(), objstore.PresignTerm(total)
 	r := &record{
 		ID: upload, Principal: principal, Purpose: p, TurnID: c.TurnID, Created: now,
-		Expires: now.Add(objstore.PresignTerm(total)), State: stateOpen,
+		Expires: now.Add(term), State: stateOpen,
 		Carried: carriedPaths(plan),
 	}
 	if !id.IsZero() {
@@ -156,12 +157,19 @@ func (s *Service) intend(ctx context.Context, c artifactsdomain.Call, id artifac
 		giveBack()
 		return artifacts.UploadIntent{}, err
 	}
+	// THE WINDOW OPENS BEFORE THE RECORD SAYS OPEN, so no transfer finds an
+	// open record whose window the store never opened.
+	if err := s.openWindow(ctx, upload, term); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
+		s.release(ctx, r.ID, 0)
+		giveBack()
+		return artifacts.UploadIntent{}, err
+	}
 	wrote, err := s.writeRecord(ctx, r, 0)
 	if err != nil || wrote == 0 {
 		// NOTHING MOVED UNDER THE HOLD: with no record written it goes again,
 		// and an intent that lost to an identical one keeps the hold that one
 		// answers for, and answers it.
-		s.release(ctx, r.ID)
+		s.release(ctx, r.ID, 0)
 		giveBack()
 		if err != nil {
 			return artifacts.UploadIntent{}, err
@@ -287,20 +295,27 @@ func authorPath(p string) error {
 
 // intentFor is an upload's answer: how each file still to arrive is
 // transferred. A presigned put is signed afresh, never past the upload's
-// window.
+// window, as long as the store gives it. A claimed upload has nothing left to
+// transfer, and its intent is answered past the window too: the window bounds
+// transfers, while the publish that claimed it is answered by its claim for as
+// long as the record lives.
 func (s *Service) intentFor(ctx context.Context, r *record) (artifacts.UploadIntent, error) {
-	now := s.now()
-	if !r.Expires.After(now) {
-		return artifacts.UploadIntent{}, fmt.Errorf("%w: %s", ErrUploadExpired, r.ID)
+	if r.State != stateOpen {
+		return artifacts.UploadIntent{Upload: r.ID, ExpiresAt: r.Expires, Carried: r.Carried}, nil
 	}
-	out := artifacts.UploadIntent{Upload: r.ID, ExpiresAt: r.Expires, Carried: r.Carried}
+	left, err := s.windowLeft(ctx, r.ID)
+	if err != nil {
+		return artifacts.UploadIntent{}, err
+	}
+	// THE END THE STORE GIVES, on this node's clock: what a client counts on.
+	out := artifacts.UploadIntent{Upload: r.ID, ExpiresAt: s.now().Add(left), Carried: r.Carried}
 	for _, f := range r.Files {
 		if f.State != filePending {
 			continue
 		}
 		switch f.Transport {
 		case transportDirect:
-			term := min(objstore.PresignTerm(f.Size), r.Expires.Sub(now))
+			term := min(objstore.PresignTerm(f.Size), left)
 			signed, err := s.presign.PresignPut(ctx, f.Key, objstore.PresignRequest{
 				Size: f.Size, ContentType: f.ContentType, SHA256: f.SHA256, Expires: term,
 			})
@@ -344,8 +359,6 @@ type Upload struct {
 
 	// Asset reports an upload into the asset store.
 	Asset bool
-
-	ExpiresAt time.Time
 }
 
 // Lookup is the caller's own upload: another principal's answers
@@ -359,7 +372,7 @@ func (s *Service) Lookup(ctx context.Context, c artifactsdomain.Call, upload str
 	if err != nil {
 		return Upload{}, err
 	}
-	out := Upload{ID: r.ID, Asset: r.Purpose == purposeAsset, ExpiresAt: r.Expires}
+	out := Upload{ID: r.ID, Asset: r.Purpose == purposeAsset}
 	if r.Artifact != "" {
 		if out.Artifact, err = artifacts.ParseID(r.Artifact); err != nil {
 			return Upload{}, fmt.Errorf("artifactupload: upload %s names artifact %q: %w", r.ID, r.Artifact, err)

@@ -880,7 +880,7 @@ func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Appl
 	s.nudge(ctx, id, summary, p.source, by)
 	log.InfoContext(ctx, "config_revision_written",
 		"revision", id, "epoch", published.Epoch, "by", by.Name,
-		"operator", by.OperatorID, "summary", summary)
+		"operator", by.OperatorID)
 	return Applied{
 		RevisionID: id, Epoch: published.Epoch, Parent: p.base.ID,
 		Warnings: p.warnings, Derived: p.derived,

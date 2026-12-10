@@ -49,6 +49,9 @@ func (rl *Relay) Forward(ctx context.Context, w http.ResponseWriter, req *Reques
 	giveUp <-chan struct{}) (Outcome, string) {
 	id := signedask.NewID()
 	in := newInbound(rl, id)
+	// CLOSED LAST, once the subject is withdrawn and no frame is admitted:
+	// the exchange's frame ids leave the node's count with it.
+	defer in.guard.Close()
 	// SERVED BEFORE THE OPEN GOES OUT, so the holder's first frame — which
 	// can follow its reply within a microsecond — has an answerer waiting.
 	stop, err := rl.fabric.Serve(ctx, exchangeSubject(rl.name, id), queue.ConcurrentAnswers, in.answer)
@@ -231,7 +234,7 @@ type inbound struct {
 // newInbound is the entry's half of the exchange id, before its OPEN goes out.
 func newInbound(rl *Relay, id string) *inbound {
 	arrived := make(chan struct{})
-	return &inbound{rl: rl, id: id, guard: signedask.NewGuard(), frames: make(chan delivery),
+	return &inbound{rl: rl, id: id, guard: rl.frames.Guard(rl.held), frames: make(chan delivery),
 		stopped: make(chan struct{}), arrived: arrived, arrive: sync.OnceFunc(func() { close(arrived) })}
 }
 
@@ -250,7 +253,7 @@ func (in *inbound) answer(ctx context.Context, raw []byte) ([]byte, error) {
 		return nil, err
 	}
 	defer release()
-	admitted := in.rl.frames.Admit(raw, in.guard, in.rl.time.Now())
+	admitted := in.rl.frames.Admit(ctx, raw, in.guard, in.rl.time.Now())
 	if admitted.Disposition != signedask.Admitted {
 		if admitted.Disposition == signedask.Tampered {
 			log.ErrorContext(ctx, "relay_frame_refused", "relay", in.rl.name, "exchange", in.id,

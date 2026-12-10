@@ -23,14 +23,18 @@ import (
 // than a data node raising them from its status record.
 
 // nodeMeasures is what a node measures of itself alone: its store's files and
-// the volumes holding them, its recorder's windowed pool waits and its
-// objective meter's burns. ONE IMPLEMENTATION for a data node's reading
+// the volumes holding them, its recorder's windowed pool waits, its objective
+// meter's burns, and its boxes' line and the launches waiting for it. ONE IMPLEMENTATION for a data node's reading
 // ([retention.measures]) and a node without `data`'s ([localAlarms]), so the
 // two never judge one condition two ways.
 type nodeMeasures struct {
 	db         *store.DB
 	metrics    *metrics.Recorder
 	objectives *objectives.Meter
+
+	// boxes reads the node's box line and the launches waiting for it
+	// ([Engine.boxReading]); nil reads none.
+	boxes func(now time.Time, out *statelog.Reading)
 
 	// volumes identifies the volume a directory is on and measures what it
 	// has free ([measureVolume] where nil); a parameter for the tests.
@@ -61,12 +65,18 @@ func (m nodeMeasures) read(out *statelog.Reading, now time.Time, window []metric
 	// the window pairs and their factors, and the alarm restates none of
 	// them (ADR-0015). A nil meter judges nothing burning.
 	out.ObjectiveBurns = m.objectives.Burning()
+	if m.boxes != nil {
+		m.boxes(now, out)
+	}
 }
 
 // localAlarms is a node without `data`'s alarm table: its tracker, the wakes
 // and the episodes it hands each transition to, and the loop evaluating it.
 type localAlarms struct {
 	measures nodeMeasures
+	// clock is the engine's measure of this node's clock, which the clock
+	// beat started beside the loop writes ([Engine.runClock]).
+	clock    *fleetClock
 	tracker  *statelog.Tracker
 	wakes    *alarmOutbox
 	episodes *alarmEpisodes
@@ -87,8 +97,13 @@ func (e *Engine) startLocalAlarms(ctx context.Context) {
 	if HoldsEstate(e.boot) || e.backends == nil {
 		return
 	}
-	measures := nodeMeasures{db: e.backends.Store, metrics: e.metrics, objectives: e.objectives}
-	e.newLocalAlarms(measures, e.AdvisorWrites).start(ctx, e)
+	e.newLocalAlarms(e.ownMeasures(), e.AdvisorWrites).start(ctx, e)
+}
+
+// ownMeasures is what a node without `data` measures of itself.
+func (e *Engine) ownMeasures() nodeMeasures {
+	return nodeMeasures{db: e.backends.Store, metrics: e.metrics, objectives: e.objectives,
+		boxes: e.boxReading}
 }
 
 // newLocalAlarms is the table over measures, its episodes kept through
@@ -96,7 +111,7 @@ func (e *Engine) startLocalAlarms(ctx context.Context) {
 func (e *Engine) newLocalAlarms(measures nodeMeasures,
 	writes func() (estate.AdvisorWriter, bool)) *localAlarms {
 	now := func() time.Time { return e.now().UTC() }
-	l := &localAlarms{measures: measures, now: now, tracker: statelog.NewTracker(e.metrics, now)}
+	l := &localAlarms{measures: measures, clock: e.fleetTime, now: now, tracker: statelog.NewTracker(e.metrics, now)}
 	// AS THE RETENTION HEARTBEAT HANDS THEM ON ([Engine.startRetention]): the
 	// wakes told of a raise where a broker takes it, the episodes otherwise.
 	// No Remember: this node's store is scratch, deleted at every boot.
@@ -132,6 +147,9 @@ func (l *localAlarms) start(ctx context.Context, e *Engine) {
 		l.done.Go(func() { l.wakes.run(loop) })
 	}
 	l.done.Go(func() { l.episodes.run(loop) })
+	if e.backends != nil && e.backends.Fleet != nil {
+		l.done.Go(func() { e.runClock(loop, e.backends.Fleet) })
+	}
 }
 
 // stopLocalAlarms ends the loop, its wakes and its episodes, waiting for a
@@ -172,5 +190,6 @@ func (l *localAlarms) beat(ctx context.Context) {
 	// against the wider bound while it stands ([statelog.Reading.Up]).
 	reading.Up, _ = l.tracker.Standing()
 	l.measures.read(&reading, l.now(), l.measures.window())
+	l.clock.skewReading(&reading)
 	l.tracker.Observe(ctx, statelog.EvaluateLocal(reading))
 }

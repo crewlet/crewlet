@@ -426,7 +426,7 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 		// its node stopped before it published, so the vendor is asked to
 		// try again rather than told the delivery was taken.
 		if r.remembers(d) && !r.remembered(ctx, d) {
-			log.Info("webhook_delivery_in_flight", "source", d.source, "key", d.key)
+			log.InfoContext(req.Context(), "webhook_delivery_in_flight", "source", d.source, "key", d.key)
 			httpjson.UnavailableWith(w, httpjson.CodeUnavailable,
 				httpjson.RetrySeconds(coord.ClaimTTL), httpjson.Detail{
 					"detail": "another request is handling this delivery",
@@ -482,7 +482,7 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 		// body passed the reader's own cap, and what made it too big
 		// happened during encoding.
 		if errors.Is(err, queue.ErrTooLarge) {
-			log.Warn("webhook_event_too_large", "source", d.source, "route", v.source,
+			log.WarnContext(req.Context(), "webhook_event_too_large", "source", d.source, "route", v.source,
 				"body_bytes", len(d.raw), "error", err,
 				"detail", "the delivery was verified and is too large to publish; "+
 					"refused permanently so the provider does not retry it")
@@ -490,7 +490,7 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 				map[string]string{"detail": "too large to queue"})
 			return
 		}
-		log.Error("webhook_publish_failed", "source", d.source, "route", v.source,
+		log.ErrorContext(req.Context(), "webhook_publish_failed", "source", d.source, "route", v.source,
 			"error", err, "detail", "the delivery was verified and could not be "+
 				"queued; releasing its claim so the provider's retry is not refused")
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable,
@@ -502,7 +502,7 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 
 	r.remember(ctx, d)
 	r.noteApp(ctx, d)
-	log.Info("webhook_received", "source", d.source, "route", v.source,
+	log.InfoContext(req.Context(), "webhook_received", "source", d.source, "route", v.source,
 		"event", d.label, "handle", d.handle)
 	r.record(ctx, v, d)
 	accepted(w, answer)
@@ -685,7 +685,7 @@ func (r *Receiver) body(w http.ResponseWriter, req *http.Request) ([]byte, bool)
 		return raw, true
 	}
 	if errors.Is(err, errBodyTooLarge) {
-		log.Warn("webhook_body_too_large", "path", req.URL.Path, "limit", MaxBodyBytes)
+		log.WarnContext(req.Context(), "webhook_body_too_large", "path", req.URL.Path, "limit", MaxBodyBytes)
 		httpjson.Fail(w, http.StatusRequestEntityTooLarge, httpjson.CodeBodyTooLarge)
 		return nil, false
 	}
@@ -697,7 +697,7 @@ func (r *Receiver) body(w http.ResponseWriter, req *http.Request) ([]byte, bool)
 	// `"unreadable body"` and `"invalid JSON"` below, two codes with spaces
 	// in them that no client could have found in the vocabulary it
 	// branches on, and with no sentence for a person.
-	log.Warn("webhook_body_unreadable", "path", req.URL.Path, "error", err)
+	log.WarnContext(req.Context(), "webhook_body_unreadable", "path", req.URL.Path, "error", err)
 	httpjson.Fail(w, http.StatusBadRequest, httpjson.CodeUnreadableBody)
 	return nil, false
 }

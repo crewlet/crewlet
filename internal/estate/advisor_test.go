@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -48,7 +49,7 @@ func TestTheAdvisorFacadesAskExactlyTheAdvisorOperations(t *testing.T) {
 				t.Errorf("%s.%s asked %d operations, want one", v.Type().Name(), method, len(sent))
 				continue
 			}
-			got[opened(sent[0].payload).Op] = true
+			got[opened(t.Context(), sent[0].payload).Op] = true
 		}
 		want := map[string]bool{}
 		for name, spec := range registry {
@@ -252,8 +253,8 @@ func TestTheAdvisorLogFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
 	desk := &advisorDesk{}
-	stop, err := Serve(t.Context(), f.start(t), ServerOptions{
-		Self: "data-d", Local: desk, Envelopes: fleetEnvelopes,
+	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
+		Held: signedasktest.Uncounted, Self: "data-d", Local: desk, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)

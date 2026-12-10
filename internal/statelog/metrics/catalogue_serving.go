@@ -101,9 +101,11 @@ func servingInstruments() []Instrument {
 			Shows: "How long one create, publish or asset finalize took through " +
 				"the pipeline (read back, edits, lint, CDN copies, the " +
 				"domain's decide), by `outcome`: `published`, `refused` (the " +
-				"request was judged and turned down) or `failed` (no outcome " +
-				"could be established, which is a store or a broker not " +
-				"answering). The publish latency objective is read from it.",
+				"request was judged and turned down), `still_running` (an " +
+				"earlier attempt of the same operation holds it, and answers " +
+				"it) or `failed` (no outcome could be established, which is a " +
+				"store or a broker not answering). The publish latency " +
+				"objective is read from it.",
 		},
 		{
 			Name: ArtifactsPublishRefusals, Kind: KindCounter, Unit: UnitCount,

@@ -25,10 +25,10 @@
 // # A run's output is read as a stream
 //
 // A run's event stream and its error stream grow with the run, so neither is
-// ever read whole: the stream is decoded a line at a time in bounded memory
-// and the error stream is read from its end, while the files meant to be
-// read whole (the report, the question, the result line) are, and one too
-// large degrades only itself; stream.go says why.
+// held whole: the stream is decoded a line at a time and the error stream
+// redacted from its start, keeping its end, while the files meant to be read
+// whole (the report, the question, the result line) are, and one too large
+// degrades only itself; stream.go says why.
 //
 // # A Claude Code thread is read a line at a time, holding what its readers read
 //
@@ -768,9 +768,8 @@
 // A [valueStream] writes what strings.Replacer writes of the whole text
 // ([scrubber.apply]), however it is cut: a value taken out leftmost, and
 // longest first at one place, as [newScrubber] orders the replacer's pairs.
-// It HOLDS FEWER BYTES THAN THE LONGEST VALUE between pieces: a place is
-// decided once that many bytes past it are read, or the text has ended, and a
-// value taken out lies within them.
+// It HOLDS UNDER TWICE THE LONGEST VALUE between pieces, short ones gathered:
+// a place is decided once that many bytes past it are read, or at the end.
 //
 // TWO READINGS, THE SECOND A COPY. What a line, or a `.json` file, is, JSON or
 // text, is known only at its end, and what a transcript's line loses of its
@@ -836,24 +835,24 @@
 // one whose text the redaction refuses ([errRedaction], what the redaction said
 // read off its error, and redact.ErrDecidedEarly whether its stream decided a
 // window before what it read there was known, at a write or at its close), is
-// refused, stamped with why, rather than costing the host its memory;
-// and the whole scrub is held to the take's time (internal/sandbox's
-// SessionScrubWait). A panic in the scrub is CONTAINED on the take's own
-// goroutine (scrubContained, take.go), which reads every byte of the archive, a
-// `.json` file's two readings included, and refuses the take with the panic's
-// message; one in the meter beside it measures nothing (meterContained,
-// measure.go); each is told under panics.ScopeSessionTake.
+// refused, stamped with why, rather than costing the host its memory; and the
+// whole scrub is held to the take's time (internal/sandbox's SessionScrubWait).
+// A panic in the scrub is CONTAINED on the take's own goroutine
+// (scrubContained, take.go), which reads every byte of the archive, and
+// refuses the take with the panic's message; one in the meter beside it
+// measures nothing (meterContained); each is told under
+// panics.ScopeSessionTake.
 //
-// AT MOST [scrubHeldBytes] IS HELD: two text scrubs at once (a line or a
-// `.json` file read both ways), each its redaction's stages (redact.Stream's
-// figure) beside its stage's chunk, a [valueStream] and a string's encoder; two
-// JSON rewrites, each its scanner, its read buffer and a frame a container
-// open; the readers and writers of the archive's gzip and tar, and of the
-// spool; a unit's two ways; and the plan, a sixteenth of the plaintext. About
-// 135 MiB at the bound and [scrubLongestMax], 16 MiB of it the plan and 15 MiB
-// that value, near nothing in a real session. A test holds it at a smaller
-// bound, and BenchmarkTheScrubAtThePlaintextBound measures it at the real one,
-// both readings from disk.
+// AT MOST [scrubHeldBytes] IS HELD, the parts [scrubTerms] lists: two text
+// scrubs at once (a line or a `.json` file read both ways), each a redaction's
+// stages (redact.StreamHeldBytes); a string's class held, and a unit kept as
+// text's copies of its runs; two JSON rewrites; the archive's and the spool's
+// readers and writers; a unit's two ways; and the plan, a sixteenth of the
+// plaintext. About 167 MiB at the bound and
+// [scrubLongestMax], 16 MiB of it the plan and 11 MiB that value, near nothing
+// in a real session. A test holds it at a smaller bound, and
+// BenchmarkTheScrubAtThePlaintextBound measures it at the real one, both
+// readings from disk.
 // On two cores of the build machine:
 //
 //	one string to the bound:   16.2 s a scrub, held 17.8 MiB (256 MiB from 28 MiB)
@@ -863,18 +862,19 @@
 //	a file of `pwd=x` lines:   123 s a scrub
 //	`pwd=` lines, torn:        183 s a scrub
 //
-// The last three, a harness's tool results, set SessionScrubWait (its sum and
-// why a take past it fails closed are in code-sandbox.md); the torn string,
-// read on from its last line, the slowest. A string is redacted once, as JSON
-// in its first reading.
+// The last three, harnesses' tool results, set SessionScrubWait (its sum, and
+// why a take past it fails closed, in code-sandbox.md). A string is redacted
+// once, as JSON, in its first reading.
 //
 // # A kept session's media is kept apart
 //
-// Each large payload a take keeps apart is found after the scrub ([mediaRun])
-// and cut into a gzip member alone ([memberSplit]); no JSON text changes. The
-// box digests and restores the archive whole, so its gzip must read several
-// members, as GNU's and BusyBox's do
-// (TestASessionSplicedFromItsMembersIsRestoredAsOne).
+// A payload, well-formed base64 of a mebibyte or more as it came, is a gzip
+// member alone ([memberSplit], [payloadScrub]), in a unit kept as text too
+// ([mediaTextScrub]). No content-shape rule applies inside it or a
+// payload-like run ([payloadBreak]): configured values are still taken out and
+// keyed and credential rules apply; nor reads the text way's keyed rule a
+// value after `key: [`. ADR-0073's amendments from "a payload is classed as it
+// came" say why, and what is left.
 //
 // # A definition the scrub renamed is cut out of its line
 //
@@ -1229,11 +1229,11 @@
 //     list kept beside them. Copilot 1.0.114 with auto-update on runs a newer
 //     cached package (measured). No pin a request moves (a model, an
 //     endpoint) picks a release.
-//   - No release changes under a session: Claude Code and Cursor Agent update
-//     themselves in the background by default, so every Claude Code run pins
+//   - No release changes under a session: Claude Code updates itself in the
+//     background by default, so every Claude Code run pins
 //     DISABLE_AUTOUPDATER=1 in the wrapper ([claudeSessionLayout]) and its
 //     settings pin ([claudeSettingsPin]), a managed settings file still
-//     winning, and every Cursor run passes --disable-auto-update.
+//     winning.
 //
 // # A run ends on request
 //
@@ -1483,6 +1483,12 @@ func (p Paths) Brief() string { return p.WorkDir() + "/brief.md" }
 // neither held by its box nor restorable, and starts a new one — so a new
 // session is never handed a brief written for a model that remembers.
 func (p Paths) FreshBrief() string { return p.WorkDir() + "/brief-fresh.md" }
+
+// RefusedBrief is where a run whose script refuses a session its harness would
+// not load has the fresh brief told under that refusal written
+// ([sandbox.RunRequest.RefusedBrief]): its script hands it in [Paths.FreshBrief]'s
+// place on that verdict alone.
+func (p Paths) RefusedBrief() string { return p.WorkDir() + "/brief-refused.md" }
 
 // System is where a run's standing instructions ([sandbox.RunRequest.System])
 // are written for its harness to add to its own system prompt: named on Claude

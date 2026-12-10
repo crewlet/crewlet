@@ -17,10 +17,9 @@ type farBackShape struct {
 	at                      int
 }
 
-// readsFarBack is cases whose first shown line is decided by text up to
+// readsFarBack is cases whose line at at is decided by text up to
 // [redact.LookBack] before it (a key's armour and the stages' reach), each
-// after more text than the context, so a reading of the line at at begins
-// inside the stream.
+// after more text than that.
 func readsFarBack() []farBackShape {
 	filler := strings.Repeat("compiling a package of the build\n", 2*redact.LookBack/33+1)
 	log := strings.Repeat("ok\n", 2000)
@@ -48,42 +47,44 @@ func readsFarBack() []farBackShape {
 	return out
 }
 
-// readLiveFrom is what a live view shows of text[at:] with text[:at] its
-// lead, added in pieces cut by mode and settled after each and once done.
-func readLiveFrom(r *rand.Rand, text string, at int, mode string) string {
-	var p pendingText
-	p.lead(text[:at])
-	rest := text[at:]
+// liveTextOf is what a live text shows of text written in pieces cut by mode,
+// shown after each and closed once done.
+func liveTextOf(r *rand.Rand, text, mode string) string {
 	var pieces []string
 	switch mode {
 	case "whole":
-		pieces = []string{rest}
+		pieces = []string{text}
 	case "lines":
-		lines := strings.SplitAfter(rest, "\n")
+		lines := strings.SplitAfter(text, "\n")
 		for i := 0; i < len(lines); {
 			k := 1 + r.IntN(max(1, len(lines)/3))
 			pieces = append(pieces, strings.Join(lines[i:min(i+k, len(lines))], ""))
 			i += k
 		}
 	default:
-		for i := 0; i < len(rest); {
+		for i := 0; i < len(text); {
 			k := 1 + r.IntN(8192)
-			pieces = append(pieces, rest[i:min(i+k, len(rest))])
+			pieces = append(pieces, text[i:min(i+k, len(text))])
 			i += k
 		}
 	}
+	t := newLiveText(nil)
+	// All of it: a redaction's markers can make the text longer than it was.
+	t.shown.keep = 2*len(text) + 1<<10
 	var shown strings.Builder
 	for _, piece := range pieces {
-		p.add(piece)
-		shown.WriteString(p.settle(false))
+		t.write([]byte(piece))
+		got, _ := t.take()
+		shown.WriteString(got)
 	}
-	shown.WriteString(p.settle(true))
-	return shown.String()
+	t.close()
+	last, _ := t.take()
+	return shown.String() + last
 }
 
-// followFrom is what the error stream's reading shows of text through
-// [Runner.Follow] over a fake box, its window opening on the line at at.
-func followFrom(t *testing.T, text string, at int) string {
+// followWhole is what the error stream's reading shows of text through
+// [Runner.Follow] over a fake box, written in three parts, then done.
+func followWhole(t *testing.T, text string) string {
 	t.Helper()
 	runner := NewClaudeCode()
 	b := sandbox.NewFakeSandbox("box-far-back")
@@ -92,10 +93,16 @@ func followFrom(t *testing.T, text string, at int) string {
 	}
 	p := PathsFor(b)
 	reading := runner.Follow(sandbox.RunHandle{})
-	first := at - 1 + liveWindow
 	var shown strings.Builder
-	for _, n := range []int{first, first + (len(text)-first)/2, len(text)} {
-		b.Put(p.Err(), text[:n])
+	at := 0
+	for _, n := range []int{len(text) / 3, 2 * len(text) / 3, len(text)} {
+		// GROWN IN PLACE, as its writer does: a Put is another file.
+		if at == 0 {
+			b.Put(p.Err(), text[:n])
+		} else {
+			b.AppendInPlace(p.Err(), []byte(text[at:n]))
+		}
+		at = n
 		got, err := reading.Read(t.Context(), b)
 		if err != nil {
 			t.Fatalf("Read: %v", err)
@@ -103,30 +110,33 @@ func followFrom(t *testing.T, text string, at int) string {
 		shown.WriteString(got.Text)
 	}
 	b.Put(p.Done(), "0")
-	got, err := reading.Read(t.Context(), b)
-	if err != nil {
-		t.Fatalf("Read: %v", err)
-	}
-	return shown.String() + got.Text
-}
-
-// A READING HOLDS THE REDACTION'S LOOK-BACK BEFORE ITS FIRST LINE
-// ([redact.LookBack]: a key's armour and the stages' reach). The live view in
-// three piecings, a stream's end and the error stream's reading through
-// [Runner.Follow] each show the end of the whole stream's redaction and the
-// log after it.
-//
-// Mutation: hold a block's reach (redact.MaxKeyBlockBytes) as the context, or
-// the keys' stage's reach alone, and the case goes red.
-func TestAReadingHoldsTheRedactionsLookBackBeforeItsFirstLine(t *testing.T) {
-	t.Parallel()
-	check := func(t *testing.T, s farBackShape, whole, how, shown string) {
-		t.Helper()
-		if !strings.HasSuffix(whole, shown) || strings.Contains(shown, s.secret) || !strings.HasSuffix(shown, s.log) {
-			t.Errorf("%s shows %d bytes opening %.60q; want the end of the whole redaction, through the log",
-				how, len(shown), shown)
+	// A READ STOPS ON TIME, so a slow machine's reading is still behind when
+	// the job is done: read on until it has caught up.
+	for {
+		got, err := reading.Read(t.Context(), b)
+		if err != nil {
+			t.Fatalf("Read: %v", err)
+		}
+		shown.WriteString(got.Text)
+		if got.Behind == 0 {
+			if !got.Finished {
+				t.Fatalf("a reading caught up on a done job answers %+v; want it finished", got)
+			}
+			return shown.String()
 		}
 	}
+}
+
+// A LIVE VIEW IS THE WHOLE STREAM'S REDACTION, a line decided far before it
+// included ([readsFarBack]: a key's armour and the stages' reach, past any
+// window a reading could begin in): the live text in three piecings and the
+// error stream's reading through [Runner.Follow] each show exactly the whole
+// stream redacted, and a failure's tail its end.
+//
+// Mutation: begin a reading inside the stream, or show what a flush wrote
+// past what it made final, and the case goes red.
+func TestALiveViewIsTheWholeStreamsRedaction(t *testing.T) {
+	t.Parallel()
 	for i, s := range readsFarBack() {
 		t.Run(s.name, func(t *testing.T) {
 			t.Parallel()
@@ -136,14 +146,19 @@ func TestAReadingHoldsTheRedactionsLookBackBeforeItsFirstLine(t *testing.T) {
 			}
 			r := rand.New(rand.NewPCG(1635, uint64(i)))
 			for _, mode := range []string{"whole", "lines", "pieces"} {
-				check(t, s, whole, "the live view in "+mode, readLiveFrom(r, s.text, s.at, mode))
+				if shown := liveTextOf(r, s.text, mode); shown != whole {
+					t.Errorf("the live text in %s shows %d bytes opening %.60q; want the whole redaction, %d bytes",
+						mode, len(shown), shown, len(whole))
+				}
 			}
-			data := s.text[max(0, s.at-redact.LookBack):]
-			end, _ := streamEnd(sandbox.FileTail{Data: []byte(data), Size: int64(len(s.text))}, len(s.text)-s.at)
-			check(t, s, whole, "the stream's end", end)
-
-			text := s.text + strings.Repeat("ok\n", liveWindow/3+1)
-			check(t, s, redact.Secrets(text), "the error stream's reading", followFrom(t, text, s.at))
+			if tail := failureTailOf(t, s.text, len(s.text)-s.at).shown; !strings.HasSuffix(whole, tail) ||
+				strings.Contains(tail, s.secret) {
+				t.Errorf("a failure's tail shows %.60q; want the end of the whole redaction", tail)
+			}
+			if shown := followWhole(t, s.text); shown != whole {
+				t.Errorf("the error stream's reading shows %d bytes opening %.60q; want the whole redaction, %d bytes",
+					len(shown), shown, len(whole))
+			}
 		})
 	}
 }

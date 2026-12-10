@@ -14,8 +14,8 @@ import (
 // IT. A peer applies or retains a record by its version alone, so one higher
 // than its fields need makes every older node retain what it could apply
 // (every sign-in, for a session start), and one lower makes it apply a link it
-// would drop. Only an issuer link's record and a redemption holding one are
-// above the base, whoever writes them, and so are none of the records nothing
+// would drop. Only an issuer link's record, a redemption holding one and a
+// session start under the issuer's session are above the base, whoever writes them, and so are none of the records nothing
 // decides. Mutation: stamp every record at the base, or above it, and a row
 // here fails.
 func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *testing.T) {
@@ -89,6 +89,9 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 			session(false)},
 		{"a session start that may only enrol", OpOpen, SessionSubject("lineage-2"),
 			PeopleScope(person), person, session(true)},
+		{"a session start under the issuer's session", OpOpen, SessionSubject("lineage-3"),
+			PeopleScope(person), person, Session{V: DocumentVersion, Person: person, Epoch: 1,
+				AbsoluteExpiresAt: now().Add(time.Hour), IssuerSession: "issuer-session-blind"}},
 		{"a session end", OpClose, SessionSubject("lineage-1"), PeopleScope(person), person,
 			nil},
 		{"an invalidation", OpInvalidate, InvalidationSubject(), RootScope(), "",
@@ -120,8 +123,11 @@ func TestEveryRecordTheWriterBuildsIsStampedAtTheLowestVersionThatReadsIt(t *tes
 				continue
 			}
 			want := BaseRecordVersion
-			if linked[b.name] {
+			switch {
+			case linked[b.name]:
 				want = 2
+			case b.name == "a session start under the issuer's session":
+				want = 3
 			}
 			if got != want {
 				t.Errorf("%s by %s is stamped version %d, want %d",

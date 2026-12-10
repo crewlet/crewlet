@@ -68,6 +68,10 @@ func (createReads) CarriedVersion(context.Context, artifacts.ID, int) (artifacts
 	return artifactsdomain.Version{}, errSpikeReads
 }
 
+func (createReads) Landed(context.Context, artifacts.ID, string, statelog.Freshness) (artifactsdomain.Landed, error) {
+	return artifactsdomain.Landed{}, errSpikeReads
+}
+
 func (createReads) HeldObjects(context.Context, artifacts.ID, []objstore.Hash) (map[objstore.Hash]objstore.Object, error) {
 	return nil, errSpikeReads
 }
@@ -124,6 +128,7 @@ func newUploadRig(tb testing.TB, backend objstore.Backend) *uploadRig {
 	}
 	svc, err := artifactupload.New(artifactupload.Deps{
 		Objects: objects, Reservations: coordmemory.NewFleet(),
+		Leases: coordmemory.New(), FinalizeTTL: 45 * time.Second, Holder: "spike:1",
 		Writes: noWrites{}, Reads: createReads{},
 		Limits: spikeLimits, Hosts: lint.DefaultAllowlist(), Runtimes: runtimes, Kits: kits,
 	})

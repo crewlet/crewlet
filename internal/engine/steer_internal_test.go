@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // steerRing is the keyring every node of a steer case's fleet holds.
@@ -31,7 +33,7 @@ var steerRing = recordseal.OneKey("k1", "the steer cases' fleet key material")
 // mustSteerDesk is a desk over ring.
 func mustSteerDesk(t *testing.T, ring recordseal.Keyring) *steerDesk {
 	t.Helper()
-	d, err := newSteerDesk("node-steer", ring)
+	d, err := newSteerDesk("node-steer", ring, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,6 +314,33 @@ func TestAReplayedNoteIsAnsweredByNobody(t *testing.T) {
 	}
 	if out, err := d.answer(t.Context(), sealed); err == nil || out != nil {
 		t.Fatalf("a replayed note was answered %q", out)
+	}
+}
+
+// A NOTE REPLAYED AT A NODE THAT RESTARTED OFFERS NOTHING, which is why a
+// note's id is kept in memory only (steer.Request.Writes): the restarted desk
+// holds no turn of the process before it, and every turn it runs is under a
+// run id minted for it, so the replay is no turn's note.
+//
+// Mutation: newRunID answers one fixed id, so the restarted node's turn is the
+// one the note named: the replay lands in its box, red.
+func TestANoteReplayedAfterARestartReachesNoTurn(t *testing.T) {
+	t.Parallel()
+	before := mustSteerDesk(t, steerRing)
+	runID := newRunID()
+	before.register(runID, steerSeat{agent: sweAgent, handle: "swe"}, steer.New(), nil)
+	_, sealed := sealedNote(t, before.wire, founderNote(runID))
+	if _, err := before.answer(t.Context(), sealed); err != nil {
+		t.Fatalf("the note itself was refused: %v", err)
+	}
+	after := mustSteerDesk(t, steerRing)
+	box := steer.New()
+	after.register(newRunID(), steerSeat{agent: sweAgent, handle: "swe"}, box, nil)
+	if out, err := after.answer(t.Context(), sealed); !errors.Is(err, errNotThisNode) || out != nil {
+		t.Fatalf("a note replayed at the restarted node = %q, %v; want no turn's", out, err)
+	}
+	if notes := box.Drain(); len(notes) != 0 {
+		t.Errorf("the restarted node's turn took the replayed note: %+v", notes)
 	}
 }
 

@@ -39,6 +39,28 @@ func (f *FleetStore) SeatAccessRecords(ctx context.Context, kind string) (map[st
 	return out, nil
 }
 
+// AllSeatAccessRecords returns every record of every integration, by
+// integration then handle, in one listing of the class.
+func (f *FleetStore) AllSeatAccessRecords(ctx context.Context) (map[string]map[string][]byte, error) {
+	out := map[string]map[string][]byte{}
+	err := f.eachUnder(ctx, f.positions, coord.SeatAccessClassFilter(),
+		"the seat access ledger", func(kve jetstream.KeyValueEntry) error {
+			kind, handle, ok := coord.SeatAccessKindHandle(kve.Key())
+			if !ok {
+				return nil
+			}
+			if out[kind] == nil {
+				out[kind] = map[string][]byte{}
+			}
+			out[kind][handle] = bytes.Clone(kve.Value())
+			return nil
+		})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SeatAccessRecord is one seat's record at one integration, false where none.
 func (f *FleetStore) SeatAccessRecord(ctx context.Context, kind, handle string) ([]byte, bool, error) {
 	if kind == "" || handle == "" {

@@ -152,6 +152,52 @@ func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 	}
 }
 
+// A TAKE COUNTS ITS PLAINTEXT ONLY ONCE EVERY LOG READER READS IT: every node
+// the executor log counts at executordomain.PlainCaptureVersion, read in the
+// media gate's pass, whatever the stamp readers answer; a reader below it, or
+// one that has not said, keeps the count off every capture, so no older
+// applier defers one.
+//
+// Mutation: answer plain whatever, read a reader at zero as reading it, or
+// tie plain to the media answer, and a case goes red.
+func TestATakeCountsItsPlaintextOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
+	t.Parallel()
+	plain, stamp := executordomain.PlainCaptureVersion, sandbox.MediaStampVersion
+	data, seats := placement.Roles(placement.RoleData, placement.RoleSeats), placement.Roles(placement.RoleSeats)
+	for name, tc := range map[string]struct {
+		rows      []coord.NodePositions
+		seatStamp int
+		want      bool
+	}{
+		"every log reader at the version": {rows: []coord.NodePositions{mediaRow("data-a", plain),
+			mediaRow("data-b", plain+1)}, seatStamp: stamp, want: true},
+		"a log reader below it": {rows: []coord.NodePositions{mediaRow("data-a", plain),
+			mediaRow("data-b", plain-1)}, seatStamp: stamp},
+		"a log reader that has not said": {rows: []coord.NodePositions{mediaRow("data-a", plain)},
+			seatStamp: stamp},
+		"every log reader at it, a stamp reader below the media's": {rows: []coord.NodePositions{
+			mediaRow("data-a", plain), mediaRow("data-b", plain)}, seatStamp: 0, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
+			for _, row := range tc.rows {
+				if err := fleet.PutPositions(t.Context(), row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sayStamp(t, leases, "data-a", data, stamp)
+			sayStamp(t, leases, "data-b", data, stamp)
+			sayStamp(t, leases, "seats-c", seats, tc.seatStamp)
+			e := mediaNode(t, fleet, leases)
+			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+			if got := mediaPolicy(t, e); got.PlainRead != tc.want {
+				t.Errorf("the take counts its plaintext: %v, want %v (%+v)", got.PlainRead, tc.want, got)
+			}
+		})
+	}
+}
+
 // THE MEDIA GATE'S READS FIT ITS ROOM AT THE FLOOR: every read the policy makes
 // across a link ([executorKeep.Policy]) of a fleet at its widest
 // (coord.MaxMaintenanceParticipants nodes): the activation pointer at its bound

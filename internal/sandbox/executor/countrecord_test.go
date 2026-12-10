@@ -41,22 +41,11 @@ type recordFixture struct {
 
 const fixtureSession = "0b5e0000-0000-4000-8000-000000000001"
 
-// The rows of Gemini CLI's two records ([recordFixtures]).
+// The rows of records named apart from their runner ([recordFixtures]).
 const (
-	geminiTelemetryRow = executor.GeminiCLIName + " telemetry"
-	geminiChatRow      = executor.GeminiCLIName + " chat"
-	qwenChatRow        = executor.QwenCodeName + " chat"
-	openCodeCountRow   = executor.OpenCodeName + " count"
+	geminiChatRow = executor.GeminiCLIName + " chat"
+	qwenChatRow   = executor.QwenCodeName + " chat"
 )
-
-// openCodeCountLine is a line of an OpenCode run's count plugin's record: kind
-// "start" its load, else a request of session's.
-func openCodeCountLine(kind, session string) string {
-	if kind == "start" {
-		return `{"type":"start"}`
-	}
-	return `{"type":"request","session":"` + session + `"}`
-}
 
 // qwenChatLine is a line of a Qwen Code chat file: kind "response" an answered
 // request's ui_telemetry line, "error" a failed attempt's, else an assistant entry.
@@ -97,13 +86,6 @@ func copilotUsage(i int) string {
 
 func museEvent(i int, kind string) string {
 	return fmt.Sprintf(`{"schema_version":1,"id":"e%[1]d","stream":{"kind":"session","id":"s"},"sequence":%[1]d,"payload_type":"runtime.session","payload":{"event":{"base_instructions":"b","kind":"%[2]s"},"kind":"run"}}`, i, kind)
-}
-
-// geminiTelemetry is a telemetry record as Gemini CLI prints one, a field a line,
-// naming event on model.
-func geminiTelemetry(event, model string) string {
-	return "{\n  \"attributes\": {\n    \"session.id\": \"s\",\n    \"event.name\": \"" + event +
-		"\",\n    \"model\": \"" + model + "\"\n  }\n}"
 }
 
 // wrapEach is each line of own that keep holds, wrapped as a script's sed wraps it.
@@ -200,30 +182,6 @@ var recordFixtures = map[string]recordFixture{
 			return []string{qwenChatLine(i, "response"), qwenChatLine(i, "assistant")}
 		},
 	},
-	openCodeCountRow: {
-		harness: executor.OpenCodeName,
-		path:    func(p executor.Paths) string { return p.OpenCodeCountRecord() },
-		earlier: []string{openCodeCountLine("start", "")},
-		request: func(i int) []string {
-			session := "ses_main"
-			if i%3 == 0 {
-				session = "ses_sub"
-			}
-			return []string{openCodeCountLine("request", session)}
-		},
-	},
-	geminiTelemetryRow: {
-		harness: executor.GeminiCLIName,
-		path:    func(p executor.Paths) string { return p.GeminiTelemetry() },
-		request: func(i int) []string {
-			model := "gemini-2.5-pro"
-			if i%3 == 0 {
-				model = "gemini-3-flash-preview"
-			}
-			return append(strings.Split(geminiTelemetry("gemini_cli.api_request", model), "\n"),
-				strings.Split(geminiTelemetry("gemini_cli.api_response", model), "\n")...)
-		},
-	},
 }
 
 // fixtureRecord is fixture's record of made requests, the request line of
@@ -271,9 +229,10 @@ func recordBox(t *testing.T, runner *executor.Runner, fixture recordFixture) *sa
 // EVERY RUNNER IS COUNTED LIVE: off its stream, held to a stream of requests
 // ([requestStreams]), or, where its stream shows its requests only once its
 // harness exits, off the harness's own record of the session, held to a
-// record of requests ([recordFixtures]), or off its session store
-// ([TestAHermesRunIsCountedOffItsSessionStore]). A runner neither counts nothing while
-// it runs, and fails.
+// record of requests ([recordFixtures]), off a counter its run keeps
+// ([TestAnOpenCodeRunIsCountedByTheLargerOfItsStreamAndCounter]), or off its
+// session store ([TestAHermesRunIsCountedOffItsSessionStore]). A runner
+// neither counts nothing while it runs, and fails.
 //
 // Mutation: answer no count for a runner, or count one off its stream that
 // shows its requests only at its end, and its row fails.
@@ -290,6 +249,9 @@ func TestEveryRunnerIsCountedLive(t *testing.T) {
 		}
 		switch {
 		case executor.StoreCounted(h):
+		case executor.CounterKept(h) && !executor.RecordCounted(h):
+			// COUNTED OFF ITS COUNTER beside its stream, which its own test holds
+			// to its requests.
 		case executor.RecordCounted(h) && !recorded:
 			t.Errorf("%s is counted off its own record and has no record of requests to hold its count to", h.Name())
 		case !executor.RecordCounted(h) && recorded:
@@ -327,7 +289,7 @@ func TestALiveRecordCountIsItsCollectionsCountHoweverTheRecordArrives(t *testing
 				want, err = executor.CollectedCount(runner, []byte(fixture.stream(own)))
 			} else {
 				b.Put(at, record)
-				want, err = executor.CollectedRecordCount(t.Context(), runner, b)
+				want, _, err = executor.CollectedRecordCount(t.Context(), runner, b)
 			}
 			if err != nil {
 				t.Fatalf("the collection's count: %v", err)
@@ -494,35 +456,27 @@ func TestACopilotJournalsCheckpointsAreNoRequests(t *testing.T) {
 	}
 }
 
-// A GEMINI CLI RUN IS COUNTED BY ITS TELEMETRY'S RESPONSES, live and at its
-// collection: every model's, its flash side calls' included, a request's
-// record and an attribute that only quotes the event counting nothing. Past
-// its cap by them, it collects as past it, whatever its chat file states.
+// A GEMINI CLI RUN IS COUNTED BY ITS RECEIVER'S COUNT OF ITS RESPONSES, live
+// and at its collection: every model's, its flash side calls' included. Past its
+// cap by them, it collects as past it, whatever its chat file states.
 //
-// Mutation: count the requests rather than the responses, count the main
-// model's alone, drop the rule's anchor, or collect off the chat file's count,
-// and a check goes red.
-func TestAGeminiRunIsCountedByItsTelemetrysResponses(t *testing.T) {
+// Mutation: leave the receiver's counter out of Gemini CLI's count, or collect
+// off the chat file's count alone, and a check goes red.
+func TestAGeminiRunIsCountedByItsReceiversCount(t *testing.T) {
 	t.Parallel()
-	fixture := recordFixtures[geminiTelemetryRow]
 	runner := executor.New(executor.GeminiCLI{})
-	record, _ := fixtureRecord(fixture, 5, 0)
-	// A FAILED ATTEMPT, a request with no response, and an attribute quoting the event.
-	record += geminiTelemetry("gemini_cli.api_request", "gemini-2.5-pro") + "\n" +
-		geminiTelemetry("gemini_cli.api_error", "gemini-2.5-pro") + "\n" +
-		"{\n  \"attributes\": {\n    \"note\": 1, \"event.name\": \"gemini_cli.api_response\",\n  }\n}\n"
 	b := box(t, runner)
-	b.Put(executor.PathsFor(b).GeminiTelemetry(), record)
+	p := paths(b)
+	b.Put(p.GeminiCount(), keptLine("5"))
 	got, err := runner.Count(sandbox.RunHandle{}).Read(t.Context(), b)
 	if err != nil || got.Requests != 5 {
-		t.Fatalf("the live count reads %+v (%v), want the five responses, one in three a side call's", got, err)
+		t.Fatalf("the live count reads %+v (%v), want the receiver's five responses", got, err)
 	}
-	if collected, err := executor.CollectedRecordCount(t.Context(), runner, b); err != nil || collected != got {
+	if collected, _, err := executor.CollectedRecordCount(t.Context(), runner, b); err != nil || collected != got {
 		t.Fatalf("the collection counts %+v (%v), the live count %+v", collected, err, got)
 	}
 	// COLLECTED BY THE SAME, the larger of it and the chat file's count of the
 	// main model's requests, which here states 4, within a cap of 4.
-	p := paths(b)
 	b.Put(executor.GeminiCLI{}.Output(p).Stdout, streamOf(
 		`{"type":"init","session_id":"0b5e0000-0000-4000-8000-000000000001","model":"gemini-2.5-pro"}`,
 		`{"type":"result","status":"success"}`,
@@ -536,19 +490,19 @@ func TestAGeminiRunIsCountedByItsTelemetrysResponses(t *testing.T) {
 	}
 }
 
-// A GEMINI CLI RUN IS COUNTED BY THE LARGER OF ITS TWO RECORDS, live and at
-// its collection alike: its chat file shows each main-model response at once
-// and no side call, its telemetry the side calls too but a second late, and an
-// exit that skips its flush loses the last of it (measured on 0.70.0: 12 of 20
-// at a cap of 20, exit 53). Each is a lower bound, so the larger never counts a
-// request the run did not make.
+// A GEMINI CLI RUN IS COUNTED BY THE LARGER OF ITS CHAT FILE AND ITS
+// TELEMETRY'S COUNT, live and at its collection alike: its chat file shows each
+// main-model response at once and no side call, its telemetry the side calls
+// too but a batch late, and an exit that skips its flush loses the last batch
+// (measured on 0.70.0: 12 of 20 at a cap of 20, exit 53). Each is a lower
+// bound, so the larger never counts a request the run did not make.
 //
 // Mutation: count the telemetry alone, the chat file alone, or their sum, and
 // a row goes red.
 func TestAGeminiRunIsCountedByTheLargerOfItsRecords(t *testing.T) {
 	t.Parallel()
 	runner := executor.New(executor.GeminiCLI{})
-	chat, telemetry := recordFixtures[geminiChatRow], recordFixtures[geminiTelemetryRow]
+	chat := recordFixtures[geminiChatRow]
 	for _, c := range []struct {
 		name            string
 		chat, telemetry int
@@ -560,9 +514,8 @@ func TestAGeminiRunIsCountedByTheLargerOfItsRecords(t *testing.T) {
 		b := recordBox(t, runner, chat)
 		p := executor.PathsFor(b)
 		chatRecord, _ := fixtureRecord(chat, c.chat, 0)
-		telemetryRecord, _ := fixtureRecord(telemetry, c.telemetry, 0)
 		b.Put(chat.path(p), chatRecord)
-		b.Put(telemetry.path(p), telemetryRecord)
+		b.Put(p.GeminiCount(), keptLine(strconv.Itoa(c.telemetry)))
 		if got, err := runner.Count(sandbox.RunHandle{}).Read(t.Context(), b); err != nil || got.Requests != c.want {
 			t.Errorf("%s: the live count reads %+v (%v), want %d", c.name, got, err, c.want)
 		}
@@ -627,29 +580,27 @@ func TestAQwenRunIsCountedByTheLargerOfItsStreamAndChatFile(t *testing.T) {
 }
 
 // AN OPENCODE RUN IS COUNTED BY THE LARGER OF ITS STREAM AND ITS COUNT
-// PLUGIN'S RECORD, live and at its collection alike: the stream shows the
-// main session's steps alone, the record each request the server answered,
+// PLUGIN'S COUNTER, live and at its collection alike: the stream shows the
+// main session's steps alone, the counter each request the server answered,
 // a subagent's and a compaction's included. Each is a lower bound, so the
 // larger never counts a request the run did not make.
 //
-// Mutation: count the stream alone, the record alone, or their sum, and a row
+// Mutation: count the stream alone, the counter alone, or their sum, and a row
 // goes red.
-func TestAnOpenCodeRunIsCountedByTheLargerOfItsStreamAndCountRecord(t *testing.T) {
+func TestAnOpenCodeRunIsCountedByTheLargerOfItsStreamAndCounter(t *testing.T) {
 	t.Parallel()
 	runner := executor.New(executor.OpenCode{})
-	record := recordFixtures[openCodeCountRow]
 	for _, c := range []struct {
 		name             string
 		streamed, record int
 		want             int
 	}{
 		{"a subagent's requests the stream never shows", 4, 7, 7},
-		{"a record behind the stream", 5, 2, 5},
+		{"a counter behind the stream", 5, 2, 5},
 	} {
-		b := recordBox(t, runner, record)
+		b := box(t, runner)
 		p := executor.PathsFor(b)
-		lines, _ := fixtureRecord(record, c.record, 0)
-		b.Put(record.path(p), lines)
+		b.Put(p.OpenCodeCount(), keptLine(strconv.Itoa(c.record)))
 		out := executor.OpenCode{}.Output(p)
 		stream := requestStreams[executor.OpenCodeName](c.streamed)
 		b.Put(out.Stdout, stream)
@@ -669,13 +620,13 @@ func TestAnOpenCodeRunIsCountedByTheLargerOfItsStreamAndCountRecord(t *testing.T
 }
 
 // A CAPPED OPENCODE RUN WHOSE COUNT PLUGIN NEVER LOADED IS NEVER JUDGED WITHIN
-// ITS CAP: its record holds no start line, so nothing recorded the requests
-// the stream cannot show. Live, once the stream shows a request, the count
+// ITS CAP: it wrote no counter, so nothing counted the requests the stream
+// cannot show. Live, once the stream shows a request, the count
 // holds a request undecided, so the watch ends the run past what its cap
 // allows; collected, the run is never a success, and says why.
 //
-// Mutation: read a record with no start line as none, live or at collection,
-// and a check goes red.
+// Mutation: read no counter as a count of none, live or at collection, and a
+// check goes red.
 func TestACappedOpenCodeRunWhoseCountPluginNeverLoadedIsNeverJudgedWithin(t *testing.T) {
 	t.Parallel()
 	runner := executor.New(executor.OpenCode{})
@@ -694,7 +645,7 @@ func TestACappedOpenCodeRunWhoseCountPluginNeverLoadedIsNeverJudgedWithin(t *tes
 		t.Errorf("collected under a cap of 10: success %v, error %q (%v); want a failure saying the plugin never "+
 			"loaded", res.Success, res.Error, err)
 	}
-	b.Put(p.OpenCodeCountRecord(), openCodeCountLine("start", "")+"\n")
+	b.Put(p.OpenCodeCount(), keptLine("0"))
 	if res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 10}, queue.NewAnswerBudget(nil)); err != nil ||
 		!res.Success {
 		t.Errorf("with the plugin loaded: success %v, error %q (%v); want the success it reported", res.Success,
@@ -746,20 +697,22 @@ func TestAGeminiLiveCountIsItsHelpersCount(t *testing.T) {
 	}
 }
 
-// GEMINI CLI'S TELEMETRY IS PINNED TO THE RUN'S OWN FILE, FOR A CAPPED RUN
+// GEMINI CLI'S TELEMETRY IS PINNED TO ITS COUNT RECEIVER, FOR A CAPPED RUN
 // ALONE, in the environment, which outranks every settings file: on, local,
-// prompts out, and into the file its turn cap is counted off. Measured on
-// 0.70.0, a home's settings naming a gcp target and an OTLP endpoint beside
-// these pins exported nothing. An uncapped run, whose count nothing reads,
-// writes no telemetry, so the file is bounded by the cap.
+// prompts out, no file (any file switches the export to the receiver off), and
+// over OTLP/HTTP, to the address the script exports once the receiver listens.
+// Measured on 0.70.0, a home's settings naming its own outfile and endpoint
+// beside these pins wrote nothing there. An uncapped run, whose count nothing
+// reads, sends no telemetry and starts no receiver.
 //
-// Mutation: leave the target unpinned, point the file elsewhere, or pin it for
-// an uncapped run, and a check goes red.
-func TestGeminisTelemetryIsPinnedToTheRunsOwnFileWhenCapped(t *testing.T) {
+// Mutation: leave the target unpinned, pin a file, or pin it for an uncapped
+// run, and a check goes red.
+func TestGeminisTelemetryIsPinnedToItsCountReceiverWhenCapped(t *testing.T) {
 	t.Parallel()
 	p := paths(sandbox.NewFakeSandbox("box-1"))
 	want := map[string]string{"GEMINI_TELEMETRY_ENABLED": "true", "GEMINI_TELEMETRY_TARGET": "local",
-		"GEMINI_TELEMETRY_LOG_PROMPTS": "false", "GEMINI_TELEMETRY_OUTFILE": p.GeminiTelemetry()}
+		"GEMINI_TELEMETRY_LOG_PROMPTS": "false", "GEMINI_TELEMETRY_OUTFILE": "",
+		"GEMINI_TELEMETRY_OTLP_PROTOCOL": "http"}
 	pinned := func(maxTurns int) map[string]string {
 		got := map[string]string{}
 		req := sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: maxTurns}}
@@ -770,13 +723,20 @@ func TestGeminisTelemetryIsPinnedToTheRunsOwnFileWhenCapped(t *testing.T) {
 	}
 	capped := pinned(10)
 	for name, value := range want {
-		if capped[name] != value {
-			t.Errorf("%s is pinned to %q for a capped run, want %q", name, capped[name], value)
+		if got, ok := capped[name]; !ok || got != value {
+			t.Errorf("%s is pinned to %q (pinned %v) for a capped run, want %q", name, got, ok, value)
 		}
 	}
 	for name := range pinned(0) {
 		if strings.HasPrefix(name, "GEMINI_TELEMETRY_") {
 			t.Errorf("an uncapped run pins %s", name)
+		}
+	}
+	for maxTurns, want := range map[int]bool{10: true, 0: false} {
+		script := executor.GeminiCLI{}.Command(sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: maxTurns}},
+			executor.Session{}, p, "")
+		if got := strings.Contains(script, p.GeminiCountReceiver()); got != want {
+			t.Errorf("a run capped at %d starts the receiver: %v, want %v", maxTurns, got, want)
 		}
 	}
 }

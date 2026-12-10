@@ -190,6 +190,17 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"the write-ahead log beside crewlet-replicated.db is 2.0 GiB, held there for 7m by a " +
 				"copy to /var/lib/crewlet/snapshots/snapshot.part.db, which folds it back in when it ends",
 		},
+		"a harness whose largest resumed session the box line cannot hold": {
+			statelog.KindBoxLineShort,
+			statelog.Reading{BoxLineHarness: "claude-code", BoxLine: 2 << 30, BoxLineMost: 2737 << 20,
+				BoxLineResumes: 180 << 20},
+			"claude-code resumes a session at up to 2.7 GiB",
+		},
+		"a launch waiting past the box line's threshold": {
+			statelog.KindBoxMemoryHeld,
+			statelog.Reading{BoxMemoryHeld: 2, BoxMemoryHeldSeat: "swe", BoxMemoryHeldFor: 25 * time.Minute},
+			"2 launch(es) wait for this node's box line, swe's for 25m",
+		},
 		"a pool every reader queues on": {
 			statelog.KindPoolStarved,
 			statelog.Reading{PoolWaitP95: 200 * time.Millisecond},
@@ -844,14 +855,13 @@ func TestCodeRefsNearLimitFiresAtTheBound(t *testing.T) {
 // WHICH CLOCK — this node's own, or the broker member's leading the position
 // register — and one inside it, or measured against no bound, does not.
 //
-// The bound is the one the deletions were sized against,
-// objstore.AssumedClockSkew, handed in with the node's measure (this framework
-// imports neither the object store nor Gitlet): the alarm fires
-// exactly where a clock stops being one the collector's grace and the
-// retired-pack sweep hold on, and is silent AT it. THE DETAIL NAMES THE CLOCK
-// to fix: how far, which way, against the median of how many data nodes.
-// Mutation: fire at the bound or past a zero bound, or name the wrong clock or
-// direction, and a case below fails.
+// The bound is objstore.AssumedClockSkew, handed in with the measure: the
+// alarm fires exactly where a clock stops being one the collector's grace and
+// the retired-pack sweep hold on, and is silent AT it. THE DETAIL NAMES THE
+// CLOCK to fix: how far, which way, against the median of how many data nodes;
+// a node apart from the median (no `data`) never as a fleet of its own.
+// Mutation: fire at the bound or past a zero bound, name the wrong clock or
+// direction, or read a node apart as a fleet of its own, and a case fails.
 func TestAClockOffTheFleetsRaisesClockSkew(t *testing.T) {
 	t.Parallel()
 	const bound = time.Hour
@@ -894,6 +904,20 @@ func TestAClockOffTheFleetsRaisesClockSkew(t *testing.T) {
 				"1h 1m behind the fleet's clock (this node's own: the register holds no other " +
 				"data node's recent row)"},
 			never: []string{thisNode},
+		},
+		"a node without `data` an hour and a minute ahead, apart from the median": {
+			reading: statelog.Reading{ClockSkew: past, ClockSkewNodes: 3, ClockSkewApart: true,
+				ClockSkewBound: bound},
+			says: []string{"this node's clock runs 1h 1m ahead of the fleet's clock " +
+				"(the median of 3 data nodes'), past the 1h"},
+			never: []string{member},
+		},
+		"a node without `data` behind a fleet's one data node": {
+			reading: statelog.Reading{ClockSkew: -past, ClockSkewNodes: 1, ClockSkewApart: true,
+				ClockSkewBound: bound},
+			says: []string{"this node's clock runs 1h 1m behind the fleet's clock " +
+				"(its one data node's)"},
+			never: []string{member, "this node's own"},
 		},
 		"fifty-nine minutes off, either clock and either way": {
 			reading: statelog.Reading{ClockSkew: 59 * time.Minute, BrokerClockSkew: -59 * time.Minute,
@@ -1917,4 +1941,33 @@ func TestARaiseInsideTheRelapseWindowKeepsItsRunsStart(t *testing.T) {
 	clock = cleared.Add(statelog.RelapseWindow)
 	tracker.Observe(t.Context(), low)
 	markedSince("raised again at the window", clock, 0)
+}
+
+// THE BOX ALARMS ARE DECIDED AT THEIR LINE: a run that fits the line exactly
+// and a launch waiting exactly the threshold raise nothing, a byte or a
+// nanosecond past them does.
+//
+// Mutations, each red: fire at the line rather than past it, or at the
+// threshold.
+func TestTheBoxAlarmsAreDecidedAtTheirLine(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		kind    statelog.Kind
+		reading statelog.Reading
+		fires   bool
+	}{
+		{statelog.KindBoxLineShort, statelog.Reading{BoxLineHarness: "codex", BoxLine: 1 << 30,
+			BoxLineMost: 1 << 30}, false},
+		{statelog.KindBoxLineShort, statelog.Reading{BoxLineHarness: "codex", BoxLine: 1 << 30,
+			BoxLineMost: 1<<30 + 1}, true},
+		{statelog.KindBoxMemoryHeld, statelog.Reading{BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe",
+			BoxMemoryHeldFor: statelog.BoxMemoryHeldAlarm}, false},
+		{statelog.KindBoxMemoryHeld, statelog.Reading{BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe",
+			BoxMemoryHeldFor: statelog.BoxMemoryHeldAlarm + time.Nanosecond}, true},
+	} {
+		raised := slices.Contains(kindsOf(statelog.EvaluateLocal(c.reading)), c.kind)
+		if raised != c.fires {
+			t.Errorf("%s on %+v raised %v, want %v", c.kind, c.reading, raised, c.fires)
+		}
+	}
 }

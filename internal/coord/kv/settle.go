@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsinflight"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -51,6 +52,12 @@ type settledBucket struct {
 	// holding is the bucket's key classes, declared where it is opened: what
 	// each key's value may be, and how its reads wait for it.
 	holding holding
+
+	// ask is how long one metadata write on the bucket's stream waits: its
+	// topology's [jsprovision.AskTerm], what a watch's consumer create is
+	// given ([settledBucket.watch]), never the request term a loaded member
+	// outlasts (#2468).
+	ask time.Duration
 }
 
 // reply is how long a class's leader reads wait for a reply beyond the read
@@ -197,7 +204,7 @@ var (
 	objectsHolding = holding{rest: smallValue}
 	// leaseHolding is the seat and presence leases' bucket's and the duties':
 	// a lease's record, three names at [coord.MaxLeaseNameBytes], a claim's
-	// UUID and a Meta at [coord.MaxLeaseMetaBytes], 9,190 bytes at its widest.
+	// UUID and a Meta at [coord.MaxLeaseMetaBytes], 10,214 bytes at its widest.
 	leaseHolding = holding{rest: smallValue}
 	// epochsHolding is the epochs bucket's: a resource, its fencing epoch and
 	// its preferred node, two names at [coord.MaxLeaseNameBytes].
@@ -251,6 +258,7 @@ var (
 		{keys: coord.DocumentFilter(coord.MaintenanceAckClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.RetirementClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.CaptureStampClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.ClockClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.FeedMarkClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.SeatPauseClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.BoxReadingClass), class: smallValue},
@@ -365,6 +373,16 @@ func (b settledBucket) quiet(keys string) time.Duration {
 	return passIdle + jsapi.Sending(sized+kvHeaderBytes, b.pace)
 }
 
+// quietUnder is [settledBucket.quiet] of a pass over several filters: the
+// widest's, since any of their values may be the one still crossing.
+func (b settledBucket) quietUnder(keys []string) time.Duration {
+	var quiet time.Duration
+	for _, k := range keys {
+		quiet = max(quiet, b.quiet(k))
+	}
+	return quiet
+}
+
 // Reach is how a node's connection reaches the coordination buckets' streams,
 // which decides how long a write's bytes are given to cross ([settledBucket]).
 // The opener STATES it (the engine, by its broker's kind), since nothing here
@@ -461,10 +479,13 @@ var kvHeaderBytes = func() int {
 }()
 
 // settled wraps a bucket this node has opened, its writes held to the pace
-// its connection reaches it at and to the classes h declares. A handle
-// already settled with h is returned as it is, so wrapping twice never
-// doubles a retry.
-func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, h holding) jetstream.KeyValue {
+// its connection reaches it at and to the classes h declares, its metadata
+// writes to the ask term of a broker clustered or not. A handle already
+// settled with h is returned as it is, so wrapping twice never doubles a
+// retry.
+func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, clustered bool,
+	h holding) jetstream.KeyValue {
+
 	// Every bucket declares its classes where it is opened, once; one that
 	// does not, or a second declaration the handle would silently ignore, is
 	// a wiring mistake no write or read should paper over.
@@ -477,7 +498,8 @@ func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, h holdi
 		}
 		return kv
 	}
-	return settledBucket{KeyValue: kv, js: js, pace: reach.pace(), holding: h}
+	return settledBucket{KeyValue: kv, js: js, pace: reach.pace(), holding: h,
+		ask: jsprovision.Clustered(clustered).AskTerm()}
 }
 
 // budget is the budget of a write of key and value (none for a removal). A KV

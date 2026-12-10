@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/search"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -136,8 +137,8 @@ func TestTheOperatorsSurfacesAreAnsweredThroughTheRouter(t *testing.T) {
 	}
 	peer := &peerCopy{}
 	envelopes := routerEnvelopes(t)
-	stop, err := estate.Serve(t.Context(), start(), estate.ServerOptions{
-		Self: "data-peer", Local: peer, Envelopes: envelopes,
+	stop, err := estate.Serve(t.Context(), start(), estate.ServerOptions{Taken: signedasktest.NewLedger(),
+		Held: signedasktest.Uncounted, Self: "data-peer", Local: peer, Envelopes: envelopes,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -332,6 +332,49 @@ func serviceInstruments() []Instrument {
 				"constants, not settings: report it with both readings.",
 		},
 		{
+			Name: ExecutorBoxMemoryWait, Kind: KindHistogram, Unit: UnitMilliseconds,
+			Attributes: []string{"outcome"},
+			Shows: "How long each executor launch on this node waited for its " +
+				"run's share of the node's memory kept for its boxes' harness " +
+				"runs (`node.max_box_runs`, deployment's \"The boxes' line\"), " +
+				"by `outcome`: `admitted`, at once where it fit; `ended`, the " +
+				"launch was stopped or the node stopped while it waited. A " +
+				"launch in a cell that holds none of the node's memory is not " +
+				"counted. A long `admitted` tail is a node whose box runs " +
+				"outgrow its line: give it more memory, or move runs to a cell " +
+				"with memory of its own; the waiting run's record says " +
+				"`memory_wait_since` meanwhile, logged as " +
+				"`sandbox_launch_waits_for_memory`.",
+		},
+		{
+			Name: ExecutorBoxMemoryHeldBytes, Kind: KindGauge, Unit: UnitBytes,
+			Attributes: nil,
+			Shows: "Bytes of this node's box line its boxes' harness runs hold: " +
+				"each run's measured peak at the session it resumes, from its " +
+				"admission until its box is gone, paused boxes included until " +
+				"their pause TTL or a waiting launch reclaims them. At the line " +
+				"for long, with `crewlet.executor.box_memory.wait` counting, is " +
+				"a node short of memory for its runs.",
+		},
+		{
+			Name: ExecutorBoxMemoryCorrectedBytes, Kind: KindCounter, Unit: UnitBytes,
+			Attributes: nil,
+			Shows: "Bytes a recount of this node's box budget from its runs' " +
+				"records corrected: a box torn down without its weight given " +
+				"back, or one held that the budget had missed, logged as " +
+				"`sandbox_box_budget_corrected`. Above zero is a teardown path " +
+				"that misses its release: report it with the log line.",
+		},
+		{
+			Name: ExecutorBoxMemoryReclaimed, Kind: KindCounter, Unit: UnitCount,
+			Attributes: nil,
+			Shows: "Paused boxes this node reclaimed before their pause TTL for " +
+				"a launch waiting for its box line, each one whose session was " +
+				"already kept, so its answer's run continues it in a fresh box " +
+				"(`sandbox_pause_reclaimed_for_memory`). Steadily above zero " +
+				"is a node whose paused boxes crowd its running ones out.",
+		},
+		{
 			Name: ExecutorSpoolHeldBytes, Kind: KindGauge, Unit: UnitBytes,
 			Attributes: nil,
 			Shows: "Bytes this engine process's executor-session spools hold " +
@@ -354,24 +397,52 @@ func serviceInstruments() []Instrument {
 				"`no_spool_room`, `store_refused`, `log_refused`, " +
 				"`capture_late`, `release_floor`, `box_refused`, " +
 				"`restore_failed`, `box_lost`, and the deliberate " +
-				"`context_exhausted`, `request_refused`, `harness_changed`, " +
-				"`budget_floor`, `entry_changed`), `instead` (`fresh`, a session of its " +
+				"`context_exhausted`, `request_refused`, `resume_refused`, " +
+				"`harness_changed`, `budget_floor`, `entry_changed`, `node_memory`), " +
+				"`instead` " +
+				"(`fresh`, a session of its " +
 				"own; `older`, an older one) and `summary`, what the brief the run read " +
 				"handed of the lost session's newest compaction summary (`handed`; " +
 				"`none`, none kept, or none newer than the older session it continues; " +
 				"`unread`, kept and not read, which the launch's " +
 				"`executor_session_summary_unhanded` line says why of). Every launch that had a session " +
 				"to continue is also an event of the `session_carry` " +
-				"objective, bad for every reason but the deliberate five. A " +
+				"objective, bad for every reason but the deliberate seven. A " +
 				"rising fault is read beside the launch's " +
 				"`executor_session_not_continued` and the capture's " +
 				"`executor_session_not_kept` lines, which name it.",
 		},
 		{
+			Name: ExecutorCollectWithheld, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"piece", "reason"},
+			Shows: "Pieces of a run's box this node's reads of it refused or did not " +
+				"show, by `piece` (`error_stream`, the end a failure and a transcript " +
+				"show; `event_stream`; `whole_piece`, the result, report, session " +
+				"record or another file read whole; `session_record`, a harness's " +
+				"record walked for its notes and newest summary; `request_record`, a " +
+				"harness's own record of its requests, counted against the turn cap) and `reason` " +
+				"(`bound`, the error stream's read ran out of time first; `refused`, the redaction " +
+				"stream refused the text; `changed`, the file was cut or written over " +
+				"while it was read, or read short; `grown`, a file read whole grew " +
+				"meanwhile; `too_large`, past the whole-read cap; `not_regular`; " +
+				"`unsettled`, a stream still being written whose redaction had settled " +
+				"too little to show its end). The " +
+				"failure or transcript says each, never quoting the piece. `bound` " +
+				"rising is boxes or redaction slower than a collection's room; " +
+				"`changed` or `grown` above zero is something in a box still writing " +
+				"after its job ended.",
+		},
+		{
 			Name: ExecutorSessionTrimmed, Kind: KindCounter, Unit: UnitCount,
-			Attributes: []string{"harness"},
+			Attributes: []string{"harness", "whole"},
 			Shows: "Executor session captures kept trimmed, by the `harness` " +
-				"that wrote them: a pack past a kept session's bound (256 MiB " +
+				"that wrote them and why the `whole` archive its pack kept beside " +
+				"the trimmed one was not kept instead (`bound`, a take at the " +
+				"text bound; `text`, its text not provably within 48 MiB; " +
+				"`size`, past 94 MiB; `plain`, cut past 256 MiB of plaintext; " +
+				"`room` or `counter`, the box's room or count failed; " +
+				"`unsaid`, its box said nothing this build reads): a pack past " +
+				"a kept session's bound (256 MiB " +
 				"of plaintext, or 48 MiB packed) kept only what the harness's " +
 				"resume loads, leaving out history from before its newest " +
 				"compaction that the resume does not read, so Sessions and the " +
@@ -382,6 +453,28 @@ func serviceInstruments() []Instrument {
 				"`crewlet.executor.session.not_continued` as `too_large`. A " +
 				"steady rate is long sessions working as designed; one harness " +
 				"rising alone is its sessions growing faster between compactions.",
+		},
+		{
+			Name: ExecutorSessionCarryFallback, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"harness", "reason"},
+			Shows: "Takes at the kept bound whose scrub refused, as more than " +
+				"48 MiB of text, the whole archive a pack kept beside a trimmed " +
+				"one after its box had held that text within the bound, by the " +
+				"`harness` that wrote it and `reason`: `fell_back`, the take " +
+				"priced the trimmed archive's scrub at the read and scrub paces " +
+				"it measured of the whole one's, found its time left held it, " +
+				"and kept the trimmed archive (counted trimmed too, `whole` " +
+				"`text`); `no_time`, its time left did not, and the take was " +
+				"refused as before (`crewlet.executor.session.not_continued` " +
+				"`too_large`); `overran`, the trimmed archive's scrub was still " +
+				"running at the take's deadline, which ended it as any take; " +
+				"`refused`, the trimmed archive failed otherwise (moved since " +
+				"the take sized it, or its scrub refused it), and the take was " +
+				"refused with that error, which the log line carries. " +
+				"Each logs `executor_session_carry_fallback` with the box's " +
+				"room, the text found, both paces, the trimmed archive's need " +
+				"and the time left. Any count is the box's estimate of a " +
+				"session's text proved wrong: report it with the log line.",
 		},
 		{
 			Name: ExecutorHomeCuts, Kind: KindCounter, Unit: UnitCount,
@@ -414,6 +507,19 @@ func serviceInstruments() []Instrument {
 				"coordination store unreachable from this node.",
 		},
 
+		// ---- a turn's prefetch ------------------------------------------
+		{
+			Name: PrefetchSystemsLate, Kind: KindCounter, Unit: UnitCount,
+			Shows: "Turns whose prompt did not list the systems their work " +
+				"names because this node's read of the company's atlas missed " +
+				"its deadline: the prompt says so in one line and the seat " +
+				"reads the atlas with its tools. Each of the read's store " +
+				"reads is bounded on its own and a late one is left out, and " +
+				"the deadline is the settings' read and every wave of them at " +
+				"their bounds, so a rise is a coordination store that stopped " +
+				"answering, not one that was slow. The " +
+				"`prefetch_systems_late` line names the seat.",
+		},
 		// ---- the node's answer budget ------------------------------------
 		{
 			Name: QueueAnswerWait, Kind: KindHistogram, Unit: UnitMilliseconds,
@@ -442,6 +548,21 @@ func serviceInstruments() []Instrument {
 				"budget for long is a node whose answers wait " +
 				"(`crewlet.queue.answers.wait`); above zero with nothing " +
 				"answered or collected is a hold never given back.",
+		},
+
+		// ---- signed requests ----------------------------------------------
+		{
+			Name: SignedaskIDsHeld, Kind: KindGauge, Unit: UnitCount,
+			Attributes: []string{"channel"},
+			Shows: "Ids of signed requests this node holds to refuse a replay, by " +
+				"`channel` (`estate`, `code.search`, `mcp.check`, `live.relay`, " +
+				"`seat.steer`, `mcpbridge.open`, `mcpbridge.frame`, " +
+				"`assistant.replay`, `assistant.stop`, `fleet.broker`, " +
+				"`browser.view`, `sandbox.box_read`). Each costs about 20 bytes " +
+				"until its window ends, and there is no cap, so the count is the " +
+				"channel's request rate times its window: a climb with flat " +
+				"traffic is ids held past their window, and a channel's count " +
+				"rising with its traffic is the memory it needs.",
 		},
 	}
 }

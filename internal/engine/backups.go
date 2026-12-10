@@ -1,11 +1,20 @@
 package engine
 
-import "github.com/crewlet/crewlet/internal/backup"
+import (
+	"github.com/crewlet/crewlet/internal/backup"
+	"github.com/crewlet/crewlet/internal/jsprovision"
+)
 
 // BackupOptions is this node's backup service as the engine alone can wire it,
 // so `crewlet run` and every suite standing a node up build the one service.
 // Logs is the register's, so a domain registered later is in every manifest.
-func (e *Engine) BackupOptions() backup.Options {
+func (e *Engine) BackupOptions() (backup.Options, error) {
+	// The keyring the appliers open every record with, since the records a
+	// restore replays past the copy are read for the files they name.
+	records, err := e.RecordKeyring()
+	if err != nil {
+		return backup.Options{}, err
+	}
 	return backup.Options{
 		Store: e.backends.Store,
 		// WHAT THIS NODE HOLDS, never whether the replicated estate is open,
@@ -15,6 +24,9 @@ func (e *Engine) BackupOptions() backup.Options {
 		// backed up there.
 		Conn: e.backends.Conn(),
 		API:  e.backends.API(),
+		// The stream's topology's terms; an engine with no bootstrap is the
+		// one embedded server HoldsEstate takes it for.
+		Timing: jsprovision.Clustered(e.boot != nil && clusteredStream(e.boot)).Timing(),
 		// The trim-hold register, and where a finished copy is announced: the
 		// one fleet store the trim's backup term and the backup alarm read.
 		Holds:   e.backends.Fleet,
@@ -24,10 +36,8 @@ func (e *Engine) BackupOptions() backup.Options {
 		NodeID: e.Node().ID(),
 		Objects: &backup.Objects{Open: e.OpenObject, Stat: e.StatObject,
 			Stream: e.ObjectsStream()},
-		// The keyring the appliers open every record with, since the records a
-		// restore replays past the copy are read for the files they name.
-		Keyring: e.RecordKeyring(),
+		Keyring: records,
 		Metrics: e.metrics,
 		Logs:    registeredLogs(),
-	}
+	}, nil
 }

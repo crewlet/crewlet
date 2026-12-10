@@ -61,13 +61,13 @@ func TestACountIsNeverBelowWhatTheScrubTookOut(t *testing.T) {
 		// the kept archive alone is not below the box's.
 		atTheLine bool
 	}{
-		"a Gemini CLI chat file": {carries: GeminiCLI{}, release: geminiRelease, values: []string{long, short},
+		"a Gemini CLI chat file": {carries: GeminiCLI{}, release: geminiRelease(), values: []string{long, short},
 			archive: chat(planted)},
-		"a Gemini CLI value shorter than its marker": {carries: GeminiCLI{}, release: geminiRelease,
+		"a Gemini CLI value shorter than its marker": {carries: GeminiCLI{}, release: geminiRelease(),
 			values: []string{short}, archive: chat("the key " + short + " is short")},
-		"a Gemini CLI marker carrying its text past 100,000 units": {carries: GeminiCLI{}, release: geminiRelease,
+		"a Gemini CLI marker carrying its text past 100,000 units": {carries: GeminiCLI{}, release: geminiRelease(),
 			values: []string{v16}, archive: chat(strings.Repeat("漢", 99_979) + v16), atTheLine: true},
-		"a Qwen Code chat file": {carries: QwenCode{}, release: qwenRelease, values: []string{long, short},
+		"a Qwen Code chat file": {carries: QwenCode{}, release: qwenRelease(), values: []string{long, short},
 			archive: tarOfMembers(t, []tarMember{{h: qwenMember, body: qwenTallyChat(t, planted)}})},
 		"an OpenCode export": {carries: OpenCode{}, release: "2.3.2", values: []string{long, short},
 			archive: ocDoc(t, ocUser("msg_u", "go", "[]"), ocReply("msg_r", `"stub"`, `[]`, 100, 20, 3, 30, 7),
@@ -93,7 +93,7 @@ func TestACountIsNeverBelowWhatTheScrubTookOut(t *testing.T) {
 			meter := newContextMeter(t.Context(), tc.carries, tc.session, tc.release, new(passBudget))
 			var kept bytes.Buffer
 			err = scrubArchive(tc.carries.layout(), bytes.NewReader(tc.archive), reopenOf(tc.archive),
-				io.MultiWriter(&kept, meter), newScrubber(tc.values), testBounds.tallying(tally))
+				io.MultiWriter(&kept, meter), takeScrubber(tc.carries, tc.values), testBounds.tallying(tally))
 			meter.finish(err, tally.taken)
 			if err != nil {
 				t.Fatalf("the scrub: %v", err)

@@ -1316,7 +1316,10 @@ func captureChat(t *testing.T, n *node, founder *browser, conn *websocket.Conn,
 	release()
 	var answered chatlet.MessageView
 	waitFor(t, "the seat's answer in the thread", func() bool {
-		thread := threadOf(t, n, who.Handle, made.Channel, first)
+		thread, read := polledThread(t, n, who.Handle, made.Channel, first)
+		if !read {
+			return false
+		}
 		i := slices.IndexFunc(thread.Replies, func(v chatlet.MessageView) bool {
 			return v.Message.Author == seat
 		})

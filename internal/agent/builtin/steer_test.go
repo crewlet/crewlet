@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -71,9 +72,9 @@ type fleetAsker struct {
 	want    int
 }
 
-func (a *fleetAsker) Ask(_ context.Context, subject string, request []byte, want int) ([][]byte, error) {
+func (a *fleetAsker) Ask(ctx context.Context, subject string, request []byte, want int) ([][]byte, error) {
 	a.subject, a.want = subject, want
-	admitted := steerWire.Admit(request, signedask.NewGuard(), time.Now())
+	admitted := steerWire.Admit(ctx, request, steerWire.Guard(signedasktest.Uncounted), time.Now())
 	if admitted.Disposition != signedask.Admitted {
 		return nil, fmt.Errorf("the tool sent a request the fleet cannot take: %s", admitted.Why)
 	}

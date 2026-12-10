@@ -1,0 +1,8 @@
+{
+  "release": "2.0.15",
+  "measured": "the tools a headless call of Grok Build 2.0.15 offered its model with no --tools or --disallowed-tools, read off the request a local stand-in for the API recorded; and the names --disallowed-tools refused as naming no tool",
+  "offered": ["Shell", "Glob", "CreateGoal", "UpdateGoal", "Grep", "Await", "Read", "Delete", "StrReplace", "Write",
+    "EditNotebook", "TodoWrite", "WebSearch", "SendFeedback", "Execute", "AskQuestion", "Task", "GetMcpTools",
+    "ListMcpResources", "FetchMcpResource", "SwitchMode", "CallMcpTool"],
+  "deny_refused": ["Glob", "Grep", "Read", "Write", "TodoWrite"]
+}

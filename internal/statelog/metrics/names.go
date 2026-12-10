@@ -45,6 +45,7 @@ const (
 	CodeChecksFinished               = "crewlet.code.checks.finished"
 	CodeChecksQueued                 = "crewlet.code.checks.queued"
 	CodeChecksRunning                = "crewlet.code.checks.running"
+	CodeChecksWithheld               = "crewlet.code.checks.withheld"
 	CodeCommitBatchSize              = "crewlet.code.commit.batch.size"
 	CodeCommitBusy                   = "crewlet.code.commit.busy"
 	CodeCompactBehind                = "crewlet.code.compact.behind"
@@ -147,6 +148,7 @@ const (
 	WorkPickups                      = "crewlet.work.pickups"
 	SeatWakesRouted                  = "crewlet.seat.wakes.routed"
 	SeatRunCalls                     = "crewlet.seat.runs.calls"
+	SignedaskIDsHeld                 = "crewlet.signedask.ids_held"
 	TrackerSearchAnswers             = "crewlet.tracker.search.answers"
 	TrackerSearchConcurrency         = "crewlet.tracker.search.concurrency"
 	TrackerSearchScanDuration        = "crewlet.tracker.search.scan.duration"
@@ -227,8 +229,15 @@ const (
 	ExecutorSpoolHeldBytes = "crewlet.executor.spool.held_bytes"
 	ExecutorSpoolWait      = "crewlet.executor.spool.wait"
 
-	ExecutorSessionNotContinued = "crewlet.executor.session.not_continued"
-	ExecutorSessionTrimmed      = "crewlet.executor.session.trimmed"
+	ExecutorBoxMemoryHeldBytes      = "crewlet.executor.box_memory.held_bytes"
+	ExecutorBoxMemoryWait           = "crewlet.executor.box_memory.wait"
+	ExecutorBoxMemoryCorrectedBytes = "crewlet.executor.box_memory.corrected_bytes"
+	ExecutorBoxMemoryReclaimed      = "crewlet.executor.box_memory.reclaimed"
+
+	ExecutorSessionNotContinued  = "crewlet.executor.session.not_continued"
+	ExecutorSessionTrimmed       = "crewlet.executor.session.trimmed"
+	ExecutorSessionCarryFallback = "crewlet.executor.session.carry_fallback"
+	ExecutorCollectWithheld      = "crewlet.executor.collect.withheld"
 
 	ExecutorHomeCuts = "crewlet.executor.home.cuts"
 )
@@ -237,6 +246,12 @@ const (
 // optional pass that calls a model (learningbudget.go).
 const (
 	AuxiliaryDeclined = "crewlet.auxiliary.declined"
+)
+
+// A TURN'S PREFETCH, which internal/agent/prefetch renders and internal/engine
+// records once per turn.
+const (
+	PrefetchSystemsLate = "crewlet.prefetch.systems.late"
 )
 
 // THE NODE'S ANSWER BUDGET'S INSTRUMENTS, which internal/queue measures and

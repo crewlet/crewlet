@@ -55,12 +55,13 @@ var log = logging.Get("agent.prefetch")
 // several people. Every block reports its hit and size on prefetch_summary, so
 // an operator can tell empty stores from unreachable ones.
 
-// Two blocks say in words when their source could not be read: relevant
+// Three blocks say in words when their source could not be read: relevant
 // knowledge ([UnsearchedKnowledgeHint], [BuildingKnowledgeHint] while the
-// index catches up) and the chat thread ([UnreadableThreadHint]). "Nothing to
-// say" tells a seat to act on what it has; "could not be read" says the answer
-// may exist, so look first, else it duplicates a page or answers a fragment of
-// a conversation as the whole.
+// index catches up), the chat thread ([UnreadableThreadHint]) and the systems
+// the work names, past their deadline ([UnreadSystemsHint]). "Nothing to say"
+// tells a seat to act on what it has; "could not be read" says the answer may
+// exist, so look first, else it duplicates a page, answers a fragment of a
+// conversation as the whole, or probes a server the company already knows.
 
 // Blocks are the rendered sections, one per prompt heading.
 //
@@ -110,6 +111,10 @@ type Blocks struct {
 	// on every turn rather than a fixed section of every prompt.
 	Systems      string
 	SystemsNamed int
+	// SystemsLate says the atlas read missed its [Systems.Deadline], so Systems
+	// is [UnreadSystemsHint]: counted, since a deadline missed on every turn
+	// is a fleet whose atlas the seats never see.
+	SystemsLate bool
 
 	// SkillIDs are the ids behind that block, carried out because a skill
 	// OFFERED to a turn is a skill used: the curator ages a skill on when
@@ -619,6 +624,9 @@ func New(src Sources) *Fetcher { return &Fetcher{src: src, now: time.Now} }
 // It never returns an error: each block logs its own failure and costs only
 // itself, rendering what finding nothing would or, for the knowledge and
 // chat-thread blocks, saying its source could not be read (package comment).
+// So a sibling's failure never ends the systems block: their sources differ
+// (a thread may be a chat vendor's), and coupling them would blank the atlas
+// in every turn while that vendor is down.
 func (f *Fetcher) Fetch(ctx context.Context, r Request) Blocks {
 	if f == nil || r.Seat == nil {
 		return Blocks{}
@@ -655,7 +663,7 @@ func (f *Fetcher) Fetch(ctx context.Context, r Request) Blocks {
 	wg.Go(func() {
 		defer recoverInto(&blocks.Systems)
 		block := f.systems(ctx, r)
-		blocks.Systems, blocks.SystemsNamed = block.text, block.named
+		blocks.Systems, blocks.SystemsNamed, blocks.SystemsLate = block.text, block.named, block.late
 	})
 	wg.Go(func() {
 		defer recoverSkills(&blocks.SynthesizedSkills, &blocks.SkillIDs)

@@ -277,8 +277,8 @@ func fifo(t *testing.T, name string) string {
 }
 
 // A FALLBACK ENTRY NEVER GOES OUT ON THE KEY OF THE ENTRY BEFORE IT. A harness
-// may keep what a key signed it in to in its home (Cursor Agent writes the key
-// into its auth.json and prefers it to the variable), and a key home is emptied
+// may keep what a key signed it in to in its home, and prefer it to the
+// variable, and a key home is emptied
 // only when its generation closes, so while a call of the first entry is in
 // flight, a call of a second entry for the same seat in the same home started
 // on the first entry's key. Each entry has a key home of its own per seat.

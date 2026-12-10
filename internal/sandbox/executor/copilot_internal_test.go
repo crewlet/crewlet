@@ -41,7 +41,8 @@ func copilotFixture(t *testing.T, name string) []byte {
 
 // copilotScriptUsage is what a run's script adds to its stream once its harness
 // exits ([copilotUsage]), run under sh over events, a session's events.jsonl,
-// that held before lines when the run started.
+// that held before lines and no rotated file when the run started
+// ([copilotJournalAtLaunch]'s el and en).
 func copilotScriptUsage(t *testing.T, events []byte, before int) []byte {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "events.jsonl")
@@ -49,7 +50,7 @@ func copilotScriptUsage(t *testing.T, events []byte, before int) []byte {
 		t.Fatal(err)
 	}
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-	script := "ev=" + shellword.Quote(file) + " el=" + strconv.Itoa(before) + "\n" + copilotUsage()
+	script := "ev=" + shellword.Quote(file) + " el=" + strconv.Itoa(before) + " en=0\n" + copilotUsage()
 	out, err := exec.Command(sh, "-c", script).Output()
 	if err != nil {
 		t.Fatalf("the usage part of the script failed: %v", err)
@@ -1600,7 +1601,7 @@ func TestACopilotSessionPacksAndRestoresItsOwnFilesAlone(t *testing.T) {
 
 // A COPILOT BOX CONTINUES EVEN ITS OWN COPY ONLY ON THE RELEASE SUPPORTED:
 // a box that holds the session, nothing carried, continues it only where its
-// Copilot is exactly the profile's written_for release (1.0.114); a newer,
+// Copilot is exactly the profile's executor floor (1.0.114); a newer,
 // older, pre-release or unreadable one starts the fresh session, saying why,
 // and the engine's own check answers the same.
 //
@@ -1638,7 +1639,7 @@ func TestACopilotBoxContinuesItsOwnCopyOnlyOnTheReleaseSupported(t *testing.T) {
 		}
 	}
 	if copilotFloor() == "" {
-		t.Error("the copilot profile's written_for names no release")
+		t.Error("the copilot profile states no executor floor")
 	}
 }
 

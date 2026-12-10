@@ -82,13 +82,14 @@ func (Kimi) mintsSession() bool { return true }
 // a person's notes into the run's session (kimi_driver.js).
 func (Kimi) NoteInstruction() string { return KimiSteerInstruction }
 
-// kimiSupported is the one Kimi Code release Crewlet supports, every behaviour
-// here measured on it: a box below it is refused at the start, a newer one runs
-// sessions of its own alone, and a session is continued only on it
-// ([Kimi.Continues], [kimiSessionGate]). Print mode takes no note (it drops a
-// Stop hook's continuation and discards PostToolUse's output), so the run is
-// `kimi web` and its API.
-const kimiSupported = "2.7.2"
+// kimiSupported is the one Kimi Code release Crewlet supports, its profile's
+// executor floor ([runnerFloor]), every behaviour here measured on it: a box
+// below it is refused at the start, a newer one runs sessions of its own
+// alone, and a session is continued only on it ([Kimi.Continues],
+// [kimiSessionGate]). Print mode takes no note (it drops a Stop hook's
+// continuation and discards PostToolUse's output), so the run is `kimi web`
+// and its API.
+func kimiSupported() string { return runnerFloor(KimiName) }
 
 // Session is the session a Kimi run works in ([Harness.Session]): the one it
 // continues, or a fresh one with no id, which Kimi mints and the run's driver
@@ -126,7 +127,7 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	b.WriteString(endHarness(""))
 	b.WriteString(kimiRelease)
 	line(`if ! at %s; then printf 'crewlet: this box runs Kimi Code %%s, older than %s, the release Crewlet supports\n' "$n" >&2; exit 1; fi`,
-		floorArgs(kimiSupported), kimiSupported)
+		floorArgs(kimiSupported()), kimiSupported())
 	line(`command -v node > /dev/null 2>&1 || { echo 'crewlet: this box has no node on PATH, which Kimi Code and its run'"'"'s driver run on' >&2; exit 1; }`)
 	if off := kimiRoutingOff(req); len(off) > 0 {
 		line(`unset %s`, strings.Join(off, " "))
@@ -166,6 +167,7 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 const kimiRelease = `v=$(kimi --version < /dev/null 2> /dev/null | head -n 1); n=${v#"${v%%[0-9]*}"}; n=${n%%[!0-9.]*}; n=${n%.}
 a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r#*.}; c=${c%%.*}
 case "$n" in [0-9]*.[0-9]*.[0-9]*) ;; *) a= ;; esac
+[ ${#a} -le 9 ] && [ ${#b} -le 9 ] && [ ${#c} -le 9 ] || a=
 at() { [ -z "$a" ] || [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "$2" ] || { [ "$b" -eq "$2" ] && [ "$c" -ge "$3" ]; }; }; }; }
 `
 

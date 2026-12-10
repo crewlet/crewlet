@@ -34,6 +34,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/rendezvous"
 	"github.com/crewlet/crewlet/internal/search"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -417,7 +418,11 @@ func (f fakeUsage) TurnLedger(context.Context, usage.SpendQuery) ([]usage.TurnLe
 }
 
 func (f fakeUsage) ServerToolCalls(_ context.Context, q usage.ServerToolCallsQuery) ([]usage.ServerToolCallsRow, error) {
-	return []usage.ServerToolCallsRow{{Tool: q.Server + ".search", AgentID: f.name, Calls: 2}}, nil
+	var out []usage.ServerToolCallsRow
+	for _, server := range q.Servers {
+		out = append(out, usage.ServerToolCallsRow{Server: server, Tool: server + ".search", AgentID: f.name, Calls: 2})
+	}
+	return out, nil
 }
 
 func (f fakeUsage) ToolsElided(context.Context, string, string) (int64, error) { return 7, nil }
@@ -651,8 +656,8 @@ func newFleet(t *testing.T, names ...string) *fleet {
 	for _, name := range names {
 		node := &fakeNode{name: name, units: chartOf(name)}
 		f.nodes[name] = node
-		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
-			Self: name, Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes,
+		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
+			Held: signedasktest.Uncounted, Self: name, Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		})
 		if err != nil {
 			t.Fatalf("serve %s: %v", name, err)
@@ -728,7 +733,7 @@ func (s silencer) Serve(ctx context.Context, subject string, answers int,
 	return s.q.Serve(ctx, subject, answers, func(ctx context.Context, raw []byte) ([]byte, error) {
 		// Opened as a fleet member reads it: the zero request where it is
 		// not the fleet's.
-		req := opened(raw)
+		req := opened(ctx, raw)
 		s.node.mu.Lock()
 		s.node.requests++
 		if req.AcceptLagging {
@@ -2859,7 +2864,7 @@ func TestAWrongUsageCopyAnswersNoSpendScreen(t *testing.T) {
 		t.Fatalf("reads elided = (%d, %v), want 3", elided, err)
 	}
 	calls, err := u.ServerToolCalls(ctx, usage.ServerToolCallsQuery{From: "2026-10-01", To: "2026-10-02",
-		Server: "linear"})
+		Servers: []string{"linear"}})
 	if err != nil || len(calls) != 1 || calls[0].Tool != "linear.search" || calls[0].AgentID == "data-self" ||
 		calls[0].Calls != 2 {
 		t.Fatalf("a server's tool calls = (%+v, %v), want a peer's row for the server asked about", calls, err)

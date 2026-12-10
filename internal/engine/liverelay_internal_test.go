@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -294,10 +295,12 @@ func newRelayNode(t *testing.T, broker *memory.Broker, self string,
 	stopMoved := n.engine.OnArtifactsMoved(n.heard.artifactsMoved)
 	stopData := n.engine.OnArtifactDataMoved(n.heard.dataMoved)
 	n.stopArtifacts = func() { stopMoved(); stopData() }
-	n.relay = newLiveRelay(self, q, relayWireFor(t, relayRing),
+	wire := relayWireFor(t, relayRing)
+	n.relay = newLiveRelay(self, q, wire,
 		func(context.Context) ([]string, error) { return fleet, nil },
 		liveDomains(), n.outOfService,
-		n.engine.liveListening, n.engine.deliverLive, n.engine.liveGap, queue.NewAnswerBudget(nil))
+		n.engine.liveListening, n.engine.deliverLive, n.engine.liveGap, queue.NewAnswerBudget(nil),
+		wire.Guard(signedasktest.Uncounted))
 	n.engine.liveRelay.Store(n.relay)
 	stop, err := n.relay.serve(t.Context())
 	if err != nil {
@@ -477,7 +480,7 @@ func TestAServerSaysWhatAFollowerCannotPlaceItselfIn(t *testing.T) {
 				return domains
 			}
 			return nil
-		}, nil, nil, nil, nil)
+		}, nil, nil, nil, nil, nil)
 	ctx := t.Context()
 
 	first, _ := r.answerNow(ctx, relayAsk{})
@@ -576,7 +579,7 @@ func TestARelayServerKeepsOnlyWhatAFollowerCanStillAskFor(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newLiveRelay("a", nil, nil, nil, liveDomains(),
-		func(context.Context, ...string) []string { return nil }, nil, nil, nil, nil)
+		func(context.Context, ...string) []string { return nil }, nil, nil, nil, nil, nil)
 
 	r.record(liveBatch{Chat: posted("m-nobody-asked-for")})
 	if len(r.ring) != 0 || r.held != 0 {
@@ -627,7 +630,7 @@ func TestARelayServerKeepsOnlyWhatAFollowerCanStillAskFor(t *testing.T) {
 // the wake-up channel with nobody waiting on it, and a run allocates.
 func TestABatchNobodyCanAskForIsNeverCopied(t *testing.T) {
 	r := newLiveRelay("a", nil, nil, nil, liveDomains(),
-		func(context.Context, ...string) []string { return nil }, nil, nil, nil, nil)
+		func(context.Context, ...string) []string { return nil }, nil, nil, nil, nil, nil)
 	batch := liveBatch{Inbox: []inbox.Movement{{Source: relayInboxSource, Handle: "ana",
 		UnreadDelta: 1, Subject: "t-1", Reason: string(worklet.ReasonAssignee)}}}
 	if allocs := testing.AllocsPerRun(100, func() { r.record(batch) }); allocs != 0 {
@@ -806,8 +809,8 @@ func TestARelayedAnswerTheFleetDidNotSignNeverReachesASocket(t *testing.T) {
 			reader := relayWireFor(t, recordseal.OneKey("k-forger", "material nobody in the fleet holds"))
 			var forged atomic.Int32
 			stop, err := forger.Serve(t.Context(), liveRelaySubject("a"), queue.ConcurrentAnswers,
-				func(_ context.Context, raw []byte) ([]byte, error) {
-					claimed := reader.Admit(raw, signedask.NewGuard(), time.Now()).Request
+				func(ctx context.Context, raw []byte) ([]byte, error) {
+					claimed := reader.Admit(ctx, raw, reader.Guard(signedasktest.Uncounted), time.Now()).Request
 					batch, err := json.Marshal(relayedBatch{Seq: claimed.After + 1,
 						liveBatch: liveBatch{Chat: posted("m-forged")}})
 					if err != nil {
@@ -881,7 +884,7 @@ func TestARelayServerAnswersOnlyAnAskTheFleetSigned(t *testing.T) {
 	ctx := t.Context()
 	wire := relayWireFor(t, relayRing)
 	r := newLiveRelay("a", nil, wire, nil, liveDomains(),
-		func(context.Context, ...string) []string { return nil }, nil, nil, nil, nil)
+		func(context.Context, ...string) []string { return nil }, nil, nil, nil, nil, wire.Guard(signedasktest.Uncounted))
 	first, _ := r.answerNow(ctx, relayAsk{})
 	r.record(liveBatch{Chat: posted("m-1")})
 	now := time.Now()
@@ -930,7 +933,7 @@ func TestARelayServerAnswersOnlyAnAskTheFleetSigned(t *testing.T) {
 		t.Errorf("an ask past its deadline was answered %+v, want unserved and nothing", got)
 	}
 
-	if _, err := newLiveRelay("a", nil, nil, nil, nil, nil, nil, nil, nil, nil).serve(ctx); err == nil {
+	if _, err := newLiveRelay("a", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil).serve(ctx); err == nil {
 		t.Error("a relay with no envelopes served its subject, answering unsigned")
 	}
 }

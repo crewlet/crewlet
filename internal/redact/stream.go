@@ -101,6 +101,26 @@ func (e *decidedEarly) Error() string {
 
 func (e *decidedEarly) Unwrap() error { return ErrDecidedEarly }
 
+// ErrStageBound is what a [Stream] answers, from the call that met it and
+// every later one, once a stage was put more than its input's bound
+// ([feed.reserve]): the stages' own geometry broken, never a text's doing.
+// What the stream wrote is then not [Secrets] of the text, so the caller must
+// neither keep nor show any of it, as with [ErrDecidedEarly].
+var ErrStageBound = errors.New("redact: a stage's input ran past its bound")
+
+// pastBound is [ErrStageBound] with the put that ran past it: what
+// [feed.reserve] panics with, and the one panic a stream's methods turn into
+// its error ([Stream.contained]), so one text's stream fails and not the
+// process; any other panic in a stage goes on.
+type pastBound struct{ n, held, bound int }
+
+func (e *pastBound) Error() string {
+	return fmt.Sprintf("%v: a put of %d bytes into an input holding %d, past its bound of %d", ErrStageBound,
+		e.n, e.held, e.bound)
+}
+
+func (e *pastBound) Unwrap() error { return ErrStageBound }
+
 // errStreamClosed is what a write after [Stream.Close] answers.
 var errStreamClosed = errors.New("redact: write to a closed stream")
 
@@ -140,6 +160,10 @@ type Stream struct {
 	final   int64
 	held    int
 	emitted int64
+	// pieces is a piece stream's writer ([NewPieceStream],
+	// [NewMatchStream]), nil in any other stream, which never builds what a
+	// piece stream does.
+	pieces MatchWriter
 }
 
 // live is what a live stream keeps beside its stages: the text past the
@@ -189,9 +213,42 @@ func newStreamHolding(w io.Writer, h int) *Stream {
 }
 
 // Write redacts p as the next piece of the text. It takes the whole of p,
-// and answers the first error the writer gave, or [ErrDecidedEarly], after
-// which the stream writes nothing more.
-func (s *Stream) Write(p []byte) (int, error) {
+// and answers the first error the writer gave, [ErrDecidedEarly] or
+// [ErrStageBound], after which the stream writes nothing more.
+func (s *Stream) Write(p []byte) (n int, err error) {
+	defer func() {
+		if s.contained(recover()) {
+			n, err = 0, s.err
+		}
+	}()
+	return s.write(p)
+}
+
+// contained stops the stream at p, what a stage panicked with, where it is a
+// stage's input run past its bound ([pastBound]): the stream answers it from
+// then on, as it does a refusal. Any other panic goes on. It reports whether
+// there was one to stop. Every exported method that drives the stages defers
+// it, so no caller has to recover it.
+func (s *Stream) contained(p any) bool {
+	if p == nil {
+		return false
+	}
+	e, ok := p.(*pastBound)
+	if !ok {
+		panic(p)
+	}
+	if s.err == nil {
+		s.err = e
+	}
+	s.p, s.head = nil, nil
+	if l := s.live; l != nil {
+		l.raw.text, l.view.text = nil, nil
+	}
+	return true
+}
+
+// write is [Stream.Write] uncontained.
+func (s *Stream) write(p []byte) (int, error) {
 	switch {
 	case s.closed:
 		return 0, errStreamClosed
@@ -201,6 +258,12 @@ func (s *Stream) Write(p []byte) (int, error) {
 		s.settleIn(p)
 		return len(p), s.err
 	case s.p != nil:
+		s.p.feed(p)
+		s.endErr()
+		s.stopOnMiss()
+		return len(p), s.err
+	case s.pieces != nil:
+		s.startPieces()
 		s.p.feed(p)
 		s.endErr()
 		s.stopOnMiss()
@@ -309,6 +372,16 @@ func (s *Stream) settle() {
 // later windows fall elsewhere, and only in a layout that can refuse
 // ([ErrDecidedEarly]) can a flush spare a refusal, make one, or move its byte.
 func (s *Stream) Flush() (final int64, held int, err error) {
+	defer func() {
+		if s.contained(recover()) {
+			final, held, err = s.final, s.held, s.err
+		}
+	}()
+	return s.flush()
+}
+
+// flush is [Stream.Flush] uncontained.
+func (s *Stream) flush() (final int64, held int, err error) {
 	l := s.live
 	switch {
 	case s.err != nil:
@@ -377,9 +450,19 @@ func (s *Stream) stopOnMiss() {
 }
 
 // Close writes the rest of the redacted text, and answers nil, the first error
-// the writer gave, or [ErrDecidedEarly], whose stream's text the caller must
-// neither keep nor show.
-func (s *Stream) Close() error {
+// the writer gave, or [ErrDecidedEarly] or [ErrStageBound], whose stream's
+// text the caller must neither keep nor show.
+func (s *Stream) Close() (err error) {
+	defer func() {
+		if s.contained(recover()) {
+			err = s.err
+		}
+	}()
+	return s.close()
+}
+
+// close is [Stream.Close] uncontained.
+func (s *Stream) close() error {
 	if s.closed {
 		return s.err
 	}
@@ -449,13 +532,24 @@ type pipeline struct {
 
 // newPipeline is the stages, writing what they redact to out: the rules alone
 // where keys is false, for a text that holds no key's armour; the keys' stage
-// deciding a window once the text has run hold past it ([holdBytes]).
+// deciding a window once the text has run hold past it ([holdBytes]); and,
+// where out hands pieces, every stage it writes through tracking where what
+// it writes stands in the text as written ([NewPieceStream]).
 func newPipeline(out *endSink, keys bool, hold int) *pipeline {
+	pieces := out.pieces != nil
 	table := rules()
 	// The rules over what the keys' stage writes, last first.
 	var next sink = out
+	var room *[]edit
+	if pieces {
+		room = new([]edit)
+	}
 	for i := len(table) - 1; i >= 0; i-- {
-		next = newRuleStage(ruleStage{r: table[i], to: next})
+		stage := ruleStage{r: table[i], to: next}
+		if pieces {
+			stage.raw, stage.handed = &rawMap{}, room
+		}
+		next = newRuleStage(stage)
 	}
 	p := &pipeline{rules: next}
 	if !keys {
@@ -487,7 +581,7 @@ func newPipeline(out *endSink, keys bool, hold int) *pipeline {
 		claims = stage
 		p.claims = stage
 	}
-	p.keys = &keyStage{to: next, sources: p.sources, hold: hold, out: out}
+	p.keys = &keyStage{to: next, sources: p.sources, hold: hold, out: out, pieces: pieces}
 	p.keys.in.bound, p.keys.in.grow = keysBytes+hold, keysBytes
 	for _, src := range p.sources {
 		src.keys = p.keys
@@ -542,6 +636,15 @@ var stageBytes = sync.OnceValue(func() int {
 // beside the new buffer for a moment, and a stream that never waits on its
 // claims never allocates the hold.
 const keysBytes = pieceBytes + 4*keyReach + stageAdvance + keyAhead
+
+// feedMost is the largest bound a stage's input is given: the keys' stage's,
+// keysBytes and the stream's hold ([holdBytes]), which is 26 rules each a
+// step, a piece and the longest replacement (31 bytes); a rule's stage's
+// ([stageBytes]) is far below it. holdBytes is read off the rules at run
+// time, so this restates it as a constant that bounds every buffer a feed
+// makes ([feed.reserve]), and TestEveryStagesInputIsBoundWithinFeedMost
+// holds the two equal: a rule added or a replacement lengthened moves both.
+const feedMost = keysBytes + 26*(stageStep+pieceBytes+31)
 
 // feed hands the stages b, the next of the text, a piece at a time
 // ([pieceBytes]): the pieces of the text as written, each ending at an offset
@@ -688,9 +791,16 @@ type endSink struct {
 	n       int64
 	skip    int64
 	scratch [512]byte
+	// pieces is a piece stream's, which hands what it is written to its
+	// writer a piece at a time ([pieceMap]); nil in any other stream.
+	pieces *pieceMap
 }
 
 func (e *endSink) put(b []byte) {
+	if e.pieces != nil {
+		e.pieces.buf = append(e.pieces.buf, b...)
+		return
+	}
 	if e.skip > 0 {
 		k := min(e.skip, int64(len(b)))
 		e.skip -= k
@@ -714,18 +824,31 @@ func (e *endSink) putString(s string) {
 func (e *endSink) putRepeat(c byte, n int) {
 	for n > 0 {
 		k := min(n, len(e.scratch))
-		for i := range k {
-			e.scratch[i] = c
-		}
+		fill(e.scratch[:k], c)
 		e.put(e.scratch[:k])
 		n -= k
 	}
 }
 
-func (e *endSink) took([]edit)   {}
-func (e *endSink) closeEdit(int) {}
-func (e *endSink) close()        {}
-func (e *endSink) decideHeld()   {}
+func (e *endSink) took(edits []edit) {
+	if e.pieces != nil {
+		e.pieces.took(e, edits)
+	}
+}
+
+func (e *endSink) closeEdit(rawEnd int) {
+	if e.pieces != nil {
+		e.pieces.closeEdit(e, rawEnd)
+	}
+}
+
+func (e *endSink) close() {
+	if e.pieces != nil {
+		e.pieces.close(e)
+	}
+}
+
+func (e *endSink) decideHeld() {}
 
 // fanout hands its input to several readers.
 type fanout []sink
@@ -778,8 +901,9 @@ func (f fanout) decideHeld() {
 // reads it: a feed is written only by its one upstream, never during its own
 // step, and a step keeps only places and copies ([openRun]). The buffer is
 // allocated at its bound, exactly (the keys' stage's doubles first, up to
-// grow), and slides its input down when the tail lacks room, so it is
-// reallocated only for a text that runs past the bound, which a test fails.
+// grow), and slides its input down when the tail lacks room. Its stage's
+// geometry holds what it is handed within the bound, so a put past it is that
+// geometry broken, refused before any buffer is sized ([feed.reserve]).
 // poison, a test's, reallocates it at the first reserve after each take and
 // fills the old one with 0xFF, so a view kept past its step reads bytes no
 // text holds.
@@ -797,24 +921,31 @@ type feed struct {
 }
 
 // reserve is room for the next n bytes put, past what it holds and what was
-// put already.
+// put already. A put past the bound panics with [pastBound], which the
+// stream answers as [ErrStageBound], compared by subtraction so no sum wraps;
+// every buffer is then sized by the bound, never by n, and never past
+// [feedMost].
 func (f *feed) reserve(n int) []byte {
 	held := f.end - f.base + f.staged
+	if n < 0 || n > f.bound || held > f.bound-n {
+		panic(&pastBound{n: n, held: held, bound: f.bound})
+	}
 	fresh := f.poison && f.staged == 0
 	if f.off+held+n > len(f.buf) || fresh {
 		need, old := held+n, f.buf
 		if need > len(f.buf) || fresh {
-			c := max(f.bound, need)
+			c := f.bound
 			if f.grow > 0 && need <= f.grow {
 				c = min(f.grow, max(need, 2*len(f.buf)))
+			}
+			if c > feedMost {
+				panic(&pastBound{n: n, held: held, bound: feedMost})
 			}
 			f.buf = make([]byte, c)
 		}
 		copy(f.buf, old[f.off:f.off+held])
 		if fresh {
-			for i := range old {
-				old[i] = 0xFF
-			}
+			fill(old, 0xFF)
 		}
 		f.off = 0
 	}
@@ -827,10 +958,18 @@ func (f *feed) put(b []byte) { copy(f.reserve(len(b)), b) }
 
 func (f *feed) putString(s string) { copy(f.reserve(len(s)), s) }
 
-func (f *feed) putRepeat(c byte, n int) {
-	b := f.reserve(n)
-	for i := range b {
-		b[i] = c
+func (f *feed) putRepeat(c byte, n int) { fill(f.reserve(n), c) }
+
+// fill sets every byte of b to c by doubling copies: a byte loop is a race
+// detector's call per byte, which held the poisoned window test at minutes
+// under -race (each take fills a bound-sized buffer), and a copy is one call.
+func fill(b []byte, c byte) {
+	if len(b) == 0 {
+		return
+	}
+	b[0] = c
+	for n := 1; n < len(b); n *= 2 {
+		copy(b[n:], b[:n])
 	}
 }
 
@@ -881,12 +1020,14 @@ func (f *feed) drop() {
 // held is how many bytes the feed holds.
 func (f *feed) held() int { return f.end - f.base }
 
-// edit is a marker in a stage's input, where it stands, [at, end), and the
-// stretch of the text as written it stands for, [raw, rawEnd): what [written]
+// edit is a marker in a stage's input, where it stands, [at, end), the
+// stretch of the text as written it stands for, [raw, rawEnd), and where in
+// that text its rule's match began, match: raw for a rule that replaces all it
+// matches, its key for one that keeps its key and separator. What [written]
 // keeps of each, in a text that arrives in pieces. rawEnd is -1 while the run
 // the marker replaces is still being read.
 type edit struct {
-	at, end, raw, rawEnd int
+	at, end, raw, rawEnd, match int
 }
 
 // rawMap is where each place of a stage's input stands in the text as written,
@@ -915,6 +1056,19 @@ func (m *rawMap) at(i int) int {
 		return e.raw
 	}
 	return i - e.end + e.rawEnd
+}
+
+// through is where place i of the input ends in the text as written, i the end
+// of a stretch: past the marker it falls inside, where what that replaced
+// ends, so a stretch ending in a marker stands for all the marker replaced.
+func (m *rawMap) through(i int) int {
+	k, _ := slices.BinarySearchFunc(m.edits, i, func(e edit, i int) int { return e.at - i })
+	if k > 0 {
+		if e := m.edits[k-1]; i < e.end && e.rawEnd >= 0 {
+			return e.rawEnd
+		}
+	}
+	return m.at(i)
 }
 
 // prune lets go of the edits that end at or before lo.
@@ -1130,7 +1284,7 @@ func (s *ruleStage) decideHeld() {
 	for s.step() {
 	}
 	s.in.eof, s.done = false, false
-	if s.raw != nil {
+	if s.src != nil {
 		s.src.frontier = s.raw.at(s.pos)
 	}
 	if s.to != nil {
@@ -1193,6 +1347,8 @@ func (s *ruleStage) resume(pos int, eof bool) {
 	s.in.release(s.pos - stageReach)
 	if s.raw != nil {
 		s.raw.prune(s.pos)
+	}
+	if s.src != nil {
 		s.src.frontier = s.raw.at(s.pos)
 		if s.run.separator && !s.run.claimed {
 			s.src.frontier = s.raw.at(s.run.start)
@@ -1217,7 +1373,7 @@ func (s *ruleStage) resume(pos int, eof bool) {
 // key in its own input, past a marker standing for any length, so what it
 // holds before a marker is decided only with what follows it.
 func (s *ruleStage) markerToStepAt() (edit, bool) {
-	if s.raw == nil || s.mode == reads || s.in.eof {
+	if s.src == nil || s.mode == reads || s.in.eof {
 		return edit{}, false
 	}
 	es := s.raw.edits
@@ -1535,13 +1691,13 @@ func (s *ruleStage) apply(text []byte, lo, done int, ev event, prior *[][2]int) 
 		return done, beyond(text, ev.key[0])
 	}
 	s.pass(text, lo, done, ev.v[0])
-	s.replace(lo+ev.v[0], lo+ev.v[1], func(b io.StringWriter) { writeRule(s.r, b, text[ev.v[0]:ev.v[1]]) }, true)
+	s.replace(lo+ev.v[0], lo+ev.v[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[ev.v[0]:ev.v[1]]) }, true)
 	if s.r.value != nil {
 		*prior = priorWith(*prior, ev.v)
 	}
 	if a := ev.also; a[1] > a[0] {
 		s.pass(text, lo, ev.v[1], a[0])
-		s.replace(lo+a[0], lo+a[1], func(b io.StringWriter) { writeRule(s.r, b, text[a[0]:a[1]]) }, true)
+		s.replace(lo+a[0], lo+a[1], lo+ev.key[0], func(b io.StringWriter) { writeRule(s.r, b, text[a[0]:a[1]]) }, true)
 		*prior = priorWith(*prior, a)
 		return a[1], a[1]
 	}
@@ -1564,7 +1720,7 @@ func (s *ruleStage) pass(text []byte, lo, a, b int) {
 			k, _ := slices.BinarySearchFunc(s.raw.edits, lo+a, func(e edit, i int) int { return e.at - i })
 			for ; k < len(s.raw.edits) && s.raw.edits[k].at < lo+c; k++ {
 				e := s.raw.edits[k]
-				s.hand(edit{s.outPos + e.at - lo - a, s.outPos + e.end - lo - a, e.raw, e.rawEnd})
+				s.hand(edit{s.outPos + e.at - lo - a, s.outPos + e.end - lo - a, e.raw, e.rawEnd, e.match})
 				s.passed = e.rawEnd < 0
 			}
 		}
@@ -1576,9 +1732,10 @@ func (s *ruleStage) pass(text []byte, lo, a, b int) {
 }
 
 // replace writes what the rule makes of its input from start to end, written
-// by write, and claims it; closed is whether end is where it ends, rather than
+// by write, and claims it; match is where in its input the rule's match began,
+// at or before start, and closed whether end is where it ends, rather than
 // where it is read to so far.
-func (s *ruleStage) replace(start, end int, write func(io.StringWriter), closed bool) {
+func (s *ruleStage) replace(start, end, match int, write func(io.StringWriter), closed bool) {
 	n := s.outLen
 	write(stageOut{s})
 	if s.raw == nil {
@@ -1586,12 +1743,14 @@ func (s *ruleStage) replace(start, end int, write func(io.StringWriter), closed 
 	}
 	rawEnd := -1
 	if closed {
-		rawEnd = s.raw.at(end)
+		rawEnd = s.rawEnd(end)
 	}
 	raw := s.raw.at(start)
-	s.src.token([2]int{raw, rawEnd})
+	if s.src != nil {
+		s.src.token([2]int{raw, rawEnd})
+	}
 	written := s.outLen - n
-	s.hand(edit{s.outPos, s.outPos + written, raw, rawEnd})
+	s.hand(edit{s.outPos, s.outPos + written, raw, rawEnd, min(s.raw.at(match), raw)})
 	s.outPos += written
 	if s.outLen >= pieceBytes {
 		s.flush()
@@ -1614,13 +1773,25 @@ func (s *ruleStage) closeRun(end int) {
 	if s.raw == nil {
 		return
 	}
-	rawEnd := s.raw.at(end)
+	rawEnd := s.rawEnd(end)
 	if s.mode == reads {
 		s.src.endWord(-1, rawEnd)
 		return
 	}
-	s.src.endToken(rawEnd)
+	if s.src != nil {
+		s.src.endToken(rawEnd)
+	}
 	s.to.closeEdit(rawEnd)
+}
+
+// rawEnd is where end, the end of a stretch of the stage's input, ends in the
+// text as written: a claims stage's as it always read it, and a piece
+// stream's stage's past a marker it ends inside ([rawMap.through]).
+func (s *ruleStage) rawEnd(end int) int {
+	if s.src == nil {
+		return s.raw.through(end)
+	}
+	return s.raw.at(end)
 }
 
 // open begins reading on a run that ev, decided where it begins, runs on past
@@ -1668,9 +1839,9 @@ func (s *ruleStage) open(text []byte, lo, at int, ev event, limit int) (int, boo
 	default:
 		s.pass(text, lo, at, start)
 		if s.r.value != nil {
-			s.replace(lo+start, lo+limit, func(b io.StringWriter) { writeStretch(&s.run.w, b, "", text[start:limit-held]) }, false)
+			s.replace(lo+start, lo+limit, lo+ev.key[0], func(b io.StringWriter) { writeStretch(&s.run.w, b, "", text[start:limit-held]) }, false)
 		} else {
-			s.replace(lo+start, lo+limit, func(b io.StringWriter) { _, _ = b.WriteString(s.r.with) }, false)
+			s.replace(lo+start, lo+limit, lo+ev.key[0], func(b io.StringWriter) { _, _ = b.WriteString(s.r.with) }, false)
 		}
 	}
 	return limit, true
@@ -1707,8 +1878,30 @@ func (s *ruleStage) carryToken(text []byte, lo, at, limit int, eof bool) int {
 		}
 	}
 	if i == limit && !eof {
+		// Its last bytes held back: a key may begin among them ([keyCut]),
+		// read with its end in the next window. A run's opening needs none,
+		// its window reading [MaxReach] past where it stops, as far as a
+		// key's separator can be from it.
+		stop := max(at, limit-keyHeads().reach)
+		held = 0
+		for t.held != 0 && held < stop-at && text[stop-1-held] == t.held {
+			held++
+		}
+		if held == stop-at {
+			held += s.run.held
+		}
 		s.run.held = held
-		return limit
+		return stop
+	}
+	if held == 0 {
+		if cut := keyCut(text, s.run.start-lo, i); cut < i {
+			if cut < at {
+				panic(fmt.Sprintf("redact: a token's run ends at a key before %d of its input, where it resumed", lo+at))
+			}
+			s.run = openRun{}
+			s.closeRun(lo + cut)
+			return cut
+		}
 	}
 	end, next := i-held, i
 	if held == 0 && t.padMax > 0 && (i == len(text) || text[i] != '-' || !armourAt(text, i)) {
@@ -2111,6 +2304,12 @@ type keyStage struct {
 	// observe is told what the stage and its claims do, where a test sets
 	// it; nil in every stream.
 	observe *keyObserver
+	// pieces says the stage hands the next one each block's marker as an
+	// edit, in handing, at outPos, where it stands in what the stage wrote
+	// ([NewPieceStream]).
+	pieces  bool
+	outPos  int
+	handing []edit
 }
 
 // keyObserver is what a test is told of a keys' stage: each claim that
@@ -2571,14 +2770,21 @@ func (k *keyStage) write(text []byte, lo, writeTo int, c *claims) {
 		k.wrote = k.pending[whole-1]
 	}
 	put := 0
+	took := func() {
+		k.to.took(k.handing)
+		k.handing = k.handing[:0]
+	}
 	piece := func(s []byte) {
 		for len(s) > 0 {
 			n := min(len(s), pieceBytes-put)
 			k.to.put(s[:n])
 			put += n
+			if k.pieces {
+				k.outPos += n
+			}
 			s = s[n:]
 			if put >= pieceBytes {
-				k.to.took(nil)
+				took()
 				put = 0
 			}
 		}
@@ -2589,6 +2795,9 @@ func (k *keyStage) write(text []byte, lo, writeTo int, c *claims) {
 			o.wrote(s)
 		}
 		piece(text[at-lo : s[0]-lo])
+		if k.pieces {
+			k.handing = append(k.handing, edit{k.outPos, k.outPos + len(keyMarkerBytes), s[0], s[1], s[0]})
+		}
 		piece(keyMarkerBytes)
 		at = s[1]
 	}
@@ -2597,7 +2806,7 @@ func (k *keyStage) write(text []byte, lo, writeTo int, c *claims) {
 		at = writeTo
 	}
 	if put > 0 {
-		k.to.took(nil)
+		took()
 	}
 	k.pending = slices.Delete(k.pending, 0, whole)
 	k.pos = max(k.pos, at)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // prose is what the person was told: it must cross the broker only encrypted.
@@ -155,6 +157,22 @@ func (s *server) StopHere(_ context.Context, who, turn uuid.UUID) (wire.TurnStat
 // built as the engine builds it, with [FrameClockAllowance].
 func node(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Server) (*Fleet, *spy) {
 	t.Helper()
+	return nodeOver(t, b, id, keys, s, signedasktest.NewLedger())
+}
+
+// nodeOver is [node] keeping the stops it takes in file, the node's own file
+// as a restart finds it.
+func nodeOver(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Server,
+	file signedask.Ledger) (*Fleet, *spy) {
+	t.Helper()
+	return nodeLogged(t, b, id, keys, s, file, nil)
+}
+
+// nodeLogged is [nodeOver] logging to logger, set before the fleet starts;
+// nil keeps the package's own.
+func nodeLogged(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Server,
+	file signedask.Ledger, logger *slog.Logger) (*Fleet, *spy) {
+	t.Helper()
 	q := b.Client()
 	if err := q.Start(t.Context()); err != nil {
 		t.Fatal(err)
@@ -174,11 +192,14 @@ func node(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Server) (
 		t.Fatal(err)
 	}
 	sp := &spy{Broker: q}
-	f, err := NewFleet(FleetOptions{Node: id, Broker: sp, Roster: roster{"node-a": true,
+	f, err := NewFleet(FleetOptions{Held: signedasktest.Uncounted, Node: id, Broker: sp, Roster: roster{"node-a": true,
 		"node-b": true}, Cipher: keys.cipher, Frames: frames, Replays: replays, Stops: stops,
-		Answers: queue.NewAnswerBudget(nil)})
+		Taken: file, Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if logger != nil {
+		f.log = logger
 	}
 	if err := f.Start(t.Context(), s); err != nil {
 		t.Fatal(err)
@@ -490,6 +511,112 @@ func TestTheRunnerRefusesAnotherPersonsTurn(t *testing.T) {
 		t.Fatalf("a stop for a node the roster does not hold answered %q %v, want gone",
 			reach, err)
 	}
+}
+
+// A STOP REPLAYED AT A NODE THAT RESTARTED STOPS NOTHING: a turn's id is its
+// client's key's, so the turn retried on the restarted node is the one a
+// captured stop names, and the node's own file still holds the stop's id. And
+// a stop whose id the file will not keep stops nothing either.
+//
+// Mutation: build the stop guard with signedask.Channel.Guard and keep nothing:
+// every stop is refused unrecorded, so the first is not carried out, red.
+// Mutation: KeptGuard starts empty: the replay stops the retried turn, red.
+func TestAStopReplayedAfterARestartStopsNothing(t *testing.T) {
+	t.Parallel()
+	fleet := keysOf(t, "fleet-material", 1)
+	file := signedasktest.NewLedger()
+	running := func() *server {
+		return &server{frames: map[uuid.UUID][]wire.Frame{turnB: {frameOf(turnB, 1, wire.EventDelta)}}}
+	}
+	first := running()
+	before, _ := nodeOver(t, memory.NewBroker(), "node-a", fleet, first, file)
+	stop, err := before.stops.SealRequest(StopRequest{V: FleetWireVersion, ID: signedask.NewID(),
+		Deadline: time.Now().Add(time.Minute), Node: "node-a", Owner: owner, Turn: turnB})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := before.answerStop(t.Context(), stop); err != nil || len(first.stopped) != 1 {
+		t.Fatalf("the stop before the restart = %v, stopped %v; want the turn stopped", err, first.stopped)
+	}
+
+	retried := running()
+	after, _ := nodeOver(t, memory.NewBroker(), "node-a", fleet, retried, file)
+	if out, err := after.answerStop(t.Context(), stop); err == nil || out != nil {
+		t.Errorf("the stop replayed after the restart was answered %q", out)
+	}
+	if len(retried.stopped) != 0 {
+		t.Fatalf("the stop replayed after the restart stopped the retried turn")
+	}
+
+	file.Refuse(errors.New("disk full"))
+	fresh, err := after.stops.SealRequest(StopRequest{V: FleetWireVersion, ID: signedask.NewID(),
+		Deadline: time.Now().Add(time.Minute), Node: "node-a", Owner: owner, Turn: turnB})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := after.answerStop(t.Context(), fresh); err == nil || out != nil ||
+		len(retried.stopped) != 0 {
+		t.Errorf("a stop the file would not keep = %q, %v, stopped %v; want nothing stopped",
+			out, err, retried.stopped)
+	}
+}
+
+// A STOP FOR ANOTHER NODE IS KEPT NOWHERE BUT THERE: every node hears a
+// stop, and only the node running the turn records it, so the others write no
+// row, fsync nothing and log nothing above debug, and answer nothing on the
+// wire.
+//
+// Mutations: admitted takes the stop before asking whether it is addressed
+// here (node-a's file holds the stop, red), or answers NotAddressed through
+// its refusal log (node-a logs a warning, red).
+func TestAStopForAnotherNodeWritesNoRow(t *testing.T) {
+	t.Parallel()
+	fleet := keysOf(t, "fleet-material", 1)
+	file := signedasktest.NewLedger()
+	srv := &server{frames: map[uuid.UUID][]wire.Frame{turnB: {frameOf(turnB, 1, wire.EventDelta)}}}
+	logged := &aboveDebug{}
+	here, _ := nodeLogged(t, memory.NewBroker(), "node-a", fleet, srv, file, slog.New(logged))
+	stop, err := here.stops.SealRequest(StopRequest{V: FleetWireVersion, ID: signedask.NewID(),
+		Deadline: time.Now().Add(time.Minute), Node: "node-b", Owner: owner, Turn: turnB})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := here.answerStop(t.Context(), stop); !errors.Is(err, errNotThisNode) || out != nil {
+		t.Fatalf("a stop for node-b at node-a = %q, %v; want no answer", out, err)
+	}
+	if n := file.Len(StopChannel); n != 0 || len(srv.stopped) != 0 {
+		t.Errorf("a stop for node-b left %d rows in node-a's file and stopped %v", n, srv.stopped)
+	}
+	if got := logged.messages(); len(got) != 0 {
+		t.Errorf("node-a logged %q above debug for a stop meant for node-b", got)
+	}
+}
+
+// aboveDebug is a log handler that keeps the message of every record above
+// debug it is handed.
+type aboveDebug struct {
+	mu   sync.Mutex
+	kept []string
+}
+
+func (h *aboveDebug) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *aboveDebug) Handle(_ context.Context, r slog.Record) error {
+	if r.Level > slog.LevelDebug {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.kept = append(h.kept, r.Message)
+	}
+	return nil
+}
+
+func (h *aboveDebug) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *aboveDebug) WithGroup(string) slog.Handler      { return h }
+
+func (h *aboveDebug) messages() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.kept...)
 }
 
 func mustOneWay(t *testing.T, ring recordseal.Keyring) *signedask.OneWay[Sealed] {

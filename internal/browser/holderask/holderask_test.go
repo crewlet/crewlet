@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // The loop over a channel of the suite's own, apart from every channel the
@@ -62,6 +63,10 @@ type question struct {
 }
 
 func (q question) Binding() (string, time.Time) { return q.ID, q.Deadline }
+
+// Writes is false, as a holder's request's is: its incarnation is new at every
+// boot, so no replay outlives the process it names.
+func (q question) Writes() bool { return false }
 
 func (q question) About() (uuid.UUID, string) { return q.Seat, q.TurnID }
 
@@ -179,10 +184,10 @@ type standIn struct {
 func serve(t *testing.T, broker *memory.Broker, process string, a answer) *standIn {
 	t.Helper()
 	s := &standIn{answer: a}
-	guard := signedask.NewGuard()
+	guard := suiteWire().Guard(signedasktest.Uncounted)
 	unsub, err := startedClient(t, broker).Serve(t.Context(), suiteSubject(config.IncarnationNode(process)),
-		queue.ConcurrentAnswers, func(_ context.Context, raw []byte) ([]byte, error) {
-			admitted := suiteWire().Admit(raw, guard, time.Now())
+		queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
+			admitted := suiteWire().Admit(ctx, raw, guard, time.Now())
 			if admitted.Disposition != signedask.Admitted {
 				return nil, errors.New(admitted.Why)
 			}

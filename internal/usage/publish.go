@@ -237,6 +237,12 @@ type PublisherDeps struct {
 	// boot shortens it rather than waiting out fifteen seconds.
 	Every time.Duration
 
+	// Settled, when set, is told after each tick of [Publisher.Run] that
+	// settled today and yesterday: what a test decides on, since a tick that
+	// began after a change and settled has published it, while time having
+	// passed says nothing on a stalled runner. Production leaves it nil.
+	Settled func()
+
 	Logger *slog.Logger
 }
 
@@ -446,9 +452,13 @@ func (p *Publisher) Run(ctx context.Context) {
 	ticker := time.NewTicker(p.deps.Every)
 	defer ticker.Stop()
 	for {
-		if err := transient(p.Flush(ctx)); err != nil && ctx.Err() == nil {
+		settled, flushed := p.flush(ctx, false)
+		if err := transient(flushed); err != nil && ctx.Err() == nil {
 			p.deps.Logger.WarnContext(ctx, "usage_flush_failed", "err", err,
 				"detail", "the day is re-derived and republished on the next tick")
+		}
+		if settled && p.deps.Settled != nil {
+			p.deps.Settled()
 		}
 		select {
 		case <-ctx.Done():
@@ -464,7 +474,8 @@ func (p *Publisher) Run(ctx context.Context) {
 func (p *Publisher) finalFlush(ctx context.Context) {
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), FinalFlushBudget)
 	defer cancel()
-	if err := transient(p.flush(final, true)); err != nil {
+	_, flushed := p.flush(final, true)
+	if err := transient(flushed); err != nil {
 		p.deps.Logger.WarnContext(final, "usage_final_flush_failed", "err", err,
 			"budget", FinalFlushBudget.String(),
 			"detail", "what this node's day gained since its last tick is published "+
@@ -478,12 +489,15 @@ func (p *Publisher) finalFlush(ctx context.Context) {
 //
 // It answers EVERY failure the tick met, joined — a permanent refusal among
 // them, which [permanentRefusal] recognises and the tick has already logged.
-func (p *Publisher) Flush(ctx context.Context) error { return p.flush(ctx, false) }
+func (p *Publisher) Flush(ctx context.Context) error {
+	_, err := p.flush(ctx, false)
+	return err
+}
 
 // flush is one tick, or — final — the stop's last: today and yesterday alone,
-// with every older day the marks or the watermark owe left owed. See the
-// file's header.
-func (p *Publisher) flush(ctx context.Context, final bool) error {
+// with every older day the marks or the watermark owe left owed, reporting
+// whether both of those settled. See the file's header.
+func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now, loc := p.deps.Now(), p.deps.Zone()
@@ -520,7 +534,7 @@ func (p *Publisher) flush(ctx context.Context, final bool) error {
 	window, err := p.window(ctx, now, loc)
 	if err != nil {
 		failed = append(failed, err)
-		return errors.Join(failed...)
+		return false, errors.Join(failed...)
 	}
 
 	// THE MARKS ARE READ BEFORE ANY DAY IS DERIVED, so a settle that lands
@@ -646,7 +660,7 @@ func (p *Publisher) flush(ctx context.Context, final bool) error {
 			failed = append(failed, fmt.Errorf("usage: clear the re-derive marks: %w", err))
 		}
 	}
-	return errors.Join(failed...)
+	return caught && len(unsettled) == 0, errors.Join(failed...)
 }
 
 // keepWatermark writes the store's watermark if it moved: the start of

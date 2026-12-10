@@ -86,10 +86,16 @@ function request(agents, clock, bodyBytes, url, { method, headers = {}, body, bo
   })
 }
 
-// retryAfter is a Retry-After header's seconds in ms, or undefined: the
-// bridge writes whole seconds.
+// RETRY_AFTER is a Retry-After the relay reads: whole seconds, as the bridge
+// writes them, of at most six digits, so every wait it reads is one Node's
+// timers hold (2^31-1 ms, about 24.8 days); a seventh digit can pass that,
+// and Node runs a timer past it at once.
+const RETRY_AFTER = /^[0-9]{1,6}$/
+
+// retryAfter is a Retry-After header's seconds in ms, or undefined for one
+// that is no RETRY_AFTER.
 function retryAfter(value) {
-  if (typeof value !== "string" || !/^[0-9]{1,6}$/.test(value)) return undefined
+  if (typeof value !== "string" || !RETRY_AFTER.test(value)) return undefined
   return Number(value) * 1000
 }
 

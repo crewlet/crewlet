@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
-	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -77,7 +76,7 @@ func askMachineToken(t *testing.T, node *fakeNode, id, keyID string,
 		t.Fatal(err)
 	}
 	srv := server{self: node.name, local: node, env: fleetEnvelopes, now: time.Now,
-		seen: signedask.NewGuard()}
+		seen: fleetEnvelopes.guard()}
 	req, sealed := signed(t, fleetEnvelopes, request{Op: opIdentityMachineToken.spec.name,
 		Args: args})
 	rep, why, err := fleetEnvelopes.openReply(srv.answer(t.Context(), laneShared, sealed), req.ID)
@@ -304,7 +303,7 @@ type replayingBroker struct {
 func (b *replayingBroker) Ask(ctx context.Context, subject string, request []byte,
 	want int) ([][]byte, error) {
 
-	asked := opened(request)
+	asked := opened(ctx, request)
 	b.mu.Lock()
 	kept := b.kept
 	b.mu.Unlock()

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"regexp"
 	"strconv"
@@ -70,42 +71,18 @@ func (m *maxCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.Reque
 		if err != nil {
 			errs = append(errs, err)
 		}
-		if rc, ok := p.(*recordCount); ok && !rc.armed() {
+		if a, ok := p.(armedCounter); ok && !a.armed() {
 			unarmed = true
 		}
 	}
 	out := reachOf(counts...)
-	// A RECORD THAT NEVER STARTED while the stream shows a request may hide
+	// A COUNTER THAT NEVER STARTED while the stream shows a request may hide
 	// every request it should have held: the run is not judged within its cap
-	// ([armedRecord]).
+	// ([armedCounter]).
 	if unarmed && len(counts) > 0 && counts[0].Requests > 0 {
 		out.Undecided = max(out.Undecided, 1)
 	}
 	return out, errors.Join(errs...)
-}
-
-// armedRecord is a record a capped run must have started writing: one a
-// plugin of the run's writes, which says it loaded by its first line. A
-// capped run whose record never started is never judged within its cap.
-type armedRecord interface {
-	recordCounted
-	// unarmed is why a run capped at turnCap had nothing recording its requests.
-	unarmed(turnCap int) string
-}
-
-// armedTally is a record's count that knows whether its record started.
-type armedTally interface {
-	armed() bool
-}
-
-// armed reports whether c's record is not one that must start ([armedRecord]),
-// or has started.
-func (c *recordCount) armed() bool {
-	if _, ok := c.harness.(armedRecord); !ok {
-		return true
-	}
-	t, ok := c.rec.(armedTally)
-	return ok && t.armed()
 }
 
 // reachOf is counts read as one: the most requests any shows, and undecided
@@ -235,7 +212,7 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 		// SHRUNK: the record was written anew, and is read again from its start.
 		_ = body.Close()
 		if err = c.restart(ctx, box, paths); err == nil {
-			body, _, err = box.OpenRange(ctx, c.path, 0, c.readBytes)
+			body, size, err = box.OpenRange(ctx, c.path, 0, c.readBytes)
 		}
 	}
 	if err != nil {
@@ -263,8 +240,33 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 	if err != nil {
 		return c.most, fmt.Errorf("executor: reading the run's record to count its requests: %w", err)
 	}
+	if end {
+		return c.most, c.oneVersion(body, size)
+	}
 	return c.most, nil
 }
+
+// oneVersion is nil where the collection's read of the record, from its start,
+// stood for one version of it ([sandbox.ChangeOf]): read to the size its open
+// found, and the file not cut or written over since. An append is no change,
+// the record being one its harness only appends to. Otherwise
+// [errRequestRecordChanged]: the count may join two versions of the record.
+func (c *recordCount) oneVersion(body io.Reader, size int64) error {
+	change, err := sandbox.ChangeOf(body)
+	if err != nil {
+		return fmt.Errorf("executor: telling whether the run's record (%s) changed while it was counted: %w",
+			c.path, err)
+	}
+	if change == sandbox.FileChanged || c.lines.taken < size {
+		return fmt.Errorf("executor: the run's record (%s) was %s while it was counted, %d of its %d byte(s) "+
+			"read: %w", c.path, change, c.lines.taken, size, errRequestRecordChanged)
+	}
+	return nil
+}
+
+// errRequestRecordChanged is a run's record cut or written over while its
+// collection counted it ([recordCount.oneVersion]).
+var errRequestRecordChanged = errors.New("executor: a run's record changed while its requests were counted")
 
 // recordCollected is a [recordCounted] harness whose collection counts its
 // requests off the same record, read whole by the same rule, rather than off
@@ -274,40 +276,55 @@ type recordCollected interface {
 	collectsFromRecord()
 }
 
-// collectedRecord is the requests the run's own record shows once its job is
-// over ([recordCollected]), read whole by the rule its live count reads it with:
-// none where the record is not there.
-func (r *Runner) collectedRecord(ctx context.Context, box sandbox.Sandbox, rc recordCollected) (
-	sandbox.RequestCount, error) {
+// collectedRecords is the requests a harness counted off several records or
+// counters shows once its job is over ([countedBeside]): the largest of
+// streamed, its stream's count of the records whose lines its script appends
+// there, each record its collection reads itself ([recordCollected]) and each
+// counter it keeps ([countersKept]), as [maxCount] reads them live; the most
+// requests a counter knew of but could not count, which the verdict names; and
+// whether a record changed while it was read, which counts nothing and, under
+// a cap, leaves the cap unheld.
+func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, streamed sandbox.RequestCount,
+	turnCap int) (sandbox.RequestCount, string, int, bool, error) {
 
-	c := &recordCount{harness: rc, bound: r.lineBound, readBytes: math.MaxInt64, inFlight: r.harness.Events().InFlight()}
-	return c.read(ctx, box, true)
-}
-
-// collectedRecords is the requests a harness counted off several records shows
-// once its job is over ([recordsCounted]): the largest of streamed, its
-// stream's count of the records whose lines its script appends there, and
-// each record its collection reads itself ([recordCollected]), as [maxCount]
-// reads them live.
-func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, rs recordsCounted,
-	streamed sandbox.RequestCount, turnCap int) (sandbox.RequestCount, string, error) {
-
-	counts, unheld := []sandbox.RequestCount{streamed}, ""
+	counts, unheld, doubted, changed := []sandbox.RequestCount{streamed}, "", 0, false
+	if ck, ok := r.harness.(countersKept); ok {
+		for _, k := range ck.keptCounters() {
+			c := r.keptCount(k)
+			count, err := c.Read(ctx, box)
+			if err != nil {
+				return sandbox.RequestCount{}, "", 0, false, err
+			}
+			counts, doubted = append(counts, count), max(doubted, count.Undecided)
+			if turnCap > 0 && !c.armed() && unheld == "" {
+				unheld = k.unarmed(turnCap)
+			}
+		}
+	}
+	rs, ok := r.harness.(recordsCounted)
+	if !ok {
+		return reachOf(counts...), unheld, doubted, false, nil
+	}
 	for _, rc := range rs.countedRecords() {
 		if collected, ok := rc.(recordCollected); ok {
 			c := &recordCount{harness: collected, bound: r.lineBound, readBytes: math.MaxInt64,
 				inFlight: r.harness.Events().InFlight()}
 			count, err := c.read(ctx, box, true)
+			if errors.Is(err, errRequestRecordChanged) {
+				changed = true
+				if turnCap > 0 && unheld == "" {
+					unheld = fmt.Sprintf("this run had a turn cap of %d model requests, and its record of "+
+						"them changed while it was counted, so its requests were not counted", turnCap)
+				}
+				continue
+			}
 			if err != nil {
-				return sandbox.RequestCount{}, "", err
+				return sandbox.RequestCount{}, "", 0, false, err
 			}
 			counts = append(counts, count)
-			if a, ok := rc.(armedRecord); ok && turnCap > 0 && !c.armed() && unheld == "" {
-				unheld = a.unarmed(turnCap)
-			}
 		}
 	}
-	return reachOf(counts...), unheld, nil
+	return reachOf(counts...), unheld, doubted, changed, nil
 }
 
 // restart begins the reading at the record's first byte, with a fresh count.

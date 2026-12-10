@@ -771,6 +771,55 @@ func TestAViewerIsSentOnlyWhatItLacks(t *testing.T) {
 	}
 }
 
+// A READING CATCHING UP SAYS HOW FAR IT HAS TO GO, on every answer while it
+// is behind and on none once it has caught up, so a screen can say it is
+// catching up rather than show a short text as the whole.
+//
+// Mutation: leave Behind out of the snapshot or the answer.
+func TestAReadingCatchingUpSaysHowFarItHasToGo(t *testing.T) {
+	t.Parallel()
+	rig := newTailRig(t)
+	feeds := rig.serve(t, boxHost)
+	reader := rig.reader(t)
+	rig.runner.Say(SourceTranscript, "[tool] bash: go test ./...\n")
+	rig.runner.Behind(4096)
+
+	var view held
+	if first := view.take(t, rig.tail(t, reader, view.cursor)); first.Behind != 4096 {
+		t.Errorf("a reading 4096 bytes behind answers %+v; want it said", first)
+	}
+	rig.runner.Behind(0)
+	rig.runner.Say(SourceTranscript, "the suite passed\n")
+	waitPastReuse(feeds)
+	if caught := view.take(t, rig.tail(t, reader, view.cursor)); caught.Behind != 0 {
+		t.Errorf("a reading caught up answers %+v; want nothing behind", caught)
+	}
+}
+
+// A READ PAST WHAT A HOST KEEPS STILL COUNTS EVERY BYTE IT SETTLED: the text a
+// read did not carry ([LiveRead.Skipped]) moves the reading's end, so its
+// offsets agree with a reading that carried all of it, and what the host keeps
+// begins on a line.
+//
+// Mutation: add the read's text alone to the end, or keep the partial line it
+// begins with.
+func TestAReadPastWhatAHostKeepsStillCountsEveryByteItSettled(t *testing.T) {
+	t.Parallel()
+	var snap liveSnapshot
+	snap.apply(LiveRead{Origin: "o", Text: "first\n"})
+	snap.apply(LiveRead{Origin: "o", Text: "a line cut\nkept whole\n", Skipped: 1000})
+	if want := int64(len("first\n") + 1000 + len("a line cut\nkept whole\n")); snap.end != want {
+		t.Errorf("the reading ends at %d; want every settled byte counted, %d", snap.end, want)
+	}
+	if snap.text != "kept whole\n" || snap.base != snap.end-int64(len("kept whole\n")) {
+		t.Errorf("the host keeps %q from %d; want the text from its first whole line", snap.text, snap.base)
+	}
+	if out := snap.cursored(TailCursor{Epoch: "o", Offset: int64(len("first\n"))}); !out.Reset || !out.Cut ||
+		out.Text != "kept whole\n" {
+		t.Errorf("a viewer holding the text before the skip is answered %+v; want a reset, cut", out)
+	}
+}
+
 // A CURSOR ANSWER ALWAYS STATES ITS OFFSETS, zero included, as the wire
 // carries it. A reading that has settled nothing yet answers at end 0 and is
 // followed from start 0. Dropped as empty, a screen would compare a missing

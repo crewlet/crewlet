@@ -164,6 +164,14 @@
 // Whether a text is refused never turns on how it is cut, and an ordinary text
 // decides no window early.
 //
+// # A text whose pieces say what they stand for
+//
+// [NewPieceStream] is a Stream whose writer is told, of each piece of the
+// redaction, the written bytes it copies or the stretch a marker replaced, so
+// a reader can keep part of a text from the rules it reads past. A plain
+// stream builds none of it. ADR-0073's amendment "a payload-like run is kept
+// from the shape rules" has why and how.
+//
 // # A key's block beside a password
 //
 // The keys' blocks are read beside what the rules claim in the text as written
@@ -310,6 +318,7 @@ import (
 	"io"
 	"iter"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 	"sync"
@@ -386,6 +395,12 @@ type rule struct {
 	// up to the end of a text: where the pattern's match, or whether there is
 	// one, waits on where the spaces end ([ruleStage.pendingSeparator]).
 	pending *regexp.Regexp
+	// keyHead is, for a rule with a value, every head of its key's
+	// spellings, the whole one with what of its close a token's class holds,
+	// ending where the text does: what of a key a token's match can end in
+	// ([keyCut]); and keyAt, for one whose pattern RE2 runs, that pattern
+	// held to begin where it is tried. Nil for a token's rule.
+	keyHead, keyAt *regexp.Regexp
 }
 
 // bounded is r held to bound ([rule.bound]).
@@ -663,12 +678,15 @@ func (r rule) find(text string, from int) (int, int, bool) { return findIn(r, te
 func findIn[T textual](r rule, text T, from int) (int, int, bool) {
 	for {
 		start, end, found := matchIn(r, text, from)
-		if !found || r.bound == nil {
-			return start, end, found
+		if !found {
+			return start, end, false
+		}
+		if r.bound == nil {
+			return start, cutToken(r, text, start, end), true
 		}
 		within, resume := callBound(r.bound, text, start, end)
 		if within {
-			return start, end, true
+			return start, cutToken(r, text, start, end), true
 		}
 		// Past where the match began, whatever the bound answers, so the
 		// search ends: a bound that named that place or one before it
@@ -768,6 +786,7 @@ var rules = sync.OnceValue(func() []rule {
 	}
 	password := passwordRule().valued(passwordMarker, &valueFunc{passwordValue[string], passwordValue[[]byte]})
 	password.read = &readFunc{readValue[string], readValue[[]byte]}
+	password.keyHead = keyHeadOf("(?i)", passwordKeys)
 	return append(table, password)
 })
 
@@ -867,6 +886,193 @@ func token(pattern, what string) rule {
 	return rule{pattern: regexp.MustCompile(pattern), with: Marker + what + "]", run: tokenRunOf(pattern)}
 }
 
+// tokenClose is what of a key's close ([passwordClose]) a token's class can
+// hold: its quotes and backslashes it cannot.
+const tokenClose = `[*_]{0,2}`
+
+// keyHeads is every keyed rule's [rule.keyHead] in one pattern, and reach the
+// most bytes one spells: how far before a token's end a key it ran into
+// begins at most.
+var keyHeads = sync.OnceValue(func() (t struct {
+	any   *regexp.Regexp
+	reach int
+}) {
+	var tails []string
+	for _, r := range rules() {
+		if r.keyHead == nil {
+			continue
+		}
+		tails = append(tails, `(?:`+r.keyHead.String()+`)`)
+		re, err := syntax.Parse(r.keyHead.String(), syntax.Perl)
+		if err != nil {
+			panic(err)
+		}
+		t.reach = max(t.reach, spelledBytes(re.Simplify()))
+	}
+	t.any = regexp.MustCompile(strings.Join(tails, "|"))
+	return t
+})
+
+// spelledBytes is the most bytes re matches, each rune taken as one: a key's
+// letters are ASCII where a token's class holds them. It panics on a repeat
+// without bound, which no key's spelling has.
+func spelledBytes(re *syntax.Regexp) int {
+	n := 0
+	switch re.Op {
+	case syntax.OpLiteral:
+		return len(re.Rune)
+	case syntax.OpCharClass, syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return 1
+	case syntax.OpCapture, syntax.OpQuest:
+		return spelledBytes(re.Sub[0])
+	case syntax.OpConcat:
+		for _, sub := range re.Sub {
+			n += spelledBytes(sub)
+		}
+	case syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			n = max(n, spelledBytes(sub))
+		}
+	case syntax.OpRepeat:
+		if re.Max < 0 {
+			panic("redact: a key's spelling repeats without bound")
+		}
+		return re.Max * spelledBytes(re.Sub[0])
+	case syntax.OpStar, syntax.OpPlus:
+		panic("redact: a key's spelling repeats without bound")
+	}
+	return n
+}
+
+// keyHeadOf is [rule.keyHead] for the spellings of a key, read under flags.
+func keyHeadOf(flags string, spellings []string) *regexp.Regexp {
+	var heads []string
+	for _, w := range spellings {
+		for n := 1; n < len(w); n++ {
+			heads = append(heads, regexp.QuoteMeta(w[:n]))
+		}
+		heads = append(heads, regexp.QuoteMeta(w)+tokenClose)
+	}
+	slices.Sort(heads)
+	return regexp.MustCompile(flags + `(?:` + strings.Join(slices.Compact(heads), "|") + `)\z`)
+}
+
+// keySpellings is every text pattern matches, a key's spelling of literals,
+// classes and alternations ([awsSecretKeys]); it panics on anything else.
+func keySpellings(pattern string) []string {
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		panic(err)
+	}
+	return spelled(re)
+}
+
+func spelled(re *syntax.Regexp) []string {
+	switch re.Op {
+	case syntax.OpLiteral:
+		return []string{string(re.Rune)}
+	case syntax.OpCapture:
+		return spelled(re.Sub[0])
+	case syntax.OpCharClass:
+		var all []string
+		for i := 0; i < len(re.Rune); i += 2 {
+			for c := re.Rune[i]; c <= re.Rune[i+1]; c++ {
+				all = append(all, string(c))
+			}
+		}
+		return all
+	case syntax.OpAlternate:
+		var all []string
+		for _, sub := range re.Sub {
+			all = append(all, spelled(sub)...)
+		}
+		return all
+	case syntax.OpConcat:
+		all := []string{""}
+		for _, sub := range re.Sub {
+			var next []string
+			for _, head := range all {
+				for _, tail := range spelled(sub) {
+					next = append(next, head+tail)
+				}
+			}
+			all = next
+		}
+		return all
+	}
+	panic("redact: a key's spelling is no literal, class or alternation: " + re.String())
+}
+
+// cutToken is where the replacement of r's match at [start, end) ends: end,
+// or, for a token's, where a key it ran into begins ([keyCut]), read before
+// its padding ([tokenRun.pad]), which a separator can spell. A token's class
+// holds a key's letters, so `sk-…password=x` was one token and its value
+// nobody's. WHETHER IT IS A TOKEN stays its whole match's. WHAT IT PUBLISHES
+// is the bytes from the key on: a key's spelling, at most [keyHeads]' reach,
+// and of a real token only where its own last bytes spell a key's head with a
+// separator after them (about 3e-5 of tokens for `pwd`), which the text
+// cannot tell from a key; read as the token's, the value would be published
+// whole. No class holds a separator, so a key its rule reads runs past the
+// token's end ([TestNoTokenClassHoldsASeparator],
+// [TestACutPublishesNoMoreOfATokenThanAKeysSpelling]).
+func cutToken[T textual](r rule, text T, start, end int) int {
+	if r.value != nil {
+		return end
+	}
+	run := end
+	if r.run != nil {
+		for n := 0; n < r.run.padMax && run > start && text[run-1] == r.run.pad; n++ {
+			run--
+		}
+	}
+	if cut := keyCut(text, start, run); cut < run {
+		return cut
+	}
+	return end
+}
+
+// keyCut is where the first key a token's run [start, end) ends in begins:
+// a head of its spelling ([rule.keyHead]) that its rule's match begins at; or
+// end. A rule reads the key from where it begins, as it does once the token
+// before it is a marker, which no name runs back across ([quotedElsewhere]),
+// and no further than its separator can begin ([separatorWithin]). A key so
+// read runs past end, since no token's class holds a separator.
+func keyCut[T textual](text T, start, end int) int {
+	t := keyHeads()
+	from := max(start+1, end-t.reach)
+	if from >= end || reFindIndex(t.any, text[from:end]) == nil {
+		return end
+	}
+	cut := end
+	for _, k := range rules() {
+		if k.keyHead == nil {
+			continue
+		}
+		for at := from; at < cut; {
+			loc := reFindIndex(k.keyHead, text[at:end])
+			if loc == nil || at+loc[0] >= cut {
+				break
+			}
+			c := at + loc[0]
+			if keyMatchesAt(k, text[c:min(len(text), c+MaxReach+2)]) {
+				cut = c
+				break
+			}
+			at = c + 1
+		}
+	}
+	return cut
+}
+
+// keyMatchesAt reports whether k, a rule with a value, matches its key and
+// separator at text's start.
+func keyMatchesAt[T textual](k rule, text T) bool {
+	if k.keyed != nil {
+		return keyedMatchesAt(k.keyed, text, 0)
+	}
+	return reMatch(k.keyAt, text)
+}
+
 // awsSecretKeys are the keys an AWS session's secret access key and session
 // token are written under, and what the value after one becomes: STS's and a
 // credential process's (`SessionToken`, `SecretAccessKey`), an SDK's, the
@@ -916,6 +1122,8 @@ func awsSecret(key, what string) rule {
 		value:   &valueFunc{awsSecretValue[string], awsSecretValue[[]byte]},
 		valueIn: awsSecretByte,
 		pending: regexp.MustCompile(`(?:` + key + `)` + passwordClose + awsSpace + `*\\*\z`),
+		keyHead: keyHeadOf("", keySpellings(key)),
+		keyAt:   regexp.MustCompile(`\A(?:` + key + awsSecretSeparator + `)`),
 	}
 }
 
@@ -2751,14 +2959,19 @@ func valueBack[T textual](text T, at, i int) int {
 	return i
 }
 
-// escapedBreakAt is how long the escaped line break beginning at i is — `\n`,
-// or `\r` and `\n` — or 0.
+// escapedBreaks are the spellings of an escaped line break: what a password's
+// value is read on across ([valueStop]), and what a value is written apart at,
+// a marker for each piece between them ([writeValue]), which [GrowthBound]
+// counts.
+var escapedBreaks = [...]string{`\n`, `\r\n`}
+
+// escapedBreakAt is how long the escaped line break beginning at i is
+// ([escapedBreaks]), or 0.
 func escapedBreakAt[T textual](text T, i int) int {
-	switch {
-	case tHasPrefix(text[i:], `\n`):
-		return 2
-	case tHasPrefix(text[i:], `\r\n`):
-		return 4
+	for _, b := range escapedBreaks {
+		if tHasPrefix(text[i:], b) {
+			return len(b)
+		}
 	}
 	return 0
 }
@@ -2872,6 +3085,35 @@ func valueHolds(text string, read *int) []valueHold {
 		holds = append(holds, valueHold{start: k, decided: len(text)})
 	}
 	return holds
+}
+
+// pendingInToken is where a password key at the end of text begins whose
+// separator is still to come ([pendingKey]), where a token's marker in input,
+// text as the password's rule reads it, holds the key: a separator written
+// next ends the token at the key ([keyCut]), so the key's value is decided by
+// a later line, though input reads no key there. The key is read from where
+// it begins, as it is once the token before it is a marker. Or -1.
+func pendingInToken(text string, input written) int {
+	k := pendingKey().indexAtEnd(text)
+	if k < 0 || !pendingKey().matchesAt(text[k:], 0) {
+		return -1
+	}
+	for _, e := range input.edits {
+		if e[2] < k && k < e[3] && isTokenMarker(input.text[e[0]:e[1]]) {
+			return k
+		}
+	}
+	return -1
+}
+
+// isTokenMarker reports whether m is the marker a token's rule writes.
+func isTokenMarker(m string) bool {
+	for _, r := range rules() {
+		if r.value == nil && r.with == m {
+			return true
+		}
+	}
+	return false
 }
 
 // valueHold is a password key [valueHolds] reports: where it begins, where the
@@ -3323,6 +3565,14 @@ const MaxKeyBlockBytes = 64 << 10
 // key blocks read that far either side of every armour, so a reader holding the
 // key blocks' reach holds every rule's, and every format is far inside it.
 const MaxReach = MaxKeyBlockBytes
+
+// MaxCredentialBytes is the longest real credential of any rule's shape: 16
+// KiB, past the 8 KiB HTTP header a bearer token travels in and an OpenSSH
+// certificate at the largest key OpenSSH takes. A stream started afresh on
+// text already written (the executor's payload break) first reads MaxReach and
+// this much of it, so a credential whose head that text holds is read whole.
+// TestABreaksPrimeHoldsEveryCredentialThatCrossesIt holds every rule to it.
+const MaxCredentialBytes = 16 << 10
 
 // minKeyLine is the shortest base64 run read as a FULL line of a key's body.
 // A key's body is wrapped at 64 characters (PEM as OpenSSL and Go write it,
@@ -5170,8 +5420,8 @@ func (c *claims) keyRun(start, end int) bool {
 // block may take it whole, its value with it. ASKED OF THE KEY ALONE, since a
 // pass replaces what comes before it (`hunter2x9  # rotate the password:`),
 // never the key. A KEY THAT IS ANOTHER'S VALUE IS NO PROMPT
-// (`ffAt0gun passwd:Pwd:`, [rule.next]), NOR IS A KEY A TOKEN TAKES
-// (`sk-…Pwd:`): the line is asked as the rules before the password's leave it
+// (`ffAt0gun passwd:Pwd:`, [rule.next]), NOR IS A KEY A TOKEN'S MARKER HOLDS
+// ([keyCut]): the line is asked as the rules before the password's leave it
 // ([passwordInput]), or a second pass would read it otherwise than the first.
 func promptAt(line string) int {
 	at := passwordPrompt().indexAtEnd(line)
@@ -5909,6 +6159,9 @@ func holding(text string) (h heldLines, read int) {
 	h.holds = valueHolds(input.text, &read)
 	for k, v := range h.holds {
 		h.holds[k].start, h.holds[k].decided = input.at(v.start), input.at(v.decided)
+	}
+	if k := pendingInToken(h.whole, input); k >= 0 {
+		h.holds = append(h.holds, valueHold{start: k, decided: len(h.whole)})
 	}
 	// The keys were read beside the passwords' values as the text reads
 	// with no block replaced ([claims]), and a value read so is decided

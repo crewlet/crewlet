@@ -768,7 +768,27 @@ const (
 	// caller's, because [CounterResource] must know its counter and its record
 	// is a typed contract both stores implement.
 	ClassBrowserControl Class = "browser_control"
+
+	// ClassUploadFinalize is one keyed publish's run on its upload record
+	// (internal/artifactupload): held while the run composes and renewed
+	// until it ends, so a retry of the operation runs only once the store
+	// says the run before has ended or died, on no node's clock.
+	ClassUploadFinalize Class = "upload_finalize"
+
+	// ClassUploadWindow is one upload's transfer window, claimed by its
+	// intent for the window's term and never renewed: the store ends it, so
+	// no node's clock opens or closes an upload. Both upload classes count
+	// on one counter each ([CounterResource]), as an upload is never leased
+	// again once it ends.
+	ClassUploadWindow Class = "upload_window"
 )
+
+// UploadFinalizeResource names the finalize lease of one upload record
+// ([ClassUploadFinalize]).
+func UploadFinalizeResource(record string) string { return ClassUploadFinalize.Resource(record) }
+
+// UploadWindowResource names one upload's window lease ([ClassUploadWindow]).
+func UploadWindowResource(upload string) string { return ClassUploadWindow.Resource(upload) }
 
 // TakerResource names the taker lease of one process incarnation
 // ([ClassTaker]): `taker:{node}:{suffix}`, the incarnation whole.
@@ -778,13 +798,13 @@ func TakerResource(incarnation string) string { return ClassTaker.Resource(incar
 // tokens; every backend asks this one function so the twin and the store
 // agree.
 //
-// The resource itself, except a taker lease or a browser control, which counts
-// on its class's one counter keyed by the class name: a counter is never
-// removed (a removed one restarts at 1), so one per process start or per
-// launch would grow forever. A class counter keeps the guarantee — every
-// token above every earlier one, so a re-claim is fenced against its past
-// self — at the cost of contention its compare-and-set absorbs. It keeps no
-// placement hint.
+// The resource itself, except a taker lease, a browser control or an upload's
+// lease, which counts on its class's one counter keyed by the class name: a
+// counter is never removed (a removed one restarts at 1), so one per process
+// start, launch or upload would grow forever. A class counter keeps the
+// guarantee — every token above every earlier one, so a re-claim is fenced
+// against its past self — at the cost of contention its compare-and-set
+// absorbs. It keeps no placement hint.
 func CounterResource(resource string) string {
 	for _, class := range classCounted {
 		if class.Holds(resource) {
@@ -795,7 +815,7 @@ func CounterResource(resource string) string {
 }
 
 // classCounted is every class whose tokens one counter of the class mints.
-var classCounted = []Class{ClassTaker, ClassBrowserControl}
+var classCounted = []Class{ClassTaker, ClassBrowserControl, ClassUploadFinalize, ClassUploadWindow}
 
 // Valid reports whether this class can address a key: SHAPE, not membership.
 // It must be non-empty and survive the key grammar's escaping UNCHANGED, or

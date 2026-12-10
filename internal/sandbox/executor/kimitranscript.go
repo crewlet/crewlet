@@ -191,14 +191,14 @@ func (Kimi) notesHeld(ctx context.Context, box sandbox.Sandbox, session Session,
 	}
 	defer func() { _ = wire.Close() }()
 	held, err := kimiNotesHeld(ctx, wire, takes, summary)
-	return held, summary.failedBy(err)
+	return held, summary.failedBy(unchangedRecord(wire, "the Kimi session's record", err))
 }
 
 // recordSummary reports whether the receipts' walk reads ask's summary: its
 // wire.jsonl is the one walk that reads it, on the release its summary was
 // read on.
 func (Kimi) recordSummary(ask sandbox.MainThreadAsk) bool {
-	return summaryReleaseWhy(ask.Release, kimiSupported) == ""
+	return summaryReleaseWhy(ask.Release, kimiSupported()) == ""
 }
 
 // kimiMainWire opens the main agent's wire.jsonl of session in box, under any
@@ -234,14 +234,14 @@ func (k Kimi) readMainThread(ctx context.Context, box sandbox.Sandbox, _ Paths,
 	if !ask.Summary {
 		return sandbox.MainThreadReading{}
 	}
-	if why := summaryReleaseWhy(ask.Release, kimiSupported); why != "" {
+	if why := summaryReleaseWhy(ask.Release, kimiSupported()); why != "" {
 		return sandbox.MainThreadReading{Summary: summaryUnread(why)}
 	}
 	var large passBudget
 	defer large.release()
 	summary := summaryRead{claim: newSummaryClaim(ctx, &large)}
-	_, _ = k.notesHeld(ctx, box, Session{ID: ask.Session}, nil, &summary)
-	return sandbox.MainThreadReading{Summary: summary.reading()}
+	_, err := k.notesHeld(ctx, box, Session{ID: ask.Session}, nil, &summary)
+	return sandbox.MainThreadReading{Summary: summary.reading(), Withheld: recordChanged(err)}
 }
 
 // threadTraits is what Kimi's main-thread read settles: the newest summary

@@ -117,7 +117,7 @@ func (e *Engine) armBrowserScreens(ctx context.Context) error {
 	}
 	stop, err := screen.ServeViews(ctx, screen.ViewServerOptions{Node: e.id, Owner: e.incarnation,
 		Broker: e.backends.Queue, Wires: e.screenWires, Openings: heldScreens{bridge: e.bridge},
-		Answers: e.answerBudget})
+		Answers: e.answerBudget, Held: idsHeld(e.metrics)})
 	if err != nil {
 		return err
 	}

@@ -14,7 +14,21 @@ var js embed.FS
 
 // modules is every module of the control, in the order the box helper writes
 // them, after the live view's: each after every module it imports.
-var modules = []string{"ends.mjs", "hold.mjs", "prompts.mjs", "report.mjs", "control.mjs"}
+var modules = []string{"ends.mjs", "hold.mjs", "hit.mjs", "prompts.mjs", "report.mjs", "guard.mjs", "input.mjs",
+	"control.mjs"}
+
+// GuardFrames is how many frames deep the guard follows a page's focus to the
+// field, and GuardRoots how many closed shadow roots, past which the field is
+// unknown (the package doc's "The guard"): far past any real page's nesting of
+// frames, a hosted card field's two among them, and of a design system's
+// closed roots. A frame costs the descent two to six DevTools round trips and
+// a closed root three, so the deepest check they let through makes about two
+// hundred, a quarter of a second at the millisecond each takes on both pins,
+// and a page nested deeper costs no more.
+const (
+	GuardFrames = 16
+	GuardRoots  = 32
+)
 
 // Modules is the control's modules by name, in the order they are written.
 func Modules() []string { return slices.Clone(modules) }

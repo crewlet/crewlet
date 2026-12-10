@@ -58,6 +58,10 @@ type Options struct {
 	// Answers is the node's answer budget an OPEN and a frame hold their
 	// weight of while they are opened and answered ([bridgeWeight]).
 	Answers *queue.AnswerBudget
+
+	// Held counts the ids the relay's guards hold ([signedask.Meter]);
+	// required.
+	Held signedask.Meter
 }
 
 // Relay is one process's end of a relay: the holder of what it serves, and the
@@ -70,6 +74,7 @@ type Relay struct {
 	admit   func(*http.Request) Verdict
 	handler http.Handler
 	answers *queue.AnswerBudget
+	held    signedask.Meter
 	// time is the clock every instant and timer of the relay is read from
 	// ([timeSource]), and clock the durations it runs ([clocks]).
 	time  timeSource
@@ -117,8 +122,8 @@ func New(opts Options) (*Relay, error) {
 	}
 	return &Relay{
 		fabric: opts.Fabric, name: opts.Name, node: opts.Node, owner: opts.Owner,
-		admit: opts.Admit, handler: opts.Handler, answers: opts.Answers, time: wallTime{}, clock: defaultClocks,
-		opens: opens, frames: frames, taken: signedask.NewGuard(),
+		admit: opts.Admit, handler: opts.Handler, answers: opts.Answers, held: opts.Held,
+		time: wallTime{}, clock: defaultClocks, opens: opens, frames: frames, taken: opens.Guard(opts.Held),
 		admitting: map[string]*admission{}, served: map[string]*exchange{}, ended: map[string]finished{},
 	}, nil
 }
@@ -190,7 +195,7 @@ func (rl *Relay) answer(ctx context.Context, raw []byte) ([]byte, error) {
 		return nil, err
 	}
 	defer release()
-	admitted := rl.opens.Admit(raw, rl.taken, rl.time.Now())
+	admitted := rl.opens.Admit(ctx, raw, rl.taken, rl.time.Now())
 	switch admitted.Disposition {
 	case signedask.Admitted:
 	case signedask.KeyUnknown:

@@ -184,8 +184,11 @@ func TestAListingIsGivenWhatItsBeginningTakes(t *testing.T) {
 			srv, b, name := accountBucketAt(t, natsobj.Config{MaxBytes: testCeiling, Replicas: 1},
 				jetstream.WithDefaultTimeout(bound))
 			// A bucket of a few bytes, one mebibyte begun, given what a
-			// large one is: four of the client's bounds beside its own.
+			// large one is: four of the client's bounds beside a write's
+			// term, held to that bound so a listing never begun ends in
+			// seconds.
 			natsobj.SetBeginPace(b, 4*bound)
+			natsobj.SetWriteTerm(b, bound)
 			held := jsapitest.Hold(t, srv, jsapitest.ConsumerCreate(natsobj.Stream))
 			answered := make(chan error, 1)
 			go func() {
@@ -226,14 +229,16 @@ func TestAListingIsGivenWhatItsBeginningTakes(t *testing.T) {
 
 // THE SLOWEST LISTING BEGINNING MEASURED FITS ITS BUDGET FOUR TIMES OVER (a
 // bucket of 580 MB began in 13.6 s on a volume 98% full), and a bucket holding
-// nothing is given the client's own bound on one request.
+// nothing is given more than the client's bound on one request: its consumer's
+// create is a metadata write, which a loaded member takes past that (#2482).
 func TestTheSlowestListingBeginningMeasuredFitsItsBudget(t *testing.T) {
 	t.Parallel()
 	const bound = 5 * time.Second
 	_, b, _ := accountBucketAt(t, natsobj.Config{MaxBytes: testCeiling, Replicas: 1},
 		jetstream.WithDefaultTimeout(bound))
-	if got := natsobj.ListBegin(b, 0); got != bound {
-		t.Errorf("a listing of an empty bucket is given %v, want the client's %v", got, bound)
+	if got := natsobj.ListBegin(b, 0); got <= bound {
+		t.Errorf("a listing of an empty bucket is given %v, no more than the client's %v "+
+			"on one request", got, bound)
 	}
 	const size, took = 580_000_000, 13600 * time.Millisecond
 	if got := natsobj.ListBegin(b, size); got < 4*took {

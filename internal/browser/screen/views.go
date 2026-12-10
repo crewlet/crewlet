@@ -22,9 +22,12 @@ import (
 
 // The weights a view reply holds of the node's answer budget
 // ([queue.AnswerBudget]) from its read until it is written, each derived at
-// its worst rather than measured, as the tail's is; a read's reply, or one
+// its worst rather than measured, as the tail's is. A read's reply, or one
 // carrying neither a view a watch asked for nor a frame, holds none: its view
-// has no tabs or dialogs, and its fields and watchers stay under 16 KiB.
+// has no tabs or dialogs, so it seals under 32 KiB, 24 KiB of that the 64
+// watchers' names of 64 bytes, each byte escaped at worst six-fold, and the
+// [queue.ConcurrentAnswers] the server builds at once, four copies each, hold
+// under 8 MiB.
 const (
 	// frameReplyWeight is a reply carrying a frame: [browser.MaxFrameBytes]
 	// nine times, its JPEG as base64 (4/3) beside a view whose state
@@ -75,6 +78,9 @@ type ViewServerOptions struct {
 	// Answers is the node's answer budget, which a reply carrying a frame
 	// or a watch's view holds its weight of.
 	Answers *queue.AnswerBudget
+	// Held counts the ids the view guard holds ([signedask.Meter]);
+	// required.
+	Held signedask.Meter
 	// Now is the clock a request's deadline is judged on; nil is the wall
 	// clock.
 	Now func() time.Time
@@ -112,7 +118,7 @@ func buildViewServer(o ViewServerOptions) (*viewServer, error) {
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	return &viewServer{owner: o.Owner, wires: o.Wires, openings: o.Openings, answers: o.Answers,
-		taken: signedask.NewGuard(), now: now}, nil
+		taken: o.Wires.views.Guard(o.Held), now: now}, nil
 }
 
 // viewServer is one node's view server.
@@ -135,7 +141,7 @@ func (s *viewServer) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	// slot (queue.Arrived), by this node's clock: the budget's wait is a
 	// share of the asker's own, counted from there.
 	arrived := queue.Arrived(ctx)
-	admitted := s.wires.views.Admit(raw, s.taken, s.now())
+	admitted := s.wires.views.Admit(ctx, raw, s.taken, s.now())
 	switch admitted.Disposition {
 	case signedask.Admitted:
 	case signedask.Tampered:

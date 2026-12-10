@@ -196,6 +196,10 @@ type relayAsk struct {
 // Binding is the ask's id and deadline ([signedask.Request]).
 func (a relayAsk) Binding() (string, time.Time) { return a.ID, a.Deadline }
 
+// Writes is false: the relay answers what the peer's appliers committed and
+// changes nothing (internal/signedask).
+func (a relayAsk) Writes() bool { return false }
+
 // relayAnswer is a server's answer: where it stands and every held batch after
 // the follower's ([relayedBatch]), or that it cannot answer for a domain the
 // follower relays (Unserved) or no longer reaches back that far (Gap). Signed
@@ -285,13 +289,15 @@ type liveRelay struct {
 	out []string
 }
 
-// newLiveRelay builds a relay with a fresh epoch, judging domains.
+// newLiveRelay builds a relay with a fresh epoch, judging domains, taking the
+// asks it serves in taken, wire's guard ([signedask.Channel.Guard]).
 func newLiveRelay(self string, q relayQueue, wire *relayWire,
 	roster func(context.Context) ([]string, error), domains []string,
 	outOfService func(context.Context, ...string) []string, listening func() bool,
-	deliver func(liveBatch), gap func([]string), answers *queue.AnswerBudget) *liveRelay {
+	deliver func(liveBatch), gap func([]string), answers *queue.AnswerBudget,
+	taken *signedask.Guard) *liveRelay {
 
-	return &liveRelay{self: self, queue: q, wire: wire, taken: signedask.NewGuard(),
+	return &liveRelay{self: self, queue: q, wire: wire, taken: taken,
 		roster: roster, domains: domains, outOfService: outOfService,
 		listening: listening, deliver: deliver, gap: gap, answers: answers, epoch: rand.Text(),
 		moved: make(chan struct{})}
@@ -492,7 +498,7 @@ const relayEnvelopeBytes = 4 << 10
 // ([signedask.Channel.Admit]); any other is answered unserved so its follower
 // moves on, bound to the ask's id only where the id is the fleet's to name.
 func (r *liveRelay) answerSealed(ctx context.Context, raw []byte, now time.Time) relayAnswer {
-	admitted := r.wire.Admit(raw, r.taken, now)
+	admitted := r.wire.Admit(ctx, raw, r.taken, now)
 	switch admitted.Disposition {
 	case signedask.Tampered:
 		// NOT THE FLEET'S: not even its id is believed. At ERROR: whoever
@@ -515,7 +521,7 @@ func (r *liveRelay) answerSealed(ctx context.Context, raw []byte, now time.Time)
 			"disposition", string(admitted.Disposition), "detail", admitted.Why)
 		return relayAnswer{Unserved: true, Detail: fmt.Sprintf(
 			"%s could not decode an ask the fleet signed: %s", r.self, admitted.Why)}
-	case signedask.Stale:
+	case signedask.Stale, signedask.Unrecorded:
 		log.WarnContext(ctx, "live_relay_ask_refused", "node", r.self,
 			"disposition", string(admitted.Disposition), "from", admitted.Request.From,
 			"detail", admitted.Why)
@@ -827,7 +833,8 @@ func (e *Engine) armLiveRelay(ctx context.Context) error {
 		return nil
 	}
 	relay := newLiveRelay(e.id, e.backends.Queue, e.relayWire, e.dataRoster,
-		liveDomains(), e.local.outOfService, e.liveListening, e.deliverLive, e.liveGap, e.answerBudget)
+		liveDomains(), e.local.outOfService, e.liveListening, e.deliverLive, e.liveGap, e.answerBudget,
+		e.relayWire.Guard(idsHeld(e.metrics)))
 	stop, err := relay.serve(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: serve the live relay: %w", err)

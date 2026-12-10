@@ -43,7 +43,11 @@ func assistantOwnURLs(a config.API) []string {
 // request a listener's grace would otherwise wait out whole.
 func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	opts *api.Options) (*assistantNode, error) {
-	delegations, err := auth.NewDelegations(boot.Secrets.TokenMaterial(), e, nil)
+	material, err := boot.Secrets.TokenMaterial()
+	if err != nil {
+		return nil, fmt.Errorf("assistant: grants: %w", err)
+	}
+	delegations, err := auth.NewDelegations(material, e, nil)
 	if err != nil {
 		return nil, fmt.Errorf("assistant: grants: %w", err)
 	}

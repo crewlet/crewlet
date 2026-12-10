@@ -1970,6 +1970,10 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 		run.Harness = box.Harness
 		run.SessionID = box.SessionID
 		run.PauseTTLSeconds = box.PauseTTLSec
+		if box.BoxWeight > 0 {
+			run.BoxWeight = box.BoxWeight
+		}
+		run.MemoryWaitSince = time.Time{}
 		// An attached box is RUNNING, so the pause stamp goes: a reused box
 		// still carried paused_at from its collect, which the operator board
 		// draws a held box from, so a live run would show as paused.
@@ -2319,6 +2323,20 @@ func (s *CoordStore) AddHanded(ctx context.Context, run PendingRun,
 		return false, nil
 	}
 	return true, nil
+}
+
+// MarkMemoryWait stamps a launching run as waiting for its node's memory.
+func (s *CoordStore) MarkMemoryWait(ctx context.Context, turnID string, at time.Time) error {
+	_, _, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		// A RELAUNCH'S ROW STILL NAMES THE JOB BEFORE'S BOX while it waits, so
+		// the status alone says the launch has not attached its own.
+		if run.Status != StatusLaunching {
+			return false
+		}
+		run.MemoryWaitSince = at
+		return true
+	})
+	return err
 }
 
 // MarkBoxPaused stamps the box as paused, with the instant the pause TTL runs
@@ -3156,12 +3174,15 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 		next, measure := run.Launch.HarnessEnd.after(read.End), run.Launch.measured(read.Request, launch)
 		count, provider, release := run.Launch.counted(read.Count, read.CountProvider, read.CountRelease)
 		estimate := run.Launch.nextRequested(read.Next)
+		refused := run.Launch.FellBackRefused || read.FellBackRefused
 		if next == run.Launch.HarnessEnd && measure.same(run.Launch.Context) &&
 			count.same(run.Launch.ResumedCount) && provider == run.Launch.CountProvider &&
-			release == run.Launch.CountRelease && estimate == run.Launch.NextRequest() {
+			release == run.Launch.CountRelease && estimate == run.Launch.NextRequest() &&
+			refused == run.Launch.FellBackRefused {
 			return false
 		}
 		run.Launch.HarnessEnd, run.Launch.Context, run.Launch.ResumedCount = next, measure, count
+		run.Launch.FellBackRefused = refused
 		run.Launch.CountProvider, run.Launch.CountRelease = provider, release
 		run.Launch.setNextRequest(estimate)
 		return true

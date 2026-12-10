@@ -105,7 +105,7 @@ func chatSessionGate(session Session, paths Paths, g chatGate) string {
 	line(`rm -f %s`, carried)
 	line(`if [ -z "$w" ]; then`)
 	line(`  %s`, g.locate)
-	line(`  %s`, tornCut)
+	line(`  %s`, tornCut())
 	line(`  [ -z "$cf" ] || torn "$cf"`)
 	if g.cut != "" {
 		line(`  %s`, g.cut)
@@ -136,8 +136,11 @@ func chatSessionGate(session Session, paths Paths, g chatGate) string {
 // whole line where its last byte is no newline, as wc counts it (a command
 // substitution drops a NUL, which GNU tar pads a shrunk member with), and
 // leaves a file with no whole line as it is ([claudeSessionGate]).
-const tornCut = `torn() { if [ -s "$1" ] && [ "$(tail -c 1 "$1" | wc -l)" -eq 0 ]; then cl=$(wc -l < "$1"); ` +
-	`if [ "$cl" -gt 0 ] 2> /dev/null; then head -n $cl "$1" > "$1.cut" && mv -f "$1.cut" "$1"; fi; fi; }`
+func tornCut() string {
+	return `torn() { if [ -s "$1" ] && [ "$(tail -c 1 "$1" | wc -l | tr -d ' ')" = 0 ]; then ` +
+		`cl=$(wc -l < "$1" | tr -d ' '); if ` + sizePast("cl", 0) + `; then head -n "$cl" "$1" > "$1.cut" && ` +
+		`mv -f "$1.cut" "$1"; fi; fi; }`
+}
 
 // chatCapture is the part of a run's script that packs its session once its
 // harness has exited ([chatPack]), trimmed by the box's bare release
@@ -151,7 +154,7 @@ func chatCapture(paths Paths, cfg string, t recordTrimmer) string {
 // chatPack is ONE PACK of t's chat file, the run's end's, a pack on demand's
 // and a save's, at the bounds a take keeps ([trimAt]): [chatPackAt].
 func chatPack(paths Paths, at packAt, cfg string, t recordTrimmer) string {
-	return chatPackAt(paths, at, cfg, t, trimAt)
+	return chatPackAt(paths, at, cfg, t, trimAt())
 }
 
 // chatPackAt is the pack of the session "$s" names whose chat file is cm,
@@ -177,8 +180,9 @@ func chatPackAt(paths Paths, at packAt, cfg string, t recordTrimmer, trim trimPo
 	}
 	tar = trimTar(t, trim, q(cfg), `"$cm"`, at.staged, tar)
 	line(`    rm -rf %s; if mkdir -p %s && %s && %s && %s && mv -f %s %s; then packed=1; %s; else echo "crewlet: the session $s was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2; fi`,
-		q(at.staged), q(at.staged), tar, packDigest(paths, "s", at.staged), trimUnmark(at.dest),
-		q(at.staged+"/capture"), q(at.dest), trimMarked(at.dest), q(at.staged+"/error"))
+		q(at.staged), q(at.staged), tar, packDigest(paths, "s", at.staged), packUnmark(at.dest),
+		q(at.staged+"/capture"), q(at.dest), trimMarked(at.dest)+"; "+wholeKept(paths, "s", at.staged, at.dest),
+		q(at.staged+"/error"))
 	line(`    rm -rf %s`, q(at.staged))
 	line(`  else`)
 	line(`    echo 'crewlet: this box has no tar and gzip, so the session was not packed to be continued in another box' >&2`)
@@ -300,6 +304,7 @@ func releaseGate(harness, supported string) string {
 		`r=${tk%%[!0-9.]*} ro=1; rM=${r%%.*} rr=${r#*.}; rn=${rr%%.*} rp=${rr#*.}` + "\n" +
 		`case "$r" in *.*.*) ;; *) ro= ;; esac` + "\n" +
 		`for x in "$rM" "$rn" "$rp"; do case "$x" in ''|*[!0-9]*) ro= ;; esac; done` + "\n" +
+		`[ ${#rM} -le 9 ] && [ ${#rn} -le 9 ] && [ ${#rp} -le 9 ] || ro=` + "\n" +
 		fmt.Sprintf(`if [ -z "$ro" ] || [ "$rM" -lt %d ] || { [ "$rM" -eq %d ] && { [ "$rn" -lt %d ] || `+
 			`{ [ "$rn" -eq %d ] && { [ "$rp" -lt %d ] || { [ "$rp" -eq %d ] && [ "$tk" != "$r" ]; }; }; }; }; }; `+
 			`then printf '%%s\n' %s >&2; exit 1; fi`,

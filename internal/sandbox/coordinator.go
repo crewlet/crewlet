@@ -302,6 +302,10 @@ type RunEnding struct {
 	// ([requestRefused]): the resume carries its round on once in a fresh
 	// session, or ends the turn on the provider's message.
 	Refused bool
+	// ResumeRefused says the harness refused to resume the session the run
+	// continued ([resumeRefused]): the resume carries its round on once in a
+	// fresh session, as a refused request's.
+	ResumeRefused bool
 	// At is when the ending was FIRST read back from its box
 	// ([LaunchRecord.CollectedAt]): the instant a vendor reset named as a time of
 	// day ("resets 4:30pm") is the next occurrence after. The first, because a
@@ -725,6 +729,10 @@ type CoordinatorOptions struct {
 	// per launch ([SessionMeter]). Nil measures nothing.
 	Carries SessionMeter
 
+	// Collects is told each piece this node's reads of its runs' boxes
+	// refused or did not show, and why ([CollectMeter]). Nil counts nothing.
+	Collects CollectMeter
+
 	// Conversations is told, once the executor log has a turn's end, the
 	// verdict its conversation is told ([PendingRun.ConversationNotice],
 	// [ConversationTeller]). Nil tells nobody.
@@ -734,6 +742,11 @@ type CoordinatorOptions struct {
 	// box holds its weight of while it reads ([Runner.Collect]), its peers'
 	// payload answers beside. Nil is a budget of this coordinator's own.
 	AnswerBudget *queue.AnswerBudget
+
+	// BoxBudget is the node's box budget, which every launch the engine
+	// weighed is admitted against before it gets a box
+	// ([LaunchRequest.BoxWeight]). Nil admits every launch at once.
+	BoxBudget *BoxBudget
 
 	// Now is the clock, injectable for tests.
 	Now func() time.Time
@@ -866,10 +879,21 @@ type Coordinator struct {
 	spoolRoom *spoolRoom
 	// sessionMeter is [CoordinatorOptions.Carries].
 	sessionMeter SessionMeter
+	// collectMeter is [CoordinatorOptions.Collects].
+	collectMeter CollectMeter
 	// conversations is [CoordinatorOptions.Conversations].
 	conversations ConversationTeller
 	// answerBudget is the node's answer budget ([CoordinatorOptions.AnswerBudget]).
 	answerBudget *queue.AnswerBudget
+	// boxBudget is [CoordinatorOptions.BoxBudget]; boxStarted says it was
+	// counted from the store before its first admission
+	// ([Coordinator.boxesCounted]).
+	boxBudget  *BoxBudget
+	boxStart   sync.Mutex
+	boxStarted bool
+	// memoryWaits is each launch waiting for the box line now, by turn
+	// ([Coordinator.MemoryWaits]).
+	memoryWaits memoryWaits
 
 	// mainThreadWait bounds reading a job's main thread at its collection
 	// ([MainThreadReadWait], [Coordinator.readMainThread]); verdictWait and
@@ -1143,8 +1167,10 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		sharedPack:    make(chan struct{}, 1),
 		spoolRoom:     newSpoolRoom(opts.Spools),
 		sessionMeter:  opts.Carries,
+		collectMeter:  opts.Collects,
 		conversations: opts.Conversations,
 		answerBudget:  opts.AnswerBudget,
+		boxBudget:     opts.BoxBudget,
 		relaunchWait:  relaunchAskWait,
 		captureRest:   captureRestFor,
 		holdingsWait:  holdingsReadWait,
@@ -1812,7 +1838,8 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
 		Engine: run.Launch.Bridged.Plus(EngineSpend{Aux: result.Condensed}),
 		Ended: RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
-			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt, Refused: requestRefused(run, result)},
+			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
+			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result)},
 	}, seen)
 	return err
 }
@@ -1902,7 +1929,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// collection to ask again, uncounted, since its silence is no failure of the
 	// box's ([ErrStoreSilent]).
 	if spent := sessionSpent(run, result); spent != "" {
-		sessions := sessionsRanOutOfContext(run, result)
+		sessions := spentSessions(run, result)
 		if err = c.pending.RetireSessions(ctx, run.TurnID, spent, sessions); err != nil {
 			return run, Result{}, false, c.collectFailed(ctx, run, storeSilent(ctx, err))
 		}
@@ -1926,6 +1953,9 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// compacted away) and its next-request estimate ([LaunchRecord.nextRequested]),
 	// each by the rule its record follows.
 	run.Launch.HarnessEnd = run.Launch.HarnessEnd.after(result.HarnessEnd)
+	// And why its box fell back, as the read recorded it too, for the verdict
+	// its turn's end says ([PendingRun.launchVerdict]): only ever set.
+	run.Launch.FellBackRefused = run.Launch.FellBackRefused || result.FellBackRefused
 	run.Launch.Context = run.Launch.measured(result.LastRequest, run.LaunchID)
 	run.Launch.ResumedCount, run.Launch.CountProvider, run.Launch.CountRelease = run.Launch.counted(
 		result.ResumedCount, result.CountProvider, result.HarnessVersion)
@@ -2255,7 +2285,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	}
 	handle := run.Handle()
 	handle.BridgeHolderChanged = away
+	handle.FailureReadBy = failureReadBy(ctx, run, read, ThreadTraitsOf(runner))
 	result, err := runner.Collect(ctx, box, handle, c.answerBudget)
+	countWithheld(c.collectMeter, result.Withheld)
 	if err != nil {
 		return Result{}, false, err
 	}
@@ -2293,12 +2325,11 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// reads the spool and the claim's copy of the run only. A stop's read is the
 	// last anything makes of the box.
 	at := readCapture(read, result, over)
-	// WHETHER IT RAN OUT OF CONTEXT is judged on the run as its collection
+	// WHETHER IT SPENT ITS SESSION is judged on the run as its collection
 	// records it ([asCollected]): a run its cap ended drops its parting
 	// question, so judged on the claimed row its session would be kept and then
 	// retired by the same collection.
-	at.exhausted = ranOutOfContext(asCollected(run, result, ended))
-	at.refused = requestRefused(asCollected(run, result, ended))
+	at.spent = sessionSpent(asCollected(run, result, ended))
 	// THE JOB'S MAIN THREAD, read once on the box's host before the take
 	// (mainthread.go): the harness's count of the session and its provider (an
 	// OpenCode count's reply), and its next-request estimate, kept on the result
@@ -2307,6 +2338,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// answer handing the read back box-answered ([boxAnsweredError]).
 	asked := c.asksSummary(runner)
 	reading := c.readMainThread(ctx, run, box, runner, read, at, result, asked)
+	countWithheld(c.collectMeter, reading.Withheld)
 	result.ResumedCount, result.CountProvider, result.NextRequest = reading.Count, reading.Provider, reading.Next
 	if err := c.settleReceipts(ctx, run, reading.Receipts, read); err != nil {
 		return Result{}, false, &boxAnsweredError{err: err, end: at.harnessEnd()}
@@ -2326,10 +2358,11 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		return result, ended, nil
 	}
 	// AND the copy's newest request size, the harness's count with its provider
-	// and release, and its next-request estimate, in the same write.
+	// and release, its next-request estimate and why its box fell back, in the
+	// same write.
 	c.markHarnessEnd(ctx, run, EndRead{End: result.HarnessEnd, Request: result.LastRequest,
 		Count: result.ResumedCount, CountProvider: result.CountProvider, CountRelease: result.HarnessVersion,
-		Next: result.NextRequest})
+		Next: result.NextRequest, FellBackRefused: result.FellBackRefused})
 	if err := box.Pause(ctx); err != nil {
 		log.WarnContext(ctx, "sandbox_pause_failed", "turn_id", run.TurnID, "error", err.Error())
 	} else if err := c.markBoxPaused(ctx, run); err != nil {
@@ -2788,6 +2821,8 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 			rec.ErrorKind = types.ExecutorErrorContextExhausted
 		case requestRefused(run, result):
 			rec.ErrorKind = types.ExecutorErrorRequestRefused
+		case resumeRefused(run, result):
+			rec.ErrorKind = types.ExecutorErrorResumeRefused
 		case result.OutOfMemory && Placement(run.Placement).OwnsMemory():
 			// A direct box's kills are the engine host's domain's, recorded
 			// below and never the run's ending.
@@ -5203,6 +5238,7 @@ func (c *Coordinator) reclaimBox(ctx, killCtx context.Context, run PendingRun) e
 			"turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error", err.Error())
 		return fmt.Errorf("sandbox: reclaiming box %s of run %s: %w", run.SandboxID, run.TurnID, err)
 	}
+	c.boxGone(run.SandboxID)
 	return nil
 }
 

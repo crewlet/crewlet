@@ -11,7 +11,7 @@ import (
 )
 
 // A HOME CANNOT SWITCH GROK BUILD'S HOOKS OFF UNSEEN THROUGH ITS
-// DISABLED-HOOKS FILE. Grok Build 1.0.92 skips a hook whose id that file holds
+// DISABLED-HOOKS FILE. Grok Build 1.0 skips a hook whose id that file holds
 // on a line (blanks and a carriage return trimmed), and every hook where it
 // cannot be read, with no word (measured). So a run with note hooks is refused
 // before Grok starts, naming the file and the line, or saying it cannot be

@@ -56,8 +56,12 @@ func (ClaudeCode) Name() string { return ClaudeCodeName }
 // answered whole under a 1050-second bound).
 func (ClaudeCode) MCPCallCeiling() time.Duration { return 0 }
 
-// ResidentPeak is measured on 2.1.330 (residentpeak.go): MiB at
-// one turn, then resuming 16, 64, 128 and 256 MiB of session.
+// ResidentPeak is measured on 2.1.330 (residentpeak.go): MiB at one turn, then
+// resuming 16, 64, 128 and 256 MiB of session. SERIES-WIDE, as the runner is
+// (its profile's executor series): Claude Code ships too often to pin one
+// release for a figure alone, so the curve is held to a release of the series
+// past every gate's floor, which runs all a run here does
+// (TestEveryPeakWasMeasuredOnAReleaseItsRunnerDrives).
 func (ClaudeCode) ResidentPeak() ResidentPeak {
 	return measuredPeak("2.1.330", 216, 514, 857, 1747, 2737)
 }
@@ -283,14 +287,14 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 //
 // A VERSION IT CANNOT READ IS TAKEN FOR A CURRENT RELEASE: every release prints
 // `MAJOR.MINOR.PATCH (Claude Code)`, so anything else is newer than this script,
-// and a missing harness fails at the run itself.
-//
-// POSIX expansion, case and test alone (dash, bash, busybox ash): no awk, no
-// sort -V. The version is cut at its first non-digit, non-dot character and read
-// only with three digit-led parts, else as current ([releaseAtLeast] does too).
+// and a missing harness fails at the run itself. POSIX expansion, case and test
+// alone (dash, bash, busybox ash): no awk, no sort -V. The version is cut at its
+// first non-digit, non-dot character and read only with three digit-led parts of
+// at most nine digits (mksh wraps more), else as current ([releaseAtLeast] too).
 const claudeRelease = `v=$(claude --version < /dev/null 2> /dev/null); n=${v%%[!0-9.]*}
 a=${n%%.*}; r=${n#*.}; b=${r%%.*}; c=${r#*.}; c=${c%%.*}
 case "$n" in [0-9]*.[0-9]*.[0-9]*) ;; *) a= ;; esac
+[ ${#a} -le 9 ] && [ ${#b} -le 9 ] && [ ${#c} -le 9 ] || a=
 at() { [ -z "$a" ] || [ "$a" -gt "$1" ] || { [ "$a" -eq "$1" ] && { [ "$b" -gt "$2" ] || { [ "$b" -eq "$2" ] && [ "$c" -ge "$3" ]; }; }; }; }
 `
 
@@ -519,7 +523,7 @@ func claudeSessionGate(session Session, paths Paths, rewired bool) string {
 	// substitution reads it, which drops a NUL (measured). GNU tar NUL-pads a member
 	// that shrank mid-read (2.1.310 rewrites a transcript in place to withdraw a
 	// message); read as text, the padding would pass for a whole last line.
-	line(`  torn() { if [ -s "$1" ] && [ "$(tail -c 1 "$1" | wc -l)" -eq 0 ]; then cl=$(wc -l < "$1"); if [ "$cl" -gt 0 ] 2> /dev/null; then head -n $cl "$1" > "$1.cut" && mv -f "$1.cut" "$1"; fi; fi; }`)
+	line(`  %s`, tornCut())
 	line(`  for cf in %s/projects/*/%s; do torn "$cf"; done`, q(cfg), q(session.ID+".jsonl"))
 	line(`  for sd in %s/projects/*/%s; do if [ -d "$sd" ] && [ ! -L "$sd" ]; then if command -v find > /dev/null 2>&1; then find "$sd" -type f -name '*.jsonl' 2> /dev/null | while IFS= read -r cf; do torn "$cf"; done; else echo "crewlet: this box has no find, so no subagent's thread of the session was cut back to its last whole line before the harness resumed it" >&2; fi; fi; done`,
 		q(cfg), q(session.ID))
@@ -702,10 +706,12 @@ func claudeHeldTar(cfg, staged string) string {
 		`v=$(find "$@" -type f -exec wc -c {} + 2> /dev/null) && v=$(lines "$v" | sed -e 's/^ *//' ` +
 			`-e '/^[0-9]* total$/d') && [ -n "$v" ] || why 'the files of the session could not be listed'`,
 		`keep "$st/sizes" "$v" 'the files of the session could not be listed'`,
+		// Each size is added only where it has no more digits than the bound
+		// and the sum is still within it, so no sum reaches 2³¹ ([sizePast]).
 		`p=0; while read -r n f; do case $n in ''|*[!0-9]*) why "a file's size could not be read: $f";; esac; ` +
-			`p=$((p + n)); done < "$st/sizes"`,
-		`[ "$p" -le ` + plain + ` ] || why "the files of the session are $p bytes, past the ` + plain +
-			` a kept session's scrub reads, so it would be refused once packed"`,
+			`{ [ ${#n} -le ` + strconv.Itoa(len(plain)) + ` ] && p=$((p + n)) && [ "$p" -le ` + plain + ` ]; } || ` +
+			`why "the files of the session are past the ` + plain + ` bytes a kept session's scrub reads, so it ` +
+			`would be refused once packed"; done < "$st/sizes"`,
 		// THE TAR, its words read by nothing but the failure it reports, and
 		// its archive listed. Every grep below reads a file of patterns that
 		// is never empty: busybox's grep reads an empty one as matching every
@@ -731,7 +737,7 @@ func claudeHeldTar(cfg, staged string) string {
 			`-e '/^[0-9]* total$/d') && [ -n "$v" ] || why 'the files of the session could not be listed again'`,
 		`keep "$st/sizes.after" "$v" 'the files of the session could not be listed again'`,
 		`if differs "the files' sizes before and after tar" "$st/resized" -vxF -f "$st/sizes.after" "$st/sizes"; ` +
-			`then while read -r n f; do c=$(wc -c < "$f") && [ "$((c))" -ge "$n" ] || why "a file shrank while ` +
+			`then while read -r n f; do c=$(wc -c < "$f" | tr -d ' ') && { [ "$c" = "$n" ] || ` + sizeBelow("n", "c") + `; } || why "a file shrank while ` +
 			`the session was packed: $f"; done < "$st/resized" || why 'the pack could not read back the sizes it ` +
 			`compared'; fi`,
 		// MISSING.
@@ -1219,6 +1225,10 @@ func claudeOnDemand(paths Paths, session string, at packAt) string {
 // ([claudeArchiveFormat]).
 func (ClaudeCode) layout() archiveLayout { return archiveTar }
 
+// sendsDefinitions says a resumed Claude Code session sends each loaded tool
+// definition its transcript keeps again ([definitionsSender]).
+func (ClaudeCode) sendsDefinitions() {}
+
 // charges reports whether member is session's main thread, whose lines after
 // the counted reply the count charges ([carrier.charges], [meterArchive]).
 func (ClaudeCode) charges(session, member string) bool {
@@ -1410,24 +1420,39 @@ func (ClaudeCode) Parse(result []byte) sandbox.Result {
 // rest ([failureDetail]).
 const unparsedShownBytes = sandbox.MaxFailureBytes / 2
 
-// unparsedFailure is the failure of output that is no result: the output whole
-// within [unparsedShownBytes], since the useful part (the error after the banner
-// and the warnings) is at its END; past it, that end as [streamEnd] shows the
-// error stream's, redacted before it is cut, and the output's size. Never more:
-// a failure's head is never cut ([failureDetail]), so a whole output past the
-// bound would ride the failure at up to [sandbox.MaxFileBytes].
+// unparsedFailure is the failure of output that is no result, redacted on its
+// own, never only inside the failure it joins: the output whole within
+// [unparsedShownBytes], since the useful part (the error after the banner and
+// the warnings) is at its END; past it, that end as a failure's tail shows the
+// error stream's ([Runner.readFailureTail]): the end of the whole output's
+// redaction in whole lines, and the output's size; none of it where the
+// redaction stream refuses it. Never more: a failure's head is never cut
+// ([failureDetail]), so a whole output past the bound would ride the failure
+// at up to [sandbox.MaxFileBytes].
 func unparsedFailure(text []byte) string {
 	const opening = "the harness's output could not be parsed"
-	if len(text) <= unparsedShownBytes {
-		return opening + ":\n" + string(text)
-	}
 	size := humanSize(int64(len(text)))
-	window := string(text[len(text)-unparsedShownBytes-redact.LookBack:])
-	if shown, _ := settledEnd(window, redact.LookBack, unparsedShownBytes); shown != "" {
-		return opening + " (" + size + "; its end shown):\n" + shown
+	end := &endRing{keep: unparsedShownBytes + 1}
+	s := redact.NewStream(end)
+	_, err := s.Write(text)
+	if err == nil {
+		err = s.Close()
 	}
-	return fmt.Sprintf("%s: it is %s, and its last %s are one line begun before them, so none of it is shown",
-		opening, size, humanSize(unparsedShownBytes))
+	switch {
+	case err != nil:
+		return fmt.Sprintf("%s: it is %s, and %s", opening, size, redactionRefused)
+	case len(text) <= unparsedShownBytes && end.dropped() == 0:
+		return opening + ":\n" + end.String()
+	}
+	shown, _ := sandbox.KeepEnd(end.String(), unparsedShownBytes)
+	return opening + " (" + size + "; its end shown):\n" + shown
+}
+
+// unparsedRefused reports whether parsed is the failure of unparseable output
+// its redaction stream refused ([unparsedFailure]), which its collection
+// counts as a refused piece: the sentence that failure ends on is its own.
+func unparsedRefused(parsed sandbox.Result) bool {
+	return strings.HasSuffix(parsed.Error, redactionRefused)
 }
 
 // claudeMaxTurns is the result subtype of a run that reached its --max-turns.

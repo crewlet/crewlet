@@ -84,15 +84,22 @@ const answerWeight = 4 * ReplyHitBytes
 
 // NewServer is node's answerer over its reads, verifying requests with wire,
 // its reads bounded by a seat git-work share of units units
-// (gitlet.GitShare.Units).
-func NewServer(wire *Wire, node string, reads Reads, units int, answers *queue.AnswerBudget) (*Server, error) {
+// (gitlet.GitShare.Units), its guard counting the ids it holds where held
+// binds it.
+func NewServer(wire *Wire, node string, reads Reads, units int, answers *queue.AnswerBudget,
+	held signedask.Meter) (*Server, error) {
 	if wire == nil || reads == nil || node == "" || units < 1 || answers == nil {
 		return nil, errors.New("codesearch: a server needs the scatter's envelopes, its node's id, its reads, " +
 			"its node's seat git-work share and its node's answer budget")
 	}
-	return &Server{wire: wire, taken: signedask.NewGuard(), reads: reads, node: node, now: time.Now,
+	return &Server{wire: wire, taken: wire.Guard(held), reads: reads, node: node, now: time.Now,
 		units: units, scatter: semaphore.NewWeighted(int64(ScatterReads(units))), answers: answers}, nil
 }
+
+// Close forgets the ids the server's guard holds and takes no request more,
+// for an engine that withdraws this answerer while the node runs on (a failed
+// start, retried, builds another): its ids would stay counted otherwise.
+func (s *Server) Close() { s.taken.Close() }
 
 // Answer answers one sealed request: queue.AnswerFunc's shape, the function
 // the engine registers on topics.CodeSearch.
@@ -110,7 +117,7 @@ func (s *Server) Answer(ctx context.Context, sealed []byte) ([]byte, error) {
 	// wait for a slot (queue.Arrived), on the runtime clock its reads are
 	// counted on; the node's own clock admits it.
 	arrived := queue.Arrived(ctx)
-	adm := s.wire.Admit(sealed, s.taken, s.now())
+	adm := s.wire.Admit(ctx, sealed, s.taken, s.now())
 	switch adm.Disposition {
 	case signedask.Admitted:
 	case signedask.KeyUnknown:

@@ -1,6 +1,7 @@
 package coordtest
 
 import (
+	"bytes"
 	"maps"
 	"slices"
 )
@@ -77,6 +78,31 @@ var seatAccessCases = []fleetCase{
 		}
 		if got := h.seatAccessHandles("slack"); len(got) != 0 {
 			h.t.Fatalf("slack listed %v, want nothing", got)
+		}
+	}},
+
+	{name: "the whole ledger lists every integration's records apart, and nothing else", fn: func(h *fleetHarness) {
+		// ONE LISTING for a reader of the whole ledger, holding what each
+		// integration's own listing holds: a record filed under another
+		// integration, or another class, would be an account read as made
+		// where it was not.
+		h.putSeatAccess("datadog", "sre", `{"n":1}`)
+		h.putSeatAccess("datadog", "cto", `{"n":2}`)
+		h.putSeatAccess("gitlab", "sre", `{"n":3}`)
+		h.putSeatAccess("slack", "nova.1", `{"n":4}`)
+		h.putIntegration("datadog", `{}`)
+		all, err := h.f.AllSeatAccessRecords(h.ctx)
+		if err != nil {
+			h.t.Fatalf("AllSeatAccessRecords: %v", err)
+		}
+		if got, want := slices.Sorted(maps.Keys(all)), []string{"datadog", "gitlab", "slack"}; !slices.Equal(got, want) {
+			h.t.Fatalf("the ledger listed integrations %v, want %v", got, want)
+		}
+		for kind, records := range all {
+			want := h.seatAccess(kind)
+			if !maps.EqualFunc(records, want, bytes.Equal) {
+				h.t.Fatalf("the ledger listed %s as %q, want its own listing's %q", kind, records, want)
+			}
 		}
 	}},
 

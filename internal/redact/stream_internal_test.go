@@ -2,11 +2,14 @@ package redact
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/bits"
 	"math/rand/v2"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -16,9 +19,13 @@ import (
 // StreamText is [streamText] for the package's external tests.
 var StreamText = streamText
 
-// StageAdvance is [stageAdvance], where a rule's stage's first window ends, for
-// the package's external tests.
-const StageAdvance = stageAdvance
+// StageAdvance is [stageAdvance], where a rule's stage's first window's
+// decisions end and its next resumes, and StageStep [stageStep], how far its
+// first window reads, for the package's external tests.
+const (
+	StageAdvance = stageAdvance
+	StageStep    = stageStep
+)
 
 // KeysBytes is [keysBytes], for the package's external tests.
 const KeysBytes = keysBytes
@@ -67,9 +74,10 @@ func NewPoisonedStream(w io.Writer) *Stream {
 // across its window, drawn from r: a token's run through long base64 and
 // base64url, a Google token's dots and an SSH certificate's padding, an AWS
 // secret's value and its separator's spaces, a password's value through
-// escaped breaks and backslashes, chains of keys, keys' blocks forward and back
-// and on one line, a token's run inside a block, values below keys at
-// [MaxReach] and a byte past it, and the words and punctuation between them.
+// escaped breaks and backslashes, a token run into a key, chains of keys,
+// keys' blocks forward and back and on one line, a token's run inside a
+// block, values below keys at [MaxReach] and a byte past it, and the words
+// and punctuation between them.
 // Its lengths run around a reach and around a stage's advance, so what a
 // window decides falls on every side of where it ends.
 func streamText(r *rand.Rand, size int) string {
@@ -119,6 +127,10 @@ func streamText(r *rand.Rand, size int) string {
 		func() string { return "crewlet_rt1.Tq0d_8-x.subj.1792927401." + run(b64url, 43) },
 		func() string { return "ghp_" + run("abcdefABCDEF0123456789", 36+r.IntN(long()+1)) },
 		func() string { return "pwd=" + run(b64, long()) },
+		func() string {
+			return pick("sk-", "ya29.", "ssh-ed25519-cert-v01@openssh.com ", "ghp_") + run(b64url, long()) +
+				pick("password", "Pwd_", "aws_session_token", "AWS_SECRET_ACCESS_KEY") + pick("=", ": ", " ", "==") + run(b64, 40)
+		},
 		func() string {
 			return "password: " + run(b64, 10) + `\n` + run(b64, long()) + strings.Repeat(`\`, r.IntN(3)*long()) + pick(`\n"`, `\nabc`, " ", "")
 		},
@@ -474,64 +486,6 @@ func (p *pipeline) held() streamHeld {
 	return h
 }
 
-// streamWindow is the most a rule's stage holds of its input between two
-// writes: [stageReach] behind where it resumes, less than [stageStep] past it,
-// and the piece handed last, [pieceBytes] and a marker past it at most.
-var streamWindow = stageReach + stageStep + pieceBytes + longestMarker()
-
-// longestMarker is the longest marker a rule writes ([ruleMarkers]), read
-// from the table so that a rule added with a longer one moves the figure: a
-// DigitalOcean token's, a byte longer than an AWS secret's.
-func longestMarker() int {
-	n := 0
-	for _, m := range ruleMarkers() {
-		n = max(n, len(m))
-	}
-	return n
-}
-
-// streamBound is the most a [Stream]'s stages hold between two writes, as text
-// and as entries (values, edits, claims, blocks), derived from the code: the
-// piece carried short of the next offset ([pipeline.feed]), under
-// [pieceBytes]; every rule's stage, claims stage and reader holds
-// [streamWindow]; the keys' stage holds what lies behind where it reads (four
-// blocks' reach) and a step past it, and while it waits on claims the text
-// every claims stage holds past its resume. An edit stands for a marker,
-// fifteen bytes of input at least, at 32 bytes; a value, six bytes, at 16, as
-// many again while trimmed; a claim, five bytes (`pwd:` and a break), at 96;
-// the early windows, [earlyWindows] at 32 in each of two lists and at 16 in
-// the list of what was written at each; and the room for the edits the claims
-// stages hand on ([handedEdits]).
-func streamBound() (text, entries int) {
-	table := len(rules())
-	readers := 1
-	for _, r := range rules() {
-		if r.value != nil && r.keyed != passwordRule() {
-			readers++
-		}
-	}
-	tracking := table - 1 + readers
-	keys := keysBytes
-	lag := (table - 1 + 1) * (stageStep + pieceBytes + longestMarker())
-	text = (table+tracking)*streamWindow + keys + lag + pieceBytes
-	entries = tracking*streamWindow*32/15 + 2*2*16*((stageReach+8)/6+1) + (keys+stageStep)*96/5 + 2*32*earlyWindows + 16*earlyWindows +
-		32*handedEdits()
-	return text, entries
-}
-
-// handedEdits is the most edits the claims stages keep room for, which they
-// share ([ruleStage.hand]): those in a piece and a marker of output, each a
-// marker, at append's growth past 256 (a quarter and 192), rounded up to a
-// page of 32-byte edits.
-func handedEdits() int {
-	shortest := len(keyMarker)
-	for _, m := range ruleMarkers() {
-		shortest = min(shortest, len(m))
-	}
-	n := (pieceBytes+longestMarker())/shortest + 2
-	return n + n/4 + 192 + 8192/32
-}
-
 // A STREAM HOLDS NO MORE THAN ITS STAGES' WINDOWS, whatever the text and
 // however it is cut: each rule's stage a buffer no larger than [streamWindow]
 // and edits no more than the markers that fit in it, all together no more
@@ -585,12 +539,12 @@ func TestAStreamHoldsNoMoreThanItsStagesWindows(t *testing.T) {
 			most = most.atLeast(h)
 		}
 		_ = s.Close()
-		if closing > streamWindow {
+		if closing > streamWindow() {
 			t.Errorf("%s: as the last stage closed, the stages held %d KiB of buffers, more than one window: each closed holding its input", name, closing>>10)
 		}
 		switch {
-		case most.stageText > streamWindow:
-			t.Errorf("%s: a stage held %d bytes of its input, past the %d of its window", name, most.stageText, streamWindow)
+		case most.stageText > streamWindow():
+			t.Errorf("%s: a stage held %d bytes of its input, past the %d of its window", name, most.stageText, streamWindow())
 		case most.stageEdits > boundEdits:
 			t.Errorf("%s: a stage kept %d edits, past the %d markers that fit past where it resumes", name, most.stageEdits, boundEdits)
 		case most.rooms > 32*handedEdits():
@@ -600,7 +554,7 @@ func TestAStreamHoldsNoMoreThanItsStagesWindows(t *testing.T) {
 		}
 		t.Logf("%s: held %d KiB of text, %d KiB of entries; a stage at most %d KiB and %d edits; %d KiB at the last close", name, most.text>>10, most.entries>>10, most.stageText>>10, most.stageEdits, closing>>10)
 	}
-	t.Logf("bound: %d KiB of text, %d KiB of entries; a stage %d KiB and %d edits", boundText>>10, boundEntries>>10, streamWindow>>10, boundEdits)
+	t.Logf("bound: %d KiB of text, %d KiB of entries; a stage %d KiB and %d edits", boundText>>10, boundEntries>>10, streamWindow()>>10, boundEdits)
 }
 
 // atLeast is the most of m and h, figure by figure.
@@ -716,5 +670,175 @@ func TestAStreamHandsItsStagesTheSamePiecesHoweverTheTextIsCut(t *testing.T) {
 		if got, want := out.String(), Secrets(text); got != want {
 			t.Fatalf("pieces of at most %d bytes: %s", most, parted(got, want))
 		}
+	}
+}
+
+// A STAGE'S INPUT IS HELD TO ITS BOUND ([feed.reserve]): a put that fits what
+// it holds within the bound is taken, and one a byte past it, or of any length
+// a sum would wrap, is refused before a buffer is sized for it.
+//
+// Mutation: drop the guard, and the puts past the bound are allocated for.
+func TestAStagesInputIsHeldToItsBound(t *testing.T) {
+	t.Parallel()
+	const bound = 128
+	for name, tc := range map[string]struct {
+		held, n int
+		refused bool
+	}{
+		"at the bound":           {held: 100, n: 28},
+		"a byte past the bound":  {held: 100, n: 29, refused: true},
+		"past it alone":          {n: bound + 1, refused: true},
+		"of a length that wraps": {held: 1, n: math.MaxInt, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := &feed{bound: bound}
+			f.put(make([]byte, tc.held))
+			// Refused by the guard, never by a slice's bounds after it.
+			refused := func() (refused bool) {
+				defer func() {
+					p := recover()
+					_, slice := p.(runtime.Error)
+					refused = p != nil && !slice
+				}()
+				_ = f.reserve(tc.n)
+				return false
+			}()
+			if refused != tc.refused {
+				t.Errorf("a put of %d bytes beside %d held, bound %d: refused %v, want %v", tc.n, tc.held,
+					bound, refused, tc.refused)
+			}
+			if len(f.buf) > bound {
+				t.Errorf("the input's buffer is %d bytes, past its bound of %d", len(f.buf), bound)
+			}
+		})
+	}
+}
+
+// TestEveryStagesInputIsBoundWithinFeedMost holds [feedMost] to what it
+// restates, the larger of a rule's stage's bound and the keys' stage's at the
+// stream's own hold, and every input of every kind of pipeline within it, its
+// growth too; and a feed given a bound past it refuses to make a buffer that
+// large.
+//
+// Mutation: set feedMost below a real bound, or drop the check before the
+// buffer is made, and a case goes red.
+func TestEveryStagesInputIsBoundWithinFeedMost(t *testing.T) {
+	t.Parallel()
+	if want := max(stageBytes(), keysBytes+holdBytes()); feedMost != want {
+		t.Errorf("feedMost is %d, but the largest bound a stage's input is given is %d", feedMost, want)
+	}
+	for name, p := range map[string]*pipeline{
+		"plain":           newPipeline(&endSink{}, true, holdBytes()),
+		"without keys":    newPipeline(&endSink{}, false, holdBytes()),
+		"of pieces":       newPipeline(&endSink{pieces: &pieceMap{}}, true, holdBytes()),
+		"at a test's own": newPipeline(&endSink{}, true, 256<<10),
+	} {
+		for _, f := range p.feeds() {
+			if f.bound > feedMost || f.grow > feedMost {
+				t.Errorf("%s: an input bound to %d, growing to %d, past feedMost of %d", name, f.bound, f.grow, feedMost)
+			}
+		}
+	}
+	f := &feed{bound: feedMost + 1}
+	refused := func() (refused bool) {
+		defer func() {
+			_, ok := recover().(*pastBound)
+			refused = ok
+		}()
+		_ = f.reserve(feedMost + 1)
+		return false
+	}()
+	if !refused || len(f.buf) > feedMost {
+		t.Errorf("a feed bound past feedMost made a buffer of %d bytes (refused %v)", len(f.buf), refused)
+	}
+}
+
+// TestAStreamAnswersAStageRunPastItsBoundAsItsError holds every kind of
+// stream to answering a stage's input run past its bound as [ErrStageBound]
+// from the Write or Close that met it and every call after, never as a
+// panic, so a broken geometry fails the one text's stream and not the
+// process that redacts it. Each stream is driven past bounds shrunk to what
+// its inputs hold.
+func TestAStreamAnswersAStageRunPastItsBoundAsItsError(t *testing.T) {
+	t.Parallel()
+	line := []byte("the quick brown fox jumps over the lazy dog\n")
+	// Past the length a text is redacted whole, and past what a live stream
+	// holds unsettled, so each write reaches the stages; not a whole number
+	// of pieces, so Close has a rest to hand them.
+	text := bytes.Repeat(line, (wholeBytes+2*liveHeldBytes)/len(line)+1)
+	if len(text)%pieceBytes == 0 {
+		t.Fatalf("the text is %d whole pieces, so Close hands the stages nothing", len(text)/pieceBytes)
+	}
+	for name, open := range map[string]func() *Stream{
+		"plain": func() *Stream { return NewStream(io.Discard) },
+		"live":  func() *Stream { return NewLiveStream(io.Discard) },
+		"piece": func() *Stream { return NewPieceStream(discardPieces{}) },
+	} {
+		for via, past := range map[string]func(*Stream) error{
+			"Write": func(s *Stream) error {
+				_, err := s.Write(text)
+				return err
+			},
+			"Close": (*Stream).Close,
+		} {
+			t.Run(name+"/"+via, func(t *testing.T) {
+				t.Parallel()
+				s := open()
+				if _, err := s.Write(text); err != nil {
+					t.Fatalf("the first write: %v", err)
+				}
+				if s.p == nil {
+					t.Fatal("the first write built no stages")
+				}
+				for _, f := range s.p.feeds() {
+					f.bound = f.end - f.base + f.staged
+				}
+				var err error
+				func() {
+					defer func() {
+						if p := recover(); p != nil {
+							t.Fatalf("%s past a stage's bound panicked: %v", via, p)
+						}
+					}()
+					err = past(s)
+				}()
+				if !errors.Is(err, ErrStageBound) {
+					t.Fatalf("%s past a stage's bound answered %v, want %v", via, err, ErrStageBound)
+				}
+				if _, err := s.Write(line); !errors.Is(err, ErrStageBound) && !errors.Is(err, errStreamClosed) {
+					t.Errorf("a write after it answered %v, want %v", err, ErrStageBound)
+				}
+				if err := s.Close(); !errors.Is(err, ErrStageBound) {
+					t.Errorf("Close after it answered %v, want %v", err, ErrStageBound)
+				}
+			})
+		}
+	}
+}
+
+// panickingWriter panics with what it holds at its first write.
+type panickingWriter struct{ with any }
+
+func (w panickingWriter) Write([]byte) (int, error) { panic(w.with) }
+
+// TestAStreamLetsAnyOtherPanicGoOn holds a stream's methods to recovering
+// only a stage run past its bound: any other panic is no state the stream
+// can answer for, so it goes on to the caller as it was raised.
+func TestAStreamLetsAnyOtherPanicGoOn(t *testing.T) {
+	t.Parallel()
+	own := errors.New("the writer's own panic")
+	text := bytes.Repeat([]byte("the quick brown fox jumps over the lazy dog\n"), 2*wholeBytes/44)
+	s := NewStream(panickingWriter{with: own})
+	got := func() (p any) {
+		defer func() { p = recover() }()
+		if _, err := s.Write(text); err != nil {
+			t.Fatalf("the write: %v", err)
+		}
+		_ = s.Close()
+		return nil
+	}()
+	if err, ok := got.(error); !ok || !errors.Is(err, own) {
+		t.Errorf("a stream whose writer panicked with %v let %v (%T) go on", own, got, got)
 	}
 }

@@ -185,10 +185,10 @@ func TestTheIamOpsLedgerCarriesTheFrameworksFiveColumns(t *testing.T) {
 // and the bucket every sweep seeks on), so it must ship in the migration that
 // creates the table.
 //
-// TWO COLUMNS ARRIVE IN MIGRATIONS OF THEIR OWN, defaulted: an invitation's
-// `seat_id` (0042), DERIVED and recomputed by the identity applier's Rederive in
-// Go, never an UPDATE; a person's `issuer_blind` (0219), whose default is every
-// row's before a record could set one. Asserted so no later file drops either.
+// THREE ARRIVE IN MIGRATIONS OF THEIR OWN, defaulted: an invitation's `seat_id`
+// (0042), recomputed by the identity applier's Rederive, never an UPDATE; a
+// person's `issuer_blind` (0219) and a session's `issuer_session` (0223), whose
+// default is every row's before a record could set one. Asserted so none goes.
 func TestTheIamTablesShipTheColumnsAMigrationCannotAddLater(t *testing.T) {
 	t.Parallel()
 
@@ -197,7 +197,7 @@ func TestTheIamTablesShipTheColumnsAMigrationCannotAddLater(t *testing.T) {
 		"iam_people":             {"login", "email_blind", "seat_id", "issuer_blind", "bucket"},
 		"iam_credentials":        {"bucket"},
 		"iam_invites":            {"bucket", "seat_id"},
-		"iam_sessions":           {"bucket"},
+		"iam_sessions":           {"bucket", "issuer_session"},
 		"iam_revocation_epochs":  {"bucket"},
 		"iam_session_generation": {"generation"},
 		"iam_history":            {"class", "bucket"},

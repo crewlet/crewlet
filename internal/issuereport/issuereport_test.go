@@ -140,7 +140,17 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	return newRigOn(t, memory.NewFleet(), newFakeRelay(t), newClock())
+	now := newClock()
+	return newRigOn(t, newFleet(now), newFakeRelay(t), now)
+}
+
+// newFleet is a fleet store whose stored instants come from now, the rig's
+// clock: on the wall clock a claim would be taken years after the rig's
+// instant and never lapse however far the rig advances.
+func newFleet(now *clock) *memory.Fleet {
+	fleet := memory.NewFleet()
+	fleet.Clock = now.Now
+	return fleet
 }
 
 func newRigOn(t *testing.T, fleet *memory.Fleet, relay *fakeRelay, now *clock,
@@ -1156,8 +1166,8 @@ func TestAnExposedPanicSendsItsSiteAlone(t *testing.T) {
 func TestAFingerprintIsSentOncePerWindowAcrossTheFleet(t *testing.T) {
 	t.Parallel()
 	relay := newFakeRelay(t)
-	fleet := memory.NewFleet()
 	now := newClock()
+	fleet := newFleet(now)
 	nodeA := newRigOn(t, fleet, relay, now)
 	nodeB := newRigOn(t, fleet, relay, now)
 
@@ -1195,8 +1205,8 @@ func TestAFingerprintIsSentOncePerWindowAcrossTheFleet(t *testing.T) {
 func TestRacingNodesSendOnce(t *testing.T) {
 	t.Parallel()
 	relay := newFakeRelay(t)
-	fleet := memory.NewFleet()
 	now := newClock()
+	fleet := newFleet(now)
 	var wg sync.WaitGroup
 	rigs := make([]*rig, 6)
 	for i := range rigs {
@@ -1244,7 +1254,8 @@ func TestAnUnreadableStoreSendsNothing(t *testing.T) {
 }
 
 // A DEAD NODE'S CLAIM LAPSES, and the next occurrence takes it over; while it
-// stands nobody else sends.
+// stands nobody else sends. It stands its lease and the clock allowance from
+// the instant the store took it.
 func TestAStuckClaimLapsesOnItsLease(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -1260,11 +1271,61 @@ func TestAStuckClaimLapsesOnItsLease(t *testing.T) {
 	if got := len(r.relay.received()); got != 0 {
 		t.Fatalf("%d sent past another node's live claim", got)
 	}
-	r.clock.Advance(sendingLease)
+	r.clock.Advance(sendingLease + coord.StoredClockAllowance)
 	r.panicOnce("seat")
 	r.settled(panicFingerprint)
 	if got := len(r.relay.received()); got != 1 {
 		t.Errorf("%d sent after the lease lapsed, want 1", got)
+	}
+}
+
+// A SEND CLAIM IS AGED ON THE INSTANT THE STORE TOOK IT, never on the claiming
+// node's stamp nor as if the reader's clock were the store's: a node up to the
+// allowance ahead never sends a report beside a send still under way, and one
+// up to the allowance behind takes a dead claim over by the lease and twice the
+// allowance.
+func TestASendClaimIsAgedOnTheStoresClock(t *testing.T) {
+	t.Parallel()
+	allow := coord.StoredClockAllowance
+	cases := map[string]struct {
+		// stamped is the claiming node's clock less the store's; reader the
+		// sending node's; elapsed the real time since the store took the claim.
+		stamped, reader, elapsed time.Duration
+		resent                   bool
+	}{
+		"a reader the allowance ahead leaves a send under way": {
+			reader: allow, elapsed: sendingLease - time.Second},
+		"a claimer the allowance behind decides nothing by its stamp": {
+			stamped: -allow, elapsed: sendingLease - time.Second},
+		"a reader the allowance behind takes a dead claim over by the bound": {
+			reader: -allow, elapsed: sendingLease + 2*allow, resent: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := newClock()
+			fleet := newFleet(store)
+			taken := store.Now()
+			if _, _, err := fleet.ClaimIssueReport(context.Background(), coord.IssueReport{
+				Fingerprint: string(panicFingerprint), Class: string(ClassEnginePanicked),
+				Status: coord.IssueReportSending, FirstSent: taken, ClaimedAt: taken.Add(c.stamped),
+			}, func(coord.IssueReport) bool { return true }); err != nil {
+				t.Fatal(err)
+			}
+			reader := &clock{now: taken.Add(c.reader + c.elapsed)}
+			store.Advance(c.elapsed)
+			r := newRigOn(t, fleet, newFakeRelay(t), reader)
+			r.panicOnce("seat")
+			want := 0
+			if c.resent {
+				r.settled(panicFingerprint)
+				want = 1
+			}
+			r.idle()
+			if got := len(r.relay.received()); got != want {
+				t.Errorf("%d sent, want %d", got, want)
+			}
+		})
 	}
 }
 
@@ -2221,12 +2282,63 @@ const historyDir = "schema/issue-report-history"
 // A change is a new class id or a new schema. Holds every frozen file in the tree.
 func TestAPublishedClassShapeIsImmutable(t *testing.T) {
 	t.Parallel()
+	for _, problem := range historyProblems(filepath.Join(sourcetree.Root(t), filepath.FromSlash(historyDir)),
+		liveExport(t), SchemaVersion) {
+		t.Error(problem)
+	}
+}
+
+// THE HISTORY CHECK REFUSES WHAT A FROZEN FILE GETS WRONG, whether or not the
+// tree holds one yet: a name that is no schema, a file that does not parse or
+// says another schema, one frozen ahead of the build, and a published class
+// the build changed. A faithful freeze of this build passes.
+//
+// Mutation: skip any one refusal in historyProblems, and its case goes red.
+func TestTheHistoryCheckRefusesWhatAFrozenFileGetsWrong(t *testing.T) {
+	t.Parallel()
 	live := liveExport(t)
-	dir := filepath.Join(sourcetree.Root(t), filepath.FromSlash(historyDir))
+	export := func(change func(c *exportedCatalogue)) string {
+		c := liveExport(t)
+		change(&c)
+		raw, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	faithful := export(func(*exportedCatalogue) {})
+	at := strconv.Itoa(SchemaVersion) + ".json"
+	for name, c := range map[string]struct {
+		file, body string
+		refused    bool
+	}{
+		"a faithful freeze":         {at, faithful, false},
+		"a name that is no schema":  {"latest.json", faithful, true},
+		"a file that is not JSON":   {"0.json", `{"schema":`, true},
+		"a file saying another":     {"1.json", faithful, true},
+		"a file ahead of the build": {strconv.Itoa(SchemaVersion+1) + ".json", export(func(c *exportedCatalogue) { c.Schema++ }), true},
+		"a published class changed": {at, export(func(c *exportedCatalogue) { c.Classes[0].Component = "internal/other" }), true},
+	} {
+		dir := t.TempDir()
+		for file, body := range map[string]string{"README.md": "# Frozen\n", c.file: c.body} {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if problems := historyProblems(dir, live, SchemaVersion); (len(problems) > 0) != c.refused {
+			t.Errorf("%s: refused %v, want refused %v", name, problems, c.refused)
+		}
+	}
+}
+
+// historyProblems is every way the frozen files in dir fail the build whose
+// live export and schema are given.
+func historyProblems(dir string, live exportedCatalogue, schema int) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("read %s: %v", historyDir, err)
+		return []string{fmt.Sprintf("read %s: %v", historyDir, err)}
 	}
+	var problems []string
 	for _, entry := range entries {
 		if entry.Name() == "README.md" {
 			continue
@@ -2234,29 +2346,32 @@ func TestAPublishedClassShapeIsImmutable(t *testing.T) {
 		name, isJSON := strings.CutSuffix(entry.Name(), ".json")
 		number, err := strconv.Atoi(name)
 		if !isJSON || err != nil {
-			t.Errorf("%s/%s is not <schema>.json", historyDir, entry.Name())
+			problems = append(problems, fmt.Sprintf("%s/%s is not <schema>.json", historyDir, entry.Name()))
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		if err != nil {
-			t.Fatal(err)
+			problems = append(problems, err.Error())
+			continue
 		}
 		var frozen exportedCatalogue
 		if err := json.Unmarshal(raw, &frozen); err != nil {
-			t.Fatalf("%s: %v", entry.Name(), err)
+			problems = append(problems, fmt.Sprintf("%s: %v", entry.Name(), err))
+			continue
 		}
 		if frozen.Schema != number {
-			t.Errorf("%s says schema %d", entry.Name(), frozen.Schema)
+			problems = append(problems, fmt.Sprintf("%s says schema %d", entry.Name(), frozen.Schema))
 		}
-		if number > SchemaVersion {
-			t.Errorf("%s is frozen ahead of this build's schema %d", entry.Name(), SchemaVersion)
+		if number > schema {
+			problems = append(problems, fmt.Sprintf("%s is frozen ahead of this build's schema %d", entry.Name(), schema))
 		}
-		if number == SchemaVersion {
+		if number == schema {
 			for _, drift := range shapeDrift(frozen, live) {
-				t.Errorf("schema %d is published: %s", number, drift)
+				problems = append(problems, fmt.Sprintf("schema %d is published: %s", number, drift))
 			}
 		}
 	}
+	return problems
 }
 
 func liveExport(t *testing.T) exportedCatalogue {

@@ -169,9 +169,11 @@ older session instead, which ends before that work."
 | `box_lost` | yes | the job was lost with its box before any capture of it |
 | `context_exhausted` | no | the session ran out of its model's context, and is [retired](#a-session-that-ran-out-of-context-is-retired) |
 | `request_refused` | no | the model's provider refused the request the session makes, and it is [retired](#a-session-its-provider-refuses-is-retired-too) |
+| `resume_refused` | no | the harness refused to resume the session before any model request, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too); or the run's script found the harness could not load it and started a session of its own |
 | `harness_changed` | no | the member the launch picked runs another harness: a session is continued only by the harness that wrote it |
 | `budget_floor` | no | the seat's capped windows cannot carry what the session sends again (where one could but is full now, the seat's mail waits instead, [Cost](#cost)) |
 | `entry_changed` | no | the launch runs under another `providers.llm` entry (key, auth mode or route) than the session ran under, on a harness not measured to resume on its launch's route ([Code sandbox](code-sandbox.md#a-relaunch-continues-the-turns-session)) |
+| `node_memory` | no | the run resuming the session would hold more of its node's memory than the node keeps for all its boxes' harness runs, so it could never be admitted ([Deployment](../guides/deployment.md#the-boxes-line)) |
 
 A build that meets a loss it does not name (a newer build's) says it "for a reason
 this build does not name", and counts it a fault. No verdict is said where nothing
@@ -243,9 +245,7 @@ A run starting a session of its own is also told what each of its round's
 successful writes returned (the key of what it created, a message's id), up to a
 line each ([Prior-work ledger](turn-engine.md#prior-work-ledger-across-self_iterate-rounds)).
 What its box had not committed and pushed went with that box, and a new box's
-checkout is at its branch's head, so what was pushed is already there. Cursor
-Agent's sessions are handed no summary: no summary read of its chat store is
-measured ([Cursor Agent](code-sandbox.md#cursor-agent)).
+checkout is at its branch's head, so what was pushed is already there.
 
 ---
 
@@ -317,6 +317,32 @@ Statuses read as a refusal: 400, 413 and 422. A spent plan (429), an outage and 
 refused sign-in are handled as before; a conversation past its model's context
 keeps its own kind.
 
+## A session its harness will not resume is retired too
+
+A harness can refuse to resume a session before it makes any request of its
+model: Hermes Agent 0.23.3's client drops a resume answer past 8 MiB
+([Hermes Agent](code-sandbox.md#hermes-agent)). Every later launch of that
+session is refused the same way, so:
+
+- **The launch failed, with a kind of its own.** Its record says `error_kind`
+  `resume_refused`, read by the harness's runner from what its measured release
+  says on such a refusal, and only where the run continued a session, made
+  no model request, and was neither killed for memory nor ended on request.
+- **The session is retired**, as one out of context is: nothing kept, no
+  relaunch continues it, and the next launch of the conversation starts a
+  session of its own, told the loss.
+- **The round is carried on once, in a fresh session**, as a refused request's
+  is and under the same one relaunch: told that its harness could not resume
+  the earlier session, so that run did nothing. The launch logs
+  `run_relaunched_fresh_session`. A relaunch that fails again is collected.
+
+The conversation is not held for it: a fresh session has nothing to resume.
+
+Hermes's run counts the history its resume would carry before its client
+starts, so this is its backstop: a session whose history its client cannot
+load continues fresh, with its summary, its verdict `resume_refused`, and
+nothing is retired or relaunched ([Hermes Agent](code-sandbox.md#hermes-agent)).
+
 ## Where a session lives
 
 **On the executor log, the same on every data node.** A turn's row (conversation,
@@ -375,7 +401,9 @@ row says, in the engine's one sentence (`trimmed_note`), that the history before
 that compaction was trimmed and its transcript begins there; a seat's
 `read_session` and `list_sessions` say the same. The session is kept and continues
 as the whole one would: nothing is lost to the next turn, only to a reader of its
-earlier history.
+earlier history. A session whose bulk is large payloads (files the harness read
+whole) and whose text fits is kept whole instead, at the kept bound, and reads as
+any other ([At the kept bound](code-sandbox.md#each-launchs-session-kept)).
 
 ## Schedules
 

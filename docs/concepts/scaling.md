@@ -26,6 +26,8 @@ node:
   roles: [data, gitlet, ingress, seats, workers]   # the default; omit the key
   labels: {zone: eu}                 # optional, matched by role.placement
   max_concurrent: 32                 # turn segments this process runs at once; a run in its box holds none
+  max_box_runs: 0                    # harness runs its host boxes' memory line holds; 0 keeps what the memory
+                                     #   leaves (Deployment, "The boxes' line")
 ```
 | Role | What it does |
 |---|---|
@@ -33,7 +35,7 @@ node:
 | `gitlet` | Serves the company's git repositories where it sets [`code.backend: gitlet`](gitlet.md), from a [cache](gitlet.md#the-cache-on-a-gitlet-node) on its own disk — see [Gitlet nodes](#gitlet-nodes). Requires `ingress`, whose listener git is served on |
 | `ingress` | Serves the HTTP API — every integration's webhooks, the dashboard, the REST and WebSocket read surface, and the tool bridge every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too ([Running a Fleet](../guides/fleet.md#what-a-fleet-needs)) |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns, and answers their executor runs' tool calls: a `container` box is relayed to it from an `ingress` node through the fleet's `CREWLET_MCP_BRIDGE_URL`, and a `direct` box dials its own node's listener on loopback — on a node without `ingress`, `api.port`, served to that host alone |
-| `workers` | The company-wide [singleton duties](seat-ownership.md#singleton-duties): the scheduler tick, the launch-node watch, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the integration reconcile loop, the atlas collect duty, the atlas wake duty, the learning passes (skill clustering, curation, episode compaction, promotion), the state logs' trim, the embedding duty, the identity sweep, the object store's collector, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep. These read their work list from the **org**, never from the node's own seats: a `workers` node runs no seats at all, so a duty that iterated the local seats would cover nothing. Creating every seat's mailbox is not among them: every node converges those, at start, on each apply and on its own seat sweep; see [What a mailbox costs](#what-a-mailbox-costs) for why running it everywhere is affordable |
+| `workers` | The company-wide [singleton duties](seat-ownership.md#singleton-duties): the scheduler tick, the launch-node watch, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the integration reconcile loop, the atlas collect duty, the atlas wake duty, the learning passes (skill clustering, curation, episode compaction, promotion), the state logs' trim, the embedding duty, the identity sweep, the object store's collector, the storage count, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep. These read their work list from the **org**, never from the node's own seats: a `workers` node runs no seats at all, so a duty that iterated the local seats would cover nothing. Creating every seat's mailbox is not among them: every node converges those, at start, on each apply and on its own seat sweep; see [What a mailbox costs](#what-a-mailbox-costs) for why running it everywhere is affordable |
 
 ```mermaid
 flowchart TB
@@ -370,7 +372,21 @@ flowchart TD
   call, the node running an Ask Crewlet turn replaying or stopping it), and so is
   the live relay a data node with an out-of-service copy hears a sound peer's
   appliers through, because it reaches dashboards as chat messages and datastore
-  documents.
+  documents. A node takes each request once and refuses its replay until the
+  request's deadline, plus the allowance its channel gives two nodes' clocks,
+  has passed. It keeps the id of every request whose replay
+  would write (an estate write, a broker removal, an Ask Crewlet stop) in its
+  own file until then, committed before the request runs, so a replay after a
+  restart is refused too, and a write whose id the file refuses runs nothing
+  there. The ids that arrive while one commit is in flight share the next, so a
+  burst of writes costs one fsync per commit, not one per write. Every id is
+  also held in memory, about 20 bytes each, in five-minute buckets freed as each
+  ends, so a channel's memory is its request rate times its window. There is no
+  cap: one would refuse honest requests under load or forget an id inside its
+  window. `crewlet.signedask.ids_held` counts the ids held, by channel. A
+  note, a relayed tool call and a watch of a seat's browser need no file: each
+  is taken only by the process it names (the turn's desk, the holder's
+  incarnation), and a restarted one runs none of them.
 - **Nobody answering is an answer that says so**, with what each data node said,
   never an empty list, which would say the company has none of what was asked
   for. A write that went **unanswered** is different: a node may have run it, so

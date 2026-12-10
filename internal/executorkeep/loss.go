@@ -67,6 +67,10 @@ const (
 	// session makes, and it is retired. Deliberate.
 	LossRequestRefused Loss = "request_refused"
 
+	// LossResumeRefused is when the harness refused to resume the session before
+	// it made a model request, and it is retired. Deliberate.
+	LossResumeRefused Loss = "resume_refused"
+
 	// LossHarnessChanged is when the member the launch picked runs another harness,
 	// and a session is continued only by the harness that wrote it. Deliberate.
 	LossHarnessChanged Loss = "harness_changed"
@@ -79,18 +83,25 @@ const (
 	// than the session ran under, and its harness continues a carried session
 	// only under its own (sandbox.EntryContinues). Deliberate.
 	LossEntryChanged Loss = "entry_changed"
+
+	// LossNodeMemory is when the run resuming the session would hold more of
+	// its node's memory than the node keeps for all its boxes' harness runs
+	// (internal/nodebudget's Lines.Boxes), so it could never be admitted.
+	// Deliberate.
+	LossNodeMemory Loss = "node_memory"
 )
 
 // Losses are every loss this build names, faults first.
 var Losses = []Loss{
 	LossTooLarge, LossKeepFailed, LossNoSpoolRoom, LossStoreRefused, LossLogRefused, LossCaptureLate,
 	LossReleaseFloor, LossBoxRefused, LossRestoreFailed, LossBoxLost,
-	LossContextExhausted, LossRequestRefused, LossHarnessChanged, LossBudgetFloor, LossEntryChanged,
+	LossContextExhausted, LossRequestRefused, LossResumeRefused, LossHarnessChanged, LossBudgetFloor,
+	LossEntryChanged, LossNodeMemory,
 }
 
 // deliberate are the losses the engine chose, which burn no objective.
-var deliberate = []Loss{LossContextExhausted, LossRequestRefused, LossHarnessChanged, LossBudgetFloor,
-	LossEntryChanged}
+var deliberate = []Loss{LossContextExhausted, LossRequestRefused, LossResumeRefused, LossHarnessChanged,
+	LossBudgetFloor, LossEntryChanged, LossNodeMemory}
 
 // Valid reports whether l is one this build names. A newer build's loss off
 // the wire is a value all the same, worded [UnnamedLossWords].
@@ -108,7 +119,7 @@ func (l Loss) Within() bool { return wordWithin(string(l)) }
 func wordWithin(w string) bool { return w != "" && len(w) <= WordMaxBytes && utf8.ValidString(w) }
 
 // Fault reports whether l is a bad event for the session_carry objective:
-// every loss but the deliberate five, a newer build's unnamed one included,
+// every loss but the deliberate seven, a newer build's unnamed one included,
 // since a loss this build cannot name is not one it chose.
 func (l Loss) Fault() bool { return !slices.Contains(deliberate, l) }
 
@@ -145,12 +156,16 @@ func (l Loss) Words() string {
 		return "its session ran out of its model's context"
 	case LossRequestRefused:
 		return "its model's provider refused the request its session makes"
+	case LossResumeRefused:
+		return "its harness refused to resume its session"
 	case LossHarnessChanged:
 		return "the seat now runs another harness, which cannot continue a session this one wrote"
 	case LossBudgetFloor:
 		return "the seat's budget windows cannot carry what its session sends again"
 	case LossEntryChanged:
 		return "the launch runs under another providers.llm entry than its session ran under"
+	case LossNodeMemory:
+		return "resuming it would take more of the node's memory than the node keeps for its runs"
 	}
 	return UnnamedLossWords
 }

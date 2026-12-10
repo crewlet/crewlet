@@ -103,7 +103,7 @@ func (a *App) drainGate(next http.Handler) http.Handler {
 		// INFO, not a warning: this is the drain doing its job. The path
 		// only, never the query, which is where a Confluence Cloud
 		// delivery carries its shared token.
-		log.Info("api_refused_while_draining", "method", r.Method, "route", r.URL.Path)
+		log.InfoContext(r.Context(), "api_refused_while_draining", "method", r.Method, "route", r.URL.Path)
 		w.Header().Set("Retry-After", retryAfter)
 		if git != auth.GitNone {
 			// In git's form: git prints a text/plain refusal as

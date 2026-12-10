@@ -34,9 +34,12 @@ const museCheckpointKind = `"kind":"context_projection_checkpoint"`
 // resume of the whole one did; docs/concepts/code-sandbox.md). An install with
 // no whole checkpoint after it, a record killed between the two, is no place to
 // cut: a record with no checkpoint is refused, its permission history read
-// from its first sequence. Nor is one on the first line, a record cut before.
+// from its first sequence. Nor is one on the first line, a record cut before,
+// nor one at a line of ten digits or more ([countHeld]).
 func (Muse) trimRecord(src, dst string) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`trb=$(grep -n -o -E %[3]s %[1]s | tail -n 1) && trb=${trb%%%%:*} && [ "$trb" -gt 1 ] 2> /dev/null && [ "$(wc -l < %[1]s | tr -d ' ')" -gt "$trb" ] && head -n "$((trb + 1))" %[1]s | tail -n 1 | grep -q -F %[4]s && tail -n "+$trb" %[1]s > %[2]s`,
-		src, dst, q(museInstalledLine), q(museCheckpointKind))
+	return fmt.Sprintf(`trb=$(grep -n -o -E %[3]s %[1]s | tail -n 1) && trb=${trb%%%%:*} && %[5]s && [ "$trb" -gt 1 ] && `+
+		`tro=$(wc -l < %[1]s | tr -d ' ') && %[6]s && head -n "$((trb + 1))" %[1]s | tail -n 1 | grep -q -F %[4]s && `+
+		`tail -n "+$trb" %[1]s > %[2]s`,
+		src, dst, q(museInstalledLine), q(museCheckpointKind), countHeld("trb"), sizeBelow("trb", "tro"))
 }

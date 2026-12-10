@@ -1,0 +1,606 @@
+// guard.mjs: the field a person's typing would reach on a page, found and
+// classified through the helper's own DevTools sessions, never in the page's
+// world: from the page's focus down through the open shadow roots script
+// sees, in an isolated world of the guard's own per frame and document, each
+// closed root resolved into that world, and frames in and out of the page's
+// process, at most control.guard_frames frames and control.guard_roots closed
+// roots deep; the field sensitive, unknown or safe by facts the page cannot
+// fake in that world. An unknown field takes an id of the boot, by which a
+// person's word lets their typing into it for one hold.
+// internal/browser/boxhelper/control's package doc carries the argument.
+
+import { send } from "./cdp.mjs"
+import { describe } from "./common.mjs"
+import { ID_MAX } from "./pages.mjs"
+
+// WORLD is the name of the guard's world in a frame, which DevTools keeps one
+// of per frame, document and name.
+const WORLD = "crewlet-guard"
+
+// FACT_CHARS is how much of each word a page gives a field the guard reads,
+// its labels' together: a name, an id or a label says what a field is for in
+// its first words, and a thousand characters keep a page's long label from
+// costing every check.
+const FACT_CHARS = 1000
+
+// FIELDS_KEPT is how many unknown fields' ids the guard keeps, and how many
+// of one hold's overrides: past the fields a person meets in any hold, so an
+// id is dropped only by a page that makes a thousand others; one dropped
+// takes a new id when it is focused again, which a person confirms again.
+const FIELDS_KEPT = 1000
+
+// SENSITIVE_WORDS are the words that name a field a password, a code or card
+// details: those the autofill and password-manager heuristics browsers ship
+// match, each matched as whole words in any case, a phrase also as the one
+// word a name or an id runs it into (cardnumber). A closed list: each word
+// more refuses typing into every field it names.
+export const SENSITIVE_WORDS = Object.freeze([
+  "password",
+  "passcode",
+  "passphrase",
+  "passwd",
+  "pwd",
+  "pin",
+  "otp",
+  "one time",
+  "onetimecode",
+  "2fa",
+  "mfa",
+  "totp",
+  "verification code",
+  "verificationcode",
+  "security code",
+  "securitycode",
+  "cvv",
+  "cvc",
+  "csc",
+  "card number",
+  "cardnumber",
+  "cc number",
+  "ccnumber",
+  "cc num",
+  "ccnum",
+  "credit card",
+  "creditcard",
+])
+
+// SENSITIVE_TOKENS are the autocomplete tokens of a credential and of card
+// details, as HTML defines them, which a page sets for the browser's own
+// autofill and may name a field by.
+export const SENSITIVE_TOKENS = Object.freeze([
+  "current-password",
+  "new-password",
+  "one-time-code",
+  "cc-number",
+  "cc-csc",
+  "cc-exp",
+  "cc-exp-month",
+  "cc-exp-year",
+])
+
+// TEXT_TYPES are the input types a person types words into, SEGMENTED those
+// whose segments take typed digits as keys alone (insertText fills none,
+// measured on both pins), ROLES the roles of a field a script draws, any of
+// an element's roles read as its own, since a browser takes the first it
+// knows, and OPAQUE the elements whose content the guard reads no DOM of:
+// what a script draws or a plugin shows, and a frame the descent did not
+// enter, a fenced frame's always, DevTools naming no frame of it on the
+// page's side.
+// INDICATOR is the pseudo-element a segmented input's user-agent shadow root
+// draws its picker's indicator as, which DevTools names.
+const TEXT_TYPES = new Set(["text", "search", "url", "tel", "email", "password", "number"])
+const SEGMENTED = new Set(["date", "time", "datetime-local", "month", "week"])
+const ROLES = new Set(["textbox", "searchbox", "combobox"])
+const OPAQUE = new Set(["canvas", "embed", "object", "iframe", "frame", "fencedframe"])
+// OWNERS are the elements whose frame the descent enters: DevTools gives a
+// document's element its own frame's id too, which names no frame within.
+const OWNERS = new Set(["iframe", "frame", "object", "embed"])
+const INDICATOR = "-webkit-calendar-picker-indicator"
+
+// FOLLOW answers the element focused under from, a document or a shadow root,
+// through the open shadow roots script sees, or null.
+const FOLLOW = `(from) => {
+  let e = from.activeElement
+  while (e !== null && e.shadowRoot !== null && e.shadowRoot.activeElement !== null) e = e.shadowRoot.activeElement
+  return e
+}`
+const TOP = `(${FOLLOW})(document)`
+const IN_ROOT = `function () { return (${FOLLOW})(this) }`
+
+// FACTS answers what the element says of itself in the guard's world, each
+// word its first most characters, its labels' together.
+const FACTS = `function (most) {
+  const cut = (s) => (typeof s === "string" ? s.slice(0, most) : "")
+  const native = this instanceof HTMLInputElement ? "input" : this instanceof HTMLTextAreaElement ? "textarea" : ""
+  let label = ""
+  const add = (l) => { if (l !== null && label.length < most) label = (label + " " + l.textContent).slice(0, most) }
+  for (const l of this.labels ?? []) add(l)
+  const root = this.getRootNode()
+  for (const id of (this.getAttribute("aria-labelledby") ?? "").split(/\\s+/)) {
+    if (id !== "" && typeof root.getElementById === "function") add(root.getElementById(id))
+  }
+  const inside = (r) => r !== null && r !== undefined && r.querySelector("input, textarea") !== null
+  return {
+    tag: this.localName,
+    native,
+    type: native === "input" ? this.type : "",
+    readonly: native === "input" && this.readOnly,
+    autocomplete: cut(this.getAttribute("autocomplete")),
+    name: cut(this.getAttribute("name")),
+    id: cut(this.id),
+    aria_label: cut(this.getAttribute("aria-label")),
+    placeholder: cut(this.getAttribute("placeholder")),
+    label,
+    security: getComputedStyle(this).getPropertyValue("-webkit-text-security"),
+    editable: this.isContentEditable === true,
+    role: cut(this.getAttribute("role")),
+    inside: inside(this) || inside(this.shadowRoot),
+    popup: this instanceof HTMLSelectElement && !this.multiple && this.size <= 1,
+  }
+}`
+
+// SELECTED answers the text selected in the element, a text field's own
+// between its selection's ends, null where it holds none, or, with doc, its
+// document's: well formed, its C0 and C1 controls and DEL stripped but the
+// line feed and the tab, its first chars code points, and whether more
+// followed.
+const SELECTED = `function (chars, doc) {
+  let text
+  if (doc) {
+    text = String(this.ownerDocument.getSelection() ?? "")
+  } else {
+    const field = this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement
+    const start = field ? this.selectionStart : null
+    if (typeof start !== "number" || start === this.selectionEnd) return null
+    text = this.value.slice(start, this.selectionEnd)
+  }
+  const points = []
+  for (const p of text.toWellFormed().replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f]/gu, "")) {
+    if (points.length === chars) return { text: points.join(""), cut: true }
+    points.push(p)
+  }
+  return { text: points.join(""), cut: false }
+}`
+
+// HELD answers the element the selection under from, a document or a shadow
+// root, lies inside, through the open shadow roots script sees: a text field
+// it was left in or a closed root's host, which show it as a selection
+// collapsed at that element whose text is not empty (measured on both pins);
+// null where it lies in a document's or root's own nodes, or is empty.
+const HELD = `(from) => {
+  let scope = from
+  for (;;) {
+    const s = scope.getSelection()
+    if (s === null || s.rangeCount === 0 || String(s) === "") return null
+    const r = s.getRangeAt(0)
+    if (!r.collapsed) return null
+    const e = r.startContainer.childNodes[r.startOffset]
+    if (e.shadowRoot === null) return e
+    scope = e.shadowRoot
+  }
+}`
+const HELD_TOP = `function () { return (${HELD})(this.ownerDocument) }`
+const HELD_IN = `function () { return (${HELD})(this) }`
+
+// INNER answers the pseudo-element a user-agent shadow root has focused.
+const INNER = `function () { return this.activeElement?.getAttribute("pseudo") ?? "" }`
+
+// classify is the class of a field by what it says of itself in its frame's
+// world (FACTS): sensitive, unknown or safe; whether its segments take typed
+// digits as keys alone; whether it takes inserted text, as a text field or
+// an editable element does, and a fenced frame, its content unread like a
+// frame the descent could not enter, where on anything else the browser would
+// commit it at the frame's selection, which the focus may have left in
+// another field (both pins); and the picker its keys open that the screen
+// does not show, calendar for a writable segmented input's (a read-only
+// one's open none, both pins), colour for a colour input's, menu for a
+// select's popup, or "".
+export function classify(facts) {
+  const f = facts !== null && typeof facts === "object" ? facts : {}
+  const native = text(f.native)
+  const type = text(f.type).toLowerCase()
+  const tag = text(f.tag).toLowerCase()
+  const scripted = text(f.role).toLowerCase().split(/\s+/).some((r) => ROLES.has(r))
+  const security = text(f.security).trim().toLowerCase()
+  const field = native === "textarea" || (native === "input" && TEXT_TYPES.has(type))
+  const entry = field || f.editable === true || scripted
+  const typed = native === "input" && SEGMENTED.has(type)
+  const inserts = field || f.editable === true || tag === "fencedframe"
+  const colour = native === "input" && type === "color"
+  const picker = typed && f.readonly !== true ? "calendar" : colour ? "colour" : f.popup === true ? "menu" : ""
+  const tokens = text(f.autocomplete).toLowerCase().split(/\s+/)
+  if (
+    (native === "input" && type === "password") ||
+    (security !== "" && security !== "none") ||
+    tokens.some((t) => SENSITIVE_TOKENS.includes(t)) ||
+    (entry && named(f))
+  ) {
+    return { class: "sensitive", typed, inserts, picker }
+  }
+  if (
+    (f.editable === true && native === "") ||
+    OPAQUE.has(tag) ||
+    (scripted && !field) ||
+    (tag.includes("-") && f.inside !== true)
+  ) {
+    return { class: "unknown", typed, inserts, picker }
+  }
+  return { class: "safe", typed, inserts, picker }
+}
+
+// LISTED is each of SENSITIVE_WORDS as the words it is matched as.
+const LISTED = SENSITIVE_WORDS.map((w) => words(w))
+
+// named is whether a field is named as SENSITIVE_WORDS says: its name, id or
+// autocomplete split into words at digits and punctuation, and again at case
+// changes too (cardNumber, but passWord whole), or its aria-label,
+// placeholder or labels at all but letters and digits, holding one of the
+// words as whole words; or its name or id is one of SENSITIVE_TOKENS.
+function named(f) {
+  const sources = [
+    ...[f.name, f.id, f.autocomplete].flatMap((s) => [words(text(s)), words(camel(text(s)))]),
+    ...[f.aria_label, f.placeholder, f.label].map((s) => words(text(s))),
+  ]
+  const token = [f.name, f.id].some((s) => SENSITIVE_TOKENS.includes(text(s).trim().toLowerCase()))
+  return token || sources.some((said) => LISTED.some((w) => holds(said, w)))
+}
+
+// camel is s split where its case changes, as an identifier joins words:
+// cardNumber, CVVCode.
+function camel(s) {
+  return s.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2")
+}
+
+// words is s's words, each a run of letters or of digits, in lower case.
+function words(s) {
+  return s.toLowerCase().match(/\p{L}+|\p{N}+/gu) ?? []
+}
+
+// holds is whether said holds the words of w in a row.
+function holds(said, w) {
+  for (let i = 0; i + w.length <= said.length; i++) {
+    if (w.every((word, j) => said[i + j] === word)) return true
+  }
+  return false
+}
+
+// text is v where it is a string, else empty.
+function text(v) {
+  return typeof v === "string" ? v : ""
+}
+
+// Guard is one supervisor's guard. pages is the live view's registry, whose
+// boot field ids run in and which draws a new one once they run out; bounds
+// is launch.json's control.
+export class Guard {
+  constructor({ pages, log, bounds }) {
+    this.pages = pages
+    this.log = log
+    this.bounds = bounds
+    // worlds are the guard's world of each frame a session shows, by
+    // session, {loader, context} by frame id, kept while the frame keeps
+    // its document; frames are the sessions of a page's frames in another
+    // process, {session, id} by frame, kept while the frame lives.
+    this.worlds = new WeakMap()
+    this.frames = new WeakMap()
+    // ids are the unknown fields' ids, by field, the last FIELDS_KEPT used,
+    // numbered in boot; overrides the person's words, {job, epoch, boot,
+    // ids}, of one hold.
+    this.ids = new Map()
+    this.next = 1
+    this.boot = undefined
+    this.overrides = undefined
+    this.checks = 0
+  }
+
+  // check is the field focused on record's page: {class, typed, inserts,
+  // picker}, the picker indicator where the focus inside a segmented input is
+  // on it, an unknown one's id as field, and with copy what a copy reads there
+  // (selected), at most copy code points, as copied {text, cut} or
+  // {sensitive: true}, unless the field is sensitive. A descent that fails is
+  // tried once more on fresh worlds and sessions, then is unknown, logged
+  // without a word of the page.
+  async check(record, { copy } = {}) {
+    if (record.session === undefined) return this.unknown(pageKey(record))
+    for (let attempt = 1; ; attempt++) {
+      const at = { key: pageKey(record) }
+      try {
+        return await this.descend(record, copy, at)
+      } catch (err) {
+        this.forget(record)
+        if (attempt > 1) {
+          this.log("guard_failed", { error: describe(err) })
+          return this.unknown(at.key)
+        }
+      }
+    }
+  }
+
+  // descend follows record's focus to the field and classifies it, each
+  // element described at depth 0, which names its shadow roots and its frame,
+  // the deepest element reached kept in at, every object it holds in one
+  // group released after.
+  async descend(record, copy, at) {
+    const group = `crewlet-guard-${++this.checks}`
+    const touched = new Set()
+    try {
+      let session = record.session
+      touched.add(session)
+      let tree = await frameTree(session)
+      let frameId = tree.root
+      let context = await this.world(session, tree, frameId)
+      let object = await evaluate(session, context, group)
+      let frames = 0
+      let roots = 0
+      for (;;) {
+        if (object === undefined) return { class: "safe", typed: false, inserts: false, picker: "" }
+        const { node } = await send(session, "DOM.describeNode", { objectId: object.objectId, depth: 0 })
+        const key = `${frameId} ${tree.loaders.get(frameId)} ${node.backendNodeId}`
+        at.key = key
+        const closed = node.shadowRoots?.find((r) => r.shadowRootType === "closed")
+        if (closed !== undefined) {
+          if (++roots > this.bounds.guard_roots) return this.unknown(key)
+          const { object: root } = await send(session, "DOM.resolveNode", {
+            backendNodeId: closed.backendNodeId,
+            executionContextId: context,
+            objectGroup: group,
+          })
+          const inner = await element(session, root, IN_ROOT, group)
+          if (inner !== undefined) {
+            object = inner
+            continue
+          }
+        } else if (node.frameId !== undefined && OWNERS.has(node.localName)) {
+          if (++frames > this.bounds.guard_frames) return this.unknown(key)
+          if (!tree.loaders.has(node.frameId)) {
+            const entered = await this.frameSession(record, node.frameId)
+            if (entered === undefined) return this.unknown(key)
+            session = entered.session
+            touched.add(session)
+            tree = entered.tree ?? (await frameTree(session))
+          }
+          frameId = node.frameId
+          context = await this.world(session, tree, frameId)
+          object = await evaluate(session, context, group)
+          continue
+        }
+        const facts = await value(session, object, FACTS, [FACT_CHARS], group)
+        const found = classify(facts)
+        if (found.picker === "calendar" && (await onIndicator(session, context, node, group))) {
+          found.picker = "indicator"
+        }
+        if (found.class === "unknown") found.field = this.idOf(key)
+        if (copy !== undefined && found.class !== "sensitive") {
+          found.copied = await this.selected(session, context, object, copy, group)
+        }
+        return found
+      }
+    } finally {
+      for (const session of touched) send(session, "Runtime.releaseObjectGroup", { objectGroup: group }).catch(() => {})
+    }
+  }
+
+  // selected is what a copy reads at object, the focused element, in the
+  // guard's world context: its own selection, else its document's, followed
+  // to the element it lies inside (HELD), a closed root entered as the
+  // descent enters one. A field the focus left keeps a selection the screen
+  // no longer shows, so it is read only as that field would be:
+  // {sensitive: true} where it is sensitive. Inside an element that is no
+  // text field, or past control.guard_roots, it reads as nothing.
+  async selected(session, context, object, chars, group) {
+    const own = await value(session, object, SELECTED, [chars, false], group)
+    if (own !== null) return own
+    let held = await element(session, object, HELD_TOP, group)
+    let roots = 0
+    while (held !== undefined) {
+      const { node } = await send(session, "DOM.describeNode", { objectId: held.objectId, depth: 0 })
+      const closed = node.shadowRoots?.find((r) => r.shadowRootType === "closed")
+      if (closed === undefined) {
+        const facts = await value(session, held, FACTS, [FACT_CHARS], group)
+        if (facts.native === "") return undefined
+        if (classify(facts).class === "sensitive") return { sensitive: true }
+        break
+      }
+      if (++roots > this.bounds.guard_roots) return undefined
+      const { object: root } = await send(session, "DOM.resolveNode", {
+        backendNodeId: closed.backendNodeId,
+        executionContextId: context,
+        objectGroup: group,
+      })
+      held = await element(session, root, HELD_IN, group)
+    }
+    return value(session, object, SELECTED, [chars, true], group)
+  }
+
+  // unknown is the finding of a field the guard could not read, named by key:
+  // past a bound or in a frame the descent could not enter, the deepest
+  // element; where it failed twice, the deepest it reached; on a page with no
+  // session, the page. It takes text as the browser commits it, once a
+  // person's word names it.
+  unknown(key) {
+    return { class: "unknown", typed: false, inserts: true, picker: "", field: this.idOf(key) }
+  }
+
+  // world is the guard's world in frameId on session, made once per frame
+  // and document: tree, the session's frames now, says which document each
+  // holds, and a frame no longer there is forgotten.
+  async world(session, tree, frameId) {
+    let worlds = this.worlds.get(session)
+    if (worlds === undefined) this.worlds.set(session, (worlds = new Map()))
+    const loader = tree.loaders.get(frameId)
+    const kept = worlds.get(frameId)
+    if (kept?.loader === loader) return kept.context
+    const { executionContextId } = await send(session, "Page.createIsolatedWorld", { frameId, worldName: WORLD })
+    worlds.set(frameId, { loader, context: executionContextId })
+    for (const id of worlds.keys()) if (!tree.loaders.has(id)) worlds.delete(id)
+    return executionContextId
+  }
+
+  // frameSession is {session} of record's frame frameId, drawn in another
+  // process, with its tree where it was just read: a frame of its parent's
+  // process has none of its own, and Playwright opens one for such a frame
+  // alone, so each frame not yet known is tried, its session found by its
+  // frame tree's root, and kept while the frame lives.
+  async frameSession(record, frameId) {
+    let kept = this.frames.get(record)
+    if (kept === undefined) this.frames.set(record, (kept = new Map()))
+    for (const [frame, { session }] of kept) {
+      if (!frame.isDetached()) continue
+      kept.delete(frame)
+      session.detach().catch(() => {})
+    }
+    for (const { session, id } of kept.values()) if (id === frameId) return { session }
+    const context = record.page.context()
+    for (const frame of record.page.frames()) {
+      if (frame === record.page.mainFrame() || kept.has(frame)) continue
+      let session
+      try {
+        session = await context.newCDPSession(frame)
+      } catch {
+        continue
+      }
+      let tree
+      try {
+        tree = await frameTree(session)
+      } catch {
+        session.detach().catch(() => {})
+        continue
+      }
+      kept.set(frame, { session, id: tree.root })
+      if (tree.root === frameId) return { session, tree }
+    }
+    return undefined
+  }
+
+  // forget drops what the guard keeps of record's page, every frame's
+  // session let go, so the next descent starts afresh.
+  forget(record) {
+    const kept = this.frames.get(record)
+    this.frames.delete(record)
+    for (const { session } of kept?.values() ?? []) session.detach().catch(() => {})
+    if (record.session !== undefined) this.worlds.delete(record.session)
+  }
+
+  // idOf is the id of the field key names, f and a number of the boot, the
+  // same each time it is focused while kept in the boot; past ID_MAX the
+  // registry draws a new boot, and in a new boot, whoever drew it, ids start
+  // again from f1, as tabs' and dialogs' do.
+  idOf(key) {
+    if (this.boot !== this.pages.boot) this.restart()
+    const kept = this.ids.get(key)
+    if (kept !== undefined) {
+      this.ids.delete(key)
+      this.ids.set(key, kept)
+      return kept
+    }
+    if (this.next > ID_MAX) {
+      this.pages.renew()
+      this.restart()
+    }
+    const id = `f${this.next++}`
+    this.ids.set(key, id)
+    if (this.ids.size > FIELDS_KEPT) this.ids.delete(this.ids.keys().next().value)
+    return id
+  }
+
+  // restart numbers the fields again from f1, in the registry's boot.
+  restart() {
+    this.boot = this.pages.boot
+    this.next = 1
+    this.ids.clear()
+  }
+
+  // confirm records a person's word on id, an unknown field's or a prompt's
+  // dialog's, for the hold of job's epoch, in the boot it was read in: the
+  // words of another hold or boot are forgotten.
+  confirm(job, epoch, id) {
+    if (!this.overridden(job, epoch)) this.overrides = { job, epoch, boot: this.pages.boot, ids: new Set() }
+    const { ids } = this.overrides
+    ids.delete(id)
+    ids.add(id)
+    if (ids.size > FIELDS_KEPT) ids.delete(ids.values().next().value)
+  }
+
+  // confirmed is whether a person's word let their typing into id for the
+  // hold of job's epoch, in this boot.
+  confirmed(job, epoch, id) {
+    return this.overridden(job, epoch) && this.overrides.ids.has(id)
+  }
+
+  // overridden is whether the words kept are the hold's of job's epoch in
+  // this boot.
+  overridden(job, epoch) {
+    const o = this.overrides
+    return o?.job === job && o.epoch === epoch && o.boot === this.pages.boot
+  }
+}
+
+// pageKey names record's page as a field, where the descent found no element
+// of it.
+function pageKey(record) {
+  return `page ${record.targetId ?? record.id}`
+}
+
+// frameTree is session's frames: its root's id and each frame's document,
+// its loader, by frame id.
+async function frameTree(session) {
+  const { frameTree: root } = await send(session, "Page.getFrameTree")
+  const loaders = new Map()
+  const walk = (t) => {
+    loaders.set(t.frame.id, t.frame.loaderId)
+    for (const child of t.childFrames ?? []) walk(child)
+  }
+  walk(root)
+  return { root: root.frame.id, loaders }
+}
+
+// onIndicator is whether the focus inside node, a segmented input, is on its
+// picker's indicator, which a Tab reaches: the element its user-agent shadow
+// root, which DevTools names among its roots, has focused, read in the
+// guard's world context.
+async function onIndicator(session, context, node, group) {
+  const root = node.shadowRoots?.find((r) => r.shadowRootType === "user-agent")
+  if (root === undefined) return false
+  const { object } = await send(session, "DOM.resolveNode", {
+    backendNodeId: root.backendNodeId,
+    executionContextId: context,
+    objectGroup: group,
+  })
+  return (await value(session, object, INNER, [], group)) === INDICATOR
+}
+
+// evaluate is the element focused in the guard's world context, held in
+// group, or undefined.
+async function evaluate(session, context, group) {
+  const { result, exceptionDetails } = await send(session, "Runtime.evaluate", {
+    expression: TOP,
+    contextId: context,
+    objectGroup: group,
+  })
+  if (exceptionDetails !== undefined) throw new Error("the guard's own expression threw in the page")
+  return result?.objectId === undefined ? undefined : result
+}
+
+// element is fn's element called on object, held in group, or undefined.
+async function element(session, object, fn, group) {
+  const { result, exceptionDetails } = await send(session, "Runtime.callFunctionOn", {
+    functionDeclaration: fn,
+    objectId: object.objectId,
+    objectGroup: group,
+  })
+  if (exceptionDetails !== undefined) throw new Error("the guard's own function threw in the page")
+  return result?.objectId === undefined ? undefined : result
+}
+
+// value is fn called on object with args, answered by value.
+async function value(session, object, fn, args, group) {
+  const { result, exceptionDetails } = await send(session, "Runtime.callFunctionOn", {
+    functionDeclaration: fn,
+    objectId: object.objectId,
+    arguments: args.map((v) => ({ value: v })),
+    returnByValue: true,
+    objectGroup: group,
+  })
+  if (exceptionDetails !== undefined) throw new Error("the guard's own function threw in the page")
+  return result.value
+}

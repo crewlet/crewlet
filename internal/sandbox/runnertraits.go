@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -143,6 +144,26 @@ func resumesOnLaunchRoute(runner Runner) bool {
 func startsFresh(runner Runner) bool {
 	starter, ok := runner.(freshStarter)
 	return ok && starter.StartsFresh()
+}
+
+// ResumeRefuser is a [Runner] whose script starts a session of its own where
+// its harness would not load the one a run continues ([Result.FellBackRefused]),
+// so the run carries [RunRequest.RefusedBrief]. FellBackRefused is the box's
+// word on it, off the job's record of its session, written before its harness
+// starts. Optional, and EXPORTED so a runner asserts it implements it: a
+// renamed method would hand a refused session's model the restore's words.
+type ResumeRefuser interface {
+	RefusesResume() bool
+	FellBackRefused(ctx context.Context, box Sandbox) (bool, error)
+}
+
+// refuser is runner as a [ResumeRefuser] that refuses, nil where it refuses
+// none.
+func refuser(runner Runner) ResumeRefuser {
+	if r, ok := runner.(ResumeRefuser); ok && r.RefusesResume() {
+		return r
+	}
+	return nil
 }
 
 // telemetryExporter is a [Runner] whose harness exports its run's OTLP to

@@ -112,13 +112,14 @@ type endedTurn struct {
 // newSteerDesk builds node's desk over the fleet keyring every state-log
 // record is signed under. The keyring is required on every node, so this fails
 // only on a bootstrap [config.Bootstrap.Validate] would already have refused.
-func newSteerDesk(node string, ring recordseal.Keyring) (*steerDesk, error) {
+// Its guard counts the ids it holds where held binds it.
+func newSteerDesk(node string, ring recordseal.Keyring, held signedask.Meter) (*steerDesk, error) {
 	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel, ring)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the steer channel's envelopes: %w", err)
 	}
 	return &steerDesk{open: map[string]steerTurn{}, closed: map[string]endedTurn{},
-		wire: wire, taken: signedask.NewGuard(), now: time.Now, node: node}, nil
+		wire: wire, taken: wire.Guard(held), now: time.Now, node: node}, nil
 }
 
 // SteerWire is this node's steer channel, for the operator surface that asks
@@ -377,7 +378,7 @@ func (d *steerDesk) probe(turnID string) (steer.Status, steerSeat, error) {
 // [steer.Channel] wire). Anything else is answered by nobody, like a turn not
 // on this node, except a key this node does not hold ([steerDesk.unverified]).
 func (d *steerDesk) answer(ctx context.Context, raw []byte) ([]byte, error) {
-	admitted := d.wire.Admit(raw, d.taken, d.now())
+	admitted := d.wire.Admit(ctx, raw, d.taken, d.now())
 	switch admitted.Disposition {
 	case signedask.Tampered:
 		// Logged at ERROR: no node will ever take it, so its sender reached
@@ -389,7 +390,7 @@ func (d *steerDesk) answer(ctx context.Context, raw []byte) ([]byte, error) {
 		return d.unverified(ctx, admitted)
 	case signedask.Undecodable:
 		return nil, fmt.Errorf("engine: a steer request this build cannot read: %s", admitted.Why)
-	case signedask.Stale:
+	case signedask.Stale, signedask.Unrecorded:
 		log.WarnContext(ctx, "steer_request_refused", "disposition", string(admitted.Disposition),
 			"turn_id", admitted.Request.TurnID, "detail", admitted.Why)
 		return nil, fmt.Errorf("engine: a steer request not to be taken now: %s", admitted.Why)

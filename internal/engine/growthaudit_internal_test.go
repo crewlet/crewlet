@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -30,8 +31,8 @@ func routedGrowthAudit(t *testing.T, served estate.LocalBackends) GrowthAudit {
 		return q
 	}
 	envelopes := routerEnvelopes(t)
-	stop, err := estate.Serve(t.Context(), started(), estate.ServerOptions{
-		Self: "data-1", Local: served, Envelopes: envelopes,
+	stop, err := estate.Serve(t.Context(), started(), estate.ServerOptions{Taken: signedasktest.NewLedger(),
+		Held: signedasktest.Uncounted, Self: "data-1", Local: served, Envelopes: envelopes,
 	})
 	if err != nil {
 		t.Fatal(err)

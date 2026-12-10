@@ -362,7 +362,7 @@ func startNode(t *testing.T, spec nodeSpec) *node {
 
 	ln := spec.listener
 	if ln == nil {
-		ln = bridgeListener(t, "")
+		ln = bridgeListener(t)
 	}
 	e, chatLive, engineStops, err := newEngine(t.Context(), engine.Options{
 		Bootstrap: &boot, Company: cfg, ActivatedAt: harnessActivation,

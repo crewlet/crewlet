@@ -227,6 +227,15 @@ var alarmMeaning = map[Kind]string{
 	KindLLMLimitWaiting: "A seat has been parked for fifteen minutes or more on a chain " +
 		"naming a model that sits out a limit, with nothing to fall back to. It replaces " +
 		"`llm_limit` for that model.",
+	KindBoxLineShort: "A harness this node's company runs in boxes on its host resumes its " +
+		"largest session at more memory than the line the node keeps for those runs, so a " +
+		"session past the size the line holds starts fresh rather than continuing. It names " +
+		"the harness, that size and the memory to add, and clears once the line holds the " +
+		"run or no seat runs that harness on the node's host.",
+	KindBoxMemoryHeld: "A launch on this node has waited more than " + spoken(BoxMemoryHeldAlarm) + " for its share " +
+		"of the memory the node keeps for its boxes' harness runs, which other runs' boxes " +
+		"hold. It names how many wait and the seat waiting longest, and clears when no launch " +
+		"has waited that long.",
 	KindClockSkew: "A clock stands further from the fleet's than the hour every rule " +
 		"comparing two machines' clocks assumes: this node's own, or the clock of the " +
 		"broker member leading the coordination store's position register, and the alarm " +
@@ -235,7 +244,9 @@ var alarmMeaning = map[Kind]string{
 		"node's position heartbeat off the register: each node's row carries the instant " +
 		"the node stamped on it and the instant the broker stored it. A node whose own " +
 		"clock moved raises it about itself; a member whose clock moved is raised about " +
-		"by every node. Each rule that judges an instant one machine stamped by another " +
+		"by every data node. A node without the `data` role writes a clock row of its own " +
+		"in the same register and is measured against that median, which its row never " +
+		"joins. Each rule that judges an instant one machine stamped by another " +
 		"machine's clock, the object collector's grace and Gitlet's retired-pack sweep " +
 		"among them, holds only while every node and that member keep within that hour " +
 		"of the fleet's clock.",

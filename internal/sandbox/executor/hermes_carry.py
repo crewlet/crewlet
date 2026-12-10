@@ -16,6 +16,8 @@
 #                                                   launch's own rows begin
 #   hermes_carry.py route DB TITLE MODEL            whether the box's model route (provider, base URL, model)
 #                                                   is the one Hermes froze with the session titled TITLE
+#   hermes_carry.py live DB TITLE LIMIT             whether the history a resume of the session titled TITLE
+#                                                   answers with fits in LIMIT bytes, counted never low
 #   hermes_carry.py servers STAGED                  whether the box's Hermes runs each MCP server of STAGED as
 #                                                   STAGED writes it
 #   hermes_carry.py guard PLUGIN SERVERS SKILLS     whether the box's Hermes would start with the run's plugin
@@ -30,7 +32,8 @@
 # which keeps no exit status, so every command ends on one line of its own on stdout: `crewlet-carry ok`
 # (with the restored session's stored id after a restore, the id after top), or `crewlet-carry none` where
 # the store holds no session of that title (or, for renew, no launch Hermes froze with it; for route, no
-# route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, servers
+# route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, live
+# `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers
 # `crewlet-carry taken` and why, and guard `crewlet-carry refused <why>` where the box would switch the run's
 # own plugin or servers off. Anything else is a failure, its traceback on stderr. CHECKOUT_INTERNALS names what the
 # script reads of Hermes's own code for checkout handing, CONTRACT_INTERNALS what the rest reads.
@@ -39,7 +42,7 @@
 # its triggers fill again), the store's own bookkeeping rows whole, then the session's rows ({"t", "r"}),
 # and the launch Hermes froze with it ({"crewlet_policy"}). Text, so the engine's scrub can rewrite it.
 # Standard library only, but for overlay, route, servers and guard, which read the box's configuration through
-# Hermes's own modules.
+# Hermes's own modules, and live, which counts what Hermes answers through its own.
 import base64
 import fnmatch
 import copy
@@ -379,6 +382,75 @@ def route(db_path, title, model):
     return "ok" if same else "moved"
 
 
+# 0.23.3's gateway answers `hermes chat -c` with gateway/session_local_recovery.local_history, sent whole in one
+# frame (tui_gateway/transport.py: json.dumps, ensure_ascii=False) that the client takes up to 8 MiB
+# (hermes_cli/gateway_client.py, connect_gateway's max_size): every live row of the session's tip, which nothing
+# drops, then the newest compaction-archived rows that fit what the live rows leave of RESUME_HISTORY_BYTES.
+RESUME_HISTORY_BYTES = 3 * 1024 * 1024
+# What a row of that answer carries that no column holds (the born-durable marker, a row snapshot's 64-digit
+# digest, a tool call's uid resolved at read time, `archived`, each key's separators), allowed per counted row.
+ROW_KEYS_ALLOWANCE = 256
+
+
+def live(db_path, title, limit):
+    """Whether the history a resume of the session titled title answers with fits in limit bytes: `ok N`, else
+    `over N`, N its bytes as the frame carries them (JSON, UTF-8). Counted by Hermes's own local_history functions
+    over its store opened as `hermes sessions` opens it to read ([answered]), the answer's own bytes (measured on
+    0.23.3, #2396, escapes and multi-byte text included); where that cannot be opened, from the store's columns
+    ([stored]), which errs high. Either way never less than the answer: none counted under the limit is past it."""
+    db = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
+    ids = lineage(db, title)
+    if not ids:
+        return "none"
+    size = answered(db_path, ids[-1])
+    if size is None:
+        size = stored(db, ids)
+    return "%s %d" % ("ok" if size <= int(limit) else "over", size)
+
+
+def answered(db_path, tip):
+    """The bytes of the rows local_history answers for the session whose physical transcript is tip (the
+    lineage's newest; the gateway's authority only names it), built as local_history builds them: None where
+    Hermes's reader or functions cannot be had, and the run's own read of them does not fall back."""
+    from contextlib import ExitStack
+    handles = ExitStack()
+    try:
+        from gateway.session_local_recovery import _live_rows, _merge_live_in_stored_order, display_rows
+        from persistence_assembly import open_persistence_reader
+        store = handles.enter_context(open_persistence_reader(Path(db_path)))
+        store.ready()
+    except Exception:
+        handles.close()
+        return None
+    with handles:
+        _, display, truncated = display_rows(store, tip)
+        rows = [{**{k: v for k, v in row.items() if k != "_row_id"}, "row_id": row["_row_id"]}
+                for row in _merge_live_in_stored_order(display, _live_rows(store, tip))]
+        if truncated and rows:
+            rows[0]["archived_truncated"] = True
+        return len(json.dumps(rows, ensure_ascii=False).encode("utf-8", "surrogatepass"))
+
+
+def stored(db, ids):
+    """The answer's bytes from the store's columns: the tip's active rows, and the lineage's other rows up to
+    RESUME_HISTORY_BYTES (the archive's whole budget, which Hermes counts with non-ASCII escaped, so never fewer
+    bytes than it sends), each row every column it holds, as JSON in UTF-8, and ROW_KEYS_ALLOWANCE. That is every
+    column an answer's row is made of and some it is not (session_id, token_count, active, compacted,
+    display_identity, display_order), so it errs high."""
+    db.text_factory = lambda b: b.decode("utf-8", "replace")
+    tip = ids[-1]
+
+    def counted(cursor):
+        names = [d[0] for d in cursor.description]
+        return sum(ROW_KEYS_ALLOWANCE + len(json.dumps({n: enc(v) for n, v in zip(names, row) if v is not None},
+                                                       ensure_ascii=False).encode("utf-8")) for row in cursor)
+    marks = ",".join("?" * len(ids))
+    live_rows = counted(db.execute("select * from messages where session_id = ? and active = 1", (tip,)))
+    archived = counted(db.execute("select * from messages where session_id in (%s) and not (session_id = ? and "
+                                  "active = 1)" % marks, ids + [tip]))
+    return live_rows + min(archived, RESUME_HISTORY_BYTES)
+
+
 def merged(under, over):
     """over's keys over under's, per leaf as Hermes merges a managed scope: a mapping key by key, any
     other value (a list among them) whole."""
@@ -609,7 +681,7 @@ CHECKOUT_INTERNALS = (
 # WHAT THE RUN'S CONTRACT READS OF HERMES'S OWN CODE, before and apart from checkout handing (the overlay, the guard,
 # the route and the store's carry): judged where each is read, as before, never by the gate. The overlay refuses a
 # run it cannot install; the guard's own failure is no verdict; a route or renew it cannot read starts a session of
-# the run's own.
+# the run's own; a history live cannot count through them is counted from the store's columns.
 CONTRACT_INTERNALS = (
     ("hermes_cli.managed_scope", "get_managed_dir"), ("hermes_cli.managed_scope", "load_managed_config"),
     ("hermes_cli.config", "load_config"), ("hermes_cli.config", "read_raw_config"),
@@ -618,6 +690,10 @@ CONTRACT_INTERNALS = (
     ("hermes_cli.env_loader", "load_hermes_dotenv"), ("hermes_cli.gateway_chat", "env_launch_flags"),
     ("hermes_cli.plugins_discovery", "gate_manifest"), ("hermes_cli.skills_config", "get_disabled_skills"),
     ("tools.mcp_tool_config", "_suspicious_mcp_issues"), ("hermes_cli.tools_config", "_get_platform_tools"),
+    ("persistence_assembly", "open_persistence_reader"), ("gateway.session_local_recovery", "display_rows"),
+    ("gateway.session_local_recovery", "_live_rows"),
+    ("gateway.session_local_recovery", "_merge_live_in_stored_order"),
+    ("gateway.session_local_recovery", "RESUME_HISTORY_BYTES"),
 )
 
 
@@ -1049,15 +1125,15 @@ def guard(plugin, servers, skills):
 
 
 COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "overlay": (overlay, 3),
-            "top": (top, 1), "requests": (requests, 3), "route": (route, 3), "servers": (servers, 2), "guard": (guard, 3),
-            "plugoff": (plugoff, 1), "gate": (gate, 4)}
+            "top": (top, 1), "requests": (requests, 3), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
+            "guard": (guard, 3), "plugoff": (plugoff, 1), "gate": (gate, 4)}
 
 if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command is None or len(sys.argv) != command[1] + 2:
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
                          "restore MEMBER DB POLICY TITLE | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER | "
-                         "route DB TITLE MODEL | "
+                         "route DB TITLE MODEL | live DB TITLE LIMIT | "
                          "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | "
                          "gate PEEK OUT MODEL BOUND\n")
         sys.exit(2)

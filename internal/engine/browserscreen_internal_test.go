@@ -446,17 +446,21 @@ func heldOnceRead(t *testing.T, s mcpbridge.Browser) browser.Hold {
 
 // EVERY JOB'S SCREEN ON A NODE SHARES THE NODE'S LIMITS: built on the
 // engine's one set, two jobs' hubs pay into one node bucket, so one job's
-// post can spend what another's then waits for.
+// post can spend what another's then waits for. The limits' clock stands
+// still, so the bucket refills nothing however long the second job's bridge
+// takes to open.
 //
 // Mutation: build each hub on limits of its own, and the second job's post
 // is taken.
 func TestEveryJobsScreenOnANodeSharesItsLimits(t *testing.T) {
 	t.Parallel()
 	one := costlimit.Rates{PrincipalRate: 100, PrincipalBurst: 100, ScopeRate: 1, ScopeBurst: 1}
+	at := time.Now()
+	still := func() time.Time { return at }
 	e := &Engine{bridge: bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"),
 		BaseURL: "https://engine.example.com"}),
-		screenLimits: screen.Limits{Frames: costlimit.New(one, nil), States: costlimit.New(one, nil),
-			Checkins: costlimit.New(one, nil), Outcomes: costlimit.New(one, nil)},
+		screenLimits: screen.Limits{Frames: costlimit.New(one, still), States: costlimit.New(one, still),
+			Checkins: costlimit.New(one, still), Outcomes: costlimit.New(one, still)},
 		screenPublisher: screenPublisherOn(t, memory.New())}
 	_ = e.bridge.Handler()
 	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}

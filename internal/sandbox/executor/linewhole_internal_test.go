@@ -17,7 +17,7 @@ import (
 )
 
 // THE WHOLE-LINE READS OF A BOUNDED WALK'S RECORDS (Kimi Code's, Copilot's,
-// Pi's, Grok Build's, Muse Code's and Cursor Agent's) are the oracles a
+// Pi's, Grok Build's and Muse Code's) are the oracles a
 // person's read and a collection's read on the walk are held to: each line
 // held and decoded whole, as the reads were before they moved onto the walk,
 // with what the walk decides applied where it decides it, past the value
@@ -183,9 +183,16 @@ func boundedLines() []string {
 //
 // Mutation: count the break apart from the bound or a line's size, count a
 // line past it toward the lines bound, or take one past it as a line: a case
-// fails.
+// fails. Admit cases without a slot of [atBound], and more than
+// [atBoundAtOnce] are read at once (#2474).
 func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 	t.Parallel()
+	t.Cleanup(func() {
+		if got := atBound.mostAdmitted(); got > atBoundAtOnce {
+			t.Errorf("%d at-the-bound cases were read at once, past the %d the package's race binary has "+
+				"room for", got, atBoundAtOnce)
+		}
+	})
 	type harness struct {
 		name          string
 		walk, whole   carrier
@@ -193,7 +200,7 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 		note, receipt string
 		head          string
 		// held and oracle are a collection's read and its oracle, nil where
-		// the harness's record confirms no note (Cursor Agent's).
+		// this table holds no whole-line oracle of it (Grok Build's).
 		held, oracle func(context.Context, io.Reader, []ServedTake) ([]string, error)
 		// bound is the harness's line bound, its break among it, 0 for
 		// [maxLineBytes].
@@ -231,17 +238,6 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 			note:    `{"type":"user","id":"u1","content":[{"text":"one"}]}`,
 			receipt: `{"type":"gemini","id":"m1","content":"ok"}`,
 			head:    `{"type":"gemini","id":"m2","content":"at the bound","pad":"`},
-		{name: GrokName, walk: Grok{}, whole: wholeGrok{}, members: grokMembers,
-			held: func(ctx context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
-				return notesBenchTokens(grokHeld(ctx, r, nil))
-			},
-			oracle: func(_ context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
-				return notesBenchTokens(grokHeldWhole(r))
-			},
-			note: grokHookLine(grokHookHeads[0], "## A note from ada\n\nUse main.\n\n", claudeTakeToken(notesBenchTake),
-				grokReminderTail, "system_reminder"),
-			receipt: `{"type":"assistant","content":"ok"}`,
-			head:    `{"type":"tool_result","tool_call_id":"c1","content":"at the bound","pad":"`},
 		{name: MuseName, walk: Muse{}, whole: wholeMuse{}, members: museMembers,
 			held: func(ctx context.Context, r io.Reader, _ []ServedTake) ([]string, error) {
 				return notesBenchTokens(museHeld(ctx, r, museHooksDigest, map[string]bool{
@@ -277,7 +273,7 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 				`"input_text","text":"one"}]}}`,
 			receipt: `{"type":"response_item","payload":{"type":"function_call","name":"x","arguments":"{}"}}`,
 			head:    `{"type":"compacted","payload":{"message":"at the bound"},"pad":"`},
-		{name: CursorAgentName, walk: CursorAgent{}, whole: wholeCursor{}, members: cursorMembers,
+		{name: GrokName, walk: Grok{}, whole: wholeGrok{}, members: grokMembers,
 			note:    `{"user":{"content":[{"text":{"text":"one"}}]}}`,
 			receipt: `{"assistant":{"content":[{"text":{"text":"ok"}}]}}`,
 			head:    `{"tool":{"toolCallId":"c1","content":[{"text":{"text":"at the bound"}}]},"pad":"`},
@@ -291,38 +287,58 @@ func TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid(t *testing.T) {
 			r.bounds.ReadLines = 3 + strings.Count(h.note, "\n")
 			for _, c := range []struct {
 				name  string
-				lines []string
+				lines func() []string
 				torn  bool
 			}{
-				{"a line of the bound less its break", []string{h.note, line(bound - 1), h.receipt}, false},
-				{"a line of the bound and its break", []string{h.note, line(bound), h.receipt, h.receipt}, false},
-				{"a last line of the bound", []string{h.note, h.receipt, line(bound)}, true},
-				{"a last line past the bound", []string{h.note, h.receipt, line(bound + 1)}, true},
-				{"a receipt past the bound in its blanks", []string{h.note, blanks(bound)}, false},
-				{"a line past the bound whose break its size shows", []string{h.note, line(bound&^(1<<20-1) + pastBreakShown),
-					h.receipt}, false},
+				{"a line of the bound less its break", func() []string {
+					return []string{h.note, line(bound - 1), h.receipt}
+				}, false},
+				{"a line of the bound and its break", func() []string {
+					return []string{h.note, line(bound), h.receipt, h.receipt}
+				}, false},
+				{"a last line of the bound", func() []string { return []string{h.note, h.receipt, line(bound)} }, true},
+				{"a last line past the bound", func() []string {
+					return []string{h.note, h.receipt, line(bound + 1)}
+				}, true},
+				{"a receipt past the bound in its blanks", func() []string { return []string{h.note, blanks(bound)} }, false},
+				{"a line past the bound whose break its size shows", func() []string {
+					return []string{h.note, line(bound&^(1<<20-1) + pastBreakShown), h.receipt}
+				}, false},
 			} {
-				members := h.members(c.lines)
-				members[0].torn = c.torn
-				archive := boundedArchiveOf(t, members...)
-				if got, want := personReadOf(t, h.walk, archive, r), personReadOf(t, h.whole, archive, r); got != want {
-					t.Errorf("%s:\n%s", c.name, firstApart(got, want))
-				}
-				if h.held == nil {
-					continue
-				}
-				record := strings.Join(c.lines, "\n")
-				if !c.torn {
-					record += "\n"
-				}
-				takes := served("one")
-				want, wantErr := h.oracle(t.Context(), strings.NewReader(record), takes)
-				if got, err := h.held(t.Context(), strings.NewReader(record), takes); fmt.Sprint(err) != fmt.Sprint(wantErr) ||
-					!slices.Equal(got, want) {
-					t.Errorf("%s: a collection holds %v (%v), want %v (%v)", c.name, got, err, want, wantErr)
-				}
+				atBound.read(t, func() {
+					boundedLineCase(t, h.walk, h.whole, h.members, h.held, h.oracle, r, c.name, c.lines(), c.torn)
+				})
 			}
 		})
+	}
+}
+
+// boundedLineCase is one case of
+// [TestABoundedLineAtTheLineBoundIsReadAndOnePastItSaid], its lines built by
+// the caller inside [atBound] and dropped once it returns.
+func boundedLineCase(t *testing.T, walk, whole carrier, members func([]string) []boundedMember,
+	held, oracle func(context.Context, io.Reader, []ServedTake) ([]string, error),
+	r personRead, name string, lines []string, torn bool) {
+
+	t.Helper()
+	ms := members(lines)
+	ms[0].torn = torn
+	archive := boundedArchiveOf(t, ms...)
+	if got, want := personReadOf(t, walk, archive, r), personReadOf(t, whole, archive, r); got != want {
+		t.Errorf("%s:\n%s", name, firstApart(got, want))
+	}
+	if held == nil {
+		return
+	}
+	record := strings.Join(lines, "\n")
+	if !torn {
+		record += "\n"
+	}
+	takes := served("one")
+	want, wantErr := oracle(t.Context(), strings.NewReader(record), takes)
+	if got, err := held(t.Context(), strings.NewReader(record), takes); fmt.Sprint(err) != fmt.Sprint(wantErr) ||
+		!slices.Equal(got, want) {
+		t.Errorf("%s: a collection holds %v (%v), want %v (%v)", name, got, err, want, wantErr)
 	}
 }
 

@@ -22,12 +22,12 @@
   - `internal/coord/kv.TestFleetContract`
   - `internal/coord/memory.TestFleetContract`
   - `internal/coord/kv.TestEveryPositionsFamilyIsDeclaredAtTheBoundItsWidestRecordFits`
-  - `internal/kubeapi.TestATimedReadAnswersTheServersClockAndRefusesNone`
-  - `internal/kubeapi.TestPodMetricsAreListedAndARefusalIsItsStatus`
-  - `internal/kubeapi.TestAQuantityIsReadExactlyAndRoundedDown`
   - `internal/api.TestTheUsageTotalsCarryTheBoxMeterRoundedOnceSummed`
   - `internal/api.TestABoxMeterHoldingLessThanTheMarkBeginsANewEpoch`
   - `internal/api.TestTwoNodesAnsweringWhileTheMeterWritesMintNoEpoch`
+  - `internal/sandbox.TestATimedReadIsTheAPIServersClock`
+  - `internal/sandbox.TestAMetricsSampleIsReadInWholeMillicoresAndMiBRoundedDown`
+  - `internal/sandbox.TestABoxWhoseNodeLeftTheFleetIsEndedByTheMeter`
 - **Measured:** a shard at its widest (56 boxes of 64-byte UIDs, every figure and instant at its largest, and its last pass) is 15,188 bytes, within the positions register's small value bound of 16,384. The 32 shards file 1,792 boxes, but boxes hash to them unevenly: simulated, some shard is full 0.8% of the time at 1,100 boxes, live and retained, 4.7% at 1,200 and 23% at 1,300.
 - **Tag-status:** unreleased
 
@@ -69,10 +69,10 @@ store:
   still, box time goes on, and the engine logs
   `kubernetes_box_metrics_unavailable` once, and
   `kubernetes_box_metrics_available` once they return.
-- **Nothing a box reports about itself is counted.** Its helper's cgroup
-  reading sizes its own seat's next box
-  ([ADR-0194](0194-a-kubernetes-box-asks-for-what-its-seats-last-boxes-used.md))
-  and nothing else.
+- **Nothing a box reports about itself is counted.** Every figure is the pod's
+  record or the cluster's metrics. Each sample also raises the box's peak CPU
+  and memory on its entry, which size its seat's next box
+  ([ADR-0194](0194-a-kubernetes-box-asks-for-what-its-seats-last-boxes-used.md)).
 
 **A box is counted in full before its pod goes.** The node that ends a box
 reads its pod and the API server's time, and counts it to its end before it
@@ -88,6 +88,13 @@ that made a box pod deletes it once it ends, so **the meter deletes an ended
 pod no node removed**: ten minutes after it ended, by its UID, once its
 figures are filed, with its Secret. A node that left, or one whose name
 changed, then holds none of the meter's room.
+**The meter also ends a running box whose node left the fleet.** Each pass
+asks the fleet's roster about every node of its own fleet that owns a box pod
+not yet ended (the pod's `crewlet.ai/box-owner` annotation, `<fleet>/<node>`),
+once a node; a box whose node has been absent for the host grace and four
+polls, by the API server's clock, is counted to its end and deleted by its UID,
+its peaks kept for its seat. A node the roster cannot answer for is not judged,
+and another fleet's box never is.
 **So no box pod carries a finalizer**, and the block's `finalizers` setting is
 removed: a deleted box pod goes at once and frees its room in the quota.
 
@@ -124,9 +131,9 @@ that leaves for good takes the count of its live boxes with it, and a box
 another node finds after a restart has two counters or none. One reader of
 every pod's record counts every box once, whichever node made it.
 
-The box's helper already reads the box's cgroup, but code in the box runs as
-the helper's user and can change what it reports. The pod's record and the
-kubelet's metrics are the cluster's.
+Reading the box's own cgroup from inside it would let code in the box change
+what it reports. The pod's record and the kubelet's metrics are the
+cluster's.
 
 A finalizer each box pod carries until a meter has read it would make the
 meter's absence hold every deleted pod and its room in the quota for ever.

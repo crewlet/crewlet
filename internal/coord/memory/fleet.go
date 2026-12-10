@@ -30,6 +30,11 @@ import (
 //   - A rate window keyed by its start instant, so callers in one window share
 //     a counter and the next starts at zero with nothing to delete.
 type Fleet struct {
+	// Clock is the store's clock, which a record's stored instant is read
+	// off ([coord.StoodFor]), as the broker stamps an entry with its
+	// leader's. Nil means time.Now. Set before the twin is shared.
+	Clock func() time.Time
+
 	mu sync.Mutex
 
 	windows   map[windowKey]int
@@ -116,6 +121,9 @@ type Fleet struct {
 	// records one.
 	trashReap []byte
 
+	// storageCount is the last storage count, nil until one is recorded.
+	storageCount *coord.StorageCount
+
 	// uploadLedger is the upload reservations' ledger, version 0 until one
 	// is written, and uploads each upload's record by its id.
 	uploadLedger versioned
@@ -135,6 +143,7 @@ type Fleet struct {
 	positions   map[string]coord.NodePositions
 	retirements map[string]coord.NodeRetirement
 	stamps      map[string]coord.CaptureStampRecord
+	clocks      map[string]coord.NodeClock
 	holds       map[string]coord.TrimHold
 	floors      map[string]coord.TrimFloor
 	feedMarks   map[string]coord.FeedMark
@@ -248,6 +257,14 @@ type rebaseEntry struct {
 }
 
 var _ coord.Fleet = (*Fleet)(nil)
+
+// storedNow is the instant the twin stores a record at, on its own clock.
+func (f *Fleet) storedNow() time.Time {
+	if f.Clock != nil {
+		return f.Clock().UTC()
+	}
+	return time.Now().UTC()
+}
 
 // NewFleet returns an empty twin.
 func NewFleet() *Fleet {

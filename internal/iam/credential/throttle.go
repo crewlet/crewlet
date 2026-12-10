@@ -273,8 +273,26 @@ func (t *Throttle) AdmitSecondFactor(ctx context.Context, person string) (*Ticke
 	return t.admit(ctx, t.factorOf(person))
 }
 
+// AdmitRefusals decides whether an attempt may proceed on the pair's REFUSED
+// attempts alone: one in flight counts nothing, and only [Ticket.Fail] climbs
+// the curve. For a credential whose check is cheap and whose honest sender
+// sends in bursts (an issuer's pushed notices), so that a burst of good ones
+// is never held behind itself while a run of bad ones is still slowed.
+func (t *Throttle) AdmitRefusals(ctx context.Context, a Attempt) (*Ticket, error) {
+	if a.Source == "" || a.Subject == "" {
+		return nil, nil
+	}
+	return t.admitAs(ctx, t.pairOf(a.Subject, SourceKey(a.Source)), false)
+}
+
 // admit is [Throttle.Admit] and [Throttle.AdmitSecondFactor] past the key.
 func (t *Throttle) admit(ctx context.Context, pair string) (*Ticket, error) {
+	return t.admitAs(ctx, pair, true)
+}
+
+// admitAs is every admission past the key: pended counts the attempt against
+// its pair while it is in flight.
+func (t *Throttle) admitAs(ctx context.Context, pair string, pended bool) (*Ticket, error) {
 	t.mu.Lock()
 	now := t.now()
 	wait := t.waitLocked(pair, now)
@@ -283,13 +301,15 @@ func (t *Throttle) admit(ctx context.Context, pair string) (*Ticket, error) {
 		return nil, &Throttled{RetryAfter: wait}
 	}
 	start := now.Add(wait)
-	t.pend(pair, start)
+	if pended {
+		t.pend(pair, start)
+	}
 	if wait > 0 {
 		t.delayed++
 	}
 	t.mu.Unlock()
 
-	ticket := &Ticket{t: t, pair: pair, at: start}
+	ticket := &Ticket{t: t, pair: pair, at: start, pended: pended}
 	if wait > 0 {
 		t.sleep(ctx, wait)
 		t.mu.Lock()
@@ -312,11 +332,13 @@ func (t *Throttle) admit(ctx context.Context, pair string) (*Ticket, error) {
 // Until resolved it counts against its pair as a failure, so a burst of
 // concurrent guesses at one account is served one after another along the
 // curve. A success refunds it; a request that verified nothing releases it.
+// One [Throttle.AdmitRefusals] admitted counts nothing until it fails.
 type Ticket struct {
-	t    *Throttle
-	pair string
-	at   time.Time
-	done atomic.Bool
+	t      *Throttle
+	pair   string
+	at     time.Time
+	pended bool
+	done   atomic.Bool
 }
 
 // Fail resolves the attempt as a credential that did not prove itself, and
@@ -344,7 +366,7 @@ func (k *Ticket) Fail() (reachedCeiling bool) {
 	if at.Before(k.at) {
 		at = k.at
 	}
-	t.unpend(k.pair, k.at)
+	k.unpend()
 	p := t.pairs.take(k.pair)
 	p.prune(now.Add(-Window))
 	before := len(p.fails)
@@ -364,7 +386,7 @@ func (k *Ticket) Succeed() {
 	t := k.t
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.unpend(k.pair, k.at)
+	k.unpend()
 	t.pairs.drop(k.pair)
 }
 
@@ -380,9 +402,17 @@ func (k *Ticket) Release() {
 	t := k.t
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.unpend(k.pair, k.at)
+	k.unpend()
 	if p := t.pairs.get(k.pair); p != nil && p.empty(t.now()) {
 		t.pairs.drop(k.pair)
+	}
+}
+
+// unpend takes a resolved ticket's attempt out of its pair's count, where it
+// was counted. Held under the lock.
+func (k *Ticket) unpend() {
+	if k.pended {
+		k.t.unpend(k.pair, k.at)
 	}
 }
 

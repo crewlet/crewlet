@@ -74,9 +74,10 @@ type DomainLog struct {
 	// ([DomainLog.Members]).
 	members atomic.Int32
 
-	// watchTiming is every duration a watch on this log waits on; the ZERO
-	// VALUE IS PRODUCTION ([DomainLog.watching]). Only this package's tests
-	// set it, for [Queue.timing]'s reason, before the log's first Watch.
+	// watchTiming is every duration a watch on this log waits on, and a
+	// group's heartbeat; the ZERO VALUE IS PRODUCTION ([DomainLog.watching]).
+	// Only this package's tests set it, for [Queue.timing]'s reason, before
+	// the log's first Watch or Group.
 	watchTiming watchTiming
 }
 
@@ -92,6 +93,7 @@ func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error
 	l := &DomainLog{js: q.js, stream: s, name: stream, q: q, arrival: q.recordArrival(s),
 		info: func(ctx context.Context) (*jetstream.StreamInfo, error) {
 			// A HANDLE OF THIS REQUEST'S OWN — see [DomainLog.info].
+			//metaterm:bound l.info is asked only through jsprovision.ReadWith (DomainLog.stateInfo)
 			fresh, err := q.js.Stream(ctx, stream)
 			if err != nil {
 				return nil, err
@@ -413,14 +415,18 @@ func (l *DomainLog) Stats(ctx context.Context) (LogStats, error) {
 // gate concluded may go.
 //
 // Nothing here re-decides: the gate's minimum is taken where it can be tested
-// without a broker, and the only judgement here is that removing nothing is
-// not worth a round trip. A purge at N leaves N itself, so a caller that
-// established every node committed THROUGH N − 1 passes N as it is.
+// without a broker, and the only judgement here is that removing nothing is not
+// worth a round trip. A purge at N leaves N itself, so a caller that
+// established every node committed THROUGH N − 1 passes N as it is. Asked as a
+// metadata write ([jsprovision.Timing.Write]): a purge below N asked twice
+// removes what it removed once.
 func (l *DomainLog) Purge(ctx context.Context, upTo uint64) error {
 	if upTo == 0 {
 		return nil
 	}
-	if err := l.stream.Purge(ctx, jetstream.WithPurgeSequence(upTo)); err != nil {
+	if err := l.q.provisioning().Write(ctx, func(ctx context.Context) error {
+		return l.stream.Purge(ctx, jetstream.WithPurgeSequence(upTo))
+	}, nil); err != nil {
 		return fmt.Errorf("jetstream: purge %q below %d: %w", l.name, upTo, err)
 	}
 	return nil
@@ -444,7 +450,12 @@ func (l *DomainLog) SetMaxBytes(ctx context.Context, maxBytes uint64) error {
 	}
 	config := info.Config
 	config.MaxBytes = int64(maxBytes)
-	_, err = l.js.UpdateStream(ctx, config)
+	// ASKED AS A METADATA WRITE ([jsprovision.Timing.Write]): the same whole
+	// configuration applied twice is applied once.
+	err = l.q.provisioning().Write(ctx, func(ctx context.Context) error {
+		_, updateErr := l.js.UpdateStream(ctx, config)
+		return updateErr
+	}, nil)
 	if jsprovision.OutOfCapacity(err) {
 		// NAMED, as a refused create is: the broker answers a raise it
 		// cannot reserve with the same codes, and the refusal wrote nothing,
@@ -540,16 +551,17 @@ func (l *DomainLog) Watch(ctx context.Context, filter string, h WatchHandler) (*
 	return w, nil
 }
 
-// watchHeartbeat is how often the broker tells an idle watch that its consumer
-// still serves it; two missed is a loss ([lostConsumer]).
+// pullHeartbeat is how often the broker tells an idle pull, a watch's or a
+// group's ([DomainLog.Group]), that its consumer still serves it; two missed
+// is a loss ([lostConsumer]).
 //
 // FIVE SECONDS, the client library's heartbeat for its ordered consumer, the
 // other reader that replaces a lost consumer rather than wait (nats.go's
 // jetstream/pull.go): a lost member is noticed within ten seconds, where a
-// plain pull's fifteen left a watch deaf for thirty. The pull's other settings
+// plain pull's fifteen left a reader deaf for thirty. The pull's other settings
 // are the library's defaults: a request standing thirty seconds, renewed as it
 // ends, and five hundred records, a few hundred kilobytes of headers at most.
-const watchHeartbeat = 5 * time.Second
+const pullHeartbeat = 5 * time.Second
 
 // watchRetry and watchRetryCeiling space the attempts to replace a lost
 // consumer — at once, then a second later, doubling to ten seconds — spread by
@@ -569,21 +581,21 @@ const (
 // watchTiming is every duration a watch waits on — see
 // [DomainLog.watchTiming].
 type watchTiming struct {
-	// heartbeat is the broker's idle heartbeat to the watch's pull.
+	// heartbeat is the broker's idle heartbeat to the watch's pull, and to
+	// a group's.
 	heartbeat time.Duration
 	// recheck is how often the watch reads its connection's reconnect
 	// count, and how soon a read of the log's end that failed is asked
 	// again: every heartbeat, in production.
 	recheck time.Duration
-	// attempt bounds one create of a replacement consumer: in production the
-	// client's default request timeout, five seconds. A create is answered
-	// once the metadata group commits it and its one member leads it —
-	// milliseconds when healthy — and one lost with a member going down is
-	// asked again under the SAME name, answered with the consumer already
-	// made. Not the provisioning's write term ([jsprovision.AskTerm]), sized
-	// for a replicated group's election this consumer has none of, which
-	// would hold the watch deaf. It also bounds [DomainWatch.placeGap]'s read
-	// of the log's end, hedged like every state read ([DomainLog.stateInfo]).
+	// attempt bounds one create of a replacement consumer: in production a
+	// metadata write's term ([jsprovision.AskTerm]). A loaded member takes
+	// seconds over a create's file-store work, and an ask abandoned sooner
+	// queues the next behind the same backlog, so none is ever taken (#2482);
+	// one lost with a member going down is asked again under the SAME name,
+	// answered with the consumer already made. It also bounds
+	// [DomainWatch.placeGap]'s read of the log's end, hedged like every state
+	// read ([DomainLog.stateInfo]).
 	attempt time.Duration
 	// retry and retryCeiling space the attempts to replace a lost consumer.
 	retry, retryCeiling time.Duration
@@ -620,8 +632,8 @@ func (l *DomainLog) watching() watchTiming {
 	if l.watchTiming != (watchTiming{}) {
 		return l.watchTiming
 	}
-	return watchTiming{heartbeat: watchHeartbeat, recheck: watchHeartbeat,
-		attempt: l.js.Options().DefaultTimeout,
+	return watchTiming{heartbeat: pullHeartbeat, recheck: pullHeartbeat,
+		attempt: l.q.provisioning().AskTerm,
 		retry:   watchRetry, retryCeiling: watchRetryCeiling}
 }
 
@@ -730,7 +742,12 @@ func (w *DomainWatch) begin(ctx context.Context, gen uint64) error {
 	// loss's Gap reaches, or this consumer delivers it.
 	reconnects := w.l.js.Conn().Stats().Reconnects
 	w.l.q.noteConsumerProposal()
-	cons, err := w.l.js.CreateConsumer(ctx, w.l.name, w.config(name))
+	var cons jetstream.Consumer
+	err := w.l.q.provisioning().Write(ctx, func(ctx context.Context) error {
+		var err error
+		cons, err = w.l.js.CreateConsumer(ctx, w.l.name, w.config(name))
+		return err
+	}, func(int) { w.l.q.noteConsumerProposal() })
 	if err != nil {
 		return fmt.Errorf("create the consumer %s: %w", name, err)
 	}

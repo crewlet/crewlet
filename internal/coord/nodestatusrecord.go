@@ -164,8 +164,8 @@ type NodeStatusRecords interface {
 	// NodeStatusRecords is every node's record the store still holds,
 	// ordered by node, each counted whole or not at all
 	// ([AssembleNodeStatusRecords]), from its own row and the classes read
-	// names, one certified pass each: an unreadable store is an error,
-	// never a fleet that reports nothing. Readers count them through
+	// names, in one certified pass: an unreadable store is an error, never a
+	// fleet that reports nothing. Readers count them through
 	// [LiveNodeStatuses].
 	NodeStatusRecords(ctx context.Context, read NodeStatusRead) ([]NodeStatusRecord, error)
 
@@ -530,7 +530,7 @@ func (s RunnerState) Valid() bool {
 
 // RunnerStatus is each executor cell's readiness on one node.
 type RunnerStatus struct {
-	Direct, Container, Remote, Kubernetes RunnerCell
+	Direct, Container, Kubernetes RunnerCell
 }
 
 // RunnerCell is one cell's probe result: its state, what the probe found, and

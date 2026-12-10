@@ -82,12 +82,12 @@ variables to run them by hand, with `CREWLET_REQUIRE_PREREQUISITES=1` to make a
 missing one fail. A git named there must be an absolute path to a build of its
 floor's own series (2.55.x, 2.40.x); a newer git is refused naming the variable.
 
-ci.yml's `git recipe (macOS)` job runs `make test-gitproc` (gitproc's own suite
+ci.yml's `macOS` job runs `make test-gitproc` (gitproc's own suite
 on the three pins) on macOS for every pull request, so the recipe's macOS branch
 is built where a Mac contributor builds it; on Linux `make test` runs the same
-packages. Its `harness capture (macOS)` job runs `make test-capture` the same
-way: internal/flock's pin cases, a harness's output capture cases and
-internal/sockcount's suite, which rest on darwin calls no Linux job makes.
+packages. It then runs `make test-capture`: internal/flock's pin cases, a
+harness's output capture cases and internal/sockcount's suite, which rest on
+darwin calls no Linux job makes.
 
 **What fetching Chromium takes**: `curl`, `unzip` and the same SHA-256 tool;
 `zip` for `make chromium-test` (the recipe's own suite, in `make check`); and on
@@ -358,8 +358,11 @@ four binaries at a time, on any machine, compiled first the same way. Four, not 
 one per core, keeps every machine at the per-core load of CI's four-vCPU runners,
 where the suite's timing bounds are measured.
 
-**In CI each half runs on several runners at once.** A `test plan` job deals each
-half into shards by measured weight (the race half by each package's CPU, since
+**In CI each half runs on several runners at once.** A `test plan` job sizes
+each half, and the dashboard's unit suite, from the measurement: every suite
+gets the shards it needs to end near the longest unit the measurement names,
+which no shard can end before (`go run ./internal/solo/partition size`). It
+deals each half into its shards by measured weight (the race half by each package's CPU, since
 its runners are CPU-bound, and the solo half by wall time): every package whole
 in one shard or, when heavier or longer than a shard, dealt by top-level test
 across several, every test in exactly one piece. Each `test (race) I/N` leg runs
@@ -388,14 +391,17 @@ CPU in `make test`'s half, and its wall time in `make test-solo`'s, which runs
 one package at a time; skipgate reads a package's CPU at its test binary, through
 go test's `-exec`, which it hands the `go test` it runs whenever `TEST_TIMINGS`
 is set. The file must exist (`internal/solo/partition` refuses one it cannot
-open), and an empty file is `go list`'s order. CI's weights are the shards'
-timings from the last passing run on `main`, merged by `go run
-./internal/solo/partition merge`. The Actions cache keeps them for CI, and each
-run also publishes them as its `test-weights` artifact, which a local run can
-download with `gh run download <run-id> -n test-weights`. Under each package's
+open), and an empty file is `go list`'s order. CI's weights are `main`'s
+measurement, the `test-weights` artifact each run's `measure the suite` job
+publishes: the measurement its plan dealt from, each package moved half the way
+to what this run's shards timed, red shards included (`go run
+./internal/solo/partition measure`). A local run can download it with `gh run
+download <run-id> -n test-weights`. Under each package's
 line the file names each of its top-level tests' share of the package's time
 (each moment divided among the tests running in it), which is where to look for
-what a slow package spends its time on; the gate's last lines say how
+what a slow package spends its time on, and its `-parallel`, `-solo` and
+`-dashboard` lines are each sharded suite's summed wall time and CPU-seconds;
+the gate's last lines say how
 much CPU the run used against the CPUs it had (telling a shard short of cores
 from one that waits) and list the run's slowest tests and subtests. None of the
 three variables changes which packages are in a half; left unset, `make test` is
@@ -565,9 +571,11 @@ The prerequisites that legitimately vary by machine:
   `pi_extension_internal_test.go` and `pi_contract_test.go` drive Pi's extension
   (`pi_extension.mjs`) through `pi_extension_probe.mjs`, a stand-in of pi's
   extension API, beside a stand-in of the one module of pi's it imports; and
-  `cursorcarry_internal_test.go` and `cursor_home_test.go` run Cursor Agent's
-  helper (`cursor_helper.mjs`) on real chat stores of the release, which it
-  reads with node's own SQLite. That package is in the parallel half, so `make test` requires node and CI's race
+  `grok_internal_test.go` and `grok_trim_internal_test.go` run Grok Build's
+  helper (`grok_helper.mjs`) on session stores of the release, which it reads
+  with node's own SQLite; and `gemini_count_test.go` runs Gemini CLI's
+  count receiver (`gemini_count.mjs`), reading what it holds through
+  `gemini_count_held_probe.mjs`. That package is in the parallel half, so `make test` requires node and CI's race
   shards install it; the probes find node by the same rule as the replay. The
   plugins, the driver, the extension and the helper import nothing a box
   installs, so no npm.
@@ -597,11 +605,20 @@ The prerequisites that legitimately vary by machine:
   it with each. The helper's live view (`internal/browser/boxhelper/live`: the
   screen, the tabs, the check-in and the job's relay) and a person's control
   beside it (`internal/browser/boxhelper/control`: the hold that keeps the
-  model off the browser, and what its pages ask a person) run the same way,
-  and two suites outside them run the real relay: `internal/browser/screen`
-  carries a real box's screen across the real bridge to a hub, and
-  `internal/sandbox/executor` has a run's own script start the relay and dial
-  a bridge on the token of the session its box started.
+  model off the browser, a person's input applied to it, and what its pages
+  ask a person) run the same way, and two suites outside them run the real
+  relay: `internal/browser/screen` carries a real box's screen across the
+  real bridge to a hub, and `internal/sandbox/executor` has a run's own
+  script start the relay and dial a bridge on the token of the session its
+  box started.
+
+- **Every awk a box may run**, `mawk`, `gawk`, `busybox` and `original-awk`
+  (BWK's): a trimming harness's pack counts its session's media with one awk
+  program, and a box's image may carry any of the four (mawk on Debian and
+  Ubuntu, gawk on Fedora, RHEL and Arch, busybox's on Alpine, BWK's on macOS).
+  `internal/sandbox/executor`'s count tests run it under each, found by the
+  `internal/prereqtest` rule above. Debian and Ubuntu package all four under
+  those names; CI installs what its runner image lacks.
 
 - **`npm`** builds and tests the dashboard. Vitest runs its assertions (the
   wire protocol, the router's history rules, the ordering comparators, the
@@ -776,9 +793,9 @@ The prerequisites that legitimately vary by machine:
   installs, never in its place, so everything above holds for the dashboard
   and every other suite.
 
-  The cost: a new Node major reaches CI with no commit behind it, so the
-  `dashboard` check can go red on a day nobody changed anything. Then the fix
-  is `lts/*` in `ci.yml`'s `dashboard gates` job and in
+  The cost: a new Node major reaches CI with no commit behind it, so CI can go
+  red on a day nobody changed anything. Then the fix is `lts/*` in `ci.yml`'s
+  `&setup-node` step, which every job that runs node aliases, and in
   `dependabot-dashboard.yml`'s `build` job, in the same commit (the current LTS
   lags the newest major and is the same zero-maintenance trade), not a
   hand-maintained number.
@@ -1257,8 +1274,8 @@ names in `with:`, which Dependabot never bumps, each for the reason at its line
 
 The configuration is [`.github/dependabot.yml`](.github/dependabot.yml): one
 entry per surface on a weekly schedule, with the commit prefix its bumps carry,
-plus three grouping rules on the dashboard's npm entry. CI runs on each pull
-request and decides whether it lands. Twelve things to know:
+plus three grouping rules on the dashboard's npm entry and one on Go's. CI runs
+on each pull request and decides whether it lands. Thirteen things to know:
 
 - **The React family is grouped.** `react`, `react-dom`, `@types/react` and
   `@types/react-dom` arrive in one pull request, because **react-dom checks at
@@ -1290,6 +1307,10 @@ request and decides whether it lands. Twelve things to know:
   is the scope's convention, so a package `ui` comes to pin is grouped with no
   edit. It also takes `@crewlethq/artifact-kit`, which nothing pins, so a
   design-system release arrives as one pull request.
+- **The Kubernetes client's modules are grouped.** `k8s.io/api`,
+  `k8s.io/apimachinery`, `k8s.io/client-go`, `k8s.io/metrics` and
+  `k8s.io/streaming` are tagged together, each release requiring the others at
+  its own version, so a bump of one alone does not build.
 - **Nothing else is grouped; that is the rule.** The only other *required* edges
   a bump could split are `@testing-library/react`'s (react and react-dom at
   `^18.0.0 || ^19.0.0`, which ride a minor, and `@testing-library/dom`, a
@@ -1321,13 +1342,10 @@ request and decides whether it lands. Twelve things to know:
   reopen one for a version you turned down.
 - **`docker` and `docker-compose` are two ecosystems**: `Dockerfile`s and Compose
   files; a repository with both needs both entries.
-- **An action pinned to a non-version ref is invisible.** A branch pointer
-  (`@release/v1`) or `@main` yields no update pull requests, so pin actions to a
-  version tag or a full SHA, most of all the one handed an OIDC token. The
-  release and main-image workflows pin every action by **full commit SHA**, with
-  the release in a trailing comment (`@<sha> # v7.2.3`) that Dependabot rewrites
-  with the pin: they hold the registry and the signing identity (and the release
-  workflow the Releases), and an owner can move a version tag under them.
+- **Every action is pinned by full commit SHA**, with its release in a trailing
+  comment (`@<sha> # v7.2.3`) that Dependabot rewrites with the pin. A version
+  tag is a ref its owner can move under every workflow that names it, and a
+  branch pointer (`@release/v1`, `@main`) yields no update pull requests.
 - **The git, Chromium and floor Node pins are watched by a workflow, and a
   bump arrives as an issue, not a pull request.** Every Monday
   [`pins.yml`](.github/workflows/pins.yml) asks kernel.org whether each git pin
@@ -1340,7 +1358,7 @@ request and decides whether it lands. Twelve things to know:
   week](#the-chromium-pin-is-checked-every-week) and [The floor Node is checked
   every week](#the-floor-node-is-checked-every-week).
 - **goreleaser itself floats within its major.** Every goreleaser step in
-  `.github/workflows/release.yml` asks for `version: "~> v2"`, because Dependabot
+  `.github/workflows/release.yml` and `release-check.yml` ask for `version: "~> v2"`, because Dependabot
   never bumps a `with:` input, so an exact version would age unwatched. The major
   is held because `.goreleaser.yaml` is a `version: 2` config: v3 is a hand
   migration of that file in the same change, rehearsed with `make snapshot`.
@@ -1704,7 +1722,7 @@ every week](#the-floor-node-is-checked-every-week)).
    to <b>` for the node pin, `build(deps): bump git's node floor from <a> to
    <b>` or `… client floor …` for a floor.
 
-The pull request runs the snapshot job (builds the image's git from the new pin
+The pull request runs `release-check.yml`'s snapshot (builds the image's git from the new pin
 on both platforms and holds it to the pin), and the suite builds the three gits
 on CI (about four minutes) until `main` saves them. A diff to the pin, to
 [`scripts/git.sh`](scripts/git.sh) or to the key changes the git every Gitlet
@@ -1926,15 +1944,9 @@ caller nobody found.
 
 Check rather than assume: `git tag --merged` lists the tags, and
 `git log <newest tag>..HEAD -- <path>` says whether what you are changing is
-inside one. `v0.1.0` sits on the initial commit, which contains no Go;
-`v1.0.0` is the first release of the engine, so every config field, CLI
-command, event type, API route and schema file it carried has shipped.
-
-A surface a tag has shipped changes additively (a new optional field, command,
-route or event type) in a minor release. **Breaking it** takes the `!` and the
-`BREAKING CHANGE:` footer ([Summary](#summary)), and the release that carries
-it is the next major, whose Go module path takes the `/vN` suffix
-([RELEASING.md](RELEASING.md#cutting-a-release)).
+inside one. As of the only release, `v0.1.0`, the answer is *nothing*: the tag
+sits on the initial commit, which contains no Go, so no package, config field,
+CLI command, event type, API route or schema file has been in a release.
 
 No compatibility is kept with an older build no tag shipped: none is upgraded in
 place, none joins this fleet or shares its broker, and nothing it wrote (rows,
@@ -1942,10 +1954,10 @@ records, blobs, bucket keys, coordination documents, event payloads) is read,
 migrated, swept or tolerated. Code that exists only for such a build (a reader
 for a version this tree never writes, a fallback for a field it always sets, a
 gate waiting for an older build's era to end, a sweep of a bucket only an older
-build created) is deleted. `v1.0.0`, the first tag that carries Go code, is the
-first build anything is owed to: from it on, the next release reads what that
-tag wrote and runs beside it in one fleet; a build between two tags is owed
-nothing (see [RELEASING.md](RELEASING.md)).
+build created) is deleted. The first tag that carries Go code is the first build
+anything is owed to: from it on, the next release reads what that tag wrote and
+runs beside it in one fleet; a build between two tags is owed nothing (see
+[RELEASING.md](RELEASING.md)).
 
 Two things a missing tag still does **not** excuse, because neither is about an
 older build:
@@ -2110,13 +2122,12 @@ renders, calls, copies, runs or links:
   writes: it runs as a non-root user with a read-only root filesystem and only a
   data volume, `/tmp` and the user's home writable, so a new place the engine
   writes is a write the pod refuses.
-- **The engine image and the tag.** The `Dockerfile`, `.goreleaser.yaml`,
-  `make image-context`, `.github/workflows/main-image.yml` and the image job of
-  `.github/workflows/release.yml`: the image's
+- **The engine image and the tag.** The `Dockerfile`, `.dockerignore`,
+  `.goreleaser.yaml`, `make image`, `.github/workflows/main-image.yml` and the
+  build job of `.github/workflows/release.yml`: the image's
   entrypoint, user ID and home directory, platforms, tags and labels (it reads
   the commit from `org.opencontainers.image.revision`) and the workflow's own
-  path and name, which its release verifies the keyless signature against, and
-  `.trivyignore.yaml`, which its release scans its copy of the image with. A
+  path and name, which its release verifies the keyless signature against. A
   `v*` tag is one too: its ADR-0002 rests on this engine having released no tag
   that carries Go code, and each of its releases keeps a copy of the engine it
   was tested against.
@@ -2140,7 +2151,7 @@ When it does:
   image has been rebuilt. Its `CONTRIBUTING.md` ("The engine suite") and
   ADR-0002 say how to run them against another engine: `CREWLET_VERSION` for a
   commit, `CREWLET_IMG` for an image built from a checkout of this repository
-  (`make image-context`). Say what you could not run.
+  (`make image`, tagged `crewlet:dev`). Say what you could not run.
 - **Land the pair back to back, this one first.** Its tests read `main`, so its
   pull request is green only once this change is on `main` and the image
   rebuilt; a change that breaks `crewlet-operator` leaves every run of it that

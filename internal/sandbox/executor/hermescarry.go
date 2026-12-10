@@ -151,7 +151,7 @@ func hermesFinish(paths Paths) string {
 // hermesPack is ONE PACK, the run's script's, a pack on demand and a save
 // alike, at the bounds a take keeps ([trimAt]): [hermesPackAt].
 func hermesPack(paths Paths, staged, dest, nothing string) string {
-	return hermesPackAt(paths, staged, dest, nothing, trimAt)
+	return hermesPackAt(paths, staged, dest, nothing, trimAt())
 }
 
 // hermesPackAt is a pack trimmed past at: the session titled sid dumped by
@@ -177,8 +177,9 @@ func hermesPackAt(paths Paths, staged, dest, nothing string, at trimPoints) stri
 		q(paths.HermesStateDB()), q(paths.WorkDir()+"/hermes-policy"), q(staged+"/in"), hermesArchiveMember,
 		q(paths.HermesCarryErrors()), q(staged+"/error"))
 	line(`    if [ "$pe" = 0 ]; then if %[1]s && %[2]s && %[3]s && %[4]s && %[5]s && mv -f %[6]s %[7]s; then packed=1; %[8]s; else pe=1; fi; fi`,
-		trimStaged(Hermes{}, at, member), repack, trimPacked(Hermes{}, at, member, capture, repack),
-		packDigest(paths, "sid", staged), trimUnmark(dest), capture, q(dest), trimMarked(dest))
+		trimStaged(Hermes{}, at, member), repack, trimPacked(Hermes{}, at, member, staged, repack),
+		packDigest(paths, "sid", staged), packUnmark(dest), capture, q(dest),
+		trimMarked(dest)+"; "+wholeKept(paths, "sid", staged, dest))
 	line(`    [ "$pe" = 0 ] || [ "$pe" = 3 ] || echo "crewlet: the session $sid was not packed to be continued in another box: $(cat %s 2> /dev/null)" >&2`,
 		errs)
 	line(`    rm -rf %s`, q(staged))
@@ -214,7 +215,8 @@ func (Hermes) trimRecord(src, dst string) string {
 // not (a digest not among [Paths.SessionDigests]) or Hermes was cut off in it
 // ([Session.Replaces]), when the archive is RESTORED ([hermesRestore]); only
 // under the launch and model route Hermes froze with it ([hermesPolicy],
-// `route`), and once it holds the run's own standing instructions (`renew`).
+// `route`), once it holds the run's own standing instructions (`renew`), and
+// while its client can load its history (`live`); refused is yes where not.
 func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rewired bool) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -223,13 +225,13 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	// first launch was cut off still continues under it.
 	keep := fmt.Sprintf(`printf '%%s%%s\n' %s "$PWD" > %s-"$sid"`, q(hermesPolicy(req)), q(paths.WorkDir()+"/hermes-policy"))
 	if !session.Continues {
-		line(`sid=%s k=no w=`, q(session.ID))
+		line(`sid=%s k=no w= refused=`, q(session.ID))
 		line(`%s`, keep)
 		b.WriteString(hermesInstallOverlay(paths, paths.HermesOverlayStaged(), directHosts(req), hermesGuarded(req)))
 		return b.String()
 	}
 	carried := q(paths.SessionCarried())
-	line(`sid=%s k=yes w= h= d=`, q(session.ID))
+	line(`sid=%s k=yes w= refused= h= d=`, q(session.ID))
 	line(`if grep -q "^$sid " %s 2> /dev/null && [ -s %s ]; then h=1; fi`, q(paths.HermesSessions()), q(paths.HermesStateDB()))
 	line(`if [ -s %s ]; then d=$(cksum < %s 2> /dev/null) || d=; fi`, carried, carried)
 	if session.Replaces {
@@ -265,6 +267,19 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	// with the session (measured on 0.23.3: the resume then carries them).
 	line(`if [ -z "$w" ] && [ "$(hcarry renew %s "$sid" %s)" != 'crewlet-carry ok' ]; then w='its standing instructions could not be renewed to this run'"'"'s'; fi`,
 		q(paths.HermesStateDB()), q(paths.HermesSystem()))
+	// A HISTORY ITS CLIENT CANNOT LOAD starts fresh on the fresh brief, which
+	// hands the summary: 0.23.3's gateway answers a resume with every live row
+	// in one frame its client caps at 8 MiB, and never drops a live row to fit
+	// it. Hermes's own compaction (session.mutate compress,
+	// gateway/session_mutation_compress.py) is not run instead: only a client
+	// attaching past the CLI reaches it, and it is a model call the engine does
+	// not record, sent the whole live history, past most models' windows at this
+	// size. Counted never low (`live`); a history it cannot count is resumed,
+	// and a resume Hermes refuses retires it ([sandbox.Result.ResumeRefused]).
+	if bound := (Hermes{}).ResidentPeak().ResumesUpTo; bound > 0 {
+		line(`if [ -z "$w" ]; then hl=$(hcarry live %s "$sid" %d); case "$hl" in 'crewlet-carry over '[0-9]*) refused=yes w="its history is ${hl#crewlet-carry over } bytes as Hermes resumes it, past the %d its client is let load in one frame, and Hermes drops no live row to fit it";; esac; fi`,
+			q(paths.HermesStateDB()), bound, bound)
+	}
 	line(`if [ -z "$w" ]; then`)
 	if rewired {
 		line(`  rm -f %s`, q(paths.HermesOverlayFresh()))
@@ -275,7 +290,11 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	line(`  %s`, keep)
 	line(`  printf '%%s%%s\n' %s "$w" >&2`, q("crewlet: this run was asked to continue the Hermes session "+
 		session.ID+", and starts a new session instead: "))
-	line(`  [ ! -s %s ] || exec < %s`, q(paths.FreshBrief()), q(paths.FreshBrief()))
+	// THE FRESH BRIEF TOLD UNDER THE VERDICT THIS GATE STAMPS: resume_refused's
+	// where it refused the session, restore_failed's otherwise
+	// ([sandbox.RunRequest.RefusedBrief]).
+	line(`  if [ -n "$refused" ] && [ -s %[1]s ]; then exec < %[1]s; elif [ -s %[2]s ]; then exec < %[2]s; fi`,
+		q(paths.RefusedBrief()), q(paths.FreshBrief()))
 	overlay := paths.HermesOverlayStaged()
 	if rewired {
 		line(`  rm -f %s`, q(paths.HermesOverlayStaged()))

@@ -534,7 +534,7 @@ func (t *moveArtifact) Parameters() map[string]any {
 			"artifacts": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
 				"minItems": 1, "maxItems": artifacts.MaxMovesPerCall,
-				"description": "The artifacts to move: each its `artifact` id or dashboard address.",
+				"description": "The artifacts to move: each its `artifact` id or `url`.",
 			},
 			"folder": map[string]any{
 				"type": "string",

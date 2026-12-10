@@ -134,7 +134,7 @@ func startStatelessPairSpec(t *testing.T, spec pairSpec) statelessPair {
 	// keyring the data member holds, and a node keyed differently is a node
 	// whose every request is refused.
 	ring := fleetRing(t)
-	dataLn := bridgeListener(t, "")
+	dataLn := bridgeListener(t)
 	data, dataBoot := bootDataMember(t, cfg, model, env, dataLn, ring, spec.dataBoot)
 	data.app, data.server = serveAPI(t, data.engine, dataBoot, data.chat.Hub(), dataLn, nil)
 
@@ -147,7 +147,7 @@ func startStatelessPairSpec(t *testing.T, spec pairSpec) statelessPair {
 	if spec.ownListener {
 		// ITS OWN api.port, the address `crewlet run` hands its direct
 		// boxes, and no fleet address in its environment at all.
-		ln := bridgeListener(t, "")
+		ln := bridgeListener(t)
 		agentBoot.API.Host = "127.0.0.1"
 		agentBoot.API.Port = ln.Addr().(*net.TCPAddr).Port
 		agent := bootNode(t, &agentBoot, cfg, model, agentEnv, listenerURL(ln))
@@ -431,7 +431,10 @@ func TestASeatOnAStatelessNodeAnswersInARoomTheFleetHolds(t *testing.T) {
 
 	var page chatlet.Transcript
 	waitFor(t, "the seat's answer in the room, as the data node holds it", func() bool {
-		page = transcript(t, p.data, alice.seat, made.Channel)
+		var read bool
+		if page, read = polledTranscript(t, p.data, alice.seat, made.Channel); !read {
+			return false
+		}
 		return slices.ContainsFunc(page.Messages, func(v chatlet.MessageView) bool {
 			return v.Message.Author == "ceo"
 		})
@@ -501,7 +504,10 @@ func TestASeatWokenInAThreadOnAStatelessNodeIsHandedTheThread(t *testing.T) {
 	var thread chatlet.Thread
 	var answered chatlet.MessageView
 	waitFor(t, "the seat's answer, as the data node holds it", func() bool {
-		thread = threadOf(t, p.data, alice.seat, made.Channel, root)
+		var read bool
+		if thread, read = polledThread(t, p.data, alice.seat, made.Channel, root); !read {
+			return false
+		}
 		i := slices.IndexFunc(thread.Replies, func(v chatlet.MessageView) bool {
 			return v.Message.Author == "ceo"
 		})

@@ -37,7 +37,7 @@ func BenchmarkTheScrubAtThePlaintextBound(b *testing.B) {
 	bounds := plainBounds(scrubPlainMax)
 	// Room for the tar's header and its end, and the line's own words.
 	body := int(bounds.plain) - 64<<10
-	s := newScrubber([]string{longValue})
+	s := newScrubber([]string{longValue}).cuttingDefinitions(true)
 	for _, bc := range []struct {
 		name   string
 		member string
@@ -238,7 +238,7 @@ func writeBenchArchive(b *testing.B, file, member string, write func(io.Writer, 
 }
 
 // benchHeld is what one more scrub of file held at most, read as
-// [TestTheScrubHoldsNoMoreThanItsStatedFigure] reads it.
+// [holdsLiveBytes] reads it.
 func benchHeld(b *testing.B, file string, scrub func(io.Reader, func() (io.ReadCloser, error)) error) uint64 {
 	b.Helper()
 	archive, err := os.ReadFile(file)

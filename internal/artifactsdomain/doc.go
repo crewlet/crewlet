@@ -69,6 +69,19 @@
 // applier applies no rule a later build may change: the media table, the path
 // grammar and every bound in internal/artifacts/limits.go are the writer's.
 //
+// # A keyed write is named by what its request asked
+//
+// A keyed write's operation is derived from its key, its verb, its object and
+// a digest of what it says. A create, a publish and a brand's adoption say what
+// their caller composed (files carried from rows, objects stored under keys
+// each run mints), which a retry of one whose answer was lost composes again
+// differently: named by it, the retry was a second artifact, version or
+// adoption. Their caller hands the digest of the REQUEST instead
+// (CreateInput.Asked), so the retry is the first's operation and the state log
+// answers it with what the first landed. A keyed one without it came from a
+// node of an older build: [ErrUnasked], the state log's unavailability, which
+// the upgrade clears.
+//
 // # What a batch moved
 //
 // After each committed batch the applier hands the engine what it moved (a new
