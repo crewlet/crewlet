@@ -127,6 +127,7 @@ type standingRequest struct {
 
 // newPuller subscribes the standing inbox of one consumer.
 func (q *Queue) newPuller(stream, consumer string) (*puller, error) {
+	//metaterm:bound a pull, which the server holds for its own expiry
 	subject, err := q.API().Subject(fmt.Sprintf(server.JSApiRequestNextT, stream, consumer))
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: address the pulls on %s: %w", consumer, err)

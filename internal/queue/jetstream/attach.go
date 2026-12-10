@@ -793,6 +793,7 @@ func (q *Queue) findConsumer(ctx context.Context, stream, topic, group, name str
 				"on a fleet that is a metadata group that has not settled")
 	})
 	consumer := func(ctx context.Context) (jetstream.Consumer, error) {
+		//metaterm:bound handed whole to jsprovision.ReadWith and SettleWith below
 		return q.js.Consumer(ctx, stream, name)
 	}
 	_, err := jsprovision.ReadWith(lookupCtx, q.provisioning(), consumer, nil)
