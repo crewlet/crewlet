@@ -28,7 +28,7 @@
 // empty or stale fleet. A push is asked in its repository's order, a read of git
 // objects in its order over the Gitlet nodes, and a data node asks its own copy
 // at its place in a key's order, never ahead of the node the key prefers; the
-// failover rule is stated per operation (see [opClass]).
+// failover rule is stated per operation ([opClass]).
 //
 // # What makes a retry safe, per operation
 //
@@ -225,16 +225,19 @@
 //
 // # Every envelope is signed, and bound to its question
 //
-// A data node runs a tracker write AS THE ACTOR ITS REQUEST NAMES and answers a
-// chat read FOR THE VIEWER IT NAMES, so an unsigned request was ADR-0031's
-// unsigned record one hop earlier. Every request and reply is signed under the
-// fleet keyring ([recordseal.Signer], [Envelopes]), the rule internal/signedask
-// keeps: a request that does not verify is never dispatched, and a key a node does
-// not hold is "did not run". A request carries an id and a deadline under the
-// signature, so a replay is refused; a reply names its request; a reply it cannot believe is no answer, never
-// "did not run", so a once-write met with one is [ErrOutcomeUnknown]. Its wait
-// crosses as a duration, required, counted from arrival on the serving node's
-// clock ([request.BudgetMS]); an older node ignores it.
+// A data node runs a write AS THE ACTOR ITS REQUEST NAMES and a chat read FOR
+// THE VIEWER IT NAMES, so an unsigned request was ADR-0031's unsigned record
+// one hop earlier. Every request and reply is signed under the fleet keyring
+// ([recordseal.Signer], [Envelopes]), internal/signedask's rule: a request that
+// does not verify is never dispatched, and a key a node does not hold is "did
+// not run". A request carries an id and a deadline under the signature, so a
+// replay is refused, and names its node as it runs now ([request.To]), which
+// alone admits it. A restarted node answers [unservedRestarted] naming its new
+// boot, asked at once: after a crash its presence names the old boot until its
+// lease lapses. A reply names its request; one it cannot believe is no answer,
+// never "did not run", so a once-write met with one is [ErrOutcomeUnknown]. Its
+// wait crosses as a duration counted from arrival on the serving node's clock
+// ([request.BudgetMS]).
 //
 // # What does not cross the wire, and who supplies it
 //

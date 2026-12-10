@@ -196,8 +196,9 @@
 //   - UNRECORDED: the fleet's, a write, and this node could not keep its id
 //     in its own file. A fact about THIS NODE: it runs nothing, and the asker
 //     may ask another.
-//   - NOT ADDRESSED: the fleet's, and for another node of a scatter
-//     ([Channel.AdmitTo]). Takes nothing, so only the node it names keeps it.
+//   - NOT ADDRESSED: the fleet's, and for another node, or this node under
+//     another boot ([Channel.AdmitTo]). Takes nothing, so only the node it
+//     names, as it runs now, keeps it.
 //
 // # And one way, for a frame a node shows to people
 //
@@ -455,8 +456,9 @@ const (
 	// Unrecorded is a write the fleet signed whose id this node could not
 	// keep in its own file, so it runs nothing here.
 	Unrecorded Disposition = "unrecorded"
-	// NotAddressed is a request the fleet signed for another node
-	// ([Channel.AdmitTo]): nothing taken, nothing kept.
+	// NotAddressed is a request the fleet signed for another node, or for
+	// this one under another boot ([Channel.AdmitTo]): nothing taken,
+	// nothing kept.
 	NotAddressed Disposition = "not_addressed"
 )
 
@@ -494,8 +496,8 @@ func (c *Channel[Q, R]) Admit(ctx context.Context, sealed []byte, seen *Guard, n
 }
 
 // AdmitTo is [Channel.Admit] on a channel whose requests each name the node
-// they are for, scattered to every node: addressed says whether this node is
-// the one. It is asked only of a request the fleet signed, after it decoded,
+// they are for (scattered to every node, or asked of one node as it runs now):
+// addressed says whether this node is the one. It is asked only of a request the fleet signed, after it decoded,
 // so nothing unsigned learns which node holds what; and BEFORE the take, so a
 // request for another node is [NotAddressed], taking no id and writing no row.
 // Nil addresses every request.

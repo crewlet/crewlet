@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/caveat"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/rendezvous"
@@ -34,16 +35,38 @@ type Asker interface {
 // It is asked on every request, so it answers from memory, never a listing of
 // the fleet per call.
 type Placement interface {
-	// Holders is every data node that holds the estate, in no particular
-	// order. An error is UNKNOWN, never "no holder": an empty list is a
-	// fleet with no data node in it.
-	Holders() ([]string, error)
+	// Holders is every data node that holds the estate, each as it runs now,
+	// in no particular order. An error is UNKNOWN, never "no holder": an
+	// empty list is a fleet with no data node in it.
+	Holders() ([]Holder, error)
 
 	// Unanswered tells the placement a node it named went silent through a wait
 	// of the router's own, never one its caller ended ([Router.ask]), so a node gone
 	// on a clean stop leaves the next answer rather than one a heartbeat later. It
 	// must not block.
 	Unanswered(node string)
+}
+
+// Holder is one node a placement names, as it runs now.
+type Holder struct {
+	// Node is the node's id: what orders it and the subject it is asked on.
+	Node string
+
+	// Owner is the node's incarnation (config.NewIncarnation), as its
+	// presence lease names it: the boot a request to it is addressed to
+	// ([request.To]), which it refuses under any other.
+	Owner string
+}
+
+// holderNodes is the node ids of holders, in their order, and each one's
+// owner by id.
+func holderNodes(holders []Holder) (nodes []string, owners map[string]string) {
+	nodes, owners = make([]string, 0, len(holders)), make(map[string]string, len(holders))
+	for _, h := range holders {
+		nodes = append(nodes, h.Node)
+		owners[h.Node] = h.Owner
+	}
+	return nodes, owners
 }
 
 // LocalBackends is this data node's own copy of the estate.
@@ -767,6 +790,10 @@ type walk struct {
 	reasons  []string
 	fallback *held
 
+	// owners is each node the placement named, by id, as it ran when read
+	// ([Holder.Owner]): the boot every request to it is addressed to.
+	owners map[string]string
+
 	// silent is set once a node the walk asked gave no reply this node
 	// believes — it said nothing, or what it said did not verify
 	// ([Router.unheard]): a walk that ends unserved then may have had the
@@ -919,7 +946,9 @@ func (r *Router) route(ctx context.Context, spec *opSpec, actor *Actor, x exchan
 		}
 	}
 	budget := r.budgetFor(ctx, spec, x)
-	nodes, err := r.placement.Holders()
+	holders, err := r.placement.Holders()
+	nodes, owners := holderNodes(holders)
+	w.owners = owners
 	if err != nil {
 		// A PLACEMENT THAT CANNOT SAY WHO HOLDS THE ESTATE names no peer, and takes
 		// nothing from this node's own copy, passed over above only for lagging: it is
@@ -963,7 +992,7 @@ func (r *Router) route(ctx context.Context, spec *opSpec, actor *Actor, x exchan
 				suspectFor)
 			continue
 		}
-		rep, got, err := r.askFor(ctx, spec, actor, x, node, budget, false, w.spent)
+		rep, got, err := r.askFor(ctx, spec, actor, x, node, w.owners[node], budget, false, w.spent)
 		if err != nil {
 			return nil, w.askFailed(spec, err)
 		}
@@ -1018,7 +1047,7 @@ func (r *Router) lastResort(ctx context.Context, spec *opSpec, actor *Actor, x e
 			}
 			continue
 		}
-		rep, got, askErr := r.askFor(ctx, spec, actor, x, node, budget, true, w.spent)
+		rep, got, askErr := r.askFor(ctx, spec, actor, x, node, w.owners[node], budget, true, w.spent)
 		if askErr != nil {
 			return nil, true, w.askFailed(spec, askErr)
 		}
@@ -1105,12 +1134,12 @@ func refusedHere(spec *opSpec, err error) bool {
 	return spec.class == opRead && errors.As(err, &refused) && refused.Code.Elsewhere()
 }
 
-// askFor asks one data node to run the operation, carrying this node's floor
-// on the operation's log, and stops carrying every floor the node says is on a
-// generation its log abandoned. err is set only where the request could not be
-// made at all.
+// askFor asks one data node, as owner names it running ([Holder.Owner]), to run
+// the operation, carrying this node's floor on the operation's log, and stops
+// carrying every floor the node says is on a generation its log abandoned. err
+// is set only where the request could not be made at all.
 func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x exchange,
-	node string, budget time.Duration, acceptLagging bool, spent statelog.Spent) (reply, heard, error) {
+	node, owner string, budget time.Duration, acceptLagging bool, spent statelog.Spent) (reply, heard, error) {
 
 	floors := r.floorsFor(spec)
 	req := request{
@@ -1130,7 +1159,7 @@ func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x excha
 	if !spent.IsZero() {
 		req.Spent = &spent
 	}
-	rep, got, err := r.ask(ctx, node, spec.lane.subject(node), req, budget, r.wholeAttempt(spec, x))
+	rep, got, err := r.ask(ctx, node, owner, spec.lane.subject(node), req, budget, r.wholeAttempt(spec, x))
 	if err != nil {
 		return reply{}, got, fmt.Errorf("estate: %s: %w", spec.name, err)
 	}
@@ -1379,59 +1408,83 @@ func (r *Router) floorsFor(spec *opSpec) []statelog.Position {
 	return r.session.Floors([]string{spec.floorStream})
 }
 
-// ask sends one request to one node, signed and bound to an id of its own, on
-// its operation's lane subject ([opSpec.lane]), waiting budget
-// ([Router.budgetFor]). heard says whether a reply came back and is believed;
-// err only that the request could not be made, as it could be to no node.
-//
-// A SILENT NODE IS SUSPECTED ([Router.markSuspect]) only where its silence
-// shows it gone rather than slow: nothing serves its subject, a budget of the
-// router's own ran out ([errAttemptSpent]), or it stayed silent a whole
-// attempt of its class (whole). A node only behind answers inside each
-// ([statelog.WithReplyMargin]); a caller that hung up or gave less than an
-// attempt says nothing about the node; and a node whose reply is not believed
-// is up ([Router.unheard]).
-func (r *Router) ask(ctx context.Context, node, subject string, req request,
+// ask sends one request to one node, addressed to owner ([request.To]), signed
+// and bound to an id of its own, on its lane's subject, waiting budget. heard
+// says whether a reply came back and is believed; err only that the request
+// could not be made. A SILENT NODE IS SUSPECTED ([Router.markSuspect]) only
+// where its silence shows it gone rather than slow: nothing serves its subject,
+// a budget of the router's own ran out ([errAttemptSpent]), or it stayed silent
+// a whole attempt of its class (whole); a caller that hung up says nothing about
+// it. A node that RESTARTED since its placement read it ran nothing and is no
+// fault: it is asked ONCE more, at once, under the boot its signed reply names
+// ([followBoot]); a second restart is its answer. Package doc, "Every envelope
+// is signed, and bound to its question".
+func (r *Router) ask(ctx context.Context, node, owner, subject string, req request,
 	budget, whole time.Duration) (reply, heard, error) {
 
 	attempt, cancel := attemptContext(ctx, budget)
 	defer cancel()
 	deadline, bounded := attempt.Deadline()
-	wait := time.Until(deadline)
-	if bounded && wait <= 0 {
-		// NOTHING LEFT TO ASK WITH: a request carrying no wait is refused.
-		return reply{}, heard{}, fmt.Errorf("no time left to ask %s: %w", node,
-			cmp.Or(context.Cause(attempt), context.DeadlineExceeded))
-	}
-	req.ID = signedask.NewID()
-	req.Deadline, req.BudgetMS = deadline, signedask.WaitMS(wait)
-	sealed, err := r.env.sealRequest(req)
-	if err != nil {
-		return reply{}, heard{}, err
-	}
-	sent := r.now()
-	replies, err := r.queue.Ask(attempt, subject, sealed, 1)
-	if err != nil {
-		// THE ASK COULD NOT BE MADE AT ALL — a queue that is not live,
-		// a request over the size limit.
-		return reply{}, heard{}, err
-	}
-	if len(replies) == 0 {
-		if attempt.Err() == nil || errors.Is(context.Cause(attempt), errAttemptSpent) ||
-			r.now().Sub(sent) >= whole {
-			r.markSuspect(node)
+	var restarted *reply
+	for {
+		wait := time.Until(deadline)
+		if bounded && wait <= 0 && restarted != nil {
+			return *restarted, heard{replied: true}, nil
 		}
-		return reply{}, heard{}, nil
+		if bounded && wait <= 0 {
+			// NOTHING LEFT TO ASK WITH: a request carrying no wait is refused.
+			return reply{}, heard{}, fmt.Errorf("no time left to ask %s: %w", node,
+				cmp.Or(context.Cause(attempt), context.DeadlineExceeded))
+		}
+		req.To, req.ID = owner, signedask.NewID()
+		req.Deadline, req.BudgetMS = deadline, signedask.WaitMS(wait)
+		sealed, err := r.env.sealRequest(req)
+		if err != nil {
+			return reply{}, heard{}, err
+		}
+		sent := r.now()
+		replies, err := r.queue.Ask(attempt, subject, sealed, 1)
+		if err != nil {
+			// THE ASK COULD NOT BE MADE AT ALL: a queue that is not live,
+			// a request over the size limit.
+			return reply{}, heard{}, err
+		}
+		if len(replies) == 0 {
+			if attempt.Err() == nil || errors.Is(context.Cause(attempt), errAttemptSpent) ||
+				r.now().Sub(sent) >= whole {
+				r.markSuspect(node)
+			}
+			return reply{}, heard{}, nil
+		}
+		rep, why, err := r.env.openReply(replies[0], req.ID)
+		if err != nil {
+			// A SIGNED REPLY THIS BUILD CANNOT DECODE IS NO ANSWER ([Router.unheard]),
+			// never a request that could not be made: the node may have run it, so a
+			// once-write is unknown and any other class asks the next node.
+			return reply{}, heard{replied: true,
+				unbelieved: "its reply cannot be decoded by this build: " + err.Error()}, nil
+		}
+		if why != "" || rep.Unserved != unservedRestarted || restarted != nil {
+			return rep, heard{replied: true, unbelieved: why}, nil
+		}
+		if owner, why = followBoot(node, owner, rep); why != "" {
+			return rep, heard{replied: true, unbelieved: why}, nil
+		}
+		restarted = &rep
 	}
-	rep, why, err := r.env.openReply(replies[0], req.ID)
-	if err != nil {
-		// A SIGNED REPLY THIS BUILD CANNOT DECODE IS NO ANSWER ([Router.unheard]),
-		// never a request that could not be made: the node may have run it, so a
-		// once-write is unknown and any other class asks the next node.
-		return reply{}, heard{replied: true,
-			unbelieved: "its reply cannot be decoded by this build: " + err.Error()}, nil
+}
+
+// followBoot is the boot a [unservedRestarted] reply from node names, asked
+// once more in place of asked, or why it is not believed: the boot must be
+// node's own (config.IncarnationNode) and not the one already asked. A reply
+// naming none, another node's or the same is malformed, and is no answer
+// ([Router.unheard]).
+func followBoot(node, asked string, rep reply) (string, string) {
+	if rep.Boot == "" || rep.Boot == asked || config.IncarnationNode(rep.Boot) != node {
+		return "", fmt.Sprintf("it answered that it restarted, naming the boot %q, "+
+			"which is not a new boot of %s", rep.Boot, node)
 	}
-	return rep, heard{replied: true, unbelieved: why}, nil
+	return rep.Boot, ""
 }
 
 // order is the order the data nodes are asked in for spec, an unkeyed

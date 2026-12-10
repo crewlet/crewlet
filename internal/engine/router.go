@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,29 +98,35 @@ type wholeEstate struct {
 
 // dataRoster is every live data node, as the router's placement reads them.
 type dataRoster interface {
-	// LiveDataNodes is every live data node; an error is UNKNOWN.
-	LiveDataNodes() ([]string, error)
+	// DataHolders is every live data node as it runs now; an error is
+	// UNKNOWN.
+	DataHolders() ([]estate.Holder, error)
 
 	// Invalidate asks for the nodes to be listed again: one it named went
 	// silent.
 	Invalidate()
 }
 
-// Holders is every live data node, sorted. An error from the roster is
-// UNKNOWN, never "no holder".
-func (w wholeEstate) Holders() ([]string, error) {
-	nodes, err := w.roster.LiveDataNodes()
+// Holders is every live data node as it runs now, sorted by node. An error
+// from the roster is UNKNOWN, never "no holder".
+func (w wholeEstate) Holders() ([]estate.Holder, error) {
+	holders, err := w.roster.DataHolders()
 	if err != nil {
 		return nil, fmt.Errorf("engine: who holds the estate: %w", err)
 	}
-	out := slices.Clone(nodes)
-	slices.Sort(out)
-	return out, nil
+	return sortedHolders(holders), nil
 }
 
 // Unanswered asks the roster to list again, because a node it named went
 // silent.
 func (w wholeEstate) Unanswered(string) { w.roster.Invalidate() }
+
+// sortedHolders is holders sorted by node, in a slice of its own.
+func sortedHolders(holders []estate.Holder) []estate.Holder {
+	out := slices.Clone(holders)
+	slices.SortFunc(out, func(a, b estate.Holder) int { return strings.Compare(a.Node, b.Node) })
+	return out
+}
 
 // gitPlacement is who serves a repository's git work as this node routes it
 // (ADR-0089): every live gitlet-role node off the estate placement's watched
@@ -138,8 +145,9 @@ type wholeGit struct {
 
 // gitRoster is every live Gitlet node, as the router's git placement reads them.
 type gitRoster interface {
-	// LiveGitletNodes is every live Gitlet node; an error is UNKNOWN.
-	LiveGitletNodes() ([]string, error)
+	// GitletHolders is every live Gitlet node as it runs now; an error is
+	// UNKNOWN.
+	GitletHolders() ([]estate.Holder, error)
 
 	// GitListing is every live Gitlet node and what each advertises it can
 	// give its background work, off ONE listing; an error is UNKNOWN.
@@ -150,16 +158,14 @@ type gitRoster interface {
 	Invalidate()
 }
 
-// Holders is every live Gitlet node, sorted. An error from the roster is
-// UNKNOWN, never "no Gitlet node".
-func (w wholeGit) Holders() ([]string, error) {
-	nodes, err := w.roster.LiveGitletNodes()
+// Holders is every live Gitlet node as it runs now, sorted by node. An error
+// from the roster is UNKNOWN, never "no Gitlet node".
+func (w wholeGit) Holders() ([]estate.Holder, error) {
+	holders, err := w.roster.GitletHolders()
 	if err != nil {
 		return nil, fmt.Errorf("engine: who serves git: %w", err)
 	}
-	out := slices.Clone(nodes)
-	slices.Sort(out)
-	return out, nil
+	return sortedHolders(holders), nil
 }
 
 // Listing is every live Gitlet node, sorted as Holders sorts them, with what
@@ -607,10 +613,16 @@ func (e *Engine) serverSeams() estate.ServerSeams {
 // background work ([presenceRoster.GitListing]).
 type presenceRoster struct{ view *coord.LeaseView }
 
-// LiveDataNodes is every live data node. A node with no view has no
-// coordination and so no fleet: nobody else to ask, which is an answer rather
-// than an unknown.
+// LiveDataNodes is every live data node, by id ([presenceRoster.DataHolders]).
 func (r presenceRoster) LiveDataNodes() ([]string, error) {
+	holders, err := r.DataHolders()
+	return holderIDs(holders), err
+}
+
+// DataHolders is every live data node as its presence lease names it running
+// ([dataHoldersOf]). A node with no view has no coordination and so no fleet:
+// nobody else to ask, which is an answer rather than an unknown.
+func (r presenceRoster) DataHolders() ([]estate.Holder, error) {
 	if r.view == nil {
 		return nil, nil
 	}
@@ -618,14 +630,21 @@ func (r presenceRoster) LiveDataNodes() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: which nodes hold the estate: %w", err)
 	}
-	return dataNodesOf(leases), nil
+	return dataHoldersOf(leases), nil
 }
 
-// LiveGitletNodes is every live node with the gitlet role. A node with no view has
-// no coordination and so no fleet: nobody else to ask, which is an answer
-// rather than an unknown — its own git half, where it has one, is asked in
-// process ([estate.RouterOptions.LocalGit]).
+// LiveGitletNodes is every live node with the gitlet role, by id
+// ([presenceRoster.GitletHolders]).
 func (r presenceRoster) LiveGitletNodes() ([]string, error) {
+	holders, err := r.GitletHolders()
+	return holderIDs(holders), err
+}
+
+// GitletHolders is every live node with the gitlet role as its presence lease
+// names it running. A node with no view has no coordination and so no fleet:
+// nobody else to ask, which is an answer rather than an unknown; its own git
+// half, where it has one, is asked in process ([estate.RouterOptions.LocalGit]).
+func (r presenceRoster) GitletHolders() ([]estate.Holder, error) {
 	if r.view == nil {
 		return nil, nil
 	}
@@ -633,10 +652,10 @@ func (r presenceRoster) LiveGitletNodes() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: which nodes serve git: %w", err)
 	}
-	return gitletNodesOf(leases), nil
+	return gitletHoldersOf(leases), nil
 }
 
-// GitListing is every live gitlet-role node ([gitletNodeOf], as
+// GitListing is every live gitlet-role node ([gitletHolderOf], as
 // [presenceRoster.LiveGitletNodes] lists them) and what each one's presence row
 // says its git cache gives background work ([coord.GitBackgroundKey], written
 // every beat beside the status from [Engine.gitBackgroundBudget]), off ONE read
@@ -654,10 +673,11 @@ func (r presenceRoster) GitListing() (estate.GitListing, error) {
 	}
 	listing := estate.GitListing{Budgets: map[string]int64{}}
 	for _, lease := range leases {
-		node, ok := gitletNodeOf(lease)
+		holder, ok := gitletHolderOf(lease)
 		if !ok {
 			continue
 		}
+		node := holder.Node
 		listing.Nodes = append(listing.Nodes, node)
 		if budget, said := coord.GitBackgroundFromMeta(lease.Meta); said {
 			listing.Budgets[node] = budget

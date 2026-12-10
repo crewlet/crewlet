@@ -23,8 +23,8 @@ func serveAhead(t *testing.T, f *fleet, node *fakeNode, git LocalGit, ahead time
 	t.Helper()
 	f.nodes[node.name] = node
 	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
-		Held: signedasktest.Uncounted,
-		Self: node.name, Local: node, Git: git, Seams: node.seams(), Envelopes: fleetEnvelopes,
+		Held:        signedasktest.Uncounted,
+		Incarnation: bootOf(node.name), Local: node, Git: git, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		Now: func() time.Time { return time.Now().Add(ahead) },
 	})
 	if err != nil {
@@ -309,7 +309,7 @@ func holdTheLane(t *testing.T, node *fakeNode, behind, held time.Duration, probe
 	q := f.start(t)
 	ask := func(req request, wait time.Duration) {
 		ctx, cancel := context.WithTimeout(t.Context(), wait)
-		req.Deadline, req.BudgetMS = time.Now().Add(wait), signedask.WaitMS(wait)
+		req.To, req.Deadline, req.BudgetMS = bootOf("data-a"), time.Now().Add(wait), signedask.WaitMS(wait)
 		_, sealed := signed(t, fleetEnvelopes, req)
 		go func() {
 			defer cancel()

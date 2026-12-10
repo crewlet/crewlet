@@ -404,7 +404,7 @@ func TestAKeyedWriteCarriesWhatItAskedAcrossTheRouter(t *testing.T) {
 	f := newFleet(t)
 	v := &vault{}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
-		Held: signedasktest.Uncounted, Self: "data-d", Local: v, Envelopes: fleetEnvelopes,
+		Held: signedasktest.Uncounted, Incarnation: bootOf("data-d"), Local: v, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -449,7 +449,7 @@ func TestAKeyedWriteNoDataNodeOfItsBuildServesRunsNowhere(t *testing.T) {
 	older := &fakeNode{name: "data-d", units: chartOf("data-d"), undeclared: []string{"args.Input.Asked"}}
 	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: older}, ServerOptions{
 		Held:  signedasktest.Uncounted,
-		Taken: signedasktest.NewLedger(), Self: "data-d", Local: v, Envelopes: fleetEnvelopes,
+		Taken: signedasktest.NewLedger(), Incarnation: bootOf("data-d"), Local: v, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -502,7 +502,7 @@ func TestALandedReadNoDataNodeServesIsUnserved(t *testing.T) {
 	}}
 	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: older}, ServerOptions{
 		Held:  signedasktest.Uncounted,
-		Taken: signedasktest.NewLedger(), Self: "data-d", Local: &vault{}, Envelopes: fleetEnvelopes,
+		Taken: signedasktest.NewLedger(), Incarnation: bootOf("data-d"), Local: &vault{}, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -530,7 +530,7 @@ func TestEveryArtifactsOperationCrossesWhole(t *testing.T) {
 	f := newFleet(t)
 	v := &vault{}
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
-		Held: signedasktest.Uncounted, Self: "data-d", Local: v, Envelopes: fleetEnvelopes,
+		Held: signedasktest.Uncounted, Incarnation: bootOf("data-d"), Local: v, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
 		t.Fatal(err)
