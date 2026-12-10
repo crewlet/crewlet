@@ -206,14 +206,29 @@ func Read(ctx context.Context, src Sources, req Request) Answer {
 	}
 	// PUSHES ARE KNOWN ONLY FROM A LISTING READ IN FULL: a company hosting no
 	// code in Gitlet has a complete read with nothing in it, and no push use.
-	records, covered := readRecords(ctx, src, settings, req, pushes, gitletCovered.Complete && hostsCode(req.Company))
+	// THE LOG BESIDE THE RECORDS, among the same store reads: it waits on
+	// none of them, and a read's bound is counted in waves of them.
+	reads := newStoreReads(ctx)
+	var (
+		told   atlasdomain.Live
+		logErr = ErrNoSource
+	)
+	if src.Log != nil {
+		reads.read(EstateBound, &logErr, func(ctx context.Context) (err error) {
+			told, err = src.Log.Live(ctx, req.Fresh)
+			return err
+		})
+	}
+	records, covered := readRecords(reads, src, settings, req, pushes, gitletCovered.Complete && hostsCode(req.Company))
 	answer.Coverage = append(answer.Coverage, covered...)
 	recorded, joined := settings.Records(records, req.Now)
 	take(recorded)
 
-	told, cov := readLog(ctx, src.Log, req)
+	if logErr != nil {
+		told = atlasdomain.Live{}
+	}
 	answer.Recorded, answer.RecordedAt = told.Claims, told.Position
-	answer.Coverage = append(answer.Coverage, cov)
+	answer.Coverage = append(answer.Coverage, logCoverage(told, logErr))
 
 	total := 0
 	for _, d := range derived {
@@ -229,26 +244,22 @@ func Read(ctx context.Context, src Sources, req Request) Answer {
 	return answer
 }
 
-// readLog reads every live claim the atlas's log holds, at the read's level. A
-// log this node cannot answer from, or holding a record this build cannot
-// decode, is reported as read in part, and its claims still fold.
-func readLog(ctx context.Context, log Log, req Request) (atlasdomain.Live, Coverage) {
+// logCoverage says how the read of every live claim the atlas's log holds
+// went. A log this node cannot answer from, or holding a record this build
+// cannot decode, is reported as read in part, and its claims still fold.
+func logCoverage(live atlasdomain.Live, err error) Coverage {
 	cov := Coverage{Source: SourceLog}
-	if log == nil {
-		cov.Reason = ErrNoSource.Error()
-		return atlasdomain.Live{}, cov
-	}
-	live, err := log.Live(ctx, req.Fresh)
 	switch {
+	case errors.Is(err, ErrNoSource):
+		cov.Reason = err.Error()
 	case err != nil:
 		cov.Reason = fmt.Sprintf("reading what people recorded: %v", err)
-		return atlasdomain.Live{}, cov
 	case !live.Complete:
 		cov.Reason = "this node holds a record of the atlas's log a newer build wrote, which it cannot read yet"
 	default:
 		cov.Complete = true
 	}
-	return live, cov
+	return cov
 }
 
 // readGitlet lists every repository the asker may read, the other hosts of

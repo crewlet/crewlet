@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -110,39 +111,86 @@ func windowAt(now time.Time, loc *time.Location) window {
 	}
 }
 
-// readsInFlight is the most of one atlas read's store reads in flight at once
-// ([readRecords]). FOUR, a client's share of the store's reader pool, whose
-// floor of eight is sized at four queries a client (api/stream's
-// MaxInFlightQueries): the usage and access reads draw on it, and each
-// coordination listing asks the metadata group for an ordered consumer, which
-// a loaded fleet answers slowest. Every turn's prompt reads the atlas, so a
-// read may not take the whole of either.
-const readsInFlight = 4
+// The bounds of one atlas read's store reads, which a caller waiting on a
+// [Read] is sized from (internal/agent/prefetch's SystemsTimeout). Each read
+// waits its own bound, then the atlas answers without it, its coverage naming
+// the source and the bound.
+const (
+	// ReadsInFlight is the most of them in flight at once. FOUR, a client's
+	// share of the store's reader pool, whose floor of eight is sized at four
+	// queries a client (api/stream's MaxInFlightQueries): the usage, access
+	// and log reads draw on it, and each coordination listing asks the
+	// metadata group for an ordered consumer, which a loaded fleet answers
+	// slowest. Every turn's prompt reads the atlas, so a read may not take
+	// the whole of either.
+	ReadsInFlight = 4
 
-// readRecords reads every record source this node serves, each into the
-// closed projections derive takes, and says how each read went.
-//
-// CONCURRENTLY, at most [readsInFlight] at once: in sequence, a turn's atlas
-// read was the sum of a dozen store round trips, 12 to 44 s on a loaded
-// three-member fleet (crewlet/crewlet#2037). Every read is answered before
-// this returns, and each stops with ctx.
-func readRecords(ctx context.Context, src Sources, s derive.Settings, req Request, pushes []derive.RepoPush,
+	// EstateBound is an estate read's: statelog.ReadBudget for its floor and
+	// again for its level, then its query, given one second. That second is
+	// INFERRED, not measured: the atlas's estate reads answered in 0.2 to
+	// 4 s, waits included, on a loaded three-member fleet (crewlet/crewlet#2037).
+	EstateBound = 2*statelog.ReadBudget + time.Second
+
+	// StoreReads is the most a Read makes, Gitlet's aside: six coordination
+	// listings and five estate reads (the log, the access log, the spend and
+	// the tool calls' two windows). A test counts them.
+	StoreReads = 11
+
+	// ReadWaves is how many reads, each at most the longest bound, such a
+	// Read waits in turn: its store reads, ReadsInFlight at a time.
+	ReadWaves = (StoreReads + ReadsInFlight - 1) / ReadsInFlight
+)
+
+// ListingBound is a coordination listing's: its key index read asked again
+// to the lookup ceiling (jsprovision.LookupBudget), then its consumer's
+// create at a fleet's ask term (jsprovision.AskTerm), 45 s.
+var ListingBound = jsprovision.LookupBudget + jsprovision.AskTerm(true)
+
+// storeReads runs a read's store reads side by side, at most [ReadsInFlight]
+// at once, each under its own bound: in sequence, a turn's atlas read was the
+// sum of a dozen store round trips, 12 to 44 s on a loaded three-member
+// fleet, and one slow source held the whole of it (crewlet/crewlet#2037).
+type storeReads struct {
+	ctx   context.Context
+	wg    sync.WaitGroup
+	slots chan struct{}
+}
+
+func newStoreReads(ctx context.Context) *storeReads {
+	return &storeReads{ctx: ctx, slots: make(chan struct{}, ReadsInFlight)}
+}
+
+// read starts f under bound, from when it takes its slot, and sets *errp to
+// how it went: past its bound, to an error naming the bound, whatever f
+// answered.
+func (r *storeReads) read(bound time.Duration, errp *error, f func(ctx context.Context) error) {
+	r.wg.Go(func() {
+		select {
+		case r.slots <- struct{}{}:
+			defer func() { <-r.slots }()
+		case <-r.ctx.Done():
+		}
+		ctx, cancel := context.WithTimeout(r.ctx, bound)
+		defer cancel()
+		err := f(ctx)
+		if ctx.Err() != nil && r.ctx.Err() == nil {
+			err = fmt.Errorf("not answered within its bound of %s, so this read goes without it: %w",
+				bound, cmp.Or(err, ctx.Err()))
+		}
+		*errp = err
+	})
+}
+
+// wait is every read answered.
+func (r *storeReads) wait() { r.wg.Wait() }
+
+// readRecords reads every record source this node serves through reads, each
+// into the closed projections derive takes, and says how each read went. The
+// reads are started here and answered by the time reads.wait returns, which
+// readRecords calls.
+func readRecords(reads *storeReads, src Sources, s derive.Settings, req Request, pushes []derive.RepoPush,
 	pushesRead bool) (derive.Records, []Coverage) {
 	w := windowAt(req.Now, s.Location())
-	var (
-		wg    sync.WaitGroup
-		slots = make(chan struct{}, readsInFlight)
-	)
-	read := func(f func()) {
-		wg.Go(func() {
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			case <-ctx.Done():
-			}
-			f()
-		})
-	}
 	var (
 		states               []integration.State
 		statesErr            error
@@ -161,8 +209,9 @@ func readRecords(ctx context.Context, src Sources, s derive.Settings, req Reques
 		use                  []accessdomain.HostUse
 		useErr               error
 		models               []derive.ModelUse
-		tools                []derive.ToolUse
-		modelErr, toolErr    error
+		modelErr             error
+		month, week          []usage.ServerToolCallsRow
+		monthErr, weekErr    error
 		toolServersReadable  = src.Listings != nil && src.SignIns != nil
 		integrationsReadable = src.Integrations != nil
 		seatAccessReadable   = src.SeatAccess != nil
@@ -171,34 +220,69 @@ func readRecords(ctx context.Context, src Sources, s derive.Settings, req Reques
 		usageReadable        = src.Usage != nil
 	)
 	if integrationsReadable {
-		read(func() { states, statesErr = src.Integrations.LoadIntegrations(ctx) })
+		reads.read(ListingBound, &statesErr, func(ctx context.Context) (err error) {
+			states, err = src.Integrations.LoadIntegrations(ctx)
+			return err
+		})
 	}
 	if seatAccessReadable {
-		read(func() { ledger, ledgerErr = src.SeatAccess.AllRecords(ctx) })
+		reads.read(ListingBound, &ledgerErr, func(ctx context.Context) (err error) {
+			ledger, err = src.SeatAccess.AllRecords(ctx)
+			return err
+		})
 	}
 	if src.Nodes != nil {
-		read(func() { leases, leaseErr = src.Nodes.ListLive(ctx, coord.ClassNode) })
+		reads.read(ListingBound, &leaseErr, func(ctx context.Context) (err error) {
+			leases, err = src.Nodes.ListLive(ctx, coord.ClassNode)
+			return err
+		})
 	}
 	if toolServersReadable {
-		read(func() { listings, listErr = src.Listings.MCPListings(ctx) })
-		read(func() { grants, grantErr = src.SignIns.ListOAuthGrants(ctx, coord.MCPGrantFamily) })
+		// THIS NODE'S WATCHED COPY, from memory: no store read, so no slot.
+		listings, listErr = src.Listings.MCPListings(reads.ctx)
+		reads.read(ListingBound, &grantErr, func(ctx context.Context) (err error) {
+			grants, err = src.SignIns.ListOAuthGrants(ctx, coord.MCPGrantFamily)
+			return err
+		})
 	}
 	if src.NodeStatuses != nil {
-		read(func() {
-			statuses, statusErr = src.NodeStatuses.NodeStatusRecords(ctx, coord.NodeStatusRead{MCP: true, Models: true})
+		reads.read(ListingBound, &statusErr, func(ctx context.Context) (err error) {
+			statuses, err = src.NodeStatuses.NodeStatusRecords(ctx, coord.NodeStatusRead{MCP: true, Models: true})
+			return err
 		})
 	}
 	if serverTestsReadable {
-		read(func() { tests, testsErr = src.ServerTests.ListSSHTests(ctx) })
+		reads.read(ListingBound, &testsErr, func(ctx context.Context) (err error) {
+			tests, err = src.ServerTests.ListSSHTests(ctx)
+			return err
+		})
 	}
 	if accessLogReadable {
-		read(func() { use, useErr = src.AccessLog.HostUse(ctx, w.week, w.month, req.Fresh) })
+		reads.read(EstateBound, &useErr, func(ctx context.Context) (err error) {
+			use, err = src.AccessLog.HostUse(ctx, w.week, w.month, req.Fresh)
+			return err
+		})
 	}
 	if usageReadable {
-		read(func() { models, modelErr = modelCalls(ctx, src.Usage, w) })
-		read(func() { tools, toolErr = toolCalls(ctx, src.Usage, s.ToolServers(), w) })
+		reads.read(EstateBound, &modelErr, func(ctx context.Context) (err error) {
+			models, err = modelCalls(ctx, src.Usage, w)
+			return err
+		})
+		if servers := s.ToolServers(); len(servers) > 0 {
+			reads.read(EstateBound, &monthErr, func(ctx context.Context) (err error) {
+				month, err = src.Usage.ServerToolCalls(ctx,
+					usage.ServerToolCallsQuery{From: w.month0, To: w.today, Servers: servers})
+				return err
+			})
+			reads.read(EstateBound, &weekErr, func(ctx context.Context) (err error) {
+				week, err = src.Usage.ServerToolCalls(ctx,
+					usage.ServerToolCallsQuery{From: w.weekDay, To: w.today, Servers: servers})
+				return err
+			})
+		}
 	}
-	wg.Wait()
+	reads.wait()
+	tools, toolErr := foldToolCalls(month, week), errors.Join(monthErr, weekErr)
 
 	var r derive.Records
 	var cov []Coverage
@@ -420,23 +504,10 @@ func modelCalls(ctx context.Context, u Usage, w window) ([]derive.ModelUse, erro
 	return out, nil
 }
 
-// toolCalls is each seat's calls to each tool server over the month and the
-// week: one read a window, of every server at once, through the usage
-// history's server index, so the reads do not grow with the servers
-// configured.
-func toolCalls(ctx context.Context, u Usage, servers []string, w window) ([]derive.ToolUse, error) {
-	out := []derive.ToolUse{}
-	if len(servers) == 0 {
-		return out, nil
-	}
-	month, err := u.ServerToolCalls(ctx, usage.ServerToolCallsQuery{From: w.month0, To: w.today, Servers: servers})
-	if err != nil {
-		return nil, err
-	}
-	week, err := u.ServerToolCalls(ctx, usage.ServerToolCallsQuery{From: w.weekDay, To: w.today, Servers: servers})
-	if err != nil {
-		return nil, err
-	}
+// foldToolCalls is each seat's calls to each tool server over the month and
+// the week, from one read of every server a window: the reads do not grow
+// with the servers configured.
+func foldToolCalls(month, week []usage.ServerToolCallsRow) []derive.ToolUse {
 	type key struct{ server, seat string }
 	bySeat := map[key]*derive.ToolUse{}
 	seat := func(row usage.ServerToolCallsRow) *derive.ToolUse {
@@ -458,10 +529,11 @@ func toolCalls(ctx context.Context, u Usage, servers []string, w window) ([]deri
 	for _, row := range week {
 		seat(row).Week += row.Calls
 	}
+	out := make([]derive.ToolUse, 0, len(bySeat))
 	for _, t := range bySeat {
 		out = append(out, *t)
 	}
-	return out, nil
+	return out
 }
 
 // fleetNode is one live node as the atlas draws it: its id and how its broker

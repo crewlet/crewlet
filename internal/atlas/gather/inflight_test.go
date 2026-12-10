@@ -19,8 +19,9 @@ import (
 // storeTrip is one store read's round trip on a bubble's clock.
 const storeTrip = time.Second
 
-// paced is every record source of base, each read taking [storeTrip] and
-// counted while it is in flight.
+// paced is every store source of base, each read taking [storeTrip] and
+// counted while it is in flight. The MCP listings are the node's memory, no
+// store read, and are left as base answers them.
 type paced struct {
 	base gather.Sources
 
@@ -53,11 +54,6 @@ func (p *paced) AllRecords(ctx context.Context) (map[integration.Kind]map[string
 func (p *paced) ListLive(ctx context.Context, class coord.Class) ([]coord.Lease, error) {
 	p.trip()
 	return p.base.Nodes.ListLive(ctx, class)
-}
-
-func (p *paced) MCPListings(ctx context.Context) ([]coord.MCPListing, error) {
-	p.trip()
-	return p.base.Listings.MCPListings(ctx)
 }
 
 func (p *paced) ListOAuthGrants(ctx context.Context, f coord.GrantFamily) ([]coord.OAuthGrant, error) {
@@ -108,7 +104,7 @@ func TestAnAtlasReadsStoreReadsRunSideBySideUnderItsCeiling(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := &paced{base: base}
 		src := base
-		src.Integrations, src.SeatAccess, src.Nodes, src.Listings, src.SignIns = p, p, p, p, p
+		src.Integrations, src.SeatAccess, src.Nodes, src.SignIns = p, p, p, p
 		src.NodeStatuses, src.ServerTests, src.AccessLog, src.Usage = p, p, p, p
 		got := gather.Read(t.Context(), src, gather.Request{Company: c, Revision: "r1", Now: now})
 		if p.most != gather.ReadsInFlight {
