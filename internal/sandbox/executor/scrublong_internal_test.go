@@ -808,30 +808,6 @@ func liveNow() uint64 {
 	return s[0].Value.Uint64()
 }
 
-// heapSampler hands b over in reads, and reads the heap in use after a
-// collection at every sixty-fourth, keeping the most in most.
-type heapSampler struct {
-	b     []byte
-	reads int
-	most  *uint64
-}
-
-func (h *heapSampler) Read(p []byte) (int, error) {
-	if len(h.b) == 0 {
-		return 0, io.EOF
-	}
-	if h.reads%64 == 0 {
-		runtime.GC()
-		var m runtime.MemStats
-		runtime.ReadMemStats(&m)
-		*h.most = max(*h.most, m.HeapAlloc)
-	}
-	h.reads++
-	n := copy(p, h.b)
-	h.b = h.b[n:]
-	return n, nil
-}
-
 // untarLines is the kept transcript of archive, member name, split into its
 // lines.
 func untarLines(t *testing.T, archive []byte, name string) []string {
