@@ -141,6 +141,29 @@ func TestASetKeepsNoBufferPastWhatItIsCountedAt(t *testing.T) {
 	}
 }
 
+// ClaimsHeavy is a text of size bytes or a line more that a key's armour
+// opens and every keyed rule's shortest text ([ruleTexts]) fills, a line each
+// in the table's order, over and over: claims for every claims stage to keep
+// while the keys' stage waits on them, read off the table so a new rule is
+// read too.
+func ClaimsHeavy(t *testing.T, size int) string {
+	t.Helper()
+	var lines []string
+	for _, r := range ruleTexts(t) {
+		if r.keyed {
+			lines = append(lines, r.text+"\n")
+		}
+	}
+	var b strings.Builder
+	b.WriteString(shortestOfRule(t, keyBegin()) + "\n")
+	for b.Len() < size {
+		for _, line := range lines {
+			b.WriteString(line)
+		}
+	}
+	return b.String()
+}
+
 // sameArray reports whether a and b begin at the same byte.
 func sameArray(a, b []byte) bool {
 	return cap(a) > 0 && cap(b) > 0 && unsafe.SliceData(a[:1]) == unsafe.SliceData(b[:1])
