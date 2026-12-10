@@ -279,6 +279,7 @@ func directoryCensuses() map[string]directoryPlanned {
 		"any person":                   {anyPersonStatement, []any{"person"}},
 		"any blind":                    {anyBlindStatement, nil},
 		"the people a limit counts":    {peopleHeldStatement, []any{"person", "", 1}},
+		"the people the gauge counts":  {countedPeopleStatement, []any{"person", "retired"}},
 	}
 	// A PAGE OF THE OPEN INVITATIONS reads every open one through the partial
 	// index whose predicate is the page's own, and sorts them: a set bounded

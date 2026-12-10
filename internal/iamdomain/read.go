@@ -602,6 +602,33 @@ func (r *Reader) AnyPerson(ctx context.Context, end uint64) (bool, error) {
 // anyPersonStatement is whether any row is a person's.
 const anyPersonStatement = `SELECT EXISTS(SELECT 1 FROM iam_people WHERE kind = ?)`
 
+// PeopleCount is how many people the company has: every PERSON in this estate
+// but a retired one (invited, enrolling, active and suspended alike). A MACHINE
+// is a credential, a REMOVED person a tombstone and an open invitation nobody
+// until it is redeemed, so none of them counts; a retired person has left.
+//
+// PROVED against end, the identity log's last sequence read BEFORE this call,
+// as [Reader.AnyPerson]'s "nobody" is: rows behind it count too few, so they
+// answer the unknown arm ([provedAbsent]). An ordinary read, never identity
+// work: it decides nobody's request.
+func (r *Reader) PeopleCount(ctx context.Context, end uint64) (int, error) {
+	var held int
+	err := r.db.Read(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, countedPeopleStatement, string(iam.KindPerson),
+			string(iam.StageRetired)).Scan(&held); err != nil {
+			return fmt.Errorf("iamdomain: count the company's people: %w", err)
+		}
+		return provedAbsent(ctx, tx, end, "a change to the company's people")
+	})
+	if err != nil {
+		return 0, err
+	}
+	return held, nil
+}
+
+// countedPeopleStatement counts what [Reader.PeopleCount] counts.
+const countedPeopleStatement = `SELECT COUNT(*) FROM iam_people WHERE kind = ? AND stage <> ?`
+
 // provedAbsent is the proof a missing row needs before it reads as "none":
 // these rows applied every record the log held at end and retain none they
 // could not apply. what names the missing record in the operator's error.
