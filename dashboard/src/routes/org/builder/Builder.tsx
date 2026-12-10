@@ -15,6 +15,7 @@
  * | 404 `no_active_revision`, a company in the org   | this node has not caught up (never create mode) |
  * | the engine's 401 or 403                          | a request to sign in, worded by whether anybody is |
  * | any other 404, the engine's (`no_route`) or not  | this process does not serve the configuration |
+ * | the engine's 503 naming a wait                   | loading, or what it showed, until the read made once the wait is out answers |
  * | any other answer of the engine's (a 503, a 500)  | the engine could not serve the configuration, saying why |
  * | nothing (status 0)                               | the engine could not be reached |
  * | any other answer not the engine's, a page too    | the engine could not be reached, and who answered |
@@ -154,7 +155,7 @@ import { ReviewSaveDialog } from "./ReviewSaveDialog.tsx";
 import { AfterSaveStrip, shortRevision } from "./AfterSaveStrip.tsx";
 import { CreateCompany, managedModelSentence, NextSteps } from "./CreateCompany.tsx";
 import { clearSavedRevision, recordSavedRevision, useSavedRevision } from "./savedRevision.ts";
-import { configTransport } from "~/protocol/configWrite.ts";
+import { answerThroughWaits, configTransport } from "~/protocol/configWrite.ts";
 import { browserClock, randomKeys, sessionDraftStorage } from "./runtime.ts";
 import { useSave, type Landed, type SaveEvents } from "./useSave.ts";
 import { useCheck } from "./useCheck.ts";
@@ -415,13 +416,13 @@ export function postureOf(answer: HttpAnswer, org: OrgKnowledge, signedIn: boole
     if (!org.known) return { kind: "loading" };
     return org.name ? { kind: "behind" } : { kind: "create" };
   }
-  // A 503 `unavailable` says why in `reason` (the fleet's pointer could not
-  // be read), not `detail`: without it the screen printed the bare code.
+  // ANY OTHER ANSWER OF THE ENGINE'S, in its words. One naming a wait never
+  // comes here: its read is made again once the wait is out ([load]), as the
+  // fleet's pointer the coordination store could not read always names one.
   return {
     kind: "failed",
     detail:
       text(body.detail) ||
-      text(body.reason) ||
       text(body.message) ||
       `The engine answered with status ${answer.status}.`,
   };
@@ -892,7 +893,14 @@ function BuilderScreen({
       const controller = new AbortController();
       reading.current = { seq, controller };
       if (force) forceLoad.current = true;
-      readTransport.current(controller.signal).then(
+      // A READ THE ENGINE REFUSED NAMING A WAIT is made again once it is out
+      // on the builder's clock, what is drawn standing meanwhile, as a
+      // screen's own read is.
+      answerThroughWaits(
+        (signal) => readTransport.current(signal),
+        controller.signal,
+        (fire, ms) => clock.setTimer(fire, ms),
+      ).then(
         (answer) => {
           if (reading.current?.seq !== seq) return;
           reading.current = null;
@@ -903,7 +911,7 @@ function BuilderScreen({
         },
       );
     },
-    [readTransport, scope, refusedRead],
+    [readTransport, scope, refusedRead, clock],
   );
 
   // Nothing is read before it is known WHAT to read: a lead's first read of

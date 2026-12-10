@@ -503,18 +503,34 @@ export async function readThroughWaits<T>(
   }
 }
 
-/** Resolves once `ms` is out, or rejects with `signal`'s reason once it aborts. */
-function waitOut(ms: number, signal: AbortSignal): Promise<void> {
+/** Runs `fire` once after `ms`; the result cancels it. */
+export type SetTimer = (fire: () => void, ms: number) => () => void;
+
+/** The browser's own timer, which a wait runs on unless its reader keeps a clock. */
+function browserTimer(fire: () => void, ms: number): () => void {
+  const timer = setTimeout(fire, ms);
+  return () => clearTimeout(timer);
+}
+
+/**
+ * Resolves once `ms` is out on `setTimer`, or rejects with `signal`'s reason
+ * once it aborts.
+ */
+export function waitOut(
+  ms: number,
+  signal: AbortSignal,
+  setTimer: SetTimer = browserTimer,
+): Promise<void> {
   return new Promise((done, stop) => {
     if (signal.aborted) {
       stop(signal.reason);
       return;
     }
     const end = () => {
-      clearTimeout(timer);
+      cancel();
       stop(signal.reason);
     };
-    const timer = setTimeout(() => {
+    const cancel = setTimer(() => {
       signal.removeEventListener("abort", end);
       done();
     }, ms);

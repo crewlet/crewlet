@@ -30,14 +30,15 @@
  * `configAnswer.ts` reads — never a throw, except the caller's own abort.
  *
  * A SCREEN'S READ (`read…`) WAITS OUT A WAIT THE ENGINE NAMED on a `503`
- * refusing it and reads again ([readThroughWaits]), as the REST loader asks
+ * refusing it and reads again ([answerThroughWaits]), as the REST loader asks
  * again, so no screen draws such a refusal as its answer. A press's (`get…`)
  * is made once: its refusal is the press's to say, and the person's to
  * press again on.
  *
  * `configTransport` is the same requests at their lowest level, for the org
  * builder, whose model builds its own requests and settles its own unknown
- * saves (`routes/org/builder/model/`).
+ * saves (`routes/org/builder/model/`); the builder's own read of the document
+ * it draws goes through [answerThroughWaits] as a screen's does.
  */
 
 import {
@@ -51,11 +52,13 @@ import {
   pathSegment,
   rest,
   RestError,
-  readThroughWaits,
+  waitOut,
   type QueryValue,
   type RequestOptions,
   type RestResponse,
+  type SetTimer,
 } from "./rest.ts";
+import { retryAfterMs } from "./retry.ts";
 import type { CompanyDocument, ConfigWarning, Derived } from "./types.ts";
 
 /**
@@ -178,17 +181,36 @@ export type ConfigCheckOutcome =
   | ConfigRefusal;
 
 /**
- * A GET of `path` for a screen that draws what it reads: made again after a
- * wait the engine named on a `503` refusing it ([readThroughWaits]), and
- * answered as a value as every read here is ([answerOf]).
+ * `read`, made again after the wait the engine named on a `503` refusing it
+ * ([ConfigAnswer.retryHint], read by `retryAfterMs`), as often as it names
+ * one: `readThroughWaits` for a read whose refusal is an answer, for a screen
+ * that draws what it reads. The wait runs on `setTimer` ([waitOut]), the
+ * browser's timer unless the reader keeps a clock of its own; `signal` ends a
+ * wait as it ends a read, rejecting as an abort.
  */
+export async function answerThroughWaits(
+  read: (signal: AbortSignal) => Promise<ConfigAnswer>,
+  signal: AbortSignal,
+  setTimer?: SetTimer,
+): Promise<ConfigAnswer> {
+  for (;;) {
+    const answer = await read(signal);
+    const hint = answer.retryHint ?? null;
+    const wait = hint === null ? null : retryAfterMs(hint);
+    if (wait === null) return answer;
+    await waitOut(wait, signal, setTimer);
+  }
+}
+
+/** A GET of `path` for a screen that draws what it reads ([answerThroughWaits]). */
 function screenRead(
   path: string,
   options: Omit<RequestOptions, "signal">,
   signal: AbortSignal,
 ): Promise<ConfigAnswer> {
-  return answerOf(
-    readThroughWaits((s) => rest.request("GET", path, { ...options, signal: s }), signal),
+  return answerThroughWaits(
+    (s) => answerOf(rest.request("GET", path, { ...options, signal: s })),
+    signal,
   );
 }
 

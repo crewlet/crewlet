@@ -280,24 +280,67 @@ describe("the posture table", () => {
   });
 
   // GET /config ANSWERS THE FLEET'S POINTER, so a coordination store between
-  // leaders refuses it with 503 `unavailable`, saying why in `reason`.
-  test("a fleet whose pointer cannot be read says why, with Retry", async () => {
+  // leaders refuses it with 503 `unavailable`, naming the wait it is out for:
+  // the builder loads until the wait is out on its clock, and no sooner, and
+  // then reads again, as a screen's own read does; read once, it said the
+  // engine could not serve the configuration and offered only Retry.
+  // Mutation: read once, or again at once, and this fails.
+  test("a fleet whose pointer cannot be read is read again once the engine's wait is out, loading meanwhile", async () => {
     const engine = new Engine(company());
-    engine.script = () =>
-      json(
+    let refused = 0;
+    engine.script = (request) => {
+      if (request.method !== "GET" || request.path !== "/config" || refused > 0) return null;
+      refused++;
+      return json(
         {
           error: "unavailable",
           message: "The engine cannot serve this right now.",
           reason: "the fleet's activation could not be read from the coordination store",
         },
         503,
+        { "Retry-After": "2" },
       );
-    mountBuilder({ engine });
+    };
+    const { advance } = mountBuilder({ engine });
+    await settled(() => engine.requests.length);
+    expect(engine.sent("GET")).toHaveLength(1);
+    expect(screen.getByText("Loading the company")).toBeDefined();
+    expect(screen.queryByText("The engine could not serve the configuration")).toBeNull();
+    advance(1_999);
+    await settled(() => engine.requests.length);
+    expect(engine.sent("GET")).toHaveLength(1);
+    advance(1);
+    await settled(() => engine.requests.length);
+    expect(engine.sent("GET")).toHaveLength(2);
+    expect(await screen.findByText("editable")).toBeDefined();
+  });
+
+  // A CONDITION OF THE NODE NO WAIT CLEARS is a 503 naming none: said in the
+  // engine's words with Retry, and nothing asked again on a timer. Mutation:
+  // wait out a refusal naming none, and this fails.
+  test("a configuration the engine refused naming no wait says why, with Retry", async () => {
+    const engine = new Engine(company());
+    engine.script = () =>
+      json(
+        {
+          error: "unavailable",
+          message: "The engine cannot serve this right now.",
+          detail:
+            "This node's state log is full. An administrator frees room before it takes more.",
+        },
+        503,
+      );
+    const { advance } = mountBuilder({ engine });
     expect(await screen.findByText("The engine could not serve the configuration")).toBeDefined();
     expect(
-      screen.getByText("the fleet's activation could not be read from the coordination store"),
+      screen.getByText(
+        "This node's state log is full. An administrator frees room before it takes more.",
+      ),
     ).toBeDefined();
     expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+    advance(30_000);
+    await settled(() => engine.requests.length);
+    expect(engine.sent("GET")).toHaveLength(1);
   });
 
   // AN ANSWER SOMETHING IN FRONT OF THE ENGINE WROTE is no refusal and no

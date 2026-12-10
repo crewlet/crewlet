@@ -10,8 +10,9 @@
  *   `configTransport`, the one path every screen that writes the company
  *   document takes, and the model's `ConfigTransport` is its shape.
  * - The CLOCK is monotonic (`performance.now`), because the check's debounce
- *   and backoff are durations and a wall clock moved by NTP or a suspended
- *   laptop would fire them early or never.
+ *   and backoff, and the wait the engine names for a read, are durations and
+ *   a wall clock moved by NTP or a suspended laptop would fire them early or
+ *   never.
  * - Randomness is `crypto.getRandomValues`, which every browsing context has.
  *   `crypto.randomUUID` does not: it exists only in a secure context, and the
  *   dashboard of a node reached at `http://10.0.0.4:8000` is not one.

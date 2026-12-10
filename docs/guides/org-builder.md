@@ -45,7 +45,8 @@ what the engine answers, never whether somebody is signed in:
 | the active revision (the fleet's, which every node answers whatever it runs) | the organization, ready to edit |
 | `404 no_active_revision` (no fleet activation, this node knows no company) and the organization the node pushes names no company | creating the company |
 | `404 no_active_revision`, while the organization names a company | "This node is still catching up". Try again shortly, or use another node |
-| `503 unavailable`: the node could not read the fleet's activation from the coordination store | "The engine could not serve the configuration", with **Retry**. A coordination store electing a leader is out for a few seconds |
+| `503 unavailable` naming a wait: the node could not read the fleet's activation from the coordination store, which is out for a few seconds while it elects a leader | what it showed (the page loading, at first), until the read made again once the wait is out answers |
+| `503 unavailable` naming no wait: a condition of the node waiting does not clear | "The engine could not serve the configuration", in the engine's words, with **Retry** |
 | `401` or `403`, to somebody signed in | the organization from the org projection, read-only, every edit and control held with its reason in its tooltip. Where the projection names no company yet, "Reading the configuration needs Admin access.", with **Sign in as somebody else** |
 | `401` or `403`, to nobody signed in | "Editing the organization needs you to sign in.", with **Sign in**, which comes back to the builder |
 | any other `404`, the engine's or one something in front of it wrote | "This process does not serve the configuration." It has no configuration store; open the dashboard on a node running the engine |

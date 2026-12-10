@@ -1976,18 +1976,26 @@ async function readThroughWaits(read, signal, waitOf = engineWaitMs) {
 		await waitOut(wait, signal);
 	}
 }
-/** Resolves once `ms` is out, or rejects with `signal`'s reason once it aborts. */
-function waitOut(ms, signal) {
+/** The browser's own timer, which a wait runs on unless its reader keeps a clock. */
+function browserTimer(fire, ms) {
+	const timer = setTimeout(fire, ms);
+	return () => clearTimeout(timer);
+}
+/**
+* Resolves once `ms` is out on `setTimer`, or rejects with `signal`'s reason
+* once it aborts.
+*/
+function waitOut(ms, signal, setTimer = browserTimer) {
 	return new Promise((done, stop) => {
 		if (signal.aborted) {
 			stop(signal.reason);
 			return;
 		}
 		const end = () => {
-			clearTimeout(timer);
+			cancel();
 			stop(signal.reason);
 		};
-		const timer = setTimeout(() => {
+		const cancel = setTimer(() => {
 			signal.removeEventListener("abort", end);
 			done();
 		}, ms);
