@@ -290,6 +290,7 @@ func (h *Hub) answer(watch bool, last after) (shown, error) {
 		carried := v
 		if !watch {
 			carried.Tabs, carried.Dialogs, carried.FileChooser, carried.Boot, carried.Rev = nil, nil, nil, "", 0
+			carried.Select = nil
 		}
 		out.carried = &carried
 	}

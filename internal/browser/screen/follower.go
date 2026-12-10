@@ -141,14 +141,16 @@ type Record struct {
 // its [Status], as a read tells it ([tell]) and marked for them; the page as
 // the box last reported it, whatever tells the outcome: its tabs, the dialogs
 // its pages have open, and the boot and rev its state was numbered under; and
-// the file chooser a page opened while a person holds the browser, told with
-// the hub's account alone, since a box lists one only while a hold lives.
-// Only a stream carries it, a watch being audited.
+// the file chooser a page opened and the popup select one offers while a
+// person holds the browser, told with the hub's account alone, since a box
+// lists either only while a hold lives. Only a stream carries it, a watch
+// being audited.
 type StreamView struct {
 	Status
 	Tabs        []browser.Tab        `json:"tabs"`
 	Dialogs     []browser.Dialog     `json:"dialogs"`
 	FileChooser *browser.FileChooser `json:"file_chooser"`
+	Select      *browser.Select      `json:"select"`
 	Boot        string               `json:"boot"`
 	Rev         int64                `json:"rev"`
 }
@@ -1087,8 +1089,8 @@ func (j *follower) pushLocked() {
 
 // viewFor is what shown is to s's person: what it tells, marked for them as a
 // read's answer is ([told.statusFor]), whether they may take the browser
-// among it, the page as the box last reported it, and the file chooser where
-// it tells the hub's account ([StreamView]); under j.mu.
+// among it, the page as the box last reported it, and the file chooser and
+// the select where it tells the hub's account ([StreamView]); under j.mu.
 func (j *follower) viewFor(shown shownState, s *Stream) *StreamView {
 	v := &StreamView{Status: shown.statusFor(j.turnID, j.launch, s.person, s.admitted), Tabs: []browser.Tab{},
 		Dialogs: []browser.Dialog{}}
@@ -1102,7 +1104,7 @@ func (j *follower) viewFor(shown shownState, s *Stream) *StreamView {
 		v.Boot, v.Rev = p.Boot, p.Rev
 	}
 	if h := shown.hub; h != nil {
-		v.FileChooser = h.FileChooser
+		v.FileChooser, v.Select = h.FileChooser, h.Select
 	}
 	return v
 }

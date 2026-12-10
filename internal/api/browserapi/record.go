@@ -28,8 +28,10 @@ const StreamVersion = 1
 // MaxStreamHeadBytes bounds a record's head: the largest view the hub can
 // hold, a state at [browser.MaxStateBytes] whose every byte re-encodes as
 // three (an invalid byte decodes as U+FFFD, and nothing is HTML-escaped),
-// with room for its watchers and fields. Six times over, as an escaping
-// encoder would write `<`, would pass it.
+// with room for its watchers, its fields and a select's
+// browser.MaxSelectOptions options, each two bytes written as fifty-seven,
+// under 30 KB. Six times over, as an escaping encoder would write `<`, would
+// pass it.
 const MaxStreamHeadBytes = 3*browser.MaxStateBytes + 64<<10
 
 // Keepalive is how long the stream stays quiet before it writes a

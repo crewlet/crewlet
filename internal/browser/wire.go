@@ -88,15 +88,15 @@ const (
 	// Not every call is bounded (a script awaiting the page's own promise is
 	// not), so without it one call could keep a take waiting indefinitely.
 	ArmLimit = 90 * time.Second
-	// IdleLimit is how long past the box first saying it holds the browser
-	// the seat's holder ends a person's control as idle: the maintainer's
-	// five minutes without input, so a browser held from a forgotten tab
-	// comes back to its agent.
+	// IdleLimit is how long past the box first saying it holds the browser,
+	// or past the person's newest batch queued since, the seat's holder ends
+	// a person's control as idle: the maintainer's five minutes without
+	// input, so a browser held from a forgotten tab comes back to its agent.
 	IdleLimit = 5 * time.Minute
-	// IdleWarn is how long past the box first saying it holds the browser a
-	// person's client warns them that control ends at IdleLimit: a minute
-	// before, time to act or let go. The take's answer hands it to the
-	// caller, which counts it on its own clock.
+	// IdleWarn is how long past the same instant a person's client warns
+	// them that control ends at IdleLimit: a minute before, time to act or
+	// let go. The take's answer hands it to the caller, which counts it on
+	// its own clock, from held and again from each batch it sends.
 	IdleWarn = IdleLimit - time.Minute
 	// MaxHoldWordsBytes bounds each of a hold's sentences, in UTF-8 bytes:
 	// eight times the 512 the engine's longest stays under (a stopped call's,

@@ -45,6 +45,7 @@ func (*heardControl) Poll(int64, int) (control.Poll, error) { return control.Pol
 func (*heardControl) Box(*browser.StateHold)                {}
 func (*heardControl) Checkin(browser.Checkin)               {}
 func (*heardControl) Report(browser.HoldReport)             {}
+func (*heardControl) Outcome(browser.Outcome)               {}
 func (*heardControl) Close(bool)                            {}
 
 func (c *heardControl) View(bool) *control.View {
