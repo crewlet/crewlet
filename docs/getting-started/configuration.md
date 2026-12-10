@@ -579,7 +579,10 @@ providers:
                                         #   in a box from this catalogue (code-sandbox.md)
     local:
       state_dir: "./acme-data/sandboxes"  # the box root: every box this host makes for a
-                                        #   seat, each removed at teardown
+                                        #   seat, each removed at teardown or kept for its
+                                        #   conversation's next turn; an encrypted volume
+      # kept_box_bytes: 34359738368     # 32 GiB, at least 5 GiB: the boxes this node keeps
+                                        #   for their conversations' next turns (code-sandbox.md)
       # image: ""                       # required where a run is placed in a container; a
                                         #   company hosting code runs its checks in it
       # runtime: auto                   # auto | docker | podman

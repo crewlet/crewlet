@@ -240,6 +240,9 @@ const (
 	ExecutorCollectWithheld      = "crewlet.executor.collect.withheld"
 
 	ExecutorHomeCuts = "crewlet.executor.home.cuts"
+
+	ExecutorNextTurnBox  = "crewlet.executor.next_turn.box"
+	ExecutorKeptBoxBytes = "crewlet.executor.kept_box.bytes"
 )
 
 // THE AUXILIARY PASSES' BUDGET GATE, which internal/engine asks before each

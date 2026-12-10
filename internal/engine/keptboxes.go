@@ -1,0 +1,141 @@
+package engine
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// keptBoxes is this node's record of the boxes it keeps after their turn for
+// their conversation's next turn ([sandbox.KeptBoxes]), in the node's own file
+// (`kept_boxes`): only the node that ran a box reaches it (ADR-0204).
+type keptBoxes struct {
+	db *store.DB
+}
+
+// Keep implements [sandbox.KeptBoxes].
+func (k keptBoxes) Keep(ctx context.Context, box sandbox.KeptBox) error {
+	removed, err := json.Marshal(box.Removed)
+	if err != nil {
+		return fmt.Errorf("engine: encoding kept box %s's removed paths: %w", box.Box, err)
+	}
+	return k.db.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO kept_boxes (box, seat, handle, turn, harness, placement,
+			image_id, setup_key, bytes, kept_at, box_since, removed, removed_more, taken_by, gone)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (box) DO UPDATE SET seat = excluded.seat, handle = excluded.handle,
+			turn = excluded.turn, harness = excluded.harness, placement = excluded.placement,
+			image_id = excluded.image_id, setup_key = excluded.setup_key, bytes = excluded.bytes,
+			kept_at = excluded.kept_at, box_since = excluded.box_since, removed = excluded.removed,
+			removed_more = excluded.removed_more, taken_by = excluded.taken_by, gone = excluded.gone`,
+			box.Box, box.Seat, box.Handle, box.Turn, box.Harness, string(box.Placement), box.ImageID,
+			box.SetupKey, box.Bytes, store.EncodeTime(box.KeptAt), store.EncodeTime(box.BoxSince),
+			string(removed), box.RemovedMore, box.TakenBy, string(box.Gone))
+		return err
+	})
+}
+
+// Take implements [sandbox.KeptBoxes]: one conditional update, which one
+// taker's write alone changes.
+func (k keptBoxes) Take(ctx context.Context, box, turn, by string) (bool, error) {
+	var took bool
+	err := k.db.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE kept_boxes SET taken_by = ?
+			WHERE box = ? AND turn = ? AND taken_by = '' AND gone = ''`, by, box, turn)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		took = n == 1
+		return err
+	})
+	return took, err
+}
+
+// List implements [sandbox.KeptBoxes].
+func (k keptBoxes) List(ctx context.Context) ([]sandbox.KeptBox, error) {
+	var out []sandbox.KeptBox
+	err := k.db.Read(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT box, seat, handle, turn, harness, placement, image_id,
+			setup_key, bytes, kept_at, box_since, removed, removed_more, taken_by, gone FROM kept_boxes`)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var (
+				r                sandbox.KeptBox
+				placement, gone  string
+				removed          string
+				keptAt, boxSince int64
+			)
+			if err := rows.Scan(&r.Box, &r.Seat, &r.Handle, &r.Turn, &r.Harness, &placement, &r.ImageID,
+				&r.SetupKey, &r.Bytes, &keptAt, &boxSince, &removed, &r.RemovedMore, &r.TakenBy,
+				&gone); err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(removed), &r.Removed); err != nil {
+				return fmt.Errorf("kept box %s's removed paths: %w", r.Box, err)
+			}
+			r.Placement, r.Gone = sandbox.Placement(placement), executorkeep.BoxLoss(gone)
+			r.KeptAt, r.BoxSince = store.DecodeTime(keptAt), store.DecodeTime(boxSince)
+			out = append(out, r)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("engine: reading this node's kept boxes: %w", err)
+	}
+	return out, nil
+}
+
+// Forget implements [sandbox.KeptBoxes].
+func (k keptBoxes) Forget(ctx context.Context, box string) error {
+	return k.db.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM kept_boxes WHERE box = ?`, box)
+		return err
+	})
+}
+
+// keptHeads answers [sandbox.ConversationHeads] from the conversation's head
+// on the executor log, read at the level a turn's dispatch reads it.
+type keptHeads struct {
+	heads headReader
+}
+
+// ReadAfter implements [sandbox.ConversationHeads]: the head, which a turn
+// keeping its box has not joined yet (its end is recorded after its box is
+// kept), read the conversation after readThrough. Where either read names no
+// position the keeping turn, ending last, is the later one ([readAfter]).
+func (k keptHeads) ReadAfter(ctx context.Context, handle, conversation string, readThrough int64) (bool, error) {
+	head, err := k.heads.Head(ctx, handle, conversation, statelog.Freshness{Level: statelog.ReadLinearizable})
+	if err != nil {
+		return false, err
+	}
+	if head.Session == nil || readThrough == 0 {
+		return false, nil
+	}
+	return head.Session.ReadThrough.Packed() > readThrough, nil
+}
+
+// keptMeter records the node's kept boxes into its recorder
+// ([sandbox.KeptMeter]). A nil recorder records nothing.
+type keptMeter struct {
+	metrics *metrics.Recorder
+}
+
+func (m keptMeter) NextTurnBox(outcome executorkeep.BoxOutcome, reason executorkeep.BoxLoss) {
+	m.metrics.Add(metrics.ExecutorNextTurnBox, 1,
+		metrics.Attrs{"outcome": string(outcome), "reason": string(reason)})
+}
+
+func (m keptMeter) KeptBytes(bytes int64) {
+	m.metrics.Set(metrics.ExecutorKeptBoxBytes, float64(bytes), nil)
+}

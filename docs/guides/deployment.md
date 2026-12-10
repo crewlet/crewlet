@@ -1002,13 +1002,28 @@ started in. A seat's box is `<box root>/boxes/<id>`.
 It holds the run's checkout, the harness's home with a copy of the
 entry's login, temporary files (`TMPDIR` and the harness's own temporary root
 point inside it) and whatever the run installs and builds, and is removed
-when its run ends ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)).
+when its run ends ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes)),
+unless it is kept for its conversation's next turn ([A conversation's next turn
+continues in the box its last turn
+left](../concepts/code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
 
 Size the box root's volume for every box at once: one per
-seat whose executor is at work (one at a time per seat), and one per
+seat whose executor is at work (one at a time per seat), one per
 run parked on a person's question, which keeps its box until it resumes or its
 pause TTL passes (`role.sandbox.pause_ttl_seconds`, else
-`providers.sandbox.default_pause_ttl_seconds`, 1800 seconds unless set).
+`providers.sandbox.default_pause_ttl_seconds`, 1800 seconds unless set), and
+the kept boxes' budget, `providers.sandbox.local.kept_box_bytes` (32 GiB unless
+set). The default assumes a box volume of at least 64 GiB: room for the kept
+boxes beside a few working boxes of the largest measured size (a Go build's box
+held 4.08 GB at its turn's end). A container box's writable layer counts toward
+the budget but lives on the container runtime's own disk, so size that one too.
+
+**Encrypt the box root's volume.** A kept box is plaintext on disk, as a running
+box is: its checkout, what it built and its harness's session. The engine
+removes every file it wrote from a credential and every file holding a value it
+handed the run before it keeps a box, but what the run wrote from what it read
+stays. Put `state_dir`, and a container runtime's storage, on an encrypted
+volume (LUKS, or a cloud provider's encrypted disk).
 
 **On a read-only root filesystem, set `state_dir`.** A non-root engine with only a data volume, `/tmp` and its home writable (a hardened container) otherwise makes every box under its home. Give
 `state_dir` its own volume the engine's user can write, not the

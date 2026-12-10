@@ -748,6 +748,14 @@ type CoordinatorOptions struct {
 	// ([LaunchRequest.BoxWeight]). Nil admits every launch at once.
 	BoxBudget *BoxBudget
 
+	// KeptBoxes is this node's record of the boxes it keeps after their turn
+	// for their conversation's next turn, and Heads what decides whether one
+	// is continued by anybody (keptbox.go); either nil keeps no box. KeptMeter
+	// records them, nil for none.
+	KeptBoxes KeptBoxes
+	Heads     ConversationHeads
+	KeptMeter KeptMeter
+
 	// Now is the clock, injectable for tests.
 	Now func() time.Time
 }
@@ -891,6 +899,8 @@ type Coordinator struct {
 	boxBudget  *BoxBudget
 	boxStart   sync.Mutex
 	boxStarted bool
+	// kept is the node's kept boxes ([CoordinatorOptions.KeptBoxes]).
+	kept keptState
 	// memoryWaits is each launch waiting for the box line now, by turn
 	// ([Coordinator.MemoryWaits]).
 	memoryWaits memoryWaits
@@ -1246,6 +1256,13 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	c.sweepSpools()
 	if c.answerBudget == nil {
 		c.answerBudget = queue.NewAnswerBudget(nil)
+	}
+	// THE NODE'S KEPT BOXES, and its watch over them for the coordinator's
+	// life (keptbox.go).
+	c.kept.store, c.kept.heads, c.kept.meter = opts.KeptBoxes, opts.Heads, opts.KeptMeter
+	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]string{}, map[string]bool{}, make(chan struct{}, 1)
+	if c.kept.store != nil {
+		c.inflight.Go(func() { c.RunKeptWatch(c.life) })
 	}
 	return c, nil
 }
@@ -4755,10 +4772,13 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 		}
 		if run.Ending.Reclaim && !reclaimed {
 			// THE BOX THE ROW NAMES, on a context of its own (often dead on failure
-			// paths). One whose kill failed keeps its own record, and its host's
-			// sweep tries again once the row is gone.
+			// paths), KEPT WHERE IT RAN where its conversation's next turn may
+			// continue in it (keptbox.go). One whose kill failed keeps its own
+			// record, and its host's sweep tries again once the row is gone.
 			killCtx, cancel := detached(ctx)
-			_ = c.reclaimBox(ctx, killCtx, run)
+			if !c.keepBox(killCtx, run) {
+				_ = c.reclaimBox(ctx, killCtx, run)
+			}
 			cancel()
 			reclaimed = true
 		}

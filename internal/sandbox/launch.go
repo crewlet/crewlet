@@ -459,6 +459,12 @@ type LaunchRequest struct {
 
 	// Now is the clock. Nil takes time.Now.
 	Now func() time.Time
+
+	// inKept says the launch took the box its conversation's last turn left,
+	// and keptLoss why not where it did not ([Coordinator.takeKept]); set by
+	// [Coordinator.Launch] alone.
+	inKept   bool
+	keptLoss executorkeep.BoxLoss
 }
 
 // withServers is base with named's servers added, a name both hold taking
@@ -1097,7 +1103,21 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		return LaunchResult{}, err
 	}
 	defer admission.Release()
-	box, runner, reused, err := c.acquire(ctx, m, req, opened.Prior)
+	// THE BOX THE CONVERSATION'S LAST TURN LEFT, where it is kept here and this
+	// launch continues that turn's session (keptbox.go); else the turn's own
+	// previous box or a new one.
+	var (
+		box    Sandbox
+		runner Runner
+		reused bool
+	)
+	took := c.takeKept(ctx, m, req, opened)
+	req.inKept, req.keptLoss = took.box != nil, took.reason
+	if took.box != nil {
+		box, runner = took.box, took.runner
+	} else {
+		box, runner, reused, err = c.acquire(ctx, m, req, opened.Prior)
+	}
 	if err != nil {
 		// The row is open and this launch is over. Every failure past this
 		// point closes it: a run left LAUNCHING is polled by nothing and

@@ -928,7 +928,7 @@ func worstRow(t *testing.T) PendingRun {
 			Entry:         plain(executorkeep.EntryMaxBytes),
 			ArchiveFormat: 99, Home: plain(1024), Workspace: plain(1024), ContextTokens: math.MaxInt64,
 			Interrupted: true, CapturedAt: worstAt, WentOn: true, Lost: true, EndedAt: worstAt,
-			PlainBytes: executorkeep.SessionPlainMaxBytes}},
+			PlainBytes: executorkeep.SessionPlainMaxBytes, KeptOn: plain(executorkeep.NodeIDMaxBytes)}},
 		func(b *ConversationBase, pad string) {
 			b.Extra = map[string]json.RawMessage{"pad": json.RawMessage(`"` + pad + `"`)}
 		})

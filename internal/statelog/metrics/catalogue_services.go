@@ -375,6 +375,30 @@ func serviceInstruments() []Instrument {
 				"is a node whose paused boxes crowd its running ones out.",
 		},
 		{
+			Name: ExecutorNextTurnBox, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"outcome", "reason"},
+			Shows: "Launches of a conversation's next turn continuing its last " +
+				"turn's session, by the box they ran in: `outcome` `in_place`, " +
+				"the box the last turn left, kept where it ran, with no `reason`; `restored`, one " +
+				"restored from its archived box; `fresh`, a new box on a fresh " +
+				"checkout, by `reason`: `not_kept`, `taken` (another turn took " +
+				"it first), `elsewhere` (kept on another node), `mismatch` (its " +
+				"harness, cell, image or setup changed), `evicted` (the node's " +
+				"kept-box budget or free disk), `aged` (past seven days) or " +
+				"`failed` (logged as `sandbox_kept_take_failed`). Mostly " +
+				"`evicted` is a node whose `kept_box_bytes` is too small for its " +
+				"conversations.",
+		},
+		{
+			Name: ExecutorKeptBoxBytes, Kind: KindGauge, Unit: UnitBytes,
+			Attributes: nil,
+			Shows: "Bytes this node's kept boxes hold on its disk: each box kept " +
+				"after its turn for its conversation's next turn, its home and a " +
+				"container's writable layer, until a next turn takes it or it is " +
+				"released. Held at `providers.sandbox.local.kept_box_bytes` by " +
+				"evicting the longest idle.",
+		},
+		{
 			Name: ExecutorSpoolHeldBytes, Kind: KindGauge, Unit: UnitBytes,
 			Attributes: nil,
 			Shows: "Bytes this engine process's executor-session spools hold " +

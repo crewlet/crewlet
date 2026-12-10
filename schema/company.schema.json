@@ -3746,6 +3746,15 @@
             "null"
           ]
         },
+        "kept_box_bytes": {
+          "description": "Bytes each node's boxes kept after their turn for their conversation's next turn may hold on state_dir's disk; default 32 GiB, 5 GiB..16 TiB. The node evicts the longest idle box past it, or when the disk's free space falls under 5 GiB.",
+          "maximum": 17592186044416,
+          "minimum": 5368709120,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "network": {
           "description": "Container network; setting it to none also cuts off the harness's LLM.",
           "type": [

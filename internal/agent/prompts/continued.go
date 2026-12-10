@@ -1065,6 +1065,31 @@ func checkoutsAgain(checkout string) string {
 		" repository the box's setup clones is a FRESH checkout."
 }
 
+// keptBox is what a run continuing its conversation's last turn's session in
+// the box that turn left is told, in turn's word for a turn (internal/sandbox's keptbox.go): that its
+// checkout, tools and uncommitted changes are as that turn left them, that
+// the files written from credentials were written again, and each file the
+// engine removed for holding a credential, as the box's own code named it.
+func keptBox(turn string, removed []string, more int) string {
+	var w strings.Builder
+	w.WriteString("## This " + turn + " is in the box your last " + turn + " left\nYou are in the box your last " +
+		turn + " left:" +
+		" its checkout, tools and uncommitted changes are as it left them, and the files written from" +
+		" credentials were written again.")
+	if len(removed) == 0 && more == 0 {
+		return w.String()
+	}
+	w.WriteString(" These files held a credential when it was kept and were removed; write them again" +
+		" if you need them, without the credential:")
+	for _, path := range removed {
+		w.WriteString("\n- `" + path + "`")
+	}
+	if more > 0 {
+		w.WriteString("\n- and " + strconv.Itoa(more) + " more")
+	}
+	return w.String()
+}
+
 // boxPaths is what a run continuing a session in a new box is told of the
 // session's absolute paths: that they were the box it was last worked in's —
 // under home, where the engine knows it, defused by the caller.
@@ -1109,7 +1134,37 @@ type NextTurn struct {
 	// (internal/notify's Scheduled): the run is told that the schedule has
 	// fired again and that the session above is its last fire's.
 	Fire bool
+
+	// Box is which box the run is in ([NextBox]). Removed are the paths the
+	// credential scan removed from the box the last turn left, where the run
+	// is in it, defused by the caller, and RemovedMore how many more.
+	Box         NextBox
+	Removed     []string `untrusted:"name"`
+	RemovedMore int
 }
+
+// NextBox is which box a run continuing its conversation's last turn's session
+// is in, as [BuildNextTurn] tells it (internal/sandbox's keptbox.go).
+type NextBox string
+
+const (
+	// NextBoxNew is a new box: none was kept, or it could not be taken.
+	NextBoxNew NextBox = ""
+	// NextBoxKept is the box the last turn left, kept where it ran.
+	NextBoxKept NextBox = "kept"
+	// NextBoxTaken is a new box, the one the last turn left having gone on
+	// with another conversation's turn.
+	NextBoxTaken NextBox = "taken"
+	// NextBoxElsewhere is a new box, the one the last turn left being kept on
+	// the node the seat ran on then.
+	NextBoxElsewhere NextBox = "elsewhere"
+)
+
+// NextBoxes are every box this build tells.
+var NextBoxes = []NextBox{NextBoxNew, NextBoxKept, NextBoxTaken, NextBoxElsewhere}
+
+// Valid reports whether b is one this build tells.
+func (b NextBox) Valid() bool { return slices.Contains(NextBoxes, b) }
 
 // nextTurnWords are the words a lead tells the turn boundary in: what the
 // conversation and its turns are called, and what woke the run.
@@ -1138,15 +1193,14 @@ func (w nextTurnWords) named(turn string) string {
 // BuildNextTurn is the lead of a run that continues the session its
 // conversation's last turn left: the turn boundary the transcript cannot know,
 // that what the session read may be stale and what it set up is set up anew,
-// that its box is a new one (internal/sandbox, restore.go; [BoxReplaced]) and,
-// where its harness was cut off, that it may end mid-call. A schedule's fire is
-// told in its words ([NextTurn.Fire]). NOT THE SAME-TURN LEAD
-// ([BuildContinuedRound]): the session above is another turn's. NEVER "THROUGH" A TURN THAT WENT ON PAST ITS
-// SESSION ([NextTurn.WentOn]): the session ends where it was kept, so the lead
-// says what the turn did after it is not above, or the run would take the
-// turn's last state for the session's and redo or contradict it. A turn lost
-// ([NextTurn.Lost]) without that is told through, as far as the engine knows the
-// session runs, and that it may not hold the last of what it did.
+// which box it is in ([NextTurn.Box]) and, where its harness was cut off, that
+// it may end mid-call; a schedule's fire in its words ([NextTurn.Fire]). NOT
+// THE SAME-TURN LEAD ([BuildContinuedRound]): the session is another turn's.
+// NEVER "THROUGH" A TURN THAT WENT ON PAST ITS SESSION ([NextTurn.WentOn]): the
+// session ends where it was kept, so the lead says what the turn did after it
+// is not above, or the run would redo or contradict it. A turn lost
+// ([NextTurn.Lost]) without that is told through, as far as the engine knows
+// the session runs, and that it may not hold the last of what it did.
 func BuildNextTurn(m NextTurn) string {
 	said := nextTurnWordsFor(m)
 	var w strings.Builder
@@ -1159,17 +1213,30 @@ func BuildNextTurn(m NextTurn) string {
 		"\n- **What you read above may be stale:** read it again before relying on it." +
 		"\n- **Tools you activated and skills you loaded above were set up anew for this " + said.turn +
 		":** activate or load them again before relying on them.")
-	w.WriteString("\n\n## This " + said.turn + " is in a new box\nYou are in a new box")
-	if m.Checkout == "" {
-		w.WriteString(", on a FRESH checkout of the repository")
+	if m.Box == NextBoxKept {
+		w.WriteString("\n\n" + keptBox(said.turn, m.Removed, m.RemovedMore))
+	} else {
+		w.WriteString("\n\n## This " + said.turn + " is in a new box\n")
+		switch m.Box {
+		case NextBoxTaken:
+			w.WriteString("The box your last " + said.turn + " left went on with another conversation's " +
+				said.turn + ". ")
+		case NextBoxElsewhere:
+			w.WriteString("The box your last " + said.turn + " left is kept on the node your seat ran on " +
+				"then, and this " + said.turn + " runs on another. ")
+		}
+		w.WriteString("You are in a new box")
+		if m.Checkout == "" {
+			w.WriteString(", on a FRESH checkout of the repository")
+		}
+		w.WriteString(": anything the session above had not committed and pushed went with the box it" +
+			" was worked in, and what it says about files on disk is what that box held, not what this" +
+			" one holds.")
+		if m.Checkout != "" {
+			w.WriteString("\n\n" + checkoutsAgain(m.Checkout))
+		}
+		w.WriteString("\n\n" + boxPaths(m.Home))
 	}
-	w.WriteString(": anything the session above had not committed and pushed went with the box it" +
-		" was worked in, and what it says about files on disk is what that box held, not what this" +
-		" one holds.")
-	if m.Checkout != "" {
-		w.WriteString("\n\n" + checkoutsAgain(m.Checkout))
-	}
-	w.WriteString("\n\n" + boxPaths(m.Home))
 	if m.Interrupted {
 		w.WriteString("\n\n" + InterruptedSession)
 	}

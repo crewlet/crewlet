@@ -598,29 +598,53 @@ func (r *Runner) heldReading(ctx context.Context, basis SessionBasis, round roun
 
 // baseSession is how a launch continues the session its conversation's last
 // turn left, nil where basis names none: the lead saying where this turn begins
-// and what the new box changes ([prompts.BuildNextTurn]; a schedule's words
-// where the conversation is one's, [notify.Scheduled]), and where that turn went
-// on past the session or was lost, that it ends where it was kept; then fresh,
-// the launch's own brief or reseed, whole ([prompts.CalledBefore]); and told,
-// what that brief left out, with the leads it opens with of its own: the task,
-// which the session lacks until it reads this brief, and what carries a round on
-// (leads.go). Only in a box of its own, so the same-box brief is empty. The
-// base's turn and home are the engine's record, defused under the launching
-// segment's token.
+// and which box it is in ([prompts.BuildNextTurn]; a schedule's words where the
+// conversation is one's, [notify.Scheduled]); then fresh, the launch's own
+// brief or reseed, whole ([prompts.CalledBefore]); and told, what that brief
+// left out, with the leads it opens with of its own (leads.go). Brief is for
+// the box that turn left, written only where this node keeps it
+// ([BaseBasis.Box]), Taken and Elsewhere for a new box where another turn took
+// it or another node keeps it ([BaseBasis.KeptOn]), Replaced for any other. The
+// base's turn, home and removed paths are the engine's record, defused under
+// the launching segment's token.
 func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.BriefTold) *SessionContinuation {
 	if !basis.ContinuesBase() {
 		return nil
 	}
 	b := r.cfg.Turn.Context.FenceBoundary()
 	base := basis.Base
-	lead := prompts.BuildNextTurn(prompts.NextTurn{
+	next := prompts.NextTurn{
 		BaseTurn: provenance.Neutralise(b, base.Turn), EndedAt: base.EndedAt,
 		CapturedAt: base.CapturedAt, WentOn: base.WentOn, Lost: base.Lost,
 		Home: provenance.Neutralise(b, base.Home), Interrupted: base.Interrupted,
 		Checkout: r.checkoutName(),
 		Fire:     notify.Scheduled(r.cfg.Turn.ConversationKey),
-	})
-	return &SessionContinuation{Basis: basis, Replaced: lead + "\n\n" + strings.TrimSpace(fresh), Told: told}
+	}
+	fresh = strings.TrimSpace(fresh)
+	out := &SessionContinuation{Basis: basis, Replaced: prompts.BuildNextTurn(next) + "\n\n" + fresh, Told: told}
+	if kept := base.Box; kept != nil {
+		// THE BOX THAT TURN LEFT, kept here: the lead in it, the paths its
+		// scan removed defused as the box's own code named them, and the one
+		// for a new box where another turn takes it first.
+		inPlace := next
+		inPlace.Box = prompts.NextBoxKept
+		for _, path := range kept.Removed {
+			inPlace.Removed = append(inPlace.Removed, provenance.Neutralise(b, path))
+		}
+		inPlace.RemovedMore = kept.RemovedMore
+		taken := next
+		taken.Box = prompts.NextBoxTaken
+		out.Brief = prompts.BuildNextTurn(inPlace) + "\n\n" + fresh
+		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
+	}
+	if base.KeptOn != "" {
+		// KEPT ON ANOTHER NODE where the launch runs there: which node is
+		// the sandbox's to judge, so the lead is written whenever one keeps it.
+		elsewhere := next
+		elsewhere.Box = prompts.NextBoxElsewhere
+		out.Elsewhere = prompts.BuildNextTurn(elsewhere) + "\n\n" + fresh
+	}
+	return out
 }
 
 // lostSection is what a brief tells of the session its run does not continue
@@ -2027,6 +2051,14 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 		switch {
 		case d.Continues && d.Base && b.kept != nil:
 			handed = prompts.Prompt{Text: b.kept.Replaced}
+			switch {
+			case d.InPlace:
+				handed = prompts.Prompt{Text: b.kept.Brief}
+			case d.Moved == executorkeep.BoxTaken:
+				handed = prompts.Prompt{Text: b.kept.Taken}
+			case d.Moved == executorkeep.BoxElsewhere:
+				handed = prompts.Prompt{Text: b.kept.Elsewhere}
+			}
 		case d.Continues && d.Kept && b.kept != nil:
 			holds, readHeld, brief, replaced := b.keptHolds, []BridgedCall(nil), b.kept.Brief, b.kept.Replaced
 			switch {

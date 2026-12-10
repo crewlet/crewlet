@@ -1,0 +1,112 @@
+package sandbox
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+// writeHome writes rel under box's home with body.
+func writeHome(t *testing.T, box Sandbox, rel, body string) {
+	t.Helper()
+	path := filepath.Join(box.Home(), rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("write %s: %v", rel, err)
+	}
+}
+
+// inHome reports whether rel is under box's home.
+func inHome(box Sandbox, rel string) bool {
+	_, err := os.Lstat(filepath.Join(box.Home(), rel))
+	return err == nil
+}
+
+// A KEPT BOX HOLDS NO CREDENTIAL IT WAS HANDED, and a next turn's take writes
+// its own logins back. Kept, a direct box loses each login it was seeded with
+// (written back to the host first), the run's Gitlet credential, and every file
+// of its home holding a value it was handed; its work stays. Taken, its run
+// record names the taking turn and it holds that turn's logins.
+//
+// Mutation: skip dropLogins, skip the scan, or leave the run record naming the
+// kept turn at the take, and this goes red.
+func TestAKeptBoxHoldsNoCredentialItWasHanded(t *testing.T) {
+	t.Parallel()
+	shared := filepath.Join(t.TempDir(), "credentials.json")
+	if err := os.WriteFile(shared, []byte(`{"token":"first"}`), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	files := map[string]string{".claude/.credentials.json": shared}
+	local := newDirect(t)
+	spec := Spec{TurnID: "t1", Placement: Direct, CredentialFiles: files, CredentialRules: testRules(files)}
+	box, cached, err := local.CreateProvisioned(t.Context(), spec, nil)
+	if err != nil || cached != 0 {
+		t.Fatalf("CreateProvisioned = %d, %v", cached, err)
+	}
+	const handed = "handed-token-0123456789"
+	writeHome(t, box, GitAccessFile, "gitlet-run-token-0123456789")
+	writeHome(t, box, "repo/.env", "API_TOKEN="+handed+"\n")
+	writeHome(t, box, "repo/main.go", "package main\n")
+	// The harness rotates its login mid-run: the keep writes it back first.
+	writeHome(t, box, ".claude/.credentials.json", `{"token":"rotated"}`)
+
+	facts, err := local.KeepBox(t.Context(), box.ID(), []string{handed})
+	if err != nil {
+		t.Fatalf("KeepBox: %v", err)
+	}
+	for _, rel := range []string{".claude/.credentials.json", GitAccessFile, "repo/.env"} {
+		if inHome(box, rel) {
+			t.Errorf("the kept box still holds %s", rel)
+		}
+	}
+	if !inHome(box, "repo/main.go") {
+		t.Error("the kept box lost its work")
+	}
+	if !slices.Equal(facts.Removed, []string{"repo/.env"}) || facts.Bytes <= 0 {
+		t.Errorf("the keep reports removed %v and %d bytes, want repo/.env and its work's size",
+			facts.Removed, facts.Bytes)
+	}
+	key, _, err := local.SetupKey(t.Context(), spec, nil)
+	if err != nil || facts.SetupKey != key || facts.ImageID != "" {
+		t.Errorf("the keep reports setup key %q and image %q, want %q (%v) and none", facts.SetupKey,
+			facts.ImageID, key, err)
+	}
+	if got, err := os.ReadFile(shared); err != nil || string(got) != `{"token":"rotated"}` {
+		t.Errorf("the host's login = %q, %v; want the rotation the box made, written back", got, err)
+	}
+	if !local.HoldsBox(box.ID()) {
+		t.Fatal("the kept box's directory is gone")
+	}
+
+	next := Spec{TurnID: "t2", Placement: Direct, CredentialFiles: files, CredentialRules: testRules(files)}
+	taken, err := local.TakeBox(t.Context(), box.ID(), next)
+	if err != nil {
+		t.Fatalf("TakeBox: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(taken.Home(), ".claude", ".credentials.json")); err != nil ||
+		string(got) != `{"token":"rotated"}` {
+		t.Errorf("the taken box's login = %q, %v; want the host's, seeded again", got, err)
+	}
+	layout, err := local.layout(box.ID())
+	if err != nil {
+		t.Fatalf("layout: %v", err)
+	}
+	if run, recorded, err := recordedRun(layout); err != nil || !recorded || run.TurnID != "t2" {
+		t.Errorf("the taken box's run record = %+v (%v, %v), want the taking turn's", run, recorded, err)
+	}
+}
+
+// A BOX WITH NO SETUP KEY IS NEVER KEPT: no next turn could prove its setup is
+// the one it would make. Mutation: default a missing record to "", and the
+// keep succeeds.
+func TestABoxWithNoSetupKeyIsNotKept(t *testing.T) {
+	t.Parallel()
+	local := newDirect(t)
+	box := mustCreate(t, local, Spec{TurnID: "t1", Placement: Direct})
+	if _, err := local.KeepBox(t.Context(), box.ID(), nil); err == nil {
+		t.Fatal("a box made with no recorded setup key was kept")
+	}
+}
