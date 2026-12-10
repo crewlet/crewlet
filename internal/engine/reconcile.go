@@ -556,6 +556,18 @@ func selfStatus(failedAttempts int) configplane.ApplyStatus {
 func (r *Reconciler) Tick(ctx context.Context) error {
 	r.engine.following.Lock()
 	defer r.engine.following.Unlock()
+	// THE PENDING FOLLOW STEPS LAST, on every return, so neither an
+	// unreachable pointer nor a company never activated keeps them waiting,
+	// and their waits (a broker election each, under a stall) never hold the
+	// tick's own work ([Engine.retryFollowSteps]). None after an apply
+	// attempt: a pass that ran has just run every step, and one refused
+	// before its pass leaves them to the next tick.
+	attempted := false
+	defer func() {
+		if !attempted {
+			r.engine.retryFollowSteps(ctx)
+		}
+	}()
 	target, found, err := r.plane.Target(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: reconcile: %w", err)
@@ -608,6 +620,7 @@ func (r *Reconciler) Tick(ctx context.Context) error {
 	// then succeeds ([applyProgress]).
 	progress.attemptStarted = r.now()
 	r.publish(progress)
+	attempted = true
 	return r.apply(ctx, target)
 }
 
