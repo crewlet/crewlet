@@ -19,7 +19,10 @@ func TestAParkIsCountedFromItsParkOrItsTakeOver(t *testing.T) {
 	ctx := t.Context()
 	claim := time.Date(2026, 9, 23, 11, 0, 0, 0, time.UTC)
 	store := sandbox.NewCoordStore(memory.NewFleet()).WithClock(func() time.Time { return claim })
-	launchedRun(t, store, "t1")
+	if _, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe"},
+		sandbox.Fence{Owner: "node-a:1", Epoch: 3}); err != nil {
+		t.Fatal(err)
+	}
 	parked := time.Date(2026, 9, 23, 9, 0, 0, 0, time.UTC)
 	if ok, err := store.MarkSuspended(ctx, "t1", sandbox.Suspension{State: []byte(`{}`), At: parked}); err != nil || !ok {
 		t.Fatalf("park: %v %v", ok, err)

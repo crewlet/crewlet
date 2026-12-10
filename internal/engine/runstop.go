@@ -184,10 +184,14 @@ func (e *Engine) closeParkedTurn(ctx context.Context, company *Company, run sand
 	// whole span: nothing of it ran.
 	tel.trace = events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID}
 	tel.startedAt = at
-	// THE PARK IT CLOSES, a wait on a person still open counted to the stop.
+	// THE PARK IT CLOSES, a wait on a person still open counted to the stop,
+	// stated only by the run's owner, which counted it as it ran: a close
+	// another node finishes would count it again (ADR-0204).
 	tel.park = nil
-	if park, ok := run.CountedPark(at); ok {
-		tel.park = &park
+	if fence, held := e.launchFence(run.AgentHandle); held && fence.Owner == run.Owner {
+		if park, ok := run.CountedPark(at); ok {
+			tel.park = &park
+		}
 	}
 	tel.closing = &closingIdentity{turnID: run.TurnID, ending: run.Ending.ID, at: at}
 	e.closeStopped(ctx, tel, stop, at)
