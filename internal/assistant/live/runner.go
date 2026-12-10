@@ -47,6 +47,10 @@ type runnerLease struct {
 	// epoch is the tenure held, 0 for none; only the renewals and the
 	// release write it, the release once the renewals have stopped.
 	epoch int64
+	// failing is whether the last beat went unanswered or unclaimed, so an
+	// outage is warned of once, as it starts, and told once as it ends,
+	// never at every beat. Only the renewals touch it.
+	failing bool
 }
 
 // claimRunner claims holder's runner lease and starts its renewals. The claim
@@ -116,12 +120,13 @@ func (r *runnerLease) beat(ctx context.Context) {
 		cancel()
 		switch {
 		case err == nil && renewed:
+			r.recovered(ctx)
 			return
 		case ctx.Err() != nil:
 			return
 		case err != nil:
-			r.log.WarnContext(ctx, "assistant_runner_lease_unanswered", "runner", r.holder, "error", err,
-				"detail", "the coordination store did not answer this process's runner lease renewal; "+
+			r.failed(ctx, "assistant_runner_lease_unanswered", err,
+				"the coordination store did not answer this process's runner lease renewal; "+
 					"once it lapses a peer's unanswered stop or replay of a turn here reads it gone")
 			return
 		}
@@ -130,10 +135,30 @@ func (r *runnerLease) beat(ctx context.Context) {
 				"closed a turn running here interrupted; the lease is claimed again")
 		r.epoch = 0
 	}
-	if err := r.claim(ctx); err != nil && ctx.Err() == nil {
-		r.log.WarnContext(ctx, "assistant_runner_lease_unclaimed", "runner", r.holder, "error", err,
-			"detail", "the next beat claims it again")
+	switch err := r.claim(ctx); {
+	case err == nil:
+		r.recovered(ctx)
+	case ctx.Err() == nil:
+		r.failed(ctx, "assistant_runner_lease_unclaimed", err, "the next beat claims it again")
 	}
+}
+
+// failed warns of a beat that went unanswered or unclaimed, the first of an
+// outage only.
+func (r *runnerLease) failed(ctx context.Context, msg string, err error, detail string) {
+	if !r.failing {
+		r.log.WarnContext(ctx, msg, "runner", r.holder, "error", err, "detail", detail)
+	}
+	r.failing = true
+}
+
+// recovered tells the end of an outage, once.
+func (r *runnerLease) recovered(ctx context.Context) {
+	if r.failing {
+		r.log.InfoContext(ctx, "assistant_runner_lease_recovered", "runner", r.holder,
+			"detail", "this process's runner lease is held again")
+	}
+	r.failing = false
 }
 
 // release stops the renewals and gives the tenure back, bounded by one
