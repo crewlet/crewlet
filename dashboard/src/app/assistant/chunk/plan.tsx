@@ -1539,20 +1539,22 @@ export function Plan({
     // not, so this view may claim its act once more; a press on the step's
     // first run takes it, the step's act until the press's own claim is read
     // ([takeRun]). A card no longer drawn claims nothing, but for the app's
-    // question it already asked, which goes on as the app answers ([claimed]),
-    // and nor does a press a hold drawn since spent ([arm]).
+    // question it already asked, which goes on as the app answers ([claimed]):
+    // its press still asks for the step, which the card that draws it next
+    // works. Nor does a press a hold drawn since spent claim ([arm]).
     const run = isFirstRun(act);
     const takes = run ? () => takeRun(plan.plan_id, step.id, began) : undefined;
     const taken = move("resume", step.id, takes).then(async (took) => {
       if (!took) return false;
-      if (alive.current || atPress) {
-        // ASKED FROM THE PRESS, so what its own act answers is its own, and
-        // where the engine took it, so a hold since spends it ([arm]).
-        arm(plan.plan_id, { own: [step.id], at: took.version ?? 0 }, began);
-        startedOver(plan.plan_id, step.id);
-        if (claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act), began)) {
-          return claimed(step, act, began, atPress);
-        }
+      // ASKED FROM THE PRESS, so what its own act answers is its own, and
+      // where the engine took it, so a hold since spends it ([arm]).
+      arm(plan.plan_id, { own: [step.id], at: took.version ?? 0 }, began);
+      startedOver(plan.plan_id, step.id);
+      if (
+        (alive.current || atPress) &&
+        claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act), began)
+      ) {
+        return claimed(step, act, began, atPress);
       }
       // NO CLAIM FOLLOWS, so the run the press took holds none: the step's
       // act is the plan's to say at once, its check where a reopen cleared it.

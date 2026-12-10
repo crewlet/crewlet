@@ -3273,9 +3273,10 @@ test.each([
 // A PRESS ON A HELD STEP'S RUN TAKES NOTHING FOR A CARD CLOSED before the
 // engine took it, since the app is asked only once it has: Continue on a held
 // run another tab took, pressed as Ask Crewlet closes, leaves the run to the
-// plan as read once it is opened again, so Continue there checks the step
-// first, the check past the engine's gap. Mutation: keep the run the press
-// took past its card, and this fails.
+// plan as read once it is opened again, which goes on from the press by
+// checking the step first, the check past the engine's gap, and asks the app
+// nothing while that check is out. Mutation: keep the run the press took past
+// its card, and this fails.
 test("a press on a step's run whose card closed before the engine took it leaves the run to the plan", async () => {
   vi.useFakeTimers();
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
@@ -3346,15 +3347,91 @@ test("a press on a step's run whose card closed before the engine took it leaves
     await act(async () => answered());
     drawOpen(now, true);
     await wait(700);
-    expect({ checks, begins }).toEqual({ checks: 0, begins: 0 });
-    press();
-    await wait(700);
+    expect({ checks, begins }).toEqual({ checks: 1, begins: 0 });
+    expect(
+      within(stepItem("Invite the company reader")).queryByRole("button", { name: "Continue" }),
+    ).toBeNull();
+    await wait(30_000);
     expect({ checks, begins }).toEqual({ checks: 1, begins: 0 });
   } finally {
     vi.useRealTimers();
     removeDesktop();
   }
 });
+
+// A PRESS MADE AS ASK CREWLET CLOSES IS WORKED ONCE IT OPENS AGAIN (ADR-0186):
+// Try again on a step whose check before its run was refused, or Continue on
+// one Ask Crewlet held, is pressed and the card closes before the engine's
+// answer comes back. The engine took the press, so the card drawn next works
+// it as the press asked: the step is checked once more, its refusal's words
+// gone, and its run claimed and the app asked, once, through a read and after.
+// Mutation: ask for nothing at a press whose card closed, and the step waits
+// for that press again.
+test.each([
+  ["Try again", "whose check was refused"],
+  ["Continue", "Ask Crewlet held"],
+] as const)(
+  "%s on a step %s, pressed as Ask Crewlet closes, is worked once it opens again",
+  async (label, how) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const engine = claimingEngine();
+    const held = how === "Ask Crewlet held";
+    if (held) engine.change((s) => ({ ...s, awaits_press: true }));
+    // THE FIRST CHECK IS REFUSED once `refused` opens, and the press's answer
+    // comes back once `answered` does.
+    const refused = gateOpen();
+    if (!held) {
+      engine.checkGates.set(
+        1,
+        refused.wait.then(() =>
+          Promise.reject(
+            new LeaseError(503, { error: "unavailable", message: NO_CHECK }, null, true),
+          ),
+        ),
+      );
+    }
+    const answered = gateOpen();
+    engine.pressGates.set(1, answered.wait);
+    const desk = declinableDesktop(false);
+    const says = () => {
+      const step = stepItem("Invite the company reader");
+      return {
+        checks: engine.says().checks,
+        claims: call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/claim")
+          .length,
+        asked: desk.pending.length,
+        said: within(step).queryByText(NO_CHECK) !== null,
+        press: within(step).queryByRole("button", { name: label }) !== null,
+      };
+    };
+    try {
+      drawOpen(engine.now(), true);
+      await wait(700);
+      await act(async () => refused.open());
+      await wait(700);
+      const before = held ? 0 : 1;
+      expect(says()).toEqual({ checks: before, claims: 0, asked: 0, said: !held, press: true });
+      fireEvent.click(
+        within(stepItem("Invite the company reader")).getByRole("button", { name: label }),
+      );
+      await wait(0);
+      // ASK CREWLET CLOSES before the engine's answer to the press comes back.
+      cleanup();
+      await act(async () => answered.open());
+      drawOpen(engine.now(), true);
+      await wait(700);
+      const goes = { checks: before + 1, claims: 1, asked: 1, said: false, press: false };
+      expect(says()).toEqual(goes);
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(30_000);
+      expect(says()).toEqual(goes);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
 
 // WHAT A CLOSED CARD'S ACT COMES BACK WITH IS THE PLAN'S (ADR-0186): the
 // plan's own claim of a step's run, or its check before the run, is out as
