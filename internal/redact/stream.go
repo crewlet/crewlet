@@ -637,6 +637,15 @@ var stageBytes = sync.OnceValue(func() int {
 // claims never allocates the hold.
 const keysBytes = pieceBytes + 4*keyReach + stageAdvance + keyAhead
 
+// feedMost is the largest bound a stage's input is given: the keys' stage's,
+// keysBytes and the stream's hold ([holdBytes]), which is 26 rules each a
+// step, a piece and the longest replacement (31 bytes); a rule's stage's
+// ([stageBytes]) is far below it. holdBytes is read off the rules at run
+// time, so this restates it as a constant that bounds every buffer a feed
+// makes ([feed.reserve]), and TestEveryStagesInputIsBoundWithinFeedMost
+// holds the two equal: a rule added or a replacement lengthened moves both.
+const feedMost = keysBytes + 26*(stageStep+pieceBytes+31)
+
 // feed hands the stages b, the next of the text, a piece at a time
 // ([pieceBytes]): the pieces of the text as written, each ending at an offset
 // that is a multiple of pieceBytes, what is written past the last such offset
@@ -914,7 +923,8 @@ type feed struct {
 // reserve is room for the next n bytes put, past what it holds and what was
 // put already. A put past the bound panics with [pastBound], which the
 // stream answers as [ErrStageBound], compared by subtraction so no sum wraps;
-// every buffer is then sized by the bound, never by n.
+// every buffer is then sized by the bound, never by n, and never past
+// [feedMost].
 func (f *feed) reserve(n int) []byte {
 	held := f.end - f.base + f.staged
 	if n < 0 || n > f.bound || held > f.bound-n {
@@ -927,6 +937,9 @@ func (f *feed) reserve(n int) []byte {
 			c := f.bound
 			if f.grow > 0 && need <= f.grow {
 				c = min(f.grow, max(need, 2*len(f.buf)))
+			}
+			if c > feedMost {
+				panic(&pastBound{n: n, held: held, bound: feedMost})
 			}
 			f.buf = make([]byte, c)
 		}

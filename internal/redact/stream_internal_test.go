@@ -715,6 +715,45 @@ func TestAStagesInputIsHeldToItsBound(t *testing.T) {
 	}
 }
 
+// TestEveryStagesInputIsBoundWithinFeedMost holds [feedMost] to what it
+// restates, the larger of a rule's stage's bound and the keys' stage's at the
+// stream's own hold, and every input of every kind of pipeline within it, its
+// growth too; and a feed given a bound past it refuses to make a buffer that
+// large.
+//
+// Mutation: set feedMost below a real bound, or drop the check before the
+// buffer is made, and a case goes red.
+func TestEveryStagesInputIsBoundWithinFeedMost(t *testing.T) {
+	t.Parallel()
+	if want := max(stageBytes(), keysBytes+holdBytes()); feedMost != want {
+		t.Errorf("feedMost is %d, but the largest bound a stage's input is given is %d", feedMost, want)
+	}
+	for name, p := range map[string]*pipeline{
+		"plain":           newPipeline(&endSink{}, true, holdBytes()),
+		"without keys":    newPipeline(&endSink{}, false, holdBytes()),
+		"of pieces":       newPipeline(&endSink{pieces: &pieceMap{}}, true, holdBytes()),
+		"at a test's own": newPipeline(&endSink{}, true, 256<<10),
+	} {
+		for _, f := range p.feeds() {
+			if f.bound > feedMost || f.grow > feedMost {
+				t.Errorf("%s: an input bound to %d, growing to %d, past feedMost of %d", name, f.bound, f.grow, feedMost)
+			}
+		}
+	}
+	f := &feed{bound: feedMost + 1}
+	refused := func() (refused bool) {
+		defer func() {
+			_, ok := recover().(*pastBound)
+			refused = ok
+		}()
+		_ = f.reserve(feedMost + 1)
+		return false
+	}()
+	if !refused || len(f.buf) > feedMost {
+		t.Errorf("a feed bound past feedMost made a buffer of %d bytes (refused %v)", len(f.buf), refused)
+	}
+}
+
 // TestAStreamAnswersAStageRunPastItsBoundAsItsError holds every kind of
 // stream to answering a stage's input run past its bound as [ErrStageBound]
 // from the Write or Close that met it and every call after, never as a
