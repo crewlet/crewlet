@@ -86,7 +86,7 @@ func newAssistRig(t *testing.T) *assistRig {
 	rig := &assistRig{signedIn: s, t: t, guard: s.guard(),
 		st:    &standings{owner: sessionPerson, live: true},
 		clock: &testClock{at: s.at}}
-	d, err := auth.NewDelegations(sessionKeyring(), rig.st, rig.clock.now)
+	d, err := auth.NewDelegations(sessionKeyring(), rig.st, fleettime.New(rig.clock.now, nil), rig.clock.now)
 	if err != nil {
 		t.Fatalf("NewDelegations: %v", err)
 	}

@@ -184,7 +184,7 @@ func newRig(t *testing.T, chrome string, mode artifacts.OriginMode, external str
 			Manifest: artifacts.Manifest{Entry: "index.html", Files: entries},
 		},
 	}
-	tickets, err := ticket.New(runtoken.OneKey("k1", "the-fleet-key"), fleettime.Clock{})
+	tickets, err := ticket.New(runtoken.OneKey("k1", "the-fleet-key"), fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

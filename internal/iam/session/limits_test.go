@@ -144,7 +144,7 @@ func TestAShortIdleLimitIsReissuedWithinATenthOfItself(t *testing.T) {
 // so a mint without one is refused rather than read as now.
 func TestAMintWithoutItsSignInInstantIsRefused(t *testing.T) {
 	t.Parallel()
-	signer, err := session.New(session.Options{Material: keyring()})
+	signer, err := session.New(session.Options{Clock: fleettime.New(nil, nil), Material: keyring()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -307,7 +307,8 @@ type Options struct {
 	Now func() time.Time
 
 	// Fleet is the fleet's time a session's liveness is judged on, as the
-	// session's own standing is (ADR-0203); zero is Now with no measure.
+	// session's own standing is (ADR-0203). Required: the engine's
+	// FleetTime().
 	Fleet fleettime.Clock
 }
 
@@ -365,6 +366,8 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("iamapi: this surface needs the company this " +
 			"node runs: /iam/seats lists its human seats, and an empty list " +
 			"would read as a company with none")
+	case opts.Fleet.IsZero():
+		return nil, errors.New("iamapi: Options.Fleet is unset; pass the engine's FleetTime()")
 	}
 	s := &Service{
 		directory: opts.Directory, authority: opts.Authority,
@@ -379,9 +382,6 @@ func New(opts Options) (*Service, error) {
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }
-	}
-	if s.fleet.IsZero() {
-		s.fleet = fleettime.New(s.now, nil)
 	}
 	return s, nil
 }

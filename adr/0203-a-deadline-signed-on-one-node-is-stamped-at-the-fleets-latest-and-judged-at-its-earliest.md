@@ -10,6 +10,9 @@
   - `internal/fleettime.TestAProofAnotherNodeStampedIsNeverFreshLate`
   - `internal/fleettime.TestTheCompilerRefusesAStampWherePolarityWouldBreak`
   - `internal/fleettime.TestAZeroDeadlineHasPassed`
+  - `internal/fleettime.TestAQueryBoundSelectsExactlyTheStampsPassedWould`
+  - `internal/iamdomain.TestASessionAnotherNodeStampedIsNeverSweptEarly`
+  - `internal/runtoken.TestASignerWithNoClockIsRefused`
   - `internal/runtoken.TestATokenIsStampedAtTheLatestAndJudgedAtTheEarliest`
   - `internal/iam/session.TestADeadlineAnotherNodeSignedIsNeverReadAsPassedEarly`
   - `internal/artifactserve/ticket.TestATicketAnotherNodeMintedIsNeverExpiredEarly`
@@ -42,7 +45,11 @@ comparing with a raw time: a `Deadline` promises its holder at least `L`
 (never early), a `Lapse` its grantor at most `L` (never late), a `Started` an
 age for its holder (never aged early) and a `Proved` one for its grantor
 (never fresh late). A zero `Deadline` or `Lapse` has passed, a zero `Started`
-is never older and a zero `Proved` never fresh, and a zero `Clock` panics.
+is never older and a zero `Proved` never fresh. A zero `Clock` panics, and
+every holder of one refuses it unset at construction, so no judge falls back
+to a node's own clock. A query reads a column of one polarity against the edge
+its type's `Passed` judges at (`Clock.DeadlinesPassedBy`,
+`Clock.LapsesPassedBy`).
 
 It covers a person's session (idle and absolute deadlines, and its row's
 standing: a session's name, a named sign-out, the sessions listing), an artifact's

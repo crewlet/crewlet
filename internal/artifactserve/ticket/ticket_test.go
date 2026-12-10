@@ -331,11 +331,16 @@ func TestASignedSubjectNoMintWritesIsRefused(t *testing.T) {
 	}
 }
 
-// TestACodecNeedsAKeyringThatCanSign: no per-process key, ever.
+// TestACodecNeedsAKeyringThatCanSign: no per-process key, ever, and no clock
+// but the fleet's, refused by name rather than read as this node's own.
 func TestACodecNeedsAKeyringThatCanSign(t *testing.T) {
 	t.Parallel()
-	if _, err := ticket.New(runtoken.Material{}, fleettime.Clock{}); !errors.Is(err, runtoken.ErrNoKeyring) {
+	if _, err := ticket.New(runtoken.Material{}, fleettime.New(nil, nil)); !errors.Is(err, runtoken.ErrNoKeyring) {
 		t.Fatalf("New with no keyring = %v, want ErrNoKeyring", err)
+	}
+	if c, err := ticket.New(runtoken.OneKey("k1", "m"), fleettime.Clock{}); err == nil || c != nil ||
+		!strings.Contains(err.Error(), "clock is unset") {
+		t.Fatalf("New with no clock = %v, %v; want a refusal naming the clock", c, err)
 	}
 }
 

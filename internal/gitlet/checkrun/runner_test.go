@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/checkrun"
 	"github.com/crewlet/crewlet/internal/gitlet/gitletfault"
@@ -290,7 +291,7 @@ func TestADeadRunnersCheckRunsAtMostThreeAttempts(t *testing.T) {
 	f.faults.Arm(gitletfault.CheckAfterClaim, gitletfault.Action{Err: errors.New("the runner died")})
 	f.runner(f.options("git-dead", 1, &order{nodes: []string{"git-dead"}}))
 	gone := &order{nodes: []string{"git-home"}}
-	sweep, err := checkrun.NewSweeper(checkrun.SweeperOptions{Estate: estate{f.d}, Order: gone, Poll: fast.Poll})
+	sweep, err := checkrun.NewSweeper(checkrun.SweeperOptions{Clock: fleettime.New(nil, nil), Estate: estate{f.d}, Order: gone, Poll: fast.Poll})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,9 +611,25 @@ func TestARunnerNeedsBothBoxBases(t *testing.T) {
 	}
 }
 
+// A RUNNER AND A SWEEPER ARE NEVER BUILT OFF THE FLEET'S TIME: an unset Clock
+// is refused by name, never read as this node's own, on which a claim another
+// node stamped would be swept early (ADR-0203).
+func TestARunnerAndASweeperNeedTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	o := wholeOptions()
+	o.Clock = fleettime.Clock{}
+	if _, err := checkrun.New(o); !errors.Is(err, checkrun.ErrOptions) || !strings.Contains(err.Error(), "Clock") {
+		t.Errorf("New with no Clock = %v, want ErrOptions naming Clock", err)
+	}
+	_, err := checkrun.NewSweeper(checkrun.SweeperOptions{Estate: estate{}, Order: &order{}, Poll: time.Second})
+	if !errors.Is(err, checkrun.ErrOptions) || !strings.Contains(err.Error(), "Clock") {
+		t.Errorf("NewSweeper with no Clock = %v, want ErrOptions naming Clock", err)
+	}
+}
+
 // wholeOptions are a runner's options with every one New requires.
 func wholeOptions() checkrun.Options {
-	return checkrun.Options{NodeID: "git-a", Estate: estate{}, Order: &order{},
+	return checkrun.Options{Clock: fleettime.New(nil, nil), NodeID: "git-a", Estate: estate{}, Order: &order{},
 		Boxes:   func() (checkrun.Boxes, bool) { return nil, false },
 		Company: func() (checkrun.Company, bool) { return checkrun.Company{}, false }, Tokens: tokens{},
 		GitBase: gitBase, CodeBase: codeBase}

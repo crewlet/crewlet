@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/logging"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
@@ -233,7 +234,7 @@ func newFixture(t *testing.T, offer ...string) *fixture {
 		offer = []string{"read_page", "post_message"}
 	}
 	f.surface = tools.NewSurface("execute", reg.Snapshot(), offer).ForTurn(seatTurn())
-	f.bridge = bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key")})
+	f.bridge = bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key")})
 	f.session = &mcpbridge.Session{
 		RunID: "run-1", Launch: "job-1", Handle: "dev", Role: "Engineer",
 		Surface: f.surface, Ledger: f.ledger,
@@ -249,7 +250,7 @@ func newFixture(t *testing.T, offer ...string) *fixture {
 // open registers the session and returns the URL a box would dial.
 func (f *fixture) open(t *testing.T) string {
 	t.Helper()
-	f.bridge = bridgeFor(t, mcpbridge.Options{
+	f.bridge = bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: f.server.URL,
 	})
 	mux := http.NewServeMux()
@@ -409,23 +410,23 @@ func TestAKeyringThatCannotSignBuildsNoBridge(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if b, err := mcpbridge.New(mcpbridge.Options{Material: material}); !errors.Is(err, runtoken.ErrNoKeyring) || b != nil {
+			if b, err := mcpbridge.New(mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: material}); !errors.Is(err, runtoken.ErrNoKeyring) || b != nil {
 				t.Errorf("New = %v, %v, want ErrNoKeyring and no bridge", b, err)
 			}
-			if b, err := mcpbridge.Build(base, material, ""); !errors.Is(err, runtoken.ErrNoKeyring) || b != nil {
+			if b, err := mcpbridge.Build(base, material, "", fleettime.New(nil, nil)); !errors.Is(err, runtoken.ErrNoKeyring) || b != nil {
 				t.Errorf("Build = %v, %v, want ErrNoKeyring and no bridge", b, err)
 			}
 			// THE CONTROL: with no address at all nothing is built,
 			// whatever the keyring, and that is a configuration rather
 			// than a refusal.
-			if b, err := mcpbridge.Build("", material, ""); err != nil || b != nil {
+			if b, err := mcpbridge.Build("", material, "", fleettime.New(nil, nil)); err != nil || b != nil {
 				t.Errorf("Build with no base URL = %v, %v, want nothing and no error", b, err)
 			}
 		})
 	}
 	// A usable keyring builds one, so the rows above are refused for the
 	// keyring and not for something else Build dislikes.
-	if b, err := mcpbridge.Build(base, runtoken.OneKey("k1", "m"), ""); err != nil || b == nil {
+	if b, err := mcpbridge.Build(base, runtoken.OneKey("k1", "m"), "", fleettime.New(nil, nil)); err != nil || b == nil {
 		t.Fatalf("Build with a usable keyring = %v, %v, want a bridge", b, err)
 	}
 }
@@ -456,7 +457,7 @@ func TestABoxOnTheHostDialsTheNodesOwnListener(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			b, err := mcpbridge.Build(tc.base, runtoken.OneKey("k", "k"), tc.host)
+			b, err := mcpbridge.Build(tc.base, runtoken.OneKey("k", "k"), tc.host, fleettime.New(nil, nil))
 			if err != nil || b == nil {
 				t.Fatalf("Build = %v, %v, want a bridge", b, err)
 			}
@@ -497,7 +498,7 @@ func TestABoxOnTheHostDialsTheNodesOwnListener(t *testing.T) {
 // launches the run whose end would have closed it.
 func TestNoBaseURLMintsNoEndpointAndHoldsNoSession(t *testing.T) {
 	t.Parallel()
-	b := bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "k")})
+	b := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "k")})
 	// Mounted, so the missing base URL is the only reason to refuse.
 	_ = b.Handler()
 	if url := b.Open(t.Context(), &mcpbridge.Session{
@@ -1063,7 +1064,7 @@ func TestABoxsTokenOutlivesTheProcessThatMintedIt(t *testing.T) {
 
 	// THE RESTART: a fresh process at the same address, over the same fleet
 	// keyring, holding nothing yet.
-	restarted := bridgeFor(t, mcpbridge.Options{
+	restarted := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: f.server.URL,
 	})
 	mux := http.NewServeMux()
@@ -1293,7 +1294,7 @@ func literal(v any) string {
 // tools/list — one seat's wiring mistake becoming a fleet node's crash.
 func TestAnIncompleteSessionIsRefusedRatherThanRegistered(t *testing.T) {
 	t.Parallel()
-	b := bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "k"), BaseURL: "http://x"})
+	b := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "k"), BaseURL: "http://x"})
 	// Mounted, so the incomplete session is the only reason to refuse.
 	_ = b.Handler()
 	for _, tc := range []struct {
@@ -1343,7 +1344,7 @@ func TestAnIncompleteSessionIsRefusedRatherThanRegistered(t *testing.T) {
 // session live.
 func TestARunWhoseTokensNoSurfaceWouldRedactOpensNoSession(t *testing.T) {
 	t.Parallel()
-	b := bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "test-key"), BaseURL: "http://x"})
+	b := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"), BaseURL: "http://x"})
 	// Mounted, so the run's tokens are the only reason to refuse.
 	_ = b.Handler()
 	session := func(run, launch string) *mcpbridge.Session {
@@ -1376,7 +1377,7 @@ func TestARunWhoseTokensNoSurfaceWouldRedactOpensNoSession(t *testing.T) {
 // bridge that always refused would pass.
 func TestABridgeNothingReachesOpensNoSession(t *testing.T) {
 	t.Parallel()
-	b := bridgeFor(t, mcpbridge.Options{Material: runtoken.OneKey("k", "k"), BaseURL: "http://x"})
+	b := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "k"), BaseURL: "http://x"})
 	session := &mcpbridge.Session{RunID: "run-1", Launch: "job-1", Handle: "dev", Surface: emptySurface()}
 	if b.Reachable() {
 		t.Fatal("a bridge nothing mounted or joined reports itself reachable")
@@ -1429,7 +1430,7 @@ func TestAnUnresolvedTokenSaysWhyInTheLogNotTheResponse(t *testing.T) {
 	endpoint := f.open(t)
 	token := endpoint[strings.LastIndex(endpoint, "/")+1:]
 
-	peer := bridgeFor(t, mcpbridge.Options{
+	peer := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	})
 	runID, reason := peer.Miss(token)

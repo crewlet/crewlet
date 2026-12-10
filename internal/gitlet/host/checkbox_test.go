@@ -26,7 +26,7 @@ import (
 // the wall clock).
 func checkTokens(t *testing.T, m runtoken.Material, now func() time.Time) *host.CheckTokens {
 	t.Helper()
-	tokens, err := host.NewCheckTokens(m, now)
+	tokens, err := host.NewCheckTokens(m, fleettime.New(now, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

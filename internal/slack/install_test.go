@@ -166,6 +166,20 @@ func TestARefusedInstallLinkRecordsNothing(t *testing.T) {
 	}
 }
 
+// INSTALLS ARE NEVER BUILT OFF THE FLEET'S TIME: an unset Clock is refused
+// by name, never read as this node's own, on which a link another node minted
+// could be refused early (ADR-0203).
+func TestInstallsNeedTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	r := newInstallRig(t)
+	_, err := slack.NewInstalls(slack.InstallOptions{Material: runtoken.OneKey("k1", "fleet-key-material"),
+		Claims: r.claims, Base: func() string { return engineBase }, Resolve: config.NewResolver(r.sealed).Value,
+		Sink: func(context.Context) (provision.TokenSink, error) { return r.sink, nil }})
+	if err == nil || !strings.Contains(err.Error(), "InstallOptions.Clock") {
+		t.Fatalf("NewInstalls with no Clock = %v, want a refusal naming InstallOptions.Clock", err)
+	}
+}
+
 // EVERY BAD STATE IS ONE ANSWER: edited, lapsed, minted for another purpose,
 // or signed by this keyring and never handed out by this fleet.
 func TestABadStateIsRefusedBeforeSlackIsAsked(t *testing.T) {
@@ -174,7 +188,7 @@ func TestABadStateIsRefusedBeforeSlackIsAsked(t *testing.T) {
 	state := r.link(t)
 
 	edited := strings.Replace(state, "swe~", "pm~", 1)
-	other, _ := runtoken.New(runtoken.Options{Material: runtoken.OneKey("k1", "fleet-key-material"), Domain: "otel"})
+	other, _ := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k1", "fleet-key-material"), Domain: "otel"})
 	stranger := newInstallRig(t) // same keyring, its own registry
 	unissued, err := stranger.installs.Link(t.Context(), "swe", "A0SWE")
 	if err != nil {

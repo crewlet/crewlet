@@ -329,7 +329,7 @@ type Directory interface {
 	// SessionsToSignOut is the live sessions the issuer's back-channel
 	// logout ends, and whether this node vouches for the list at end, the
 	// identity log's end when it arrived ([iamdomain.Reader.SessionsToSignOut]).
-	SessionsToSignOut(ctx context.Context, person, under string, now time.Time,
+	SessionsToSignOut(ctx context.Context, person, under string, fleet fleettime.Clock,
 		end uint64) ([]iamdomain.SessionRecord, bool, error)
 
 	// IdentityLogEnd is the identity log's last sequence, as the broker holds

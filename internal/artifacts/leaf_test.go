@@ -16,8 +16,7 @@ import (
 // FIVE ENTRIES, and each is argued where the package doc argues the leaf:
 // the uuid an id is, the identity vocabulary a share's grantor and an
 // authority's actor are written in, the object a manifest entry names, the
-// deadline a ticket's claims carry, and the words a refusal says a set in (a
-// leaf over the standard library).
+// deadline a ticket's claims carry, and the words a refusal says a set in.
 // None of them opens a store, dials a broker or reads a clock, which is the
 // property that lets internal/authz and internal/config name an artifact.
 //

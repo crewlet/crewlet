@@ -63,10 +63,10 @@ type BoxTokens struct{ signer *runtoken.Signer }
 // NewBoxTokens builds them over the fleet's keyring under BoxKeyDomain,
 // refusing one that cannot sign for the fleet (runtoken.ErrNoKeyring): the
 // node that launched a run and the Gitlet node its box dials derive one key,
-// and a rotation in flight verifies by every key the ring still holds. now
-// nil is the wall clock.
-func NewBoxTokens(m runtoken.Material, now func() time.Time) (*BoxTokens, error) {
-	signer, err := runtoken.New(runtoken.Options{Domain: BoxKeyDomain, Material: m, Clock: localClock(now)})
+// and a rotation in flight verifies by every key the ring still holds. clock
+// is the engine's FleetTime().
+func NewBoxTokens(m runtoken.Material, clock fleettime.Clock) (*BoxTokens, error) {
+	signer, err := runtoken.New(runtoken.Options{Domain: BoxKeyDomain, Material: m, Clock: clock})
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +125,3 @@ func validRef(ref BoxRunRef) bool {
 	return ref.TurnID != "" && len(ref.TurnID) <= maxBoxTurnBytes &&
 		!strings.ContainsAny(ref.TurnID, "."+boxSubjectSep) && !strings.ContainsFunc(ref.TurnID, unicode.IsSpace)
 }
-
-// localClock is now as a clock read on this node alone, nil the wall clock:
-// a box token is minted and judged by the node that serves its box.
-func localClock(now func() time.Time) fleettime.Clock { return fleettime.New(now, nil) }

@@ -138,7 +138,7 @@ func fixtureSigner(t *testing.T) *session.Signer {
 
 type stubDirectory struct{}
 
-func (stubDirectory) SessionsToSignOut(context.Context, string, string, time.Time, uint64) (
+func (stubDirectory) SessionsToSignOut(context.Context, string, string, fleettime.Clock, uint64) (
 	[]iamdomain.SessionRecord, bool, error) {
 	return nil, true, nil
 }

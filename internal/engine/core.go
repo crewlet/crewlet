@@ -452,13 +452,13 @@ func (e *Engine) SessionStanding(ctx context.Context, lineage string,
 // reason: a session whose start this node has not applied must not outlive
 // the issuer's logout.
 func (e *Engine) SessionsToSignOut(ctx context.Context, person, under string,
-	now time.Time, end uint64) ([]iamdomain.SessionRecord, bool, error) {
+	fleet fleettime.Clock, end uint64) ([]iamdomain.SessionRecord, bool, error) {
 
 	c := e.core.Load()
 	if c == nil {
 		return nil, false, errNoCoreRuntime
 	}
-	return c.iamReader.SessionsToSignOut(ctx, person, under, now, end)
+	return c.iamReader.SessionsToSignOut(ctx, person, under, fleet, end)
 }
 
 // ResetByID is one password reset link as this node's rows hold it, with

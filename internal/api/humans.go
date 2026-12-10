@@ -323,9 +323,9 @@ func (d signInDirectory) SessionStanding(ctx context.Context, lineage string,
 }
 
 func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,
-	now time.Time, end uint64) ([]iamdomain.SessionRecord, bool, error) {
+	fleet fleettime.Clock, end uint64) ([]iamdomain.SessionRecord, bool, error) {
 
-	return d.engine.SessionsToSignOut(ctx, person, under, now, end)
+	return d.engine.SessionsToSignOut(ctx, person, under, fleet, end)
 }
 
 func (d signInDirectory) IdentityLogEnd(ctx context.Context) (uint64, error) {

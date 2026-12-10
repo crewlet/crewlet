@@ -29,7 +29,7 @@ var (
 
 func signer(t *testing.T, domain string, m runtoken.Material) *runtoken.Signer {
 	t.Helper()
-	s, err := runtoken.New(runtoken.Options{Domain: domain, Material: m})
+	s, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: domain, Material: m})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -54,7 +54,7 @@ func mintAs(t *testing.T, domain, subject string, lifelong bool) string {
 	if !lifelong {
 		return mint(t, signer(t, domain, ring("k1", k1)), subject, time.Hour)
 	}
-	s, err := runtoken.New(runtoken.Options{Domain: domain, Material: ring("k1", k1), Lifelong: true})
+	s, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: domain, Material: ring("k1", k1), Lifelong: true})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestAKeyringThatCannotSignForTheFleetIsRefused(t *testing.T) {
 			if tc.material.Usable() {
 				t.Fatal("a material that cannot sign for the fleet reported that it could")
 			}
-			s, err := runtoken.New(runtoken.Options{Domain: domain, Material: tc.material})
+			s, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: domain, Material: tc.material})
 			if !errors.Is(err, runtoken.ErrNoKeyring) {
 				t.Fatalf("New = %v, want ErrNoKeyring", err)
 			}
@@ -454,7 +454,7 @@ func TestATokenIsStampedAtTheLatestAndJudgedAtTheEarliest(t *testing.T) {
 			t.Errorf("%s: a signer allowing an hour took it: %v, want %v", tc.name, got, tc.lenient)
 		}
 	}
-	if _, err := runtoken.New(runtoken.Options{Domain: domain, Material: ring("k1", k1),
+	if _, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: domain, Material: ring("k1", k1),
 		Allowance: -time.Second}); err == nil {
 		t.Error("a signer was built that refuses a token before its expiry")
 	}
@@ -480,5 +480,16 @@ func TestATokenNobodyBoundedIsNeverMinted(t *testing.T) {
 	}
 	if parts := strings.Split(token, "."); len(parts) != 5 || parts[3] != "1700000060" {
 		t.Errorf("the token %q does not carry its deadline's second as its expiry", token)
+	}
+}
+
+// A SIGNER IS NEVER BUILT OFF THE FLEET'S TIME: an unset Clock is refused
+// naming the option, never read as this node's own clock, on which a token
+// another node minted could be refused early (ADR-0203).
+func TestASignerWithNoClockIsRefused(t *testing.T) {
+	t.Parallel()
+	s, err := runtoken.New(runtoken.Options{Domain: "crewlet.test.v1", Material: ring("k1", k1)})
+	if err == nil || s != nil || !strings.Contains(err.Error(), "Options.Clock") {
+		t.Fatalf("New with no Clock = %v, %v; want a refusal naming Options.Clock", s, err)
 	}
 }

@@ -150,7 +150,7 @@ func signInAndValidate(t *testing.T, rig *writeRig, person string) session.Valid
 // from exactly what the writer answered.
 func openSession(t *testing.T, rig *writeRig, person string) (*session.Signer, string) {
 	t.Helper()
-	signer, err := session.New(session.Options{
+	signer, err := session.New(session.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.Material{ActiveID: "k1", Keys: []runtoken.KeyMaterial{
 			{ID: "k1", Material: "the-session-key-material"},
 		}},

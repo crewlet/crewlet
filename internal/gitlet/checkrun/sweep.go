@@ -45,8 +45,8 @@ type SweeperOptions struct {
 	// Logger nil is the package's own; Now nil the wall clock in UTC.
 	Logger *slog.Logger
 	Now    func() time.Time
-	// Clock is the fleet's time a runner's StartedAt is aged on; zero is Now,
-	// this node's own clock alone.
+	// Clock is the fleet's time a runner's StartedAt is aged on. Required:
+	// the engine's FleetTime().
 	Clock fleettime.Clock
 }
 
@@ -73,6 +73,9 @@ func NewSweeper(o SweeperOptions) (*Sweeper, error) {
 	if o.Poll <= 0 {
 		missing = append(missing, "Poll")
 	}
+	if o.Clock.IsZero() {
+		missing = append(missing, "Clock")
+	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("%w: %s", ErrOptions, strings.Join(missing, ", "))
 	}
@@ -82,9 +85,6 @@ func NewSweeper(o SweeperOptions) (*Sweeper, error) {
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }
-	}
-	if s.o.Clock.IsZero() {
-		s.o.Clock = fleettime.New(s.now, nil)
 	}
 	return s, nil
 }

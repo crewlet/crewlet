@@ -125,9 +125,11 @@ func (c *fleetClock) Now() (t time.Time, within time.Duration, ok bool) {
 // FleetTime is this node's reading of the fleet's clock as an interval, for an
 // instant another node judges or one another node stamped (internal/fleettime,
 // ADR-0203): this engine's clock less the offset its beat last measured.
-func (e *Engine) FleetTime() fleettime.Clock {
-	return fleettime.New(e.now, e.fleetTime.Offset)
-}
+func (e *Engine) FleetTime() fleettime.Clock { return e.fleetTime.clock(e.now) }
+
+// clock is c over now as the fleet's time: the engine's FleetTime, and the
+// tokens' that are built before the engine is, on the wall clock a run reads.
+func (c *fleetClock) clock(now func() time.Time) fleettime.Clock { return fleettime.New(now, c.Offset) }
 
 // stamp is the instant a row is stamped at, and the stamp-to-ack of this
 // node's previous write for the row to carry.

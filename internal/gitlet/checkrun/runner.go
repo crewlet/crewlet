@@ -213,8 +213,8 @@ type Options struct {
 	Logger  *slog.Logger
 	Now     func() time.Time
 	// Clock is the fleet's time a claim stamps its row's StartedAt on, which
-	// another node's sweep ages (ADR-0203); zero is Now, this node's own
-	// clock alone.
+	// another node's sweep ages (ADR-0203). Required: the engine's
+	// FleetTime().
 	Clock fleettime.Clock
 	// Unread reports an error the estate answers where nothing ran a request and a data node
 	// refused a key it carries; an ending so refused is sent again without its counts. Nil sends
@@ -281,6 +281,7 @@ func New(o Options) (*Runner, error) {
 	}{
 		{"NodeID", !config.ValidNodeID(o.NodeID)}, {"Estate", o.Estate == nil}, {"Order", o.Order == nil},
 		{"Boxes", o.Boxes == nil}, {"Company", o.Company == nil}, {"Tokens", o.Tokens == nil},
+		{"Clock", o.Clock.IsZero()},
 	} {
 		if f.absent {
 			missing = append(missing, f.name)
@@ -315,9 +316,6 @@ func New(o Options) (*Runner, error) {
 	}
 	if r.now == nil {
 		r.now = func() time.Time { return time.Now().UTC() }
-	}
-	if r.o.Clock.IsZero() {
-		r.o.Clock = fleettime.New(r.now, nil)
 	}
 	r.life, r.cancel = context.WithCancel(context.Background())
 	return r, nil

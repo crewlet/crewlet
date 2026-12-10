@@ -21,7 +21,7 @@ import (
 // everything. THE CONTROL is the two shapes this build writes, which parse.
 func TestAttributesOutOfPlaceAreMalformedEvenSigned(t *testing.T) {
 	t.Parallel()
-	signer, err := New(Options{Material: runtoken.OneKey("k1", "key-material")})
+	signer, err := New(Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k1", "key-material")})
 	if err != nil {
 		t.Fatal(err)
 	}

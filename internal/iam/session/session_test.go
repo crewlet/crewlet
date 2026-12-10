@@ -176,7 +176,7 @@ func TestANilKeyIsRefused(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			signer, err := session.New(session.Options{Material: tc.material})
+			signer, err := session.New(session.Options{Clock: fleettime.New(nil, nil), Material: tc.material})
 			if !errors.Is(err, session.ErrNoKeyring) {
 				t.Fatalf("New returned (%v, %v), want %v", signer, err,
 					session.ErrNoKeyring)
@@ -204,7 +204,7 @@ func TestASessionBearerDoesNotValidateAtTheOtlpReceiver(t *testing.T) {
 	rig := newSignedIn(t)
 
 	// The receiver's own signer, over the same keyring.
-	receiver, err := runtoken.New(runtoken.Options{
+	receiver, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil),
 		Domain: otlpDomain, Material: keyring(),
 	})
 	if err != nil {
@@ -541,5 +541,16 @@ func TestOnlyASignOutEmptiesTheBrowsersCache(t *testing.T) {
 					tc.name, external)
 			}
 		}
+	}
+}
+
+// A SIGNER IS NEVER BUILT OFF THE FLEET'S TIME: an unset Clock is refused
+// naming the option, never read as this node's own clock, on which a bearer
+// another node issued could end early (ADR-0203).
+func TestASignerWithNoClockIsRefused(t *testing.T) {
+	t.Parallel()
+	signer, err := session.New(session.Options{Material: keyring()})
+	if err == nil || signer != nil || !strings.Contains(err.Error(), "Options.Clock") {
+		t.Fatalf("New with no Clock = %v, %v; want a refusal naming Options.Clock", signer, err)
 	}
 }

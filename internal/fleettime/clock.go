@@ -17,9 +17,8 @@ type Clock struct {
 
 // New is fleet time over this node's clock now and its measured offset from
 // the fleet's (the engine's fleet clock), positive ahead. now nil is the wall
-// clock; offset nil is no measure, so both edges are this node's own clock: a
-// clock for a token minted and judged on one node, or one whose expiry is a
-// backstop judged with an allowance.
+// clock; offset nil is no measure, so both edges are this node's own clock, as
+// they are on the engine's until its beat measures one: a case's fixed edges.
 func New(now func() time.Time, offset func() (d, within time.Duration, ok bool)) Clock {
 	if now == nil {
 		now = time.Now
@@ -27,8 +26,8 @@ func New(now func() time.Time, offset func() (d, within time.Duration, ok bool))
 	return Clock{now: now, offset: offset, made: true}
 }
 
-// IsZero reports a Clock not made by [New], for a constructor that defaults
-// an unset option rather than panicking on its first read.
+// IsZero reports a Clock not made by [New], for a constructor that refuses
+// an unset option by name rather than panicking on its first read.
 func (c Clock) IsZero() bool { return !c.made }
 
 // WithinAtMost is c counting a measure whose error passes most as none, for a
@@ -54,6 +53,17 @@ func (c Clock) Started() Started { return Started{started: c.latest()} }
 // Proved is now as the start of an age counted for its grantor, at the
 // earliest: another node never counts it fresh late.
 func (c Clock) Proved() Proved { return Proved{proved: c.earliest()} }
+
+// DeadlinesPassedBy is the instant every [Deadline] at or before which has
+// passed on c, the earliest the fleet's time can be: a DOOR (package doc) for
+// a query whose column holds deadlines, `deadline <= ?` selecting exactly
+// those [Deadline.Passed] would.
+func (c Clock) DeadlinesPassedBy() time.Time { return c.earliest() }
+
+// LapsesPassedBy is the instant every [Lapse] at or before which has passed on
+// c, the latest the fleet's time can be: [Clock.DeadlinesPassedBy]'s door for
+// a column of lapses.
+func (c Clock) LapsesPassedBy() time.Time { return c.latest() }
 
 // latest is the latest the fleet's time can be now.
 func (c Clock) latest() time.Time {

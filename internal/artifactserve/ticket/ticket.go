@@ -82,13 +82,13 @@ type Codec struct {
 }
 
 // New builds a codec over the fleet's keyring, or refuses one that cannot sign
-// for the fleet (runtoken.ErrNoKeyring). clock is the fleet's time (zero: the
-// wall clock): a ticket is minted on the node serving its frame and opened on
-// whichever node serves its origin, so its expiry is a fleettime.Deadline
-// (ADR-0203).
+// for the fleet (runtoken.ErrNoKeyring) or an unset clock. clock is the fleet's
+// time, the engine's FleetTime(): a ticket is minted on the node serving its
+// frame and opened on whichever node serves its origin, so its expiry is a
+// fleettime.Deadline (ADR-0203).
 func New(m runtoken.Material, clock fleettime.Clock) (*Codec, error) {
 	if clock.IsZero() {
-		clock = fleettime.New(time.Now, nil)
+		return nil, errors.New("ticket: New's clock is unset; pass the engine's FleetTime()")
 	}
 	signer, err := runtoken.New(runtoken.Options{Domain: Domain, Material: m, Clock: clock})
 	if err != nil {

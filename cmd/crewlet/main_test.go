@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -480,7 +481,7 @@ func TestANodeWithoutIngressServesItsProbesAlone(t *testing.T) {
 		log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 		port := reservePort(t)
-		bridge := bridgeFor(t, mcpbridge.Options{
+		bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 			Material: runtoken.OneKey("k", "test-key"), BaseURL: "http://127.0.0.1:" + strconv.Itoa(port),
 		})
 		e := testEngineWithBridge(t, bridge)

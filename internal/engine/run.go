@@ -1607,10 +1607,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: secrets keyring: %w", err)
 	}
+	// Every token below is on the fleet's time, the engine's FleetTime()
+	// before the engine is built: its offset is the clock's the beat measures.
+	fleetTime := newFleetClock()
+	onFleetTime := fleetTime.clock(time.Now)
 	bridge := opts.Bridge
 	if bridge == nil {
 		if bridge, err = mcpbridge.Build(boxURLs.Bridge.URL, material,
-			opts.BoxHostURL); err != nil {
+			opts.BoxHostURL, onFleetTime); err != nil {
 			return nil, fmt.Errorf("engine: tool bridge: %w", err)
 		}
 	}
@@ -1618,7 +1622,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	otel := opts.OtelReceiver
 	if otel == nil {
 		otel, err = sandbox.BuildOtelReceiver(getenv(environ),
-			material, opts.BoxHostURL)
+			material, opts.BoxHostURL, onFleetTime)
 		if err != nil {
 			return nil, fmt.Errorf("engine: sandbox telemetry: %w", err)
 		}
@@ -1627,14 +1631,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// receiver's and the bridge's, in a domain of its own and built here for
 	// their reason: the launching node mints it and whichever Gitlet node its
 	// box dials verifies it. Built on every node whatever its roles.
-	boxTokens, err := host.NewBoxTokens(material, nil)
+	boxTokens, err := host.NewBoxTokens(material, onFleetTime)
 	if err != nil {
 		return nil, fmt.Errorf("engine: box tokens: %w", err)
 	}
 	// A check's box's, likewise. EVERY node verifies it, Gitlet built or not:
 	// a box route on a node serving none of it tells a box why only once its
 	// token verifies (api.CodeSurface.VerifyBox).
-	checkTokens, err := host.NewCheckTokens(material, nil)
+	checkTokens, err := host.NewCheckTokens(material, onFleetTime)
 	if err != nil {
 		return nil, fmt.Errorf("engine: check tokens: %w", err)
 	}
@@ -1715,7 +1719,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 
 	e := &Engine{
-		fleetTime: newFleetClock(),
+		fleetTime: fleetTime,
 		cloudIDs:  atlassian.NewCloudIDs(atlassian.CloudIDOptions{}),
 		boot:      opts.Bootstrap,
 		environ:   environ,

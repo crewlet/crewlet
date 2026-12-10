@@ -229,9 +229,9 @@ type Options struct {
 
 	// Clock is the fleet's time tokens are minted and judged by: an expiry
 	// is a [fleettime.Deadline], so a token another node minted is never
-	// refused early (ADR-0203). The zero Clock is this node's wall clock on
-	// both edges, for a domain whose tokens are minted and judged by one
-	// process or judged with an [Options.Allowance]. WALL CLOCK, NOT
+	// refused early (ADR-0203). Required, the engine's FleetTime(): fleet
+	// time is never worse than the raw clock, which it is until measured, so
+	// a domain one node mints and judges takes it too. WALL CLOCK, NOT
 	// MONOTONIC: the expiry travels between processes.
 	Clock fleettime.Clock
 
@@ -265,11 +265,11 @@ func New(opts Options) (*Signer, error) {
 		return nil, fmt.Errorf("runtoken: a %s signer's allowance is %v; a token is "+
 			"never refused before its own expiry", opts.Domain, opts.Allowance)
 	}
-	clock := opts.Clock
-	if clock.IsZero() {
-		clock = fleettime.New(time.Now, nil)
+	if opts.Clock.IsZero() {
+		return nil, fmt.Errorf("runtoken: a %s signer's Options.Clock is unset; pass the engine's FleetTime()",
+			opts.Domain)
 	}
-	s := &Signer{keys: map[string][]byte{}, clock: clock, allowance: opts.Allowance, lifelong: opts.Lifelong}
+	s := &Signer{keys: map[string][]byte{}, clock: opts.Clock, allowance: opts.Allowance, lifelong: opts.Lifelong}
 	for _, key := range opts.Material.Keys {
 		tag := KeyTag(opts.Domain, key.ID)
 		s.keys[tag] = DeriveKey(opts.Domain, key.ID, key.Material)

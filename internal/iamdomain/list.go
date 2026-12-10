@@ -626,9 +626,10 @@ func (r *Reader) Sessions(ctx context.Context, personID string) (
 // applied is never left running. A person's sessions are those STARTED BY end:
 // one opened after the logout arrived is a sign-in since, and lives. An issuer
 // session's are all of them, a replacement started since included, since a
-// sign-in after the logout is under another one.
+// sign-in after the logout is under another one. A session past its deadline
+// on fleet's time is left out, judged as [SessionRecord.Live] judges it.
 func (r *Reader) SessionsToSignOut(ctx context.Context, person, under string,
-	now time.Time, end uint64) ([]SessionRecord, bool, error) {
+	fleet fleettime.Clock, end uint64) ([]SessionRecord, bool, error) {
 
 	if person == "" && under == "" {
 		return nil, false, errors.New("iamdomain: a sign-out names a person or an issuer's session")
@@ -651,14 +652,15 @@ func (r *Reader) SessionsToSignOut(ctx context.Context, person, under string,
 			return fmt.Errorf("iamdomain: read the generation these rows are at: %w", err)
 		}
 		by := statelog.Position{Generation: prefix.Applied().Generation, Seq: end}.Packed()
+		passed := millis(fleet.DeadlinesPassedBy())
 		query, args := `
 			SELECT lineage, person_id FROM iam_sessions WHERE person_id = ?
 			   AND ended_at = 0 AND absolute_expires_at > ? AND start_position <= ?`,
-			[]any{person, millis(now), by}
+			[]any{person, passed, by}
 		if under != "" {
 			query, args = `
 			SELECT lineage, person_id FROM iam_sessions WHERE issuer_session = ?
-			   AND ended_at = 0 AND absolute_expires_at > ?`, []any{under, millis(now)}
+			   AND ended_at = 0 AND absolute_expires_at > ?`, []any{under, passed}
 		}
 		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {

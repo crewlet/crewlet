@@ -50,7 +50,7 @@ func TestTheSessionsALogoutEndsAreReadAtTheLogsEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		listed, vouched, err := rig.reader(t).SessionsToSignOut(t.Context(), person, under,
-			time.Now().UTC(), end)
+			fleetAt(time.Now()), end)
 		if err != nil || !vouched {
 			t.Fatalf("read (%q, %q): vouched %v, %v", person, under, vouched, err)
 		}
@@ -83,7 +83,7 @@ func TestTheSessionsALogoutEndsAreReadAtTheLogsEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, vouched, err := rig.reader(t).SessionsToSignOut(t.Context(), person, "",
-		time.Now().UTC(), end+1); err != nil || vouched {
+		fleetAt(time.Now()), end+1); err != nil || vouched {
 		t.Errorf("a node behind the log's end vouched %v (%v), want false", vouched, err)
 	}
 
@@ -91,7 +91,7 @@ func TestTheSessionsALogoutEndsAreReadAtTheLogsEnd(t *testing.T) {
 	// arrived at, the person's sessions are those started by then.
 	since := open("")
 	listed, vouched, err := rig.reader(t).SessionsToSignOut(t.Context(), person, "",
-		time.Now().UTC(), end)
+		fleetAt(time.Now()), end)
 	if err != nil || !vouched {
 		t.Fatalf("read at the logout's end: vouched %v, %v", vouched, err)
 	}
@@ -147,7 +147,7 @@ func TestALogoutEndsSessionsFromBeforeAReanchor(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("reanchor the cursor: %v", err)
 	}
-	listed, vouched, err := rig.reader(t).SessionsToSignOut(t.Context(), person, "", time.Now().UTC(), 1)
+	listed, vouched, err := rig.reader(t).SessionsToSignOut(t.Context(), person, "", fleetAt(time.Now()), 1)
 	if err != nil || !vouched {
 		t.Fatalf("read after the reanchor: vouched %v, %v", vouched, err)
 	}
@@ -220,5 +220,52 @@ func TestASessionIsClosedOnce(t *testing.T) {
 	}
 	if after, err := rig.end(t.Context()); err != nil || after != before+1 {
 		t.Errorf("three closes of one session left the log at %d (%v), want one record past %d", after, err, before)
+	}
+}
+
+// A LOGOUT ENDS A SESSION ANOTHER NODE STILL HONOURS: a session whose deadline
+// another node stamped is left off the list only once it has passed at the
+// earliest the fleet's time can be, so a node measured forty minutes ahead,
+// within two seconds, still ends one its own clock calls long over.
+//
+// Mutation: bound the list at the latest the fleet's time can be, or at the
+// node's own clock, and the session outlives the logout on a node that judges
+// it live.
+func TestALogoutEndsASessionAnotherNodeStillHonours(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	deadline := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	lineage := uuid.Must(uuid.NewV7()).String()
+	if err := rig.draining(func() error {
+		_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
+			Lineage: lineage, Person: person, AbsoluteExpiresAt: fleettime.StoredDeadline(deadline),
+			OpID: "session:" + lineage,
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	rig.drain()
+	end, err := rig.end(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ahead, within = 40 * time.Minute, 2 * time.Second
+	listed := func(fleet time.Time) bool {
+		t.Helper()
+		clock := fleettime.New(func() time.Time { return fleet.Add(ahead) },
+			func() (time.Duration, time.Duration, bool) { return ahead, within, true })
+		got, vouched, err := rig.reader(t).SessionsToSignOut(t.Context(), person, "", clock, end)
+		if err != nil || !vouched {
+			t.Fatalf("read: vouched %v, %v", vouched, err)
+		}
+		return slices.ContainsFunc(got, func(s iamdomain.SessionRecord) bool { return s.Lineage == lineage })
+	}
+	if !listed(deadline.Add(within - time.Second)) {
+		t.Errorf("a second short of its deadline at the fleet's earliest time, the session was left running")
+	}
+	if listed(deadline.Add(within)) {
+		t.Errorf("past its deadline at the fleet's earliest time, the session was still listed")
 	}
 }

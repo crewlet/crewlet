@@ -45,7 +45,7 @@ func (d Deadline) IsZero() bool { return d.deadline.IsZero() }
 func (d Deadline) Equal(other Deadline) bool { return d.deadline.Equal(other.deadline) }
 
 // Shown is d's instant for display, a log line or an encoding; never judged
-// (package doc, "Three doors").
+// (package doc, "The doors").
 func (d Deadline) Shown() time.Time { return d.deadline }
 
 // MarshalJSON is time.Time's.
@@ -55,7 +55,7 @@ func (d Deadline) MarshalJSON() ([]byte, error) { return d.deadline.MarshalJSON(
 func (d *Deadline) UnmarshalJSON(b []byte) error { return unmarshal(b, &d.deadline) }
 
 // StoredDeadline is a deadline a decoder read back from its own encoding. Its
-// caller carries the `//fleettime:decode` marker (package doc, "Three doors").
+// caller carries the `//fleettime:decode` marker (package doc, "The doors").
 func StoredDeadline(t time.Time) Deadline { return Deadline{deadline: t.UTC()} }
 
 // Lapse promises its grantor at most the window it was minted for: never
@@ -94,9 +94,11 @@ func (s Started) Older(c Clock, d time.Duration) bool {
 	return !s.started.IsZero() && s.Age(c) > d
 }
 
-// Age is the least time that can have passed since s on c, never negative:
-// what a record of how long something ran, or a refusal's words, says. Zero
-// for the zero Started.
+// Age is the least time that can have passed since s on c, read at the
+// earliest the fleet's time can be, never negative. A DOOR (package doc): a
+// duration leaves here for a record of how long something ran, a refusal's
+// words, or a window its holder keeps open at least this long. Zero for the
+// zero Started.
 func (s Started) Age(c Clock) time.Duration {
 	if s.started.IsZero() {
 		return 0

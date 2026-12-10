@@ -275,3 +275,28 @@ func TestAStoredStampIsTheInstantItsDecoderRead(t *testing.T) {
 		t.Errorf("StoredStarted shows %v, want %v in UTC", got, at)
 	}
 }
+
+// A QUERY'S BOUND SELECTS EXACTLY WHAT PASSED WOULD: a row whose deadline is at
+// or before DeadlinesPassedBy has passed, and one after it has not, as a lapse
+// against LapsesPassedBy, at every instant around the window, so a store's
+// sweep never collects a stamp another node still honours.
+func TestAQueryBoundSelectsExactlyTheStampsPassedWould(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		dl, l := p.stamp.at(t0).DeadlineIn(window), p.stamp.at(t0).LapseIn(window)
+		for _, by := range []time.Duration{-time.Hour, -2 * time.Second, -time.Nanosecond, 0, time.Nanosecond,
+			2 * time.Second, time.Hour} {
+			judge := p.judge.at(t0.Add(window + by))
+			selected := !dl.Shown().After(judge.DeadlinesPassedBy()) //fixedwait:stated instants fixed clocks set
+			if selected != dl.Passed(judge) {
+				t.Errorf("%+v stamped, %+v judged %s past: the bound selects the deadline %v, Passed says %v",
+					p.stamp, p.judge, by, selected, dl.Passed(judge))
+			}
+			selected = !l.Shown().After(judge.LapsesPassedBy()) //fixedwait:stated instants fixed clocks set
+			if selected != l.Passed(judge) {
+				t.Errorf("%+v stamped, %+v judged %s past: the bound selects the lapse %v, Passed says %v",
+					p.stamp, p.judge, by, selected, l.Passed(judge))
+			}
+		}
+	}
+}

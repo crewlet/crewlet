@@ -252,7 +252,7 @@ func TestARetriedIssueOfACollectedInvitationIsAKeyAlreadyUsed(t *testing.T) {
 	}
 	rig.drain()
 	if err := rig.during(func() error {
-		_, err := rig.sweeper(time.Now()).Sweep(t.Context(), defaultHorizons)
+		_, err := sweepOn(t.Context(), rig.sweeper(time.Now()), defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)
@@ -319,7 +319,7 @@ func TestEveryOperationAGestureDerivesCarriesItsMintInstant(t *testing.T) {
 	sweeper := rig.sweeper(wall.Add(defaultHorizons.Sessions + 25*time.Hour))
 	var report iamdomain.SweepReport
 	if err := rig.during(func() error {
-		report, err = sweeper.Sweep(t.Context(), defaultHorizons)
+		report, err = sweepOn(t.Context(), sweeper, defaultHorizons)
 		return err
 	}); err != nil {
 		t.Fatalf("Sweep: %v", err)

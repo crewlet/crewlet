@@ -211,12 +211,13 @@ type liveGrant struct {
 }
 
 // NewDelegations builds the minter over the fleet keyring and the read that
-// says whose a session is.
+// says whose a session is. clock is the engine's FleetTime(), its token's;
+// now is the registry's, which only this node reads (nil: the wall clock).
 //
 // THE SESSION READ RATHER THAN A RESOLVER: a grant is re-composed through the
 // API's own guard, which is built inside the API, so the resolver is made when
 // the guard binds this ([Guard.BindDelegations]) and not handed in.
-func NewDelegations(m runtoken.Material, standings SessionStandings,
+func NewDelegations(m runtoken.Material, standings SessionStandings, clock fleettime.Clock,
 	now func() time.Time) (*Delegations, error) {
 
 	if standings == nil {
@@ -226,7 +227,7 @@ func NewDelegations(m runtoken.Material, standings SessionStandings,
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	signer, err := runtoken.New(runtoken.Options{Domain: AssistDomain, Material: m, Clock: fleettime.New(now, nil)})
+	signer, err := runtoken.New(runtoken.Options{Domain: AssistDomain, Material: m, Clock: clock})
 	if err != nil {
 		return nil, fmt.Errorf("auth: assistant grants: %w", err)
 	}

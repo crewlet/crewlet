@@ -33,7 +33,7 @@ func (f *fleet) claim(key gitlet.CheckKey, runner string, placement gitlet.Check
 // its clock now.
 func (f *fleet) sweeper(o checkrun.Order, now func() time.Time) *checkrun.Sweeper {
 	f.t.Helper()
-	s, err := checkrun.NewSweeper(checkrun.SweeperOptions{Estate: estate{f.d}, Order: o, Poll: checkrun.CheckPoll,
+	s, err := checkrun.NewSweeper(checkrun.SweeperOptions{Clock: fleettime.New(nil, nil), Estate: estate{f.d}, Order: o, Poll: checkrun.CheckPoll,
 		Now: now})
 	if err != nil {
 		f.t.Fatal(err)

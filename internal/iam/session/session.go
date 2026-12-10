@@ -347,7 +347,7 @@ type Options struct {
 	// fleet is REFUSED — see the package doc.
 	Material runtoken.Material
 
-	// Clock is the fleet's time (zero: the wall clock). Every instant a
+	// Clock is the fleet's time, required: the engine's FleetTime(). Every instant a
 	// bearer carries was written on another node, so it is stamped at the
 	// latest the fleet's time can be and judged at the earliest: an idle
 	// deadline is never read as passed early, and honoured late by the two
@@ -381,15 +381,15 @@ func New(opts Options) (*Signer, error) {
 			"`secrets.active_key_id` to it: %w",
 			ErrNoKeyring, errNoActiveKey(opts.Material))
 	}
+	if opts.Clock.IsZero() {
+		return nil, errors.New("session: Options.Clock is unset; pass the engine's FleetTime()")
+	}
 	s := &Signer{keys: map[string][]byte{}, clock: opts.Clock, limits: opts.Limits}
 	if s.limits == nil {
 		s.limits = func() Limits {
 			p := config.DefaultSignInPolicy()
 			return Limits{Lifetime: p.SessionLifetime, Idle: p.IdleTimeout}
 		}
-	}
-	if s.clock.IsZero() {
-		s.clock = fleettime.New(time.Now, nil)
 	}
 	for _, key := range opts.Material.Keys {
 		tag := runtoken.KeyTag(SigningDomain, key.ID)

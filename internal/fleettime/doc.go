@@ -47,7 +47,7 @@
 // is its time's, so a field tagged `omitzero` is omitted exactly as a
 // time.Time was.
 //
-// # Three doors
+// # The doors
 //
 // An instant crosses the type boundary only at a door a reader can find:
 //
@@ -60,6 +60,12 @@
 //     but where its own encoding is read.
 //   - JSON: each type marshals and unmarshals byte for byte as time.Time does,
 //     so a record or a wire body keeps its bytes across the retype.
+//   - Started.Age: the least time since a start, a duration read at the
+//     earliest edge, for a record or a window its holder keeps.
+//   - Clock.DeadlinesPassedBy and Clock.LapsesPassedBy: a query's bound for a
+//     column of one polarity, which a store compares where Passed cannot run.
+//     Each is the edge its type's Passed judges at, so a row is selected
+//     exactly when its stamp would read as passed.
 //
 // # What is deliberately absent
 //

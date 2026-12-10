@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/checkrun"
 	"github.com/crewlet/crewlet/internal/gitlet/gitletfault"
@@ -73,7 +74,7 @@ type tokens struct{}
 
 // checkSigner signs every case's check tokens.
 var checkSigner = sync.OnceValue(func() *runtoken.Signer {
-	s, err := runtoken.New(runtoken.Options{Domain: "gitlet-check", Material: runtoken.OneKey("k1", "a fleet's key")})
+	s, err := runtoken.New(runtoken.Options{Clock: fleettime.New(nil, nil), Domain: "gitlet-check", Material: runtoken.OneKey("k1", "a fleet's key")})
 	if err != nil {
 		panic(err)
 	}
@@ -269,7 +270,7 @@ func newFleet(t *testing.T) *fleet {
 // options are a runner's on node over the fleet, with slots containers,
 // ranked by o.
 func (f *fleet) options(node string, slots int, o checkrun.Order) checkrun.Options {
-	return checkrun.Options{NodeID: node, Estate: estate{f.d}, Order: o,
+	return checkrun.Options{Clock: fleettime.New(nil, nil), NodeID: node, Estate: estate{f.d}, Order: o,
 		Boxes:   func() (checkrun.Boxes, bool) { return f.manager, true },
 		Company: f.companyOf, Tokens: tokens{}, GitBase: gitBase, CodeBase: codeBase, Slots: slots, Timing: fast,
 		Faults: f.faults}

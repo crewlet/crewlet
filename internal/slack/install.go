@@ -90,8 +90,8 @@ type InstallOptions struct {
 	Admin *Admin
 	HTTP  *http.Client
 
-	// Clock is the fleet's time; the zero value is the wall clock. A link is
-	// minted on one node and landed on whichever the browser reaches.
+	// Clock is the fleet's time, required: the engine's FleetTime(). A link
+	// is minted on one node and landed on whichever the browser reaches.
 	Clock fleettime.Clock
 }
 
@@ -109,9 +109,8 @@ func NewInstalls(opts InstallOptions) (*Installs, error) {
 		return nil, errors.New("slack: no claim registry to record install links in")
 	case opts.Base == nil || opts.Resolve == nil || opts.Sink == nil:
 		return nil, errors.New("slack: an install needs the public base, the sealed store and a sink")
-	}
-	if opts.Clock.IsZero() {
-		opts.Clock = fleettime.New(nil, nil)
+	case opts.Clock.IsZero():
+		return nil, errors.New("slack: InstallOptions.Clock is unset; pass the engine's FleetTime()")
 	}
 	opts.Clock = opts.Clock.WithinAtMost(installClockErr)
 	if opts.Admin == nil {
