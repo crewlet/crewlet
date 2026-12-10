@@ -198,7 +198,7 @@ func (r ReplayRequest) addressedTo(node, _ string) bool {
 }
 
 // addressedTo is the one process To names.
-func (r StopRequest) addressedTo(_, incarnation string) bool { return r.To == incarnation }
+func (r StopRequest) addressedTo(_, process string) bool { return r.To == process }
 
 // reply is what both channels' replies share.
 type reply interface {
