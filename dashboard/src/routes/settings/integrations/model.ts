@@ -129,14 +129,6 @@ export const STORIES: Record<string, ToolStory> = {
     identity: "Each agent posts as its own Slack app.",
     byHand: [{ text: "Create one Slack app per agent from the manifest Crewlet writes." }],
   },
-  mattermost: {
-    does: [
-      "Answer mentions and direct messages",
-      "Post in the team's channels",
-      "Work with no public address to reach",
-    ],
-    identity: "Crewlet makes a bot account for each agent.",
-  },
   github: {
     does: [
       "Review pull requests and answer comments",
@@ -508,7 +500,7 @@ export interface Tool {
 }
 
 /** An app that can do a built-in service's work instead, by its directory line's key. */
-export type ReplacingApp = "jira" | "confluence" | "slack" | "mattermost";
+export type ReplacingApp = "jira" | "confluence" | "slack";
 
 export interface BuiltInService {
   key: "worklet" | "doclet" | "chat" | "gitlet";
@@ -823,9 +815,7 @@ export function builtIns(
   const code = backends?.code;
   // THE LINES A VENDOR CHAT IS LISTED ON: the ones the directory has. A vendor
   // nobody named is still a vendor's chat, said in words, with no line to open.
-  const vendorLines = chatVendors.filter(
-    (v): v is "slack" | "mattermost" => v === "slack" || v === "mattermost",
-  );
+  const vendorLines = chatVendors.filter((v): v is "slack" => v === "slack");
   return [
     {
       key: "worklet",

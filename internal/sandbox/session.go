@@ -631,6 +631,10 @@ type SessionCapture struct {
 	// history before its newest compaction is not in it, which Sessions and
 	// read_session say. Carried by an older build as RunBegan is.
 	Trimmed bool `json:"trimmed,omitempty"`
+	// trimWhole is why a trimmed capture's whole archive was not kept instead
+	// ([ArchiveTrim.Whole]), held by the node that took it for its meter
+	// alone: a capture another node lands is counted by `unsaid`.
+	trimWhole WholeOutcome
 
 	// Object, ObjectHash, ObjectSize and ContentKey are the sealed object it
 	// was uploaded into, once it was; Home and Workspace the box's paths,
@@ -2046,7 +2050,7 @@ func (c *Coordinator) takeCapture(ctx context.Context, run PendingRun, box Sandb
 	if taken.Body == nil {
 		return nil, nil
 	}
-	defer func() { _ = taken.Body.Close() }()
+	defer c.closeTaken(taken)
 	room.counting(countedFor(taken.Archive.Size, own))
 	// AND THE TENURE THE STAMP NAMES, read again once the session is in hand,
 	// right before its place is reserved: the pack and the scrub can take
@@ -2157,7 +2161,8 @@ func captureStamp(row PendingRun, launch string, place int64, final, interrupted
 		Harness: taken.Archive.Harness, HarnessVersion: taken.Archive.Version, Entry: row.Launch.Entry,
 		SessionID: taken.Archive.SessionID, ArchiveFormat: taken.Archive.Format, ArchiveSize: taken.Archive.Size,
 		RunBegan: taken.Archive.RunStart.Began, RunAfter: taken.Archive.RunStart.After,
-		RunUnshadowed: taken.Archive.Unshadowed, Trimmed: taken.Archive.Trim.Trimmed(), Home: box.Home(),
+		RunUnshadowed: taken.Archive.Unshadowed, Trimmed: taken.Archive.Trim.Trimmed(),
+		trimWhole: taken.Archive.Trim.Whole, Home: box.Home(),
 		Workspace: path.Join(box.Home(), WorkspaceSubdir), SeatBudget: policy.SeatBudget,
 		// THE BOUND THE TAKE RAN UNDER (its MaxBytes and its take's budget,
 		// takeContext), so its life is counted at that bound, whatever its size.
@@ -2247,6 +2252,14 @@ func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run Pendin
 	// digest of the lines before it whole: 0 where it did not.
 	if taken.RunLines != nil {
 		spooled.stamp.RunAfterLines = taken.RunLines()
+	}
+	// AND THE ARCHIVE IT KEPT, where its scrub refused the whole one the begun
+	// stamp names and fell back to the trimmed one beside it ([CarryFellBack]).
+	if taken.Fallback != nil {
+		if fallback, kept := taken.Fallback(); fallback == CarryFellBack {
+			spooled.stamp.ArchiveSize, spooled.stamp.Trimmed = kept.Size, kept.Trim.Trimmed()
+			spooled.stamp.trimWhole = kept.Trim.Whole
+		}
 	}
 	// AND THE PLAINTEXT IT EXPANDS TO, as the scrub read it whole: what a
 	// launch that continues this capture weighs its run by.

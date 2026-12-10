@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -85,7 +86,7 @@ func newAssistRig(t *testing.T) *assistRig {
 	rig := &assistRig{signedIn: s, t: t, guard: s.guard(),
 		st:    &standings{owner: sessionPerson, live: true},
 		clock: &testClock{at: s.at}}
-	d, err := auth.NewDelegations(sessionKeyring(), rig.st, rig.clock.now)
+	d, err := auth.NewDelegations(sessionKeyring(), rig.st, fleettime.New(rig.clock.now, nil), rig.clock.now)
 	if err != nil {
 		t.Fatalf("NewDelegations: %v", err)
 	}
@@ -510,7 +511,7 @@ func TestOnlyASessionPersonDerivesAGrant(t *testing.T) {
 		rig := newAssistRig(t)
 		cookie, err := rig.signer.Mint(session.Mint{
 			Lineage: rig.lineage, Person: iam.TokenLogin("ci"), Epoch: 3, Generation: 1,
-			StartPosition: sessionStart, SignedInAt: rig.at, AbsoluteExpiresAt: rig.at.Add(time.Hour),
+			StartPosition: sessionStart, SignedInAt: fleettime.StoredStarted(rig.at), AbsoluteExpiresAt: fleettime.StoredDeadline(rig.at.Add(time.Hour)),
 		})
 		if err != nil {
 			t.Fatal(err)

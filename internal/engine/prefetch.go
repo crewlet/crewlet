@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tracing"
 	"github.com/crewlet/crewlet/internal/version"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -204,10 +205,19 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 	began := time.Now()
 	blocks := e.prefetcher(company).Fetch(ctx, r)
 	took := time.Since(began)
+	e.countPrefetch(blocks)
 	e.publishPrefetchSummary(ctx, seat, agentID.String(), req.RunID, req.WorkKey, r, blocks,
 		began.UTC(), took)
 	e.publishPrefetchRead(ctx, seat, agentID.String(), req.RunID, req.WorkKey, blocks)
 	return blocks
+}
+
+// countPrefetch counts what a turn's prompt was not handed, which the summary
+// event alone would leave to a query of every turn's record.
+func (e *Engine) countPrefetch(b prefetch.Blocks) {
+	if b.SystemsLate && e.metrics != nil {
+		e.metrics.Add(metrics.PrefetchSystemsLate, 1, nil)
+	}
 }
 
 // publishPrefetchRead records the pages the turn-start knowledge block put in

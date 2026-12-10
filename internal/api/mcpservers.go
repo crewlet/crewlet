@@ -109,7 +109,7 @@ func (m mcpSignIns) SignOut(ctx context.Context, server string, by iam.Actor) (m
 // half.
 func signInAnswer(s coord.OAuthSignIn) mcpapi.SignInAnswer {
 	return mcpapi.SignInAnswer{ID: s.ID, Server: s.Name, Status: string(s.Status), Detail: s.Detail,
-		StartedAt: s.StartedAt, ExpiresAt: s.ExpiresAt}
+		StartedAt: s.StartedAt.Shown(), ExpiresAt: s.ExpiresAt.Shown()}
 }
 
 // signInErr is an engine refusal of a sign-in gesture as the route answers it.

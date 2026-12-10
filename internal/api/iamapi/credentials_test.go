@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -527,7 +528,7 @@ func TestAPersonMintsTheirOwnTokenFromTheirSession(t *testing.T) {
 	signer, err := session.New(session.Options{
 		Material: runtoken.Material{ActiveID: "k1",
 			Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "the-active-key-material"}}},
-		Now: func() time.Time { return at },
+		Clock: fleettime.New(func() time.Time { return at }, nil),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -535,7 +536,7 @@ func TestAPersonMintsTheirOwnTokenFromTheirSession(t *testing.T) {
 	lineage := uuid.Must(uuid.NewV7())
 	cookie, err := signer.Mint(session.Mint{Lineage: lineage,
 		Person: bob.String(), Epoch: 1, StartPosition: 5,
-		SignedInAt: at, AbsoluteExpiresAt: at.Add(8 * time.Hour)})
+		SignedInAt: fleettime.StoredStarted(at), AbsoluteExpiresAt: fleettime.StoredDeadline(at.Add(8 * time.Hour))})
 	if err != nil {
 		t.Fatal(err)
 	}

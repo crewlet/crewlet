@@ -71,7 +71,6 @@ export type AtlasVendor =
   | "gitlet"
   | "google"
   | "google_cloud"
-  | "mattermost"
   | "meta"
   | "openai"
   | "scaleway"
@@ -737,7 +736,6 @@ export const ATLAS_FACT_SPECS = {
       "gitlet",
       "google",
       "google_cloud",
-      "mattermost",
       "meta",
       "openai",
       "scaleway",

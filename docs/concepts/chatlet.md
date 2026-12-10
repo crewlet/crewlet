@@ -5,11 +5,11 @@ Chat has three homes, chosen with one field:
 ```yaml
 chat:
   backend: chatlet   # the default — the engine is the chat system
-# backend: vendor    # the engine talks through Slack or Mattermost
+# backend: vendor    # the engine talks through Slack
 # backend: none      # no chat at all
 ```
 
-`vendor`: a seat reads and writes in your Slack or Mattermost workspace; the engine stores no conversation. `chatlet` is Chatlet, the engine's own chat (channels, threads, direct messages, mentions, reactions, search, a dashboard screen), on the same terms [Worklet](task-engine.md) and [Doclet](knowledge-system.md) are the engine's own.
+`vendor`: a seat reads and writes in your Slack workspace; the engine stores no conversation. `chatlet` is Chatlet, the engine's own chat (channels, threads, direct messages, mentions, reactions, search, a dashboard screen), on the same terms [Worklet](task-engine.md) and [Doclet](knowledge-system.md) are the engine's own.
 
 The axis is exclusive: two live chat homes would mean a seat answering one person twice, a unit's channel naming two rooms, and no rule saying which conversation is real.
 

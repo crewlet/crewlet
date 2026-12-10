@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/deployfiles"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/org"
@@ -1899,11 +1900,11 @@ type CheckRow struct {
 	Reporter  string         `json:"reporter,omitempty"`
 	// QueuedAt, StartedAt and FinishedAt are its queue's, its claim's and
 	// its ending's instants, each zero before it.
-	QueuedAt   time.Time `json:"queued_at,omitzero"`
-	StartedAt  time.Time `json:"started_at,omitzero"`
-	FinishedAt time.Time `json:"finished_at,omitzero"`
-	DurationMs int64     `json:"duration_ms,omitempty"`
-	ExitCode   *int      `json:"exit_code,omitempty"`
+	QueuedAt   time.Time         `json:"queued_at,omitzero"`
+	StartedAt  fleettime.Started `json:"started_at,omitzero"`
+	FinishedAt time.Time         `json:"finished_at,omitzero"`
+	DurationMs int64             `json:"duration_ms,omitempty"`
+	ExitCode   *int              `json:"exit_code,omitempty"`
 	// Summary is what a reader is told first; FailuresOmitted how many
 	// failures its ending counted past the ones it names; URL a reported
 	// run's own page.

@@ -40,7 +40,6 @@ type Transport string
 // transports over one Atlassian account id.
 const (
 	TransportSlack      Transport = "slack"
-	TransportMattermost Transport = "mattermost"
 	TransportJira       Transport = "jira"
 	TransportConfluence Transport = "confluence"
 	TransportGitHub     Transport = "github"
@@ -81,19 +80,6 @@ type HumanContact struct {
 	// Slack tells a developer to assume nothing about its characters.
 	SlackUserID string `yaml:"slack_user_id,omitempty" json:"slack_user_id,omitempty"`
 
-	// MattermostUserID is a Mattermost USERNAME, not the 26-character user
-	// id: mentions address a person by name, and an agent writes the name
-	// into a message for it to render.
-	//
-	// A post names its author by user id, so the transport asks the server
-	// which account holds the name and registers that id for the seat (see
-	// [Transport.AddressedByName]).
-	//
-	// Literal values are lowercased, as Mattermost's own are (see
-	// contactField.lowercase), or two seats spelling one person differently
-	// would both validate and then contend for one account.
-	MattermostUserID string `yaml:"mattermost_user_id,omitempty" json:"mattermost_user_id,omitempty"`
-
 	// AtlassianAccountID is an Atlassian Cloud account id — one id covers
 	// both Jira and Confluence: assignments, <ri:user> mention markup, and
 	// sender attribution on inbound webhooks. Kept in the case it was
@@ -124,8 +110,6 @@ type contactField struct {
 	//   - github_login, gitlab_username: both platforms compare logins without
 	//     case, and the engine's webhook parser and identity lookup lowercase,
 	//     so a mixed-case literal would never resolve.
-	//   - mattermost_user_id: Mattermost lowercases a username on every save
-	//     (NormalizeUsername), so "Jane" and "jane" are one person.
 	//
 	// A ${VAR} reference is exempt and is lowercased after resolution. Unset
 	// for the OPAQUE ids (Slack member id, Atlassian account id): nothing says
@@ -142,7 +126,6 @@ type contactField struct {
 // a mapping rather than as magic numbers.
 const (
 	fieldSlackUserID = iota
-	fieldMattermostUserID
 	fieldAtlassianAccountID
 	fieldGitHubLogin
 	fieldGitLabUsername
@@ -152,7 +135,6 @@ const (
 // Treat as immutable.
 var contactFields = []contactField{
 	{key: "slack_user_id", value: func(c *HumanContact) *string { return &c.SlackUserID }},
-	{key: "mattermost_user_id", lowercase: true, value: func(c *HumanContact) *string { return &c.MattermostUserID }},
 	{key: "atlassian_account_id", value: func(c *HumanContact) *string { return &c.AtlassianAccountID }},
 	{key: "github_login", lowercase: true, value: func(c *HumanContact) *string { return &c.GitHubLogin }},
 	{key: "gitlab_username", lowercase: true, value: func(c *HumanContact) *string { return &c.GitLabUsername }},
@@ -167,37 +149,12 @@ var contactFields = []contactField{
 var contactTransports = []struct {
 	transport Transport
 	field     int
-	// byName marks a field holding the NAME a person is addressed by on a
-	// surface whose events name them by an account id instead. See
-	// [Transport.AddressedByName].
-	byName bool
 }{
-	{TransportSlack, fieldSlackUserID, false},
-	{TransportMattermost, fieldMattermostUserID, true},
-	{TransportJira, fieldAtlassianAccountID, false},
-	{TransportConfluence, fieldAtlassianAccountID, false},
-	{TransportGitHub, fieldGitHubLogin, false},
-	{TransportGitLab, fieldGitLabUsername, false},
-}
-
-// AddressedByName reports whether a contact's id on this transport is the
-// NAME a person is addressed by, where every event the transport receives
-// names them by an account id the platform assigned instead.
-//
-// Mattermost is the one: a mention is `@username`, while a post carries only
-// its author's user id. Every other field here is the id its events carry.
-//
-// Such a value is NOT an identity the party registry can hold: registered as
-// written, no event looks it up and every post reaches the agents from a
-// stranger. The transport resolves the name against its server and registers
-// the account id, the only place that can notice the name naming nobody.
-func (t Transport) AddressedByName() bool {
-	for _, entry := range contactTransports {
-		if entry.transport == t {
-			return entry.byName
-		}
-	}
-	return false
+	{TransportSlack, fieldSlackUserID},
+	{TransportJira, fieldAtlassianAccountID},
+	{TransportConfluence, fieldAtlassianAccountID},
+	{TransportGitHub, fieldGitHubLogin},
+	{TransportGitLab, fieldGitLabUsername},
 }
 
 // Identity is one external account a human seat can be reached at.
@@ -432,18 +389,6 @@ func (g *GitHubApp) Held() bool {
 	return g != nil && g.AppID != 0 && g.InstallationID != 0 &&
 		strings.TrimSpace(g.PrivateKey) != ""
 }
-
-// MattermostIdentity is a seat's Mattermost bot. One credential covers
-// everything on this backend: the inbound websocket, the outbound REST
-// calls, and — named again under mcp_env.mattermost — the MCP tool server.
-type MattermostIdentity struct {
-	BotToken string `yaml:"bot_token,omitempty" json:"bot_token,omitempty"`
-	// Username defaults to the seat handle when empty.
-	Username string `yaml:"username,omitempty" json:"username,omitempty"`
-}
-
-// IsZero reports an unconfigured Mattermost identity.
-func (m MattermostIdentity) IsZero() bool { return m == MattermostIdentity{} }
 
 // RoleSandboxMCP is which of the seat's MCP servers the harness gets.
 //
@@ -782,10 +727,9 @@ type Role struct {
 	// refuses it there.
 	Placement placement.SeatPlacement `yaml:"placement,omitempty" json:"placement,omitzero"`
 
-	Slack      SlackIdentity      `yaml:"slack,omitempty" json:"slack,omitzero"`
-	Mattermost MattermostIdentity `yaml:"mattermost,omitempty" json:"mattermost,omitzero"`
+	Slack SlackIdentity `yaml:"slack,omitempty" json:"slack,omitzero"`
 
-	// GitHub is this seat's own GitHub App, beside the two chat identities: an
+	// GitHub is this seat's own GitHub App, beside its chat identity: an
 	// agent acts as ITSELF at the code host, and the app says which account.
 	//
 	// It lives on the runtime seat because the company DOCUMENT no longer
@@ -961,7 +905,6 @@ func (r *Role) humanForbidden() []string {
 		{"schedules", len(r.Schedules) > 0},
 		{"placement", !r.Placement.IsAnywhere()},
 		{"integrations.slack", !r.Slack.IsZero()},
-		{"integrations.mattermost", !r.Mattermost.IsZero()},
 		{"project", r.Project != ""},
 		{"space", r.Space != ""},
 		{"mcp_env", len(r.MCPEnv) > 0},

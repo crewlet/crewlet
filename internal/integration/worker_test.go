@@ -892,13 +892,13 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 	// surface with no inbound address at all.
 	store := newStore(
 		State{Kind: KindSlack, Endpoint: stale},
-		State{Kind: KindMattermost},
+		State{Kind: KindCloudflare},
 	)
 	w, err := New(Options{
 		Registrations: []Registration{
 			{Reconciler: &fakeReconciler{kind: KindGitLab}},
 			{Reconciler: &fakeReconciler{kind: KindSlack}},
-			{Reconciler: &fakeReconciler{kind: KindMattermost}},
+			{Reconciler: &fakeReconciler{kind: KindCloudflare}},
 		},
 		Store:    store,
 		Now:      func() time.Time { return now },
@@ -916,8 +916,8 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 		t.Errorf("slack endpoint = %q, want %q left alone: only a person "+
 			"can move an address they typed at the third-party app", got, stale)
 	}
-	if got := store.get(t, KindMattermost).Endpoint; got != "" {
-		t.Errorf("mattermost endpoint = %q, want none: nothing delivers to an "+
+	if got := store.get(t, KindCloudflare).Endpoint; got != "" {
+		t.Errorf("cloudflare endpoint = %q, want none: nothing delivers to an "+
 			"address for this surface, so one would be a false alarm waiting "+
 			"for the next base change", got)
 	}

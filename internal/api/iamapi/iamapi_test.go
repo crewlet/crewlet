@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -68,7 +69,7 @@ func newRig(t *testing.T, options ...func(*iamapi.Options)) *rig {
 	}}
 	writer := &fakeWriter{}
 	audit := &recordingAudit{}
-	opts := iamapi.Options{
+	opts := iamapi.Options{Fleet: fleettime.New(nil, nil),
 		Audit:     audit,
 		Directory: directory,
 		Authority: func(principal iam.Principal) iamapi.Writer {
@@ -197,9 +198,10 @@ func ordinary() iam.Principal {
 }
 
 type fakeDirectory struct {
-	people map[string]iamdomain.PersonRow
-	creds  map[string][]iamdomain.CredentialRow
-	err    error
+	people   map[string]iamdomain.PersonRow
+	creds    map[string][]iamdomain.CredentialRow
+	sessions []iamdomain.SessionRecord
+	err      error
 
 	// history is the trail `GET /iam/audit` pages.
 	history []iamdomain.HistoryRow
@@ -312,7 +314,7 @@ func (d *fakeDirectory) Credentials(_ context.Context, person string) (
 func (d *fakeDirectory) Sessions(context.Context, string) (
 	[]iamdomain.SessionRecord, error) {
 
-	return nil, d.err
+	return d.sessions, d.err
 }
 
 func (d *fakeDirectory) History(context.Context, iamdomain.HistoryQuery) (
@@ -1973,7 +1975,7 @@ func findingOf(body map[string]any, kind string) map[string]any {
 // a verb nobody wrote a rule for would be a hole that ships looking correct.
 func TestEveryRouteMountsWithAVerbTheTableKnows(t *testing.T) {
 	t.Parallel()
-	service, err := iamapi.New(iamapi.Options{
+	service, err := iamapi.New(iamapi.Options{Fleet: fleettime.New(nil, nil),
 		Directory: &fakeDirectory{},
 		Authority: func(iam.Principal) iamapi.Writer {
 			return &fakeWriter{}

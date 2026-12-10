@@ -101,6 +101,26 @@ func (e *decidedEarly) Error() string {
 
 func (e *decidedEarly) Unwrap() error { return ErrDecidedEarly }
 
+// ErrStageBound is what a [Stream] answers, from the call that met it and
+// every later one, once a stage was put more than its input's bound
+// ([feed.reserve]): the stages' own geometry broken, never a text's doing.
+// What the stream wrote is then not [Secrets] of the text, so the caller must
+// neither keep nor show any of it, as with [ErrDecidedEarly].
+var ErrStageBound = errors.New("redact: a stage's input ran past its bound")
+
+// pastBound is [ErrStageBound] with the put that ran past it: what
+// [feed.reserve] panics with, and the one panic a stream's methods turn into
+// its error ([Stream.contained]), so one text's stream fails and not the
+// process; any other panic in a stage goes on.
+type pastBound struct{ n, held, bound int }
+
+func (e *pastBound) Error() string {
+	return fmt.Sprintf("%v: a put of %d bytes into an input holding %d, past its bound of %d", ErrStageBound,
+		e.n, e.held, e.bound)
+}
+
+func (e *pastBound) Unwrap() error { return ErrStageBound }
+
 // errStreamClosed is what a write after [Stream.Close] answers.
 var errStreamClosed = errors.New("redact: write to a closed stream")
 
@@ -196,9 +216,42 @@ func newStreamHolding(w io.Writer, h int) *Stream {
 }
 
 // Write redacts p as the next piece of the text. It takes the whole of p,
-// and answers the first error the writer gave, or [ErrDecidedEarly], after
-// which the stream writes nothing more.
-func (s *Stream) Write(p []byte) (int, error) {
+// and answers the first error the writer gave, [ErrDecidedEarly] or
+// [ErrStageBound], after which the stream writes nothing more.
+func (s *Stream) Write(p []byte) (n int, err error) {
+	defer func() {
+		if s.contained(recover()) {
+			n, err = 0, s.err
+		}
+	}()
+	return s.write(p)
+}
+
+// contained stops the stream at p, what a stage panicked with, where it is a
+// stage's input run past its bound ([pastBound]): the stream answers it from
+// then on, as it does a refusal. Any other panic goes on. It reports whether
+// there was one to stop. Every exported method that drives the stages defers
+// it, so no caller has to recover it.
+func (s *Stream) contained(p any) bool {
+	if p == nil {
+		return false
+	}
+	e, ok := p.(*pastBound)
+	if !ok {
+		panic(p)
+	}
+	if s.err == nil {
+		s.err = e
+	}
+	s.p, s.head = nil, nil
+	if l := s.live; l != nil {
+		l.raw.text, l.view.text = nil, nil
+	}
+	return true
+}
+
+// write is [Stream.Write] uncontained.
+func (s *Stream) write(p []byte) (int, error) {
 	switch {
 	case s.closed:
 		return 0, errStreamClosed
@@ -325,6 +378,16 @@ func (s *Stream) settle() {
 // later windows fall elsewhere, and only in a layout that can refuse
 // ([ErrDecidedEarly]) can a flush spare a refusal, make one, or move its byte.
 func (s *Stream) Flush() (final int64, held int, err error) {
+	defer func() {
+		if s.contained(recover()) {
+			final, held, err = s.final, s.held, s.err
+		}
+	}()
+	return s.flush()
+}
+
+// flush is [Stream.Flush] uncontained.
+func (s *Stream) flush() (final int64, held int, err error) {
 	l := s.live
 	switch {
 	case s.err != nil:
@@ -393,9 +456,19 @@ func (s *Stream) stopOnMiss() {
 }
 
 // Close writes the rest of the redacted text, and answers nil, the first error
-// the writer gave, or [ErrDecidedEarly], whose stream's text the caller must
-// neither keep nor show.
-func (s *Stream) Close() error {
+// the writer gave, or [ErrDecidedEarly] or [ErrStageBound], whose stream's
+// text the caller must neither keep nor show.
+func (s *Stream) Close() (err error) {
+	defer func() {
+		if s.contained(recover()) {
+			err = s.err
+		}
+	}()
+	return s.close()
+}
+
+// close is [Stream.Close] uncontained.
+func (s *Stream) close() error {
 	if s.closed {
 		return s.err
 	}
@@ -570,6 +643,15 @@ var stageBytes = sync.OnceValue(func() int {
 // beside the new buffer for a moment, and a stream that never waits on its
 // claims never allocates the hold.
 const keysBytes = pieceBytes + 4*keyReach + stageAdvance + keyAhead
+
+// feedMost is the largest bound a stage's input is given: the keys' stage's,
+// keysBytes and the stream's hold ([holdBytes]), which is 26 rules each a
+// step, a piece and the longest replacement (31 bytes); a rule's stage's
+// ([stageBytes]) is far below it. holdBytes is read off the rules at run
+// time, so this restates it as a constant that bounds every buffer a feed
+// makes ([feed.reserve]), and TestEveryStagesInputIsBoundWithinFeedMost
+// holds the two equal: a rule added or a replacement lengthened moves both.
+const feedMost = keysBytes + 26*(stageStep+pieceBytes+31)
 
 // feed hands the stages b, the next of the text, a piece at a time
 // ([pieceBytes]): the pieces of the text as written, each ending at an offset
@@ -826,8 +908,9 @@ func (f fanout) decideHeld() {
 // reads it: a feed is written only by its one upstream, never during its own
 // step, and a step keeps only places and copies ([openRun]). The buffer is
 // allocated at its bound, exactly (the keys' stage's doubles first, up to
-// grow), and slides its input down when the tail lacks room, so it is
-// reallocated only for a text that runs past the bound, which a test fails.
+// grow), and slides its input down when the tail lacks room. Its stage's
+// geometry holds what it is handed within the bound, so a put past it is that
+// geometry broken, refused before any buffer is sized ([feed.reserve]).
 // poison, a test's, reallocates it at the first reserve after each take and
 // fills the old one with 0xFF, so a view kept past its step reads bytes no
 // text holds.
@@ -845,16 +928,25 @@ type feed struct {
 }
 
 // reserve is room for the next n bytes put, past what it holds and what was
-// put already.
+// put already. A put past the bound panics with [pastBound], which the
+// stream answers as [ErrStageBound], compared by subtraction so no sum wraps;
+// every buffer is then sized by the bound, never by n, and never past
+// [feedMost].
 func (f *feed) reserve(n int) []byte {
 	held := f.end - f.base + f.staged
+	if n < 0 || n > f.bound || held > f.bound-n {
+		panic(&pastBound{n: n, held: held, bound: f.bound})
+	}
 	fresh := f.poison && f.staged == 0
 	if f.off+held+n > len(f.buf) || fresh {
 		need, old := held+n, f.buf
 		if need > len(f.buf) || fresh {
-			c := max(f.bound, need)
+			c := f.bound
 			if f.grow > 0 && need <= f.grow {
 				c = min(f.grow, max(need, 2*len(f.buf)))
+			}
+			if c > feedMost {
+				panic(&pastBound{n: n, held: held, bound: feedMost})
 			}
 			f.buf = make([]byte, c)
 		}

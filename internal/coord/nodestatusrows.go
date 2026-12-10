@@ -241,13 +241,11 @@ func (r NodeStatusRecord) ownMeta() map[string]any {
 // row decides its epoch, every other row counts only at it, and a row that
 // does not decode is SKIPPED, one node read as not saying, never all failed.
 //
-// WHOLE OR NOT AT ALL, from passes that are not one instant: reread is the
-// own rows read again after every other class (nil for rows read at one
-// instant). A node is dropped where its own row left reread or moved epoch
-// (it stopped, or was claimed anew), or any row of it is at a later epoch
-// than its own (its writer began its next): its reader keeps what it last
-// counted, or reads it as not saying, never as part of its rows.
-func AssembleNodeStatusRecords(rows, reread []NodeStatusRow) []NodeStatusRecord {
+// WHOLE OR NOT AT ALL, from rows read in one pass: a node any of whose rows is
+// at a later epoch than its own (its writer began its next) is dropped, its
+// reader keeping what it last counted or reading it as not saying, never as
+// part of its rows.
+func AssembleNodeStatusRecords(rows []NodeStatusRow) []NodeStatusRecord {
 	byNode := map[string]*NodeStatusRecord{}
 	for _, row := range rows {
 		if row.Key.Class != NodeStatusOwn {
@@ -255,19 +253,6 @@ func AssembleNodeStatusRecords(rows, reread []NodeStatusRow) []NodeStatusRecord 
 		}
 		if r, ok := decodeOwnRow(row.Key.Node, row.Value); ok {
 			byNode[row.Key.Node] = &r
-		}
-	}
-	if reread != nil {
-		still := map[string]int64{}
-		for _, row := range reread {
-			if epoch, ok := NodeStatusRowEpoch(row.Value); ok && row.Key.Class == NodeStatusOwn {
-				still[row.Key.Node] = epoch
-			}
-		}
-		for node, r := range byNode {
-			if epoch, ok := still[node]; !ok || epoch != r.Epoch {
-				delete(byNode, node)
-			}
 		}
 	}
 	moved := map[string]bool{}

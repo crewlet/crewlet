@@ -43,14 +43,13 @@ func (s *Service) GetSessions(w http.ResponseWriter, r *http.Request) {
 		s.unavailable(w, r, "read a person's sessions", err)
 		return
 	}
-	now := s.now()
 	out := make([]sessionView, 0, len(held))
 	for _, row := range held {
 		out = append(out, sessionView{
 			Lineage: row.Lineage, Person: row.PersonID, Epoch: row.Epoch,
-			CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt,
+			CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt.Shown(),
 			EndedAt: row.EndedAt, EndedWhy: row.EndedWhy,
-			Live: row.Live(now), EnrolmentOnly: row.EnrolmentOnly,
+			Live: row.Live(s.fleet), EnrolmentOnly: row.EnrolmentOnly,
 			UserAgent: row.UserAgent, Remote: row.Remote,
 		})
 	}

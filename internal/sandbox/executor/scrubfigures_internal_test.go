@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -61,6 +62,63 @@ func TestTheScrubsStatedMemoryIsWhatItCounts(t *testing.T) {
 		text := pageWords(string(raw))
 		for _, want := range wants {
 			if !strings.Contains(text, want) {
+				t.Errorf("%s does not say %q", file, want)
+			}
+		}
+	}
+}
+
+// grouped is n with its thousands set apart by commas, as ADR-0073 writes one.
+func grouped(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	for at := len(s) - 3; at > 0; at -= 3 {
+		s = s[:at] + "," + s[at:]
+	}
+	return s
+}
+
+// ratio is g in its lowest terms, as a page states one: a whole number where
+// it is one, num/den otherwise.
+func ratio(g fraction) string {
+	a, b := g.num, g.den
+	for b != 0 {
+		a, b = b, a%b
+	}
+	if g.den/a == 1 {
+		return strconv.FormatInt(g.num/a, 10)
+	}
+	return fmt.Sprintf("%d/%d", g.num/a, g.den/a)
+}
+
+// THE WHOLE ARCHIVE'S ROOM IS STATED AS IT IS DERIVED: the scrub's growth, the
+// text room a trimmer's whole archive must fit ([wholeTextRoom]) and the
+// plaintext that fills it at that growth are what ADR-0073 and
+// code-sandbox.md say, so a marker, a rule or a member that moves them moves
+// the pages too.
+//
+// Mutation: state a figure by hand, or derive the room otherwise.
+func TestTheWholeArchivesRoomIsStatedAsItIsDerived(t *testing.T) {
+	t.Parallel()
+	root := sourcetree.Root(t)
+	g := scrubGrowth()
+	plain := float64(wholeTextRoom()*g.den/g.num) / (1 << 20)
+	for file, wants := range map[string][]string{
+		filepath.Join("adr", "0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md"): {
+			fmt.Sprintf("the most the scrub makes of what it reads, %s (`redact.GrowthBound`", ratio(g)),
+			fmt.Sprintf("The room is `wholeTextRoom`, %s bytes, so U is kept only where its text is about "+
+				"%.1f MiB of plaintext or less.", grouped(wholeTextRoom()), plain),
+		},
+		filepath.Join("docs", "concepts", "code-sandbox.md"): {
+			fmt.Sprintf("times the most the scrub makes of a text (%s, ", ratio(g)),
+			fmt.Sprintf("A session's text must then be about %.1f MiB of plaintext or less", plain),
+		},
+	} {
+		raw, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(pageWords(string(raw)), want) {
 				t.Errorf("%s does not say %q", file, want)
 			}
 		}

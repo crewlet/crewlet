@@ -105,32 +105,6 @@ const (
 	// way only a person at the third-party app can widen.
 	FindingGrantShort FindingKind = "grant_short"
 
-	// FindingContactUnknown is a HUMAN seat whose contact names an account
-	// the third-party app does not have: a name nobody holds there, or one
-	// the person has since renamed.
-	//
-	// ITS OWN KIND: the identity kinds are about the engine's agents, and a
-	// person joins the surface themselves. What is lost is attribution: agents
-	// read their posts as a stranger's, and one asked to reach them addresses
-	// a name that renders as plain text.
-	// The OPERATOR's: the fix is the name the person's profile shows, in the
-	// company document, unless they have not joined yet.
-	FindingContactUnknown FindingKind = "contact_unknown"
-
-	// FindingContactMoved is a HUMAN seat whose contact NAME now holds another
-	// account than when the company was last applied: the person renamed and
-	// somebody took the name, or the account was deleted and remade.
-	//
-	// The opposite of an unknown contact: the engine follows the NAME, but
-	// cannot know whether that account is the person; if not, its posts reach
-	// the agents with the person's authority.
-	//
-	// DEGRADED and the OPERATOR's: an apply stating the company again with the
-	// name is the answer and clears it, as does a corrected name. So does an
-	// apply nobody meant as the answer (a provisioning pass's re-activation
-	// after sealing what it minted); the producer's log line outlasts this.
-	FindingContactMoved FindingKind = "contact_moved"
-
 	// FindingGrantExcess is a seat holding MORE than its tier asks for.
 	//
 	// ALWAYS ADVISORY, and always last. The engine did not grant it and
@@ -216,16 +190,6 @@ func (f FindingKind) severity() int {
 		return 9
 	case FindingGrantShort:
 		return 10
-	case FindingContactUnknown:
-		// Every agent on the surface works whole: what is lost is one
-		// person's name on what they write, which is less of the
-		// integration than an agent short of the access its role needs.
-		return 11
-	case FindingContactMoved:
-		// THE LAST REAL PROBLEM, below the unknown contact: here the
-		// person's name still attributes what is written, and what is in
-		// question is only whether the account now holding it is theirs.
-		return 12
 	case FindingCredentialExpiring:
 		// THE FIRST ADVISORY, and the reason is the whole comment above:
 		// its verdict is ready, so anything it outranks is a problem it
@@ -233,31 +197,31 @@ func (f FindingKind) severity() int {
 		// a kind this build cannot read. First among the notes because it
 		// is the only one with a date on it: the others are loose ends,
 		// and this one becomes an outage if nobody reads it.
-		return 14
+		return 12
 	case FindingDeliveriesMissed:
 		// Beneath the expiring credential and above every other note:
 		// events may already be lost, and switched-off events stay off
 		// until a person acts.
-		return 15
+		return 13
 	case FindingGrantExcess:
 		// Beneath the missed deliveries: a spare permission is a note
 		// that stays a note.
-		return 16
+		return 14
 	case FindingLevelUnavailable:
 		// Beneath the excess grant: a level nobody holds is a choice a
 		// person cannot make yet, not access anybody has.
-		return 17
+		return 15
 	case FindingRegistrationOrphaned:
 		// Beneath the unavailable level. Each reports ready; this one is
 		// the more purely informational, because what it names is still
 		// working.
-		return 18
+		return 16
 	case FindingCoveragePartial:
 		// LAST OF ALL, because it is the only one naming nothing wrong.
 		// The ones above it are loose ends somebody may want to tidy; this
 		// is a decision already taken, reported so a reader does not have
 		// to infer it from silence. Anything else present outranks it.
-		return 19
+		return 17
 	default:
 		// A kind this build does not know, ranked ABOVE the advisory and
 		// below every real problem. A peer on a newer build can write one
@@ -265,7 +229,7 @@ func (f FindingKind) severity() int {
 		// ranking it worst would let an older node report a healthy
 		// company as broken, and ranking it below the advisory would let
 		// one spare permission hide a finding this binary cannot read.
-		return 13
+		return 11
 	}
 }
 
@@ -273,9 +237,9 @@ func (f FindingKind) severity() int {
 // ranks and judges it, rather than the default for a kind a newer peer wrote.
 //
 // Asked of the RANK, which only the default holds, and never of the verdict:
-// an unknown tier and an unknown contact are both genuinely degraded and the
-// operator's, which is exactly what the default says too, so a check on the
-// verdict calls them strangers and has to name each as an exception.
+// an unknown tier is genuinely degraded and the operator's, which is exactly
+// what the default says too, so a check on the verdict calls it a stranger and
+// has to name it as an exception.
 func (f FindingKind) Known() bool { return f.severity() != unknownKind.severity() }
 
 // unknownKind is a kind no build defines, for [FindingKind.Known] to read the
@@ -318,17 +282,6 @@ func (f FindingKind) Verdict() (Phase, Actor) {
 		return PhaseDegraded, ActorOperator
 	case FindingGrantShort:
 		return PhaseDegraded, ActorAdmin
-	case FindingContactUnknown:
-		// DEGRADED, because a person the company names is a stranger to
-		// every agent there, and the OPERATOR's, because what has to
-		// change is the name the company document gives them.
-		return PhaseDegraded, ActorOperator
-	case FindingContactMoved:
-		// DEGRADED, because whether an account speaks with a person's
-		// authority waits on somebody saying it is theirs, and the
-		// OPERATOR's, because the answer is the company document: applied
-		// again, or with the name corrected.
-		return PhaseDegraded, ActorOperator
 	case FindingDeliveriesMissed:
 		// READY, and the ADMIN's: see [FindingDeliveriesMissed].
 		return PhaseReady, ActorAdmin
@@ -400,10 +353,6 @@ func (f FindingKind) sentence(subject string) string {
 		return "the company names an access tier this third-party app does not have" + about
 	case FindingGrantShort:
 		return "an agent holds less access than its role needs" + about
-	case FindingContactUnknown:
-		return "the company names a person by an account this third-party app does not have" + about
-	case FindingContactMoved:
-		return "a person's name holds another account than it did when the company was last applied" + about
 	case FindingDeliveriesMissed:
 		return "events may not have reached this engine" + about
 	case FindingGrantExcess:

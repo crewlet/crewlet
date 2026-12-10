@@ -98,7 +98,8 @@ func (s *Service) reportReady(w http.ResponseWriter, r *http.Request) {
 		// lives at most [artifacts.TicketLifetime] (less when its credential
 		// ends first), so its expiry less that lifetime is never after its
 		// mint, and no honest report is longer than the time since.
-		Minted: claims.Expires.Add(-artifacts.TicketLifetime), Expires: claims.Expires,
+		Minted:  claims.Expires.Shown().Add(-artifacts.TicketLifetime),
+		Expires: claims.Expires.Shown(),
 		Outcome: body.Outcome, Elapsed: time.Duration(body.ElapsedMS) * time.Millisecond,
 	})
 	var throttled *objectives.Throttled

@@ -6,7 +6,7 @@ description: >
   schedules, integrations) and the Tier A crewlet.yaml bootstrap. Use
   when someone wants to set up, design, extend, or restructure a Crewlet
   AI agent company, add or remove a seat or team, wire in an integration
-  (Jira, Confluence, Mattermost, Slack, GitLab, GitHub, Datadog,
+  (Jira, Confluence, Slack, GitLab, GitHub, Datadog,
   Cloudflare, Expo, DigitalOcean, Scaleway, AWS, Google Cloud, the code sandbox), or
   when they hand you a company.yaml to review, fix, or explain.
 ---
@@ -84,8 +84,7 @@ and resolves each only when the engine builds the provider or transport
 that uses it, so a complete config validates before a single secret
 exists. That is also why a reference is judged as the literal text it is:
 write one only where a value is free text or a credential, never in an
-enum, a handle or a unit id (the Mattermost `username` is the one
-patterned field that takes one whole reference).
+enum, a handle or a unit id.
 
 **Say which rung you used.** If you validated by reading rather than
 running a validator, tell the founder that plainly — never imply a check
@@ -106,8 +105,8 @@ config — rungs 2 and 3 especially:
   passes the schema and `crewlet validate` alike — a person who works only
   through the dashboard has no chat account to declare. On the engine's own
   chat that is the whole story: agents mention the person by their seat's
-  handle and they read it on the dashboard. On Mattermost or Slack `crewlet
-  validate` prints an advisory, because nothing addressed to that seat on the
+  handle and they read it on the dashboard. On Slack `crewlet validate`
+  prints an advisory, because nothing addressed to that seat on the
   vendor's surface reaches anybody. Give it one for the surface the company
   runs unless that is the intent.
 - **Every `knowledge.*` scope list names a backend the config actually
@@ -158,7 +157,7 @@ live-editable, so the first version does not need to be the last.
 4. **What surfaces does the work live on?** The code host is the one to
    ask about; the tracker, the knowledge base and chat **ship with the
    engine and are on by default**, so a founder needs a positive reason
-   to bring Jira, Confluence, Slack or Mattermost rather than a reason
+   to bring Jira, Confluence or Slack rather than a reason
    not to. The reason is usually about their people — a team already
    living in Jira should not be asked to watch a second board, nor one
    already living in Slack to answer agents in a second chat — and never
@@ -371,7 +370,7 @@ and writing the masked value back keeps the stored one.
 **An agent's own account at a managed integration is the engine's.** Turn a
 seat on with `roles[].integrations.<kind>.enabled: true` and its access in
 the vendor's own terms (a Datadog role id, GitLab's `access_level`,
-Mattermost's `roles` and `channels`, Cloudflare's `read`, `operate`,
+Cloudflare's `read`, `operate`,
 `configure` or `secure` level, Expo's `viewer`, `runner`, `developer` or
 `release_manager` level, DigitalOcean's `read`, `operate` or `administer`
 level, Scaleway's `read`, `operate` or `administer` level
@@ -380,7 +379,7 @@ level, Google Cloud's `viewer`, `operator` or `administer` level with the
 `projects` it applies on, and so on), or on the integration's
 Agents tab. The engine creates the account and seals its token under a name
 it derives for the seat, `<KIND>_<FIELD>_<HANDLE>` (for example
-`MATTERMOST_BOT_TOKEN_CEO`), and binds it to the seat's tools itself. Do not
+`SLACK_BOT_TOKEN_CEO`), and binds it to the seat's tools itself. Do not
 write a `${VAR}` for that token anywhere in the document: a seat's variable
 that a company block or another seat also names is refused.
 
@@ -398,15 +397,15 @@ backend switched off is refused, because it reads as a working narrowing
 and narrows nothing.
 
 **Chat is a third axis on the same terms, and it is `chat.backend`.**
-`chatlet` (the engine is the chat system), `vendor` (Slack or Mattermost),
+`chatlet` (the engine is the chat system), `vendor` (Slack),
 or `none`. Unset derives `vendor` when the company declares a vendor chat
 surface and `chatlet` otherwise — and for chat that includes **any seat's
 own `integrations.slack` app**, because Slack's credentials are per seat
 and a company using it heavily may never write the org-level block.
 Naming `chatlet` beside one is refused: a person would reply in one place
 while the agents read the other, and no rule could say which thread was
-real. The value is `vendor` rather than a product name because a company
-may legitimately run Mattermost *and* Slack. On `chatlet`, the founder's
+real. The value is `vendor` rather than a product name: it names a posture,
+a vendor's chat, which is Slack. On `chatlet`, the founder's
 own policy lives in `chat.chatlet` — and `message_retention_days` is
 three-valued: leave it out for a year, write `0` to keep messages **for
 ever**, or 30..3650 for a horizon. (`inbox.retention_days`
@@ -467,14 +466,14 @@ roles:
     handle: jane-founder    # declared: an import mints a missing one from the name
     kind: human
     manages: [ceo]          # the CEO seat's handle, never its display name
-    contact: { mattermost_user_id: "${MATTERMOST_FOUNDER_USERNAME}" }
+    contact: { slack_user_id: "${SLACK_FOUNDER_USER_ID}" }
 ```
 
 `kind: human` seats are addressable but never spawned: no runtime, no
 inbox, no LLM. They reject the runtime-only fields, and `contact` is
 optional: a person with none works through the dashboard only. On the
 engine's own chat that loses nothing, because agents mention them by
-their seat's handle; on Mattermost or Slack agents cannot @-mention them
+their seat's handle; on Slack agents cannot @-mention them
 there, and `crewlet validate` warns about the seat at its `contact`.
 Scope their `manages` to the top roles — a founder managing every seat
 floods them. Give every other person who will

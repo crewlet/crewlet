@@ -147,7 +147,7 @@ const TransportField = "transport"
 // arrived on — one of [types.ChannelKind].
 //
 // Stamped by the parser, never derived downstream: the raw value is
-// integration-specific (Mattermost says "D", Slack an id starting with "D"),
+// integration-specific (Slack says it with an id starting with "D"),
 // and mapping it outside the app's own parser would quietly mark arbitrary
 // surfaces as direct messages when an app changed its encoding.
 //

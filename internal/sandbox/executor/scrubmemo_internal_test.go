@@ -163,7 +163,7 @@ func TestTheMemoChangesNoByteOfAKeptSession(t *testing.T) {
 	for seed := uint64(1); seed <= 2; seed++ {
 		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
 			t.Parallel()
-			s := newScrubber([]string{"cloudhost"})
+			s := newScrubber([]string{"cloudhost"}).cuttingDefinitions(true)
 			r := rand.New(rand.NewPCG(seed, 0))
 			var tars, exports [3][]byte
 			for v := range tars {

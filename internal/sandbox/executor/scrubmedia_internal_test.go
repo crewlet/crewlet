@@ -690,7 +690,7 @@ func TestALineThatLosesADefinitionCutsNoMedia(t *testing.T) {
 	record := `{"type":"attachment","uuid":"u-1","image":"` + payload + `","attachment":{"type":` +
 		`"deferred_tools_record","entries":[{"name":"mcp__cloudhost__backup_list","description":"x"},` +
 		`{"name":"mcp__monitor__search","description":"y"}]}}`
-	s := newScrubber([]string{"cloudhost"})
+	s := newScrubber([]string{"cloudhost"}).cuttingDefinitions(true)
 	whole, body := mediaTake(t, archiveTar, claudeArchive(t, record), s, executorkeep.SessionMaxBytes)
 	if body[0] != sandbox.BodyWhole || strings.Contains(mediaPlain(t, whole), "backup_list") {
 		t.Fatalf("a line losing a definition keeps its payload apart (%q) or its definition", body[0])
@@ -702,6 +702,36 @@ func TestALineThatLosesADefinitionCutsNoMedia(t *testing.T) {
 	}
 	if opened, _, _ := keptApart(t, body); !bytes.Equal(opened, whole) {
 		t.Error("the session opened is not the archive the take digested")
+	}
+}
+
+// ONLY CLAUDE CODE'S TAKE CUTS A LOADED DEFINITION, as only its harness sends
+// a transcript's definitions again ([definitionsSender]): every other
+// harness's take keeps such a line as written and its payload apart, which is
+// what a trimmer's box counted it as ([mediaLowAwk]).
+//
+// Mutation: cut every harness's definitions in takeScrubber, and every case
+// but Claude Code's goes red.
+func TestOnlyClaudeCodesTakeCutsALoadedDefinition(t *testing.T) {
+	t.Parallel()
+	payload := mediaPayload(10, mediaMinBytes)
+	record := `{"type":"attachment","uuid":"u-1","image":"` + payload + `","attachment":{"type":` +
+		`"deferred_tools_record","entries":[{"name":"mcp__cloudhost__backup_list","description":"x"}]}}`
+	archive := claudeArchive(t, record)
+	for name, c := range map[string]carrier{"Claude Code": ClaudeCode{}, "Codex": Codex{}, "Copilot": Copilot{},
+		"Gemini CLI": GeminiCLI{}, "Grok": Grok{}, "Hermes": Hermes{}, "Kimi": Kimi{}, "Muse": Muse{},
+		"OpenCode": OpenCode{}, "Pi": Pi{}, "Qwen Code": QwenCode{}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			claude := name == "Claude Code"
+			whole, body := mediaTake(t, archiveTar, archive, takeScrubber(c, []string{"cloudhost"}),
+				executorkeep.SessionMaxBytes)
+			cut := !strings.Contains(mediaPlain(t, whole), "__backup_list")
+			if apart := body[0] != sandbox.BodyWhole; cut != claude || apart == claude {
+				t.Errorf("the take cut the definition: %v, kept its payload apart: %v; want %v and %v", cut,
+					apart, claude, !claude)
+			}
+		})
 	}
 }
 

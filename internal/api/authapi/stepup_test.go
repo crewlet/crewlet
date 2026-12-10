@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -66,7 +67,7 @@ func newStepUpRigWith(t *testing.T, row session.Row,
 	}
 	cookie, err := fixtureSigner(t).Mint(session.Mint{
 		Lineage: lineage, Person: r.estate.person.ID, StartPosition: 1,
-		Epoch: 3, Generation: 2, SignedInAt: clock, AbsoluteExpiresAt: absolute,
+		Epoch: 3, Generation: 2, SignedInAt: fleettime.StoredStarted(clock), AbsoluteExpiresAt: fleettime.StoredDeadline(absolute),
 		EnrolmentOnly: restricted,
 	})
 	if err != nil {
@@ -133,9 +134,9 @@ func TestAStepUpEndsTheSessionItReplaces(t *testing.T) {
 	if opened.Lineage == r.lineage.String() {
 		t.Error("the replacement reuses the lineage it replaces")
 	}
-	if !opened.AbsoluteExpiresAt.Equal(r.absolute) {
+	if !opened.AbsoluteExpiresAt.Equal(fleettime.StoredDeadline(r.absolute)) {
 		t.Errorf("the replacement ends at %s, want the replaced session's %s",
-			opened.AbsoluteExpiresAt, r.absolute)
+			opened.AbsoluteExpiresAt.Shown(), r.absolute)
 	}
 	if !opened.ProvedAt.Equal(clock) {
 		t.Errorf("the replacement was proved at %s, want now", opened.ProvedAt)

@@ -115,8 +115,8 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 			t.Errorf("%s is %s, %s: what the settings declare is confirmed", e.Ref, e.State, e.Word)
 		}
 	}
-	if accounts != 14 {
-		t.Errorf("%d accounts, want one for each of the 13 integrations that name one (Jira and Confluence "+
+	if accounts != 13 {
+		t.Errorf("%d accounts, want one for each of the 12 integrations that name one (Jira and Confluence "+
 			"share a site) and Gitlet's, and none for the sandbox", accounts)
 	}
 	cf := find(t, v, atlas.KindAccount, "cloudflare/0123456789abcdef0123456789abcdef")

@@ -21,7 +21,7 @@ const failureReadPiece = 32 << 10
 // the end of the WHOLE stream's redaction, read from its first byte through one
 // [redact.Stream], at most a bound of whole lines ([sandbox.KeepEnd]); or, where
 // that redaction did not end within [sandbox.FailureReadWait] or the stream
-// refused the text ([redact.ErrDecidedEarly]), none of it, and why.
+// refused the text ([declinedTail]), none of it, and why.
 type failureTail struct {
 	// shown is the end; before how many redacted bytes came before it.
 	shown  string
@@ -85,7 +85,7 @@ func (r *Runner) readFailureTail(ctx context.Context, p *piece, keep int, readBy
 	}
 	defer p.close()
 	end := &endRing{keep: 2*keep + 1}
-	s := redact.NewStream(end)
+	s := r.tailRedaction(end)
 	// raw is the stream as read while it is no longer than keep+1 bytes: a
 	// short stream's redaction writes nothing before its end, so where it
 	// is still being written its settled end is read off raw ([settledTail]).
@@ -162,7 +162,7 @@ func (r *Runner) readFailureTail(ctx context.Context, p *piece, keep int, readBy
 // ([redact.Stream.Flush]), the ring holding 2*keep+1 bytes so a stretch of up
 // to keep not yet final still leaves keep+1 that are. Past that, or where no
 // whole line settled, the tail is withheld as unsettled.
-func settledTail(p *piece, tail failureTail, s *redact.Stream, end *endRing, raw []byte,
+func settledTail(p *piece, tail failureTail, s tailStream, end *endRing, raw []byte,
 	keep int) (failureTail, error) {
 	text, before := "", int64(0)
 	if raw != nil {
@@ -192,6 +192,24 @@ func settledTail(p *piece, tail failureTail, s *redact.Stream, end *endRing, raw
 	return tail, nil
 }
 
+// tailStream is what a failure's tail is redacted through, a [redact.Stream]
+// read as it is written: never lent a set of stage buffers, which only a live
+// reading's advances take ([liveRedaction]).
+type tailStream interface {
+	io.Writer
+	Flush() (final int64, held int, err error)
+	Close() error
+}
+
+// tailRedaction is the stream a failure's tail is redacted through, writing
+// to w: [redact.NewStream], or a case's own ([Runner.newTailRedaction]).
+func (r *Runner) tailRedaction(w io.Writer) tailStream {
+	if r.newTailRedaction != nil {
+		return r.newTailRedaction(w)
+	}
+	return redact.NewStream(w)
+}
+
 // deadlineOf is ctx's deadline, or zero where it carries none.
 func deadlineOf(ctx context.Context) time.Time {
 	d, _ := ctx.Deadline()
@@ -199,15 +217,26 @@ func deadlineOf(ctx context.Context) time.Time {
 }
 
 // declinedTail is tail withheld because its redaction stream refused the text
-// ([redact.ErrDecidedEarly]): what it wrote may hold what redaction takes out.
-// The ring never fails a write, so any other error is the stream's own fault.
+// ([redact.ErrDecidedEarly], or [redact.ErrStageBound] where a stage of it
+// broke its bound): what it wrote may hold what redaction takes out, and the
+// run's result stands without it. The ring never fails a write, so any other
+// error is the stream's own fault.
 func declinedTail(p *piece, tail failureTail, err error) (failureTail, error) {
-	if !errors.Is(err, redact.ErrDecidedEarly) {
+	switch {
+	case errors.Is(err, redact.ErrDecidedEarly):
+		tail.withheld = p.withhold(sandbox.WithheldRefused, redactionRefused)
+	case errors.Is(err, redact.ErrStageBound):
+		tail.withheld = p.withhold(sandbox.WithheldRefused, redactionStageRefused)
+	default:
 		return failureTail{}, fmt.Errorf("executor: redacting the error stream: %w", err)
 	}
-	tail.withheld = p.withhold(sandbox.WithheldRefused, redactionRefused)
 	return tail, nil
 }
+
+// redactionStageRefused says why a text a redaction stream refused at one of
+// its stages' bounds ([redact.ErrStageBound]) is not shown, in its kind alone.
+const redactionStageRefused = "the redaction stream refused it: one of its stages was handed more than it " +
+	"holds, so what it wrote may not be the text redacted, and none of it is shown"
 
 // redactionRefused says why a text a redaction stream refused
 // ([redact.ErrDecidedEarly]) is not shown, in its kind alone: never a word of

@@ -1079,8 +1079,11 @@ func (d *definitionsReading) valueEnds(j *jsonRewrite, parent *rewriteFrame, k j
 // ([tarPlan.addCut]), and how many bytes the cut takes from the line; none
 // where the line holds no marker (the rewrite renamed nothing in it), its
 // attachment is no loaded-tools record or holds no list, or no definition in
-// it is broken.
+// it is broken; none where d is nil.
 func (d *definitionsReading) decide(marked bool) (list *listRead, taken int64, ok bool) {
+	if d == nil {
+		return nil, 0, false
+	}
 	l := &d.chosen.list
 	if !marked || !d.chosen.loaded || !l.whole || l.broken == 0 {
 		return nil, 0, false

@@ -11,7 +11,7 @@ import (
 
 // ownMeasuresAlarming is a reading holding only what a node measures of itself
 // (its store's volume and write-ahead log, its pool's waits, its objective
-// meter's burns), each past its alarm.
+// meter's burns, its clock against the fleet's), each past its alarm.
 func ownMeasuresAlarming() statelog.Reading {
 	fast := objectives.BurnWindows()[0]
 	return statelog.Reading{
@@ -20,6 +20,7 @@ func ownMeasuresAlarming() statelog.Reading {
 		PoolWaitP95:    time.Second,
 		BoxLineHarness: "claude-code", BoxLine: 2 << 30, BoxLineMost: 2737 << 20, BoxLineResumes: 180 << 20,
 		BoxMemoryHeld: 1, BoxMemoryHeldSeat: "swe", BoxMemoryHeldFor: time.Hour,
+		ClockSkew: 2 * time.Hour, ClockSkewNodes: 3, ClockSkewApart: true, ClockSkewBound: time.Hour,
 		ObjectiveBurns: []objectives.Burn{{Objective: objectives.SessionCarry, Window: fast,
 			LongRate: 100, ShortRate: 100, LongBad: 10, LongEvents: 10}},
 	}
@@ -27,16 +28,18 @@ func ownMeasuresAlarming() statelog.Reading {
 
 // EVERY LOCAL RULE FIRES FROM THE NODE'S OWN MEASURES ALONE, both ways: what a
 // node running no state log raises from its own measures is exactly the local
-// kinds, the six a seat-only node can meet, and the whole table raises no
+// kinds, the seven a seat-only node can meet, and the whole table raises no
 // other kind from them. A rule marked local that read a log's or the fleet's
 // inputs would never fire on such a node; a rule left unmarked would never be
 // judged there.
 //
-// Mutation: clear the flag on volume_low, or mark apply_lag, and a check fails.
+// Mutation: clear the flag on volume_low or clock_skew, or mark apply_lag, and a
+// check fails.
 func TestEveryLocalRuleFiresFromTheNodesOwnMeasuresAlone(t *testing.T) {
 	t.Parallel()
 	want := []statelog.Kind{statelog.KindVolumeLow, statelog.KindWALLarge, statelog.KindPoolStarved,
-		statelog.KindObjectiveBurn, statelog.KindBoxLineShort, statelog.KindBoxMemoryHeld}
+		statelog.KindObjectiveBurn, statelog.KindBoxLineShort, statelog.KindBoxMemoryHeld,
+		statelog.KindClockSkew}
 	slices.Sort(want)
 	local := slices.Sorted(slices.Values(statelog.LocalKinds()))
 	if !slices.Equal(local, want) {

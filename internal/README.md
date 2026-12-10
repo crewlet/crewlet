@@ -8,6 +8,7 @@
 |---|---|
 | `queue` | The EventQueue contract: durable mailboxes, ephemeral ask/broadcast, dead letters; the `memory` and `jetstream` backends certified by one `queuetest` suite. |
 | `coord` | Cross-process ownership and fleet agreement: TTL leases with a monotonic fencing epoch, and the contracts for every record the whole company must agree on now (activation pointer, counters, claims, node statuses, sandbox runs), kept by `coord/kv` and the `coord/memory` twin. |
+| `fleettime` | The fleet's time as an interval over a node's measured clock offset, and the four stamps whose type is the promise they keep (a deadline never early, a lapse never late, an age either way): no raw edge leaves it (ADR-0203) |
 | `store` | The node's local databases: its own file (audit log, learning memory, config revisions) and the replicated estate beside it, which only a state log's applier writes; backup copies, locks and migrations. |
 | `statelog` | The replicated state-log framework: one ordered stream per domain is the write-ahead log every data node derives identical SQL rows from, with its write authority, read levels, retention, recovery and alarm table. |
 | `textindex` | The engine's own lexical search: the analyzer that turns a document into terms, BM25 ranking over the inverted list, and term search of a single text; pure functions, the SQL is `search`'s. |
@@ -225,7 +226,7 @@
 | `notify` | The backend-neutral notification spine: conversation keys, digest coalescing, party resolution, the rate valve, wake-body fencing, and thread reads and status writes across chat surfaces. |
 | `backup` | A restorable copy of a node's store, streams and objects, taken from inside the engine because it alone reaches all three; the manifest, written last, is the claim. |
 | `maintenance` | The retention sweep for short-horizon tables, state-log operation ledgers, coordination removal markers, removed seats' chat read state and Home boards, and mailbox retirement; a fleet singleton, never a replicated row |
-| `mattermost`, `slack`, `gitlab`, `github`, `jira`, `confluence`, `datadog`, `cloudflare`, `expo`, `digitalocean`, `scaleway`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
+| `slack`, `gitlab`, `github`, `jira`, `confluence`, `datadog`, `cloudflare`, `expo`, `digitalocean`, `scaleway`, `googlecloud`, `atlassian`, `aws`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
 | `googleauth` | Every way the engine gets a Google token: the company's Google identity by federation, impersonation by scope, the token caches and the one call path to Google. |
 | `googlegrowth` | What every Google growth product shares: a request held to its operation's resource, sent as the seat's growth identity, bound to its live target and recorded on the access log. |
 | `admob` | AdMob: every method of its API in one catalog, offered as growth tools at the seat's level and publisher accounts, as the company's consent grant. |

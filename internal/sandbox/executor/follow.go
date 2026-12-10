@@ -400,11 +400,11 @@ type liveText struct {
 	resumed  bool
 }
 
-// liveRedaction is a live [redact.Stream].
+// liveRedaction is a live [redact.Stream] read as it is written, lent a set
+// of stage buffers for each advance ([liveText.resume]): a failure tail's
+// stream ([tailStream]) that resumes and parks.
 type liveRedaction interface {
-	io.Writer
-	Flush() (final int64, held int, err error)
-	Close() error
+	tailStream
 	Resume(set *redact.StageSet)
 	Park()
 }

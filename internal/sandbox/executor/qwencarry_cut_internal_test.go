@@ -111,7 +111,7 @@ func TestAQwenNoteNoReplyFollowedIsCutBeforeTheLoad(t *testing.T) {
 		t.Parallel()
 		script := qwenScript(sandbox.RunRequest{Brief: "x", Resume: session},
 			Session{ID: session, Continues: true, Fresh: fresh}, Paths{Home: "/home/crewlet"}, time.Second)
-		cut, mark := strings.Index(script, qwenUnansweredCut), strings.Index(script, `n=$(wc -l < "$cf"`)
+		cut, mark := strings.Index(script, qwenUnansweredCut()), strings.Index(script, `n=$(wc -l < "$cf"`)
 		if cut < 0 || mark < 0 || cut > mark {
 			t.Errorf("the cut is at %d of the script and the start mark at %d; want the cut first", cut, mark)
 		}

@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -432,7 +433,7 @@ func (e *Engine) AnyPerson(ctx context.Context) (bool, error) {
 // administrator a stolen laptop's session had ended. An unreadable log end is
 // unknown too.
 func (e *Engine) SessionStanding(ctx context.Context, lineage string,
-	now time.Time) (string, bool, error) {
+	fleet fleettime.Clock) (string, bool, error) {
 
 	c := e.core.Load()
 	if c == nil {
@@ -442,7 +443,7 @@ func (e *Engine) SessionStanding(ctx context.Context, lineage string,
 	if err != nil {
 		return "", false, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
 	}
-	return c.iamReader.SessionStanding(ctx, lineage, now, end)
+	return c.iamReader.SessionStanding(ctx, lineage, fleet, end)
 }
 
 // SessionsToSignOut is the sessions a back-channel logout ends, proved at the
@@ -451,13 +452,13 @@ func (e *Engine) SessionStanding(ctx context.Context, lineage string,
 // reason: a session whose start this node has not applied must not outlive
 // the issuer's logout.
 func (e *Engine) SessionsToSignOut(ctx context.Context, person, under string,
-	now time.Time, end uint64) ([]iamdomain.SessionRecord, bool, error) {
+	fleet fleettime.Clock, end uint64) ([]iamdomain.SessionRecord, bool, error) {
 
 	c := e.core.Load()
 	if c == nil {
 		return nil, false, errNoCoreRuntime
 	}
-	return c.iamReader.SessionsToSignOut(ctx, person, under, now, end)
+	return c.iamReader.SessionsToSignOut(ctx, person, under, fleet, end)
 }
 
 // ResetByID is one password reset link as this node's rows hold it, with

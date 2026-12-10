@@ -258,6 +258,7 @@ var (
 		{keys: coord.DocumentFilter(coord.MaintenanceAckClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.RetirementClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.CaptureStampClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.ClockClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.FeedMarkClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.SeatPauseClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.BoxReadingClass), class: smallValue},
@@ -370,6 +371,16 @@ func (b settledBucket) quiet(keys string) time.Duration {
 		return passIdle
 	}
 	return passIdle + jsapi.Sending(sized+kvHeaderBytes, b.pace)
+}
+
+// quietUnder is [settledBucket.quiet] of a pass over several filters: the
+// widest's, since any of their values may be the one still crossing.
+func (b settledBucket) quietUnder(keys []string) time.Duration {
+	var quiet time.Duration
+	for _, k := range keys {
+		quiet = max(quiet, b.quiet(k))
+	}
+	return quiet
 }
 
 // Reach is how a node's connection reaches the coordination buckets' streams,

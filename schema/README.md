@@ -58,10 +58,7 @@ verdict:
   refuses it.
 - **A Tier B `${VAR}`** is stored verbatim and resolved only where a provider
   or transport is built, so it is judged as the literal text it is — a field
-  with a pattern or a closed set refuses it — except in a field tagged
-  `pointer`, whose consumer resolves exactly one WHOLE reference: that field
-  admits one beside its own rule. The Mattermost seat `username` is the one
-  such field today.
+  with a pattern or a closed set refuses it.
 
 A fraction in a whole-number field is refused by the loader rather than
 truncated, so `integer` in these files is exactly what the engine reads.

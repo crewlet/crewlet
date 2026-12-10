@@ -20,6 +20,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -171,7 +172,7 @@ func newSteerFixtureWith(t *testing.T, hold time.Duration, edit func(*mcpbridge.
 	if edit != nil {
 		edit(f.session)
 	}
-	f.bridge = bridgeFor(t, mcpbridge.Options{
+	f.bridge = bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: f.server.URL,
 	})
 	mcpbridge.HoldPollsFor(f.bridge, hold)

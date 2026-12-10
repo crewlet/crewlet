@@ -538,8 +538,8 @@ func (r *Registry) MCPNames() []string {
 // reaches the tracker, a diary write nobody.
 //
 // Not an origin test (a seat answering in in-process Worklet looped to
-// failure), nor a flat set of NAMES (a tracker write would discharge a
-// Mattermost DM): a name and a destination answer both.
+// failure), nor a flat set of NAMES (a tracker write would discharge a Slack
+// DM): a name and a destination answer both.
 func (r *Registry) Deliveries() map[string]string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

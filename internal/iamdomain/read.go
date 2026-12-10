@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -1061,7 +1062,7 @@ func fromMillis(ms int64) time.Time {
 // otherwise [ErrNotCurrent] under [statelog.ErrUnavailable] ("ask again"),
 // never "ended" for a session whose start this node has not applied.
 func (r *Reader) SessionStanding(ctx context.Context, lineage string,
-	now time.Time, end uint64) (string, bool, error) {
+	fleet fleettime.Clock, end uint64) (string, bool, error) {
 
 	if lineage == "" {
 		return "", false, nil
@@ -1096,10 +1097,10 @@ func (r *Reader) SessionStanding(ctx context.Context, lineage string,
 		// sessions a screen offers to end are the ones this answers live.
 		live = SessionRecord{
 			EndedAt:   fromMillis(ended),
-			ExpiresAt: fromMillis(expires),
+			ExpiresAt: deadlineAt(expires),
 			Superseded: sessionSuperseded(uint64(start), uint64(epoch),
 				invalidated, current),
-		}.Live(now)
+		}.Live(fleet)
 		return nil
 	})
 	if err != nil {

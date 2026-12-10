@@ -1052,7 +1052,7 @@ func worstRow(t *testing.T) PendingRun {
 		Question: markup(decision.MaxQuestion), QuestionContext: markup(MaxAskContextBytes),
 		Decision: &decision.Decision{Question: markup(decision.MaxQuestion), Options: options,
 			Recommended: options[0].ID, Rationale: markup(decision.MaxRationale), Evidence: evidence,
-			Role: decision.RoleApprover, Inform: &decision.Inform{Surface: decision.InformMattermost,
+			Role: decision.RoleApprover, Inform: &decision.Inform{Surface: decision.InformSlack,
 				Channel: markup(decision.MaxInformChannel)}},
 		Audience:          markup(MaxAskToBytes),
 		HeldCall:          held,

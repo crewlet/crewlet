@@ -93,7 +93,7 @@ func TestACountIsNeverBelowWhatTheScrubTookOut(t *testing.T) {
 			meter := newContextMeter(t.Context(), tc.carries, tc.session, tc.release, new(passBudget))
 			var kept bytes.Buffer
 			err = scrubArchive(tc.carries.layout(), bytes.NewReader(tc.archive), reopenOf(tc.archive),
-				io.MultiWriter(&kept, meter), newScrubber(tc.values), testBounds.tallying(tally))
+				io.MultiWriter(&kept, meter), takeScrubber(tc.carries, tc.values), testBounds.tallying(tally))
 			meter.finish(err, tally.taken)
 			if err != nil {
 				t.Fatalf("the scrub: %v", err)

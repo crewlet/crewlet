@@ -150,7 +150,7 @@ identity: human leads are created without one, and the only identity written is
 the optional one you type for your own seat. A human seat with no contact
 identity is legitimate. On the engine's own chat an agent mentions a person by
 the seat's handle (a lead's roster gives each human report as `@handle`); on a
-company that talks on Mattermost or Slack, nothing addressed to the seat there
+company that talks on Slack, nothing addressed to the seat there
 reaches anybody, so the configuration warns about it at the seat's `contact`,
 and the review lists that warning, until an id on that workspace is added.
 
@@ -703,10 +703,9 @@ Each tool the company has connected is a card with the tool's mark, name and sta
 
 - **GitHub:** the repositories the seat works in (empty means every repository the installation covers). Naming repositories on a seat with no GitHub block enrols it in GitHub; create its app from Integrations, where turning the seat on in GitHub's **Agents** tab prepares the app with the permissions chosen there.
 - **Slack:** whether the seat speaks as its own Slack app. A seat's app has no channel of its own: the seat speaks in its unit's `channel`.
-- **Mattermost:** the default channel name, for a seat with its own bot. The engine provisions a bot only where the seat's `bot_token` is a whole `${NAME}` reference, so for such a seat the bot username is read-only: changing it would make the provisioner find or create a second bot. A seat whose token is a literal is a bot somebody manages by hand, and its username stays editable. Empty means the provisioning username prefix and the seat's handle, lowercased.
 - **GitLab:** the access level (developer or maintainer) the seat's account joins with, when GitLab provisioning is set up. Levels are kept in the settings by handle, so a new handle carries its level with it.
 
-Not in the builder: a seat's own Slack channel, per-seat allow or block lists for GitLab, Atlassian, Datadog or Mattermost (the engine provisions every agent seat), a per-seat Datadog role, GitLab tiers beyond developer and maintainer, and flags granting access to everything (an empty repository list already does). Also no colour made from a name: an agent seat is drawn in the colour its profile icon names, or the one the engine picks from its handle, and a person's seat and a unit in none.
+Not in the builder: a seat's own Slack channel, per-seat allow or block lists for GitLab, Atlassian or Datadog (the engine provisions every agent seat), a per-seat Datadog role, GitLab tiers beyond developer and maintainer, and flags granting access to everything (an empty repository list already does). Also no colour made from a name: an agent seat is drawn in the colour its profile icon names, or the one the engine picks from its handle, and a person's seat and a unit in none.
 
 Zoom is the chart's own: zoom in, zoom out and fit are buttons on the chart and keys while it has focus (plus, minus and zero), the percentage between the buttons opens a field to type one into, and Ctrl or Command with the wheel zooms toward the pointer.
 
@@ -752,7 +751,7 @@ Some of what a seat has is not in the chart, and the dialog says so before the s
 
 - **The Datadog fallback.** While Datadog is enabled, an alert whose tags name no seat wakes the fallback seat, and the engine refuses an enabled Datadog block whose `route_to` names no agent seat. Deleting the fallback seat therefore asks for the agent seat that takes over, and writes it with the removal. When the removal would leave no agent seat at all, the dialog says so instead: add an agent seat first, or disconnect Datadog. A switched-off Datadog block wakes nobody and needs no fallback, so its `route_to` asks nothing of a removal.
 - **A GitLab access level.** The per-handle override is removed with the seat, because a leftover entry would grant its level to the next seat added under the same handle.
-- **Vendor identities and sealed credentials.** The seat's GitHub App, Slack app and Mattermost bot, the GitLab, Datadog and Atlassian accounts it is enrolled for (it holds a credential for that tool's `mcp_env` server, or its unit does), and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An Expo robot is never listed: the engine clears its token once its seat is off or gone, and Expo's **Agents** tab asks you to delete the robot at Expo.
+- **Vendor identities and sealed credentials.** The seat's GitHub App and Slack app, the GitLab, Datadog and Atlassian accounts it is enrolled for (it holds a credential for that tool's `mcp_env` server, or its unit does), and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An Expo robot is never listed: the engine clears its token once its seat is off or gone, and Expo's **Agents** tab asks you to delete the robot at Expo.
 - **The mailbox, executor and memory.** A removed agent seat's mailbox, and the mail still addressed to it, is kept for 24 hours after the engine applies the change and then retired, together with its executor on any turn it still has out. Its memory (diary, episodes, counterparty profiles, onboarding markers) is kept, and a seat added later under the same handle reattaches to it. See [Seat Ownership](../concepts/seat-ownership.md#the-removed-seat).
 
 ## A seat keeps its kind

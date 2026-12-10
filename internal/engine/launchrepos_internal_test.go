@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -243,7 +244,7 @@ func newReposRig(t *testing.T, doc, base string) *reposRig {
 	q := memory.New()
 	pending := sandbox.NewCoordStore(coordmemory.NewFleet())
 	tokens, err := host.NewBoxTokens(runtoken.Material{ActiveID: "k1",
-		Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "the launch rig's run-token key"}}}, nil)
+		Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "the launch rig's run-token key"}}}, fleettime.New(nil, nil))
 	if err != nil {
 		t.Fatalf("NewBoxTokens: %v", err)
 	}

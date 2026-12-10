@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 )
@@ -179,7 +180,7 @@ func TestAGestureAPersonMakesThroughTheNodeIsTheirsOnTheTrail(t *testing.T) {
 		lineage string
 	}{{node.For(sarah), theirs}, {node, nodes}} {
 		if _, err := open.by.OpenSession(t.Context(), iamdomain.SessionStart{
-			Lineage: open.lineage, Person: id, AbsoluteExpiresAt: expires,
+			Lineage: open.lineage, Person: id, AbsoluteExpiresAt: fleettime.StoredDeadline(expires),
 			OpID: "session:" + open.lineage,
 		}); err != nil {
 			t.Fatalf("open a session: %v", err)

@@ -23,16 +23,21 @@ import (
 
 // ArtifactServing is the ticket codec the API mints a viewer's frame through
 // and the origin it is served under, from a node's Tier A. ONE CONSTRUCTION for
-// both, so a frame and its document read the keyring and external URL once.
-func ArtifactServing(boot *config.Bootstrap) (*ticket.Codec, artifactserve.Origins, error) {
-	if boot == nil {
+// both, so a frame and its document read the keyring and external URL once,
+// on e's fleet time: a ticket is minted and opened on two nodes.
+func ArtifactServing(e *Engine, boot *config.Bootstrap) (*ticket.Codec, artifactserve.Origins, error) {
+	switch {
+	case e == nil:
+		return nil, artifactserve.Origins{}, errors.New("engine: the artifact origin needs the engine, " +
+			"whose fleet time its tickets are stamped and judged on")
+	case boot == nil:
 		return nil, artifactserve.Origins{}, errors.New("engine: the artifact origin needs Tier A")
 	}
 	material, err := boot.Secrets.TokenMaterial()
 	if err != nil {
 		return nil, artifactserve.Origins{}, fmt.Errorf("engine: the view ticket codec: %w", err)
 	}
-	tickets, err := ticket.New(material, nil)
+	tickets, err := ticket.New(material, e.FleetTime())
 	if err != nil {
 		return nil, artifactserve.Origins{}, fmt.Errorf("engine: the view ticket codec: %w", err)
 	}
@@ -51,7 +56,7 @@ func ArtifactServing(boot *config.Bootstrap) (*ticket.Codec, artifactserve.Origi
 func ArtifactOrigin(e *Engine, boot *config.Bootstrap, creds artifactserve.Credentials,
 	embedded fs.FS) (*artifactserve.Handler, func(), error) {
 
-	tickets, origins, err := ArtifactServing(boot)
+	tickets, origins, err := ArtifactServing(e, boot)
 	if err != nil {
 		return nil, nil, err
 	}

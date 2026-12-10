@@ -15,7 +15,7 @@ Crewlet is one binary. Its event stream is an embedded NATS JetStream server and
 
 It does need the **harness its model runs through**, driven as a process on this machine. This page uses Claude Code, so `claude --version` should answer before you go on; see [Installation § A harness](installation.md#a-harness) for it, Codex and OpenCode.
 
-The compose file in a repo checkout is for the *integration* loops (Mattermost, GitLab) further down, not for the engine.
+The compose file in a repo checkout is for the *integration* loop (GitLab) further down, not for the engine.
 
 ## 1. Write the Tier A bootstrap (`crewlet.yaml`)
 
@@ -175,9 +175,9 @@ roles:
                                 # its handle and a unit by its key — never by a
                                 # display name, which is prose you will edit
     contact:
-      # One identity per surface you connect. Swap this for
-      # `slack_user_id` (a `U…` member ID) if Slack is your chat.
-      mattermost_user_id: "${MATTERMOST_FOUNDER_USERNAME}"   # your chat username
+      # Your identity on the vendor chat you connect later, so agents can
+      # @-mention you there: your Slack member ID (`U…`).
+      slack_user_id: "${SLACK_FOUNDER_USER_ID}"
 
   - name: CEO
     handle: ceo
@@ -329,7 +329,7 @@ export CREWLET_SECRET_KEY_2026_01="<the base64 key it printed>"
 export CREWLET_API_TOKEN_FOUNDER="$(openssl rand -hex 32)"
 export ANTHROPIC_API_KEY="sk-ant-..."   # the `default` entry's key (auth.mode api-key)
 export OPENAI_API_KEY="sk-..."          # embeddings
-export MATTERMOST_FOUNDER_USERNAME="you"  # your chat username (the human seat)
+export SLACK_FOUNDER_USER_ID="U0FOUNDER" # your Slack member ID (the human seat)
 ```
 
 Validate the Tier B YAML first (this reads no environment: `${VAR}` references are checked as references, so it works before any secret is exported):
@@ -698,9 +698,7 @@ The data node exposes the same REST endpoints, webhook handlers
 (`/webhooks/jira`, `/webhooks/slack/{handle}`, `/webhooks/github`,
 `/webhooks/gitlab`, `/webhooks/confluence`,
 `/webhooks/forge`), and the `/config/*` CRUD surface (see
-[API Endpoints](../reference/api-endpoints.md)). Mattermost is deliberately
-absent: it has no usable inbound webhook, so the **engine** holds one outbound
-websocket per agent seat instead, and its inbound path uses no HTTP route.
+[API Endpoints](../reference/api-endpoints.md)).
 
 ## There is no programmatic setup
 
@@ -760,49 +758,21 @@ each), then wire them in:
   It does not reach you when you are not looking: the engine
   sends no email, no push and no SMS, so a mention becomes an unread count
   and a mention feed. See [Chatlet](../concepts/chatlet.md).
-- Connect a **vendor** chat instead (Slack or Mattermost, both below) if
-  your people already live in one, or if being notified while away matters.
-  It is exclusive with the engine's own (one live chat home, or a person
-  answers in the place the agents are not reading). Whichever you pick, first
-  add the integration's block to `company.yaml` (the page's *Configure in
-  YAML* section) with a `${VAR}` for each credential: the provisioner mints
-  exactly the variables the file names. It records what it mints through the
-  running node, as the founder token, and the `crewlet config import` that
-  ends each snippet hands the engine both: the node took its company
-  from the file once, at step 3, so an edit to the file reaches it only
-  through an import, and an apply is when the engine reads its secret store.
-  If your company already runs on [Slack](../integrations/slack.md), use it:
+- Connect a **vendor** chat instead, [Slack](../integrations/slack.md), if
+  your people already live there or if being notified while away matters:
   the agents land where the conversations already happen, under the
-  workspace admin and compliance setup you already have. It needs a public
-  URL for its Events API, an app configuration token entered once on Slack's
-  connect form under Company › Integrations, and one **Allow** click per agent
-  from the Slack integration's Agents tab: the engine creates each agent's app
-  and seals its bot token when the click comes back.
-  To try a vendor chat on this machine first,
-  [Mattermost](../integrations/mattermost.md) ships in this repo's
-  `docker-compose.yml` and needs no account, no inbound URL and no clicks.
-  Its block names the instance as `url: "${MATTERMOST_URL}"`,
-  `team: nimbus` (the team the script creates) and
-  `provisioning.admin_token: "${MATTERMOST_ADMIN_TOKEN}"`:
-  ```bash
-  docker compose --profile mattermost up -d --wait
-  scripts/mattermost-dev-bootstrap.sh       # writes MATTERMOST_* to .env
-  set -a; . ./.env; set +a
-  export CREWLET_API_TOKEN="$CREWLET_API_TOKEN_FOUNDER"
-  printf %s "$MATTERMOST_URL" | crewlet secrets set MATTERMOST_URL
-  printf %s "$MATTERMOST_ADMIN_TOKEN" | crewlet secrets set MATTERMOST_ADMIN_TOKEN
-  crewlet config import company.yaml        # the block
-  ```
-  Then turn each agent on in the Mattermost integration's Agents tab: the
-  engine creates its bot and seals its token itself. The engine started
-  before `.env` existed, so `MATTERMOST_URL` and the admin token reach it
-  through the secret store, not its environment, which nothing changes while
-  it runs.
-  Running that stack on a **remote host**? Set
-  `MATTERMOST_PUBLIC_URL` to the address your browser uses first; see
-  [The Site URL](../integrations/mattermost.md#the-site-url). The engine
-  needs no public URL; the Mattermost server still needs to know its own.
-  The import that ends each snippet makes the file the **whole** running
+  workspace admin and compliance setup you already have. It is exclusive
+  with the engine's own (one live chat home, or a person answers in the
+  place the agents are not reading). It needs a public URL for its Events
+  API, an app configuration token entered once on Slack's connect form under
+  Company › Integrations, and one **Allow** click per agent from the Slack
+  integration's Agents tab: the engine creates each agent's app and seals
+  its bot token when the click comes back. Add its block to `company.yaml`
+  (the page's *Configure in YAML* section) and run
+  `crewlet config import company.yaml`: the node took its company from the
+  file once, at step 3, so an edit to the file reaches it only through an
+  import, and an apply is when the engine reads its secret store.
+  That import makes the file the **whole** running
   document, so it is the right last step only while `company.yaml` is what
   the node runs. A company created in the dashboard's org builder, or changed
   there since (a human seat added under **Company › Structure** included), is
@@ -810,8 +780,7 @@ each), then wire them in:
   file drops a human seat somebody holds or is invited to. Connect chat from
   Company › Integrations then, as each page's *Setting it up from the
   dashboard* section describes
-  ([Slack](../integrations/slack.md#setting-it-up-from-the-dashboard),
-  [Mattermost](../integrations/mattermost.md#setting-it-up-from-the-dashboard)):
+  ([Slack](../integrations/slack.md#setting-it-up-from-the-dashboard)):
   it seals the credentials and re-activates the company as it stands.
 - Connect a work-item tracker: [Jira](../integrations/jira.md), or the issue
   tracker of the code host you already run
@@ -835,10 +804,11 @@ each), then wire them in:
   `<the API's address>/git/<name>.git` with a token of your own (`crewlet iam
   token -login` mints one) as git's password. [Hosting Code on Gitlet](../guides/gitlet.md)
   walks through it, and it runs beside a GitLab or GitHub connection rather
-  than in place of one
+  than in place of one. A node hosting it beside its seats needs 4 GiB of
+  memory or more ([the sizes](../concepts/gitlet.md#the-cache-on-a-gitlet-node))
 - Fill in the [founder seat](../concepts/humans-in-the-org.md#the-founder-seat)
   you already have at the root: add the `contact` identities for each
-  surface you connect (`mattermost_user_id`, `atlassian_account_id`,
+  surface you connect (`slack_user_id`, `atlassian_account_id`,
   `gitlab_username`, …) so escalations land in your DMs and agents recognise
   your activity
 - Your config is already encrypted at rest: the keyring every node holds seals

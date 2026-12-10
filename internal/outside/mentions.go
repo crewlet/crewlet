@@ -30,7 +30,6 @@ var consoleNames = map[string][]string{
 	"atlassian":         {"Atlassian Administration", "Atlassian admin"},
 	"jira":              {"Jira"},
 	"confluence":        {"Confluence"},
-	"mattermost":        {"Mattermost", "System Console"},
 }
 
 // matcher is each vendor's names and hosts, and the shapes of a route told in

@@ -1553,6 +1553,11 @@ type FakeSession struct {
 	// ([TakenSession.ResumeRead]).
 	ResumeRead bool
 
+	// Fallback and FellBackTo are what the take says came of a whole archive
+	// its scrub refused ([TakenSession.Fallback]): "" for none.
+	Fallback   CarryFallback
+	FellBackTo SessionArchive
+
 	// Taking, where set, runs with the take's context as a take reads the
 	// box, after the capture placed the session from the run's log and before
 	// the archive is handed over: a case lands a call between the two there,
@@ -1697,6 +1702,7 @@ func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionT
 			}
 			return session.Plain
 		}),
+		Fallback: func() (CarryFallback, SessionArchive) { return session.Fallback, session.FellBackTo },
 		Keep: func(ctx context.Context) error {
 			if session.Keeping != nil {
 				session.Keeping(ctx)

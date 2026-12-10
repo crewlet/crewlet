@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -99,7 +99,7 @@ func TestYourOwnTokenMintsOnARealNode(t *testing.T) {
 	}
 	var live, ended int
 	for _, s := range sessions {
-		if s.Live(time.Now()) {
+		if s.Live(fleettime.New(nil, nil)) {
 			live++
 		} else if !s.EndedAt.IsZero() {
 			ended++

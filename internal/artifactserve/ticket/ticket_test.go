@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactserve/ticket"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -24,7 +25,7 @@ func (c *clock) now() time.Time { return c.at }
 
 func codec(t *testing.T, c *clock, m runtoken.Material) *ticket.Codec {
 	t.Helper()
-	out, err := ticket.New(m, c.now)
+	out, err := ticket.New(m, fleettime.New(c.now, nil))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -45,7 +46,7 @@ func claims(c *clock) artifacts.TicketClaims {
 		AccessEpoch:  2,
 		Document:     "boards/hero <one>.html",
 		Nonce:        "q3yC1bRrX0m9t2vKpZ8wLg",
-		Expires:      c.at.Add(artifacts.TicketLifetime),
+		Expires:      fleettime.StoredDeadline(c.at.Add(artifacts.TicketLifetime)),
 	}
 }
 
@@ -57,7 +58,7 @@ func TestATicketOpensToTheClaimsItWasMintedWith(t *testing.T) {
 	c := start()
 	codec := codec(t, c, runtoken.OneKey(k1.ID, k1.Material))
 	in := claims(c)
-	in.Expires = in.Expires.Add(-400 * time.Millisecond)
+	in.Expires = fleettime.StoredDeadline(in.Expires.Shown().Add(-400 * time.Millisecond))
 	tok, err := codec.Mint(in)
 	if err != nil {
 		t.Fatalf("Mint: %v", err)
@@ -71,7 +72,7 @@ func TestATicketOpensToTheClaimsItWasMintedWith(t *testing.T) {
 		t.Fatalf("Open = %v, %v; want valid", verdict, err)
 	}
 	want := in
-	want.Expires = time.Unix(in.Expires.Unix(), 0).UTC()
+	want.Expires = fleettime.StoredDeadline(time.Unix(in.Expires.Shown().Unix(), 0))
 	want.Capabilities = []artifacts.Capability{artifacts.CapabilityAssets, artifacts.CapabilityDB}
 	if got.Artifact != want.Artifact || got.Version != want.Version ||
 		got.Principal != want.Principal || got.Lineage != want.Lineage ||
@@ -166,7 +167,7 @@ func TestAnotherDomainsTokenIsNoTicket(t *testing.T) {
 		t.Fatalf("Mint: %v", err)
 	}
 	subject := strings.Split(good, ".")[2]
-	other, err := runtoken.New(runtoken.Options{Domain: "crewlet.otel.v1", Material: m, Now: c.now})
+	other, err := runtoken.New(runtoken.Options{Domain: "crewlet.otel.v1", Material: m, Clock: fleettime.New(c.now, nil)})
 	if err != nil {
 		t.Fatalf("runtoken.New: %v", err)
 	}
@@ -198,10 +199,10 @@ func TestAMintRefusesClaimsNoTicketMayCarry(t *testing.T) {
 		"unknown capability": func(cl *artifacts.TicketClaims) {
 			cl.Capabilities = []artifacts.Capability{"camera"}
 		},
-		"no expiry":       func(cl *artifacts.TicketClaims) { cl.Expires = time.Time{} },
-		"expired":         func(cl *artifacts.TicketClaims) { cl.Expires = c.at.Add(-time.Second) },
-		"past lifetime":   func(cl *artifacts.TicketClaims) { cl.Expires = c.at.Add(2 * time.Hour) },
-		"expiring now":    func(cl *artifacts.TicketClaims) { cl.Expires = c.at },
+		"no expiry":       func(cl *artifacts.TicketClaims) { cl.Expires = fleettime.Deadline{} },
+		"expired":         func(cl *artifacts.TicketClaims) { cl.Expires = fleettime.StoredDeadline(c.at.Add(-time.Second)) },
+		"past lifetime":   func(cl *artifacts.TicketClaims) { cl.Expires = fleettime.StoredDeadline(c.at.Add(2 * time.Hour)) },
+		"expiring now":    func(cl *artifacts.TicketClaims) { cl.Expires = fleettime.StoredDeadline(c.at) },
 		"huge principal":  func(cl *artifacts.TicketClaims) { cl.Principal = strings.Repeat("a", 200) },
 		"no document":     func(cl *artifacts.TicketClaims) { cl.Document = "" },
 		"rooted document": func(cl *artifacts.TicketClaims) { cl.Document = "/index.html" },
@@ -218,17 +219,17 @@ func TestAMintRefusesClaimsNoTicketMayCarry(t *testing.T) {
 		"preview with the viewer": func(cl *artifacts.TicketClaims) {
 			cl.Purpose = artifacts.TicketPurposePreview
 			cl.Capabilities = []artifacts.Capability{artifacts.CapabilityState, artifacts.CapabilityIdentity}
-			cl.Expires = c.at.Add(artifacts.PreviewTicketLifetime)
+			cl.Expires = fleettime.StoredDeadline(c.at.Add(artifacts.PreviewTicketLifetime))
 		},
 		"preview with presence": func(cl *artifacts.TicketClaims) {
 			cl.Purpose = artifacts.TicketPurposePreview
 			cl.Capabilities = []artifacts.Capability{artifacts.CapabilityPresence}
-			cl.Expires = c.at.Add(artifacts.PreviewTicketLifetime)
+			cl.Expires = fleettime.StoredDeadline(c.at.Add(artifacts.PreviewTicketLifetime))
 		},
 		"preview past its lifetime": func(cl *artifacts.TicketClaims) {
 			cl.Purpose = artifacts.TicketPurposePreview
 			cl.Capabilities = nil
-			cl.Expires = c.at.Add(artifacts.PreviewTicketLifetime + time.Minute)
+			cl.Expires = fleettime.StoredDeadline(c.at.Add(artifacts.PreviewTicketLifetime + time.Minute))
 		},
 	}
 	for name, mutate := range cases {
@@ -250,7 +251,7 @@ func TestAPreviewsTicketOpensAsAPreview(t *testing.T) {
 	in.Purpose = artifacts.TicketPurposePreview
 	in.Capabilities = []artifacts.Capability{artifacts.CapabilityAssets, artifacts.CapabilityDB,
 		artifacts.CapabilityState}
-	in.Expires = c.at.Add(artifacts.PreviewTicketLifetime)
+	in.Expires = fleettime.StoredDeadline(c.at.Add(artifacts.PreviewTicketLifetime))
 	tok, err := codec.Mint(in)
 	if err != nil {
 		t.Fatalf("Mint: %v", err)
@@ -299,7 +300,7 @@ func TestASignedSubjectNoMintWritesIsRefused(t *testing.T) {
 	c := start()
 	m := runtoken.OneKey(k1.ID, k1.Material)
 	tickets := codec(t, c, m)
-	signer, err := runtoken.New(runtoken.Options{Domain: ticket.Domain, Material: m, Now: c.now})
+	signer, err := runtoken.New(runtoken.Options{Domain: ticket.Domain, Material: m, Clock: fleettime.New(c.now, nil)})
 	if err != nil {
 		t.Fatalf("runtoken.New: %v", err)
 	}
@@ -330,10 +331,64 @@ func TestASignedSubjectNoMintWritesIsRefused(t *testing.T) {
 	}
 }
 
-// TestACodecNeedsAKeyringThatCanSign: no per-process key, ever.
+// TestACodecNeedsAKeyringThatCanSign: no per-process key, ever, and no clock
+// but the fleet's, refused by name rather than read as this node's own.
 func TestACodecNeedsAKeyringThatCanSign(t *testing.T) {
 	t.Parallel()
-	if _, err := ticket.New(runtoken.Material{}, nil); !errors.Is(err, runtoken.ErrNoKeyring) {
+	if _, err := ticket.New(runtoken.Material{}, fleettime.New(nil, nil)); !errors.Is(err, runtoken.ErrNoKeyring) {
 		t.Fatalf("New with no keyring = %v, want ErrNoKeyring", err)
+	}
+	if c, err := ticket.New(runtoken.OneKey("k1", "m"), fleettime.Clock{}); err == nil || c != nil ||
+		!strings.Contains(err.Error(), "clock is unset") {
+		t.Fatalf("New with no clock = %v, %v; want a refusal naming the clock", c, err)
+	}
+}
+
+// edges is a node's fleet time: its clock reads the fleet's own, its measure
+// erring by err either side.
+type edges struct {
+	at  time.Time
+	err time.Duration
+}
+
+func (e *edges) clock() fleettime.Clock {
+	return fleettime.New(func() time.Time { return e.at },
+		func() (time.Duration, time.Duration, bool) { return 0, e.err, true })
+}
+
+// A TICKET ANOTHER NODE MINTED IS NEVER EXPIRED EARLY: the minting node's Now
+// is the latest the fleet's time can be, which a ticket's expiry is counted
+// from, and the serving node judges it at the earliest, so two measures'
+// errors lengthen a ticket and never shorten it (ADR-0203).
+// Mutation: judge at the latest, or count from the earliest, and a ticket
+// inside its lifetime by the fleet's time is answered expired.
+func TestATicketAnotherNodeMintedIsNeverExpiredEarly(t *testing.T) {
+	t.Parallel()
+	fleet := start().at
+	minting, serving := &edges{at: fleet, err: 2 * time.Second}, &edges{}
+	m := runtoken.OneKey(k1.ID, k1.Material)
+	minter, err := ticket.New(m, minting.clock())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	server, err := ticket.New(m, serving.clock())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	in := claims(&clock{at: fleet})
+	in.Expires = minter.Clock().DeadlineIn(artifacts.TicketLifetime)
+	tok, err := minter.Mint(in)
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+	// The lifetime's end by the fleet's time, on a server erring 2 s.
+	end := fleet.Add(artifacts.TicketLifetime)
+	serving.at, serving.err = end, 2*time.Second
+	if _, verdict, _ := server.Open(tok); verdict != ticket.Valid {
+		t.Errorf("at its lifetime's end by the fleet's time: %v, want valid", verdict)
+	}
+	serving.at, serving.err = end.Add(2*time.Second), 0
+	if _, verdict, _ := server.Open(tok); verdict != ticket.Expired {
+		t.Errorf("once the server's earliest reaches the minter's latest expiry: %v, want expired", verdict)
 	}
 }

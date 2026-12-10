@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -141,7 +142,7 @@ func (s *Service) Session(w http.ResponseWriter, r *http.Request) {
 	// THE DEADLINE THE SESSION ENDS AT under the limits in force, read off
 	// its signature. A request whose credential was a header carries no
 	// session, and the zero bearer omits it.
-	var expires time.Time
+	var expires fleettime.Deadline
 	var lineage string
 	status := statusSignedIn
 	if r.Header.Get("Authorization") == "" {
@@ -164,7 +165,7 @@ func (s *Service) Session(w http.ResponseWriter, r *http.Request) {
 		Kind:      principal.Kind,
 		Stage:     principal.Stage,
 		Grants:    principal.Grants,
-		ExpiresAt: expires,
+		ExpiresAt: expires.Shown(),
 		Lineage:   lineage,
 		ReauthAt:  principal.ReauthAt,
 		StepUpDue: s.stepUpDue(principal),
@@ -463,7 +464,7 @@ func (s *Service) LogoutOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	owner, live, err := s.directory.SessionStanding(r.Context(), lineage, s.now())
+	owner, live, err := s.directory.SessionStanding(r.Context(), lineage, s.signer.Clock())
 	if err != nil {
 		auth.UnavailableIdentity(w, err)
 		return

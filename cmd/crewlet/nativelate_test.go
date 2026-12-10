@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
 // A COMPANY APPLIED AFTER BOOT IS SERVED WHOLE: every native surface the API
@@ -140,13 +139,7 @@ func TestCodeRoutesServeACompanyAppliedAfterBoot(t *testing.T) {
 	t.Parallel()
 	gittest.RequireNode(t)
 	const token = "a-test-token-long-enough-for-tier-a"
-	n := bootUnconfiguredWith(t, token, func(b *config.Bootstrap) {
-		// THE CASE'S OWN, never the machine's: an explicit cache budget and
-		// a pinned transfer lane ([brokertest.GitletCacheIn]), so the room this
-		// node's disk has beside the declared broker and the cores it runs on
-		// decide nothing about whether it hosts code.
-		brokertest.GitletCacheIn(&b.Gitlet)
-	})
+	n := bootGitletUnconfigured(t, token, nil)
 	n.reconcile()
 	repo := n.base + "/git/web.git"
 	const notHosted = "this company does not host code (code.backend is not gitlet)"
@@ -255,10 +248,7 @@ func TestANodeWhoseGitletCannotStartSaysSo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(occupied, "somebody-elses.txt"), []byte("mine\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n := bootUnconfiguredWith(t, token, func(b *config.Bootstrap) {
-		b.Gitlet.CacheDir = occupied
-		brokertest.GitletCacheIn(&b.Gitlet)
-	})
+	n := bootGitletUnconfigured(t, token, func(b *config.Bootstrap) { b.Gitlet.CacheDir = occupied })
 	n.reconcile()
 	n.put(companyYAML + `  - name: Founder
     handle: founder

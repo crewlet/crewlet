@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodebudget"
+	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -233,11 +234,21 @@ func TestANodeKeepsTheExecutorsPoolsBeforeGitlet(t *testing.T) {
 }
 
 // bootSizedCodeNode boots a node with roles (nil: every role) for
-// [gitletHostAlone], its git pool sized as a node of memory bytes rather than as
-// the machine running the case, and its transfer lane pinned ([PinGitLanes]),
-// each of with applied to its options;
-// it stops with t.
+// [gitletHostAlone], told it has memory bytes rather than the memory of the
+// machine running the case (nodememory.Declare), its lanes declared
+// (brokertest.GitletCacheIn), each of with applied to its options; it stops
+// with t.
 func bootSizedCodeNode(t *testing.T, roles []string, memory int64, with ...func(*Options)) *Engine {
+	t.Helper()
+	e, err := newSizedCodeNode(t, roles, memory, with...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return e
+}
+
+// newSizedCodeNode is [bootSizedCodeNode] handing New's refusal back.
+func newSizedCodeNode(t *testing.T, roles []string, memory int64, with ...func(*Options)) (*Engine, error) {
 	t.Helper()
 	b := testBootstrap(t)
 	dir := brokertest.TempDir(t)
@@ -245,21 +256,18 @@ func bootSizedCodeNode(t *testing.T, roles []string, memory int64, with ...func(
 	brokertest.StoreIn(&b.Stream, filepath.Join(dir, "stream"))
 	brokertest.GitletCacheIn(&b.Gitlet)
 	b.Node.Roles = roles
-	PinGitLanes(&b)
 	SeedStore(t, &b)
 	company := parseCompany(t, gitletHostAlone)
 	RequireNodeGit(t, &b, company)
-	opts := WithGitMemory(Options{Bootstrap: &b, Company: company,
-		ActivatedAt: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)}, memory)
+	opts := Options{Bootstrap: &b, Company: company, ActivatedAt: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)}
 	for _, w := range with {
 		w(&opts)
 	}
-	e, err := New(t.Context(), opts)
-	if err != nil {
-		t.Fatalf("New: %v", err)
+	e, err := New(nodememory.Declare(t.Context(), nodememory.Fixed(memory)), opts)
+	if err == nil {
+		t.Cleanup(func() { e.Stop(context.Background()) })
 	}
-	t.Cleanup(func() { e.Stop(context.Background()) })
-	return e
+	return e, err
 }
 
 // presenceRow starts e and is its presence lease as every peer reads it off

@@ -136,7 +136,7 @@ func chatletUnserved(err error, what string) error {
 	case httpjson.CodeUnknownQuery, httpjson.CodeUnknownTool, httpjson.CodeNoRoute:
 		return fmt.Errorf("%s isn't available on this node. The company's own chat "+
 			"needs `chat.backend: chatlet`, the default when the company has no "+
-			"Mattermost or Slack. Writes also need a node that isn't in maintenance "+
+			"Slack. Writes also need a node that isn't in maintenance "+
 			"mode (`crewlet run -mode`), and every chatlet command needs a node with the "+
 			"ingress role. Check the company config and the node, or use -api to "+
 			"reach another node (%w)", what, err)
