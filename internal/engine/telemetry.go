@@ -440,9 +440,10 @@ func (t turnTelemetry) runnerTurn(company *Company,
 // process. Depth and chain ride the ENVELOPE, whose keys they are (a payload
 // field under one is dropped). Only dispatch's item is named (worksubject.go):
 // a sole write has not happened yet, and a turn on nothing omits both keys.
+// The frame defers what it answers ([busySegments.begin]).
 func (e *Engine) publishTurnStarted(ctx context.Context, t turnTelemetry,
 	depth int, chain []string, resumed bool,
-) {
+) (abandon func()) {
 	ev := events.New(types.AgentTurnStarted{
 		Agent:           t.agentID,
 		AgentHandle:     t.handle,
@@ -462,8 +463,9 @@ func (e *Engine) publishTurnStarted(ctx context.Context, t turnTelemetry,
 	// A copy, never the caller's backing array: the request that holds it
 	// outlives this publish, and a listener handed the event keeps it.
 	ev.DelegationChain = slices.Clone(chain)
-	e.busy.begin(t)
+	abandon = e.busy.begin(t)
 	e.publishEvent(ctx, ev, t.role)
+	return abandon
 }
 
 // publishTurnCompleted closes the turn for both readers.
@@ -478,9 +480,6 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 	spend runner.Spend, res turn.Result, err error, ended time.Time,
 ) {
 	ended = ended.UTC()
-	// BEFORE THE RECORD that states the segment's span, so no derivation
-	// counts it twice; one between the two keeps the fleet's figure (ADR-0202).
-	e.busy.end(t)
 	// A STOPPED TURN DID NOT FAIL, though it ended on an error (how the stop
 	// reached here): read as failed, its seat would be drawn as in trouble.
 	stopped := turn.Stopped(err)

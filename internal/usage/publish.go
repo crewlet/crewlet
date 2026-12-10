@@ -167,6 +167,14 @@ type Store interface {
 // start's watermark publishes them unless the event log's floor has passed.
 const FinalFlushBudget = statelog.DefaultResolveBudget
 
+// Segments is the turn segments a node runs: Running each tick, and Counted
+// with those whose records its store now holds and the earliest instant a
+// tick still derives, before which an ended segment counts on no day it reads.
+type Segments interface {
+	Running() []store.RunningSegment
+	Counted(held []store.RunningSegment, endedBefore time.Time)
+}
+
 // Log is the domain's write authority, as the publisher uses it. Satisfied
 // by [statelog.Publisher].
 type Log interface {
@@ -216,10 +224,9 @@ type PublisherDeps struct {
 	// false for every seat.
 	Handle func(agentID string) (string, bool)
 
-	// Running is the turn segments this node runs now, read once a tick: each
-	// counts as busy from its start until its completion states its span
-	// (ADR-0202). Nil runs none.
-	Running func() []store.RunningSegment
+	// Segments is the turn segments this node runs, read once a tick and
+	// counted as busy until the store holds their records (ADR-0202). Nil runs none.
+	Segments Segments
 
 	// Now is the clock. Nil is [time.Now].
 	Now func() time.Time
@@ -263,6 +270,9 @@ type Publisher struct {
 	// when it was last derived and every one of its objects was confirmed
 	// published.
 	marks map[string]store.UsageMark
+
+	// held is the live segments this tick's derivations found recorded.
+	held []store.RunningSegment
 
 	// published is the digest of the derivation whose record this process
 	// last published for each object — the derivation, not the record: what
@@ -542,6 +552,7 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 		return false, errors.Join(failed...)
 	}
 	live := p.live(now)
+	p.held = p.held[:0]
 
 	// THE MARKS ARE READ BEFORE ANY DAY IS DERIVED, so a settle that lands
 	// after the read is either in a derivation below or stamped above the
@@ -604,6 +615,9 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 		}
 	}
 
+	if p.deps.Segments != nil {
+		p.deps.Segments.Counted(p.held, window[0].Start)
+	}
 	if !final && olderSettled {
 		// EVERY OLDER DAY THIS PROCESS OWED IS PUBLISHED.
 		p.since = time.Time{}
@@ -939,24 +953,24 @@ func usageWindow(day period.Window, live *store.UsageLive) store.UsageWindow {
 
 // live is the turn segments this node runs at now, nil for none.
 func (p *Publisher) live(now time.Time) *store.UsageLive {
-	if p.deps.Running == nil {
+	if p.deps.Segments == nil {
 		return nil
 	}
-	running := p.deps.Running()
+	running := p.deps.Segments.Running()
 	if len(running) == 0 {
 		return nil
 	}
 	return &store.UsageLive{Now: now, Running: running}
 }
 
-// runsIn reports whether a segment live counts began before day ends: its busy
-// time there grows with every tick, which no row of the day says.
+// runsIn reports whether a live segment overlaps day, whose busy time then
+// moves with no row of the day saying so.
 func runsIn(live *store.UsageLive, day period.Window) bool {
 	if live == nil {
 		return false
 	}
 	for _, r := range live.Running {
-		if r.StartedAt.Before(day.End) {
+		if r.StartedAt.Before(day.End) && (r.EndedAt.IsZero() || r.EndedAt.After(day.Start)) {
 			return true
 		}
 	}
@@ -978,6 +992,7 @@ func (p *Publisher) flushDay(ctx context.Context, day period.Window, live *store
 	if err != nil {
 		return false, fmt.Errorf("usage: derive %s: %w", day.Label, err)
 	}
+	p.held = append(p.held, derived.Held...)
 	settled, err := p.publishDay(ctx, day.Label, derived)
 	if settled {
 		// EVERY OBJECT LANDED, OR WAS REFUSED FOR GOOD AND SAID SO: the
@@ -1003,6 +1018,7 @@ func (p *Publisher) rederiveDay(ctx context.Context, day period.Window, now time
 	if err != nil {
 		return false, fmt.Errorf("usage: derive %s again: %w", day.Label, err)
 	}
+	p.held = append(p.held, derived.Held...)
 	if day.Start.Before(now.Add(-p.deps.FireHistory)) {
 		derived.Schedules = nil
 	}

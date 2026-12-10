@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -78,10 +79,11 @@ func TestATurnsBusyTimeIsItsSegmentsSpansOnTheDaysTheyFallOn(t *testing.T) {
 	}
 }
 
-// A SEGMENT STILL RUNNING COUNTS FROM ITS START TO THE READ, cut at midnight,
-// and once its record states its span the days hold that span and no second of
-// the running count twice. Mutation: count the running segment beside its own
-// record, and the day counts it twice.
+// A SEGMENT STILL RUNNING COUNTS FROM ITS START TO THE READ, cut at midnight;
+// once its end is measured it counts to that end however late the read, and
+// once the store holds its record it counts by it alone and is named held.
+// Mutation: count a measured segment to the read, or beside its own record,
+// and a check fails.
 func TestARunningSegmentCountsUntilItsRecordStatesItsSpan(t *testing.T) {
 	t.Parallel()
 	db := open(t)
@@ -102,15 +104,52 @@ func TestARunningSegmentCountsUntilItsRecordStatesItsSpan(t *testing.T) {
 		Accepted: "done", SentBack: "self_iterate", Live: &store.UsageLive{Running: []store.RunningSegment{running}}}); err == nil {
 		t.Error("a window counting running segments with no time it is read was derived")
 	}
+	running.EndedAt = at(24, 0, 20)
+	now = at(24, 0, 25)
+	if a, b := busyOn(t, db, live(before, now), "seat-1"), busyOn(t, db, live(after, now), "seat-1"); a != 30*time.Minute ||
+		b != 20*time.Minute {
+		t.Errorf("the measured segment counts %s and %s read past its end, want 30m0s and 20m0s", a, b)
+	}
 	tally := types.TurnTally{DurationMS: int((50 * time.Minute).Milliseconds())}
-	if err := db.Events().Append(t.Context(), segmentEnd(t, "s1", at(24, 0, 21), "seat-1", "t-1",
+	if err := db.Events().Append(t.Context(), segmentEnd(t, "s1", at(24, 0, 26), "seat-1", "t-1",
 		running.StartedAt, 50*time.Minute, &tally)); err != nil {
 		t.Fatal(err)
 	}
-	now = at(24, 0, 22)
 	if a, b := busyOn(t, db, live(before, now), "seat-1"), busyOn(t, db, live(after, now), "seat-1"); a != 30*time.Minute ||
 		b != 20*time.Minute {
-		t.Errorf("the ended segment, still listed as running, counts %s and %s, want 30m0s and 20m0s", a, b)
+		t.Errorf("the recorded segment, still listed live, counts %s and %s, want 30m0s and 20m0s", a, b)
+	}
+	day, err := db.UsageForDay(t.Context(), live(after, now))
+	if err != nil || len(day.Held) != 1 || day.Held[0].TurnID != "t-1" {
+		t.Errorf("the day names %+v held (%v), want the recorded segment", day.Held, err)
+	}
+}
+
+// A DAY READS ONLY THE SEGMENTS OVERLAPPING IT, however much history follows:
+// one longer than the day counts the whole day, and a later day's segments
+// none of it. Mutation: drop the seek of long segments, and the whole day
+// counts nothing.
+func TestADayCountsOnlyTheSegmentsOverlappingIt(t *testing.T) {
+	t.Parallel()
+	db := open(t)
+	at := func(d, h int) time.Time { return time.Date(2026, 9, d, h, 0, 0, 0, time.UTC) }
+	long := types.TurnTally{DurationMS: int((60 * time.Hour).Milliseconds())}
+	recs := []store.EventRecord{segmentEnd(t, "long", at(26, 6), "seat-1", "t-long", at(23, 18), 60*time.Hour, &long)}
+	for d := 24; d < 30; d++ {
+		recs = append(recs, segmentEnd(t, fmt.Sprintf("later-%d", d), at(d, 10), "seat-2",
+			fmt.Sprintf("t-%d", d), at(d, 9), time.Hour, nil))
+	}
+	for _, r := range recs {
+		if err := db.Events().Append(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day := usageDayOf(at(24, 0), at(25, 0))
+	if got := busyOn(t, db, day, "seat-1"); got != 24*time.Hour {
+		t.Errorf("the segment spanning the day counts %s on it, want 24h0m0s", got)
+	}
+	if got := busyOn(t, db, day, "seat-2"); got != time.Hour {
+		t.Errorf("the day's own segment and the later days' count %s on it, want 1h0m0s", got)
 	}
 }
 

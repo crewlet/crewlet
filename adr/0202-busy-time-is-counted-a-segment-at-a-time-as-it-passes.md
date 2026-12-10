@@ -8,8 +8,9 @@
   - `internal/store.TestATurnsBusyTimeIsItsSegmentsSpansOnTheDaysTheyFallOn`
   - `internal/store.TestARunningSegmentCountsUntilItsRecordStatesItsSpan`
   - `internal/store.TestAKeptSettleOfALongSegmentMarksTheDayItStarted`
-  - `internal/engine.TestASegmentRunsFromItsStartUntilItsCompletion`
-- **Measured:** reading a busy day's segments (forty seats, a thousand turns) adds about 30 ms to its derivation (207 against 177 ms, `internal/store.BenchmarkUsageForDay` at `-benchtime 10x -count 3` on twelve vCPUs of an AMD EPYC Rome), inside the 150 ms a derived day may add to the fifteen-second tick; a day a running segment overlaps is derived every tick, as a day whose turns keep moving its fingerprint already is.
+  - `internal/engine.TestASegmentRunsFromItsStartUntilItsRecordIsCounted`
+  - `internal/store.TestADayCountsOnlyTheSegmentsOverlappingIt`
+- **Measured:** reading a busy day's segments (forty seats, a thousand turns) adds about 10 ms to its derivation (205 against 193 ms), and the same day with twenty-nine such days recorded after it derives in 212 ms, since the read seeks only the segments overlapping it (`internal/store.BenchmarkUsageForDay` at `-benchtime 10x -count 3` on twelve vCPUs of an AMD EPYC Rome); both are inside the 150 ms a derived day may add to the fifteen-second tick. A day a running segment overlaps is derived every tick, as a day whose turns keep moving its fingerprint already is.
 - **Tag-status:** unreleased
 
 ## The decision
@@ -19,21 +20,24 @@ the part of every turn segment's span that falls inside the day**, whatever
 turn the segment belongs to and whether that turn has ended. A segment is one
 stretch a turn holds a seat: from its `agent_turn_started` to its
 `turn_completed`, parked or ending. Each completion states its own start and
-span and is kept by exactly one data node, so each data node counts the
-segments it keeps (`internal/store`'s usage day), a segment across midnight
+span, which the node keeping it writes into two indexed columns, and is kept
+by exactly one data node, so each data node counts the segments it keeps
+(`internal/store`'s usage day), seeking only those overlapping the day, a segment across midnight
 counts on both days, and a turn's days hold exactly the duration its tally
 states once its last segment is in. What a turn's tally says is unchanged, and
 so is every other turn statistic: a turn still counts as run, with its
 duration, on the day it ends.
 
 **A segment still running counts from its start to each flush.** The engine
-keeps the segments its process runs, entered as a segment's start is published
-and left as its completion is, each under the instant its start record states
-(`internal/engine`'s `busySegments`), and hands them to the usage publisher
-every tick. A day a running segment overlaps is derived on every tick rather
-than when its fingerprint moves; its completion then states a span at least as
-long, so the day never derives smaller, and the publisher's join with the
-fleet's record covers the moment between the two.
+keeps the segments its process runs (`internal/engine`'s `busySegments`), each
+under the instant its start record states, and hands them to the usage
+publisher every tick; a day one overlaps is derived on every tick rather than
+when its fingerprint moves. A segment is frozen at its measured end, the
+instant its record's span is computed to, before anything delays that record,
+and forgotten only once the node's store holds the record, so the live count
+never runs past the record and never drops before it lands: a turn's days
+settle at its tally. A frame that ends without measuring its segment, as one
+that panicked, forgets it as it returns.
 
 **A segment's record changes the days before it.** The day before is
 fingerprinted with every kept completion after it whose segment began inside
@@ -68,4 +72,6 @@ mid-segment keeps the seconds it published (ADR-0190 never lowers a total);
 the day's later busy time fills them before it adds more, so a day ends at
 the larger of the two, never their sum. Whether the executor's box run should
 count as busy time is a change to what the meter means, not when it appears,
-and is not made here.
+and is not made here. While data nodes run engines from before and after this
+decision, a turn whose segments ran on both can count twice, and a day
+published before the upgrade keeps its figure (`docs/guides/operate.md`).

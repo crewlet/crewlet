@@ -1,6 +1,7 @@
 package usage_test
 
 import (
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -9,38 +10,77 @@ import (
 	"github.com/crewlet/crewlet/internal/usage"
 )
 
-// liveNode is one data node's publisher over its own store, on a clock and a
-// set of running segments the test moves.
-type liveNode struct {
-	t   *testing.T
-	p   *usage.Publisher
-	own *store.DB
-	ev  *events
-
-	mu      sync.Mutex
-	now     time.Time
-	running []store.RunningSegment
+// liveSegments is a node's running segments as the engine keeps them: begun,
+// frozen at their measured end, and forgotten once counted by their record.
+type liveSegments struct {
+	mu   sync.Mutex
+	runs []store.RunningSegment
 }
 
-func newLiveNode(t *testing.T, node string, fleet *store.DB, seq uint64) *liveNode {
+func (s *liveSegments) Running() []store.RunningSegment {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]store.RunningSegment(nil), s.runs...)
+}
+
+func (s *liveSegments) Counted(held []store.RunningSegment, endedBefore time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := s.runs[:0]
+	for _, r := range s.runs {
+		gone := !r.EndedAt.IsZero() && r.EndedAt.Before(endedBefore) //fixedwait:stated a segment's end against a day's cut
+		for _, h := range held {
+			gone = gone || (h.TurnID == r.TurnID && h.StartedAt.Equal(r.StartedAt))
+		}
+		if !gone {
+			kept = append(kept, r)
+		}
+	}
+	s.runs = kept
+}
+
+func (s *liveSegments) begin(r store.RunningSegment) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runs = append(s.runs, r)
+}
+
+func (s *liveSegments) freeze(ended time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.runs {
+		s.runs[i].EndedAt = ended
+	}
+}
+
+func (s *liveSegments) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.runs)
+}
+
+// liveNode is one data node's publisher over its own store, on a clock and
+// running segments the test moves.
+type liveNode struct {
+	t     *testing.T
+	p     *usage.Publisher
+	own   *store.DB
+	ev    *events
+	segs  *liveSegments
+	lines *refusalLines
+	clock *clock
+}
+
+func newLiveNode(t *testing.T, node string, own, fleet *store.DB, seq uint64) *liveNode {
 	t.Helper()
-	own := openStore(t)
-	n := &liveNode{t: t, own: own, ev: &events{t: t, db: own}}
+	n := &liveNode{t: t, own: own, ev: &events{t: t, db: own}, segs: &liveSegments{},
+		lines: &refusalLines{}, clock: &clock{}}
 	log := &loopback{t: t, into: fleet, node: node}
 	log.seq = seq
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Store: own, Log: log, Estate: fleet.Replicated(), NodeID: node, Caught: caught,
 		Generations: unseen, Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory,
-		Now: func() time.Time {
-			n.mu.Lock()
-			defer n.mu.Unlock()
-			return n.now
-		},
-		Running: func() []store.RunningSegment {
-			n.mu.Lock()
-			defer n.mu.Unlock()
-			return append([]store.RunningSegment(nil), n.running...)
-		},
+		Now: n.clock.now, Segments: n.segs, Logger: slog.New(slog.NewTextHandler(n.lines, nil)),
 	})
 	if err != nil {
 		t.Fatalf("build %s's publisher: %v", node, err)
@@ -52,25 +92,10 @@ func newLiveNode(t *testing.T, node string, fleet *store.DB, seq uint64) *liveNo
 // flushAt publishes the node's days as of now.
 func (n *liveNode) flushAt(now time.Time) {
 	n.t.Helper()
-	n.mu.Lock()
-	n.now = now
-	n.mu.Unlock()
+	n.clock.set(now)
 	if err := n.p.Flush(n.t.Context()); err != nil {
 		n.t.Fatalf("flush at %s: %v", now, err)
 	}
-}
-
-// begin and end move one segment in and out of what the node runs.
-func (n *liveNode) begin(seg store.RunningSegment) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.running = append(n.running, seg)
-}
-
-func (n *liveNode) end() {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.running = nil
 }
 
 // segment records one segment's completion as the turn loop writes it: its
@@ -102,18 +127,19 @@ func seatBusy(t *testing.T, fleet *store.DB, node, day, seat string) time.Durati
 
 // A RUNNING TURN'S BUSY TIME APPEARS AS IT PASSES, ON THE DAYS IT FALLS ON, AND
 // ITS END SETTLES IT TO EXACTLY ITS DURATION: a segment's seconds reach the
-// totals at each flush while it runs, the ones before midnight stay on the day
-// before, the totals never fall, and once the turn ends on another node the
-// totals hold its tally to the millisecond, no second counted twice.
-// Mutation: count the running segment on today alone, or a turn's tally on the
-// day it ended, and a check fails.
+// totals at each flush while it runs, those before midnight stay on the day
+// before, a tick between its measured end and its record counts it to that end
+// and no further, and once the turn ends on another node the totals hold its
+// tally to the millisecond, never falling and never logging a short day.
+// Mutation: count a frozen segment to the tick, or forget it before its record
+// is held, and a check fails.
 func TestARunningTurnsBusyTimeIsCountedAsItRunsAndSettlesToItsDuration(t *testing.T) {
 	t.Parallel()
 	fleet := openStore(t)
-	a, b := newLiveNode(t, "node-a", fleet, 0), newLiveNode(t, "node-b", fleet, 10_000)
+	a, b := newLiveNode(t, "node-a", openStore(t), fleet, 0), newLiveNode(t, "node-b", openStore(t), fleet, 10_000)
 	at := func(d, h, m int) time.Time { return time.Date(2026, 9, d, h, m, 0, 0, time.UTC) }
 	start := at(23, 21, 0)
-	a.begin(store.RunningSegment{TurnID: "t-1", AgentID: "seat-1", Handle: "dev", Role: "Dev", StartedAt: start})
+	a.segs.begin(store.RunningSegment{TurnID: "t-1", AgentID: "seat-1", Handle: "dev", Role: "Dev", StartedAt: start})
 
 	var last int64
 	rises := func(when string, want time.Duration) {
@@ -131,7 +157,6 @@ func TestARunningTurnsBusyTimeIsCountedAsItRunsAndSettlesToItsDuration(t *testin
 	rises("an hour in", time.Hour)
 	a.flushAt(at(23, 23, 30))
 	rises("two and a half hours in", 150*time.Minute)
-
 	a.flushAt(at(24, 0, 45))
 	rises("past midnight", 225*time.Minute)
 	if before, after := seatBusy(t, fleet, "node-a", "2026-09-23", "seat-1"),
@@ -139,13 +164,21 @@ func TestARunningTurnsBusyTimeIsCountedAsItRunsAndSettlesToItsDuration(t *testin
 		t.Errorf("the running segment counts %s and %s on the two days, want 3h0m0s and 45m0s", before, after)
 	}
 
-	// THE SEGMENT PARKS at 01:00, its record written a little later, and
-	// the turn ends on node-b after a second segment of half an hour.
+	// THE SEGMENT PARKS at its measured end, 01:00; a tick runs while its
+	// record is still on its way, and the record lands after it.
 	first := 4 * time.Hour
-	a.end()
-	a.segment(at(24, 1, 0).Add(2*time.Second), "seat-1", "t-1", start, first, nil)
+	a.segs.freeze(at(24, 1, 0))
+	a.flushAt(at(24, 1, 2))
+	rises("measured, not yet recorded", first)
+	if a.segs.count() != 1 {
+		t.Fatal("a segment whose record the store does not hold yet was forgotten")
+	}
+	a.segment(at(24, 1, 3), "seat-1", "t-1", start, first, nil)
 	a.flushAt(at(24, 1, 10))
 	rises("parked", first)
+	if a.segs.count() != 0 {
+		t.Error("a segment whose record the store holds is still counted as running")
+	}
 	whole := first + 30*time.Minute
 	b.segment(at(24, 2, 30), "seat-1", "t-1", at(24, 2, 0), 30*time.Minute, &whole)
 	b.flushAt(at(24, 2, 31))
@@ -157,6 +190,9 @@ func TestARunningTurnsBusyTimeIsCountedAsItRunsAndSettlesToItsDuration(t *testin
 		seatBusy(t, fleet, "node-a", "2026-09-24", "seat-1"); before != 3*time.Hour || after != time.Hour {
 		t.Errorf("the parked segment counts %s and %s on the two days, want 3h0m0s and 1h0m0s", before, after)
 	}
+	if got := a.lines.said("usage_rederive_short"); got != 0 {
+		t.Errorf("node-a said usage_rederive_short %d times; its days never derived below what it counted", got)
+	}
 }
 
 // A NODE THAT STOPS MID-TURN NEITHER LOWERS NOR DOUBLES ITS BUSY TIME: the
@@ -167,28 +203,18 @@ func TestARunningTurnsBusyTimeIsCountedAsItRunsAndSettlesToItsDuration(t *testin
 // the total falls.
 func TestANodeStoppedMidTurnKeepsWhatItCountedAndCountsNothingTwice(t *testing.T) {
 	t.Parallel()
-	fleet := openStore(t)
+	fleet, own := openStore(t), openStore(t)
 	at := func(h, m int) time.Time { return time.Date(2026, 9, 23, h, m, 0, 0, time.UTC) }
-	a := newLiveNode(t, "node-a", fleet, 0)
-	a.begin(store.RunningSegment{TurnID: "t-1", AgentID: "seat-1", Handle: "dev", Role: "Dev", StartedAt: at(10, 0)})
+	a := newLiveNode(t, "node-a", own, fleet, 0)
+	a.segs.begin(store.RunningSegment{TurnID: "t-1", AgentID: "seat-1", Handle: "dev", Role: "Dev",
+		StartedAt: at(10, 0)})
 	a.flushAt(at(11, 0))
 	if got := totals(t, fleet).BusyMS; got != time.Hour.Milliseconds() {
 		t.Fatalf("before the stop the busy total is %d ms, want an hour", got)
 	}
 
 	// THE SAME NODE STARTS AGAIN over its own store, running nothing.
-	restarted := &liveNode{t: t, own: a.own, ev: a.ev}
-	log := &loopback{t: t, into: fleet, node: "node-a"}
-	log.seq = 5_000
-	p, err := usage.NewPublisher(usage.PublisherDeps{
-		Store: a.own, Log: log, Estate: fleet.Replicated(), NodeID: "node-a", Caught: caught,
-		Generations: unseen, Zone: func() *time.Location { return time.UTC }, FireHistory: fireHistory,
-		Now: func() time.Time { return restarted.now },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	restarted.p = p
+	restarted := newLiveNode(t, "node-a", own, fleet, 5_000)
 	restarted.flushAt(at(11, 30))
 	if got := totals(t, fleet).BusyMS; got != time.Hour.Milliseconds() {
 		t.Errorf("after the restart the busy total is %d ms, want the hour counted before the stop", got)

@@ -59,11 +59,11 @@ func (e *Engine) startUsage(ctx context.Context, s *stateLog) {
 		Generations: s.usageGenerations,
 		// The clock and the chart are read per tick: an apply that moves
 		// the company's timezone moves the next day's cut with it.
-		Zone:    e.Zone,
-		Handle:  e.seatHandle,
-		Running: e.busy.running,
-		Every:   e.usageEvery,
-		Settled: e.usageSettled,
+		Zone:     e.Zone,
+		Handle:   e.seatHandle,
+		Segments: &e.busy,
+		Every:    e.usageEvery,
+		Settled:  e.usageSettled,
 		// The sweep's retention for the dispatch ledger: a re-derived day
 		// the sweep may have cut into is published without its schedules,
 		// so a short schedule-day never replaces a whole one.
@@ -78,6 +78,7 @@ func (e *Engine) startUsage(ctx context.Context, s *stateLog) {
 	}
 	// DETACHED, as the embedding duty is: a loop bound to a signal context
 	// stops at SIGTERM, before the appliers it publishes into.
+	e.busy.arm()
 	loop, stop := context.WithCancel(context.WithoutCancel(ctx))
 	u := &usageLoop{stop: stop, done: make(chan struct{}), log: s}
 	e.usage = u
@@ -171,6 +172,7 @@ func (e *Engine) stopUsage() {
 	e.usage.stop()
 	<-e.usage.done
 	e.usage = nil
+	e.busy.disarm()
 }
 
 // seatHandle names a seat by its derived id from the current chart, and false

@@ -124,6 +124,10 @@ type UsageDay struct {
 	// served in the window ([types.CodeFetched]) — one per (repository,
 	// principal kind, principal, via, seat), in that order.
 	RepoReads []UsageRepoRead
+
+	// Held is the live segments of the window ([UsageWindow.Live]) whose
+	// record this node's store holds, which count by it from now on.
+	Held []RunningSegment
 }
 
 // UsageRepoRead is one reader's reads of one `visibility: unit` repository by
@@ -424,9 +428,11 @@ func usageMarkSQL(w UsageWindow) (string, []any) {
 		   AND `+keptRowSQL)
 		args = append(args, r.kind, EncodeTime(w.Start), EncodeTime(w.End))
 	}
-	spill, spillArgs := usageSpillSQL(w)
-	branches = append(branches, spill)
-	args = append(args, spillArgs...)
+	// A SEGMENT RECORDED AFTER THE DAY changes its busy time too ([DB.usageBusy]).
+	for _, b := range segmentBranches(w) {
+		branches = append(branches, `SELECT e.event_time FROM crewlet_events AS e WHERE `+b.where)
+		args = append(args, b.args...)
+	}
 	return `SELECT COUNT(*), COALESCE(MAX(event_time), 0) FROM (
 		` + strings.Join(branches, "\n\t\t UNION ALL ") + `)`, args
 }
@@ -519,8 +525,8 @@ func (d *DB) ClearUsageRederive(ctx context.Context, seq int64) (bool, error) {
 // the log — driven from them by the CROSS JOIN, as [unsettledSQL] is, so a
 // settle never walks the log.
 //
-// AND THE OLDEST START OF A TURN SEGMENT among them, whose span counts on
-// the days before its row too.
+// AND THE OLDEST START OF A TURN SEGMENT among them, whose span counts on the
+// days before its row too ([DB.usageBusy]).
 //
 // OF A USAGE ROW ONLY: a batch of rows no day is derived from — a
 // notification's outcome, a chat message, a check's ending that names no seat —
@@ -528,13 +534,12 @@ func (d *DB) ClearUsageRederive(ctx context.Context, seq int64) (bool, error) {
 // derive every day back to it for nothing.
 func markUsageRederiveSQL(batchID string) (string, []any) {
 	counted, args := usageRowsSQL()
-	return `SELECT MIN(e.event_time),
-	       MIN(CASE WHEN e.event_type = ? THEN substr(json_extract(e.payload, '$.started_at'), 1, ?) END)
+	return `SELECT MIN(e.event_time), MIN(CASE WHEN e.segment_ms > 0 THEN e.segment_start END)
 	  FROM custody_unsettled_rows AS u CROSS JOIN crewlet_events AS e
 	 WHERE u.batch_id = ?
 	   AND e.event_time = u.row_time
 	   AND e.event_id = u.row_id
-	   AND ` + counted, append([]any{turnCompleted, usageSecondPrefix, batchID}, args...)
+	   AND ` + counted, append([]any{batchID}, args...)
 }
 
 // usageMarkDay is a mark's row: the UTC day its oldest instant falls on, in
@@ -552,24 +557,15 @@ const usageMarkDay = int64(24 * time.Hour / time.Microsecond)
 // to be cleared. A row a day bounds the table by the days the log holds.
 func markUsageRederive(ctx context.Context, tx *sql.Tx, batchID string) error {
 	query, args := markUsageRederiveSQL(batchID)
-	var (
-		since   sql.NullInt64
-		started sql.NullString
-	)
+	var since, started sql.NullInt64
 	if err := tx.QueryRowContext(ctx, query, args...).Scan(&since, &started); err != nil {
 		return fmt.Errorf("read its oldest usage row: %w", err)
 	}
 	if !since.Valid {
 		return nil
 	}
-	// A SEGMENT'S BUSY TIME counts from its start, which can be days before
-	// the row that states it ([DB.usageBusy]); read to the second, so never late.
 	if started.Valid {
-		at, err := time.Parse("2006-01-02T15:04:05", started.String)
-		if err != nil {
-			return fmt.Errorf("read its oldest segment start %q: %w", started.String, err)
-		}
-		since.Int64 = min(since.Int64, EncodeTime(at))
+		since.Int64 = min(since.Int64, started.Int64)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO usage_rederive (day, since, seq)
@@ -803,9 +799,6 @@ func (d *DB) UsageForDay(ctx context.Context, w UsageWindow) (UsageDay, error) {
 	if err := d.usageTurns(ctx, w, seat, name); err != nil {
 		return UsageDay{}, err
 	}
-	if err := d.usageBusy(ctx, w, seat, name); err != nil {
-		return UsageDay{}, err
-	}
 	if err := d.usageReads(ctx, w, seat, name); err != nil {
 		return UsageDay{}, err
 	}
@@ -813,6 +806,10 @@ func (d *DB) UsageForDay(ctx context.Context, w UsageWindow) (UsageDay, error) {
 		return UsageDay{}, err
 	}
 	if err := d.usageTools(ctx, w, seat, name); err != nil {
+		return UsageDay{}, err
+	}
+	held, err := d.usageBusy(ctx, w, seat, name)
+	if err != nil {
 		return UsageDay{}, err
 	}
 	schedules, err := d.usageSchedules(ctx, w)
@@ -828,7 +825,7 @@ func (d *DB) UsageForDay(ctx context.Context, w UsageWindow) (UsageDay, error) {
 		return UsageDay{}, err
 	}
 
-	out := UsageDay{Schedules: schedules, People: people, RepoReads: repoReads}
+	out := UsageDay{Schedules: schedules, People: people, RepoReads: repoReads, Held: held}
 	for _, id := range slices.Sorted(maps.Keys(seats)) {
 		out.Seats = append(out.Seats, *seats[id])
 	}
