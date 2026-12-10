@@ -547,9 +547,10 @@ What the wider window admits is held per channel:
   believed, logged once per pair of boots and counted
   (`crewlet.assistant.duplicate_boots`). A stop naming no node, or no node's
   boot, stops nothing anywhere, and a row naming none leaves the stop
-  unavailable. A stop or replay nobody answers reads the runner gone only once
-  no process of its node holds an Ask Crewlet runner lease
-  (`coord.ClassAssistantRunner`), which a process holds from its fleet's start
+  unavailable. A stop nobody answers reads the runner gone only once the
+  process its row names holds no Ask Crewlet runner lease
+  (`coord.ClassAssistantRunner`), and a replay, which names a node, once no
+  process of that node holds one; a process holds it from its fleet's start
   until it has ended every turn it ran, through a drain that gives presence up.
 - An Ask Crewlet replay carries its asker's wait, which the running node counts
   from the request's arrival on its own clock to end its read while the asker

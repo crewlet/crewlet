@@ -387,10 +387,11 @@ flowchart TD
   its signed answer. An Ask Crewlet stop names the process its turn's row
   recorded when the turn started, so a node draining with its presence lease
   given up still stops its turns, and a row an older build wrote, naming no
-  boot, leaves the stop unavailable and the turn open. A stop or a replay nobody
-  answers reads the turn's runner gone only once no process of its node holds an
-  Ask Crewlet runner lease, which a process holds from its start until it has
-  ended every turn it ran, through a drain; until then the turn stays open. A
+  boot, leaves the stop unavailable and the turn open. A stop nobody answers
+  reads the turn's runner gone only once the process its row names holds no Ask
+  Crewlet runner lease, and a replay, which names a node, once no process of
+  that node holds one; a process holds it from its start until it has ended
+  every turn it ran, through a drain, and until then the turn stays open. A
   restart is no fault: the asker asks the boot the answer names once more at
   once, inside the same wait, and never counts the node as silent. The answer
   names the boot because after a crash the old process's presence lease stays

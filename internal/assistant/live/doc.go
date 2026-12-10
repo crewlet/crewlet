@@ -53,11 +53,13 @@
 // deadline and two clocks' allowance ([ReplayClockAllowance],
 // [StopClockAllowance]), and a copy inside it is refused by the process that
 // took it; after a restart a stop's copy names an earlier boot. A request
-// nobody answers is a runner gone only when no process of its node holds a
-// runner lease (coord.ClassAssistantRunner, runner.go): every process holds one
-// from its fleet's start until it has ended every turn it ran, through a drain
-// that gives presence up, so a draining node's turns are never read as gone
-// while they run. A store that cannot be read is never gone, since a live
+// nobody answers is a runner gone only when the process a stop names, or every
+// process of the node a replay names, holds no runner lease
+// (coord.ClassAssistantRunner, runner.go): a turn runs in the one process its
+// row names, since a retried opening starts nothing and a resume rewrites the
+// row. Every process holds one from its fleet's start until it has ended every
+// turn it ran, through a drain that gives presence up, so a draining node's
+// turns are never read as gone while they run. A store that cannot be read is never gone, since a live
 // runner would be misreported as dead. A runner that died is answered by the
 // persisted transcript as a snapshot, and the turn is closed interrupted by
 // exactly one node.

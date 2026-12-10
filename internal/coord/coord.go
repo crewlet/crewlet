@@ -763,8 +763,8 @@ const (
 	// ClassAssistantRunner is an engine process's Ask Crewlet RUNNER lease:
 	// the process still runs the turns it started and answers the fleet's
 	// replays and stops of them (internal/assistant/live), so a turn whose
-	// runner answers nothing is closed interrupted only once no process of
-	// its node holds one. One per process incarnation
+	// runner answers nothing is closed interrupted only once its process
+	// holds none. One per process incarnation
 	// ([AssistantRunnerResource]), held through a drain as [ClassTaker] is,
 	// with its tokens from the class's one counter for the taker's reason;
 	// ungated and uncounted by the gate. Coord's own class rather than the

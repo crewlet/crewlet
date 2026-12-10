@@ -232,9 +232,8 @@ const (
 	// and the client asks again.
 	ReachUnreachable Reach = "unreachable"
 	// ReachGone is a runner that is gone: its node said it is not running
-	// the turn, or no process of its node holds a runner lease
-	// ([coord.ClassAssistantRunner]). The turn died with it and is closed
-	// interrupted.
+	// the turn, or holds no runner lease ([coord.ClassAssistantRunner];
+	// [Fleet.absent]). The turn died with it and is closed interrupted.
 	ReachGone Reach = "gone"
 )
 
@@ -655,10 +654,10 @@ func (f *Fleet) catchUp(ctx context.Context, owner, turn uuid.UUID, node string,
 // row names it ([StopRequest.To]), answering the state it ended in. It is
 // asked first, and the runner leases are read only when nobody answers
 // ([Fleet.absent]). A node that restarted since answers
-// [AnswerRestarted] with the boot it runs now, asked ONCE more at once, since
-// a turn retried after a restart keeps its id; a `restarted` answering that
-// follow is two processes as one node ([Fleet.twinBoots]), believed in
-// nothing. A row naming no boot, an older build's, is an error, never gone.
+// [AnswerRestarted] with the boot it runs now, asked ONCE more at once, so the
+// answer is the running boot's own word that it does not run the turn; a
+// `restarted` answering that follow is two processes as one node
+// ([Fleet.twinBoots]), believed in nothing. A row naming no boot, an older build's, is an error, never gone.
 func (f *Fleet) Stop(ctx context.Context, owner, turn uuid.UUID, process string) (wire.TurnState,
 	Reach, error) {
 
@@ -681,7 +680,9 @@ func (f *Fleet) Stop(ctx context.Context, owner, turn uuid.UUID, process string)
 		case !answered && followed:
 			return "", ReachUnreachable, nil
 		case !answered:
-			return "", f.absent(ctx, node), nil
+			return "", f.absent(ctx, node, func() (bool, error) {
+				return runnerHeld(ctx, f.leases, process)
+			}), nil
 		case reply.Answer != AnswerRestarted:
 			return stopped(node, turn, reply)
 		case followed:
@@ -761,21 +762,22 @@ func (t *twinsLog) fresh(node, pair string) bool {
 	return before != pair
 }
 
-// absent is what a request to node nobody answered found: gone where no
-// process of node holds a runner lease, and unreachable where one does, or the
-// store cannot say. Any process of the node, not only the boot a stop named:
-// a later boot runs a turn retried after a restart under the same id, and a
-// replay names a node. A store that cannot answer is logged rather than
-// returned: the turn is left open, never ended on a guess.
-func (f *Fleet) absent(ctx context.Context, node string) Reach {
-	running, err := runners(ctx, f.leases)
+// absent is what a request nobody answered found: gone where no process
+// holds the runner lease it is judged by, unreachable where one does or the
+// store cannot say. A stop judges the one process its turn's row names
+// ([runnerHeld]): a turn runs in that process alone, since a retried opening
+// starts nothing and a resume rewrites the row. A replay, which names only a
+// node, judges every process of it ([runners]). A store that cannot answer is
+// logged rather than returned: the turn is left open, never ended on a guess.
+func (f *Fleet) absent(ctx context.Context, node string, running func() (bool, error)) Reach {
+	held, err := running()
 	if err != nil {
 		f.log.WarnContext(ctx, "assistant_runner_unknown", "node", node, "error", err,
 			"detail", "the runner did not answer and the coordination store could not say "+
-				"whether a process of its node still runs turns; the turn is left open")
+				"whether it still runs turns; the turn is left open")
 		return ReachUnreachable
 	}
-	if running[node] {
+	if held {
 		return ReachUnreachable
 	}
 	return ReachGone

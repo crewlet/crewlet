@@ -592,7 +592,41 @@ func TestASilentRunnerIsGoneOnlyOnceItsLeaseIs(t *testing.T) {
 				reach != tc.want {
 				t.Fatalf("an unanswered stop of %s = %q %v, want %q", tc.name, reach, err, tc.want)
 			}
+			if reach, err := asker.Follow(t.Context(), owner, turnB, "node-a", 0, &collector{}); err != nil ||
+				reach != tc.want {
+				t.Fatalf("an unanswered replay of %s = %q %v, want %q", tc.name, reach, err, tc.want)
+			}
 		})
+	}
+}
+
+// A STOP JUDGES THE SILENCE OF THE PROCESS ITS ROW NAMES, not its node's: a
+// turn runs in that process alone, so once it holds no runner lease the turn
+// is gone, even while a later boot of the node holds its own lease and does
+// not answer. A replay, which names only a node, still judges every process.
+//
+// Mutations, each red: judge the stop by node (runners): unreachable for as
+// long as the later boot stays silent; judge the replay by the named boot.
+func TestAStopJudgesTheSilenceOfTheProcessItsRowNames(t *testing.T) {
+	t.Parallel()
+	fleet := keysOf(t, "fleet-material", 1)
+	b := memory.NewBroker()
+	dead, _ := nodeAs(t, memory.NewBroker(), bootOf("node-a"), fleet, running(),
+		nodeOpts{leases: leasesOf(b)})
+	if err := dead.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	nodeAs(t, memory.NewBroker(), "node-a:boot-2", fleet, &server{}, nodeOpts{leases: leasesOf(b)})
+	asker, _ := node(t, b, "node-b", fleet, &server{})
+	if _, reach, err := asker.Stop(t.Context(), owner, turnB, bootOf("node-a")); err != nil ||
+		reach != ReachGone {
+		t.Fatalf("an unanswered stop of a dead boot's turn = %q %v, want %q while a later boot "+
+			"holds its lease silently", reach, err, ReachGone)
+	}
+	if reach, err := asker.Follow(t.Context(), owner, turnB, "node-a", 0, &collector{}); err != nil ||
+		reach != ReachUnreachable {
+		t.Fatalf("an unanswered replay of node-a = %q %v, want %q while a boot of it holds its lease",
+			reach, err, ReachUnreachable)
 	}
 }
 
@@ -629,6 +663,10 @@ func TestAnAskBudgetNotAboveTheReplyMarginIsRefused(t *testing.T) {
 type unreadableLeases struct{ *coordmem.Backend }
 
 func (unreadableLeases) ListLive(context.Context, coord.Class) ([]coord.Lease, error) {
+	return nil, errors.New("the coordination store is unreachable")
+}
+
+func (unreadableLeases) Get(context.Context, string) (*coord.Lease, error) {
 	return nil, errors.New("the coordination store is unreachable")
 }
 

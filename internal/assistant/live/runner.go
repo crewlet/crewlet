@@ -19,6 +19,7 @@ type Leases interface {
 	Renew(ctx context.Context, resource, owner string, epoch int64, ttl time.Duration) (bool, error)
 	Release(ctx context.Context, resource, owner string, epoch int64) (bool, error)
 	ListLive(ctx context.Context, class coord.Class) ([]coord.Lease, error)
+	Get(ctx context.Context, resource string) (*coord.Lease, error)
 }
 
 // runnerLease is this process's runner lease: claimed as its fleet starts,
@@ -150,6 +151,12 @@ func (r *runnerLease) release(ctx context.Context) error {
 	}
 	r.epoch = 0
 	return nil
+}
+
+// runnerHeld is whether process holds its runner lease, by the store's word.
+func runnerHeld(ctx context.Context, leases Leases, process string) (bool, error) {
+	lease, err := leases.Get(ctx, coord.AssistantRunnerResource(process))
+	return lease != nil && lease.Owner == process, err
 }
 
 // runners is every node a process holding a runner lease runs on now: the

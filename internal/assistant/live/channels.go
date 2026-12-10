@@ -326,7 +326,10 @@ func (f *Fleet) askReplay(ctx context.Context, owner, turn uuid.UUID, node strin
 		return replayPage{}, "", err
 	}
 	if !answered {
-		return replayPage{}, f.absent(ctx, node), nil
+		return replayPage{}, f.absent(ctx, node, func() (bool, error) {
+			running, unread := runners(ctx, f.leases)
+			return running[node], unread
+		}), nil
 	}
 	switch rep.Answer {
 	case AnswerDone:
