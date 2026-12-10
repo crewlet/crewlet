@@ -11,13 +11,11 @@ import (
 // lines, a token cut at a key, [cutTokensGrow]) is no longer than
 // [shortestMatch] says, and what [Secrets] makes of it grows by at most
 // [GrowthBound]'s num/den, as does each piece a value adds after an escaped
-// break; and the bound is reached, by a piece of a value or a rule's
-// shortest text, so it is no looser than the tables make it.
+// break; and a piece of a value or a rule's shortest text reaches the bound.
 //
 // Mutation: count a keyed rule's value as its marker's length, or leave out
 // of the bound the piece or the rule that reaches it, and a case goes red. A
-// key's block is below the bound today, so its case, not the bound's reach,
-// holds it.
+// key's block is below the bound, so its case, not the bound's reach, holds it.
 func TestTheGrowthBoundIsTheMostAnyRuleMakesOfWhatItReads(t *testing.T) {
 	t.Parallel()
 	num, den := GrowthBound()
