@@ -167,7 +167,7 @@ func TestTheCompanysWindowsStillHoldACappedPerson(t *testing.T) {
 // interrupted on the roster's word, so a store that cannot answer must never
 // read as an absent node.
 //
-// Mutation: answer (false, nil) on a read error and an unreachable store
+// Mutation: answer ("", nil) on a read error and an unreachable store
 // closes every remote turn interrupted.
 func TestTheRosterNeverReadsAnUnreachableStoreAsGone(t *testing.T) {
 	t.Parallel()
@@ -175,21 +175,30 @@ func TestTheRosterNeverReadsAnUnreachableStoreAsGone(t *testing.T) {
 	backend := coordmem.New()
 	roster := nodeRoster{coord: backend}
 	if lease, _, err := backend.TryAcquire(ctx, coord.NodeResource("node-a"),
-		coord.AcquireOptions{Owner: "node-a/1", TTL: time.Minute}); err != nil || lease == nil {
+		coord.AcquireOptions{Owner: testBoot("node-a"), TTL: time.Minute}); err != nil || lease == nil {
 		t.Fatalf("acquire node-a's presence: %v", err)
 	}
+	if boot, err := roster.Incarnation(ctx, "node-a"); err != nil || boot != testBoot("node-a") {
+		t.Fatalf("a node holding its lease reads %q, %v; want its lease's owner", boot, err)
+	}
+	if boot, err := roster.Incarnation(ctx, "node-b"); err != nil || boot != "" {
+		t.Fatalf("a node holding no lease reads %q, %v; want absent", boot, err)
+	}
 	if ok, err := roster.Present(ctx, "node-a"); err != nil || !ok {
-		t.Fatalf("a node holding its lease reads %v, %v; want present", ok, err)
+		t.Fatalf("a node holding its lease reads present %v, %v; want present", ok, err)
 	}
 	if ok, err := roster.Present(ctx, "node-b"); err != nil || ok {
-		t.Fatalf("a node holding no lease reads %v, %v; want absent", ok, err)
+		t.Fatalf("a node holding no lease reads present %v, %v; want absent", ok, err)
 	}
 	if nodes, err := roster.Nodes(ctx); err != nil || len(nodes) != 1 || nodes[0] != "node-a" {
 		t.Fatalf("the roster lists %v, %v; want node-a, the one node holding its lease", nodes, err)
 	}
 	down := nodeRoster{coord: unreachable{backend}}
+	if boot, err := down.Incarnation(ctx, "node-b"); err == nil {
+		t.Fatalf("an unreachable store reads %q with no error; want the error", boot)
+	}
 	if ok, err := down.Present(ctx, "node-b"); err == nil {
-		t.Fatalf("an unreachable store reads %v with no error; want the error", ok)
+		t.Fatalf("an unreachable store reads present %v with no error; want the error", ok)
 	}
 }
 

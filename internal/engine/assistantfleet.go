@@ -35,7 +35,8 @@ func AssistantFleet(e *Engine) (*live.Fleet, error) {
 	if err != nil {
 		return nil, err
 	}
-	return live.NewFleet(live.FleetOptions{Node: e.Node().ID(), Broker: e.backends.Queue,
+	return live.NewFleet(live.FleetOptions{Node: e.Node().ID(), Incarnation: e.incarnation,
+		Metrics: e.metrics, Broker: e.backends.Queue,
 		Roster: nodeRoster{coord: e.backends.Coord}, Cipher: e.cipher, Frames: wires.frames,
 		Replays: wires.replays, Stops: wires.stops, Answers: e.answerBudget, Held: idsHeld(e.metrics),
 		Taken: store.NewTakenRequests(e.backends.Store),
@@ -81,18 +82,30 @@ func newAssistantWires(ring recordseal.Keyring) (assistantWires, error) {
 	return w, nil
 }
 
-// nodeRoster is the fleet's roster as the assistant asks it: whether a node
-// still holds its presence lease (internal/coord's node class).
+// nodeRoster is the fleet's roster as the assistant and the sandbox ask it:
+// whether, and as which process, a node holds its presence lease
+// (internal/coord's node class).
 type nodeRoster struct{ coord coord.Backend }
 
 // Present reports whether node holds its presence lease now. An unreachable
 // store is an error, never an absent node.
 func (r nodeRoster) Present(ctx context.Context, node string) (bool, error) {
+	boot, err := r.Incarnation(ctx, node)
+	return boot != "", err
+}
+
+// Incarnation is the owner of node's presence lease now, the process running
+// as it, and empty where no lease is held. An unreachable store is an error,
+// never an absent node.
+func (r nodeRoster) Incarnation(ctx context.Context, node string) (string, error) {
 	lease, err := r.coord.Get(ctx, coord.NodeResource(node))
 	if err != nil {
-		return false, fmt.Errorf("engine: read node %s's presence: %w", node, err)
+		return "", fmt.Errorf("engine: read node %s's presence: %w", node, err)
 	}
-	return lease != nil, nil
+	if lease == nil {
+		return "", nil
+	}
+	return lease.Owner, nil
 }
 
 // Nodes is every node holding its presence lease now.

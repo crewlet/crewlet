@@ -82,20 +82,27 @@ func (s *spy) seen() [][]byte {
 	return append([][]byte(nil), s.payload...)
 }
 
-// roster is the fleet's presence: the nodes named are present.
-type roster map[string]bool
+// roster is the fleet's presence: each node named is present, running as the
+// incarnation it names.
+type roster map[string]string
 
-func (r roster) Present(_ context.Context, node string) (bool, error) { return r[node], nil }
+func (r roster) Incarnation(_ context.Context, node string) (string, error) { return r[node], nil }
 
 func (r roster) Nodes(context.Context) ([]string, error) {
 	var out []string
-	for n, ok := range r {
-		if ok {
+	for n, boot := range r {
+		if boot != "" {
 			out = append(out, n)
 		}
 	}
 	return out, nil
 }
+
+// bootOf is node's incarnation in these cases, as its presence lease names it.
+func bootOf(node string) string { return node + ":boot-1" }
+
+// twoNodes is the roster of node-a and node-b, each on its first boot.
+var twoNodes = roster{"node-a": bootOf("node-a"), "node-b": bootOf("node-b")}
 
 // server is a running node's turns, as the fleet half asks them.
 type server struct {
@@ -173,6 +180,14 @@ func nodeOver(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Serve
 func nodeLogged(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Server,
 	file signedask.Ledger, logger *slog.Logger) (*Fleet, *spy) {
 	t.Helper()
+	return nodeAs(t, b, bootOf(id), keys, s, file, logger, twoNodes)
+}
+
+// nodeAs is [nodeLogged] running as incarnation, its peers' boots read off r.
+func nodeAs(t *testing.T, b *memory.Broker, incarnation string, keys fleetKeys, s Server,
+	file signedask.Ledger, logger *slog.Logger, r roster) (*Fleet, *spy) {
+	t.Helper()
+	id, _, _ := strings.Cut(incarnation, ":")
 	q := b.Client()
 	if err := q.Start(t.Context()); err != nil {
 		t.Fatal(err)
@@ -192,8 +207,8 @@ func nodeLogged(t *testing.T, b *memory.Broker, id string, keys fleetKeys, s Ser
 		t.Fatal(err)
 	}
 	sp := &spy{Broker: q}
-	f, err := NewFleet(FleetOptions{Held: signedasktest.Uncounted, Node: id, Broker: sp, Roster: roster{"node-a": true,
-		"node-b": true}, Cipher: keys.cipher, Frames: frames, Replays: replays, Stops: stops,
+	f, err := NewFleet(FleetOptions{Held: signedasktest.Uncounted, Node: id, Incarnation: incarnation,
+		Broker: sp, Roster: r, Cipher: keys.cipher, Frames: frames, Replays: replays, Stops: stops,
 		Taken: file, Answers: queue.NewAnswerBudget(nil)})
 	if err != nil {
 		t.Fatal(err)
@@ -515,23 +530,22 @@ func TestTheRunnerRefusesAnotherPersonsTurn(t *testing.T) {
 
 // A STOP REPLAYED AT A NODE THAT RESTARTED STOPS NOTHING: a turn's id is its
 // client's key's, so the turn retried on the restarted node is the one a
-// captured stop names, and the node's own file still holds the stop's id. And
-// a stop whose id the file will not keep stops nothing either.
+// captured stop names, but the stop names the boot that ran it, which the
+// restarted node is not, and its own file still holds the stop's id. And a
+// stop whose id the file will not keep stops nothing either.
 //
 // Mutation: build the stop guard with signedask.Channel.Guard and keep nothing:
 // every stop is refused unrecorded, so the first is not carried out, red.
-// Mutation: KeptGuard starts empty: the replay stops the retried turn, red.
+// Mutation: addressedTo ignores the boot: the replay stops the retried turn,
+// red.
 func TestAStopReplayedAfterARestartStopsNothing(t *testing.T) {
 	t.Parallel()
 	fleet := keysOf(t, "fleet-material", 1)
 	file := signedasktest.NewLedger()
-	running := func() *server {
-		return &server{frames: map[uuid.UUID][]wire.Frame{turnB: {frameOf(turnB, 1, wire.EventDelta)}}}
-	}
 	first := running()
 	before, _ := nodeOver(t, memory.NewBroker(), "node-a", fleet, first, file)
 	stop, err := before.stops.SealRequest(StopRequest{V: FleetWireVersion, ID: signedask.NewID(),
-		Deadline: time.Now().Add(time.Minute), Node: "node-a", Owner: owner, Turn: turnB})
+		Deadline: time.Now().Add(time.Minute), To: bootOf("node-a"), Owner: owner, Turn: turnB})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,9 +554,9 @@ func TestAStopReplayedAfterARestartStopsNothing(t *testing.T) {
 	}
 
 	retried := running()
-	after, _ := nodeOver(t, memory.NewBroker(), "node-a", fleet, retried, file)
-	if out, err := after.answerStop(t.Context(), stop); err == nil || out != nil {
-		t.Errorf("the stop replayed after the restart was answered %q", out)
+	after, _ := nodeAs(t, memory.NewBroker(), "node-a:boot-2", fleet, retried, file, nil, twoNodes)
+	if _, err := after.answerStop(t.Context(), stop); err != nil {
+		t.Errorf("the stop replayed after the restart = %v; want it told the boot node-a runs now", err)
 	}
 	if len(retried.stopped) != 0 {
 		t.Fatalf("the stop replayed after the restart stopped the retried turn")
@@ -550,7 +564,7 @@ func TestAStopReplayedAfterARestartStopsNothing(t *testing.T) {
 
 	file.Refuse(errors.New("disk full"))
 	fresh, err := after.stops.SealRequest(StopRequest{V: FleetWireVersion, ID: signedask.NewID(),
-		Deadline: time.Now().Add(time.Minute), Node: "node-a", Owner: owner, Turn: turnB})
+		Deadline: time.Now().Add(time.Minute), To: "node-a:boot-2", Owner: owner, Turn: turnB})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -577,7 +591,7 @@ func TestAStopForAnotherNodeWritesNoRow(t *testing.T) {
 	logged := &aboveDebug{}
 	here, _ := nodeLogged(t, memory.NewBroker(), "node-a", fleet, srv, file, slog.New(logged))
 	stop, err := here.stops.SealRequest(StopRequest{V: FleetWireVersion, ID: signedask.NewID(),
-		Deadline: time.Now().Add(time.Minute), Node: "node-b", Owner: owner, Turn: turnB})
+		Deadline: time.Now().Add(time.Minute), To: bootOf("node-b"), Owner: owner, Turn: turnB})
 	if err != nil {
 		t.Fatal(err)
 	}

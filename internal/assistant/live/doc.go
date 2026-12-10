@@ -40,7 +40,16 @@
 // channel (internal/signedask's `assistant.replay` and `assistant.stop`, the
 // replayed pages encrypted the same way), whose server checks the turn's owner
 // before it answers (channels.go, `not_yours`) and which only the node a
-// request names answers. A request nobody answers is a runner gone only when
+// request names answers. A stop names the running node's process, its
+// presence lease's owner (`{node}:{boot}`), as an estate request does: another
+// boot of the node answers `restarted` naming the boot it runs now, asked once
+// more, and a second `restarted` is two processes under one node id, believed
+// in nothing ([Fleet.Stop]). A replay carries its asker's wait, which the
+// running node counts from the request's arrival on its own clock to end its
+// read a reply's margin before the asker stops listening, whatever either
+// clock reads; one carrying none is refused. Each channel admits a request
+// until its deadline and two clocks' allowance ([ReplayClockAllowance],
+// [StopClockAllowance]). A request nobody answers is a runner gone only when
 // the roster says its node left the fleet; a roster that cannot be read is
 // never gone, since a live runner would be misreported as dead. A runner that died is answered by the
 // persisted transcript as a snapshot, and the turn is closed interrupted by

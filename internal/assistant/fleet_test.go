@@ -30,10 +30,16 @@ import (
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
-// present is the fleet's roster: the nodes named are present.
+// present is the fleet's roster: the nodes named are present, each running as
+// its first boot ([bootOf]).
 type present map[string]bool
 
-func (p present) Present(_ context.Context, node string) (bool, error) { return p[node], nil }
+func (p present) Incarnation(_ context.Context, node string) (string, error) {
+	if !p[node] {
+		return "", nil
+	}
+	return bootOf(node), nil
+}
 
 func (p present) Nodes(context.Context) ([]string, error) {
 	var out []string
@@ -44,6 +50,9 @@ func (p present) Nodes(context.Context) ([]string, error) {
 	}
 	return out, nil
 }
+
+// bootOf is node's incarnation in these cases.
+func bootOf(node string) string { return node + ":boot-1" }
 
 // fleetOf is a fleet of two rigs, node-a and node-b, on one in-memory broker
 // and one replicated store, each with its fleet half started over its service.
@@ -84,7 +93,8 @@ func fleetAsking(t *testing.T, budget time.Duration, a, b evals.RigOptions) (*as
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, err := live.NewFleet(live.FleetOptions{Held: signedasktest.Uncounted, Node: node, Broker: q, Roster: roster,
+		f, err := live.NewFleet(live.FleetOptions{Held: signedasktest.Uncounted, Node: node,
+			Incarnation: bootOf(node), Broker: q, Roster: roster,
 			Cipher: cipher, Frames: frames, Replays: replays, Stops: stops, AskBudget: budget,
 			Taken: signedasktest.NewLedger(), Answers: queue.NewAnswerBudget(nil)})
 		if err != nil {
