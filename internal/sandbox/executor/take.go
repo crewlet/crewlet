@@ -275,7 +275,7 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	// scrubOf scrubs first, the archive at path, onto kept within b.
 	scrubOf := func(first io.Reader, path string, b scrubBounds) error {
 		reopen := func() (io.ReadCloser, error) {
-			again, openErr := box.OpenFile(ctx, path)
+			again, openErr := box.OpenFile(scrubbing, path)
 			if openErr != nil {
 				return nil, openErr
 			}
@@ -313,7 +313,9 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 			fallback = sandbox.CarryNoTime
 			var tryErr error
 			if fits {
-				trimmed, openErr := openCut(ctx, box, *cut)
+				// UNDER scrubbing, as every open of the scrub's: one the box
+				// stalls ends with the take's reader ([takenBody]).
+				trimmed, openErr := openCut(scrubbing, box, *cut)
 				if openErr == nil {
 					trimmed = reads.timed(trimmed)
 					if !out.reading(trimmed) {
@@ -558,14 +560,16 @@ var errTakeClosed = errors.New("executor: the session's reader was closed while 
 // ITS CLOSE ENDS EVERYTHING AND WAITS FOR IT. A read of the pipe in flight is
 // ended by the pipe's close, a write the scrub had blocked on it fails, and a
 // read of the box's archive the scrub had blocked on is ended by closing that
-// archive — so the scrub's goroutine returns, and the close waits for it: no
-// goroutine of a take outlives the reader the caller was handed.
+// archive, and an open of one by ending the scrub's context — so the scrub's
+// goroutine returns, and the close waits for it: no goroutine of a take
+// outlives the reader the caller was handed.
 type takenBody struct {
 	*io.PipeReader
 	done chan struct{}
-	// stopScrub ends the scrub's wait for a large slot ([passBudget]), and
-	// stopMeter the meter's, where the scrub did not write the whole take:
-	// the meter of one that did walks its tail whatever the reader does.
+	// stopScrub ends the scrub's wait for a large slot ([passBudget]) and its
+	// opens of the box's archives, and stopMeter the meter's wait, where the
+	// scrub did not write the whole take: the meter of one that did walks its
+	// tail whatever the reader does.
 	stopScrub, stopMeter context.CancelFunc
 
 	mu     sync.Mutex

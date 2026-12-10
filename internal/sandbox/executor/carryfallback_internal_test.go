@@ -96,6 +96,52 @@ func TestAWholeArchiveWhoseTextTheBoxGotWrongFallsBackToTheTrimmedOne(t *testing
 	}
 }
 
+// A TAKE CLOSED WHILE THE BOX STALLS ITS OPEN OF THE TRIMMED ARCHIVE ENDS AT
+// ONCE: the open runs under the scrub's context, which the reader's close
+// ends, never the take's alone, which would hold the close (and the fall
+// back's word) until the take's deadline.
+//
+// Mutation: open the trimmed archive under the take's context, and the close
+// waits on the stalled open.
+func TestATakeClosedWhileTheBoxStallsItsTrimmedArchiveEndsAtOnce(t *testing.T) {
+	t.Parallel()
+	pack := packedWholeOf(t, wordyBeforeCompaction(t))
+	left := time.Duration(int64(len(pack.trimmed)) * int64(time.Second) / (1 << 20))
+	const fast = 1 << 30
+	clock := &takeClock{at: time.Date(2200, 1, 1, 0, 0, 0, 0, time.UTC)}
+	ctx := &takeDeadline{Context: t.Context(), done: make(chan struct{})}
+	defer ctx.expire()
+	box := &pacedBox{FakeSandbox: pack.boxed(pack.word), clock: clock, pace: fast, ctx: ctx,
+		cutStalled: make(chan struct{})}
+	box.cut = PathsFor(box).SessionCapture()
+	r := NewCodex()
+	r.now, r.keptText = clock.now, 1
+	spool := sandbox.SessionSpool{Dir: t.TempDir(), Give: func(int64) {},
+		Take:    func(n int64) error { clock.advance(n, fast); return nil },
+		Spooled: func() { ctx.leave(clock.now(), left) }}
+	taken, err := r.TakeSession(ctx, box, sandbox.SessionTake{Spool: spool,
+		MaxBytes: executorkeep.SessionKeptMaxBytes, Session: codexThread, MediaApart: true, KeepPaceMiB: 1})
+	if err != nil || taken.Body == nil || taken.Fallback == nil {
+		t.Fatalf("the take: %+v, %v", taken, err)
+	}
+	select {
+	case <-box.cutStalled:
+	case <-time.After(10 * time.Second): //fixedwait:liveness
+		t.Fatal("the take never opened the trimmed archive")
+	}
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		_ = taken.Body.Close()
+		taken.Fallback()
+	}()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second): //fixedwait:liveness
+		t.Fatal("the take's close waited on the box's stalled open of the trimmed archive")
+	}
+}
+
 // wordyBeforeCompaction is the Codex fixture with 400 KB of words no
 // redaction or payload rule matches added to an answer before its compaction,
 // which a trim cuts: past what a spool's members may hold
@@ -182,7 +228,8 @@ func (d *takeDeadline) expire() { d.once.Do(func() { close(d.done) }) }
 // pacedBox is a box whose reads advance clock at pace bytes a second and fail
 // once ctx has ended, as a real box's stream does; cutOpening and cutOpened,
 // where set, run as the take opens the trimmed archive at cut sized
-// ([openCut]): before the open and after it.
+// ([openCut]): before the open and after it. Where cutStalled is set, that
+// open is closed on it and stalls until its own context ends.
 type pacedBox struct {
 	*sandbox.FakeSandbox
 	clock      *takeClock
@@ -191,6 +238,7 @@ type pacedBox struct {
 	cut        string
 	cutOpening func()
 	cutOpened  func()
+	cutStalled chan struct{}
 }
 
 func (b *pacedBox) paced(body io.ReadCloser) io.ReadCloser {
@@ -201,6 +249,11 @@ func (b *pacedBox) OpenTail(ctx context.Context, p string, n int64) (io.ReadClos
 	sized := p == b.cut && n != math.MaxInt64
 	if sized && b.cutOpening != nil {
 		b.cutOpening()
+	}
+	if sized && b.cutStalled != nil {
+		close(b.cutStalled)
+		<-ctx.Done()
+		return nil, 0, ctx.Err()
 	}
 	body, size, err := b.FakeSandbox.OpenTail(ctx, p, n)
 	if err != nil {
