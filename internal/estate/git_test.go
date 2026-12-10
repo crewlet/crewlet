@@ -212,7 +212,7 @@ func (f *fleet) gitletNodes(t *testing.T, names []string, idle ...string) map[st
 			half.node = &fakeGit{name: name}
 			halves[name] = half.node
 		}
-		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
+		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
 			Held:        signedasktest.Uncounted,
 			Incarnation: bootOf(name), Local: node, Git: half, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		})

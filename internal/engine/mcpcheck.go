@@ -116,7 +116,7 @@ const mcpCheckChannel = "mcp.check"
 // asks it ([mcpCheckAddressed]); its test runs on the request's wait
 // ([mcpCheckAsk.BudgetMS]). A copy inside the window is refused by the guard
 // at the process that took it; after a restart one copy may run the test once
-// more there ([mcpCheckAsk.Writes] says why that is accepted).
+// more there ([mcpCheckAsk.Binding] says why that is accepted).
 const mcpCheckClockAllowance = 2 * objstore.AssumedClockSkew
 
 // mcpCheckWire is the request and reply version this build speaks; a node
@@ -156,16 +156,13 @@ type mcpCheckAsk struct {
 	Values []mcpValueAsk `json:"values,omitempty"`
 }
 
+// Binding is the ask's id and deadline (internal/signedask). A test starts the
+// server, lists its tools and stops it, so a replay repeats a probe a person
+// asked for and changes no state: a node that restarted inside a request's
+// window ([mcpCheckClockAllowance]) may run its test once more, a draft's
+// included, the test a person with authority over the entry asked for, on a
+// node the request names.
 func (a mcpCheckAsk) Binding() (string, time.Time) { return a.ID, a.Deadline }
-
-// Writes is false (internal/signedask): a test starts the server, lists its
-// tools and stops it, so a replay repeats a probe a person asked for and
-// changes no state. And every node answers one, data or not, and a node
-// without data has no durable file to keep an id in (store.ErrScratchLedger).
-// So a node that restarted inside a request's window ([mcpCheckClockAllowance])
-// may run its test once more, a draft's included: the test a person with
-// authority over the entry asked for, on a node the request names.
-func (a mcpCheckAsk) Writes() bool { return false }
 
 // mcpValueAsk is a value under test as it crosses the broker, sealed.
 type mcpValueAsk struct {
@@ -533,7 +530,7 @@ func (e *Engine) answerMCPCheck(ctx context.Context, raw []byte) ([]byte, error)
 	// counted on; the channel's own clock admits it.
 	arrived := queue.Arrived(ctx)
 	self := e.selfNode()
-	admitted := e.mcpChecks.wire.AdmitTo(ctx, raw, e.mcpChecks.taken, e.mcpChecks.now(),
+	admitted := e.mcpChecks.wire.AdmitTo(raw, e.mcpChecks.taken, e.mcpChecks.now(),
 		func(ask mcpCheckAsk) bool { return mcpCheckAddressed(ask, self, e.holdsSeat) })
 	switch admitted.Disposition {
 	case signedask.Admitted:

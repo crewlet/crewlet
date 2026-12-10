@@ -83,10 +83,6 @@ type ReplayRequest struct {
 // Binding is the request's id and deadline (internal/signedask).
 func (r ReplayRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
-// Writes is false: a replay hands frames back and changes nothing
-// (internal/signedask).
-func (r ReplayRequest) Writes() bool { return false }
-
 // ReplayReply is the running node's answer: the page of frames, encrypted
 // under [ReplayAAD] in Page, where Answer is [AnswerDone].
 type ReplayReply struct {
@@ -121,14 +117,12 @@ type StopRequest struct {
 	Turn  uuid.UUID `json:"turn"`
 }
 
-// Binding is the request's id and deadline (internal/signedask).
+// Binding is the request's id and deadline (internal/signedask). A stop is
+// taken only by the boot it names ([StopRequest.To]), so a copy replayed after
+// a restart, even of a turn retried under the same id, is answered
+// `restarted` and stops nothing, and the guard refuses a copy inside one
+// process.
 func (r StopRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
-
-// Writes is false: a stop is taken only by the boot it names ([StopRequest.To]),
-// so a copy replayed after a restart, even of a turn retried under the same id,
-// is answered `restarted` and stops nothing, and the in-memory guard refuses a
-// copy inside one process (internal/signedask).
-func (r StopRequest) Writes() bool { return false }
 
 // StopReply is the running node's answer: the state the turn ended in, where
 // Answer is [AnswerDone]. A state and nothing a person wrote.
@@ -375,7 +369,7 @@ func admitted[Q addressed, R signedask.Reply](ctx context.Context, f *Fleet, ch 
 	var zero Q
 	// ADDRESSED BEFORE THE TAKE ([addressed.addressedTo]), so only the
 	// process running the turn keeps a stop.
-	a := ch.AdmitTo(ctx, raw, seen, f.now(), func(q Q) bool {
+	a := ch.AdmitTo(raw, seen, f.now(), func(q Q) bool {
 		return q.addressedTo(f.node, f.incarnation)
 	})
 	switch a.Disposition {

@@ -303,7 +303,7 @@ type replayingBroker struct {
 func (b *replayingBroker) Ask(ctx context.Context, subject string, request []byte,
 	want int) ([][]byte, error) {
 
-	asked := opened(ctx, request)
+	asked := opened(request)
 	b.mu.Lock()
 	kept := b.kept
 	b.mu.Unlock()

@@ -695,7 +695,7 @@ func newFleet(t *testing.T, names ...string) *fleet {
 	for _, name := range names {
 		node := &fakeNode{name: name, units: chartOf(name)}
 		f.nodes[name] = node
-		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
+		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
 			Held: signedasktest.Uncounted, Incarnation: bootOf(name), Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		})
 		if err != nil {
@@ -772,7 +772,7 @@ func (s silencer) Serve(ctx context.Context, subject string, answers int,
 	return s.q.Serve(ctx, subject, answers, func(ctx context.Context, raw []byte) ([]byte, error) {
 		// Opened as a fleet member reads it: the zero request where it is
 		// not the fleet's.
-		req := opened(ctx, raw)
+		req := opened(raw)
 		s.node.mu.Lock()
 		s.node.requests++
 		if req.AcceptLagging {

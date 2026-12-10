@@ -130,7 +130,7 @@ func newTwinFleet(t *testing.T, refusalFirst bool, boots ...string) *twinFleet {
 	f := &twinFleet{refusalFirst: refusalFirst, handlers: map[string][]queue.AnswerFunc{},
 		b: &fakeNode{name: "data-b", units: chartOf("data-b")}}
 	serve := func(incarnation string, node *fakeNode) {
-		if _, err := Serve(t.Context(), f, ServerOptions{Taken: signedasktest.NewLedger(),
+		if _, err := Serve(t.Context(), f, ServerOptions{
 			Held: signedasktest.Uncounted, Incarnation: incarnation, Local: node, Seams: node.seams(),
 			Envelopes: fleetEnvelopes}); err != nil {
 			t.Fatal(err)
@@ -188,7 +188,7 @@ func (f *twinFleet) Ask(ctx context.Context, subject string, payload []byte, wan
 	f.mu.Lock()
 	handlers := slices.Clone(f.handlers[subject])
 	f.mu.Unlock()
-	id := opened(ctx, payload).ID
+	id := opened(payload).ID
 	var refusals, answers [][]byte
 	for _, h := range handlers {
 		answering, replied := queue.Replying(queue.Arriving(context.WithoutCancel(ctx), time.Now()))

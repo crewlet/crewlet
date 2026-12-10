@@ -290,7 +290,7 @@ func (m *member) route(t testing.TB) {
 	// A BOOT OF ITS OWN each time it routes, as a process's start mints one,
 	// which the placement names from then on.
 	process := incarnation.New(m.id)
-	withdraw, err := estate.Serve(m.c.life.Context(), m.q, estate.ServerOptions{Taken: signedasktest.NewLedger(),
+	withdraw, err := estate.Serve(m.c.life.Context(), m.q, estate.ServerOptions{
 		Held:        signedasktest.Uncounted,
 		Incarnation: process, Local: memberCopy{m}, Git: memberGit{m}, Envelopes: clusterEnvelopes})
 	if err != nil {

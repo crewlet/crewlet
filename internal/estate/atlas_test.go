@@ -64,7 +64,7 @@ func TestTheAtlasFacadesAskExactlyTheAtlasOperations(t *testing.T) {
 				t.Errorf("%s.%s asked %d operations, want one", v.Type().Name(), method, len(sent))
 				continue
 			}
-			got[opened(t.Context(), sent[0].payload).Op] = true
+			got[opened(sent[0].payload).Op] = true
 		}
 		want := map[string]bool{}
 		for name, spec := range registry {
@@ -186,7 +186,7 @@ func TestAPersonsAtlasWriteFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
 	desk := &atlasDesk{}
-	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
+	stop, err := Serve(t.Context(), f.start(t), ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: bootOf("data-d"), Local: desk, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
@@ -251,7 +251,7 @@ func TestAnAgentsAtlasRecordFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
 	desk := &atlasDesk{}
-	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
+	stop, err := Serve(t.Context(), f.start(t), ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: bootOf("data-d"), Local: desk, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {
@@ -295,7 +295,7 @@ func TestTheAtlasLogReadFromANodeWithoutDataCrossesWhole(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
 	desk := &atlasDesk{}
-	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(),
+	stop, err := Serve(t.Context(), f.start(t), ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: bootOf("data-d"), Local: desk, Envelopes: fleetEnvelopes,
 	})
 	if err != nil {

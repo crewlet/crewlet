@@ -47,7 +47,7 @@ const Channel = "seat.steer"
 // note until its deadline plus this by its own clock; the offer is a handoff in
 // memory, bounded by nothing else. A copy inside the window is refused by the
 // guard at the process that took it, a restarted desk holds no turn to offer
-// it to ([Request.Writes]), and a note filed on a run's record is kept once
+// it to ([Request.Binding]), and a note filed on a run's record is kept once
 // by its NoteID.
 const ClockAllowance = 2 * objstore.AssumedClockSkew
 
@@ -88,18 +88,15 @@ type Request struct {
 }
 
 // Binding is the request's id and deadline, as its envelope binds them
-// (internal/signedask).
+// (internal/signedask). No replay of a note, an offer included, outlives the
+// process that took it: the running node's desk answers only for the turns it
+// holds in memory, a first segment it boxed under a run id minted for that
+// turn (internal/engine's openSteer and newRunID), or one it ended or handed
+// to the run's record. A restarted desk holds none, and a parked turn resuming
+// after a restart opens no box, so a replayed note is answered as no turn's.
+// A note that does reach a run's record, filed again, is kept once by its
+// NoteID (sandbox's NoteDuplicate).
 func (r Request) Binding() (string, time.Time) { return r.ID, r.Deadline }
-
-// Writes is false, an offer included, because no replay of one can outlive
-// the process that took it (internal/signedask). The running node's desk
-// answers only for the turns it holds in memory: a first segment it boxed
-// under a run id minted for that turn (internal/engine's openSteer and
-// newRunID), or one it ended or handed to the run's record. A restarted desk
-// holds none, and a parked turn resuming after a restart opens no box, so a
-// replayed note is answered as no turn's. A note that does reach a run's
-// record, filed again, is kept once by its NoteID (sandbox's NoteDuplicate).
-func (r Request) Writes() bool { return false }
 
 // Reply is the running node's answer. Only the node holding the turn sends
 // one.
