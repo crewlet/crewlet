@@ -1612,8 +1612,8 @@ var _ builtin.ChannelDirectory = liveChannels{}
 //
 // BOTH HALVES, since each alone admits a promise nobody can keep: a company
 // surface the seat has no bot on gives it no tools, and a bot on a surface the
-// company turned off has no transport. Mattermost is switched by `enabled`,
-// Slack is on by being declared ([Engine.startNotifications]'s rule).
+// company turned off has no transport. Slack is on by being declared
+// ([Engine.startNotifications]'s rule).
 //
 // THE ENGINE'S OWN CHAT NEEDS NO BOT: an agent seat of a Chatlet company posts
 // as itself ([decision.InformChat]) into a public unit room.
@@ -1627,10 +1627,6 @@ func (c liveChannels) ChatSurfaces(handle string) []decision.InformSurface {
 		return nil
 	}
 	var out []decision.InformSurface
-	if mm := company.Config.Integrations.Mattermost; mm != nil && mm.Enabled &&
-		seat.Mattermost.BotToken != "" {
-		out = append(out, decision.InformMattermost)
-	}
 	if company.Config.Integrations.Slack != nil && seat.Slack.BotToken != "" {
 		out = append(out, decision.InformSlack)
 	}

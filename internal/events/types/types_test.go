@@ -1140,7 +1140,7 @@ func TestATriggerNamesWhatStartedTheTurn(t *testing.T) {
 		"an alarm": {events.New(ExternalNotification{NotificationSource: "alarms",
 			Origin: TriggerOrigin{Kind: OriginAlarm, ID: "feed_stopped:code", Reason: "fired"}}, trace),
 			TriggerOrigin{Kind: OriginAlarm, ID: "feed_stopped:code", Reason: "fired"}},
-		"a vendor's message": {events.New(ExternalNotification{NotificationSource: "mattermost"},
+		"a vendor's message": {events.New(ExternalNotification{NotificationSource: "slack"},
 			trace), TriggerOrigin{}},
 		"a burst of messages": {events.New(ExternalNotification{NotificationSource: "chat",
 			Origin: chat, Messages: []CoalescedMessage{{Origin: early}, {Origin: chat}}}, trace),

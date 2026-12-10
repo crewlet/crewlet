@@ -19,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
-	"github.com/crewlet/crewlet/internal/mattermost"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -41,12 +40,11 @@ import (
 
 // setupPasses are the third-party apps this build can provision over the API.
 //
-// GitLab and Mattermost create an account per agent, which outlives the run
-// and is visible company-wide, so they run only on the admin token the
-// company document holds ([gitlab.AdminCredential]) and the pass never
-// deletes: decommissioning is the command line's, since a company mid-edit
-// looks exactly like one that removed a seat. Mattermost registers no hook
-// (an outbound websocket per seat). The per-agent identities of Slack (app
+// GitLab creates an account per agent, which outlives the run and is visible
+// company-wide, so it runs only on the admin token the company document holds
+// ([gitlab.AdminCredential]) and the pass never deletes: decommissioning is
+// the command line's, since a company mid-edit looks exactly like one that
+// removed a seat. The per-agent identities of Slack (app
 // manifest, D11; the install stays a person's click), Cloudflare, Scaleway,
 // Google Cloud and SSH are the access sync's alone.
 func (e *Engine) setupPasses() []setup.Pass {
@@ -56,7 +54,6 @@ func (e *Engine) setupPasses() []setup.Pass {
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
 		&gitlabPass{engine: e},
-		&mattermostPass{engine: e},
 		&datadogPass{engine: e},
 		&cloudflarePass{engine: e},
 		&scalewayPass{engine: e},
@@ -370,10 +367,6 @@ func (p *githubPass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 	return provision.Removed{}, nil
 }
 
-// NO TEARDOWN for Mattermost: it has no inbound registration to withdraw, and
-// every agent's bot is turned off, or removed when asked, by the disconnect's
-// access sync ([Engine.tearDownSeatAccess]) from the account ledger.
-
 // datadogPass adapts datadog.Reconcile to the pass contract.
 type datadogPass struct{ engine *Engine }
 
@@ -391,7 +384,7 @@ func (p *datadogPass) Run(ctx context.Context, in setup.PassInput) ([]integratio
 func (p *datadogPass) run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
 	company := p.engine.Company()
 	cfg := company.Config.Integrations.Datadog
-	// Disabled is not configured, as for gitlab, github and mattermost:
+	// Disabled is not configured, as for gitlab and github:
 	// `enabled: false` is the gesture after a leaked webhook token, and
 	// `Datadog.validate` does not check a disabled block, so its fields may
 	// be incoherent.
@@ -960,73 +953,6 @@ func (p *gitlabPass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 	return gitlab.Teardown(ctx, gitlab.TeardownOptions{
 		Client: client, Config: cfg,
 	})
-}
-
-// mattermostPass adapts mattermost.Reconcile to the pass contract.
-type mattermostPass struct{ engine *Engine }
-
-func (*mattermostPass) Kind() integration.Kind { return integration.KindMattermost }
-
-// Needs is nil, for the reason GitLab's is: the administrator token is held
-// in the company document.
-func (*mattermostPass) Needs() *setup.Requirement { return nil }
-
-// Run is the company-level pass, then the agents' own access ([Engine.withSeatAccess]).
-func (p *mattermostPass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccess(ctx, p.Kind(), in, p.run)
-}
-
-func (p *mattermostPass) run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.Mattermost
-	if cfg == nil || !cfg.Enabled {
-		return nil, integration.ErrNotConfigured
-	}
-	// The people, as the running transport last found them
-	// ([mattermost.Transport.PeopleFindings]), on every reporting return:
-	// they are no part of provisioning, so a company with hand-made bots and
-	// no admin token still gets them.
-	people := p.engine.Mattermost().PeopleFindings()
-	env := p.engine.resolver()
-	admin := mattermost.AdminToken(cfg, env, in.Operator)
-	if admin == "" {
-		return append([]integration.Finding{{
-			Kind: integration.FindingCredentialMissing,
-			Detail: "no administrator token resolved, and the bots' own tokens " +
-				"are what the access sync mints, so it cannot bootstrap itself from them",
-		}}, people...), nil
-	}
-	// Only a company that provisions its bots: a per-run admin token cannot
-	// make this pass manage bots nobody asked it to (the setup route refuses
-	// such a run too).
-	if cfg.Provisioning == nil {
-		return nil, fmt.Errorf("engine: mattermost pass: %w", integration.ErrNotConfigured)
-	}
-	// NO SEATS: every agent's account is the access sync's, which runs after
-	// this ([Engine.withSeatAccess]); this converges the company's half.
-	client, err := mattermost.NewClient(mattermost.ClientOptions{
-		URL: env.Value(cfg.URL), Token: admin,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: mattermost pass: %w", err)
-	}
-	// The company's half: whether the instance lets this engine provision,
-	// and each bot's display name. No webhook base: it registers nothing.
-	managed, err := p.engine.seatAccessAccounts(ctx, integration.KindMattermost)
-	if err != nil {
-		return nil, fmt.Errorf("engine: mattermost pass: %w", err)
-	}
-	res, err := mattermost.Reconcile(ctx, mattermost.Options{
-		Client: client, Config: cfg, Org: company.Org, ReadOnly: in.Sink == nil,
-		// THE AGENTS' BOTS, the only ones the pass renames: those the
-		// ledger records, so a bot somebody else made under a seat's
-		// username keeps its name.
-		Managed: managed,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: mattermost pass: %w", err)
-	}
-	return append(res.Findings(), people...), nil
 }
 
 // githubPass adapts github.Reconcile to the pass contract.

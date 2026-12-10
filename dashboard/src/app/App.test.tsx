@@ -1550,7 +1550,7 @@ test("a chat address on a company not running Chatlet says where it talks", asyn
     handle: "ana",
     grants: ["chatlet"],
     acts: [],
-    chat_vendors: ["mattermost"],
+    chat_vendors: ["slack"],
   };
   const store = new Store();
   store.applyOrg(
@@ -1572,7 +1572,7 @@ test("a chat address on a company not running Chatlet says where it talks", asyn
       </Router>
     </ClientContext.Provider>,
   );
-  expect(await screen.findByText("This company talks on Mattermost")).toBeTruthy();
+  expect(await screen.findByText("This company talks on Slack")).toBeTruthy();
   expect(asked.filter((w) => w.startsWith("chat_"))).toEqual([]);
   expect(screen.queryByRole("navigation", { name: "Your rooms" })).toBeNull();
 });

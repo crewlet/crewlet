@@ -73,9 +73,9 @@ func (e *Engine) SlackApps() map[string]string {
 // this a Slack connected after boot, or a seat's rotated token, routes
 // nowhere (`inbound_source_unparsed`) until a restart.
 //
-// Rebuilt on every apply, unlike [Engine.reconcileMattermost]'s socket per
-// seat: what is torn down is an HTTP client and a working-indicator driver,
-// since Slack's inbound half is this engine's own API edge.
+// Rebuilt on every apply, with no fingerprint guard: what is torn down is an
+// HTTP client and a working-indicator driver, since Slack's inbound half is
+// this engine's own API edge.
 func (e *Engine) reconcileSlack(ctx context.Context, c *Company) {
 	cfg := c.Config.Integrations.Slack
 	e.notify.mu.Lock()

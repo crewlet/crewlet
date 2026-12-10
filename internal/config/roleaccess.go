@@ -26,7 +26,7 @@ func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return append([]string{"slack", "mattermost", "jira", "confluence", "github", "gitlab", "datadog", "cloudflare", "expo", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
+	return append([]string{"slack", "jira", "confluence", "github", "gitlab", "datadog", "cloudflare", "expo", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -46,10 +46,6 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 	case "confluence":
 		if in.Confluence != nil {
 			return "spaces", in.Confluence.Spaces
-		}
-	case "mattermost":
-		if in.Mattermost != nil {
-			return "channels", in.Mattermost.Channels
 		}
 	case "github":
 		if in.GitHub != nil {
@@ -142,10 +138,6 @@ func (r *Role) seatEnabledField(lane string) **bool {
 		if in.Slack != nil {
 			return &in.Slack.Enabled
 		}
-	case "mattermost":
-		if in.Mattermost != nil {
-			return &in.Mattermost.Enabled
-		}
 	case "cloudflare":
 		if in.Cloudflare != nil {
 			return &in.Cloudflare.Enabled
@@ -186,7 +178,7 @@ func (r *Role) seatEnabledField(lane string) **bool {
 // each once.
 //
 // A disconnect that dropped only the company's block would write a document its own rules
-// refuse, since an agent on at Mattermost, Jira, Confluence or SSH needs the company's
+// refuse, since an agent on at Jira, Confluence or SSH needs the company's
 // connection ([Company.connected]). The engine turns those agents off at the vendor; this says
 // the same in the document, in the same revision.
 //
@@ -290,26 +282,6 @@ func GitLabRoles() []int {
 	return []int{
 		GitLabRoleGuest, GitLabRolePlanner, GitLabRoleReporter,
 		GitLabRoleDeveloper, GitLabRoleMaintainer, GitLabRoleOwner,
-	}
-}
-
-// Mattermost's role names a bot account can hold, in its own spelling.
-const (
-	MattermostSystemUser          = "system_user"
-	MattermostSystemPostAllPublic = "system_post_all_public"
-	MattermostSystemPostAll       = "system_post_all"
-	MattermostSystemAdmin         = "system_admin"
-)
-
-// MattermostRoleSets is every set of roles a seat's bot may hold, least access
-// first: Member; Member with post:channels; Member with post:all; System
-// Admin. Each is in Mattermost's own space-separated order.
-func MattermostRoleSets() [][]string {
-	return [][]string{
-		{MattermostSystemUser},
-		{MattermostSystemUser, MattermostSystemPostAllPublic},
-		{MattermostSystemUser, MattermostSystemPostAll},
-		{MattermostSystemAdmin, MattermostSystemUser},
 	}
 }
 

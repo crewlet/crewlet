@@ -897,13 +897,11 @@ export function widensPermissions(
 
 /**
  * The quiet hint under a seat that is on with an empty scope, where an empty
- * scope is literal (Mattermost: no channels) or refused (`scope_required`),
- * or null.
+ * scope is refused (`scope_required`), or null.
  */
 export function emptyScopeHint(lane: Lane, want: AccessDesired): string | null {
   if (managedOutside(lane) || !want.enabled || (want.scope ?? []).length > 0) return null;
   const words = laneWords(lane.key).scope;
-  if (words?.emptyOn) return words.emptyOn;
   if (!lane.scope_required) return null;
   const noun = (words?.noun ?? "scope").toLowerCase();
   return `Not in any ${words?.singular ?? "entry"} yet, so it can reach nothing. Choose its ${noun}.`;

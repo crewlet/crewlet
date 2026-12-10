@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -177,7 +176,7 @@ type Role struct {
 	HealthTools bool `yaml:"health_tools,omitempty" json:"health_tools,omitempty"`
 
 	// Integrations is this seat's own identity on external surfaces: its
-	// chat apps and its GitHub App. See [RoleIntegrations].
+	// chat app and its GitHub App. See [RoleIntegrations].
 	Integrations RoleIntegrations `yaml:"integrations,omitempty" json:"integrations,omitzero"`
 
 	// Project and Space are this seat's own tracker and knowledge
@@ -450,7 +449,7 @@ func (s *RoleSandbox) EnvValue(key string) (string, bool) {
 }
 
 // RoleIntegrations is a seat's own identity on external surfaces: the chat
-// apps it speaks as (Slack, Mattermost) and the GitHub App it acts as.
+// app it speaks as (Slack) and the GitHub App it acts as.
 //
 // The tracker project and knowledge container a seat owns are NOT here. They
 // are [Role.Project] and [Role.Space], beside this block, because each names
@@ -463,7 +462,6 @@ func (s *RoleSandbox) EnvValue(key string) (string, bool) {
 type RoleIntegrations struct {
 	GitHub          *RoleGitHub          `yaml:"github,omitempty" json:"github,omitempty" desc:"This seat's own GitHub App: whether it is on, its permissions, and where."`
 	Slack           *RoleSlack           `yaml:"slack,omitempty" json:"slack,omitempty" desc:"This seat's own Slack app: whether it is on."`
-	Mattermost      *RoleMattermost      `yaml:"mattermost,omitempty" json:"mattermost,omitempty" desc:"This seat's Mattermost bot: whether it is on, its roles and its channels."`
 	Datadog         *RoleDatadog         `yaml:"datadog,omitempty" json:"datadog,omitempty" desc:"This seat's Datadog service account: whether it is on and its role."`
 	GitLab          *RoleGitLab          `yaml:"gitlab,omitempty" json:"gitlab,omitempty" desc:"This seat's GitLab service account: whether it is on, its role and its projects."`
 	Jira            *RoleJira            `yaml:"jira,omitempty" json:"jira,omitempty" desc:"This seat's Jira access: whether it is on, its project role and its projects."`
@@ -488,7 +486,7 @@ type RoleIntegrations struct {
 
 // IsZero lets an unset block drop out of a round trip.
 func (r RoleIntegrations) IsZero() bool {
-	return r.GitHub == nil && r.Slack == nil && r.Mattermost == nil &&
+	return r.GitHub == nil && r.Slack == nil &&
 		r.Datadog == nil && r.GitLab == nil && r.Jira == nil && r.Confluence == nil &&
 		r.Cloudflare == nil && r.Expo == nil && r.DigitalOcean == nil && r.Scaleway == nil && r.AWS == nil &&
 		r.GoogleCloud == nil && r.SSH == nil && !r.holdsGrowthSeat()
@@ -692,98 +690,30 @@ func (s *RoleSlack) validate(path Path) error {
 	return p.err()
 }
 
-// RoleMattermost is a seat's Mattermost bot.
-//
-// Unlike Slack a seat needs exactly ONE credential: the bot's personal
-// access token authenticates the inbound websocket, the outbound REST calls
-// and the MCP tool server alike. There is no signing secret because there
-// is no inbound webhook to verify.
-type RoleMattermost struct {
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent has a Mattermost bot. Off revokes its tokens and deactivates it."`
-
-	// Roles are the bot account's Mattermost roles, by Mattermost's own
-	// names: one of [MattermostRoleSets].
-	Roles []string `yaml:"roles,omitempty" json:"roles,omitempty" desc:"Mattermost roles: system_user, plus system_post_all_public or system_post_all, or system_admin."`
-
-	// Channels are the channels the bot is a member of, each within
-	// provisioning.channels where that list is set.
-	Channels []string `yaml:"channels,omitempty" json:"channels,omitempty" desc:"Channels this agent's bot is a member of."`
-
-	// BotToken is the bot account's personal access token. A whole-value
-	// ${VAR} is what makes the seat provisionable; a literal marks a
-	// manually managed bot, which the provisioner reports and leaves alone.
-	BotToken string `secret:"true" yaml:"bot_token,omitempty" json:"bot_token,omitempty" desc:"Bot personal access token; one credential covers everything."`
-
-	// Username defaults to the seat handle with the provisioning prefix
-	// applied. Set it only when the account already exists under another
-	// name.
-	//
-	// A literal username, or a POINTER: one whole ${VAR}, which the
-	// transport resolves where it is built ([envref.Resolve]) and never a
-	// reference inside other text, which it would send as written. Its js
-	// `pointer` directive is what lets the published schema admit that
-	// whole reference beside the pattern, and [RoleMattermost.validate]
-	// refuses exactly what the schema does.
-	Username string `yaml:"username,omitempty" json:"username,omitempty" js:"pattern=^[a-z0-9][a-z0-9._-]*$;pointer" desc:"Bot username, or one whole ${VAR} naming it; defaults to the seat handle."`
-}
-
-// validate checks a seat's Mattermost bot.
-//
-// BOTH FIELDS ARE READ BY THE TRANSPORT WITH [envref.Resolve], which resolves
-// a value only when the whole of it is one reference — see
-// [pointerOrLiteral]. The username is also held to the server's own grammar
-// when it is written out, and to [wholeReference] when it is not, which is
-// the rule the schema's `pointer` branch states: a username holds no
-// whitespace, so neither may the reference that names one.
-func (m *RoleMattermost) validate(path Path) error {
-	var p problems
-	pointerOrLiteral(&p, at(path, "bot_token"), m.BotToken)
-	username := at(path, "username")
-	switch {
-	case m.Username == "", wholeReference(m.Username):
-		// Unset, or a pointer: what it resolves to is decided on the node
-		// that builds the transport, and refusing the unresolved form
-		// would forbid naming the bot from the environment.
-	case pointerOrLiteral(&p, username, m.Username):
-	case !mattermostUsername.MatchString(m.Username):
-		hint := ""
-		if envref.Has(m.Username) {
-			// Only a whole reference with space around it reaches here.
-			hint = fmt.Sprintf(", and so does the ${VAR} that names one: write %q",
-				strings.TrimSpace(m.Username))
-		}
-		p.add(username, ErrUnknownValue,
-			"%q: Mattermost usernames are lowercase and contain only letters, "+
-				"digits, '.', '-' and '_', starting with a letter or digit%s", m.Username, hint)
-	}
-	return p.err()
-}
-
 // pointerOrLiteral refuses a ${VAR} written INSIDE other text in a field its
-// consumer reads with [envref.Resolve], reporting whether it did.
+// consumer reads with [envref.Resolve].
 //
-// Those consumers — the Slack and Mattermost transports — resolve a value only
-// when the WHOLE of it is one reference, and take anything else as the literal
+// That consumer, the Slack transport, resolves a value only when the WHOLE of
+// it is one reference, and takes anything else as the literal
 // it looks like: `bot-${SUFFIX}` would reach the server as written, braces and
-// all, as a username nobody holds or a token that authenticates nobody. It is
+// all, as a token that authenticates nobody. It is
 // narrower than the rest of Tier B, whose pointers are expanded wherever they
 // sit ([Resolver.Expand]), and deliberately so — a credential a provisioner
 // mints has to be the whole of one variable ([envref.Whole]) — which is why the
 // refusal is stated here, where the author is still looking at the field,
 // rather than discovered as an authentication failure on a running node.
-func pointerOrLiteral(p *problems, path Path, value string) bool {
+func pointerOrLiteral(p *problems, path Path, value string) {
 	if !envref.Has(value) {
-		return false
+		return
 	}
 	if _, whole := envref.Whole(value); whole {
-		return false
+		return
 	}
 	p.add(path, ErrShape,
 		"%q has a ${VAR} inside other text, and this field is resolved only when "+
 			"the whole value is one reference: anything else is sent to the server "+
 			"as written, braces and all. Write the whole value as one ${VAR}, or "+
 			"write it out", value)
-	return true
 }
 
 func (r *Role) validate(path Path) error {
@@ -799,9 +729,6 @@ func (r *Role) validate(path Path) error {
 	}
 	if s := r.Integrations.Slack; s != nil {
 		p.wrap(s.validate(at(path, "integrations.slack")))
-	}
-	if r.Integrations.Mattermost != nil {
-		p.wrap(r.Integrations.Mattermost.validate(at(path, "integrations.mattermost")))
 	}
 	if r.Sandbox != nil {
 		p.wrap(r.Sandbox.validate(at(path, "sandbox")))
@@ -864,12 +791,6 @@ func (r *Role) Seat() *org.Role {
 		seat.Slack = org.SlackIdentity{
 			BotToken:      s.BotToken,
 			SigningSecret: s.SigningSecret,
-		}
-	}
-	if m := r.Integrations.Mattermost; m != nil {
-		seat.Mattermost = org.MattermostIdentity{
-			BotToken: m.BotToken,
-			Username: m.Username,
 		}
 	}
 	// AND THE CODE HOST'S, which this conversion used to DROP. Everything
@@ -1121,9 +1042,9 @@ const MaxUnitID = 64
 // types the name back into tool calls, so `#eng`, `C_BACKEND` and
 // `Engineering (private)` each fail differently.
 //
-// The set is the INTERSECTION of Mattermost's, Slack's and Chatlet's
-// grammars (lowercase alphanumerics, `-`, `_`, up to 64: the shortest limit,
-// and a truncating one would give two units one room), so a backend switch
+// The set is the INTERSECTION of Slack's and Chatlet's grammars (lowercase
+// alphanumerics, `-`, `_`, up to 64: the shorter limit, and a truncating one
+// would give two units one room), so a backend switch
 // needs no chart rewrite. It differs from [entityID] in the first character
 // on purpose: an id is a minted key, a channel an address where `2fa-rollout`
 // is ordinary. Compiled at first use, not init: Gitlet's push hook is this

@@ -3,10 +3,9 @@
 //
 // # What it is for
 //
-// A company running Crewlet talks to itself, and until now that talking had
-// to happen in somebody else's workspace — Mattermost or Slack — which meant
-// a company that configures neither has no way for a person to say anything
-// to a seat at all. This is the first-party alternative, on exactly the terms
+// A company running Crewlet talks to itself, and without this that talking
+// happens in somebody else's workspace (Slack), so a company that configures
+// none has no way for a person to say anything to a seat at all. This is the first-party alternative, on exactly the terms
 // [github.com/crewlet/crewlet/internal/worklet] is Worklet's and
 // [github.com/crewlet/crewlet/internal/doclet] is Doclet's: every change is
 // ONE RECORD on an ordered stream, arbitrated at the broker on the subject of
@@ -533,9 +532,9 @@ func NormalizeName(name string) string {
 //
 // THE UNDERSCORE IS ADMITTED: a unit's channel is one name for every chat
 // backend ([github.com/crewlet/crewlet/internal/config]'s grammar is this one)
-// and Slack and Mattermost admit it; it risks nothing, since a subject carries
-// only a digest ([ChannelToken]). Not org.ValidHandle: that has no length bound
-// and widening it re-derives every agent id, so the namespaces must not move
+// and Slack admits it; it risks nothing, since a subject carries only a
+// digest ([ChannelToken]). Not org.ValidHandle: that has no length bound and
+// widening it re-derives every agent id, so the namespaces must not move
 // together. The bound and [MaxChannelName] must agree; a test holds them.
 // Compiled at first use: Gitlet's push hook pays every package's init
 // (cmd/crewlet's hookinit_test.go).

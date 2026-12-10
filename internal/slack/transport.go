@@ -18,8 +18,8 @@ import (
 // The transport: everything this backend needs that is not the parser or the
 // prompt.
 //
-// Unlike Mattermost's WEBSOCKET per seat, Slack pushes to each seat's own
-// request URL, so this transport holds no connection. It owns one
+// Slack pushes to each seat's own request URL, so this transport holds no
+// connection. It owns one
 // authenticated client per seat and the identity it resolves, and sends no
 // message (an agent speaks through the Slack MCP server on the same token):
 // the only calls are `auth.test` at start and the working indicator. Start is

@@ -24,10 +24,6 @@ providers:
     gateway:
       model: sonnet
 integrations:
-  mattermost:
-    enabled: false
-    url: https://chat.example.com
-    team: acme
   slack: {}
 units:
   - name: Engineering
@@ -44,16 +40,12 @@ units:
             enabled: false
             bot_token: ${DEV_SLACK_BOT}
             signing_secret: ${DEV_SLACK_SIGNING}
-          mattermost:
-            enabled: false
-            bot_token: ${DEV_MM_BOT}
       - name: Ops
         handle: ops
 `))
 	directory := liveChannels{engine: e}
 	if got := directory.ChatSurfaces("dev"); !slices.Equal(got, []decision.InformSurface{decision.InformSlack}) {
-		t.Errorf("dev can post on %v, want slack alone — Mattermost is switched "+
-			"off for the company, so dev's bot there is started by nothing", got)
+		t.Errorf("dev can post on %v, want slack alone", got)
 	}
 	if got := directory.ChatSurfaces("ops"); len(got) != 0 {
 		t.Errorf("ops holds no bot and can post on %v", got)
@@ -66,6 +58,28 @@ units:
 	}
 	if got := (liveChannels{engine: &Engine{}}).ChatSurfaces("dev"); got != nil {
 		t.Errorf("a node with no company can post on %v", got)
+	}
+
+	// The company's half: a bot on a surface the company does not declare has
+	// no transport to post through.
+	undeclared := &Engine{}
+	undeclared.epoch.current.Store(companyFor(t, `
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    gateway:
+      model: sonnet
+roles:
+  - name: Dev
+    handle: dev
+    integrations:
+      slack:
+        bot_token: ${DEV_SLACK_BOT}
+        signing_secret: ${DEV_SLACK_SIGNING}
+`))
+	if got := (liveChannels{engine: undeclared}).ChatSurfaces("dev"); len(got) != 0 {
+		t.Errorf("dev can post on %v, though the company declares no slack", got)
 	}
 }
 

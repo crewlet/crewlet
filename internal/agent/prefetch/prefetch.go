@@ -519,9 +519,8 @@ type Skills interface {
 
 // Threads reads back the chat thread a turn was woken in.
 //
-// Satisfied by *notify.ThreadReaders, whose fan-out is what keeps a company
-// running two chat surfaces from reading one backend's thread into the
-// other's turn. Best effort like everything here: false means nothing could
+// Satisfied by *notify.ThreadReaders, whose fan-out reads a thread only from
+// the backend that woke the turn. Best effort like everything here: false means nothing could
 // be read, and the block says so in a different sentence from an empty
 // thread.
 type Threads interface {

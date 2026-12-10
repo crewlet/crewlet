@@ -51,13 +51,6 @@ func (c *Company) bindSeatCredentials(o *org.Organization) {
 				seat.Slack = org.SlackIdentity{}
 			}
 		}
-		if c.SeatAccessMigratedFor("mattermost") {
-			if role.SeatAccessEnabled("mattermost") {
-				seat.Mattermost.BotToken = sealed("mattermost", "BOT_TOKEN", h, seat.Mattermost.BotToken)
-			} else {
-				seat.Mattermost = org.MattermostIdentity{}
-			}
-		}
 		if c.SeatAccessMigratedFor("github") && seat.GitHub != nil && seat.GitHub.Enabled {
 			seat.GitHub.PrivateKey = sealed("github", "APP_KEY", h, seat.GitHub.PrivateKey)
 			seat.GitHub.WebhookSecret = sealed("github", "APP_WEBHOOK_SECRET", h, seat.GitHub.WebhookSecret)

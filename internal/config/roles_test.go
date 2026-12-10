@@ -137,7 +137,7 @@ roles:
       labels: {zone: eu}
     project: ENGP
     integrations:
-      mattermost: {enabled: false, bot_token: "${MM_SWE}", username: swe-bot}
+      slack: {enabled: false, bot_token: "${SLACK_SWE}", signing_secret: "${SLACK_SWE_SIGNING}"}
       gitlab: {enabled: true}
     sandbox:
       max_turns: 40
@@ -153,8 +153,8 @@ roles:
 	if seat.Handle() != "swe" {
 		t.Fatalf("handle = %q", seat.Handle())
 	}
-	if seat.Mattermost.BotToken != "${MM_SWE}" || seat.Mattermost.Username != "swe-bot" {
-		t.Fatalf("mattermost = %+v", seat.Mattermost)
+	if seat.Slack.BotToken != "${SLACK_SWE}" || seat.Slack.SigningSecret != "${SLACK_SWE_SIGNING}" {
+		t.Fatalf("slack = %+v", seat.Slack)
 	}
 	if seat.Project != "ENGP" {
 		t.Fatalf("jira project = %q", seat.Project)

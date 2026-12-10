@@ -87,12 +87,11 @@ const (
 	// ask is refused with [ErrTTLTooLong], not clamped, because a clamped
 	// dedupe window lets through the duplicate it was sized to stop.
 	//
-	// Thirty minutes, set by the longest claim anybody takes: the Mattermost
-	// socket's (mattermost.ClaimTTL), which must outlive the window a
-	// reconnecting seat replays (mattermost.MaxBackfill, fifteen minutes) plus
-	// the backoff ceiling and clock margin. This package cannot import that
-	// one, so its own tests hold the two together. Longer costs only unread
-	// records: every claim key names one delivery.
+	// Thirty minutes, set by the longest claim anybody takes: a seat's
+	// work-pickup cooldown, whose ceiling (config.MaxWorkPickupCooldownSeconds,
+	// held equal by internal/pickup's tests) is three times its ten-minute
+	// default, so a company can slow a seat to two offers an hour. Longer
+	// costs only unread records.
 	MaxClaimTTL = 30 * time.Minute
 
 	// SetupOnceRetention is how long a spent setup-callback state is
@@ -213,9 +212,8 @@ const (
 	// collective address, the seat posting) rewrites the record, so the age is
 	// a last-activity stamp.
 	//
-	// Ninety days: Slack and Mattermost both surface a quarter-old thread only
-	// through search. Dropping a stale follow costs at most one missed
-	// non-mention reply, healed by the next mention, while keeping every follow
+	// Ninety days: Slack surfaces a quarter-old thread only through search.
+	// Dropping a stale follow costs at most one missed non-mention reply, healed by the next mention, while keeping every follow
 	// grows without bound on a record read for every inbound chat message.
 	FollowRetention = 90 * 24 * time.Hour
 
@@ -272,8 +270,8 @@ type Counter interface {
 }
 
 // Claims is the fleet's first-claim-wins registry with a TTL: behind webhook
-// deduplication, the change feed's wake dedupe, the chat socket's delivery
-// claim and a setup flow's one-shot callback state.
+// deduplication, the change feed's wake dedupe, a seat's work-pickup cooldown
+// and a setup flow's one-shot callback state.
 //
 // A claim lapses at the deadline its record carries (its writer's `now` plus
 // `ttl`), judged against the next caller's `now`, so no node compares its clock
