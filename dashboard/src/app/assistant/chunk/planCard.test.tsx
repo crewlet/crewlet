@@ -65,7 +65,7 @@ function holdAnswer(now: boolean) {
 const { Announcer } = await import("@crewlethq/ui");
 const { Router } = await import("~/app/router.tsx");
 const { CardBlock, threadPlansOf } = await import("./blocks.tsx");
-const { proposalMoved } = await import("./planFill.ts");
+const { pendingFill, proposalMoved, stopFill, stopRing } = await import("./planFill.ts");
 const { clearSpotlight } = await import("../spotlight.ts");
 const { SpotlitFields } = await import("~/components/Spotlit.tsx");
 const { SCREEN_SCROLL_ID } = await import("~/lib/scroller.ts");
@@ -87,6 +87,12 @@ const { StepUpHost } = await import("~/app/StepUp.tsx");
 afterEach(() => {
   cleanup();
   call.mockReset();
+  // A FILL A CASE LEFT WAITING would draw its setup step under way in every
+  // case after it, its Do it taking no press: each case ends by putting it
+  // back, as Stop plan does, and forgetting a change waiting to be ringed.
+  const fill = pendingFill();
+  if (fill !== null) stopFill(fill.kind);
+  stopRing();
   clearSpotlight();
   resetHandoffForTest();
   resetWaitingForTest();
