@@ -219,8 +219,8 @@ func (s *liveStream) read(ctx context.Context, box sandbox.Sandbox, path string,
 			}
 		}
 		if n > 0 {
-			if err := s.redacting(ctx, func() { s.feed(buf[:n]) }); err != nil {
-				return err
+			if redactErr := s.redacting(ctx, func() { s.feed(buf[:n]) }); redactErr != nil {
+				return redactErr
 			}
 			s.pos += int64(n)
 		}
