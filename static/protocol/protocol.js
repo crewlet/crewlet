@@ -3520,11 +3520,11 @@ var LiveSocket = class {
 	* THE READ FIRST, so the dial names the reader the tab has just recorded
 	* and the engine refuses it if the cookie moves before it lands. The
 	* engine's `401` is nobody, the sign-in need every transport raises
-	* ([RestError.needsSignIn]). ANY OTHER FAILURE
-	* DIALS NOTHING and asks again on the backoff: the read says nothing about
-	* who this is, and a dial now would be served as whoever holds the cookie
-	* to a tab that could not tell them from its next reader. A session the
-	* app hands the tab over for dials nothing: the tab is being reloaded.
+	* ([RestError.needsSignIn]). ANY OTHER FAILURE DIALS NOTHING and asks
+	* again when the engine said, as a refused dial does ([redialWhenSaid]),
+	* or on the backoff: a dial now would be served as whoever holds the
+	* cookie to a tab that could not tell them from its next reader. A
+	* session the app hands the tab over for dials nothing: it is reloading.
 	*/
 	async learnReader() {
 		this.learning = true;
@@ -3534,7 +3534,7 @@ var LiveSocket = class {
 		} catch (err) {
 			this.learning = false;
 			if (err instanceof RestError && err.needsSignIn) this.authRejected();
-			else this.scheduleReconnect();
+			else this.scheduleReconnect(engineWaitMs(err) ?? void 0);
 			return;
 		}
 		this.learning = false;

@@ -1,0 +1,1 @@
+import{Yi as e}from"./refusal-C7VHoNtq.js";import{v as t}from"./roomNames-wRuc4Z5Z.js";function n(n,r,i=`section`,a=r[0]){let[o,s]=e(n,a,i),c=r.includes(o)?o:a;return t({tab:{run:(e,t)=>s(r[t]),when:e=>i===`section`&&e<r.length}}),[c,s]}export{n as t};
