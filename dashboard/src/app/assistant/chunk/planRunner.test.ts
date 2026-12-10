@@ -478,6 +478,37 @@ test("a press count seen risen while an act is out waits for that act's answers"
   expect(failedOf("p", "s", "")).toBeUndefined();
 });
 
+// A PRESS AN ANSWER COUNTS LIFTS A HOLD DRAWN BEFORE IT (ADR-0186): the
+// engine lifts a step's hold at each press on it, so a press that an answer
+// to this view's act counts, made since every hold of the step this view saw,
+// lifted them; where the act has still to take what answers it (the run its
+// check lets start), that press asks for it, a step a revision changed
+// included, and a hold that counts the press came after it, and stands.
+// Mutation: lift no mark at a press an answer counts, give it no ask for the
+// act still to take, or lift a hold that counts it.
+test("a press an answer counts lifts a hold drawn before it, never one drawn after", () => {
+  rearm("p");
+  sawPresses("p", new Map([["s", 0]]));
+  sawMarked("p", new Map([["s", 0]]), 2);
+  expect(mayRun("p", "s", false)).toBe(false);
+  // A PRESS MADE ELSEWHERE SINCE, counted by the answer to an act under way.
+  notePresses("p", "s", 1);
+  expect(sawMarkOn("p", "s")).toBe(false);
+  expect(mayRun("p", "s", false)).toBe(true);
+  expect(mayRun("p", "s", true)).toBe(false);
+  // HELD AGAIN, and a press since counted by a check's answer, its run still to take.
+  sawMarked("p", new Map([["s", 1]]), 4);
+  notePresses("p", "s", 2, true);
+  expect(sawMarkOn("p", "s")).toBe(false);
+  expect(mayRun("p", "s", true)).toBe(true);
+  // A HOLD COUNTING THAT PRESS came after it: an answer counting it lifts nothing.
+  sawMarked("p", new Map([["s", 2]]), 6);
+  notePresses("p", "s", 2, true);
+  expect(sawMarkOn("p", "s")).toBe(true);
+  expect(mayRun("p", "s", false)).toBe(false);
+  expect(mayRun("p", "s", true)).toBe(false);
+});
+
 // AN ACT HANDED BACK UNSTARTED RUNS AGAIN FOR THE PRESS THAT ASKED FOR IT
 // (ADR-0186), a step a revision changed included, unless a hold drawn since
 // spent that press, or a new revision forgot it. Mutation: hand back only the

@@ -3846,6 +3846,80 @@ test("Continue on a step a revision changed, its claim out as Ask Crewlet closes
   }
 });
 
+// A PRESS AN ANSWER COUNTS LIFTS A HOLD DRAWN BEFORE IT (ADR-0186): while the
+// plan's check before a step's run, or its claim of the run, is out, this
+// view draws Ask Crewlet's hold of the step, and a press made elsewhere
+// (asked in the chat) lifts it before the act's answer, which counts that
+// press. The run the check lets start goes on, and so does the claim a card
+// closed meanwhile hands back, once the card is drawn again, on a step the
+// plan works by itself and on one a revision changed, after Continue: the app
+// is asked once, through a read and after. Mutation: keep a hold this view
+// saw past a press an answer counts, or give that press no ask for the act
+// still to take, and the step waits for Continue.
+test.each([
+  ["the plan's check before the run", "the plan works by itself"],
+  ["the claim of a card closed meanwhile", "the plan works by itself"],
+  ["the plan's check before the run", "a revision changed, after Continue"],
+  ["the claim of a card closed meanwhile", "a revision changed, after Continue"],
+] as const)(
+  "a press made elsewhere since a hold drawn, counted by %s on a step %s, is worked",
+  async (out, on) => {
+    vi.useFakeTimers();
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const revised = on === "a revision changed, after Continue";
+    const engine = claimingEngine(revised);
+    const checked = out === "the plan's check before the run";
+    // A STEP NO CHECK WATCHES is claimed at once; one its check watches is checked first.
+    if (!checked) engine.change(({ watch: _watch, ...s }) => s);
+    const answered = gateOpen();
+    if (checked) engine.checkGates.set(1, answered.wait);
+    else engine.gates.set(1, { before: answered.wait });
+    const desk = declinableDesktop(false);
+    const claims = () =>
+      call.mock.calls.filter(([r]) => r === "POST /assistant/cards/{id}/plan/claim").length;
+    const says = () => ({ claims: claims(), asked: desk.pending.length, cont: engine.says().cont });
+    const focus = async () => {
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await wait(700);
+    };
+    try {
+      drawOpen(engine.now(), true);
+      await wait(700);
+      if (revised) {
+        fireEvent.click(
+          within(stepItem("Invite the company reader")).getByRole("button", { name: "Continue" }),
+        );
+        await wait(700);
+      }
+      expect({ checks: engine.says().checks, claims: claims() }).toEqual(
+        checked ? { checks: 1, claims: 0 } : { checks: 0, claims: 1 },
+      );
+      // ASK CREWLET HOLDS THE STEP, drawn here; a press made elsewhere lifts the hold.
+      engine.change((s) => ({ ...s, awaits_press: true }));
+      await focus();
+      engine.change(({ claim: _claim, awaits_press: _held, ...s }) => ({
+        ...s,
+        presses: (s.presses ?? 0) + 1,
+      }));
+      if (!checked) cleanup();
+      await act(async () => answered.open());
+      await wait(700);
+      if (!checked) {
+        drawOpen(engine.now(), true);
+        await wait(700);
+      }
+      const goes = { claims: checked ? 1 : 2, asked: 1, cont: false };
+      expect(says()).toEqual(goes);
+      await focus();
+      await wait(30_000);
+      expect(says()).toEqual(goes);
+    } finally {
+      vi.useRealTimers();
+      removeDesktop();
+    }
+  },
+);
+
 // ONE PRESS AT A TIME, BY EVERY WAY IN: while a claim of a step's run is out,
 // an earlier press's, the runner's own past the check's gap, or a closed
 // card's, the step takes no second press. The press out is drawn waiting in

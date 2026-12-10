@@ -22,8 +22,9 @@
  * (Ask Crewlet's own reopen), and one a revision added or changed after the
  * choice, waits for their Continue, as the engine marks it and as this view
  * saw it: the model never starts a step or saves a key. A mark this view saw
- * holds the step until a press on it, whatever a later answer says, and a
- * press the hold came after lifts nothing ([sawMarked]).
+ * holds the step until a press on it (made here, followed, or counted by an
+ * answer to an act of this view's), whatever else a later answer says, and a
+ * press the hold came after lifts nothing ([sawMarked], [notePresses]).
  * The choice the engine recorded arms every page view of the plan, a reload
  * and another tab included ([rearm]); each action is first claimed on the
  * plan (`planLease.ts`), so of every view that would run it, one does, once.
@@ -516,7 +517,8 @@ interface Runs {
   held: Set<string>;
   /**
    * The steps this view saw the engine hold for the person's press: held
-   * until a press on the step itself, or Let Ask Crewlet do it again, lifts it here.
+   * until a press on the step itself (one made here, followed, or counted by
+   * an answer, [notePresses]), or Let Ask Crewlet do it again, lifts it here.
    */
   marked: Set<string>;
   /** The latest version, and the highest press count, each step was drawn held at ([sawMarked]). */
@@ -777,13 +779,24 @@ function follow(r: Runs, plan: string, steps: readonly string[]): void {
  * An answer to a request of this view's own press or act on `step` (the
  * press's move, the act's claim or its check) counts `n` presses on it: each
  * was made before that request, so the press, or the act, answers it, and a
- * rise seen up to it asks for nothing more ([sawPresses]).
+ * rise seen up to it asks for nothing more ([sawPresses]). One made since
+ * every hold of the step this view saw lifted them, as the engine does at
+ * each press ([sawMarked]); where the act has still to take what answers it
+ * (`keeps`: the run its check lets start, or the act a card no longer drawn
+ * hands back), that press asks for it as a press on the step does ([ask]).
  */
-export function notePresses(plan: string, step: string, n: number): void {
+export function notePresses(plan: string, step: string, n: number, keeps = false): void {
   const r = runsOf(plan);
   if (r.presses === null) return;
   if (n > (r.presses.get(step) ?? 0)) r.presses.set(step, n);
   if ((r.rising.get(step) ?? Infinity) <= n) r.rising.delete(step);
+  if (!r.marked.has(step) || (r.holds.get(step)?.presses ?? Infinity) >= n) return;
+  r.marked.delete(step);
+  if (keeps) {
+    r.asked.set(step, "own");
+    r.ownAt.set(step, { version: Infinity, presses: n });
+  }
+  changed();
 }
 
 /**

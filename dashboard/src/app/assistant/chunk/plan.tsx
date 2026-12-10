@@ -1252,10 +1252,11 @@ export function Plan({
       if (!answer) refused = refusalWords(err);
     }
     // THE CHECK IS BACK, its act out no longer ([noteOut]), and answers
-    // every press its answer counts ([notePresses]). WHAT IT READ IS THE
-    // PLAN'S, its card drawn or not, so a card that draws the step next goes
-    // on from it ([noteChecked]), or says why it was refused ([noteFailed]).
-    if (answer) notePresses(plan.plan_id, step.id, pressesOn(answer, step.id));
+    // every press its answer counts, the run it lets start still to take
+    // ([notePresses]). WHAT IT READ IS THE PLAN'S, its card drawn or not, so a
+    // card that draws the step next goes on from it ([noteChecked]), or says
+    // why it was refused ([noteFailed]).
+    if (answer) notePresses(plan.plan_id, step.id, pressesOn(answer, step.id), true);
     noteBack(plan.plan_id, step.id, began);
     if (alive.current) setLocal((was) => (was?.step === step.id ? null : was));
     if (answer) void take(answer, at, true);
@@ -1389,8 +1390,9 @@ export function Plan({
         { ...versioned, step: step.id, ...claimOf(act) },
         { id: cardId, opKey: newActOpID() },
       );
-      // THE CLAIM ANSWERS EVERY PRESS IT COUNTS: each was made before it.
-      notePresses(plan.plan_id, step.id, pressesOn(answer, step.id));
+      // THE CLAIM ANSWERS EVERY PRESS IT COUNTS: each was made before it, and
+      // the act a hand-back leaves to take again still answers it ([notePresses]).
+      notePresses(plan.plan_id, step.id, pressesOn(answer, step.id), !goes());
     } catch (err) {
       back(true);
       // TAKEN ELSEWHERE, OR A PLAN THAT MOVED, only where the engine's 409
