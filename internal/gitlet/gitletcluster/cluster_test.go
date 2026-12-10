@@ -287,6 +287,7 @@ func (m *member) route(t testing.TB) {
 	// ON THE CLUSTER'S CONTEXT: the registration outlives the case that
 	// restarted the member.
 	withdraw, err := estate.Serve(m.c.life.Context(), m.q, estate.ServerOptions{Taken: signedasktest.NewLedger(),
+		Held: signedasktest.Uncounted,
 		Self: m.id, Local: memberCopy{m}, Git: memberGit{m}, Envelopes: clusterEnvelopes})
 	if err != nil {
 		t.Fatalf("gitletcluster: %s serves the estate: %v", m.id, err)

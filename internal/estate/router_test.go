@@ -653,7 +653,7 @@ func newFleet(t *testing.T, names ...string) *fleet {
 		node := &fakeNode{name: name, units: chartOf(name)}
 		f.nodes[name] = node
 		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{Taken: signedasktest.NewLedger(),
-			Self: name, Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes,
+			Held: signedasktest.Uncounted, Self: name, Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		})
 		if err != nil {
 			t.Fatalf("serve %s: %v", name, err)

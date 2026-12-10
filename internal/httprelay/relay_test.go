@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 )
 
 // --- fixture ---------------------------------------------------------------
@@ -83,6 +84,7 @@ func fleet(t *testing.T, h http.Handler, tune func(*Relay)) (entry, holder *node
 		n := &node{}
 		n.verdict.Store(Serve)
 		rl, err := New(Options{
+			Held:   signedasktest.Uncounted,
 			Fabric: muteable{Fabric: q, mute: &n.mute, answered: &n.answered}, Name: "testrelay", Node: id, Owner: id + ":incarnation", Keyring: ring,
 			Admit: func(*http.Request) Verdict {
 				if hold := n.admitting.Load(); hold != nil {
@@ -158,6 +160,7 @@ func bubbledOn(t *testing.T, fabric Fabric, admit func(*http.Request) Verdict, h
 	tune func(*Relay)) *Relay {
 	t.Helper()
 	rl, err := New(Options{
+		Held:   signedasktest.Uncounted,
 		Fabric: fabric, Name: "testrelay", Node: "holder", Owner: "holder:incarnation", Keyring: ring,
 		Admit: admit, Handler: h, Answers: queue.NewAnswerBudget(nil),
 	})
@@ -243,7 +246,7 @@ func newPushedEntry(t *testing.T) *pushedEntry {
 	if err != nil {
 		t.Fatalf("signedask.New: %v", err)
 	}
-	return &pushedEntry{frames: frames, guard: signedask.NewGuard(), state: reading}
+	return &pushedEntry{frames: frames, guard: frames.Guard(signedasktest.Uncounted), state: reading}
 }
 
 // answering has the entry answer every push from now on as s has it.
@@ -350,16 +353,19 @@ func (f forwarded) wroteNothing() bool {
 func forwardInABubble(t *testing.T, c entryCase) forwarded {
 	t.Helper()
 	broker := memory.NewBroker()
-	asks := &nodeAsks{Fabric: startedOn(t, broker), opens: openChannel(t), guard: signedask.NewGuard(),
+	asksOpens := openChannel(t)
+	asks := &nodeAsks{Fabric: startedOn(t, broker), opens: asksOpens, guard: asksOpens.Guard(signedasktest.Uncounted),
 		refusing: c.refusing}
 	rl, err := New(Options{
+		Held:   signedasktest.Uncounted,
 		Fabric: asks, Name: "testrelay", Node: "entry", Owner: "entry:incarnation", Keyring: ring,
 		Admit: serveAll, Handler: http.NotFoundHandler(), Answers: queue.NewAnswerBudget(nil),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	holder := &holderNode{answer: c.answer, holding: c.holding, opens: openChannel(t), guard: signedask.NewGuard()}
+	holderOpens := openChannel(t)
+	holder := &holderNode{answer: c.answer, holding: c.holding, opens: holderOpens, guard: holderOpens.Guard(signedasktest.Uncounted)}
 	if c.answer != nil || c.holding {
 		holder.serve(t, broker)
 	}
@@ -959,6 +965,35 @@ func TestAHolderThatDoesNotServeWritesNothing(t *testing.T) {
 	}
 	if ran.Load() {
 		t.Error("a request the holder did not serve reached its handler")
+	}
+}
+
+// AN EXCHANGE'S FRAME IDS LEAVE THE NODE'S COUNT WHEN IT ENDS: each exchange
+// builds a frame guard of its own, so one left counted would keep its ids in
+// the channel's gauge for as long as the node runs, one more set per relayed
+// call. Once Forward returns, the frames it took are counted no more.
+//
+// Mutation: Forward does not close its exchange's guard: the count keeps the
+// frames' ids, red.
+func TestAnExchangesFrameIDsLeaveTheCountWhenItEnds(t *testing.T) {
+	t.Parallel()
+	held := &signedasktest.Held{}
+	entry, holder := fleet(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "served")
+	}), func(rl *Relay) { rl.held = held.Meter })
+	req, err := Read(httptest.NewRequest(http.MethodGet, "/x", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	if outcome, why := entry.relay.Forward(t.Context(), w, req, holder.relay.Owner(), nil); outcome != Served {
+		t.Fatalf("outcome = %q (%s), want served", outcome, why)
+	}
+	if n := held.Taken("testrelay.frame"); n == 0 {
+		t.Fatal("the exchange took no frame, so its count shows nothing")
+	}
+	if n := held.Of("testrelay.frame"); n != 0 {
+		t.Errorf("after the exchange ended the frame count reads %d, want 0", n)
 	}
 }
 
@@ -2221,7 +2256,7 @@ func TestAPushEndsWithItsExchange(t *testing.T) {
 				entry := newPushedEntry(t)
 				write := make(chan string)
 				rl, err := New(Options{Fabric: entry, Name: "testrelay", Node: "holder", Owner: "holder:incarnation",
-					Keyring: ring, Admit: serveAll, Answers: queue.NewAnswerBudget(nil),
+					Held: signedasktest.Uncounted, Keyring: ring, Admit: serveAll, Answers: queue.NewAnswerBudget(nil),
 					Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						w.WriteHeader(http.StatusOK)
 						http.NewResponseController(w).Flush()
