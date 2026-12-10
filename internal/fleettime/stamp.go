@@ -1,0 +1,168 @@
+package fleettime
+
+import "time"
+
+// EACH STAMP'S FIELD HAS ITS OWN NAME so the four struct types differ in
+// their underlying type too: with one field name, Deadline(lapse) would be a
+// legal conversion and the polarity a type keeps would be one cast away.
+
+// Deadline promises its holder at least the window it was minted for: never
+// read as passed early by any node (package doc, "Four promises"). The zero
+// Deadline has passed.
+type Deadline struct{ deadline time.Time }
+
+// Passed reports whether d has passed on c, judged at the earliest the fleet's
+// time can be. The zero Deadline has.
+func (d Deadline) Passed(c Clock) bool {
+	return d.deadline.IsZero() || !c.earliest().Before(d.deadline)
+}
+
+// Plus is d moved later by linger: how long a record answers past it, or an
+// allowance a judge grants. The zero Deadline stays zero, and passed.
+func (d Deadline) Plus(linger time.Duration) Deadline {
+	if d.deadline.IsZero() {
+		return d
+	}
+	return Deadline{deadline: d.deadline.Add(linger)}
+}
+
+// Sooner is whichever of d and other passes first, a zero one first of all:
+// the deadline that keeps both promises.
+func (d Deadline) Sooner(other Deadline) Deadline {
+	switch {
+	case d.deadline.IsZero(), other.deadline.IsZero():
+		return Deadline{}
+	case other.deadline.Before(d.deadline):
+		return other
+	}
+	return d
+}
+
+// IsZero reports the zero Deadline, as its time's IsZero does.
+func (d Deadline) IsZero() bool { return d.deadline.IsZero() }
+
+// Equal reports whether d and other are one instant.
+func (d Deadline) Equal(other Deadline) bool { return d.deadline.Equal(other.deadline) }
+
+// Shown is d's instant for display, a log line or an encoding; never judged
+// (package doc, "Three doors").
+func (d Deadline) Shown() time.Time { return d.deadline }
+
+// MarshalJSON is time.Time's.
+func (d Deadline) MarshalJSON() ([]byte, error) { return d.deadline.MarshalJSON() }
+
+// UnmarshalJSON is time.Time's, in UTC.
+func (d *Deadline) UnmarshalJSON(b []byte) error { return unmarshal(b, &d.deadline) }
+
+// StoredDeadline is a deadline a decoder read back from its own encoding. Its
+// caller carries the `//fleettime:decode` marker (package doc, "Three doors").
+func StoredDeadline(t time.Time) Deadline { return Deadline{deadline: t.UTC()} }
+
+// Lapse promises its grantor at most the window it was minted for: never
+// honoured late by any node. The zero Lapse has passed.
+type Lapse struct{ lapse time.Time }
+
+// Passed reports whether l has passed on c, judged at the latest the fleet's
+// time can be. The zero Lapse has.
+func (l Lapse) Passed(c Clock) bool {
+	return l.lapse.IsZero() || !c.latest().Before(l.lapse)
+}
+
+// IsZero reports the zero Lapse, as its time's IsZero does.
+func (l Lapse) IsZero() bool { return l.lapse.IsZero() }
+
+// Equal reports whether l and other are one instant.
+func (l Lapse) Equal(other Lapse) bool { return l.lapse.Equal(other.lapse) }
+
+// Shown is l's instant for display, a log line or an encoding; never judged.
+func (l Lapse) Shown() time.Time { return l.lapse }
+
+// MarshalJSON is time.Time's.
+func (l Lapse) MarshalJSON() ([]byte, error) { return l.lapse.MarshalJSON() }
+
+// UnmarshalJSON is time.Time's, in UTC.
+func (l *Lapse) UnmarshalJSON(b []byte) error { return unmarshal(b, &l.lapse) }
+
+// Started is the start of an age counted for its holder: never aged early by
+// any node. The zero Started is never older than anything.
+type Started struct{ started time.Time }
+
+// Older reports whether more than d has passed since s on c, aged from the
+// earliest the fleet's time can be. The zero Started never is: a missing
+// start ends nothing early.
+func (s Started) Older(c Clock, d time.Duration) bool {
+	return !s.started.IsZero() && s.Age(c) > d
+}
+
+// Age is the least time that can have passed since s on c, never negative:
+// what a record of how long something ran, or a refusal's words, says. Zero
+// for the zero Started.
+func (s Started) Age(c Clock) time.Duration {
+	if s.started.IsZero() {
+		return 0
+	}
+	return max(c.earliest().Sub(s.started), 0)
+}
+
+// Deadline is d after s: a lifetime counted from a start, such as a sign-in's
+// absolute deadline. The zero Started's is the zero Deadline, passed.
+func (s Started) Deadline(d time.Duration) Deadline {
+	if s.started.IsZero() {
+		return Deadline{}
+	}
+	return Deadline{deadline: s.started.Add(d)}
+}
+
+// IsZero reports the zero Started, as its time's IsZero does.
+func (s Started) IsZero() bool { return s.started.IsZero() }
+
+// Equal reports whether s and other are one instant.
+func (s Started) Equal(other Started) bool { return s.started.Equal(other.started) }
+
+// Shown is s's instant for display, a log line or an encoding; never judged.
+func (s Started) Shown() time.Time { return s.started }
+
+// MarshalJSON is time.Time's.
+func (s Started) MarshalJSON() ([]byte, error) { return s.started.MarshalJSON() }
+
+// UnmarshalJSON is time.Time's, in UTC.
+func (s *Started) UnmarshalJSON(b []byte) error { return unmarshal(b, &s.started) }
+
+// StoredStarted is a start a decoder read back from its own encoding. Its
+// caller carries the `//fleettime:decode` marker.
+func StoredStarted(t time.Time) Started { return Started{started: t.UTC()} }
+
+// Proved is the start of an age counted for its grantor: never counted fresh
+// late by any node. The zero Proved is never fresh.
+type Proved struct{ proved time.Time }
+
+// Fresh reports whether less than d has passed since p on c, judged at the
+// latest the fleet's time can be. The zero Proved never is.
+func (p Proved) Fresh(c Clock, d time.Duration) bool {
+	return !p.proved.IsZero() && c.latest().Before(p.proved.Add(d))
+}
+
+// IsZero reports the zero Proved, as its time's IsZero does.
+func (p Proved) IsZero() bool { return p.proved.IsZero() }
+
+// Equal reports whether p and other are one instant.
+func (p Proved) Equal(other Proved) bool { return p.proved.Equal(other.proved) }
+
+// Shown is p's instant for display, a log line or an encoding; never judged.
+func (p Proved) Shown() time.Time { return p.proved }
+
+// MarshalJSON is time.Time's.
+func (p Proved) MarshalJSON() ([]byte, error) { return p.proved.MarshalJSON() }
+
+// UnmarshalJSON is time.Time's, in UTC.
+func (p *Proved) UnmarshalJSON(b []byte) error { return unmarshal(b, &p.proved) }
+
+// unmarshal decodes b as time.Time does into at, in UTC; JSON null leaves it
+// as it was, as time.Time's own does.
+func unmarshal(b []byte, at *time.Time) error {
+	if err := at.UnmarshalJSON(b); err != nil {
+		return err
+	}
+	*at = at.UTC()
+	return nil
+}
