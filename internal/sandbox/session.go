@@ -2050,7 +2050,7 @@ func (c *Coordinator) takeCapture(ctx context.Context, run PendingRun, box Sandb
 	if taken.Body == nil {
 		return nil, nil
 	}
-	defer func() { _ = taken.Body.Close() }()
+	defer c.closeTaken(taken)
 	room.counting(countedFor(taken.Archive.Size, own))
 	// AND THE TENURE THE STAMP NAMES, read again once the session is in hand,
 	// right before its place is reserved: the pack and the scrub can take
@@ -2252,6 +2252,14 @@ func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run Pendin
 	// digest of the lines before it whole: 0 where it did not.
 	if taken.RunLines != nil {
 		spooled.stamp.RunAfterLines = taken.RunLines()
+	}
+	// AND THE ARCHIVE IT KEPT, where its scrub refused the whole one the begun
+	// stamp names and fell back to the trimmed one beside it ([CarryFellBack]).
+	if taken.Fallback != nil {
+		if fallback, kept := taken.Fallback(); fallback == CarryFellBack {
+			spooled.stamp.ArchiveSize, spooled.stamp.Trimmed = kept.Size, kept.Trim.Trimmed()
+			spooled.stamp.trimWhole = kept.Trim.Whole
+		}
 	}
 	// AND THE PLAINTEXT IT EXPANDS TO, as the scrub read it whole: what a
 	// launch that continues this capture weighs its run by.

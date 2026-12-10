@@ -455,6 +455,25 @@ func serviceInstruments() []Instrument {
 				"rising alone is its sessions growing faster between compactions.",
 		},
 		{
+			Name: ExecutorSessionCarryFallback, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"harness", "reason"},
+			Shows: "Takes at the kept bound whose scrub refused, as more than " +
+				"48 MiB of text, the whole archive a pack kept beside a trimmed " +
+				"one after its box had held that text within the bound, by the " +
+				"`harness` that wrote it and `reason`: `fell_back`, the take " +
+				"priced the trimmed archive's scrub at the read and scrub paces " +
+				"it measured of the whole one's, found its time left held it, " +
+				"and kept the trimmed archive (counted trimmed too, `whole` " +
+				"`text`); `no_time`, its time left did not, and the take was " +
+				"refused as before (`crewlet.executor.session.not_continued` " +
+				"`too_large`); `overran`, the trimmed archive's scrub was still " +
+				"running at the take's deadline, which ended it as any take. " +
+				"Each logs `executor_session_carry_fallback` with the box's " +
+				"room, the text found, both paces, the trimmed archive's need " +
+				"and the time left. Any count is the box's estimate of a " +
+				"session's text proved wrong: report it with the log line.",
+		},
+		{
 			Name: ExecutorHomeCuts, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"reason"},
 			Shows: "Builds of a container box's cached home that cached fewer " +

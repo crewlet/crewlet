@@ -518,35 +518,10 @@ func TestTheBoxsTextCheckHoldsInAShellOf32BitIntegers(t *testing.T) {
 // word to the trimmed archive by its cksum, and a case goes red.
 func TestATakeAtTheKeptBoundReadsTheWholeArchiveAPackKept(t *testing.T) {
 	t.Parallel()
-	whole := codexFixture(t, "compaction-note-before.jsonl")
-	p := codexBox(t, whole)
-	at := trimPoints{plain: 1 << 40, packed: 1, kept: 1 << 40, room: 1 << 40}
-	script := "sid=" + codexThread + " " + trimRelVar + "=" + codexCarryRelease + " packed=\n" +
-		codexPackAt(p, p.SessionStaging(), p.SessionCapture(), "exit 3", "exit 2", at) + `[ -n "$packed" ] || exit 9`
-	if _, errText, code := codexShell(t, p.Home, boxAwkOn(t, "mawk").with(script)); code != 0 {
-		t.Fatalf("the pack exited %d: %s", code, errText)
-	}
-	trimmed, kept := codexFile(t, p.SessionCapture()), codexFile(t, wholeArchiveOf(p.SessionCapture()))
-	word := string(codexFile(t, wholeWordOf(p.SessionCapture())))
-	var sum cksum
-	_, _ = sum.Write(trimmed)
+	pack := packedWhole(t)
+	trimmed, kept, word, sum := pack.trimmed, pack.kept, pack.word, pack.sum
 	stale := "1 " + strconv.Itoa(len(trimmed)) + " " + string(sandbox.WholeKept) + "\n"
-	boxed := func(word string) *sandbox.FakeSandbox {
-		box := sandbox.NewFakeSandbox("box-1")
-		paths := PathsFor(box)
-		box.Put(paths.SessionRecord(), "id "+codexThread+"\ncontinued yes\nwhy \nrelease codex-cli 0.171.0\n")
-		box.Put(paths.SessionCapture(), string(trimmed))
-		box.Put(trimMarkOf(paths.SessionCapture()), string(codexFile(t, trimMarkOf(p.SessionCapture()))))
-		box.Put(wholeArchiveOf(paths.SessionCapture()), string(kept))
-		box.Put(wholeWordOf(paths.SessionCapture()), word)
-		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-			if cmd == "cksum < "+shellword.Quote(paths.SessionCapture()) {
-				return sandbox.ExecResult{Stdout: sum.String() + "\n"}, nil
-			}
-			return sandbox.ExecResult{}, nil
-		}
-		return box
-	}
+	boxed := pack.boxed
 	for name, c := range map[string]struct {
 		word      string
 		maxBytes  int64
@@ -618,6 +593,57 @@ func TestATakeAtTheKeptBoundReadsTheWholeArchiveAPackKept(t *testing.T) {
 	if !strings.HasPrefix(word, sum.String()+" ") {
 		t.Errorf("the pack's word %q does not name the trimmed archive %s", word, sum.String())
 	}
+}
+
+// wholePack is what a Codex pack past its packed point leaves in a box: the
+// trimmed archive, the whole one it kept beside it, the trim's mark and the
+// word pairing the two by the trimmed one's sum.
+type wholePack struct {
+	trimmed, kept []byte
+	mark, word    string
+	sum           cksum
+}
+
+// packedWhole is the Codex fixture packed past its packed point, whole kept.
+func packedWhole(t *testing.T) wholePack {
+	t.Helper()
+	return packedWholeOf(t, codexFixture(t, "compaction-note-before.jsonl"))
+}
+
+// packedWholeOf is the Codex rollout packed past its packed point, whole kept.
+func packedWholeOf(t *testing.T, rollout []byte) wholePack {
+	t.Helper()
+	p := codexBox(t, rollout)
+	at := trimPoints{plain: 1 << 40, packed: 1, kept: 1 << 40, room: 1 << 40}
+	script := "sid=" + codexThread + " " + trimRelVar + "=" + codexCarryRelease + " packed=\n" +
+		codexPackAt(p, p.SessionStaging(), p.SessionCapture(), "exit 3", "exit 2", at) + `[ -n "$packed" ] || exit 9`
+	if _, errText, code := codexShell(t, p.Home, boxAwkOn(t, "mawk").with(script)); code != 0 {
+		t.Fatalf("the pack exited %d: %s", code, errText)
+	}
+	pack := wholePack{trimmed: codexFile(t, p.SessionCapture()), kept: codexFile(t, wholeArchiveOf(p.SessionCapture())),
+		mark: string(codexFile(t, trimMarkOf(p.SessionCapture()))),
+		word: string(codexFile(t, wholeWordOf(p.SessionCapture())))}
+	_, _ = pack.sum.Write(pack.trimmed)
+	return pack
+}
+
+// boxed is a box holding the pack, its word word, whose cksum of the trimmed
+// archive answers the pack's sum.
+func (w wholePack) boxed(word string) *sandbox.FakeSandbox {
+	box := sandbox.NewFakeSandbox("box-1")
+	paths := PathsFor(box)
+	box.Put(paths.SessionRecord(), "id "+codexThread+"\ncontinued yes\nwhy \nrelease codex-cli 0.171.0\n")
+	box.Put(paths.SessionCapture(), string(w.trimmed))
+	box.Put(trimMarkOf(paths.SessionCapture()), w.mark)
+	box.Put(wholeArchiveOf(paths.SessionCapture()), string(w.kept))
+	box.Put(wholeWordOf(paths.SessionCapture()), word)
+	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		if cmd == "cksum < "+shellword.Quote(paths.SessionCapture()) {
+			return sandbox.ExecResult{Stdout: w.sum.String() + "\n"}, nil
+		}
+		return sandbox.ExecResult{}, nil
+	}
+	return box
 }
 
 // movedOverOnceSized is a box whose file at path another file is moved over

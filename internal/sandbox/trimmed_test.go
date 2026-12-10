@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"testing"
@@ -42,6 +43,63 @@ func TestACaptureKeptTrimmedSaysSoAndIsCountedOnce(t *testing.T) {
 				}
 				if got := spy.trims(); !slices.Equal(got, want) {
 					t.Errorf("the meter was told of trims %q, want %q", got, want)
+				}
+			})
+		})
+	}
+}
+
+// A TAKE THAT FELL BACK IS STAMPED AS THE TRIMMED ARCHIVE IT KEPT, AND COUNTED:
+// where the take's scrub refused the whole archive and kept the trimmed one
+// beside it, the capture the log records and the row keeps says so, trimmed
+// and of the trimmed one's size, and the meter is told of the trim and of the
+// fall back, once each; a take that overran is counted as one and stamped as
+// nothing it did not keep; and one that refused no whole archive, neither.
+//
+// Mutation: stamp the take's archive rather than the one it fell back to, or
+// leave a fall back or an overrun uncounted, and a case goes red.
+func TestATakeThatFellBackIsStampedAsTheTrimmedArchiveAndCounted(t *testing.T) {
+	t.Parallel()
+	for _, fallback := range []CarryFallback{CarryFellBack, CarryOverran, ""} {
+		t.Run(cmp.Or(string(fallback), "none"), func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				spy := &carrySpy{}
+				rig, writes, _ := keepingRigWith(t, func(o *CoordinatorOptions) { o.Carries = spy })
+				whole := rig.runner.Session.Archive
+				cut := whole
+				cut.Size, cut.Trim = 9, ArchiveTrim{RecordBytes: 300 << 20, KeptBytes: 40 << 20, Whole: WholeText}
+				rig.runner.Session.Fallback, rig.runner.Session.FellBackTo = fallback, cut
+				rig.launchKept(t, "t1")
+				session := rig.runner.Session
+				rig.runner.Finish(Result{Success: true, Text: "done", SessionID: "s-1",
+					HarnessVersion: "2.1.310", Captured: &session.Archive})
+				collectHeld(t, rig, "t1")
+				fell := fallback == CarryFellBack
+				wantSize := whole.Size
+				if fell {
+					wantSize = cut.Size
+				}
+				captures := writes.captured()
+				if len(captures) != 1 || captures[0].CaptureRecord.Stamp.Trimmed != fell ||
+					captures[0].CaptureRecord.Stamp.ArchiveSize != wantSize {
+					t.Fatalf("recorded %+v, want one capture of %d bytes trimmed %t", captures, wantSize, fell)
+				}
+				if run := rig.get("t1"); run.Kept == nil || run.Kept.Trimmed != fell {
+					t.Errorf("the row keeps %+v, want the capture trimmed %t", run.Kept, fell)
+				}
+				var trims, fallbacks []string
+				if fell {
+					trims = []string{"claude-code"}
+				}
+				if fallback != "" {
+					fallbacks = []string{"claude-code " + string(fallback)}
+				}
+				if got := spy.trims(); !slices.Equal(got, trims) {
+					t.Errorf("the meter was told of trims %q, want %q", got, trims)
+				}
+				if got := spy.fallen(); !slices.Equal(got, fallbacks) {
+					t.Errorf("the meter was told of fall backs %q, want %q", got, fallbacks)
 				}
 			})
 		})

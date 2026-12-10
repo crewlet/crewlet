@@ -482,6 +482,12 @@ type Runner struct {
 	// ([scrubMemo]): the process's in every runner New builds, a field so a
 	// case reads its own.
 	memo *scrubMemo
+
+	// keptText is the most text a take keeping its media apart keeps inline
+	// ([mediaPlan.inlinePast]); zero is executorkeep.SessionMaxBytes, the text
+	// bound. A field so a case refuses a whole archive's text in kilobytes
+	// where its box held it within the bound ([sandbox.CarryFallback]).
+	keptText int64
 }
 
 var _ sandbox.Runner = (*Runner)(nil)

@@ -36,3 +36,10 @@ func (m sessionMeter) SessionCarried(verdict *executorkeep.NotContinued, handove
 func (m sessionMeter) SessionTrimmed(harness string, whole sandbox.WholeOutcome) {
 	m.metrics.Add(metrics.ExecutorSessionTrimmed, 1, metrics.Attrs{"harness": harness, "whole": string(whole)})
 }
+
+// SessionFallback counts a take whose scrub refused a whole archive as too
+// large, by its harness and what the take did.
+func (m sessionMeter) SessionFallback(harness string, fallback sandbox.CarryFallback) {
+	m.metrics.Add(metrics.ExecutorSessionCarryFallback, 1, metrics.Attrs{"harness": harness,
+		"reason": string(fallback)})
+}

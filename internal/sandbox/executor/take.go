@@ -205,15 +205,24 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	// bound, the whole archive the pack kept beside it is read in its place
 	// ([Runner.wholeRead]).
 	archive.Trim = r.trimOf(ctx, box, archive)
+	// AND THE TRIMMED ONE, which a scrub that finds the whole one's text past
+	// the bound may fall back to (carryfallback.go).
+	var cut *sandbox.SessionArchive
 	if archive.Trim.Trimmed() {
+		trimmed := archive
+		trimmed.Prefix = trimmedPrefix(archive.Trim, archive.Prefix)
 		if whole := r.wholeRead(ctx, box, &archive, take.MaxBytes); whole != nil {
 			_ = body.Close()
 			body = whole
+			trimmed.Trim.Whole = sandbox.WholeText
+			cut = &trimmed
 		} else {
-			archive.Prefix = trimmedPrefix(archive.Trim, archive.Prefix)
+			archive.Prefix = trimmed.Prefix
 		}
 	}
 	logTrim(ctx, r.harness.Name(), archive)
+	reads := &boxReads{now: r.now}
+	body = reads.timed(body)
 	// ONE PASS, the scrub and its meter: held to the base, past it the one
 	// large slot both share while either holds a piece past it (the package
 	// doc's "A collection's read of a thread"). Each one's wait for it ends
@@ -229,16 +238,21 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	// THE PLAINTEXT THE ARCHIVE EXPANDS TO, as the scrub reads it: what a
 	// resume of the session loads, which the node's memory weighs it by.
 	plain := new(plainSeen)
-	bounds := plainBounds(scrubPlainMax).gatedBy(scrubbing, large).remembering(remembered).
-		spooling(spoolPlace{dir: take.Spool.Dir, take: take.Spool.Take, give: take.Spool.Give,
-			spooled: take.Spool.Spooled}).tallying(tally).counting(plain)
 	scrub := takeScrubber(carries, take.Scrub)
 	archive.RunStart = keptRunStart(scrub, archive.RunStart)
 	// WHERE A CHAT FILE'S RUN BEGAN, checked against the raw bytes the scrub
 	// reads, the only place they exist: the kept archive is rewritten.
 	prefix := newPrefixCheck(archive.Prefix)
-	bounds = bounds.checking(prefix)
 	read, write := io.Pipe()
+	boundsOf := func() scrubBounds {
+		b := plainBounds(scrubPlainMax).gatedBy(scrubbing, large).remembering(remembered).
+			spooling(spoolPlace{dir: take.Spool.Dir, take: take.Spool.Take, give: take.Spool.Give,
+				spooled: take.Spool.Spooled}).tallying(tally).counting(plain).checking(prefix)
+		if take.MediaApart {
+			b = b.splitting(write, take.MaxBytes, take.KeepPaceMiB).keepingText(r.textKept())
+		}
+		return b
+	}
 	out := &takenBody{PipeReader: read, done: make(chan struct{}), stopScrub: stopScrub, stopMeter: stopMeter}
 	if !out.reading(body) {
 		_ = body.Close()
@@ -257,8 +271,29 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	kept := io.MultiWriter(write, sum, meter)
 	if take.MediaApart {
 		kept = io.MultiWriter(sum, meter)
-		bounds = bounds.splitting(write, take.MaxBytes, take.KeepPaceMiB)
 	}
+	// scrubOf scrubs first, the archive at path, onto kept within b.
+	scrubOf := func(first io.Reader, path string, b scrubBounds) error {
+		reopen := func() (io.ReadCloser, error) {
+			again, openErr := box.OpenFile(ctx, path)
+			if openErr != nil {
+				return nil, openErr
+			}
+			again = reads.timed(again)
+			if !out.reading(again) {
+				_ = again.Close()
+				return nil, errTakeClosed
+			}
+			return again, nil
+		}
+		return plainTooLarge(scrubContained(ctx, func() error {
+			return scrubArchive(carries.layout(), first, reopen, kept, scrub, b)
+		}))
+	}
+	var (
+		fallback sandbox.CarryFallback
+		keptCut  sandbox.SessionArchive
+	)
 	scrubbingStarted = true
 	go func() {
 		defer close(out.done)
@@ -269,20 +304,38 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 			<-meter.done
 			stopMeter()
 		}()
-		reopen := func() (io.ReadCloser, error) {
-			again, openErr := box.OpenFile(ctx, archive.Path)
-			if openErr != nil {
-				return nil, openErr
+		began := r.now()
+		scrubErr := scrubOf(body, archive.Path, boundsOf())
+		if refused := (*textPastError)(nil); cut != nil && errors.As(scrubErr, &refused) {
+			// NOTHING WRITTEN YET: the refusal comes before the scrub writes a
+			// byte, so the trimmed archive's scrub starts its counts afresh.
+			try, fits := tryFallback(ctx, r.now(), refused, priceOf(reads, r.now().Sub(began), plain.bytes(), *cut))
+			fallback = sandbox.CarryNoTime
+			var tryErr error
+			if fits {
+				fallback = ""
+				trimmed, openErr := openCut(ctx, box, *cut)
+				if openErr == nil {
+					trimmed = reads.timed(trimmed)
+					if !out.reading(trimmed) {
+						_ = trimmed.Close()
+						openErr = errTakeClosed
+					}
+				}
+				// ONE NOT OPENED leaves the whole one's refusal the take's.
+				tryErr = openErr
+				if openErr == nil {
+					tally, plain, prefix = newScrubTally(carries, archive.SessionID), new(plainSeen),
+						newPrefixCheck(cut.Prefix)
+					scrubErr = scrubOf(trimmed, cut.Path, boundsOf())
+					tryErr, fallback = scrubErr, fallbackEnded(ctx, scrubErr)
+				}
+				if fallback == sandbox.CarryFellBack {
+					keptCut = *cut
+				}
 			}
-			if !out.reading(again) {
-				_ = again.Close()
-				return nil, errTakeClosed
-			}
-			return again, nil
+			r.logFallback(ctx, archive, *cut, try, fallback, tryErr)
 		}
-		scrubErr := plainTooLarge(scrubContained(ctx, func() error {
-			return scrubArchive(carries.layout(), body, reopen, kept, scrub, bounds)
-		}))
 		logMemoUse(ctx, remembered)
 		out.finished(scrubErr, sum.String())
 		// THE METER ENDS BEFORE THE READER DOES, so a caller that has read the
@@ -317,10 +370,16 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 		}
 		return plain.bytes()
 	}
-	return sandbox.TakenSession{Archive: archive, Body: out, Framed: take.MediaApart, Keep: keep, Context: meter.context,
-		Count: meter.count, CountProvider: meter.countProvider, Next: meter.next, RunLines: runLines,
-		Plain:      askedPlain(take.CountPlain, plainBytes),
-		ResumeRead: r.resumeRead(archive.Version)}, nil
+	taken := sandbox.TakenSession{Archive: archive, Body: out, Framed: take.MediaApart, Keep: keep,
+		Context: meter.context, Count: meter.count, CountProvider: meter.countProvider, Next: meter.next,
+		RunLines: runLines, Plain: askedPlain(take.CountPlain, plainBytes), ResumeRead: r.resumeRead(archive.Version)}
+	if cut != nil {
+		taken.Fallback = func() (sandbox.CarryFallback, sandbox.SessionArchive) {
+			<-out.done
+			return fallback, keptCut
+		}
+	}
+	return taken, nil
 }
 
 // askedPlain is the take's plaintext count where it was asked for one
