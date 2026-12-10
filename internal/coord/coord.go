@@ -8,7 +8,7 @@
 // kind of thing the lease is for. That is not decoration: the key a resource
 // becomes carries its class as a subject token of its own, so a whole class
 // is a wildcard the broker can match and a listing asks for one kind rather
-// than reading every lease in the fleet. Six classes name six kinds:
+// than reading every lease in the fleet. Six of its eight classes:
 //
 //   - seat:{id} — one agent seat this node runs, named by the agent id
 //     derived from its handle (ADR-0013), as its mailbox is.
@@ -736,7 +736,7 @@ const ResourceSeparator = ":"
 // no members; [Class.Valid] refuses one.
 //
 // Not enumerated, or every caller's vocabulary would land here: this package
-// owns the six the fleet leases, the tracker leases under classes of its own,
+// owns the eight the fleet leases, the tracker leases under classes of its own,
 // and only [Class.HeldToSeatTTL] says which classes the seat lease TTL holds.
 type Class string
 
