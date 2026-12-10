@@ -100,3 +100,34 @@ func TestAnAtlasReadInTimeIsNotMarkedLate(t *testing.T) {
 			blocks.SystemsLate, blocks.SystemsNamed)
 	}
 }
+
+// A TURN CANCELLED ELSEWHERE ENDS ITS SYSTEMS BLOCK AT ONCE: the block's
+// deadline is layered under the turn's own context, never detached from it,
+// so a turn abandoned while its atlas read waits on a store that does not
+// answer is not held for the read's deadline. A cancelled turn is not a late
+// read: the block renders nothing and is not counted.
+//
+// Mutation: read the atlas under a context detached from the turn's, and the
+// block waits out its deadline: red.
+func TestACancelledTurnEndsItsSystemsBlockAtOnce(t *testing.T) {
+	t.Parallel()
+	r := systemsRequest(t, "Checkout answers 502 behind api.acme.example since this morning")
+	synctest.Test(t, func(t *testing.T) {
+		turn, cancel := context.WithCancel(t.Context())
+		fetched := make(chan prefetch.Blocks, 1)
+		began := time.Now()
+		go func() {
+			fetched <- prefetch.New(prefetch.Sources{Systems: stalledAtlas{stalledDeadline}}).Fetch(turn, r)
+		}()
+		synctest.Wait()
+		cancel()
+		blocks := <-fetched
+		if took := time.Since(began); took != 0 {
+			t.Errorf("the cancelled turn's prefetch returned %s in, want at once", took)
+		}
+		if blocks.SystemsLate || blocks.Systems != "" {
+			t.Errorf("a cancelled turn's block is %q (late=%v), want nothing and not late",
+				blocks.Systems, blocks.SystemsLate)
+		}
+	})
+}
