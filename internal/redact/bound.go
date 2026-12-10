@@ -63,7 +63,7 @@ func streamBound() (text, entries int) {
 	keys := keysBytes
 	lag := (table - 1 + 1) * (stageStep + pieceBytes + longestMarker())
 	text = (table+tracking)*streamWindow() + keys + lag + pieceBytes
-	edit := sizeOf[edit]()
+	edit := editBytes()
 	entries = tracking*streamWindow()*edit/15 + 2*2*16*((stageReach+8)/6+1) + (keys+stageStep)*96/5 + 2*32*earlyWindows + 16*earlyWindows +
 		edit*handedEdits()
 	return text, entries
@@ -79,8 +79,11 @@ func handedEdits() int {
 		shortest = min(shortest, len(m))
 	}
 	n := (pieceBytes+longestMarker())/shortest + 2
-	return n + n/4 + 192 + 8192/sizeOf[edit]()
+	return n + n/4 + 192 + 8192/editBytes()
 }
+
+// editBytes is the bytes an [edit] takes, its five ints: 40 on a 64-bit build.
+func editBytes() int { return sizeOf[edit]() }
 
 // sizeOf is the bytes a T takes.
 func sizeOf[T any]() int {

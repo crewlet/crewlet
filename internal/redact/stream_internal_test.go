@@ -6,11 +6,14 @@ import (
 	"io"
 	"math/bits"
 	"math/rand/v2"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 )
 
 // StreamText is [streamText] for the package's external tests.
@@ -460,7 +463,7 @@ func (p *pipeline) held() streamHeld {
 				h.rooms += capBytes(*st.handed)
 			}
 			if st.raw != nil {
-				h.entries += sizeOf[edit]()*len(st.raw.edits) + 16*len(st.src.tokens) + 96*len(st.src.words)
+				h.entries += editBytes()*len(st.raw.edits) + 16*len(st.src.tokens) + 96*len(st.src.words)
 				h.stageEdits = max(h.stageEdits, len(st.raw.edits))
 			}
 			if st.to != nil {
@@ -544,8 +547,8 @@ func TestAStreamHoldsNoMoreThanItsStagesWindows(t *testing.T) {
 			t.Errorf("%s: a stage held %d bytes of its input, past the %d of its window", name, most.stageText, streamWindow())
 		case most.stageEdits > boundEdits:
 			t.Errorf("%s: a stage kept %d edits, past the %d markers that fit past where it resumes", name, most.stageEdits, boundEdits)
-		case most.rooms > sizeOf[edit]()*handedEdits():
-			t.Errorf("%s: the claims stages kept %d KiB of room for the edits they hand on, past the %d KiB of the one room they share", name, most.rooms>>10, sizeOf[edit]()*handedEdits()>>10)
+		case most.rooms > editBytes()*handedEdits():
+			t.Errorf("%s: the claims stages kept %d KiB of room for the edits they hand on, past the %d KiB of the one room they share", name, most.rooms>>10, editBytes()*handedEdits()>>10)
 		case most.text > boundText || most.entries > boundEntries:
 			t.Errorf("%s: the stages held %d bytes of text and %d of entries, past the %d and %d derived", name, most.text, most.entries, boundText, boundEntries)
 		}
@@ -666,6 +669,27 @@ func TestAStreamHandsItsStagesTheSamePiecesHoweverTheTextIsCut(t *testing.T) {
 		_ = s.Close()
 		if got, want := out.String(), Secrets(text); got != want {
 			t.Fatalf("pieces of at most %d bytes: %s", most, parted(got, want))
+		}
+	}
+}
+
+// AN EDIT IS COUNTED AT ITS OWN SIZE: the bound's term for one is what an
+// edit takes, and an edit is the five ints that term was argued for, so a
+// field added to it turns this red even where the bound's slack would hide it.
+//
+// Mutation: count an edit at 32 bytes.
+func TestAnEditIsCountedAtItsOwnSize(t *testing.T) {
+	t.Parallel()
+	if got, want := editBytes(), int(unsafe.Sizeof(edit{})); got != want || got != 5*strconv.IntSize/8 {
+		t.Errorf("the bound counts an edit at %d bytes; it takes %d, five ints %d", got, want, 5*strconv.IntSize/8)
+	}
+	e := reflect.TypeFor[edit]()
+	if e.NumField() != 5 {
+		t.Errorf("an edit has %d fields; the bound counts five", e.NumField())
+	}
+	for i := range e.NumField() {
+		if f := e.Field(i); f.Type.Kind() != reflect.Int {
+			t.Errorf("an edit's %s is %s; the bound counts every field an int", f.Name, f.Type)
 		}
 	}
 }
