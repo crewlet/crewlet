@@ -1,6 +1,8 @@
 package control_test
 
 import (
+	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -16,19 +18,24 @@ const boot = "0123456789abcdef"
 
 // outcome is a batch's answer as the box sends it on relay.sock.
 type outcome struct {
-	T        string                `json:"t"`
-	V        int                   `json:"v"`
-	Epoch    int64                 `json:"epoch"`
-	Seq      int64                 `json:"seq"`
-	Result   string                `json:"result"`
-	Applied  int                   `json:"applied"`
-	Index    *int                  `json:"index"`
-	Reason   browser.RefusalReason `json:"reason"`
-	Expected int64                 `json:"expected"`
+	T         string                `json:"t"`
+	V         int                   `json:"v"`
+	Epoch     int64                 `json:"epoch"`
+	Seq       int64                 `json:"seq"`
+	Result    string                `json:"result"`
+	Applied   int                   `json:"applied"`
+	Index     *int                  `json:"index"`
+	Reason    browser.RefusalReason `json:"reason"`
+	Field     string                `json:"field"`
+	Copied    string                `json:"copied"`
+	CopiedCut bool                  `json:"copied_cut"`
+	Expected  int64                 `json:"expected"`
 }
 
 // inputAnswer is the probe's answer about its input: each record sent, each
-// call made on the stand-in page, each entry logged, and its clock.
+// call made on the stand-in page, each event's word to the prompts that it
+// touched the page, true where it closes a popup, each entry logged, and its
+// clock.
 type inputAnswer struct {
 	Sent []struct {
 		Header outcome `json:"header"`
@@ -38,8 +45,9 @@ type inputAnswer struct {
 		Kind string `json:"kind"`
 		Args []any  `json:"args"`
 	} `json:"applied"`
-	Logged []map[string]any `json:"logged"`
-	Now    int64            `json:"now"`
+	Touched []bool           `json:"touched"`
+	Logged  []map[string]any `json:"logged"`
+	Now     int64            `json:"now"`
 }
 
 // inputProbe is the probe's input, as a case drives it.
@@ -105,6 +113,18 @@ func (a inputAnswer) answers(seq int64) []outcome {
 		}
 	}
 	return out
+}
+
+// count is how many calls of kind the input made on the stand-in page, the
+// guard's checks among them.
+func (a inputAnswer) count(kind string) int {
+	n := 0
+	for _, c := range a.Applied {
+		if c.Kind == kind {
+			n++
+		}
+	}
+	return n
 }
 
 // moves is the x of each move the input made on the stand-in page, in order.
@@ -516,41 +536,80 @@ func TestAnEventItsPageCannotTakeIsRefusedWithWhy(t *testing.T) {
 
 // A BATCH THIS BUILD CANNOT READ IS REFUSED WHOLE: a batch holding an event
 // of a kind this build does not read, one whose kind is a list naming a kind,
-// an event with a member its kind does not declare, or a key a batch does not
-// declare, is answered undeclared at index 0 with nothing applied, not even
-// the events before it this build reads, and takes its place, so the next
-// batch applies. On each Node.
+// an event with a member its kind does not declare or a value past its
+// kind's, or a key a batch does not declare, is answered undeclared at
+// index 0 with nothing applied, not even the events before it this build
+// reads, and takes its place, so the next batch applies. A person's text is
+// 1 to control.text_chars code points, well formed, its only controls LF and
+// TAB; a key names a key that types no text, or a letter's or digit's place
+// under Alt, Control or Meta. On each Node.
 //
-// Mutation: apply the events it reads.
+// Mutations, each red: apply the events it reads; count text in UTF-16
+// units; read a code without a modifier that makes it a shortcut.
 func TestABatchThisBuildCannotReadIsRefusedWhole(t *testing.T) {
+	with := func(e map[string]any, k string, v any) map[string]any {
+		out := maps.Clone(e)
+		out[k] = v
+		return out
+	}
+	text := map[string]any{"kind": "text", "text": "a", "source": "typed"}
+	key := map[string]any{"kind": "key", "action": "press", "modifiers": []string{"Control"}, "key": "Enter"}
+	code := map[string]any{"kind": "key", "action": "press", "modifiers": []string{"Control"}, "code": "KeyA"}
+	accept := map[string]any{"kind": "dialog", "dialog": "d1", "action": "accept"}
+	undeclared := map[string]any{
+		"an event of a kind this build does not read": map[string]any{"kind": "touch"},
+		"an event whose kind is a list naming a kind": map[string]any{"kind": []string{"release"}},
+		"an event with a member its kind does not declare": map[string]any{"kind": "mouse", "action": "move",
+			"x": 1, "y": 1, "frame": map[string]any{"boot": boot, "seq": 1}, "text": "later"},
+		"text of no code point":                      with(text, "text", ""),
+		"text past control.text_chars":               with(text, "text", strings.Repeat("a", browser.MaxTextChars+1)),
+		"text holding a control but LF and TAB":      with(text, "text", "a\u0007b"),
+		"text holding half a surrogate pair":         with(text, "text", json.RawMessage(`"a\ud800b"`)),
+		"text of no source":                          map[string]any{"kind": "text", "text": "a"},
+		"text of a source no person's text comes by": with(text, "source", "voice"),
+		"text with modifiers":                        with(text, "modifiers", []string{"Shift"}),
+		"a key of no action":                         with(key, "action", "tap"),
+		"a key naming a key and a code":              with(key, "code", "KeyA"),
+		"a key naming a key that types text":         with(key, "key", "a"),
+		"a key naming neither":                       map[string]any{"kind": "key", "action": "press"},
+		"a code under no modifier":                   with(code, "modifiers", []string{}),
+		"a code under Shift alone":                   with(code, "modifiers", []string{"Shift"}),
+		"a code off the list":                        with(code, "code", "Space"),
+		"a dismissal with text":                      with(with(accept, "action", "dismiss"), "text", "a"),
+		"a prompt's answer of no code point":         with(accept, "text", ""),
+		"a confirm_field naming no field":            map[string]any{"kind": "confirm_field", "field": "s1"},
+		"a confirm_field of no field":                map[string]any{"kind": "confirm_field"},
+		"a copy with a member":                       map[string]any{"kind": "copy", "text": "a"},
+	}
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		p := inputOn(t, env, nil)
-		later := moveTo(1)
-		later.Kind = "key"
-		member := map[string]any{"kind": "mouse", "action": "move", "x": 1, "y": 1,
-			"frame": map[string]any{"boot": boot, "seq": 1}, "text": "later"}
-		listed := map[string]any{"kind": []string{"release"}}
-		key := batchOf(1, 4, boot, moveTo(4))
-		key["later"] = 1
-		for i, b := range []map[string]any{
-			batchOf(1, 1, boot, moveTo(1), later),
-			{"t": "batch", "v": 1, "epoch": 1, "seq": 2, "boot": boot, "events": []any{moveTo(2), member}},
-			{"t": "batch", "v": 1, "epoch": 1, "seq": 3, "boot": boot, "events": []any{moveTo(3), listed}},
-			key,
-		} {
+		keyBatch := batchOf(1, 1, boot, moveTo(1))
+		keyBatch["later"] = 1
+		batches := []map[string]any{keyBatch}
+		names := []string{"a batch with a key it does not declare"}
+		for what, e := range undeclared {
+			names = append(names, what)
+			batches = append(batches, map[string]any{"t": "batch", "v": 1, "epoch": 1,
+				"seq": int64(len(batches) + 1), "boot": boot, "events": []any{moveTo(1), e}})
+		}
+		for i, b := range batches {
 			seq := int64(i + 1)
 			p.do("batch", jobA, b)
 			got := p.last.answers(seq)
 			if len(got) != 1 || got[0].Reason != browser.RefusedUndeclared || got[0].Index == nil ||
 				*got[0].Index != 0 || got[0].Applied != 0 {
-				t.Errorf("batch %d was answered %+v, want undeclared at 0", seq, got)
+				t.Errorf("%s was answered %+v, want undeclared at 0", names[i], got)
 			}
 		}
-		if got := p.last.moves(); len(got) != 0 {
-			t.Errorf("the batches this build cannot read moved the mouse to %v, want nowhere", got)
+		if len(p.last.Applied) != 0 {
+			t.Errorf("the batches this build cannot read made calls %+v on the page, want none", p.last.Applied)
 		}
-		p.send(5, moveTo(5))
-		p.applied("the batch after them", 5, 1)
+		next := int64(len(batches) + 1)
+		widest := strings.Repeat("\U0001D11E", browser.MaxTextChars)
+		p.send(next, moveTo(4), browser.Event{Kind: browser.EventText, Text: widest, Source: browser.SourcePaste},
+			browser.Event{Kind: browser.EventKey, Action: string(browser.KeyPress), Code: browser.CodeKeyZ,
+				Modifiers: []browser.Modifier{browser.ModifierMeta}})
+		p.applied("the batch after them, its text at the bound in four bytes a code point", next, 3)
 	})
 }
 
@@ -615,12 +674,292 @@ func TestABatchPastAnyBoundIsRefusedWhole(t *testing.T) {
 	})
 }
 
-// THE BOX READS EVERY EVENT KIND AND VALUE THE ENGINE LISTS: input.mjs's kinds
-// and closed lists are internal/browser's, so a batch the hub takes is one
-// the box reads, and one the box reads the hub takes. On each Node.
+// typed is a text event of s, as a person types it.
+func typed(s string) browser.Event {
+	return browser.Event{Kind: browser.EventText, Text: s, Source: browser.SourceTyped}
+}
+
+// pressed is a press of key with mods held.
+func pressed(key browser.NamedKey, mods ...browser.Modifier) browser.Event {
+	return browser.Event{Kind: browser.EventKey, Action: string(browser.KeyPress), Key: key, Modifiers: mods}
+}
+
+// copied is a copy event.
+var copied = browser.Event{Kind: browser.EventCopy}
+
+// A safe field that takes inserted text, as the stand-in guard finds it, with
+// text selected in it.
+var safeField = map[string]any{"class": "safe", "typed": false, "inserts": true,
+	"copied": map[string]any{"text": "a", "cut": false}}
+
+// THE GUARD IS READ ONCE A BATCH UNTIL THE FOCUS MAY MOVE: a batch's first
+// key, text or copy waits for the guard's finding on the page in view, its
+// later keys and text there take it, so keys a person holds down cost one
+// read (M-3); an event that may move the focus, a press or the release a click
+// lands at, a release event, a Tab, Enter or Escape, a key under Alt, Control
+// or Meta, a tab, a navigation, a dialog's answer or a choice, has the next
+// read it again, as the next batch and another page do, while a move, a wheel
+// or another key does not. On the probe's clock, over stand-ins, each Node.
 //
-// Mutation: drop a button from input.mjs's list.
-func TestTheBoxReadsEveryEventKindAndValueTheEngineLists(t *testing.T) {
+// Mutations, each red: read the guard at every key; keep the finding past a
+// Tab, a press, its release, a release event, a shortcut, a dialog's answer
+// or a choice, or onto another page.
+func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
+	x, y := 5.0, 5.0
+	at := func(action browser.MouseAction) browser.Event {
+		return browser.Event{Kind: browser.EventMouse, Action: string(action), X: &x, Y: &y,
+			Button: browser.ButtonLeft, Frame: &browser.FrameRef{Boot: boot, Seq: 1}}
+	}
+	wheel := browser.Event{Kind: browser.EventWheel, X: &x, Y: &y, DX: &x, DY: &y,
+		Frame: &browser.FrameRef{Boot: boot, Seq: 1}}
+	reload := browser.Event{Kind: browser.EventNav, Action: string(browser.NavReload)}
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		p.do("found", safeField)
+		for i, c := range []struct {
+			what   string
+			events []browser.Event
+			reads  int
+		}{
+			{"keys held down between text", []browser.Event{typed("ab"), pressed(browser.KeyBackspace),
+				pressed(browser.KeyBackspace), pressed(browser.KeyArrowLeft, browser.ModifierShift), typed("c")}, 1},
+			{"a move and a wheel between", []browser.Event{typed("a"), moveTo(1), wheel, typed("b")}, 1},
+			{"a copy, then text", []browser.Event{copied, typed("a")}, 1},
+			{"a release of the mouse between", []browser.Event{typed("a"), at(browser.MouseUp), typed("b")}, 2},
+			{"a release event between", []browser.Event{typed("a"), {Kind: browser.EventRelease}, typed("b")}, 2},
+			{"a Tab between", []browser.Event{typed("a"), pressed(browser.KeyTab), typed("b")}, 2},
+			{"a Shift-Tab between", []browser.Event{typed("a"), pressed(browser.KeyTab, browser.ModifierShift),
+				typed("b")}, 2},
+			{"Enter between", []browser.Event{typed("a"), pressed(browser.KeyEnter), typed("b")}, 2},
+			{"Escape between", []browser.Event{pressed(browser.KeyArrowUp), pressed(browser.KeyEscape),
+				pressed(browser.KeyArrowUp)}, 2},
+			{"a press between", []browser.Event{typed("a"), at(browser.MouseDown), at(browser.MouseUp),
+				typed("b")}, 2},
+			{"a click between", []browser.Event{typed("a"), at(browser.MouseClick), typed("b")}, 2},
+			{"a navigation between", []browser.Event{typed("a"), reload, typed("b")}, 2},
+			{"a tab event between", []browser.Event{typed("a"), {Kind: browser.EventTab, Tab: "t1"}, typed("b")}, 2},
+			{"a dialog's answer between", []browser.Event{typed("a"), {Kind: browser.EventDialog, Dialog: "d1",
+				Action: string(browser.DialogDismiss)}, typed("b")}, 2},
+			{"a choice between", []browser.Event{typed("a"), chosen("s1", "b"), typed("b")}, 2},
+			{"a shortcut between", []browser.Event{typed("a"), {Kind: browser.EventKey,
+				Action: string(browser.KeyPress), Code: browser.CodeKeyK,
+				Modifiers: []browser.Modifier{browser.ModifierControl}}, typed("b")}, 2},
+			{"Alt on a named key between", []browser.Event{typed("a"), pressed(browser.KeyArrowLeft,
+				browser.ModifierAlt), typed("b")}, 2},
+			{"two batches", []browser.Event{typed("a")}, 1},
+		} {
+			seq := int64(i + 1)
+			before := p.last.count("check")
+			p.send(seq, c.events...)
+			p.applied(c.what, seq, len(c.events))
+			if got := p.last.count("check") - before; got != c.reads {
+				t.Errorf("%s: the guard was read %d times, want %d", c.what, got, c.reads)
+			}
+		}
+
+		p.do("new", nil)
+		p.do("held", jobA, 1, browser.HoldHeld)
+		p.do("found", safeField)
+		p.do("stall", []string{"insert_text"})
+		p.send(1, typed("a"), typed("b"))
+		p.do("view", map[string]any{})
+		p.do("stall", false)
+		p.do("apply_done")
+		p.applied("text after another page came into view", 1, 2)
+		if got := p.last.count("check"); got != 2 {
+			t.Errorf("text after another page came into view read the guard %d times in all, want 2", got)
+		}
+	})
+}
+
+// A KEY OR TEXT WAITS FOR THE GUARD, BOUNDED AS A PAGE'S CALL IS: on a page
+// showing a dialog it is dialog_open, the guard never asked; a read of the
+// field that outlasts control.event_ms is page_unresponsive; and a hold that
+// ended while the guard read refuses it not_held. None is inserted. On the
+// probe's clock, its bound set here, over a stand-in page and guard, on each
+// Node.
+//
+// Mutations, each red: read the guard without bound; skip the hold's check
+// after the read; ask the guard before the dialog's check.
+func TestAKeyOrTextWaitsForTheGuardBoundedAsAPagesCallIs(t *testing.T) {
+	const eventMS = 3_000
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, map[string]any{"event_ms": eventMS})
+		refused := func(what string, seq int64, why browser.RefusalReason, calls ...string) {
+			t.Helper()
+			got := p.last.answers(seq)
+			if len(got) != 1 || got[0].Reason != why || got[0].Index == nil || *got[0].Index != 0 {
+				t.Errorf("%s: batch %d was answered %+v, want %s at 0", what, seq, got, why)
+			}
+			var made []string
+			for _, c := range p.last.Applied {
+				made = append(made, c.Kind)
+			}
+			if !slices.Equal(made, calls) {
+				t.Errorf("%s: the page was called %q, want %q", what, made, calls)
+			}
+		}
+		p.do("dialog", true)
+		p.send(1, typed("a"))
+		refused("text on a page showing a dialog", 1, browser.RefusedDialogOpen)
+
+		p.do("new", map[string]any{"event_ms": eventMS})
+		p.do("held", jobA, 1, browser.HoldHeld)
+		p.do("stall", []string{"check"})
+		p.send(1, typed("a"))
+		if a := p.do("advance", eventMS-1); len(a.answers(1)) != 0 {
+			t.Fatalf("text waiting on the guard was answered %+v before control.event_ms", a.answers(1))
+		}
+		p.do("advance", 1)
+		refused("text the guard read past control.event_ms", 1, browser.RefusedPageUnresponsive, "check")
+
+		p.do("new", map[string]any{"event_ms": eventMS})
+		p.do("held", jobA, 1, browser.HoldHeld)
+		p.do("stall", []string{"check"})
+		p.send(1, pressed(browser.KeyEnter))
+		p.do("held")
+		p.do("apply_done")
+		refused("a key whose hold ended while the guard read", 1, browser.RefusedNotHeld, "check")
+	})
+}
+
+// A DATE OR TIME IS TYPED A KEY A CALL: text into a field the guard finds typed
+// key by key is sent one key a call, each made only while the hold holds and no
+// dialog is open on the page, printable ASCII alone, since Playwright would
+// press Enter for a line feed and insert any other character; so a hold that
+// ends while a key is under way stops the text there, not_held, a key past
+// control.event_ms page_unresponsive, and a key that opens a dialog
+// dialog_open, no key after it sent. On the probe's clock, over a stand-in page
+// and guard, on each Node.
+//
+// Mutations, each red: type the text in one call; keep a character past
+// printable ASCII; type on under a dialog.
+func TestADateOrTimeIsTypedAKeyACall(t *testing.T) {
+	const eventMS = 3_000
+	calendar := map[string]any{"class": "safe", "typed": true, "picker": "calendar"}
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		stopped := func(what string, why browser.RefusalReason) {
+			t.Helper()
+			if got := p.last.answers(1); len(got) != 1 || got[0].Reason != why || got[0].Index == nil ||
+				*got[0].Index != 0 {
+				t.Errorf("%s: answered %+v, want %s at 0", what, got, why)
+			}
+			if made := p.last.calls(0); !slices.Equal(made, []string{"check", "type"}) {
+				t.Errorf("%s: the page was called %q, want the guard's check and one key", what, made)
+			}
+		}
+		p.do("found", calendar)
+		p.send(1, typed("12\t2\né5"))
+		p.applied("text holding a tab, a line feed and an accented letter", 1, 1)
+		var keys []any
+		for _, c := range p.last.Applied {
+			if c.Kind == "type" {
+				keys = append(keys, c.Args...)
+			}
+		}
+		if !slices.Equal(keys, []any{"1", "2", "2", "5"}) {
+			t.Errorf("the text was typed as %q, want 1, 2, 2 and 5, a key a call", keys)
+		}
+		from := len(p.do("stall", []string{"type"}).Applied)
+		p.send(2, typed("2026"))
+		p.do("held")
+		p.do("stall", false)
+		p.do("apply_done")
+		p.notHeld("text whose hold ended as its first key was typed", 2, 0, from, "check", "type")
+
+		p.do("new", map[string]any{"event_ms": eventMS})
+		p.do("held", jobA, 1, browser.HoldHeld)
+		p.do("found", calendar)
+		p.do("stall", []string{"type"})
+		p.send(1, typed("2026"))
+		p.do("advance", eventMS)
+		stopped("text whose first key outlasted control.event_ms", browser.RefusedPageUnresponsive)
+
+		p.do("new", map[string]any{})
+		p.do("held", jobA, 1, browser.HoldHeld)
+		p.do("found", calendar)
+		p.do("stall", []string{"type"})
+		p.send(1, typed("2026"))
+		p.do("dialog", true)
+		p.do("apply_done")
+		stopped("text whose first key opened a dialog", browser.RefusedDialogOpen)
+	})
+}
+
+// A KEY HELD DOWN STAYS DOWN UNTIL ITS UP, WHEREVER THE FOCUS WENT: a key a
+// person holds down stays down through a move and a click, the modifiers
+// matched to each letting go of no other key, and its up lets it go though
+// the click moved the focus to a field that takes no typing: an up types
+// nothing, so the guard is not read for it. A modifier's own key event,
+// which a panel names among its modifiers, presses it once and lets it go
+// once. On the probe, over a stand-in page and guard, on each Node.
+//
+// Mutations, each red: let go of every key an event does not name; read the
+// guard for a held key's up; record no key held down; press a key held down
+// at once; match a key event's own key as a modifier.
+func TestAKeyHeldDownStaysDownUntilItsUpWhereverTheFocusWent(t *testing.T) {
+	key := func(action browser.KeyAction) browser.Event {
+		return browser.Event{Kind: browser.EventKey, Action: string(action), Key: browser.KeyArrowDown}
+	}
+	x, y := 5.0, 5.0
+	click := browser.Event{Kind: browser.EventMouse, Action: string(browser.MouseClick), X: &x, Y: &y,
+		Button: browser.ButtonLeft, Frame: &browser.FrameRef{Boot: boot, Seq: 1}}
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		p.do("found", map[string]any{"class": "safe"}, map[string]any{"class": "sensitive"})
+		p.send(1, key(browser.KeyDown), moveTo(1), click, key(browser.KeyUp))
+		p.applied("a key held through a move and a click into a password field, then let go", 1, 4)
+		want := []string{"check", "key_down", "move", "move", "down", "up", "key_up"}
+		if got := p.last.calls(0); !slices.Equal(got, want) {
+			t.Errorf("the page was called %q, want %q", got, want)
+		}
+
+		shift := func(action browser.KeyAction, mods ...browser.Modifier) browser.Event {
+			return browser.Event{Kind: browser.EventKey, Action: string(action), Key: browser.KeyShift, Modifiers: mods}
+		}
+		from := len(p.last.Applied)
+		p.do("found", map[string]any{"class": "safe"})
+		p.send(2, shift(browser.KeyDown, browser.ModifierShift), shift(browser.KeyUp))
+		p.applied("Shift held down, named among its own modifiers, then let go", 2, 2)
+		if got := p.last.calls(from); !slices.Equal(got, []string{"check", "key_down", "key_up"}) {
+			t.Errorf("Shift's own down and up called the page %q, want one down and one up", got)
+		}
+	})
+}
+
+// A SELECT OFFERED KEEPS ITS RELEASE ACROSS ITS PAGE'S FIRST EVENTS: a left
+// press landing on a popup select as the hold's first input on its page is
+// offered, not dispatched, and a move before its release lets go of nothing,
+// so the release is swallowed as the offer's, never sent alone, a mouseup
+// with no press: the first event on a page lets go of what another page held,
+// but an offer names its own page. On the probe, over a stand-in page, on
+// each Node.
+//
+// Mutation: forget the offer as the first event on a page lets go.
+func TestASelectOfferedKeepsItsReleaseAcrossItsPagesFirstEvents(t *testing.T) {
+	release := leftPress()
+	release.Action = string(browser.MouseUp)
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		from := len(p.do("view", map[string]any{"framed": true}).Applied)
+		p.send(1, leftPress(), moveTo(1), release)
+		p.applied("a press on a popup select, a move and its release", 1, 3)
+		if got := p.last.calls(from); !slices.Equal(got, []string{"read", "move"}) {
+			t.Errorf("the page was called %q, want the select read and the move alone", got)
+		}
+	})
+}
+
+// THE BOX READS EVERY EVENT THE ENGINE LISTS AND REFUSES IN ITS REASONS:
+// input.mjs's kinds and closed lists are internal/browser's, so a batch the
+// hub takes is one the box reads, and one the box reads the hub takes; and its
+// reasons are the engine's, so each refusal it answers is one the engine
+// reads. On each Node.
+//
+// Mutations, each red: drop a button from input.mjs's list; drop
+// picker_hidden from its reasons.
+func TestTheBoxReadsEveryEventTheEngineListsAndRefusesInItsReasons(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		var got struct {
 			Kinds         []string `json:"kinds"`
@@ -629,6 +968,11 @@ func TestTheBoxReadsEveryEventKindAndValueTheEngineLists(t *testing.T) {
 			Modifiers     []string `json:"modifiers"`
 			NavActions    []string `json:"nav_actions"`
 			DialogActions []string `json:"dialog_actions"`
+			KeyActions    []string `json:"key_actions"`
+			NamedKeys     []string `json:"named_keys"`
+			KeyCodes      []string `json:"key_codes"`
+			TextSources   []string `json:"text_sources"`
+			Reasons       []string `json:"reasons"`
 		}
 		boxhelpertest.Start(t, env, boxhelpertest.Options{}).Probe(t).Do(map[string]any{"op": "input_lists"}, &got)
 		for name, l := range map[string]struct{ box, engine []string }{
@@ -638,6 +982,11 @@ func TestTheBoxReadsEveryEventKindAndValueTheEngineLists(t *testing.T) {
 			"modifiers":      {got.Modifiers, sorted(browser.Modifiers())},
 			"nav_actions":    {got.NavActions, sorted(browser.NavActions())},
 			"dialog_actions": {got.DialogActions, sorted(browser.DialogActions())},
+			"key_actions":    {got.KeyActions, sorted(browser.KeyActions())},
+			"named_keys":     {got.NamedKeys, sorted(browser.NamedKeys())},
+			"key_codes":      {got.KeyCodes, sorted(browser.KeyCodes())},
+			"text_sources":   {got.TextSources, sorted(browser.TextSources())},
+			"reasons":        {got.Reasons, sorted(browser.RefusalReasons())},
 		} {
 			if !slices.Equal(slices.Sorted(slices.Values(l.box)), l.engine) {
 				t.Errorf("the box reads %s %q, and the engine lists %q", name, l.box, l.engine)
@@ -654,4 +1003,47 @@ func sorted[S ~string](list []S) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// A PERSON'S EVENT ON THE PAGE IN VIEW ENDS ITS FILE CHOOSER: each event
+// applied on the page in view tells the prompts it touched that page, which
+// ends the page's file chooser in the state, a press, a wheel, a key and
+// text, which may close a popup, withdrawing its select offered too, and a
+// move and a copy keeping that offer, the pointer crossing to the menu and a
+// copy changing nothing; a confirm_field, a word to the box on no page,
+// tells nothing. On the probe, over a stand-in page, guard and prompts, on
+// each Node.
+//
+// Mutations, each red: tell nothing at a copy; withdraw the offer at a copy;
+// tell nothing at a key or text.
+func TestAPersonsEventOnThePageInViewEndsItsFileChooser(t *testing.T) {
+	x, y, d := 5.0, 5.0, 40.0
+	wheel := browser.Event{Kind: browser.EventWheel, X: &x, Y: &y, DX: &d, DY: &d,
+		Frame: &browser.FrameRef{Boot: boot, Seq: 1}}
+	cases := []struct {
+		what string
+		e    browser.Event
+		want []bool
+	}{
+		{"a move", moveTo(1), []bool{false}},
+		{"a press", leftPress(), []bool{true}},
+		{"a wheel", wheel, []bool{true}},
+		{"a key", pressed(browser.KeyArrowLeft), []bool{true}},
+		{"text", typed("a"), []bool{true}},
+		{"a copy", copied, []bool{false}},
+		{"a confirm_field", browser.Event{Kind: browser.EventConfirmField, Field: "f1"}, nil},
+	}
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := inputOn(t, env, nil)
+		p.do("found", safeField)
+		for i, c := range cases {
+			from := len(p.last.Touched)
+			p.send(int64(i+1), c.e)
+			p.applied(c.what, int64(i+1), 1)
+			if got := p.last.Touched[from:]; !slices.Equal(got, c.want) {
+				t.Errorf("%s told the prompts %v, want %v, true where it withdraws a select offered", c.what, got,
+					c.want)
+			}
+		}
+	})
 }

@@ -95,12 +95,13 @@ func TestTheRelayHandsItsSupervisorTheHoldItsHubStates(t *testing.T) {
 // browser.MaxHoldWordsBytes, and an ended whose words run so, each of a
 // character JSON escapes to six bytes, the longest it writes any, cross
 // relay.sock within live.MaxHeaderBytes with their records' own fields, and
-// arrive whole; and a hold's report the supervisor sends at the most the
-// relay posts, browser.MaxOutcomeBytes with its hubs, crosses whole and is
-// posted so. On each Node, whose JSON writes them.
+// arrive whole; a hold's report the supervisor sends at the most the relay
+// posts, browser.MaxOutcomeBytes with its hubs, and an answer copying
+// browser.MaxTextChars four-byte code points cross whole and are posted so.
+// On each Node, whose JSON writes them.
 //
-// Mutations, each red: bound a header at 64 KiB; at 16 KiB, under the worst
-// batch; at 20 KiB, under the worst ended; at 63 KiB, under the worst report.
+// Mutations, each red: bound a header at 64 KiB; at 16, 20 and 63 KiB, under
+// the worst batch, ended and report; copy 30,000 code points.
 func TestEveryRecordOfAHoldFitsRelaySocksHeaderBound(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		r := relayOn(t, env, boxhelpertest.Options{})
@@ -151,6 +152,20 @@ func TestEveryRecordOfAHoldFitsRelaySocksHeaderBound(t *testing.T) {
 		if err := json.Unmarshal(mustJSON(t, report), &sent); err != nil || !reflect.DeepEqual(got, sent) {
 			t.Errorf("the worst report was posted as %+v, want it as sent with the one hub that stated it", got)
 		}
+		copied := strings.Repeat("\U0001D11E", browser.MaxTextChars)
+		r.conn.Send(map[string]any{"t": "outcome", "v": 1, "epoch": 2, "seq": 1, "result": "applied", "applied": 1,
+			"copied": copied, "copied_cut": true})
+		answered := r.bridge.Await("the widest copy's answer", posted.N, boxhelpertest.Verb("outcome"))
+		var o struct {
+			Seq       int64  `json:"seq"`
+			Copied    string `json:"copied"`
+			CopiedCut bool   `json:"copied_cut"`
+		}
+		if err := json.Unmarshal(answered.Body, &o); err != nil || o.Seq != 1 || o.Copied != copied || !o.CopiedCut {
+			t.Errorf("the widest copy's answer was posted as %d bytes (%v), want its %d code points whole",
+				len(answered.Body), err, browser.MaxTextChars)
+		}
+		t.Logf("the widest copy's answer takes %d bytes of a header's %d", len(answered.Body), live.MaxHeaderBytes)
 	})
 }
 
