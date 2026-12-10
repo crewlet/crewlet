@@ -89,7 +89,7 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 			return nil, err
 		}
 		rec.V = 0
-		rec.Meters.Agents = map[string]int64{"suite-agent": 90_000}
+		rec.Meters.Agents = map[string]int64{"0f0a7c1e-1a2b-5c3d-8e4f-000000000009": 90_000}
 		return rec.Encode()
 	case "Record.Code", "Record.Code.ChecksFailed", "Record.Code.Ejections":
 		seat := usage.Record{

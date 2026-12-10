@@ -6,7 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"strings"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -101,12 +102,21 @@ func (r Record) validateMeters() error {
 			r.Subject, *m)
 	}
 	for id, ms := range m.Agents {
-		if strings.TrimSpace(id) == "" || ms <= 0 {
-			return fmt.Errorf("usage: the meters record on %s counts agent %q at %d ms; an agent is a "+
-				"seat's derived id and only one that worked is named", r.Subject, id, ms)
+		if !agentNamed(id) || ms <= 0 {
+			return fmt.Errorf("usage: the meters record on %s counts agent %q at %d ms; an agent is its "+
+				"seat's derived id, a UUID, and only one that worked is named", r.Subject, id, ms)
 		}
 	}
 	return nil
+}
+
+// agentNamed reports a seat id the totals name an agent by: its derived UUID
+// (ADR-0013), in the canonical form every node derives. A seat record under
+// any other id counts toward no agent, so one bad id never refuses a node's
+// day or the totals' answer (ADR-0204).
+func agentNamed(id string) bool {
+	parsed, err := uuid.Parse(id)
+	return err == nil && parsed.String() == id
 }
 
 // countOf is what one seat or person record counts toward its day's meters:
@@ -121,7 +131,7 @@ func countOf(r Record, uncapped int64) Meters {
 			if r.Turns.BusyMS != nil {
 				m.BusyMS = *r.Turns.BusyMS
 			}
-			if w := r.Turns.WorkingMS; w != nil && *w > 0 {
+			if w := r.Turns.WorkingMS; w != nil && *w > 0 && agentNamed(r.Subject.Seat) {
 				m.Agents = map[string]int64{r.Subject.Seat: *w}
 			}
 		}
@@ -193,7 +203,7 @@ func heldCounts(ctx context.Context, estate Estate, node, day string) (map[Subje
 				_ = seats.Close()
 				return err
 			}
-			if working > 0 {
+			if working > 0 && agentNamed(seat) {
 				m.Agents = map[string]int64{seat: working}
 			}
 			out[Subject{Kind: KindSeat, Node: node, Day: day, Seat: seat}] = m

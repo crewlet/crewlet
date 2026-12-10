@@ -10,11 +10,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
 )
+
+// agentOne is a seat by a derived id, which the totals name an agent by.
+const agentOne = "0f0a7c1e-1a2b-5c3d-8e4f-000000000001"
 
 // metersRecord is node's meters for day.
 func metersRecord(node, day string, m usage.Meters) usage.Record {
@@ -77,8 +82,10 @@ func applied(t *testing.T, db *store.DB, s usage.Subject) (usage.Record, bool) {
 }
 
 // A DAY'S METERS COUNT EVERY TURN, TOKEN AND TOOL CALL, seats' and people's,
-// tool calls before the 512-entry cap and cache reads never added to input.
-// Mutation: count tool calls off the capped record.
+// tool calls before the 512-entry cap and cache reads never added to input,
+// and each agent's working time by its seat's derived id; a seat under any
+// other id names no agent and refuses nothing. Mutation: count tool calls off
+// the capped record, or name the seat whose id is no UUID.
 func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 	t.Parallel()
 	tools := []store.UsageTool{{Server: "github", Tool: "github_get_issue", Calls: 5}}
@@ -87,7 +94,7 @@ func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 	}
 	db := flushFixed(t, store.UsageDay{
 		Seats: []store.UsageSeat{
-			{AgentID: "seat-1", Tools: tools,
+			{AgentID: agentOne, Tools: tools,
 				Tokens: []store.UsageTokens{
 					{Phase: "execute", Model: "m-1", Input: 1_000, Output: 100, CacheRead: 600, Total: 1_100, Calls: 2},
 					{Phase: "review", Model: "m-1", Input: 500, Output: 50, CacheRead: 400, Total: 550, Calls: 1},
@@ -97,19 +104,19 @@ func TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap(t *testing.T) {
 			{AgentID: "seat-2", Tokens: []store.UsageTokens{{Phase: "execute", Model: "m-1", Input: 7, Output: 3,
 				Total: 10, Calls: 1}},
 				Turns: store.UsageTurns{Count: 1, Durations: []time.Duration{999 * time.Millisecond},
-					Busy: 999 * time.Millisecond}},
+					Busy: 999 * time.Millisecond, Working: 5 * time.Second}},
 		},
 		People: []store.UsagePerson{{Handle: "founder", Role: "Founder", Tokens: []store.UsageTokens{
 			{Phase: "auxiliary", Worker: "answer_knowledge", Model: "m-2", Input: 40, Output: 2, Total: 42, Calls: 1}}}},
 	})
-	if seat, _ := applied(t, db, usage.Subject{Kind: usage.KindSeat, Seat: "seat-1"}); len(seat.Tools) !=
+	if seat, _ := applied(t, db, usage.Subject{Kind: usage.KindSeat, Seat: agentOne}); len(seat.Tools) !=
 		usage.ToolsPerSeatDay || seat.ToolsElided != 89 {
 		t.Errorf("seat-1's day holds %d tools and elides %d, want the cap's %d and 89", len(seat.Tools),
 			seat.ToolsElided, usage.ToolsPerSeatDay)
 	}
 	meters, held := applied(t, db, usage.Subject{Kind: usage.KindMeters})
 	want := usage.Meters{AgentRuns: 3, BusyMS: 5_199, InputTokens: 1_547, OutputTokens: 155, ToolCalls: 605,
-		Agents: map[string]int64{"seat-1": 9_000}}
+		Agents: map[string]int64{agentOne: 9_000}}
 	if !held || !reflect.DeepEqual(*meters.Meters, want) {
 		t.Fatalf("the day's meters are %+v (held %v), want %+v", meters.Meters, held, want)
 	}
@@ -255,6 +262,9 @@ func rowTotals(t *testing.T, db *store.DB) usage.Meters {
 				_ = rows.Close()
 				return err
 			}
+			if parsed, err := uuid.Parse(id); err != nil || parsed.String() != id {
+				continue
+			}
 			if m.Agents == nil {
 				m.Agents = map[string]int64{}
 			}
@@ -337,9 +347,9 @@ func TestARestartedNodeNeverPublishesItsMetersBelowTheFleets(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := &events{t: t, db: own}
-	ev.launch(local(9, 0), "seat-1", "t1", 100, 10)
-	ev.turn(local(9, 1), "seat-1", "dev", "t1", false, time.Second, "done")
-	ev.turnCalling(local(9, 2), "seat-1", "dev", "t2",
+	ev.launch(local(9, 0), agentOne, "t1", 100, 10)
+	ev.turn(local(9, 1), agentOne, "dev", "t1", false, time.Second, "done")
+	ev.turnCalling(local(9, 2), agentOne, "dev", "t2",
 		map[string]any{"server": "github", "tool": "github_get_issue", "calls": 2})
 	p, log := newPublisher(t, "node-a", own, own, local(12, 0))
 	log.seq = 10
@@ -348,7 +358,7 @@ func TestARestartedNodeNeverPublishesItsMetersBelowTheFleets(t *testing.T) {
 	}
 	want := held
 	want.ToolCalls = 2
-	want.Agents = map[string]int64{"seat-1": 2_000}
+	want.Agents = map[string]int64{agentOne: 2_000}
 	if got := totals(t, own); !reflect.DeepEqual(got, want) {
 		t.Errorf("after a short derivation the totals are %+v, want the fleet's %+v raised by the new calls", got,
 			want)
@@ -373,7 +383,7 @@ func TestAMetersRecordIsOneAnOlderBuildRetains(t *testing.T) {
 			usage.RecordVersion)
 	}
 	worked := metersRecord("node-a", "2026-09-23", usage.Meters{AgentRuns: 1,
-		Agents: map[string]int64{"seat-1": 1_000}})
+		Agents: map[string]int64{agentOne: 1_000}})
 	if body, err := worked.Encode(); err != nil {
 		t.Fatal(err)
 	} else if env, err := usage.DecodeEnvelope(body); err != nil || env.V != 11 {

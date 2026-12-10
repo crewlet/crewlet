@@ -7,10 +7,12 @@
   - `internal/store.TestARunningParkCountsToItsListingAndOnceByItsRecord`
   - `internal/sandbox.TestAParkIsCountedFromItsParkOrItsTakeOver`
   - `internal/sandbox.TestAParksWaitOnAPersonIsItsQuestionToItsAnswer`
+  - `internal/sandbox.TestEveryWriteThatMovesARunToANewOwnerDatesTheTakeover`
   - `internal/engine.TestANodeCountsTheParksOfTheRunsItHoldsAndNoOther`
   - `internal/api.TestNoAgentsBusySecondsFallAcrossNodesAndTheAgentsSumToTheCompanys`
   - `internal/api.TestACaughtUpCopyHoldingLessOfAnAgentBeginsANewEpoch`
   - `internal/api.TestTheAgentsListStopsAtItsBoundAndSaysWhatItLeftOut`
+  - `internal/api.TestACopyOnANewerGenerationHoldingLessOfAnAgentLeavesTheMarksPosition`
   - `internal/usage.TestADaysMetersCountEveryTurnTokenAndToolCallBeforeTheCap`
 - **Measured:** reading a busy day's working stretches beside its segments (forty seats, a thousand turns) derives the day in 220 to 229 ms, and the same day with twenty-nine days recorded after it in 248 to 262 ms (`internal/store.BenchmarkUsageForDay` at `-benchtime 5x -count 2` on twelve vCPUs of an AMD EPYC Rome), against ADR-0202's 205 and 212 ms; the read seeks only the stretches overlapping the day.
 - **Tag-status:** unreleased
@@ -29,8 +31,11 @@ its answer is recorded.
 
 **Each segment's record states the park before it.** A run's record dates its
 park (`parked_at`, the parking segment's measured end) and a takeover by a new
-owner (`claimed_at`); the park counts from the later of the two, so the
-seconds an owner that left counted are never counted again by the next. The
+owner (`claimed_at`), which every write moving the run to another owner dates
+(a fence, a claim to resume, a revived answer, a claimed or revived wait, a
+relaunch); the park counts from the later of the two, so the seconds an owner
+that left counted are never counted again by the next. A close of a parked
+turn states its park only on the run's owner. The
 `turn_completed` of the segment that resumes the turn, or of the close a
 person's stop makes, carries that park (`park`: its start and the wait on a
 person inside it). Its working stretch runs from the park's start to the
@@ -49,9 +54,10 @@ store holds the record of counts by that record alone.
 **Per agent, kept past the sweep.** A seat-day's working time rides its
 record (`turns.working_ms`, record version 11) and every node-day's meters
 record names each agent's (`meters.agents`, by the seat's derived id,
-ADR-0013), applied into `usage_meter_agent_days`, which the horizon never
-sweeps, as ADR-0190 keeps a node-day's meters. An agent's total is the sum of
-its node-days, each joined by max; the epoch's high-water mark keeps each
+ADR-0013, a UUID; a seat under any other id names no agent), applied into
+`usage_meter_agent_days`, which the horizon never sweeps, as ADR-0190 keeps
+a node-day's meters. An agent's total is the sum of its node-days, each
+joined by max; the epoch's high-water mark keeps each
 agent's largest answered total beside the meters'; `busy_seconds` is the sum
 of the agents' totals, each rounded down, so the agents sum to it exactly.
 A seat removed, or renamed (a new handle derives a new id), keeps its total.
