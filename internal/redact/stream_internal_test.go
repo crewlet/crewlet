@@ -2,6 +2,7 @@ package redact
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -711,5 +712,94 @@ func TestAStagesInputIsHeldToItsBound(t *testing.T) {
 				t.Errorf("the input's buffer is %d bytes, past its bound of %d", len(f.buf), bound)
 			}
 		})
+	}
+}
+
+// TestAStreamAnswersAStageRunPastItsBoundAsItsError holds every kind of
+// stream to answering a stage's input run past its bound as [ErrStageBound]
+// from the Write or Close that met it and every call after, never as a
+// panic, so a broken geometry fails the one text's stream and not the
+// process that redacts it. Each stream is driven past bounds shrunk to what
+// its inputs hold.
+func TestAStreamAnswersAStageRunPastItsBoundAsItsError(t *testing.T) {
+	t.Parallel()
+	line := []byte("the quick brown fox jumps over the lazy dog\n")
+	// Past the length a text is redacted whole, and past what a live stream
+	// holds unsettled, so each write reaches the stages; not a whole number
+	// of pieces, so Close has a rest to hand them.
+	text := bytes.Repeat(line, (wholeBytes+2*liveHeldBytes)/len(line)+1)
+	if len(text)%pieceBytes == 0 {
+		t.Fatalf("the text is %d whole pieces, so Close hands the stages nothing", len(text)/pieceBytes)
+	}
+	for name, open := range map[string]func() *Stream{
+		"plain": func() *Stream { return NewStream(io.Discard) },
+		"live":  func() *Stream { return NewLiveStream(io.Discard) },
+		"piece": func() *Stream { return NewPieceStream(discardPieces{}) },
+	} {
+		for via, past := range map[string]func(*Stream) error{
+			"Write": func(s *Stream) error {
+				_, err := s.Write(text)
+				return err
+			},
+			"Close": (*Stream).Close,
+		} {
+			t.Run(name+"/"+via, func(t *testing.T) {
+				t.Parallel()
+				s := open()
+				if _, err := s.Write(text); err != nil {
+					t.Fatalf("the first write: %v", err)
+				}
+				if s.p == nil {
+					t.Fatal("the first write built no stages")
+				}
+				for _, f := range s.p.feeds() {
+					f.bound = f.end - f.base + f.staged
+				}
+				var err error
+				func() {
+					defer func() {
+						if p := recover(); p != nil {
+							t.Fatalf("%s past a stage's bound panicked: %v", via, p)
+						}
+					}()
+					err = past(s)
+				}()
+				if !errors.Is(err, ErrStageBound) {
+					t.Fatalf("%s past a stage's bound answered %v, want %v", via, err, ErrStageBound)
+				}
+				if _, err := s.Write(line); !errors.Is(err, ErrStageBound) && !errors.Is(err, errStreamClosed) {
+					t.Errorf("a write after it answered %v, want %v", err, ErrStageBound)
+				}
+				if err := s.Close(); !errors.Is(err, ErrStageBound) {
+					t.Errorf("Close after it answered %v, want %v", err, ErrStageBound)
+				}
+			})
+		}
+	}
+}
+
+// panickingWriter panics with what it holds at its first write.
+type panickingWriter struct{ with any }
+
+func (w panickingWriter) Write([]byte) (int, error) { panic(w.with) }
+
+// TestAStreamLetsAnyOtherPanicGoOn holds a stream's methods to recovering
+// only a stage run past its bound: any other panic is no state the stream
+// can answer for, so it goes on to the caller as it was raised.
+func TestAStreamLetsAnyOtherPanicGoOn(t *testing.T) {
+	t.Parallel()
+	own := errors.New("the writer's own panic")
+	text := bytes.Repeat([]byte("the quick brown fox jumps over the lazy dog\n"), 2*wholeBytes/44)
+	s := NewStream(panickingWriter{with: own})
+	got := func() (p any) {
+		defer func() { p = recover() }()
+		if _, err := s.Write(text); err != nil {
+			t.Fatalf("the write: %v", err)
+		}
+		_ = s.Close()
+		return nil
+	}()
+	if got != own {
+		t.Errorf("a stream whose writer panicked with %v let %v go on", own, got)
 	}
 }

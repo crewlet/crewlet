@@ -101,6 +101,26 @@ func (e *decidedEarly) Error() string {
 
 func (e *decidedEarly) Unwrap() error { return ErrDecidedEarly }
 
+// ErrStageBound is what a [Stream] answers, from the call that met it and
+// every later one, once a stage was put more than its input's bound
+// ([feed.reserve]): the stages' own geometry broken, never a text's doing.
+// What the stream wrote is then not [Secrets] of the text, so the caller must
+// neither keep nor show any of it, as with [ErrDecidedEarly].
+var ErrStageBound = errors.New("redact: a stage's input ran past its bound")
+
+// pastBound is [ErrStageBound] with the put that ran past it: what
+// [feed.reserve] panics with, and the one panic a stream's methods turn into
+// its error ([Stream.contained]), so one text's stream fails and not the
+// process; any other panic in a stage goes on.
+type pastBound struct{ n, held, bound int }
+
+func (e *pastBound) Error() string {
+	return fmt.Sprintf("%v: a put of %d bytes into an input holding %d, past its bound of %d", ErrStageBound,
+		e.n, e.held, e.bound)
+}
+
+func (e *pastBound) Unwrap() error { return ErrStageBound }
+
 // errStreamClosed is what a write after [Stream.Close] answers.
 var errStreamClosed = errors.New("redact: write to a closed stream")
 
@@ -193,9 +213,42 @@ func newStreamHolding(w io.Writer, h int) *Stream {
 }
 
 // Write redacts p as the next piece of the text. It takes the whole of p,
-// and answers the first error the writer gave, or [ErrDecidedEarly], after
-// which the stream writes nothing more.
-func (s *Stream) Write(p []byte) (int, error) {
+// and answers the first error the writer gave, [ErrDecidedEarly] or
+// [ErrStageBound], after which the stream writes nothing more.
+func (s *Stream) Write(p []byte) (n int, err error) {
+	defer func() {
+		if s.contained(recover()) {
+			n, err = 0, s.err
+		}
+	}()
+	return s.write(p)
+}
+
+// contained stops the stream at p, what a stage panicked with, where it is a
+// stage's input run past its bound ([pastBound]): the stream answers it from
+// then on, as it does a refusal. Any other panic goes on. It reports whether
+// there was one to stop. Every exported method that drives the stages defers
+// it, so no caller has to recover it.
+func (s *Stream) contained(p any) bool {
+	if p == nil {
+		return false
+	}
+	e, ok := p.(*pastBound)
+	if !ok {
+		panic(p)
+	}
+	if s.err == nil {
+		s.err = e
+	}
+	s.p, s.head = nil, nil
+	if l := s.live; l != nil {
+		l.raw.text, l.view.text = nil, nil
+	}
+	return true
+}
+
+// write is [Stream.Write] uncontained.
+func (s *Stream) write(p []byte) (int, error) {
 	switch {
 	case s.closed:
 		return 0, errStreamClosed
@@ -319,6 +372,16 @@ func (s *Stream) settle() {
 // later windows fall elsewhere, and only in a layout that can refuse
 // ([ErrDecidedEarly]) can a flush spare a refusal, make one, or move its byte.
 func (s *Stream) Flush() (final int64, held int, err error) {
+	defer func() {
+		if s.contained(recover()) {
+			final, held, err = s.final, s.held, s.err
+		}
+	}()
+	return s.flush()
+}
+
+// flush is [Stream.Flush] uncontained.
+func (s *Stream) flush() (final int64, held int, err error) {
 	l := s.live
 	switch {
 	case s.err != nil:
@@ -387,9 +450,19 @@ func (s *Stream) stopOnMiss() {
 }
 
 // Close writes the rest of the redacted text, and answers nil, the first error
-// the writer gave, or [ErrDecidedEarly], whose stream's text the caller must
-// neither keep nor show.
-func (s *Stream) Close() error {
+// the writer gave, or [ErrDecidedEarly] or [ErrStageBound], whose stream's
+// text the caller must neither keep nor show.
+func (s *Stream) Close() (err error) {
+	defer func() {
+		if s.contained(recover()) {
+			err = s.err
+		}
+	}()
+	return s.close()
+}
+
+// close is [Stream.Close] uncontained.
+func (s *Stream) close() error {
 	if s.closed {
 		return s.err
 	}
@@ -839,14 +912,13 @@ type feed struct {
 }
 
 // reserve is room for the next n bytes put, past what it holds and what was
-// put already. A put past the bound panics, as a stage's other broken
-// invariants do, compared by subtraction so no sum wraps; every buffer is
-// then sized by the bound, never by n.
+// put already. A put past the bound panics with [pastBound], which the
+// stream answers as [ErrStageBound], compared by subtraction so no sum wraps;
+// every buffer is then sized by the bound, never by n.
 func (f *feed) reserve(n int) []byte {
 	held := f.end - f.base + f.staged
 	if n < 0 || n > f.bound || held > f.bound-n {
-		panic(fmt.Sprintf("redact: a put of %d bytes into a stage's input holding %d runs past its bound of %d",
-			n, held, f.bound))
+		panic(&pastBound{n: n, held: held, bound: f.bound})
 	}
 	fresh := f.poison && f.staged == 0
 	if f.off+held+n > len(f.buf) || fresh {
