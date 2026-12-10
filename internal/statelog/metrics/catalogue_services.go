@@ -508,5 +508,20 @@ func serviceInstruments() []Instrument {
 				"(`crewlet.queue.answers.wait`); above zero with nothing " +
 				"answered or collected is a hold never given back.",
 		},
+
+		// ---- signed requests ----------------------------------------------
+		{
+			Name: SignedaskIDsHeld, Kind: KindGauge, Unit: UnitCount,
+			Attributes: []string{"channel"},
+			Shows: "Ids of signed requests this node holds to refuse a replay, by " +
+				"`channel` (`estate`, `code.search`, `mcp.check`, `live.relay`, " +
+				"`seat.steer`, `mcpbridge.open`, `mcpbridge.frame`, " +
+				"`assistant.replay`, `assistant.stop`, `fleet.broker`, " +
+				"`browser.view`, `sandbox.box_read`). Each costs about 20 bytes " +
+				"until its window ends, and there is no cap, so the count is the " +
+				"channel's request rate times its window: a climb with flat " +
+				"traffic is ids held past their window, and a channel's count " +
+				"rising with its traffic is the memory it needs.",
+		},
 	}
 }

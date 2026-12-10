@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -61,11 +62,11 @@ func claimedDomains(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	desk, err := newSteerDesk("node-channels", ring)
+	desk, err := newSteerDesk("node-channels", ring, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
-	boxReads, err := newBoxReads(ring, "node-a", nil, func() *sandbox.Coordinator { return nil })
+	boxReads, err := newBoxReads(ring, "node-a", nil, func() *sandbox.Coordinator { return nil }, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +75,7 @@ func claimedDomains(t *testing.T) map[string]string {
 		t.Fatal(err)
 	}
 	relay, err := httprelay.New(httprelay.Options{
+		Held:   signedasktest.Uncounted,
 		Fabric: queuemem.NewBroker().Client(), Name: mcpbridge.RelayName, Node: "node-a",
 		Owner: "node-a:1", Keyring: ring, Handler: http.NotFoundHandler(),
 		Admit:   func(*http.Request) httprelay.Verdict { return httprelay.Refuse },
@@ -86,7 +88,7 @@ func claimedDomains(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checks, err := newMCPChecks(ring)
+	checks, err := newMCPChecks(ring, signedasktest.Uncounted)
 	if err != nil {
 		t.Fatal(err)
 	}

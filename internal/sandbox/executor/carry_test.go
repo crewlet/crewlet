@@ -1051,6 +1051,25 @@ func TestWhatTheRunDidIsItsScriptsRecord(t *testing.T) {
 			res.FellBack, err, why)
 	}
 
+	// AND THAT ITS HARNESS WOULD NOT LOAD THE SESSION only on an exact `refused
+	// yes` before the release, of a run that started anew: the box's word, as
+	// the reason is, and none past the script's own lines.
+	for record, want := range map[string]bool{
+		"continued no\nwhy " + why + "\nrefused yes\nrelease 0.23.3\n":        true,
+		"continued no\nwhy " + why + "\nrefused \nrelease 0.23.3\n":           false,
+		"continued no\nwhy " + why + "\nrefused yes, and\nrelease 0.23.3\n":   false,
+		"continued no\nwhy " + why + "\nrelease 0.23.3\nrefused yes\n":        false,
+		"continued no\nrelease 0.23.3\nrefused yes\nwhy " + why + "\n":        false,
+		"continued yes\nwhy \nrefused yes\nrelease 0.23.3\n":                  false,
+		"continued no\nwhy " + why + "\nrefused no\nrefused yes\nrelease 1\n": false,
+	} {
+		b.Put(p.SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000002\n"+record)
+		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+		if err != nil || res.FellBackRefused != want {
+			t.Errorf("the record %q reads refused %v (%v), want %v", record, res.FellBackRefused, err, want)
+		}
+	}
+
 	// A RELEASE PAST WHAT THE EXECUTOR LOG RECORDS is none, on the run and on
 	// its capture's description.
 	b.Put(p.SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000001\ncontinued yes\nwhy \nrelease "+

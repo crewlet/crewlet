@@ -1,7 +1,9 @@
 package jetstream
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,6 +36,11 @@ type mailbox interface {
 	// zero reads what the consumer holds now, ended by the broker's answer
 	// ([puller.ask]).
 	take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error)
+	// asked is how many requests the reader has sent; emptiedAfter reports
+	// whether the broker answered one sent after the asked-th with nothing
+	// left to deliver, on time or late ([puller.emptiedAfter]).
+	asked() uint64
+	emptiedAfter(asked uint64) bool
 	// late is what earlier requests delivered and no take returned, taken
 	// out; held is the same, left in.
 	late() []mail
@@ -88,8 +95,10 @@ func (b standingMailbox) take(ctx context.Context, n int, wait time.Duration) ([
 	return asMail(msgs), answered, err
 }
 
-func (b standingMailbox) late() []mail { return asMail(b.p.drained()) }
-func (b standingMailbox) held() []mail { return asMail(b.p.held()) }
+func (b standingMailbox) asked() uint64                  { return b.p.asked() }
+func (b standingMailbox) emptiedAfter(asked uint64) bool { return b.p.emptiedAfter(asked) }
+func (b standingMailbox) late() []mail                   { return asMail(b.p.drained()) }
+func (b standingMailbox) held() []mail                   { return asMail(b.p.held()) }
 
 func (b standingMailbox) lend(handBack func(mail)) {
 	b.p.mu.Lock()
@@ -256,9 +265,9 @@ func (a *attachment) mailboxes() []mailbox {
 	return out
 }
 
-// setBackLate hands back what late answers left in a's mailboxes, for a loop
-// whose gate is shut: as mail a pull left open over a hold delivers is.
-func (a *attachment) setBackLate(ctx context.Context) {
+// lateMail is what late answers left in a's mailboxes, taken out, in the
+// stream's order: a redelivery a given-up pull took goes ahead of what followed.
+func (a *attachment) lateMail() []delivery {
 	var late []delivery
 	for _, box := range a.mailboxes() {
 		for _, m := range box.late() {
@@ -267,7 +276,14 @@ func (a *attachment) setBackLate(ctx context.Context) {
 			}
 		}
 	}
-	if len(late) > 0 {
+	slices.SortStableFunc(late, func(x, y delivery) int { return cmp.Compare(x.seq, y.seq) })
+	return late
+}
+
+// setBackLate hands back what late answers left in a's mailboxes, for a loop
+// whose gate is shut: as mail a pull left open over a hold delivers is.
+func (a *attachment) setBackLate(ctx context.Context) {
+	if late := a.lateMail(); len(late) > 0 {
 		a.setBack(ctx, late, a.blockedBy())
 	}
 }

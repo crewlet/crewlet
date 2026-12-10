@@ -27,7 +27,7 @@ func TestLivePresencesListsOnlyLiveNodeLeasesAndWritesNothing(t *testing.T) {
 		return out
 	}
 
-	if ids, err := LivePresences(ctx, js, "absent"); err != nil || len(ids) != 0 {
+	if ids, err := LivePresences(ctx, js, "absent", false); err != nil || len(ids) != 0 {
 		t.Fatalf("LivePresences with no lease bucket = %v, %v; want none", ids, err)
 	}
 	if got := streams(); len(got) != 0 {
@@ -49,7 +49,7 @@ func TestLivePresencesListsOnlyLiveNodeLeasesAndWritesNothing(t *testing.T) {
 	acquire(coord.ClassSeat.Resource("ceo"), "node-a")
 
 	before := streams()
-	ids, err := LivePresences(ctx, js, prefix)
+	ids, err := LivePresences(ctx, js, prefix, false)
 	if err != nil {
 		t.Fatalf("LivePresences: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestLivePresencesListsOnlyLiveNodeLeasesAndWritesNothing(t *testing.T) {
 	if _, err := s.Release(ctx, nodeA.Resource, nodeA.Owner, nodeA.Epoch); err != nil {
 		t.Fatalf("release node-a's presence: %v", err)
 	}
-	if ids, err = LivePresences(ctx, js, prefix); err != nil || !slices.Equal(ids, []string{"node-b"}) {
+	if ids, err = LivePresences(ctx, js, prefix, false); err != nil || !slices.Equal(ids, []string{"node-b"}) {
 		t.Fatalf("LivePresences after node-a let go = %v, %v; want node-b alone", ids, err)
 	}
 }

@@ -297,6 +297,7 @@
 | `regexlit`, `regexlit/regexlittest` | The literal substrings every match of a regular expression contains, derived once from its syntax tree so scans skip non-matching texts, and the generator that certifies it. |
 | `skipgate` | Runs `go test -json` for both test pipelines and fails the run on a skip no allowlist entry declares or an `Always` entry that stopped skipping. It also writes the `-timings` file the partition reads and prints the run's CPU and slowest tests. |
 | `fixedwait` | The gate that refuses a new fixed wait or elapsed-time reading in test code that no marker, bubble or inventory entry covers. |
+| `metaterm` | The gate that refuses a JetStream metadata request in non-test code that no term's helper or marker covers, so none waits the client's five-second request term. |
 | `clocktest` | Forges instants whose wall and monotonic clock readings have parted (a host that slept, a wall clock stepped), for tests of code that measures time across them. Imported only by tests |
 | `solo` | Declares a test package must have the runner to itself; `solo/partition` computes `make test`'s and `make test-solo`'s halves and CI shards from the imports, and a roster guard fails both ways |
 | `prereqtest` | Test support: the one rule for a program or directory a machine may lack (fail under the make targets, skip in a bare `go test`), plus pin-file reading. |
@@ -312,6 +313,7 @@
 | `sourcetree/decltype` | Types a Go expression from the declarations it reaches, read from source with no type checker: the one walk every static gate that judges a value by its type is built on |
 | `scenario` | Test-only: synthetic timelines of a company's work, each the shape of a measured operating pattern and nothing else, held to a closed vocabulary so no company data enters; imports no engine package. |
 | `conflictmarkers` | A test-only package that fails the build when a file in the tree still carries a merge conflict's markers; its package doc has the reasoning. |
+| `decisioncites` | Test-only: refuses a design decision cited by a bare number in the tree's comments, scripts and pages, where no reader can look it up; its package doc has the reasoning. |
 | `adr` | The gate behind `adr/`: checks every decision record's fields, Authority, Enforced-by and citations, and that the index lists each |
 | `version` | What the binary calls itself: the stamped release tag, else the module build info, else `dev`; `IsDevelopment` allowlists the unversioned spellings so the credential-free development principal never runs on an unknown one. |
 | `testbinary` | Says whether this process is a test binary, for the few rules shipping code holds only a test to, and names the directories a test broker keeps its store in. |

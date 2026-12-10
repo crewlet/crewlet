@@ -779,7 +779,7 @@ func (g deskGit) MergePreview(_ context.Context, q gitlet.MergePreviewQuery) (gi
 func serveDesk(t *testing.T, f *fleet, d *codeDesk) {
 	t.Helper()
 	stop, err := Serve(t.Context(), f.start(t), ServerOptions{Taken: signedasktest.NewLedger(), Self: "data-d", Local: d,
-		Git: deskGit{d: d}, Envelopes: fleetEnvelopes})
+		Held: signedasktest.Uncounted, Git: deskGit{d: d}, Envelopes: fleetEnvelopes})
 	if err != nil {
 		t.Fatal(err)
 	}

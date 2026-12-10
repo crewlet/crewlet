@@ -84,7 +84,7 @@ func fleetAsking(t *testing.T, budget time.Duration, a, b evals.RigOptions) (*as
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, err := live.NewFleet(live.FleetOptions{Node: node, Broker: q, Roster: roster,
+		f, err := live.NewFleet(live.FleetOptions{Held: signedasktest.Uncounted, Node: node, Broker: q, Roster: roster,
 			Cipher: cipher, Frames: frames, Replays: replays, Stops: stops, AskBudget: budget,
 			Taken: signedasktest.NewLedger(), Answers: queue.NewAnswerBudget(nil)})
 		if err != nil {

@@ -138,7 +138,7 @@ func TestTheOperatorsSurfacesAreAnsweredThroughTheRouter(t *testing.T) {
 	peer := &peerCopy{}
 	envelopes := routerEnvelopes(t)
 	stop, err := estate.Serve(t.Context(), start(), estate.ServerOptions{Taken: signedasktest.NewLedger(),
-		Self: "data-peer", Local: peer, Envelopes: envelopes,
+		Held: signedasktest.Uncounted, Self: "data-peer", Local: peer, Envelopes: envelopes,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -69,7 +69,7 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			policy: `{"deniedMcpServers":[{"serverName":"other"},{"serverName":"Crewlet"},{"serverUrl":"http://127.0.0.1:9/MCP/*"}],
 				"allowedMcpServers":[{"serverUrl":"HTTP://127.0.0.1:9/*"},{"serverName":"other"}],"allowManagedHooksOnly":true,
 				"strictPluginOnlyCustomization":["skills","hooks"],"permissions":{"deny":["Shell(rm)","shell(git push)"]}}`},
-		// A RUN WITHOUT NOTES OR A CAP STARTS (D709): its extension would hand
+		// A RUN WITHOUT NOTES OR A CAP STARTS: its extension would hand
 		// only checkouts, so it is not written and the run says so once.
 		"the extension's switches on a run without it": {bridgeOnly: true,
 			settings:      dropped + "extensions.mode=disabled\nextensions.disabledExtensions=user:crewlet-notes\n",

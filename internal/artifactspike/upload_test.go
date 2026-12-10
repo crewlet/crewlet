@@ -128,6 +128,7 @@ func newUploadRig(tb testing.TB, backend objstore.Backend) *uploadRig {
 	}
 	svc, err := artifactupload.New(artifactupload.Deps{
 		Objects: objects, Reservations: coordmemory.NewFleet(),
+		Leases: coordmemory.New(), FinalizeTTL: 45 * time.Second, Holder: "spike:1",
 		Writes: noWrites{}, Reads: createReads{},
 		Limits: spikeLimits, Hosts: lint.DefaultAllowlist(), Runtimes: runtimes, Kits: kits,
 	})

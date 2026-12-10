@@ -758,7 +758,7 @@ export function Audit() {
   const [kind, setKind] = useParam("kind", "");
 
   // THE ONE SOURCE THAT TAKES THE WINDOW. `from` and `to` bound the AUTHORED
-  // instants, which is what somebody typing "last week" means (D113).
+  // instants, which is what somebody typing "last week" means.
   const work = useQuery(
     "work_activity",
     {

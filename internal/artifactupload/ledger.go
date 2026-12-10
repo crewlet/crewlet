@@ -24,8 +24,10 @@ import (
 // record names: every file it minted a key for and has not seen named or
 // deleted. It lasts until the collector could have deleted them ([holdTail]
 // past the last instant one can be stored), so unnamed bytes never exceed the
-// holds. It is released early, never late: after the record naming the bytes
-// or the engine deleting them; one not released lapses on its own.
+// holds. It is released early, never late: after the record naming the bytes or
+// the engine deleting them; one not released lapses on its own. A run whose
+// files never reached the record gives back its own growth alone
+// ([Service.shrink]).
 
 // ledgerVersion is the ledger's format.
 const ledgerVersion = 1
@@ -215,10 +217,13 @@ var errLostLedger = errors.New("artifactupload: the reservation ledger kept chan
 const earlyReads = 4
 
 // earlyRecheck is how long a hold whose record was read and not releasable
-// (claimed by a publish, a file still streaming, or gone) waits to be read
-// again, so the holds behind it are read in the meantime: [claimLease], the
-// longest a live publish keeps a record it claimed from being released.
-const earlyRecheck = claimLease
+// (its window still open on the store's word, claimed by a publish, a file
+// still streaming, or gone) waits to be read again, so the holds behind it
+// are read in the meantime. FIFTEEN MINUTES, the shortest window an intent
+// opens (objstore.PresignTerm of an empty file): a window read early, by a
+// node ahead of its intent's clock, is read at most four times more across
+// the longest window, an hour.
+const earlyRecheck = 15 * time.Minute
 
 // changeLedger applies change to the current ledger and writes it, reading
 // again on a lost race. Before each round it releases what has lapsed or been
@@ -311,14 +316,15 @@ func (s *Service) decided(ctx context.Context, refusal, err error) error {
 }
 
 // releaseAbandoned releases, ahead of their lapse, the holds of uploads whose
-// transfer window has closed with no publish having claimed them, where the
-// engine knows every put and no write of unknown outcome was offered a file
+// window the store has closed (a hold's Expires, the intent's clock, only says
+// when to ask) with no publish having claimed them, where the engine knows
+// every put and no write of unknown outcome was offered a file
 // ([record.keeps]): it deletes the upload's record first (so no transfer or
-// finalize can take it after), then every object it stored, and adds the holds
-// that may go to released, as it saw them. A hold whose objects could not all
-// be deleted is kept, and lapses on its own. It reads at most [earlyReads]
-// records not in read, adding each to it; the change moves each kept one's
-// Expires on, so a hold it cannot release never pins the reads.
+// finalize can take it after), then every object it stored, and adds the
+// holds that may go to released, as it saw them. A hold whose objects could
+// not all be deleted is kept, and lapses on its own. It reads at most
+// [earlyReads] records not in read, adding each to it; the change moves each
+// kept one's Expires on, so a hold it cannot release never pins the reads.
 func (s *Service) releaseAbandoned(ctx context.Context, l *ledger, now time.Time, read map[string]bool,
 	released map[string]hold) {
 
@@ -337,6 +343,11 @@ func (s *Service) releaseAbandoned(ctx context.Context, l *ledger, now time.Time
 			continue
 		}
 		if slices.ContainsFunc(r.Files, func(f file) bool { return f.State == fileStreaming }) {
+			continue
+		}
+		// A WINDOW THE STORE STILL HOLDS OPEN is a live upload, however late
+		// this node's clock reads it; one it cannot say of is kept too.
+		if open, werr := s.windowOpen(ctx, r.ID); werr != nil || open {
 			continue
 		}
 		gone, err := s.res.DeleteUploadRecord(ctx, r.ID, rev)
@@ -477,6 +488,31 @@ func (s *Service) release(ctx context.Context, id string, named int64) {
 		err = s.changeLedger(ctx, func(l *ledger, _ time.Time) error {
 			if i := l.holdOf(id); i >= 0 && l.Holds[i].Bytes > remaining {
 				l.Holds[i].Bytes = remaining
+			}
+			return nil
+		})
+	}
+	if err != nil {
+		log.WarnContext(ctx, "artifact_upload_release_failed", "upload", id, "error", err.Error())
+	}
+}
+
+// shrink gives back bytes a run grew id's hold by and never recorded: the hold
+// lowered by them, never below what the record holds now. NOT [Service.release],
+// which sets the hold to the record's view and so drops what another attempt
+// sharing the reservation grew it by and has yet to write there. Logged and
+// left to lapse where it cannot be written, as a release is.
+func (s *Service) shrink(ctx context.Context, id string, bytes int64) {
+	ctx = context.WithoutCancel(ctx)
+	var floor int64
+	r, _, err := s.readRecord(ctx, id)
+	if err == nil && r != nil {
+		floor = r.heldBytes()
+	}
+	if err == nil {
+		err = s.changeLedger(ctx, func(l *ledger, _ time.Time) error {
+			if i := l.holdOf(id); i >= 0 {
+				l.Holds[i].Bytes = max(l.Holds[i].Bytes-bytes, min(floor, l.Holds[i].Bytes))
 			}
 			return nil
 		})

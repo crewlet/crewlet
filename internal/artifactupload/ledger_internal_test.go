@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -68,7 +70,7 @@ func TestALedgerChangeReadsABoundedNumberOfRecords(t *testing.T) {
 	ctx := t.Context()
 	res := &lossyLedger{Fleet: memory.NewFleet(), lose: 2}
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	s := &Service{objects: bareObjects(t), res: res, now: func() time.Time { return now }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }}
 	l := ledger{V: ledgerVersion}
 	for range 20 {
 		r := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposePublish, Created: now,
@@ -165,7 +167,7 @@ func TestAnAbandonedUploadIsReleasedBehindHoldsThatCannotBe(t *testing.T) {
 			t.Parallel()
 			fleet := memory.NewFleet()
 			now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-			s := &Service{objects: bareObjects(t), res: fleet, now: func() time.Time { return now }}
+			s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }}
 			open := abandonedBehind(t, s, fleet, earlyReads, 1)
 			for change := 1; change <= 2; change++ {
 				if err := s.changeLedger(t.Context(), c.change); err != nil && !errors.Is(err, errFull) {
@@ -212,7 +214,7 @@ func TestARefusedReservationKeepsTheReleaseItMade(t *testing.T) {
 func nearlyFull(t *testing.T, fleet *memory.Fleet) (*Service, string) {
 	t.Helper()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	s := &Service{objects: bareObjects(t), res: fleet, now: func() time.Time { return now },
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now },
 		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
 	open := abandonedBehind(t, s, fleet, 0, 10)
 	l := storedLedger(t, fleet)
@@ -296,10 +298,10 @@ func TestAReleaseLeavesAHoldARetriedIntentTookUp(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	retry := &Service{objects: bareObjects(t), res: fleet, now: func() time.Time { return now.Add(time.Second) },
+	retry := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now.Add(time.Second) },
 		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
 	res := &interleaved{Fleet: fleet}
-	s := &Service{objects: bareObjects(t), res: res, now: func() time.Time { return now }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }}
 	abandoned := abandonedBehind(t, s, fleet, 0, 10)
 	res.between = func() {
 		later := now.Add(time.Second)
@@ -330,7 +332,7 @@ func TestARetriedIntentTakesUpTheHoldItsFirstAttemptLeft(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	s := &Service{objects: bareObjects(t), res: fleet, now: func() time.Time { return now },
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now },
 		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
 	upload := uuid.NewString()
 	first := hold{Upload: upload, Principal: "ada.lovelace", Bytes: 10, Until: now.Add(time.Hour),
@@ -369,7 +371,7 @@ func TestATakenUpHoldIsNeverWeakened(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	s := &Service{objects: bareObjects(t), res: fleet, now: func() time.Time { return now },
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now },
 		limits: func() artifacts.Limits { return artifacts.Limits{PendingBytes: 100, CompanyBytes: 1 << 40} }}
 	r := &record{ID: uuid.NewString(), Principal: "ada.lovelace", Purpose: purposePublish, Created: now,
 		Expires: now.Add(5 * time.Minute), State: stateOpen}
@@ -416,9 +418,9 @@ func TestAReleaseDropsAHoldAnotherNodeOnlyRechecked(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	other := &Service{objects: bareObjects(t), res: fleet, now: func() time.Time { return now }}
+	other := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }}
 	res := &interleaved{Fleet: fleet}
-	s := &Service{objects: bareObjects(t), res: res, now: func() time.Time { return now }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }}
 	abandoned := abandonedBehind(t, s, fleet, 0, 10)
 	res.between = func() {
 		if err := other.changeLedger(t.Context(), func(*ledger, time.Time) error { return nil }); err != nil {
@@ -447,9 +449,9 @@ func TestAReleaseDropsWhatAnotherReleaseLeftOfItsHold(t *testing.T) {
 	t.Parallel()
 	fleet := memory.NewFleet()
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
-	other := &Service{objects: bareObjects(t), res: fleet, now: func() time.Time { return now }}
+	other := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }}
 	res := &interleaved{Fleet: fleet}
-	s := &Service{objects: bareObjects(t), res: res, now: func() time.Time { return now }}
+	s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }}
 	abandoned := abandonedBehind(t, s, fleet, 0, 10)
 	res.between = func() {
 		if err := other.changeLedger(t.Context(), func(l *ledger, _ time.Time) error {
@@ -485,7 +487,7 @@ func TestAHoldMadeForAReleasedUploadIsNeverTakenForTheReleasedOne(t *testing.T) 
 	t.Run("made by the same change", func(t *testing.T) {
 		t.Parallel()
 		fleet := memory.NewFleet()
-		s := &Service{objects: bareObjects(t), res: fleet, now: func() time.Time { return now }}
+		s := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now }}
 		abandoned := abandonedBehind(t, s, fleet, 0, 10)
 		if err := s.changeLedger(t.Context(), func(l *ledger, now time.Time) error {
 			l.Holds = append(l.Holds, hold{Upload: abandoned, Principal: "ada.lovelace", Bytes: 10,
@@ -502,9 +504,9 @@ func TestAHoldMadeForAReleasedUploadIsNeverTakenForTheReleasedOne(t *testing.T) 
 	t.Run("written by another node", func(t *testing.T) {
 		t.Parallel()
 		fleet := memory.NewFleet()
-		other := &Service{objects: bareObjects(t), res: fleet, now: func() time.Time { return now.Add(time.Second) }}
+		other := &Service{objects: bareObjects(t), leases: memory.New(), res: fleet, now: func() time.Time { return now.Add(time.Second) }}
 		res := &interleaved{Fleet: fleet}
-		s := &Service{objects: bareObjects(t), res: res, now: func() time.Time { return now }}
+		s := &Service{objects: bareObjects(t), leases: memory.New(), res: res, now: func() time.Time { return now }}
 		abandoned := abandonedBehind(t, s, fleet, 0, 10)
 		res.between = func() {
 			if err := other.changeLedger(t.Context(), func(l *ledger, now time.Time) error {
@@ -525,4 +527,50 @@ func TestAHoldMadeForAReleasedUploadIsNeverTakenForTheReleasedOne(t *testing.T) 
 				after.Holds)
 		}
 	})
+}
+
+// unreadWindows is the store's leases with every read of a lease unanswered.
+type unreadWindows struct{ Leases }
+
+func (unreadWindows) Get(context.Context, string) (*coord.Lease, error) {
+	return nil, fmt.Errorf("%w: the read was never answered", coord.ErrUnavailable)
+}
+
+// AN UPLOAD WHOSE WINDOW THE STORE DOES NOT ANSWER FOR IS NEVER RELEASED
+// EARLY: its window may still be open, so its record and its hold stay, and
+// it is released once the store says the window closed, or lapses on its own.
+//
+// Mutation: release in releaseAbandoned on an unread window, and the upload's
+// record is deleted.
+func TestAnUploadWhoseWindowGoesUnreadIsNeverReleasedEarly(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name     string
+		leases   Leases
+		released bool
+	}{
+		{"the store says the window closed", memory.New(), true},
+		{"the store does not answer", unreadWindows{memory.New()}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			fleet := memory.NewFleet()
+			now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
+			s := &Service{objects: bareObjects(t), leases: c.leases, res: fleet, now: func() time.Time { return now }}
+			open := abandonedBehind(t, s, fleet, 0, 10)
+			if err := s.changeLedger(t.Context(), func(*ledger, time.Time) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			r, _, err := s.readRecord(t.Context(), open)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after := storedLedger(t, fleet)
+			held := after.holdOf(open) >= 0
+			if released := r == nil && !held; released != c.released {
+				t.Errorf("the abandoned upload released = %v (record kept %v, hold kept %v), want %v",
+					released, r != nil, held, c.released)
+			}
+		})
+	}
 }

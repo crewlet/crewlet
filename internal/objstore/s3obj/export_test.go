@@ -276,6 +276,15 @@ func GateLetsOut(ctx context.Context, b *Backend, operation string) (ran bool) {
 	return ran
 }
 
+// ServeOver makes c carry every attempt b sends, still watched ([watchedClient]):
+// a bucket served in process ([s3fake.Server.InProcess]), so a case runs b in
+// a synctest bubble. The connections Open's probe left idle are closed: a
+// socket's read loop would stop the bubble's clock.
+func ServeOver(b *Backend, c s3.HTTPClient) {
+	b.http.CloseIdleConnections()
+	b.watched.next = c
+}
+
 // LateToLetGo makes every answer b reads take d, once its request has been
 // cancelled, to say it has been — as a body whose connection a stalled peer
 // still holds open can — so a case can tell a Close that waits for the ranges

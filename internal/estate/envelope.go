@@ -73,9 +73,10 @@ func (e *Envelopes) admit(ctx context.Context, sealed []byte, seen *signedask.Gu
 }
 
 // keptGuard is a serving node's guard over its own file
-// ([signedask.Channel.KeptGuard]).
-func (e *Envelopes) keptGuard(ctx context.Context, file signedask.Ledger, now time.Time) (*signedask.Guard, error) {
-	return e.channel.KeptGuard(ctx, file, now)
+// ([signedask.Channel.KeptGuard]), telling held how many ids it holds.
+func (e *Envelopes) keptGuard(ctx context.Context, file signedask.Ledger, now time.Time,
+	held signedask.Meter) (*signedask.Guard, error) {
+	return e.channel.KeptGuard(ctx, file, now, held)
 }
 
 // sealReply encodes and signs one reply. It never fails: every field of a reply

@@ -346,8 +346,8 @@ func TestNoTextHoldsAStreamPastItsWindowsAndItsHold(t *testing.T) {
 		switch {
 		case got.keysCap > keysBytes+hold:
 			t.Errorf("%s at a hold of %d KiB: the keys' stage held a buffer of %d KiB (%d KiB of text), past the %d KiB it holds besides its hold and the hold", name, hold>>10, got.keysCap>>10, got.keysMost>>10, (keysBytes+hold)>>10)
-		case got.most.stageText > streamWindow:
-			t.Errorf("%s at a hold of %d KiB: a stage held %d bytes of its input, past the %d of its window", name, hold>>10, got.most.stageText, streamWindow)
+		case got.most.stageText > streamWindow():
+			t.Errorf("%s at a hold of %d KiB: a stage held %d bytes of its input, past the %d of its window", name, hold>>10, got.most.stageText, streamWindow())
 		case got.most.text > text || got.most.entries > boundEntries:
 			t.Errorf("%s at a hold of %d KiB: the stages held %d bytes of text and %d of entries, past the %d and %d derived", name, hold>>10, got.most.text, got.most.entries, text, boundEntries)
 		}

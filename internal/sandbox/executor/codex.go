@@ -204,7 +204,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	h := Codex{}.checkoutHome(paths)
 	b.WriteString(h.gate())
 	// A BOX THAT SWITCHES HOOKS OFF starts Codex without the nested hook, the
-	// skip log saying so once Codex has stopped (D709, [Paths.CodexHooksOffBy]).
+	// skip log saying so once Codex has stopped ([Paths.CodexHooksOffBy]).
 	line(`if [ -n "$hk" ] && [ -s %[1]s ]; then hk=; printf 'crewlet: checkouts cloned during the run are not `+
 		`handed their instructions and skills: %%s, so Codex runs no hook of this run\n' "$(cat %[1]s)" >> %[2]s; fi`,
 		q(paths.CodexHooksOffBy()), q(h.skipped()))

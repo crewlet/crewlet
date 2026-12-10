@@ -1201,8 +1201,9 @@ func withRunsOwn(req runner.AgentRunRequest, pick *fleet.Pick, out sandbox.Launc
 	out.FreshOwn = req.FreshOwn
 	out.BriefRead = req.BriefRead
 	// AND HOW ITS FRESH BRIEF IS TOLD AGAIN under a verdict the launch decides
-	// in its box, with what the one handed hands of the lost session's summary.
-	out.FreshFor, out.Handover = req.FreshFor, req.Handover
+	// in its box, and under the refusal its box's script may stamp, with what
+	// the one handed hands of the lost session's summary.
+	out.FreshFor, out.RefusedFor, out.Handover = req.FreshFor, req.RefusedFor, req.Handover
 	return out
 }
 

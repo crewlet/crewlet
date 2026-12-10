@@ -47,10 +47,9 @@ func (q *Queue) SubscribeBatch(
 			}
 			// THE LOOP TOP [Queue.Loops] reports: the gate is read once,
 			// and what it said is what the loop then does.
-			blocked := a.blocked()
-			a.reachedTop(blocked)
+			blocked := a.readGate()
+			a.atTop(ctx, blocked)
 			if blocked {
-				a.setBackLate(ctx)
 				if sleep(ctx, a.q.fetchWait()) != nil {
 					return
 				}
@@ -137,7 +136,9 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 		if len(batch) == 0 {
 			if answered {
 				a.sendSpaced()
+				return a.behindUnlessHead(nil, opts.EffectiveMaxBatch())
 			}
+			a.sendSpacedIfEmptied()
 			return nil
 		}
 	}
@@ -180,7 +181,7 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 		}
 	}
 	a.sendSpaced()
-	return batch
+	return append(batch, a.behindUnlessHead(batch, maxBatch-len(batch))...)
 }
 
 // logTailFetchErr reports a drain's last read of the topic that the broker did
@@ -290,6 +291,9 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 		res := runBatchHandler(a.withDelivery(ctx, part.Items...), a.log, evs, h)
 
 		a.applyPartition(ctx, part.Key, part.Items, evs, res)
+		if res.Outcome != queue.OutcomeDefer {
+			a.settleHeads(part.Items...)
+		}
 		// IN FLIGHT UNTIL THE OUTCOME IS SETTLED, a dead letter's keep
 		// included ([attachment.dispatchOne]).
 		a.q.endHandler()
@@ -323,8 +327,11 @@ func (a *attachment) applyPartition(ctx context.Context, batchKey string, items 
 			a.clearMark(ctx, mark)
 		}
 	case queue.OutcomeDefer:
-		a.nakAll(ctx, items, res.Reason)
-		a.setQuiesced(true)
+		retired := make([]bool, len(items))
+		for i, d := range items {
+			retired[i] = a.handBack(ctx, d.msg, d.ev, res.Reason)
+		}
+		a.deferAtHead(items, retired)
 	case queue.OutcomeNak:
 		for _, d := range items {
 			a.nakOrDeadLetter(ctx, d.msg, d.ev, res.FailsMessage())
