@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1109,24 +1110,31 @@ func TestABrokerRequestToAnEarlierBootRunsNothingAndTheBootItNamesIsAsked(t *tes
 }
 
 // A RESTART REPLY IS FOLLOWED ONCE, AND ONLY TO THE MEMBER ASKED: a member
-// answering `restarted` is asked again only under a new boot of its own node.
-// One naming another node's boot, none or the boot already asked is
-// malformed, and is not followed; a second `restarted` from the boot it named,
-// naming yet another, is its answer, and is not followed again.
+// answering `restarted` is asked again only where it signed the reply itself,
+// for this request, naming a new boot of its own node. A reply validly signed
+// by another node, one bound to another request, or one naming another node's
+// boot, none or the boot already asked is not followed; a second `restarted`
+// from the boot it named, naming yet another, is its answer, and is not
+// followed again.
 //
-// Mutations, each red: the named boot followed whatever node it names; followed
-// again after a second restart (a third request).
+// Mutations, each red: the replying node unchecked (followMember's reply.Node);
+// the reply's request id unchecked (signedask.Channel.OpenReply's Answers
+// check); the named boot followed whatever node it names; followed again after
+// a second restart (a third request).
 func TestABrokerRestartReplyIsFollowedOnceAndOnlyToTheMemberAsked(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		boot  string
-		fresh bool
-		want  []string
+		from, answers string
+		boot          string
+		fresh         bool
+		want          []string
 	}{
-		"another node's boot":    {boot: testBoot("node-b"), want: []string{testBoot("node-a")}},
-		"no boot":                {boot: "", want: []string{testBoot("node-a")}},
-		"the boot already asked": {boot: testBoot("node-a"), want: []string{testBoot("node-a")}},
-		"restarted again":        {fresh: true, want: []string{testBoot("node-a"), "node-a:boot-2"}},
+		"signed by another node":   {from: "node-b", boot: "node-a:boot-2", want: []string{testBoot("node-a")}},
+		"bound to another request": {answers: "r-earlier", boot: "node-a:boot-2", want: []string{testBoot("node-a")}},
+		"another node's boot":      {boot: testBoot("node-b"), want: []string{testBoot("node-a")}},
+		"no boot":                  {boot: "", want: []string{testBoot("node-a")}},
+		"the boot already asked":   {boot: testBoot("node-a"), want: []string{testBoot("node-a")}},
+		"restarted again":          {fresh: true, want: []string{testBoot("node-a"), "node-a:boot-2"}},
 	} {
 		fleet := newBrokerFleet(t)
 		wire := mustBrokerWire(t, brokerRing)
@@ -1142,8 +1150,8 @@ func TestABrokerRestartReplyIsFollowedOnceAndOnlyToTheMemberAsked(t *testing.T) 
 					boot = fmt.Sprintf("node-a:boot-%d", len(addressed)+1)
 				}
 				mu.Unlock()
-				return wire.SealReply(brokerReply{Node: "node-a", Request: admitted.ID,
-					Code: brokerCodeRestarted, Boot: boot})
+				return wire.SealReply(brokerReply{Node: cmp.Or(tc.from, "node-a"),
+					Request: cmp.Or(tc.answers, admitted.ID), Code: brokerCodeRestarted, Boot: boot})
 			})
 		if err != nil {
 			t.Fatal(err)

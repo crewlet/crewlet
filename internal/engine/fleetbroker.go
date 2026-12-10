@@ -761,10 +761,15 @@ func (f *FleetBroker) ask(ctx context.Context, member askedMember, req brokerReq
 }
 
 // followMember is the boot a [brokerCodeRestarted] reply from member names,
-// asked once more, or why it is not believed: the boot must be member's own
-// node's (config.IncarnationNode) and not the one already asked. A reply naming
-// none, another node's or the same is malformed, as an unbelieved reply is.
+// asked once more, or why it is not believed: the reply must be member's own,
+// and the boot member's node's (config.IncarnationNode) and not the one already
+// asked. A reply from another node, or naming none, another node's or the same
+// boot, is malformed, as an unbelieved reply is.
 func followMember(member askedMember, reply brokerReply) (string, string) {
+	if reply.Node != member.node {
+		return "", fmt.Sprintf("%s said it restarted, for a request asked of %s",
+			reply.Node, member.node)
+	}
 	if reply.Boot == "" || reply.Boot == member.owner || config.IncarnationNode(reply.Boot) != member.node {
 		return "", fmt.Sprintf("it said it restarted, naming the boot %q, which is not a new "+
 			"boot of %s", reply.Boot, member.node)
