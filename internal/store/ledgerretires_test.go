@@ -88,14 +88,14 @@ func TestTheTakenWritesTableLeavesANodeFileThatHeldIt(t *testing.T) {
 	}
 	for _, statement := range []string{
 		`DELETE FROM schema_migrations WHERE version = '` + version + `'`,
-		`CREATE TABLE signed_request_taken (
+		`CREATE TABLE IF NOT EXISTS signed_request_taken (
 			channel TEXT    NOT NULL,
 			id      TEXT    NOT NULL,
 			until   INTEGER NOT NULL,
 			PRIMARY KEY (channel, id)
 		)`,
-		`CREATE INDEX signed_request_taken_until ON signed_request_taken (channel, until)`,
-		`INSERT INTO signed_request_taken (channel, id, until) VALUES ('estate', 'id-1', 1)`,
+		`CREATE INDEX IF NOT EXISTS signed_request_taken_until ON signed_request_taken (channel, until)`,
+		`INSERT OR IGNORE INTO signed_request_taken (channel, id, until) VALUES ('estate', 'id-1', 1)`,
 	} {
 		if _, err := db.SQL().ExecContext(t.Context(), statement); err != nil {
 			t.Fatalf("put the table back: %v\n%s", err, statement)
