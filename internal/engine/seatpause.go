@@ -128,6 +128,16 @@ func (e *Engine) seatPaused(seat uuid.UUID) (bool, error) {
 // taken REFUSES the seat. The package doc's "A person's pause, carried out by
 // whichever node holds the seat" says why.
 func (e *Engine) acquireInbox(ctx context.Context, seat uuid.UUID, at queue.Attachment) error {
+	if err := e.acquirePausedInbox(ctx, seat, at); err != nil {
+		return err
+	}
+	// AND THE COMPANY'S HOLD, outside the pauses' lock: its take reads the
+	// attachment recorded above ([Engine.acquireCompanyHold]).
+	return e.acquireCompanyHold(ctx, seat)
+}
+
+// acquirePausedInbox is [Engine.acquireInbox]'s record and a person's pause.
+func (e *Engine) acquirePausedInbox(ctx context.Context, seat uuid.UUID, at queue.Attachment) error {
 	e.pauses.mu.Lock()
 	defer e.pauses.mu.Unlock()
 	e.attachInbox(seat, at)

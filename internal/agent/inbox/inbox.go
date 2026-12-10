@@ -86,6 +86,10 @@ const (
 	// when they resume it.
 	HoldSeatPaused Hold = "seat_paused"
 
+	// HoldCompany is taken while whatever runs the engine holds the whole
+	// company (coord.OperatorHold), and lifted when it lifts the hold.
+	HoldCompany Hold = "company_held"
+
 	// HoldSandbox is taken while the seat's detached executors hold every
 	// slot of its cap, its inbox holds as many deliveries aside as it keeps,
 	// or a reply recorded as a parked run's answer is still owed the resume
@@ -156,8 +160,13 @@ type Conditions struct {
 	// inbox until they resume it.
 	Paused bool
 
+	// Held is whether whatever runs the engine holds the whole company: no
+	// new turn starts on any seat, and its mail waits on the inbox until the
+	// hold is lifted (ADR-0205).
+	Held bool
+
 	// PauseUnknown is whether this node has not yet read the fleet's
-	// pauses at all — the first answer of its watch has not arrived — so
+	// pauses, or the company's hold, at all — the first answer of its watch has not arrived — so
 	// it cannot say whether the seat is paused.
 	//
 	// NOT FOLDED INTO Paused, in either direction. Read as "not paused" it
@@ -259,6 +268,13 @@ func Screen(c Conditions, evs []*events.Event) Screening {
 		return Screening{
 			Action: ActionPauseAndPark, Hold: HoldSeatPaused, Events: evs,
 			Reason: "a person paused this seat",
+		}
+	case c.Held:
+		// Beside a person's pause and for its reason: the hold is a decision
+		// the host lifts, never an apply, and it outlasts any ack window.
+		return Screening{
+			Action: ActionPauseAndPark, Hold: HoldCompany, Events: evs,
+			Reason: "the company is on hold: whatever runs it stopped new work",
 		}
 	case !c.TurnEngineReady:
 		// Pause the topic first so requeued copies buffer, then park: dropping

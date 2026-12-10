@@ -34,6 +34,8 @@ func assistantEngine(t *testing.T, c *Company) (*Engine, *coordmem.Fleet) {
 	e := &Engine{backends: &Backends{Fleet: fleet}, clock: fixedClock(budgetNow),
 		refusals: newRefusalLatch()}
 	e.epoch.current.Store(c)
+	// Its copy of the company's hold read: none is set.
+	e.hold.known = true
 	return e, fleet
 }
 

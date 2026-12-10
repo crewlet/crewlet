@@ -961,3 +961,64 @@ func TestOperateNoticesAreKeptByAWriteThatLeavesThemOut(t *testing.T) {
 		t.Errorf("the clearing write's audit says %+v, want the notice's id before and none after", last)
 	}
 }
+
+// THE HOLD IS KEPT BY A WRITE THAT LEAVES IT OUT, so a caller written before it
+// never lifts it, null lifts it, and a hold kept keeps when it began whatever
+// its reason becomes. A reason outside the notice kinds is refused (ADR-0205).
+func TestOperateHoldIsKeptByAWriteThatLeavesItOut(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	read := func() api.OperateLimits {
+		t.Helper()
+		got := do(t, w.app, http.MethodGet, "/operate/v1/limits", operateCredential)
+		var l api.OperateLimits
+		if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &l) != nil {
+			t.Fatalf("limits answered %d: %s", got.status, got.body)
+		}
+		if !strings.Contains(got.body, `"hold":`) {
+			t.Fatalf("limits answered without a hold member: %s", got.body)
+		}
+		return l
+	}
+	write := func(body string, want int) {
+		t.Helper()
+		if got := sendJSON(t, w.app, http.MethodPut, "/operate/v1/limits", body); got.status != want {
+			t.Fatalf("PUT %s answered %d, want %d: %s", body, got.status, want, got.body)
+		}
+	}
+	at := func(v uint64) string { return strconv.FormatUint(v, 10) }
+	if l := read(); l.Hold != nil {
+		t.Fatalf("an unset record reads hold %+v, want null", l.Hold)
+	}
+	write(`{"version": 0, "hold": {"reason": "billing"}}`, http.StatusOK)
+	held := read()
+	if held.Hold == nil || held.Hold.Reason != coord.NoticeBilling || held.Hold.Since.IsZero() {
+		t.Fatalf("the hold reads %+v, want billing with when it began", held.Hold)
+	}
+	write(`{"max_people": 10, "version": `+at(held.Version)+`}`, http.StatusOK)
+	kept := read()
+	if kept.Hold == nil || !kept.Hold.Since.Equal(held.Hold.Since) || *kept.MaxPeople != 10 {
+		t.Fatalf("a write leaving the hold out left %+v, want it kept", kept.Hold)
+	}
+	write(`{"version": `+at(kept.Version)+`, "hold": {"reason": "limit"}}`, http.StatusOK)
+	moved := read()
+	if moved.Hold == nil || moved.Hold.Reason != coord.NoticeLimit || !moved.Hold.Since.Equal(held.Hold.Since) {
+		t.Fatalf("a hold rewritten reads %+v, want the new reason and the first start", moved.Hold)
+	}
+	write(`{"version": `+at(moved.Version)+`, "hold": {"reason": "unpaid"}}`, http.StatusBadRequest)
+	write(`{"version": `+at(moved.Version)+`, "hold": {"reason": "billing", "since": "2030-01-01T00:00:00Z"}}`,
+		http.StatusBadRequest)
+	write(`{"version": `+at(moved.Version)+`, "hold": null}`, http.StatusOK)
+	if l := read(); l.Hold != nil {
+		t.Errorf("a write of a null hold left %+v, want none", l.Hold)
+	}
+	var last *types.LimitsChange
+	for _, r := range w.audit.acted() {
+		if r.Tool == "set_limits" {
+			last = r.Limits
+		}
+	}
+	if last == nil || last.Before.Hold != "limit" || last.After.Hold != "" {
+		t.Errorf("the lifting write's audit says %+v, want the hold's reason before and none after", last)
+	}
+}

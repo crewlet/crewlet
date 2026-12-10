@@ -437,7 +437,9 @@ A fire due while a person has its runner seat
 held inbox would run whenever somebody resumed the seat: a standup days late,
 one per day of the pause. It is claimed under the fire's own identity (runner
 included), so a peer's tick of the same minute, or this node's after the resume,
-does not send it; a resumed seat picks up at its next fire.
+does not send it; a resumed seat picks up at its next fire. A company whatever runs the
+engine has [put on hold](../guides/operate.md#holding-the-company) holds every
+seat this way: each fire due while it is held is recorded `skipped_paused`.
 
 Each node reads the pauses from its own watched copy of the coordination record,
 so the answer follows the duty. A node that has not read the pauses yet (the

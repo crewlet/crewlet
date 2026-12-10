@@ -154,10 +154,17 @@ type orgCharger interface {
 // judged charge to company and person, company first, exactly as a seat's
 // round (one gate, not a second for people).
 // An uncapped person is charged to the company alone ([companyMeter]), so the
-// listing holds no row no ceiling can judge.
+// listing holds no row no ceiling can judge. A HELD COMPANY is refused first
+// (ADR-0205); an unread hold is unavailable.
 func (b assistantBudget) Meter(ctx context.Context, person iam.Principal) (toolloop.BudgetMeter, error) {
 	if b.e.backends == nil || b.e.backends.Fleet == nil {
 		return nil, nil
+	}
+	switch hold, known := b.e.companyHeld(); {
+	case hold != nil:
+		return nil, &assistant.Held{Reason: string(hold.Reason)}
+	case !known:
+		return nil, &assistant.Unavailable{Cause: errHoldUnread}
 	}
 	c := b.e.Company()
 	m := &meter{budgets: b.e.budgets(), basis: basisOf(c, nil), now: b.e.now}
