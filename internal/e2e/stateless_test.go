@@ -278,15 +278,12 @@ func bootNodeWith(t *testing.T, opts engine.Options, model *scriptedModel) *node
 // ITS CHAT HUB WITH IT ([newEngine]), whether or not the node will serve an
 // API: the pair's stateless member serves none, and it is exactly the node
 // whose seat raises the working indicator a room on the data member shows.
-//
-// ON THE MEMORY A FIXTURE'S GITLET IS TOLD IT HAS (brokertest.GitletMemoryIn),
-// beside the lanes every caller's Tier A declares (brokertest.GitletCacheIn).
 func newNode(t *testing.T, opts engine.Options, model *scriptedModel) (*node, error) {
 	t.Helper()
 	logs.attribute(t)
 	seedStore(t, opts.Bootstrap)
 	id := opts.Bootstrap.Node.ID
-	e, chatLive, stops, err := newEngine(brokertest.GitletMemoryIn(t.Context()), opts)
+	e, chatLive, stops, err := newEngine(t.Context(), opts)
 	t.Cleanup(func() { stopInReverse(stops) })
 	if err != nil {
 		return nil, fmt.Errorf("engine.New(%s): %w", id, err)
