@@ -505,13 +505,24 @@ func (e *Engine) askPeersMCPCheck(ctx context.Context, ask mcpCheckAsk, peers []
 var errMCPCheckNotHere = errors.New("engine: the MCP test is for other nodes")
 
 // mcpCheckAddressed is whether ask is for self: one in this build's version,
-// asked by another node, of self among a shared server's Nodes or of every
-// node for a seat's test (only its holder then runs it, [Engine.testHere]).
-// Judged BEFORE THE TAKE ([signedask.Channel.AdmitTo]), so a node not asked
-// keeps no id.
-func mcpCheckAddressed(ask mcpCheckAsk, self string) bool {
-	return ask.Version == mcpCheckWire && ask.Asker != self &&
-		(ask.Seat != uuid.Nil || slices.Contains(ask.Nodes, self))
+// asked by another node, of self among a shared server's Nodes or, for a
+// seat's test scattered to every node, of the seat's holder (holds). Judged
+// BEFORE THE TAKE ([signedask.Channel.AdmitTo]), so a node not asked keeps no
+// id; [Engine.testHere] asks the seat again, since the seat may move between.
+func mcpCheckAddressed(ask mcpCheckAsk, self string, holds func(seat uuid.UUID) bool) bool {
+	if ask.Version != mcpCheckWire || ask.Asker == self {
+		return false
+	}
+	if ask.Seat != uuid.Nil {
+		return holds(ask.Seat)
+	}
+	return slices.Contains(ask.Nodes, self)
+}
+
+// holdsSeat is whether this node holds seat now, with its MCP children.
+func (e *Engine) holdsSeat(seat uuid.UUID) bool {
+	s := e.seatChildrenOf(seat)
+	return s != nil && s.held()
 }
 
 // answerMCPCheck is the serve handler: one test request, answered only where
@@ -523,7 +534,7 @@ func (e *Engine) answerMCPCheck(ctx context.Context, raw []byte) ([]byte, error)
 	arrived := queue.Arrived(ctx)
 	self := e.selfNode()
 	admitted := e.mcpChecks.wire.AdmitTo(ctx, raw, e.mcpChecks.taken, e.mcpChecks.now(),
-		func(ask mcpCheckAsk) bool { return mcpCheckAddressed(ask, self) })
+		func(ask mcpCheckAsk) bool { return mcpCheckAddressed(ask, self, e.holdsSeat) })
 	switch admitted.Disposition {
 	case signedask.Admitted:
 	case signedask.NotAddressed:
@@ -569,7 +580,7 @@ func (e *Engine) answerMCPCheck(ctx context.Context, raw []byte) ([]byte, error)
 func (e *Engine) testHere(ctx context.Context, ask mcpCheckAsk) *mcp.TestReport {
 	c := e.Company()
 	if ask.Seat != uuid.Nil {
-		if s := e.seatChildrenOf(ask.Seat); s == nil || !s.held() {
+		if !e.holdsSeat(ask.Seat) {
 			// THE SEAT'S HOLDER ALONE: no other node may act as the seat.
 			return nil
 		}

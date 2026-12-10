@@ -649,17 +649,19 @@ func TestAnMCPTestIsAdmittedUntilItsDeadlinePlusTheChannelsAllowance(t *testing.
 }
 
 // A NODE AN MCP TEST DOES NOT ASK KEEPS NO ID OF IT: the request reaches every
-// node, and one outside a shared server's Nodes, the asker itself, or a node
-// on another wire version takes nothing for the request's window and tests
-// nothing.
+// node, and one outside a shared server's Nodes, one not holding the seat a
+// seat's test names, the asker itself, or a node on another wire version takes
+// nothing for the request's window and tests nothing.
 //
-// Mutation: judge the request's address after the take, red.
+// Mutations, each red: judge the request's address after the take; address a
+// seat's test to every node.
 func TestANodeAnMCPTestDoesNotAskKeepsNoID(t *testing.T) {
 	t.Parallel()
 	for name, ask := range map[string]mcpCheckAsk{
-		"a node outside its Nodes": {Version: mcpCheckWire, Asker: "node-a", Nodes: []string{"node-c"}},
-		"the asker itself":         {Version: mcpCheckWire, Asker: "node-b", Nodes: []string{"node-b"}},
-		"another wire version":     {Version: mcpCheckWire + 1, Asker: "node-a", Nodes: []string{"node-b"}},
+		"a node outside its Nodes":    {Version: mcpCheckWire, Asker: "node-a", Nodes: []string{"node-c"}},
+		"the asker itself":            {Version: mcpCheckWire, Asker: "node-b", Nodes: []string{"node-b"}},
+		"another wire version":        {Version: mcpCheckWire + 1, Asker: "node-a", Nodes: []string{"node-b"}},
+		"a node not holding its seat": {Version: mcpCheckWire, Asker: "node-a", Seat: uuid.New()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
