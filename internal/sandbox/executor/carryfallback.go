@@ -3,7 +3,6 @@ package executor
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -145,20 +144,6 @@ func tryFallback(ctx context.Context, now time.Time, refused *textPastError, pri
 		try.left = deadline.Sub(now)
 	}
 	return try, priced && (!held || need <= try.left)
-}
-
-// openCut opens the trimmed archive cut as its take sized it, refused where
-// the box's file is no longer that size.
-func openCut(ctx context.Context, box sandbox.Sandbox, cut sandbox.SessionArchive) (io.ReadCloser, error) {
-	body, size, err := box.OpenTail(ctx, cut.Path, cut.Size)
-	if err != nil {
-		return nil, err
-	}
-	if size != cut.Size {
-		_ = body.Close()
-		return nil, fmt.Errorf("executor: the trimmed archive is %d bytes, not the %d its take sized", size, cut.Size)
-	}
-	return body, nil
 }
 
 // fallbackEnded is what came of a fall back that tried the trimmed archive,

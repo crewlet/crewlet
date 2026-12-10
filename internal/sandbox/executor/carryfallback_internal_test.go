@@ -228,7 +228,7 @@ func (d *takeDeadline) expire() { d.once.Do(func() { close(d.done) }) }
 // pacedBox is a box whose reads advance clock at pace bytes a second and fail
 // once ctx has ended, as a real box's stream does; cutOpening and cutOpened,
 // where set, run as the take opens the trimmed archive at cut sized
-// ([openCut]): before the open and after it. Where cutStalled is set, that
+// ([openSized]): before the open and after it. Where cutStalled is set, that
 // open is closed on it and stalls until its own context ends.
 type pacedBox struct {
 	*sandbox.FakeSandbox

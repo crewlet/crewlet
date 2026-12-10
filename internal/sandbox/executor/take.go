@@ -272,10 +272,11 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	if take.MediaApart {
 		kept = io.MultiWriter(sum, meter)
 	}
-	// scrubOf scrubs first, the archive at path, onto kept within b.
-	scrubOf := func(first io.Reader, path string, b scrubBounds) error {
+	// scrubOf scrubs first, the archive of size bytes at path, onto kept
+	// within b.
+	scrubOf := func(first io.Reader, path string, size int64, b scrubBounds) error {
 		reopen := func() (io.ReadCloser, error) {
-			again, openErr := box.OpenFile(scrubbing, path)
+			again, openErr := openSized(scrubbing, box, path, size)
 			if openErr != nil {
 				return nil, openErr
 			}
@@ -305,7 +306,7 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 			stopMeter()
 		}()
 		began := r.now()
-		scrubErr := scrubOf(body, archive.Path, boundsOf())
+		scrubErr := scrubOf(body, archive.Path, archive.Size, boundsOf())
 		if refused := (*textPastError)(nil); cut != nil && errors.As(scrubErr, &refused) {
 			// NOTHING WRITTEN YET: the refusal comes before the scrub writes a
 			// byte, so the trimmed archive's scrub starts its counts afresh.
@@ -315,7 +316,7 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 			if fits {
 				// UNDER scrubbing, as every open of the scrub's: one the box
 				// stalls ends with the take's reader ([takenBody]).
-				trimmed, openErr := openCut(scrubbing, box, *cut)
+				trimmed, openErr := openSized(scrubbing, box, cut.Path, cut.Size)
 				if openErr == nil {
 					trimmed = reads.timed(trimmed)
 					if !out.reading(trimmed) {
@@ -328,7 +329,7 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 				if openErr == nil {
 					tally, plain, prefix = newScrubTally(carries, archive.SessionID), new(plainSeen),
 						newPrefixCheck(cut.Prefix)
-					scrubErr = scrubOf(trimmed, cut.Path, boundsOf())
+					scrubErr = scrubOf(trimmed, cut.Path, cut.Size, boundsOf())
 					tryErr = scrubErr
 				}
 				if fallback = fallbackEnded(ctx, tryErr); fallback == sandbox.CarryFellBack {
@@ -550,9 +551,29 @@ func (f *prefixFeed) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// errTakeClosed is a scrub whose reader was closed before it reopened the
-// box's archive for its second pass.
+// errTakeClosed is a scrub whose reader was closed before it opened the box's
+// archive again.
 var errTakeClosed = errors.New("executor: the session's reader was closed while it was taken")
+
+// errArchiveResized is an archive a take opened again that is no longer the
+// size the take found it at: moved over, or written on, since.
+var errArchiveResized = errors.New("executor: the session's archive changed size while it was taken")
+
+// openSized opens the archive at path again as a take sized it, in ONE OPEN,
+// SIZED BY IT ([Runner.openArchiveAt]): at most size bytes, refused where the
+// box's file is no longer size bytes, so a file moved over the path is never
+// read as the one the take sized.
+func openSized(ctx context.Context, box sandbox.Sandbox, path string, size int64) (io.ReadCloser, error) {
+	body, now, err := box.OpenTail(ctx, path, size)
+	if err != nil {
+		return nil, err
+	}
+	if now != size {
+		_ = body.Close()
+		return nil, fmt.Errorf("%w: %d bytes, not the %d it was taken at", errArchiveResized, now, size)
+	}
+	return body, nil
+}
 
 // takenBody is [Runner.TakeSession]'s reader: the scrub's pipe, and the box's
 // archive the scrub is reading now, which a close ends too.
