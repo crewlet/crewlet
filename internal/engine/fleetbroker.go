@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -733,6 +734,12 @@ func (f *FleetBroker) ask(ctx context.Context, member askedMember, req brokerReq
 			"asked within a deadline, which is how long the member remembers it")
 	}
 	for followed := false; ; followed = true {
+		if followed && !time.Now().Before(deadline) {
+			// NO TIME LEFT TO FOLLOW: said so, rather than read off whatever the
+			// queue makes of a dead context.
+			return unsentAsk(member, followed, fmt.Errorf("engine: no time left to ask %s: %w",
+				member.node, cmp.Or(context.Cause(ctx), context.DeadlineExceeded)))
+		}
 		req.Member, req.ID, req.Deadline = member.owner, signedask.NewID(), deadline
 		body, err := wire.SealRequest(req)
 		if err != nil {
@@ -783,9 +790,13 @@ func unsentAsk(member askedMember, followed bool, err error) (brokerReply, asked
 // twinBoots is why a reply is not believed when an ask's follow, asked of the
 // member's boot followed, is answered `restarted` naming named: only a process
 // other than followed answers so, while followed, or the boot first asked, may
-// have acted. It warns once per pair of boots and counts every time ([twinsLog]).
+// have acted. It warns once per pair of boots and counts every time
+// ([twinsLog]); a named boot not of member's shape is logged as malformed.
 func (f *FleetBroker) twinBoots(ctx context.Context, member, named, followed string) string {
 	f.e.metrics.Add(metrics.BrokerDuplicateBoots, 1, metrics.Attrs{"member": member})
+	if of, _, ok := config.SplitIncarnation(named); !ok || of != member {
+		named = malformedBoot
+	}
 	pair := strings.Join(slices.Sorted(slices.Values([]string{named, followed})), " ")
 	if f.e.brokerTwins.fresh(member, pair) {
 		log.WarnContext(ctx, "fleet_broker_duplicate_boots", "member", member, "boots", pair,
@@ -794,6 +805,10 @@ func (f *FleetBroker) twinBoots(ctx context.Context, member, named, followed str
 	return fmt.Sprintf("two processes answer as %s (%s and %s), so whether the "+
 		"request ran is unknown", member, named, followed)
 }
+
+// malformedBoot stands in a log line and a pair for a named boot that is no
+// boot of the member, as the estate's does.
+const malformedBoot = "(malformed boot)"
 
 // twinsLog is, per member, the last pair of boots logged answering as it at
 // once. One entry per member asked, so the fleet's own size; the last pair is

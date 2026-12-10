@@ -1190,6 +1190,74 @@ func TestABrokerRestartReplyIsFollowedOnceAndOnlyToTheMemberAsked(t *testing.T) 
 	}
 }
 
+// A BROKER RESTART REPLY WITH NO TIME LEFT TO FOLLOW IT IS NOT BELIEVED: the
+// ask's deadline passes while the first reply is on its way, so the boot it
+// names is never asked, and the boot first asked may be alive and have acted.
+// The ask ends answered and not believed (a removal's outcome unknown), never
+// "not sent".
+//
+// Mutation: the reply believed in ask's "no time left" branch, red.
+func TestABrokerRestartReplyWithNoTimeLeftToFollowIsNotBelieved(t *testing.T) {
+	t.Parallel()
+	fleet := newBrokerFleet(t)
+	wire := mustBrokerWire(t, brokerRing)
+	stop, err := fleet.client(t).Serve(t.Context(), fleetBrokerSubject("node-a"), queue.ConcurrentAnswers,
+		func(ctx context.Context, raw []byte) ([]byte, error) {
+			admitted := wire.AdmitTo(ctx, raw, wire.Guard(signedasktest.Uncounted), time.Now(), nil)
+			return wire.SealReply(brokerReply{Node: "node-a", Request: admitted.ID,
+				Code: brokerCodeRestarted, Boot: "node-a:boot-2"})
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+	fleet.present(t, member("node-a", placement.RoleData))
+	leaf := fleet.node(t, placement.NodeProfile{ID: "leaf-1",
+		Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
+	stalled := &stallingQueue{EventQueue: leaf.backends.Queue, outlive: t.Context()}
+	leaf.backends.Queue = stalled
+	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+	defer cancel()
+	reply, how, err := leaf.FleetBroker().ask(ctx, askedMember{node: "node-a", owner: testBoot("node-a")},
+		brokerRequest{Op: brokerOpGroup, From: "leaf-1"})
+	if how != askAnswered || err == nil || !strings.Contains(err.Error(), "no time left") {
+		t.Errorf("the ask ended (%+v, %v, %v), want an answer not believed for want of time", reply, how, err)
+	}
+	if n := stalled.asks(); n != 1 {
+		t.Errorf("asked %d times, want only the boot first asked", n)
+	}
+}
+
+// stallingQueue asks the first time under outlive, so the reply comes back
+// whatever the asker's deadline, and hands it over only once the asker's
+// context has ended. Every later ask is forwarded.
+type stallingQueue struct {
+	queue.EventQueue
+	outlive context.Context
+
+	mu sync.Mutex
+	n  int
+}
+
+func (q *stallingQueue) Ask(ctx context.Context, subject string, request []byte, want int) ([][]byte, error) {
+	q.mu.Lock()
+	q.n++
+	first := q.n == 1
+	q.mu.Unlock()
+	if !first {
+		return q.EventQueue.Ask(ctx, subject, request, want)
+	}
+	replies, err := q.EventQueue.Ask(q.outlive, subject, request, want)
+	<-ctx.Done()
+	return replies, err
+}
+
+func (q *stallingQueue) asks() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.n
+}
+
 // onceQueue sends the first ask and refuses every later one, as a queue that
 // stopped between them.
 type onceQueue struct {
@@ -1295,6 +1363,25 @@ func TestTwoProcessesUnderOneMemberIDActAtMostTwice(t *testing.T) {
 		if got := strings.Count(logs.String(), "fleet_broker_duplicate_boots") - lines; got != 1 {
 			t.Errorf("%s: logged two processes %d times for one pair, want once:\n%s", name, got, logs.String())
 		}
+	}
+}
+
+// A BOOT NAMED IN A TWIN'S REPLY IS LOGGED ONLY IN A BOOT'S SHAPE, as the
+// estate's: one that is no boot of the member is logged as malformed.
+//
+// Mutation: twinBoots logs the named boot unchecked, red.
+func TestABrokerTwinsMalformedBootIsLoggedAsMalformed(t *testing.T) {
+	logs := &syncBuffer{}
+	logging.Configure(slog.LevelInfo, logging.FormatText, logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	f := &FleetBroker{e: &Engine{}}
+	for _, named := range []string{"node-b:boot-9", "node-a", "not a boot"} {
+		f.twinBoots(t.Context(), "node-a", named, "node-a:boot-2")
+	}
+	got := logs.String()
+	if strings.Contains(got, "node-b:boot-9") || strings.Contains(got, "not a boot") ||
+		strings.Count(got, `boots="`+malformedBoot+` node-a:boot-2"`) != 1 {
+		t.Errorf("logged %s, want each named boot as %q, once for the pair", got, malformedBoot)
 	}
 }
 
