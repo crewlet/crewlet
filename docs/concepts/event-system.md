@@ -744,11 +744,14 @@ agent_turn_browser_held    # a person's hold of this turn's browser, once it
                            # agent's model connection held the browser), and
                            # the box's report where it came (box_report):
                            # model_refused, cut, origins, tabs_opened,
-                           # tabs_closed, tabs_more and hubs. Published by
-                           # the node holding the seat once the report came
-                           # or one poll's hold after the end, at once where
-                           # the run ended under it, under an id derived from
-                           # the turn, launch and epoch
+                           # tabs_closed, tabs_more and hubs; and where the
+                           # node holding the seat ended it as the person
+                           # handed it back, their result (done or couldnt)
+                           # and note, which is on no other record.
+                           # Published by the node holding the seat once the
+                           # report came or one poll's hold after the end, at
+                           # once where the run ended under it, under an id
+                           # derived from the turn, launch and epoch
 agent_turn_joined          # what became of a wake the engine handed this
                            # turn's running executor as a message about its
                            # work: `delivered` where a step of the run read

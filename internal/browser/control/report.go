@@ -34,7 +34,9 @@ const traceWithin = coord.BrowserControlTTL
 // throughout, by its check-ins: the newest as the job first read the tenure
 // live, or the first after where none had come, and each after, false where
 // none came; and the box's report, nil where none came within HoldReportWait
-// or the run ended under the hold.
+// or the run ended under the hold; and what the holder said as they handed it
+// back, where the job's own compare-and-set ended the tenure so: their Result,
+// which the record keeps, and their Note, which only the trace does.
 type Held struct {
 	Turn, Seat string
 	Launch     uuid.UUID
@@ -42,6 +44,8 @@ type Held struct {
 	ArmedAt    time.Time
 	HeldOff    bool
 	Report     *browser.HoldReport
+	Result     browser.HandBackResult
+	Note       string `untrusted:"fence"`
 }
 
 // HoldBook is where a node's controls keep each hold they follow: the

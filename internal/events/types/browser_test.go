@@ -1,9 +1,11 @@
 package types
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
@@ -111,5 +113,37 @@ func TestEveryWayAHoldEndsIsSaid(t *testing.T) {
 		if got := held.SummaryFor("swe"); got != want {
 			t.Errorf("a hold that ended %s reads %q, want %q", by, got, want)
 		}
+	}
+}
+
+// A HAND-BACK IS SUMMARISED AS THE PERSON SAID IT, NEVER WITH THEIR NOTE: the
+// trace's line says what they said they did with the browser, and a result
+// this build does not know, a later build's, as no more than that they handed
+// it back; the note, their words at length, is in the record's note alone.
+//
+// Mutations, each red: leave the result out of the summary; put the note in
+// it; word a later build's result as one of this build's.
+func TestAHandBackIsSummarisedAsThePersonSaidItNeverWithTheirNote(t *testing.T) {
+	t.Parallel()
+	held := AgentTurnBrowserHeld{AgentHandle: "swe", Person: "jane", EndedBy: coord.ControlHandedBack,
+		From: time.Date(2026, 12, 5, 14, 5, 0, 0, time.UTC), To: time.Date(2026, 12, 5, 14, 12, 0, 0, time.UTC),
+		Note: "signed in to the vendor console"}
+	const lead = "swe had its browser held by jane from 14:05 to 14:12 UTC: they handed it back"
+	for result, want := range map[browser.HandBackResult]string{
+		browser.HandBackDone:    lead + ", saying they did what they took it for",
+		browser.HandBackCouldnt: lead + ", saying they could not do what they took it for",
+		"":                      lead,
+		"half_done":             lead,
+	} {
+		held.Result = result
+		got := held.SummaryFor("swe")
+		if got != want || strings.Contains(got, held.Note) {
+			t.Errorf("a hand-back saying %q reads %q, want %q", result, got, want)
+		}
+	}
+	held.EndedBy, held.Result = coord.ControlReleased, browser.HandBackDone
+	if got, want := held.SummaryFor("swe"), "swe had its browser held by jane from 14:05 to 14:12 UTC: they let "+
+		"it go"; got != want {
+		t.Errorf("a release carrying a result reads %q, want %q", got, want)
 	}
 }

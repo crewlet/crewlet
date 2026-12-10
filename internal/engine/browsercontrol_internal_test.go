@@ -63,11 +63,12 @@ func (p *publishedHolds) Publish(_ context.Context, topic string, ev *events.Eve
 // turn, work key and trace read from the run's record and never the job's own
 // names, its source the role, at the end's instant, under an id derived from
 // the turn, launch and epoch, so a repeat is one row; it carries the tenure
-// and the box's report, or no report where none came; a run whose record is
-// gone is named by the job's turn and seat; and a record the store could not
-// read publishes nothing.
+// and the box's report, or no report where none came, and a hand-back's
+// result and note; a run whose record is gone is named by the job's turn and
+// seat; and a record the store could not read publishes nothing.
 //
-// Mutations, each red: publish under the job's own names; draw a fresh id.
+// Mutations, each red: publish under the job's own names; draw a fresh id;
+// leave a hand-back's result or note off the trace.
 func TestAHoldIsPublishedUnderItsRunsIdentity(t *testing.T) {
 	t.Parallel()
 	run := sandbox.PendingRun{TurnID: "turn-9", AgentID: "agent-7", AgentHandle: "swe", Role: "Engineer",
@@ -102,19 +103,31 @@ func TestAHoldIsPublishedUnderItsRunsIdentity(t *testing.T) {
 		}
 	}
 
+	handed := held
+	handed.Tenure.Epoch, handed.Tenure.EndedBy = 4, coord.ControlHandedBack
+	handed.Result, handed.Note = browser.HandBackCouldnt, "The vendor asks for a code\nsent to the founder."
+	if err := book.Published(t.Context(), handed); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := pub.events[2].Data.(*types.AgentTurnBrowserHeld); got == nil || got.Epoch != 4 ||
+		got.EndedBy != coord.ControlHandedBack || got.Result != browser.HandBackCouldnt || got.Note != handed.Note {
+		t.Fatalf("a hold handed back was published as %+v, want epoch 4 handed back with jane's result and note",
+			got)
+	}
+
 	gone := browserHolds{records: traceRecords{}, pub: pub}
 	held.Report = nil
 	if err := gone.Published(t.Context(), held); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := pub.events[2].Data.(*types.AgentTurnBrowserHeld)
+	got, _ := pub.events[3].Data.(*types.AgentTurnBrowserHeld)
 	if got == nil || got.TurnID != "turn-9" || got.AgentHandle != "dev" || got.BoxReport || got.Origins == nil ||
 		got.TabsOpened == nil || got.TabsClosed == nil {
 		t.Errorf("a hold of a run whose record is gone, unreported, was published as %+v, want the job's turn "+
 			"and seat and empty lists", got)
 	}
 	unread := browserHolds{records: traceRecords{err: errors.New("the store is down")}, pub: pub}
-	if err := unread.Published(t.Context(), held); err == nil || len(pub.events) != 3 {
+	if err := unread.Published(t.Context(), held); err == nil || len(pub.events) != 4 {
 		t.Errorf("a hold whose run's record could not be read was published (%v): %d events", err, len(pub.events))
 	}
 }
@@ -122,13 +135,14 @@ func TestAHoldIsPublishedUnderItsRunsIdentity(t *testing.T) {
 // A HOLD IS KEPT ON ITS RUN'S RECORD AS ITS TENURE STANDS: a node's hold book
 // puts a tenure read live on its run's record open, named by its job and
 // epoch, held by the holder's seat from the store's instant of the take, and
-// completes it with the store's end; a record that is gone takes none, which
-// is no failure, so the controls never ask it again; a record the store could
-// not write is the book's error, which they do; a node with no fleet records
-// keeps none.
+// completes it with the store's end, a hand-back's with the person's result;
+// a record that is gone takes none, which is no failure, so the controls never
+// ask it again; a record the store could not write is the book's error, which
+// they do; a node with no fleet records keeps none.
 //
-// Mutations, each red: name the agent's seat as the holder; leave the end off
-// the hold; fail where the record takes none; drop the store's error.
+// Mutations, each red: name the agent's seat as the holder; leave the end or
+// a hand-back's result off the hold; fail where the record takes none; drop
+// the store's error.
 func TestAHoldIsKeptOnItsRunsRecordAsItsTenureStands(t *testing.T) {
 	t.Parallel()
 	store := sandbox.NewCoordStore(coordmemory.NewFleet())
@@ -165,6 +179,18 @@ func TestAHoldIsKeptOnItsRunsRecordAsItsTenureStands(t *testing.T) {
 	if holds := kept("after the end"); len(holds) != 1 || holds[0].EndedBy != coord.ControlReleased ||
 		!holds[0].To.Equal(ended) {
 		t.Errorf("an ended tenure is on the record as %+v, want the one hold ended released at %s", holds, ended)
+	}
+	handed := held
+	handed.Tenure.Epoch, handed.Tenure.TakenAt = 4, ended
+	handed.Tenure.EndedBy, handed.Tenure.EndedAt = coord.ControlHandedBack, ended.Add(time.Minute)
+	handed.Result, handed.Note = browser.HandBackDone, "Signed in; the agent can go on."
+	if err := book.Ended(t.Context(), handed); err != nil {
+		t.Fatal(err)
+	}
+	if holds := kept("after the hand-back"); len(holds) != 2 || holds[1].Epoch != 4 ||
+		holds[1].EndedBy != coord.ControlHandedBack || holds[1].Result != browser.HandBackDone {
+		t.Errorf("a tenure handed back is on the record as %+v, want epoch 4 handed back, saying jane did it",
+			holds)
 	}
 
 	for name, b := range map[string]browserHolds{

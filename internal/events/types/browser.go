@@ -235,6 +235,13 @@ type AgentTurnBrowserHeld struct {
 	From    time.Time               `json:"from"`
 	To      time.Time               `json:"to"`
 	EndedBy coord.BrowserControlEnd `json:"ended_by"`
+	// Result and Note are what the person said as they handed the browser
+	// back, where the node holding the seat ended the hold so itself: their
+	// word on what they did with it, and their note, at most
+	// browser.MaxNoteChars characters, empty where they left none. A hold
+	// ended any other way carries neither. The note is on no other record.
+	Result browser.HandBackResult `json:"result,omitempty"`
+	Note   string                 `json:"note,omitempty" untrusted:"fence"`
 	// ArmedAt is when the box first told the node tracing the hold that it
 	// held the agent off, by that node's clock, zero where it never did;
 	// AgentHeldOff whether the check-ins that node took said the agent's
@@ -265,12 +272,16 @@ func (e AgentTurnBrowserHeld) Role() string { return e.RoleName }
 func (e AgentTurnBrowserHeld) AgentID() string { return e.Agent }
 
 // SummaryFor names who held the browser, from when to when in hours and
-// minutes UTC, and how it ended: an end this build does not know, a newer
-// peer's, as no more than that it ended.
+// minutes UTC, and how it ended, a hand-back with what the person said they
+// did, never their note: an end or a result this build does not know, a newer
+// peer's, as no more than that it ended, or that they handed it back.
 func (e AgentTurnBrowserHeld) SummaryFor(actor string) string {
 	how, ok := heldEndWords[e.EndedBy]
 	if !ok {
 		how = "it ended"
+	}
+	if said := e.Result.Said(); e.EndedBy == coord.ControlHandedBack && said != "" {
+		how += ", saying they " + said
 	}
 	return lead(actor, "had its browser held by "+e.Person+" from "+e.From.UTC().Format("15:04")+" to "+
 		e.To.UTC().Format("15:04")+" UTC: "+how)
