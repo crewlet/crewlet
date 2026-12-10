@@ -79,6 +79,18 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 			return nil, err
 		}
 		return body, nil
+	case "Meters.Agents":
+		body, err := encodeSuiteRecord(string(usage.KindMeters), "carrying", "", 0)
+		if err != nil {
+			return nil, err
+		}
+		rec, err := usage.Decode(body)
+		if err != nil {
+			return nil, err
+		}
+		rec.V = 0
+		rec.Meters.Agents = map[string]int64{"suite-agent": 90_000}
+		return rec.Encode()
 	case "Record.Code", "Record.Code.ChecksFailed", "Record.Code.Ejections":
 		seat := usage.Record{
 			RecordEnvelope: usage.RecordEnvelope{Writer: "suite-node",
@@ -130,6 +142,9 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 	case "Turns.BusyMS":
 		busy := int64(90_000)
 		rec.Turns.BusyMS = &busy
+	case "Turns.WorkingMS":
+		working := int64(120_000)
+		rec.Turns.WorkingMS = &working
 	case "Fire.ScheduledAt":
 		rec.Fires[0].ScheduledAt = rec.Fires[0].At
 	case "Fire.FireLabel":

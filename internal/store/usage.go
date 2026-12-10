@@ -102,6 +102,10 @@ type UsageWindow struct {
 type UsageLive struct {
 	Now     time.Time
 	Running []RunningSegment
+
+	// Parked is the turns parked on runs whose seats this node holds, each
+	// counted as working to its listing's instant ([RunningPark]).
+	Parked []RunningPark
 }
 
 // UsageDay is everything a node's store says about one day.
@@ -251,6 +255,12 @@ type UsageTurns struct {
 	// spent on: the part of each segment's span falling inside it, a running
 	// one's to [UsageLive.Now] ([DB.usageBusy]).
 	Busy time.Duration
+
+	// Working is the seat's working time in the window, which the totals'
+	// `busy_seconds` counts (ADR-0204): its turns' segments and the parks
+	// between them, executors' box runs included, less what their runs
+	// waited on a person ([DB.usageBusy]).
+	Working time.Duration
 
 	// Ledger is the seat's wakes in the window by what woke them, what became
 	// of them and, for the turns they started, what those did
@@ -428,8 +438,9 @@ func usageMarkSQL(w UsageWindow) (string, []any) {
 		   AND `+keptRowSQL)
 		args = append(args, r.kind, EncodeTime(w.Start), EncodeTime(w.End))
 	}
-	// A SEGMENT RECORDED AFTER THE DAY changes its busy time too ([DB.usageBusy]).
-	for _, b := range segmentBranches(w) {
+	// A SEGMENT RECORDED AFTER THE DAY changes its busy and working time too
+	// ([DB.usageBusy]).
+	for _, b := range append(segmentBranches(w), workBranches(w)...) {
 		branches = append(branches, `SELECT e.event_time FROM crewlet_events AS e WHERE `+b.where)
 		args = append(args, b.args...)
 	}
@@ -525,8 +536,8 @@ func (d *DB) ClearUsageRederive(ctx context.Context, seq int64) (bool, error) {
 // the log — driven from them by the CROSS JOIN, as [unsettledSQL] is, so a
 // settle never walks the log.
 //
-// AND THE OLDEST START OF A TURN SEGMENT among them, whose span counts on the
-// days before its row too ([DB.usageBusy]).
+// AND THE OLDEST START OF A TURN SEGMENT'S WORKING STRETCH among them, whose
+// park and span count on the days before its row too ([DB.usageBusy]).
 //
 // OF A USAGE ROW ONLY: a batch of rows no day is derived from — a
 // notification's outcome, a chat message, a check's ending that names no seat —
@@ -534,7 +545,8 @@ func (d *DB) ClearUsageRederive(ctx context.Context, seq int64) (bool, error) {
 // derive every day back to it for nothing.
 func markUsageRederiveSQL(batchID string) (string, []any) {
 	counted, args := usageRowsSQL()
-	return `SELECT MIN(e.event_time), MIN(CASE WHEN e.segment_ms > 0 THEN e.segment_start END)
+	return `SELECT MIN(e.event_time),
+	       MIN(CASE WHEN e.work_ms > 0 THEN e.work_start WHEN e.segment_ms > 0 THEN e.segment_start END)
 	  FROM custody_unsettled_rows AS u CROSS JOIN crewlet_events AS e
 	 WHERE u.batch_id = ?
 	   AND e.event_time = u.row_time

@@ -62,6 +62,7 @@ func (e *Engine) startUsage(ctx context.Context, s *stateLog) {
 		Zone:     e.Zone,
 		Handle:   e.seatHandle,
 		Segments: &e.busy,
+		Parked:   e.parkedTurns,
 		Every:    e.usageEvery,
 		Settled:  e.usageSettled,
 		// The sweep's retention for the dispatch ledger: a re-derived day

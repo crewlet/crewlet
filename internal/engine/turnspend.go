@@ -214,6 +214,8 @@ func (t turnTelemetry) closingAfter(parked segmentCharge, at time.Time) turnTele
 	t.uncharged = parked.carry
 	t.soFar = parked.soFar
 	t.closesStop = true
+	// NO PARK: it was refused, and the parking segment counted to its end.
+	t.park = nil
 	return t
 }
 

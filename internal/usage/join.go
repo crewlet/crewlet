@@ -67,7 +67,7 @@ const (
 		SELECT handle, role, turns, failed, reviewed, first_pass, sent_back,
 		       duration_hist, last_ended_at, reads_elided, tools_elided,
 		       changes_opened, reviews_given, findings_received, checks_failed, ejections,
-		       ledger_elided, refusals_elided, ledger_untallied, busy_ms
+		       ledger_elided, refusals_elided, ledger_untallied, busy_ms, working_ms
 		  FROM usage_turns
 		 WHERE day = ? AND node = ? AND agent_id = ?`
 	appliedSeatTokensSQL = `
@@ -143,13 +143,14 @@ func Applied(ctx context.Context, estate Estate, s Subject) (Record, bool, error
 				lastEnd int64
 				code    CodeDay
 				busy    sql.NullInt64
+				working sql.NullInt64
 			)
 			switch err := tx.QueryRowContext(ctx, appliedSeatHeadSQL, s.Day, s.Node, s.Seat).Scan(
 				&rec.Handle, &rec.Role, &turns.Count, &turns.Failed, &turns.Reviewed,
 				&turns.FirstPass, &turns.SentBack, &hist, &lastEnd, &rec.ReadsElided,
 				&rec.ToolsElided, &code.ChangesOpened, &code.ReviewsGiven, &code.FindingsReceived,
 				&code.ChecksFailed, &code.Ejections, &rec.LedgerElided, &rec.RefusalsElided,
-				&rec.LedgerUntallied, &busy); {
+				&rec.LedgerUntallied, &busy, &working); {
 			case errors.Is(err, sql.ErrNoRows):
 				return nil
 			case err != nil:
@@ -165,6 +166,9 @@ func Applied(ctx context.Context, estate Estate, s Subject) (Record, bool, error
 			}
 			if busy.Valid {
 				turns.BusyMS = &busy.Int64
+			}
+			if working.Valid {
+				turns.WorkingMS = &working.Int64
 			}
 			rec.Turns = &turns
 			var err error
@@ -541,14 +545,16 @@ func joinTurns(d, a *Turns) *Turns {
 	t.FirstPass = t.Reviewed - max(d.Reviewed-d.FirstPass, a.Reviewed-a.FirstPass)
 	t.Durations = d.Durations.Join(a.Durations)
 	t.BusyMS = joinBusy(d.BusyMS, a.BusyMS)
+	t.WorkingMS = joinBusy(d.WorkingMS, a.WorkingMS)
 	if a.LastEndedAt.After(d.LastEndedAt) {
 		t.LastEndedAt = a.LastEndedAt
 	}
 	return &t
 }
 
-// joinBusy is the larger busy time of two values of one day, as the segments
-// counted in it only grow; one a record did not measure yields to the other.
+// joinBusy is the larger busy or working time of two values of one day, as
+// the stretches counted in it only grow; one a record did not measure yields
+// to the other.
 func joinBusy(d, a *int64) *int64 {
 	switch {
 	case d == nil:

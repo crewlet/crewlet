@@ -1761,6 +1761,10 @@ func (s *CoordStore) ClaimOwnership(ctx context.Context, turnID, owner string, e
 			// A newer lease owns it; taking it would put two engines on one box.
 			return false
 		}
+		// TAKEN OVER, busy time counts its park from here (ADR-0204).
+		if run.Owner != owner {
+			run.ClaimedAt = s.clock().UTC()
+		}
 		run.Owner, run.OwnerEpoch = owner, epoch
 		return true
 	})
@@ -2863,6 +2867,7 @@ func (s *CoordStore) MarkSuspended(ctx context.Context, turnID string, suspensio
 		run.ExecuteState = bytes.Clone(suspension.State)
 		run.Status = StatusRunning
 		run.Launch.Iteration = suspension.Iteration
+		run.ParkedAt = suspension.At.UTC()
 		return true
 	})
 	return won, err

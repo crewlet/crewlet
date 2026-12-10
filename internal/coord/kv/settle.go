@@ -218,6 +218,7 @@ var (
 	oauthGrantValue    = class{bound: coord.MaxOAuthGrantBytes, reply: replyDeciding}
 	oauthSignInValue   = class{bound: coord.MaxOAuthSignInBytes, reply: replyDeciding}
 	grantRequestValue  = class{bound: coord.MaxGrantRequestBytes, reply: replyTerm}
+	usageTotalsValue   = class{bound: coord.MaxUsageTotalsBytes, reply: replyDeciding}
 	smallValue         = class{bound: coord.SmallValueBytes, reply: replyTerm}
 
 	// positionsHolding is the positions register's: a class for every key
@@ -266,7 +267,7 @@ var (
 		{keys: coord.DocumentFilter(coord.PlatformMailClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.GoogleIdentityClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.OperatorLimitsClass), class: smallValue},
-		{keys: coord.DocumentFilter(coord.UsageTotalsClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.UsageTotalsClass), class: usageTotalsValue},
 	}, rest: smallValue}
 
 	// The uploads bucket's classes (ADR-0175, "The uploads bucket declares

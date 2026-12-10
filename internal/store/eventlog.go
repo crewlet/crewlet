@@ -432,10 +432,10 @@ INSERT INTO crewlet_events (
 	cache_read_tokens, cache_write_tokens, provider_key, work_item,
 	calls, spend_stage, answered_by, node,
 	read_repo_id, read_principal_kind, read_principal, read_via, read_seat, read_bytes, read_reads,
-	segment_start, segment_ms
+	segment_start, segment_ms, work_start, work_ms, wait_from_ms, wait_ms
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (event_time, event_id) DO NOTHING`
 
 // ErrIncompleteRecord reports a record missing part of its identity.
@@ -623,6 +623,7 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 		rec.Node,
 		read.repo, read.kind, read.principal, read.via, read.seat, read.bytes, read.reads,
 		r.segment.start, r.segment.ms,
+		r.segment.work.start, r.segment.work.ms, r.segment.work.waitFrom, r.segment.work.waitMS,
 	); err != nil {
 		return err
 	}

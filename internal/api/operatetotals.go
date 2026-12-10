@@ -16,13 +16,24 @@ import (
 )
 
 // OperateUsageTotals is GET /operate/v1/usage/totals: the company's usage
-// since its epoch began, every data node, seat and person summed. It names no
-// seat, person or model.
+// since its epoch began, every data node, seat and person summed, and each
+// agent's busy seconds by its seat's derived id. It names no person or model.
 type OperateUsageTotals struct {
 	Source     string         `json:"source"`
 	Epoch      string         `json:"epoch"`
 	ObservedAt time.Time      `json:"observed_at"`
 	Meters     []OperateMeter `json:"meters"`
+	// Agents is every agent's busy seconds, by id, at most
+	// [coord.MaxUsageAgents]; AgentsElided how many more the estate holds,
+	// whose seconds are in `busy_seconds` alone (ADR-0204).
+	Agents       []OperateAgent `json:"agents"`
+	AgentsElided int            `json:"agents_elided"`
+}
+
+// OperateAgent is one agent's busy seconds since the epoch began.
+type OperateAgent struct {
+	AgentID     string `json:"agent_id"`
+	BusySeconds int64  `json:"busy_seconds"`
 }
 
 // OperateMeter is one meter's total.
@@ -34,6 +45,7 @@ type OperateMeter struct {
 // The meters the totals count, every one listed on every answer.
 const (
 	MeterAgentRuns       = "agent_runs"
+	MeterBusySeconds     = "busy_seconds"
 	MeterComputeSeconds  = "compute_seconds"
 	MeterLLMInputTokens  = "llm_input_tokens"
 	MeterLLMOutputTokens = "llm_output_tokens"
@@ -57,16 +69,56 @@ const usageTotalsAttempts = 8
 // land a store round trip apart, a few milliseconds, and the jitter parts them.
 const usageTotalsBackoff = 5 * time.Millisecond
 
-// meterTotals is a copy's meters by name; compute_seconds is the busy time in
-// whole seconds, rounded down.
+// meterTotals is a copy's meters by name; compute_seconds is the seat time in
+// whole seconds, rounded down, and busy_seconds the sum of its agents'
+// ([agentSeconds]).
 func meterTotals(m usage.Meters) map[string]int64 {
+	var busy int64
+	for _, s := range agentSeconds(m.Agents) {
+		busy += s
+	}
 	return map[string]int64{
 		MeterAgentRuns:       m.AgentRuns,
+		MeterBusySeconds:     busy,
 		MeterComputeSeconds:  m.BusyMS / 1000,
 		MeterLLMInputTokens:  m.InputTokens,
 		MeterLLMOutputTokens: m.OutputTokens,
 		MeterToolCalls:       m.ToolCalls,
 	}
+}
+
+// agentSeconds is a copy's working time per agent in whole seconds, each
+// rounded down, so the agents sum to busy_seconds exactly.
+func agentSeconds(ms map[string]int64) map[string]int64 {
+	out := make(map[string]int64, len(ms))
+	for id, v := range ms {
+		out[id] = v / 1000
+	}
+	return out
+}
+
+// keptAgents is agents held to [coord.MaxUsageAgents], the largest totals
+// kept (ties by id), and how many it left out.
+func keptAgents(agents map[string]int64) (map[string]int64, int) {
+	if len(agents) <= coord.MaxUsageAgents {
+		return agents, 0
+	}
+	ids := slices.Collect(maps.Keys(agents))
+	slices.SortFunc(ids, func(a, b string) int { return cmp.Or(cmp.Compare(agents[b], agents[a]), cmp.Compare(a, b)) })
+	kept := make(map[string]int64, coord.MaxUsageAgents)
+	for _, id := range ids[:coord.MaxUsageAgents] {
+		kept[id] = agents[id]
+	}
+	return kept, len(ids) - coord.MaxUsageAgents
+}
+
+// operateAgents lists agents sorted by id.
+func operateAgents(agents map[string]int64) []OperateAgent {
+	out := make([]OperateAgent, 0, len(agents))
+	for _, id := range slices.Sorted(maps.Keys(agents)) {
+		out = append(out, OperateAgent{AgentID: id, BusySeconds: agents[id]})
+	}
+	return out
 }
 
 // boxMeterTotals is the box meter's figures by name, each in whole seconds,
@@ -101,40 +153,63 @@ func below(seen, held map[string]int64) bool {
 }
 
 // settleUsageTotals is what an answer from a copy and the box meter makes of
-// the epoch's high-water mark (ADR-0190, ADR-0197): the next mark, whether it
-// must be written, and whether either proves the totals went back, which mints
-// a new epoch. boxes must be read after mark: the box meter's figures only
-// grow and are read from the store's leader, so any below the mark prove the
-// store lost them.
+// the epoch's high-water mark (ADR-0190, ADR-0197, ADR-0204): the next mark,
+// how many agents it left out, whether it must be written, and whether either
+// proves the totals went back, which mints a new epoch. boxes must be read
+// after mark: the box meter's figures only grow and are read from the store's
+// leader, so any below the mark prove the store lost them. Each agent's total
+// is kept as a meter's is; busy_seconds is the sum of every agent's, listed
+// or left out, and never below the mark's.
 func settleUsageTotals(mark coord.UsageTotalsMark, copied usage.Totals, boxes map[string]int64, now time.Time) (
-	next coord.UsageTotalsMark, write, wentBack bool) {
+	next coord.UsageTotalsMark, elided int, write, wentBack bool) {
 
 	seen, at := meterTotals(copied.Meters), copied.At
+	seenAgents := agentSeconds(copied.Agents)
 	answered := maps.Clone(seen)
 	maps.Copy(answered, boxes)
 	if mark.Totals == nil {
 		next = mark
 		next.Totals, next.Generation, next.Sequence = answered, at.Generation, at.Seq
-		return next, true, false
+		next.Agents, elided = keptAgents(seenAgents)
+		return next, elided, true, false
 	}
 	// A COPY AT OR PAST THE MARK'S POSITION holds every record the mark's
 	// totals were read from, so holding less proves those records are gone.
-	if (at.Generation == mark.Generation && at.Seq >= mark.Sequence && below(seen, mark.Totals)) ||
-		below(boxes, mark.Totals) {
+	if (at.Generation == mark.Generation && at.Seq >= mark.Sequence &&
+		(below(seen, mark.Totals) || below(seenAgents, mark.Agents))) || below(boxes, mark.Totals) {
 		next = coord.MintUsageTotalsSeries(now).Epoch
 		next.Totals, next.Generation, next.Sequence = answered, at.Generation, at.Seq
+		next.Agents, elided = keptAgents(seenAgents)
 		next.Version = mark.Version
-		return next, true, true
+		return next, elided, true, true
 	}
 	next = mark
 	next.Totals = maps.Clone(mark.Totals)
+	// EVERY AGENT JOINED WITH THE MARK FIRST, so busy_seconds sums the
+	// agents as answered.
+	joined := maps.Clone(mark.Agents)
+	if joined == nil {
+		joined = map[string]int64{}
+	}
+	for id, total := range seenAgents {
+		joined[id] = max(joined[id], total)
+	}
+	var busy int64
+	for _, total := range joined {
+		busy += total
+	}
+	answered[MeterBusySeconds] = busy
 	for name, total := range answered {
 		if total > next.Totals[name] {
 			next.Totals[name], write = total, true
 		}
 	}
+	next.Agents, elided = keptAgents(joined)
+	if !maps.Equal(next.Agents, mark.Agents) && len(next.Agents)+len(mark.Agents) > 0 {
+		write = true
+	}
 	if !write {
-		return mark, false, false
+		return mark, elided, false, false
 	}
 	// THE MARK'S POSITION IS ITS NEWEST CONTRIBUTOR'S, so any copy at or past
 	// it holds at least every total the mark does.
@@ -142,7 +217,7 @@ func settleUsageTotals(mark coord.UsageTotalsMark, copied usage.Totals, boxes ma
 		(at.Generation > mark.Generation && !below(seen, mark.Totals)) {
 		next.Generation, next.Sequence = at.Generation, at.Seq
 	}
-	return next, true, false
+	return next, elided, true, false
 }
 
 // serveOperateUsageTotals answers the larger, meter by meter, of this node's
@@ -173,7 +248,7 @@ func (a *App) serveOperateUsageTotals(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		next, write, wentBack := settleUsageTotals(series.Epoch, copied, boxMeterTotals(boxes), a.now())
+		next, elided, write, wentBack := settleUsageTotals(series.Epoch, copied, boxMeterTotals(boxes), a.now())
 		if write {
 			var landed bool
 			if next, landed, err = a.operate.Totals.SetUsageTotalsEpoch(ctx, next); err != nil {
@@ -200,7 +275,8 @@ func (a *App) serveOperateUsageTotals(w http.ResponseWriter, r *http.Request) {
 					"the epoch); a new epoch begins at what the copy and the box meter hold")
 		}
 		writeJSON(w, http.StatusOK, OperateUsageTotals{Source: series.Source.Value, Epoch: next.Value,
-			ObservedAt: a.now().UTC(), Meters: operateMeters(next.Totals)})
+			ObservedAt: a.now().UTC(), Meters: operateMeters(next.Totals), Agents: operateAgents(next.Agents),
+			AgentsElided: elided})
 		return
 	}
 	httpjson.UnavailableWith(w, httpjson.CodeUnavailable, 1, httpjson.Detail{

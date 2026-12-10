@@ -184,6 +184,11 @@ func (e *Engine) closeParkedTurn(ctx context.Context, company *Company, run sand
 	// whole span: nothing of it ran.
 	tel.trace = events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID}
 	tel.startedAt = at
+	// THE PARK IT CLOSES, a wait on a person still open counted to the stop.
+	tel.park = nil
+	if park, ok := run.CountedPark(at); ok {
+		tel.park = &park
+	}
 	tel.closing = &closingIdentity{turnID: run.TurnID, ending: run.Ending.ID, at: at}
 	e.closeStopped(ctx, tel, stop, at)
 	e.observe(ctx, tel.stamp(turnStoppedEvent(run.AgentHandle, tel.role, tel.agentID,
