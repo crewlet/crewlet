@@ -63,12 +63,14 @@ func TestARotatedFounderSeedWithdrawsTheLinkBefore(t *testing.T) {
 	t.Parallel()
 	e := bootDirectoryNode(t, nil)
 	first := aSeedOn(t, founderSeat, time.Now())
-	e.issueFounderSeed(t.Context(), e.Company(), first)
+	e.issueFounderSeed(t.Context(), e.Company(), first, e.IAMWriter(), e.IAMWriter().Now,
+		&followRun{})
 	if row, ok := openInvitations(t, e)[first.InvitationID]; !ok || !row.FirstPerson {
 		t.Fatalf("the first seed's invitation is not open as a first-person one: %+v", row)
 	}
 	second := aSeedOn(t, colleagueSeat, time.Now())
-	e.issueFounderSeed(t.Context(), e.Company(), second)
+	e.issueFounderSeed(t.Context(), e.Company(), second, e.IAMWriter(), e.IAMWriter().Now,
+		&followRun{})
 	open := openInvitations(t, e)
 	if _, ok := open[first.InvitationID]; ok {
 		t.Error("the rotated seed's invitation is still open")
@@ -76,7 +78,8 @@ func TestARotatedFounderSeedWithdrawsTheLinkBefore(t *testing.T) {
 	if _, ok := open[second.InvitationID]; !ok {
 		t.Error("the new seed's invitation was not issued")
 	}
-	e.issueFounderSeed(t.Context(), e.Company(), config.FounderSeed{})
+	e.issueFounderSeed(t.Context(), e.Company(), config.FounderSeed{}, e.IAMWriter(), e.IAMWriter().Now,
+		&followRun{})
 	if len(openInvitations(t, e)) != 0 {
 		t.Error("a publish with no seed left a first-person invitation open")
 	}
@@ -89,12 +92,14 @@ func TestAStaleFounderSeedIsNotIssued(t *testing.T) {
 	t.Parallel()
 	e := bootDirectoryNode(t, nil)
 	stale := aSeedOn(t, founderSeat, time.Now().Add(-40*24*time.Hour))
-	e.issueFounderSeed(t.Context(), e.Company(), stale)
+	e.issueFounderSeed(t.Context(), e.Company(), stale, e.IAMWriter(), e.IAMWriter().Now,
+		&followRun{})
 	if _, ok := openInvitations(t, e)[stale.InvitationID]; ok {
 		t.Error("a seed minted forty days ago was issued")
 	}
 	ahead := aSeedOn(t, founderSeat, time.Now().Add(time.Hour))
-	e.issueFounderSeed(t.Context(), e.Company(), ahead)
+	e.issueFounderSeed(t.Context(), e.Company(), ahead, e.IAMWriter(), e.IAMWriter().Now,
+		&followRun{})
 	if _, ok := openInvitations(t, e)[ahead.InvitationID]; ok {
 		t.Error("a seed minted an hour ahead was issued")
 	}

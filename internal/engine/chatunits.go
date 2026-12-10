@@ -25,23 +25,24 @@ import (
 // hold every team room on one node. Like [Engine.applyChart] it runs before
 // the mailboxes open (a released inbox reads its team's room) and stamps every
 // write with c.ActivatedAt, so a stale node cannot overwrite a newer chart and
-// a reapply writes nothing. Each create is a fresh operation: one derived from
-// the activation would carry its instant, and once the ledger swept past it a
-// create that never landed would read `unknown` for good. A room is emptied,
-// never removed: its transcript is the only copy ([applyChartRooms]). A node
-// in a maintenance mode gets no [Engine.ChatStore], so it writes no room.
-func (e *Engine) applyUnitRooms(ctx context.Context, c *Company) {
+// a reapply writes nothing. Each pass's create is a fresh operation
+// ([pendingRooms]): one derived from the activation would carry its instant,
+// and once the ledger swept past it a create that never landed would read
+// `unknown` for good. A room is emptied, never removed: its transcript is the
+// only copy ([applyChartRooms]). A maintenance mode gets no [Engine.ChatStore].
+func (e *Engine) applyUnitRooms(ctx context.Context, c *Company, run *followRun) {
 	rooms := e.ChatStore()
 	if rooms == nil || c == nil {
 		return
 	}
-	reportUnitRooms(ctx, applyCompanyRooms(ctx, rooms,
-		unitRoomRows{db: e.domainEstate()}, c, c.ActivatedAt))
+	reportUnitRooms(ctx, applyCompanyRooms(ctx, rooms, unitRoomRows{db: e.domainEstate()},
+		c, c.ActivatedAt, run))
 }
 
 // applyCompanyRooms is the reconcile's two gates over [applyChartRooms]: a
-// company on Chatlet, and an activation to stamp with. A function over its
-// seams so both gates are tested with a writer that records every call.
+// company on Chatlet, and an activation to stamp with; its writes note a
+// refusal for now in run ([pendingRooms]). A function over its seams so both
+// gates and the notes are tested with a writer that records every call.
 //
 // Only on Chatlet ([Engine.chatRetentionPolicy]): the chat store is built once
 // per process, so without this gate a company moved to `chat.backend: vendor`
@@ -50,7 +51,7 @@ func (e *Engine) applyUnitRooms(ctx context.Context, c *Company) {
 // the store refuses a zero instant ([chatlet.ErrNoActivation]), so reaching it
 // would log an ERROR per unit at every unactivated boot.
 func applyCompanyRooms(ctx context.Context, rooms unitRoomWriter, rows unitRoomReader,
-	c *Company, activatedAt time.Time) []unitRoomResult {
+	c *Company, activatedAt time.Time, run *followRun) []unitRoomResult {
 
 	if c == nil || c.Org == nil || c.Config == nil ||
 		c.Config.ChatBackendFor() != config.ChatChatlet {
@@ -65,7 +66,8 @@ func applyCompanyRooms(ctx context.Context, rooms unitRoomWriter, rows unitRoomR
 	// The engine narrating, not a seat or an operator ([chatlet.AuthorSystem]):
 	// either would make it a participant in a conversation it only shaped.
 	actor := chatlet.Actor{Handle: chatUnitActor, Kind: chatlet.AuthorSystem}
-	return applyChartRooms(ctx, rooms, rows, actor, c.Org, activatedAt)
+	return applyChartRooms(ctx, pendingRooms{rooms: rooms, run: run}, rows, actor,
+		c.Org, activatedAt)
 }
 
 // reportUnitRooms logs what one pass did, one line per room that changed or
@@ -107,6 +109,9 @@ func reportUnitRooms(ctx context.Context, results []unitRoomResult) {
 // moved, but a stamp is worth finding when a room's activation is the question.
 func unitRoomEvent(r unitRoomResult) (slog.Level, string) {
 	switch {
+	case refusedForNow(r.err):
+		// NO LINE: the step is pending, and says so once ([pendingStep]).
+		return 0, ""
 	case r.err != nil:
 		return slog.LevelError, "chat_unit_room_not_reconciled"
 	case r.created:
@@ -440,6 +445,43 @@ type unitRoomWriter interface {
 		members []chatlet.Member, activatedAt time.Time) (chatlet.Written, chatlet.MembershipWrite, error)
 	ReleaseUnitRoom(ctx context.Context, actor chatlet.Actor, channelID string,
 		activatedAt time.Time) (chatlet.Written, chatlet.MembershipWrite, error)
+}
+
+// pendingRooms is the chat store's unit-room writes, each noting a refusal for
+// now in the step's run ([followRun.note]). A create carries the key its room
+// had at the step's first run ([followRun.createKey]), so every run sends the
+// one operation and names the one room; a chart membership write mints its own
+// per call, since a refusal for now appended nothing and the activation's
+// stamp makes a second landing of the same set decide nothing
+// ([chatlet.Store.SetUnitMembers]).
+type pendingRooms struct {
+	rooms unitRoomWriter
+	run   *followRun
+}
+
+func (r pendingRooms) CreateChannel(ctx context.Context, actor chatlet.Actor,
+	in chatlet.NewChannel) (chatlet.Written, error) {
+
+	actor.OpKey = r.run.createKey(chatlet.NormalizeName(in.Name), time.Now())
+	written, err := r.rooms.CreateChannel(ctx, actor, in)
+	return written, r.run.note(err)
+}
+
+func (r pendingRooms) SetUnitMembers(ctx context.Context, actor chatlet.Actor, channelID,
+	unit string, members []chatlet.Member, activatedAt time.Time) (
+	chatlet.Written, chatlet.MembershipWrite, error) {
+
+	written, wrote, err := r.rooms.SetUnitMembers(ctx, actor, channelID, unit, members,
+		activatedAt)
+	return written, wrote, r.run.note(err)
+}
+
+func (r pendingRooms) ReleaseUnitRoom(ctx context.Context, actor chatlet.Actor,
+	channelID string, activatedAt time.Time) (
+	chatlet.Written, chatlet.MembershipWrite, error) {
+
+	written, wrote, err := r.rooms.ReleaseUnitRoom(ctx, actor, channelID, activatedAt)
+	return written, wrote, r.run.note(err)
 }
 
 // unitRoomReader is the two reads the reconcile decides from: the room that
