@@ -101,3 +101,53 @@ func TestASpacedReturnStaysOwedWhileItsPullIsPresumedGone(t *testing.T) {
 		}
 	}
 }
+
+// A RETURN WHOSE PULL IS LOST OUTRIGHT GOES WITH THE NEXT PULL'S ANSWER: a
+// request a dropped connection or a restarted member took with it never gets
+// a status, and the loop's next fetch sends a pull after the return was owed,
+// whose answer (the waiting mail, or nothing waits) releases it, on either
+// path. No answer at all releases nothing, and none is needed: the return is
+// kept in progress, and redelivered once its process stops renewing it.
+//
+// Mutation: drop the send on a fetch answered empty, on either path, and
+// answered_empty keeps it owed; drop it when the loop takes mail, and
+// answered_with_mail does.
+func TestAReturnWhosePullIsLostOutrightGoesWithTheNextPullsAnswer(t *testing.T) {
+	t.Parallel()
+	pass := spacedOutcomes["pass"]
+	paths := map[string]func(t *testing.T, a *attachment){
+		"subscribe": func(t *testing.T, a *attachment) {
+			a.takeOne(t.Context(), func(context.Context, *events.Event) queue.Result { return pass })
+		},
+		"drain": func(t *testing.T, a *attachment) {
+			a.drain(t.Context(), queue.DefaultBatchOptions())
+		},
+	}
+	for path, cycle := range paths {
+		for name, next := range map[string]pullAnswer{
+			"answered_with_mail": {delivered: []mail{deliveredEvent("test.waiting", 8)}},
+			"answered_empty":     {},
+		} {
+			t.Run(path+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					returned := deliveredEvent("test.returned", 7)
+					a := spacingAttachment(t, &scriptedConsumer{t: t,
+						answers: []pullAnswer{{presumed: true}, next}})
+					a.returnMsg(t.Context(), returned, nil, time.Second, queue.OutcomePass, "test", false)
+
+					cycle(t, a)
+					if len(returned.delays) != 0 {
+						t.Fatalf("a return was sent %d times after its pull was lost, want none",
+							len(returned.delays))
+					}
+					cycle(t, a)
+					if len(returned.delays) != 1 {
+						t.Errorf("a return whose pull was lost outright was sent %d times once the next "+
+							"pull was answered, want once", len(returned.delays))
+					}
+				})
+			})
+		}
+	}
+}

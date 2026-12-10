@@ -1338,7 +1338,9 @@ func (a *attachment) sendSpaced() {
 // has answered, with nothing left to deliver, a pull sent after the newest was
 // owed: one whose answer came after its fetch presumed it gone. A presumption
 // is no answer ([puller.ask]), and taken for one under a stalled member it
-// sent a return the broker served ahead of the mail still waiting (#2480).
+// sent a return the broker served ahead of the mail still waiting (#2480). A
+// pull lost outright, never answered, is no strand: the next fetch's pull is
+// sent after the return was owed, and its answer, mail or nothing, sends it.
 func (a *attachment) sendSpacedIfEmptied() {
 	a.spacedMu.Lock()
 	defer a.spacedMu.Unlock()
