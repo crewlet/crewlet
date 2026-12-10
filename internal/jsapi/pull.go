@@ -79,6 +79,11 @@ func PullStatus(msg *nats.Msg) (string, error) {
 		ErrPullRefused, code, description)
 }
 
+// NothingWaited reports a status that ended a pull with nothing left to
+// deliver it: the wait running out (`408`) or a no-wait request finding
+// nothing (`404`).
+func NothingWaited(status string) bool { return status == statusTimeout || status == statusNoMsgs }
+
 // pastMaxBytes reports a status that ended a pull because the next record
 // would pass the pull's byte bound — the `409` whose text says so, which the
 // server sends in place of that record rather than deliver it (nats-server
@@ -364,7 +369,7 @@ func (p *Pulls) read(msg *nats.Msg) (Event, error) {
 		ev.Kind, ev.refusal = Refused, failure
 	case code == StatusHeartbeat:
 		ev.Kind, ev.Ended = Heartbeat, false
-	case code == statusTimeout, code == statusNoMsgs:
+	case NothingWaited(code):
 		ev.Kind = Expired
 	case pastMaxBytes(msg):
 		ev.Kind = PastMaxBytes
