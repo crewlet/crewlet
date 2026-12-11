@@ -1,11 +1,14 @@
 // Package es256 signs JSON Web Tokens with a P-256 key (RFC 7518's ES256), for
-// the vendors that take a token the engine signs itself: App Store Connect
-// signs every request with a team key, and Apple Ads a client secret.
+// whoever takes a token the engine signs itself: App Store Connect signs every
+// request with a team key, Apple Ads a client secret, and the sign-in issuer an
+// invitation's request object (internal/api/authapi). Each names its type in
+// the header, so no token of one kind passes as another's.
 //
 // A leaf of the standard library. The private key is read from one PEM block,
 // PKCS #8 (App Store Connect's .p8 file) or SEC 1 (the `EC PRIVATE KEY` OpenSSL
-// writes, which Apple Ads asks for), held only in memory by its caller, and
-// never written anywhere.
+// writes, which Apple Ads asks for), or derived by its caller, held only in
+// memory, and never written anywhere. Its public half is published as a JSON
+// Web Key Set ([KeySet]) whose key ids are the keys' own thumbprints.
 package es256
 
 import (
@@ -110,11 +113,12 @@ func NormalisePEM(value string) string {
 	return strings.Join(blocks, "\n")
 }
 
-// Sign is a compact JWS of claims under key, its header naming kid and typ.
+// Sign is a compact JWS of claims under key, its header naming kid and typ
+// (`JWT` for a vendor's token, the request object's own type for the issuer).
 // The signature is RFC 7518's fixed-width r || s, never ASN.1, which every
 // verifier of these tokens refuses.
-func Sign(key *ecdsa.PrivateKey, kid string, claims map[string]any) (string, error) {
-	header, err := json.Marshal(map[string]string{"alg": "ES256", "kid": kid, "typ": "JWT"})
+func Sign(key *ecdsa.PrivateKey, kid, typ string, claims any) (string, error) {
+	header, err := json.Marshal(map[string]string{"alg": "ES256", "kid": kid, "typ": typ})
 	if err != nil {
 		return "", fmt.Errorf("es256: encode the header: %w", err)
 	}
@@ -132,6 +136,63 @@ func Sign(key *ecdsa.PrivateKey, kid string, claims map[string]any) (string, err
 	r.FillBytes(sig[:32])
 	s.FillBytes(sig[32:])
 	return input + "." + b64(sig), nil
+}
+
+// JWK is the public half of a P-256 key as RFC 7517 names its members, in the
+// lexicographic order RFC 7638's thumbprint hashes them.
+type JWK struct {
+	Crv string `json:"crv"`
+	Kty string `json:"kty"`
+	X   string `json:"x"`
+	Y   string `json:"y"`
+}
+
+// PublicJWK is key's public half, its coordinates padded to the curve's 32
+// bytes as RFC 7518 requires.
+func PublicJWK(key *ecdsa.PublicKey) (JWK, error) {
+	if key == nil || key.Curve != elliptic.P256() {
+		return JWK{}, ErrNotP256
+	}
+	raw, err := key.Bytes()
+	// AN UNCOMPRESSED POINT: 0x04, then X and Y at 32 bytes each.
+	if err != nil || len(raw) != 65 || raw[0] != 4 {
+		return JWK{}, ErrNotP256
+	}
+	return JWK{Crv: "P-256", Kty: "EC", X: b64(raw[1:33]), Y: b64(raw[33:])}, nil
+}
+
+// Thumbprint is the key's RFC 7638 thumbprint, base64url over SHA-256: the key
+// id a token signed with it names and a key set lists it under.
+func (k JWK) Thumbprint() string {
+	canonical, _ := json.Marshal(k) // four strings: nothing to fail on
+	sum := sha256.Sum256(canonical)
+	return b64(sum[:])
+}
+
+// keySetMember is one key of a [KeySet]: its public half, then how it is used
+// and the id it is named by.
+type keySetMember struct {
+	JWK
+	Alg string `json:"alg"`
+	Use string `json:"use"`
+	Kid string `json:"kid"`
+}
+
+// KeySet is the JSON Web Key Set (RFC 7517 section 5) publishing keys as ES256
+// signing keys, in the order given, each named by its [JWK.Thumbprint]. NEVER
+// A PRIVATE HALF: the set is built from the public points alone.
+func KeySet(keys ...*ecdsa.PublicKey) ([]byte, error) {
+	members := make([]keySetMember, 0, len(keys))
+	for _, key := range keys {
+		jwk, err := PublicJWK(key)
+		if err != nil {
+			return nil, err
+		}
+		members = append(members, keySetMember{JWK: jwk, Alg: "ES256", Use: "sig", Kid: jwk.Thumbprint()})
+	}
+	return json.Marshal(struct {
+		Keys []keySetMember `json:"keys"`
+	}{Keys: members})
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }

@@ -38,7 +38,7 @@ func TestATokenVerifiesUnderItsKeysPublicHalf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, err := es256.Sign(key, "ABC123DEFG", map[string]any{"aud": "appstoreconnect-v1", "exp": 2})
+	tok, err := es256.Sign(key, "ABC123DEFG", "JWT", map[string]any{"aud": "appstoreconnect-v1", "exp": 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,8 @@ func TestATokenVerifiesUnderItsKeysPublicHalf(t *testing.T) {
 	}
 	raw, _ := base64.RawURLEncoding.DecodeString(parts[0])
 	var header map[string]string
-	if err := json.Unmarshal(raw, &header); err != nil || header["alg"] != "ES256" || header["kid"] != "ABC123DEFG" {
+	if err := json.Unmarshal(raw, &header); err != nil || header["alg"] != "ES256" || header["kid"] != "ABC123DEFG" ||
+		header["typ"] != "JWT" {
 		t.Errorf("the header is %v (%v)", header, err)
 	}
 	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
@@ -137,5 +138,47 @@ func TestAKeyWhoseLineBreaksWereFlattenedIsTheSameKey(t *testing.T) {
 		if _, err := es256.ParseKey(bad); err == nil {
 			t.Errorf("%s: a flattened non-key was taken for a P-256 key", name)
 		}
+	}
+}
+
+// A KEY SET PUBLISHES EACH KEY'S PUBLIC HALF AS AN ES256 SIGNING KEY, named by
+// its RFC 7638 thumbprint, in the order given: the coordinates padded to 32
+// bytes, no private member, and the id a token signed with it names.
+//
+// Mutation: hash the members in another order, publish `d`, or name a key by
+// anything but its thumbprint, and this goes red.
+func TestAKeySetPublishesEachPublicHalfNamedByItsThumbprint(t *testing.T) {
+	t.Parallel()
+	first, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	second, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	set, err := es256.KeySet(&first.PublicKey, &second.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Keys []map[string]string `json:"keys"`
+	}
+	if err := json.Unmarshal(set, &doc); err != nil || len(doc.Keys) != 2 {
+		t.Fatalf("the set is %s (%v)", set, err)
+	}
+	for i, key := range []*ecdsa.PrivateKey{first, second} {
+		got := doc.Keys[i]
+		raw, _ := key.PublicKey.Bytes()
+		x, y := base64.RawURLEncoding.EncodeToString(raw[1:33]), base64.RawURLEncoding.EncodeToString(raw[33:])
+		canonical := `{"crv":"P-256","kty":"EC","x":"` + x + `","y":"` + y + `"}`
+		sum := sha256.Sum256([]byte(canonical))
+		kid := base64.RawURLEncoding.EncodeToString(sum[:])
+		if len(got) != 7 || got["kty"] != "EC" || got["crv"] != "P-256" || got["x"] != x || got["y"] != y ||
+			got["alg"] != "ES256" || got["use"] != "sig" || got["kid"] != kid {
+			t.Errorf("key %d is %v, want its public half named %s", i, got, kid)
+		}
+		jwk, err := es256.PublicJWK(&key.PublicKey)
+		if err != nil || jwk.Thumbprint() != kid {
+			t.Errorf("key %d's thumbprint is %q (%v), want %s", i, jwk.Thumbprint(), err, kid)
+		}
+	}
+	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if _, err := es256.KeySet(&p384.PublicKey); err == nil {
+		t.Error("a P-384 key was published as an ES256 key")
 	}
 }

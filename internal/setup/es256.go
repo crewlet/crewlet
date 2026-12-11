@@ -4,10 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/base64"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -63,40 +60,6 @@ func parseES256(value string) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
-// es256JWK is the public members of an ES256 key as RFC 7517 names them, in
-// the lexicographic order RFC 7638's thumbprint hashes them.
-type es256JWK struct {
-	Crv string `json:"crv"`
-	Kty string `json:"kty"`
-	X   string `json:"x"`
-	Y   string `json:"y"`
-}
-
-// publicJWK is the public half of key, its coordinates padded to the curve's
-// 32 bytes as RFC 7518 requires.
-func publicJWK(key *ecdsa.PrivateKey) (es256JWK, error) {
-	raw, err := key.PublicKey.Bytes()
-	if err != nil {
-		return es256JWK{}, fmt.Errorf("read the ES256 key's public half: %w", err)
-	}
-	// AN UNCOMPRESSED POINT: 0x04, then X and Y at 32 bytes each.
-	if len(raw) != 65 || raw[0] != 4 {
-		return es256JWK{}, errNotES256
-	}
-	enc := base64.RawURLEncoding
-	return es256JWK{Crv: "P-256", Kty: "EC", X: enc.EncodeToString(raw[1:33]), Y: enc.EncodeToString(raw[33:])}, nil
-}
-
-// thumbprint is jwk's RFC 7638 thumbprint, base64url over SHA-256.
-func (jwk es256JWK) thumbprint() (string, error) {
-	canonical, err := json.Marshal(jwk)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(canonical)
-	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
-}
-
 // ES256KeyID is the key id of value, an ES256 key [ShapeES256Key] mints: its
 // public half's RFC 7638 thumbprint, which a token signed with it names.
 func ES256KeyID(value string) (string, error) {
@@ -104,11 +67,11 @@ func ES256KeyID(value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	jwk, err := publicJWK(key)
+	jwk, err := es256.PublicJWK(&key.PublicKey)
 	if err != nil {
 		return "", err
 	}
-	return jwk.thumbprint()
+	return jwk.Thumbprint(), nil
 }
 
 // ES256JWKS is the JSON Web Key Set holding the public half of value, an ES256
@@ -119,23 +82,7 @@ func ES256JWKS(value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	jwk, err := publicJWK(key)
-	if err != nil {
-		return "", err
-	}
-	kid, err := jwk.thumbprint()
-	if err != nil {
-		return "", err
-	}
-	type member struct {
-		es256JWK
-		Alg string `json:"alg"`
-		Use string `json:"use"`
-		Kid string `json:"kid"`
-	}
-	set, err := json.Marshal(struct {
-		Keys []member `json:"keys"`
-	}{Keys: []member{{es256JWK: jwk, Alg: "ES256", Use: "sig", Kid: kid}}})
+	set, err := es256.KeySet(&key.PublicKey)
 	if err != nil {
 		return "", err
 	}
