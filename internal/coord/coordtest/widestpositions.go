@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 )
 
 // PositionsWidest is one key family of the positions register at its widest:
@@ -480,6 +481,30 @@ func WidestPositionsRecords() []PositionsWidest {
 			past := mail
 			past.Sealed += "a"
 			_, _, err := f.QueuePlatformMail(ctx, past)
+			return err
+		}})
+
+	// THE WIDEST EXPORT: failed with every part named at its widest, the
+	// longest failure, the sealed recipient at its bound and a person's id.
+	widestExport := coord.CompanyExport{Seq: math.MaxUint64, ID: uuid.Max, State: coord.CompanyExportFailed,
+		Failure: "a" + plain(63), By: uuid.Max.String(), Sealed: plain(coord.MaxCompanyExportSealedBytes),
+		Verifier: strings.Repeat("f", 64), Attempts: math.MaxInt, RequestedAt: widestAt,
+		EndedAt: widestAt, ExpiresAt: widestAt.Add(time.Hour)}
+	for i := range coord.MaxCompanyExportParts {
+		widestExport.Parts = append(widestExport.Parts, objstore.Object{
+			Key:  objstore.KeyAt(widestAt.Add(time.Duration(i) * time.Millisecond)),
+			Hash: objstore.Hash(strings.Repeat("f", 64)), Size: math.MaxInt64})
+	}
+	add(PositionsWidest{Class: coord.CompanyExportClass, Key: coord.CompanyExportKey(widestExport.Seq),
+		Bound: coord.SmallValueBytes, Record: widestExport,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.StartCompanyExport(ctx, widestExport)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := widestExport
+			past.Parts = append(slices.Clone(past.Parts), past.Parts[0])
+			_, _, err := f.StartCompanyExport(ctx, past)
 			return err
 		}})
 
