@@ -70,6 +70,16 @@ func (oneSection) Entries(_ context.Context, emit func(companyexport.Entry) erro
 
 func newExportWorld(t *testing.T, mails bool) exportWorld {
 	t.Helper()
+	x, mail, clk := newExporter(t, mails)
+	w := exportWorld{operateWorld: newOperateWorld(t, api.Options{Exports: x}), exports: x, mail: mail, clock: clk}
+	w.people.byAddress = map[string]iamdomain.Sighting{"ada@example.com": adminAda}
+	return w
+}
+
+// newExporter is an exporter over its own records, store and clock, mailing
+// through its recorder where mails is set.
+func newExporter(t *testing.T, mails bool) (*companyexport.Exporter, *exportMail, *exportClock) {
+	t.Helper()
 	clk := &exportClock{at: time.Now().UTC()}
 	store, err := objstore.NewStoreAt(memobj.NewAt(clk.now), clk.now)
 	if err != nil {
@@ -91,9 +101,7 @@ func newExportWorld(t *testing.T, mails bool) exportWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := exportWorld{operateWorld: newOperateWorld(t, api.Options{Exports: x}), exports: x, mail: mail, clock: clk}
-	w.people.byAddress = map[string]iamdomain.Sighting{"ada@example.com": adminAda}
-	return w
+	return x, mail, clk
 }
 
 // adminAda is the company's administrator whose address an export names.
@@ -245,6 +253,93 @@ func TestTheLinkOpensItsArchive(t *testing.T) {
 	if expired := w.send(t, http.MethodGet, path, "", http.Header{exportlink.SecretHeader: {secret}}); expired.status != http.StatusGone ||
 		!strings.Contains(expired.body, "export_expired") {
 		t.Errorf("an expired link = %d %s; want 410 export_expired", expired.status, expired.body)
+	}
+}
+
+// A START NAMES ONE BARE ADDRESS: anything else in mail_to, or no mail_to, or
+// a field beside it, is refused as invalid and starts nothing.
+func TestAStartWithABadMailToIsRefused(t *testing.T) {
+	t.Parallel()
+	w := newExportWorld(t, true)
+	asJSON := http.Header{"Authorization": {"Bearer " + operateCredential}, "Content-Type": {"application/json"}}
+	for _, body := range []string{`{}`, `{"mail_to":""}`, `{"mail_to":"not an address"}`,
+		`{"mail_to":"Ada <ada@example.com>"}`, `{"mail_to":"ada@example.com","to":"bob@example.com"}`, `[]`} {
+		got := w.send(t, http.MethodPost, "/operate/v1/exports", body, asJSON)
+		if got.status != http.StatusBadRequest || !strings.Contains(got.body, `"invalid"`) {
+			t.Errorf("a start with %s = %d %s; want 400 invalid", body, got.status, got.body)
+		}
+	}
+	if all, _ := w.exports.List(t.Context()); len(all) != 0 {
+		t.Errorf("a refused start began %+v", all)
+	}
+}
+
+// A LINK FOLLOWED BEFORE ITS ARCHIVE IS READY IS 409 export_not_ready, for
+// its status read and its archive alike.
+func TestALinkFollowedBeforeItsArchiveIsReadyRefuses(t *testing.T) {
+	t.Parallel()
+	w := newExportWorld(t, true)
+	got := w.start(t)
+	var started api.OperateExport
+	if err := json.Unmarshal([]byte(got.body), &started); err != nil || got.status != http.StatusAccepted {
+		t.Fatalf("start = %d %s, %v", got.status, got.body, err)
+	}
+	e, err := w.exports.Find(t.Context(), started.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := w.exports.LinkOf(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, secret, _ := strings.Cut(strings.TrimPrefix(link, "https://acme.example.com"+companyexport.LinkRoute), ".")
+	path := "/export/" + started.ID.String()
+	view := w.send(t, http.MethodGet, path, "", http.Header{exportlink.SecretHeader: {secret}})
+	fetch := w.send(t, http.MethodPost, path, url.Values{"secret": {secret}}.Encode(),
+		http.Header{"Content-Type": {"application/x-www-form-urlencoded"}})
+	for name, answer := range map[string]operateCall{"status read": view, "archive": fetch} {
+		if answer.status != http.StatusConflict || !strings.Contains(answer.body, "export_not_ready") {
+			t.Errorf("the %s of a building export = %d %s; want 409 export_not_ready", name, answer.status, answer.body)
+		}
+	}
+}
+
+// A NODE THAT MAKES NO EXPORTS SAYS SO: a start is 409 exports_unavailable,
+// the list is empty, and an export's read and every link are 404.
+func TestANodeWithNoExporterMakesNone(t *testing.T) {
+	t.Parallel()
+	w := newOperateWorld(t, api.Options{})
+	id := uuid.NewString()
+	start := w.app
+	got := func(method, path, body string, header http.Header) operateCall {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		for k, v := range header {
+			req.Header[k] = v
+		}
+		rec := httptest.NewRecorder()
+		start.ServeHTTP(rec, req)
+		return operateCall{status: rec.Code, header: rec.Header(), body: rec.Body.String()}
+	}
+	grant := http.Header{"Authorization": {"Bearer " + operateCredential}, "Content-Type": {"application/json"}}
+	if a := got(http.MethodPost, "/operate/v1/exports", `{"mail_to":"ada@example.com"}`, grant); a.status !=
+		http.StatusConflict || !strings.Contains(a.body, "exports_unavailable") {
+		t.Errorf("a start = %d %s; want 409 exports_unavailable", a.status, a.body)
+	}
+	if a := got(http.MethodGet, "/operate/v1/exports", "", grant); a.status != http.StatusOK ||
+		strings.TrimSpace(a.body) != `{"exports":[]}` {
+		t.Errorf("the list = %d %s; want none", a.status, a.body)
+	}
+	if a := got(http.MethodGet, "/operate/v1/exports/"+id, "", grant); a.status != http.StatusNotFound {
+		t.Errorf("an export's read = %d %s; want 404", a.status, a.body)
+	}
+	if a := got(http.MethodGet, "/export/"+id, "", http.Header{exportlink.SecretHeader: {"s3cret"}}); a.status !=
+		http.StatusNotFound {
+		t.Errorf("a link's status read = %d %s; want 404", a.status, a.body)
+	}
+	if a := got(http.MethodPost, "/export/"+id, url.Values{"secret": {"s3cret"}}.Encode(),
+		http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}); a.status != http.StatusNotFound {
+		t.Errorf("a link's archive = %d %s; want 404", a.status, a.body)
 	}
 }
 

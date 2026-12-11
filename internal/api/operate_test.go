@@ -248,7 +248,12 @@ var operatePaths = []struct{ method, path string }{
 	{http.MethodPut, "/operate/v1/limits"},
 	{http.MethodPost, "/operate/v1/exports"},
 	{http.MethodGet, "/operate/v1/exports"},
+	{http.MethodGet, "/operate/v1/exports/" + operateExportID},
 }
+
+// operateExportID is the export operatePaths reads; a case that reads one it
+// started puts its id in this one's place.
+const operateExportID = "0193a2c8-0000-7000-8000-000000000001"
 
 // AN ENGINE WHOSE TIER A SETS NO GRANT SERVES NO OPERATE ROUTE, whatever is
 // presented: the surface is absent, not refused.
@@ -588,24 +593,37 @@ integrations:
     token: ${JIRA_TOKEN}
     email: ops-bot@example.com
 `)
-	opts := api.Options{}
+	exports, mail, _ := newExporter(t, true)
+	opts := api.Options{Exports: exports}
 	world.mount(&opts)
 	opts.Operate.Document = world.config
 	w := newOperateWorld(t, opts)
 	w.people.page = iamdomain.PeoplePage{People: []iamdomain.PersonRow{{ID: "p-1",
 		Kind: iam.KindPerson, Stage: iam.StageActive, Login: "jane.doe", UpdatedAt: clock}}}
+	// AN EXPORT TO A PERSON WHOSE ADDRESS AND LINK NO ANSWER MAY CARRY.
+	w.people.byAddress = map[string]iamdomain.Sighting{"jane.founder@example.com": adminAda}
+	started, err := exports.Start(t.Context(), coord.CompanyExportByOperate, "jane.founder@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exports.Pass(t.Context())
+	if len(mail.sent) != 1 {
+		t.Fatalf("premise: the export's link was mailed %d times", len(mail.sent))
+	}
+	_, linkSecret, _ := strings.Cut(strings.TrimPrefix(mail.sent[0].Link, "https://acme.example.com"), ".")
 	for _, route := range operatePaths {
 		if route.method != http.MethodGet {
 			continue
 		}
-		got := do(t, w.app, route.method, route.path, operateCredential)
+		path := strings.Replace(route.path, operateExportID, started.ID.String(), 1)
+		got := do(t, w.app, route.method, path, operateCredential)
 		if got.status != http.StatusOK {
 			t.Errorf("GET %s answered %d: %s", route.path, got.status, got.body)
 			continue
 		}
 		for _, secret := range []string{operateCredential, digestOf(operateCredential),
 			fixtureToken, literal, "jane.doe", "Jane Founder", "jane.founder@example.com",
-			"U0JANEFOUNDER", "ops-bot@example.com", "acme-example.atlassian.net"} {
+			"U0JANEFOUNDER", "ops-bot@example.com", "acme-example.atlassian.net", linkSecret} {
 			if strings.Contains(got.body, secret) {
 				t.Errorf("GET %s carries %q: %s", route.path, secret, got.body)
 			}
