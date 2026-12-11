@@ -1264,14 +1264,17 @@ var (
 // entry it names, as [claimSource.release] frees them.
 func sideBytes(side uint8) int {
 	n := 0
-	if side&sideSeams != 0 {
-		n += sizeOf[claimSeams]()
-	}
-	if side&sideWhole != 0 {
-		n += sizeOf[claimWhole[int32]]()
+	for k, size := range sideSizes {
+		if side&(1<<k) != 0 {
+			n += size
+		}
 	}
 	return n
 }
+
+// sideSizes is the bytes of each entry beside a word, in the order of their
+// bits ([sideNear]).
+var sideSizes = [sides]int{sizeOf[claimNear](), sizeOf[claimFar](), sizeOf[claimAlso](), sizeOf[claimAlsoFar](), sizeOf[claimWhole[int32]]()}
 
 // stageMode is what a rule's stage does with what it decides.
 type stageMode uint8

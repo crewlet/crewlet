@@ -588,7 +588,7 @@ func TestAStreamsWindowsReadTheClaimsTheirStageHoldsAsCopiedAndBuilt(t *testing.
 // where sources interleave and claims come a lag late. The bound is two
 // writes a claim; the index makes it one.
 //
-// Mutation: move the claims as a list grows ([claimQueue.add]), let go of a claim
+// Mutation: move the claims as a list grows ([chunkedQueue.add]), let go of a claim
 // before the floor passes its end ([claimSource.release]), or count a claim
 // taken twice.
 func TestAKeysStageWritesEachClaimOnce(t *testing.T) {
@@ -652,16 +652,23 @@ func heldBy(k *keyStage, s *claimSource) map[any]func() int {
 	}
 	for i := l.words.gone; i < l.words.end; i++ {
 		w := l.words.at(i)
-		if w.side&sideWhole != 0 {
-			e := sideAt(&l.whole, i, func(e *claimWhole[int32]) uint32 { return e.seq })
-			at[w] = func() int { return end(e.w[3], e.w[8]) }
+		none := int16(seamNone)
+		also := &none
+		switch {
+		case w.side&sideWhole != 0:
+			e := l.whole.at(l.sideAt(sideWhole, i))
+			at[w] = func() int { return end(e[3], e[8]) }
 			continue
+		case w.side&sideAlso != 0:
+			also = &l.also.at(l.sideAt(sideAlso, i))[1]
+		case w.side&sideAlsoFar != 0:
+			also = &l.alsoFar.at(l.sideAt(sideAlsoFar, i)).at[1]
 		}
 		at[w] = func() int {
 			if w.to[2] == wordOpen {
 				return math.MaxInt
 			}
-			return end(w.key+int32(w.to[2]), openAt)
+			return end(w.key+int32(w.to[2]), w.key+int32(*also))
 		}
 	}
 	return at
@@ -828,7 +835,7 @@ func TestAClaimsListReadsEachClaimAsHandedAndFindsTheFirstThatReachesPastAPlace(
 // Mutation: hold one claim past the bound, or none up to it, or let go of a
 // word without what it holds beside it.
 func TestAKeysStageHoldsClaimsUpToItsBoundAndStopsPastIt(t *testing.T) {
-	seamed := wordBytes + sideBytes(sideSeams)
+	seamed := wordBytes + sideBytes(sideNear)
 	lowerClaimsCap(t, 2*tokenBytes+seamed)
 	k := &keyStage{hold: 1 << 40, floor: -1}
 	src := &claimSource{keys: k}
@@ -840,7 +847,7 @@ func TestAKeysStageHoldsClaimsUpToItsBoundAndStopsPastIt(t *testing.T) {
 	src.release(k.floor)
 	src.valued([3]int{30, 34, 36}, 34, [6]int{31}, [2]int{}, nil)
 	l := &src.list
-	if k.missed != nil || l.tokens.len() != 2 || l.words.len() != 1 || l.seams.len() != 1 {
+	if k.missed != nil || l.tokens.len() != 2 || l.words.len() != 1 || l.near.len() != 1 {
 		t.Fatalf("a word with a seam, two tokens, the word let go of, then another: stopped with %v, holding %d tokens and %d words",
 			k.missed, l.tokens.len(), l.words.len())
 	}
@@ -864,8 +871,8 @@ func TestAKeysStageFreesEveryEntryAWordHolds(t *testing.T) {
 	k.sources = []*claimSource{src}
 	src.valued([3]int{0, 4, -1}, 4, [6]int{1}, [2]int{}, nil)
 	src.endWord(-1, 1<<17)
-	held := wordBytes + sizeOf[claimSeams]() + sizeOf[claimWhole[int32]]()
-	if side := src.list.words.at(0).side; k.missed != nil || side != sideSeams|sideWhole || k.holding != held {
+	held := wordBytes + sizeOf[claimNear]() + sizeOf[claimWhole[int32]]()
+	if side := src.list.words.at(0).side; k.missed != nil || side != sideNear|sideWhole || k.holding != held {
 		t.Fatalf("a seamed word whose value ends past its key's reach: stopped with %v, holding entries %b counted at %d bytes, not %d",
 			k.missed, side, k.holding, held)
 	}

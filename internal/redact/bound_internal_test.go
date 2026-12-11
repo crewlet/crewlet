@@ -191,13 +191,13 @@ func amongKeyHeads(n int, line func(i int) string) string {
 // flushed and parked after each, over a third more claims than their term, a
 // stream keeps its claims, as [Stream.Retained] counts them, within the
 // index's term ([claimsIndexBytes]): each chunk goes with its claims. The
-// bound is lowered to a seamed key every six bytes of the keys' stage's own
-// bytes, which a stream that never waits on its claims stays within.
+// bound is lowered to [claimsPerByte] of the keys' stage's own bytes, which a
+// stream that never waits on its claims stays within.
 //
 // Mutation: let go of a queue's entries and keep their chunks
-// ([claimQueue.dropTo]).
+// ([chunkedQueue.dropTo]).
 func TestAParkedStreamKeepsNoMoreClaimsThanTheirTerm(t *testing.T) {
-	lowerClaimsCap(t, keysBytes/6*(wordBytes+sideBytes(sideSeams)))
+	lowerClaimsCap(t, keysBytes*claimsPerByte)
 	term := claimsIndexBytes(claimsCap)
 	text := []byte(strings.Repeat(":pwd=\n", term/3/6))
 	s := NewLiveStream(io.Discard)

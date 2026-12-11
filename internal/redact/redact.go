@@ -2143,7 +2143,8 @@ func (r *valueRead[T]) keyOnRest(pos int) bool {
 // the suffix every line after had to end in, so the value two lines down under
 // a diff's `+` was published. SO IS ONE THAT ENDS THE TEXT, which no line of
 // the string follows: read as the string's, the text read otherwise than it
-// does with a break after it ([Secrets]).
+// does with a break after it ([Secrets]). Two bytes, which a word whose read
+// crosses one spans ([claimAlso]).
 func escapedOnly(lineEnd, next, total int) bool { return next == lineEnd+2 && next < total }
 
 // lines reads on from the line starting at pos, escaped being whether the break
@@ -2227,6 +2228,7 @@ func (r *valueRead[T]) lines(pos int, escaped bool) aValue {
 			// The longest the read has spelled: a blank line of the
 			// wrapping is one only by its whole gutter.
 			if g > 0 {
+				// A seam past a byte of gutter at least ([claimAlsoFar]).
 				r.gutterAt = max(r.gutterAt, r.keyLineAt(k, g))
 			}
 			r.runOn(content, at, gutterEnd, g, k, rest, next)

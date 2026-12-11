@@ -73,32 +73,43 @@ func claimsMost() int {
 
 var claimsCap = claimsMost()
 
+// claimsPerByte is the most bytes of claims the keys' stage holds for a byte
+// of the text: a word's entries within the span its source's next key leaves
+// it, as TestEveryWordsEntriesFitItsSpan holds every combination of them
+// ([claimWord]), the densest being a word holding its seams and a second
+// range in seven bytes. A token's or a key's run's take less, and no byte is
+// two words' own (TestNoWordsKeysOverlap).
+const claimsPerByte = 4
+
 // claimsBound is the most bytes of claims the keys' stage holds, and what its
 // index takes holding them ([claimsIndexBytes]). Its claims lie in what it
 // holds of the text, keysBytes and the hold ([keyStage.in], whose bound
 // refuses more), and at most [MaxReach] before it: a word reaching past the
-// floor keeps its source's claims after it ([claimSource.release]), and a
-// word reaches no further past its key. Over those bytes, at the most a word
-// with its seams for every six, a gutter's byte beside `pwd:` and a break,
-// the costliest claim per byte (a bare word takes five, a token twenty, a
-// key's run a line of eight and its break, a word holding its whole the lines
-// of a second piece), and each source's token begun before them.
+// floor keeps its source's claims after it ([claimSource.release]), and its
+// source claims none inside its reach, however far ([ruleStage.apply]). Over
+// those bytes, [claimsPerByte], and each source's token begun before them. A
+// search over short texts can't reach a far place, so the entries holding
+// one are held to their spans at their types ([claimFar]).
 func claimsBound() (most, bytes int) {
 	held := keysBytes + holdBytes() + MaxReach
-	most = held/6*(wordBytes+sideBytes(sideSeams)) + claimSources()*tokenBytes
+	most = held*claimsPerByte + claimSources()*tokenBytes
 	return most, claimsIndexBytes(most)
 }
 
 // claimsIndexBytes is what the index takes holding most bytes of claims
 // ([claimList]): an entry of reach for every [reachEvery] claims of a token's
-// bytes, two chunks of each of a source's seven queues, and the queues'
-// lists, three pointers a chunk at most while one grows.
+// bytes; a [sideHead] for every claimsChunk words of a word's bytes, a term of
+// its own beside [claimsPerByte]'s; two chunks of each of a source's ten
+// queues; and the queues' lists, three pointers a chunk at most while one
+// grows, each chunk of the smallest entries.
 func claimsIndexBytes(most int) int {
 	reach := most / tokenBytes / reachEvery * sizeOf[[2]int32]()
-	chunks := 3*sizeOf[[claimsChunk][2]int32]() + sizeOf[[claimsChunk]claimWord[int32]]() + sizeOf[[claimsChunk]claimSeams]() +
-		sizeOf[[claimsChunk]claimWhole[int32]]() + sizeOf[[claimsChunk][3]int]()
-	queues := most + reach + 2*claimSources()*chunks
-	return queues + queues*3*8/(claimsChunk*tokenBytes)
+	heads := most / wordBytes / claimsChunk * sizeOf[sideHead]()
+	chunks := 3*sizeOf[queueChunk[[2]int32, struct{}]]() + sizeOf[queueChunk[claimWord[int32], sideHead]]() +
+		sizeOf[[claimsChunk]claimNear]() + sizeOf[[claimsChunk]claimFar]() + sizeOf[[claimsChunk]claimAlso]() +
+		sizeOf[[claimsChunk]claimAlsoFar]() + sizeOf[[claimsChunk]claimWhole[int32]]() + sizeOf[[claimsChunk][3]int]()
+	queues := most + reach + heads + 2*claimSources()*chunks
+	return queues + queues*3*8/(claimsChunk*min(tokenBytes, sizeOf[claimNear]()))
 }
 
 // claimSources is how many sources hand the keys' stage claims
