@@ -151,7 +151,9 @@ var unguardedExact = map[string]struct{}{
 // the invitation and reset links are BROWSER routes a person follows to the
 // dashboard, which the public listener never serves. So is an artifact's link
 // ([artifacts.LinkPrefix], ADR-0200), which decides nothing and opens the
-// artifact's page, whose own reads are guarded.
+// artifact's page, whose own reads are guarded. A company export's link
+// ([ExportPrefix]) is exempt for the invitation's reason: holding it is the
+// credential, which internal/api/exportlink checks on every request.
 var unguardedPrefixes = slices.Concat(publicPrefixes, []string{
 	"/static/", AuthInvitePrefix, AuthResetPrefix, ExportPrefix, OperatePrefix, artifacts.LinkPrefix,
 })

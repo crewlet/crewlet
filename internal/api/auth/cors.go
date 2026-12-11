@@ -50,9 +50,9 @@ var (
 	}
 	// Request headers: the operation key (a retry is the same write), the
 	// preconditions, `X-Summary`, the request id and the three link secrets
-	// (declared in internal/api/authapi and internal/api's companyexport.go),
-	// kept in headers so never in a URL;
-	// the cross-site rule already admits redeeming one. The reader
+	// (the invitation's and reset's declared in internal/api/authapi, the
+	// export's as exportlink.SecretHeader), kept in headers so never in a
+	// URL; the cross-site rule already admits redeeming one. The reader
 	// ([httpjson.ReaderHeader]) stays same-origin: it names which person a
 	// dashboard tab was opened for.
 	corsHeaders = []string{
