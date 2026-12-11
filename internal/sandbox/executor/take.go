@@ -245,7 +245,7 @@ func (r *Runner) TakeSession(ctx context.Context, box sandbox.Sandbox,
 	prefix := newPrefixCheck(archive.Prefix)
 	read, write := io.Pipe()
 	boundsOf := func() scrubBounds {
-		b := plainBounds(scrubPlainMax).gatedBy(scrubbing, large).remembering(remembered).
+		b := plainBounds(scrubPlainMax).gatedBy(scrubbing, large).stoppedBy(scrubbing).remembering(remembered).
 			spooling(spoolPlace{dir: take.Spool.Dir, take: take.Spool.Take, give: take.Spool.Give,
 				spooled: take.Spool.Spooled}).tallying(tally).counting(plain).checking(prefix)
 		if take.MediaApart {
@@ -581,9 +581,10 @@ func openSized(ctx context.Context, box sandbox.Sandbox, path string, size int64
 // ITS CLOSE ENDS EVERYTHING AND WAITS FOR IT. A read of the pipe in flight is
 // ended by the pipe's close, a write the scrub had blocked on it fails, and a
 // read of the box's archive the scrub had blocked on is ended by closing that
-// archive, and an open of one by ending the scrub's context — so the scrub's
-// goroutine returns, and the close waits for it: no goroutine of a take
-// outlives the reader the caller was handed.
+// archive, an open of one and the scrub's next read by ending the scrub's
+// context ([scrubBounds.stoppedBy]) — so the scrub's goroutine returns within
+// one read, and the close waits for it: no goroutine of a take outlives the
+// reader the caller was handed.
 type takenBody struct {
 	*io.PipeReader
 	done chan struct{}

@@ -13,8 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -909,7 +907,7 @@ func reservedNodeID(id string) string {
 // The id must be STABLE ACROSS RESTARTS, so it comes from the deployment: per-node
 // subscriptions, config-apply status and the lease `preferred` hint are keyed on
 // it. In Kubernetes use the pod name. A lease HOLDER is the opposite: see
-// [NewIncarnation].
+// internal/incarnation.
 type Node struct {
 	// ID is this process's identity. Empty resolves via CREWLET_NODE_ID
 	// and then DefaultNodeID, so nothing has to be set to run one engine.
@@ -1110,41 +1108,6 @@ func ResolveNodeID(b *Bootstrap, r *Resolver) (string, error) {
 		return "", fault(field("node.id"), ErrUnknownValue, "%s", reserved)
 	}
 	return value, nil
-}
-
-// NewIncarnation mints a holder identity for one running process:
-// "{nodeID}:{random}".
-//
-// The opposite of [ResolveNodeID]: a node id names a PLACEMENT; a lease holder
-// names one INCARNATION. A lease renews by owner string, so a draining
-// predecessor's identity would hold the seat beside it at one fencing epoch.
-//
-// No process-global cache: two engines in one process are two holders. Each calls
-// this once, since a second mid-run fences it out of its own seats. The uuid is
-// carried WHOLE: 32 bits collide at tens of thousands.
-func NewIncarnation(nodeID string) string {
-	return nodeID + incarnationSep + uuid.NewString()
-}
-
-// incarnationSep joins a node's id to an incarnation's own suffix. No node id
-// holds it ([nodeIDPattern]), so the cut at its first occurrence is exact.
-const incarnationSep = ":"
-
-// IncarnationNode is the node an incarnation belongs to: the stable id
-// [NewIncarnation] wrote before the suffix. ONE CUT, beside the one join, for
-// every reader that holds a lease's owner and needs its node.
-func IncarnationNode(owner string) string {
-	node, _, _ := strings.Cut(owner, incarnationSep)
-	return node
-}
-
-// SplitIncarnation is owner's node and boot, ok only where owner has the
-// shape [NewIncarnation] writes: a node, the separator, and a boot, neither
-// empty. A reader that addresses one boot refuses any other shape, where
-// [IncarnationNode] would read "node" or "node:" as a boot of node.
-func SplitIncarnation(owner string) (node, boot string, ok bool) {
-	node, boot, ok = strings.Cut(owner, incarnationSep)
-	return node, boot, ok && node != "" && boot != ""
 }
 
 // ---- store ----------------------------------------------------------- //
@@ -2009,11 +1972,10 @@ type Coordination struct {
 	// It bounds nothing else (coord.HeldToSeatTTL): a fleet duty's TTL follows its own
 	// tick and a tracker walk's claim its own heartbeat, up to coord.MaxDutyTTL, which
 	// is why every lease but a seat's and a presence lease has a bucket of its own.
-	// The exception is by choice: an engine process's taker lease (coord.ClassTaker)
-	// asks for this TTL so a stopped process's executor sessions settle as fast as
-	// its seats move, held to coord.MaxDutyTTL (the sandbox asks for that instead
-	// once this is longer).
-	LeaseTTLSeconds float64 `yaml:"lease_ttl_seconds,omitempty" json:"lease_ttl_seconds,omitempty" js:"min=0" desc:"Seat and presence lease TTL, which each engine process's taker lease follows up to three hours; 0 takes the measured default, anything else is at least 15. Every other lease (a fleet duty, a Worklet walk's claim) sizes its own."`
+	// By choice, an engine process's taker and Ask Crewlet runner leases (coord.ClassTaker,
+	// coord.ClassAssistantRunner) ask for this TTL, held to coord.MaxDutyTTL, so a
+	// stopped process's sessions settle and its turns read gone as fast as its seats move.
+	LeaseTTLSeconds float64 `yaml:"lease_ttl_seconds,omitempty" json:"lease_ttl_seconds,omitempty" js:"min=0" desc:"Seat and presence lease TTL, which each engine process's taker and Ask Crewlet runner leases follow up to three hours; 0 takes the measured default, anything else is at least 15. Every other lease (a fleet duty, a Worklet walk's claim) sizes its own."`
 }
 
 // MinLeaseTTL is the shortest seat and presence lease TTL a deployment may set.

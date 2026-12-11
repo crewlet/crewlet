@@ -55,6 +55,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	personinbox "github.com/crewlet/crewlet/internal/inbox" // a PERSON'S, apart from the seat's (internal/agent/inbox)
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/learning"
@@ -1687,7 +1688,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
-	incarnation := config.NewIncarnation(nodeID)
+	process := incarnation.New(nodeID)
 	steers, err := newSteerDesk(nodeID, records, idsHeld(opts.Metrics))
 	if err != nil {
 		return nil, err
@@ -1822,7 +1823,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		deadLetterLedger:    newDeadLetterLedger(backends.Queue, backends.Fleet),
 		objectives:          newObjectives(opts.Metrics),
 		mode:                mode,
-		incarnation:         incarnation,
+		incarnation:         process,
 		id:                  nodeID,
 		boxOwner:            fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
 		startedAt:           time.Now().UTC(),
@@ -2103,7 +2104,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 	// After the logs, so a raise of the bucket is weighed against every
 	// reservation they hold and never takes one a log being created needed.
-	e.raiseObjectsAtBoot(ctx, opts.Bootstrap, incarnation)
+	e.raiseObjectsAtBoot(ctx, opts.Bootstrap, process)
 	// The boundary: above is what this node holds, recovered; below is what its
 	// company configures ([Options.Recovered]). Logged because a deployment
 	// sizes its startup probe by the time from the process's first line to this
@@ -3413,6 +3414,10 @@ func (e *Engine) StallLag() time.Duration {
 // Node exposes this process's participation in the fleet, for the operator
 // surfaces that report which seats it holds.
 func (e *Engine) Node() *node.Node { return e.node }
+
+// Incarnation is this process: the node's id and its boot, the owner of its
+// presence lease (incarnation.New).
+func (e *Engine) Incarnation() string { return e.incarnation }
 
 // Backends exposes the infrastructure this engine runs on, for the API `crewlet
 // run` serves beside it in one process: they share one broker and one store,

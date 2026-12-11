@@ -172,6 +172,9 @@ type WaiterOptions struct {
 	// goes on from where the reading stands; one a poll finds lost, gone or
 	// read back already has it forgotten. Nil keeps none.
 	Readings RunReadings
+	// Kept is the node's kept boxes, which no sweep reclaims (keptbox.go): the
+	// coordinator in the engine. Nil keeps none.
+	Kept KeptHost
 }
 
 // RunReadings is a node's readings of its runs as its waiter keeps them
@@ -179,6 +182,12 @@ type WaiterOptions struct {
 type RunReadings interface {
 	Advance(run PendingRun)
 	Forget(turnID, launchID string)
+}
+
+// KeptHost answers whether a box on this host is kept after its turn for its
+// conversation's next turn, or being kept now ([Coordinator.KeepsBox]).
+type KeptHost interface {
+	KeepsBox(ctx context.Context, box HostBox) (bool, error)
 }
 
 // BoxPasser is the node's box budget as each pass of the waiter keeps it: the
@@ -245,6 +254,7 @@ type Waiter struct {
 	save      SaveFunc
 	boxes     BoxPasser
 	readings  RunReadings
+	kept      KeptHost
 
 	// pollBound is [pollBound], held on the value so a test can watch a box
 	// at its bound without waiting a minute for it.
@@ -342,6 +352,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		save:      opts.Save,
 		readings:  opts.Readings,
 		boxes:     opts.Boxes,
+		kept:      opts.Kept,
 		pollBound: pollBound,
 		slots:     make(chan struct{}, MaxConcurrentPolls),
 		failures:  map[string]connectStreak{},

@@ -1451,8 +1451,9 @@ func (s *ruleStage) scanTo(text []byte, lo, at, edge int) int {
 		}
 	}()
 	done, from := at, at
+	var seen textReads
 	for {
-		ev, found := s.decide(text, from, prior)
+		ev, found := s.decide(text, from, prior, &seen)
 		if !found || ev.key[0] >= edge {
 			c := len(text)
 			if found {
@@ -1530,13 +1531,14 @@ func (s *ruleStage) runsAt(lo int, ev event) [][2]int {
 	return at
 }
 
-// decide is the stage's rule's first decision at or after at.
-func (s *ruleStage) decide(text []byte, at int, prior [][2]int) (event, bool) {
+// decide is the stage's rule's first decision at or after at, its reads
+// looking back through text by what seen holds of it ([textReads]).
+func (s *ruleStage) decide(text []byte, at int, prior [][2]int, seen *textReads) (event, bool) {
 	if s.mode == finds {
 		start, end, found := findIn(s.r, text, at)
 		return event{key: [2]int{start, end}, v: [2]int{end, end}}, found
 	}
-	key, v, found := decideReadIn(s.r, text, at, prior)
+	key, v, found := decideReadIn(s.r, text, at, prior, seen)
 	return event{key: key, v: [2]int{v.from, v.to}, seams: v.seams(), also: v.also, runs: v.runs, ran: v.ran}, found
 }
 
@@ -1560,8 +1562,9 @@ func (s *ruleStage) scan(text []byte, lo, at, limit int, eof bool) int {
 	// done is where the window's input is written to, and from where the
 	// rule looks next: past a key that names nothing, the two part.
 	done, from := at, at
+	var seen textReads
 	for {
-		ev, found := s.decide(text, from, prior)
+		ev, found := s.decide(text, from, prior, &seen)
 		if pending >= 0 || s.mode == finds && found && !eof && awsSpacesOpen(text, ev.key[1]) {
 			// An AWS secret's key whose separator's spaces run to the
 			// window's end: whether its pattern matches there, and where
@@ -1754,20 +1757,22 @@ func (s *ruleStage) pass(text []byte, lo, a, b int) {
 func (s *ruleStage) replace(start, end, match int, write func(io.StringWriter), closed bool) {
 	n := s.outLen
 	write(stageOut{s})
-	if s.raw == nil {
-		return
+	if s.raw != nil {
+		rawEnd := -1
+		if closed {
+			rawEnd = s.rawEnd(end)
+		}
+		raw := s.raw.at(start)
+		if s.src != nil {
+			s.src.token([2]int{raw, rawEnd})
+		}
+		written := s.outLen - n
+		s.hand(edit{s.outPos, s.outPos + written, raw, rawEnd, min(s.raw.at(match), raw)})
+		s.outPos += written
 	}
-	rawEnd := -1
-	if closed {
-		rawEnd = s.rawEnd(end)
-	}
-	raw := s.raw.at(start)
-	if s.src != nil {
-		s.src.token([2]int{raw, rawEnd})
-	}
-	written := s.outLen - n
-	s.hand(edit{s.outPos, s.outPos + written, raw, rawEnd, min(s.raw.at(match), raw)})
-	s.outPos += written
+	// Handed on at a piece in every stage, an edit map or none: markers
+	// written back to back pass nothing between them to hand it on
+	// ([ruleStage.pass]), so the next stage would take the whole step.
 	if s.outLen >= pieceBytes {
 		s.flush()
 	}

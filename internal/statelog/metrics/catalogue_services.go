@@ -388,6 +388,34 @@ func serviceInstruments() []Instrument {
 				"sizes them for: give it more memory.",
 		},
 		{
+			Name: ExecutorNextTurnBox, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"outcome", "reason"},
+			Shows: "Launches of a conversation's next turn continuing its last " +
+				"turn's session, by the box they ran in: `outcome` `in_place`, " +
+				"the box the last turn left, kept where it ran, with no `reason`; " +
+				"`recreated`, that box with its container made again over its home " +
+				"(the runtime had lost it or refused its start); `restored`, one " +
+				"restored from its archived box; `fresh`, a new box on a fresh " +
+				"checkout, by `reason`: `not_kept`, `taken` (another turn took " +
+				"it first), `elsewhere` (kept on another node), `gone` (its home " +
+				"left this node's disk), `unknown_host` (no record here, and a " +
+				"node applying the executor log, mid rolling upgrade, reads no " +
+				"end naming the keeping node), `mismatch` (its harness, cell, " +
+				"image or setup changed), `evicted` (the node's kept-box budget " +
+				"or free disk), `aged` (past seven days) or `failed` (logged as " +
+				"`sandbox_kept_take_failed`). Mostly `evicted` is a node whose " +
+				"`kept_boxes_max_bytes` is too small for its conversations.",
+		},
+		{
+			Name: ExecutorKeptBoxesBytes, Kind: KindGauge, Unit: UnitBytes,
+			Attributes: nil,
+			Shows: "Bytes this node's kept boxes hold on its disk: each box kept " +
+				"after its turn for its conversation's next turn, its home and a " +
+				"container's writable layer, until a next turn takes it or it is " +
+				"released. Held at `providers.sandbox.local.kept_boxes_max_bytes` by " +
+				"evicting the longest idle.",
+		},
+		{
 			Name: ExecutorSpoolHeldBytes, Kind: KindGauge, Unit: UnitBytes,
 			Attributes: nil,
 			Shows: "Bytes this engine process's executor-session spools hold " +
@@ -607,6 +635,17 @@ func serviceInstruments() []Instrument {
 				"two live processes running as one member's node id, by " +
 				"`member`, as `crewlet.estate.duplicate_boots` counts them for " +
 				"the estate. The `fleet_broker_duplicate_boots` line names both " +
+				"boots, once per pair. Above zero is a misconfiguration: stop " +
+				"one of the two processes.",
+		},
+		{
+			Name: AssistantDuplicateBoots, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"node"},
+			Shows: "Ask Crewlet stops this node asked whose answers showed two " +
+				"live processes running as one node id, by `node`, as " +
+				"`crewlet.estate.duplicate_boots` counts them for the estate. " +
+				"Whether the turn stopped is unknown, so the stop is answered " +
+				"unavailable. The `assistant_duplicate_boots` line names both " +
 				"boots, once per pair. Above zero is a misconfiguration: stop " +
 				"one of the two processes.",
 		},

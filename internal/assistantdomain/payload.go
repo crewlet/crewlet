@@ -129,7 +129,9 @@ type TurnOpened struct {
 	// conversation's snapshot, so the broker's arbitration makes it unique.
 	Seq int `json:"seq"`
 
-	Node            string `json:"node,omitempty"`
+	Node string `json:"node,omitempty"`
+	// Incarnation is the process on Node that runs the turn ([NewTurn]).
+	Incarnation     string `json:"incarnation,omitempty"`
 	PromptVersion   string `json:"prompt_version,omitempty"`
 	Model           string `json:"model,omitempty"`
 	ProviderKey     string `json:"provider_key,omitempty"`
@@ -154,10 +156,12 @@ type TurnParked struct {
 	Steps int `json:"steps,omitempty"`
 }
 
-// TurnResumed hands a parked turn to the runner on Node.
+// TurnResumed hands a parked turn to the runner on Node, in the process
+// Incarnation names ([NewTurn]).
 type TurnResumed struct {
-	V    int    `json:"v"`
-	Node string `json:"node"`
+	V           int    `json:"v"`
+	Node        string `json:"node"`
+	Incarnation string `json:"incarnation,omitempty"`
 }
 
 // TurnClosed ends a turn.

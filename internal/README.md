@@ -20,6 +20,7 @@
 | `iam` | The engine's identity vocabulary, a leaf of values only: principals, the three login grammars, permissions and proof recency, and the one `OwnerOf` that resolves whose record a name is. |
 | `authz` | The one authority table: whether a principal may do a verb to an object, decided by `Decide` over a row per verb, the route policy and refusal envelope, and the artifact, assistant and requester-ceiling rules. |
 | `authz/orgchart` | `authz.Chart` over one `org.Organization`: who leads a person, project, unit or page container, who sits in a unit, and which grants a seat's role carries, as pure arithmetic over a tree for the engine and `/config` writes alike. |
+| `incarnation` | One running engine process's name, `{node}:{boot}`: the owner of its presence lease and the address a request to one process names; a leaf, so a state log domain makes the one cut. |
 | `config` | The two configuration tiers, Tier A (`Bootstrap`, the operator's file) and Tier B (`Company`, the founder's stored document): their decoding, `${VAR}` resolution, validation, warnings and JSON Schema. |
 | `advisor` | Turns what the engine knows of a company's setup and work into findings an administrator acts on, each carrying its fix as data the administrator previews and sends. |
 | `advisor/duty` | The Advisor's background duty (ADR-0164): one node under a lease runs the rule groups hourly and on a change to the setup, the model pass daily, and a person's Run now, and records what `advisor.Reconcile` decides on the advisor log. |
@@ -180,7 +181,7 @@
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
 | `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that imports nothing of the engine, so every sealing channel can use it. |
 | `signedask` | The one rule for a request one node asks another to carry out over the queue's ephemeral verbs, and its reply: sealed with the fleet's record seal, bound to an id and deadline, never replayable (ADR-0031) |
-| `signedask/signedasktest` | TEST-ONLY: a signed channel's ledger in memory, so a suite restarts a guard over the ids it kept and makes the keep fail. |
+| `signedask/signedasktest` | TEST-ONLY: a signed channel's meter, counting the ids its guards hold as the engine's gauge does. |
 | `api/mcpbridge` | Serves a detached box run's tool surface (a seat's executor) to its harness over MCP on HTTP, dispatching through `tools.Surface`, fleet-addressed and relayed to the seat holder. |
 | `mcprelay` | `crewlet mcp-relay <socket>`: the stdio MCP server a harness starts for a seat's tool session, copying stdin to the engine's per-run unix socket and back; reads only its argv |
 | `mcpreview` | Decides from the fleet's MCP listings and the accepted tool definitions which tools a server changed since their levels were decided and which ask a person first (ADR-0078); one pure reading shared by every caller |

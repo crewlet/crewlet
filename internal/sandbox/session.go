@@ -281,6 +281,14 @@ type SessionPolicy struct {
 	// nodes cannot be read, a capture states none and its launch is weighed
 	// as one whose size is unknown, never deferred on an older applier.
 	PlainRead bool
+
+	// KeptOnRead says every node applying the executor log reads an end naming
+	// the node that kept its turn's box (executordomain.KeptOnEndVersion), read
+	// in the same pass: until then an end names none ([Coordinator.keptOn]),
+	// and a next turn finding no record of its box cannot tell one kept on
+	// another node from none kept ([executorkeep.BoxUnknownHost]). It lasts
+	// only a rolling upgrade.
+	KeptOnRead bool
 }
 
 // kept says a take under p keeps the kept bound: KeptBound, and never without
@@ -844,7 +852,7 @@ func (c SessionCapture) RunStart() RunStart {
 // took a capture ([SessionCapture.Taker]).
 //
 // ONE HUNDRED AND TWENTY-EIGHT BYTES, from the incarnation's shape,
-// `<node>:<uuid>` (internal/config's NewIncarnation): a node id at its
+// `<node>:<uuid>` (internal/incarnation's New): a node id at its
 // grammar's sixty-four bytes, the separator and a uuid's thirty-six are 101,
 // and the rest is room. The engine writes both, never a box, and the row's
 // budget counts each at this bound (TestTheWholeRowFitsItsBudget). The taker
@@ -4577,7 +4585,7 @@ func (c *Coordinator) publishEnd(ctx context.Context, run PendingRun) (PendingRu
 		run = c.settleUnresolved(ctx, run, askEvery)
 		ending.Unkept, ending.WentOn, ending.LastWord = unkeptOf(run), wentOnPast(run), lastWordOf(run)
 		ending.SpentSessions, ending.NotContinued = slices.Clone(run.SpentSessions), run.turnVerdicts()
-		ending.Summary = c.summaryOf(ctx, run)
+		ending.Summary, ending.KeptOn = c.summaryOf(ctx, run), c.keptOn(ctx, run)
 		if recordErr := c.recordEnd(ctx, c.turnEndOf(ctx, run, ending)); recordErr != nil {
 			return run, recordErr
 		}

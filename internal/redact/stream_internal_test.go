@@ -676,6 +676,44 @@ func TestAStreamHandsItsStagesTheSamePiecesHoweverTheTextIsCut(t *testing.T) {
 	}
 }
 
+// A STAGE HANDS ON AT MOST A PIECE AND A MARKER HOWEVER DENSE ITS MATCHES
+// ([ruleStage.replace]): every rule's shortest text, and a key's block,
+// written back to back and a byte apart over two pieces to rule stages
+// that keep no edit map, as every stream's but a piece stream's, takes no
+// stretch past a piece and a marker in any stage, so every input stays within
+// its bound. Closed, a stage decides all it holds in one step, the most it
+// can write at once.
+//
+// Mutation: hand on a replacement at a piece only where the stage keeps an
+// edit map, and the stage after a match written back to back takes it all.
+func TestAStageHandsOnAPieceAndAMarkerHoweverDenseItsMatches(t *testing.T) {
+	t.Parallel()
+	for _, rt := range ruleTexts(t) {
+		for _, sep := range []string{"", " "} {
+			unit := rt.text + sep
+			text := []byte(strings.Repeat(unit, 2*pieceBytes/len(unit)+1))
+			p := newPipeline(&endSink{w: io.Discard}, false, holdBytes())
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Fatalf("%s, %q apart by %q: %v", rt.with, rt.text, sep, r)
+					}
+				}()
+				for at := 0; at < len(text); at += pieceBytes {
+					p.write(text[at:min(len(text), at+pieceBytes)])
+				}
+				p.close()
+			}()
+			for i, f := range p.feeds() {
+				if f.largest > pieceBytes+longestMarker() {
+					t.Fatalf("%s, %q apart by %q: stage input %d took a stretch of %d bytes, past a piece and a marker (%d)",
+						rt.with, rt.text, sep, i, f.largest, pieceBytes+longestMarker())
+				}
+			}
+		}
+	}
+}
+
 // AN EDIT IS COUNTED AT ITS OWN SIZE: the bound's term for one is what an
 // edit takes, and an edit is the five ints that term was argued for, so a
 // field added to it turns this red even where the bound's slack would hide it.

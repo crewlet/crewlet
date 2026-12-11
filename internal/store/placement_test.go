@@ -198,11 +198,10 @@ var nodeEstatePlacements = []placement{
 			"node runs and dates its own instances.",
 	},
 	{
-		Table: "signed_request_taken",
-		Why: "The ids of the signed writes this node took, each until its " +
-			"channel stops admitting it, so a request replayed after a restart " +
-			"finds its id here and is refused rather than run again. Each node " +
-			"takes a scattered request once, for itself.",
+		Table: "kept_boxes",
+		Why: "The boxes this node keeps where they ran after their turn, for " +
+			"their conversation's next turn to take. Only the node that ran a " +
+			"box reaches it.",
 	},
 	{
 		Table: "llm_sign_in_window",

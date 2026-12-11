@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = plainBytesVersion
+const RecordVersion = keptOnVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -100,6 +100,19 @@ const archiveBytesVersion = 13
 // executorPlainRead, statelog.Readers), so a rolling upgrade defers no capture.
 const plainBytesVersion = 14
 
+// keptOnVersion stamps an end naming the node that kept its turn's box
+// ([executorkeep.Ending.KeptOn]), which the apply keeps on the turn's row. An
+// older build retains it: applied without it, its row would not say where the
+// box is, and the next turn launched elsewhere would not be told. Written only
+// once every node applying the log reads it (internal/engine's
+// executorMediaReaders, statelog.Readers), so a rolling upgrade defers no end.
+const keptOnVersion = 15
+
+// KeptOnEndVersion is what an end naming the node that kept its box is stamped
+// at, exported for the gate that writes the field only once every reader reads
+// it.
+const KeptOnEndVersion = keptOnVersion
+
 // PlainCaptureVersion is what a capture stating its plaintext is stamped at,
 // exported for the gate that writes the field only once every reader reads it.
 const PlainCaptureVersion = plainBytesVersion
@@ -155,6 +168,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "archive_bytes"}},
 	{Name: "Capture.PlainBytes", Since: plainBytesVersion, Op: string(OpCapture),
 		Path: []string{"mutation", "plain_bytes"}},
+	{Name: "End.Ending.KeptOn", Since: keptOnVersion, Op: string(OpEnd),
+		Path: []string{"mutation", "ending", "kept_on"}},
 }
 
 // VersionedFields is the table, for the conformance suite.

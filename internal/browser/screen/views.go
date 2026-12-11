@@ -70,7 +70,7 @@ type ViewServerOptions struct {
 	// Node is this node's id, whose view subject the server answers.
 	Node string
 	// Owner is this process's incarnation, the one a seat's lease names
-	// (config.NewIncarnation): a request naming another is answered moved.
+	// (incarnation.New): a request naming another is answered moved.
 	Owner    string
 	Broker   Server
 	Wires    *Wires
@@ -141,7 +141,7 @@ func (s *viewServer) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	// slot (queue.Arrived), by this node's clock: the budget's wait is a
 	// share of the asker's own, counted from there.
 	arrived := queue.Arrived(ctx)
-	admitted := s.wires.views.Admit(ctx, raw, s.taken, s.now())
+	admitted := s.wires.views.Admit(raw, s.taken, s.now())
 	switch admitted.Disposition {
 	case signedask.Admitted:
 	case signedask.Tampered:

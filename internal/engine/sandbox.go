@@ -100,15 +100,16 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 		runners = fakeRunners(play)
 	}
 	return sandbox.NewManager(sandbox.ManagerOptions{
-		Providers:        providers,
-		DefaultPlacement: sandbox.Placement(spec.RunIn()),
-		Runners:          runners,
-		HostGrace:        spec.HostGrace(),
-		DefaultPauseTTL:  secondsPtr(spec.PauseTTL()),
-		DefaultMaxTurns:  spec.MaxTurns(),
-		AttributeCommits: spec.AttributesCommits(),
-		DefaultSetup:     setupSteps(spec.Setup),
-		Telemetry:        otel,
+		Providers:         providers,
+		DefaultPlacement:  sandbox.Placement(spec.RunIn()),
+		Runners:           runners,
+		HostGrace:         spec.HostGrace(),
+		DefaultPauseTTL:   secondsPtr(spec.PauseTTL()),
+		DefaultMaxTurns:   spec.MaxTurns(),
+		AttributeCommits:  spec.AttributesCommits(),
+		DefaultSetup:      setupSteps(spec.Setup),
+		Telemetry:         otel,
+		KeptBoxesMaxBytes: spec.Local.KeptBoxesBudget(),
 	})
 }
 
@@ -3002,6 +3003,14 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// And every launch the engine weighed waits for its run's share of
 		// the node's box line, sized once as the node started (boxbudget.go).
 		BoxBudget: e.boxBudget(),
+		// And each box a conversation's turn ends in is kept where it ran for
+		// the conversation's next turn, recorded in the node's own file and
+		// held to the conversation's head (keptboxes.go, ADR-0204).
+		KeptBoxes: keptBoxes{db: e.backends.Store},
+		KeptMeter: keptMeter{metrics: e.metrics},
+	}
+	if e.executorHeads != nil {
+		opts.Heads = keptHeads{heads: e.executorHeads}
 	}
 	// ITS INCARNATION, whatever the lease store: the clock every instant this
 	// process stamps on a run's row names, as the bridge and the call holder
@@ -3173,6 +3182,9 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// AND EVERY RUN IT FINDS WORKING HAS ITS READING ADVANCED, so its
 		// collection goes on from it (executortail.go).
 		Readings: e.runReadings(),
+		// AND NO PASS RECLAIMS A BOX KEPT for its conversation's next turn,
+		// which the coordinator's own watch does (keptbox.go there).
+		Kept: rt.coordinator,
 	}
 }
 
