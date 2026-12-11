@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/kept"
@@ -1081,7 +1082,7 @@ func worstRow(t *testing.T) PendingRun {
 		ExecuteState: json.RawMessage(state), Charged: true, CompanyCharged: true,
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
-		PausedAt: worstAt, Deadline: worstAt, LaunchNode: plain(64),
+		PausedAt: worstAt, Deadline: fleettime.StoredDeadline(worstAt), LaunchNode: plain(64),
 		// THE WEIGHT ITS BOX HOLDS of the node's box line, and when its launch
 		// began waiting for it.
 		BoxWeight: math.MaxInt64, MemoryWaitSince: worstAt,

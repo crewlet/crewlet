@@ -361,7 +361,9 @@ OAuth sign-in (its state and its record), a seat's
 its nonce), a model's [device sign-in](../concepts/llm-backends.md#codex-signs-in-by-device-code) and
 [check](../reference/api-endpoints.md#post-llmproviderskeycheck) (each record's deadline and how long it answers), a GitHub App
 creation's link, and a sign-in through an OpenID Connect issuer while the browser is away at it (its ten
-minutes, and its start, refused only when it stands more than 60 seconds past the fleet's time). The signing node stamps the deadline at the latest the fleet's
+minutes, and its start, refused only when it stands more than 60 seconds past the fleet's time), and a
+scheduled turn's [wall-clock cap](../concepts/scheduling.md#hard-wall-clock-timeout) (wherever a segment, the
+poll or a collection judges it). The signing node stamps the deadline at the latest the fleet's
 time can be (its clock less its offset, plus the most the measure can err
 by) and the judging node reads it at the earliest, so two clocks' errors make
 a deadline late by at most twice the sum of the two bounds and never early,
@@ -385,10 +387,11 @@ ends its reads. The reasoning is
 beats after a node boots, while it cannot reach the register, or while its
 measure errs by more than an hour (a Slack install link: by more than 3
 minutes 45 seconds; a session, an assistant grant, a machine token, a password
-link, an invitation and an artifact's ticket: by more than 10 seconds, so each
-is honoured at most 40 seconds late, where a healthy measure errs by about a
-second; a step-up proof and an agent's grant likewise, so each ends at most 40
-seconds early, where an hour a side could end a short window at once). Then a deadline is
+link, an invitation, an artifact's ticket and a scheduled turn's cap: by more
+than 10 seconds, so each is honoured at most 40 seconds late,
+where a healthy measure errs by about a second; a step-up proof and an agent's
+grant likewise, so each ends at most 40 seconds early,
+where an hour a side could end a short window at once). Then a deadline is
 honoured late, or refused early, by the difference between the two raw clocks,
 and a signing node ahead of the fleet stamps a later expiry than it should.
 

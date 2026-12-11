@@ -473,7 +473,11 @@ while the run works, so a turn is several segments (the launch, then one per
 collection; a reviewer's send-back launches the run again). The cap is an instant,
 measured from when the fire's turn began and carried on the park: the round a
 segment collects always runs, and none after it starts once the instant has
-passed. The run itself can outlast the cap by hours, so the instant is written on
+passed. The instant is on the fleet's time, so the segment, the poll and the
+collection that judge it, often on other nodes, end the turn never early and at
+most 40 seconds late on another node's clock
+([fleet time](../guides/deployment.md#signed-on-one-node-judged-on-another)). The run itself
+can outlast the cap by hours, so the instant is written on
 its row too ([`PendingRun.Deadline`](code-sandbox.md)): the completion poll ends
 a run still working past it as if it had finished, logging
 `sandbox_run_past_deadline`, and the collection that follows

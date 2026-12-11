@@ -142,6 +142,7 @@ func crossed(reply BoxReadReply) (BoxReadReply, error) {
 func (r *coordRig) hostOn(t *testing.T, node string, store PendingStore) *Coordinator {
 	t.Helper()
 	host, err := NewCoordinator(CoordinatorOptions{
+		Fleet:   fleetOf(nil),
 		Answers: rigAnswers(), Queue: r.queue, Pending: store, Manager: r.manager, Pushes: r.pushes,
 		Resume: &resumeSpy{}, Audience: &audienceSpy{}, Node: node,
 	})

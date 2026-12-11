@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -250,6 +251,7 @@ func newReposRig(t *testing.T, doc, base string) *reposRig {
 	}
 	e := &Engine{backends: &Backends{Queue: q}, boxTokens: tokens, boxGitURL: base}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:  sandboxtest.Fleet(nil),
 		Pushes: noPushes{}, Answers: testAnswers(),
 		Audience: noAudience{}, Queue: q, Pending: pending, Manager: manager, Resume: &resumer{engine: e},
 	})

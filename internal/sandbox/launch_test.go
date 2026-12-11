@@ -53,6 +53,7 @@ func TestALaunchIsStampedWithTheLeaseItsSeatIsHeldUnder(t *testing.T) {
 	// AND A LAUNCH THAT FAILS ENDS ITS ROW UNDER IT, rather than unfenced.
 	fenced := &finishFences{PendingStore: rig.pending}
 	c, err := NewCoordinator(CoordinatorOptions{
+		Fleet:   fleetOf(nil),
 		Pushes:  &pushSpy{},
 		Answers: rigAnswers(),
 		Queue:   rig.queue, Pending: fenced, Manager: rig.manager,
@@ -830,6 +831,7 @@ func launchWithoutBrief() LaunchRequest {
 func (r *waiterRig) launchVia(ctx context.Context, m *Manager, req LaunchRequest) (LaunchResult, error) {
 	r.t.Helper()
 	c, err := NewCoordinator(CoordinatorOptions{
+		Fleet:   fleetOf(func() time.Time { return r.now }),
 		Pushes:  &pushSpy{},
 		Answers: rigAnswers(), Leads: rigLeads(),
 		Queue: r.queue, Pending: r.pending, Manager: m,

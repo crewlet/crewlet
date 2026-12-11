@@ -42,6 +42,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/version"
@@ -608,6 +609,7 @@ func TestAnUnrecordableSuspensionReclaimsTheRunsBox(t *testing.T) {
 	// coordinator refuses to be built without one.
 	e := &Engine{}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Answers:  testAnswers(),
 		Audience: noAudience{},
@@ -770,6 +772,7 @@ func newChargeRig(t *testing.T, tokens, orgCap, seatCap int, resume sandbox.Resu
 		t.Fatalf("NewManager: %v", err)
 	}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Answers:  testAnswers(),
 		Audience: noAudience{},
@@ -998,6 +1001,7 @@ func TestRetiringASeatEndsItsRunsOrRefusesWithoutACoordinator(t *testing.T) {
 	}
 	equipped := &Engine{backends: &Backends{Fleet: fleet}}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:    sandboxtest.Fleet(nil),
 		Pushes:   noPushes{},
 		Answers:  testAnswers(),
 		Audience: noAudience{},
@@ -1084,7 +1088,7 @@ func TestAParkPastItsShareOfTheRowIsRefusedByName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunnerFor: %v", err)
 	}
-	res, err := turn.Run(t.Context(), r, company.TurnSettings(time.Time{}),
+	res, err := turn.Run(t.Context(), r, company.TurnSettings(fleettime.Deadline{}, fleettime.New(nil, nil)),
 		turn.Input{RunID: "run-code", Reply: turn.NoReply()})
 	if err != nil || !res.Suspended {
 		t.Fatalf("turn.Run = %+v, %v; the turn did not park", res, err)

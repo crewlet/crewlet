@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -502,24 +503,28 @@ type RunnerInput struct {
 // TurnSettings is the loop's pinned configuration for this epoch.
 //
 // deadline is the instant THIS turn's wall-clock cap ends ([wallClockDeadline]
-// on the turn's own start, carried across its parks), zero where the trigger
-// carries none: it comes off the fire, not the epoch.
-func (c *Company) TurnSettings(deadline time.Time) turn.Settings {
+// at the turn's own start, carried across its parks), zero where the trigger
+// carries none: it comes off the fire, not the epoch. clock is the fleet's time
+// it is judged on, the engine's FleetTime.
+func (c *Company) TurnSettings(deadline fleettime.Deadline, clock fleettime.Clock) turn.Settings {
 	te := c.Config.TurnEngine
 	return turn.Settings{
 		MaxIterations:        te.MaxIterations,
 		DelegationDepthLimit: te.DelegationDepthLimit,
 		SkipNames:            toolname.Discovery(),
 		Deadline:             deadline,
+		Fleet:                clock,
 	}
 }
 
-// wallClockDeadline is the instant a turn begun at started stops starting
-// rounds, for a fire's wall-clock cap of capSeconds — zero, no deadline, for
+// wallClockDeadline is the instant a turn begun now on clock stops starting
+// rounds, for a fire's wall-clock cap of capSeconds: stamped at the fleet's
+// latest, its measure held to iam.WindowClockErr, so no node ends the turn
+// early and one ends it at most 40 s late (ADR-0203). Zero, no deadline, for
 // the zero cap every other trigger carries. See [turn.Settings.Deadline].
-func wallClockDeadline(started time.Time, capSeconds int) time.Time {
+func wallClockDeadline(clock fleettime.Clock, capSeconds int) fleettime.Deadline {
 	if capSeconds <= 0 {
-		return time.Time{}
+		return fleettime.Deadline{}
 	}
-	return started.Add(time.Duration(capSeconds) * time.Second).UTC()
+	return clock.WithinAtMost(iam.WindowClockErr).DeadlineIn(time.Duration(capSeconds) * time.Second)
 }

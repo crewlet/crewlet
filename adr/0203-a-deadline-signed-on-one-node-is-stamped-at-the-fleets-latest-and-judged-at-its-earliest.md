@@ -66,6 +66,18 @@
   - `internal/config.TestAGrantIsNeverHonouredPastItsExpiryOnAnyNode`
   - `internal/config.TestAGrantsClockCountsNoMeasureErringPastItsCap`
   - `internal/config.TestAGrantWithNoExpiryIsPermanentOnEveryClock`
+  - `internal/sandbox.TestARunsTurnCapIsNeverPassedEarlyOnAnyNode`
+  - `internal/sandbox.TestATurnsCapIsJudgedOnTheRawClockPastTheMeasuresCap`
+  - `internal/sandbox.TestTheTurnCapsJudgesAgreeAtItsEdge`
+  - `internal/sandbox.TestAZeroTurnCapIsNeverPassed`
+  - `internal/sandbox.TestTheFleetStampsKeepTheirWireBytes`
+  - `internal/agent/turn.TestTheLoopJudgesTheTurnsCapAtItsEdge`
+  - `internal/agent/turn.TestATurnsCapIsNeverReachedEarlyOnANodeAhead`
+  - `internal/agent/turn.TestACappedTurnWithNoFleetsTimeIsRefused`
+  - `internal/agent/execstate.TestAParkedTurnsCapKeepsItsBytes`
+  - `internal/engine.TestATurnsCapIsStampedOnTheFleetsTimeNeverEarly`
+  - `internal/engine.TestATurnsCapIsStampedOnTheRawClockPastTheMeasuresCap`
+  - `internal/engine.TestAZeroCapMintsNoDeadline`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -116,7 +128,10 @@ device sign-in and check (each record's deadline and linger), a GitHub App
 creation's state (its spent claim held as the install link's is), an agent
 seat's grant beside its level (its expiry a `Lapse`, minted at the earliest
 and judged at the latest, so no node honours it late, and off the credential
-`seataccess.LapseLead` before it at the latest), and an OpenID Connect flight
+`seataccess.LapseLead` before it at the latest), a scheduled turn's wall-clock
+cap (a `Deadline` minted where the turn begins, judged by its segments, the
+completion poll and the collection, which end it never early), and an OpenID
+Connect flight
 (aged at the earliest, its start refused as not yet
 stamped only past the latest plus `oidc.Skew`, each side's bound capped at a
 quarter of that skew). A check box's
@@ -147,7 +162,9 @@ step-up's cap and polarity: never late, ended at most 40 s early, where an
 hour a side would end a one-hour grant as it is minted. The cap is applied in
 the grant's one mint (`config.SeatGrantLapseIn`, and `config.SeatGrantedAt`
 beside it) and its judges (`SeatGrant.Live`, `SeatGrant.Left`), each held to
-`iam.WindowClockErr`.
+`iam.WindowClockErr`. A turn's cap takes it too, minted and judged on a clock
+held to it (`engine.wallClockDeadline`, `turn.Settings` and
+`sandbox.PendingRun.PastDeadline`): it ends never early and at most 40 s late.
 
 **Unmeasured, both edges are the node's own clock**, today's rule, never a
 corrected one: the first beats after a boot, a node that cannot reach the
