@@ -104,11 +104,11 @@ func (c *Coordinator) evictKept(ctx context.Context, keeper boxKeeper, r KeptBox
 
 // runSealer seals the node's evicted kept boxes one at a time, longest kept
 // first, until ctx ends, which cancels the one being sealed. ONE AT A TIME: a
-// seal holds a 2-core node's cores (a home at the bound, 3.4 GiB, sealed in a
-// median 29 s on the measuring VM; ADR-0204), and a second at once would only
-// halve each's pace while the node's own runs wait on the same cores. A box
-// waiting its turn has left the budget already, so the queue costs disk,
-// never a kept box's room.
+// seal holds a 2-core node's cores for minutes (a real Go box's 3.65 GB home
+// in about 200 s, one run; a synthetic home at the bound in a median 29 s;
+// ADR-0204), and a second at once would only halve each's pace while the
+// node's own runs wait on the same cores. A box waiting its turn has left the
+// budget already, so the queue costs disk, never a kept box's room.
 func (c *Coordinator) runSealer(ctx context.Context) {
 	for {
 		if job, sealCtx := c.nextSeal(ctx); job != nil {

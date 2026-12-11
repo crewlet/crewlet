@@ -37,7 +37,7 @@
   - `internal/executordomain.TestABoxPastItsBoundIsNeverSealed`
   - `internal/engine.TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads`
   - `internal/engine.TestAnAgedSealedBoxIsReleasedByTheReaper`
-- **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; a box at the 1,280 MiB bound sealed in a median 29 s and restored in a median 45 s on two cores
+- **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; the Go build's box sealed in about 200 s (one run, 173 s of it reading its home), and a synthetic box at the 1,280 MiB bound in a median 29 s, restored in a median 45 s, on two cores
 - **Cost-when-tried:** a fresh box for every turn (#2213) left the continued session remembering tools, builds and uncommitted work its box no longer held
 - **Tag-status:** unreleased
 
