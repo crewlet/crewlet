@@ -1547,7 +1547,7 @@ export function sidebarRowOf(path: readonly string[]): Workspace | "" {
  * Every head is lowercase and none is a key the engine mints, which
  * `router.test.ts` holds as it holds the reserved segments.
  */
-export const FRAMELESS = ["login", "invite", "reset", "enrol"] as const;
+export const FRAMELESS = ["login", "invite", "reset", "export", "enrol"] as const;
 
 export type FramelessRoute = (typeof FRAMELESS)[number];
 

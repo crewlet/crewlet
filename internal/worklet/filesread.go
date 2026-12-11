@@ -3,6 +3,7 @@ package worklet
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -251,6 +252,66 @@ func (r *Reader) File(ctx context.Context, project, path string,
 	}
 	detail.Level, detail.LogLag = served.Level, served.Lag
 	return detail, nil
+}
+
+// FileCursor is where a walk of every project's files stands: the last file
+// a page read, or zero before the first and after the last.
+type FileCursor struct {
+	Project, Path string
+}
+
+// EveryFilePage is how many files one page of [Reader.EveryFile] reads.
+const EveryFilePage = 500
+
+// EveryFile is the files every project holds after cursor, removed ones left
+// out, in project then path order, at most [EveryFilePage] in one read, with
+// the cursor of the next page; zero once none are left. Each file names its
+// object, so a reader of the whole company (an export) takes its bytes.
+func (r *Reader) EveryFile(ctx context.Context, after FileCursor,
+	fresh statelog.Freshness) ([]File, FileCursor, error) {
+
+	if fresh.Level == "" {
+		return nil, FileCursor{}, fmt.Errorf("worklet: this file read names no level; " +
+			"a surface resolves an absent read_level to its own default before it reads")
+	}
+	var out []File
+	var next FileCursor
+	_, err := r.log.Read(ctx, fresh.Query(objectScope, true), func(tx *sql.Tx) error {
+		out, next = nil, FileCursor{}
+		rows, err := tx.QueryContext(ctx, `SELECT project_key, path FROM tracker_files
+			WHERE removed_at IS NULL AND (project_key > ? OR (project_key = ? AND path > ?))
+			ORDER BY project_key, path LIMIT ?`, after.Project, after.Project, after.Path, EveryFilePage)
+		if err != nil {
+			return fmt.Errorf("worklet: list every file: %w", err)
+		}
+		var at []FileCursor
+		for rows.Next() {
+			var c FileCursor
+			if err := rows.Scan(&c.Project, &c.Path); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("worklet: list every file: %w", err)
+			}
+			at = append(at, c)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return fmt.Errorf("worklet: list every file: %w", err)
+		}
+		for _, c := range at {
+			file, held, err := readFile(ctx, tx, FileSubject(c.Project, c.Path))
+			if err != nil {
+				return err
+			}
+			if held && !file.Removed() {
+				out = append(out, file)
+			}
+			next = c
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, FileCursor{}, err
+	}
+	return out, next, nil
 }
 
 // ObjectEstate is this domain as the object store's collector reads it

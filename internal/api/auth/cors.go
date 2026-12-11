@@ -49,15 +49,16 @@ var (
 		http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions,
 	}
 	// Request headers: the operation key (a retry is the same write), the
-	// preconditions, `X-Summary`, the request id and the two link secrets
-	// (declared in internal/api/authapi), kept in headers so never in a URL;
+	// preconditions, `X-Summary`, the request id and the three link secrets
+	// (declared in internal/api/authapi and internal/api's companyexport.go),
+	// kept in headers so never in a URL;
 	// the cross-site rule already admits redeeming one. The reader
 	// ([httpjson.ReaderHeader]) stays same-origin: it names which person a
 	// dashboard tab was opened for.
 	corsHeaders = []string{
 		"Authorization", "Content-Type", opkey.Header,
 		"If-Match", "If-None-Match", "X-Summary", httpjson.RequestIDHeader,
-		"X-Crewlet-Invite-Secret", "X-Crewlet-Reset-Secret",
+		"X-Crewlet-Invite-Secret", "X-Crewlet-Reset-Secret", "X-Crewlet-Export-Secret",
 	}
 	// Exposed: what a client reads to tell whose answer it holds and form its
 	// next request. The engine's mark ([httpjson.EngineHeader]) tells it a

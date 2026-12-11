@@ -10844,3 +10844,11 @@ export interface CodeReviewsAnswer extends CodePage {
 }
 
 export type CodeQueryName = keyof CodeQueryMap;
+
+/** What a company export's link shows before its archive is fetched: `exportlink.View`. */
+export interface ExportView {
+  id: string;
+  state: "ready";
+  size_bytes: number;
+  expires_at: string;
+}

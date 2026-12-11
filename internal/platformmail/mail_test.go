@@ -226,3 +226,42 @@ func TestAMailCarriesOnlyADeclaredTemplateAndItsFields(t *testing.T) {
 		}
 	}
 }
+
+// A READY EXPORT'S MAIL CARRIES EXACTLY ITS TEMPLATE'S FOUR FIELDS, keyed on
+// the export so a retried mail is one mail, and a size that is no count of
+// bytes is refused before it is queued.
+func TestAnExportReadyMailCarriesItsFields(t *testing.T) {
+	t.Parallel()
+	e := ExportReady{ID: "0192f4c8-0000-7000-8000-000000000001", To: "ada@example.com", CompanyName: "Acme",
+		Link: "https://acme.example.com/dashboard#/export/x.y", ExpiresAt: contractNow.Add(7 * 24 * time.Hour),
+		SizeBytes: 1048576}
+	m, err := e.Mail(contractNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := m.Body()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"version":1,"idempotency_key":"exp-0192f4c8-0000-7000-8000-000000000001",` +
+		`"template":"export_ready","to":"ada@example.com","fields":{"company_name":"Acme",` +
+		`"expires_at":"2026-12-10T09:50:00Z","link":"https://acme.example.com/dashboard#/export/x.y",` +
+		`"size_bytes":"1048576"}}`
+	if string(body) != want {
+		t.Errorf("body =\n%s\nwant\n%s", body, want)
+	}
+	bad := m
+	bad.Fields = map[string]string{FieldCompanyName: "Acme", FieldLink: e.Link,
+		FieldExpiresAt: m.Fields[FieldExpiresAt], FieldSizeBytes: "-1"}
+	if err := bad.Check(contractNow); !errors.Is(err, ErrRefused) {
+		t.Errorf("a negative size = %v; want ErrRefused", err)
+	}
+	bad.Fields[FieldSizeBytes] = "01"
+	if err := bad.Check(contractNow); !errors.Is(err, ErrRefused) {
+		t.Errorf("a size with a leading zero = %v; want ErrRefused", err)
+	}
+	delete(bad.Fields, FieldSizeBytes)
+	if err := bad.Check(contractNow); !errors.Is(err, ErrRefused) {
+		t.Errorf("no size = %v; want ErrRefused", err)
+	}
+}

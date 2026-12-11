@@ -20,6 +20,8 @@ var beforeAuthentication = []Component{
 	"internal/api/authapi",
 	// A box's tool calls, read before their run token is checked.
 	"internal/api/mcpbridge",
+	// A company export's link, read before its secret is checked.
+	"internal/api/exportlink",
 	// Vendor deliveries and app landings, read to check their signatures.
 	"internal/api/webhooks",
 	// A box's git and code reads, and the receive path a push takes.
