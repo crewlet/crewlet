@@ -1754,20 +1754,22 @@ func (s *ruleStage) pass(text []byte, lo, a, b int) {
 func (s *ruleStage) replace(start, end, match int, write func(io.StringWriter), closed bool) {
 	n := s.outLen
 	write(stageOut{s})
-	if s.raw == nil {
-		return
+	if s.raw != nil {
+		rawEnd := -1
+		if closed {
+			rawEnd = s.rawEnd(end)
+		}
+		raw := s.raw.at(start)
+		if s.src != nil {
+			s.src.token([2]int{raw, rawEnd})
+		}
+		written := s.outLen - n
+		s.hand(edit{s.outPos, s.outPos + written, raw, rawEnd, min(s.raw.at(match), raw)})
+		s.outPos += written
 	}
-	rawEnd := -1
-	if closed {
-		rawEnd = s.rawEnd(end)
-	}
-	raw := s.raw.at(start)
-	if s.src != nil {
-		s.src.token([2]int{raw, rawEnd})
-	}
-	written := s.outLen - n
-	s.hand(edit{s.outPos, s.outPos + written, raw, rawEnd, min(s.raw.at(match), raw)})
-	s.outPos += written
+	// Handed on at a piece in every stage, an edit map or none: markers
+	// written back to back pass nothing between them to hand it on
+	// ([ruleStage.pass]), so the next stage would take the whole step.
 	if s.outLen >= pieceBytes {
 		s.flush()
 	}
