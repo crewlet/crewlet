@@ -90,10 +90,12 @@ request a turn, so a cap over 60 an hour bounds nothing.
 
 Whatever runs the engine may [withhold this feature](operate.md#withholding-features)
 from the company's plan (`approvals`). While it does, the engine behaves as if
-delegation were off and keeps the rules: every request goes to people, one
-waiting on its delegates goes to them within a minute, and a write turning
-delegation on or changing it is refused `409 feature_withheld`, with the plan
-page to ask for it on. The page says so above the rules.
+delegation were off and keeps the rules: every request goes to people, and one
+waiting on its delegates goes to them within a minute, saying so. A write may
+still narrow delegation (remove rules, kinds, delegates or escalation people)
+or turn it off, and may change the rules in the same write that turns it off;
+any other change, or turning it on, is refused `409 feature_withheld`, with
+the plan page to ask for it on. The page says so above the rules.
 
 ## What a delegate does
 

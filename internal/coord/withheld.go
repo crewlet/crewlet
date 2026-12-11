@@ -15,26 +15,26 @@ import (
 // used. Every node reads them off the record's watch, as it reads the hold.
 
 // Feature is one feature whatever runs the engine may withhold from the
-// company. Each is named as a host's plans are sold with it, so the plan page
-// a refusal links to finds the plan that includes it from `want`.
+// company, under the name a host's plan page reads from `want`.
 type Feature string
 
 // The features.
 const (
 	// FeatureApprovals is delegated decisions: agent seats deciding requests
 	// in a person's place. Withheld, every request goes to people, as with
-	// delegation off, and the rules are kept.
+	// delegation off, the rules are kept, and a write may only narrow them or
+	// turn them off.
 	FeatureApprovals Feature = "approvals"
-	// FeatureTeamBudgets is a token ceiling beneath the company's own: a
-	// seat's, and each person's Ask Crewlet ceiling. Withheld, one already
-	// set still holds, and none is added or changed.
+	// FeatureTeamBudgets is the seat and per-person token ceilings, beneath
+	// the company's own: a seat's `token_budget` and `assistant.token_budget`.
+	// Withheld, one already set still holds, and none is added or changed.
 	FeatureTeamBudgets Feature = "team_budgets"
-	// FeatureAuditLog is the company's audit trail read: the identity trail,
-	// the runtime audit and every artifact's trail. Withheld, every record is
-	// still written, and none is read.
+	// FeatureAuditLog is the identity trail and the company trail of every
+	// artifact. Withheld, every entry is still written, and neither is read;
+	// the event log, the runtime audit's rows included, stays readable.
 	FeatureAuditLog Feature = "audit_log"
-	// FeatureAuditExport is the audit trail's export, the dashboard's
-	// download of what it read. Withheld, nothing is downloaded.
+	// FeatureAuditExport is the dashboard's download of the Audit screen's
+	// rows. Withheld, nothing is downloaded.
 	FeatureAuditExport Feature = "audit_export"
 )
 
