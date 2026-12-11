@@ -76,15 +76,16 @@ var claimsCap = claimsMost()
 // claimsBound is the most bytes of claims the keys' stage holds, and what its
 // index takes holding them ([claimList]). Its claims lie past its floor and
 // within what has arrived, keysBytes and the stages' hold past it
-// ([keyStage.in]), a word for every five bytes of it at the most (`pwd:` and
-// a break; a token takes twenty, and a claim over another's bytes as many of
-// its own), each at [wordBytes]. Beside them: an entry of reach for every
-// [reachEvery] claims of a token's bytes, two chunks of each of a source's
-// seven queues, and the queues' lists, three pointers a chunk at most while
-// one grows.
+// ([keyStage.in]): at the most a word with its seams beside it for every six
+// bytes of it, a gutter's byte beside `pwd:` and a break (a bare word takes
+// five bytes for [wordBytes], a token twenty for [tokenBytes], a key's run a
+// line of eight and its break for [runBytes]). Beside them: an entry of reach
+// for every [reachEvery] claims of a token's bytes, two chunks of each of a
+// source's seven queues, and the queues' lists, three pointers a chunk at
+// most while one grows.
 func claimsBound() (most, bytes int) {
 	held := keysBytes + holdBytes()
-	most = held / 5 * wordBytes
+	most = held / 6 * (wordBytes + sideBytes(sideSeams))
 	reach := most / tokenBytes / reachEvery * sizeOf[[2]int32]()
 	chunks := 3*sizeOf[[claimsChunk][2]int32]() + sizeOf[[claimsChunk]claimWord[int32]]() + sizeOf[[claimsChunk]claimSeams]() +
 		sizeOf[[claimsChunk]claimWhole[int32]]() + sizeOf[[claimsChunk][3]int]()

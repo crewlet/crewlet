@@ -855,26 +855,37 @@ func TestAKeysStageHoldsClaimsUpToItsBoundAndStopsPastIt(t *testing.T) {
 // A KEYS' STAGE HOLDS EVERY CLAIM OVER ITS FULL LEAD: a stream's claims lie
 // past its keys' stage's floor and within what has arrived, keysBytes and the
 // stages' hold past it ([keyStage.in]), and with every source of a stream's
-// keys' stage that far ahead, a password's key every five bytes over all of
-// it, the densest a text claims ([claimsBound]), alternately in each source,
-// open and ended, the stage holds every one and stops on none.
+// keys' stage that far ahead, the stage holds every claim and stops on none,
+// alternately in each source, open and ended: a password's key every five
+// bytes over all of it, the most claims a text makes, and a key with a seam
+// every six, the most bytes of claims ([claimsBound]).
 //
 // Mutation: count the bound a hold short, over keysBytes alone.
 func TestAKeysStageHoldsEveryClaimOverItsFullLead(t *testing.T) {
 	t.Parallel()
-	k := newPipeline(&endSink{}, true, holdBytes()).keys
-	lead := k.in.bound
-	for i, at := 0, 0; at+5 <= lead; i, at = i+1, at+5 {
-		src := k.sources[i%len(k.sources)]
-		if i%2 == 0 {
-			src.word([3]int{at, at + 4, at + 4})
-			continue
+	for _, shape := range []struct {
+		span  int
+		seams bool
+	}{{5, false}, {6, true}} {
+		k := newPipeline(&endSink{}, true, holdBytes()).keys
+		lead := k.in.bound
+		for i, at := 0, 0; at+shape.span <= lead; i, at = i+1, at+shape.span {
+			src, end := k.sources[i%len(k.sources)], at+shape.span-1
+			var seams [6]int
+			if shape.seams {
+				seams[0] = end
+			}
+			if i%2 == 0 {
+				src.valued([3]int{at, at + 4, end}, end, seams, [2]int{}, nil)
+				continue
+			}
+			src.valued([3]int{at, at + 4, -1}, end, seams, [2]int{}, nil)
+			src.endWord(-1, end)
 		}
-		src.valued([3]int{at, at + 4, -1}, at+4, [6]int{}, [2]int{}, nil)
-		src.endWord(-1, at+4)
-	}
-	if k.missed != nil || k.added != lead/5 {
-		t.Fatalf("over a lead of %d bytes, the stage took %d of %d claims and stopped with %v", lead, k.added, lead/5, k.missed)
+		if k.missed != nil || k.added != lead/shape.span {
+			t.Fatalf("a claim every %d bytes (seams %v) over a lead of %d bytes: the stage took %d of %d and stopped with %v",
+				shape.span, shape.seams, lead, k.added, lead/shape.span, k.missed)
+		}
 	}
 }
 
