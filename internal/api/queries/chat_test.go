@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -341,7 +342,7 @@ func chatSources(t *testing.T, reader queries.ChatReader, index queries.ChatSear
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
 	}
-	s := queries.Sources{
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Chart:   flatChart{},
 	}

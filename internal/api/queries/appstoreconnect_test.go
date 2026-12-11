@@ -6,6 +6,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/appstoreconnect"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // AN APP STORE CONNECT CONNECTION SAYS ITS TEAM'S APPS: the apps this node
@@ -20,7 +21,7 @@ func TestAnAppStoreConnectConnectionSaysItsApps(t *testing.T) {
 	cfg.Integrations.AppStoreConnect = &config.AppStoreConnect{Enabled: true,
 		Connections: map[string]config.AppStoreConnectTeam{"main": {IssuerID: "57246542-96fe-1a63-e053-0824d011072a"}}}
 	connection := func(held func() appstoreconnect.Reach) map[string]any {
-		body := asMap(t, answer(t, queries.Sources{Company: companySource(t, cfg), AppStoreConnectReach: held},
+		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg), AppStoreConnectReach: held},
 			"integrations", nil))
 		rows, _ := body["integrations"].([]any)
 		for _, row := range rows {

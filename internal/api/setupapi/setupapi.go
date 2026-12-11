@@ -413,7 +413,7 @@ func New(opts Options) (*Service, error) {
 		clock:          now,
 		fleet:          opts.FleetTime,
 		stepChecks:     newStepCheckLimiter(now),
-		guard:          authz.ContextGuard(authz.NoChart{}),
+		guard:          authz.ContextGuard(authz.NoChart{}, opts.FleetTime),
 		writer: setup.Writer{
 			Secrets: opts.Secrets,
 			Config:  configWriter{svc: opts.Config},
@@ -428,7 +428,7 @@ func New(opts Options) (*Service, error) {
 
 // Routes registers the surface.
 func (s *Service) Routes(mux authz.Mux) error {
-	router := authz.NewRouter(mux, s.guard)
+	router := authz.NewRouter(mux, s.guard, s.fleet)
 	var failures []error
 	mount := func(pattern string, a authz.Action, h http.HandlerFunc) {
 		if err := router.Handle(pattern, authz.Policy{Action: a}, h); err != nil {

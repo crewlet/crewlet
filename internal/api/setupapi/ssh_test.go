@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -495,7 +496,7 @@ func newSurfaceWithSSH(t *testing.T, access setupapi.SSHAccess, tests setupapi.S
 // seatedAdmin is a person holding seat, an administrator, freshly proved.
 func seatedAdmin(seat string) iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: seat + ".person", Kind: iam.KindPerson, Seat: seat,
-		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: time.Now().Add(time.Hour)}
+		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 }
 
 // A ROTATION STAGES, PROMOTES ONLY ONCE EVERY SERVER PASSED AS IT IS NOW, AND

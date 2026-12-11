@@ -1759,10 +1759,12 @@ type Fleet interface {
 	IssueReports
 	InsightRecords
 	PlatformMails
+	CompanyExports
 	OAuthGrants
 	OAuthSignIns
 	GoogleIdentities
 	OperatorLimitsRecords
+	OperatorLimitsWatch
 	StorageCounts
 	UsageTotalsRecords
 	MCPAccepted

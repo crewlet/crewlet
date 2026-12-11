@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -161,7 +162,7 @@ type boardRig struct {
 func newBoardRig(t *testing.T) *boardRig {
 	t.Helper()
 	estate := boardArtifacts{}
-	gate := artifactsapi.Gate{Heads: estate, Chart: authz.NoChart{}, Marks: estate, Roster: estate,
+	gate := artifactsapi.Gate{Clock: fleettime.New(nil, nil), Heads: estate, Chart: authz.NoChart{}, Marks: estate, Roster: estate,
 		Limits:       func() artifacts.Limits { return artifacts.Limits{CompanyBytes: 1, Artifacts: 1} },
 		ExternalBase: "https://crewlet.example.com"}
 	ready, err := objectives.NewBeacon(objectives.NewMeter(nil, nil), nil)
@@ -192,7 +193,7 @@ func newBoardRig(t *testing.T) *boardRig {
 		Bootstrap: &b,
 		Artifacts: surface,
 		Datasets:  &api.DatasetsSource{Boards: surface, Data: data},
-		Sources:   queries.Sources{Work: work},
+		Sources:   queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work},
 	})
 	return &boardRig{app: app, work: work, data: data, reads: func() int {
 		mu.Lock()

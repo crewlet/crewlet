@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -20,7 +21,7 @@ func importTool(t *testing.T, writer *codeWrites) tools.SeatCallable {
 	t.Helper()
 	deps := writeDeps(newGitletHost(), writer)
 	deps.Actor = builtin.PrincipalActor
-	return operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads)},
+	return operatorToolOver(t, builtin.OperatorDeps{Code: deps, Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))},
 		builtin.CodeImportRepoTool)
 }
 

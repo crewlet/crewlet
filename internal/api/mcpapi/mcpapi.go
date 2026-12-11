@@ -102,6 +102,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -185,6 +186,10 @@ type Options struct {
 	// approval (`tools.approve`) asks whether the caller leads the seat
 	// whose run made the call, which only a guard over the chart answers.
 	Guard authz.Guard
+
+	// Clock is the fleet's time every route is decided on, one reading per
+	// request ([authz.DecidedAt]). Required: the engine's FleetTime().
+	Clock fleettime.Clock
 }
 
 // Service is the surface.
@@ -206,6 +211,7 @@ type Service struct {
 	signIns   SignIns
 	audit     operator.AuditPublisher
 	guard     authz.Guard
+	clock     fleettime.Clock
 }
 
 // New builds the surface, refusing a missing dependency by name.
@@ -237,6 +243,10 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("mcpapi: Options.Values is required: a server's header or variable is " +
 			"sealed in the fleet's secret store")
 	}
+	if opts.Clock.IsZero() {
+		return nil, errors.New("mcpapi: Options.Clock is required: a route is decided on the fleet's " +
+			"time; pass the engine's FleetTime()")
+	}
 	now := opts.Now
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
@@ -247,18 +257,18 @@ func New(opts Options) (*Service, error) {
 	}
 	guard := opts.Guard
 	if guard == nil {
-		guard = authz.ContextGuard(authz.NoChart{})
+		guard = authz.ContextGuard(authz.NoChart{}, opts.Clock)
 	}
 	return &Service{company: opts.Company, registry: registry, detail: opts.Detail,
 		restarter: opts.Restarter, checker: opts.Checker, drafts: opts.Drafts, documents: opts.Documents,
 		tools: opts.Tools, approvals: opts.Approvals, heldCalls: opts.HeldCalls, cards: opts.Cards, reviews: opts.Reviews, values: opts.Values, now: now,
-		signIns: opts.SignIns, audit: opts.Audit, guard: guard}, nil
+		signIns: opts.SignIns, audit: opts.Audit, guard: guard, clock: opts.Clock}, nil
 }
 
 // Routes registers the surface on the API's mux, every route through
 // [authz.Router] with the verb it is decided by.
 func (s *Service) Routes(mux authz.Mux) error {
-	router := authz.NewRouter(mux, s.guard)
+	router := authz.NewRouter(mux, s.guard, s.clock)
 	// OUTSIDE /mcp-servers/, whose next segment is a server's name and any
 	// name a company gives one: a literal segment there would win over the
 	// server it spells, and a server named "catalogue" would have no detail.
@@ -274,7 +284,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	// as a model's retry does, on its own verb. A router of its own renders
 	// the guard's refusal through the audit, so a refused call is recorded
 	// too.
-	restarts := authz.NewRouter(mux, s.guard).Refusing(s.refusedAudited(types.MCPServerRestart))
+	restarts := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerRestart))
 	if err := restarts.Handle("POST /mcp-servers/{name}/retry",
 		authz.Policy{Action: authz.ActionToolsRetry}.Rewriting(),
 		s.audited(types.MCPServerRestart, s.serveRestart)); err != nil {
@@ -284,7 +294,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	// server's own state as a model's check is; a draft's and an address's
 	// record nothing, so their POSTs read. Each on a router of its own whose
 	// refusal is audited, as the restart's is.
-	checks := authz.NewRouter(mux, s.guard).Refusing(s.refusedAudited(types.MCPServerCheck))
+	checks := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerCheck))
 	if err := checks.Handle("POST /mcp-servers/{name}/check",
 		authz.Policy{Action: authz.ActionToolsCheck}.Rewriting(),
 		s.audited(types.MCPServerCheck, s.serveCheck)); err != nil {
@@ -294,14 +304,14 @@ func (s *Service) Routes(mux authz.Mux) error {
 		s.audited(types.MCPServerCheck, s.serveDraftCheck)); err != nil {
 		return err
 	}
-	probes := authz.NewRouter(mux, s.guard).Refusing(s.refusedAudited(types.MCPServerProbe))
+	probes := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerProbe))
 	if err := probes.Handle("POST /mcp-probe", authz.Policy{Action: authz.ActionToolsCheck}.Reading(),
 		s.audited(types.MCPServerProbe, s.serveProbe)); err != nil {
 		return err
 	}
 	// A value is a credential: `secrets.write`, never the assistant's, with
 	// `config.write` asked in the handler (values.go).
-	values := authz.NewRouter(mux, s.guard).Refusing(s.refusedAudited(types.MCPServerStoreValue))
+	values := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerStoreValue))
 	if err := values.Handle("PUT /mcp-servers/{name}/values/{key}", authz.Policy{Action: authz.ActionSecretWrite},
 		s.audited(types.MCPServerStoreValue, s.serveValue)); err != nil {
 		return err
@@ -311,7 +321,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	// revision summary, both declared here for the assistant's preview.
 	// Letting a tool through is a write like blocking one, at the
 	// configuration verb's own step-up.
-	tools := authz.NewRouter(mux, s.guard).Refusing(s.refusedAudited(types.MCPServerSetTools))
+	tools := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerSetTools))
 	if err := tools.Handle("PUT /mcp-servers/{name}/tools",
 		authz.Policy{Action: authz.ActionConfigWrite}.Checked().Summarised(),
 		s.audited(types.MCPServerSetTools, s.serveTools)); err != nil {
@@ -321,13 +331,13 @@ func (s *Service) Routes(mux authz.Mux) error {
 	// and a sign-out ends it: `secrets.write` both, the step-up and the
 	// human-only list with it (oauth.go). A start adds a sign-in of its own
 	// (authz.Effect).
-	signIns := authz.NewRouter(mux, s.guard).Refusing(s.refusedAudited(types.MCPServerSignIn))
+	signIns := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerSignIn))
 	if err := signIns.Handle("POST /mcp-servers/{name}/oauth",
 		authz.Policy{Action: authz.ActionSecretWrite}.Creating(),
 		s.audited(types.MCPServerSignIn, s.serveStartSignIn)); err != nil {
 		return err
 	}
-	signOuts := authz.NewRouter(mux, s.guard).Refusing(s.refusedAudited(types.MCPServerSignOut))
+	signOuts := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerSignOut))
 	if err := signOuts.Handle("DELETE /mcp-servers/{name}/oauth",
 		authz.Policy{Action: authz.ActionSecretWrite},
 		s.audited(types.MCPServerSignOut, s.serveSignOut)); err != nil {
@@ -343,7 +353,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	// configuration verb's own step-up, since accepting a change can let a
 	// tool run unasked again, and a block writes a revision; the summary
 	// is declared for the assistant's preview.
-	changes := authz.NewRouter(mux, s.guard).Refusing(s.refusedAudited(types.MCPServerReviewChanges))
+	changes := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerReviewChanges))
 	if err := changes.Handle("POST /mcp-servers/{name}/changes",
 		authz.Policy{Action: authz.ActionConfigWrite}.Rewriting().Summarised(),
 		s.audited(types.MCPServerReviewChanges, s.serveChanges)); err != nil {
@@ -354,7 +364,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 	// admits a person and no agent and no assistant, and on the seat whose
 	// run made the call once the handler has read it. It acts on the held
 	// call and keeps it, as an answer to a run's question does.
-	approvals := authz.NewRouter(mux, s.guard).Refusing(s.refusedAudited(types.MCPServerApprove))
+	approvals := authz.NewRouter(mux, s.guard, s.clock).Refusing(s.refusedAudited(types.MCPServerApprove))
 	// AND THE CALL WHOLE, read on the same terms by whoever may answer it.
 	if err := approvals.Handle("GET /mcp-approvals/{id}",
 		authz.Policy{Action: authz.ActionToolsApprove, Object: authz.CallersOwnRecord},
@@ -372,7 +382,7 @@ func (s *Service) Routes(mux authz.Mux) error {
 func (s *Service) serveDetail(w http.ResponseWriter, r *http.Request) {
 	answer, err := s.detail(r.Context(), r.PathValue("name"))
 	switch {
-	case err == nil && queries.MCPReading(r.Context()) == queries.ReadingAdmin:
+	case err == nil && queries.MCPReading(r.Context(), s.clock) == queries.ReadingAdmin:
 		httpjson.Write(w, http.StatusOK, answer)
 	case err == nil:
 		httpjson.Write(w, http.StatusOK, queries.MemberMCPServer(answer))
@@ -398,7 +408,7 @@ var detailRetrySeconds = httpjson.RetrySeconds(coord.ReconcileInterval)
 var log = logging.Get("api.mcpapi")
 
 func (s *Service) serveCatalogue(w http.ResponseWriter, r *http.Request) {
-	if queries.MCPReading(r.Context()) != queries.ReadingAdmin {
+	if queries.MCPReading(r.Context(), s.clock) != queries.ReadingAdmin {
 		httpjson.Write(w, http.StatusOK, MemberCatalogue())
 		return
 	}

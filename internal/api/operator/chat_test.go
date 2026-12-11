@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -193,7 +194,7 @@ func chatSurface(t *testing.T, desk *chatDesk, audit *auditLog) *operator.Server
 	t.Helper()
 	opts := operator.Options{
 		Halves: fixed(operator.Halves{Chat: desk.half()}), Org: company,
-		Authorize: builtin.Decide(leadsNobody{}),
+		Authorize: builtin.Decide(leadsNobody{}, fleettime.New(nil, nil)),
 	}
 	if audit != nil {
 		opts.Audit = audit

@@ -268,6 +268,12 @@ type Sources struct {
 	// `operator_notices` answers; nil leaves it unregistered.
 	OperatorLimits coord.OperatorLimitsRecords
 
+	// Withheld refuses a use of a feature whatever runs the engine withholds
+	// (ADR-0209): nil where the company has it, a
+	// [*coord.FeatureWithheldError] where not, another error where this node
+	// cannot say. Nil withholds none.
+	Withheld func(coord.Feature) error
+
 	// Advisor is the advisor log's reads (ADR-0164), nil on a node that
 	// reaches no copy, which leaves the findings, the run and the notices
 	// unregistered. AdvisorModel is what the Advisor's model pass runs on.
@@ -674,10 +680,10 @@ type Sources struct {
 	// ModelChecks is each model entry's latest check, as any node reads it.
 	// Nil leaves `llm_check` unregistered.
 	ModelChecks ModelChecks
-	// FleetTime is the fleet's time, which a device sign-in's lapse and a
-	// check's loss are judged on: another node wrote each (the engine's
-	// FleetTime). Required with either source; a zero Clock panics on its
-	// first judge.
+	// FleetTime is the fleet's time, which a device sign-in's lapse, a
+	// check's loss and a caller's step-up proof are judged on: another node
+	// wrote each (the engine's FleetTime). internal/api fills it from its
+	// required Options.FleetTime; a zero Clock panics on its first judge.
 	FleetTime fleettime.Clock
 
 	// Catalogue is the model catalogue a model step suggests from. Nil
@@ -701,6 +707,20 @@ type Sources struct {
 	// internal/api fills it from the code surface its Options require, over
 	// whatever was set here. Nil leaves the code questions unregistered.
 	Code CodeSource
+}
+
+// withheld is [Sources.Withheld]'s refusal of a use of f, a record this node
+// has not read answered unavailable.
+func (s Sources) withheld(f coord.Feature) error {
+	if s.Withheld == nil {
+		return nil
+	}
+	err := s.Withheld(f)
+	var refused *coord.FeatureWithheldError
+	if err != nil && !errors.As(err, &refused) && !errors.Is(err, ErrUnavailable) {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return err
 }
 
 // clock reads the injected time, or the wall clock, in UTC either way. It is
@@ -1281,7 +1301,7 @@ func Register(r *Registry, s Sources) {
 		// THE ARTIFACTS, each decided per artifact by the artifacts' one
 		// admission and shaped by the reader's role; the listing filtered
 		// row by row rather than refused.
-		registerArtifacts(r, *s.Artifacts, s.clock)
+		registerArtifacts(r, *s.Artifacts, s.clock, s.withheld)
 	}
 	if s.ArtifactData != nil {
 		// AN ARTIFACT'S DATA, decided per artifact by the datastore's one
@@ -1412,7 +1432,7 @@ func (s Sources) reach(ctx context.Context, handle string) livestate.Reach {
 	case handle != "":
 		r.Body = authz.Decide(ctx, principal, authz.ActionSeatTrailRead,
 			authz.Object{Kind: authz.KindPerson, Owner: handle}, s.Chart,
-			s.clock()).Allowed
+			s.FleetTime).Allowed
 	}
 	return r
 }

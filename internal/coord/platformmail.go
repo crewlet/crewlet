@@ -48,7 +48,7 @@ type PlatformMail struct {
 }
 
 // MaxPlatformMailSealedBytes is the most a sealed mail may hold: the widest
-// mail a template allows, sealed, is under half of it.
+// mail a template allows fits it (platformmail.TestTheWidestInvitationFitsItsRecord).
 const MaxPlatformMailSealedBytes = 8 << 10
 
 // MaxPlatformMailKeyBytes is the longest idempotency key the hook takes.

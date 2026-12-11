@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -51,7 +52,7 @@ func TestAnEngineOffersAdMobsToolsToTheSeatsItsLaneGrants(t *testing.T) {
 	e.epoch.current.Store(c)
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{
-		Authorize: builtin.Decide(orgchart.Of(c.Org)), Requesters: turnRequesters{engine: e},
+		Authorize: builtin.Decide(orgchart.Of(c.Org), fleettime.New(nil, nil)), Requesters: turnRequesters{engine: e},
 		Growth: GrowthToolDeps(e),
 	}); err != nil {
 		t.Fatalf("Register: %v", err)

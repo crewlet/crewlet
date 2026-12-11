@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/org"
@@ -81,7 +82,7 @@ func TestTurnAnswersEveryEventOfOneUnitOfWork(t *testing.T) {
 	write("d", "agent_phase_completed", "t-2", base.Add(3*time.Second))
 
 	// Read through JSON, which is what a client actually sees.
-	got := asMap(t, answer(t, queries.Sources{Events: fleet}, "turn", map[string]any{"turn_id": "t-1"}))
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleet}, "turn", map[string]any{"turn_id": "t-1"}))
 
 	events := rows(t, got["events"])
 	if len(events) != 3 {
@@ -110,7 +111,7 @@ func TestTurnAnswersEveryEventOfOneUnitOfWork(t *testing.T) {
 	}
 	// AND ONLY THOSE, and never the node that merely HOLDS a turn: t-2 is in
 	// node-b's store alone, and it ran on agent-1.
-	other := asMap(t, answer(t, queries.Sources{Events: fleet}, "turn", map[string]any{"turn_id": "t-2"}))
+	other := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleet}, "turn", map[string]any{"turn_id": "t-2"}))
 	if nodes, _ := other["nodes"].([]any); len(nodes) != 1 || nodes[0] != "agent-1" {
 		t.Errorf("nodes for t-2 = %#v; want agent-1, the node that ran it, not node-b, which keeps it",
 			other["nodes"])
@@ -158,7 +159,7 @@ func TestATurnReadToItsCapSaysItWasCut(t *testing.T) {
 	}
 	storetest.WriteEvents(t, log, recs)
 
-	got := asMap(t, answer(t, queries.Sources{Events: fleetOf(log)}, "turn",
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}, "turn",
 		map[string]any{"turn_id": "long"}))
 	if got["truncated"] != true {
 		t.Errorf("truncated = %#v on a turn read to its cap; a reader has no "+
@@ -232,7 +233,7 @@ func TestATurnAtTheCapIsNotDoubled(t *testing.T) {
 	}
 	storetest.WriteEvents(t, log, recs)
 
-	got := asMap(t, answer(t, queries.Sources{Events: fleetOf(log)}, "turn",
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}, "turn",
 		map[string]any{"turn_id": "exact"}))
 	if n := len(rows(t, got["events"])); n != store.MaxTurnEvents {
 		t.Errorf("%d events for a turn of exactly %d; the closing read was "+
@@ -277,7 +278,7 @@ func TestATurnTheRecoveryMakesWholeIsNotReportedCut(t *testing.T) {
 	}
 	storetest.WriteEvents(t, log, recs)
 
-	got := asMap(t, answer(t, queries.Sources{Events: fleetOf(log)}, "turn",
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}, "turn",
 		map[string]any{"turn_id": "whole"}))
 	if n := len(rows(t, got["events"])); n != total {
 		t.Errorf("%d of the turn's %d events reached the answer", n, total)
@@ -296,7 +297,7 @@ func TestATurnTheRecoveryMakesWholeIsNotReportedCut(t *testing.T) {
 func TestAnUnknownTurnIsAnEmptyList(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
-	got := asMap(t, answer(t, queries.Sources{Events: fleetOf(db.Events())}, "turn",
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())}, "turn",
 		map[string]any{"turn_id": "nobody"}))
 	events, ok := got["events"].([]any)
 	if !ok {
@@ -339,7 +340,7 @@ func TestPhasesCarryPayloadsAndPage(t *testing.T) {
 		}
 	}
 
-	got := asMap(t, answer(t, queries.Sources{Events: fleetOf(log)}, "phases", map[string]any{"limit": 2}))
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}, "phases", map[string]any{"limit": 2}))
 	phases := rows(t, got["phases"])
 	if len(phases) != 2 {
 		t.Fatalf("%d phases, want the requested 2", len(phases))
@@ -357,7 +358,7 @@ func TestPhasesCarryPayloadsAndPage(t *testing.T) {
 		t.Errorf("a full page claims to be exhausted: %v", got)
 	}
 
-	last := asMap(t, answer(t, queries.Sources{Events: fleetOf(log)}, "phases", map[string]any{
+	last := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}, "phases", map[string]any{
 		"limit":       2,
 		"before_time": next["before_time"],
 		"before_id":   next["before_id"],
@@ -398,7 +399,7 @@ func rows(t *testing.T, value any) []map[string]any {
 func TestAHalfCursorIsRefused(t *testing.T) {
 	t.Parallel()
 	db := openStore(t)
-	r := registryOver(t, queries.Sources{Events: fleetOf(db.Events())})
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(db.Events())})
 	if _, err := r.Answer(everyGrant(t), "phases", map[string]any{"before_id": "x"}); err == nil {
 		t.Fatal("a before_id with no before_time was accepted")
 	}
@@ -418,7 +419,7 @@ func TestKnowledgeSaysWhenThereIsNoBackend(t *testing.T) {
 	// exactly one backend serves a company, chosen by which integration is
 	// configured, so "none is" is a fact the company establishes on its own —
 	// and it is a far more useful answer than an unknown query.
-	none := asMap(t, answer(t, queries.Sources{
+	none := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, &config.Company{Name: "Acme"}),
 	}, "knowledge", map[string]any{"q": "anything"}))
 	if none["available"] != false {
@@ -434,7 +435,7 @@ func TestKnowledgeSaysWhenThereIsNoBackend(t *testing.T) {
 	// A searcher that is wired but cannot search — an operator who configured
 	// the integration and no spaces — is a DIFFERENT state, and says so
 	// rather than answering an empty search as though it had run.
-	gated := asMap(t, answer(t, queries.Sources{
+	gated := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Knowledge: func() knowledge.Searcher { return stubSearcher{} },
 		Company:   companySource(t, &config.Company{Name: "Acme"}),
 	}, "knowledge", map[string]any{"q": "anything"}))
@@ -454,7 +455,7 @@ func TestKnowledgeSaysWhenThereIsNoBackend(t *testing.T) {
 
 	// And with no company at all, the answer names THAT rather than blaming
 	// the backend.
-	unconfigured := asMap(t, answer(t, queries.Sources{
+	unconfigured := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, nil),
 	}, "knowledge", map[string]any{"q": "anything"}))
 	if unconfigured["available"] != false {
@@ -528,7 +529,7 @@ func TestATurnNamesEveryTraceItTouchedEvenOnesTheCapDropped(t *testing.T) {
 	}
 	storetest.WriteEvents(t, log, recs)
 
-	got := asMap(t, answer(t, queries.Sources{Events: fleetOf(log)}, "turn",
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}, "turn",
 		map[string]any{"turn_id": "resumed"}))
 	traces := stringList(t, got["trace_ids"])
 	// IN FIRST-APPEARANCE ORDER, which is the order a reader follows them
@@ -558,7 +559,7 @@ func TestATurnWithNoTracesAnswersAnEmptyList(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := asMap(t, answer(t, queries.Sources{Events: fleetOf(log)}, "turn",
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}, "turn",
 		map[string]any{"turn_id": "untraced"}))
 	if got["trace_ids"] == nil {
 		// AN EMPTY LIST, never null: a client rendering `.length` on the
@@ -629,7 +630,7 @@ func TestTheEventListTakesATurnAndAWindow(t *testing.T) {
 			t.Fatalf("append %d: %v", i, err)
 		}
 	}
-	src := queries.Sources{Events: fleetOf(log)}
+	src := queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}
 
 	ids := func(params map[string]any) []string {
 		t.Helper()
@@ -675,7 +676,7 @@ func TestTheEventListTakesATurnAndAWindow(t *testing.T) {
 // rather than shown a company that did nothing.
 func TestAnInvertedWindowIsRefusedRatherThanAnsweredEmpty(t *testing.T) {
 	t.Parallel()
-	src := queries.Sources{Events: fleetOf(openStore(t).Events())}
+	src := queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(openStore(t).Events())}
 	_, err := askTranscripts(t, src, "events", map[string]any{
 		"since": "2026-04-16T12:00:00Z",
 		"until": "2026-04-16T11:00:00Z",
@@ -721,7 +722,7 @@ func TestTheTurnListsFailedFilterIsThreeValued(t *testing.T) {
 	seed("t-ok", false)
 	seed("t-bad", true)
 
-	src := queries.Sources{Events: fleetOf(log)}
+	src := queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}
 	ids := func(params map[string]any) []string {
 		t.Helper()
 		got := asMap(t, answer(t, src, "turns", params))
@@ -770,7 +771,7 @@ func TestTheTurnListEchoesItsCursorWhileThereIsMore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	src := queries.Sources{Events: fleetOf(log)}
+	src := queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}
 	cut, _ := answer(t, src, "turns", map[string]any{"limit": 1}).(map[string]any)
 	rows, _ := cut["turns"].([]store.Turn)
 	if len(rows) != 1 || rows[0].TurnID != "t-2" {
@@ -795,7 +796,7 @@ func TestTheTurnListEchoesItsCursorWhileThereIsMore(t *testing.T) {
 	if whole["next"] != nil {
 		t.Errorf("next = %#v on a page holding every turn", whole["next"])
 	}
-	empty := asMap(t, answer(t, queries.Sources{Events: fleetOf(openStore(t).Events())}, "turns", nil))
+	empty := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(openStore(t).Events())}, "turns", nil))
 	if empty["next"] != nil {
 		t.Errorf("next = %#v on an empty page", empty["next"])
 	}
@@ -829,7 +830,7 @@ func TestTwoTurnsAtOneMicrosecondAreBothOnTheWalk(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	src := queries.Sources{Events: fleetOf(log)}
+	src := queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}
 	var walked []string
 	params := map[string]any{"limit": 1}
 	for range 10 {
@@ -893,7 +894,7 @@ func TestATurnNamesEveryAttemptAtItsTrigger(t *testing.T) {
 	write("b", "agent_phase_completed", "run-2", "wk-1", base.Add(2*time.Minute))
 	write("c", "agent_phase_completed", "run-9", "wk-2", base.Add(3*time.Minute))
 
-	got := asMap(t, answer(t, queries.Sources{Events: fleetOf(log)}, "turn",
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}, "turn",
 		map[string]any{"turn_id": "run-2"}))
 
 	if got["work_key"] != "wk-1" {
@@ -948,7 +949,7 @@ func TestATurnsAttemptsAreCountedByTheirStart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got := asMap(t, answer(t, queries.Sources{Events: turnsListedOutOfStart{fleetOf(log)}}, "turn",
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: turnsListedOutOfStart{fleetOf(log)}}, "turn",
 		map[string]any{"turn_id": "run-2"}))
 	var order []any
 	for _, attempt := range rows(t, got["attempts"]) {
@@ -977,7 +978,7 @@ func TestATurnWithNoWorkKeyClaimsNoAttempts(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := asMap(t, answer(t, queries.Sources{Events: fleetOf(log)}, "turn",
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}, "turn",
 		map[string]any{"turn_id": "run-1"}))
 	if got["work_key"] != "" {
 		t.Errorf("work_key = %v, want empty", got["work_key"])
@@ -1027,7 +1028,7 @@ func TestAnOldTurnStillNamesItsAttempts(t *testing.T) {
 	write("a", "run-1", "wk-1", base)
 	write("b", "run-2", "wk-1", base.Add(2*time.Minute))
 
-	got := asMap(t, answer(t, queries.Sources{Events: fleetOf(log)}, "turn",
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleetOf(log)}, "turn",
 		map[string]any{"turn_id": "run-2"}))
 
 	if got["work_key"] != "wk-1" {
@@ -1072,7 +1073,7 @@ func TestATurnAndItsAttemptsAreReadAtOneInstant(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := asMap(t, answer(t, queries.Sources{Events: fleet}, "turn",
+	got := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleet}, "turn",
 		map[string]any{"turn_id": "run-1"}))
 
 	if n := len(rows(t, got["events"])); n != 1 {
@@ -1120,7 +1121,7 @@ func TestAnEmptyKnowledgeSearchCarriesTheModes(t *testing.T) {
 		Degraded: knowledge.DegradedNoEmbeddings,
 		Coverage: knowledge.Coverage{Nodes: []knowledge.NodeCoverage{}},
 	}}
-	sources := queries.Sources{
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Knowledge: func() knowledge.Searcher { return searcher },
 		Company:   companySource(t, &config.Company{Name: "Acme"}),
 	}
@@ -1156,7 +1157,7 @@ func TestKnowledgeHonoursTheModeAndCarriesItsOutcome(t *testing.T) {
 			BucketsMissing: 32,
 		},
 	}}
-	sources := queries.Sources{
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Knowledge: func() knowledge.Searcher { return searcher },
 		Company:   companySource(t, &config.Company{Name: "Acme"}),
 	}
@@ -1213,7 +1214,7 @@ func TestALongSearchPhraseIsRefusedNamingTheLimit(t *testing.T) {
 	}
 
 	w := &stubWork{}
-	_, err := askNative(t, queries.Sources{Work: &stubWork{}, WorkSearch: w},
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}, WorkSearch: w},
 		"work_search", map[string]any{"q": long})
 	refused("work_search", err)
 	if w.searchText != "" {
@@ -1221,7 +1222,7 @@ func TestALongSearchPhraseIsRefusedNamingTheLimit(t *testing.T) {
 	}
 
 	var asked knowledge.Mode
-	sources := queries.Sources{
+	sources := queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Knowledge: func() knowledge.Searcher { return modalSearcher{asked: &asked} },
 		Company:   companySource(t, &config.Company{Name: "Acme"}),
 	}
@@ -1234,7 +1235,7 @@ func TestALongSearchPhraseIsRefusedNamingTheLimit(t *testing.T) {
 	}
 	// AT THE BOUND it is a search on both.
 	at := strings.Repeat("p", knowledge.MaxQueryBytes)
-	if _, err := askNative(t, queries.Sources{Work: &stubWork{}, WorkSearch: w},
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}, WorkSearch: w},
 		"work_search", map[string]any{"q": at}); err != nil {
 		t.Errorf("work_search at the bound: %v", err)
 	}
@@ -1279,7 +1280,7 @@ func TestTheKnowledgeQuestionSearchesPagesOnlyWithDoclet(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			var calls atomic.Int32
-			sources := queries.Sources{
+			sources := queries.Sources{FleetTime: fleettime.New(nil, nil),
 				Knowledge: func() knowledge.Searcher { return countingSearcher{calls: &calls} },
 				Company:   companySource(t, &config.Company{Name: "Acme"}),
 			}

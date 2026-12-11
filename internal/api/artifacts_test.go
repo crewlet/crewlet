@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/artifactupload"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -41,7 +42,7 @@ type apiArtifacts struct{}
 
 // artifactsGate is the artifacts' one admission over estate, with no chart.
 func artifactsGate(estate apiArtifacts) artifactsapi.Gate {
-	return artifactsapi.Gate{Heads: estate, Chart: authz.NoChart{}, Marks: estate, Roster: estate,
+	return artifactsapi.Gate{Clock: fleettime.New(nil, nil), Heads: estate, Chart: authz.NoChart{}, Marks: estate, Roster: estate,
 		Limits:       func() artifacts.Limits { return artifacts.Limits{CompanyBytes: 1, Artifacts: 1} },
 		ExternalBase: "https://crewlet.example.com"}
 }
@@ -225,7 +226,7 @@ func TestTheArtifactsRoutesAndQuestionsShareOneMux(t *testing.T) {
 	a := newApp(t, api.Options{
 		Runtime:   &fakeRuntime{},
 		Artifacts: surface,
-		Sources:   queries.Sources{Artifacts: &queries.ArtifactsSource{Gate: gate, Reads: estate}},
+		Sources:   queries.Sources{FleetTime: fleettime.New(nil, nil), Artifacts: &queries.ArtifactsSource{Gate: gate, Reads: estate}},
 	})
 	page := "/artifacts/" + apiPage.String()
 	for _, tc := range []struct {

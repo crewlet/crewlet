@@ -1574,6 +1574,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 	return RunnerInput{
 		Task:    resumeTask(in),
 		Compact: e.compactorFor(company),
+		Fleet:   e.FleetTime(),
 		// THE RUNNER NEEDS IT TOO, not just the loop. This field reaches
 		// runner.Config.Reply, which is what submit_work's own citation
 		// check reads — so a resumed turn with this unset accepted
@@ -3336,6 +3337,10 @@ const (
 	// answer.
 	waitPause sandbox.Condition = "pause"
 
+	// waitHold: whatever runs the company holds it. Moved by the watch that
+	// sees the hold lifted (companyhold.go).
+	waitHold sandbox.Condition = "hold"
+
 	// waitTurnEngine — the company configures no model. Moved by the apply
 	// that brings one.
 	waitTurnEngine sandbox.Condition = "turn_engine"
@@ -3672,6 +3677,13 @@ func (e *Engine) mayResumeAnswer(_ context.Context, handle string) (sandbox.Refu
 			Reason: "this node has not yet read whether the seat is paused"}, true
 	case c.Paused:
 		return sandbox.Refusal{Condition: waitPause, Reason: "a person paused this seat"}, true
+	case c.Held:
+		hold, _ := e.companyHeld()
+		reason := "the company is on hold"
+		if hold != nil {
+			reason = holdReason(hold)
+		}
+		return sandbox.Refusal{Condition: waitHold, Reason: reason}, true
 	case !c.TurnEngineReady:
 		return sandbox.Refusal{Condition: waitTurnEngine, Reason: "no turn engine"}, true
 	case !c.AdmitsTriggers:
@@ -4115,6 +4127,7 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	// and reports lifted.
 	e.forgetPauseHold(seat.ID)
 	e.forgetModelHold(seat.ID)
+	e.forgetCompanyHold(seat.ID)
 	// AND WHAT IT READ OF THE SEAT'S HELD CONVERSATIONS: the next holder reads its own.
 	e.conversations.forget(seat.ID)
 	// AND THE TOOL SESSIONS OF ITS EXECUTOR RUNS, which the seat's next

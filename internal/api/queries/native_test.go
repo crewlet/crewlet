@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/org"
@@ -484,7 +485,7 @@ func asGrants(t *testing.T, id string, grants ...iam.Grant) context.Context {
 // board answering "no work" would say the opposite of what is true.
 func TestTheNativeQuestionsAreAbsentWithoutTheirReaders(t *testing.T) {
 	for _, what := range []string{"work_items", "work_item", "pages", "page", "containers"} {
-		if _, err := askNative(t, queries.Sources{}, what, nil); !errors.Is(err, queries.ErrUnknown) {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil)}, what, nil); !errors.Is(err, queries.ErrUnknown) {
 			t.Errorf("%s on a node with no native backend answered %v, want unknown", what, err)
 		}
 	}
@@ -500,7 +501,7 @@ func TestTheNativeQuestionsAreAbsentWithoutTheirReaders(t *testing.T) {
 // for a company with tool skills off and the second does.
 func TestTheContainersNameTheToolSkillsSpace(t *testing.T) {
 	company := &config.Company{}
-	src := queries.Sources{
+	src := queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Pages:   &stubPages{},
 		Company: func() (*config.Company, *org.Organization) { return company, nil },
 	}
@@ -535,11 +536,11 @@ func TestTheContainersNameTheToolSkillsSpace(t *testing.T) {
 func TestAReadThatFailedIsNotRenderedAsEmpty(t *testing.T) {
 	sentinel := errors.New("the store could not be reached")
 	w := &stubWork{err: sentinel}
-	if _, err := askNative(t, queries.Sources{Work: w}, "work_items", nil); !errors.Is(err, sentinel) {
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_items", nil); !errors.Is(err, sentinel) {
 		t.Errorf("a failed board read answered %v, want the failure", err)
 	}
 	p := &stubPages{err: sentinel}
-	if _, err := askNative(t, queries.Sources{Pages: p}, "pages", nil); !errors.Is(err, sentinel) {
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "pages", nil); !errors.Is(err, sentinel) {
 		t.Errorf("a failed page listing answered %v, want the failure", err)
 	}
 }
@@ -548,12 +549,12 @@ func TestAReadThatFailedIsNotRenderedAsEmpty(t *testing.T) {
 // to an operator as a dead link, not as the server being broken.
 func TestAMissingRecordIsNotFound(t *testing.T) {
 	w := &stubWork{err: worklet.ErrNoTask}
-	_, err := askNative(t, queries.Sources{Work: w}, "work_item", map[string]any{"id": "ENG-999"})
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_item", map[string]any{"id": "ENG-999"})
 	if !errors.Is(err, queries.ErrNotFound) {
 		t.Errorf("a missing item answered %v, want not-found", err)
 	}
 	p := &stubPages{err: doclet.ErrNotFound}
-	_, err = askNative(t, queries.Sources{Pages: p}, "page", map[string]any{"id": "nope"})
+	_, err = askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "page", map[string]any{"id": "nope"})
 	if !errors.Is(err, queries.ErrNotFound) {
 		t.Errorf("a missing page answered %v, want not-found", err)
 	}
@@ -568,7 +569,7 @@ func TestAMissingRecordIsNotFound(t *testing.T) {
 // answer that can disagree with the first.
 func TestTheItemQueryAsksForEveryPart(t *testing.T) {
 	w := &stubWork{}
-	if _, err := askNative(t, queries.Sources{Work: w}, "work_item",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_item",
 		map[string]any{"id": "ENG-1"}); err != nil {
 		t.Fatalf("work_item: %v", err)
 	}
@@ -592,7 +593,7 @@ func TestTheItemQueryStandsTheDueDateOnTheCompanyClock(t *testing.T) {
 	}
 	now := time.Date(2031, time.April, 17, 6, 30, 0, 0, time.UTC)
 	w := &stubWork{}
-	src := queries.Sources{
+	src := queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Work:    w,
 		Now:     func() time.Time { return now },
 		Company: companySource(t, &config.Company{Timezone: "America/Los_Angeles"}),
@@ -621,7 +622,7 @@ func TestTheItemQueryStandsTheDueDateOnTheCompanyClock(t *testing.T) {
 func TestTheItemQueryAsksWithTheChart(t *testing.T) {
 	w := &stubWork{}
 	cfg := company(t)
-	if _, err := askNative(t, queries.Sources{
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Work: w, Company: companySource(t, cfg),
 	}, "work_item", map[string]any{"id": "ENG-1"}); err != nil {
 		t.Fatalf("work_item: %v", err)
@@ -645,7 +646,7 @@ func TestTheTurnsQuestionFollowsTheCursorAtTheCallersPage(t *testing.T) {
 		Turns: []worklet.TaskTurn{{TurnID: "run-2", Ordinal: 2, Tokens: 900}},
 		Next:  "41",
 	}}
-	got, err := askNative(t, queries.Sources{Work: w}, "work_item_turns",
+	got, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_item_turns",
 		map[string]any{"id": "ENG-1", "cursor": "88", "limit": 500})
 	if err != nil {
 		t.Fatalf("work_item_turns: %v", err)
@@ -659,12 +660,12 @@ func TestTheTurnsQuestionFollowsTheCursorAtTheCallersPage(t *testing.T) {
 		t.Errorf("answered %#v, want the reader's page with its cursor", got)
 	}
 
-	if _, err := askNative(t, queries.Sources{Work: w}, "work_item_turns",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_item_turns",
 		map[string]any{}); !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("no id answered %v, want bad_params", err)
 	}
 	gone := &stubWork{err: worklet.ErrNoTask}
-	if _, err := askNative(t, queries.Sources{Work: gone}, "work_item_turns",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: gone}, "work_item_turns",
 		map[string]any{"id": "ENG-404"}); !errors.Is(err, queries.ErrNotFound) {
 		t.Errorf("a task that does not exist answered %v, want not_found", err)
 	}
@@ -684,7 +685,7 @@ func TestTheThreadQuestionFollowsTheCursorAtTheCallersPage(t *testing.T) {
 		Comments:       []worklet.Comment{{ID: "c-21", Body: "older"}},
 		CommentsCursor: "1700000000:c-20",
 	}}
-	got, err := askNative(t, queries.Sources{Work: w}, "work_comments",
+	got, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_comments",
 		map[string]any{"item": "ENG-1", "cursor": "1800000000:c-41", "limit": 500})
 	if err != nil {
 		t.Fatalf("work_comments: %v", err)
@@ -699,14 +700,14 @@ func TestTheThreadQuestionFollowsTheCursorAtTheCallersPage(t *testing.T) {
 	if answer["next_cursor"] != "1700000000:c-20" || answer["key"] != "ENG-1" {
 		t.Errorf("the answer lost the next cursor or the key: %v", answer)
 	}
-	if _, err := askNative(t, queries.Sources{Work: w}, "work_comments",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_comments",
 		map[string]any{}); err == nil {
 		t.Error("a thread asked of no item was answered")
 	}
 	// AN EMPTY THREAD IS A LIST: an absent key reads like an answer that
 	// failed to carry one.
 	w.detail = worklet.TaskDetail{Task: worklet.Task{ID: "t-2", Key: "ENG-2"}}
-	got, _ = askNative(t, queries.Sources{Work: w}, "work_comments",
+	got, _ = askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_comments",
 		map[string]any{"item": "ENG-2"})
 	if list, ok := got.(map[string]any)["comments"].([]worklet.Comment); !ok || list == nil {
 		t.Errorf("an empty thread answered %v rather than an empty list", got)
@@ -720,7 +721,7 @@ func TestTheThreadQuestionFollowsTheCursorAtTheCallersPage(t *testing.T) {
 	}
 	// ONE COMMENT'S CONVERSATION IS NARROWED BY THE READ, so its cursor is
 	// that conversation's and not the task's.
-	if _, err := askNative(t, queries.Sources{Work: w}, "work_comments",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_comments",
 		map[string]any{"item": "ENG-2", "thread": " c-7 ", "with_root": true}); err != nil {
 		t.Fatalf("work_comments with a thread: %v", err)
 	}
@@ -735,7 +736,7 @@ func TestTheThreadQuestionFollowsTheCursorAtTheCallersPage(t *testing.T) {
 // nothing assigned.
 func TestABoardFilterReachesTheReader(t *testing.T) {
 	w := &stubWork{}
-	if _, err := askNative(t, queries.Sources{Work: w}, "work_items", map[string]any{
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_items", map[string]any{
 		"container": "project:eng", "assignee": "swe", "tag": "urgent",
 		"status": "todo,in_progress", "q": "deploy", "limit": 10,
 	}); err != nil {
@@ -779,7 +780,7 @@ func TestAnAbsentContainerIsNeither(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := &stubWork{}
-			if _, err := askNative(t, queries.Sources{Work: w}, "work_items", tc.params); err != nil {
+			if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_items", tc.params); err != nil {
 				t.Fatalf("work_items: %v", err)
 			}
 			if w.query.Scope.Workspace != tc.workspace || w.query.Scope.Project != tc.project {
@@ -793,13 +794,13 @@ func TestAnAbsentContainerIsNeither(t *testing.T) {
 // tool-skill pages, everything but them, and everything.
 func TestSkillsIsThreeStated(t *testing.T) {
 	p := &stubPages{}
-	if _, err := askNative(t, queries.Sources{Pages: p}, "pages", nil); err != nil {
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "pages", nil); err != nil {
 		t.Fatalf("pages: %v", err)
 	}
 	if p.filter.Skills != nil {
 		t.Errorf("an absent `skills` reached the reader as %v", *p.filter.Skills)
 	}
-	if _, err := askNative(t, queries.Sources{Pages: p}, "pages", map[string]any{"skills": false}); err != nil {
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "pages", map[string]any{"skills": false}); err != nil {
 		t.Fatalf("pages: %v", err)
 	}
 	if p.filter.Skills == nil || *p.filter.Skills {
@@ -820,7 +821,7 @@ func TestAPageContainerReachesTheReaderCanonical(t *testing.T) {
 	t.Parallel()
 	for _, raw := range []string{"eng", " Eng ", "ENG"} {
 		p := &stubPages{}
-		if _, err := askNative(t, queries.Sources{Pages: p}, "pages",
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "pages",
 			map[string]any{"container": raw}); err != nil {
 			t.Fatalf("pages: %v", err)
 		}
@@ -828,7 +829,7 @@ func TestAPageContainerReachesTheReaderCanonical(t *testing.T) {
 			t.Errorf("pages container=%q reached the reader as %q, want ENG",
 				raw, p.filter.Container)
 		}
-		if _, err := askNative(t, queries.Sources{Pages: p}, "page_activity",
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "page_activity",
 			map[string]any{"container": raw}); err != nil {
 			t.Fatalf("page_activity: %v", err)
 		}
@@ -846,7 +847,7 @@ func TestAPageContainerReachesTheReaderCanonical(t *testing.T) {
 func TestAPageListingCarriesItsTotalAndCursor(t *testing.T) {
 	p := &stubPages{list: []doclet.Summary{{ID: "p1", Title: "Runbooks"}}}
 	p.total, p.after = 412, "next-window"
-	got, err := askNative(t, queries.Sources{Pages: p}, "pages",
+	got, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "pages",
 		map[string]any{"container": "ENG", "roots": true, "after": "cursor-1", "limit": 500})
 	if err != nil {
 		t.Fatalf("pages: %v", err)
@@ -861,14 +862,14 @@ func TestAPageListingCarriesItsTotalAndCursor(t *testing.T) {
 	}
 	// ROOTS AND A PARENT ARE OPPOSITE QUESTIONS, refused rather than one
 	// silently winning.
-	_, err = askNative(t, queries.Sources{Pages: p}, "pages",
+	_, err = askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "pages",
 		map[string]any{"roots": true, "parent": "p1"})
 	if !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("roots with a parent answered %v, want bad params", err)
 	}
 	// AND A CURSOR THE READER REFUSES IS THE CALLER'S MISTAKE.
 	p.err = fmt.Errorf("wrapped: %w", doclet.ErrBadCursor)
-	_, err = askNative(t, queries.Sources{Pages: p}, "pages", map[string]any{"after": "junk"})
+	_, err = askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "pages", map[string]any{"after": "junk"})
 	if !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("a refused cursor answered %v, want bad params", err)
 	}
@@ -885,25 +886,25 @@ func TestAPageListingCarriesItsTotalAndCursor(t *testing.T) {
 func TestAPageListingsOrderReachesTheReader(t *testing.T) {
 	t.Parallel()
 	p := &stubPages{}
-	if _, err := askNative(t, queries.Sources{Pages: p}, "pages",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "pages",
 		map[string]any{"skills": true, "order": "newest"}); err != nil {
 		t.Fatalf("pages: %v", err)
 	}
 	if p.filter.Order != doclet.OrderNewest {
 		t.Errorf("order=newest reached the reader as %q", p.filter.Order)
 	}
-	if _, err := askNative(t, queries.Sources{Pages: p}, "pages", nil); err != nil {
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "pages", nil); err != nil {
 		t.Fatalf("pages: %v", err)
 	}
 	if p.filter.Order != "" {
 		t.Errorf("an absent order reached the reader as %q, want the reader's own", p.filter.Order)
 	}
-	_, err := askNative(t, queries.Sources{Pages: p}, "pages", map[string]any{"order": "oldest"})
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "pages", map[string]any{"order": "oldest"})
 	if !errors.Is(err, queries.ErrBadParams) || !strings.Contains(err.Error(), "newest") {
 		t.Errorf("an unknown order answered %v, want bad params naming the orders", err)
 	}
 	p.err = fmt.Errorf("wrapped: %w", doclet.ErrUnservedOrder)
-	_, err = askNative(t, queries.Sources{Pages: p}, "pages", map[string]any{"order": "newest"})
+	_, err = askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Pages: p}, "pages", map[string]any{"order": "newest"})
 	if !errors.Is(err, queries.ErrBadParams) || !strings.Contains(err.Error(), "skills=true") {
 		t.Errorf("an unserved order answered %v, want bad params naming skills=true", err)
 	}
@@ -913,7 +914,7 @@ func TestAPageListingsOrderReachesTheReader(t *testing.T) {
 // nothing: a board that answered empty for `status=done` (which is not a
 // status here) would send somebody looking for the missing items.
 func TestAnUnknownStatusIsRefusedNamingTheSet(t *testing.T) {
-	_, err := askNative(t, queries.Sources{Work: &stubWork{}}, "work_items",
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}}, "work_items",
 		map[string]any{"status": "finished"})
 	if !errors.Is(err, queries.ErrBadParams) {
 		t.Fatalf("an unknown status answered %v, want bad params", err)
@@ -933,7 +934,7 @@ func TestTheBoardCarriesItsOwnTotalAndReadLevel(t *testing.T) {
 		Rows:      []worklet.TaskRow{{ID: "i1", Key: "ENG-1"}},
 		TotalHint: 42, Level: statelog.ReadStale, Complete: true,
 	}}
-	got, err := askNative(t, queries.Sources{Work: w}, "work_items", nil)
+	got, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_items", nil)
 	if err != nil {
 		t.Fatalf("work_items: %v", err)
 	}
@@ -967,7 +968,7 @@ func TestAReadThisNodeCannotServeYetIsUnavailableRatherThanFailed(t *testing.T) 
 		Detail: "this node is 40 000 records behind", RetryAfter: 12 * time.Second,
 	}}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Work: work})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work})
 
 	_, err := r.Answer(asGrants(t, "", iam.GrantWorklet), "work_items", map[string]any{})
 	if !errors.Is(err, queries.ErrUnavailable) {
@@ -1013,7 +1014,7 @@ func TestAFloorOnAnotherLogIsBadParamsAndARebuiltStreamIsNot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r := queries.NewRegistry()
-			queries.Register(r, queries.Sources{Work: &stubWork{err: tc.err}})
+			queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{err: tc.err}})
 			_, err := r.Answer(asGrants(t, "", iam.GrantWorklet), "work_items",
 				map[string]any{})
 			if !errors.Is(err, tc.want) {
@@ -1055,7 +1056,7 @@ func TestAFeedsRequestMistakeIsBadParamsAndItsFaultIsNot(t *testing.T) {
 	} {
 		t.Run(what.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := askAsOperator(t, queries.Sources{Work: &stubWork{err: mistake}},
+			_, err := askAsOperator(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{err: mistake}},
 				what.name, what.args)
 			if !errors.Is(err, queries.ErrBadParams) {
 				t.Errorf("a refused request answered %v, want %v", err, queries.ErrBadParams)
@@ -1064,7 +1065,7 @@ func TestAFeedsRequestMistakeIsBadParamsAndItsFaultIsNot(t *testing.T) {
 				strings.Contains(detail, "statelog") {
 				t.Errorf("a refused request is told %q, a package's words", detail)
 			}
-			_, err = askAsOperator(t, queries.Sources{Work: &stubWork{err: fault}},
+			_, err = askAsOperator(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{err: fault}},
 				what.name, what.args)
 			if err == nil || errors.Is(err, queries.ErrBadParams) ||
 				errors.Is(err, queries.ErrUnavailable) {
@@ -1106,7 +1107,7 @@ func TestARefusalWaitingCannotClearIsUnavailableWithNoHint(t *testing.T) {
 				refused.RetryAfter = 12 * time.Second
 			}
 			r := queries.NewRegistry()
-			queries.Register(r, queries.Sources{Work: &stubWork{err: refused}})
+			queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{err: refused}})
 
 			_, err := r.Answer(asGrants(t, "", iam.GrantWorklet), "work_items",
 				map[string]any{})
@@ -1131,7 +1132,7 @@ func TestARefusalAboutTheRequestIsNeverReclassifiedAsUnavailable(t *testing.T) {
 		RetryAfter: time.Second}
 	work := &stubWork{err: fmt.Errorf("%w: %w", worklet.ErrTooBroad, behind)}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Work: work})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work})
 
 	_, err := r.Answer(asGrants(t, "", iam.GrantWorklet), "work_items", map[string]any{})
 	if !errors.Is(err, queries.ErrBadParams) {
@@ -1157,7 +1158,7 @@ func TestACursorTheTrackerRefusesIsBadParams(t *testing.T) {
 		"work_comments": {"item": "ENG-1", "cursor": "stale"},
 	} {
 		r := queries.NewRegistry()
-		queries.Register(r, queries.Sources{Work: &stubWork{err: refused}})
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{err: refused}})
 		_, err := r.Answer(asGrants(t, "", iam.GrantWorklet), what, params)
 		if !errors.Is(err, queries.ErrBadParams) || !errors.Is(err, worklet.ErrBadCursor) {
 			t.Errorf("%s answered a refused cursor with %v, want ErrBadParams", what, err)
@@ -1203,7 +1204,7 @@ func TestAReadNoCopyCouldAnswerIsUnavailable(t *testing.T) {
 		{"the board on a store held closed", "work_items", map[string]any{},
 			&stubWork{err: closed}},
 	} {
-		_, err := askNative(t, queries.Sources{Work: tc.work}, tc.what, tc.params)
+		_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: tc.work}, tc.what, tc.params)
 		if !errors.Is(err, queries.ErrUnavailable) || errors.Is(err, queries.ErrBadParams) {
 			t.Errorf("%s: a read no copy could answer = %v, want %v and never %v", tc.name,
 				err, queries.ErrUnavailable, queries.ErrBadParams)
@@ -1232,7 +1233,7 @@ func TestAViewStripTakesTheContainerTheBoardTakes(t *testing.T) {
 			// AS ANA, because the strip is personalised by the
 			// CALLER's own seat now: a `viewer=` parameter was a
 			// free choice of whose pins to read.
-			if _, err := askAsSeat(t, queries.Sources{Work: w}, "ana",
+			if _, err := askAsSeat(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "ana",
 				"work_views", map[string]any{"container": tc.raw}); err != nil {
 				t.Fatalf("work_views: %v", err)
 			}
@@ -1251,7 +1252,7 @@ func TestAViewStripTakesTheContainerTheBoardTakes(t *testing.T) {
 	// with no views from one that does not exist.
 	for _, raw := range []string{"", "team:eng", "project:", "ENG"} {
 		w := &stubWork{}
-		_, err := askNative(t, queries.Sources{Work: w}, "work_views",
+		_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_views",
 			map[string]any{"container": raw})
 		if !errors.Is(err, queries.ErrBadParams) {
 			t.Errorf("container=%q answered %v, want a bad-parameter refusal", raw, err)
@@ -1289,7 +1290,7 @@ func TestTheProjectsListingCarriesItsArchivalSetAndOrdering(t *testing.T) {
 		if tc.sort != "" {
 			args["sort"] = tc.sort
 		}
-		if _, err := askNative(t, queries.Sources{Work: w}, "work_projects",
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_projects",
 			args); err != nil {
 			t.Fatalf("work_projects%+v: %v", args, err)
 		}
@@ -1320,7 +1321,7 @@ func TestTheProjectsListingCarriesItsArchivalSetAndOrdering(t *testing.T) {
 		{"sort", "-progress", "sort"},
 	} {
 		w := &stubWork{}
-		_, err := askNative(t, queries.Sources{Work: w}, "work_projects",
+		_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_projects",
 			map[string]any{tc.key: tc.value})
 		if !errors.Is(err, queries.ErrBadParams) {
 			t.Errorf("%s=%s answered %v, want a bad-parameter refusal",
@@ -1357,7 +1358,7 @@ func TestAProjectDetailClassesWhatIsMissing(t *testing.T) {
 		{"no type", fmt.Errorf("worklet: no type \"epic\": %w", worklet.ErrNoType),
 			queries.ErrBadParams},
 	} {
-		_, err := askNative(t, queries.Sources{Work: &stubWork{err: tc.err}},
+		_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{err: tc.err}},
 			"work_project", map[string]any{"key": "ENG", "for_type": "epic"})
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: answered %v, want %v", tc.name, err, tc.want)
@@ -1387,7 +1388,7 @@ func TestAStripIsPersonalisedByTheCallerAlone(t *testing.T) {
 
 	// THE CALLER'S OWN, never a handle in the bag.
 	w := &stubWork{}
-	if _, err := askAsSeat(t, queries.Sources{Work: w}, "ada-okonkwo",
+	if _, err := askAsSeat(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "ada-okonkwo",
 		"work_views", map[string]any{"container": "workspace"}); err != nil {
 
 		t.Fatalf("work_views: %v", err)
@@ -1401,7 +1402,7 @@ func TestAStripIsPersonalisedByTheCallerAlone(t *testing.T) {
 	// parameter does not exist, so there is no way to ask for somebody
 	// else's pins at all.
 	w = &stubWork{}
-	if _, err := askAsSeat(t, queries.Sources{Work: w}, "ada-okonkwo",
+	if _, err := askAsSeat(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "ada-okonkwo",
 		"work_views", map[string]any{
 			"container": "workspace", "viewer": "somebody.else",
 		}); err != nil {
@@ -1415,7 +1416,7 @@ func TestAStripIsPersonalisedByTheCallerAlone(t *testing.T) {
 	// AND AN UNBOUND CALLER'S STRIP IS THEIRS, under their login.
 	w = &stubWork{}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Work: w})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w})
 	if _, err := r.Answer(everyGrant(t), "work_views",
 		map[string]any{"container": "workspace"}); err != nil {
 
@@ -1437,7 +1438,7 @@ func TestAStripIsPersonalisedByTheCallerAlone(t *testing.T) {
 func TestPinnedCountsReachTheReaderOnlyForARecord(t *testing.T) {
 	t.Parallel()
 	w := &stubWork{}
-	if _, err := askAsSeat(t, queries.Sources{Work: w}, "ada-okonkwo", "work_views",
+	if _, err := askAsSeat(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "ada-okonkwo", "work_views",
 		map[string]any{"container": "workspace", "counts": "true"}); err != nil {
 		t.Fatalf("counts for the caller: %v", err)
 	}
@@ -1451,7 +1452,7 @@ func TestPinnedCountsReachTheReaderOnlyForARecord(t *testing.T) {
 	nobody := iam.Principal{ID: uuid.New(), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantWorklet}}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Work: w})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w})
 	if _, err := r.Answer(iam.WithPrincipal(t.Context(), nobody), "work_views",
 		map[string]any{"container": "workspace", "counts": "true"}); !errors.Is(
 		err, queries.ErrBadParams) {
@@ -1463,7 +1464,7 @@ func TestPinnedCountsReachTheReaderOnlyForARecord(t *testing.T) {
 	}
 
 	w = &stubWork{}
-	if _, err := askAsSeat(t, queries.Sources{Work: w}, "ada-okonkwo", "work_views",
+	if _, err := askAsSeat(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "ada-okonkwo", "work_views",
 		map[string]any{"container": "workspace"}); err != nil {
 		t.Fatalf("a strip without counts: %v", err)
 	}
@@ -1488,7 +1489,7 @@ func TestAGroupedAnswerReachesTheCaller(t *testing.T) {
 		Totals:   []worklet.Total{{Key: "points:sum", Column: "points", Op: "sum"}},
 		Complete: true,
 	}}
-	got, err := askNative(t, queries.Sources{Work: w}, "work_items",
+	got, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_items",
 		map[string]any{"container": "project:eng", "group_by": "status"})
 	if err != nil {
 		t.Fatalf("work_items: %v", err)
@@ -1532,7 +1533,7 @@ func TestAroundReachesTheCallerAndIsNullWhenAbsent(t *testing.T) {
 			worklet.Answer{Complete: true}, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := askNative(t, queries.Sources{Work: &stubWork{
+			got, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{
 				answer: tc.answer}}, "work_items", tc.params)
 			if err != nil {
 				t.Fatalf("work_items: %v", err)
@@ -1606,7 +1607,7 @@ func newStubs(q sessionQuestion) stubs {
 
 // sources are s as a registry is wired with them.
 func (s stubs) sources() queries.Sources {
-	return queries.Sources{Work: s.work, Pages: s.pages, Code: s.code, Artifacts: artifactsSeam(s.arts)}
+	return queries.Sources{FleetTime: fleettime.New(nil, nil), Work: s.work, Pages: s.pages, Code: s.code, Artifacts: artifactsSeam(s.arts)}
 }
 
 // sessionQuestions are EVERY question on this surface that reads a
@@ -2034,7 +2035,7 @@ func TestTheCallersFloorReachesEveryNativeQuestion(t *testing.T) {
 					{[]any{want.String(), other.String()}, []statelog.Position{want, other}},
 				} {
 					work, pages := &stubWork{}, &stubPages{}
-					src := queries.Sources{Work: work, Pages: pages}
+					src := queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work, Pages: pages}
 					args := map[string]any{"min_position": named.value}
 					if level != "" {
 						args["read_level"] = level
@@ -2056,7 +2057,7 @@ func TestTheCallersFloorReachesEveryNativeQuestion(t *testing.T) {
 			// AND A MALFORMED ONE IS REFUSED AS BAD PARAMETERS, naming
 			// the key, rather than silently read as no floor.
 			work, pages := &stubWork{}, &stubPages{}
-			src := queries.Sources{Work: work, Pages: pages}
+			src := queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work, Pages: pages}
 			args := map[string]any{"min_position": "4711"}
 			for k, v := range tc.args {
 				args[k] = v
@@ -2080,7 +2081,7 @@ func TestTheCallersFloorReachesEveryNativeQuestion(t *testing.T) {
 // resolve to nobody, a quieter wrong answer than the refusal.
 func TestTheViewerIsTheCallersOwnSeat(t *testing.T) {
 	w := &stubWork{}
-	if _, err := askAsSeat(t, queries.Sources{Work: w}, "ada", "work_items",
+	if _, err := askAsSeat(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "ada", "work_items",
 		map[string]any{"assignee": "ada"}); err != nil {
 
 		t.Fatalf("work_items: %v", err)
@@ -2097,7 +2098,7 @@ func TestTheViewerIsTheCallersOwnSeat(t *testing.T) {
 	// AND A CALLER WHO NAMES ONE IS REFUSED, which is the parameter being
 	// gone rather than ignored: a key nothing parses widens an answer
 	// silently, so the grammar refuses it.
-	if _, err := askAsSeat(t, queries.Sources{Work: &stubWork{}}, "ada",
+	if _, err := askAsSeat(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: &stubWork{}}, "ada",
 		"work_items", map[string]any{"viewer": "someone.else"}); err == nil {
 
 		t.Error("a caller named a viewer and was answered")
@@ -2115,7 +2116,7 @@ func TestTheViewerIsTheCallersOwnSeat(t *testing.T) {
 func TestAnUnknownChangeKindIsRefusedRatherThanFilteringToNothing(t *testing.T) {
 	t.Parallel()
 	w := &stubWork{}
-	_, err := askNative(t, queries.Sources{Work: w}, "work_activity", map[string]any{
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_activity", map[string]any{
 		"container": "workspace", "kinds": "status,promoted",
 	})
 	if !errors.Is(err, queries.ErrBadParams) || !strings.Contains(err.Error(), "promoted") {
@@ -2133,7 +2134,7 @@ func TestAnUnknownChangeKindIsRefusedRatherThanFilteringToNothing(t *testing.T) 
 	for _, kind := range worklet.ChangeKinds {
 		all = append(all, string(kind))
 	}
-	if _, err := askNative(t, queries.Sources{Work: w}, "work_activity", map[string]any{
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_activity", map[string]any{
 		"container": "workspace", "kinds": strings.Join(all, ","),
 	}); err != nil {
 		t.Fatalf("every change kind this build has was refused: %v", err)
@@ -2156,7 +2157,7 @@ func TestAnUnknownChangeKindIsRefusedRatherThanFilteringToNothing(t *testing.T) 
 // still exists.
 func TestAnUnknownActorKindIsRefusedRatherThanFilteringToNothing(t *testing.T) {
 	w := &stubWork{}
-	if _, err := askNative(t, queries.Sources{Work: w}, "work_activity", map[string]any{
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_activity", map[string]any{
 		"container": "workspace", "actor_kinds": "root",
 	}); err == nil {
 		t.Fatal("work_activity accepted actor_kinds=root — nothing is written " +
@@ -2170,7 +2171,7 @@ func TestAnUnknownActorKindIsRefusedRatherThanFilteringToNothing(t *testing.T) {
 	// AND THE KINDS THE ENGINE DOES WRITE UNDER ALL ARRIVE, in the order
 	// they were named — a gate that refused everything would pass the case
 	// above and take the screen with it.
-	if _, err := askNative(t, queries.Sources{Work: w}, "work_activity", map[string]any{
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "work_activity", map[string]any{
 		"container": "workspace", "actor_kinds": "operator, human",
 	}); err != nil {
 		t.Fatalf("work_activity naming two real actor kinds: %v", err)
@@ -2189,7 +2190,7 @@ func TestAnUnknownActorKindIsRefusedRatherThanFilteringToNothing(t *testing.T) {
 func TestEverySavedViewIsTheCallersAndCountedOnlyForARecord(t *testing.T) {
 	t.Parallel()
 	w := &stubWork{}
-	if _, err := askAsSeat(t, queries.Sources{Work: w}, "ada-okonkwo",
+	if _, err := askAsSeat(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "ada-okonkwo",
 		"work_saved_views", map[string]any{"counts": "true"}); err != nil {
 		t.Fatalf("every view, counted, for the caller: %v", err)
 	}
@@ -2201,7 +2202,7 @@ func TestEverySavedViewIsTheCallersAndCountedOnlyForARecord(t *testing.T) {
 
 	// `viewer=` IS NOT A PARAMETER: whose views is never a typed name.
 	w = &stubWork{}
-	if _, err := askAsSeat(t, queries.Sources{Work: w}, "ada-okonkwo",
+	if _, err := askAsSeat(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w}, "ada-okonkwo",
 		"work_saved_views", map[string]any{"viewer": "somebody-else"}); err != nil {
 		t.Fatalf("every view with a stray viewer=: %v", err)
 	}
@@ -2213,7 +2214,7 @@ func TestEverySavedViewIsTheCallersAndCountedOnlyForARecord(t *testing.T) {
 	nobody := iam.Principal{ID: uuid.New(), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantWorklet}}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Work: w})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: w})
 	if _, err := r.Answer(iam.WithPrincipal(t.Context(), nobody), "work_saved_views",
 		map[string]any{"counts": "true"}); !errors.Is(err, queries.ErrBadParams) {
 		t.Errorf("counts for a caller with no record answered %v, want a "+
@@ -2242,7 +2243,7 @@ func TestAnAskedPersonReadsTheItemWithoutWorklet(t *testing.T) {
 	ask := func(work *stubWork, ctx context.Context) (any, error) {
 		t.Helper()
 		r := queries.NewRegistry()
-		queries.Register(r, queries.Sources{Work: work, Chart: flatChart{}})
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Work: work, Chart: flatChart{}})
 		return r.Answer(ctx, "work_item", map[string]any{"id": "ENG-1"})
 	}
 	refusalOf := func(err error) queries.Refusal {

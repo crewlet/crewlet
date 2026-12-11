@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -59,7 +60,7 @@ func TestAPresenceRowRefusesAReadGrantAndAdmitsAnApprovedOne(t *testing.T) {
 	t.Parallel()
 	keyboard := iam.Principal{ID: uuid.New(), Login: "jane.doe", Seat: "jane",
 		Kind: iam.KindPerson, Stage: iam.StageActive, Grants: iam.AllGrants,
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	through := func(scope iam.AssistScope) iam.Principal {
 		p := keyboard
 		p.Via, p.AssistScope = iam.AssistName(uuid.Must(uuid.NewV7())), scope
@@ -126,13 +127,13 @@ func TestAPresenceRowRefusesAReadGrantAndAdmitsAnApprovedOne(t *testing.T) {
 		for _, object := range []Object{self, {Kind: KindPerson, Owner: other, ID: other},
 			{Kind: KindCompany}, {}} {
 			if d := Decide(t.Context(), through(iam.AssistScopeRead), a, object, NoChart{},
-				time.Now()); d.Allowed {
+				fleettime.New(nil, nil)); d.Allowed {
 				t.Errorf("%s (%q) about %+v through a read grant was admitted", a,
 					r.presence, object)
 			}
 			exec := Decide(t.Context(), through(iam.AssistScopeExec), a, object, NoChart{},
-				time.Now())
-			want := Decide(t.Context(), keyboard, a, object, NoChart{}, time.Now())
+				fleettime.New(nil, nil))
+			want := Decide(t.Context(), keyboard, a, object, NoChart{}, fleettime.New(nil, nil))
 			switch {
 			case listed && (exec.Allowed || exec.Reason != ReasonAssistRefused):
 				t.Errorf("%s is on the human-only list and an exec grant decided %+v", a, exec)

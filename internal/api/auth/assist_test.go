@@ -455,21 +455,22 @@ func TestAnAssistGrantNeverProvesAFresherIdentityThanItsSession(t *testing.T) {
 	derivedAt := rig.call(rig.guard, http.MethodGet, "/agents", rig.withCookie).principal.ReauthAt
 	g := rig.mustDerive(readRequest())
 
-	rig.dir.identity.Session.ProvedAt = rig.at // a step-up after the grant
+	rig.dir.identity.Session.ProvedAt = fleettime.New(func() time.Time { return rig.at }, nil).Proved() // a step-up after the grant
 	fresh := rig.call(rig.guard, http.MethodGet, "/agents", rig.withCookie).principal.ReauthAt
-	if !fresh.After(derivedAt) {
-		t.Fatalf("the rig's step-up did not move the session's proof: %s then %s", derivedAt, fresh)
+	if !fresh.Shown().After(derivedAt.Shown()) {
+		t.Fatalf("the rig's step-up did not move the session's proof: %s then %s",
+			derivedAt.Shown(), fresh.Shown())
 	}
 	rig.do(g, get("/agents"))
 	if got := rig.seen().principal.ReauthAt; !got.Equal(derivedAt) {
-		t.Errorf("the grant proved %s, want the deriving request's %s", got, derivedAt)
+		t.Errorf("the grant proved %s, want the deriving request's %s", got.Shown(), derivedAt.Shown())
 	}
 
-	rig.dir.identity.Session.ProvedAt = rig.at.Add(-24 * time.Hour) // older than the ceiling
+	rig.dir.identity.Session.ProvedAt = fleettime.New(func() time.Time { return rig.at.Add(-24 * time.Hour) }, nil).Proved() // older than the ceiling
 	stale := rig.call(rig.guard, http.MethodGet, "/agents", rig.withCookie).principal.ReauthAt
 	rig.do(g, get("/agents"))
 	if got := rig.seen().principal.ReauthAt; !got.Equal(stale) {
-		t.Errorf("the grant proved %s, want the rows' older %s", got, stale)
+		t.Errorf("the grant proved %s, want the rows' older %s", got.Shown(), stale.Shown())
 	}
 }
 

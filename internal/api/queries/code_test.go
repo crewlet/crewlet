@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -330,7 +331,7 @@ func TestACodeQuestionHandsTheReaderTheCallersWholeFreshness(t *testing.T) {
 				statelog.Freshness{Level: statelog.ReadStale, MaxLag: 30 * time.Second, MaxLagSeq: 250}},
 		} {
 			stub := &stubCode{}
-			if _, err := askNative(t, queries.Sources{Code: stub}, q.what, with(tc.params)); err != nil {
+			if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, q.what, with(tc.params)); err != nil {
 				t.Errorf("%s, %s: %v", q.what, tc.name, err)
 				continue
 			}
@@ -347,7 +348,7 @@ func TestACodeQuestionHandsTheReaderTheCallersWholeFreshness(t *testing.T) {
 			"a level that is not one":        {"read_level": "eventual"},
 		} {
 			stub := &stubCode{}
-			if _, err := askNative(t, queries.Sources{Code: stub}, q.what, with(params)); !errors.Is(err,
+			if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, q.what, with(params)); !errors.Is(err,
 				queries.ErrBadParams) || len(stub.asked) != 0 {
 				t.Errorf("%s, %s: answered %v having asked the reader %d times, want bad_params before it",
 					q.what, name, err, len(stub.asked))
@@ -372,7 +373,7 @@ func TestAQuestionAsksForPathOwnersAndGatesOnlyWhereItsCallerNamesThem(t *testin
 	t.Parallel()
 	for _, q := range codeQuestions {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, q.what, q.args); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, q.what, q.args); err != nil {
 			t.Fatalf("%s: %v", q.what, err)
 		}
 		if got := stub.last(); got.PathOwners || got.Gates {
@@ -392,7 +393,7 @@ func TestAQuestionAsksForPathOwnersAndGatesOnlyWhereItsCallerNamesThem(t *testin
 			false, false},
 	} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_repo", tc.args); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_repo", tc.args); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if got := stub.last(); got.PathOwners != tc.owners || got.Gates != tc.gates {
@@ -402,7 +403,7 @@ func TestAQuestionAsksForPathOwnersAndGatesOnlyWhereItsCallerNamesThem(t *testin
 	}
 	for _, key := range []string{"path_owners", "gates"} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_repo",
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_repo",
 			map[string]any{"name": "web", key: "yes"}); !errors.Is(err, queries.ErrBadParams) ||
 			len(stub.asked) != 0 {
 			t.Errorf("%s=yes: answered %v having asked the reader %d times, want bad_params before it",
@@ -433,7 +434,7 @@ func TestAListingAsksForTheProtectedRepositoriesOnlyWhereItsCallerNamesThem(t *t
 		{"not protected, spelled out", map[string]any{"protected": "false"}, false},
 	} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_repos", tc.args); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_repos", tc.args); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if got := stub.last(); got.Protected != tc.want {
@@ -442,7 +443,7 @@ func TestAListingAsksForTheProtectedRepositoriesOnlyWhereItsCallerNamesThem(t *t
 		}
 	}
 	stub := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_repos",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_repos",
 		map[string]any{"protected": "yes"}); !errors.Is(err, queries.ErrBadParams) || len(stub.asked) != 0 {
 		t.Errorf("protected=yes: answered %v having asked the reader %d times, want bad_params before it", err,
 			len(stub.asked))
@@ -469,7 +470,7 @@ func TestARepositoriesListingAsksUnderThePrefixItsCallerTyped(t *testing.T) {
 		{"a prefix typed with spaces", map[string]any{"prefix": " api- "}, "api-"},
 	} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_repos", tc.args); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_repos", tc.args); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if got := stub.last(); got.Prefix != tc.want {
@@ -555,7 +556,7 @@ func TestACodeQuestionRefusesInThisSurfacesVocabulary(t *testing.T) {
 				stub := &stubCode{answer: func(gitlet.ReadQuery) (gitlet.ReadAnswer, error) {
 					return gitlet.ReadAnswer{}, tc.err
 				}}
-				_, err := askNative(t, queries.Sources{Code: stub}, q.what, q.args)
+				_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, q.what, q.args)
 				tc.check(t, stub.last().Repo, err)
 			}
 		})
@@ -583,7 +584,7 @@ func TestWhoReadARepositoryIsDecidedBeforeAnythingIsRead(t *testing.T) {
 	ask := func(t *testing.T, stub *stubCode, grants ...iam.Grant) (any, error) {
 		t.Helper()
 		r := queries.NewRegistry()
-		queries.Register(r, queries.Sources{Code: stub})
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub})
 		return r.Answer(asGrants(t, "", grants...), "code_repo_readers", map[string]any{"name": "web"})
 	}
 	for name, unserved := range map[string]error{"a node serving Gitlet": nil,
@@ -632,7 +633,7 @@ func TestACodeQuestionAsksTheGitletAppBeforeAnythingIsRead(t *testing.T) {
 	}
 	stub := &stubCode{}
 	r := queries.NewRegistry()
-	queries.Register(r, queries.Sources{Code: stub})
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub})
 	walked := 0
 	for _, what := range r.Names() {
 		if !strings.HasPrefix(what, "code_") || what == "code_repo_readers" {

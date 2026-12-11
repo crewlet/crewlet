@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -31,7 +32,7 @@ func TestAConfigurationWriteAsksForARecentProof(t *testing.T) {
 	proof := time.Now().Add(-2 * time.Hour)
 	stale := iam.Principal{ID: uuid.New(), Login: "jane.doe",
 		Kind: iam.KindPerson, Stage: iam.StageActive, Grants: iam.AllGrants,
-		ReauthAt: proof.Add(time.Hour)}
+		ReauthAt: fleettime.New(func() time.Time { return proof }, nil).LapseIn(time.Hour)}
 	serve := func(method, path string) (int, map[string]any) {
 		req := httptest.NewRequest(method, path, strings.NewReader(companyJSONDoc))
 		req = req.WithContext(iam.WithPrincipal(req.Context(), stale))

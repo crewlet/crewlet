@@ -144,9 +144,9 @@ type AssistClaims struct {
 	// RequestDigest is the approved request's [opkey.RequestDigestOf], 64
 	// hex digits, exec only.
 	RequestDigest string `json:"d,omitempty"`
-	// ReauthCeiling is the deriving request's step-up instant; the
-	// re-composed principal's is never later.
-	ReauthCeiling time.Time `json:"r"`
+	// ReauthCeiling is the deriving request's step-up ceiling, a lapse on the
+	// fleet's time; the re-composed principal's is never later.
+	ReauthCeiling fleettime.Lapse `json:"r"`
 	// Expires is when the grant stops being accepted, the soonest of its
 	// scope's lifetime and the session's deadlines, on the fleet's time.
 	Expires fleettime.Deadline `json:"e"`
@@ -315,7 +315,7 @@ func (d *Delegations) Derive(ctx context.Context, req AssistRequest) (exec.Grant
 	claims := AssistClaims{
 		Grant: id, Principal: p.ID, Credential: p.Via,
 		Conversation: req.Conversation, Turn: req.Turn, Scope: req.Scope,
-		ReauthCeiling: p.ReauthAt.UTC(), Expires: expires,
+		ReauthCeiling: p.ReauthAt, Expires: expires,
 	}
 	if req.Scope == iam.AssistScopeExec {
 		u, urlErr := req.Request.URL()
@@ -645,9 +645,7 @@ func (g *Guard) assist(r *http.Request, candidate string) (*http.Request, *Refus
 		return refused()
 	}
 	p.Via, p.AssistScope = iam.AssistName(claims.Grant), claims.Scope
-	if claims.ReauthCeiling.Before(p.ReauthAt) {
-		p.ReauthAt = claims.ReauthCeiling
-	}
+	p.ReauthAt = p.ReauthAt.Sooner(claims.ReauthCeiling)
 
 	switch claims.Scope {
 	case iam.AssistScopeRead:

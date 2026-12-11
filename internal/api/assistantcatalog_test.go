@@ -47,7 +47,7 @@ func everySurfaceApp(t *testing.T) *api.App {
 	t.Helper()
 	operators, err := operator.New(withSeatControls(operator.Options{
 		Halves:    func() (operator.Halves, bool) { return operator.Halves{}, false },
-		Authorize: builtin.Decide(authz.NoChart{}),
+		Authorize: builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil)),
 		Audit:     &recordedAudit{},
 	}))
 	if err != nil {

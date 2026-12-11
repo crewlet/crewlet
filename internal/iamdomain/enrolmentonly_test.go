@@ -33,7 +33,7 @@ func TestASessionThatMayOnlyEnrolIsReadBackAsOne(t *testing.T) {
 				_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 					Lineage: lineage, Person: person,
 					AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
-					ProvedAt:          time.Now().UTC(),
+					ProvedAt:          fleettime.New(nil, nil).Proved(),
 					EnrolmentOnly:     tc.restricted, OpID: "session:" + lineage,
 				})
 				return err

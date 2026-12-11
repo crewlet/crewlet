@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -53,7 +54,7 @@ func TestARepositoryReadAnswersTheAddressItIsClonedFrom(t *testing.T) {
 		return gitlet.ReadAnswer{Repo: repo, Position: at, Level: statelog.ReadStale}, nil
 	}}
 	base := "https://crewlet.example.com"
-	s := queries.Sources{Code: stub, DashboardBase: func() string { return base }}
+	s := queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub, DashboardBase: func() string { return base }}
 	for _, asked := range []string{"web", "old-web"} {
 		reply, err := askRepo(t, s, asked)
 		if err != nil {
@@ -88,7 +89,7 @@ func TestARepositoryReadAnswersTheAddressItIsClonedFrom(t *testing.T) {
 func TestARepositoryListingAsksItsKindAndOrder(t *testing.T) {
 	t.Parallel()
 	stub := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_repos",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_repos",
 		map[string]any{"kind": "scratch", "sort": "pushed"}); err != nil {
 		t.Fatalf("code_repos of one kind by last push: %v", err)
 	}
@@ -96,13 +97,13 @@ func TestARepositoryListingAsksItsKindAndOrder(t *testing.T) {
 		asked.RepoSort != gitlet.RepoSortPushed {
 		t.Errorf("code_repos of one kind by last push asked %+v", asked)
 	}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_repos", map[string]any{}); err != nil {
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_repos", map[string]any{}); err != nil {
 		t.Fatalf("code_repos: %v", err)
 	}
 	if asked := stub.last(); asked.RepoKind != "" || asked.RepoSort != "" {
 		t.Errorf("code_repos naming neither asked %+v, want the zeros", asked)
 	}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_counts",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_counts",
 		map[string]any{"parts": "changes,repos"}); err != nil {
 		t.Fatalf("code_counts of both parts: %v", err)
 	}

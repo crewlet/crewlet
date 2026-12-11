@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 )
 
@@ -15,7 +16,7 @@ func TestACountsQuestionAsksItsScopeAndParts(t *testing.T) {
 	t.Parallel()
 	for _, parts := range []any{"changes", "changes, changes", []any{"changes", "changes"}} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_counts", map[string]any{"repo": "web",
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_counts", map[string]any{"repo": "web",
 			"parts": parts}); err != nil {
 			t.Fatalf("the counts of web's %v: %v", parts, err)
 		}
@@ -26,7 +27,7 @@ func TestACountsQuestionAsksItsScopeAndParts(t *testing.T) {
 		}
 	}
 	stub := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_counts", map[string]any{}); err != nil {
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_counts", map[string]any{}); err != nil {
 		t.Fatalf("the counts naming no part: %v", err)
 	}
 	if asked := stub.last(); asked.Kind != gitlet.ReadCounts || asked.Counts != nil || asked.Repo != "" {
@@ -35,7 +36,7 @@ func TestACountsQuestionAsksItsScopeAndParts(t *testing.T) {
 	}
 	for _, parts := range []any{"nope", "changes,nope", 7} {
 		none := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: none}, "code_counts", map[string]any{"parts": parts}); !errors.Is(err, queries.ErrBadParams) || len(none.asked) != 0 {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: none}, "code_counts", map[string]any{"parts": parts}); !errors.Is(err, queries.ErrBadParams) || len(none.asked) != 0 {
 			t.Errorf("parts %v answered %v having read %d, want bad_params", parts, err, len(none.asked))
 		}
 	}
@@ -48,7 +49,7 @@ func TestACountsQuestionAsksItsScopeAndParts(t *testing.T) {
 		{"code_repo", map[string]any{"name": "web", "repo_facts": "true"}, gitlet.ReadRepo},
 	} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, q.what, q.params); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, q.what, q.params); err != nil {
 			t.Fatalf("%s with its facts: %v", q.what, err)
 		}
 		if asked := stub.last(); asked.Kind != q.kind || !asked.RepoFacts {
@@ -56,7 +57,7 @@ func TestACountsQuestionAsksItsScopeAndParts(t *testing.T) {
 		}
 	}
 	none := &stubCode{}
-	if _, err := askNative(t, queries.Sources{Code: none}, "code_repos", map[string]any{"repo_facts": "yes"}); !errors.Is(err, queries.ErrBadParams) || len(none.asked) != 0 {
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: none}, "code_repos", map[string]any{"repo_facts": "yes"}); !errors.Is(err, queries.ErrBadParams) || len(none.asked) != 0 {
 		t.Errorf("repo_facts=yes answered %v having read %d, want bad_params", err, len(none.asked))
 	}
 }
@@ -74,7 +75,7 @@ func TestTheQueuePartIsAskedByName(t *testing.T) {
 		{"changes,queue", gitlet.CountsQuery{Changes: true, Queue: true}},
 	} {
 		stub := &stubCode{}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_counts", map[string]any{"parts": tc.parts}); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_counts", map[string]any{"parts": tc.parts}); err != nil {
 			t.Fatalf("parts=%s: %v", tc.parts, err)
 		}
 		if asked := stub.last(); asked.Kind != gitlet.ReadCounts || asked.Counts == nil || *asked.Counts != tc.want {

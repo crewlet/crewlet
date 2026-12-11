@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
@@ -108,7 +109,7 @@ func callFor(t *testing.T, tool tools.Callable, turn *turnctx.Turn, args map[str
 // ([callerHolding]).
 func gated(deps builtin.Deps) builtin.Deps {
 	if deps.Authorize == nil {
-		deps.Authorize = builtin.Decide(authz.NoChart{})
+		deps.Authorize = builtin.Decide(authz.NoChart{}, fleettime.New(nil, nil))
 	}
 	// THE COMPOSER A FAMILY'S CASE WIRED, handed to the registry as a seat's
 	// registry is handed one (internal/engine's equip), so the gate binds the
@@ -1126,7 +1127,7 @@ func fullDeps(t *testing.T) builtin.Deps {
 		Episodes: &episodeStore{}, Diary: &diaryStore{},
 		Onboarding: &onboardingStore{},
 		// AND THE WITHDRAWAL, both its halves.
-		Withdraw: builtin.WithdrawDeps{Resolver: (&resolverFake{}).as, Desk: &deskFake{}},
+		Withdraw: builtin.WithdrawDeps{Clock: fleettime.New(nil, nil), Resolver: (&resolverFake{}).as, Desk: &deskFake{}},
 		// EVERY builtin, so a test that asks "is each one classified" asks
 		// about the whole registry: a dependency left out omits its tools,
 		// and the tables above then check them against nothing.
@@ -1168,16 +1169,16 @@ func fullDeps(t *testing.T) builtin.Deps {
 		// AND THE HEALTH TOOLS, over a lease table and the Gitlet nodes' status
 		// scatter, each with the requester ceiling's halves beside it
 		// (code_status's code half wired as the code reads are).
-		Health: builtin.HealthDeps{Leases: coordmem.New(), Requesters: codeRequesters(),
+		Health: builtin.HealthDeps{Clock: fleettime.New(nil, nil), Leases: coordmem.New(), Requesters: codeRequesters(),
 			Chart: chartLeads, Status: &statusAsker{}, Code: codeDeps(newGitletHost())},
 		// AND THE SSH TOOLS, over a document that reaches no server, with the
 		// requester ceiling's halves beside them.
-		SSH: builtin.SSHDeps{Servers: &fakeServers{cfg: &config.Company{}}, Requesters: codeRequesters(),
+		SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil), Servers: &fakeServers{cfg: &config.Company{}}, Requesters: codeRequesters(),
 			Chart: chartLeads},
 		// AND A DELEGATE'S VERDICT, over a desk holding no request.
 		Delegated: builtin.DelegatedDeps{Desk: &fakeDesk{}},
 		// AND THE GROWTH TOOLS, one fake product's, at no seat's level.
-		Growth: builtin.GrowthDeps{Products: []builtin.GrowthProduct{&fakeAds{levels: map[string]growth.Level{}}},
+		Growth: builtin.GrowthDeps{Clock: fleettime.New(nil, nil), Products: []builtin.GrowthProduct{&fakeAds{levels: map[string]growth.Level{}}},
 			Requesters: codeRequesters(), Chart: chartLeads, Audit: &growthAudit{}},
 		// AND THE ATLAS, over the settings acme runs, and an agent's two
 		// records in it, over its log and a day's count.

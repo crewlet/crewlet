@@ -189,7 +189,9 @@ type Session struct {
 	// about one sign-in. A step-up opens a new session, so this is written
 	// once and the log's volume follows sign-ins, not requests. Zero is
 	// "nothing was proved" (a Tier A token's exchange), never "long ago".
-	ProvedAt time.Time `json:"proved_at,omitzero"`
+	// Stamped at the fleet's earliest, so no node counts it fresh late
+	// (ADR-0203).
+	ProvedAt fleettime.Proved `json:"proved_at,omitzero"`
 
 	// EnrolmentOnly marks a session that may do nothing but ENROL A SECOND
 	// FACTOR: opened by a password alone (a sign-in, step-up or redemption)

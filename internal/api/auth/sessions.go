@@ -772,19 +772,16 @@ func windowOf(policy func() config.SignInPolicy) proofWindow {
 	return func() time.Duration { return policy().StepUp }
 }
 
-// stamp gives p the deadline a proof taken at provedAt earns: the proof plus
-// the window.
+// stamp gives p the ceiling a proof earns: the proof plus the window, a
+// [fleettime.Lapse] judged at the fleet's latest, so no node honours the proof
+// past its window (ADR-0203).
 //
-// A ZERO provedAt STAMPS NOTHING, which [iam.Principal.Proved] reads as stale:
-// a session that proved nothing — a row this node has not applied yet — must
-// never read as fresh, and a proof of the zero instant plus an hour would read
-// as long stale only by luck.
-func (w proofWindow) stamp(p *iam.Principal, provedAt time.Time) {
-	if provedAt.IsZero() {
-		p.ReauthAt = time.Time{}
-		return
-	}
-	p.ReauthAt = provedAt.Add(w())
+// A ZERO PROOF STAMPS THE ZERO LAPSE, which [iam.Principal.Proved] reads as
+// stale: a session that proved nothing — a row this node has not applied yet
+// — must never read as fresh, and a proof of the zero instant plus an hour
+// would read as long stale only by luck.
+func (w proofWindow) stamp(p *iam.Principal, proved fleettime.Proved) {
+	p.ReauthAt = proved.Lapse(w())
 }
 
 // personID parses the id a bearer carries.

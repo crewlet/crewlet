@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -128,9 +129,9 @@ func TestASeatsModelIsShownTheCodeWritesOnlyWhereItsTierReachesThem(t *testing.T
 	e.epoch.current.Store(c)
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, builtin.Deps{
-		Authorize:  builtin.Decide(orgchart.Of(c.Org)),
+		Authorize:  builtin.Decide(orgchart.Of(c.Org), fleettime.New(nil, nil)),
 		Requesters: turnRequesters{engine: e},
-		Code: builtin.CodeDeps{Code: unreadCode{}, Writer: unwrittenCode{}, Holder: unwrittenCode{},
+		Code: builtin.CodeDeps{Clock: fleettime.New(nil, nil), Code: unreadCode{}, Writer: unwrittenCode{}, Holder: unwrittenCode{},
 			Requesters: turnRequesters{engine: e}, Chart: orgchart.Of(c.Org)},
 	}); err != nil {
 		t.Fatalf("Register: %v", err)

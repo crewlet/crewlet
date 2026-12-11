@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -61,7 +62,7 @@ func withdrawRigAuthorized(t *testing.T, runs map[string]sandbox.PendingRun,
 	desk := &deskFake{runs: runs}
 	tool := registered(t, builtin.Deps{
 		Work:       builtin.WorkDeps{Reader: trk, Writer: trk.as},
-		Withdraw:   builtin.WithdrawDeps{Resolver: res.as, Desk: desk, Chart: ctoChart{}},
+		Withdraw:   builtin.WithdrawDeps{Clock: fleettime.New(nil, nil), Resolver: res.as, Desk: desk, Chart: ctoChart{}},
 		Requesters: people,
 	}, builtin.WithdrawAskTool)
 	return tool, trk, res, desk

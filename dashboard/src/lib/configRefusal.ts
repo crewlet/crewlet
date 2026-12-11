@@ -25,6 +25,8 @@ export interface RefusalWords {
   readonly message: string;
   /** Reading the document again is the way forward. */
   readonly reload: boolean;
+  /** A feature the company's plan withholds: the plan page to ask for it on. */
+  readonly planPage?: string;
 }
 
 /**
@@ -87,6 +89,7 @@ export function configRefusalWords(
         message:
           refusal.problems.map((p) => p.said || p.message).join(" ") || "The engine refused it.",
         reload: false,
+        ...(refusal.planPage ? { planPage: refusal.planPage } : {}),
       };
   }
 }

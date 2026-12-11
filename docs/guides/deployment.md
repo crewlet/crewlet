@@ -364,7 +364,12 @@ minutes, and its start, refused only when it stands more than 60 seconds past th
 time can be (its clock less its offset, plus the most the measure can err
 by) and the judging node reads it at the earliest, so two clocks' errors make
 a deadline late by at most twice the sum of the two bounds and never early,
-however far either clock stands from the fleet's. A check's
+however far either clock stands from the fleet's. A person's
+[step-up](../concepts/identity-and-access.md#some-gestures-ask-how-recently-you-proved-who-you-are)
+proof goes the other way: the node that took it stamps the instant at the earliest
+the fleet's time can be and every node judges its window at the latest, so the
+proof is honoured at most until its window ends, never late, and refused early by
+at most twice the sum of the two bounds. A check's
 [running attempt](../concepts/gitlet.md#who-runs-a-check) is stamped and aged the same
 way, so a home whose clock runs ahead never ends a live check; a check box's
 own token is taken two hours past its expiry, since the attempt's row is what
@@ -377,7 +382,8 @@ its measure errs by more than an hour (a Slack install link: by more than
 3 minutes 45 seconds; a session, an assistant grant, a machine token, a
 password link, an invitation and an artifact's ticket: by more than
 10 seconds, so each is honoured at most 40 seconds late, where a healthy
-measure errs by about a second). Then a deadline is honoured late, or refused
+measure errs by about a second; a step-up proof likewise, so it is refused at
+most 40 seconds early, where an hour a side could end a short window at once). Then a deadline is honoured late, or refused
 early, by the difference between the two raw clocks, and a signing node ahead
 of the fleet stamps a later expiry than it should.
 
@@ -1280,8 +1286,8 @@ A node whose memory cannot hold the engine's lines, the readings' floor and
 the first set among them, and one run (or the set line) does not start; nor
 does one hosting boxes with no line of its own (`container` boxes with a
 memory of their own) whose memory cannot hold the engine's lines. On eight
-cores or fewer such a node needs 2 569 MiB with `data`, `ingress` and `seats`
-at the default `node.max_concurrent`, and 2 272 MiB running only seats at
+cores or fewer such a node needs 2 666 MiB with `data`, `ingress` and `seats`
+at the default `node.max_concurrent`, and 2 369 MiB running only seats at
 `node.max_concurrent` 8. Its error names its memory and what bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
@@ -2122,7 +2128,7 @@ Every figure above is of the memory the executor's pools, the answers in flight,
 [page cache](#the-page-cache) and the read lane leave: a Gitlet node keeps them first and sizes
 Gitlet by what is left
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)), 107 MiB for the
-transcript reads its API answers and 2 123 MiB where it runs seats too, and 38 MiB for each further set of stage buffers and 20 MiB for each further reading its memory backs past its floors, 284 MiB for the answers in flight, a
+transcript reads its API answers and 2 215 MiB where it runs seats too, and 38 MiB for each further set of stage buffers and 20 MiB for each further reading its memory backs past its floors, 284 MiB for the answers in flight, a
 sixteenth of its memory for the page cache and 128 MiB a core for git's reads, so give it that much more. They are the executor's in-process pools alone: a node
 running seats also holds its harness calls and boxes
 ([Replica count](#replica-count)). On 2 GiB of memory in all, such a node's pools

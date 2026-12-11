@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -38,7 +39,7 @@ func relaunchHanded(t *testing.T, c *Company, handle string, tc *turnctx.Turn,
 
 	t.Helper()
 	recorder := &relaunchRecorder{}
-	r, err := c.RunnerFor(t.Context(), handle, tools.NewRegistry(), RunnerInput{
+	r, err := c.RunnerFor(t.Context(), handle, tools.NewRegistry(), RunnerInput{Fleet: fleettime.New(nil, nil),
 		Task: "fix the failing test", Reply: turn.ToolReply(""), Launcher: recorder,
 		Sessions: testSessions(t), Resume: resume,
 		Turn: runner.Turn{RunID: tc.RunID, ConversationKey: tc.ConversationKey, Context: tc},
@@ -378,7 +379,7 @@ func TestABaseContinuationRefusedBeforeItsHarnessWroteIsToldItsTurnAgain(t *test
 	k := newConversingLaunch(t, 0, 0)
 	k.log.endedOn(k.key, "t-1", "s-1", "T1's transcript", 42000)
 	l := k.launcher("t2", k.read("t2"))
-	first, err := k.c.RunnerFor(k.ctx, k.seat.Handle(), tools.NewRegistry(), RunnerInput{
+	first, err := k.c.RunnerFor(k.ctx, k.seat.Handle(), tools.NewRegistry(), RunnerInput{Fleet: fleettime.New(nil, nil),
 		Task: "fix the failing test", Reply: turn.ToolReply(""), Launcher: l, Sessions: testSessions(t),
 		Fence: k.e.seatFence(k.seat.Handle()),
 		Turn:  runner.Turn{RunID: "t2", ConversationKey: k.key, Context: l.turn},

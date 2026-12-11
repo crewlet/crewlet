@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -23,7 +24,7 @@ func heldOperate(t *testing.T, args map[string]any) sandbox.Ask {
 	t.Helper()
 	cfg, o, chart := sshFixture(t)
 	reg := tools.NewRegistry()
-	if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Servers: &fakeServers{cfg: cfg},
+	if _, err := builtin.Register(reg, builtin.Deps{SSH: builtin.SSHDeps{Clock: fleettime.New(nil, nil), Servers: &fakeServers{cfg: cfg},
 		Requesters: healthRequesters(), Chart: chart}}); err != nil {
 		t.Fatal(err)
 	}

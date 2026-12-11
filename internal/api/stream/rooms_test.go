@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/presence"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -137,9 +138,9 @@ func newRoomNode(t *testing.T, broker *memory.Broker, name string, acc *access,
 			ID: id, Token: id + "-token-long-enough-to-pass", Grants: []iam.Grant{iam.GrantWorklet},
 		})
 	}
-	guard := auth.New(&b).BindSeats(auth.SeatBindings{
+	guard := auth.New(&b, fleettime.New(nil, nil)).BindSeats(auth.SeatBindings{
 		Directory: watchBindings(bound), Chart: watchSeats(bound)})
-	svc := buildService(t, stream.Options{Rooms: stream.Rooms{Access: acc, Stores: stores{},
+	svc := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil), Rooms: stream.Rooms{Access: acc, Stores: stores{},
 		Presence: hub}})
 	srv := httptest.NewServer(stream.Handler(guard, auth.NewCSRF(&b), svc, nil, nil))
 	t.Cleanup(srv.Close)
@@ -445,7 +446,7 @@ func TestATrashedArtifactsRoomSaysItIsInTheTrash(t *testing.T) {
 // read again what it missed.
 func TestANarrowingHoldsTheDatastoreUntilItIsDecided(t *testing.T) {
 	t.Parallel()
-	svc := buildService(t, stream.Options{Rooms: stream.Rooms{Access: newAccess(),
+	svc := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil), Rooms: stream.Rooms{Access: newAccess(),
 		Stores: stores{}, Presence: nopPresence{}}})
 	c := stream.NewClient(roomReader("erin"))
 	svc.Hub().Register(c)
@@ -492,7 +493,7 @@ func TestAnUndecidableRedecisionHoldsTheRoom(t *testing.T) {
 			t.Parallel()
 			acc := newAccess()
 			acc.set("erin", sheet, artifacts.RoleViewer)
-			svc := buildService(t, stream.Options{Rooms: stream.Rooms{Access: acc,
+			svc := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil), Rooms: stream.Rooms{Access: acc,
 				Stores: stores{}, Presence: nopPresence{}}})
 			c := stream.NewClient(roomReader("erin"))
 			svc.Hub().Register(c)
@@ -564,7 +565,7 @@ func waitAsked(t *testing.T, acc *access, n int) {
 // such room sees nothing. One encode serves readers who see the same rows.
 func TestADatastorePushIsShapedPerReader(t *testing.T) {
 	t.Parallel()
-	svc := buildService(t, stream.Options{Rooms: stream.Rooms{Access: newAccess(),
+	svc := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil), Rooms: stream.Rooms{Access: newAccess(),
 		Stores: stores{}, Presence: nopPresence{}}})
 	members := map[string]*stream.Client{}
 	for record, role := range map[string]artifacts.Role{"dana": artifacts.RoleEditor,
@@ -624,7 +625,7 @@ func TestADatastorePushIsShapedPerReader(t *testing.T) {
 // re-read: the frame stays inside [artifacts.PushFrameMaxBytes].
 func TestALargeDatastorePushNamesItsDocuments(t *testing.T) {
 	t.Parallel()
-	svc := buildService(t, stream.Options{Rooms: stream.Rooms{Access: newAccess(),
+	svc := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil), Rooms: stream.Rooms{Access: newAccess(),
 		Stores: stores{}, Presence: nopPresence{}}})
 	c := stream.NewClient(roomReader("dana"))
 	svc.Hub().Register(c)
@@ -741,13 +742,13 @@ func TestPresenceFramesAreHeldToTheirAllowance(t *testing.T) {
 	counting := &countingPresence{}
 	acc := newAccess()
 	acc.set("dana", sheet, artifacts.RoleViewer)
-	svc := buildService(t, stream.Options{Rooms: stream.Rooms{Access: acc, Stores: stores{},
+	svc := buildService(t, stream.Options{Fleet: fleettime.New(nil, nil), Rooms: stream.Rooms{Access: acc, Stores: stores{},
 		Presence: counting}})
 	b := config.DefaultBootstrap()
 	b.API.Auth.Admin = iam.AdminServe
 	b.API.Auth.Tokens = []config.APIToken{{ID: "dana", Token: "dana-token-long-enough-to-pass",
 		Grants: []iam.Grant{iam.GrantWorklet}}}
-	guard := auth.New(&b).BindSeats(auth.SeatBindings{
+	guard := auth.New(&b, fleettime.New(nil, nil)).BindSeats(auth.SeatBindings{
 		Directory: watchBindings(people), Chart: watchSeats(people)})
 	srv := httptest.NewServer(stream.Handler(guard, auth.NewCSRF(&b), svc, nil, nil))
 	t.Cleanup(srv.Close)

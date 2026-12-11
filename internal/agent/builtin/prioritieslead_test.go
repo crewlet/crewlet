@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/colleague"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -98,7 +99,7 @@ func TestALeadNamesAReportTheWayAModelTypesThem(t *testing.T) {
 					Seats:        func() []colleague.Seat { return builtin.Corpus(company, nil, nil) },
 					Actor:        builtin.PrincipalActor,
 				},
-				Authorize: builtin.Decide(handleChart{}),
+				Authorize: builtin.Decide(handleChart{}, fleettime.New(nil, nil)),
 			}) {
 				if tool.Name() != worklet.SetPrioritiesTool {
 					continue

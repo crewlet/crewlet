@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -139,7 +140,7 @@ func TestTheChangeQuestionsReadAtTheCallersFloor(t *testing.T) {
 				}
 				return out, nil
 			}}
-		answer, err := askNative(t, queries.Sources{Code: stub}, tc.what, params)
+		answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, tc.what, params)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -205,7 +206,7 @@ func TestAPageOfFindingsPastOneReanchoringIsPlacedWhole(t *testing.T) {
 		}
 		return out, nil
 	}}
-	answer, err := askNative(t, queries.Sources{Code: stub}, "code_change", map[string]any{"name": "web",
+	answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", map[string]any{"name": "web",
 		"change": "1", "part": "findings", "limit": fmt.Sprint(findings)})
 	if err != nil {
 		t.Fatalf("a page of %d findings raised on an earlier revision was refused: %v", findings, err)
@@ -287,7 +288,7 @@ func TestAChangesTwoRevisionsAreReadAtOnce(t *testing.T) {
 		}
 		return out, nil
 	}}
-	answer, err := askNative(t, queries.Sources{Code: stub}, "code_change", map[string]any{"name": "web",
+	answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", map[string]any{"name": "web",
 		"change": "1", "part": "diff", "revision": "2", "since_revision": "1", "file": "upload/retry.go"})
 	if err != nil {
 		t.Fatalf("revision 2 since revision 1 was refused: %v", err)
@@ -307,7 +308,7 @@ func TestAChangesTwoRevisionsAreReadAtOnce(t *testing.T) {
 	both = make(chan struct{})
 	arrived.Store(0)
 	stub.asked, stub.read = nil, nil
-	if _, err := askNative(t, queries.Sources{Code: stub}, "code_change", map[string]any{"name": "web",
+	if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", map[string]any{"name": "web",
 		"change": "1", "part": "findings", "revision": "2"}); err != nil {
 		t.Fatalf("the findings in revision 2 were refused: %v", err)
 	}
@@ -338,14 +339,14 @@ func TestAChangeQuestionRefusesWhatItsPartDoesNotTake(t *testing.T) {
 			all[k] = v
 		}
 		stub := &stubCode{answer: twoRevisions(atCodeSeq(1))}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_change", all); !errors.Is(err,
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", all); !errors.Is(err,
 			queries.ErrBadParams) || len(stub.asked) != 0 {
 			t.Errorf("%s: answered %v having asked the reader %d times, want bad_params before it", name, err,
 				len(stub.asked))
 		}
 	}
 	stub := &stubCode{answer: twoRevisions(atCodeSeq(1))}
-	_, err := askNative(t, queries.Sources{Code: stub}, "code_change",
+	_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change",
 		map[string]any{"name": "web", "change": "1", "part": "files", "revision": "3"})
 	var missing *queries.NotFound
 	if !errors.As(err, &missing) || missing.Reason != queries.ReasonNoRevision {
@@ -354,7 +355,7 @@ func TestAChangeQuestionRefusesWhatItsPartDoesNotTake(t *testing.T) {
 	stub = &stubCode{answer: func(gitlet.ReadQuery) (gitlet.ReadAnswer, error) {
 		return gitlet.ReadAnswer{}, errors.Join(gitlet.ErrChangeNotFound, errors.New("web!9"))
 	}}
-	_, err = askNative(t, queries.Sources{Code: stub}, "code_change_routing", map[string]any{"name": "web",
+	_, err = askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change_routing", map[string]any{"name": "web",
 		"change": "9"})
 	if !errors.As(err, &missing) || missing.Reason != queries.ReasonNoChange {
 		t.Errorf("a change web does not hold answered %v, want not_found (no_change)", err)
@@ -379,7 +380,7 @@ func TestAChangesDiffPartAsksEveryPatch(t *testing.T) {
 			all[k] = v
 		}
 		stub := &stubCode{answer: twoRevisions(atCodeSeq(1))}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_change", all); err != nil {
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", all); err != nil {
 			t.Fatalf("%v: %v", tc.params, err)
 		}
 		q := stub.read[0]
@@ -400,7 +401,7 @@ func TestAChangesDiffPartAsksEveryPatch(t *testing.T) {
 			all[k] = v
 		}
 		stub := &stubCode{answer: twoRevisions(atCodeSeq(1))}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_change", all); !errors.Is(err,
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", all); !errors.Is(err,
 			queries.ErrBadParams) || len(stub.asked) != 0 {
 			t.Errorf("%s: answered %v having asked the reader %d times, want bad_params before it", name, err,
 				len(stub.asked))
@@ -447,7 +448,7 @@ func TestAChangesReadByObjectIDRefusesInThisSurfacesVocabulary(t *testing.T) {
 	} {
 		stub := &stubCode{answer: twoRevisions(atCodeSeq(30)),
 			git: func(gitlet.GitQuery) (gitlet.GitAnswer, error) { return gitlet.GitAnswer{}, tc.err }}
-		_, err := askNative(t, queries.Sources{Code: stub}, "code_change", map[string]any{"name": "web",
+		_, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", map[string]any{"name": "web",
 			"change": "1", "part": "diff", "file": "upload/gone.go"})
 		if !tc.check(err) {
 			t.Errorf("%s: a change's patch answered %v", tc.name, err)
@@ -518,7 +519,7 @@ func TestAChangesExcerptsAnchorEachFindingAtItsOwnRevision(t *testing.T) {
 		if context != "" {
 			params["context"] = context
 		}
-		answer, err := askNative(t, queries.Sources{Code: stub}, "code_change", params)
+		answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", params)
 		if err != nil {
 			t.Fatalf("context %q: %v", context, err)
 		}
@@ -561,7 +562,7 @@ func TestAChangesExcerptsAnchorEachFindingAtItsOwnRevision(t *testing.T) {
 		many = append(many, f)
 	}
 	stub := &stubCode{answer: rows(many, rev(1, "a", 10)), git: git}
-	answer, err := askNative(t, queries.Sources{Code: stub}, "code_change", map[string]any{"name": "web",
+	answer, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", map[string]any{"name": "web",
 		"change": "1", "part": "excerpts", "limit": "70"})
 	if err != nil {
 		t.Fatal(err)
@@ -587,7 +588,7 @@ func TestAChangesExcerptsAnchorEachFindingAtItsOwnRevision(t *testing.T) {
 	added.ID = "added"
 	gone.ID, gone.Side, gone.CommitOID = "gone", gitlet.SideOld, oid("f")
 	stub = &stubCode{answer: rows([]gitlet.FindingRow{added, gone}, unrelated), git: git}
-	answer, err = askNative(t, queries.Sources{Code: stub}, "code_change", map[string]any{"name": "web",
+	answer, err = askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", map[string]any{"name": "web",
 		"change": "1", "part": "excerpts"})
 	if err != nil {
 		t.Fatal(err)
@@ -621,7 +622,7 @@ func TestAnExcerptsContextIsItsPartsAlone(t *testing.T) {
 			all[k] = v
 		}
 		stub := &stubCode{answer: twoRevisions(atCodeSeq(1))}
-		if _, err := askNative(t, queries.Sources{Code: stub}, "code_change", all); !errors.Is(err,
+		if _, err := askNative(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Code: stub}, "code_change", all); !errors.Is(err,
 			queries.ErrBadParams) || len(stub.asked) != 0 {
 			t.Errorf("%s: answered %v having asked the reader %d times, want bad_params before it", name, err,
 				len(stub.asked))

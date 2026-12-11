@@ -138,8 +138,8 @@ func (rp *RelyingParty) VerifyLogout(ctx context.Context, raw string) (Logout, e
 	case !ok || !isObject(event):
 		return Logout{}, &Refusal{Reason: ReasonEvent}
 	case c.Subject == "" && c.SessionID == "",
-		c.Subject != "" && !printable(c.Subject, maxSubject),
-		c.SessionID != "" && !printable(c.SessionID, maxSubject):
+		c.Subject != "" && !printable(c.Subject),
+		c.SessionID != "" && !printable(c.SessionID):
 		return Logout{}, &Refusal{Reason: ReasonSubject}
 	}
 	return Logout{Subject: c.Subject, SessionID: c.SessionID, ID: c.ID}, nil
@@ -175,7 +175,7 @@ func (rp *RelyingParty) notice(ctx context.Context, raw, typ string,
 		return c, &Refusal{Reason: ReasonIssuedAt}
 	case c.Expires != nil && c.Expires.time().Add(Skew).Before(now):
 		return c, &Refusal{Reason: ReasonExpired}
-	case !printable(c.ID, maxSubject):
+	case !printable(c.ID):
 		return c, &Refusal{Reason: ReasonNoticeID}
 	case len(c.Nonce) > 0:
 		// A NONCE, EVEN null, marks an ID token: a notice never carries one.
@@ -221,7 +221,7 @@ func (rp *RelyingParty) eventSubject(c noticeClaims, inEvent json.RawMessage) (s
 		return "", ReasonSubject
 	}
 	for _, sub := range named {
-		if sub != named[0] || !printable(sub, maxSubject) {
+		if sub != named[0] || !printable(sub) {
 			return "", ReasonSubject
 		}
 	}

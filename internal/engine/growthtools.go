@@ -76,7 +76,7 @@ func GrowthToolDeps(e *Engine) builtin.GrowthDeps {
 		return builtin.GrowthDeps{}
 	}
 	return builtin.GrowthDeps{Products: e.growthProducts(), Requesters: turnRequesters{engine: e},
-		Chart: ChartAuthorityOf(e), Audit: e.GrowthAudit()}
+		Chart: ChartAuthorityOf(e), Clock: e.FleetTime(), Audit: e.GrowthAudit()}
 }
 
 // growthProducts are this node's growth products, made once.

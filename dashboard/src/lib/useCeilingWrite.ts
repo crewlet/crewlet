@@ -85,7 +85,13 @@ export type CeilingWriteState =
       readonly standing: Standing["kind"];
       readonly summary: string;
     }
-  | { readonly kind: "refused"; readonly message: string; readonly reload: boolean };
+  | {
+      readonly kind: "refused";
+      readonly message: string;
+      readonly reload: boolean;
+      /** A feature the company's plan withholds: the plan page to ask for it on. */
+      readonly planPage?: string;
+    };
 
 /** A write checked and ready to store, held while a warning is confirmed. */
 interface Prepared {

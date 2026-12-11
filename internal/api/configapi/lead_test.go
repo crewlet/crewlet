@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -92,7 +93,7 @@ units:
 func platformLead() iam.Principal {
 	return iam.Principal{ID: uuid.New(), Login: "pat.lead", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Seat: "platform-lead",
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 }
 
 // leadSurface is the surface over leadDoc.
@@ -648,7 +649,7 @@ func TestAWriteThatChangesNothingIsTheCompanyGrants(t *testing.T) {
 	}
 	admin := iam.Principal{ID: uuid.New(), Login: "ops.admin", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	res := doAs(t, s, admin, http.MethodPatch, "/config", `{"vision": null}`, headers)
 	if res.Code != http.StatusOK || decode(t, res)["changed"] != false {
 		t.Errorf("an admin's patch that changes nothing = %d %s, want 200 changed: false",
@@ -745,7 +746,7 @@ func TestConfigWriteIsTheAdminPath(t *testing.T) {
 	s := leadSurface(t)
 	admin := iam.Principal{ID: uuid.New(), Login: "ops.admin", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	if res := putEntityAs(t, s, admin, configapi.EntityRoles, "ceo",
 		func(e map[string]any) { e["goal"] = "grow" }, ""); res.Code != http.StatusCreated {
 		t.Errorf("an admin editing a root seat = %d: %s", res.Code, res.Body.String())
@@ -849,7 +850,7 @@ func TestAReadIsDecidedBeforeItsIDIsLookedUp(t *testing.T) {
 	}
 	admin := iam.Principal{ID: uuid.New(), Login: "ops.admin", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	if res := doAs(t, s, admin, http.MethodGet, "/config/roles/nosuch", "", nil); res.Code != http.StatusNotFound {
 		t.Errorf("an admin reading a missing seat = %d, want 404: %s",
 			res.Code, res.Body.String())
@@ -909,7 +910,7 @@ func TestAWriteIsDecidedBeforeItsIDIsLookedUp(t *testing.T) {
 	}
 	admin := iam.Principal{ID: uuid.New(), Login: "ops.admin", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin},
-		ReauthAt: time.Now().Add(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 	if res := doAs(t, s, admin, http.MethodPut, "/config/roles/nosuch",
 		`{"name": "Nosuch", "llm": "zulu"}`, headers); res.Code != http.StatusNotFound {
 		t.Errorf("an admin writing a missing seat = %d, want 404: %s",
@@ -923,7 +924,7 @@ func TestALeadsWriteAsksForARecentProof(t *testing.T) {
 	t.Parallel()
 	s := leadSurface(t)
 	stale := platformLead()
-	stale.ReauthAt = time.Now().Add(-time.Minute)
+	stale.ReauthAt = fleettime.New(nil, nil).LapseIn(-time.Minute)
 	res := putEntityAs(t, s, stale, configapi.EntityRoles, "sre",
 		func(e map[string]any) { e["goal"] = "keep it up" }, "")
 	if res.Code != http.StatusForbidden ||
@@ -958,11 +959,11 @@ func (b *slowBody) Read(p []byte) (int, error) {
 func TestAWriteIsAdmittedAtTheInstantItsRouteWas(t *testing.T) {
 	t.Parallel()
 	s := leadSurface(t)
-	proof := time.Now().Add(time.Second)
+	proof := fleettime.New(nil, nil).LapseIn(time.Second)
 	admin := iam.Principal{ID: uuid.New(), Login: "ops.admin", Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}, ReauthAt: proof}
 	req := httptest.NewRequest(http.MethodPatch, "/config?dry_run=true", &slowBody{
-		until: proof.Add(300 * time.Millisecond),
+		until: proof.Shown().Add(300 * time.Millisecond),
 		body:  strings.NewReader(`{"mission": "make tools"}`),
 	})
 	req.Header.Set("X-Summary", "mission")

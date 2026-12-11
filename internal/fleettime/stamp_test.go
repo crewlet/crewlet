@@ -178,6 +178,46 @@ func TestAProofAnotherNodeStampedIsNeverFreshLate(t *testing.T) {
 	}
 }
 
+// A PROOF'S WINDOW IS NEVER HONOURED LATE: the lapse a proof another node
+// stamped ends where the proof goes stale, at every instant a judge reads, so
+// its window passes at its end and stands until the bounds short of it.
+func TestAProofsWindowIsNeverHonouredLate(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		proved := p.stamp.at(t0).Proved()
+		l := proved.Lapse(window)
+		for _, since := range []time.Duration{0, window / 2, window - 5*time.Second, window, window + time.Second} {
+			c := p.judge.at(t0.Add(since))
+			if l.Passed(c) == proved.Fresh(c, window) {
+				t.Errorf("%+v stamped, %+v judged %s on: the window and the proof disagree", p.stamp, p.judge, since)
+			}
+		}
+		if !l.Passed(p.judge.at(t0.Add(window))) {
+			t.Errorf("%+v stamped, %+v judged: honoured past its window", p.stamp, p.judge)
+		}
+		short := 2 * (p.stamp.within + p.judge.within)
+		if l.Passed(p.judge.at(t0.Add(window - short - time.Nanosecond))) {
+			t.Errorf("%+v stamped, %+v judged: refused %s short of its window", p.stamp, p.judge, short)
+		}
+	}
+}
+
+// THE SOONER OF TWO LAPSES IS THE ONE THAT PASSES FIRST, whichever is asked:
+// the ceiling that keeps both promises.
+func TestTheSoonerOfTwoLapsesPassesFirst(t *testing.T) {
+	t.Parallel()
+	c := fleettime.New(func() time.Time { return t0 }, nil)
+	near, far := c.LapseIn(time.Minute), c.LapseIn(time.Hour)
+	if !near.Sooner(far).Equal(near) || !far.Sooner(near).Equal(near) {
+		t.Errorf("the sooner of a minute and an hour is %s and %s, want %s",
+			near.Sooner(far).Shown(), far.Sooner(near).Shown(), near.Shown())
+	}
+	at := fleettime.New(func() time.Time { return t0.Add(30 * time.Minute) }, nil)
+	if !near.Sooner(far).Passed(at) || far.Passed(at) {
+		t.Error("half an hour on, the sooner has not passed or the later has")
+	}
+}
+
 // A ZERO DEADLINE HAS PASSED, and stays passed however it is moved or paired:
 // a deadline nobody set fails closed.
 func TestAZeroDeadlineHasPassed(t *testing.T) {
@@ -202,8 +242,15 @@ func TestAZeroDeadlineHasPassed(t *testing.T) {
 func TestAZeroLapseHasPassed(t *testing.T) {
 	t.Parallel()
 	c := fleettime.New(func() time.Time { return t0 }, nil)
-	if !(fleettime.Lapse{}).Passed(c) {
-		t.Error("the zero Lapse is honoured")
+	var zero fleettime.Lapse
+	live := c.LapseIn(time.Hour)
+	for name, l := range map[string]fleettime.Lapse{
+		"zero": zero, "zero sooner than a live one": zero.Sooner(live),
+		"a live one sooner than zero": live.Sooner(zero), "a zero proof's window": fleettime.Proved{}.Lapse(time.Hour),
+	} {
+		if !l.Passed(c) {
+			t.Errorf("%s: honoured", name)
+		}
 	}
 	if c.LapseIn(time.Hour).Passed(c) {
 		t.Error("control: a lapse an hour off has passed")

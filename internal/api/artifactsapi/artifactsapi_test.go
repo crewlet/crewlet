@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	estaterouter "github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -525,7 +526,7 @@ func TestAPurgeIsAnAdministratorsWithAFreshProof(t *testing.T) {
 		t.Errorf("the owner purging: %d %s", w.Code, w.Body)
 	}
 	stale := person("ada", iam.GrantAdmin)
-	stale.ReauthAt = time.Now().Add(-time.Minute)
+	stale.ReauthAt = fleettime.New(nil, nil).LapseIn(-time.Minute)
 	if w := g.do(stale, "POST", at(page, "/purge"), ``, keyed()...); w.Code != http.StatusForbidden ||
 		errorOf(t, w) != "step_up_required" {
 		t.Errorf("a stale administrator purging: %d %s", w.Code, w.Body)
@@ -1111,13 +1112,16 @@ func (r *recorder) Handle(pattern string, _ http.Handler) { r.patterns = append(
 // THE GATE REFUSES TO BE BUILT WITHOUT WHAT IT DECIDES BY.
 func TestTheSurfaceRefusesAGateMissingWhatItDecidesBy(t *testing.T) {
 	t.Parallel()
+	clk := fleettime.New(nil, nil)
 	for name, gate := range map[string]artifactsapi.Gate{
-		"heads":         {Chart: chart{}, Limits: limits, Marks: &marks{}, Roster: roster{}, ExternalBase: externalBase},
-		"chart":         {Heads: &estate{}, Limits: limits, Marks: &marks{}, Roster: roster{}, ExternalBase: externalBase},
-		"limits":        {Heads: &estate{}, Chart: chart{}, Marks: &marks{}, Roster: roster{}, ExternalBase: externalBase},
-		"marks":         {Heads: &estate{}, Chart: chart{}, Limits: limits, Roster: roster{}, ExternalBase: externalBase},
-		"roster":        {Heads: &estate{}, Chart: chart{}, Limits: limits, Marks: &marks{}, ExternalBase: externalBase},
-		"external base": {Heads: &estate{}, Chart: chart{}, Limits: limits, Marks: &marks{}, Roster: roster{}},
+		"heads":         {Clock: clk, Chart: chart{}, Limits: limits, Marks: &marks{}, Roster: roster{}, ExternalBase: externalBase},
+		"chart":         {Clock: clk, Heads: &estate{}, Limits: limits, Marks: &marks{}, Roster: roster{}, ExternalBase: externalBase},
+		"limits":        {Clock: clk, Heads: &estate{}, Chart: chart{}, Marks: &marks{}, Roster: roster{}, ExternalBase: externalBase},
+		"marks":         {Clock: clk, Heads: &estate{}, Chart: chart{}, Limits: limits, Roster: roster{}, ExternalBase: externalBase},
+		"roster":        {Clock: clk, Heads: &estate{}, Chart: chart{}, Limits: limits, Marks: &marks{}, ExternalBase: externalBase},
+		"external base": {Clock: clk, Heads: &estate{}, Chart: chart{}, Limits: limits, Marks: &marks{}, Roster: roster{}},
+		"clock": {Heads: &estate{}, Chart: chart{}, Limits: limits, Marks: &marks{}, Roster: roster{},
+			ExternalBase: externalBase},
 	} {
 		if _, err := artifactsapi.New(artifactsapi.Options{Gate: gate, Reads: &estate{}, Writes: &writes{},
 			Objects: &objects{}, Uploads: func() (artifactsapi.Pipeline, error) { return nil, nil }}); err == nil {

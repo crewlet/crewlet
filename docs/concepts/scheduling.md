@@ -257,7 +257,7 @@ whether a minute was started, as the token counter's shared `budgets` slot does.
 The node derives every fire in it into the replicated usage history
 ([Observability](#observability)), which the dashboard reads. Its `outcome` is
 `fired`, `fired_manually` (a person [ran it now](#running-a-schedule-now)),
-`skipped_catchup` or `skipped_paused`; the history also reports a sent run its
+`skipped_catchup`, `skipped_paused` or `skipped_held`; the history also reports a sent run its
 seat did not run as `skipped_superseded` (see *Fires that wait in a seat's inbox*
 below). The turn result (done, failed, timed out) is in the turn telemetry
 (`agent_turn_completed`, and `turn.guard_breach` when a guard fired) under the
@@ -287,7 +287,7 @@ are never backfilled; a missed fire outside the window is recorded as
 The most recent fire is usually one the engine ran before going down, so it is
 recorded as missed only when **nobody holds its minute** in the `fires` slot:
 
-- A fire claimed for any runner, as `fired` or `skipped_paused`, ran or was held
+- A fire claimed for any runner, as `fired`, `skipped_paused` or `skipped_held`, ran or was held
   back on purpose; the restart records nothing.
 - A minute an earlier restart recorded as `skipped_catchup` is not recorded or
   logged again.
@@ -437,7 +437,10 @@ A fire due while a person has its runner seat
 held inbox would run whenever somebody resumed the seat: a standup days late,
 one per day of the pause. It is claimed under the fire's own identity (runner
 included), so a peer's tick of the same minute, or this node's after the resume,
-does not send it; a resumed seat picks up at its next fire.
+does not send it; a resumed seat picks up at its next fire. A fire due while whatever
+runs the engine has the company [on hold](../guides/operate.md#holding-the-company)
+is recorded **`skipped_held`** the same way, never `skipped_paused`: no seat was
+paused, and nobody in the company can act on it.
 
 Each node reads the pauses from its own watched copy of the coordination record,
 so the answer follows the duty. A node that has not read the pauses yet (the
@@ -544,6 +547,8 @@ own times. The next scheduled fire is unchanged.
   without changing it, so switch it on first; for a schedule nothing can run; and
   where every seat it wakes is [paused](agent-runtime.md#pausing-a-seat). A seat
   paused among others is not woken, and the answer names it while the rest run.
+  On a company [on hold](../guides/operate.md#holding-the-company) no seat is
+  woken, each answered `held`.
 - **Decided on every seat it wakes.** Waking a seat is a decision its lead makes,
   as pausing it is: the run is allowed to whoever may pause every seat the
   schedule wakes (each one's lead, or an administrator), asked about each, so a
@@ -657,7 +662,7 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 
 - **Dashboard.** **Company › Schedules** (`#/company/schedules`) lists every configured schedule (name, scope (a role's seat by handle, or a unit by key, each labelled with its name), cron in words, task, whom it wakes, next fire, how it last went) and the company's recent fires below it, both sortable. A schedule's page (`#/company/schedules/{scope_type}/{scope_id}/{name}`) adds its whole definition, the fires after the next in the schedule's own zone, and its own fires (the `schedule_runs` query, fifty to a page), since the company-wide list is only the newest fifty. The list is backed by `GET /schedules`, which serves `schedules` (resolved list with next-run times, projected from the current organization per request) and `recent_runs` (the company's 50 most recent fires). Times are drawn on the clock the schedule fires on, zone named, with the reader's own time beside where it differs; relative times tick on one shared clock. **New schedule**, and on a schedule's page **Edit**, **Pause** or **Resume** and **Delete**, rewrite the seat or team declaring it through the configuration routes (Admin, or a lead inside their own team); **Run now** is [running it now](#running-a-schedule-now). A schedule's Cap says when it is the engine's default rather than its own `timeout_seconds`, and the form's empty time limit names that default, both read from the answer (`timeout_default`, `default_timeout_seconds`).
 - **The history is the replicated usage domain's**
-  ([ADR-0020](../../adr/0020-a-nodes-own-day-is-a-compacted-domain.md)), not the answering node's ledger. Each data node derives the fires its scheduler recorded, and those its seats did not run, into its own usage day, and every data node applies every node's days: the history is the whole fleet's, outlives a node that leaves, and is kept 181 days. Each fire carries its tick (`scheduled_at`, `fire_label`) and its outcome: `fired`, `fired_manually` for a run a person asked for now ([Running a schedule now](#running-a-schedule-now)), `skipped_catchup`, `skipped_paused`, or `skipped_superseded` for a fire its seat did not run because a later fire ran in its place (see *Fires that wait in a seat's inbox*). A node publishes its day every 15 seconds while it moves, so a fire reaches the history within about that long; the screen asks again every 30 seconds.
+  ([ADR-0020](../../adr/0020-a-nodes-own-day-is-a-compacted-domain.md)), not the answering node's ledger. Each data node derives the fires its scheduler recorded, and those its seats did not run, into its own usage day, and every data node applies every node's days: the history is the whole fleet's, outlives a node that leaves, and is kept 181 days. Each fire carries its tick (`scheduled_at`, `fire_label`) and its outcome: `fired`, `fired_manually` for a run a person asked for now ([Running a schedule now](#running-a-schedule-now)), `skipped_catchup`, `skipped_paused`, `skipped_held`, or `skipped_superseded` for a fire its seat did not run because a later fire ran in its place (see *Fires that wait in a seat's inbox*). A node publishes its day every 15 seconds while it moves, so a fire reaches the history within about that long; the screen asks again every 30 seconds.
 - **A seat's sessions.** Each fire's turn is a row of its runner seat's [Sessions](conversation-sessions.md#reading-it) (the Memory section of the seat's Activity tab, and `GET /agents/{id}/sessions`) under the schedule's conversation key, which the dashboard prints decoded (`schedule/unit/eng/weekly report`); an ended fire's row says whether the next fire would continue it (`continued_by: next_fire`). The fire's turn telemetry and episode carry the same key (`conversation_key`), so a schedule's turns on a seat can be queried by it. A fire that starts fresh where a session could continue logs `executor_session_not_continued`; one whose dispatch could not read the schedule's last session logs `executor_conversation_unread`.
 - **`ScheduledTaskFired`** event (`crewlet.events.scheduled_task_fired`) is emitted per dispatch with `scope_type`, `scope_id`, `scope_name`, `schedule_name`, `target_handle`, `scheduled_at`, and `requested_by` for a run a person asked for now; it surfaces in the dashboard and event store.
 - The coordination store's `fires` slot is the at-most-once claim; the node's `scheduled_runs` table records what it dispatched, kept a week, and its usage day derives from it.

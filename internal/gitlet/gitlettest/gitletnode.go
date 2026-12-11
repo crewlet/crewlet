@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/compact"
@@ -95,7 +96,7 @@ func (c *Credentials) OperatorID(person string) string {
 // guard is the API's guard over [Credentials.Guard], each person's token bound
 // to their own seat and ci's to none.
 func (c *Credentials) guard() *auth.Guard {
-	return auth.New(c.Guard()).BindSeats(auth.SeatBindings{Directory: c, Chart: c})
+	return auth.New(c.Guard(), fleettime.New(nil, nil)).BindSeats(auth.SeatBindings{Directory: c, Chart: c})
 }
 
 // BoundSeat is the identity directory's row under a token's login
